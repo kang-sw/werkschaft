@@ -7,6 +7,7 @@ blocked-by:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 64deddf7b018c7b8
+completed: 2026-12-15
 ---
 
 # Shared Vector-Stroke Drawing Annotation for Window Capture and File-Card Capture
@@ -142,3 +143,44 @@ Today, neither capture flow lets users draw quick visual callouts (circles, arro
    - Build & parity gates: `node agents-plugin-tool/frontend/build.mjs --install` (0 warnings), `python agents-plugin-tool/scripts/generate-package-assets.py --check`.
    - Go gates via `ws/exec.locked` (`go test -p 2 -parallel 4`, remote offload profile from `exec.lock_profiles` when configured with `sync_dirs: ["agents-plugin-tool", "agents-plugin-wsflow"]`, `sync_mode: "incremental"`, else local without `profile`): `./internal/frontendcontract`, `./internal/wsi18n`, and affected `./internal/wsdashboard` unit tests.
    - Record `### Result` and report `next: merge`.
+
+### Result (5f9a2d25) - 2026-12-15
+
+Landed in seven commits on `impl/develop/spree-moody-clone` (`db7247d1..5f9a2d25`, 24 files changed, +3704 / -122):
+
+- `eeee70da` spine: added pure-TypeScript, dependency-free vector-stroke engine `agents-plugin-tool/frontend/src/lib/capture-annotation.ts` (content/image-space strokes, 6-color high-contrast palette `#FF3B30`/`#FFD60A`/`#34C759`/`#0A84FF`/`#FFFFFF`/`#000000`, 2/4/8 CSS px width presets scaled to source units, quadratic midpoint smoothing, stroke-unit eraser hit-testing with zoom/DPR tolerance and single-undo drag gestures, 100-entry bounded undo/redo/clear history, `clampToolbarPosition`, high-DPI overlay rendering, and DPR-preserving `compositeStrokesOnCanvas`), shared Step 2 controller `agents-plugin-tool/frontend/src/lib/capture-annotation-ui.ts` (`createAnnotationOverlay`, borderless tonal toolbar with `data-bpc-exempt`, Draw/Adjust state machine, `Ctrl+Z`/`Ctrl+Y`/`Ctrl+Shift+Z`/`Enter`/`Escape` routing per `(3948)=c`, full DOM/listener/history teardown), and re-exports in `agents-plugin-tool/frontend/src/preview-region-capture.ts` (Decision `(3946)`). Both new TS modules use zero `requestAnimationFrame` calls and zero `scroll` listeners.
+- `2fa3333d` integration: integrated Step 2 Draw/Adjust flow into `agents-plugin-tool/frontend/src/lib/window-camera.ts` (`44px` topSafe for `.wcam-bar`, `crop()` + `openCaptureNote` deferred to Next per `(3874)=b`/`(3944)`, `CAPTURE_IMAGE_MAX_BYTES` check preserved at Attach per `(3937)`, `.pv-rc-reselect` relabeled "Back to edit" preserving region and strokes per `(3935)=b`, `selectFull()` bypassing Step 2 per `(3947)`) and `agents-plugin-tool/internal/wsdashboard/assets/preview-region.js` (via `s.mod`, `regionLiveCapture` deferred to Next under `regionChromeHide`, raster-less frame hosts skipping Step 2 per `(3945)`, runtime `capture-failed` falling back to omitted-raster note with strokes dropped), plus dark/light tonal styling in `dashboard-preview-region.css` and `dashboard-ide-shell.css` hiding `.pv-rc-grip` and resize handles in Draw mode (`(3904)=a`).
+- `f2b7a6fd` fix: closed any open full-window capture note before entering Step 2 on handle resize in `window-camera.ts`.
+- `c9f02291` i18n: added 20 `js.capture.annotate.*` keys across all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/` (including `ko.json` `"편집으로 돌아가기"` for `js.capture.annotate.back`), preserving `js.camera.note.reselect`, `js.preview.capture.reselect`, and `js.preview.capture.reselect.title` for full-window attach and raster-less frame notes.
+- `dc5f9b21` unit tests: added `capture-annotation.test.ts` and expanded `window-camera.test.ts` and `preview-region-capture.test.ts`.
+- `bebfa07e` browser tests: updated `window_camera_browser_test.go`, `window-camera.browser.cjs`, and `preview_region_browser_test.go` for Step 2 and added `annotate`, `image_annotate`, and `frame_annotate` acceptance scenarios.
+- `5f9a2d25` visual/clamp fix: clamped the Step 2 toolbar position and `max-width` against visible ancestor-clipped viewport bounds (`visibleBoundsClient` computed in `regionPlace`'s READ phase only while `annotate.isActive()` so Step 1 `coalesced_drag` keeps zero extra reads), scoped `.pv-rc-abtn:hover` to `:not([aria-pressed='true'])` with active hover tint so pressed button state remains readable, and aligned `flow` and `frame_electron` browser tests with Step 2.
+
+Decisions:
+
+- Toolbar clamping accepts an optional ancestor-clipped `visibleBoundsClient` rect computed only while Step 2 is active, fixing clipping inside `overflow: hidden/clip` preview containers without adding any layout reads during Step 1 drag.
+- `js.camera.note.reselect`, `js.preview.capture.reselect`, and `js.preview.capture.reselect.title` remain intact alongside the new `js.capture.annotate.back` key so full-window attach (`(3947)`) and raster-less frame notes (`(3945)`) retain their original reselect semantics and labels.
+
+Verification (integrated at `5f9a2d25`):
+
+- `node agents-plugin-tool/frontend/build.mjs --install`: built 76 bundles, 0 warnings.
+- `npm run --prefix agents-plugin-tool/frontend verify`: `tsc` (`tsconfig.json` + `tsconfig.test.json`), 3904 pass / 0 fail / 3 pre-existing skipped, `TestFrontendSourceContract` pass.
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0 (no drift).
+- `ws/exec.locked` (`exec_handball-art-retreat`, local — `exec.lock_profiles` empty):
+  - `go test -p 2 -parallel 4 -count=1 ./internal/wsi18n/... ./internal/frontendcontract/...`: pass (`wsi18n` 11.71s, `frontendcontract` 6.49s).
+  - `go test -count=1 -short -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: pass (4.53s).
+  - `GOOS=windows go vet ./...`: pass (exit 0).
+  - `go test -p 2 -parallel 4 -count=1 -run 'TestPreviewRegion|TestWindowCamera|TestCaptureSerialization|TestShellCamera' ./internal/wsdashboard`: pass (1.61s).
+  - `go test -tags browser -c -o /dev/null ./internal/wsdashboard`: pass (exit 0).
+- Chromium Playwright acceptance (`NODE_PATH=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules`): all 15 `TestWindowCameraBrowser` scenarios (14 passed at `bebfa07e`, updated `flow` + `annotate` verified pass at `5f9a2d25`) and all 32 `TestPreviewRegionBrowser` scenarios (30 passed at `bebfa07e`, updated `frame_electron` + `frame_clip` + `coalesced_drag` + `image_annotate` + `frame_annotate` verified pass at `5f9a2d25`).
+- Dark & light Chromium visual inspection (window capture draw/adjust/edge-clamped/note + preview region draw/adjust/note): verified borderless tonal toolbar contrast, active hover tint, edge clamping, baked PNG note thumbnails, and `ko` `"편집으로 돌아가기"` label.
+
+Review (lite):
+
+- `code-review-lite` (`id:tavernstoogesiltscoring`): clean — zero Critical, Important, or Minor findings across all 24 changed files and callers.
+- `code-review-performance:medium` (`id:gritrenewedbonelessconjure`): clean with 4 Minor observations noted only (no Critical/Important): synchronous full-overlay redraw on raw `pointermove >= 0.5px`; `annotate.enter('draw')` called immediately before `regionRender(s)` on discrete transitions in `preview-region.js`; `blurToolbarIfFocused()` immediately before `opts.readLayout()` on `pointerdown`; and double `createImageBitmap` decode on one-shot annotated frame export (both bitmaps closed cleanly).
+
+
+## Resolution (2026-12-15)
+
+Shared pure-TS vector-stroke annotation engine and Step 2 Draw/Adjust capture flow landed across window capture and preview-card capture with 11-locale i18n, unit and Chromium Playwright coverage, and clean lite/performance reviews (eeee70da..5f9a2d25).
