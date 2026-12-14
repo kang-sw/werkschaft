@@ -21,29 +21,76 @@ function tmp(t, prefix) {
   return dir;
 }
 
+// In-flight fakeChild behave calls. Every autoClock in this process holds
+// timer firing while any is pending: behave may do real libuv I/O
+// (fs.promises, archive reads) that outlasts any fixed number of immediates,
+// and a fake deadline armed at spawn must not fire before the child it guards
+// could answer. Once behave settles, the clock's fresh full countdown covers
+// the in-memory output phase up to close; a killed child's behave stops
+// holding the clock at close. node --test runs each file in its own process,
+// so this registry is per test file. A behave callback must never await a
+// fake-clock timer (that would deadlock); it may await real I/O or gates the
+// test resolves itself.
+const inflight = new Set();
+let idle = null, settledEpoch = 0;
+
+// Registers one unit of child work; the returned release is idempotent.
+function trackWork() {
+  const token = {};
+  inflight.add(token);
+  return () => {
+    if (!inflight.delete(token)) return;
+    settledEpoch++;
+    if (inflight.size || !idle) return;
+    const waiter = idle;
+    idle = null;
+    waiter.resolve();
+  };
+}
+
+// Null when no child work is pending, otherwise a promise for when none is.
+function workSettled() {
+  if (!inflight.size) return null;
+  if (!idle) {
+    let resolve;
+    const promise = new Promise(r => { resolve = r; });
+    idle = { promise, resolve };
+  }
+  return idle.promise;
+}
+
 // Timers fire in due order once the event loop has gone quiet for a while
-// (HOPS immediates), advancing `now` to their due time. Nothing really waits.
+// (HOPS immediates) and no fakeChild work is pending, advancing `now` to their
+// due time. Nothing really waits. Arming a timer restarts the full countdown:
+// each chain carries the generation it was started under and a stale chain
+// stops, so a partially elapsed chain never fires a newly armed timer. A chain
+// during which child work settled also counts again from HOPS.
 function autoClock(start = Date.UTC(2026, 10, 29)) {
-  let now = start, seq = 0, pumping = false;
+  let now = start, seq = 0, generation = 0;
   const queue = new Map();
-  const schedule = () => { if (!pumping) { pumping = true; hop(HOPS); } };
-  const hop = (left) => setImmediate(() => {
-    if (left > 0) return hop(left - 1);
-    pumping = false;
+  const schedule = () => hop(++generation, HOPS, settledEpoch);
+  const cancel = () => { generation++; };
+  const hop = (gen, left, epoch) => setImmediate(() => {
+    if (gen !== generation) return;
+    if (left > 0) return hop(gen, left - 1, epoch);
+    const pending = workSettled();
+    // Wait for child work, then let the loop go quiet for a full countdown.
+    if (pending) return void pending.then(() => { if (gen === generation) schedule(); });
+    if (epoch !== settledEpoch) return schedule();
     let next = null;
     for (const item of queue.values()) if (!next || item.at < next.at || (item.at === next.at && item.id < next.id)) next = item;
     if (!next) return;
     queue.delete(next.id);
     now = Math.max(now, next.at);
     next.fn();
-    if (queue.size) schedule();
+    if (gen === generation && queue.size) schedule();
   });
   return {
     now: () => now,
     advance: ms => { now += ms; },
     timers: {
       setTimeout(fn, ms) { const id = ++seq; queue.set(id, { id, at: now + Math.max(0, ms || 0), fn, ms }); schedule(); return id; },
-      clearTimeout(id) { queue.delete(id); },
+      clearTimeout(id) { if (queue.delete(id) && !queue.size) cancel(); },
     },
   };
 }
@@ -73,8 +120,13 @@ function manualClock(start = Date.UTC(2026, 10, 29)) {
 }
 
 // A child process stand-in. `behave(ctx)` runs on the next turn (after stdin
-// was written) and returns { code, stdout, stderr }.
+// was written) and returns { code, stdout, stderr }. A pending behave holds
+// every autoClock until it settles or the child closes. A rejection from
+// behave (or the output phase) is dropped once the child was killed or
+// closed; while the child is alive it still surfaces as an unhandled
+// rejection.
 function fakeChild(binary, args, options, behave, pid) {
+  const release = trackWork();
   const child = new EventEmitter();
   child.pid = pid;
   const stdio = options.stdio || [];
@@ -85,23 +137,36 @@ function fakeChild(binary, args, options, behave, pid) {
   const close = (code, signal = null) => {
     if (closed) return;
     closed = true;
+    release();
     child.emit('exit', code, signal);
     child.emit('close', code, signal);
   };
   child.killed = false;
   child.kill = () => { child.killed = true; setImmediate(() => close(null, 'SIGTERM')); return true; };
   setImmediate(async () => {
-    const out = (await behave({ binary, args, env: options.env, cwd: options.cwd, input, child })) || {};
-    if (out.hang) return;
-    const streams = [];
-    for (const [stream, text] of [[child.stdout, out.stdout], [child.stderr, out.stderr]]) {
-      if (!stream) continue;
-      streams.push(new Promise(resolve => stream.once('end', resolve)));
-      if (text) stream.write(text);
-      stream.end();
+    try {
+      let out;
+      try {
+        out = (await behave({ binary, args, env: options.env, cwd: options.cwd, input, child })) || {};
+      } finally {
+        release();
+      }
+      if (out.hang) return;
+      const streams = [];
+      for (const [stream, text] of [[child.stdout, out.stdout], [child.stderr, out.stderr]]) {
+        if (!stream) continue;
+        streams.push(new Promise(resolve => stream.once('end', resolve)));
+        if (text) stream.write(text);
+        stream.end();
+      }
+      await Promise.all(streams);
+      setImmediate(() => close(out.code === undefined ? 0 : out.code));
+    } catch (error) {
+      // An orphaned behave of a killed child may fail after test teardown
+      // removed its files; nobody is listening for that child any more.
+      if (child.killed || closed) return;
+      throw error;
     }
-    await Promise.all(streams);
-    setImmediate(() => close(out.code === undefined ? 0 : out.code));
   });
   return child;
 }
@@ -230,4 +295,4 @@ function stageRuntime(runtimeUpdates, bundledRoot, version, { minShellApi = 1, p
   return { dir, name, version, binarySha256: metadata.binary_sha256, archive };
 }
 
-module.exports = { PLATFORM, BINARY, tmp, autoClock, manualClock, fakeChild, World, stageRuntime, json };
+module.exports = { PLATFORM, BINARY, HOPS, tmp, autoClock, manualClock, fakeChild, World, stageRuntime, json };
