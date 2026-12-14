@@ -33,6 +33,8 @@ func (e *ErrHolderDraining) Error() string {
 }
 
 type EnsureOptions struct {
+	// InstanceID is the lowercase 32-hex holder ID for a shard only.
+	InstanceID string
 	// PrepareLaunch binds an optional mutable launch path until the child proves
 	// its identity. Both Core and PTY go through this same bootstrap boundary.
 	PrepareLaunch                              func(context.Context) (ExecutableIdentity, func(), error)

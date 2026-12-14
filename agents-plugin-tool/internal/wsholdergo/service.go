@@ -49,6 +49,8 @@ func ScrubServiceEnvironment() {
 }
 
 type ServeOptions struct {
+	// InstanceID is the lowercase 32-hex holder ID for a shard only.
+	InstanceID string
 	// Starter defaults to the native process backend when nil.
 	Starter                                    Starter
 	Kind                                       string
