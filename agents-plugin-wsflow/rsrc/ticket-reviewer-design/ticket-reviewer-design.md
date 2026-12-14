@@ -44,7 +44,10 @@ text only.
 2. Check contradiction anchors:
    - **Ready inventory (selective reads):** enumerate all `ready/` metadata with
      `{{.McpNamespace}}/tickets.query(statuses: ["ready"], fields: ["path", "stem", "title", "parent", "related", "blocked_by"], limit: 100,
-     format: "json")`, advancing `offset` by 100 while 100 rows return.
+     format: "json")`, advancing `offset` by 100 while 100 rows return
+     (`related` is a stem-keyed object `Record<string, string>` — inspect keys
+     with `Object.keys(row.related || {})`, not array methods like `.join()` —
+     whereas `blocked_by` is `string[]`).
      Process each projected page separately to stay below the 49 KB return
      cap; continue pagination until fewer than 100 rows return.
      Screen every other `ready/` ticket by `stem`, `title`, `parent`,
