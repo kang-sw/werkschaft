@@ -323,6 +323,8 @@ func TestWorktreeAcquireConcurrentProcesses(t *testing.T) {
 }
 
 func TestWorktreeAcquireLockTimeoutAndCancellation(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, parent := worktreeListServer(t)
 	unlock, err := lockWorktreeAcquire(context.Background(), s.gitRunner(), root)
 	if err != nil {

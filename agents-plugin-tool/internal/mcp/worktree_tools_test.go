@@ -893,8 +893,9 @@ func TestProvisionWorktreeDefaultFallsBackWhenParentUnwritable(t *testing.T) {
 // --- dispatch integration: acquire mints a worktree-bound worker key; release ---
 
 func TestWorktreeAcquireReleaseDispatch(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
 	t.Cleanup(s.Close)
 	leadKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
@@ -967,8 +968,9 @@ func TestWorktreeAcquireReleaseDispatch(t *testing.T) {
 }
 
 func TestWorktreeAcquireRejectsNonLeadAndBadArgs(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
 	leadKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
@@ -1173,8 +1175,9 @@ func TestProvisionWorktreeBaseDirectCheckoutRefusesHeldBranch(t *testing.T) {
 // under ai-docs/ on the directly-checked-out base branch. The removed
 // sparse_paths parameter and a missing or unknown profile are refused.
 func TestWorktreeAcquireHousekeepingDispatch(t *testing.T) {
+	t.Parallel()
+
 	root := sparseWorktreeFixture(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s := NewServer(root, "test")
 	t.Cleanup(s.Close)
 	leadKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")

@@ -10,6 +10,8 @@ import (
 )
 
 func TestWorktreeAcquirePreservesIneligibleCandidates(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, parent := worktreeListServer(t)
 	pool := acquireTempDir(t)
 	full, docs := builtinProfile(t, worktreeProfileFull), builtinProfile(t, worktreeProfileHousekeeping)

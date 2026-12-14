@@ -203,6 +203,8 @@ func TestRemoveWorktreeQuarantinedAndVanishedProfile(t *testing.T) {
 // TestWorktreeRemoveDispatch drives worktree.remove through the server: lead
 // only, by path or by worker key, with the threshold read from config.
 func TestWorktreeRemoveDispatch(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
 	if rel := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": leadKey, "path": acq.Path}); toolIsError(t, rel) {

@@ -18,6 +18,8 @@ import (
 // and closed to leaf keys and to unkeyed call discovery; remove and list stay
 // lead-only.
 func TestWorktreeLeaseToolGates(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range []string{"worktree.acquire", "worktree.release"} {
 		if isLeadOnlyTool(tool) {
 			t.Errorf("%s is still lead-only", tool)
@@ -67,6 +69,8 @@ func TestWorktreeLeaseToolGates(t *testing.T) {
 // TestWorktreeAcquireMintsTheCallersScope: a delegate's acquire mints a
 // delegate worktree key under it, a lead's a lead key ((1190)).
 func TestWorktreeAcquireMintsTheCallersScope(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, lead := worktreeListServer(t)
 	delegate, err := s.sessions.mint(canonicalRootForTest(t, root), roleDelegate, lead)
 	if err != nil {
@@ -92,6 +96,8 @@ func TestWorktreeAcquireMintsTheCallersScope(t *testing.T) {
 // sibling delegate or a parented lead-scoped worker cannot release it by
 // naming its worker key or path, nor force it; the root lead still can.
 func TestWorktreeReleaseByIdentityForNonRootCallers(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, lead := worktreeListServer(t)
 	croot := canonicalRootForTest(t, root)
 	delegate, err := s.sessions.mint(croot, roleDelegate, lead)
@@ -149,6 +155,8 @@ func TestWorktreeReleaseByIdentityForNonRootCallers(t *testing.T) {
 // acquired, and so does that lead's own ancestor; a sibling agent and an
 // unrelated root lead are still refused, and force stays root-only.
 func TestWorktreeReleaseByAnAncestorLead(t *testing.T) {
+	t.Parallel()
+
 	s, base, root, other := releaseGuardServer(t)
 	rootDir, ok := s.sessions.lookup(root)
 	if !ok {

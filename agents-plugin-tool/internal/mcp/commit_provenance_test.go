@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -34,12 +35,14 @@ type commitProvenanceFixture struct {
 
 func newCommitProvenanceFixture(t *testing.T, root string) *commitProvenanceFixture {
 	t.Helper()
-	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	// Per-test cache/config roots reach the Server through its connection
+	// environment (stateOptions, configOptions and the daemon lookup read
+	// Server.environ), so tests on this fixture may run under t.Parallel().
+	// TestMain already scrubs inherited WS_* (the old useLeadProfile).
 	root = canonicalRootForTest(t, root)
 	diag := new(bytes.Buffer)
-	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Diag: diag})
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+t.TempDir(), "WS_CONFIG_HOME="+t.TempDir())
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Diag: diag, Env: env})
 	t.Cleanup(s.Close)
 	s.debug = &debugRing{logPath: func() string { return "" }}
 	key, err := s.sessions.mint(root, roleLead, "")
@@ -180,6 +183,8 @@ func (f *commitProvenanceFixture) requireWarnings(t *testing.T, count int) {
 }
 
 func TestCommitProvenanceGitCommitAndStoreReuse(t *testing.T) {
+	t.Parallel()
+
 	for _, warm := range []bool{false, true} {
 		for _, format := range []string{"json", "text"} {
 			name := format + "/cold"
@@ -187,6 +192,7 @@ func TestCommitProvenanceGitCommitAndStoreReuse(t *testing.T) {
 				name = format + "/held"
 			}
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				root, branch := mergeFixture(t, "develop")
 				f := newCommitProvenanceFixture(t, root)
 				registry := f.s.doStateStores()
@@ -220,9 +226,12 @@ func TestCommitProvenanceGitCommitAndStoreReuse(t *testing.T) {
 }
 
 func TestCommitProvenanceGitMerge(t *testing.T) {
+	t.Parallel()
+
 	for _, strategy := range []string{"merge", "linear_docs"} {
 		for _, format := range []string{"json", "text"} {
 			t.Run(strategy+"/"+format, func(t *testing.T) {
+				t.Parallel()
 				root, branch := linearDocsFixture(t)
 				docsCommit(t, root, "ai-docs/a.md", "landed\n")
 				f := newCommitProvenanceFixture(t, root)
@@ -246,8 +255,11 @@ func TestCommitProvenanceGitMerge(t *testing.T) {
 }
 
 func TestCommitProvenanceFailurePreservesResult(t *testing.T) {
+	t.Parallel()
+
 	for _, format := range []string{"json", "text"} {
 		t.Run(format, func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "develop")
 			f := newCommitProvenanceFixture(t, root)
 			if err := f.s.doStateStores().Close(); err != nil {
@@ -366,8 +378,11 @@ func TestCommitProvenanceBoundedWriteAndFirstOpen(t *testing.T) {
 }
 
 func TestCommitProvenanceConflictResolution(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"off", "commit", "all"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "develop")
 			runGit(t, root, "switch", "develop")
 			mustWrite(t, root, "shared.txt", "conflicting target\n")
@@ -395,6 +410,8 @@ func TestCommitProvenanceConflictResolution(t *testing.T) {
 }
 
 func TestCommitProvenanceUnknownRecord(t *testing.T) {
+	t.Parallel()
+
 	root, branch := mergeFixture(t, "develop")
 	f := newCommitProvenanceFixture(t, root)
 	// No hosted reader and no daemon endpoint in the isolated cache:
@@ -412,6 +429,8 @@ func TestCommitProvenanceUnknownRecord(t *testing.T) {
 }
 
 func TestCommitProvenanceGitFailureSkipsStore(t *testing.T) {
+	t.Parallel()
+
 	root, branch := mergeFixture(t, "develop")
 	f := newCommitProvenanceFixture(t, root)
 	mustWrite(t, root, "shared.txt", "refused commit\n")
@@ -433,9 +452,12 @@ func (f *commitProvenanceFixture) setMode(t *testing.T, mode string) {
 	if err := resolver.Set(wsconfig.ItemGitCommitProvenance, mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.s.commitProvenanceMode(f.key); got != mode {
-		t.Fatalf("configured mode = %q, want %q", got, mode)
-	}
+	// The process-wide config snapshot is invalidated asynchronously; wait for
+	// the written mode rather than reading it back once.
+	wstestutil.Wait(t, "configured commit provenance mode "+mode, func() (bool, string) {
+		got := f.s.commitProvenanceMode(f.key)
+		return got == mode, fmt.Sprintf("mode = %q", got)
+	})
 }
 
 func (f *commitProvenanceFixture) requireTrailer(t *testing.T, emitted bool) {
@@ -455,8 +477,11 @@ func (f *commitProvenanceFixture) requireTrailer(t *testing.T, emitted bool) {
 }
 
 func TestCommitProvenanceTrailerModes(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"off", "commit", "all"} {
 		t.Run(mode+"/commit", func(t *testing.T) {
+			t.Parallel()
 			root, branch := mergeFixture(t, "develop")
 			f := newCommitProvenanceFixture(t, root)
 			f.setMode(t, mode)
@@ -467,6 +492,7 @@ func TestCommitProvenanceTrailerModes(t *testing.T) {
 		})
 		for _, strategy := range []string{"merge", "linear_docs"} {
 			t.Run(mode+"/"+strategy, func(t *testing.T) {
+				t.Parallel()
 				root, branch := linearDocsFixture(t)
 				docsCommit(t, root, "ai-docs/a.md", "configured merge\n")
 				f := newCommitProvenanceFixture(t, root)

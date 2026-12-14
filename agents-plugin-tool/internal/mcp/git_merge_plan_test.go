@@ -25,8 +25,9 @@ type mergePlanFixture struct {
 
 func newMergePlanFixture(t *testing.T, files map[string]string) mergePlanFixture {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// GIT_CONFIG_GLOBAL / GIT_CONFIG_NOSYSTEM come from TestMain (temp gitconfig
+	// holding at most init.defaultBranch, which `init -b develop` overrides), so
+	// tests on this fixture may run under t.Parallel().
 	f := mergePlanFixture{t: t, root: t.TempDir()}
 	f.git("init", "-q", "-b", "develop")
 	f.git("config", "user.email", "fixture@example.test")
@@ -106,6 +107,8 @@ func (f mergePlanFixture) snapshot() map[string]string {
 }
 
 func TestGitMergePlanWaveAndConflictEvidence(t *testing.T) {
+	t.Parallel()
+
 	f := newMergePlanFixture(t, map[string]string{"left": "base\n", "right": "base\n", "shared": "a\nb\nc\nd\ne\n"})
 	f.branch("a", map[string]string{"left": "A\n", "shared": "A\nb\nc\nd\ne\n"})
 	f.branch("b", map[string]string{"left": "B\n", "right": "B\n", "shared": "a\nb\nc\nd\nB\n"})
@@ -150,6 +153,8 @@ func TestGitMergePlanWaveAndConflictEvidence(t *testing.T) {
 }
 
 func TestGitMergePlanMissingNonLocalRefHints(t *testing.T) {
+	t.Parallel()
+
 	f := newMergePlanFixture(t, map[string]string{"file": "base\n"})
 	f.git("update-ref", "refs/remotes/origin/source", f.base)
 
@@ -177,6 +182,8 @@ func TestGitMergePlanMissingNonLocalRefHints(t *testing.T) {
 }
 
 func TestGitMergePlanSerialIntegrationAndBatches(t *testing.T) {
+	t.Parallel()
+
 	f := newMergePlanFixture(t, map[string]string{"shared": "start\n", "left": "base\n", "right": "base\n"})
 	f.branch("a-left", map[string]string{"left": "source\n"})
 	f.branch("b-right", map[string]string{"right": "source\n"})
@@ -247,6 +254,8 @@ func TestGitMergePlanSerialIntegrationAndBatches(t *testing.T) {
 }
 
 func TestGitMergePlanAttributeSafety(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, attr, key, want   string
 		renormalize, introduced bool
@@ -335,6 +344,8 @@ func TestGitMergePlanMCPScopes(t *testing.T) {
 }
 
 func TestGitMergePlanValidationAndStructuredPaths(t *testing.T) {
+	t.Parallel()
+
 	var overLimit []any
 	for i := 0; i < 33; i++ {
 		overLimit = append(overLimit, fmt.Sprint(i))

@@ -14,6 +14,8 @@ import (
 )
 
 func TestWorktreeAcquireWritesLeaseAndReleaseRemovesIt(t *testing.T) {
+	t.Parallel()
+
 	s, _, base, leadKey := worktreeListServer(t)
 	before := time.Now().Add(-time.Second)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
@@ -84,6 +86,8 @@ func TestReleaseWorktreeToleratesMissingLease(t *testing.T) {
 }
 
 func TestWorktreeAcquireFailedLeaseWriteDetaches(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
 	if rel := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": leadKey, "path": acq.Path}); toolIsError(t, rel) {

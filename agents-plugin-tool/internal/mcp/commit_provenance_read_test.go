@@ -76,6 +76,8 @@ func TestReadProvenanceTools(t *testing.T) {
 }
 
 func TestReadProvenanceMissingAndLegacy(t *testing.T) {
+	t.Parallel()
+
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "legacy"}[legacy], func(t *testing.T) {
 			root := t.TempDir()
