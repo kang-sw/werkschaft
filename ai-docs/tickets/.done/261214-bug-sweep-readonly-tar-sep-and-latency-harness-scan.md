@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 834c036a170ffff7
+completed: 2026-12-14
 ---
 
 # Immediate Sweep Repair: Non-Windows tar Remote-Spec Separator, Case-Insensitive `.ZIP` Test, and Latency Middleware Harness-Name Scan
@@ -102,3 +103,21 @@ The immediate watermark review sweep over `2074720339c190d68c1827815ce45dd4911cb
    - `go test -count=1 ./internal/wsagent -run TestCommonCodeHasNoHarnessNameBranch`
    - `go test -race -count=1 ./internal/wsdashboard -run TestLatency`
    - Confirm `bash agents-plugin-tool/scripts/ci-test-shard.sh verify` exits 0.
+
+### Result (5ed013a091) - 2026-12-14
+
+- **C1:** `parseTarArgs` (`agents-plugin-tool/internal/execjob/readonly_archive.go`) now treats only `/` as the path separator before a `:` on non-Windows hosts, and both `/` and `\` on Windows. The drive-letter exception is unchanged, and the doc comment was updated to match. New test rows pass `goos` explicitly, so they run on every host OS. `TestParseTarArgsRefused` refuses `x\y:a.tar` and `x\y@h:a.tar` on `linux` and `darwin`. `TestParseTarArgsAdmitted` admits `dir\x:y.tar` on `windows`.
+- **S1:** Added the `fsCaseInsensitive(t, dir)` probe, which creates `caseprobe` and lstats `CASEPROBE`. On a case-insensitive filesystem, the `TestReadOnlyUnzipSymlinkEscapeLaunch/symlink_.ZIP` subtest accepts a refusal that names either `"a.zip"` or `"a.ZIP"`. It still checks the result through `wantOperandRefusal`, so the escape-refusal and no-leak assertions are kept. On a case-sensitive filesystem the exact `a.ZIP` check is unchanged, and nothing is skipped.
+- **S2:** `latencyEligible` no longer contains the `accountPrefix + "pi/..."` literals. In their place is a harness-neutral rule, `HasPrefix(p, accountPrefix) && (HasSuffix /events || HasSuffix /ws)`. `TestLatencyExclusionsThroughHandler` gained exclusion rows for `other/events` and `other/ws`, plus a self-contained positive-control subtest checking that `accountPrefix+"status"` is still recorded as `accountPrefix+"*"`.
+- **Verification:** All of these exited 0 with 0 warnings:
+  - `go vet ./...`
+  - `GOOS=windows go vet ./internal/execjob ./internal/wsdashboard`
+  - `go test -race -count=1 ./internal/execjob`: ok, 150.5s, on macOS APFS. In the named `-v` rerun, `TestReadOnlyUnzipSymlinkEscapeLaunch`, `TestParseTarArgsRefused` and `TestParseTarArgsAdmitted` all passed.
+  - `go test -count=1 ./internal/wsagent -run TestCommonCodeHasNoHarnessNameBranch`: ok
+  - `go test -race -count=1 ./internal/wsdashboard -run TestLatency`: ok
+  - `bash scripts/ci-test-shard.sh verify`: OK for both full and lite (103 packages, zero gaps, zero duplicates).
+- **Review:**
+  - `code-review-lite` found no Critical or Important issues and 3 optional Minor ones. The S1 relaxation depends on the quoted `%q` form of the refusal message. A future account route ending in `/events` or `/ws` would also be excluded from latency logging, which the ticket accepts. The Windows behavior is covered only by explicit-`goos` unit rows.
+  - `code-review-performance:medium` was clean.
+  - Findings: `review-paths/60ba09de-01-findings.md` and `review-paths/16f554bb-01-findings.md`.
+- **Lead-owned:** Step 4 is still open: the repair-diff re-review against `d6b22cff-01-findings.md` and closing the review slice `20747203..c0192c24`.
