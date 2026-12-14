@@ -92,16 +92,6 @@ func historyEntryNames(t *testing.T, key string) []string {
 	return names
 }
 
-func debugEventCount(event string) int {
-	n := 0
-	for _, e := range recentDebugEvents(0) {
-		if e["event"] == event {
-			n++
-		}
-	}
-	return n
-}
-
 // TestMailboxHistoryRecordsSendAndRecvFromBothQueues pins the ring's
 // sources: a send appends the sent message to the sender's ring with the
 // normalized target as counterparty, and a recv appends what it drained
@@ -359,31 +349,39 @@ func TestMailboxHistoryConcurrentAppendsAllLand(t *testing.T) {
 	}
 }
 
-// TestMaybePruneRemovesStaleMailboxHistory pins that the key-record prune
-// pass also reaps a legacy history directory (the downgrade export's
-// layout) idle past keyRetentionAge and keeps a fresh one.
-func TestMaybePruneRemovesStaleMailboxHistory(t *testing.T) {
-	cache := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cache)
+// TestPruneMailboxHistoryRemovesStale pins that pruneMailboxHistory reaps
+// a legacy per-session history directory (the downgrade export's layout) idle
+// past keyRetentionAge and keeps a fresh one without a login trigger.
+func TestPruneMailboxHistoryRemovesStale(t *testing.T) {
+	cache := filepath.Join(wstestutil.CanonicalTempDir(t), "cache")
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	staleDir := filepath.Join(cache, wsmailbox.HistoryDirName, "stale-history")
 	freshDir := filepath.Join(cache, wsmailbox.HistoryDirName, "fresh-history")
+	const entryName = "20261106T000000.000000000Z-00000000.json"
 	for _, dir := range []string{staleDir, freshDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "20261106T000000.000000000Z-00000000.json"), []byte(`{"direction":"sent","counterparty":"x@machine","body":"b"}`), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, entryName), []byte(`{"direction":"sent","counterparty":"x@machine","body":"b"}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	backdateMtime(t, staleDir, keyRetentionAge+time.Hour)
+	staleAt := now.Add(-(keyRetentionAge + time.Hour))
+	if err := os.Chtimes(staleDir, staleAt, staleAt); err != nil {
+		t.Fatal(err)
+	}
+	freshAt := now.Add(-(keyRetentionAge - time.Hour))
+	if err := os.Chtimes(freshDir, freshAt, freshAt); err != nil {
+		t.Fatal(err)
+	}
 
-	newSessionStore().maybePrune()
+	pruneMailboxHistory(cache, now)
 
 	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
 		t.Fatalf("stale history dir was not pruned: stat err = %v", err)
 	}
-	if _, err := os.Stat(freshDir); err != nil {
-		t.Fatalf("fresh history dir was pruned: %v", err)
+	if _, err := os.Stat(filepath.Join(freshDir, entryName)); err != nil {
+		t.Fatalf("fresh history dir or entry was pruned: %v", err)
 	}
 }
 

@@ -876,25 +876,6 @@ func intakeClock(s *Server) func(time.Duration) {
 	return func(d time.Duration) { offset.Add(int64(d)) }
 }
 
-// countKeyReads counts reads of key's key.json through the store's record
-// reader. Install it before the server's first intake call.
-func countKeyReads(t *testing.T, s *Server, key string) *atomic.Int32 {
-	t.Helper()
-	d, err := s.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := d.partPath(key, partKey)
-	var reads atomic.Int32
-	s.sessions.readFile = func(p string, newValue func() any) ([]byte, any, error) {
-		if p == path {
-			reads.Add(1)
-		}
-		return readRecordFile(p, newValue)
-	}
-	return &reads
-}
-
 // TestIntakeWarmCacheReadsNoKeyRecord pins the intake cache's point: once
 // warm, a burst of intake calls, through the keyed gate, the handler, and
 // the live writer's activity check behind it, does not query sessions.db
