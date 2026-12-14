@@ -366,19 +366,6 @@
     "261213-feat-frontend-composite-accumulation-budget-gate": {
       "registered_at": "2026-12-13T02:34:52Z"
     },
-    "261214-bug-bound-parked-convs-eval-symlinks-cache": {
-      "registered_at": "2026-12-14T07:12:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T08:34:49Z",
-        "impl": {
-          "branch": "impl/develop/flail-slept-spiny"
-        }
-      }
-    },
     "261214-bug-compaction-badge-split-after-slow-rotation": {
       "registered_at": "2026-12-14T08:51:51Z"
     },
@@ -395,7 +382,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T09:28:09Z"
+        "touched_at": "2026-12-14T09:28:28Z",
+        "impl": {
+          "branch": "impl/develop/yummy-rift-usher"
+        }
       }
     },
     "261214-bug-ticket-index-packed-refs-lock-retry": {
