@@ -399,7 +399,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T01:36:19Z"
+        "touched_at": "2026-12-14T01:38:59Z",
+        "impl": {
+          "branch": "impl/develop/crave-bats-eagle"
+        }
       }
     },
     "261214-feat-ci-release-force-publish-workflow-dispatch": {
