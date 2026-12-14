@@ -7,6 +7,7 @@ related:
   261214-feat-trim-compaction-mechanical-context: constrains (overlaps compaction.go rotation paths)
 sage-review-design-reviewed: ccaa4c8da6a0426b
 sage-review-completeness-reviewed: ccaa4c8da6a0426b
+completed: 2026-12-14
 ---
 
 # Worker & Lead Compaction Steer Reliability, Late-Milestone/Hard-Cap Wording, and `agenda.set` Removal
