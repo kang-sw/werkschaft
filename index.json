@@ -504,7 +504,14 @@
       "registered_at": "2026-12-14T07:08:01Z"
     },
     "261214-feat-session-rail-cron-clock-badge": {
-      "registered_at": "2026-12-14T09:14:20Z"
+      "registered_at": "2026-12-14T09:14:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T12:10:40Z"
+      }
     },
     "261214-feat-unified-go-test-wait-criteria-and-static-guards": {
       "registered_at": "2026-12-14T10:47:42Z",
