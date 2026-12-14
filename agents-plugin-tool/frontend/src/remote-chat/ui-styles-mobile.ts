@@ -37,7 +37,8 @@ export const mobileCSS = `
 .rc-mobile-shell .rc-empty {padding:14px}
 .rc-mobile-shell .rc-empty-card {padding:22px 18px}
 .rc-mobile-shell .rc-serve-main {position:absolute;inset:0;z-index:6}
-@media (max-width:767px) {.rc-root[data-layout="mobile"] .rc-modal-backdrop {align-items:flex-end;padding:10px 10px calc(10px + env(safe-area-inset-bottom))}.rc-mobile-shell .rc-msg-row {max-width:86%}}
+@media (max-width:767px) {.rc-root[data-layout="mobile"] .rc-modal-backdrop {align-items:flex-end;padding:10px 10px calc(10px + env(safe-area-inset-bottom))}.rc-mobile-shell .rc-msg-row {max-width:96%}.rc-mobile-shell .rc-msg-human {max-width:88%}}
+.rc-mobile-shell .rc-messages {padding:12px 10px 14px;gap:12px}
 @media(prefers-reduced-motion:reduce) {.rc-mobile-shell .rc-mob-chat-screen {transition:none}.rc-holding::before {transform:scaleX(1)}}
 
 .rc-root .rc-settings-group > button:not(.rc-primary),.rc-root .rc-setting-row button:not(.rc-primary) {background:var(--wb-surface-2);color:var(--wb-fg);border-radius:9px;padding:8px 14px;font-size:12.5px;font-weight:600}

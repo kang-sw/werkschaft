@@ -6,6 +6,7 @@ related:
   - 261205-feat-companion-brain-remote-chat-toggle
 sage-review-design-reviewed: 842df1da6f3c804e
 sage-review-completeness-reviewed: 842df1da6f3c804e
+completed: 2026-12-14
 ---
 
 # Remote Chat PWA Mobile Readability, `<ws:split/>` Multi-Bubble, and Sandboxed `<ws:view>`
@@ -127,3 +128,23 @@ Implement the complete readability, splitting, sandboxed `<ws:view>`, and mobile
    - Frontend unit & contract suite: `cd agents-plugin-tool/frontend && node build.mjs && node build.mjs --target=site && npm run verify` (covering `tsc`, `node --test "src/**/*.test.ts"` including new tests for markdown extensions, `<ws:split/>`, `<ws:view>` sanitization/srcdoc/height-bridge/Mermaid+KaTeX fallback, and `TestFrontendSourceContract`).
    - Go tests & vet: `go test -race -count=1 ./internal/wsremote/... ./internal/wsdashboard/... ./internal/wswhiteboard/...` (or targeted packages) and `go vet ./...` + `GOOS=windows go vet ./...`.
    - Visual acceptance (required per approved mockup): Playwright render of the real built Remote Chat UI at `360x780` (plus `390px` sanity check) in both Dark and Light themes side-by-side against `ai-docs/assets/mockups/261214/remote-chat-pwa-readability/index.html`, confirming zero horizontal overflow, unclipped `<ws:view>` card shadows, proper `.kv` pill width, clean `<ws:split/>` bubbles, interactive `<ws:view>` state toggle resizing the iframe, and readable Mermaid/KaTeX fallbacks.
+
+### Result (09ed622094) - 2026-12-14
+
+Landed on `impl/develop/chemo-wrath-crown` (`a509963c9a..09ed622094`):
+- `4f7decc18e` Companion Brain remote-owner hint: allows standard Markdown and compact (~300px) `<ws:view>` cards, with Mermaid/KaTeX shown as code/text fallbacks. `<ws:act>` stays forbidden. The `<ws:split/>` line now covers Messenger and Remote Chat. Tests are updated.
+- `fa40620974` spine, `4f5f5d6c49` parser. `message-parts.ts` splits `<ws:split/>` and `<ws:view>` the way `reply_split.go` does: fence-aware, with inline code and only column-0 views. `ui-dom.ts` Markdown now supports headings (h5 and h6 clamp to h4), nested lists, blockquotes, rules, emphasis and links. Links are limited to an allowlist of schemes and the parser does not use innerHTML. Plain text skips the parser through `needsMarkdown`.
+- `23ef66bc59` view frames. Each frame is a sandboxed `srcdoc` iframe with `sandbox="allow-scripts"` only (no same-origin). Its meta CSP is `default-src 'none'` with inline script/style allowed, `img-src data:`, and `base-uri`/`form-action` set to none. The view source is embedded as escaped JSON. The host accepts a height message only when its origin is `null` and its source is a live frame; heights are clamped to 24–6000px. Mermaid and KaTeX get code/text fallbacks. The `build.mjs` `viewFrameAssets` plugin inlines the runtime and `ws-view.css` + `page-code.css` into both bundles, and the build fails if either contains `<!--`, `</script` or `</style`.
+- `3f9e23a822`, `3cae0f3fb3` timeline integration. Placement walks a cursor and never re-inserts nodes that are already in place, so row updates do not reload iframes. On phones, prose rows are 96% wide, human rows 88% and view rows 100%; split bubbles have a 6px gap. Inside frames, card prose flows inline, metrics stay 3-up and kv pairs fit on one line. `sw.js` cache bumped from `ws-remote-shell-v5` to `v6`.
+- `cc89b1c4ca`, `09ed622094` review repairs. Inline scans are now linear on adversarial text: `_` delimiters that fail to close are marked dead, backtick runs use a lookup table, and link scans are memoized. Tests check this with an operation counter. Every live frame is near the viewport. Near slots past the cap wait in a placeholder queue and mount when a frame parks or is released. `VIEW_FRAME_MAX_LIVE` went from 6 to 4. Live frames are reported to the residency ledger (`frames` limit), and a test checks the budget.
+
+Verification (integrated, at `09ed622094`):
+- `node build.mjs`, `node build.mjs --target=site`: OK. `site/remote/app.mjs` grew from 900,255 B to 1,096,923 B.
+- `npm run verify` (tsc, 3864 node tests, contract): 3861 pass, 0 fail, 3 skipped (existing env-gated skips). `TestFrontendSourceContract` ok.
+- `go vet ./...` and `GOOS=windows go vet ./...`: OK (run at `3cae0f3fb3`; Go is unchanged since).
+- `go test -count=1 ./internal/wsremote/... ./internal/frontendcontract/`: ok. `./internal/wswhiteboard/`: ok at `3cae0f3fb3`.
+- `./internal/wsdashboard/`: FAIL, only `TestBoardJSONGoldenParity`. This was already failing on develop before this branch: `fd65a59873` changed `page-bpc.css` after the last golden regen in `80d8d931e2`. The branch does not commit a regen.
+- In the first run `TestCompanionBrainMailAndSubagentSSEWithoutLLM` failed once under load. It passed 3/3 in isolation and passed in the rerun.
+- Visual: Playwright on the real built bundle at 360/390/412 dark and light, plus desktop 1280, compared side by side with the approved mockup: match. The only differences are the native ws-view styling (tabs, article header, step chips). No horizontal overflow, card shadows are not clipped, kv pills hug their text, and tab and Mermaid toggles resize the iframe.
+
+Decisions: the frame cap never evicts a near frame and queues extra slots instead. The cap is 4 because each frame is a separate realm compiling about 164 KB of inlined runtime and CSS. Mermaid/KaTeX render only as fallbacks (no bundles). `site/remote/index.html` sets no CSP, so the frames carry their own.

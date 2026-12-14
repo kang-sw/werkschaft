@@ -97,7 +97,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const modals = createModals(root, resolvedOptions, mode, t, select);
   const attachmentUI = createAttachmentUI(doc, t, broker, modals);
   const chat = createChat(doc, broker, t, {
-    attachments: attachmentUI.chat,
+    attachments: attachmentUI.chat, locale: options.locale ?? "ko",
     back() {
       try { if (layout === "mobile" && history?.state?.rcView === "chat") { history.back(); return; } } catch { /* Fall back to the list. */ }
       showList();

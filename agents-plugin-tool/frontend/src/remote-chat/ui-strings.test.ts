@@ -7,7 +7,8 @@ import { classifyBootstrapError, formatRemoteError, translator } from "./ui-stri
 test("every UI translation key has a nonempty English fallback, including conditional keys", () => {
   const keys = new Set<string>();
   const directory = new URL("./", import.meta.url);
-  for (const file of readdirSync(directory).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))) {
+  // view-fallbacks.ts carries its own ko/en table for text rendered inside sandboxed <ws:view> frames, chosen by frame lang.
+  for (const file of readdirSync(directory).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && name !== "view-fallbacks.ts")) {
     const source = readFileSync(new URL(file, directory), "utf8");
     // Scan all Korean string literals, including both branches of conditional keys.
     // This also catches a newly added label that bypasses the translator.
