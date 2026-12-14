@@ -299,6 +299,7 @@
   min-height: var(--sumi-height, 20px);
   padding-block: 0;
 }
+:root[data-compact="1"] .au-calls .au-call-details > summary.conv-row.au-row.au-paired:not(:where(.au-run, .au-fail)),
 :root[data-compact="1"] .au-calls .conv-row.au-row.au-paired:not(:where(.au-run, .au-fail)) {
   height: 19px;
   min-height: 19px;
