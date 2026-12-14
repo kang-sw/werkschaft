@@ -51,6 +51,23 @@ const (
 	healthService = "ws-dashboard"
 )
 
+// SessionGCCandidate carries the key store's classification evidence. Missing
+// keys are considered only for stale mailbox and local do-state cleanup.
+type SessionGCCandidate struct {
+	ReplyID        string
+	Harness        string
+	ParentlessLead bool
+	Missing        bool
+}
+
+// SessionGCCheck returns permission by reply ID for this batch only. An
+// absent decision or any error preserves the candidate and its side data.
+type SessionGCCheck func(context.Context, []SessionGCCandidate) (map[string]bool, error)
+
+// SessionGC runs on the cache maintenance loop after registration discovery.
+// The time and configured retention are shared by all three stores.
+type SessionGC func(context.Context, time.Time, time.Duration, SessionGCCheck) error
+
 // DaemonOptions configures StartDaemon.
 type DaemonOptions struct {
 	ArchiveRuntime SessionArchiveRuntime
@@ -334,6 +351,8 @@ type DaemonOptions struct {
 	// OnCacheGC runs after the dashboard cache pass with cancellation tied to
 	// daemon shutdown. Nil leaves caller-owned cache maintenance disabled.
 	OnCacheGC func(context.Context)
+	// OnSessionGC is optional and requires a reliable session census.
+	OnSessionGC SessionGC
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	sessionPruneEvery time.Duration
 }
@@ -724,6 +743,7 @@ type Daemon struct {
 	executable        string
 	gcDone            chan struct{}
 	onCacheGC         func(context.Context)
+	onSessionGC       SessionGC
 	sessionPruneEvery time.Duration
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
