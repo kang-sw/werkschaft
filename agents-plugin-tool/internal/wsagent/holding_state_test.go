@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -433,6 +435,14 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			wantHold: true,
 		},
 		{
+			name: "child reports ignored under cap-abort fence",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.rec.Reports = []string{"r"}
+				kid.compactCapAborted = &compactCapAbort{}
+			},
+			wantHold: false,
+		},
+		{
 			name:     "child unsettled sends",
 			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.sends = 2; kid.settled.mark = 1 },
 			wantHold: true,
@@ -453,6 +463,15 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			setupKid: func(kid *conv, _ *fakeExecJobs) {
 				kid.closed = true
 				kid.rec.TurnOpen = true
+			},
+			wantHold: false,
+		},
+		{
+			name: "parkedOut child ignored even with TurnOpen",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.parkedOut = true
+				kid.rec.TurnOpen = true
+				kid.rec.Reports = []string{"r"}
 			},
 			wantHold: false,
 		},
@@ -496,6 +515,39 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("child/cap-abort fence lifted restores parent holding for retained reports", func(t *testing.T) {
+		t.Parallel()
+		jobs := newFakeExecJobs()
+		r := &Runner{
+			opts:  Options{Dir: t.TempDir(), Log: io.Discard, Now: time.Now},
+			convs: map[string]*conv{},
+		}
+		r.BindExecJobs(jobs)
+		parent := &conv{
+			r:   r,
+			rec: Record{ReplyID: parentRef.ReplyID, WSKey: "parent-key", Root: r.opts.Dir, Parent: &leadRef},
+		}
+		kid := &conv{
+			r:                 r,
+			rec:               Record{ReplyID: "child-1", WSKey: "child-key", Root: r.opts.Dir, Parent: &parentRef, Reports: []string{"retained"}},
+			compactCapAborted: &compactCapAbort{},
+		}
+		r.convs[parent.rec.ReplyID] = parent
+		r.convs[kid.rec.ReplyID] = kid
+		r.indexChildLocked(kid.rec)
+
+		if parent.refreshHolding() || parent.holding || parent.holdingShell {
+			t.Fatalf("fenced child unexpectedly held parent: holding=%v holdingShell=%v", parent.holding, parent.holdingShell)
+		}
+
+		kid.mu.Lock()
+		kid.compactCapAborted = nil
+		kid.mu.Unlock()
+		if !parent.refreshHolding() || !parent.holding || parent.holdingShell {
+			t.Fatalf("lifted fence did not restore parent holding: holding=%v holdingShell=%v", parent.holding, parent.holdingShell)
+		}
+	})
 }
 
 func TestDerivedHoldingHostedLeadRemainsFalse(t *testing.T) {
@@ -677,6 +729,78 @@ func TestDerivedHoldingLoopTransitions(t *testing.T) {
 		if !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 			t.Fatalf("post-continuation Record=%+v ok=%v", rec, ok)
 		}
+	})
+
+	t.Run("cap-fenced direct child reports allow parent TurnDone and recovery lifts fence", func(t *testing.T) {
+		t.Parallel()
+		baseNow := time.Now()
+		var skew atomic.Int64
+		h, got := agentHarness(t, func(o *Options) {
+			o.Now = func() time.Time { return baseNow.Add(time.Duration(skew.Load())) }
+		})
+		parent, parentProc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+		child, childProc := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
+
+		const retained = "retained child report"
+		childConv := h.runner.conv(child)
+		childConv.do(func() {
+			childConv.update(func(rec *Record) { rec.Reports = append(rec.Reports, retained) })
+			childConv.compactTurnRotations = compactTurnRotationCap
+			childConv.compactHardHandled, childConv.compactHardAbort = true, true
+			childConv.handle(Event{TurnEnd: true})
+		})
+		skew.Add(int64(time.Second))
+
+		var steered []string
+		wstestutil.Wait(t, "parent steered child cap-abort notice", func() (bool, string) {
+			steered, _ = parentProc.steered()
+			return len(steered) == 1 && strings.Contains(steered[0], "compaction rotation cap reached"),
+				fmt.Sprintf("steered=%q", steered)
+		})
+		parentProc.events <- Event{SteerAnswer: &SteerAnswer{}}
+		parentProc.events <- Event{UserTaken: steered[0]}
+		parentProc.reply("parent normal reply")
+
+		wstestutil.Wait(t, "parent delivers TurnDone while direct child is cap-fenced", func() (bool, string) {
+			st := h.state(parent)
+			snap, ok := h.runner.AgentRecord(parent)
+			leads := got.lead()
+			return ok && !st.Holding && !st.HoldingShell && !snap.Holding && len(leads) == 1,
+				fmt.Sprintf("st=%+v snapHolding=%v leads=%+v", st, snap.Holding, leads)
+		})
+		if gotMsg := got.lead()[0]; gotMsg.env.Content != "parent normal reply" {
+			t.Fatalf("parent lead mail = %+v", gotMsg)
+		}
+		childConv.doT(t, func(failf func(string, ...any)) {
+			childConv.mu.Lock()
+			fenced := childConv.compactCapAborted != nil
+			childConv.mu.Unlock()
+			if !fenced || !slices.Equal(childConv.record().Reports, []string{retained}) {
+				failf("fenced=%v reports=%q", fenced, childConv.record().Reports)
+			}
+		})
+
+		const recovery = "parent recovery after fence"
+		if _, err := h.runner.Deliver(child, Delivery{From: parent, Text: recovery}); err != nil {
+			t.Fatalf("Deliver(child): %v", err)
+		}
+		sent := childProc.nextSent(t)
+		if !strings.Contains(sent, retained) || !strings.Contains(sent, recovery) {
+			t.Fatalf("recovery turn missing retained report or prompt: %q", sent)
+		}
+		childConv.doT(t, func(failf func(string, ...any)) {
+			childConv.mu.Lock()
+			fenced := childConv.compactCapAborted != nil
+			childConv.mu.Unlock()
+			if fenced || len(childConv.record().Reports) != 0 {
+				failf("fence did not lift: fenced=%v reports=%q", fenced, childConv.record().Reports)
+			}
+		})
+		childProc.reply("child recovered")
+		wstestutil.Wait(t, "parent receives recovered child reply", func() (bool, string) {
+			mails := got.forRecipient(parent)
+			return len(mails) == 2 && mails[1].env.Content == "child recovered", fmt.Sprintf("mails=%+v", mails)
+		})
 	})
 }
 

@@ -416,8 +416,11 @@ func (c *conv) refreshHolding() bool {
 		for _, k := range kids {
 			k.mu.Lock()
 			isChild := !k.closed && !k.parkedOut && k.rec.Parent != nil && *k.rec.Parent == ref
+			// A cap-fenced child retains Reports only for genuine future recovery
+			// (kickInput sets reportsWake=false); do not keep its parent holding for it.
+			hasReports := len(k.rec.Reports) > 0 && k.compactCapAborted == nil
 			active := isChild && (k.rec.TurnOpen || k.turn || k.bgTasks > 0 || k.holding || k.spawnPending ||
-				(!k.wakeRefused && (len(k.rec.Queued) > 0 || len(k.rec.Mail) > 0 || len(k.rec.Reports) > 0 || k.sends > max(k.settled.mark, k.voided))))
+				(!k.wakeRefused && (len(k.rec.Queued) > 0 || len(k.rec.Mail) > 0 || hasReports || k.sends > max(k.settled.mark, k.voided))))
 			k.mu.Unlock()
 			if isChild && !active && k.ownsLiveExec() {
 				active = true
