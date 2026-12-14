@@ -203,7 +203,7 @@ func (c *conv) settlePlanCronRefusal(claim string, mark uint64) {
 			return
 		}
 		defer release()
-		err = c.publishWith(TurnResult{ID: c.rec.ReplyID, Status: TurnFailed, Error: message, mark: mark}, false, func(rec *Record) {
+		err = c.commitTurn(TurnResult{ID: c.rec.ReplyID, Status: TurnFailed, Error: message, mark: mark}, func(rec *Record) {
 			// The refusal owns the inbox entry once its settlement commits.
 			rec.Drained, rec.TurnMark, rec.DurableInboxClaims = mark, mark, []string{claim}
 		})
@@ -216,6 +216,7 @@ func (c *conv) settlePlanCronRefusal(claim string, mark uint64) {
 	case err != nil:
 		c.durableTurnError("save scheduled input refusal", err)
 	default:
+		c.signalSettled()
 		c.drained, c.inboxClaimsAcked = mark, false
 		if err := c.ackInboxClaims(); err != nil {
 			c.durableTurnError("acknowledge scheduled input", err)
