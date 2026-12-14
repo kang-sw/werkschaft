@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // releaseTell is one refusal notice the runner sent a message's sender.
@@ -49,9 +52,15 @@ func (r *releaseTells) snapshot() []releaseTell {
 // a clock the test advances, and the runner's refusal notices captured.
 func releaseHarness(t *testing.T) (h *harness, clk *testClock, wt string, tells *releaseTells) {
 	t.Helper()
+	h, clk, wt, tells, _ = releaseHarnessWithReports(t)
+	return h, clk, wt, tells
+}
+
+func releaseHarnessWithReports(t *testing.T) (h *harness, clk *testClock, wt string, tells *releaseTells, got *reports) {
+	t.Helper()
 	clk = newTestClock()
 	tells = &releaseTells{}
-	h, _ = agentHarness(t, func(o *Options) {
+	h, got = agentHarness(t, func(o *Options) {
 		o.Now = clk.Now
 		o.CheckoutReleased = func(from, id, checkout, reason string) {
 			tells.add(releaseTell{from: from, id: id, checkout: checkout, reason: reason, released: true})
@@ -78,7 +87,7 @@ func releaseHarness(t *testing.T) (h *harness, clk *testClock, wt string, tells 
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git worktree add: %v\n%s", err, out)
 	}
-	return h, clk, wt, tells
+	return h, clk, wt, tells, got
 }
 
 // releaseAfterBindings records wt's completed release marker a whole second
@@ -320,7 +329,7 @@ func TestCheckoutReleaseDirectDeliveryNoticesSkipCancelledInboxEntry(t *testing.
 // whose binding still admits a wake.
 func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
 	t.Parallel()
-	h, clk, wt, _ := releaseHarness(t)
+	h, clk, wt, _, got := releaseHarnessWithReports(t)
 	sub := filepath.Join(wt, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -329,10 +338,39 @@ func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
 	byRoot, rootProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "root", Tier: "medium", Authority: "workdir-write", Worktree: wt})
 	byCwd, cwdProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "cwd", Tier: "medium", Authority: "workdir-write", Cwd: sub})
 	wakeable, wakeableProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "unreleased", Tier: "medium", Authority: "workdir-write"})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	for id, p := range map[string]*fakeProc{byRoot: rootProc, byCwd: cwdProc, wakeable: wakeableProc} {
 		p.reply("retained reply")
-		eventually(t, id+" settled", func() bool { return h.state(id).Status == StatusIdle })
+		wstestutil.Wait(t, id+" settled", func() (bool, string) {
+			st := h.state(id)
+			rec := h.record(id)
+			return st.Status == StatusIdle && !st.Holding && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone,
+				fmt.Sprintf("status=%s holding=%v turnOpen=%v lastTurn=%+v", st.Status, st.Holding, rec.TurnOpen, rec.LastTurn)
+		})
+		if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "retained reply" {
+			t.Fatalf("%s live wait = %+v, err=%v", id, res, err)
+		}
 		h.asleep(id)
+	}
+	wstestutil.Wait(t, "initial child mail delivered", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 3, fmt.Sprintf("mails=%d", len(mails))
+	})
+	for _, id := range []string{byRoot, byCwd, wakeable} {
+		replyTo := wsmailbox.ReplyIDPrefix + id
+		matched := 0
+		for _, m := range got.lead() {
+			if m.env.ReplyTo == replyTo {
+				matched++
+				if m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.Content != "retained reply" || m.hold != nil {
+					t.Fatalf("child mail for %s = %+v", id, m)
+				}
+			}
+		}
+		if matched != 1 {
+			t.Fatalf("child mail count for %s = %d, want 1", id, matched)
+		}
 	}
 	releaseAfterBindings(t, clk, wt)
 	h.runner.Close()
@@ -342,8 +380,11 @@ func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
 		if st := h.state(id); st.Status != StatusClosed || st.Process {
 			t.Fatalf("released child = %+v", st)
 		}
-		if rec := h.record(id); rec.ClosedAt == "" || rec.LastTurn == nil || rec.LastTurn.Result.Message != "retained reply" {
+		if rec := h.record(id); rec.ClosedAt == "" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 			t.Fatalf("closed history = %+v", rec)
+		}
+		if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone {
+			t.Fatalf("closed %s wait = %+v, err=%v", id, res, err)
 		}
 	}
 	if _, err := h.runner.Deliver(wakeable, Delivery{Text: "wake up"}); err != nil {
