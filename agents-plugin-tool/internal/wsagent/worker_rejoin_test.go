@@ -16,13 +16,15 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDowngradeSettledChildRequiresAttributedSettlement(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 20, 12, 0, 5, 0, time.UTC)
 	child := Record{HolderID: "holder", HandedOffAt: "fence", TurnOpen: true, TurnStartedAt: at.Add(-time.Second).UnixMilli(), Parent: &ParentRef{Kind: ParentConversation, ReplyID: "parent"}}
-	parent := Record{Sends: 1, LastActiveAt: at.Format(time.RFC3339), LastTurn: &PendingReport{Mark: 1, Result: TurnResult{Status: TurnDone}}}
+	parent := Record{Sends: 1, LastActiveAt: at.Format(time.RFC3339), LastTurn: turnStamp(1, TurnDone)}
 	if !downgradeSettledChild(child, parent) {
 		t.Fatal("ordered settled parent must retire its fenced open child")
 	}
@@ -42,7 +44,7 @@ func TestDowngradeSettledChildRequiresAttributedSettlement(t *testing.T) {
 		{"queued input", func(c, p *Record) { p.Queued = []QueuedInput{{Text: "pending"}} }},
 		{"pending send", func(c, p *Record) { p.Sends = 2 }},
 		{"parent open", func(c, p *Record) { p.TurnOpen = true }},
-		{"parent held", func(c, p *Record) { p.HeldTurn = &TurnResult{Status: TurnDone} }},
+		{"non-terminal status", func(c, p *Record) { p.LastTurn = turnStamp(1, TurnRunning) }},
 		{"no terminal", func(c, p *Record) { p.LastTurn = nil }},
 		{"bad stamp", func(c, p *Record) { p.LastActiveAt = "bad" }},
 	} {
@@ -115,7 +117,7 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 	child.TurnStartedAt = now.Add(-2 * time.Second).UnixMilli()
 	parent := Record{ReplyID: "zzparent", Root: h.root, Backend: BackendClaude, Profile: AgentWorkerProfile(BackendClaude), WSKey: "parent-key", Parent: &leadParent,
 		ResolvedDefinition: child.ResolvedDefinition, CreatedAt: now.Format(time.RFC3339), LastActiveAt: now.Format(time.RFC3339), Sends: 1, Drained: 1,
-		LastTurn: &PendingReport{Mark: 1, Result: TurnResult{ID: "zzparent", Status: TurnDone}}}
+		LastTurn: turnStamp(1, TurnDone)}
 	for _, rec := range []Record{child, parent} {
 		if err := writeRecord(wsdashboard.SessionDir(h.dir, rec.ReplyID), rec); err != nil {
 			t.Fatal(err)
@@ -206,16 +208,16 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 				t.Fatalf("the user's Stop did not retire the child: %v", h.holders.opList())
 			}
 			launches := h.holders.opCount("launch")
-			for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-				c.do(func() {})
-				if rec := h.record(worker.ID); rec.HolderID != "" || rec.TurnOpen || h.holders.opCount("launch") != launches {
-					t.Fatalf("a deliberate Stop relaunched the child for input queued during the retry: %+v, ops %v", rec, h.holders.opList())
-				}
+			c.do(c.heartbeat)
+			c.do(func() {})
+			if rec := h.record(worker.ID); rec.HolderID != "" || rec.TurnOpen || h.holders.opCount("launch") != launches {
+				t.Fatalf("a deliberate Stop relaunched the child for input queued during the retry: %+v, ops %v", rec, h.holders.opList())
 			}
 			h.send(worker.ID, "the next send")
-			eventually(t, "the next send wakes the held input", func() bool {
+			wstestutil.Wait(t, "the next send wakes the held input", func() (bool, string) {
 				rec := h.record(worker.ID)
-				return rec.HolderID != "" && rec.HolderID != holder && rec.TurnOpen && rec.TurnMark > child.TurnMark
+				return rec.HolderID != "" && rec.HolderID != holder && rec.TurnOpen && rec.TurnMark > child.TurnMark,
+					fmt.Sprintf("rec=%+v", rec)
 			})
 			if len(reports.list()) != 0 || h.holders.opCount("stop "+holder) != 2 {
 				t.Fatal("the deliberate Stop duplicated the old report or stop")
@@ -284,9 +286,10 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 		}
 		c.do(c.heartbeat)
 		if stopError == "queued mail" {
-			eventually(t, "queued input wakes without restart", func() bool {
+			wstestutil.Wait(t, "queued input wakes without restart", func() (bool, string) {
 				rec := h.runner.conv(worker.ID).record()
-				return rec.HolderID != "" && rec.HolderID != holder && rec.TurnOpen && rec.TurnMark > child.TurnMark
+				return rec.HolderID != "" && rec.HolderID != holder && rec.TurnOpen && rec.TurnMark > child.TurnMark,
+					fmt.Sprintf("rec=%+v", rec)
 			})
 			if len(reports.list()) != 0 || h.holders.opCount("stop "+holder) != 2 {
 				t.Fatal("retirement wake duplicated the old report or stop")
@@ -294,7 +297,10 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 			return
 		}
 	}
-	eventually(t, "silent retirement", func() bool { return h.record(worker.ID).HolderID == "" })
+	wstestutil.Wait(t, "silent retirement", func() (bool, string) {
+		holderID := h.record(worker.ID).HolderID
+		return holderID == "", fmt.Sprintf("holder=%q", holderID)
+	})
 	assertSleeping := func() {
 		rec := h.record(worker.ID)
 		if rec.TurnOpen || rec.TurnStartedAt != 0 || rec.HolderID != "" || rec.HostPID != 0 || rec.HolderSeq != 0 || rec.HandedOffAt != "" || rec.ClosedAt != "" || rec.LastTurn != nil {
@@ -324,12 +330,12 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 		t.Fatalf("retirement stop attempts: %v", h.holders.opList())
 	}
 	h.restart()
-	wait(t, "second scan", h.runner.rejoined)
+	wstestutil.WaitSignal(t, "second scan", h.runner.rejoined)
 	assertSleeping()
 	h.send(worker.ID, "wake again")
-	eventually(t, "sleeping child wakes", func() bool {
+	wstestutil.Wait(t, "sleeping child wakes", func() (bool, string) {
 		rec := h.record(worker.ID)
-		return rec.HolderID != "" && rec.HolderID != holder && rec.TurnOpen
+		return rec.HolderID != "" && rec.HolderID != holder && rec.TurnOpen, fmt.Sprintf("rec=%+v", rec)
 	})
 }
 
@@ -501,43 +507,47 @@ func TestDowngradeLeadParentAdoptsLateWorkerReport(t *testing.T) {
 	parent := Record{ReplyID: "zzlead", Lead: true, Root: h.root, Backend: BackendClaude,
 		Profile: LeadProfileClaude, WSKey: "parent-key", CreatedAt: child.CreatedAt,
 		LastActiveAt: now.Format(time.RFC3339), TurnMark: 1, Sends: 1, Drained: 1,
-		HeldTurn: &TurnResult{ID: "zzlead", Status: TurnDone, Message: "held lead result"}}
+		LastTurn: turnStamp(1, TurnDone)}
 	for _, rec := range []Record{child, parent} {
 		if err := writeRecord(wsdashboard.SessionDir(h.dir, rec.ReplyID), rec); err != nil {
 			t.Fatal(err)
 		}
 	}
 	h.startAt("http://127.0.0.1:1")
-	wait(t, "lead-parent rejoin", h.runner.rejoined)
+	wstestutil.WaitSignal(t, "lead-parent rejoin", h.runner.rejoined)
 	lead := h.runner.conv(parent.ReplyID)
-	// ParentLead reports go to the external lead callback, not the hosted
-	// conversation queue. Restore the held result before that late report.
+	// Hosted leads never hold derived pending-work state; startup restores the
+	// minimal LastTurn settlement stamp without retiring the ParentLead child.
 	lead.do(func() {
-		if lead.heldRes == nil || lead.heldRes.Message != "held lead result" || !lead.holding || lead.settled.n != 0 {
-			t.Error("lead did not restore its persisted held result")
+		if lead.holding || lead.settled.n != 1 || lead.settled.Status != TurnDone {
+			t.Errorf("lead state unexpected: holding=%v settled=%+v", lead.holding, lead.settled)
 		}
 	})
 	if rec := h.record(id); rec.HolderID != holder || rec.HostPID != child.HostPID || !rec.TurnOpen {
 		t.Fatal("lead-parent child was retired instead of adopted")
 	}
-	if h.record(parent.ReplyID).HeldTurn == nil || h.holders.opCount("stop") != 0 {
-		t.Fatal("lead re-release rewrote its held result or stopped the child")
+	if rec := h.record(parent.ReplyID); rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.holders.opCount("stop") != 0 {
+		t.Fatal("lead lost its settlement stamp or stopped the child")
 	}
 	completeRecoveryWorker(t, h, BackendCodex, holder)
-	eventually(t, "one late lead report", func() bool { return len(reports.list()) == 1 })
-	if rep := reports.list()[0]; rep.Parent != *child.Parent || rep.Result.Status != TurnDone || rep.Result.Message != "held result" {
-		t.Fatalf("late report: %+v", rep)
+	wstestutil.Wait(t, "one late lead child mail", func() (bool, string) {
+		mails := reports.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if rep := reports.list()[0]; rep.recipient != child.Parent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "held result" {
+		t.Fatalf("late child mail: %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "held result" {
+		t.Fatalf("late Wait: %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(id), h.state(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("settled child state: rec=%+v st=%+v", rec, st)
 	}
 	h.quiesce(id)
-	lead.do(func() {
-		lead.releaseHeld()
-		lead.releaseHeld()
-		if lead.heldRes != nil || lead.settled.n != 1 || lead.settled.Message != "held lead result" {
-			t.Error("lead result released twice")
-		}
-	})
-	if len(reports.list()) != 1 || h.record(parent.ReplyID).HeldTurn == nil {
-		t.Fatal("late child completion duplicated a report or rewrote the lead")
+	if len(reports.list()) != 1 || h.record(parent.ReplyID).LastTurn == nil || h.record(parent.ReplyID).LastTurn.Result.Status != TurnDone {
+		t.Fatal("late child completion duplicated mail or rewrote the lead stamp")
 	}
 }
 
@@ -642,9 +652,20 @@ func TestHeldWorkerRejoinStartFailureAllowsRestart(t *testing.T) {
 	h.runner.Close()
 	h.holders.restart()
 	h.startAt("http://127.0.0.1:1")
-	eventually(t, "the failed rejoin settled the open turn", func() bool { return len(got.list()) == 1 })
-	if result := got.list()[0].Result; result.Status != TurnFailed || !strings.Contains(result.Error+result.Message, "executable file not found") {
-		t.Fatalf("failed rejoin result: %+v", result)
+	wstestutil.Wait(t, "the failed rejoin settled the open turn", func() (bool, string) {
+		mails := got.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if mail := got.list()[0]; mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": ") || !strings.Contains(mail.env.Content, "executable file not found") {
+		t.Fatalf("failed rejoin child mail: %+v", mail)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed || !strings.Contains(res.Error+res.Message, "executable file not found") {
+		t.Fatalf("failed rejoin Wait: %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(id), h.state(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || st.Holding {
+		t.Fatalf("failed rejoin settled state: rec=%+v st=%+v", rec, st)
 	}
 	c := h.runner.conv(id)
 	var replaying, turn bool
@@ -655,12 +676,15 @@ func TestHeldWorkerRejoinStartFailureAllowsRestart(t *testing.T) {
 
 	fail.Store(false)
 	h.send(id, "again")
-	eventually(t, "a new holder for the restarted worker", func() bool {
+	wstestutil.Wait(t, "a new holder for the restarted worker", func() (bool, string) {
 		rec := h.record(id)
-		return rec.HolderID != "" && rec.HolderID != holder
+		return rec.HolderID != "" && rec.HolderID != holder, fmt.Sprintf("holder=%q", rec.HolderID)
 	})
 	next := h.holder(id)
-	eventually(t, "the restarted worker's prompt", func() bool { return len(agyPromptIDs(h, next)) == 1 })
+	wstestutil.Wait(t, "the restarted worker's prompt", func() (bool, string) {
+		n := len(agyPromptIDs(h, next))
+		return n == 1, fmt.Sprintf("prompts=%d", n)
+	})
 }
 
 // A held agy worker restored mid internal compaction prompt with a steered
@@ -682,7 +706,11 @@ func heldWorkerRejoinFailureClears(t *testing.T, steered bool) {
 	h.opts.Backends[BackendAgy] = reg
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	completeRecoveryWorker(t, h, BackendAgy, holder)
-	eventually(t, "the first turn settled", func() bool { return len(got.list()) == 1 && !h.record(id).TurnOpen })
+	wstestutil.Wait(t, "the first turn settled", func() (bool, string) {
+		mails := got.list()
+		open := h.record(id).TurnOpen
+		return len(mails) == 1 && !open, fmt.Sprintf("mails=%d open=%v", len(mails), open)
+	})
 
 	fail.Store(true)
 	// A crash leaves the idle worker held, so the next daemon rejoins it.
@@ -706,23 +734,23 @@ func heldWorkerRejoinFailureClears(t *testing.T, steered bool) {
 	h.holders.restart()
 	h.startAt("http://127.0.0.1:1")
 	c := h.runner.conv(id)
-	eventually(t, "the failed rejoin ended the recovery", func() bool {
+	wstestutil.Wait(t, "the failed rejoin ended the recovery", func() (bool, string) {
 		var failed bool
 		// The requeued steered report may already have tried a start that
 		// failed the same way, so lastErr is either failure.
 		c.do(func() { failed = !c.replaying && !c.turn && c.proc == nil && c.lastErr != "" && len(c.steered) == 0 })
-		return failed
+		return failed, fmt.Sprintf("failed=%v", failed)
 	})
 
 	fail.Store(false)
 	h.send(id, "again")
-	eventually(t, "a new holder for the restarted worker", func() bool {
+	wstestutil.Wait(t, "a new holder for the restarted worker", func() (bool, string) {
 		r := h.record(id)
-		return r.HolderID != "" && r.HolderID != holder
+		return r.HolderID != "" && r.HolderID != holder, fmt.Sprintf("holder=%q", r.HolderID)
 	})
 	next := h.holder(id)
 	completed := 0
-	eventually(t, "the steered report and the new message settled", func() bool {
+	wstestutil.Wait(t, "the steered report and the new message settled", func() (bool, string) {
 		prompts := agyPromptIDs(h, next)
 		for ; completed < len(prompts); completed++ {
 			h.holders.out(next,
@@ -731,12 +759,24 @@ func heldWorkerRejoinFailureClears(t *testing.T, steered bool) {
 		}
 		inputs := strings.Join(h.holders.inputs(next, ""), "\n")
 		if steered && !strings.Contains(inputs, "steered report") || !strings.Contains(inputs, "again") {
-			return false
+			return false, fmt.Sprintf("inputs=%q", inputs)
 		}
 		last := got.list()
-		return len(last) >= 2 && last[len(last)-1].Result.Status == TurnDone &&
-			strings.Contains(last[len(last)-1].Result.Message, "after rejoin") && !h.record(id).TurnOpen
+		r := h.record(id)
+		st := h.state(id)
+		if len(last) < 2 || r.TurnOpen || st.Holding {
+			return false, fmt.Sprintf("mails=%d open=%v holding=%v", len(last), r.TurnOpen, st.Holding)
+		}
+		tail := last[len(last)-1]
+		return tail.recipient == leadParent.ReplyID && tail.env.From == "" && tail.env.ReplyTo == wsmailbox.ReplyIDPrefix+id &&
+				strings.Contains(tail.env.Content, "after rejoin") && r.LastTurn != nil && r.LastTurn.Result.Status == TurnDone,
+			fmt.Sprintf("tail=%+v rec=%+v", tail, r)
 	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || !strings.Contains(res.Message, "after rejoin") {
+		t.Fatalf("post-rejoin Wait: %+v, err=%v", res, err)
+	}
 }
 
 // TestWorkerMCPTokenWaitsForStartupRejoin: a graceful replace serves the MCP
