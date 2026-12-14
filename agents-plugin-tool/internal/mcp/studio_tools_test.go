@@ -392,6 +392,8 @@ func TestRigStudioConnectionBindingAndSymlinkEscapes(t *testing.T) {
 }
 
 func TestStudioInspectTextIncludesCompleteAwareness(t *testing.T) {
+	t.Parallel()
+
 	raw := `{"selection":{"selected_at_s":1.25,"selected_bone":"leftHand","selected_prop":"laptop","selected_key_id":"key-7","camera":{"preset":"face","position":[1,2,3],"target":[0,1,0]},"locked_keyframes":[],"draft_pose":{"dirty":true,"auto_key":false,"draft_at_s":1.25,"deltas":[]}},"last_capture":{"capture_id":"capture-1","filename":"0123456789abcdef-1.png","attachment_path":"/attachments/0123456789abcdef-1.png","attachment_url":"/s/studio/attachment/0123456789abcdef-1.png","captured_at":"2026-12-05T10:00:00Z","clip_key":"wave","playhead_s":1.25,"context_rev":42,"hide_props":true,"focus_source":"selected_bone"}}`
 	var fixture map[string]any
 	if err := json.Unmarshal([]byte(raw), &fixture); err != nil {
@@ -433,6 +435,8 @@ func TestStudioInspectTextIncludesCompleteAwareness(t *testing.T) {
 }
 
 func TestStudioCaptureOptionParsing(t *testing.T) {
+	t.Parallel()
+
 	for _, hide := range []bool{false, true} {
 		opts, err := parseStudioCaptureOptions(map[string]any{"hide_props": hide})
 		if err != nil || opts.HideProps != hide {

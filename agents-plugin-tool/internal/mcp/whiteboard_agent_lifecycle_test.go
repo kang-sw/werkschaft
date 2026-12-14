@@ -98,6 +98,8 @@ func TestWhiteboardAgentLifecycleRoutingReplayAndQueueDrain(t *testing.T) {
 // A server may observe workers for live rows without owning any whiteboards.
 // This is the exact transition path that crashed the daemon's catalog server.
 func TestWhiteboardWorkerTransitionWithoutBoardOwner(t *testing.T) {
+	t.Parallel()
+
 	host := newFakePiAgents()
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Env: []string{}, Agents: host})
 	defer s.Close()

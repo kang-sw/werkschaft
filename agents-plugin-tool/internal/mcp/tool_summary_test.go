@@ -55,6 +55,8 @@ func TestPrecheckHarvestsAndStripsHiddenSummaries(t *testing.T) {
 }
 
 func TestHarvestLeavesDeclaredSummaryArgumentsAlone(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range wslive.ToolSummaryKeys {
 		// A hypothetical tool genuinely owns this property: the hidden
 		// convention must not consume it or relax its handler's validation.

@@ -34,6 +34,8 @@ func nudgeCacheFixture(t *testing.T) (*WhiteboardNudges, nudgeTarget, string) {
 }
 
 func TestWhiteboardNudgeCacheMetadataAndAuthority(t *testing.T) {
+	t.Parallel()
+
 	n, target, path := nudgeCacheFixture(t)
 	var reads, stats int
 	n.read = func(p string, value func() any) ([]byte, any, error) { reads++; return readRecordFile(p, value) }
@@ -121,6 +123,8 @@ func TestWhiteboardNudgeCacheMetadataAndAuthority(t *testing.T) {
 func nilMap() map[nudgeTarget]time.Time { return map[nudgeTarget]time.Time{} }
 
 func TestWhiteboardNudgeCacheFallbackErrorsAndRaces(t *testing.T) {
+	t.Parallel()
+
 	n, target, path := nudgeCacheFixture(t)
 	want := map[nudgeTarget]time.Time{target: {}}
 	check := func(label string, expected map[nudgeTarget]time.Time) {
@@ -202,6 +206,8 @@ func TestWhiteboardNudgeCacheFallbackErrorsAndRaces(t *testing.T) {
 }
 
 func TestWhiteboardNudgeCacheCollisionIntroducedAndRemoved(t *testing.T) {
+	t.Parallel()
+
 	// Exercise the association gate with a synthetic colliding association:
 	// finding a real four-word hash collision is not a deterministic fixture.
 	target := nudgeTarget{"collision-lead", t.TempDir()}
@@ -216,6 +222,8 @@ func TestWhiteboardNudgeCacheCollisionIntroducedAndRemoved(t *testing.T) {
 }
 
 func TestWhiteboardNudgeCacheScopeRootAndParentChanges(t *testing.T) {
+	t.Parallel()
+
 	n, target, path := nudgeCacheFixture(t)
 	want := map[nudgeTarget]time.Time{target: {}}
 	if got := n.discover(); !reflect.DeepEqual(got, want) {
@@ -367,6 +375,8 @@ func BenchmarkWhiteboardNudgeDiscovery3500(b *testing.B) {
 }
 
 func TestWhiteboardNudgeCacheSmallWarmReads(t *testing.T) {
+	t.Parallel()
+
 	// The benchmark enforces the representative 3500-key reduction; this
 	// smaller fixture pins the per-key hit without OS file-cache assumptions.
 	n, target, _ := nudgeCacheFixture(t)
@@ -386,6 +396,8 @@ func TestWhiteboardNudgeCacheSmallWarmReads(t *testing.T) {
 // 6,670 key stats. Now a warm pass makes none for such keys, and a cold one
 // only the after-read check's two and one read.
 func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
+	t.Parallel()
+
 	n, target, splitPath := nudgeCacheFixture(t)
 	d := n.dirs()
 	const legacyKeys = 10

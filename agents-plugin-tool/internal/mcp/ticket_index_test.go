@@ -1478,6 +1478,8 @@ func TestAcquireFindsSparseHiddenTicket(t *testing.T) {
 const mcpExitCodeHelperEnv = "WSMCP_TEST_EXIT_CODE"
 
 func TestMCPExitCodeHelper(t *testing.T) {
+	t.Parallel()
+
 	raw := os.Getenv(mcpExitCodeHelperEnv)
 	if raw == "" {
 		return
@@ -1509,6 +1511,8 @@ func mcpExitCodeError(t *testing.T, code int) error {
 }
 
 func TestResolveIndexCallerAndAcquireTrackError(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

@@ -40,6 +40,8 @@ func (h *retiredPiGuardHolder) List() wsholder.Listing {
 }
 
 func TestWorktreeGuardsRefuseLiveRetiredPiHolder(t *testing.T) {
+	t.Parallel()
+
 	t.Run("saved holder ID", func(t *testing.T) { testWorktreeGuardsRefuseLiveRetiredPiHolder(t, true) })
 	t.Run("interrupted startup descriptor", func(t *testing.T) { testWorktreeGuardsRefuseLiveRetiredPiHolder(t, false) })
 }

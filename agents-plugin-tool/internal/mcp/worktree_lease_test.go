@@ -63,6 +63,8 @@ func TestWorktreeAcquireWritesLeaseAndReleaseRemovesIt(t *testing.T) {
 }
 
 func TestReleaseWorktreeToleratesMissingLease(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	// provisionWorktree alone writes no lease: the shape of a worktree acquired
 	// before worktree leases existed.
@@ -117,6 +119,8 @@ func TestWorktreeAcquireFailedLeaseWriteDetaches(t *testing.T) {
 }
 
 func TestWriteWorktreeLeaseOverwritesUnreleasedLease(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	ctx := context.Background()
 	res, err := provisionWorktree(ctx, wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), "")

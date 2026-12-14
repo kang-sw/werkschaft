@@ -122,6 +122,8 @@ func TestTrackerQuerySearchField(t *testing.T) {
 // The status filter takes in-review and dropped, accepts awaiting as the
 // alias of in-review, and open leaves out done and dropped items.
 func TestTrackerQueryStatusFilter(t *testing.T) {
+	t.Parallel()
+
 	for in, want := range map[string]string{"awaiting": "in-review", "in-review": "in-review", "dropped": "dropped", "open": "open"} {
 		q, problems := parseTrackerQuery(map[string]any{"store": "team", "status": in}, nil)
 		if len(problems) > 0 || q.status != want {

@@ -16,6 +16,8 @@ import (
 )
 
 func TestWhiteboardRetirementClosedSet(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	removed := []string{
 		"liveboard/index.html", "liveboard/index.stamp.js",
@@ -60,6 +62,8 @@ func TestWhiteboardRetirementClosedSet(t *testing.T) {
 }
 
 func TestWhiteboardRetirementUnknownLivenessKeepsEmbeds(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	mustWrite(t, dir, "unknown-abcdef.html", "embed")
 	mustWrite(t, dir, "board/index.html", "page")
@@ -196,6 +200,8 @@ func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) 
 // Removal is serialized with board admission: a held folder is skipped, and a
 // board opened while a removal runs waits for it instead of racing it.
 func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	stores := NewWhiteboardStores(filepath.Join(t.TempDir(), "dashboard"), nil)
 	defer stores.Close()
@@ -413,6 +419,8 @@ func hasRetiredWhiteboardHint(text, servedReplyID string) bool {
 }
 
 func TestWhiteboardRetiredHintCheckAllowsStartInServedReplyID(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name          string
 		text          string
@@ -517,6 +525,8 @@ func TestWhiteboardRetirementUsesDaemonLivenessForBothRoots(t *testing.T) {
 }
 
 func TestWhiteboardRetirementDrainOrderingAndDedup(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	entered, barrier := make(chan struct{}), make(chan struct{})
 	var release sync.Once

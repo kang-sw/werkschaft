@@ -34,6 +34,8 @@ func seedReferencedState(t *testing.T, f *whiteboardFixture, state *wswhiteboard
 }
 
 func TestWhiteboardReferencedStringLeavesAndBoundaries(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	// Includes nested answer/reply fields, close results, panel metadata and links.
 	raw := `{"topics":[{"name":"topic.txt","body":"body.txt","recap":"recap.txt","entries":[{"id":"e1","kind":"agent","text":"log.txt","replies":[{"text":"reply.txt"}]},{"id":"e2","kind":"panel","text":"panel.txt","recap":"panel-recap.txt"}]}],"items":[{"id":1,"topic":"topic.txt","title":"title.txt","options":["option.txt"],"answer":"answer.txt","answer_quote":"quote.txt","links":["link.txt"]}],"close_results":{"topic.txt":"closed.txt"}}`
@@ -240,6 +242,8 @@ func TestWhiteboardReferencedScratchpadConfinement(t *testing.T) {
 }
 
 func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range []struct {
 		name, text              string
 		cap, offset, byteOffset int
@@ -356,6 +360,8 @@ func TestWhiteboardReferencedTextHandlerFormatsAndLimits(t *testing.T) {
 }
 
 func TestWhiteboardReferencedCanonicalRootsAndSecretAliases(t *testing.T) {
+	t.Parallel()
+
 	root := wstestutil.CanonicalTempDir(t)
 	mustWrite(t, root, "source.txt", "safe")
 	outside := wstestutil.CanonicalTempDir(t)

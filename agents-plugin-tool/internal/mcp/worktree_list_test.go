@@ -296,6 +296,8 @@ func TestWorktreeListRejectsNonLead(t *testing.T) {
 }
 
 func TestPorcelainPathsParsesRenamesAndCollapsedDirs(t *testing.T) {
+	t.Parallel()
+
 	root, _ := worktreeFixture(t)
 	runGit(t, root, "mv", "f.txt", "with space.txt")
 	if err := os.MkdirAll(filepath.Join(root, "untracked", "deep"), 0o755); err != nil {

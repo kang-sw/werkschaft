@@ -80,6 +80,8 @@ func jsonrpcHasError(t *testing.T, line string) bool {
 }
 
 func TestResolvePoolRoot(t *testing.T) {
+	t.Parallel()
+
 	// Roots must be OS-absolute so the "already absolute" and "make relative
 	// absolute under root" branches behave the same on every platform; a
 	// Unix-style literal like "/main" is not absolute on Windows (no volume),
@@ -112,6 +114,8 @@ func TestResolvePoolRoot(t *testing.T) {
 // that silently drops the sibling-of-repo or $(GitRootDirName) shape is
 // caught here rather than only downstream.
 func TestResolvePoolRootDefaultTemplate(t *testing.T) {
+	t.Parallel()
+
 	if defaultWorktreePoolTemplate != "$(GitRoot)/../.ws-worktrees/$(GitRootDirName)" {
 		t.Fatalf("defaultWorktreePoolTemplate = %q, want the out-of-tree sibling template", defaultWorktreePoolTemplate)
 	}
@@ -133,6 +137,8 @@ func TestResolvePoolRootDefaultTemplate(t *testing.T) {
 // would report /a/bc as under /a/b, which the "sibling prefix" case below
 // catches.
 func TestPathUnder(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, parent, child string
 		want                bool
@@ -154,6 +160,8 @@ func TestPathUnder(t *testing.T) {
 }
 
 func TestProvisionWorktreeCreateNew(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	res, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), "")
 	if err != nil {
@@ -221,6 +229,8 @@ func assertWorktreeFacts(t *testing.T, res worktreeAcquireResult, want map[strin
 }
 
 func TestWorktreeAcquireCheckoutFacts(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name            string
 		existing, reuse bool
@@ -311,6 +321,8 @@ func TestWorktreeAcquireCheckoutFacts(t *testing.T) {
 }
 
 func TestWorktreeAcquireCheckoutFactFailures(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, output, warning string
 		match                 func([]string) bool
@@ -381,6 +393,8 @@ func TestWorktreeAcquireCheckoutFactFailures(t *testing.T) {
 // explicit in-tree worktree_pool override since the builtin default moved
 // out-of-tree.
 func TestProvisionWorktreeInTreeOverrideRegistersExclude(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	if _, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), legacyInTreePoolTemplate); err != nil {
 		t.Fatalf("provision: %v", err)
@@ -400,6 +414,8 @@ func TestProvisionWorktreeInTreeOverrideRegistersExclude(t *testing.T) {
 }
 
 func TestProvisionWorktreeReuseIdle(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	res1, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), "")
 	if err != nil {
@@ -424,6 +440,8 @@ func TestProvisionWorktreeReuseIdle(t *testing.T) {
 }
 
 func TestProvisionWorktreeClassifiesNameRootedCanonicalTarget(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name                   string
 		targetAhead, rootAhead int
@@ -486,6 +504,8 @@ func TestProvisionWorktreeClassifiesNameRootedCanonicalTarget(t *testing.T) {
 // canonical target whose upstream lacks its tip must still be recreated when
 // the encoded merge root holds every target commit.
 func TestProvisionWorktreeRecreatesStaleTargetWithUpstreamBehindTip(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	mergeRoot := strings.TrimSpace(string(runGitOutput(t, root, "branch", "--show-current")))
 	target := "impl/" + mergeRoot + "/upstream-behind"
@@ -525,6 +545,8 @@ func (r failBranchDeleteRunner) RunGit(ctx context.Context, root string, args ..
 // When the retried delete still fails after the stale upstream was unset,
 // the upstream configuration is restored.
 func TestDeleteStaleTargetBranchRestoresUpstreamWhenRetryFails(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	target := "impl/main/restore-upstream"
 	runGit(t, root, "branch", target, base)
@@ -548,6 +570,8 @@ func TestDeleteStaleTargetBranchRestoresUpstreamWhenRetryFails(t *testing.T) {
 }
 
 func TestProvisionWorktreeStaleTargetHeldElsewhereFailsWithoutMutation(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	mergeRoot := strings.TrimSpace(string(runGitOutput(t, root, "branch", "--show-current")))
 	target := "impl/" + mergeRoot + "/held-stale"
@@ -571,6 +595,8 @@ func TestProvisionWorktreeStaleTargetHeldElsewhereFailsWithoutMutation(t *testin
 }
 
 func TestProvisionWorktreeSkipBranchCheckedOut(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	// res1 stays checked out on a branch (not released → not detached), so it is
 	// not reuse-eligible; the next acquire must create a distinct worktree.
@@ -588,6 +614,8 @@ func TestProvisionWorktreeSkipBranchCheckedOut(t *testing.T) {
 }
 
 func TestProvisionWorktreeSkipDirty(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	res1, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), "")
 	if err != nil {
@@ -620,6 +648,8 @@ func (r *worktreeRecordingRunner) RunGit(_ context.Context, _ string, args ...st
 }
 
 func TestWorktreeHygieneLongPaths(t *testing.T) {
+	t.Parallel()
+
 	runner := &worktreeRecordingRunner{}
 	if err := worktreeHygiene(context.Background(), runner, t.TempDir(), []string{"kept/"}); err != nil {
 		t.Fatal(err)
@@ -634,6 +664,8 @@ func TestWorktreeHygieneLongPaths(t *testing.T) {
 }
 
 func TestProvisionWorktreeHygieneResetToBase(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	// Prior run commits a file on alpha, then releases the worktree.
 	res1, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), "")
@@ -673,6 +705,8 @@ func TestProvisionWorktreeHygieneResetToBase(t *testing.T) {
 }
 
 func TestReleaseWorktreeDetaches(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	res, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), "")
 	if err != nil {
@@ -693,6 +727,8 @@ func TestReleaseWorktreeDetaches(t *testing.T) {
 }
 
 func TestReleaseWorktreeRefusesNonPoolTargets(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	// Make the primary worktree dirty so a wrongly-permitted release would be
 	// observable (and destructive).
@@ -715,6 +751,8 @@ func TestReleaseWorktreeRefusesNonPoolTargets(t *testing.T) {
 }
 
 func TestProvisionWorktreePoolResolvesFromLinkedWorktree(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	mainRoot := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "--path-format=absolute", "--show-toplevel")))
 	// A linked worktree OUTSIDE the pool, used as the caller root.
@@ -735,6 +773,8 @@ func TestProvisionWorktreePoolResolvesFromLinkedWorktree(t *testing.T) {
 }
 
 func TestProvisionWorktreeAbsolutePoolOverride(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	pool := filepath.Join(t.TempDir(), "shared-pool")
 	res, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), pool)
@@ -765,6 +805,8 @@ func TestProvisionWorktreeAbsolutePoolOverride(t *testing.T) {
 // only on the empty string is unreachable in production; both cases must
 // trigger the fallback identically.
 func TestProvisionWorktreeDefaultFallsBackWhenParentUnwritable(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		// Windows' read-only attribute does not block creating new entries in
 		// a directory the way POSIX write-permission removal does, so this
@@ -992,6 +1034,8 @@ func sparseWorktreeFixture(t *testing.T) string {
 }
 
 func TestProvisionWorktreeHousekeepingProfile(t *testing.T) {
+	t.Parallel()
+
 	root := sparseWorktreeFixture(t)
 	// target_branch omitted: base (develop) is checked out directly, materializing
 	// only the ai-docs cone.
@@ -1018,6 +1062,8 @@ func TestProvisionWorktreeHousekeepingProfile(t *testing.T) {
 // housekeeping worktree and vice versa; a same-profile reuse with an unchanged
 // definition is not re-provisioned.
 func TestProvisionWorktreeReusePartitionsByProfile(t *testing.T) {
+	t.Parallel()
+
 	root := sparseWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -1079,6 +1125,8 @@ func TestProvisionWorktreeReusePartitionsByProfile(t *testing.T) {
 }
 
 func TestProvisionWorktreeBaseDirectCheckout(t *testing.T) {
+	t.Parallel()
+
 	root := sparseWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -1105,6 +1153,8 @@ func TestProvisionWorktreeBaseDirectCheckout(t *testing.T) {
 }
 
 func TestProvisionWorktreeBaseDirectCheckoutRefusesHeldBranch(t *testing.T) {
+	t.Parallel()
+
 	root := sparseWorktreeFixture(t)
 	// impl/develop/foo is checked out in the primary worktree, so a direct-base
 	// checkout of it must fail loudly rather than steal or duplicate the branch.

@@ -227,6 +227,8 @@ func TestWhiteboardNudgeSharedNegativePokeRechecksOnce(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSharedExpiredDeletionAndUnreadable(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []string{"deleted", "transient", "malformed"} {
 		t.Run(failure, func(t *testing.T) {
 			n, c, target, path, now := sharedNudgeFixture(t)
@@ -295,6 +297,8 @@ func TestWhiteboardNudgeSharedDeliveryInitialCachedFinalFresh(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSharedDiscoveryReplacementQuietAndPrecedence(t *testing.T) {
+	t.Parallel()
+
 	n, c, target, path, _ := sharedNudgeFixture(t)
 	ageNudgeKeyDir(t, n, target.key)
 	n.discover()

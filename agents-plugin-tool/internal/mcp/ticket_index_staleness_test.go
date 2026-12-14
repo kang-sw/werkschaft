@@ -13,6 +13,8 @@ import (
 )
 
 func TestImplBranchStalenessScan(t *testing.T) {
+	t.Parallel()
+
 	ineligible := []*wsdoc.TicketOwnership{nil, {Level: wsdoc.OwnershipUnowned}, {Level: wsdoc.OwnershipRemote, ImplBranch: "remote"}, {Level: wsdoc.OwnershipSelf}, {Level: wsdoc.OwnershipUnknown, ImplBranch: "unknown"}}
 	calls := 0
 	runner := occupiedRootRunner(func(_ context.Context, root string, args ...string) ([]byte, error) {

@@ -414,6 +414,8 @@ func TestServeStdioTodoCheckCheckpointRendering(t *testing.T) {
 }
 
 func TestTodoCheckToolSchemaHasNoFormat(t *testing.T) {
+	t.Parallel()
+
 	var checkTool map[string]any
 	for _, tool := range tools() {
 		if tool["name"] == "todo.check" {
@@ -746,6 +748,8 @@ func sizedBlob(n int) json.RawMessage {
 const agendaNotePrefix = "note: agenda totals "
 
 func TestRenderSessionStateAgendaSizeNoteThreshold(t *testing.T) {
+	t.Parallel()
+
 	below := renderSessionState(sessionRecord{Agenda: map[string]json.RawMessage{
 		"a": sizedBlob(4000),
 		"b": sizedBlob(4191),
@@ -787,6 +791,8 @@ func TestRenderSessionStateAgendaSizeNoteThreshold(t *testing.T) {
 }
 
 func TestRenderSessionStateAgendaSizeNoteCountsResolverBlobs(t *testing.T) {
+	t.Parallel()
+
 	implement := sizedBlob(1582)
 	proceed := sizedBlob(976)
 	other := sizedBlob(8192 - 1582 - 976)

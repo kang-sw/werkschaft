@@ -467,6 +467,8 @@ func TestWhiteboardNudgeSuccessfulUpdatePokesWithoutDashboard(t *testing.T) {
 }
 
 func TestWhiteboardNudgePokeResolvesCreatedCacheParents(t *testing.T) {
+	t.Parallel()
+
 	parent := t.TempDir()
 	real := filepath.Join(parent, "real")
 	if err := os.Mkdir(real, 0700); err != nil {

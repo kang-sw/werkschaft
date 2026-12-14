@@ -38,6 +38,8 @@ func trackerPlan(t *testing.T, commands string) *trackerBatch {
 // clear="start" writes null, and an edit that names only start carries no
 // other field.
 func TestTrackerUpdateStart(t *testing.T) {
+	t.Parallel()
+
 	b := trackerPlan(t, `<tk:item.create kind="task" title="t" start="2026-11-05" due="2026-11-10"/>`+
 		`<tk:item.edit item="$1" start="2026-11-07"/>`+
 		`<tk:item.edit item="$1" clear="start"/>`+
@@ -79,6 +81,8 @@ func TestTrackerUpdateStart(t *testing.T) {
 // writer, a peer, or a rule rooted at a peer; an explicit one is kept and
 // never split (the store refuses an explicit assignee below the writer).
 func TestTrackerUpdateCompletionDefault(t *testing.T) {
+	t.Parallel()
+
 	for attrs, want := range map[string]string{
 		`people="ada"`:                          "assignee",
 		`people="ada ada"`:                      "assignee",
@@ -114,6 +118,8 @@ func TestTrackerUpdateCompletionDefault(t *testing.T) {
 // other completion. Both carry the command, a $N item, and the origin, and
 // every later $N still names its command's event.
 func TestTrackerUpdateSplitsAssignByRelationship(t *testing.T) {
+	t.Parallel()
+
 	b := trackerPlan(t, `<tk:item.create kind="task" title="a"/>`+
 		`<tk:item.assign item="$1" people="raj bo ada cy" origin="agent-auto"/>`+
 		`<tk:item.assign item="$1" people="bo" rules="raj:1 cy:*"/>`+
@@ -165,6 +171,8 @@ func TestTrackerUpdateSplitsAssignByRelationship(t *testing.T) {
 // The org tree is read only for an assign that leaves completion to the
 // writer and names someone else; a failed read refuses the batch.
 func TestTrackerUpdateCompletionDefaultReadsReachOnlyWhenNeeded(t *testing.T) {
+	t.Parallel()
+
 	plan := func(commands string) (int, []string) {
 		calls := 0
 		var problems wsxmlcmd.Problems
@@ -195,6 +203,8 @@ func TestTrackerUpdateCompletionDefaultReadsReachOnlyWhenNeeded(t *testing.T) {
 // tk:item.status takes every status, the store judging which apply, and an
 // assignee naming another member's assignment.
 func TestTrackerUpdateStatusTakesAssigneeAndEveryStatus(t *testing.T) {
+	t.Parallel()
+
 	for _, st := range []string{"idea", "todo", "doing", "blocked", "in-review", "done", "dropped"} {
 		b := trackerPlan(t, `<tk:item.status item="ada.pc-1" status="`+st+`"/>`)
 		if got := b.events[0].payload["status"]; got != st {
@@ -220,6 +230,8 @@ func TestTrackerUpdateStatusTakesAssigneeAndEveryStatus(t *testing.T) {
 // as todo, gets none (the store holds it for its creator), nor does a topic
 // the batch assigns by $N, and every $N still names its command's event.
 func TestTrackerUpdateSelfAssignsCreates(t *testing.T) {
+	t.Parallel()
+
 	b := trackerPlan(t, `<tk:item.create kind="task" title="a"/>`+
 		`<tk:item.create kind="todo" title="b" parent="$1" origin="agent-auto"/>`+
 		`<tk:item.create kind="topic" title="c"/>`+

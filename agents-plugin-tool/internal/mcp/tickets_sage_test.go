@@ -10,6 +10,8 @@ import (
 )
 
 func TestParseSageVerdicts(t *testing.T) {
+	t.Parallel()
+
 	// Happy path: a fully specified verdict with one issue round-trips.
 	got, err := parseSageVerdicts([]any{
 		map[string]any{
@@ -46,6 +48,8 @@ func TestParseSageVerdicts(t *testing.T) {
 }
 
 func TestParseSageVerdictsReviewerField(t *testing.T) {
+	t.Parallel()
+
 	for _, item := range []map[string]any{
 		{"stage": "design", "verdict": "pass"},
 		{"stage": "design", "reviewer": "", "verdict": "pass"},
@@ -69,6 +73,8 @@ func TestParseSageVerdictsReviewerField(t *testing.T) {
 }
 
 func TestFormatSageGateRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	// A combined-mode run (the state a completeness decline lands in: design
 	// still runs). formatSageGate must render only the gate decision — no
 	// commit title, no commit paths, no ws/git.commit call handed to the
@@ -146,6 +152,8 @@ func TestFormatSageGateRoundTrip(t *testing.T) {
 }
 
 func TestFormatSageRecordRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	out := formatSageRecord(wsdoc.SageRecordResult{
 		Verdict:        "block",
 		Posture:        map[string]string{"sage-review-design": "blocked", "sage-review-completeness": "blocked"},
@@ -186,6 +194,8 @@ func TestFormatSageRecordRoundTrip(t *testing.T) {
 
 // The blocked gate result carries no reviewers field.
 func TestFormatSageGateBlockedRecovery(t *testing.T) {
+	t.Parallel()
+
 	out := formatSageGate(wsdoc.SageGateResult{Action: "stop_blocked"})
 	// The gate carries no stage field, so the text must not imply the caller can
 	// read the blocked stage off this result.
@@ -196,6 +206,8 @@ func TestFormatSageGateBlockedRecovery(t *testing.T) {
 
 // A block reports its posture, issue count, and recovery tool.
 func TestFormatSageRecordBlockRecovery(t *testing.T) {
+	t.Parallel()
+
 	out := formatSageRecord(wsdoc.SageRecordResult{
 		Verdict:        "block",
 		Posture:        map[string]string{"sage-review-design": "blocked"},
@@ -210,6 +222,8 @@ func TestFormatSageRecordBlockRecovery(t *testing.T) {
 }
 
 func TestSageBlockedReviewersSelectsBlockedStages(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name         string
 		posture      map[string]string
@@ -240,6 +254,8 @@ func TestSageBlockedReviewersSelectsBlockedStages(t *testing.T) {
 
 // A concern can carry autonomous issues without missing issues.
 func TestFormatSageRecordConcernWithoutMissing(t *testing.T) {
+	t.Parallel()
+
 	out := formatSageRecord(wsdoc.SageRecordResult{
 		Verdict:    "concern",
 		Posture:    map[string]string{"sage-review-design": "completed"},
@@ -254,6 +270,8 @@ func TestFormatSageRecordConcernWithoutMissing(t *testing.T) {
 // `resolution` field. Both reviewer playbooks emit autonomous/missing, but until
 // now nothing routed on it and the caller improvised.
 func TestFormatSageRecordIssueRouting(t *testing.T) {
+	t.Parallel()
+
 	both := formatSageRecord(wsdoc.SageRecordResult{
 		Verdict:    "concern",
 		Posture:    map[string]string{"sage-review-design": "completed"},
@@ -287,6 +305,8 @@ func TestFormatSageRecordIssueRouting(t *testing.T) {
 
 // Autonomous issues name the stamp tool; a clean pass does not.
 func TestFormatSageRecordAutonomousOrdersRestamp(t *testing.T) {
+	t.Parallel()
+
 	const restamp = "ws/tickets.sage_stamp"
 
 	for name, result := range map[string]wsdoc.SageRecordResult{
@@ -330,6 +350,8 @@ func TestFormatSageRecordAutonomousOrdersRestamp(t *testing.T) {
 
 // Block outputs retain their posture fields and name the stamp tool.
 func TestFormatSageRecordBlockOrdersDeltaReview(t *testing.T) {
+	t.Parallel()
+
 	design := map[string]string{"sage-review-design": "blocked"}
 	combined := map[string]string{"sage-review-design": "blocked", "sage-review-completeness": "blocked"}
 

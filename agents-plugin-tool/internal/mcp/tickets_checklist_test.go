@@ -8,6 +8,8 @@ import (
 )
 
 func TestTicketChecklist(t *testing.T) {
+	t.Parallel()
+
 	accepted := []string{"feat", "bug", "refactor", "chore", "research", "epic"}
 	phases := []string{"content", "intent"}
 

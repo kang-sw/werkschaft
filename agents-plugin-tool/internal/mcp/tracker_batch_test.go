@@ -50,6 +50,8 @@ func TestTrackerUpdateIsAllOrNothing(t *testing.T) {
 }
 
 func TestParseTrackerID(t *testing.T) {
+	t.Parallel()
+
 	for in, want := range map[string]string{
 		"maya.pc-5":       "maya.pc#5",
 		"maya.pc#5":       "maya.pc#5",

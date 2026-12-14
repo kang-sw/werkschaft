@@ -448,6 +448,8 @@ func TestWhiteboardExploreForwarderRefused(t *testing.T) {
 }
 
 func TestWhiteboardExploreResultShapes(t *testing.T) {
+	t.Parallel()
+
 	for i, result := range []whiteboardExploreResult{
 		{Status: "completed", AgentID: "id:fixture", Report: ""},
 		{Status: "async", AgentID: "id:fixture", Note: whiteboardExploreAsyncNote},

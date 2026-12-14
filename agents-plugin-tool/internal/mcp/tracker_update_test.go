@@ -168,6 +168,8 @@ func TestTrackerSyncCommandPushesAndQueryFetches(t *testing.T) {
 // A wiki sync warning carries git's error text, which can name the remote
 // with its credentials; the sync report must not echo them.
 func TestTrackerSyncReportRedactsWarningCredentials(t *testing.T) {
+	t.Parallel()
+
 	rep := wsledger.SyncReport{Warnings: []wsledger.Warning{{
 		Ref:    "refs/ws/wiki/docs",
 		Kind:   wsledger.WarnWikiSyncFailed,

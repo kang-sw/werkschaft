@@ -15,6 +15,8 @@ import (
 )
 
 func TestWhiteboardReferencedCompleteCandidates(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join(t.TempDir(), "lead worktree")
 	for _, name := range []string{"docs/design notes.md", "docs/design(v2).md", "docs/design (v2) notes.md"} {
 		for _, spelling := range []string{name, filepath.Join(root, filepath.FromSlash(name))} {
@@ -76,6 +78,8 @@ func TestWhiteboardReferencedSpacedCitationsHandler(t *testing.T) {
 // Populate every exported string-bearing field from the actual struct shape.
 // A new field omitted by the typed walk fails without updating a field list.
 func TestWhiteboardReferencedEveryStringField(t *testing.T) {
+	t.Parallel()
+
 	var state wswhiteboard.State
 	var names []string
 	rawType := reflect.TypeOf(json.RawMessage{})
@@ -193,6 +197,8 @@ func (r *referencedCountingReader) Read(p []byte) (int, error) {
 }
 
 func TestWhiteboardReferencedPageReadBound(t *testing.T) {
+	t.Parallel()
+
 	for _, text := range []string{
 		strings.Repeat("x", 8<<20),
 		strings.Repeat("short line\n", (8<<20)/11),
@@ -222,6 +228,8 @@ func TestWhiteboardReferencedPageReadBound(t *testing.T) {
 }
 
 func TestWhiteboardReferencedValidatesOnlyConsumedText(t *testing.T) {
+	t.Parallel()
+
 	for _, tail := range []string{string([]byte{0xff}), "\x00"} {
 		text := strings.Repeat("a", 17000) + tail
 		first, err := readBoardReferencedText(strings.NewReader(text), "deferred.bin", 0, 0, 10, boardReferencedMaxLines)

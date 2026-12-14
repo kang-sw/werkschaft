@@ -72,6 +72,8 @@ func TestPreferDiagramScopesAndRendering(t *testing.T) {
 }
 
 func TestPreferDiagramCustomRules(t *testing.T) {
+	t.Parallel()
+
 	for _, example := range []string{
 		"```text\n## Rules\nexample\n```\n",
 		"~~~text\n## Rules\nexample\n~~~\n",

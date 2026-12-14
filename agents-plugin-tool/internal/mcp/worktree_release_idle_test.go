@@ -104,6 +104,8 @@ func TestWorktreeReleaseSubleadIdleCapability(t *testing.T) {
 }
 
 func TestWorktreeReleaseOldDaemonIgnoresIdleClose(t *testing.T) {
+	t.Parallel()
+
 	for _, ack := range []string{"omitted", "false"} {
 		t.Run(ack, func(t *testing.T) {
 			target := t.TempDir()

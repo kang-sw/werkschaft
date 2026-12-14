@@ -15,6 +15,8 @@ import (
 )
 
 func TestPokedIdentityCollisionSuppressesBothTargets(t *testing.T) {
+	t.Parallel()
+
 	known := map[string]nudgeKeyIdentity{
 		"old": {Scope: string(roleLead)},
 		"new": {Scope: string(roleLead)},

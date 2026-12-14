@@ -51,10 +51,14 @@ func assertCompactSchema(t *testing.T, tool map[string]any, label string) {
 }
 
 func TestCompactZeroArgSchemaParity(t *testing.T) {
+	t.Parallel()
+
 	assertCompactSchema(t, compactTool(), "compactTool")
 }
 
 func TestGeneratedToolsMutationIsolation(t *testing.T) {
+	t.Parallel()
+
 	baseline, err := json.Marshal(tools())
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +142,8 @@ func TestGeneratedToolsMutationIsolation(t *testing.T) {
 }
 
 func TestToolsGeneratedFreshness(t *testing.T) {
+	t.Parallel()
+
 	generated, err := toolgen.GenerateDir("toolsot")
 	if err != nil {
 		t.Fatal(err)
@@ -309,6 +315,8 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 }
 
 func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range tools() {
 		detail, ok := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
 		if !ok {
@@ -453,6 +461,8 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 }
 
 func TestRenderBriefCatalogCatalogReturn(t *testing.T) {
+	t.Parallel()
+
 	entries := map[string]ToolCatalogEntry{
 		"fixture.tagged": {
 			Name:          "fixture.tagged",
@@ -543,6 +553,8 @@ func TestRenderBriefCatalogCatalogReturn(t *testing.T) {
 }
 
 func TestToolCatalogCatalogReturnTypeScriptSyntax(t *testing.T) {
+	t.Parallel()
+
 	tsc, err := exec.LookPath("tsc")
 	if err != nil {
 		t.Skip("local tsc is unavailable")
@@ -620,6 +632,8 @@ void picked;
 }
 
 func TestToolCatalogJSONReturnContracts(t *testing.T) {
+	t.Parallel()
+
 	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.list_user_commands session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction")
 	for _, name := range structured {
 		entry, ok := ToolCatalogMetadata(name)
@@ -638,6 +652,8 @@ func TestToolCatalogJSONReturnContracts(t *testing.T) {
 // An optional local compiler validates both the authoring vocabulary and the
 // actual injected declarations, including keyword properties such as memo.delete.
 func TestToolCatalogTypeScriptSyntax(t *testing.T) {
+	t.Parallel()
+
 	tsc, err := exec.LookPath("tsc")
 	if err != nil {
 		t.Skip("local tsc is unavailable")
@@ -663,6 +679,8 @@ func TestToolCatalogTypeScriptSyntax(t *testing.T) {
 }
 
 func TestToolCatalogPreservesRootAdditionalProperties(t *testing.T) {
+	t.Parallel()
+
 	routeTool, ok := generatedToolDefByName("route.resolve_implement")
 	if !ok {
 		t.Fatal("missing route.resolve_implement")
@@ -708,6 +726,8 @@ func TestToolCatalogPreservesRootAdditionalProperties(t *testing.T) {
 }
 
 func TestStudioCaptureStaysOutOfRuntimeInventory(t *testing.T) {
+	t.Parallel()
+
 	data, err := os.ReadFile("../../../agents-plugin-wsflow/runtime.json")
 	if err != nil {
 		t.Fatal(err)
@@ -718,6 +738,8 @@ func TestStudioCaptureStaysOutOfRuntimeInventory(t *testing.T) {
 }
 
 func TestTicketsQueryCatalogSignature(t *testing.T) {
+	t.Parallel()
+
 	meta, ok := ToolCatalogMetadata("tickets.query")
 	if !ok || meta.ReturnType != "Record<string, unknown>[] | Record<string, unknown>" {
 		t.Fatalf("ticket discovery/point signature: %+v", meta)
@@ -735,6 +757,8 @@ func TestTicketsQueryCatalogSignature(t *testing.T) {
 }
 
 func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
+	t.Parallel()
+
 	tool := compactTool()
 	desc, _ := tool["description"].(string)
 	meta, ok := ToolCatalogMetadata("compact")

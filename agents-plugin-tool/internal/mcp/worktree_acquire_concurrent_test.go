@@ -67,6 +67,8 @@ func acquireFileWait(ctx context.Context, path string) error {
 }
 
 func TestWorktreeAcquireProcessHelper(t *testing.T) {
+	t.Parallel()
+
 	path := os.Getenv("WS_TEST_ACQUIRE_SPEC")
 	if path == "" {
 		return
@@ -208,6 +210,8 @@ func assertAcquiredLease(t *testing.T, s *Server, acq worktreeAcquireResult, bra
 }
 
 func TestWorktreeAcquireConcurrentProcesses(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

@@ -234,6 +234,8 @@ func TestWorktreeRemoveDispatch(t *testing.T) {
 // TestReleaseRecordsPreservedBytes: release measures the preserved ignored
 // artifacts into the marker.
 func TestReleaseRecordsPreservedBytes(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -258,6 +260,8 @@ func TestReleaseRecordsPreservedBytes(t *testing.T) {
 // worktree and a detached one over the preserved-size limit, honors both
 // thresholds, and runs at most once a day per pool.
 func TestPoolNudgeThrottleAndThresholds(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -453,6 +457,8 @@ func TestRemoveWorktreeOccupancyPreflight(t *testing.T) {
 }
 
 func TestOccupyingChildren(t *testing.T) {
+	t.Parallel()
+
 	children := []wsagent.BoundWorktreeChild{
 		{Address: "a"},
 		{Address: "b", BoundBeforeRelease: true},

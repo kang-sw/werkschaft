@@ -10,6 +10,8 @@ import (
 )
 
 func TestTicketQueryProjectionAllowlist(t *testing.T) {
+	t.Parallel()
+
 	typ := reflect.TypeOf(wsdoc.TicketInfo{})
 	keys := map[string]bool{}
 	for i := 0; i < typ.NumField(); i++ {

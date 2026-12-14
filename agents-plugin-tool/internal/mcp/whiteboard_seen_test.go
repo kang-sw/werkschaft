@@ -255,6 +255,8 @@ func TestWhiteboardStaleAsksLoadResetsVisibility(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksPlainTitle(t *testing.T) {
+	t.Parallel()
+
 	tracker := NewWhiteboardSeen(nil)
 	asks := []wswhiteboard.TopicOpenAsks{{Topic: "topic-stem", Items: []wswhiteboard.OpenAsk{{ID: 1, Title: "<b>First</b><br> ask"}}}}
 	text := tracker.remind("plain-title", asks)

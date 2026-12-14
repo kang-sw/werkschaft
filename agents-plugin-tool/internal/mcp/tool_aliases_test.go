@@ -35,6 +35,8 @@ func canonicalToolNames() []string {
 // otherwise), and maps each back to its canonical name; a canonical name
 // passes the reverse map unchanged.
 func TestToolAliasTableRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	names := canonicalToolNames()
 	table, err := buildToolAliasTable(wsagent.ToolNameSchemeSanitize, names)
 	if err != nil {
@@ -64,6 +66,8 @@ func TestToolAliasTableRoundTrip(t *testing.T) {
 // TestToolAliasTableIdentity: the empty scheme builds no table, and a nil
 // table leaves every name as it is.
 func TestToolAliasTableIdentity(t *testing.T) {
+	t.Parallel()
+
 	table, err := buildToolAliasTable("", canonicalToolNames())
 	if err != nil || table != nil {
 		t.Fatalf("identity scheme: table %v, err %v", table, err)
@@ -77,6 +81,8 @@ func TestToolAliasTableIdentity(t *testing.T) {
 // alias that is another tool's canonical name, and an unknown scheme are
 // refused when the table is built.
 func TestToolAliasTableRefusesCollisions(t *testing.T) {
+	t.Parallel()
+
 	for name, names := range map[string][]string{
 		"shared alias":          {"a.b", "a_b"},
 		"shared alias reversed": {"a_b", "a.b"},
@@ -456,6 +462,8 @@ func TestAgyWorkerConnectionSeesAliases(t *testing.T) {
 // to the Pi bridge's spelling, the empty scheme is the identity, and an
 // unknown scheme is not silently identity.
 func TestRegistrationToolNameSchemes(t *testing.T) {
+	t.Parallel()
+
 	if name, ok := wsagent.ApplyToolNameScheme(wsagent.ToolNameSchemeSanitize, "tickets.sage_stamp"); !ok || name != "tickets_sage_stamp" {
 		t.Fatalf("sanitize: %q %v", name, ok)
 	}

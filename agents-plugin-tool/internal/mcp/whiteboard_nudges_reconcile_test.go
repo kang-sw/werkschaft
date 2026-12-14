@@ -14,6 +14,8 @@ import (
 )
 
 func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
+	t.Parallel()
+
 	n := NewWhiteboardNudges(filepath.Join(t.TempDir(), "dashboard"), nil, io.Discard)
 	defer n.Close()
 	target := nudgeTarget{"absent-memory-lead", t.TempDir()}
@@ -77,6 +79,8 @@ func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
 }
 
 func TestWhiteboardNudgeProbeErrorRemainsUnknown(t *testing.T) {
+	t.Parallel()
+
 	n := NewWhiteboardNudges(filepath.Join(t.TempDir(), "dashboard"), nil, io.Discard)
 	defer n.Close()
 	if err := n.stores.Close(); err != nil {

@@ -118,6 +118,8 @@ func TestWhiteboardTicketPanel(t *testing.T) {
 // stem's date prefix, newest first, ties by stem name descending, never by
 // listing order.
 func TestWhiteboardLatestTodoTicketsFollowsStemDate(t *testing.T) {
+	t.Parallel()
+
 	var in []wsdoc.TicketInfo
 	for _, stem := range []string{"261003-feat-c", "260101-feat-zzz", "261105-bug-a", "261105-feat-b", "261002-feat-z"} {
 		in = append(in, wsdoc.TicketInfo{Stem: stem})

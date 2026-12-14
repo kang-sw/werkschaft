@@ -762,6 +762,8 @@ C</tk:item.edit></tk:store>`, []trackerWantEvent{
 // base takes the body revision's event IDs in either form, written as the
 // stored ids, and only beside a body; it changes nothing alone.
 func TestTrackerUpdateItemEditBase(t *testing.T) {
+	t.Parallel()
+
 	b := trackerPlan(t, `<tk:item.edit item="ada.pc-1" base="maya.pc#5 ada.pc-3">new</tk:item.edit>`+
 		`<tk:item.edit item="ada.pc-1" clear="body" base="ada.pc-3"/>`)
 	if got := b.events[0].payload["base"]; !reflect.DeepEqual(got, []string{"maya.pc#5", "ada.pc#3"}) {

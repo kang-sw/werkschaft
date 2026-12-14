@@ -44,6 +44,8 @@ func assigneeAwareRoot(t *testing.T, root string, flagOn bool) (*Server, string)
 }
 
 func TestResolveSetAssignee(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		raw     any

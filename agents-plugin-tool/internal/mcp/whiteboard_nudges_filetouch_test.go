@@ -131,6 +131,8 @@ func editNudgeKeyInPlace(t *testing.T, n *WhiteboardNudges, key, path string) {
 // The listing stamp cannot see an in-place edit that leaves the directory
 // alone (no in-tree writer does this): a pass re-checks it once the bound lapses.
 func TestWhiteboardNudgeListedStampBoundedInPlaceEdit(t *testing.T) {
+	t.Parallel()
+
 	n, target, path := nudgeCacheFixture(t)
 	ageNudgeKeyDir(t, n, target.key)
 	want := map[nudgeTarget]time.Time{target: {}}
@@ -152,6 +154,8 @@ func TestWhiteboardNudgeListedStampBoundedInPlaceEdit(t *testing.T) {
 
 // A poke always stats the key file, so it sees an in-place edit at once.
 func TestWhiteboardNudgePokeStatsPastListedStamp(t *testing.T) {
+	t.Parallel()
+
 	n, target, path := nudgeCacheFixture(t)
 	ageNudgeKeyDir(t, n, target.key)
 	n.discover()

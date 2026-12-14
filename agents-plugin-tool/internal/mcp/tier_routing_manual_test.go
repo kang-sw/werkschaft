@@ -257,6 +257,8 @@ func TestConfigTuneTierRoutingExposeAndGuidance(t *testing.T) {
 }
 
 func TestTierRoutingManualFormatting(t *testing.T) {
+	t.Parallel()
+
 	body := "# M\n\n### Choosing a tier\n\nPick one.\n\n### Next\n\nrest\n"
 	got := injectAtSectionEnd(body, tierRoutingManualHeading, "BLOCK")
 	if want := "# M\n\n### Choosing a tier\n\nPick one.\n\nBLOCK\n\n### Next\n\nrest\n"; got != want {

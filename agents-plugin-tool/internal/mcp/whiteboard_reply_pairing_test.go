@@ -106,6 +106,8 @@ func TestWhiteboardReplyPairingCarrierScrubsAuthoredSelector(t *testing.T) {
 }
 
 func TestWhiteboardReplyPairingQuickCard(t *testing.T) {
+	t.Parallel()
+
 	if !strings.Contains(whiteboardXMLQuickCard, `<wb:reply about?="..." panel?="name|pN">`) {
 		t.Fatal("reply attribute quick-card stale")
 	}

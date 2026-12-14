@@ -322,6 +322,8 @@ func TestRemoveWorktreeRefusesLockedWorktree(t *testing.T) {
 // older than the grace period in both trash directories, skips younger ones
 // (a remove's rollback window), and repeats at most once per interval.
 func TestPoolTrashSweep(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	runner := wsgit.ExecRunner{}
 	pool := resolvePoolRoot("", root)
@@ -388,6 +390,8 @@ func TestPoolTrashSweep(t *testing.T) {
 }
 
 func TestTrashEntryTime(t *testing.T) {
+	t.Parallel()
+
 	at := time.Date(2026, 11, 26, 4, 5, 6, 0, time.UTC)
 	name, err := newTrashName("a.b-c", at)
 	if err != nil {

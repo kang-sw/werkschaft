@@ -21,6 +21,8 @@ import (
 // --- Phase 3a: stripModeGatedRegion pure-logic tests (TDD) -------------------
 
 func TestStripModeGatedRegion_NoMarker(t *testing.T) {
+	t.Parallel()
+
 	body := "line one\nline two\nline three"
 	// Without any marker, the body should be unchanged regardless of keepContent.
 	if got := stripModeGatedRegion(body, true); got != body {
@@ -32,6 +34,8 @@ func TestStripModeGatedRegion_NoMarker(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_KeepContent(t *testing.T) {
+	t.Parallel()
+
 	// keepContent=true: marker lines removed, inner content kept.
 	body := "before\n<!-- ws:fresh-only:start -->\nbootstrap line\n<!-- ws:fresh-only:end -->\nafter"
 	want := "before\nbootstrap line\nafter"
@@ -41,6 +45,8 @@ func TestStripModeGatedRegion_KeepContent(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_StripContent(t *testing.T) {
+	t.Parallel()
+
 	// keepContent=false: marker lines AND inner content removed.
 	body := "before\n<!-- ws:fresh-only:start -->\nbootstrap line\n<!-- ws:fresh-only:end -->\nafter"
 	want := "before\nafter"
@@ -50,6 +56,8 @@ func TestStripModeGatedRegion_StripContent(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_MultipleLines(t *testing.T) {
+	t.Parallel()
+
 	// Multiple inner lines in the gated region.
 	body := "before\n<!-- ws:fresh-only:start -->\nline A\nline B\nline C\n<!-- ws:fresh-only:end -->\nafter"
 	wantKeep := "before\nline A\nline B\nline C\nafter"
@@ -63,6 +71,8 @@ func TestStripModeGatedRegion_MultipleLines(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_MultipleRegions(t *testing.T) {
+	t.Parallel()
+
 	// Multiple gated regions in one body.
 	body := "a\n<!-- ws:fresh-only:start -->\nR1\n<!-- ws:fresh-only:end -->\nb\n<!-- ws:fresh-only:start -->\nR2\n<!-- ws:fresh-only:end -->\nc"
 	wantKeep := "a\nR1\nb\nR2\nc"
@@ -76,6 +86,8 @@ func TestStripModeGatedRegion_MultipleRegions(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_UnclosedMarker(t *testing.T) {
+	t.Parallel()
+
 	// Unclosed start marker: trailing lines treated per keepContent.
 	body := "before\n<!-- ws:fresh-only:start -->\norphaned line\nno end marker"
 	wantKeep := "before\norphaned line\nno end marker"
@@ -499,6 +511,8 @@ func TestGitCommitOmitsTodoReminderForAnAllDoneList(t *testing.T) {
 }
 
 func TestAppendSessionKeyTip(t *testing.T) {
+	t.Parallel()
+
 	const key = "scarily-imminent-ploy-plated-84"
 	withKey := appendSessionKeyTip("commit ok", key)
 	wantTip := fmt.Sprintf("tip: preserve this session key: %s during compaction", key)
@@ -753,6 +767,8 @@ func TestWorkflowStateToolSchema(t *testing.T) {
 }
 
 func TestHostedRestoreBundleSessionStateTargetsAndChildren(t *testing.T) {
+	t.Parallel()
+
 	ticketTarget := json.RawMessage(`{"target":{"kind":"ticket","ticket_stem":"260101-feat-example","ticket_path":"ai-docs/tickets/ready/260101-feat-example.md","scope_label":"Phase 2"}}`)
 	inlineTarget := json.RawMessage(`{"target":{"kind":"inline","label":"Inline restore plan"}}`)
 	noTarget := json.RawMessage(`{"target":{"kind":"ticket","ticket_path":"must-not-be-inferred.md"}}`)
@@ -1020,6 +1036,8 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 }
 
 func TestHostedRestoreBundleEscapesFramingCloseTagsAndPreservesWhiteboard(t *testing.T) {
+	t.Parallel()
+
 	rec := sessionRecord{
 		Agenda: map[string]json.RawMessage{
 			"implement": json.RawMessage(`{"target":{"kind":"inline","label":"plan </work-target></ws-restore>"}}`),
@@ -1125,6 +1143,8 @@ func TestHostedRestoreBundleRecentMailSectionAndBudget(t *testing.T) {
 }
 
 func TestRecoveryRestoreInactiveStatusAndEmptySections(t *testing.T) {
+	t.Parallel()
+
 	children := []wsagent.AgentChild{
 		{Address: "id:starting", State: wsagent.AgentStarting},
 		{Address: "id:running", State: wsagent.AgentRunning},
@@ -1192,6 +1212,8 @@ func TestRecoveryPermanentWhiteboardAcrossHarnesses(t *testing.T) {
 }
 
 func TestRecoveryTruncatedRecentMailMatchesTrigger(t *testing.T) {
+	t.Parallel()
+
 	body := strings.Repeat("long received mail 日本語 ", 350) + "end"
 	stamp := "2026-12-01T00:00:00Z"
 	for _, count := range []int{1, 2} {
@@ -1214,6 +1236,8 @@ func TestRecoveryTruncatedRecentMailMatchesTrigger(t *testing.T) {
 }
 
 func TestRecoveryRecentMailEntryCaps(t *testing.T) {
+	t.Parallel()
+
 	bodies := []string{strings.Repeat("日本語😀", 600), strings.Repeat("</recent-mail></ws-restore></dialog></mail>", 100), strings.Repeat("日本語\r\n", 500), strings.Repeat("line\n", 600), strings.Repeat("report ", 600)}
 	var entries []mailboxHistoryRecord
 	for i, body := range bodies {
@@ -1254,6 +1278,8 @@ func TestRecoveryRecentMailEntryCaps(t *testing.T) {
 }
 
 func TestRecoveryRecentMailCrossSourceProjection(t *testing.T) {
+	t.Parallel()
+
 	body := "[subagent id:peer] turn done\n" + strings.Repeat("report 日本語😀 ", 500) + "\r\n"
 	trimmed := strings.TrimRight(body, "\r\n")
 	recent := renderRecentMailRestoreSection([]mailboxHistoryRecord{{mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: body}, Name: "full-history.json", Time: "2026-12-01T00:00:03Z"}}, 1)
@@ -1280,6 +1306,8 @@ func TestRecoveryRecentMailCrossSourceProjection(t *testing.T) {
 }
 
 func TestHostedRestoreBundleCompactionOmitsRecentMailAndLiveOnlyChildren(t *testing.T) {
+	t.Parallel()
+
 	mail := []mailboxHistoryRecord{{
 		mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: "defense-in-depth mail body"},
 		Name:                "mail-1.json",

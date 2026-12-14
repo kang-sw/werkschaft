@@ -15,6 +15,8 @@ import (
 )
 
 func TestWindowsReservedNames(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"con", "PRN.txt", "aux", "nul", "CONIN$", "conout$", "COM0", "com9.txt", "COM¹", "LPT0", "lpt9", "LPT³", "tail.", "tail ", "NUL .txt"} {
 		if !isWindowsReservedSegment(name) || !hasWindowsReservedSegment("tmp/"+name) {
 			t.Errorf("missed %q", name)
@@ -27,6 +29,8 @@ func TestWindowsReservedNames(t *testing.T) {
 	}
 }
 func TestWindowsReservedExtendedPaths(t *testing.T) {
+	t.Parallel()
+
 	b := string(rune(92))
 	for _, tc := range [][2]string{
 		{"D:/wt/nul", b + b + "?" + b + "D:" + b + "wt" + b + "nul"},
@@ -39,6 +43,8 @@ func TestWindowsReservedExtendedPaths(t *testing.T) {
 	}
 }
 func TestWindowsReservedCandidates(t *testing.T) {
+	t.Parallel()
+
 	got, err := windowsCleanCandidates("Would remove nul\nWould remove space name/\nWould remove \"aux\t.txt\"\n")
 	if err != nil || !reflect.DeepEqual(got, []string{"nul", "space name/", "aux\t.txt"}) {
 		t.Fatalf("%q %v", got, err)
@@ -159,6 +165,8 @@ func TestWindowsReservedNestedSweep(t *testing.T) {
 }
 
 func TestWindowsReservedGitQuotedProtocol(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("quote filename fixture requires Linux")
 	}

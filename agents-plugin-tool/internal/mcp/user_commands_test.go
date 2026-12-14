@@ -248,6 +248,8 @@ func TestUserCommandToolsAreLeadOnlyForKeys(t *testing.T) {
 }
 
 func TestUserCommandToolDescriptionsAreShippedText(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range userCommandTools() {
 		description, _ := tool["description"].(string)
 		for _, leak := range []string{"ws/", "wsflow", "ws:", "agents-plugin", "ai-docs", "ticket", "devenv", "scripts/install-claude-plugin.sh"} {
@@ -355,6 +357,8 @@ return {array: Array.isArray(r), count: r.length, last: r[r.length - 1].id, line
 }
 
 func TestUserCommandListEscapedFirstPreview(t *testing.T) {
+	t.Parallel()
+
 	commands := []wsusercmd.Command{{ID: "dense", Line: strings.Repeat("\x01\u754c", 10000)}}
 	result, ok := boundedUserCommands(commands).(truncatedUserCommands)
 	if !ok || !result.Truncated || result.ReturnedCount != 1 {
