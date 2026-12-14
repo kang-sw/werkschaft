@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -515,40 +516,38 @@ func (s *sessionStore) recordMtime(key string) (time.Time, bool) {
 // many levels; maxDepth <= 0 returns the full subtree. The queried key itself
 // is not included. A cycle guard prevents infinite loops on malformed parent
 // edges.
+//
+// The walk follows the lineage index (session_lineage.go) and reads only the
+// visited subtree's records, takes no s.mu, and stats each distinct child
+// root once. parentKey's own record is read first, so an unknown or
+// unreadable key answers empty without building the index. A child whose
+// record no longer names the edge's parent is skipped and its edge repaired
+// for the next call.
 func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return nil, err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	keys, err := s.listKeys(d)
-	if err != nil {
-		return nil, err
-	}
-
-	records := map[string]sessionRecord{}
-	adjacency := map[string][]string{}
-	for _, key := range keys {
-		record, ok := s.readRecord(d, key, partKey)
-		if !ok {
-			continue
-		}
-		records[key] = record
-		adjacency[record.Parent] = append(adjacency[record.Parent], key)
-	}
-	for parent := range adjacency {
-		sort.Strings(adjacency[parent])
-	}
-	if _, ok := records[parentKey]; !ok {
+	if _, ok := s.readRecord(d, parentKey, partKey); !ok {
 		return []sessionChild{}, nil
 	}
+	lineage := s.lineage(d)
+	if err := lineage.validate(s); err != nil {
+		return nil, err
+	}
 	// Touch only parentKey's own record: this is a read of parentKey's activity,
-	// not of every other session visited while walking the directory to build
-	// the adjacency map.
+	// not of every other session visited while walking its subtree.
 	s.touch(d, parentKey)
+
+	rootLive := map[string]bool{}
+	live := func(root string) bool {
+		if v, ok := rootLive[root]; ok {
+			return v
+		}
+		_, err := wsstate.Stat(root)
+		rootLive[root] = err == nil
+		return err == nil
+	}
 
 	type queued struct {
 		key   string
@@ -563,12 +562,19 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 		if maxDepth >= 1 && current.depth == maxDepth {
 			continue
 		}
-		for _, childKey := range adjacency[current.key] {
+		for _, childKey := range lineage.childrenOf(current.key) {
 			if visited[childKey] {
 				continue
 			}
+			record, ok := s.readRecord(d, childKey, partKey)
+			if !ok {
+				continue
+			}
+			if record.Parent != current.key {
+				lineage.repairEdge(childKey, record.Parent)
+				continue
+			}
 			visited[childKey] = true
-			record := records[childKey]
 			childDepth := current.depth + 1
 			child := sessionChild{
 				key:    childKey,
@@ -576,11 +582,8 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 				scope:  toolRole(record.Scope),
 				parent: record.Parent,
 				depth:  childDepth,
-				live:   false,
+				live:   live(record.Root),
 				note:   record.Note,
-			}
-			if _, err := os.Stat(record.Root); err == nil {
-				child.live = true
 			}
 			children = append(children, child)
 			queue = append(queue, queued{key: childKey, depth: childDepth})

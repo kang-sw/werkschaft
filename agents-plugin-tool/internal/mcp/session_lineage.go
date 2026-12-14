@@ -1,6 +1,9 @@
 package mcp
 
 import (
+	"context"
+	"errors"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -187,7 +190,9 @@ type sessionLineage struct {
 	mu sync.Mutex
 	// loaded reports that edges reflect a completed listing (stamp).
 	loaded bool
-	// dbLoaded reports that the index's rows were merged once.
+	// dbLoaded reports that the index's rows were merged once, or that a
+	// completed listing made them unnecessary (RAM then knows every key, and
+	// a late merge could only reintroduce rows of keys pruned meanwhile).
 	dbLoaded bool
 	stamp    lineageStamp
 	// dirty forces the next validation to re-list (invalidate).
@@ -211,6 +216,9 @@ type sessionLineage struct {
 	// open. dbRetryAt defers reopening an unavailable index.
 	db        *lineageIndexDB
 	dbRetryAt time.Time
+	// dbOptions are the index open seams (session_lineage_db.go); a nil now
+	// takes the lineage clock.
+	dbOptions lineageDBOptions
 
 	counters lineageCounters
 }
@@ -262,13 +270,466 @@ func newSessionLineage(d sessionDirs, persistent bool) *sessionLineage {
 // and once after a persistent open, a persistent lineage triggers the
 // index's asynchronous compaction check (never on the caller's goroutine).
 func (l *sessionLineage) validate(s *sessionStore) error {
-	panic("session lineage: validate not implemented")
+	l.counters.validations.Add(1)
+	for {
+		stamp, err := takeLineageStamp(l.dirs, l.clock())
+		if err != nil {
+			return err
+		}
+		l.mu.Lock()
+		if wait := l.refreshing; wait != nil {
+			l.mu.Unlock()
+			<-wait
+			continue
+		}
+		if l.loaded && !l.dirty && l.stamp.matches(stamp) && len(l.pending) == 0 {
+			l.mu.Unlock()
+			return nil
+		}
+		relist := !l.loaded || l.dirty || !l.stamp.matches(stamp)
+		mergeDB := !l.loaded && !l.dbLoaded
+		done := make(chan struct{})
+		l.refreshing = done
+		l.racing = map[string]struct{}{}
+		l.dirty = false
+		l.mu.Unlock()
+
+		r := &lineageRefresh{l: l}
+		err = r.run(s, relist, mergeDB)
+		r.finish()
+
+		l.mu.Lock()
+		if err == nil {
+			l.stamp = stamp
+			l.loaded = true
+			l.dbLoaded = true
+		} else {
+			// A failed listing leaves membership unknown: re-list next time.
+			l.dirty = true
+		}
+		l.racing = nil
+		l.refreshing = nil
+		close(done)
+		l.mu.Unlock()
+		return err
+	}
+}
+
+func (l *sessionLineage) clock() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+func (l *sessionLineage) openOptions() lineageDBOptions {
+	opts := l.dbOptions
+	if opts.now == nil {
+		opts.now = l.clock
+	}
+	return opts
+}
+
+// lineageRefresh is one claimed refresh's index state: the handle it uses
+// (the persistent one, or its own per-refresh handle) and whether the index
+// already failed it, so one refresh never retries a failed index.
+type lineageRefresh struct {
+	l     *sessionLineage
+	db    *lineageIndexDB
+	owned bool // db is a per-refresh handle finish closes
+	// unavailable: the index is not used for the rest of this refresh.
+	unavailable bool
+	// corrupted: one corrupt file was already discarded in this refresh.
+	corrupted bool
+}
+
+// lineageRead is one discovery read's outcome.
+type lineageRead struct {
+	key string
+	row lineageRow
+	ok  bool
+}
+
+// run performs steps 3a-3c of validate's protocol outside l.mu.
+func (r *lineageRefresh) run(s *sessionStore, relist, mergeDB bool) error {
+	l := r.l
+	if mergeDB {
+		r.merge()
+	}
+	var toRead []string
+	pendingSet := map[string]struct{}{}
+	if relist {
+		l.counters.listings.Add(1)
+		keys, err := s.listKeys(l.dirs)
+		if err != nil {
+			return err
+		}
+		listed := make(map[string]struct{}, len(keys))
+		for _, key := range keys {
+			listed[key] = struct{}{}
+		}
+		l.mu.Lock()
+		for key, row := range l.edges {
+			if _, ok := listed[key]; ok {
+				continue
+			}
+			if _, race := l.racing[key]; race {
+				continue
+			}
+			l.dropEdgeLocked(row)
+			l.unsynced[key] = lineageOp{row: lineageRow{key: key}, del: true}
+		}
+		for key := range l.pending {
+			if _, ok := listed[key]; !ok {
+				delete(l.pending, key)
+			}
+		}
+		for _, key := range keys {
+			if _, known := l.edges[key]; known {
+				continue
+			}
+			if _, race := l.racing[key]; race {
+				continue
+			}
+			if _, wasPending := l.pending[key]; wasPending {
+				pendingSet[key] = struct{}{}
+			}
+			toRead = append(toRead, key)
+		}
+		l.mu.Unlock()
+	} else {
+		l.mu.Lock()
+		for key := range l.pending {
+			pendingSet[key] = struct{}{}
+			toRead = append(toRead, key)
+		}
+		l.mu.Unlock()
+		sort.Strings(toRead)
+	}
+
+	read := s.readFile
+	if read == nil {
+		read = readRecordFile
+	}
+	for start := 0; start < len(toRead); start += lineageReadBatch {
+		batch := toRead[start:min(start+lineageReadBatch, len(toRead))]
+		results := make([]lineageRead, 0, len(batch))
+		for _, key := range batch {
+			if l.beforeRead != nil {
+				l.beforeRead(key)
+			}
+			l.counters.discoverReads.Add(1)
+			if _, ok := pendingSet[key]; ok {
+				l.counters.pendingReads.Add(1)
+			}
+			record, legacy, err := loadRecordWith(l.dirs, key, partKey, nil, read)
+			results = append(results, lineageRead{
+				key: key,
+				row: lineageRow{key: key, parent: record.Parent, legacy: legacy},
+				ok:  err == nil,
+			})
+		}
+		l.mu.Lock()
+		for _, res := range results {
+			if _, race := l.racing[res.key]; race {
+				continue
+			}
+			if !res.ok {
+				l.pending[res.key] = struct{}{}
+				continue
+			}
+			delete(l.pending, res.key)
+			if l.setEdgeLocked(res.row) {
+				l.unsynced[res.key] = lineageOp{row: res.row}
+			}
+		}
+		l.mu.Unlock()
+		r.flush()
+	}
+	// Deletes from the diff, and ops written through since the last flush.
+	r.flush()
+	return nil
+}
+
+// merge is step 3a: one full-table read, merging each row whose key RAM does
+// not know yet (RAM wins).
+func (r *lineageRefresh) merge() {
+	l := r.l
+	for {
+		db := r.index()
+		if db == nil {
+			return
+		}
+		rows, err := db.loadAll(context.Background())
+		if err != nil {
+			if r.fail(db, err) {
+				continue
+			}
+			return
+		}
+		l.counters.dbLoads.Add(1)
+		l.counters.dbRowsRead.Add(int64(len(rows)))
+		l.mu.Lock()
+		for _, row := range rows {
+			if _, known := l.edges[row.key]; known {
+				continue
+			}
+			if _, wait := l.pending[row.key]; wait {
+				continue
+			}
+			if _, race := l.racing[row.key]; race {
+				continue
+			}
+			l.setEdgeLocked(row)
+		}
+		l.mu.Unlock()
+		return
+	}
+}
+
+// index returns the handle this refresh uses, opening one when the index is
+// not deferred (dbRetryAt) and nothing failed it yet in this refresh; nil
+// means fall back.
+func (r *lineageRefresh) index() *lineageIndexDB {
+	if r.db != nil {
+		return r.db
+	}
+	if r.unavailable {
+		return nil
+	}
+	l := r.l
+	now := l.clock()
+	l.mu.Lock()
+	if l.persistent && l.db != nil {
+		r.db = l.db
+		l.mu.Unlock()
+		return r.db
+	}
+	retryAt := l.dbRetryAt
+	l.mu.Unlock()
+	if now.Before(retryAt) {
+		r.markUnavailable()
+		return nil
+	}
+	db, err := openLineageDB(lineageDBPath(l.dirs), l.openOptions())
+	if err != nil {
+		l.deferIndex(now)
+		r.markUnavailable()
+		return nil
+	}
+	l.counters.dbOpens.Add(1)
+	r.db = db
+	if !l.persistent {
+		r.owned = true
+		return db
+	}
+	l.mu.Lock()
+	l.db = db
+	l.dbRetryAt = time.Time{}
+	l.mu.Unlock()
+	db.compactAsync(now)
+	return db
+}
+
+func (r *lineageRefresh) markUnavailable() {
+	if !r.unavailable {
+		r.unavailable = true
+		r.l.counters.dbUnavail.Add(1)
+	}
+}
+
+func (l *sessionLineage) deferIndex(now time.Time) {
+	l.mu.Lock()
+	l.dbRetryAt = now.Add(lineageRetryAfter)
+	l.mu.Unlock()
+}
+
+// fail handles a failed index statement on db and reports whether the
+// caller may retry on a fresh handle: a corrupt file is closed, discarded and
+// (once per refresh) reopened fresh, with every known edge queued again so
+// the new file catches up; any other failure ends index use for this
+// refresh and keeps the handle for the next one.
+func (r *lineageRefresh) fail(db *lineageIndexDB, err error) bool {
+	l := r.l
+	if !errors.Is(err, errLineageCorrupt) {
+		r.unavailable = true
+		return false
+	}
+	r.dropHandle(db)
+	now := l.clock()
+	if r.corrupted {
+		l.deferIndex(now)
+		r.markUnavailable()
+		return false
+	}
+	r.corrupted = true
+	if derr := discardLineageDB(db.path, l.dbOptions.remove); derr != nil {
+		l.deferIndex(now)
+		r.markUnavailable()
+		return false
+	}
+	l.mu.Lock()
+	for key, row := range l.edges {
+		if _, queued := l.unsynced[key]; !queued {
+			l.unsynced[key] = lineageOp{row: row}
+		}
+	}
+	l.mu.Unlock()
+	return true
+}
+
+// dropHandle closes db and forgets it (this refresh's and, when it is the
+// persistent one, the lineage's).
+func (r *lineageRefresh) dropHandle(db *lineageIndexDB) {
+	l := r.l
+	if r.db == db {
+		r.db, r.owned = nil, false
+	}
+	l.mu.Lock()
+	if l.db == db {
+		l.db = nil
+	}
+	l.mu.Unlock()
+	_ = db.close()
+}
+
+// flush commits the queued ops in one transaction (validate's flush rule).
+// A failed write re-queues ops not superseded meanwhile and ends index use
+// for this refresh, so a busy index costs one write busy timeout per
+// refresh, not one per batch.
+func (r *lineageRefresh) flush() {
+	l := r.l
+	for {
+		l.mu.Lock()
+		queued := len(l.unsynced)
+		l.mu.Unlock()
+		if queued == 0 {
+			return
+		}
+		db := r.index()
+		if db == nil {
+			return
+		}
+		ops, deletes := l.takeUnsynced()
+		err := db.apply(context.Background(), ops)
+		if err == nil {
+			l.counters.dbWrites.Add(1)
+			if deletes && l.persistent {
+				db.compactAsync(l.clock())
+			}
+			return
+		}
+		l.counters.dbWriteSkips.Add(1)
+		l.requeue(ops)
+		if !r.fail(db, err) {
+			return
+		}
+	}
+}
+
+// takeUnsynced drains the queue, sorted by key, and reports whether it holds
+// a delete.
+func (l *sessionLineage) takeUnsynced() ([]lineageOp, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ops := make([]lineageOp, 0, len(l.unsynced))
+	deletes := false
+	for _, op := range l.unsynced {
+		ops = append(ops, op)
+		deletes = deletes || op.del
+	}
+	clear(l.unsynced)
+	sort.Slice(ops, func(i, j int) bool { return ops[i].row.key < ops[j].row.key })
+	return ops, deletes
+}
+
+// requeue puts back the ops of a failed flush whose key no newer op replaced.
+func (l *sessionLineage) requeue(ops []lineageOp) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, op := range ops {
+		if _, newer := l.unsynced[op.row.key]; !newer {
+			l.unsynced[op.row.key] = op
+		}
+	}
+}
+
+// finish closes a per-refresh handle (validate's step 3, before it returns).
+func (r *lineageRefresh) finish() {
+	if r.owned && r.db != nil {
+		_ = r.db.close()
+	}
+	r.db, r.owned = nil, false
+}
+
+// setEdgeLocked records row, keeping kids in step, and reports whether the
+// stored edge changed. The caller holds l.mu.
+func (l *sessionLineage) setEdgeLocked(row lineageRow) bool {
+	old, had := l.edges[row.key]
+	if had && old == row {
+		return false
+	}
+	if had && old.parent != row.parent {
+		l.unlinkLocked(old)
+	}
+	l.edges[row.key] = row
+	if row.parent != "" && (!had || old.parent != row.parent) {
+		set := l.kids[row.parent]
+		if set == nil {
+			set = map[string]struct{}{}
+			l.kids[row.parent] = set
+		}
+		set[row.key] = struct{}{}
+	}
+	return true
+}
+
+// dropEdgeLocked removes row's key from edges and kids. The caller holds
+// l.mu.
+func (l *sessionLineage) dropEdgeLocked(row lineageRow) {
+	delete(l.edges, row.key)
+	l.unlinkLocked(row)
+}
+
+func (l *sessionLineage) unlinkLocked(row lineageRow) {
+	if row.parent == "" {
+		return
+	}
+	set := l.kids[row.parent]
+	delete(set, row.key)
+	if len(set) == 0 {
+		delete(l.kids, row.parent)
+	}
+}
+
+// writeThroughLocked records a written-through edge: RAM, a queued upsert,
+// no longer pending, and racing while a refresh is in flight. The caller
+// holds l.mu.
+func (l *sessionLineage) writeThroughLocked(row lineageRow) {
+	if l.refreshing != nil && l.racing != nil {
+		l.racing[row.key] = struct{}{}
+	}
+	delete(l.pending, row.key)
+	if l.setEdgeLocked(row) {
+		l.unsynced[row.key] = lineageOp{row: row}
+	}
 }
 
 // childrenOf returns parent's known child keys, sorted, as a fresh slice
 // (a snapshot under l.mu; no I/O). An empty parent has no children.
 func (l *sessionLineage) childrenOf(parent string) []string {
-	panic("session lineage: childrenOf not implemented")
+	if parent == "" {
+		return nil
+	}
+	l.mu.Lock()
+	set := l.kids[parent]
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
+	}
+	l.mu.Unlock()
+	sort.Strings(out)
+	return out
 }
 
 // noteClaimed writes a freshly claimed key's edge through to RAM and queues
@@ -276,21 +737,31 @@ func (l *sessionLineage) childrenOf(parent string) []string {
 // RAM only: no I/O, safe under s.mu. During a refresh the key joins racing.
 // It never opens the index: a store that never refreshes never creates it.
 func (l *sessionLineage) noteClaimed(key, parent string) {
-	panic("session lineage: noteClaimed not implemented")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.writeThroughLocked(lineageRow{key: key, parent: parent})
 }
 
 // repairEdge replaces key's edge with parent after a children walk read a
 // record whose Parent disagrees with the index, and queues the upsert. RAM
 // only; during a refresh the key joins racing.
 func (l *sessionLineage) repairEdge(key, parent string) {
-	panic("session lineage: repairEdge not implemented")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	row := lineageRow{key: key, parent: parent}
+	if old, ok := l.edges[key]; ok {
+		row.legacy = old.legacy
+	}
+	l.writeThroughLocked(row)
 }
 
 // invalidate forces the next validation to re-list (prune calls it after
 // removing keys; the listing diff then drops them and queues their deletes).
 // RAM only.
 func (l *sessionLineage) invalidate() {
-	panic("session lineage: invalidate not implemented")
+	l.mu.Lock()
+	l.dirty = true
+	l.mu.Unlock()
 }
 
 // stats returns the seam counters.
@@ -298,8 +769,47 @@ func (l *sessionLineage) stats() lineageStats { return l.counters.snapshot() }
 
 // close flushes queued ops best-effort, then closes a persistent handle and
 // joins its compaction. Idempotent; a later validate reopens on demand.
+//
+// close holds the refresh slot for its duration, so no refresh uses or
+// reopens the handle while it closes. It never opens the index itself: a
+// lineage whose handle is not open keeps its queue for a later refresh.
 func (l *sessionLineage) close() error {
-	panic("session lineage: close not implemented")
+	l.mu.Lock()
+	for l.refreshing != nil {
+		wait := l.refreshing
+		l.mu.Unlock()
+		<-wait
+		l.mu.Lock()
+	}
+	db := l.db
+	if db == nil {
+		l.mu.Unlock()
+		return nil
+	}
+	done := make(chan struct{})
+	l.refreshing = done
+	l.racing = map[string]struct{}{}
+	l.mu.Unlock()
+
+	if ops, _ := l.takeUnsynced(); len(ops) > 0 {
+		if err := db.apply(context.Background(), ops); err != nil {
+			l.counters.dbWriteSkips.Add(1)
+			l.requeue(ops)
+		} else {
+			l.counters.dbWrites.Add(1)
+		}
+	}
+	err := db.close()
+
+	l.mu.Lock()
+	if l.db == db {
+		l.db = nil
+	}
+	l.racing = nil
+	l.refreshing = nil
+	close(done)
+	l.mu.Unlock()
+	return err
 }
 
 // lineage returns d's lineage: the daemon-shared one held by the record
