@@ -369,34 +369,11 @@
     "261214-bug-exec-locked-empty-sync-dirs-guard": {
       "registered_at": "2026-12-14T05:07:45Z"
     },
-    "261214-feat-remote-chat-pwa-readability-and-ws-view": {
-      "registered_at": "2026-12-14T03:53:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T04:22:53Z",
-        "impl": {
-          "branch": "impl/develop/chemo-wrath-crown"
-        }
-      }
+    "261214-bug-windows-readonly-tar-resolution-and-archive-flag-guard": {
+      "registered_at": "2026-12-14T06:41:03Z"
     },
     "261214-feat-session-rail-user-exec-green-badge": {
       "registered_at": "2026-12-14T06:37:48Z"
-    },
-    "261214-feat-worker-compaction-steer-reliability-and-wording": {
-      "registered_at": "2026-12-14T03:55:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T05:44:00Z",
-        "impl": {
-          "branch": "impl/develop/fruit-rally-shut"
-        }
-      }
     },
     "261214-feat-wsdo-audit-inspector-and-subagent-butterfly-motion": {
       "registered_at": "2026-12-14T06:16:39Z"
