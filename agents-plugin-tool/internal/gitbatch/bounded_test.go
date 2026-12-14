@@ -2,6 +2,7 @@ package gitbatch
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestBoundedOutput(t *testing.T) {
@@ -168,4 +172,197 @@ func TestGitPipeChild(t *testing.T) {
 	fmt.Fprintln(os.Stdout, os.Getpid())
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	os.Exit(0)
+}
+
+func gitStreamChild(ctx context.Context, mode string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGitStreamChild$")
+	cmd.Env = append(os.Environ(), "WS_TEST_GIT_STREAM="+mode)
+	return cmd
+}
+
+func TestGitStreamChild(t *testing.T) {
+	mode := os.Getenv("WS_TEST_GIT_STREAM")
+	if mode == "" {
+		return
+	}
+	switch mode {
+	case "normal":
+		fmt.Fprint(os.Stdout, "chunk-1\n")
+		fmt.Fprint(os.Stdout, "chunk-2\n")
+		os.Exit(0)
+	case "payload-block":
+		fmt.Fprint(os.Stdout, "STREAM_PAYLOAD_MARKER\n")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "oversized-stderr":
+		fmt.Fprint(os.Stderr, "cannot read https://user:secret@example.org/repo\n"+strings.Repeat("e", 33<<10)+"\n")
+		os.Exit(1)
+	default:
+		os.Exit(2)
+	}
+}
+
+func TestRunStreamNormal(t *testing.T) {
+	ctx := context.Background()
+	cmd := gitStreamChild(ctx, "normal")
+	var buf bytes.Buffer
+	err := RunStream(ctx, nil, cmd, []string{"log"}, func(rd io.Reader) error {
+		_, copyErr := io.Copy(&buf, rd)
+		return copyErr
+	})
+	if err != nil {
+		t.Fatalf("RunStream error = %v", err)
+	}
+	if got := buf.String(); got != "chunk-1\nchunk-2\n" {
+		t.Fatalf("stdout = %q, want %q", got, "chunk-1\nchunk-2\n")
+	}
+}
+
+func TestRunStreamEarlyStopKillsGitDescendantHoldingPipes(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	runCtx, cancel := context.WithCancel(waitCtx)
+	defer cancel()
+
+	child := ShellQuote(filepath.ToSlash(os.Args[0]))
+	cmd := exec.CommandContext(runCtx, git, "-c", "alias.hold=!"+child+" -test.run=^TestGitPipeChild$", "hold")
+	cmd.Env = append(os.Environ(), "WS_TEST_GIT_PIPE_CHILD=1")
+	input, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer hold.Close()
+	cmd.Stdin = input
+
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		errCh <- RunStream(waitCtx, cancel, cmd, []string{"log"}, func(rd io.Reader) error {
+			first, readErr := bufio.NewReader(rd).ReadString('\n')
+			if readErr != nil {
+				return readErr
+			}
+			pid, parseErr := strconv.Atoi(strings.TrimSpace(first))
+			if parseErr != nil || pid <= 0 {
+				return fmt.Errorf("git descendant did not report a PID: %q", first)
+			}
+			return wsgit.ErrStopStream
+		})
+	}()
+
+	wstestutil.WaitSignal(t, "RunStream early stop kills descendant", done)
+	if err := <-errCh; err != nil {
+		t.Fatalf("RunStream early stop err = %v, want nil", err)
+	}
+}
+
+func TestRunStreamCancelAndDeadline(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := ShellQuote(filepath.ToSlash(os.Args[0]))
+
+	t.Run("canceled", func(t *testing.T) {
+		waitCtx, waitCancel := wstestutil.WaitContext(t)
+		defer waitCancel()
+		ctx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
+
+		input, hold, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+		defer hold.Close()
+
+		cmd := exec.CommandContext(ctx, git, "-c", "alias.stream=!"+child+" -test.run=^TestGitStreamChild$", "stream")
+		cmd.Env = append(os.Environ(), "WS_TEST_GIT_STREAM=payload-block")
+		cmd.Stdin = input
+
+		err = RunStream(ctx, cancel, cmd, []string{"log"}, func(rd io.Reader) error {
+			br := bufio.NewReader(rd)
+			line, readErr := br.ReadString('\n')
+			if readErr != nil {
+				return readErr
+			}
+			if line != "STREAM_PAYLOAD_MARKER\n" {
+				return fmt.Errorf("unexpected line %q", line)
+			}
+			cancel()
+			_, copyErr := io.Copy(io.Discard, br)
+			return copyErr
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if strings.Contains(err.Error(), "STREAM_PAYLOAD_MARKER") {
+			t.Fatalf("canceled RunStream leaked stdout payload: %v", err)
+		}
+		if !strings.Contains(err.Error(), "git log:") {
+			t.Fatalf("err = %v, want git log prefix", err)
+		}
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := wstestutil.ShortTimeoutContext(t, 200*time.Millisecond)
+		defer cancel()
+
+		input, hold, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+		defer hold.Close()
+
+		cmd := exec.CommandContext(ctx, git, "-c", "alias.stream=!"+child+" -test.run=^TestGitStreamChild$", "stream")
+		cmd.Env = append(os.Environ(), "WS_TEST_GIT_STREAM=payload-block")
+		cmd.Stdin = input
+
+		err = RunStream(ctx, cancel, cmd, []string{"log"}, func(rd io.Reader) error {
+			br := bufio.NewReader(rd)
+			line, readErr := br.ReadString('\n')
+			if readErr != nil {
+				return readErr
+			}
+			if line != "STREAM_PAYLOAD_MARKER\n" {
+				return fmt.Errorf("unexpected line %q", line)
+			}
+			_, copyErr := io.Copy(io.Discard, br)
+			return copyErr
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if strings.Contains(err.Error(), "STREAM_PAYLOAD_MARKER") {
+			t.Fatalf("deadline RunStream leaked stdout payload: %v", err)
+		}
+		if !strings.Contains(err.Error(), "git log:") {
+			t.Fatalf("err = %v, want git log prefix", err)
+		}
+	})
+}
+
+func TestRunStreamOversizedStderrCappedAndRedacted(t *testing.T) {
+	ctx := context.Background()
+	cmd := gitStreamChild(ctx, "oversized-stderr")
+	err := RunStream(ctx, nil, cmd, []string{"log"}, nil)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if len(err.Error()) >= 10<<10 {
+		t.Fatalf("error length = %d, want < %d", len(err.Error()), 10<<10)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("credential not redacted: %v", err)
+	}
+	if !strings.Contains(err.Error(), "git log:") || !strings.Contains(err.Error(), "example.org/repo") {
+		t.Fatalf("unexpected diagnostic: %v", err)
+	}
 }

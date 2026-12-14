@@ -3,15 +3,20 @@ package wsrationale
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // --- fixture helpers ---
@@ -872,4 +877,304 @@ func TestSincePreservesRankingCorpus(t *testing.T) {
 			t.Fatalf("ranking corpus narrowed: %q", got)
 		}
 	}
+}
+
+func formatStreamCommit(hash, date, subject, body string, paths ...string) string {
+	var b strings.Builder
+	b.WriteString(recSep)
+	b.WriteString(hash)
+	b.WriteString(fieldSep)
+	b.WriteString(date)
+	b.WriteString(fieldSep)
+	b.WriteString(subject)
+	b.WriteString(fieldSep)
+	b.WriteString(body)
+	b.WriteString(bodyEnd)
+	for _, p := range paths {
+		b.WriteString(p)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+type pipeEarlyStopStreamRunner struct {
+	headPayload    string
+	tailPayload    string
+	consumeErr     error
+	tailWriteErr   error
+	tailWriteDone  chan struct{}
+}
+
+func (r *pipeEarlyStopStreamRunner) RunGit(context.Context, string, ...string) ([]byte, error) {
+	return nil, errors.New("unexpected RunGit call on StreamRunner")
+}
+
+func (r *pipeEarlyStopStreamRunner) StreamGit(_ context.Context, _ string, consume func(io.Reader) error, _ ...string) error {
+	pr, pw := io.Pipe()
+	r.tailWriteDone = make(chan struct{})
+	go func() {
+		defer close(r.tailWriteDone)
+		defer pw.Close()
+		if _, err := io.WriteString(pw, r.headPayload); err != nil {
+			r.tailWriteErr = err
+			return
+		}
+		_, r.tailWriteErr = io.WriteString(pw, r.tailPayload)
+	}()
+	r.consumeErr = consume(pr)
+	_ = pr.Close()
+	<-r.tailWriteDone
+	if errors.Is(r.consumeErr, wsgit.ErrStopStream) {
+		return nil
+	}
+	return r.consumeErr
+}
+
+type plainLogRunner struct {
+	out []byte
+	err error
+}
+
+func (r plainLogRunner) RunGit(context.Context, string, ...string) ([]byte, error) {
+	return r.out, r.err
+}
+
+type blockingMockRunner struct {
+	mu           sync.Mutex
+	startedOnce  sync.Once
+	started      chan struct{}
+	streamCalled bool
+	runGitCalled bool
+}
+
+func (r *blockingMockRunner) markStarted() {
+	if r.started != nil {
+		r.startedOnce.Do(func() { close(r.started) })
+	}
+}
+
+func (r *blockingMockRunner) RunGit(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	r.mu.Lock()
+	r.runGitCalled = true
+	r.mu.Unlock()
+	r.markStarted()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (r *blockingMockRunner) StreamGit(ctx context.Context, _ string, _ func(io.Reader) error, _ ...string) error {
+	r.mu.Lock()
+	r.streamCalled = true
+	r.mu.Unlock()
+	r.markStarted()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestScanCommitsStreamEarlyStop(t *testing.T) {
+	oldCap := scanCap
+	scanCap = 2
+	t.Cleanup(func() { scanCap = oldCap })
+
+	c1 := formatStreamCommit("1111111111111111111111111111111111111111", "2026-01-03", "c1", "## AI Context\n- record one\n", "a.go")
+	c2 := formatStreamCommit("2222222222222222222222222222222222222222", "2026-01-02", "c2", "## AI Context\n- record two\n", "b.go")
+	c3 := formatStreamCommit("3333333333333333333333333333333333333333", "2026-01-01", "c3", "## AI Context\n- record three\n", "c.go")
+	c4 := formatStreamCommit("4444444444444444444444444444444444444444", "2025-12-31", "c4", "## AI Context\n- record four\n", "d.go")
+
+	// Trailing recSep terminates commit 3 inside the initial read without delivering commit 4.
+	runner := &pipeEarlyStopStreamRunner{
+		headPayload: c1 + c2 + c3 + recSep,
+		tailPayload: strings.TrimPrefix(c4, recSep),
+	}
+	root := t.TempDir()
+	res, err := Query(context.Background(), runner, root, Options{Kinds: []string{"commit"}})
+	if err != nil {
+		t.Fatalf("Query error = %v", err)
+	}
+	if !errors.Is(runner.consumeErr, wsgit.ErrStopStream) {
+		t.Fatalf("consumeErr = %v, want wsgit.ErrStopStream", runner.consumeErr)
+	}
+	if !errors.Is(runner.tailWriteErr, io.ErrClosedPipe) {
+		t.Fatalf("tailWriteErr = %v, want io.ErrClosedPipe (commit 4 must not be read)", runner.tailWriteErr)
+	}
+	if !res.Truncated || res.ScannedCommits != 2 {
+		t.Fatalf("res truncated=%v scanned=%d, want true, 2", res.Truncated, res.ScannedCommits)
+	}
+	texts := allRecordTexts(res)
+	if !texts["record one"] || !texts["record two"] || texts["record three"] || texts["record four"] {
+		t.Fatalf("unexpected records: %v", texts)
+	}
+}
+
+func TestScanSiteChainStreamEarlyStop(t *testing.T) {
+	oldCap := siteChainCap
+	siteChainCap = 2
+	t.Cleanup(func() { siteChainCap = oldCap })
+
+	c1 := formatStreamCommit("1111111111111111111111111111111111111111", "2026-01-03", "c1", "## AI Context\n- site one\n")
+	c2 := formatStreamCommit("2222222222222222222222222222222222222222", "2026-01-02", "c2", "## AI Context\n- site two\n")
+	c3 := formatStreamCommit("3333333333333333333333333333333333333333", "2026-01-01", "c3", "## AI Context\n- site three\n")
+	c4 := formatStreamCommit("4444444444444444444444444444444444444444", "2025-12-31", "c4", "## AI Context\n- site four\n")
+
+	runner := &pipeEarlyStopStreamRunner{
+		headPayload: c1 + c2 + c3 + recSep,
+		tailPayload: strings.TrimPrefix(c4, recSep),
+	}
+	res, err := Query(context.Background(), runner, t.TempDir(), Options{Site: "sample.go#L1-L2"})
+	if err != nil {
+		t.Fatalf("Query error = %v", err)
+	}
+	if !errors.Is(runner.consumeErr, wsgit.ErrStopStream) {
+		t.Fatalf("consumeErr = %v, want wsgit.ErrStopStream", runner.consumeErr)
+	}
+	if !errors.Is(runner.tailWriteErr, io.ErrClosedPipe) {
+		t.Fatalf("tailWriteErr = %v, want io.ErrClosedPipe", runner.tailWriteErr)
+	}
+	if res.Site == nil || !res.Site.Truncated || res.Site.Changes != 2 {
+		t.Fatalf("res.Site = %+v, want Truncated=true Changes=2", res.Site)
+	}
+	if res.Site.Introduced != nil || res.Site.LastChanged == nil {
+		t.Fatalf("truncated site summary endpoints wrong: %+v", res.Site)
+	}
+	texts := allRecordTexts(res)
+	if !texts["site one"] || !texts["site two"] || texts["site three"] {
+		t.Fatalf("unexpected site records: %v", texts)
+	}
+}
+
+func TestLegacyNonStreamRunnerFallback(t *testing.T) {
+	oldCap := scanCap
+	scanCap = 2
+	t.Cleanup(func() { scanCap = oldCap })
+
+	c1 := formatStreamCommit("1111111111111111111111111111111111111111", "2026-01-03", "c1", "## AI Context\n- legacy one\n", "a.go")
+	c2 := formatStreamCommit("2222222222222222222222222222222222222222", "2026-01-02", "c2", "## AI Context\n- legacy two\n", "b.go")
+	c3 := formatStreamCommit("3333333333333333333333333333333333333333", "2026-01-01", "c3", "## AI Context\n- legacy three\n", "c.go")
+
+	runner := plainLogRunner{out: []byte(c1 + c2 + c3)}
+	res, err := Query(context.Background(), runner, t.TempDir(), Options{Kinds: []string{"commit"}})
+	if err != nil {
+		t.Fatalf("Query error = %v", err)
+	}
+	if !res.Truncated || res.ScannedCommits != 2 {
+		t.Fatalf("res truncated=%v scanned=%d, want true, 2", res.Truncated, res.ScannedCommits)
+	}
+	texts := allRecordTexts(res)
+	if !texts["legacy one"] || !texts["legacy two"] || texts["legacy three"] {
+		t.Fatalf("unexpected records: %v", texts)
+	}
+}
+
+func TestQueryInternalScanTimeout(t *testing.T) {
+	oldTimeout := scanTimeout
+	scanTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { scanTimeout = oldTimeout })
+
+	runner := &blockingMockRunner{}
+	_, err := Query(context.Background(), runner, t.TempDir(), Options{})
+	if err == nil {
+		t.Fatal("expected timeout error, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "timed out") || !strings.Contains(msg, "since") || !strings.Contains(msg, "paths") {
+		t.Fatalf("timeout message missing expected advice: %q", msg)
+	}
+}
+
+func TestQueryCallerTighterDeadline(t *testing.T) {
+	ctx, cancel := wstestutil.ShortTimeoutContext(t, 50*time.Millisecond)
+	defer cancel()
+
+	runner := &blockingMockRunner{}
+	_, err := Query(ctx, runner, t.TempDir(), Options{})
+	if err == nil {
+		t.Fatal("expected deadline error, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "since") || !strings.Contains(msg, "paths") {
+		t.Fatalf("deadline message missing narrowing advice: %q", msg)
+	}
+	if strings.Contains(msg, "20s") {
+		t.Fatalf("caller deadline misreported internal 20s timeout: %q", msg)
+	}
+}
+
+func TestQueryCallerCanceledNotMisreportedAsTimeout(t *testing.T) {
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	ctx, cancel := context.WithCancel(waitCtx)
+	defer cancel()
+
+	runner := &blockingMockRunner{started: make(chan struct{})}
+	root := t.TempDir()
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := Query(ctx, runner, root, Options{})
+		errCh <- err
+	}()
+
+	wstestutil.WaitSignal(t, "scan started", runner.started)
+	cancel()
+	wstestutil.WaitSignal(t, "Query return", done)
+
+	err := <-errCh
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "timed out") {
+		t.Fatalf("canceled query misreported as timeout: %q", err.Error())
+	}
+}
+
+func TestParseSiteRegexCancellationAndDeadlinePropagation(t *testing.T) {
+	t.Run("cancel", func(t *testing.T) {
+		waitCtx, waitCancel := wstestutil.WaitContext(t)
+		defer waitCancel()
+		ctx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
+
+		runner := &blockingMockRunner{started: make(chan struct{})}
+		root := t.TempDir()
+		errCh := make(chan error, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, err := Query(ctx, runner, root, Options{Site: "sample.go:/func foo/,+1"})
+			errCh <- err
+		}()
+
+		wstestutil.WaitSignal(t, "parseSiteRegex RunGit started", runner.started)
+		cancel()
+		wstestutil.WaitSignal(t, "Query return", done)
+
+		err := <-errCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if strings.Contains(err.Error(), "not found at HEAD") {
+			t.Fatalf("canceled parseSiteRegex masked as not found at HEAD: %q", err.Error())
+		}
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := wstestutil.ShortTimeoutContext(t, 50*time.Millisecond)
+		defer cancel()
+
+		runner := &blockingMockRunner{}
+		_, err := Query(ctx, runner, t.TempDir(), Options{Site: "sample.go:/func foo/,+1"})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if strings.Contains(err.Error(), "not found at HEAD") {
+			t.Fatalf("deadline parseSiteRegex masked as not found at HEAD: %q", err.Error())
+		}
+	})
 }
