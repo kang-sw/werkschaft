@@ -413,8 +413,11 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		// reads also stay hidden because this worker is not a board explorer.
 		// transcript.* needs a conversation-bound connection and the
 		// daemon's transcript host; this launcher connection has neither.
+		// The deprecated batch tools stay callable but are hidden from
+		// discovery through 0.55.x.
 		for _, canonical := range wsagent.AgentWSTools {
-			if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" {
+			if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
+				canonical == wsagent.AgentSpawnBatchTool || canonical == wsagent.AgentCollectionReleaseTool {
 				continue
 			}
 			name := canonical
@@ -423,8 +426,8 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 			}
 			wantNames[name] = struct{}{}
 		}
-		if len(wantNames) != 65 {
-			t.Fatalf("direct worker expectation = %d tools, want 65", len(wantNames))
+		if len(wantNames) != 63 {
+			t.Fatalf("direct worker expectation = %d tools, want 63", len(wantNames))
 		}
 	} else {
 		// Code Mode's hosted-worker Tier-0 surface. Role-specific
@@ -466,7 +469,8 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		}
 	}
 	for _, canonical := range wsagent.AgentWSTools {
-		if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" {
+		if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
+			canonical == wsagent.AgentSpawnBatchTool || canonical == wsagent.AgentCollectionReleaseTool {
 			continue
 		}
 		wantName := canonical
