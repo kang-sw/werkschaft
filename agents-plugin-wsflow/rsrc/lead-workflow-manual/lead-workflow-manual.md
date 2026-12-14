@@ -71,6 +71,8 @@ For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view
 Lead with conclusions, use crisp bullets, separate details, state each fact once, and keep short confirmations plain.
 <!-- ws:wsflow-only:end -->
 
+Unpack concepts, effects, and policy trade-offs in plain language rather than assuming recalled paths or symbols; cite code only as grounding.
+
 ### Spawning helpers
 
 - Use **Bundled launch** `ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
