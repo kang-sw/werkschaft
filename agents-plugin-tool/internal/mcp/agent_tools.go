@@ -301,9 +301,9 @@ func formatAgentSpawn(res wsagent.AgentSpawnResult, worker bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "spawned agent %s (%s); its first turn runs now.\n", res.Address, res.Status)
 	if worker {
-		b.WriteString("Its completion mail (status and final message) arrives in your mailbox when a turn ends with no pending work or fails: steered into your running turn, or waking you when you are idle. Your own turn-end completion mail is suppressed while you have open children or other pending work, so you may end your turn while it works.\n")
+		b.WriteString("Its completion mail contains the final text (or (no final message) if empty) on success with no pending work, or an explicit failed/interrupted notice even with pending work. It arrives in your mailbox: steered into your running turn, or waking you when you are idle. Your own successful turn-end mail is suppressed while you have open children or other pending work; failed/interrupted notices still arrive, so you may end your turn while it works.\n")
 	} else {
-		b.WriteString("Its completion mail (status and final message) arrives in this session's mailbox when a turn ends with no pending work or fails: end your turn and let it arrive. It sleeps after its idle timer and wakes on its next message.\n")
+		b.WriteString("Its completion mail contains the final text (or (no final message) if empty) on success with no pending work, or an explicit failed/interrupted notice even with pending work. It arrives in this session's mailbox: end your turn and let it arrive. It sleeps after its idle timer and wakes on its next message.\n")
 	}
 	b.WriteString(agentFollowUp(res.Address) + "\n")
 	return b.String()
