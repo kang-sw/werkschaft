@@ -194,6 +194,11 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 :root:not([data-can-control]) .rail :is(.rs.ended, .rs.archived) .drgrip { display: none; }
 .rdragging.drno, .rdragging.drno * { cursor: not-allowed !important; }
 .drhint { position: fixed; z-index: 47; padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: var(--wb-shadow-hi); pointer-events: none; }
+/* a hosted lead's drop on another workspace or worktree opens the Move/Clone
+   modal: that workspace (or worktree) takes a primary tint, and the hint
+   reads as an action, not a refusal */
+.drhint.rmig { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.rail .rws.d-rmig-target, .rail .rwt.d-rmig-target { border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
 .rpop.d-rconf { gap: 8px; }
 .rpop .d-rconf-note { margin: 0; font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .rpop .d-rconf-risks { margin: 0; padding: 7px 10px 7px 24px; border-radius: 8px; background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); color: color-mix(in srgb, var(--wb-warn-ink) 80%, var(--wb-fg)); font-size: 12px; display: grid; gap: 3px; }
