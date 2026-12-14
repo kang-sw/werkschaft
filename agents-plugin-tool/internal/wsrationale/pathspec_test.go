@@ -65,8 +65,9 @@ func TestPathScanWeirdPaths(t *testing.T) {
 
 func TestPathLimitAfterFiltering(t *testing.T) {
 	root := initRepo(t)
-	commitFixture(t, root, "2026-01-01", map[string]string{"src/a": "a"}, "change\n\n## AI Context\n- first\n- second\n")
-	commitFixture(t, root, "2026-01-02", map[string]string{"other": "a"}, "noise\n\n## AI Context\n- noise\n")
+	commitFixture(t, root, "2026-01-01", map[string]string{"src/a": "a"}, "change\n\n## AI Context\n- first\n")
+	commitFixture(t, root, "2026-01-02", map[string]string{"src/b": "b"}, "change\n\n## AI Context\n- second\n")
+	commitFixture(t, root, "2026-01-03", map[string]string{"other": "a"}, "noise\n\n## AI Context\n- noise\n")
 	res := query(t, root, Options{Paths: []string{"src"}, Limit: 1})
 	if res.Truncated || totalRecords(res) != 1 || len(res.Omitted) != 1 || res.Omitted[0] != "1 records past limit" {
 		t.Fatalf("wrong limit accounting: %+v", res)

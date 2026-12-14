@@ -14,13 +14,35 @@ func TestJSONLargePathRecords(t *testing.T) {
 	}
 	res := Result{}
 	for i := 0; i < 30; i++ {
-		res.Threads = append(res.Threads, Thread{Stem: fmt.Sprint(i), Records: []Record{{Kind: "commit", Hash: "abcdef", Paths: paths, Text: "decision"}}})
+		res.Threads = append(res.Threads, Thread{Stem: fmt.Sprint(i), Records: []Record{{Kind: "commit", Hash: fmt.Sprintf("abcdef%02d", i), Paths: paths, Text: "decision"}}})
 	}
+	// Compact: no per-record paths; each thread carries a capped sample plus
+	// total_paths, so 30 high-fanout threads fit the 32 KiB budget whole.
 	for _, budget := range []int{32767, 1024, 512} {
 		data := FormatJSONBounded(res, budget)
 		var got jsonResult
-		if len(data) > budget || json.Unmarshal([]byte(data), &got) != nil || len(got.Threads) == 0 || !got.Truncated || !strings.Contains(strings.Join(got.Omitted, ";"), "paths/stems clipped") {
-			t.Fatalf("budget %d: %s", budget, data)
+		if len(data) > budget || json.Unmarshal([]byte(data), &got) != nil || len(got.Threads) == 0 || got.Truncated != (budget < 32767) {
+			t.Fatalf("compact budget %d: %s", budget, data)
+		}
+		for _, th := range got.Threads {
+			if len(th.Paths) > maxThreadPaths || (len(th.Paths) > 0 && th.TotalPaths != 708) {
+				t.Fatalf("compact budget %d thread paths: %+v", budget, th)
+			}
+			for _, rec := range th.Records {
+				if rec.Paths != nil || rec.Stems != nil {
+					t.Fatalf("compact budget %d emitted record paths/stems: %s", budget, data)
+				}
+			}
+		}
+	}
+	// Full: per-record paths are restored; one 708-path record outweighs every
+	// budget, so the first unit is emitted with its fields clipped.
+	res.detail = DetailFull
+	for _, budget := range []int{32767, 1024, 512} {
+		data := FormatJSONBounded(res, budget)
+		var got jsonResult
+		if len(data) > budget || json.Unmarshal([]byte(data), &got) != nil || len(got.Threads) != 1 || !got.Truncated || !strings.Contains(strings.Join(got.Omitted, ";"), "paths/stems clipped") {
+			t.Fatalf("full budget %d: %s", budget, data)
 		}
 	}
 	if len(res.Threads[0].Records[0].Paths) != 708 {
@@ -73,7 +95,7 @@ func TestJSONMetadataFloorPreservesIdentityAndCounts(t *testing.T) {
 			if got.Threads[0].Records[0].Pointer != tc.pointer {
 				t.Fatalf("pointer: %s", data)
 			}
-			if !strings.Contains(strings.Join(got.Omitted, ";"), "2 record entries omitted by byte budget (including thread duplicates)") {
+			if !strings.Contains(strings.Join(got.Omitted, ";"), "2 records omitted by byte budget") {
 				t.Fatalf("accounting: %s", data)
 			}
 			if res.Threads[0].Records[0].Subject != huge || res.Omitted[0] != huge {

@@ -91,7 +91,11 @@ type Record struct {
 	Subject    string                   `json:"subject,omitempty"`
 	Text       string                   `json:"text"`
 	Paths      []string                 `json:"paths,omitempty"`
-	Stems      []string                 `json:"stems,omitempty"`
+	// Stems is in canonical priority order for commit records (touched
+	// ticket documents, then `## Ticket Updates` mentions, then first
+	// mention; see prioritizeStems); the primary thread is the first stem
+	// allowed by the active stems / exclude_stem filters.
+	Stems []string `json:"stems,omitempty"`
 	// OtherStems lists the record's stems other than the canonical primary
 	// thread it is grouped under (commit records only).
 	OtherStems []string `json:"other_stems,omitempty"`
@@ -117,8 +121,9 @@ func (r Record) docTokens() []string {
 	return tokenize(r.Text + " " + r.Subject)
 }
 
-// threadKeys returns the thread stems a record belongs to. A commit with no
-// stem belongs to the (no ticket) thread.
+// threadKeys returns every thread stem a record matches for the stems filter.
+// A commit with no stem matches the (no ticket) thread. Grouping uses only one
+// of them (primaryKey).
 func (r Record) threadKeys() []string {
 	if r.Kind == "ticket" {
 		return []string{r.Stem}
@@ -188,6 +193,9 @@ func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) 
 
 	since, until, err := parseDateBounds(opts.Since, opts.Until)
 	if err != nil {
+		return Result{}, err
+	}
+	if _, err := parseBefore(opts.Before); err != nil {
 		return Result{}, err
 	}
 
@@ -264,7 +272,20 @@ func validateOptions(opts Options) error {
 	if opts.Pickaxe != "" && strings.TrimSpace(opts.Pickaxe) == "" {
 		return fmt.Errorf("pickaxe may not be blank")
 	}
+	switch opts.Detail {
+	case "", DetailCompact, DetailFull:
+	default:
+		return fmt.Errorf("detail must be %q or %q: %q", DetailCompact, DetailFull, opts.Detail)
+	}
 	return nil
+}
+
+// effectiveDetail normalizes Options.Detail; "" means compact.
+func effectiveDetail(detail string) string {
+	if detail == DetailFull {
+		return DetailFull
+	}
+	return DetailCompact
 }
 
 // scanSince preserves historical inputs that can affect surviving records:
@@ -431,32 +452,41 @@ func mergePaths(existing []string, extra map[string]bool) []string {
 	return append(out, keys...)
 }
 
-// assemble applies every post-scan filter, ranks, caps at limit, and groups the
-// surviving records into ordered threads. It sets Omitted's records-past-limit
-// note and leaves scan-count/truncation to the caller.
+// assemble applies every post-scan filter (including the before cursor), ranks,
+// pages at limit, and groups the surviving records into ordered threads. It
+// sets Omitted's records-past-limit note and NextBefore, and leaves
+// scan-count/truncation to the caller.
 func assemble(records []Record, opts Options, since, until string) Result {
+	order := effectiveOrder(opts.Order, opts.Query)
+	detail := effectiveDetail(opts.Detail)
 	hasQuery := strings.TrimSpace(opts.Query) != ""
 	var queryTokens []string
 	var stats bm25
 	if hasQuery {
 		queryTokens = tokenize(opts.Query)
 		if len(queryTokens) == 0 {
-			return Result{Threads: []Thread{}}
+			return Result{Threads: []Thread{}, detail: detail, order: order, pathFilter: opts.Paths}
 		}
 		stats = newBM25(records)
 	}
+	// Query validated Before; direct in-package callers pass valid cursors.
+	before, _ := parseBefore(opts.Before)
 
 	kinds := kindSet(opts.Kinds)
 	stemFilter := stringSet(opts.Stems)
 	compiledPaths := compileGlobs(opts.Paths)
 
-	// Filter.
+	// Filter. The before cursor is a candidate filter in both orders, so it
+	// applies before ranking and limit never counts records it discards.
 	candidates := records[:0:0]
 	for _, rec := range records {
 		if !kinds[rec.Kind] {
 			continue
 		}
 		if !dateInBounds(rec.Date, since, until) {
+			continue
+		}
+		if !before.keeps(rec) {
 			continue
 		}
 		if len(stemFilter) > 0 && !recordInStems(rec, stemFilter) {
@@ -477,20 +507,51 @@ func assemble(records []Record, opts Options, since, until string) Result {
 		candidates = append(candidates, rec)
 	}
 
-	order := effectiveOrder(opts.Order, opts.Query)
 	sortRecords(candidates, order)
 
-	limit := effectiveLimit(opts.Limit)
-	matched := len(candidates)
-	if matched > limit {
-		candidates = candidates[:limit]
+	n := pageLen(candidates, order, effectiveLimit(opts.Limit))
+	page := candidates[:n]
+	for i := range page {
+		page[i].seq = i
 	}
 
-	res := Result{Threads: groupThreads(candidates, order)}
-	if matched > limit {
-		res.Omitted = append(res.Omitted, fmt.Sprintf("%d records past limit", matched-limit))
+	res := Result{
+		Threads:    groupThreads(page, order, stemFilter, opts.ExcludeStem, compiledPaths),
+		detail:     detail,
+		order:      order,
+		pathFilter: opts.Paths,
+	}
+	if rest := len(candidates) - n; rest > 0 {
+		res.Omitted = append(res.Omitted, fmt.Sprintf("%d records past limit", rest))
+		if order == "time" {
+			res.NextBefore = cursorOf(page[n-1])
+		}
 	}
 	return res
+}
+
+// pageLen returns how many sorted records form the page. Under order "time"
+// a page never splits a (Date, Pointer) group — every bullet of one commit or
+// one ticket section shares that key, the next_before cursor addresses whole
+// groups — so it extends past limit to finish the group it started. Under
+// "relevance" groups are not contiguous and the cut is per record.
+func pageLen(sorted []Record, order string, limit int) int {
+	if len(sorted) <= limit {
+		return len(sorted)
+	}
+	n := limit
+	if order == "time" {
+		last := sorted[n-1]
+		for n < len(sorted) && sameGroup(sorted[n], last) {
+			n++
+		}
+	}
+	return n
+}
+
+// sameGroup reports whether two records share the (Date, Pointer) cursor key.
+func sameGroup(a, b Record) bool {
+	return a.Date == b.Date && a.Pointer() == b.Pointer()
 }
 
 func effectiveOrder(order, query string) string {
@@ -530,35 +591,40 @@ func sortRecords(records []Record, order string) {
 	})
 }
 
-// groupThreads assembles the capped record list into threads. A record appears
-// under each of its thread keys but was counted once against the limit. Threads
-// are ordered by their best record; records within a thread are date descending.
-func groupThreads(records []Record, order string) []Thread {
+// groupThreads assembles the page into threads. Each record lands in exactly
+// one thread, its primaryKey; sibling stems go to OtherStems instead of
+// cloning the record into every mentioned thread. Threads are ordered by their
+// best record; records within a thread are date descending (sorting moves
+// whole records, so seq survives). Thread.Paths is the distinct union of the
+// thread's record paths, paths matching the query's paths filter first.
+func groupThreads(records []Record, order string, stemFilter map[string]bool, exclude string, pathGlobs []compiledGlob) []Thread {
 	index := map[string]*Thread{}
 	var keysInOrder []string
 	best := map[string]Record{}
 	for _, rec := range records {
-		for _, key := range rec.threadKeys() {
-			th, ok := index[key]
-			if !ok {
-				th = &Thread{}
-				if key != noTicket {
-					th.Stem = key
-				}
-				index[key] = th
-				keysInOrder = append(keysInOrder, key)
-				best[key] = rec
+		key := primaryKey(rec, stemFilter, exclude)
+		if rec.Kind == "commit" {
+			rec.OtherStems = otherStems(rec.Stems, key)
+		}
+		th, ok := index[key]
+		if !ok {
+			th = &Thread{}
+			if key != noTicket {
+				th.Stem = key
 			}
-			th.Records = append(th.Records, rec)
-			if recordRanksBefore(rec, best[key], order) {
-				best[key] = rec
-			}
-			// A ticket record carries the authoritative status/title for its
-			// thread.
-			if rec.Kind == "ticket" && key == rec.Stem {
-				th.Status = rec.Status
-				th.Title = rec.Subject
-			}
+			index[key] = th
+			keysInOrder = append(keysInOrder, key)
+			best[key] = rec
+		}
+		th.Records = append(th.Records, rec)
+		if recordRanksBefore(rec, best[key], order) {
+			best[key] = rec
+		}
+		// A ticket record carries the authoritative status/title for its
+		// thread.
+		if rec.Kind == "ticket" && key == rec.Stem {
+			th.Status = rec.Status
+			th.Title = rec.Subject
 		}
 	}
 
@@ -566,12 +632,85 @@ func groupThreads(records []Record, order string) []Thread {
 	for _, key := range keysInOrder {
 		th := index[key]
 		sortRecords(th.Records, "time") // within a thread, always date descending
+		th.Paths = unionPaths(th.Records, pathGlobs)
 		threads = append(threads, *th)
 	}
 	sort.SliceStable(threads, func(i, j int) bool {
 		return recordRanksBefore(best[threadKey(threads[i])], best[threadKey(threads[j])], order)
 	})
 	return threads
+}
+
+// primaryKey picks the record's canonical thread. A ticket record's thread is
+// its own stem. A commit record's is the first stem of its priority-ordered
+// Stems that the active stems filter allows (when non-empty) and that is not
+// exclude_stem; failing the filter (only a contradictory stems/exclude_stem
+// pair), the first non-excluded stem; a commit with no stem is (no ticket).
+// The excluded stem never becomes a thread.
+func primaryKey(rec Record, stemFilter map[string]bool, exclude string) string {
+	if rec.Kind == "ticket" {
+		return rec.Stem
+	}
+	fallback := ""
+	for _, stem := range rec.Stems {
+		if stem == exclude {
+			continue
+		}
+		if len(stemFilter) == 0 || stemFilter[stem] {
+			return stem
+		}
+		if fallback == "" {
+			fallback = stem
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return noTicket
+}
+
+// otherStems returns stems minus primary in priority order, nil when empty.
+func otherStems(stems []string, primary string) []string {
+	var out []string
+	for _, stem := range stems {
+		if stem != primary {
+			out = append(out, stem)
+		}
+	}
+	return out
+}
+
+func matchesAnyGlob(globs []compiledGlob, p string) bool {
+	for _, g := range globs {
+		if g.match(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// unionPaths is the distinct union of the records' paths: paths matching
+// pathGlobs first, then the rest, each partition in first-seen order.
+func unionPaths(records []Record, pathGlobs []compiledGlob) []string {
+	seen := map[string]bool{}
+	var matched, rest []string
+	for _, rec := range records {
+		for _, p := range rec.Paths {
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			if matchesAnyGlob(pathGlobs, p) {
+				matched = append(matched, p)
+			} else {
+				rest = append(rest, p)
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return rest
+	}
+	return append(matched, rest...)
 }
 
 func threadKey(t Thread) string {
