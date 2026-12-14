@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"fmt"
 	"io"
 	"testing"
 	"time"
@@ -157,13 +158,16 @@ func TestCompactFailedTextProcessExitedWhileCompacting(t *testing.T) {
 	if out := h.runner.Compact(h.record(id).WSKey, "", &resume); out.Status != "queued" {
 		t.Fatal(out)
 	}
-	eventually(t, "compact dispatched", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+	wstestutil.Wait(t, "compact dispatched", func() (bool, string) {
+		n := countCompactInputs(h.userInputs(holder))
+		return n == 1, fmt.Sprintf("compact inputs=%d, want 1", n)
+	})
 	h.holders.out(holder, `{"type":"system","subtype":"status","status":"compacting"}`)
 	c := h.runner.conv(id)
-	eventually(t, "compacting active", func() bool {
+	wstestutil.Wait(t, "compacting active", func() (bool, string) {
 		var active bool
 		c.do(func() { active = c.compacting })
-		return active
+		return active, fmt.Sprintf("compacting=%v", active)
 	})
 
 	c.do(func() { c.processExitedWithoutRecovery() })
@@ -207,13 +211,16 @@ func TestCompactFailedTextStopProcessWhileCompacting(t *testing.T) {
 			if out := h.runner.Compact(h.record(id).WSKey, "", &resume); out.Status != "queued" {
 				t.Fatal(out)
 			}
-			eventually(t, "compact dispatched", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+			wstestutil.Wait(t, "compact dispatched", func() (bool, string) {
+				n := countCompactInputs(h.userInputs(holder))
+				return n == 1, fmt.Sprintf("compact inputs=%d, want 1", n)
+			})
 			h.holders.out(holder, `{"type":"system","subtype":"status","status":"compacting"}`)
 			c := h.runner.conv(id)
-			eventually(t, "compacting active", func() bool {
+			wstestutil.Wait(t, "compacting active", func() (bool, string) {
 				var active bool
 				c.do(func() { active = c.compacting })
-				return active
+				return active, fmt.Sprintf("compacting=%v", active)
 			})
 
 			c.do(func() { c.stopProcess(tc.reason) })
@@ -261,8 +268,8 @@ func TestCompactFailedTextPiRPCHandleCompactionEnd(t *testing.T) {
 		c, dir := newMinimalApplyConv(t)
 		c.apply(*evs[0].Live)
 		entries := readCompactRingEntries(t, dir)
-		if len(entries) != 1 || !entries[0].CompactFailed || entries[0].Text != compactFailedFallbackText {
-			t.Fatalf("ring entries = %+v, want CompactFailed with fallback %q", entries, compactFailedFallbackText)
+		if len(entries) != 1 || !entries[0].CompactFailed || entries[0].Text != "compaction failed without a reported reason" {
+			t.Fatalf("ring entries = %+v, want CompactFailed with fallback %q", entries, "compaction failed without a reported reason")
 		}
 	})
 
@@ -307,9 +314,9 @@ func TestCompactFailedTextApplyModeFallback(t *testing.T) {
 		failed bool
 		text   string
 	}{
-		{true, compactFailedFallbackText},
-		{true, compactFailedFallbackText},
-		{true, compactFailedFallbackText},
+		{true, "compaction failed without a reported reason"},
+		{true, "compaction failed without a reported reason"},
+		{true, "compaction failed without a reported reason"},
 		{true, "explicit apply failure"},
 		{true, "explicit coalesced failure"},
 		{false, ""},
