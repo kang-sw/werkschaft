@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -94,6 +96,15 @@ func (c *conv) authRefresh(mode string, confirmedBackgroundTasks int) error {
 
 func (c *conv) authRefreshRestart() error {
 	fmt.Fprintf(c.r.opts.Log, "agent %s: restart to refresh credentials\n", c.rec.ReplyID)
+	// Force-drain current shards only when recovering from an active login
+	// failure whose slot has not already advanced via AccountSignedIn.
+	if sh, ok := c.r.opts.Holders.(wsholder.ShardHost); ok &&
+		c.r.credSlotEligible(c.rec.Backend) &&
+		c.loginFailure() &&
+		c.execNotBound(c.rec) == nil &&
+		c.r.slotCredGen(c.rec.Backend, c.rec.AccountSlotID) <= c.startCredGen {
+		sh.DrainShards(c.rec.Backend, wscred.NormalizeAccountSlotID(c.rec.AccountSlotID), 0)
+	}
 	return c.restartProcess()
 }
 
