@@ -484,7 +484,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T15:09:16Z"
+        "touched_at": "2026-12-14T15:09:37Z",
+        "impl": {
+          "branch": "impl/develop/spill-grasp-grout"
+        }
       }
     },
     "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
