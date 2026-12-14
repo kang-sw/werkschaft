@@ -368,7 +368,7 @@
       doc: doc,
       anchor: function () { return $("qcbox"); },
       t: function () { return wsT.apply(null, arguments); },
-      tn: function (key, n) { return wsTn(key, n); },
+      wsTn: function (key, n) { return wsTn(key, n); },
       icon: function (name) { return gIcon(name); },
       post: function (body, done) {
         railPost("/agents/" + encodeURIComponent(rid) + "/auth-refresh", body, function (status, v, txt) {

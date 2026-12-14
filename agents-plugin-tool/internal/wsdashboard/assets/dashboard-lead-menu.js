@@ -250,8 +250,13 @@
     // or the harness reported a login failure. The menu's restart then goes
     // through the auth-refresh route: at once while idle, after the turn while
     // busy, so the menu never interrupts a running turn.
+    function authSlotEligible(st) {
+      var b = st && typeof st.backend === "string" ? st.backend.trim() : "";
+      return b === "claude" || b === "codex" || b === "agy" || b === "pi-rpc";
+    }
     function authStale(st) {
-      return !!(st && st.lead && !st.is_child && (st.credential_stale || (st.failure && st.failure.kind === "login")));
+      return !!(st && st.lead && !st.is_child && authSlotEligible(st) &&
+        (st.credential_stale || st.auth_refresh_queued || (st.failure && st.failure.kind === "login")));
     }
     function authBusy(st) { return !!(st && (st.status === "running" || st.compacting)); }
     var err = el.appendChild(mk("p", "spnote err"));
@@ -358,8 +363,13 @@
         st = state();
         if (P.gen !== gen || P.rid !== target || rid !== page || !opener.isConnected ||
             leadGone(st) || !st.can_control || bgTasks() > n || (action === "stop" && !st.process) ||
-            (action === "close" && st.is_child) || (action === "auth-refresh" && !authStale(st))) return;
-        if (action === "auth-refresh" && body) body.mode = authBusy(st) ? "queue" : "now";
+            (action === "close" && st.is_child) || (action === "auth-refresh" && !authStale(st)) ||
+            (action === "restart" && (!Array.isArray(st.mcp_broken) || !st.mcp_broken.length || authStale(st)))) return;
+        if (action === "auth-refresh" && body) {
+          var q = authBusy(st);
+          body.mode = q ? "queue" : "now";
+          body.confirmed_background_tasks = q ? 0 : bgTasks();
+        }
       }
       act(action, body || {});
     }
@@ -604,8 +614,8 @@
       if (extChatStopNow.disabled || extChatRestart.hidden) extChatStopHold.cancel();
     }
     restart.b.addEventListener("click", function () {
-      var n = bgTasks(), st = state(), broken = st && Array.isArray(st.mcp_broken) && st.mcp_broken.length > 0;
-      if (!broken && authStale(st)) {
+      var n = bgTasks(), st = state();
+      if (authStale(st)) {
         var queue = authBusy(st);
         // A queued refresh waits for the turn; a refresh now ends background tasks.
         confirmAction("auth-refresh", restart.b, !queue && n > 0 ? wsTn("js.lead.restart.confirm", n) : "", n,
@@ -692,7 +702,7 @@
       if (stop.b.getAttribute("data-hold-state") !== "ready") drawStopNote(st);
       if (stop.b.disabled) stopHold.cancel();
       var broken = Array.isArray(st.mcp_broken) ? st.mcp_broken.map(String) : [];
-      var stale = !broken.length && authStale(st);
+      var stale = authStale(st);
       restart.b.hidden = !broken.length && !stale;
       restart.b.disabled = P.busy;
       archive.b.hidden = !!st.is_child;
@@ -705,8 +715,9 @@
       }
       if (archive.b.getAttribute("data-hold-state") !== "ready") drawArchiveNote(st);
       if (archive.b.disabled || archive.b.hidden) archiveHold.cancel();
-      restart.note.textContent = broken.length ? wsT("js.lead.restart.note", broken.join(", "))
-        : stale ? wsT(st.auth_refresh_queued ? "js.lead.restart.auth_queued" : authBusy(st) ? "js.lead.restart.auth_busy" : "js.lead.restart.auth_note") : "";
+      restart.note.textContent = stale
+        ? wsT(st.auth_refresh_queued ? "js.lead.restart.auth_queued" : authBusy(st) ? "js.lead.restart.auth_busy" : "js.lead.restart.auth_note")
+        : broken.length ? wsT("js.lead.restart.note", broken.join(", ")) : "";
       close.b.disabled = P.busy || subagentClosing[P.rid] === "closed";
       if (close.b.getAttribute("data-hold-state") !== "ready") drawCloseNote();
       if (close.b.disabled) closeHold.cancel();

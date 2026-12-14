@@ -42,6 +42,8 @@ export interface AuthRefreshAction {
   readonly destructive: boolean;
 }
 
+const SLOT_HARNESSES = new Set(["claude", "codex", "agy", "pi-rpc"]);
+
 export interface AuthRefreshView {
   readonly kind: "queued" | "login" | "stale";
   readonly busy: boolean;
@@ -49,6 +51,8 @@ export interface AuthRefreshView {
   readonly backgroundTasks: number;
   readonly backend: string;
   readonly failureText: string;
+  readonly login: boolean;
+  readonly stale: boolean;
   readonly actions: readonly AuthRefreshAction[];
   /** Identity of the situation; a dismissal holds until it changes. */
   readonly key: string;
@@ -67,36 +71,45 @@ function act(id: AuthRefreshActionId, primary = false, destructive = false): Aut
  */
 export function authRefreshView(st: AuthRefreshState | null | undefined): AuthRefreshView | null {
   if (!st || !st.lead || st.is_child || st.status === "closed" || st.status === "handed_off") return null;
+  if (st.can_control !== true) return null;
+  const backend = typeof st.backend === "string" ? st.backend.trim() : "";
+  if (backend === "werk" || !SLOT_HARNESSES.has(backend)) return null;
   const queued = st.auth_refresh_queued === true;
   const login = !!st.failure && st.failure.kind === "login";
   const stale = st.credential_stale === true;
   if (!queued && !login && !stale) return null;
   const busy = st.status === "running" || st.compacting === true;
-  const can = st.can_control === true;
+  const can = true;
   const bg = Math.max(0, Math.floor(Number(st.background_tasks) || 0));
   const kind = queued ? "queued" : login ? "login" : "stale";
   const actions: AuthRefreshAction[] = [];
-  if (can) {
-    if (kind === "queued") {
-      if (busy) actions.push(act("interrupt", false, true));
-      else actions.push(act("now", true));
-      actions.push(act("cancel"));
+  if (kind === "queued") {
+    if (busy) {
+      if (login) actions.push(act("reauth"));
+      actions.push(act("interrupt", false, true));
     } else {
-      if (login) actions.push(act("reauth", true));
-      if (busy) {
-        actions.push(act("queue", !login));
-        actions.push(act("interrupt", false, true));
-      } else {
-        actions.push(act("now", !login));
-      }
+      actions.push(act("now", true));
+      if (login) actions.push(act("reauth"));
     }
+    actions.push(act("cancel"));
+  } else {
+    if (busy) {
+      actions.push(act("queue", true));
+      if (login) actions.push(act("reauth"));
+      actions.push(act("interrupt", false, true));
+    } else if (login && !stale) {
+      actions.push(act("reauth", true));
+      actions.push(act("now"));
+    } else {
+      actions.push(act("now", true));
+      if (login) actions.push(act("reauth"));
+    }
+    actions.push(act("dismiss"));
   }
-  if (kind !== "queued") actions.push(act("dismiss"));
-  const backend = typeof st.backend === "string" ? st.backend : "";
   const failureText = login && typeof st.failure?.text === "string" ? st.failure.text : "";
   const key = JSON.stringify([String(st.id || ""), kind, backend, failureText, login, stale]);
   const sig = JSON.stringify([key, busy, can, bg]);
-  return { kind, busy, can, backgroundTasks: bg, backend, failureText, actions, key, sig };
+  return { kind, busy, can, backgroundTasks: bg, backend, failureText, login, stale, actions, key, sig };
 }
 
 /** Request body for one mode; the count is what the user confirmed. */
@@ -122,7 +135,7 @@ export interface AuthRefreshHost {
   /** Element the card is inserted before (the quota card box). */
   anchor(): HTMLElement | null;
   t(key: string, ...args: string[]): string;
-  tn(key: string, n: number): string;
+  wsTn(key: string, n: number): string;
   icon(name: string): Element | null;
   /** POST /agents/<page session>/auth-refresh. */
   post(body: Record<string, unknown>, done: AuthRefreshDone): void;
@@ -184,7 +197,20 @@ export function createAuthRefresh(host: AuthRefreshHost): AuthRefreshController 
 
   function schedule(): void {
     if (disposed) return;
-    scheduler()?.writePhase(render, { owner: OWNER, key: "card", gen: ++gen });
+    const s = scheduler();
+    if (!s) return;
+    const myGen = ++gen;
+    s.readPhase(() => {
+      if (disposed || myGen !== gen) return;
+      const view = authRefreshView(st);
+      const anchor = host.anchor();
+      const anchorLive = !!(anchor && anchor.parentNode);
+      const pin = host.pinned();
+      s.writePhase(() => {
+        if (disposed || myGen !== gen) return;
+        render(view, anchorLive ? anchor : null, pin);
+      }, { owner: OWNER, key: "card", gen: myGen });
+    }, { owner: OWNER, key: "card", gen: myGen });
   }
 
   function remove(): void {
@@ -205,34 +231,41 @@ export function createAuthRefresh(host: AuthRefreshHost): AuthRefreshController 
 
   function confirmText(view: AuthRefreshView, id: AuthRefreshActionId): string {
     const n = view.backgroundTasks;
-    if (id === "interrupt") return n > 0 ? host.tn("js.auth.confirm.interrupt_bg", n) : host.t("js.auth.confirm.interrupt");
-    return host.tn("js.auth.confirm.bg", n);
+    if (id === "interrupt") return n > 0 ? host.wsTn("js.auth.confirm.interrupt_bg", n) : host.t("js.auth.confirm.interrupt");
+    return host.wsTn("js.auth.confirm.bg", n);
   }
 
   function bodyText(view: AuthRefreshView): string {
     if (view.kind === "queued") return host.t(view.busy ? "js.auth.body.queued_busy" : "js.auth.body.queued_idle");
-    if (view.kind === "login") return view.failureText || host.t("js.auth.body.login");
+    if (view.kind === "login") {
+      if (view.stale) return view.failureText ? view.failureText + " " + host.t("js.auth.body.stale") : host.t("js.auth.body.stale");
+      return view.failureText || host.t("js.auth.body.login");
+    }
     return host.t("js.auth.body.stale");
   }
 
-  function render(): void {
+  function render(view: AuthRefreshView | null, anchor: HTMLElement | null, pin: boolean): void {
     if (disposed) return;
-    const view = authRefreshView(st);
-    const anchor = host.anchor();
     // A dismissal covers one situation; a different one shows again.
     if (dismissed && (!view || dismissed !== view.key)) dismissed = "";
     if (!view || !anchor || !anchor.parentNode || dismissed === view.key) {
+      if (!view || dismissed === view.key) {
+        armed = "";
+        armedSig = "";
+      }
       remove();
       focus = false;
       return;
     }
-    if (armed && armedSig !== view.sig) armed = "";
+    if (armed && armedSig !== view.sig) {
+      armed = "";
+      armedSig = "";
+    }
     const sig = JSON.stringify([view.sig, armed, pending]);
     if (el && el.isConnected && drawnSig === sig) {
       if (focus) focusCard();
       return;
     }
-    const pin = host.pinned();
     const card = doc.createElement("div");
     card.className = "arcard arcard-" + view.kind;
     card.setAttribute("role", "status");
@@ -253,7 +286,7 @@ export function createAuthRefresh(host: AuthRefreshHost): AuthRefreshController 
     if (view.backgroundTasks > 0 && view.kind !== "login") {
       const bg = body.appendChild(doc.createElement("div"));
       bg.className = "arbg";
-      bg.textContent = host.tn("js.auth.bg_note", view.backgroundTasks);
+      bg.textContent = host.wsTn("js.auth.bg_note", view.backgroundTasks);
     }
     const acts = card.appendChild(doc.createElement("div"));
     acts.className = "aract";
@@ -298,6 +331,7 @@ export function createAuthRefresh(host: AuthRefreshHost): AuthRefreshController 
       if (disposed || mine !== seq || !live()) return;
       pending = "";
       armed = "";
+      armedSig = "";
       if (status === 200 && value && value.id) host.apply(value);
       else {
         host.error(status, text);
@@ -312,17 +346,24 @@ export function createAuthRefresh(host: AuthRefreshHost): AuthRefreshController 
     const b = t && t.closest ? t.closest<HTMLButtonElement>("button[data-auth-act]") : null;
     if (!b || b.disabled || !el || !el.contains(b)) return;
     const view = authRefreshView(st);
-    if (!view) return;
+    if (!view || dismissed === view.key) return;
     const id = b.getAttribute("data-auth-act") || "";
-    if (id === "back") { armed = ""; focus = true; schedule(); return; }
+    if (id === "back") { armed = ""; armedSig = ""; focus = true; schedule(); return; }
     if (id === "confirm") {
       const what = armed;
-      if (!what || armedSig !== view.sig || what === "reauth" || what === "dismiss") { armed = ""; schedule(); return; }
+      if (!what || armedSig !== view.sig || what === "reauth" || what === "dismiss" ||
+          !view.actions.some(a => a.id === what) || !authRefreshNeedsConfirm(view, what, st?.process !== false)) {
+        armed = "";
+        armedSig = "";
+        schedule();
+        return;
+      }
       send(what, view.backgroundTasks);
       return;
     }
-    if (id === "dismiss") { dismissed = view.key; armed = ""; schedule(); return; }
+    if (id === "dismiss") { dismissed = view.key; armed = ""; armedSig = ""; schedule(); return; }
     if (id === "reauth") {
+      if (!view.actions.some(a => a.id === "reauth")) return;
       const provider = view.backend ? "&provider=" + encodeURIComponent(view.backend) : "";
       host.openSettings("/settings?section=account" + provider);
       return;
@@ -344,6 +385,7 @@ export function createAuthRefresh(host: AuthRefreshHost): AuthRefreshController 
 
   function reset(): void {
     seq++;
+    gen++;
     st = null;
     dismissed = armed = armedSig = pending = "";
     focus = false;
@@ -354,11 +396,26 @@ export function createAuthRefresh(host: AuthRefreshHost): AuthRefreshController 
   return {
     draw(next) {
       st = next || null;
+      const view = authRefreshView(st);
+      if (!view) {
+        dismissed = "";
+        armed = "";
+        armedSig = "";
+      } else {
+        if (dismissed && dismissed !== view.key) dismissed = "";
+        if (armed && (armedSig !== view.sig || dismissed === view.key)) {
+          armed = "";
+          armedSig = "";
+        }
+      }
       schedule();
     },
     reveal() {
-      if (disposed || !authRefreshView(st)) return false;
+      const anchor = host.anchor();
+      if (disposed || !authRefreshView(st) || !anchor || !anchor.parentNode) return false;
       dismissed = "";
+      armed = "";
+      armedSig = "";
       focus = true;
       schedule();
       return true;
