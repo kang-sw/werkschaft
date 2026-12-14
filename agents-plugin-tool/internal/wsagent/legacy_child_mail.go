@@ -48,17 +48,6 @@ func hasLegacyChildMailKeys(unknown map[string]json.RawMessage) bool {
 	return false
 }
 
-func legacyTurnResultEqual(a, b TurnResult, childID string) bool {
-	aid, bid := a.ID, b.ID
-	if aid == "" {
-		aid = childID
-	}
-	if bid == "" {
-		bid = childID
-	}
-	return aid == bid && a.Status == b.Status && a.Message == b.Message && a.Error == b.Error
-}
-
 func jsonRawIsNull(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
@@ -67,8 +56,10 @@ func jsonRawIsNull(raw json.RawMessage) bool {
 // drainLegacyChildMail runs during daemon startup before expireBeforeServing and
 // coldParkable. It drains any undelivered legacy pending_reports and held_turn
 // entries from open records to reachable open parents, updates held LastTurn
-// stamps with TurnMark, and strips all five retired report keys from a cloned
-// rec.unknown across all open records while preserving unrelated unknown keys.
+// stamps with TurnMark, strips all five retired report keys from a cloned
+// rec.unknown across all open records while preserving unrelated unknown keys,
+// and syncs all for each successfully persisted open record so
+// retainStartupClosed does not restore pre-migration parked entries.
 func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admissionRefusal) ([]Record, []string) {
 	needsMigration := false
 	for _, rec := range open {
@@ -92,6 +83,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 	regCache := make(map[string]bool)
 	var drainedParents []string
 	drainedSeen := make(map[string]bool)
+	var synced map[string]bool
 
 	for i := range open {
 		rec := open[i]
@@ -125,7 +117,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			}
 		}
 
-		items, heldOverlapped := buildLegacyMailItems(rec.ReplyID, pending, held, durableHeldID)
+		items, heldOverlapped := buildLegacyMailItems(pending, held, durableHeldID)
 		keepPendingFrom := -1
 		keepHeld := false
 		failedFirst := false
@@ -210,12 +202,25 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			continue
 		}
 		open[i] = rec
+		allByID[rec.ReplyID] = rec
+		if synced == nil {
+			synced = make(map[string]bool)
+		}
+		synced[rec.ReplyID] = true
+	}
+
+	if len(synced) > 0 {
+		for i := range all {
+			if synced[all[i].ReplyID] && all[i].ClosedAt == "" && !all[i].handedOff() {
+				all[i] = allByID[all[i].ReplyID]
+			}
+		}
 	}
 
 	return open, drainedParents
 }
 
-func buildLegacyMailItems(childID string, pending []legacyPendingReport, held *TurnResult, durableHeldID string) ([]legacyMailItem, bool) {
+func buildLegacyMailItems(pending []legacyPendingReport, held *TurnResult, durableHeldID string) ([]legacyMailItem, bool) {
 	items := make([]legacyMailItem, 0, len(pending)+1)
 	seenIDs := make(map[string]bool, len(pending))
 	for i, p := range pending {
@@ -231,14 +236,6 @@ func buildLegacyMailItems(childID string, pending []legacyPendingReport, held *T
 		return items, false
 	}
 	overlapped := durableHeldID != "" && seenIDs[durableHeldID]
-	if !overlapped {
-		for _, p := range pending {
-			if legacyTurnResultEqual(p.Result, *held, childID) {
-				overlapped = true
-				break
-			}
-		}
-	}
 	if !overlapped {
 		items = append(items, legacyMailItem{res: *held, isHeld: true})
 	}

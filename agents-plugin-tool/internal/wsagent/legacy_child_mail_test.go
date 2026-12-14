@@ -618,6 +618,21 @@ func TestLegacyChildMailExpiryBeforeColdPark(t *testing.T) {
 	}
 	freshMembers := readSQLiteRecordMembers(t, store, "freshchild")
 	assertLegacyKeysStripped(t, freshMembers, "freshchild")
+	// Verify retainStartupClosed(all) did not restore the pre-migration parked record in memory.
+	freshRec, ok := r.RecordByReplyID("freshchild")
+	if !ok || freshRec.LastTurn == nil || freshRec.LastTurn.Mark != 1 || freshRec.LastTurn.Result.Status != TurnDone || hasLegacyChildMailKeys(freshRec.unknown) {
+		t.Fatalf("freshchild RecordByReplyID = %+v (ok=%v, unknown=%v), want LastTurn{1, done} and stripped unknown", freshRec, ok, freshRec.unknown)
+	}
+	freshMem, ok := r.memoryRecordOf("freshchild")
+	if !ok || freshMem.LastTurn == nil || freshMem.LastTurn.Mark != 1 || freshMem.LastTurn.Result.Status != TurnDone || hasLegacyChildMailKeys(freshMem.unknown) {
+		t.Fatalf("freshchild memoryRecordOf = %+v (ok=%v, unknown=%v), want LastTurn{1, done} and stripped unknown", freshMem, ok, freshMem.unknown)
+	}
+	r.mu.Lock()
+	freshClosed, inClosed := r.closed["freshchild"]
+	r.mu.Unlock()
+	if !inClosed || freshClosed.LastTurn == nil || freshClosed.LastTurn.Mark != 1 || freshClosed.LastTurn.Result.Status != TurnDone || hasLegacyChildMailKeys(freshClosed.unknown) {
+		t.Fatalf("freshchild r.closed = %+v (inClosed=%v, unknown=%v), want LastTurn{1, done} and stripped unknown", freshClosed, inClosed, freshClosed.unknown)
+	}
 
 	r.Close()
 	snap2, err := store.Load(context.Background())
