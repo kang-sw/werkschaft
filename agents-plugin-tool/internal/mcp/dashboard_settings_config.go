@@ -406,7 +406,7 @@ func dashboardAdapterReadLimits(key string) (noRepo, noSession bool) {
 	case "claude.status_band_enabled":
 		return false, false
 	case "agy.model_wait_timeout_seconds", "agy.model_wait_retries", "agy.stall_log_check", "agy.http2_frame_trace",
-		"agy.prefer_native_subagent", "agy.avoid_agy_subagent":
+		"agy.prefer_native_subagent", "agy.avoid_agy_subagent", "agy.acp_multiplexer":
 		return false, true
 	case DashboardPortKey:
 		return true, true
