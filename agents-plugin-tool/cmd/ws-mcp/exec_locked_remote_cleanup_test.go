@@ -114,7 +114,7 @@ func TestHostedRemoteCleanupSurvivesRestartAndFullQuit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			wstestutil.WaitFor(t, 30*time.Second, "terminal remote row with cleanup proof", func() (bool, string) {
+			wstestutil.Wait(t, "terminal remote row with cleanup proof", func() (bool, string) {
 				row, e := hosted.Get("lead", v.ID)
 				// A terminal RAM snapshot can precede its SQLite commit. Wait for
 				// committed eligibility before checking the successful quit path.
@@ -184,7 +184,7 @@ func readHolderGenerationPID(state string, identity core.ExecutableIdentity) []i
 
 func cleanupHolderGeneration(t *testing.T, state string, identity core.ExecutableIdentity, knownPIDs []int) {
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	identities := map[int]string{}
 	pidSet := make(map[int]bool, len(knownPIDs))
@@ -231,7 +231,7 @@ func cleanupHolderGeneration(t *testing.T, state string, identity core.Executabl
 	ownerLock := filepath.Join(state, "holders-go", identity.Generation()+".owner.lock")
 	if _, statErr := os.Stat(ownerLock); statErr == nil {
 		lock := flock.New(ownerLock)
-		wstestutil.WaitFor(t, 30*time.Second, "holder owner lock release", func() (bool, string) {
+		wstestutil.Wait(t, "holder owner lock release", func() (bool, string) {
 			ok, lockErr := lock.TryLock()
 			if lockErr != nil {
 				return false, lockErr.Error()
@@ -248,7 +248,7 @@ func cleanupHolderGeneration(t *testing.T, state string, identity core.Executabl
 	}
 	sort.Ints(pids)
 	for _, pid := range pids {
-		wstestutil.WaitFor(t, 30*time.Second, "holder process exited", func() (bool, string) {
+		wstestutil.Wait(t, "holder process exited", func() (bool, string) {
 			return !wsstate.ProcessAlive(pid), fmt.Sprintf("pid=%d", pid)
 		})
 	}
@@ -265,41 +265,49 @@ func cleanupHolderProcess(t *testing.T, pid int, identity string) {
 		current, err := dashboardProcessIdentity(pid)
 		return err == nil && current != identity
 	}
-	wait := func(budget time.Duration) bool {
-		end := wstestutil.Deadline(t, budget)
-		ticker := time.NewTicker(20 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			if gone() {
-				return true
-			}
-			if !time.Now().Before(end) {
+	start := time.Now()
+	var sentTerm, sentKill, refused bool
+	var termAt time.Time
+	wstestutil.Wait(t, fmt.Sprintf("holder %d cleanup exit", pid), func() (bool, string) {
+		if gone() {
+			return true, ""
+		}
+		checkSignal := func(sig os.Signal) bool {
+			current, err := dashboardProcessIdentity(pid)
+			if err != nil || current == "" || identity == "" || current != identity {
+				if !gone() {
+					t.Errorf("refusing holder %d fallback: kernel identity unavailable", pid)
+				}
+				refused = true
 				return false
 			}
-			<-ticker.C
-		}
-	}
-	if wait(5 * time.Second) {
-		return
-	}
-	for _, kill := range []bool{false, true} {
-		current, err := dashboardProcessIdentity(pid)
-		if err != nil || current == "" || identity == "" || current != identity {
-			if !gone() {
-				t.Errorf("refusing holder %d fallback: kernel identity unavailable", pid)
+			if err := signalFixtureProcess(pid, identity, sig); err != nil {
+				t.Logf("holder %d signal: %v", pid, err)
 			}
-			return
+			return true
 		}
-		signal := os.Signal(os.Interrupt)
-		if kill {
-			signal = os.Kill
+		if !sentTerm && time.Since(start) >= 5*time.Second {
+			sentTerm = true
+			termAt = time.Now()
+			if !checkSignal(os.Interrupt) {
+				return true, ""
+			}
 		}
-		if err := signalFixtureProcess(pid, identity, signal); err != nil {
-			t.Logf("holder %d signal: %v", pid, err)
+		if sentTerm && !sentKill && time.Since(termAt) >= 5*time.Second {
+			sentKill = true
+			if !checkSignal(os.Kill) {
+				return true, ""
+			}
 		}
-		if wait(5 * time.Second) {
-			return
+		switch {
+		case refused:
+			return true, ""
+		case sentKill:
+			return false, fmt.Sprintf("holder %d still alive after graceful/TERM/KILL", pid)
+		case sentTerm:
+			return false, fmt.Sprintf("holder %d still alive after graceful/TERM", pid)
+		default:
+			return false, fmt.Sprintf("holder %d still alive after graceful exit", pid)
 		}
-	}
-	t.Errorf("holder %d survived graceful/TERM/KILL cleanup", pid)
+	})
 }

@@ -20,7 +20,7 @@ func aggregateUnitsOracle(t *testing.T, view View) (Regions, *TopicRegions) {
 			return []byte(`{{define "board"}}` + legacyBoardTemplate + `{{end}}`), nil
 		}
 		return embeddedAsset(name)
-	}, loadGeneratedViewScript)
+	}, generatedScripts{view: loadGeneratedViewScript, chart: loadGeneratedChartScript})
 	if err != nil {
 		t.Fatal(err)
 	}

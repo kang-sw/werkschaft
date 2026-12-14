@@ -117,7 +117,7 @@ func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
 			return
 		default:
 		}
-		shutdownCtx, stop := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+		shutdownCtx, stop := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 		defer stop()
 		if client != nil {
 			_, _ = client.Shutdown(shutdownCtx, wsholdergo.ShutdownOptions{})
@@ -130,7 +130,7 @@ func TestHolderCLIGrammarBeforeEffectsAndStandaloneService(t *testing.T) {
 		}
 		wstestutil.WaitSignal(t, "standalone CLI reaped", ended)
 	})
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	wstestutil.Wait(t, "standalone CLI publishes authenticated Core", func() (bool, string) {
 		select {

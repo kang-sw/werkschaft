@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsremote"
@@ -152,7 +151,7 @@ func TestRemoteMailConfirmedSteersAndMultiDM(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.reply("ordinary output is local")
-	wstestutil.WaitFor(t, 15*time.Second, "only unanswered DM status", func() (bool, string) { rows := remoteStatuses(t, f.store); return len(rows) == 1, fmt.Sprint(rows) })
+	wstestutil.Wait(t, "only unanswered DM status", func() (bool, string) { rows := remoteStatuses(t, f.store); return len(rows) == 1, fmt.Sprint(rows) })
 	if rows := remoteStatuses(t, f.store); rows[0].Handle != b {
 		t.Fatalf("status=%+v", rows)
 	}

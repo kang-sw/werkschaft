@@ -31,7 +31,7 @@ func residentJobMetadataBytes(j *hostedJob) int64 {
 			len(r.RealRoot)+len(r.RealCwd)+len(r.Command)+len(r.Shell)+
 			len(r.LockDomain)+len(r.LockLane)+len(r.LockProfile)+len(r.LockETA)+len(r.LockNotice)+
 			len(r.ProbeID)+len(r.ProbeProfile)+len(r.ProbeLane)+len(r.ProbeResult)+
-			len(r.LockMode)+len(r.LockOutcome)+len(r.LockPriority)+
+			len(r.LockMode)+len(r.LockOutcome)+len(r.LockPriority)+len(r.CallReason)+
 			len(r.RemoteCleanupState)+len(r.LockFetchStatus)+len(r.HolderID)+
 			len(r.State)+len(r.Error)+len(r.Notice)+len(r.Origin)+
 			len(j.remoteCancelAddress)+len(j.remoteCancelToken)+len(j.origin)+

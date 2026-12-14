@@ -48,7 +48,8 @@ func dashboardTestControlEnv(key string) bool {
 		"WS_BAND3_BOARDW_SHOTS", "WS_BG_EXEC_SHOTS", "WS_BINARY_PICKER_SHOTS",
 		"WS_BOARD_ACCEPTANCE_CASE", "WS_BOARD_ACCEPTANCE_GATE", "WS_BOARD_ACCEPTANCE_HARNESS",
 		"WS_BOARD_ACCEPTANCE_OUTPUT", "WS_BOARD_CLOSE_ARTIFACTS", "WS_BOARD_HOLD_ARTIFACTS",
-		"WS_BOARD_HOLD_SHOTS", "WS_BOARD_JSON_METRICS", "WS_BOARD_STATE_FILTER_ARTIFACTS", "WS_CAMERA_SHOT_DIR", "WS_CAMERA_LEGACY_BUNDLE", "WS_CAPTURE_PATH",
+		"WS_BOARD_HOLD_SHOTS", "WS_BOARD_JSON_METRICS", "WS_BOARD_STATE_FILTER_ARTIFACTS",
+		"WS_BUNDLE_BADGE_SHOTS", "WS_CAMERA_SHOT_DIR", "WS_CAMERA_LEGACY_BUNDLE", "WS_CAPTURE_PATH",
 		"WS_CENTER_NAV_SHOTS", "WS_CHAT_ACTIONS_SHOTS", "WS_CHAT_MOCK_E2E",
 		"WS_CHAT_VIEW_ARTIFACTS", "WS_CLAUDE_IMPORT_MOCKUP", "WS_CLAUDE_IMPORT_SHOTS",
 		"WS_CLIP_V2_QA_SHOTS", "WS_COMBOBOX_SHOTS",
@@ -100,8 +101,11 @@ func dashboardTestControlEnv(key string) bool {
 	return false
 }
 
-func TestDashboardTestControlEnvAllowsWaitTimeout(t *testing.T) {
+func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
 	if !dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") {
 		t.Fatal(`dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	}
+	if dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") {
+		t.Fatal(`dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)
 	}
 }

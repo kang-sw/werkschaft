@@ -1374,8 +1374,9 @@ postCompact:
 				if c.deferCompactRotation(&compactRequest{resume: c.compactResume}, err) {
 					return true
 				}
-				if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
-					// Held with the resume intact: BindExecJobs signals the inbox.
+				if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) || errors.Is(err, errRunnerStopping) {
+					// Held with the resume intact: BindExecJobs signals the inbox,
+					// and a daemon shutdown leaves it for the next daemon.
 					return true
 				}
 				c.compactResume, c.compactResumeInternal = false, false

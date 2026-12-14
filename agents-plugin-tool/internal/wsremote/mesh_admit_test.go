@@ -300,11 +300,11 @@ func TestMeshConcurrentDuplicateUsesOneFlight(t *testing.T) {
 	wstestutil.WaitSignal(t, "first mesh enqueue", entered)
 	close(release)
 	fresh := 0
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	for i := 0; i < 6; i++ {
-		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
 		select {
 		case r := <-results:
-			timer.Stop()
 			if r.err != nil || r.a.Status != "delivered" {
 				t.Fatalf("outcome %+v %v", r.a, r.err)
 			}

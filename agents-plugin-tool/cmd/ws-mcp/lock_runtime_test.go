@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestLockRuntimeConcurrentEntries(t *testing.T) {
@@ -102,7 +101,7 @@ func TestLockRuntimeConcurrentLocalStops(t *testing.T) {
 		code      int
 	}
 	attempts := make([]*attempt, 2)
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	for i := range attempts {
 		dir := wstestutil.CanonicalTempDir(t)

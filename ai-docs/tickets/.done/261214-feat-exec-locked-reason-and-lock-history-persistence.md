@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 80cf895ce171f0e5
 sage-review-completeness-reviewed: 80cf895ce171f0e5
+completed: 2026-12-15
 ---
 
 # Restore Optional `exec.locked` `reason` Argument, Empty-Reason Hint, and SQLite Persistence
@@ -113,3 +114,26 @@ An earlier implementation on unmerged branch `origin/impl/develop/fe-exec-locked
   2. `execjob` SQLite round-trip (`SQLiteHostedStore` in `hosted_store.go`, plus `LockSpec` JSON marshaling) and `wslockhistory` SQLite upgrade (pre-existing DB without `call_reason` column -> opens cleanly -> inserts and reads `call_reason` without touching lock outcome `reason`).
   3. `wsdashboard/lock_view` exposes `call_reason` for both active/queued locks and persisted history rows.
   4. `TestToolCatalogTypeScriptSyntax`, `TestTestwaitRatchet` (`./internal/wstestutil/...`), and `GOOS=windows go vet ./...` pass.
+
+### Result (27813fa8be) - 2026-12-15
+
+Implemented across three commits on `impl/develop/vowed-strum-dwarf` (`e27ad95394..27813fa8be`), preserving T0 patch compatibility on `0.55.x`:
+
+- **Leaf 1 (`2eb2a213ae`, `internal/wslockhistory/`):** Added `Entry.CallReason` (`json:"call_reason,omitempty"`), schema-1 additive `call_reason TEXT NOT NULL DEFAULT ''` column in `CREATE TABLE` and `PRAGMA table_info`-guarded `ALTER TABLE` migration (keeping `PRAGMA user_version=1`), `Open` `SELECT` overlay after `json.Unmarshal` so older `0.55.x` baseline rewrites preserve `call_reason`, named-column upsert in `Record`, 512-byte valid UTF-8 bound in `normalize`, sticky first-non-empty `merge` independent of outcome `Reason`, and unit/migration/baseline-writer tests.
+- **Leaf 2 (`f86665b710`, `internal/execjob/`):** Tagged `LockSpec.CallReason` with `json:"call_reason,omitempty"` (removing `json:"-"`), added `HostedJobRow.CallReason` and `LockFinish.CallReason`, retired obsolete live-only `hostedJob.callReason`, added schema-1 additive `call_reason` (51st column) to `SQLiteHostedStore` (`hostedStoreAddedColumns`, `hostedStoreColumns`, `hostedStorePut`, `scanHostedRow`, `put`), wired `hosted_launch.go` / `syncLockJobs` / `lockFinish`, charged `len(r.CallReason)` in `residentJobMetadataBytes`, and added store migration, JSON/SQLite restore, and `LockFinish` tests.
+- **Leaf 3 (`27813fa8be`, `internal/mcp/`, `internal/wsdashboard/`, docs & wsflow assets):**
+  - Added optional `reason?: string` (`"Why this lock is needed; always pass."`, `required: ["session_key"]`) to `exec.locked` in `toolsot/02_execution.d.ts` and tightened `exec.locked`'s tool description per `(4040)` (`ws`: `1,446 B`, `wsflow`: `1,450 B`, both `<= 1,450 B` `toolSchemaByteCap`, `@brief` unchanged at `81 B`); regenerated `tools_generated.go`, `testdata/tools_golden.json`, and `testdata/return-shapes/baseline.json`.
+  - Added `normalizeLockedReason` (invalid UTF-8 strip, whitespace/control/Unicode `Cf` collapse, 512-byte valid UTF-8 bound), optional string validation in `lockedLaunchSpec`, and precedence `normalized explicit reason > normalized toolCallReason(ctx)` in `lockWithCallReason`.
+  - Gated additive empty-reason `hint: pass reason with a brief explanation of why this job needs the lock.` strictly to `formatHostedLaunchView` in `callHostedExec` per `(4041)`, keeping shared `formatHostedLock`, `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` free of the hint while preserving `lock_outcome` and `lock_notice`.
+  - Wired `f.CallReason` in `wsdashboard.Daemon.RecordLockFinished` and `e.CallReason` in `locksViewWithHistory` (distinct from `LockHistoryFields.Reason`), updated `ai-docs/manuals/ws-mcp.md` and downstream-neutral `agents-plugin-wsflow/rsrc/exec-locked-setup.md` (plus regenerated `rsrc/manifest.json`), and added focused MCP (`server_exec_locked_test.go`, `tool_call_context_test.go`) and `wsdashboard` (`lock_call_reason_test.go`) tests.
+
+**Verification & Reviews:**
+- `go run ./cmd/ws-toolgen -in internal/mcp/toolsot -out internal/mcp/tools_generated.go -check` — PASS (exit 0).
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` — PASS (exit 0, 0 warnings).
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — PASS (exit 0).
+- `python3 -m unittest discover agents-plugin-wsflow/tests` — PASS (`Ran 251 tests, OK (skipped=5)`).
+- `go test -race -count=1 -timeout 20m ./internal/wslockhistory/... ./internal/execjob/... ./internal/wslockview/... ./internal/wstestutil/... ./cmd/ws-toolgen/...` (via local `ws/exec.locked`, `exec_marry-bobbed-tank`) — PASS (all 5 packages including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`).
+- `go test -race -count=1 -run '^(TestListedToolSchemasFitByteCap|TestToolCatalogTypeScriptSyntax|TestToolsGolden|TestDocReturnShape|TestExecLocked|TestToolCallReason|TestDoTool)' ./internal/mcp` (`exec_vegan-maturing-refinance`) — PASS (14.77s). Full `./internal/mcp/... -race -count=1 -timeout 60m` (`exec_hardhat-seminar-freebee`) had zero data races and zero logic failures across `internal/mcp` + `internal/mcp/toolgen` (only `TestWatermarkLandedMergeHandoffMatrix` hit a macOS arm64 TSan runtime `CHECK failed: tsan_rtl.cpp:94` after 47m; standalone `go test -race -count=1 -run '^TestWatermarkLandedMergeHandoffMatrix$' ./internal/mcp` passed 15/15 subtests in 8.33s).
+- `go test -race -count=1 -timeout 15m -run '^(TestLock|TestExecHUDLock)' ./internal/wsdashboard/...` (via local `ws/exec.locked`, `exec_opt-pellet-vocation`) — PASS (112.78s). Unfiltered `./internal/wsdashboard/... -race` (`exec_chitchat-chair-crablike`) hit only pre-existing unrelated companion test races (`f.d.config` mutated concurrently with `loadLockProfiles`), load timeouts, and process-table churn.
+- Independent read-only reviews (`e27ad95394..27813fa8be`): `code-review-lite` (`3c63c686-01-findings.md`) — clean (Remaining: none); `code-review-performance:medium` (`0ffcfbe7-01-findings.md`) — clean (Remaining: none).
+

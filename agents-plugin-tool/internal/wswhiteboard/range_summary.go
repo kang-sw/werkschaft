@@ -51,18 +51,29 @@ func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
 // Only the batch's first entry can show its input header. Copy on change;
 // previously published summaries remain immutable across failed transactions.
 func refreshRangeInputs(facts map[string]rangeEntryFact, inputs map[int][]inputHeader) map[string]rangeEntryFact {
+	return refreshRangeInputsLookup(facts, func(seq int) ([]inputHeader, bool) {
+		v, ok := inputs[seq]
+		return v, ok
+	})
+}
+
+func refreshRangeInputsLookup(facts map[string]rangeEntryFact, lookup func(int) ([]inputHeader, bool)) map[string]rangeEntryFact {
 	var out map[string]rangeEntryFact
 	for id, fact := range facts {
-		if !fact.First || reflect.DeepEqual(fact.Inputs, inputs[fact.Seq]) {
+		if !fact.First {
+			continue
+		}
+		next, _ := lookup(fact.Seq)
+		if reflect.DeepEqual(fact.Inputs, next) {
 			continue
 		}
 		if out == nil {
-			out = map[string]rangeEntryFact{}
+			out = make(map[string]rangeEntryFact, len(facts))
 			for key, v := range facts {
 				out[key] = v
 			}
 		}
-		fact.Inputs = inputs[fact.Seq]
+		fact.Inputs = next
 		out[id] = fact
 	}
 	if out == nil {

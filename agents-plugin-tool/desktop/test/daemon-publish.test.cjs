@@ -46,23 +46,32 @@ test('selection never publishes missing, corrupt or differing canonical bytes, r
   assert.equal(selectWindowsBinary(f.candidate, f.bin, null), f.canonical);
 });
 
-test('Windows spawn uses canonical, holds publisher through identity, detaches at outcome', async t => {
+test('Windows spawn uses canonical, holds publisher through identity, forwards progress, detaches at outcome', async t => {
   const f = fixture(t), c = child();
   fs.copyFileSync(f.candidate.binary, f.canonical);
   const clock = manualClock();
   let call;
+  const progress = [];
   const started = launchCandidate({ candidate: f.candidate, cache: f.root, platform: 'win32',
+    onProgress: p => progress.push(p),
     spawn(binary, args, options) { call = { binary, args, options }; return c; }, timers: clock.timers, now: clock.now });
   await Promise.resolve(); await Promise.resolve();
   assert.equal(call.binary, f.canonical);
   assert.equal(call.options.detached, true);
   assert.equal(call.options.env.WS_MCP_DAEMON_START_SERVE, '1');
+  assert.equal(call.options.env.WS_MCP_DAEMON_START_PROGRESS, '1');
   const lock = path.join(f.bin, 'ws-mcp-dashboard.publish.lock');
   if (process.platform === 'win32') assert.throws(() => fs.openSync(lock, fs.constants.O_RDWR | EXLOCK), { code: 'EBUSY' });
   c.stdout.write('WS_EXECUTABLE_IDENTITY ' + f.candidate.binarySha256 + '\n');
   if (process.platform === 'win32') fs.closeSync(fs.openSync(lock, fs.constants.O_RDWR | EXLOCK));
+  c.stdout.write('{"startup_progress":{"stage":"lock","seq":1,"total":7}}\n');
+  c.stdout.write('{"startup_progress":{"stage":"agents","seq":4,"total":7}}\n');
   c.stdout.write('{"outcome":"started","pid":123,"port":1,"version":"0.55.6"}\n');
   assert.equal((await started).started, true);
+  assert.deepEqual(progress, [
+    { stage: 'lock', seq: 1, total: 7 },
+    { stage: 'agents', seq: 4, total: 7 },
+  ]);
   assert.equal(c.unrefed, true);
   assert.equal(c.killed, undefined);
   assert.equal(clock.pending().length, 0);

@@ -299,7 +299,7 @@ func (b *BoardDB) RecordAgentLifecycle(a AgentEvent, now time.Time) error {
 		return nil
 	}
 	slices.Sort(topics)
-	return b.updateLocked(func(work *State) error {
+	return b.updateLockedCoW(func(work *State) error {
 		for _, topic := range topics {
 			event := a
 			event.Role = index.topics[a.ReplyID][topic]

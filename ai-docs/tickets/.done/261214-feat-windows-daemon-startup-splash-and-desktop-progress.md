@@ -3,6 +3,7 @@ title: "Windows 데몬 부팅 네이티브 스플래시(1단계) 및 Electron �
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: a949e23bbfdc8df4
+completed: 2026-12-14
 ---
 
 # Windows Native Daemon Startup Splash (Phase 1) and Electron Desktop Startup Progress
@@ -130,3 +131,26 @@ Currently, CLI-started daemons on Windows display zero visual feedback during co
    - Electron desktop unit tests (`desktop/test/`): opt-in progress event parsing in `daemon-starter.cjs` (preserving outcome JSON & `WS_EXECUTABLE_IDENTITY` + older-daemon fallback), `local-preload` / `local-pages` channel pins for `ws:local:startup-progress`, `CONNECT_VIEW` progress rendering, and immediate transition on `/health` ready.
    - Note interactive Windows desktop visual acceptance (non-focus-stealing splash on cold CLI launch, no flash on warm launch, clean transition in Electron Dev) for post-merge Windows dogfood check.
    - Record `### Result` and report `next: merge`.
+
+### Result (09320e0f) - 2026-12-14
+
+- **What landed (`5d479160..09320e0f`, 4 commits):**
+  - `a6fa4992` (`agents-plugin-tool/internal/wssplash/`): Pure-Go (`CGO_ENABLED=0`) Windows native startup splash package with canonical 7-stage event schema/NDJSON codec (`lock`, `metadata`, `subsystems`, `agents`, `server`, `index`, `ready`), pure-function suppression guard matrix (Session 0 via `ProcessIdToSessionId`, non-interactive desktop via `GetProcessWindowStation`/`WSF_VISIBLE`, `CI`, `SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY`, `WS_MCP_DAEMON_NO_SPLASH=1`, `--desktop-start`/Electron env), OS-independent 250 ms grace-period + EOF orphan-exit controller, bounded fail-open `PipeSink` + `Launcher` (spawning `os.Executable() startup-splash` with `WS_DASHBOARD_EXPECTED_HASH` scrubbed), Win32 `splash_windows.go` (`runtime.LockOSThread`, `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`, `SW_SHOWNOACTIVATE`, `WM_MOUSEACTIVATE -> MA_NOACTIVATE`, DPI-aware double-buffered GDI dark tonal card per `dashboard-style.md`), `!windows` stub, and deterministic unit tests using fake clocks, pipes, and probes.
+  - `d0af3030` (`internal/wsdashboard/`, `cmd/ws-mcp/`, `scripts/dev.py`, `scripts/test_dev.py`): Dependency-free `DaemonOptions.OnStartupProgress func(stage string)` invoked at `lock`, `metadata`, `subsystems`, `agents`, and `server`; `startup-splash` internal subcommand in `cmd/ws-mcp/main.go`; standalone splash lifecycle in `dashboard.go` / `dashboard_startup.go` emitting `index` after `StartDaemon` and `ready` only after the dual-completion barrier (`<-daemon.InitialRefreshDone()` AND `dashboardCommand_total`); opt-in `WS_MCP_DAEMON_START_PROGRESS=1` consume-and-unset in `proxy.go` + mutex-serialized `{"startup_progress":{...}}` lines on `serving.output` strictly before the terminal outcome line (fail-open, disabled in detached fallback); `--desktop-start` setting `WS_MCP_DAEMON_NO_SPLASH=1` before `Ensure`; `scripts/dev.py` setting `WS_MCP_DAEMON_NO_SPLASH=1` on dev reload.
+  - `70462b56` (`agents-plugin-tool/desktop/`): `daemon-launch.cjs` sets `WS_MCP_DAEMON_START_PROGRESS=1` and forwards `onProgress`; `daemon-starter.cjs` parses non-outcome `startup_progress` lines while preserving `WS_EXECUTABLE_IDENTITY`, outcome JSON, and older-daemon fallback; `daemon-lifecycle.cjs` and `runtime-manager.cjs` emit `startup-progress` and clear on connect (immediate `/health` + `/auth/cookie` transition) or failure; `local-pages.cjs` / `local-preload.cjs` add `ws:local:startup-progress` + `werkschaftLocal.onStartupProgress`; `desktop/ui/{index.html,recovery.css,recovery.js}` render the dark tonal stage progress indicator with indeterminate fallback; unit tests in `desktop/test/`.
+  - `09320e0f` (`cmd/ws-mcp/daemon_start_serve_test.go`): Track started daemon generations and join detached fallback daemon exit before `t.TempDir()` cleanup under 2-vCPU race stress.
+- **Verification (local Mac via host-neutral `ws/exec.locked`, `exec.lock_profiles` empty per `(3909)=a`):**
+  - `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` — pass (0 warnings)
+  - `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...` — pass (0 warnings)
+  - `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o /dev/null ./cmd/ws-mcp ./internal/wssplash ./internal/wsdashboard` — pass
+  - `go vet ./...` — pass (0 warnings)
+  - `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 ./internal/wssplash/...` — pass (1.57s)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wstestutil/...` (`TestTestwaitRatchet` + `TestWindowsTestStaticGuards`) — pass (6.18s)
+  - `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 -run 'TestDaemonServeProgressSubprocess' ./cmd/ws-mcp/...` — pass (70.96s)
+  - `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 -run 'TestDaemonServeProgressEnvironment|TestDaemonServeProgressPipe|TestDaemonStartDesktopStartSetsNoSplash|TestDaemonStartConsumesStartProgressEnvBeforeEnsure|TestStartupReadyBarrier' ./cmd/ws-mcp/...` — pass (3.80s)
+  - `env -u WS_MCP_NAMESPACE go test -v -race -count=1 -run 'TestDaemonStart|TestDashboard' ./cmd/ws-mcp/...` and `-run 'TestDaemonServe|TestStartupReadyBarrier|TestDesktopPredecessor' ./cmd/ws-mcp/...` — pass (30.02s / 49.17s)
+  - `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 -run 'TestStartDaemonProgress' ./internal/wsdashboard/...` and `-race -count=1 -run 'TestEnsure|TestSpawn|TestStartDaemon' ./internal/wsdashboard/...` — pass (5.58s / 37.30s)
+  - `python3 -m unittest scripts/test_dev.py` — pass (83 tests, 2 skipped)
+  - `node --test test/daemon-*.test.cjs test/main.test.cjs test/preload.test.cjs test/local-pages.test.cjs test/recovery.test.cjs test/runtime-manager.test.cjs test/shell-runtime.test.cjs` — pass (212 tests, 208 pass, 4 skipped)
+  - Review (`lite`): `code-review-lite` and `code-review-performance:medium` both clean (0 Critical, 0 Important, 0 Minor).
+- **Deferred / follow-up:** Interactive Windows desktop visual acceptance (non-focus-stealing Win32 splash on cold CLI launch, zero flash on warm launch, live stage progression and immediate transition in Electron Dev) remains for post-merge Windows dogfood check as scoped.

@@ -348,7 +348,7 @@ func twoHostSubject(t *testing.T, m *AccountManager, key, want string) {
 func TestAccountTwoHostMobileApprover(t *testing.T) {
 	for _, mode := range []string{"retire", "compromised"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			now := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
 			data := wsremoterelay.NewMemoryStore()

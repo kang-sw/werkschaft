@@ -444,6 +444,50 @@ func TestMCPDefaultClientDisablesKeepAliveAndRetriesAfterRestart(t *testing.T) {
 		}
 	})
 
+	t.Run("honors_non_nil_default_client_transport_and_restores_default_on_nil", func(t *testing.T) {
+		prev := http.DefaultClient
+		t.Cleanup(func() { http.DefaultClient = prev })
+
+		sentinelErr := errors.New("sentinel redirect")
+		customTR := &http.Transport{}
+		http.DefaultClient = &http.Client{
+			Transport: customTR,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return sentinelErr
+			},
+		}
+
+		c := (&MCP{}).client()
+		if c.Transport != customTR {
+			t.Fatalf("client Transport = %p, want custom DefaultClient.Transport %p", c.Transport, customTR)
+		}
+		if c.CheckRedirect == nil || !errors.Is(c.CheckRedirect(nil, nil), http.ErrUseLastResponse) {
+			t.Fatal("client CheckRedirect did not enforce http.ErrUseLastResponse")
+		}
+		if !errors.Is(http.DefaultClient.CheckRedirect(nil, nil), sentinelErr) {
+			t.Fatal("http.DefaultClient.CheckRedirect was mutated")
+		}
+
+		http.DefaultClient = prev
+		if http.DefaultClient != nil && http.DefaultClient.Transport != nil {
+			t.Fatalf("expected restored http.DefaultClient.Transport to be nil, got %T", http.DefaultClient.Transport)
+		}
+		restored := (&MCP{}).client()
+		if restored.Transport != defaultMCPHTTPClient().Transport {
+			t.Fatalf("restored transport = %p, want defaultMCPHTTPClient().Transport %p", restored.Transport, defaultMCPHTTPClient().Transport)
+		}
+		tr, ok := restored.Transport.(*http.Transport)
+		if !ok {
+			t.Fatalf("restored transport = %T, want *http.Transport", restored.Transport)
+		}
+		if !tr.DisableKeepAlives {
+			t.Fatal("restored default transport DisableKeepAlives = false, want true")
+		}
+		if tr.Proxy != nil {
+			t.Fatal("restored default transport Proxy != nil, want nil")
+		}
+	})
+
 	t.Run("restarts_between_posts_dial_fresh_and_retry", func(t *testing.T) {
 		ln1, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

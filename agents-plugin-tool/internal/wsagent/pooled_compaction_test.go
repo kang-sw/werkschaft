@@ -187,6 +187,21 @@ func TestPooledSummaryCachedRoutes(t *testing.T) {
 	}
 }
 
+// normalizeFileIOSiteKey strips line numbers from file_io_site:<pkg>/<file>:<line>:<op>
+// keys so unrelated line edits in production files do not break site attribution.
+func normalizeFileIOSiteKey(key string) string {
+	rest, ok := strings.CutPrefix(key, "file_io_site:")
+	if !ok {
+		return key
+	}
+	first := strings.IndexByte(rest, ':')
+	last := strings.LastIndexByte(rest, ':')
+	if first <= 0 || last <= first {
+		return key
+	}
+	return "file_io_site:" + rest[:first] + rest[last:]
+}
+
 // Existing ring/state loading and holder lifecycle are outside this delta.
 // Hold the loop until the fake pool responds, so no replacement can add I/O.
 // Retire-first adds exactly one record write (cleared holder plus retired
@@ -222,21 +237,21 @@ func TestPooledSummaryActionIODelta(t *testing.T) {
 			delta := map[string]int64{}
 			for k, v := range after {
 				if d := v - before[k]; d != 0 {
-					delta[k] = d
+					delta[normalizeFileIOSiteKey(k)] += d
 				}
 			}
 			want := map[string]int64{
 				"file_io_total": 6, "file_io_create_temp": 2, "file_io_atomic_replace": 2, "file_io_stat": 1, "file_io_read_file": 1,
-				"file_io_site:wsagent/record.go:532:create_temp":       1,
-				"file_io_site:wsdashboard/registry.go:365:stat":        1,
-				"file_io_site:wsdashboard/registry.go:375:read_file":   1,
-				"file_io_site:wsdashboard/registry.go:501:create_temp": 1,
+				"file_io_site:wsagent/record.go:create_temp":       1,
+				"file_io_site:wsdashboard/registry.go:stat":        1,
+				"file_io_site:wsdashboard/registry.go:read_file":   1,
+				"file_io_site:wsdashboard/registry.go:create_temp": 1,
 			}
 			if runtime.GOOS == "windows" {
-				want["file_io_site:wsagent/replace_file_windows.go:26:atomic_replace"] = 1
-				want["file_io_site:wsstate/replace_file_windows.go:35:atomic_replace"] = 1
+				want["file_io_site:wsagent/replace_file_windows.go:atomic_replace"] = 1
+				want["file_io_site:wsstate/replace_file_windows.go:atomic_replace"] = 1
 			} else {
-				want["file_io_site:wsstate/replace_file_unix.go:11:atomic_replace"] = 2
+				want["file_io_site:wsstate/replace_file_unix.go:atomic_replace"] = 2
 			}
 			if !reflect.DeepEqual(delta, want) {
 				t.Fatalf("summary setup/pool handoff I/O beyond the retire-first handoff: delta=%v want=%v", delta, want)
@@ -579,12 +594,14 @@ func TestPooledSummarySwitchUsesDestinationTuples(t *testing.T) {
 	primary := awaitSummaryRequest(t, pool)
 	close(pool.release)
 	repair := awaitSummaryRequest(t, pool)
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("switch did not finish")
 	}
 	// The rejected pass earns one repair on the destination's summary tuple,

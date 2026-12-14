@@ -84,6 +84,7 @@ class RuntimeManager extends EventEmitter {
     this._protocol = undefined;
     this._pinned = null; // { daemon, url, origin, version, source }
     this._failure = null;
+    this._startupProgress = null;
     this._connecting = null;
     this._fetchBinary = null;
     this._launchedOrigin = null; // the runtime-updates (or bundled) dir the last launch staged from
@@ -112,6 +113,20 @@ class RuntimeManager extends EventEmitter {
 
   failure() { return this._failure; }
 
+  startupProgress() { return this._startupProgress; }
+
+  _setStartupProgress(progress) {
+    const stage = progress && typeof progress === 'object' && typeof progress.stage === 'string' ? progress.stage.trim() : '';
+    const next = stage ? {
+      stage,
+      seq: Number.isInteger(progress.seq) ? progress.seq : null,
+      total: Number.isInteger(progress.total) ? progress.total : null,
+    } : null;
+    if (this._startupProgress === null && next === null) return;
+    this._startupProgress = next;
+    this.emit('startup-progress', next);
+  }
+
   quarantine() {
     if (!this._quarantine) this._quarantine = candidates.readQuarantine(this.paths.quarantine);
     return this._quarantine;
@@ -137,6 +152,7 @@ class RuntimeManager extends EventEmitter {
       cache, resourcesDir: this.resourcesDir, development: this.development, userData: this.paths.userData, stages: this.lkg,
       selectFn, python: this.python, platform: this.platform, env: this.env, spawn: this.spawn, fetch: this.fetch,
       timers: this.timers, now: this.now, log: this.log, logPath: this.logPath, excludeSha,
+      onProgress: (progress) => this._setStartupProgress(progress),
     });
   }
 
@@ -145,6 +161,7 @@ class RuntimeManager extends EventEmitter {
   connect(intent = 'connect', options = {}) {
     if (this._connecting) return this._connecting;
     this._failure = null;
+    this._setStartupProgress(null);
     const attempt = (async () => {
       let lc;
       try {
@@ -188,6 +205,7 @@ class RuntimeManager extends EventEmitter {
     const source = this._sourceOf(result, lc);
     this._pinned = { daemon, url: daemon.url, origin: daemon.origin, version: daemon.version, source };
     const pin = this.pinned();
+    this._setStartupProgress(null);
     this.emit('connected', pin);
     return { ...pin, refusal: result.refusal, refusalCode: result.refusalCode, notice: notice(result),
       fallback: result.fallback, attempted: !!result.attempted, launched: result.launched || null,
@@ -214,6 +232,7 @@ class RuntimeManager extends EventEmitter {
     }
     this._pinned = null;
     this._failure = payload;
+    this._setStartupProgress(null);
     this.log(payload.reason);
     const out = new Error(payload.reason);
     Object.assign(out, { code: failure.code, reason: payload.reason, pythonRequired: failure.pythonRequired,
@@ -560,7 +579,10 @@ class RuntimeManager extends EventEmitter {
         await this._finish(result, lc);
         return true;
       }
-    } catch (error) { this.log(`Rollback to the last known good stage failed: ${error.message}`); }
+    } catch (error) {
+      this._setStartupProgress(null);
+      this.log(`Rollback to the last known good stage failed: ${error.message}`);
+    }
     try { await this.connect('connect', { bundledOnly: true, excludeSha }); return true; } catch (error) {
       this.log(`Rollback to the bundled daemon failed: ${error.message}`);
       this.emit('lost', error.message);

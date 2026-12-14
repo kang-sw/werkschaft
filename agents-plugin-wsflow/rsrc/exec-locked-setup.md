@@ -10,6 +10,7 @@ Configured profiles can be inspected via `ws/config.get` (`key: "exec.lock_profi
 - **Sync and fetch:** `sync_*` and `fetch_*` require `profile`; `fetch_dest` also requires `fetch_paths`. Paths are root-relative (`sync_dirs: ["."]` syncs the whole worktree). `fetch_dest: "."` and `"./"` normalize to the empty worktree-root prefix; both still require `profile` and `fetch_paths`.
 - **Sync mode:** `sync_mode: "incremental"` (default when `sync_dirs` is non-empty) reuses the remote workspace and transfers changes; use it for repeated builds and tests. `"ephemeral"` uses a fresh workspace that is removed after the run; use it for clean, isolated verification. On a remote run-mode call, an explicit `sync_mode` requires at least one `sync_dirs` entry (omitted or `[]` is rejected before queuing). Omitting both `sync_mode` and `sync_dirs` is allowed for slot governance only: nothing is synced, the job runs against the existing remote workspace as-is (which may hold stale files from an earlier lease), and `lock_notice:` reports this.
 - **Bounds:** `max_bytes` is an integer preview limit (default `4096`, max `65536`); `timeout_sec` is an integer `0..604800` (`0` disables timeout); `eta` is a Go duration string such as `"1h30m"`.
+- **Reason:** always pass optional `reason` (brief explanation of why this job needs the lock; whitespace, control, and format characters collapse to single spaces, capped at 512 UTF-8 bytes). When omitted or blank, it falls back to call summary metadata (`summary`/`toolSummary`/`tool_summary`); if both are empty, the launch reply appends an additive `hint:` line (omitted from `exec.tail`, `exec.stop`, and `exec.list`).
 - **Working directory:** Relative `cwd` resolves from the session root. For remote locked runs, it maps into the synced remote workspace and must stay inside the session root (`remote cwd must be inside session root`). Unlocked remote probes (`exec.shell`/`exec.run` with `profile`) use the existing remote workspace without syncing or creating it; if that workspace is missing, an omitted `cwd` falls back to the remote root, while a supplied subdirectory `cwd` errors.
 - **Reply lines:** base execution lines are followed by `lock_state`, queued-only `queue_position`, hold-only `mode`, and applicable `profile`, non-normal `priority`, true `exclusive`/`job_breakaway`, `eta`, and positive `timeout_sec` lines. Ended jobs add `lock_outcome`, `fetch_status`, and `fetch_error:` when fetch fails. `fetch_error:` is T0 additive. A non-empty `lock_notice:` remains alongside output (including when a fetch error occurs) and also appears in async `[ws exec]` completion notices.
 
@@ -68,7 +69,7 @@ await ws.config.tune({
   value: JSON.stringify([".git", ".git/", "**/node_modules/", "dist/"])
 });
 // Per-call additions combine with configured excludes:
-await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], sync_excludes: ["tmp/"], cmd: "make test", session_key: sessionKey });
+await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], sync_excludes: ["tmp/"], cmd: "make test", reason: "Run remote test suite", session_key: sessionKey });
 ```
 
 #### SSH & Remote Binary Prerequisites
@@ -138,11 +139,11 @@ An `exec.locked` call nested inside an active `mode: "hold"` on the same `host` 
 Run a quick local and remote smoke test via `ws/do`:
 
 ```javascript
-await ws.exec.locked({ cmd: "echo ok", session_key: sessionKey });
-await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], cmd: "echo ok", session_key: sessionKey });
+await ws.exec.locked({ cmd: "echo ok", reason: "Verify local lock pool", session_key: sessionKey });
+await ws.exec.locked({ profile: "build-box", sync_dirs: ["."], cmd: "echo ok", reason: "Verify remote lock profile", session_key: sessionKey });
 ```
 
-Confirm replies report `lane: default`, `lock_outcome: pass`, and no unexpected `lock_notice` warnings (CLI runs emit notices as `ws-mcp lock: notice: wslock: ...` on stderr). In the dashboard Locks view, active elastic lanes display `base <N> · max <M>` and an `elastic` badge on slots acquired above `max_concurrent`.
+Confirm replies report `lock_state: done`, `lock_outcome: pass`, and no unexpected `lock_notice` warnings (CLI runs emit notices as `ws-mcp lock: notice: wslock: ...` on stderr). In the dashboard Locks view, active elastic lanes display `base <N> · max <M>` and an `elastic` badge on slots acquired above `max_concurrent`.
 
 | Symptom | Cause / Fix |
 |---|---|

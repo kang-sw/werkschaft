@@ -28,6 +28,7 @@ const generatedAssetDir = "generated"
 
 const wsViewModule = "ws-view.mjs"
 const wsViewClassicModule = "ws-view-classic.mjs"
+const wsViewVegaLiteClassicModule = "ws-view-vega-lite-classic.mjs"
 
 func init() {
 	wswhiteboard.RegisterGeneratedCommandScript(func() ([]byte, error) {
@@ -38,6 +39,9 @@ func init() {
 	})
 	wswhiteboard.RegisterGeneratedViewScript(func() ([]byte, error) {
 		return generatedAssetFrom(nil, wsViewClassicModule)
+	})
+	wswhiteboard.RegisterGeneratedChartScript(func() ([]byte, error) {
+		return generatedAssetFrom(nil, wsViewVegaLiteClassicModule)
 	})
 }
 

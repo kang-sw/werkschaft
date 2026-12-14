@@ -99,7 +99,15 @@ func defaultMCPHTTPClient() *http.Client {
 func (m *MCP) client() *http.Client {
 	client := m.HTTP
 	if client == nil {
-		client = defaultMCPHTTPClient()
+		// Honor a non-nil http.DefaultClient.Transport so test fixture
+		// interceptors (such as cmd/ws-mcp installWerkFixtureTransport) can
+		// wrap worker MCP traffic, while production nil-Transport falls back
+		// to defaultMCPHTTPClient() with DisableKeepAlives=true and Proxy=nil.
+		if def := http.DefaultClient; def != nil && def.Transport != nil {
+			client = def
+		} else {
+			client = defaultMCPHTTPClient()
+		}
 	}
 	// In particular, a 307 or 308 cannot submit this POST to a second URL.
 	noRedirect := *client

@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7dec4d47cb645b77
 sage-review-completeness-reviewed: 7dec4d47cb645b77
+completed: 2026-12-15
 ---
 
 # Daemon Reload Cold-Scan (WhiteboardNudges, cacheGCLoop, Archive Fallback) I/O and Cache Thrashing Elimination
@@ -122,6 +123,13 @@ Post-reload pprof and file-operation trace diagnosis on daemon PID 75942 observe
     - (e) v1/v2 `session-lineage.db` compatibility/rebuild behavior (v1->v2 automatic rebuild; v2->v1 read-only refusal and graceful fallback; v1-shape insert lacking `scope`/`root` rejected by `NOT NULL` without poisoning v2, `(4091)`);
     - (f) the 5 superseded discovery tests (`TestWhiteboardNudgeWarmSplitPassZeroStatsZeroReads`, `TestWhiteboardNudgeListedStampBoundedInPlaceEdit`, `TestWhiteboardNudgeCacheScopeRootAndParentChanges`, `TestWhiteboardNudgeCacheMetadataAndAuthority`, and `whiteboard_nudges_records_test.go:58-179,326`) are updated to assert the `keyStoreMods` + `session-lineage.db` v2 and cache-isolation contracts (`(4077)`).
 
+### Result (9bcd113240) - 2026-12-15
+
+- Shared the v2 lineage index with nudge discovery, including claim and repair write-through, split and legacy transitions, collision suppression and standalone discovery. Bulk discovery bypasses the record cache. Targeted pokes retain one negative recheck and delivery retains its fresh checks.
+- The 4,109-key fixture verifies hot-cache isolation and reopening v2. Focused short and race tests passed for lineage, nudges and related cache paths. A base-revision v1 reader overlay confirmed byte-identical v2 refusal and child fallback. The race build passed with a private Go cache after shared cache files disappeared.
+- On darwin/arm64 Apple M3 Max, ten warm iterations of `BenchmarkWhiteboardNudgeDiscovery3500` went from 19.95 ms to 0.584 ms per pass. Listings fell from two to zero, metadata checks from 856 to two, and allocated bytes from 7,115,325 to 317,312. Content reads remained zero.
+- Both static guards passed. Eight obsolete wait exceptions were removed. Lite and performance reviews found no Critical or Important issues. Lite noted a minor scheduler-test timing risk if the real timer fires before the fake clock advances.
+
 ### Phase 2: Eliminate `cacheGCLoop` / `SweepOrphanNativeSessions` mutex contention and archive-eviction `ENOENT` disk fallbacks
 
 - **Target files:** `agents-plugin-tool/internal/wsagent/native_discard_sweep.go`, `agents-plugin-tool/internal/wsmeta/records.go`, `agents-plugin-tool/internal/wsdashboard/cache_gc.go`, `agents-plugin-tool/internal/wsdashboard/index_registration.go`, `agents-plugin-tool/internal/wsdashboard/insights_backfill.go`, `agents-plugin-tool/internal/wsdashboard/session_archive.go`, `agents-plugin-tool/internal/wsdashboard/session_archive_recovery.go`, `agents-plugin-tool/internal/mcp/whiteboard_nudges_registration.go`, `agents-plugin-tool/cmd/ws-mcp/dashboard_session_records.go`, and corresponding `*_test.go` files (explicitly NOT `agents-plugin-tool/internal/wsdashboard/registry.go`, `agents-plugin-tool/internal/wsdashboard/index.go`, or `agents-plugin-tool/internal/wsdashboard/daemon_runtime.go`).
@@ -144,3 +152,11 @@ Post-reload pprof and file-operation trace diagnosis on daemon PID 75942 observe
     - `cache_gc.go` tests verifying `GCProjects` dead-worktree protection (`TestDaemonRunCacheGCCoversRollbackBinAndProj`), `GCScratch` RAM + per-ID fail-closed path when `d.index` is clean (including non-empty `indexDeletes`, removed-project live sessions, externally-written registrations, and per-ID corrupt `registration.json`), full `readRegistrations` + `LiveUncertain` fallback when `d.index == nil` or unclean (`TestRunCacheGCScratchRegistryLiveness`), and zero unconditional full-registry disk scans (`(4076)`);
     - zero `ENOENT` stat storms and bounded SQLite `CatalogGet` lookups for archived/absent IDs across `readIndexedRegistration`, `insightsBackfill`, and `WhiteboardNudges.initialRegistration` (via `SetRegistrationReader`), `os.ErrNotExist` vs `CatalogRow.RowJSON` hydration (including empty `RowJSON` and `ArchiveConflict` hot-first fallback, `(4079)`), non-caching when `<dir>/sessions/<id>/` exists without `registration.json` or while `evicting(id)` is active, invalidation on `Promote`, `archiveGroup` commit/rollback, non-promote `recoverIntent`, `notifyRegistration`, `InvalidateSessionArchiveLocation`, and external `sessions/` `DirStamp` changes, and `ReadRegistrationFresh` bypass preservation (`(4090)`);
     - `go vet ./...`, `GOOS=windows go vet ./...`, `TestTestwaitRatchet`, and `TestWindowsTestStaticGuards` clean.
+
+### Result (1742fa7caa) - 2026-12-15
+
+- Added the schema-1 native-session census. SQLite extracts protection fields from complete records and Go merges fallback records after releasing the store mutex. The known-ID check eliminated registration reads for known sessions, including cutover records without sidecars. Query-plan inspection confirmed streaming extraction without temporary sorting.
+- Clean-index scratch cleanup now consults RAM and individual registrations. The RAM-only fixture measured zero registry I/O. Uncertain indexes and dead-worktree candidates retain the full disk check. Per-ID errors protect the affected scratch tree.
+- Added a shared 4,096-entry, 8 MiB registration fallback cache with archive identity and invalidation fencing. Warm archived misses need one root stat and no registration read. Initial nudge and liveness lookups exclude archive-only registrations, insights restores attribution from the catalog, and final delivery still reads fresh state.
+- Lite review was clean. Performance review found that concurrent readers could repopulate stale misses during archive repair. Commit `1742fa7caa` moved invalidation after the catalog write in `session_archive_repair.go` and added a repair regression. The sibling-owned files and regions remain unchanged.
+- The final targeted race run across mcp, wsagent, wsmeta, wsdashboard and cmd/ws-mcp passed 405 top-level tests. The toolgen subpackage emitted one no-matching-tests warning. The one skipped archive round trip passed separately with extracted v0.55.6 sources for SQLite and file storage both within and beyond retention. Both static guards, native and Windows `go vet ./...`, formatting and whitespace checks passed.

@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
+	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -61,4 +64,88 @@ func startRemoteMailAfterRefreshWithWaitHook(parent context.Context, refreshed <
 		}
 	}()
 	return func() { cancel(); <-done }
+}
+
+// startStartupReadyBarrier waits for both initialRefreshDone and postStartDone
+// (in either order) before calling onReady once. If daemonDone or stop closes
+// before both finish, onAbort is called once (if non-nil) and the goroutine
+// exits cleanly. The returned stop function is idempotent and joins the worker.
+func startStartupReadyBarrier(initialRefreshDone, postStartDone, daemonDone <-chan struct{}, onReady, onAbort func()) func() {
+	return startStartupReadyBarrierWithWaitHook(initialRefreshDone, postStartDone, daemonDone, nil, onReady, onAbort)
+}
+
+func startStartupReadyBarrierWithWaitHook(initialRefreshDone, postStartDone, daemonDone <-chan struct{}, onWait, onReady, onAbort func()) func() {
+	stopCh := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for initialRefreshDone != nil || postStartDone != nil {
+			if onWait != nil {
+				onWait()
+			}
+			select {
+			case <-daemonDone:
+				if onAbort != nil {
+					onAbort()
+				}
+				return
+			case <-stopCh:
+				if onAbort != nil {
+					onAbort()
+				}
+				return
+			case <-initialRefreshDone:
+				initialRefreshDone = nil
+			case <-postStartDone:
+				postStartDone = nil
+			}
+		}
+		select {
+		case <-daemonDone:
+			if onAbort != nil {
+				onAbort()
+			}
+			return
+		case <-stopCh:
+			if onAbort != nil {
+				onAbort()
+			}
+			return
+		default:
+		}
+		if onReady != nil {
+			onReady()
+		}
+	}()
+	var stopOnce sync.Once
+	return func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			<-done
+		})
+	}
+}
+
+// dashboardSplashGuardInput constructs the standalone splash guard input for
+// dashboardServeCommand. Preflight admission (--desktop-preflight) is also used
+// by plain CLI replacements and upgrades, so desktop provenance comes strictly
+// from hooks.desktopStart and inherited environment markers (WS_MCP_DAEMON_NO_SPLASH,
+// WS_MCP_DESKTOP, WS_MCP_DAEMON_START_PROGRESS).
+func dashboardSplashGuardInput(goos string, getenv func(string) string, hooks dashboardServeHooks, interactive func() bool) wssplash.GuardInput {
+	return wssplash.GuardInput{
+		GOOS:               goos,
+		Getenv:             getenv,
+		DesktopStart:       hooks.desktopStart,
+		InteractiveSession: interactive,
+	}
+}
+
+// completeStartupReady reports StageReady and lets the splash sink deliver any
+// queued stages (including StageReady) before auto-closing, with a bounded
+// fallback close if the pipe is stalled.
+func completeStartupReady(reportStage func(string), splash *wssplash.Sink, drainTimeout time.Duration) {
+	if reportStage != nil {
+		reportStage(wssplash.StageReady)
+	}
+	splash.Finish(drainTimeout)
 }

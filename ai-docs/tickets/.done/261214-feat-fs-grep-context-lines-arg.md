@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8a905fe488461d81
 sage-review-completeness-reviewed: 8a905fe488461d81
+completed: 2026-12-15
 ---
 
 # Add `context_lines` Argument (`rg -C` Convention) to `ws/fs.grep`
@@ -113,3 +114,11 @@ Adding optional `context_lines?: int` to `ws/fs.grep` following the standard `rg
 - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -run 'TestToolsGeneratedFreshness|TestToolsGoldenParity|TestDocReturnShapePreservesExistingSurfaces|TestAllToolSchemasFitByteCapRatchet|TestToolBriefByteCapRatchet|TestToolCatalog|TestFSGrep|TestDoFSGrep|TestFSJSONDocumentationAndDoParity' ./internal/mcp` passes.
 - `cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 ./cmd/ws-toolgen/... ./internal/wstestutil/...` passes (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
 - Full race run on `./internal/mcp/...` via `ws/exec.locked` (`-race -count=1 -timeout 40m ./internal/mcp/...`, checking `ws/config.get` for `exec.lock_profiles` and omitting `profile` when running locally) and `GOOS=windows go vet ./...` pass.
+
+### Result (a094100401) - 2026-12-15
+
+- **Landed:** `ws/fs.grep` accepts optional `context_lines` (rg -C). In `callFS` (`server_fs.go`), `context_lines` is parsed with `exactIntegerArgument`, clamped to `0..20`, and used as the fallback for `before`/`after`. So an explicitly supplied `before`/`after` key, including `0`, overrides only its own side, and `context_lines: -1` + `before: 2` yields `before=2, after=0`. `context_lines` is in the `advanced` gate, so a call with only `context_lines` takes the options path. Non-integer values, including `null`, are refused in the handler with `context_lines must be an integer`; `ws/do` refuses them earlier, at its schema check (`context_lines: expected integer`).
+- **Schema budget:** The `wsflow` `fs.grep` wire definition is now 2511 B (`ws` 2507 B). `allToolSchemaByteCapAllowlist["fs.grep"]` was lowered from 2512 to 2511. To make room, `before`/`after` lost their duplicate `Content lines; clamped 0..20.` description (the bounds and override rule now live on `context_lines`), and the tool description was tightened (`.git dirs`, `25s`, `respect_gitignore reads ... repo info/exclude`). The pinned `format` prose is unchanged. `tools_generated.go`, `tools_golden.json`, and `return-shapes/baseline.json` were regenerated.
+- **Tests:** Added `TestFSGrepContextLinesFollowsRgDashC` (direct MCP: context-only gate with `--` separator, explicit `before: 0`/`after: 0`/`after: 2` overrides, `0`, negative clamp before fallback, `25` -> 20/20 JSON, `"1"`/`1.5`/`null`/`true` refusal) and `TestDoFSGrepContextLines` (ws/do text and JSON modes, override, runtime preflight refusals). A mutation check confirmed it: removing the gate entry fails `context_only`.
+- **Verification:** `ws-toolgen -check` OK. The focused ticket suite (`TestToolsGeneratedFreshness|TestToolsGoldenParity|TestDocReturnShapePreservesExistingSurfaces|TestAllToolSchemasFitByteCapRatchet|TestToolBriefByteCapRatchet|TestToolCatalog|TestFSGrep|TestDoFSGrep|TestFSJSONDocumentationAndDoParity`) is ok. `./cmd/ws-toolgen/... ./internal/wstestutil/...` is ok. `GOOS=windows go vet ./...` is ok. All touched Go files are gofmt-clean.
+- **Race suite not green:** Two full `go test -race -count=1 -timeout 40m ./internal/mcp/...` runs (with no lock profile configured, so local) hit the 40m timeout (2402 s, 2409 s) with load average ~28. The second run also failed `TestCommitProvenanceBoundedDuringConcurrentOrdinaryOpen/merge` on its legacy 2.3 s wait budget, and was running `TestWorktreeReleaseWaitsOutAnAcquire` at the timeout. Both pass `-race -count=3` in isolation. Neither touches `fs.grep`. A full race run on an idle host is still owed.

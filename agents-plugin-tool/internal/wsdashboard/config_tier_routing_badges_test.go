@@ -143,7 +143,7 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 	opts.ProjectRoot = root
 	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
 	multiOld := json.RawMessage(`{"bundles":{"old":{"slots":{"small":{"harness":"codex","model":"m"},"medium":{"harness":"claude","model":"m"}}},"kept":{"slots":{"small":{"harness":"codex","model":"m"}}},"legacy":{"harness":"codex","model":"m"}}}`)
-	tierBadge := json.RawMessage(`{"old":{"small":{"mode":"custom","text":"AB","color":"#123456"},"medium":{"mode":"harness"}},"kept":{"small":{"mode":"harness"}}}`)
+	tierBadge := json.RawMessage(`{"old":{"small":{"mode":"custom","color":"#123456"},"medium":{"mode":"harness"}},"kept":{"small":{"mode":"harness"}}}`)
 	load := func() wsconfig.Config {
 		t.Helper()
 		cfg, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
@@ -175,9 +175,9 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 
 	// Replacement tier_badges use post-rename slugs and win after rename sync.
 	seed()
-	send("set", save(multiOld, `,"bundle_rename":{"from":"old","to":"new"},"tier_badges":{"new":{"medium":{"mode":"custom","text":"N2","color":"#abcdef"}},"kept":{"small":{"mode":"inherit"}}}`), 200)
+	send("set", save(multiOld, `,"bundle_rename":{"from":"old","to":"new"},"tier_badges":{"new":{"medium":{"mode":"custom","color":"#abcdef"}},"kept":{"small":{"mode":"inherit"}}}`), 200)
 	cfg := load()
-	wantReplaced := wsconfig.TierRoutingTierBadges{"new": {"medium": {Mode: "custom", Text: "N2", Color: "#abcdef"}}}
+	wantReplaced := wsconfig.TierRoutingTierBadges{"new": {"medium": {Mode: "custom", Color: "#abcdef"}}}
 	if !strings.Contains(string(cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting]), `"new"`) ||
 		!reflect.DeepEqual(wsconfig.ReadTierRoutingTierBadges(cfg.StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges]), wantReplaced) {
 		t.Fatalf("combined save=%+v", cfg)
@@ -187,7 +187,7 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 	seed()
 	send("set", save(multiOld, `,"bundle_rename":{"from":"old","to":"new"}`), 200)
 	wantRenamed := wsconfig.TierRoutingTierBadges{
-		"new":  {"small": {Mode: "custom", Text: "AB", Color: "#123456"}, "medium": {Mode: "harness"}},
+		"new":  {"small": {Mode: "custom", Color: "#123456"}, "medium": {Mode: "harness"}},
 		"kept": {"small": {Mode: "harness"}},
 	}
 	if got := wsconfig.ReadTierRoutingTierBadges(load().StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges]); !reflect.DeepEqual(got, wantRenamed) {
@@ -198,7 +198,7 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 	multiTrimmed := json.RawMessage(`{"bundles":{"old":{"slots":{"small":{"harness":"codex","model":"m"}}},"legacy":{"harness":"codex","model":"m"}}}`)
 	seed()
 	send("set", save(multiTrimmed, ``), 200)
-	wantPruned := wsconfig.TierRoutingTierBadges{"old": {"small": {Mode: "custom", Text: "AB", Color: "#123456"}}}
+	wantPruned := wsconfig.TierRoutingTierBadges{"old": {"small": {Mode: "custom", Color: "#123456"}}}
 	if got := wsconfig.ReadTierRoutingTierBadges(load().StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges]); !reflect.DeepEqual(got, wantPruned) {
 		t.Fatalf("delete prune=%+v want=%+v", got, wantPruned)
 	}
@@ -215,7 +215,8 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 	for _, extra := range []string{
 		`,"tier_badges":[]`,
 		`,"tier_badges":null`,
-		`,"tier_badges":{"old":{"small":{"mode":"custom","text":"!","color":"#ffffff"}}}`,
+		`,"tier_badges":{"old":{"small":{"mode":"custom","text":"OK","color":"#ffffff"}}}`,
+		`,"tier_badges":{"old":{"small":{"mode":"custom","color":"#fff"}}}`,
 		`,"tier_badges":{"old":{"small":{"mode":"harness","text":"OK","color":"#ffffff"}}}`,
 		`,"tier_badges":{"legacy":{"small":{"mode":"harness"}}}`,
 		`,"tier_badges":{"missing":{"small":{"mode":"harness"}}}`,
@@ -240,7 +241,7 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 
 	// Per-tier-badge-only writes move the graph revision and stale revisions return 409.
 	stale := wsconfig.TierRoutingRevision(load())
-	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"old":{"small":{"mode":"custom","text":"B2","color":"#654321"}}}}`, 200)
+	send("set", `{"scope":"global","key":"agent.tier_routing_tier_badges","value":{"old":{"small":{"mode":"custom","color":"#654321"}}}}`, 200)
 	latest := wsconfig.TierRoutingRevision(load())
 	if stale == latest {
 		t.Fatal("tier-badge-only edit retained revision")
@@ -260,13 +261,13 @@ func TestSettingsTierRoutingTierBadgesAtomicSave(t *testing.T) {
 			return
 		}
 		d.beforeConfigWrite = nil
-		if err := resolver.SetStructured(wsconfig.ItemAgentTierRoutingTierBadges, json.RawMessage(`{"old":{"small":{"mode":"custom","text":"C3","color":"#123456"}}}`), wsconfig.ScopeGlobal); err != nil {
+		if err := resolver.SetStructured(wsconfig.ItemAgentTierRoutingTierBadges, json.RawMessage(`{"old":{"small":{"mode":"custom","color":"#654321"}}}`), wsconfig.ScopeGlobal); err != nil {
 			t.Fatal(err)
 		}
 	}
 	send("set", `{"scope":"global","key":"agent.tier_routing","value":{},"tier_badges":{},"revision":"`+opened+`"}`, 409)
 	cfg = load()
-	if got := wsconfig.ReadTierRoutingTierBadges(cfg.StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges]); got["old"]["small"].Text != "C3" || !strings.Contains(string(cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting]), `"old"`) {
+	if got := wsconfig.ReadTierRoutingTierBadges(cfg.StructuredOverrides[wsconfig.ItemAgentTierRoutingTierBadges]); got["old"]["small"].Color != "#654321" || !strings.Contains(string(cfg.StructuredOverrides[wsconfig.ItemAgentTierRouting]), `"old"`) {
 		t.Fatalf("racing tier-badge save was overwritten: %+v", got)
 	}
 

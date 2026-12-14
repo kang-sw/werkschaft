@@ -27,6 +27,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
 // hostedCallLinger bounds how long the daemon process stays, after it has
@@ -511,6 +512,7 @@ func desktopPredecessor(input io.Reader) (*wsdashboard.DaemonIdentity, error) {
 
 func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboard.EnsureOptions) (wsdashboard.Outcome, error)) {
 	serveRequested := consumeDaemonServeEnvironment()
+	progressRequested := consumeDaemonStartProgressEnvironment()
 	// Consume the launcher's ownership marker before spawning a successor.
 	const inheritedLock = "WS_MCP_LAUNCHER_START_LOCK_HELD"
 	inherited := os.Getenv(inheritedLock) == "1"
@@ -525,6 +527,12 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	_ = fs.Parse(args)
 	if *independent && runtime.GOOS != "windows" {
 		fatal("daemon-start", fmt.Errorf("--require-independent-lifetime is Windows-only"))
+	}
+	desktopCaller := *desktop || *independent
+	if desktopCaller {
+		// Suppress standalone Win32 splash for both in-process serve and any
+		// detached SpawnDetached/PrepareDetachedSuccessor child (which inherits os.Environ()).
+		_ = os.Setenv(wssplash.EnvNoSplash, "1")
 	}
 	var predecessor *wsdashboard.DaemonIdentity
 	if *desktop {
@@ -603,7 +611,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	var serving *daemonStartServe
 	if serveRequested && daemonServeImageAllowed(runtime.GOOS, exe, dir) && daemonServeLifetimeAllowed(runtime.GOOS, os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1", daemonCurrentProcessInJob) {
-		serving = &daemonStartServe{ctx: ctx, dir: dir}
+		serving = &daemonStartServe{ctx: ctx, dir: dir, desktopStart: desktopCaller, progressEnabled: progressRequested}
 		opts.Log = daemonServeDiagnostics{}
 		opts.Spawn = serving.spawn
 		opts.PrepareSuccessor = serving.prepare
@@ -617,11 +625,10 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
 	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
-	if serving != nil && serving.output != nil {
+	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
 		// already use the normal detached destinations.
-		_ = json.NewEncoder(serving.output).Encode(result)
-		_ = serving.output.Close()
+		serving.writeOutcome(result)
 		if outcome != wsdashboard.OutcomeUnavailable && ep.PID == os.Getpid() {
 			os.Exit(<-serving.done)
 		}

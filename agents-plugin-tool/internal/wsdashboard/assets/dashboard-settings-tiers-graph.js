@@ -221,8 +221,9 @@
       const badge = window.WsTierBadges ? window.WsTierBadges.refCarrier() : null;
       function syncBadge() {
         const d = select.value ? M.decode(select.value, view) : null;
-        const size = d && d.kind === "bundle" ? (M.SIZES.indexOf(d.size) >= 0 ? d.size : b.size) : "";
-        if (badge) window.WsTierBadges.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", size);
+        const bundle = d && d.kind === "bundle" ? M.findBundle(view, d.name) : null;
+        const size = bundle && bundle.slots ? (M.SIZES.indexOf(d.size) >= 0 ? d.size : b.size) : "";
+        if (badge) window.WsTierBadges.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", size, bundle || null);
       }
       syncBadge();
       select.addEventListener("change", function () { syncBadge(); host.setBare(b.size, select.value); });
@@ -318,7 +319,7 @@
       term.setAttribute("role", "button");
       if (b.legacy_project) term.dataset.legacyProject = "1";
       term.append(el("i", "inport"));
-      if (window.WsTierBadges) term.append(window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, ""));
+      if (window.WsTierBadges) term.append(window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, "", b));
       term.append(el("b", "tn mono", b.name));
       if (b.slots) {
         const chips = el("div", "tchips");
@@ -329,7 +330,7 @@
           chip.dataset.drop = "bundle:" + b.name + ":" + size;
           chip.title = b.name + ":" + size;
           if (b.slots[size] && window.WsTierBadges && bundleTiers && hasOwn(bundleTiers, size)) {
-            const span = window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, size);
+            const span = window.WsTierBadges.syncRef(window.WsTierBadges.refCarrier(), S, b.name, size, b);
             if (!span.hidden) chip.append(span);
           }
           chips.append(chip);

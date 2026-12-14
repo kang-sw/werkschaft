@@ -170,7 +170,7 @@ func TestSyncRsyncTarParityOneConn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 3*time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	local, remote := t.TempDir(), t.TempDir()
 	op, observed := syncTestConn(t, ctx, remote)
@@ -249,7 +249,7 @@ func TestSyncRsyncTarRootRecursiveExcludes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	var snapshots []map[string]string
 	for _, transport := range []string{"tar", "rsync"} {
@@ -304,7 +304,7 @@ func TestSyncRsyncEarlyExitInterruptsAccept(t *testing.T) {
 	}
 	local := t.TempDir()
 	syncTestPut(t, local, "tree/file", "x")
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	err = wslockremote.PushSync(ctx, nil, wslockremote.SyncOptions{LocalRoot: local, Dirs: []string{"tree"}, Transport: "rsync", BridgeExe: self, Rsync: self})
 	if err == nil || !strings.Contains(err.Error(), "exit status 23") || !strings.Contains(err.Error(), "fixture rsync early exit") {

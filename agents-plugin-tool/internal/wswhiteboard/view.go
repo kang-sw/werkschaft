@@ -626,6 +626,10 @@ func buildViewTail(state *State, in ViewInput, tail int) View {
 // buildViewFacts consumes board metadata, selected entries, and complete-history
 // facts. Only the full-state adapter above performs history folds.
 func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup, context ...*State) View {
+	return buildViewFactsWithTimelineCache(state, in, facts, references, nil, context...)
+}
+
+func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup, tlCache *BoardDisplayProjection, context ...*State) View {
 	view := View{
 		observe:      in.Observe,
 		References:   references,
@@ -762,10 +766,6 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 			inputs[seq] = headers
 		}
 	}
-	for _, name := range order {
-		block := blocks[name]
-		block.Timeline, block.Asks = timelineViewFacts(*block, state.Items, inputs, in.Location, heldSet, facts[name].Timeline)
-	}
 	stampUpdatedFacts(state, blocks, in.Location, facts)
 
 	settledOrder := map[int]int{}
@@ -839,6 +839,13 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 	end := min(from+n, len(capped))
 	shown = append(shown, capped[from:end]...)
 	view.ClosedNext, view.ClosedMore = end, len(capped)-end
+	// Nothing above reads Timeline or Asks, so only returned topics compute
+	// them, and only the shown window is admitted to the timeline cache.
+	var deferred []string
+	if in.Closed == nil {
+		deferred = capped[end:]
+	}
+	buildTimelines(blocks, shown, deferred, state.Items, inputs, in, heldSet, facts, tlCache)
 	waiting := state.waitingTopicsFrom(in.Tickets, topicStates, declarations)
 	loaded := map[string]bool{}
 	for _, name := range shown {
@@ -876,6 +883,68 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 		}
 	}
 	return view
+}
+
+// buildTimelines fills Timeline and Asks for the shown window, through the
+// projection's timeline cache when one is supplied, and for deferred topics
+// without admitting them. Cached views are private deep clones, and every hit
+// returns a fresh deep clone, so callers may edit a returned View freely.
+func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, items []Item, inputs map[int][]inputHeader, in ViewInput, heldSet map[int]bool, facts map[string]topicFacts, tlCache *BoardDisplayProjection) {
+	loc := in.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	var warm *timelineWarmSnapshot
+	var missed map[string]*cachedTimelineView
+	if tlCache != nil {
+		warm = tlCache.loadWarmSnapshot()
+		if in.Closed == nil && tlCache.warm != nil {
+			tlCache.warm.rendered.Store(true)
+		}
+	}
+	for _, name := range shown {
+		block := blocks[name]
+		if tlCache != nil {
+			if rev, hasRev := tlCache.topicRevs[name]; hasRev {
+				if cached, ok := tlCache.lookupTimelineCached(warm, name, loc, rev); ok {
+					cached.touch(tlCache.epoch)
+					block.Timeline, block.Asks = cloneTimelineParts(cached.parts), cloneAskGroups(cached.asks)
+					continue
+				}
+				parts, asks := timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
+				if tlCache.onTimelineCompute != nil {
+					tlCache.onTimelineCompute()
+				}
+				block.Timeline, block.Asks = parts, asks
+				if missed == nil {
+					missed = make(map[string]*cachedTimelineView)
+				}
+				v := &cachedTimelineView{
+					entryRev:   rev.entryRev,
+					itemsRev:   rev.itemsRev,
+					holdRev:    tlCache.holdRev,
+					parts:      cloneTimelineParts(parts),
+					asks:       cloneAskGroups(asks),
+					estBytes:   estimateTimelineBytes(parts, asks),
+					closedIdle: block.Closed && !block.waiting(),
+					admitSeq:   timelineAdmitSeq.Add(1),
+				}
+				v.lastUse.Store(tlCache.epoch)
+				missed[name] = v
+				continue
+			}
+		}
+		block.Timeline, block.Asks = timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
+	}
+	// Deferred topics still render under LazyHistory (tail hydration and link
+	// targets read their TopicHTML), so they are computed but never admitted.
+	for _, name := range deferred {
+		block := blocks[name]
+		block.Timeline, block.Asks = timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
+	}
+	if len(missed) > 0 {
+		tlCache.storeWarmedTimeline(loc, missed)
+	}
 }
 
 // Why a topic rose at its latest activity mark, strongest first.

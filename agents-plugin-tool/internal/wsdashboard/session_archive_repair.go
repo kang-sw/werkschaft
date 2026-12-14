@@ -8,7 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync/atomic"
 )
+
+// archiveRepairBeforePutHook runs inside repairStep under a.mu immediately
+// before PutArchiveRepair so tests can exercise concurrent fallback readers.
+// It is nil in production.
+var archiveRepairBeforePutHook atomic.Pointer[func()]
 
 // repairStep is never periodic. The durable pending flag is set only by an
 // unresolved point probe. One bounded bucket batch commits rows and cursor.
@@ -101,11 +107,16 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 			state.Entry = "\xff"
 		}
 		// The location lock protects resolver caches, but never spans a scan/pass.
+		// registrationFallback bypasses a.mu, so pre-write invalidation can allow
+		// stale catalog repopulation; invalidate after PutArchiveRepair even on error.
 		a.mu.Lock()
+		if hook := archiveRepairBeforePutHook.Load(); hook != nil && *hook != nil {
+			(*hook)()
+		}
+		err = a.meta.PutArchiveRepair(ctx, state, rows)
 		for _, r := range rows {
 			a.invalidate(r.ReplyID)
 		}
-		err = a.meta.PutArchiveRepair(ctx, state, rows)
 		a.mu.Unlock()
 		if err != nil {
 			return err

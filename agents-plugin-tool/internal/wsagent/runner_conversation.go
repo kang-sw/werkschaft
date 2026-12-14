@@ -12,7 +12,19 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// BeginShutdown stops new processless starts and cancels in-flight
+// non-durable start handshakes. Idempotent and non-blocking: it takes no
+// runner or conversation lock. The daemon calls it before it stops serving
+// HTTP; Close calls it first for runners closed without a daemon.
+func (r *Runner) BeginShutdown() {
+	r.stopping.Store(true) // before cancel: a canceled start always observes stopping
+	if r.cancelStart != nil {
+		r.cancelStart()
+	}
+}
+
 func (r *Runner) Close() {
+	r.BeginShutdown()
 	phase := wsstate.BeginStartupPhase()
 	defer func() {
 		if r.opts.Log != nil {

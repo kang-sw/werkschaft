@@ -179,7 +179,7 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 	}
 	_ = inR.Close()
 	_ = outW.Close()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	p.ctx = ctx
 	budget := 60 * time.Second
 	if timeout {
@@ -215,7 +215,7 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 	t.Cleanup(func() {
 		cancel()
 		_ = p.c.Close()
-		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 15*time.Second)))
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 		defer timer.Stop()
 		select {
 		case <-p.done:
@@ -234,7 +234,7 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 
 func (p *remoteWorkerProcess) control(t *testing.T, kind string) wslockremote.Control {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	for {
 		select {

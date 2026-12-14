@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -203,19 +204,22 @@ func TestTierBadgeRealLoaderRefreshAndOldWriterDeletion(t *testing.T) {
 }
 
 func TestTierBadgePageReaderSlotProvenance(t *testing.T) {
+	customSmall := &TierBadge{Text: "DF", Color: "#eeeeee", FG: "#000000"}
+	harnessMedium := &TierBadge{Text: "DF"}
+	bundleDefault := &TierBadge{Text: "DF", Color: "#123456", FG: "#ffffff"}
 	for _, tc := range []struct {
-		name        string
-		source      string
-		wantSize    string
-		wantText    string
-		hudSize     string
-		hudWantText string
+		name     string
+		source   string
+		wantSize string
+		want     *TierBadge
+		hudSize  string
+		hudWant  *TierBadge
 	}{
-		{"session-meta-custom", "session-meta", "small", "S1", "small", "S1"},
-		{"session-meta-harness", "session-meta", "medium", "", "medium", ""},
-		{"record-snapshot-custom", "record-snapshot", "small", "S1", "small", "S1"},
-		{"disk-record-fallback", "disk-record", "large", "DF", "large", "DF"},
-		{"cleared-meta", "cleared-meta", "", "", "small", "S1"},
+		{"session-meta-custom", "session-meta", "small", customSmall, "small", customSmall},
+		{"session-meta-harness", "session-meta", "medium", harnessMedium, "medium", harnessMedium},
+		{"record-snapshot-custom", "record-snapshot", "small", customSmall, "small", customSmall},
+		{"disk-record-fallback", "disk-record", "large", bundleDefault, "large", bundleDefault},
+		{"cleared-meta", "cleared-meta", "", nil, "small", customSmall},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, project := t.TempDir(), t.TempDir()
@@ -247,19 +251,14 @@ func TestTierBadgePageReaderSlotProvenance(t *testing.T) {
 			if !ok {
 				t.Fatal("missing view")
 			}
-			wantBadge := tc.wantText != ""
-			if v.TierBundle != wantSlug || v.TierBundleTier != tc.wantSize || (v.Badge != nil) != wantBadge {
-				t.Fatalf("view = (%q,%q,%+v), want (%q,%q,badge=%v)", v.TierBundle, v.TierBundleTier, v.Badge, wantSlug, tc.wantSize, wantBadge)
-			}
-			if wantBadge && v.Badge.Text != tc.wantText {
-				t.Fatalf("view badge text = %q, want %q", v.Badge.Text, tc.wantText)
+			if v.TierBundle != wantSlug || v.TierBundleTier != tc.wantSize || !reflect.DeepEqual(v.Badge, tc.want) {
+				t.Fatalf("view = (%q,%q,%+v), want (%q,%q,%+v)", v.TierBundle, v.TierBundleTier, v.Badge, wantSlug, tc.wantSize, tc.want)
 			}
 			if len(v.Tree.HUD.Roots) != 1 || v.Tree.HUD.Roots[0].TierBundle != "multi" || v.Tree.HUD.Roots[0].TierBundleTier != tc.hudSize {
 				t.Fatalf("hud node provenance = %+v", v.Tree.HUD.Roots)
 			}
-			hudWantBadge := tc.hudWantText != ""
-			if (v.Tree.HUD.Roots[0].Badge != nil) != hudWantBadge || (hudWantBadge && v.Tree.HUD.Roots[0].Badge.Text != tc.hudWantText) {
-				t.Fatalf("hud node badge = %+v, want text=%q", v.Tree.HUD.Roots[0].Badge, tc.hudWantText)
+			if !reflect.DeepEqual(v.Tree.HUD.Roots[0].Badge, tc.hudWant) {
+				t.Fatalf("hud node badge = %+v, want %+v", v.Tree.HUD.Roots[0].Badge, tc.hudWant)
 			}
 		})
 	}
@@ -289,14 +288,14 @@ func TestTierBadgeRealLoaderTierOnlyAndLegacyDeletion(t *testing.T) {
 		return c.get(opts, now)
 	}
 	got := refresh(testNow)
-	if b := resolveTierBadge("tieronly", "small", "codex", got); b == nil || b.Text != "T1" {
+	if b := resolveTierBadge("tieronly", "small", "codex", got); !reflect.DeepEqual(b, &TierBadge{Color: "#223344", FG: "#ffffff"}) {
 		t.Fatalf("tier-only slug = %+v", b)
 	}
-	if b := resolveTierBadge("multi", "small", "codex", got); b == nil || b.Text != "S1" {
+	if b := resolveTierBadge("multi", "small", "codex", got); !reflect.DeepEqual(b, &TierBadge{Text: "DF", Color: "#abcdef", FG: "#000000"}) {
 		t.Fatalf("multi custom slot = %+v", b)
 	}
-	if b := resolveTierBadge("multi", "medium", "codex", got); b != nil {
-		t.Fatalf("multi harness slot = %+v, want nil", b)
+	if b := resolveTierBadge("multi", "medium", "codex", got); !reflect.DeepEqual(b, &TierBadge{Text: "DF"}) {
+		t.Fatalf("multi harness slot = %+v, want text-only DF", b)
 	}
 
 	// Unchanged refreshes perform zero file I/O.
@@ -321,10 +320,10 @@ func TestTierBadgeRealLoaderTierOnlyAndLegacyDeletion(t *testing.T) {
 	if _, hasMedium := got["multi"].Slots["medium"]; hasMedium {
 		t.Fatalf("deleted slot remained: %+v", got["multi"])
 	}
-	if b := resolveTierBadge("multi", "small", "codex", got); b == nil || b.Text != "S1" {
+	if b := resolveTierBadge("multi", "small", "codex", got); !reflect.DeepEqual(b, &TierBadge{Text: "DF", Color: "#abcdef", FG: "#000000"}) {
 		t.Fatalf("remaining slot lost: %+v", b)
 	}
-	if b := resolveTierBadge("multi", "medium", "codex", got); b == nil || b.Text != "DF" {
+	if b := resolveTierBadge("multi", "medium", "codex", got); !reflect.DeepEqual(b, &TierBadge{Text: "DF", Color: "#123456", FG: "#ffffff"}) {
 		t.Fatalf("removed slot did not fall back to bundle default: %+v", b)
 	}
 }

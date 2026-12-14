@@ -59,7 +59,7 @@ func (b *BoardDB) RecordDashboardAnswer(inboxID string, now time.Time) error {
 	}
 	encoded, _ := json.Marshal(inboxID)
 	marker := dashboardAnswerRevisionPrefix + string(encoded)
-	return b.Update(func(work *State) error { recordDashboardAnswer(work, marker, now); return nil })
+	return b.updateCoW(func(work *State) error { recordDashboardAnswer(work, marker, now); return nil })
 }
 
 func recordDashboardAnswer(work *State, marker string, now time.Time) bool {

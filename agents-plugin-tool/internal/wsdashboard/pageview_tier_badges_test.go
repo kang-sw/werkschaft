@@ -24,82 +24,156 @@ func badgeTestMap() tierBadgeMap {
 	}
 }
 
+func assertBadgeEqual(t *testing.T, label string, got, want *TierBadge) {
+	t.Helper()
+	if want == nil {
+		if got != nil {
+			t.Fatalf("%s badge = %+v, want nil", label, got)
+		}
+		return
+	}
+	if got == nil || *got != *want {
+		t.Fatalf("%s badge = %+v, want %+v", label, got, want)
+	}
+}
+
+func assertHUDJSONBadge(t *testing.T, hud HUDView, slug, size string, want *TierBadge) {
+	t.Helper()
+	raw, err := pageFuncs("en", nil)["hudJSON"].(func(HUDView) (template.JS, error))(hud)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hudWire struct {
+		Roots []json.RawMessage `json:"roots"`
+	}
+	if err = json.Unmarshal([]byte(raw), &hudWire); err != nil {
+		t.Fatal(err)
+	}
+	b := hudWire.Roots[0]
+	var wire map[string]any
+	if err = json.Unmarshal(b, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if slug == "" {
+		if _, ok := wire["tier_bundle"]; ok {
+			t.Fatalf("empty provenance: %s", b)
+		}
+	}
+	if want == nil {
+		if _, ok := wire["badge"]; ok {
+			t.Fatalf("HUD JSON unexpected badge: %s", b)
+		}
+		return
+	}
+	got, ok := wire["badge"].(map[string]any)
+	if !ok {
+		t.Fatalf("HUD JSON missing badge: %s", b)
+	}
+	assertOptField := func(key, expected string) {
+		val, exists := got[key]
+		if expected == "" {
+			if exists {
+				t.Fatalf("HUD JSON %s must be omitted for %+v: %s", key, want, b)
+			}
+			return
+		}
+		if !exists || val != expected {
+			t.Fatalf("HUD JSON %s = %v (%v), want %q: %s", key, val, exists, expected, b)
+		}
+	}
+	assertOptField("text", want.Text)
+	assertOptField("color", want.Color)
+	assertOptField("fg", want.FG)
+	if size != "" && wire["tier_bundle_tier"] != size {
+		t.Fatalf("HUD JSON tier_bundle_tier = %v, want %q: %s", wire["tier_bundle_tier"], size, b)
+	}
+}
+
+func assertBadgeCarriers(t *testing.T, row RailRow, v SessionView, slug, size string, want *TierBadge) {
+	t.Helper()
+	for _, carrier := range []struct {
+		name string
+		data any
+	}{
+		{"rrow", row}, {"session-hover", row}, {"composerpills", v}, {"agent", v.Tree.Agents[0]}, {"r-tree", v},
+	} {
+		out := renderNamed(t, carrier.name, carrier.data)
+		if strings.Contains(out, "ZgotmplZ") {
+			t.Fatalf("%s CSS escaped: %s", carrier.name, out)
+		}
+		if want == nil {
+			for _, attr := range []string{`data-tier-bundle=`, `data-tier-bundle-tier=`, `data-hb-text=`, `data-hb-bg=`, `--hb-bg:`, `--hb-fg:`} {
+				if strings.Contains(out, attr) {
+					t.Fatalf("%s unexpected %s: %s", carrier.name, attr, out)
+				}
+			}
+			continue
+		}
+		harness := "codex"
+		if carrier.name == "agent" || carrier.name == "r-tree" {
+			harness = "claude"
+		}
+		contains(t, carrier.name, out, `data-h="`+harness+`"`, `data-tier-bundle="`+slug+`"`, `title="`+slug+` bundle · runs on `+harness+`"`)
+		if size != "" {
+			contains(t, carrier.name, out, `data-tier-bundle-tier="`+size+`"`)
+		} else if strings.Contains(out, `data-tier-bundle-tier=`) {
+			t.Fatalf("%s unexpected data-tier-bundle-tier: %s", carrier.name, out)
+		}
+		if want.Text != "" {
+			contains(t, carrier.name, out, `data-hb-text="`+want.Text+`"`)
+		} else if strings.Contains(out, `data-hb-text=`) {
+			t.Fatalf("%s unexpected data-hb-text: %s", carrier.name, out)
+		}
+		if want.Color != "" {
+			contains(t, carrier.name, out, `data-hb-bg="1"`, `style="--hb-bg:`+want.Color+`;--hb-fg:`+want.FG+`"`)
+		} else {
+			for _, attr := range []string{`data-hb-bg=`, `--hb-bg:`, `--hb-fg:`} {
+				if strings.Contains(out, attr) {
+					t.Fatalf("%s unexpected %s: %s", carrier.name, attr, out)
+				}
+			}
+		}
+	}
+}
+
 func TestTierBadgeProjectionsAndCarriers(t *testing.T) {
 	for _, tc := range []struct {
-		name, slug string
-		want       bool
+		name, slug, size string
+		badges           tierBadgeMap
+		want             *TierBadge
 	}{
-		{"present", "work", true}, {"empty", "", false}, {"deleted-or-renamed", "gone", false}, {"invalid", "invalid", false},
+		{"present", "work", "", badgeTestMap(), &TierBadge{Text: "A2", Color: "#123456", FG: "#ffffff"}},
+		{"empty", "", "", badgeTestMap(), nil},
+		{"deleted-or-renamed", "gone", "", badgeTestMap(), nil},
+		{"invalid", "invalid", "", badgeTestMap(), nil},
+		{"partial-text-only-harness", "multi", "medium", badgeSlotTestMap(), &TierBadge{Text: "DF"}},
+		{"partial-color-only-custom", "tieronly", "small", badgeSlotTestMap(), &TierBadge{Color: "#223344", FG: "#ffffff"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			badges := badgeTestMap()
 			reg := Registration{ReplyID: "lead", Harness: "codex", Hosted: true, HeartbeatAt: stampFor(testNow)}
-			row := railRow(railInput{Session: Session{Registration: reg}, AgentMeta: railHistoryMeta{"lead": {TierBundle: tc.slug}}, Badges: badges}, true, testNow)
-			if row.TierBundle != tc.slug || (row.Badge != nil) != tc.want {
-				t.Fatalf("rail: %+v", row)
+			row := railRow(railInput{Session: Session{Registration: reg}, AgentMeta: railHistoryMeta{"lead": {TierBundle: tc.slug, TierBundleTier: tc.size}}, Badges: tc.badges}, true, testNow)
+			if row.TierBundle != tc.slug || row.TierBundleTier != tc.size {
+				t.Fatalf("rail provenance: %+v", row)
 			}
+			assertBadgeEqual(t, "rail", row.Badge, tc.want)
 			snap := &wslive.Snapshot{Adapter: "codex", UpdatedAt: testNow.UnixMilli(), HeartbeatMs: 30000,
-				Agents: []wslive.Agent{{ID: "worker", Harness: "claude", TierBundle: tc.slug, Status: wslive.StatusRunning}}}
-			v := buildSessionView(pageInputs{Session: Session{Registration: reg}, TierBundle: tc.slug, Badges: badges, Snapshot: snap, Lookup: sessionLookup{harnesses: hudTestHarnesses()}, Now: testNow})
-			if v.TierBundle != tc.slug || (v.Badge != nil) != tc.want {
-				t.Fatalf("session: %+v", v)
+				Agents: []wslive.Agent{{ID: "worker", Harness: "claude", TierBundle: tc.slug, TierBundleTier: tc.size, Status: wslive.StatusRunning}}}
+			v := buildSessionView(pageInputs{Session: Session{Registration: reg}, TierBundle: tc.slug, TierBundleTier: tc.size, Badges: tc.badges, Snapshot: snap, Lookup: sessionLookup{harnesses: hudTestHarnesses()}, Now: testNow})
+			if v.TierBundle != tc.slug || v.TierBundleTier != tc.size {
+				t.Fatalf("session provenance: %+v", v)
 			}
-			if len(v.Tree.Agents) != 1 || (v.Tree.Agents[0].Badge != nil) != tc.want {
+			assertBadgeEqual(t, "session", v.Badge, tc.want)
+			if len(v.Tree.Agents) != 1 {
 				t.Fatalf("agent: %+v", v.Tree.Agents)
 			}
+			assertBadgeEqual(t, "agent", v.Tree.Agents[0].Badge, tc.want)
 			node := v.Tree.HUD.Roots[0]
-			if node.TierBundle != tc.slug || (node.Badge != nil) != tc.want || node.Harness != "claude" {
+			if node.TierBundle != tc.slug || node.TierBundleTier != tc.size || node.Harness != "claude" {
 				t.Fatalf("hud: %+v", node)
 			}
-			raw, err := pageFuncs("en", nil)["hudJSON"].(func(HUDView) (template.JS, error))(v.Tree.HUD)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var hudWire struct {
-				Roots []json.RawMessage `json:"roots"`
-			}
-			if err = json.Unmarshal([]byte(raw), &hudWire); err != nil {
-				t.Fatal(err)
-			}
-			for _, carrier := range []struct {
-				name string
-				data any
-			}{
-				{"rrow", row}, {"session-hover", row}, {"composerpills", v}, {"agent", v.Tree.Agents[0]}, {"r-tree", v},
-			} {
-				out := renderNamed(t, carrier.name, carrier.data)
-				if strings.Contains(out, `data-hb-text=`) != tc.want {
-					t.Fatalf("%s badge: %s", carrier.name, out)
-				}
-				if tc.want {
-					harness := "codex"
-					if carrier.name == "agent" || carrier.name == "r-tree" {
-						harness = "claude"
-					}
-					contains(t, carrier.name, out, `data-h="`+harness+`"`, `data-tier-bundle="work"`, `data-hb-text="A2"`, `style="--hb-bg:#123456;--hb-fg:#ffffff"`, `title="work bundle · runs on `+harness+`"`)
-					if strings.Contains(out, "ZgotmplZ") {
-						t.Fatalf("CSS escaped: %s", out)
-					}
-				}
-			}
-			b := hudWire.Roots[0]
-			var wire map[string]any
-			if err = json.Unmarshal(b, &wire); err != nil {
-				t.Fatal(err)
-			}
-			if _, ok := wire["badge"]; ok != tc.want {
-				t.Fatalf("HUD JSON: %s", b)
-			}
-			if tc.slug == "" {
-				if _, ok := wire["tier_bundle"]; ok {
-					t.Fatalf("empty provenance: %s", b)
-				}
-			}
-			if tc.want {
-				if got := wire["badge"].(map[string]any); got["text"] != "A2" || got["color"] != "#123456" || got["fg"] != "#ffffff" {
-					t.Fatal(got)
-				}
-			}
+			assertBadgeEqual(t, "hud", node.Badge, tc.want)
+			assertBadgeCarriers(t, row, v, tc.slug, tc.size, tc.want)
+			assertHUDJSONBadge(t, v.Tree.HUD, tc.slug, tc.size, tc.want)
 		})
 	}
 	// A cold rail row has no metadata to join, even when its map is warm.
@@ -308,14 +382,25 @@ func badgeSlotTestMap() tierBadgeMap {
 		"multi": {
 			TierRoutingBadge: wsconfig.TierRoutingBadge{Text: "DF", Color: "#123456"},
 			Slots: map[string]wsconfig.TierRoutingTierBadge{
-				"small":  {Mode: "custom", Text: "S1", Color: "#eeeeee"},
-				"medium": {Mode: "harness"},
-				"broken": {Mode: "custom", Text: "<", Color: "bad"},
+				"small":   {Mode: "custom", Color: "#eeeeee"},
+				"medium":  {Mode: "harness"},
+				"large":   {Mode: "inherit"},
+				"broken":  {Mode: "custom", Color: "bad"},
+				"unknown": {Mode: "bogus"},
 			},
 		},
 		"tieronly": {
 			Slots: map[string]wsconfig.TierRoutingTierBadge{
-				"small":  {Mode: "custom", Text: "T1", Color: "#223344"},
+				"small":  {Mode: "custom", Color: "#223344"},
+				"medium": {Mode: "harness"},
+				"large":  {Mode: "inherit"},
+				"broken": {Mode: "custom", Color: "bad"},
+			},
+		},
+		"malformedbundle": {
+			TierRoutingBadge: wsconfig.TierRoutingBadge{Text: "<x", Color: "red"},
+			Slots: map[string]wsconfig.TierRoutingTierBadge{
+				"small":  {Mode: "custom", Color: "#223344"},
 				"medium": {Mode: "harness"},
 			},
 		},
@@ -324,37 +409,38 @@ func badgeSlotTestMap() tierBadgeMap {
 
 func TestTierBadgePrecedenceMatrix(t *testing.T) {
 	badges := badgeSlotTestMap()
+	bundleDefault := &TierBadge{Text: "DF", Color: "#123456", FG: "#ffffff"}
 	for _, tc := range []struct {
 		name             string
 		slug, size, harn string
-		wantNil          bool
-		wantText, wantFG string
+		want             *TierBadge
 	}{
-		{"custom_overrides_bundle_with_wcag_fg", "multi", "small", "claude", false, "S1", "#000000"},
-		{"harness_mode_with_concrete_harness_defers", "multi", "medium", "claude", true, "", ""},
-		{"harness_mode_without_concrete_harness_falls_back", "multi", "medium", "", false, "DF", "#ffffff"},
-		{"unconfigured_size_falls_back_to_bundle", "multi", "large", "claude", false, "DF", "#ffffff"},
-		{"missing_size_falls_back_to_bundle", "multi", "", "claude", false, "DF", "#ffffff"},
-		{"invalid_custom_falls_back_to_bundle", "multi", "broken", "claude", false, "DF", "#ffffff"},
-		{"tieronly_custom_works_without_bundle_default", "tieronly", "small", "codex", false, "T1", "#ffffff"},
-		{"tieronly_harness_with_harness_nil", "tieronly", "medium", "codex", true, "", ""},
-		{"tieronly_harness_without_harness_nil", "tieronly", "medium", "", true, "", ""},
-		{"tieronly_missing_size_nil", "tieronly", "", "codex", true, "", ""},
-		{"tieronly_unconfigured_size_nil", "tieronly", "large", "codex", true, "", ""},
-		{"unknown_slug_nil", "missing", "small", "claude", true, "", ""},
-		{"empty_slug_nil", "", "small", "claude", true, "", ""},
+		// 6-case matrix: bundle set
+		{"set_inherit_explicit", "multi", "large", "claude", bundleDefault},
+		{"set_inherit_omitted_slot", "multi", "xlarge", "claude", bundleDefault},
+		{"set_inherit_empty_size", "multi", "", "claude", bundleDefault},
+		{"set_harness_keeps_bundle_text_only", "multi", "medium", "claude", &TierBadge{Text: "DF"}},
+		{"set_harness_empty_harness_falls_back", "multi", "medium", "", bundleDefault},
+		{"set_custom_keeps_bundle_text_with_slot_bg", "multi", "small", "claude", &TierBadge{Text: "DF", Color: "#eeeeee", FG: "#000000"}},
+		// 6-case matrix: bundle unset
+		{"unset_inherit_explicit_nil", "tieronly", "large", "codex", nil},
+		{"unset_inherit_omitted_slot_nil", "tieronly", "xlarge", "codex", nil},
+		{"unset_inherit_empty_size_nil", "tieronly", "", "codex", nil},
+		{"unset_harness_with_harness_nil", "tieronly", "medium", "codex", nil},
+		{"unset_harness_without_harness_nil", "tieronly", "medium", "", nil},
+		{"unset_custom_emits_bg_and_fg_without_text", "tieronly", "small", "codex", &TierBadge{Color: "#223344", FG: "#ffffff"}},
+		// Fallbacks for malformed / unknown entries
+		{"set_invalid_custom_falls_back_to_bundle", "multi", "broken", "claude", bundleDefault},
+		{"set_unknown_mode_falls_back_to_bundle", "multi", "unknown", "claude", bundleDefault},
+		{"unset_invalid_custom_nil", "tieronly", "broken", "codex", nil},
+		{"malformed_bundle_custom_slot_omits_bad_text", "malformedbundle", "small", "codex", &TierBadge{Color: "#223344", FG: "#ffffff"}},
+		{"malformed_bundle_harness_slot_nil", "malformedbundle", "medium", "codex", nil},
+		{"malformed_bundle_omitted_slot_nil", "malformedbundle", "xlarge", "codex", nil},
+		{"unknown_slug_nil", "missing", "small", "claude", nil},
+		{"empty_slug_nil", "", "small", "claude", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := resolveTierBadge(tc.slug, tc.size, tc.harn, badges)
-			if tc.wantNil {
-				if got != nil {
-					t.Fatalf("got %+v, want nil", got)
-				}
-				return
-			}
-			if got == nil || got.Text != tc.wantText || got.FG != tc.wantFG {
-				t.Fatalf("got %+v, want text=%q fg=%q", got, tc.wantText, tc.wantFG)
-			}
+			assertBadgeEqual(t, tc.name, resolveTierBadge(tc.slug, tc.size, tc.harn, badges), tc.want)
 		})
 	}
 }
@@ -362,18 +448,22 @@ func TestTierBadgePrecedenceMatrix(t *testing.T) {
 func TestTierBadgeSlotPropagationAndSameSlugTransitions(t *testing.T) {
 	badges := badgeSlotTestMap()
 	reg := Registration{ReplyID: "lead", Harness: "codex", Hosted: true, HeartbeatAt: stampFor(testNow)}
+	bundleDefault := &TierBadge{Text: "DF", Color: "#123456", FG: "#ffffff"}
 	for _, tc := range []struct {
-		name     string
-		slug     string
-		size     string
-		wantText string
+		name string
+		slug string
+		size string
+		want *TierBadge
 	}{
-		{"custom_slot", "multi", "small", "S1"},
-		{"harness_slot", "multi", "medium", ""},
-		{"fallback_slot", "multi", "large", "DF"},
-		{"missing_size", "multi", "", "DF"},
-		{"tieronly_custom", "tieronly", "small", "T1"},
-		{"tieronly_missing_size", "tieronly", "", ""},
+		{"set_custom_slot", "multi", "small", &TierBadge{Text: "DF", Color: "#eeeeee", FG: "#000000"}},
+		{"set_harness_slot", "multi", "medium", &TierBadge{Text: "DF"}},
+		{"set_inherit_slot", "multi", "large", bundleDefault},
+		{"set_omitted_slot", "multi", "xlarge", bundleDefault},
+		{"set_missing_size", "multi", "", bundleDefault},
+		{"unset_custom_slot", "tieronly", "small", &TierBadge{Color: "#223344", FG: "#ffffff"}},
+		{"unset_harness_slot", "tieronly", "medium", nil},
+		{"unset_inherit_slot", "tieronly", "large", nil},
+		{"unset_missing_size", "tieronly", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := railRow(railInput{
@@ -381,13 +471,10 @@ func TestTierBadgeSlotPropagationAndSameSlugTransitions(t *testing.T) {
 				AgentMeta: railHistoryMeta{"lead": {TierBundle: tc.slug, TierBundleTier: tc.size}},
 				Badges:    badges,
 			}, true, testNow)
-			wantBadge := tc.wantText != ""
-			if row.TierBundle != tc.slug || row.TierBundleTier != tc.size || (row.Badge != nil) != wantBadge {
-				t.Fatalf("rail = %+v", row)
+			if row.TierBundle != tc.slug || row.TierBundleTier != tc.size {
+				t.Fatalf("rail provenance = %+v", row)
 			}
-			if wantBadge && row.Badge.Text != tc.wantText {
-				t.Fatalf("rail badge text = %q, want %q", row.Badge.Text, tc.wantText)
-			}
+			assertBadgeEqual(t, "rail", row.Badge, tc.want)
 
 			snap := &wslive.Snapshot{
 				Adapter: "codex", UpdatedAt: testNow.UnixMilli(), HeartbeatMs: 30000,
@@ -402,25 +489,21 @@ func TestTierBadgeSlotPropagationAndSameSlugTransitions(t *testing.T) {
 				Lookup:         sessionLookup{harnesses: hudTestHarnesses()},
 				Now:            testNow,
 			})
-			if v.TierBundle != tc.slug || v.TierBundleTier != tc.size || (v.Badge != nil) != wantBadge {
-				t.Fatalf("session = %+v", v)
+			if v.TierBundle != tc.slug || v.TierBundleTier != tc.size {
+				t.Fatalf("session provenance = %+v", v)
 			}
-			if wantBadge && v.Badge.Text != tc.wantText {
-				t.Fatalf("session badge text = %q, want %q", v.Badge.Text, tc.wantText)
-			}
-			if len(v.Tree.Agents) != 1 || (v.Tree.Agents[0].Badge != nil) != wantBadge {
+			assertBadgeEqual(t, "session", v.Badge, tc.want)
+			if len(v.Tree.Agents) != 1 {
 				t.Fatalf("agent = %+v", v.Tree.Agents)
 			}
-			if wantBadge && v.Tree.Agents[0].Badge.Text != tc.wantText {
-				t.Fatalf("agent badge text = %q, want %q", v.Tree.Agents[0].Badge.Text, tc.wantText)
-			}
+			assertBadgeEqual(t, "agent", v.Tree.Agents[0].Badge, tc.want)
 			node := v.Tree.HUD.Roots[0]
-			if node.TierBundle != tc.slug || node.TierBundleTier != tc.size || (node.Badge != nil) != wantBadge {
-				t.Fatalf("hud = %+v", node)
+			if node.TierBundle != tc.slug || node.TierBundleTier != tc.size {
+				t.Fatalf("hud provenance = %+v", node)
 			}
-			if wantBadge && node.Badge.Text != tc.wantText {
-				t.Fatalf("hud badge text = %q, want %q", node.Badge.Text, tc.wantText)
-			}
+			assertBadgeEqual(t, "hud", node.Badge, tc.want)
+			assertBadgeCarriers(t, row, v, tc.slug, tc.size, tc.want)
+			assertHUDJSONBadge(t, v.Tree.HUD, tc.slug, tc.size, tc.want)
 		})
 	}
 }
@@ -466,7 +549,7 @@ func TestTierBadgeCacheSlotRevisionsAndWarmZeroIO(t *testing.T) {
 	// Changing only a slot entry (bundle default untouched) must advance revision.
 	updated := badgeSlotTestMap()
 	m := updated["multi"]
-	m.Slots["small"] = wsconfig.TierRoutingTierBadge{Mode: "custom", Text: "S2", Color: "#abcdef"}
+	m.Slots["small"] = wsconfig.TierRoutingTierBadge{Mode: "custom", Color: "#abcdef"}
 	updated["multi"] = m
 	current.Store(updated)
 	c.get(opts, testNow.Add(60*time.Second))
@@ -476,38 +559,48 @@ func TestTierBadgeCacheSlotRevisionsAndWarmZeroIO(t *testing.T) {
 		t.Fatalf("changed slot did not advance rev: %d -> %d", rev1, rev2)
 	}
 
-	// Warm multi-row projection and render across sizes performs zero file I/O.
+	// Warm multi-row projection and render across all 4 DOM states performs zero file I/O.
 	r := pageReader{badges: &c, now: func() time.Time { return testNow.Add(61 * time.Second) }}
 	renderNamed(t, "session-hover", RailRow{})
 	badges := r.badgeSnapshot()
 	before := wsstate.FileIOCounters()["file_io_total"]
-	for i := 0; i < 30; i++ {
-		size := "small"
-		switch i % 3 {
+	for i := 0; i < 40; i++ {
+		slug, size := "multi", "small"
+		switch i % 5 {
 		case 1:
-			size = "medium"
+			slug, size = "multi", "medium"
 		case 2:
-			size = "large"
+			slug, size = "multi", "large"
+		case 3:
+			slug, size = "tieronly", "small"
+		case 4:
+			slug, size = "tieronly", "medium"
 		}
 		id := fmt.Sprintf("slot-row-%d", i)
 		row := railRow(railInput{
 			Session:   Session{Registration: Registration{ReplyID: id, Harness: "codex"}},
-			AgentMeta: railHistoryMeta{id: {TierBundle: "multi", TierBundleTier: size}},
+			AgentMeta: railHistoryMeta{id: {TierBundle: slug, TierBundleTier: size}},
 			Badges:    badges,
 		}, false, testNow)
 		out := renderNamed(t, "rrow", row)
-		switch size {
-		case "small":
-			if !strings.Contains(out, `data-hb-text="S2"`) {
-				t.Fatalf("small slot render: %s", out)
+		switch i % 5 {
+		case 0:
+			contains(t, "multi/small", out, `data-hb-text="DF"`, `data-hb-bg="1"`, `style="--hb-bg:#abcdef;--hb-fg:#000000"`)
+		case 1:
+			contains(t, "multi/medium", out, `data-hb-text="DF"`)
+			if strings.Contains(out, `data-hb-bg=`) || strings.Contains(out, `--hb-bg:`) {
+				t.Fatalf("medium harness slot emitted custom bg: %s", out)
 			}
-		case "medium":
+		case 2:
+			contains(t, "multi/large", out, `data-hb-text="DF"`, `data-hb-bg="1"`, `style="--hb-bg:#123456;--hb-fg:#ffffff"`)
+		case 3:
+			contains(t, "tieronly/small", out, `data-hb-bg="1"`, `style="--hb-bg:#223344;--hb-fg:#ffffff"`)
 			if strings.Contains(out, `data-hb-text=`) {
-				t.Fatalf("medium harness slot rendered custom badge: %s", out)
+				t.Fatalf("tieronly custom emitted text: %s", out)
 			}
-		case "large":
-			if !strings.Contains(out, `data-hb-text="DF"`) {
-				t.Fatalf("large fallback render: %s", out)
+		case 4:
+			if strings.Contains(out, `data-hb-text=`) || strings.Contains(out, `data-hb-bg=`) {
+				t.Fatalf("tieronly harness emitted badge attrs: %s", out)
 			}
 		}
 	}
@@ -520,8 +613,16 @@ func TestTierBadgeCacheSlotRevisionsAndWarmZeroIO(t *testing.T) {
 }
 
 func TestTierBadgeTierConfigWriteAndResetInvalidateCache(t *testing.T) {
-	for _, action := range []string{"set", "reset"} {
-		t.Run(action, func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		action string
+		value  string
+	}{
+		{"set_custom", "set", `{"multi":{"small":{"mode":"custom","color":"#abcdef"}}}`},
+		{"set_harness", "set", `{"multi":{"small":{"mode":"harness"}}}`},
+		{"reset", "reset", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			d := authFixture(t)
 			d.config = settingsTestBackend(t)
 			resolver := wsconfig.NewResolver(d.config.Options, nil, nil, nil)
@@ -529,7 +630,7 @@ func TestTierBadgeTierConfigWriteAndResetInvalidateCache(t *testing.T) {
 			if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, graph, wsconfig.ScopeGlobal); err != nil {
 				t.Fatal(err)
 			}
-			if err := resolver.SetStructured(wsconfig.ItemAgentTierRoutingTierBadges, json.RawMessage(`{"multi":{"small":{"mode":"custom","text":"S1","color":"#123456"}}}`), wsconfig.ScopeGlobal); err != nil {
+			if err := resolver.SetStructured(wsconfig.ItemAgentTierRoutingTierBadges, json.RawMessage(`{"multi":{"small":{"mode":"custom","color":"#123456"}}}`), wsconfig.ScopeGlobal); err != nil {
 				t.Fatal(err)
 			}
 			d.tierBadges.mu.Lock()
@@ -542,19 +643,19 @@ func TestTierBadgeTierConfigWriteAndResetInvalidateCache(t *testing.T) {
 			}
 			rev := wsconfig.TierRoutingRevision(cfg)
 			var body string
-			if action == "set" {
-				body = fmt.Sprintf(`{"scope":"global","key":%q,"value":{"multi":{"small":{"mode":"custom","text":"S2","color":"#abcdef"}}},"revision":%q}`, wsconfig.ItemAgentTierRoutingTierBadges, rev)
+			if tc.action == "set" {
+				body = fmt.Sprintf(`{"scope":"global","key":%q,"value":%s,"revision":%q}`, wsconfig.ItemAgentTierRoutingTierBadges, tc.value, rev)
 			} else {
 				body = fmt.Sprintf(`{"scope":"global","key":%q,"revision":%q}`, wsconfig.ItemAgentTierRoutingTierBadges, rev)
 			}
-			got := settingsRequest(t, d, http.MethodPost, "/api/config/"+action, body, "http://127.0.0.1:43210")
+			got := settingsRequest(t, d, http.MethodPost, "/api/config/"+tc.action, body, "http://127.0.0.1:43210")
 			if got.Code != 200 {
-				t.Fatalf("%s %d %s", action, got.Code, got.Body.String())
+				t.Fatalf("%s %d %s", tc.name, got.Code, got.Body.String())
 			}
 			d.tierBadges.mu.Lock()
 			defer d.tierBadges.mu.Unlock()
 			if d.tierBadges.badges != nil || !d.tierBadges.next.IsZero() {
-				t.Fatalf("%s did not invalidate tier badge cache", action)
+				t.Fatalf("%s did not invalidate tier badge cache", tc.name)
 			}
 		})
 	}
