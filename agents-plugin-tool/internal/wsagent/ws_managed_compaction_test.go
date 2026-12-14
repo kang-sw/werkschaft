@@ -273,14 +273,9 @@ func newWSCompactTestRunnerWith(t *testing.T, root, backendName, leadMode string
 
 func waitWSCompact(t *testing.T, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", desc)
+	wstestutil.Wait(t, desc, func() (bool, string) {
+		return cond(), "condition not yet met"
+	})
 }
 
 func testLeadSummary(paths ...string) *wscompact.LeadDraft {
@@ -828,11 +823,7 @@ func TestRotationResetsInFlightMCPCheck(t *testing.T) {
 	old.mu.Unlock()
 	c := runner.conv(id)
 	c.do(func() { c.checkMCP([]string{"ws"}) })
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("old process did not start its MCP check")
-	}
+	wstestutil.WaitSignal(t, "old process to start its MCP check", started)
 
 	resume := false
 	if result := runner.CompactWithSummary(c.record().WSKey, "", &resume, testLeadSummary()); result.Status != "queued" {
@@ -850,11 +841,7 @@ func TestRotationResetsInFlightMCPCheck(t *testing.T) {
 		c.mcpChecked(old, nil, map[string]bool{"ws": false}, nil)
 		c.checkMCP([]string{"ws"})
 	})
-	select {
-	case <-newStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("replacement MCP check waited behind the retired process")
-	}
+	wstestutil.WaitSignal(t, "replacement MCP check without waiting behind retired process", newStarted)
 }
 
 func TestMCPRecoveryWaitsForAcceptedCompaction(t *testing.T) {
@@ -1688,10 +1675,12 @@ func pooledTestRunnerWith(t *testing.T, p *controlledSummaryPool, configure func
 
 func awaitSummaryRequest(t *testing.T, p *controlledSummaryPool) EphemeralRequest {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case req := <-p.called:
 		return req
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("pool was not invoked")
 		return EphemeralRequest{}
 	}
@@ -1724,11 +1713,7 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 			}
 			done := make(chan struct{})
 			go func() { c.do(func() {}); close(done) }()
-			select {
-			case <-done:
-			case <-time.After(time.Second):
-				t.Fatal("summary blocked conv loop")
-			}
+			wstestutil.WaitSignal(t, "summary does not block conv loop", done)
 			if _, err := r.Send(id, "queued during summary"); err != nil {
 				t.Fatal(err)
 			}
@@ -1810,11 +1795,7 @@ func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
 			case "superseded":
 				c.do(func() { c.cancelSummaryRotation(errSummarySuperseded) })
 			}
-			select {
-			case <-future.done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("rotation waiter leaked")
-			}
+			wstestutil.WaitSignal(t, "rotation waiter", future.done)
 			if kind == "stop" || kind == "turn" {
 				// Retire-first: the holder is already gone, so a stop or a stray turn
 				// epoch cannot resume it; the rotation respawns (deterministic after a
