@@ -392,23 +392,10 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T12:09:35Z",
         "impl": {
           "branch": "impl/develop/ooze-rind-duct"
-        }
-      }
-    },
-    "261214-bug-git-status-post-close-impl-ticket-nudge": {
-      "registered_at": "2026-12-14T11:49:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:08:26Z",
-        "impl": {
-          "branch": "impl/develop/venus-zips-await"
         }
       }
     },
