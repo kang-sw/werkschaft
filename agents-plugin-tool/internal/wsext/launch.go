@@ -37,6 +37,7 @@ type launchEnvOptions struct {
 	getenv         func(string) string
 	lookPath       func(string) (string, error)
 	pythonResolver PythonResolver
+	pythonProbe    pythonresolve.Probe
 	baseEnv        []string
 }
 
@@ -65,7 +66,7 @@ func (o launchEnvOptions) resolvePython() (string, []string, error) {
 	if o.pythonResolver != nil {
 		return o.pythonResolver()
 	}
-	return ResolvePython(o.osName(), o.envGet, o.lookPath)
+	return resolvePython(o.osName(), o.envGet, o.lookPath, o.pythonProbe)
 }
 
 // ResolvePython discovers a Python >=3.10 interpreter matching the discovery

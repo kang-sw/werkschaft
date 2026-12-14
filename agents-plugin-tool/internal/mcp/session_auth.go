@@ -571,7 +571,7 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 				continue
 			}
 			if record.Parent != current.key {
-				lineage.repairEdge(childKey, record.Parent)
+				lineage.repairEdge(childKey, record.Parent, record.Scope, record.Root)
 				continue
 			}
 			visited[childKey] = true

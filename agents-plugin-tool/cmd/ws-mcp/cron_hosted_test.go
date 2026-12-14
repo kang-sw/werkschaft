@@ -3,19 +3,20 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestOpenCronRefusesANewerStoreAndLogsIt: a schedule database stamped by a
@@ -66,13 +67,10 @@ func TestCronHostForgetsASessionOnlyWhenTheRunnerDoes(t *testing.T) {
 	}
 	// The runner knows no conversation "gone", so the hook removes it.
 	host.sessionForgotten(runner, "gone")
-	deadline := time.Now().Add(5 * time.Second)
-	for len(sched.List("gone")) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the schedule of a conversation the runner does not know was kept")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	wstestutil.Wait(t, "schedules removed for forgotten conversation", func() (bool, string) {
+		jobs := sched.List("gone")
+		return len(jobs) == 0, fmt.Sprintf("%d schedules remaining", len(jobs))
+	})
 	host.close(io.Discard)
 	host.close(io.Discard) // idempotent
 }

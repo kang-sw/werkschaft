@@ -25,6 +25,7 @@
   const el = G.el, btn = G.btn;
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
   const EDIT_BUNDLE_KEY = "ws.settings.tierEditBundle";
+  const MAX_UNDO = 50;
 
   async function call(path, body) {
     const opts = { credentials: "same-origin", cache: "no-store" };
@@ -89,7 +90,13 @@
 
     // ---- the draft
     const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename) || (scope === "global" && Boolean(TB) && TB.dirty(S.scopes.global));
-    const snap = (s) => ({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label, badges: M.clone(s.badges), tierBadges: M.clone(s.tierBadges) });
+    // TB.stage and TB.reconcile replace badge maps immutably, so snapshots share
+    // unchanged badges and tierBadges by identity while cloning mutable routing state.
+    const snap = (s) => ({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label, badges: s.badges, tierBadges: s.tierBadges });
+    function pushUndo(s) {
+      s.undo.push(snap(s));
+      if (s.undo.length > MAX_UNDO) s.undo.splice(0, s.undo.length - MAX_UNDO);
+    }
     function ensureCur() {
       const s = sc();
       if (s.cur === null || s.cur === undefined) {
@@ -104,7 +111,7 @@
     function edit(label, fn, flash) {
       if (!editable || !S.view || S.saving) return;
       const s = sc();
-      s.undo.push(snap(s));
+      pushUndo(s);
       const routing = ensureCur();
       fn(routing, s);
       if (TB && S.scope === "global") TB.reconcile(s);
@@ -117,8 +124,8 @@
       const s = sc();
       if (S.saving || !s.undo.length) return;
       const u = s.undo.pop();
-      s.cur = u.cur;
-      s.pendingRename = u.pendingRename || null;
+      s.cur = M.clone(u.cur);
+      s.pendingRename = M.clone(u.pendingRename) || null;
       s.badges = u.badges;
       s.tierBadges = u.tierBadges;
       s.label = u.label;
@@ -136,7 +143,7 @@
         await refresh();
         return;
       }
-      s.undo.push(snap(s));
+      pushUndo(s);
       s.cur = M.clone(s.saved);
       s.pendingRename = null;
       s.badges = M.clone(s.savedBadges);
@@ -149,7 +156,7 @@
     function resetScope() {
       const s = sc();
       if (S.saving || (M.norm(s.cur) === null && !s.pendingRename)) return;
-      s.undo.push(snap(s));
+      pushUndo(s);
       s.cur = null;
       s.pendingRename = null;
       if (TB && S.scope === "global") TB.reconcile(s);

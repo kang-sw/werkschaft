@@ -380,10 +380,10 @@
     };
     inst.setSelection = function (sel) {
       sel = sel || {};
-      // Optional tier_bundle + badge ({text,color}) show a custom bundle badge;
-      // a selection without them (a manual override) shows the default one.
+      // A bundle badge can override the glyph, the background, or both.
+      // A manual selection returns to the native harness badge.
       var bundle = String(sel.tier_bundle || ""), tier = bundle ? String(sel.tier_bundle_tier || "") : "", bdg = bundle && sel.badge ? sel.badge : null;
-      var key = [sel.harness || "", sel.model || "", sel.effort || "", bundle, tier, bdg ? bdg.text + "\u0002" + bdg.color : ""].join("\u0001");
+      var key = [sel.harness || "", sel.model || "", sel.effort || "", bundle, tier, bdg ? (bdg.text || "") + "\u0002" + (bdg.color || "") : ""].join("\u0001");
       if (key === st.lastKey) return;
       st.lastKey = key;
       st.harness = sel.harness || ""; st.model = sel.model || ""; st.effort = sel.effort || "";

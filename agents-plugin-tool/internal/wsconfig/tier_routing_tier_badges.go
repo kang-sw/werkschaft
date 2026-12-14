@@ -14,12 +14,16 @@ func init() {
 	RegisterGlobalOnly(ItemAgentTierRoutingTierBadges)
 }
 
-// TierRoutingTierBadge selects the badge for one concrete multi-tier slot.
-// Only custom entries carry text and color. Inherit is omitted on write.
+// TierRoutingTierBadge selects the background color mode for one concrete
+// multi-tier slot. Only custom entries carry color. Inherit is omitted on write.
 type TierRoutingTierBadge struct {
 	Mode  string `json:"mode"`
-	Text  string `json:"text,omitempty"`
 	Color string `json:"color,omitempty"`
+}
+
+// ValidTierBadgeColor reports whether color is a valid #RRGGBB hex string.
+func ValidTierBadgeColor(color string) bool {
+	return tierBadgeColorPattern.MatchString(color)
 }
 
 // TierRoutingTierBadges is keyed first by bare bundle slug and then by size.
@@ -78,7 +82,7 @@ func parseTierRoutingTierBadgeSlot(slug, size string, raw json.RawMessage) (Tier
 		return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: must be an object", ItemAgentTierRoutingTierBadges, slug, size)
 	}
 	for _, key := range sortedKeys(fields) {
-		if key != "mode" && key != "text" && key != "color" {
+		if key != "mode" && key != "color" {
 			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: unknown field %q", ItemAgentTierRoutingTierBadges, slug, size, key)
 		}
 	}
@@ -93,26 +97,22 @@ func parseTierRoutingTierBadgeSlot(slug, size string, raw json.RawMessage) (Tier
 	switch mode {
 	case "inherit", "harness":
 		if len(fields) != 1 {
-			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: %s mode does not allow text or color", ItemAgentTierRoutingTierBadges, slug, size, mode)
+			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: %s mode does not allow color", ItemAgentTierRoutingTierBadges, slug, size, mode)
 		}
 		return TierRoutingTierBadge{Mode: mode}, nil
 	case "custom":
-		textRaw, hasText := fields["text"]
 		colorRaw, hasColor := fields["color"]
-		if !hasText || !hasColor {
-			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: custom mode requires text and color", ItemAgentTierRoutingTierBadges, slug, size)
+		if !hasColor {
+			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: custom mode requires color", ItemAgentTierRoutingTierBadges, slug, size)
 		}
-		var text, color string
-		if err := json.Unmarshal(textRaw, &text); err != nil {
-			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: text must be a string: %w", ItemAgentTierRoutingTierBadges, slug, size, err)
-		}
+		var color string
 		if err := json.Unmarshal(colorRaw, &color); err != nil {
 			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: color must be a string: %w", ItemAgentTierRoutingTierBadges, slug, size, err)
 		}
-		if !(TierRoutingBadge{Text: text, Color: color}).Valid() {
-			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: custom text must be two letters or digits and color must be #RRGGBB", ItemAgentTierRoutingTierBadges, slug, size)
+		if !ValidTierBadgeColor(color) {
+			return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: custom color must be #RRGGBB", ItemAgentTierRoutingTierBadges, slug, size)
 		}
-		return TierRoutingTierBadge{Mode: "custom", Text: text, Color: color}, nil
+		return TierRoutingTierBadge{Mode: "custom", Color: color}, nil
 	default:
 		return TierRoutingTierBadge{}, fmt.Errorf("%s: bundle %q slot %s: mode must be inherit, harness, or custom", ItemAgentTierRoutingTierBadges, slug, size)
 	}
@@ -147,8 +147,8 @@ func ReadTierRoutingTierBadges(raw json.RawMessage) TierRoutingTierBadges {
 			case "harness":
 				parsedSlots[size] = TierRoutingTierBadge{Mode: "harness"}
 			case "custom":
-				if (TierRoutingBadge{Text: badge.Text, Color: badge.Color}).Valid() {
-					parsedSlots[size] = TierRoutingTierBadge{Mode: "custom", Text: badge.Text, Color: badge.Color}
+				if ValidTierBadgeColor(badge.Color) {
+					parsedSlots[size] = TierRoutingTierBadge{Mode: "custom", Color: badge.Color}
 				}
 			}
 		}

@@ -69,6 +69,9 @@ func (b *BoardDB) noticeRevisionLocked() string {
 const revisionMarkerText = "Board revision recorded"
 
 func boardRevisionMarker(e Entry) bool {
+	if len(e.BoardNotice) == 0 {
+		return false
+	}
 	var p struct {
 		RevisionMarker bool `json:"revision_marker"`
 	}

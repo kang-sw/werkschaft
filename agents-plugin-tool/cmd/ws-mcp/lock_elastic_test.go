@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -29,7 +28,7 @@ func TestLockControllerElasticMaxCapacity(t *testing.T) {
 	out, diagnostic := newControllerCapture(), newControllerCapture()
 	var capacity, base, configured, configuredBase int
 	var slots []int
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	code := runLockControllerCore(ctx, lockControllerOptions{
 		Domain: uuid.NewString(), Lane: "heavy", Priority: wslock.PriorityNormal, Exclusive: true,

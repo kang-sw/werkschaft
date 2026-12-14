@@ -101,6 +101,7 @@ func NewRunner(opts Options) *Runner {
 		panic(fmt.Sprintf("runner instance nonce: %v", err))
 	}
 	r := &Runner{instance: hex.EncodeToString(nonce[:]), opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
+	r.startCtx, r.cancelStart = context.WithCancel(context.Background())
 	r.escalations = NewRootEscalationBroker(opts.EscalationClock, DefaultRootEscalationTimeout, r.escalationsChanged, r.escalationNotice)
 	r.awake = newKeepAwake(opts)
 	if opts.Holders != nil {

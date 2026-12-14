@@ -715,10 +715,10 @@ func TestNativeDiscardCensusKnownRecordsSkipMissingSidecars(t *testing.T) {
 				t.Fatalf("census=%v ok=%v", census, ok)
 			}
 			after := wsstate.FileIOCounters()
-			// The registration is the sole attempted file read: no agent.json read,
-			// including a failed attempt, is needed for an already-resolved identity.
-			if delta := after["file_io_read_file"] - before["file_io_read_file"]; delta != 1 {
-				t.Fatalf("file reads=%d, want registration only", delta)
+			// Known identities short-circuit before registration.json and
+			// agent.json: zero file reads, including failed attempts.
+			if delta := after["file_io_read_file"] - before["file_io_read_file"]; delta != 0 {
+				t.Fatalf("file reads=%d, want 0", delta)
 			}
 			for site, n := range after {
 				if strings.Contains(site, "record_miss.go:") && n != before[site] {
@@ -727,4 +727,154 @@ func TestNativeDiscardCensusKnownRecordsSkipMissingSidecars(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeDiscardCensusSQLiteNoSessionIDSkipsSidecars(t *testing.T) {
+	r, _ := newNativeSweepRunner(t)
+	store, _ := openCutoverTestMeta(t, r.opts.Dir)
+	r.meta = store
+	ctx := context.Background()
+
+	agentRec := nativeSweepRecord(r, "sqlite-agent-nosid", false, time.Hour)
+	agentRec.SessionID = ""
+	agentRec.ClosedAt = ""
+	agentReg := registration(agentRec, r.opts.Now())
+	if !agentReg.Agent || agentReg.Hosted {
+		t.Fatalf("expected agent registration: %+v", agentReg)
+	}
+
+	hostedRec := nativeSweepRecord(r, "sqlite-hosted-nosid", true, time.Hour)
+	hostedRec.SessionID = ""
+	hostedRec.ClosedAt = ""
+	hostedReg := registration(hostedRec, r.opts.Now())
+	if hostedReg.Agent || !hostedReg.Hosted {
+		t.Fatalf("expected hosted registration: %+v", hostedReg)
+	}
+
+	coldRec := nativeSweepRecord(r, "sqlite-cold-nosid", true, time.Hour)
+	coldRec.SessionID = ""
+	coldReg := registration(coldRec, r.opts.Now())
+
+	for _, rec := range []Record{agentRec, hostedRec, coldRec} {
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutRecord(ctx, rec.ReplyID, "", raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, reg := range []wsdashboard.Registration{agentReg, hostedReg, coldReg} {
+		if err := wsdashboard.WriteRegistration(r.opts.Dir, reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.loadClosed(coldRec)
+	r.mu.Lock()
+	delete(r.closed, coldRec.ReplyID)
+	r.mu.Unlock()
+
+	orphan := sweepClaudeFile(r, "orphan-nosid-victim")
+	writeDiscardFile(t, orphan)
+	orphanAge(t, r.managedSlotsRoot(), r.opts.Now().Add(-48*time.Hour))
+
+	before := wsstate.FileIOCounters()
+	census, ok := r.buildProtectedNativeSessionCensus(ctx)
+	if !ok || len(census) != 0 {
+		t.Fatalf("census=%v ok=%v, want ok with empty census", census, ok)
+	}
+	after := wsstate.FileIOCounters()
+	if delta := after["file_io_read_file"] - before["file_io_read_file"]; delta != 0 {
+		t.Fatalf("file reads=%d, want 0", delta)
+	}
+	for site, n := range after {
+		if strings.Contains(site, "record_miss.go:") && n != before[site] {
+			t.Fatalf("retry reader used: %s delta=%d", site, n-before[site])
+		}
+	}
+	if n := r.SweepOrphanNativeSessions(ctx); n != 1 {
+		t.Fatalf("removed=%d, want 1", n)
+	}
+	assertDiscardMissing(t, orphan)
+}
+
+func TestOrphanCensusProtectsSQLiteDeltaSources(t *testing.T) {
+	t.Parallel()
+	r, _ := newNativeSweepRunner(t)
+	store, _ := openCutoverTestMeta(t, r.opts.Dir)
+	r.meta = store
+	ctx := context.Background()
+	nowRFC3339 := r.opts.Now().Format(time.RFC3339)
+
+	sessionRec := nativeSweepRecord(r, "delta-session", true, time.Hour)
+	sessionRec.SessionID = ""
+	sessionRec.ClosedAt = ""
+
+	holderRec := nativeSweepRecord(r, "delta-holder", true, 48*time.Hour)
+	holderRec.NativeDiscardedAt = nowRFC3339
+
+	handoffRec := nativeSweepRecord(r, "delta-handoff", true, time.Hour)
+	handoffRec.ClosedAt = ""
+	handoffRec.NativeDiscardedAt = nowRFC3339
+
+	discardedRec := nativeSweepRecord(r, "delta-discarded", true, 48*time.Hour)
+
+	for _, rec := range []Record{sessionRec, holderRec, handoffRec, discardedRec} {
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutRecord(ctx, rec.ReplyID, "", raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(sessionRec, r.opts.Now())); err != nil {
+		t.Fatal(err)
+	}
+
+	mustPatch := func(id string, patch map[string]json.RawMessage) {
+		t.Helper()
+		if err := store.PatchRecord(ctx, id, patch); err != nil {
+			t.Fatalf("PatchRecord(%s): %v", id, err)
+		}
+	}
+	mustJSON := func(v string) json.RawMessage {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	mustPatch(sessionRec.ReplyID, map[string]json.RawMessage{"backend_session_id": mustJSON("native-delta-assigned")})
+	mustPatch(holderRec.ReplyID, map[string]json.RawMessage{"holder_id": mustJSON("holder-delta")})
+	mustPatch(handoffRec.ReplyID, map[string]json.RawMessage{"handed_off_at": mustJSON(nowRFC3339)})
+	mustPatch(discardedRec.ReplyID, map[string]json.RawMessage{"native_discarded_at": mustJSON(nowRFC3339)})
+
+	protectedPaths := []string{
+		sweepClaudeFile(r, "native-delta-assigned"),
+		sweepClaudeFile(r, holderRec.SessionID),
+		sweepClaudeFile(r, handoffRec.SessionID),
+	}
+	for _, p := range protectedPaths {
+		writeDiscardFile(t, p)
+	}
+	victim := sweepClaudeFile(r, discardedRec.SessionID)
+	writeDiscardFile(t, victim)
+	orphanAge(t, r.managedSlotsRoot(), r.opts.Now().Add(-48*time.Hour))
+
+	census, ok := r.buildProtectedNativeSessionCensus(ctx)
+	if !ok {
+		t.Fatal("buildProtectedNativeSessionCensus failed")
+	}
+	got := census[BackendClaude]
+	if len(got) != 3 || !got["native-delta-assigned"] || !got[holderRec.SessionID] || !got[handoffRec.SessionID] || got[discardedRec.SessionID] {
+		t.Fatalf("census[%s]=%v", BackendClaude, got)
+	}
+	if n := r.SweepOrphanNativeSessions(ctx); n != 1 {
+		t.Fatalf("removed=%d, want 1", n)
+	}
+	for _, p := range protectedPaths {
+		assertDiscardPresent(t, p)
+	}
+	assertDiscardMissing(t, victim)
 }

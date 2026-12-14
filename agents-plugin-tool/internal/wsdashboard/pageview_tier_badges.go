@@ -19,9 +19,9 @@ type tierBadgeEntry struct {
 // TierBadge is the render-only badge payload shared by HTML and the HUD JSON.
 // Execution identity remains in Harness even when a bundle supplies the emblem.
 type TierBadge struct {
-	Text  string `json:"text"`
-	Color string `json:"color"`
-	FG    string `json:"fg"`
+	Text  string `json:"text,omitempty"`
+	Color string `json:"color,omitempty"`
+	FG    string `json:"fg,omitempty"`
 }
 
 func resolveTierBadge(slug, size, harness string, badges tierBadgeMap) *TierBadge {
@@ -32,22 +32,33 @@ func resolveTierBadge(slug, size, harness string, badges tierBadgeMap) *TierBadg
 	if !ok {
 		return nil
 	}
+	hasBundle := entry.Valid()
 	if size != "" {
 		if slot, hasSlot := entry.Slots[size]; hasSlot {
 			switch slot.Mode {
 			case "custom":
-				b := wsconfig.TierRoutingBadge{Text: slot.Text, Color: slot.Color}
-				if b.Valid() {
-					return &TierBadge{Text: b.Text, Color: b.Color, FG: b.Foreground()}
+				if wsconfig.ValidTierBadgeColor(slot.Color) {
+					var text string
+					if hasBundle {
+						text = entry.Text
+					}
+					return &TierBadge{
+						Text:  text,
+						Color: slot.Color,
+						FG:    wsconfig.TierRoutingBadge{Color: slot.Color}.Foreground(),
+					}
 				}
 			case "harness":
 				if harness != "" {
-					return nil
+					if !hasBundle {
+						return nil
+					}
+					return &TierBadge{Text: entry.Text}
 				}
 			}
 		}
 	}
-	if !entry.Valid() {
+	if !hasBundle {
 		return nil
 	}
 	return &TierBadge{Text: entry.Text, Color: entry.Color, FG: entry.Foreground()}

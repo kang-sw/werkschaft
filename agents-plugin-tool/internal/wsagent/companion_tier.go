@@ -210,11 +210,11 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 	case wsconfig.NormalizedTier(raw) != "":
 		harness, size = first, wsconfig.NormalizedTier(raw)
 		// A project routing's "bare" map re-points the size like agent.spawn.
-		routed, isRouted, err := r.routeBare(caller, raw)
+		routed, graph, err := r.routeBare(caller, raw)
 		if err != nil {
 			return CompanionTierResolution{}, err
 		}
-		if isRouted {
+		if graph != nil {
 			if routed.Bundle != "" {
 				return r.companionBundle(routed, resolver)
 			}

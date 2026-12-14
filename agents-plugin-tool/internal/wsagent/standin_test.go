@@ -17,6 +17,8 @@ const standinOutEnv = "WSAGENT_STANDIN_OUT"
 // legacyHarnessHome is owned and removed by TestMain after all tests finish.
 var legacyHarnessHome string
 
+var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT"}
+
 // TestMain turns this test binary into a stand-in harness when standinOutEnv
 // is set: it records its arguments (NUL-separated, so an empty value
 // survives), working directory, and environment, marks itself ready, and
@@ -53,7 +55,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if os.Getenv("WS_TEST_INHERITED_ENV_SCRUBBED") != "1" {
-		scrubInheritedWSEnv("WS_TEST_EMBEDDED_PACKAGES")
+		scrubInheritedWSEnv(inheritedWSEnvExemptions...)
 		_ = os.Setenv("WS_TEST_INHERITED_ENV_SCRUBBED", "1")
 	}
 	checkout, err := filepath.Abs(filepath.Join("..", "..", ".."))
@@ -99,6 +101,18 @@ func TestInheritedWSEnvIsScrubbed(t *testing.T) {
 		if got := os.Getenv(key); got != "" {
 			t.Fatalf("%s = %q, want empty", key, got)
 		}
+	}
+}
+
+func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
+	t.Setenv("WS_TEST_WAIT_TIMEOUT", "42s")
+	t.Setenv("WS_UNRELATED_SCRUB_CHECK", "drop")
+	scrubInheritedWSEnv(inheritedWSEnvExemptions...)
+	if got := os.Getenv("WS_TEST_WAIT_TIMEOUT"); got != "42s" {
+		t.Fatalf("WS_TEST_WAIT_TIMEOUT = %q, want %q", got, "42s")
+	}
+	if got := os.Getenv("WS_UNRELATED_SCRUB_CHECK"); got != "" {
+		t.Fatalf("WS_UNRELATED_SCRUB_CHECK = %q, want empty", got)
 	}
 }
 

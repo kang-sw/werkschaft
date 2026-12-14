@@ -734,8 +734,7 @@ func TestRemoteMailCompactingHostedClassifyAndAdmit(t *testing.T) {
 	if res := runner.Compact(rec.WSKey, "", nil); res.Status != "queued" {
 		t.Fatalf("compact=%+v", res)
 	}
-	dl := wstestutil.Deadline(t, 0)
-	timer := time.NewTimer(time.Until(dl))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case <-pool.called:

@@ -402,6 +402,12 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		close(d.stop)
+		// Before any teardown or the HTTP drain: the agent host stops admitting
+		// new processless starts and cancels in-flight start handshakes, which
+		// would otherwise dial a listener that is about to close.
+		if sh, ok := d.agents.(AgentShutdownHost); ok {
+			sh.BeginShutdown()
+		}
 		d.closeClaudeImport()
 		d.tierBadges.close()
 		d.hudTiers.close()

@@ -135,8 +135,16 @@ func TestHostedExecRecoveryBeforeDurableAck(t *testing.T) {
 }
 
 type fakeCoreClock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu     sync.Mutex
+	now    time.Time
+	timers map[*fakeCoreTimer]struct{}
+}
+
+type fakeCoreTimer struct {
+	clock  *fakeCoreClock
+	due    time.Time
+	f      func()
+	active bool
 }
 
 func (c *fakeCoreClock) Now() time.Time {
@@ -148,11 +156,43 @@ func (c *fakeCoreClock) Now() time.Time {
 func (c *fakeCoreClock) Set(t time.Time) {
 	c.mu.Lock()
 	c.now = t
+	var due []func()
+	for tm := range c.timers {
+		if !tm.due.After(c.now) {
+			tm.active = false
+			delete(c.timers, tm)
+			due = append(due, tm.f)
+		}
+	}
 	c.mu.Unlock()
+	for _, f := range due {
+		go f()
+	}
 }
 
 func (c *fakeCoreClock) AfterFunc(d time.Duration, f func()) core.Timer {
-	return time.AfterFunc(d, f)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tm := &fakeCoreTimer{clock: c, due: c.now.Add(d), f: f}
+	if d <= 0 {
+		go f()
+		return tm
+	}
+	tm.active = true
+	if c.timers == nil {
+		c.timers = make(map[*fakeCoreTimer]struct{})
+	}
+	c.timers[tm] = struct{}{}
+	return tm
+}
+
+func (t *fakeCoreTimer) Stop() bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
+	was := t.active
+	t.active = false
+	delete(t.clock.timers, t)
+	return was
 }
 
 func TestTranslateAndChildStatusPreserveStoppedAt(t *testing.T) {

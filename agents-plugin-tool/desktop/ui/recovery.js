@@ -42,9 +42,53 @@
     }
   };
 
-  // ---- Failure payload ----------------------------------------------------
+  // ---- Failure payload & startup progress ---------------------------------
 
   let payload = null;
+  let startupProgress = null;
+
+  const STAGE_LABELS = {
+    lock: 'Acquiring daemon lock',
+    metadata: 'Loading workspace metadata',
+    subsystems: 'Initializing subsystems',
+    agents: 'Reattaching sessions',
+    server: 'Starting dashboard server',
+    index: 'Refreshing session index',
+    ready: 'Ready',
+  };
+  const stageLabel = (stage) => STAGE_LABELS[stage] || 'Starting dashboard…';
+
+  const renderStartupProgress = () => {
+    const stage = !payload && startupProgress ? str(startupProgress.stage) : null;
+    if (stage) {
+      text('idleTitle', 'Starting your dashboard');
+      show('idleCopy', false);
+      show('startupProgress', true);
+      text('startupLabel', stageLabel(stage.trim()));
+      const seq = startupProgress.seq;
+      const total = startupProgress.total;
+      if (Number.isInteger(seq) && Number.isInteger(total) && seq > 0 && total > 0) {
+        const clamped = Math.min(seq, total);
+        text('startupStep', 'Step ' + clamped + ' of ' + total);
+        show('startupStep', true);
+        el.startupFill.className = 'progress-fill startup-fill';
+        el.startupFill.style.width = Math.round((clamped / total) * 100) + '%';
+      } else {
+        text('startupStep', '');
+        show('startupStep', false);
+        el.startupFill.className = 'progress-fill startup-fill is-indeterminate';
+        el.startupFill.style.width = '';
+      }
+      return;
+    }
+    text('idleTitle', 'Connect to your dashboard');
+    show('idleCopy', true);
+    show('startupProgress', false);
+    text('startupLabel', '');
+    text('startupStep', '');
+    el.startupFill.className = 'progress-fill startup-fill';
+    el.startupFill.style.width = '0%';
+  };
 
   const lkgLabel = (p) => {
     const v = ver(p.lkgVersion);
@@ -171,6 +215,7 @@
     show('failure', !!p && !blocked);
     show('blocked', blocked);
     show('diag', !!p);
+    renderStartupProgress();
     if (p) {
       if (blocked) renderBlocked(p); else renderFailure(p);
       renderDiagnostics(p);
@@ -185,8 +230,14 @@
 
   window.__werkschaftRecovery = (next) => {
     payload = next && typeof next === 'object' ? next : null;
+    if (payload) startupProgress = null;
     renderMain();
     renderUpdate();
+  };
+
+  window.__werkschaftStartupProgress = (next) => {
+    startupProgress = next && typeof next === 'object' && str(next.stage) ? next : null;
+    renderStartupProgress();
   };
 
   // ---- Self-update card ---------------------------------------------------
@@ -321,5 +372,6 @@
   if (api) {
     if (typeof api.onNotice === 'function') api.onNotice(window.__werkschaftRecoveryNotice);
     if (typeof api.onRecovery === 'function') api.onRecovery(window.__werkschaftRecovery);
+    if (typeof api.onStartupProgress === 'function') api.onStartupProgress(window.__werkschaftStartupProgress);
   }
 })();

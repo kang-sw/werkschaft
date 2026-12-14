@@ -193,7 +193,7 @@ func TestHostedLockFinishedAfterPersistenceOnce(t *testing.T) {
 		}
 		received = f
 	}
-	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}})
+	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}, CallReason: "finish callback reason"})
 	fx.holders.out(v.HolderID, "stderr", wslock.FormatResult(v.LockDomain, wslock.OutcomeTimeout, 124, &wslock.FetchStatus{State: wslock.FetchOK, Fetched: []string{"logs"}}))
 	// A failed terminal write must not fire; the durable ack retries it.
 	fx.store.failPut = func(r HostedJobRow) bool { return r.Terminal() }
@@ -211,7 +211,7 @@ func TestHostedLockFinishedAfterPersistenceOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls.Load() != 1 || received.ExecID != v.ID || received.Owner != "lead" || received.Domain != v.LockDomain || received.Lane != "build" || received.Profile != "builder" || received.Outcome != wslock.OutcomeTimeout || received.TimeoutSec != 1 || received.ExitCode == nil || *received.ExitCode != 124 || received.StartedAt.IsZero() || received.FinishedAt.IsZero() || received.Command == "" || received.Cwd == "" || !reflect.DeepEqual(received.Sync, []string{"src"}) || !reflect.DeepEqual(received.Fetch, []string{"logs"}) || received.FetchStatus == nil {
+	if calls.Load() != 1 || received.ExecID != v.ID || received.Owner != "lead" || received.Domain != v.LockDomain || received.Lane != "build" || received.Profile != "builder" || received.Outcome != wslock.OutcomeTimeout || received.CallReason != "finish callback reason" || received.TimeoutSec != 1 || received.ExitCode == nil || *received.ExitCode != 124 || received.StartedAt.IsZero() || received.FinishedAt.IsZero() || received.Command == "" || received.Cwd == "" || !reflect.DeepEqual(received.Sync, []string{"src"}) || !reflect.DeepEqual(received.Fetch, []string{"logs"}) || received.FetchStatus == nil {
 		t.Fatalf("calls=%d finish=%+v", calls.Load(), received)
 	}
 	// Previously persisted terminal rows do not emit another finish on restart.
@@ -289,7 +289,7 @@ func TestHostedLockOutcomeSettlementPaths(t *testing.T) {
 func TestHostedLockOutcomeReattach(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
 	defer func() { fx.h.Close() }()
-	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}})
+	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}, CallReason: "reattach lock reason"})
 	if err := fx.h.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestHostedLockOutcomeReattach(t *testing.T) {
 	fx.h.opts.LockFinished = func(f LockFinish) {
 		calls.Add(1)
 		assertLockFinishUnlocked(t, fx, f)
-		if f.TimeoutSec != 1 || f.Outcome != wslock.OutcomeTimeout || !reflect.DeepEqual(f.Sync, []string{"src"}) || !reflect.DeepEqual(f.Fetch, []string{"logs"}) {
+		if f.TimeoutSec != 1 || f.Outcome != wslock.OutcomeTimeout || f.CallReason != "reattach lock reason" || !reflect.DeepEqual(f.Sync, []string{"src"}) || !reflect.DeepEqual(f.Fetch, []string{"logs"}) {
 			t.Errorf("reattached finish=%+v", f)
 		}
 	}

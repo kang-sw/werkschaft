@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func compactProseReply(value string) string {
@@ -138,12 +139,14 @@ func TestCheckpointSelectsOnlySummaryAndDeltasAfterReopen(t *testing.T) {
 	host, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { done <- b.ServeCommands(host, cmd) }()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case replay := <-events:
 		if replay.ID != cp.ID || replay.At != cp.At || replay.Text != cp.Text || !replay.Replayed {
 			t.Fatalf("checkpoint replay changed: %+v", replay)
 		}
-	case <-time.After(3 * time.Second):
+	case <-timer.C:
 		t.Fatal("checkpoint replay did not arrive")
 	}
 	end := nextTypedTurnEnd(t, events)

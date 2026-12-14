@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -591,5 +592,247 @@ func TestStoreLaneFallbackMergeSticky(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestStoreCallReasonRoundTripDistinctFromOutcomeReason(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	path := filepath.Join(t.TempDir(), StoreName)
+	clock := WithClock(func() time.Time { return now })
+	s, err := Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entry(now)
+	e.Reason = "fenced due to holder timeout"
+	e.CallReason = "run mcp unit tests"
+	got, changed, err := s.Record(e)
+	if err != nil || !changed {
+		t.Fatalf("Record failed: changed=%v err=%v", changed, err)
+	}
+	if got.CallReason != "run mcp unit tests" || got.Reason != "fenced due to holder timeout" {
+		t.Fatalf("unexpected recorded entry: %+v", got)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	rows := reopened.Snapshot().Entries
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	if rows[0].CallReason != "run mcp unit tests" || rows[0].Reason != "fenced due to holder timeout" {
+		t.Fatalf("reopened entry mismatch: %+v", rows[0])
+	}
+}
+
+func TestStoreCallReasonStickyMerge(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	for _, tc := range []struct {
+		name       string
+		wakeFirst  bool
+		wantReason string
+	}{
+		{name: "hosted_then_wake", wakeFirst: false, wantReason: "timeout"},
+		{name: "wake_then_hosted", wakeFirst: true, wantReason: "fenced"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Open(filepath.Join(t.TempDir(), StoreName), WithClock(func() time.Time { return now }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			hosted := entry(now)
+			hosted.ExecID = "exec_call_reason"
+			hosted.Owner = "lead"
+			hosted.CallReason = "verify auth flow"
+			hosted.Reason = ""
+
+			wake := entry(now)
+			wake.AttemptID = hosted.AttemptID
+			wake.ReleaseTiming = true
+			wake.CallReason = ""
+			wake.Reason = tc.wantReason
+
+			first, second := hosted, wake
+			if tc.wakeFirst {
+				first, second = wake, hosted
+			}
+			if _, _, err := s.Record(first); err != nil {
+				t.Fatal(err)
+			}
+			got, changed, err := s.Record(second)
+			if err != nil || !changed {
+				t.Fatalf("second Record failed: changed=%v err=%v", changed, err)
+			}
+			if got.CallReason != "verify auth flow" || got.Reason != tc.wantReason {
+				t.Fatalf("merged = %+v, want CallReason=%q Reason=%q", got, "verify auth flow", tc.wantReason)
+			}
+		})
+	}
+
+	// First non-empty CallReason wins without blocking Reason fill.
+	s, err := Open(filepath.Join(t.TempDir(), StoreName), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first := entry(now)
+	first.CallReason = "initial caller intent"
+	first.Reason = ""
+	if _, _, err := s.Record(first); err != nil {
+		t.Fatal(err)
+	}
+	second := entry(now)
+	second.AttemptID = first.AttemptID
+	second.CallReason = "second caller intent"
+	second.Reason = "lock outcome"
+	got, changed, err := s.Record(second)
+	if err != nil || !changed {
+		t.Fatalf("overwrite merge failed: changed=%v err=%v", changed, err)
+	}
+	if got.CallReason != "initial caller intent" || got.Reason != "lock outcome" {
+		t.Fatalf("got = %+v, want CallReason=%q Reason=%q", got, "initial caller intent", "lock outcome")
+	}
+}
+
+func TestStoreCallReasonNormalizeUTF8Bound(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	s, err := Open(filepath.Join(t.TempDir(), StoreName), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Exact 512 bytes (509 ASCII + 3-byte Korean rune) stays intact, and Reason (>512) is not bounded to 512.
+	exact := entry(now)
+	exact.CallReason = strings.Repeat("a", 509) + "한"
+	exact.Reason = strings.Repeat("r", 700)
+	gotExact, _, err := s.Record(exact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotExact.CallReason) != 512 || !utf8.ValidString(gotExact.CallReason) || gotExact.CallReason != exact.CallReason {
+		t.Fatalf("exact 512-byte CallReason modified: len=%d valid=%v", len(gotExact.CallReason), utf8.ValidString(gotExact.CallReason))
+	}
+	if len(gotExact.Reason) != 700 {
+		t.Fatalf("Reason was unexpectedly bounded: len=%d", len(gotExact.Reason))
+	}
+
+	// 3-byte Korean rune straddling byte 512 truncates cleanly at valid UTF-8 boundary.
+	korean := entry(now)
+	korean.CallReason = strings.Repeat("a", 510) + "한글"
+	gotKorean, _, err := s.Record(korean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotKorean.CallReason) != 510 || !utf8.ValidString(gotKorean.CallReason) || gotKorean.CallReason != strings.Repeat("a", 510) {
+		t.Fatalf("korean boundary truncation failed: len=%d valid=%v got=%q", len(gotKorean.CallReason), utf8.ValidString(gotKorean.CallReason), gotKorean.CallReason)
+	}
+
+	// 4-byte emoji straddling byte 512 truncates cleanly at valid UTF-8 boundary.
+	emoji := entry(now)
+	emoji.CallReason = strings.Repeat("b", 509) + "😀"
+	gotEmoji, _, err := s.Record(emoji)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotEmoji.CallReason) != 509 || !utf8.ValidString(gotEmoji.CallReason) || gotEmoji.CallReason != strings.Repeat("b", 509) {
+		t.Fatalf("emoji boundary truncation failed: len=%d valid=%v got=%q", len(gotEmoji.CallReason), utf8.ValidString(gotEmoji.CallReason), gotEmoji.CallReason)
+	}
+}
+
+func TestStoreCallReasonMigrationAndSurvivesBaselineWriter(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	path := filepath.Join(t.TempDir(), StoreName)
+	clock := WithClock(func() time.Time { return now })
+
+	// Pre-existing schema-1 DB without call_reason column.
+	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE lock_history (attempt_id TEXT PRIMARY KEY, finished_at INTEGER NOT NULL, release_timing INTEGER NOT NULL, entry TEXT NOT NULL); PRAGMA user_version=1"); err != nil {
+		t.Fatal(err)
+	}
+	legacyRow := entry(now.Add(-time.Second))
+	legacyRaw, err := json.Marshal(legacyRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(baselineHistoryUpsert, legacyRow.AttemptID, legacyRow.FinishedAt, false, string(legacyRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		s.Close()
+		t.Fatalf("user_version = %d, err = %v", version, err)
+	}
+	e := entry(now)
+	e.CallReason = "build release binary"
+	e.Reason = "completed"
+	if _, changed, err := s.Record(e); err != nil || !changed {
+		s.Close()
+		t.Fatalf("Record failed: changed=%v err=%v", changed, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an older 0.55.x baseline writer rewriting the entry JSON without call_reason.
+	db, err = sql.Open("sqlite", wssqlite.FileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e.CallReason = ""
+	e.Owner = "baseline enrichment"
+	e.ReleaseTiming = true
+	e.Reason = "baseline reason"
+	second := entry(now.Add(time.Second))
+	for _, legacy := range []Entry{e, second} {
+		raw, err := json.Marshal(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(baselineHistoryUpsert, legacy.AttemptID, legacy.FinishedAt, legacy.ReleaseTiming, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(path, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	got := reopened.Snapshot().Entries
+	if len(got) != 3 {
+		t.Fatalf("got %d entries, want 3: %+v", len(got), got)
+	}
+	// Newest first: second (now+1s), e (now), legacyRow (now-1s).
+	if got[0].AttemptID != second.AttemptID || got[0].CallReason != "" {
+		t.Fatalf("second entry = %+v", got[0])
+	}
+	if got[1].AttemptID != e.AttemptID || got[1].CallReason != "build release binary" || got[1].Owner != "baseline enrichment" || !got[1].ReleaseTiming || got[1].Reason != "baseline reason" {
+		t.Fatalf("upgraded entry lost call_reason or baseline fields: %+v", got[1])
+	}
+	if got[2].AttemptID != legacyRow.AttemptID || got[2].CallReason != "" {
+		t.Fatalf("legacy entry = %+v", got[2])
 	}
 }

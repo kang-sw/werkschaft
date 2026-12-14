@@ -179,6 +179,26 @@ body {
 .progress-meta { color: var(--muted-fg); font-size: 11.5px; }
 .progress-track { height: 6px; width: 100%; border-radius: 999px; background: var(--muted); overflow: hidden; }
 .progress-fill { height: 100%; width: 68%; border-radius: 999px; background: var(--primary); }
+.progress-fill.startup-fill { width: 0%; transition: width 180ms ease; }
+.progress-fill.startup-fill.is-indeterminate {
+  width: 38%;
+  animation: startup-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes startup-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(280%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill.startup-fill { transition: none; }
+  .progress-fill.startup-fill.is-indeterminate {
+    width: 100%;
+    opacity: 0.55;
+    animation: none;
+    transform: none;
+  }
+}
 
 /* Floor-blocked callout */
 .callout {
