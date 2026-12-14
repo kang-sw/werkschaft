@@ -460,6 +460,9 @@
     "261214-refactor-hot-package-test-wait-migration": {
       "registered_at": "2026-12-14T10:47:47Z"
     },
+    "261214-refactor-legacy-go-testwait-baseline-burndown": {
+      "registered_at": "2026-12-14T10:47:58Z"
+    },
     "261214-refactor-webgl2-scenery-offscreencanvas-worker": {
       "registered_at": "2026-12-14T07:02:04Z"
     },
