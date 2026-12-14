@@ -383,7 +383,14 @@
       }
     },
     "261214-bug-windows-wslock-holder-leak-and-wscred-dacl-keepalive": {
-      "registered_at": "2026-12-14T01:33:26Z"
+      "registered_at": "2026-12-14T01:33:26Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T01:36:19Z"
+      }
     },
     "261214-feat-ci-release-force-publish-workflow-dispatch": {
       "registered_at": "2026-12-14T01:33:39Z"
