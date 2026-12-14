@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -343,23 +343,21 @@ func TestPooledSummarySlotNowWaitsOutsideLoop(t *testing.T) {
 	c := r.conv(id)
 	responsive := make(chan struct{})
 	go func() { c.do(func() {}); close(responsive) }()
-	select {
-	case <-responsive:
-	case <-time.After(time.Second):
-		t.Fatal("slot API blocked conv loop")
-	}
+	wstestutil.WaitSignal(t, "slot API did not block conv loop", responsive)
 	select {
 	case err := <-done:
 		t.Fatalf("slot API returned before rotation: %v", err)
 	default:
 	}
 	close(pool.release)
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("slot API did not complete")
 	}
 	if got := c.record().AccountSlotID; got != "slot-next" {
@@ -402,8 +400,7 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			slot, _ := reg.ResolveSlot(BackendAgy, "slot-next")
 			writeTestAgyAuth(t, slot.ConfigDir, "ya29.healthy")
 			b := &wsCompactBackend{}
-			var mu sync.Mutex
-			var reports []TurnReport
+			got := &reports{}
 			runner, _ := newMultiHarnessSlotRunner(t, t.TempDir(), reg, t.TempDir(), map[string]Backend{BackendAgy: b}, func(o *Options) {
 				if mode == "threshold_interrupt" {
 					// Natural-end rotation without native command support reaches the pool directly.
@@ -411,7 +408,7 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 					reg.NativeCompaction = &CompactionProtocol{}
 					o.Backends[BackendAgy] = reg
 				}
-				o.Report = func(rep TurnReport) { mu.Lock(); defer mu.Unlock(); reports = append(reports, rep) }
+				o.ChildMail = got.add
 			})
 			pool := newControlledSummaryPool()
 			if mode == "failure" {
@@ -429,13 +426,13 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			waitWSCompact(t, "worker initial", func() bool {
+			wstestutil.Wait(t, "worker initial", func() (bool, string) {
 				q := b.latest()
 				if q == nil {
-					return false
+					return false, "no process yet"
 				}
 				s, _ := q.sent()
-				return len(s) == 1
+				return len(s) == 1, fmt.Sprintf("sent=%d", len(s))
 			})
 			c := runner.conv(worker.ID)
 			c.do(func() {
@@ -453,15 +450,19 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				t.Fatalf("summary used wrong quota target: %+v", req.Acquire)
 			}
 			c.do(func() {
-				if !c.compactHoldsReport() {
-					t.Error("worker report hold missing")
+				if c.summaryPending == nil || !c.compactCommand {
+					t.Errorf("worker summary rotation state missing: summaryPending=%v compactCommand=%v", c.summaryPending != nil, c.compactCommand)
+				}
+				if mode == "threshold_interrupt" {
+					if c.rec.TurnOpen || !c.holding {
+						t.Errorf("threshold rotation state unexpected: turnOpen=%v holding=%v", c.rec.TurnOpen, c.holding)
+					}
+				} else if !c.rec.TurnOpen {
+					t.Error("quota failover settled worker turn prematurely")
 				}
 			})
-			mu.Lock()
-			n := len(reports)
-			mu.Unlock()
-			if n != 0 && mode != "threshold_interrupt" {
-				t.Fatalf("premature reports=%d", n)
+			if mails := got.list(); mode != "threshold_interrupt" && len(mails) != 0 {
+				t.Fatalf("premature child mails=%+v", mails)
 			}
 			starts, _, _ := b.snapshot()
 			if len(starts) != 1 {
@@ -489,15 +490,34 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 						t.Fatal("Interrupt returned without finishing rotation")
 					}
 				}
-				waitWSCompact(t, "interrupted worker report delivered", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
+				wstestutil.Wait(t, "interrupted worker child mail delivered", func() (bool, string) {
+					mails := got.forRecipient(lead.ID)
+					return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+				})
+				wantStatus, wantErr := TurnFailed, "429 exhausted"
+				if retired {
+					wantStatus, wantErr = TurnDone, ""
+				}
+				wantContent := childMailBody(TurnResult{Status: wantStatus, Error: wantErr})
+				if m := got.forRecipient(lead.ID)[0]; m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != wantContent {
+					t.Fatalf("unexpected interrupted child mail: %+v (want content %q)", m, wantContent)
+				}
+				waitCtx, waitCancel := wstestutil.WaitContext(t)
+				defer waitCancel()
+				if res, err := runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != wantStatus || res.Error != wantErr {
+					t.Fatalf("Wait after interrupt = %+v, err=%v (want status=%q err=%q)", res, err, wantStatus, wantErr)
+				}
 				c.do(func() {
-					if c.rec.TurnOpen || c.rec.PendingCompaction != nil && !retired || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" && !retired {
-						t.Errorf("worker not settled after interrupt: open=%v pending=%+v summary=%v command=%v", c.rec.TurnOpen, c.rec.PendingCompaction, c.summaryPending, c.compactCommand)
+					if c.rec.TurnOpen || c.rec.PendingCompaction != nil && !retired || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" && !retired || c.holding {
+						t.Errorf("worker not settled after interrupt: open=%v pending=%+v summary=%v command=%v holding=%v", c.rec.TurnOpen, c.rec.PendingCompaction, c.summaryPending, c.compactCommand, c.holding)
+					}
+					if c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != wantStatus {
+						t.Errorf("unexpected durable LastTurn after interrupt: %+v", c.rec.LastTurn)
 					}
 				})
 				st, err := runner.Get(worker.ID)
-				if err != nil || st.Compacting {
-					t.Fatalf("dashboard remains compacting: %+v err=%v", st, err)
+				if err != nil || st.Compacting || st.Holding {
+					t.Fatalf("unexpected dashboard state after interrupt: %+v err=%v", st, err)
 				}
 				starts, _, _ := b.snapshot()
 				if want := map[bool]int{false: 1, true: 2}[retired]; len(starts) != want {
@@ -509,13 +529,13 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				return
 			}
 			close(pool.release)
-			waitWSCompact(t, "quota continuation", func() bool {
+			wstestutil.Wait(t, "quota continuation", func() (bool, string) {
 				starts, _, _ := b.snapshot()
 				if len(starts) != 2 {
-					return false
+					return false, fmt.Sprintf("starts=%d", len(starts))
 				}
 				s, _ := b.latest().sent()
-				return len(s) == 1
+				return len(s) == 1, fmt.Sprintf("sent=%d", len(s))
 			})
 			_, audit := b.latest().audits()
 			if len(audit) != 1 || !strings.Contains(audit[0].Out, `<compaction-checkpoint role="worker">`) || (mode == "failure" && !strings.Contains(audit[0].Out, "worker task")) {
@@ -546,14 +566,29 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			if mode == "repair_success" && !strings.Contains(calls[1].Prompt, "field=summary rule=nonempty_usable") {
 				t.Fatalf("repair attempt lacks fixed diagnostic: %q", calls[1].Prompt)
 			}
-			mu.Lock()
-			n = len(reports)
-			mu.Unlock()
-			if n != 0 {
-				t.Fatalf("premature report after continuation: %d", n)
+			if mails := got.list(); len(mails) != 0 {
+				t.Fatalf("premature child mail after continuation: %+v", mails)
 			}
 			b.latest().events <- Event{TurnEnd: true}
-			waitWSCompact(t, "one worker report", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
+			wstestutil.Wait(t, "one worker child mail", func() (bool, string) {
+				mails := got.forRecipient(lead.ID)
+				return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+			})
+			m := got.forRecipient(lead.ID)[0]
+			if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != childMailBody(TurnResult{Status: TurnDone}) {
+				t.Fatalf("unexpected continuation child mail: %+v", m)
+			}
+			waitCtx, waitCancel := wstestutil.WaitContext(t)
+			defer waitCancel()
+			if res, err := runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone {
+				t.Fatalf("Wait after continuation = %+v, err=%v", res, err)
+			}
+			if rec := c.record(); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("unexpected worker record after continuation: %+v", rec)
+			}
+			if st, err := runner.Get(worker.ID); err != nil || st.Holding {
+				t.Fatalf("unexpected worker holding state after continuation: %+v err=%v", st, err)
+			}
 		})
 	}
 }
@@ -599,25 +634,27 @@ func TestPooledSummaryProcesslessPendingSlot(t *testing.T) {
 			})
 			close(pool.release)
 			if restart {
+				timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+				defer timer.Stop()
 				select {
 				case err := <-done:
 					if err != nil {
 						t.Fatal(err)
 					}
-				case <-time.After(5 * time.Second):
+				case <-timer.C:
 					t.Fatal("restart blocked")
 				}
 				if _, err := r.Send(st.ID, "after stopped-slot rotation"); err != nil {
 					t.Fatal(err)
 				}
 			}
-			waitWSCompact(t, "startup queued input", func() bool {
+			wstestutil.Wait(t, "startup queued input", func() (bool, string) {
 				starts, _, _ := b.snapshot()
 				if len(starts) != 2 {
-					return false
+					return false, fmt.Sprintf("starts=%d", len(starts))
 				}
 				sent, _ := b.latest().sent()
-				return strings.Contains(strings.Join(sent, "\n"), "after stopped-slot rotation")
+				return strings.Contains(strings.Join(sent, "\n"), "after stopped-slot rotation"), fmt.Sprintf("sent=%q", sent)
 			})
 			if rec := c.record(); rec.AccountSlotID != "slot-next" || rec.PendingAccountSlotID != "" {
 				t.Fatal(rec.AccountSlotID, rec.PendingAccountSlotID)
