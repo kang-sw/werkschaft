@@ -306,6 +306,7 @@ type controllerFixture struct {
 
 func newControllerFixture(t *testing.T) *controllerFixture {
 	t.Helper()
+	setLockTestHomes(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +325,7 @@ func newControllerFixture(t *testing.T) *controllerFixture {
 	f.opts = lockControllerOptions{Lane: "heavy", Domain: uuid.NewString(), Remote: lockRemoteOptions{Profile: "build", Project: "My.Project", Worktree: f.work, SSHProgram: self},
 		Executable: self, Stdin: strings.NewReader("hello stdin"), Payload: []string{self, "remote-fixture", "normal", "0"},
 		Env: append(os.Environ(), "LOCK_CONTROLLER_FAKE_SSH=1", "LOCK_CONTROLLER_ROOT="+f.root, "LOCK_CONTROLLER_PROFILE="+f.profile, "LOCK_CONTROLLER_COUNTER="+f.counter)}
+	f.opts.Runtime = f.opts.lockRuntime()
 	return f
 }
 func (f *controllerFixture) storeProfiles(t *testing.T, profiles map[string]wslockremote.Profile) {

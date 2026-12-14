@@ -61,6 +61,7 @@ func remoteTelemetryProtocolFixture(c *wslockremote.Conn, start wslockremote.Con
 
 func telemetryDaemonEndpoint(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
+	setLockTestHomes(t)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	u, err := url.Parse(server.URL)
@@ -103,6 +104,9 @@ func TestLockRemoteControllerTelemetryForward(t *testing.T) {
 				received <- body
 			})
 			opts := f.opts
+			// Capture the intentional endpoint override installed after the fixture.
+			opts.Runtime = nil
+			opts.Runtime = opts.lockRuntime()
 			opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=telemetry")
 			finish := make(chan struct{})
 			var releaseOnce sync.Once
