@@ -95,9 +95,16 @@ func openSessionDB(d sessionDirs, exclusive bool) (_ *sessionDB, retErr error) {
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", busyMS)); err != nil {
 		return nil, err
 	}
+	if exclusive {
+		// Set connection-local locking_mode=EXCLUSIVE before first WAL access
+		// (classification reads sqlite_master) without modifying the file.
+		if err := setSessionLockingExclusive(ctx, conn); err != nil {
+			return nil, err
+		}
+	}
 
 	// Inspect the schema read-only before any PRAGMA that modifies the header
-	// or takes an exclusive lock so a newer-version file stays untouched.
+	// so a newer-version file stays untouched.
 	kind, err := classifySessionSchema(ctx, conn)
 	if err != nil {
 		return nil, err
@@ -124,9 +131,19 @@ func openSessionDB(d sessionDirs, exclusive bool) (_ *sessionDB, retErr error) {
 		if err != nil {
 			return nil, err
 		}
+		if exclusive {
+			if err := claimSessionExclusiveLock(ctx, conn); err != nil {
+				return nil, err
+			}
+		}
 	case sessionSchemaCurrent:
 		if err := applySessionPragmas(ctx, conn, exclusive); err != nil {
 			return nil, err
+		}
+		if exclusive {
+			if err := claimSessionExclusiveLock(ctx, conn); err != nil {
+				return nil, err
+			}
 		}
 		complete, err = readSessionImportComplete(ctx, conn)
 		if err != nil {
@@ -250,11 +267,32 @@ func ensureSessionAutoVacuum(ctx context.Context, conn *sql.Conn) error {
 	return nil
 }
 
+func setSessionLockingExclusive(ctx context.Context, conn *sql.Conn) error {
+	var lockMode string
+	if err := conn.QueryRowContext(ctx, `PRAGMA locking_mode=EXCLUSIVE`).Scan(&lockMode); err != nil {
+		return err
+	}
+	if !strings.EqualFold(lockMode, "exclusive") {
+		return fmt.Errorf("sessions.db locking_mode is %q, not exclusive", lockMode)
+	}
+	return nil
+}
+
+func claimSessionExclusiveLock(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `ROLLBACK`); err != nil {
+		return err
+	}
+	return nil
+}
+
 // applySessionPragmas keeps locking_mode=EXCLUSIVE ahead of journal_mode=WAL
 // so an exclusive daemon handle retains its WAL index in memory without -shm.
 func applySessionPragmas(ctx context.Context, conn *sql.Conn, exclusive bool) error {
 	if exclusive {
-		if _, err := conn.ExecContext(ctx, `PRAGMA locking_mode=EXCLUSIVE`); err != nil {
+		if err := setSessionLockingExclusive(ctx, conn); err != nil {
 			return err
 		}
 	}
@@ -265,14 +303,10 @@ func applySessionPragmas(ctx context.Context, conn *sql.Conn, exclusive bool) er
 	if !strings.EqualFold(mode, "wal") {
 		return fmt.Errorf("sessions.db journal_mode is %q, not wal", mode)
 	}
-	stmts := []string{
+	for _, stmt := range []string{
 		`PRAGMA synchronous=NORMAL`,
 		fmt.Sprintf("PRAGMA journal_size_limit=%d", sessionDBJournalSizeLimit),
-	}
-	if exclusive {
-		stmts = append(stmts, `PRAGMA wal_autocheckpoint=0`)
-	}
-	for _, stmt := range stmts {
+	} {
 		if _, err := conn.ExecContext(ctx, stmt); err != nil {
 			return err
 		}

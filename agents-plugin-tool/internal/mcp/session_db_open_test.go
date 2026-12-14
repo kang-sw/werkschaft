@@ -161,8 +161,8 @@ func TestSessionDBOpenFreshAndPragmas(t *testing.T) {
 		if got := sessionDBPragmaInt(t, db.db, "journal_size_limit"); got != sessionDBJournalSizeLimit {
 			t.Fatalf("journal_size_limit = %d, want %d", got, sessionDBJournalSizeLimit)
 		}
-		if got := sessionDBPragmaInt(t, db.db, "wal_autocheckpoint"); got != 0 {
-			t.Fatalf("wal_autocheckpoint = %d, want 0", got)
+		if got := sessionDBPragmaInt(t, db.db, "wal_autocheckpoint"); got <= 0 {
+			t.Fatalf("wal_autocheckpoint = %d, want > 0", got)
 		}
 		if got := sessionDBPragmaInt(t, db.db, "busy_timeout"); got != sessionDBExclusiveBusyMS {
 			t.Fatalf("busy_timeout = %d, want %d", got, sessionDBExclusiveBusyMS)
@@ -638,6 +638,7 @@ func TestSessionDBOpenExclusiveContentionWithCompetingConnection(t *testing.T) {
 				released = true
 				_, _ = hconn.ExecContext(ctx, `ROLLBACK`)
 				_ = hconn.Close()
+				_ = holder.Close()
 			}
 		}
 		t.Cleanup(release)
