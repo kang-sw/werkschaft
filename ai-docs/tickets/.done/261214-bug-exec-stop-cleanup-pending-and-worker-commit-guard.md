@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7ffa99d4b9232058
 sage-review-completeness-reviewed: 7ffa99d4b9232058
+completed: 2026-12-14
 ---
 
 # Surface exec.stop cleanup_pending as non-error stopping status and add worker child-commit verification guard
