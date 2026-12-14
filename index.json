@@ -681,7 +681,14 @@
       }
     },
     "261215-fix-wsdashboard-test-post-start-config-race": {
-      "registered_at": "2026-12-14T15:30:07Z"
+      "registered_at": "2026-12-14T15:30:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-14T15:42:02Z"
+      }
     }
   }
 }
