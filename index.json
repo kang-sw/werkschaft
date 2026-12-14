@@ -478,6 +478,9 @@
         }
       }
     },
+    "261214-feat-exec-locked-reason-and-lock-history-persistence": {
+      "registered_at": "2026-12-14T12:33:53Z"
+    },
     "261214-feat-js-ts-playwright-unified-test-timeout-and-guard": {
       "registered_at": "2026-12-14T10:47:52Z"
     },
