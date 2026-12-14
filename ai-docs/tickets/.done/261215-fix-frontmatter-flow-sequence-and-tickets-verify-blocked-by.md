@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 227d6d6627fd7937
 sage-review-completeness-reviewed: 227d6d6627fd7937
+completed: 2026-12-15
 ---
 
 # Parse YAML Flow Sequences in Ticket Frontmatter and Validate blocked-by in tickets.verify
