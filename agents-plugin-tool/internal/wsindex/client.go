@@ -47,6 +47,9 @@ type Client struct {
 	now       func() time.Time
 	getenv    func(string) string
 	opts      Options
+	// wait is the packed-refs.lock retry backoff; nil means waitCtx. Tests
+	// replace it to observe the schedule without real sleeps.
+	wait func(context.Context, time.Duration) error
 }
 
 // Open binds a Client to the git checkout at root.
@@ -535,6 +538,13 @@ func (c *Client) Write(ctx context.Context, op WriteOp) (WriteResult, error) {
 		case RemoteAbsent:
 			return WriteResult{Status: WriteAbsent, Reports: reports}, nil
 		case RemoteUnreachable:
+			if isPackedRefsLock(syncErr) {
+				// A local packed-refs.lock that outlasted its retries is not
+				// remote unreachability: neither cache absence nor queue a
+				// pending entry (Submit's WriteUnreachable path), and surface
+				// the stale-lock diagnostic to the caller.
+				return WriteResult{Reports: reports}, syncErr
+			}
 			if !seen && out.discovered {
 				// The remote holds the index but it could not be fetched:
 				// ownership is unknown, so the write fails loudly rather

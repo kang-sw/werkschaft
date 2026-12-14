@@ -77,7 +77,9 @@ func (c *Client) writeIndexCommit(ctx context.Context, idx *Index, parent, messa
 
 // casRef applies one local compare-and-swap ref update. old "" means the ref
 // must not exist; next "" deletes it. A false return is a CAS miss: the ref
-// changed under the caller, who re-reads and retries.
+// changed under the caller, who re-reads and retries. packed-refs.lock
+// contention is not a miss: it is retried here with bounded backoff and,
+// when it persists, returned as an error carrying the stale-lock diagnostic.
 func (c *Client) casRef(ctx context.Context, ref, next, old string) (bool, error) {
 	var line string
 	switch {
@@ -90,9 +92,13 @@ func (c *Client) casRef(ctx context.Context, ref, next, old string) (bool, error
 	default:
 		line = fmt.Sprintf("update %s %s %s\n", ref, next, old)
 	}
-	if _, err := c.git(ctx, []byte(line), "update-ref", "--stdin"); err != nil {
+	err := c.retryPackedRefsLock(ctx, func() error {
+		_, err := c.git(ctx, []byte(line), "update-ref", "--stdin")
+		return err
+	})
+	if err != nil {
 		var gitErr *GitError
-		if errors.As(err, &gitErr) && isRefLockMiss(gitErr.Stderr) {
+		if !isPackedRefsLock(err) && errors.As(err, &gitErr) && isRefLockMiss(gitErr.Stderr) {
 			return false, nil
 		}
 		return false, err
