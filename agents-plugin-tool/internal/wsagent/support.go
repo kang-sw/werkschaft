@@ -656,6 +656,9 @@ func (s *Support) namedTiers() ([]SupportTier, string) {
 			continue
 		}
 		tier.Trace, tier.Harness, tier.Bundle = res.Trace(), TierRuntimeHarness(res.Harness), res.Bundle
+		if res.Bundle != "" && graph.Routing().Bundles[res.Bundle].Slots != nil {
+			tier.TierBundleTier = res.Size
+		}
 		if binding, err := resolver.Routed(res); err != nil {
 			tier.Error = err.Error()
 		} else if why := resolver.ProviderGap(tier.Harness, binding.Provider); why != "" {
