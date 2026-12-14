@@ -314,7 +314,8 @@ function installWindowCamera(init) {
       if (!eligible() || typeof id !== 'string' || id.length > 128 || !Number.isSafeInteger(target)) {
         return Promise.resolve(false);
       }
-      if (!activated() && !takeGrant(target)) return Promise.resolve(false);
+      const usedGrant = takeGrant(target);
+      if (!activated() && !usedGrant) return Promise.resolve(false);
       return ipcRenderer.invoke(CHANNELS.CAMERA_CAPTURE, { id, target });
     };
     api.cancel = (id) => {
