@@ -116,3 +116,18 @@ export { classifyCaptureRecovery, captureKeys, removeCaptureVersions, mergeCaptu
 
 export { CAPTURE_DOM_BUDGET, escapeCaptureText, escapeCaptureAttr, serializeCaptureDOM, fitCaptureProjection, validCaptureProjection, projectCaptureContext, legacyLineageProjection, captureLineageState } from "./lib/capture-projection.ts";
 export type { CaptureProjection } from "./lib/capture-projection.ts";
+
+export {
+  ANNOTATION_COLORS, ANNOTATION_HISTORY_CAP, ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, DEFAULT_ANNOTATION_WIDTH,
+  ERASER_BASE_TOLERANCE_PX, clampPointToRect, clampToolbarPosition, clientToSource, compositeStrokesOnBlob,
+  compositeStrokesOnCanvas, createAnnotationEngine, hitTestStroke, pointInRect, pointToSegmentDistance,
+  renderOverlayCanvas, renderStrokes, segmentToSegmentDistance, segmentsIntersect, sourceScale, sourceToClient,
+} from "./lib/capture-annotation.ts";
+export type {
+  AnnotationColor, AnnotationEngine, AnnotationMode, AnnotationTool, AnnotationWidth, ContentViewport,
+  OverlayRenderMapping, Point, Stroke, ToolbarPlacement, ToolbarPosition,
+} from "./lib/capture-annotation.ts";
+export { createAnnotationOverlay } from "./lib/capture-annotation-ui.ts";
+export type {
+  AnnotationLayoutSnapshot, AnnotationOverlayController, AnnotationOverlayOptions, AnnotationStep,
+} from "./lib/capture-annotation-ui.ts";
