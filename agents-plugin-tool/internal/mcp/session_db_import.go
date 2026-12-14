@@ -130,7 +130,7 @@ func (db *sessionDB) ensureKey(key string) error {
 
 	rec, err := loadLegacySession(db.dirs, key)
 	if err != nil {
-		if errors.Is(err, errSessionNotFound) {
+		if err == errSessionNotFound {
 			return nil
 		}
 		var identityErr legacyIdentityError
@@ -145,6 +145,15 @@ func (db *sessionDB) ensureKey(key string) error {
 		return err
 	}
 	defer tx.Rollback()
+
+	complete, err := readSessionImportComplete(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if complete {
+		db.complete.Store(true)
+		return nil
+	}
 
 	if err := insertLegacySession(ctx, tx, rec); err != nil {
 		return err
@@ -224,7 +233,7 @@ func (db *sessionDB) importSessions(ctx context.Context) error {
 			}
 			rec, err := loadLegacySession(db.dirs, key)
 			if err != nil {
-				if errors.Is(err, errSessionNotFound) || isLegacyIdentityError(err) {
+				if err == errSessionNotFound || isLegacyIdentityError(err) {
 					continue
 				}
 				return err

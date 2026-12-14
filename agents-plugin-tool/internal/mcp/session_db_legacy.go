@@ -128,7 +128,7 @@ func loadLegacySplitSession(d sessionDirs, key, keyPath string, keyData []byte) 
 	if err != nil {
 		return legacySessionRecord{}, err
 	}
-	whiteboard, err := readOptionalLegacyBlob(d.partPath(key, partWhiteboard))
+	whiteboard, err := readOptionalLegacyWhiteboard(d, key)
 	if err != nil {
 		return legacySessionRecord{}, err
 	}
@@ -168,6 +168,9 @@ func loadLegacySplitSession(d sessionDirs, key, keyPath string, keyData []byte) 
 }
 
 func loadLegacySingleSession(d sessionDirs, key string) (legacySessionRecord, error) {
+	if d.legacy == "" {
+		return legacySessionRecord{}, errSessionNotFound
+	}
 	legacyPath := d.legacyPath(key)
 	data, err := wsstate.ReadFile(legacyPath)
 	if err != nil {
@@ -238,6 +241,30 @@ func parseLegacyIdentity(data []byte) (sessionKeyRecord, []byte, error) {
 		return sessionKeyRecord{}, nil, legacyIdentityError{err: sessionUnreadableError{err: err}}
 	}
 	return rec, identityBytes, nil
+}
+
+func readOptionalLegacyWhiteboard(d sessionDirs, key string) ([]byte, error) {
+	whiteboard, err := readOptionalLegacyBlob(d.partPath(key, partWhiteboard))
+	if err != nil {
+		return nil, err
+	}
+	if whiteboard != nil || d.legacy == "" {
+		return whiteboard, nil
+	}
+	data, err := wsstate.ReadFile(d.legacyPath(key))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, sessionUnreadableError{err: err}
+	}
+	// Only extract the raw whiteboard field; malformed unrelated legacy payload
+	// must not mask an authoritative split identity.
+	var rawFields map[string]json.RawMessage
+	if json.Unmarshal(data, &rawFields) != nil {
+		return nil, nil
+	}
+	return rawLegacyField(rawFields, "whiteboard"), nil
 }
 
 func readOptionalLegacyBlob(path string) ([]byte, error) {
