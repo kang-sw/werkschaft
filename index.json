@@ -651,7 +651,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T15:40:01Z"
+        "touched_at": "2026-12-14T15:42:06Z",
+        "impl": {
+          "branch": "impl/develop/slimy-duly-patio"
+        }
       }
     },
     "261215-fix-frontmatter-flow-sequence-and-tickets-verify-blocked-by": {
