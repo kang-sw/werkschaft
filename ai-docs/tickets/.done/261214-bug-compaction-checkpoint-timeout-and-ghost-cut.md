@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: cd9c1ad3f1e986dd
 sage-review-completeness-reviewed: cd9c1ad3f1e986dd
+completed: 2026-12-14
 ---
 
 # Fix compaction checkpoint commit timeout, ghost audit cut on rollback, and no-text CompactFailed pills
