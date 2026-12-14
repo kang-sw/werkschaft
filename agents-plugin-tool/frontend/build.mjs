@@ -151,6 +151,54 @@ const workerSource = {
   },
 };
 
+// src/remote-chat/view-frame-assets.ts is a build-time seam (empty strings in
+// source and tests). Both targets replace it with the minified classic-script
+// IIFE of src/remote-chat/view-frame-runtime.ts and the minified ws-view
+// stylesheet plus the code-block styles views use (ws-view.css + page-code.css,
+// as viewStyles in internal/wswhiteboard/render.go). buildViewSrcdoc inlines
+// both into every sandboxed <ws:view> frame document, so the build fails when
+// either contains "<!--", "</script" or "</style".
+const viewFrameAssetsPath = path.join(srcDir, "remote-chat", "view-frame-assets.ts");
+const viewFrameRuntimePath = path.join(srcDir, "remote-chat", "view-frame-runtime.ts");
+const viewFrameCssPaths = ["ws-view.css", "page-code.css"].map((name) => path.resolve(frontendDir, "..", "internal", "wswhiteboard", "assets", name));
+const viewFrameAssets = {
+  name: "view-frame-assets",
+  setup(build) {
+    build.onLoad({ filter: /[\\/]remote-chat[\\/]view-frame-assets\.ts$/ }, async (args) => {
+      if (path.resolve(args.path) !== viewFrameAssetsPath) return undefined;
+      const runtime = await esbuild.build({
+        entryPoints: [viewFrameRuntimePath],
+        absWorkingDir: frontendDir,
+        bundle: true,
+        format: "iife",
+        platform: "browser",
+        target: "es2022",
+        minify: true,
+        legalComments: "none",
+        write: false,
+        metafile: true,
+        logLevel: "silent",
+      });
+      const css = await esbuild.transform(viewFrameCssPaths.map((file) => fs.readFileSync(file, "utf8")).join("\n"), {
+        loader: "css",
+        minify: true,
+        legalComments: "none",
+      });
+      const runtimeText = runtime.outputFiles[0].text;
+      const watchFiles = [...Object.keys(runtime.metafile.inputs).map((input) => path.resolve(frontendDir, input)), ...viewFrameCssPaths];
+      const errors = [["runtime", runtimeText], ["stylesheet", css.code]]
+        .filter(([, text]) => /<!--|<\/script|<\/style/i.test(text))
+        .map(([label]) => ({ text: `view frame ${label} contains "<!--", "</script" or "</style" and cannot be inlined into HTML` }));
+      if (errors.length > 0) return { errors, watchFiles };
+      return {
+        contents: `export const VIEW_FRAME_RUNTIME = ${JSON.stringify(runtimeText)};\nexport const VIEW_FRAME_CSS = ${JSON.stringify(css.code)};\n`,
+        loader: "js",
+        watchFiles,
+      };
+    });
+  },
+};
+
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
 const inlined = ["session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
@@ -186,7 +234,7 @@ const options = {
   banner: { js: "// Generated from TypeScript sources. DO NOT EDIT." },
   logLevel: "info",
   write: !args.has("--check"),
-  plugins: siteTarget ? [] : [workerSource, inlineGuard],
+  plugins: siteTarget ? [viewFrameAssets] : [viewFrameAssets, workerSource, inlineGuard],
 };
 
 // Installs its instance explicitly; globalName would overwrite it on re-evaluation.
