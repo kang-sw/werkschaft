@@ -375,9 +375,9 @@ type AgentAccountSlotHost interface {
 	SwitchConversationAccountSlotNow(id, slotID string) (AccountSlotSwitchResult, error)
 }
 
-// AgentCredentialHost receives successful sign-ins, including renewals of
+// AgentSignInHost receives successful sign-ins, including renewals of
 // the current slot. No credential material crosses this boundary.
-type AgentCredentialHost interface {
+type AgentSignInHost interface {
 	AccountSignedIn(harness, slotID string)
 }
 
