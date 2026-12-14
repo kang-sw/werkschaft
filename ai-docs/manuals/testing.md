@@ -520,6 +520,26 @@ enforces this for default-buildable files. CI and review-sweep shard lanes
 include `browser` tests in both full and lite selectors (`scripts/ci-test-shard.sh`)
 to preserve module-wide coverage.
 
+### Composite accumulation budget gate
+
+`TestCompositeAccumulationBudgetBrowser` is the composite long-lived frontend
+budget gate. Its contract and recalibration rules are in
+[frontend-authoring.md](frontend-authoring.md) section 7; its frozen ceilings
+live in `internal/wsdashboard/testdata/composite-budget.json`. Run it only when
+a ticket verifies that budget. Use `ws/exec.locked` with `exclusive: true`.
+If `ws/config.get(key: "exec.lock_profiles")` names a calibration host, pass
+that profile. Otherwise omit `profile`. Never pass a hardcoded machine name.
+
+```sh
+WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
+  go test -tags browser -count=1 -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+```
+
+`WS_REQUIRE_BROWSER_GATE=1` turns the usual prerequisite skips (no
+`WS_PLAYWRIGHT_MODULE`, no `node`, `-short`) into failures, so a designated
+gate run cannot silently pass. It is an opt-in, single-test run and is not a
+licence for unfiltered browser sweeps.
+
 ### Routine per-ticket frontend verification (fast-verification first)
 
 Per owner decision `(3807)=a` (2026-12-13), routine frontend changes targeting
@@ -539,7 +559,7 @@ verification (~2–5 min):
 - **No routine unfiltered browser sweeps:** Do NOT run unfiltered
   `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
   sweeps per ticket (45–60 min runtime, pre-existing environment-broken baseline
-  tests, heavy `w5090` contention).
+  tests, heavy shared exec-pool contention).
 - **Targeted `-tags browser -run <specific>` is opt-in only:** Run targeted
   browser tests only when a ticket explicitly verifies a quantitative
   runtime/protocol/budget contract or reproduces a specific browser bug. Never

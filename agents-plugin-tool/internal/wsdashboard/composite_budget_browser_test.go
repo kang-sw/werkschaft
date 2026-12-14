@@ -1,0 +1,272 @@
+//go:build browser
+
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+// compositeGateRequired reports whether the designated composite browser-gate
+// invocation is running (WS_REQUIRE_BROWSER_GATE=1). It turns every missing
+// prerequisite (Playwright module, node, -short) into a failure instead of a
+// skip, mirroring WS_REQUIRE_FRONTEND_BUILD=1, so the gate cannot pass by
+// skipping (frontend-authoring.md section 7, testing.md "Browser tests").
+func compositeGateRequired() bool { return os.Getenv("WS_REQUIRE_BROWSER_GATE") == "1" }
+
+// compositeGatePrereqs fails (designated gate) or skips (ordinary browser
+// sweep) when the composite gate cannot run, and returns the node path.
+func compositeGatePrereqs(t *testing.T) string {
+	t.Helper()
+	missing := func(why string) {
+		if compositeGateRequired() {
+			t.Fatalf("WS_REQUIRE_BROWSER_GATE=1: composite browser gate prerequisite missing: %s", why)
+		}
+		t.Skip(why)
+	}
+	if testing.Short() {
+		missing("heavy fixture: run without -short")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		missing("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		missing("node is not on PATH")
+	}
+	return node
+}
+
+// compositeIdentity is the deployed-identity metadata stamped into the gate's
+// failure report: the checkout revision this test binary serves from, whether
+// the checkout is dirty, and the live-source override if one is in effect.
+// The script adds sha256 of every served bundle it fetches (3756).
+func compositeIdentity(t *testing.T) string {
+	t.Helper()
+	git := func(args ...string) string {
+		out, err := exec.Command("git", args...).Output()
+		if err != nil {
+			return "unknown: " + err.Error()
+		}
+		return strings.TrimSpace(string(out))
+	}
+	dirty := git("status", "--porcelain", "--untracked-files=no")
+	raw, err := json.Marshal(map[string]any{
+		"head":       git("rev-parse", "HEAD"),
+		"dirty":      dirty != "",
+		"liveSource": os.Getenv("WS_MCP_DASHBOARD_DEV_SOURCE"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// compositeBoard renders a rich multi-topic board for id: topics of lazy
+// whiteboard history (rolling eviction territory), one versioned panel to dock,
+// and one topic with open asks. Bodies are named after id so the A and B
+// boards never share a card key.
+func compositeBoard(t *testing.T, id string, topics, history int) wswhiteboard.Regions {
+	t.Helper()
+	st := &wswhiteboard.State{}
+	tick := 0
+	apply := func(xml string) {
+		tick++
+		if _, problems := wswhiteboard.Apply(st, xml, wswhiteboard.Env{Now: time.Date(2026, 12, 1, 0, 0, tick, 0, time.UTC)}); len(problems) != 0 {
+			t.Fatalf("apply %q: %v", xml, problems)
+		}
+	}
+	for i := 0; i < topics; i++ {
+		name := fmt.Sprintf("%s topic %02d", id, i)
+		for j := 0; j < history; j++ {
+			apply(fmt.Sprintf("<wb:topic name=%q><wb:log>%s history %d/%d. Retained context with **formatting**, `code` and a [link](https://example.invalid/%d) for real lazy history.</wb:log></wb:topic>", name, id, i, j, j))
+		}
+		// The panel and asks live in the newest topics so they are inside the
+		// initial board window; the oldest topics stay lazy history.
+		if i == topics-1 {
+			for v := 0; v < 2; v++ {
+				apply(fmt.Sprintf("<wb:topic name=%q><wb:panel name=\"report\" recap=\"%s report\">%s report version %d.\n\nDocked panel body.</wb:panel></wb:topic>", name, id, id, v))
+			}
+		}
+		if i == topics-2 {
+			for k := 0; k < 3; k++ {
+				apply(fmt.Sprintf("<wb:topic name=%q><wb:add class=\"policy\"><wb:title>%s choice %d</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>", name, id, k))
+			}
+		}
+	}
+	view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{ReplyID: id, Location: time.UTC, LazyHistory: true, Layout: wswhiteboard.LayoutFull})
+	regions, err := wswhiteboard.RenderRegions(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return regions
+}
+
+// compositeConversation appends n ring entries (user, tool summary, reply and
+// turn rows) so the conversation scrolls well past its rolling window.
+func compositeConversation(t *testing.T, dir, id string, n int) {
+	t.Helper()
+	entries := make([]wslive.RingEntry, 0, n)
+	for i := 0; i < n; i++ {
+		switch i % 4 {
+		case 0:
+			entries = append(entries, wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: fmt.Sprintf("%s request %d: check the module and report back", id, i)})
+		case 1, 2:
+			entries = append(entries, wslive.RingEntry{Kind: wslive.RingReply, Text: fmt.Sprintf("%s reply %d.\n\n- point one with `inline` code\n- point two with **bold** text\n\n```go\nx := %d\n```\n\nClosing paragraph %d.", id, i, i, i)})
+		default:
+			entries = append(entries, wslive.RingEntry{Kind: wslive.RingTurn, Origin: wslive.OriginWhiteboard, Done: 2, DurationMs: int64(1000 + i)})
+		}
+	}
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(dir, id)), entries); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCompositeAccumulationBudgetBrowser is the composite long-lived
+// accumulation and budget gate (frontend-authoring.md section 7): rich
+// history traversal, bidirectional board and conversation scrolling, live
+// streaming updates, companion opted out and opted in, scenery, a docked
+// panel, open asks, a draft, hide/reveal and an A -> B -> A switch, all in one
+// shell with its session frame and doc frames. The script enforces the frozen
+// ceilings in testdata/composite-budget.json and fails with a report that
+// carries the observed values and the deployed identity.
+//
+// Designated invocation (fails closed on missing prerequisites):
+//
+//	WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright> go test -tags browser -count=1 -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
+	node := compositeGatePrereqs(t)
+	if compositeGateRequired() && os.Getenv("WS_COMPOSITE_CALIBRATE") != "" {
+		t.Fatal("WS_COMPOSITE_CALIBRATE disables enforcement and is refused under WS_REQUIRE_BROWSER_GATE=1")
+	}
+	raw, err := os.ReadFile(filepath.Join("testdata", "composite-budget.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var budget struct {
+		Fixture struct {
+			Topics       int `json:"topics"`
+			History      int `json:"historyPerTopic"`
+			Conversation int `json:"conversationEntries"`
+		} `json:"fixture"`
+	}
+	if err := json.Unmarshal(raw, &budget); err != nil {
+		t.Fatalf("composite-budget.json: %v", err)
+	}
+	ensurePlaywrightBrowsersPath(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	identity := compositeIdentity(t)
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	wsdevassets.Revert()
+
+	// The companion starts opted out; the script opts it in with the staged
+	// synthetic VRM pack for the visible profile.
+	backend := companionSettingsBackend(t, CompanionConfig{Enabled: false, Director: "rules", Pack: "", AgentCooldownSeconds: 30, AgentHourlyCap: 20})
+	paths, err := companionPaths(backend.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const vrmID = "composite-vrm1"
+	vrmDir := filepath.Join(paths.packs, vrmID)
+	if err := os.MkdirAll(vrmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vrmDir, "model.vrm"), buildRenderableSyntheticVRM(true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest, _ := json.Marshal(map[string]any{"schema": "ws-companion-vrm/v1", "id": vrmID, "name": "Composite VRM", "model": "model.vrm"})
+	if err := os.WriteFile(filepath.Join(vrmDir, "pack.json"), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Port = 0
+		o.LAN = false
+		o.bindHost = "127.0.0.1"
+		o.Config = backend
+	})
+	addLivePeer(t, f)
+	peer, ok := f.d.Index().Session("livepeer")
+	if !ok {
+		t.Fatal("livepeer missing from fixture")
+	}
+	peer.Harness = "pi"
+	if err := WriteRegistration(f.dir, peer.Registration); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"livesession", "livepeer"} {
+		page := f.src.page(id)
+		page.HasBoard = true
+		page.Board = compositeBoard(t, id, budget.Fixture.Topics, budget.Fixture.History)
+		f.src.setPage(id, page)
+		writeSnapshot(t, f.dir, id, &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
+			Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}})
+		compositeConversation(t, f.dir, id, budget.Fixture.Conversation)
+	}
+	f.d.Index().Refresh()
+
+	// Live streaming updates: the script posts /stream to grow a streamed
+	// reply in livesession and /finish to land it as a ring entry.
+	slot, ok := f.d.OpenHostedSlot(SessionDir(f.dir, "livesession"))
+	if !ok {
+		t.Fatal("no hosted slot for livesession")
+	}
+	var mu sync.Mutex
+	streamed := 0
+	started := time.Now().UnixMilli()
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		snap := wslive.Snapshot{SchemaVersion: 1, Adapter: "claude", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000}
+		switch r.URL.Path {
+		case "/stream":
+			streamed++
+			snap.Lead = wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, TurnStartedAt: started,
+				Reply: &wslive.Reply{Text: strings.Repeat("Streaming composite update. ", streamed), StartedAt: started}}
+			slot.Publish(snap)
+		case "/finish":
+			slot.Publish(snap)
+			if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "livesession")), []wslive.RingEntry{{Kind: wslive.RingReply, Text: fmt.Sprintf("Finished composite update %d.", streamed)}}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			slot.RingAppended()
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, "%d", streamed)
+	}))
+	t.Cleanup(control.Close)
+
+	// Browser E2E subprocess bound (browser-tagged files own this timeout).
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "testdata/composite-budget.browser.cjs", f.base, control.URL, vrmID)
+	cmd.Env = append(os.Environ(), "WS_COMPOSITE_IDENTITY="+identity)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("composite accumulation budget gate: %v", err)
+	}
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "calibration": "PLACEHOLDER",
+  "fixture": {
+    "topics": 12,
+    "historyPerTopic": 60,
+    "conversationEntries": 400,
+    "viewport": { "width": 1680, "height": 1000 }
+  },
+  "measurement": {
+    "cycles": 3,
+    "optedInCycles": 1,
+    "wheelDeltaPx": 700,
+    "maxWheelSteps": 120,
+    "settleQuietFrames": 6,
+    "settleMaxFrames": 600,
+    "idleWindowMs": 1500,
+    "traceSteps": 10,
+    "minTraceSteps": 4
+  },
+  "ceilings": {}
+}

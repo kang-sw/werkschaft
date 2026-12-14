@@ -1,0 +1,631 @@
+// Run by TestCompositeAccumulationBudgetBrowser: the composite long-lived
+// accumulation and budget gate (frontend-authoring.md section 7).
+//
+// One shell (/s/livesession) with its session frame (?frame=1) and doc frames
+// runs, per companion profile:
+//   - opted-out: companion disabled, scenery off. CYCLES full bidirectional
+//     traversal cycles of the board (lazy history expanded) and the unpinned
+//     conversation, with live streaming updates; pure-scroll traces; a docked
+//     panel, open asks, a draft, IME composition and a text selection;
+//     hide/reveal; A -> B -> A.
+//   - opted-in: VRM companion visible and scenery on; pure-scroll trace, a
+//     visible idle window (animation alive, bounded frame work, no forced
+//     layout), hide/reveal with wake, A -> B -> A.
+// Every number is checked against the frozen ceilings of
+// composite-budget.json; nothing is derived per run. A failure prints the full
+// observed report with the deployed identity (checkout HEAD, live source and
+// sha256 of every served script/stylesheet) so a trace location resolves to
+// exact source. WS_COMPOSITE_CALIBRATE=1 prints the report without enforcing
+// (calibration only; the Go test refuses it under WS_REQUIRE_BROWSER_GATE=1).
+// WS_COMPOSITE_INJECT=forced-layout|dom-leak|detached-leak injects a deliberate
+// offender to prove the gate fails.
+'use strict';
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
+
+const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
+const M = B.measurement, C = B.ceilings;
+const [base, control, vrmID] = process.argv.slice(2);
+const CALIBRATE = process.env.WS_COMPOSITE_CALIBRATE === '1';
+const INJECT = process.env.WS_COMPOSITE_INJECT || '';
+const IDENTITY = JSON.parse(process.env.WS_COMPOSITE_IDENTITY || '{}');
+// DevTools' JS invocation events: a Layout nested in one was asked for by script.
+const JS = new Set(['FunctionCall', 'EvaluateScript', 'EventDispatch', 'TimerFire', 'FireAnimationFrame', 'FireIdleCallback', 'RunMicrotasks', 'v8.run', 'v8.callFunction', 'V8.Execute', 'v8.evaluateModule', 'XHRReadyStateChange', 'XHRLoad']);
+const LOADING = '.ws-spin-blocks, [data-loading], .wb-residency-load';
+const report = { identity: IDENTITY, fixture: B.fixture, measurement: M, profiles: {} };
+const failures = [];
+
+// check records a ceiling comparison; the run fails after the report prints.
+function check(profile, name, ok, observed, limit) {
+  const row = { name, ok: !!ok, observed, limit };
+  (report.profiles[profile].checks = report.profiles[profile].checks || []).push(row);
+  if (!ok) failures.push(profile + ': ' + name + ' observed=' + JSON.stringify(observed) + ' limit=' + JSON.stringify(limit));
+}
+
+// idleWindow observes a fixed window in which nothing may happen (the
+// quiescence checks: zero callbacks, zero forced layouts). It is never used
+// to wait for something to happen.
+function idleWindow() {
+  return new Promise(resolve => {
+    // testwait:allow-negative quiescence window: asserts that no cosmetic/scheduler callbacks fire while idle
+    setTimeout(resolve, M.idleWindowMs);
+  });
+}
+
+// probe runs in every document before its scripts: visibility emulation
+// (headless Chromium never hides a page), mutation and loading-state
+// counters, and the injected offenders of the mutation self-check.
+const probe = inject => {
+  const D = Document.prototype;
+  const vis = Object.getOwnPropertyDescriptor(D, 'visibilityState');
+  const hid = Object.getOwnPropertyDescriptor(D, 'hidden');
+  const focus = D.hasFocus;
+  const cmp = window.__cmp = { hidden: false, mut: 0, loading: 0, loadingSeen: [], watchLoading: false, leak: [] };
+  // Each frame holds its own flag (setHidden writes every frame), so sandboxed
+  // opaque-origin doc frames never reach across to window.top; a frame created
+  // while hidden inherits a same-origin parent's flag.
+  const isHidden = () => {
+    if (cmp.hidden) return true;
+    if (window.origin === 'null') return false;
+    try { return !!(window.parent !== window && window.parent.__cmp && window.parent.__cmp.hidden); } catch (e) { return false; }
+  };
+  Object.defineProperty(D, 'visibilityState', { configurable: true, get() { return isHidden() ? 'hidden' : vis.get.call(this); } });
+  Object.defineProperty(D, 'hidden', { configurable: true, get() { return isHidden() ? true : hid.get.call(this); } });
+  D.hasFocus = function () { return isHidden() ? false : focus.call(this); };
+  const LOAD = '.ws-spin-blocks, [data-loading], .wb-residency-load';
+  const watch = () => {
+    new MutationObserver(recs => {
+      cmp.mut += recs.length;
+      if (!cmp.watchLoading) return;
+      for (const r of recs) {
+        const hit = n => { cmp.loading++; if (cmp.loadingSeen.length < 20) cmp.loadingSeen.push((n.className || n.nodeName) + ''); };
+        if (r.type === 'attributes') { if (r.target.nodeType === 1 && r.target.matches(LOAD)) hit(r.target); continue; }
+        r.addedNodes.forEach(n => { if (n.nodeType !== 1) return; if (n.matches(LOAD)) hit(n); n.querySelectorAll(LOAD).forEach(hit); });
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-loading', 'class'] });
+  };
+  if (document.documentElement) watch(); else document.addEventListener('DOMContentLoaded', watch);
+  if (inject && /[?&]frame=1/.test(location.search)) {
+    // Deliberate offenders (mutation self-check only).
+    document.addEventListener('scroll', () => {
+      if (inject === 'forced-layout') { document.body.style.setProperty('--cmp', String(Math.random())); void document.body.offsetHeight; }
+      if (inject === 'dom-leak') { const d = document.createElement('div'); d.hidden = true; d.innerHTML = '<span></span>'.repeat(50); document.body.appendChild(d); }
+      if (inject === 'detached-leak') { const d = document.createElement('div'); d.innerHTML = '<span></span>'.repeat(50); cmp.leak.push(d); }
+    }, { capture: true, passive: true });
+  }
+};
+
+// The in-page measurement helpers, evaluated per document.
+function pageCount() {
+  let n = 0;
+  const stack = [document];
+  while (stack.length) {
+    const x = stack.pop();
+    n++;
+    if (x.shadowRoot) stack.push(x.shadowRoot);
+    for (let c = x.firstChild; c; c = c.nextSibling) stack.push(c);
+  }
+  const L = window.wsResidencyLedger, A = window.wsActivityLease;
+  return {
+    url: location.pathname + location.search, nodes: n,
+    ledger: L && typeof L.snapshot === 'function' ? L.snapshot() : null,
+    lease: A && typeof A.snapshot === 'function' ? A.snapshot() : null,
+    leakHeld: window.__cmp ? window.__cmp.leak.length : 0,
+  };
+}
+
+function quietFrames(args) {
+  const [want, max] = args;
+  return new Promise(resolve => {
+    let last = window.__cmp ? window.__cmp.mut : 0, quiet = 0, seen = 0;
+    const step = () => {
+      const now = window.__cmp ? window.__cmp.mut : 0;
+      quiet = now === last ? quiet + 1 : 0; last = now; seen++;
+      if (quiet >= want) return resolve(true);
+      if (seen >= max) return resolve(false);
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+const twoFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+
+// sha fetches through the browser context so the dashboard's session cookie
+// applies; a bare Node fetch would hash the same auth rejection for every URL.
+async function sha(tab, url) {
+  const res = await tab.context().request.get(url);
+  assert.ok(res.ok(), 'asset fetch ' + url + ' -> ' + res.status());
+  return crypto.createHash('sha256').update(await res.body()).digest('hex').slice(0, 16);
+}
+
+// assets fetches every script/stylesheet the shell and session frame serve
+// and stamps its sha256 into the identity (3756).
+async function assets(tab, frame) {
+  const urls = new Set();
+  for (const f of [tab.mainFrame(), frame]) {
+    for (const u of await f.evaluate(() => [...document.querySelectorAll('script[src], link[rel=stylesheet][href], link[rel=modulepreload][href]')].map(e => e.src || e.href))) urls.add(u);
+  }
+  const out = {};
+  for (const u of [...urls].sort()) out[new URL(u).pathname] = await sha(tab, u);
+  return out;
+}
+
+async function sessionFrame(tab) {
+  await waitUntil('the session frame is mounted', async () => !!(await tab.$('iframe.sframe.on')));
+  return (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+}
+
+async function settle(tab, frame, label) {
+  await waitUntil(label + ': documents settle (' + M.settleQuietFrames + ' mutation-free frames)', async () => {
+    for (const f of [tab.mainFrame(), frame]) if (!(await f.evaluate(quietFrames, [M.settleQuietFrames, M.settleMaxFrames]))) return { ok: false, detail: f.url() };
+    return true;
+  });
+}
+
+// measure counts every connected node of every frame and asks the renderer
+// for its node count after a full GC (3761).
+async function measure(tab, cdp) {
+  const docs = [];
+  for (const f of tab.frames()) {
+    try { docs.push(await f.evaluate(pageCount)); } catch (e) { /* a frame detached while counting */ }
+  }
+  await cdp.send('HeapProfiler.collectGarbage');
+  await cdp.send('HeapProfiler.collectGarbage');
+  const dom = await cdp.send('Memory.getDOMCounters');
+  const connected = docs.reduce((s, d) => s + d.nodes, 0);
+  const ledgers = docs.filter(d => d.ledger);
+  const detachedLedger = ledgers.reduce((s, d) => s + d.ledger.detachedNodes.total, 0);
+  const transitions = ledgers.reduce((s, d) => s + d.ledger.detachedNodes.transitions, 0);
+  const templates = ledgers.reduce((s, d) => s + d.ledger.detachedNodes.templates, 0);
+  const sum = (k, s) => ledgers.reduce((t, d) => t + ((d.ledger.cachedBytes[k] && (s ? d.ledger.cachedBytes[k][s] : d.ledger.cachedBytes[k])) || 0), 0);
+  return {
+    connected, frames: docs.length, docFrames: docs.filter(d => d.url.startsWith('srcdoc') || d.url === '' || d.url.startsWith('blank')).length,
+    perDoc: docs.map(d => ({ url: d.url.slice(0, 48), nodes: d.nodes })).filter(d => d.nodes > 200),
+    renderer: dom.nodes, documents: dom.documents, listeners: dom.jsEventListeners,
+    unexplained: dom.nodes - connected - detachedLedger,
+    detachedLedger, transitions, templates,
+    boardBytes: sum('board'), boardEntries: sum('entries', 'board'), whiteboardBytes: sum('whiteboard'), conversationBytes: sum('conversation'),
+    nonDroppable: sum('nonDroppable'), cacheEntries: sum('entries', 'total'),
+    leases: ledgers.map(d => d.lease).filter(Boolean),
+    leaseDocs: docs.filter(d => d.lease).map(d => ({ url: d.url.slice(0, 40), lease: d.lease })),
+    leakHeld: docs.reduce((s, d) => s + d.leakHeld, 0),
+  };
+}
+
+// cosmetic sums the activity-lease rAF/timer counts of the cosmetic and
+// scheduler owners across documents.
+function cosmetic(leaseDocs) {
+  const out = { raf: 0, timers: 0, activeLeases: 0, owners: {} };
+  for (const d of leaseDocs) {
+    const owners = (d.lease && d.lease.owners) || {};
+    for (const [name, o] of Object.entries(owners)) {
+      if (!/companion|vrm|scenery|gal-launch|relay|scheduler|stage|quip|tracker/.test(name)) continue;
+      out.raf += o.raf; out.timers += o.timers; out.activeLeases += o.activeLeases;
+      out.owners[name] = (out.owners[name] || 0) + o.raf + o.timers;
+    }
+  }
+  return out;
+}
+
+async function trace(cdp, run) {
+  const events = [];
+  const onData = d => { for (const e of d.value) events.push(e); };
+  cdp.on('Tracing.dataCollected', onData);
+  await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.stack', transferMode: 'ReportEvents' });
+  await run();
+  const done = new Promise(r => cdp.once('Tracing.tracingComplete', r));
+  await cdp.send('Tracing.end');
+  await done;
+  cdp.off('Tracing.dataCollected', onData);
+  return events;
+}
+
+function spans(events) {
+  const out = [], open = new Map();
+  for (const e of events) {
+    if (e.ph === 'X') out.push([e.ts, e.ts + (e.dur || 0), e]);
+    else if (e.ph === 'B') { if (!open.has(e.name)) open.set(e.name, []); open.get(e.name).push(e); }
+    else if (e.ph === 'E') { const s = open.get(e.name); const b = s && s.pop(); if (b) out.push([b.ts, e.ts, b]); }
+  }
+  return out;
+}
+
+const frameOfStack = f => (f.functionName || '(anon)') + '@' + String(f.url || '').split('/').pop().slice(0, 40) + ':' + f.lineNumber;
+
+// analyze classifies a trace window: script-forced Layouts in any document
+// (with the scheduler's own read pass told apart), Layout durations, and the
+// rAF / timer callbacks that ran.
+function analyze(events) {
+  const threads = new Map();
+  for (const e of events) { const k = e.pid + ':' + e.tid; if (!threads.has(k)) threads.set(k, []); threads.get(k).push(e); }
+  const out = { forced: [], scheduler: [], layouts: 0, layoutMs: 0, maxLayoutMs: 0, raf: 0, timers: 0, maxRafMs: 0, rafMs: 0, callbacks: {} };
+  for (const evs of threads.values()) {
+    const all = spans(evs.sort((x, y) => x.ts - y.ts));
+    const js = all.filter(s => JS.has(s[2].name));
+    for (const s of all) {
+      const name = s[2].name;
+      if (name === 'FireAnimationFrame' || name === 'TimerFire') {
+        const ms = (s[1] - s[0]) / 1000;
+        // The callee is the FunctionCall nested in it.
+        const call = all.find(c => c[2].name === 'FunctionCall' && c[0] >= s[0] && c[1] <= s[1]);
+        const d = call && call[2].args && call[2].args.data;
+        const who = d ? (d.functionName || '(anon)') + '@' + String(d.url || '').split('/').pop().slice(0, 40) + ':' + d.lineNumber : '(native)';
+        if (name === 'FireAnimationFrame') { out.raf++; out.rafMs += ms; out.maxRafMs = Math.max(out.maxRafMs, ms); } else out.timers++;
+        out.callbacks[name + ' ' + who] = (out.callbacks[name + ' ' + who] || 0) + 1;
+        continue;
+      }
+      if (name !== 'Layout') continue;
+      const ms = (s[1] - s[0]) / 1000;
+      out.layouts++; out.layoutMs += ms; out.maxLayoutMs = Math.max(out.maxLayoutMs, ms);
+      const st = (s[2].args && s[2].args.beginData && s[2].args.beginData.stackTrace) || [];
+      if (!st.length && !js.some(j => j[0] <= s[0] && j[1] >= s[1])) continue;
+      const where = st.slice(0, 4).map(frameOfStack).join(' < ') || '(nested in script)';
+      // Playwright's own evaluation is not the page's script.
+      if (/__playwright|pptr:|UtilityScript/.test(where)) continue;
+      // The scheduler's read pass: the first stack frames run inside the
+      // frame scheduler's flush (layout-phase.js run/flush).
+      if (st.some(f => /layout-phase\.js/.test(f.url || '') && /^(flush|run)$/.test(f.functionName || ''))) { out.scheduler.push(where); continue; }
+      out.forced.push(where);
+    }
+  }
+  out.layoutMs = Math.round(out.layoutMs * 10) / 10; out.maxLayoutMs = Math.round(out.maxLayoutMs * 10) / 10;
+  out.rafMs = Math.round(out.rafMs * 10) / 10; out.maxRafMs = Math.round(out.maxRafMs * 10) / 10;
+  return out;
+}
+
+// scroller finds a scrolling element by selector inside the session frame and
+// returns its viewport box (main-page coordinates) for wheel input.
+async function scroller(frame, selector) {
+  const h = await frame.waitForSelector(selector);
+  const box = await h.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0, selector + ' has a box');
+  return { selector, x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 400) };
+}
+
+// wheelTo scrolls one scroller by wheel input to its end in one direction and
+// reports the steps it took. Between steps two frames pass (input, then the
+// scheduler's read/write flush).
+// It never wheels past an edge: a wheel at the edge is the gallery's
+// pull-to-page gesture (a navigation, not a scroll), so the last step is the
+// remaining distance and an edge is final only after the documents settle
+// (lazy history may grow there).
+async function room(frame, selector, dir) {
+  return frame.evaluate(([s, dir]) => {
+    const e = document.querySelector(s);
+    if (!e) return 0;
+    return Math.floor(dir < 0 ? e.scrollTop : e.scrollHeight - e.clientHeight - e.scrollTop);
+  }, [selector, dir]);
+}
+async function wheelTo(tab, frame, sc, dir, onStep) {
+  await tab.mouse.move(sc.x, sc.y);
+  let steps = 0;
+  for (; steps < M.maxWheelSteps; steps++) {
+    let left = await room(frame, sc.selector, dir);
+    if (left < 1) {
+      await settle(tab, frame, sc.selector + ' edge');
+      left = await room(frame, sc.selector, dir);
+      if (left < 1) break;
+    }
+    await tab.mouse.wheel(0, dir * Math.min(M.wheelDeltaPx, left));
+    await frame.evaluate(twoFrames);
+    if (onStep) await onStep(steps);
+  }
+  return steps;
+}
+
+// wheelBlind scrolls n steps without reading geometry, for trace windows.
+async function wheelBlind(tab, frame, sc, dir, n) {
+  await tab.mouse.move(sc.x, sc.y);
+  for (let i = 0; i < n; i++) { await tab.mouse.wheel(0, dir * M.wheelDeltaPx); await frame.evaluate(twoFrames); }
+}
+
+// overlap reports eviction placeholders (history spacers, conversation
+// spacers) that still overlap their scroller's viewport after settle (3776).
+function overlapPlaceholders() {
+  const hits = [];
+  for (const [sel, owner] of [['.wb-history-spacer', '#bcol'], ['[data-convo-spacer]', '#convo']]) {
+    const sc = document.querySelector(owner);
+    if (!sc) continue;
+    const v = sc.getBoundingClientRect();
+    document.querySelectorAll(sel).forEach(n => {
+      if (!sc.contains(n)) return;
+      const r = n.getBoundingClientRect();
+      if (r.height > 1 && r.bottom > v.top + 1 && r.top < v.bottom - 1) hits.push(sel + ' ' + Math.round(r.top - v.top) + '+' + Math.round(r.height));
+    });
+  }
+  return hits;
+}
+
+async function post(what) { const res = await fetch(control + '/' + what, { method: 'POST' }); assert.ok(res.ok, 'control ' + what); }
+
+async function setHidden(tab, hidden) {
+  for (const f of tab.frames()) {
+    try { await f.evaluate(h => { if (window.__cmp) window.__cmp.hidden = h; }, hidden); } catch (e) { /* detached */ }
+  }
+  for (const f of tab.frames()) {
+    try { await f.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); } catch (e) { /* detached */ }
+  }
+}
+
+async function switchTo(tab, rid) {
+  const row = tab.locator(`.rs[data-rid="${rid}"] .rl`);
+  if (!(await row.isVisible()) && await tab.locator('#railbtn').isVisible()) await tab.locator('#railbtn').click();
+  await row.click();
+  await tab.waitForFunction(rid => {
+    const f = document.querySelector('.sframe.on');
+    return f && f.contentWindow && f.contentWindow.location.pathname === '/s/' + rid && f.contentDocument.documentElement.getAttribute('data-rid') === rid;
+  }, rid);
+}
+
+// topAnchor names the first topic whose box crosses the board's top edge.
+function topAnchor() {
+  const sc = document.querySelector('#bcol');
+  if (!sc) return '';
+  const top = sc.getBoundingClientRect().top;
+  for (const s of document.querySelectorAll('#r-board section.topic')) { const r = s.getBoundingClientRect(); if (r.bottom > top + 1) return s.id || s.getAttribute('data-key') || ''; }
+  return '';
+}
+
+async function expandHistory(frame) {
+  // Unfold collapsed runs and load lazy history gaps that are mounted.
+  return frame.evaluate(() => {
+    let n = 0;
+    document.querySelectorAll('#r-board .history-gap button[data-load="up"], #r-board .wb-history > .mhead button.wb-fall').forEach(b => { b.click(); n++; });
+    return n;
+  });
+}
+
+async function runProfile(browser, name) {
+  const optedIn = name === 'optedIn';
+  const R = report.profiles[name] = { cycles: [] };
+  const context = await browser.newContext({ viewport: B.fixture.viewport, reducedMotion: 'no-preference' });
+  applyDefaultTimeouts(context);
+  await context.addInitScript(probe, INJECT);
+  await context.addInitScript(on => {
+    try {
+      localStorage.setItem('ws.gallery.scenery.v1', on ? '1' : '0');
+      if (!localStorage.getItem('cmp-seeded')) { localStorage.setItem('cmp-seeded', '1'); localStorage.removeItem('ws.dashboard.layout'); }
+    } catch (_) { /* storage off */ }
+  }, optedIn);
+  const tab = await context.newPage();
+  applyDefaultTimeouts(tab);
+  const errors = [];
+  tab.on('pageerror', e => errors.push(e.message));
+  const cdp = await context.newCDPSession(tab);
+  try {
+    await tab.goto(base + '/s/livesession');
+    let frame = await sessionFrame(tab);
+    await frame.waitForSelector('#bcol');
+    await frame.waitForSelector('#convo');
+    await settle(tab, frame, name + ' boot');
+    if (!report.identity.assets) report.identity.assets = await assets(tab, frame);
+    if (optedIn) {
+      await tab.evaluate(detail => document.dispatchEvent(new CustomEvent('ws-companion-config', { detail })), { enabled: true, director: 'rules', pack: vrmID, preset: '', stageScene: 'ocean' });
+      await tab.waitForFunction(id => { const st = window.WsCompanion && window.WsCompanion.debugStage(); return st && st.renderer === 'vrm' && st.pack === id && st.vrm && st.vrm.loaded && st.vrm.framesRendered >= 3; }, vrmID);
+      await frame.waitForFunction(() => !!(window.WsCards && window.WsCards.gallery && window.WsCards.gallery()));
+      const dot = await frame.$('#bgal .gal-dot.empty');
+      R.scenery = !!dot;
+      if (dot) {
+        await dot.evaluate(el => el.click());
+        await tab.waitForFunction(() => window.WsSceneryManager && window.WsSceneryManager.getDiagnostics().active);
+      }
+      check(name, 'scenery portal mounts', R.scenery, R.scenery, true);
+      // The scenery lives on the gallery's + page, which stands the board off
+      // (inert); return to the Main Board for the board traversal.
+      if (dot) {
+        await frame.locator('#bgal .gal-dot.main').evaluate(el => el.click());
+        await frame.waitForFunction(() => !document.documentElement.hasAttribute('data-gal-away') && !document.querySelector('#r-board').closest('[inert]'));
+      }
+    }
+    // Docked panel, open asks, closed tracker drawer.
+    const pin = frame.locator('#r-board .wb-entry.panel:not(.historical) details.entry-panel > summary > .ppin').first();
+    const pinState = await frame.evaluate(() => ({
+      panels: document.querySelectorAll('#r-board .wb-entry.panel').length,
+      live: document.querySelectorAll('#r-board .wb-entry.panel:not(.historical)').length,
+      pins: document.querySelectorAll('#r-board .ppin').length,
+      topics: document.querySelectorAll('#r-board [data-wb-offwindow]').length,
+    }));
+    assert.ok(pinState.pins > 0, 'served panel pin present: ' + JSON.stringify(pinState));
+    await pin.click();
+    await frame.waitForFunction(() => window.WsCards.list('panel').some(c => c.pinned && window.WsCards.isDocked(c.el)));
+    const asks = () => frame.evaluate(() => [...document.querySelectorAll('#r-board .wb-asks [id^="item-"]')].map(e => e.id).sort().join(','));
+    const asksBefore = await asks();
+    check(name, 'open asks rendered', asksBefore.length > 0, asksBefore.split(',').length, '>0');
+    check(name, 'tracker drawer closed', !(await frame.$('#tkdrawer[open]')), !!(await frame.$('#tkdrawer[open]')), false);
+    await expandHistory(frame);
+    await settle(tab, frame, name + ' expanded');
+    const bcol = await scroller(frame, '#bcol');
+    const convo = await scroller(frame, '#convo');
+
+    // Traversal cycles: peak aggregate connected DOM per cycle (plateau rule).
+    const cycles = optedIn ? M.optedInCycles : M.cycles;
+    for (let c = 0; c < cycles; c++) {
+      const cyc = { peak: 0, peakRenderer: 0, steps: 0, loading: 0, placeholders: [], affordance: 0 };
+      await frame.evaluate(c => { window.__cmp.watchLoading = c > 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; }, c);
+      const sample = async () => {
+        const m = await measure(tab, cdp);
+        cyc.peak = Math.max(cyc.peak, m.connected); cyc.peakRenderer = Math.max(cyc.peakRenderer, m.renderer);
+      };
+      const atEnd = async () => {
+        await settle(tab, frame, name + ' cycle ' + c);
+        cyc.placeholders.push(...(await frame.evaluate(overlapPlaceholders)));
+        await sample();
+      };
+      let n = 0;
+      const step = async () => { if (++n % 8 === 0) { await sample(); if (c === 0) await expandHistory(frame); } if (n % 5 === 0) await post('stream'); };
+      cyc.steps += await wheelTo(tab, frame, bcol, 1, step); await atEnd();
+      cyc.steps += await wheelTo(tab, frame, bcol, -1, step); await atEnd();
+      cyc.steps += await wheelTo(tab, frame, convo, -1, step); await atEnd();
+      cyc.steps += await wheelTo(tab, frame, convo, 1, step); await atEnd();
+      await post('finish');
+      await settle(tab, frame, name + ' cycle ' + c + ' end');
+      const m = await measure(tab, cdp);
+      cyc.peak = Math.max(cyc.peak, m.connected);
+      cyc.settled = m;
+      const lw = await frame.evaluate(() => ({ loading: window.__cmp.loading, seen: window.__cmp.loadingSeen }));
+      cyc.loading = lw.loading; cyc.loadingSeen = lw.seen;
+      cyc.affordance = await frame.evaluate(() => document.querySelectorAll('.wb-residency-load').length);
+      R.cycles.push(cyc);
+    }
+    const first = R.cycles[0];
+    R.cycles.forEach((cyc, i) => {
+      const s = cyc.settled;
+      check(name, `cycle ${i} connected DOM peak under ceiling`, cyc.peak <= C.connectedPeak, cyc.peak, C.connectedPeak);
+      check(name, `cycle ${i} connected DOM plateau`, cyc.peak <= first.peak * (1 + C.plateauTolerance), cyc.peak, Math.round(first.peak * (1 + C.plateauTolerance)));
+      check(name, `cycle ${i} settled ledger transitions = 0`, s.transitions === 0, s.transitions, 0);
+      check(name, `cycle ${i} template residency`, s.templates <= C.templateNodes, s.templates, C.templateNodes);
+      check(name, `cycle ${i} renderer nodes beyond connected+ledger`, s.unexplained <= C.unexplainedNodes, s.unexplained, C.unexplainedNodes);
+      check(name, `cycle ${i} unexplained nodes flat`, s.unexplained <= first.settled.unexplained * (1 + C.plateauTolerance) + C.unexplainedSlack, s.unexplained, Math.round(first.settled.unexplained * (1 + C.plateauTolerance) + C.unexplainedSlack));
+      check(name, `cycle ${i} doc frames`, s.docFrames <= C.docFrames, s.docFrames, C.docFrames);
+      check(name, `cycle ${i} board cache bytes`, s.boardBytes <= C.boardCacheBytes, s.boardBytes, C.boardCacheBytes);
+      check(name, `cycle ${i} board cache entries`, s.boardEntries <= C.boardCacheEntries, s.boardEntries, C.boardCacheEntries);
+      check(name, `cycle ${i} non-droppable row cache bounded`, s.nonDroppable <= C.nonDroppableBytes, s.nonDroppable, C.nonDroppableBytes);
+      check(name, `cycle ${i} non-droppable row cache flat`, s.nonDroppable <= first.settled.nonDroppable * (1 + C.plateauTolerance), s.nonDroppable, Math.round(first.settled.nonDroppable * (1 + C.plateauTolerance)));
+      check(name, `cycle ${i} no placeholder overlaps the settled viewport`, cyc.placeholders.length === 0, cyc.placeholders, []);
+      check(name, `cycle ${i} no manual-load affordance`, cyc.affordance === 0, cyc.affordance, 0);
+      if (i > 0) check(name, `cycle ${i} no loading state during re-traversal`, cyc.loading === 0, cyc.loadingSeen, []);
+    });
+
+    // Pure-scroll trace: 0 script-forced layouts in any document.
+    // The window starts mid-range so its down-then-up steps never reach an
+    // edge (an edge wheel is a gallery pull, not a scroll).
+    for (const sc of [bcol, convo]) {
+      await wheelTo(tab, frame, sc, -1);
+      await settle(tab, frame, name + ' pre-trace');
+      const span = await room(frame, sc.selector, 1);
+      await wheelBlind(tab, frame, sc, 1, Math.floor(span / 2 / M.wheelDeltaPx));
+      await settle(tab, frame, name + ' trace start');
+      const n = Math.min(M.traceSteps, Math.floor(Math.min(await room(frame, sc.selector, -1), await room(frame, sc.selector, 1)) / M.wheelDeltaPx) - 1);
+      check(name, `pure scroll ${sc.selector}: trace window has room`, n >= M.minTraceSteps, n, M.minTraceSteps);
+      const ev = await trace(cdp, async () => {
+        await wheelBlind(tab, frame, sc, 1, n);
+        await wheelBlind(tab, frame, sc, -1, n);
+      });
+      const a = analyze(ev);
+      R['scroll ' + sc.selector] = { forced: a.forced, scheduler: a.scheduler, layouts: a.layouts, layoutMs: a.layoutMs, maxLayoutMs: a.maxLayoutMs };
+      const steady = a.forced.length - Math.min(a.scheduler.length, C.schedulerReadPassFlush);
+      check(name, `pure scroll ${sc.selector}: script-forced layouts`, steady === 0, a.forced, 0);
+      check(name, `pure scroll ${sc.selector}: max layout ms`, a.maxLayoutMs <= C.maxLayoutMs, a.maxLayoutMs, C.maxLayoutMs);
+      check(name, `pure scroll ${sc.selector}: total layout ms`, a.layoutMs <= C.scrollLayoutMs, a.layoutMs, C.scrollLayoutMs);
+    }
+
+    // Interaction preservation: IME composition and a text selection survive
+    // eviction-driven scrolling; drafts and asks survive hide/reveal and
+    // A -> B -> A.
+    const editor = frame.locator('#composer .wsc-editor');
+    await editor.click();
+    await tab.keyboard.type('composite draft ');
+    await cdp.send('Input.imeSetComposition', { text: '한글', selectionStart: 2, selectionEnd: 2 });
+    await wheelTo(tab, frame, bcol, 1); await wheelTo(tab, frame, bcol, -1);
+    const ime = await frame.evaluate(() => { const e = document.querySelector('#composer .wsc-editor'); return { text: e.textContent, focused: document.activeElement === e || e.contains(document.activeElement) }; });
+    check(name, 'IME composition survives traversal', ime.focused && ime.text.includes('한글'), ime, 'focused + composing');
+    await cdp.send('Input.insertText', { text: '한글' });
+    const selText = await frame.evaluate(() => {
+      const body = [...document.querySelectorAll('#r-board .wb-entry:not(.historical)')].find(e => e.textContent.trim().length > 10 && e.getBoundingClientRect().height > 0);
+      if (!body) return '';
+      const r = document.createRange(); r.selectNodeContents(body);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      return s.toString();
+    });
+    await wheelTo(tab, frame, bcol, 1); await wheelTo(tab, frame, bcol, -1);
+    const selAfter = await frame.evaluate(() => getSelection().toString());
+    check(name, 'text selection survives traversal', selText.length > 0 && selAfter === selText, { before: selText.length, after: selAfter.length }, 'equal');
+    await editor.click();
+    await tab.keyboard.press('End');
+    const draft = await frame.evaluate(() => document.querySelector('#composer .wsc-editor').textContent);
+
+    // Hide/reveal: hidden documents settle to zero cosmetic/scheduler work.
+    await setHidden(tab, true);
+    await frame.evaluate(() => new Promise(r => setTimeout(r, 0)));
+    let hiddenTrace;
+    const hiddenEvents = await trace(cdp, async () => { await idleWindow(); });
+    hiddenTrace = analyze(hiddenEvents);
+    const hiddenLease = cosmetic((await measure(tab, cdp)).leaseDocs);
+    R.hidden = { raf: hiddenTrace.raf, timers: hiddenTrace.timers, callbacks: hiddenTrace.callbacks, lease: hiddenLease };
+    check(name, 'hidden: rAF callbacks', hiddenTrace.raf === 0, hiddenTrace.raf, 0);
+    check(name, 'hidden: cosmetic/scheduler lease rAF+timers', hiddenLease.raf + hiddenLease.timers === 0, hiddenLease.owners, {});
+    check(name, 'hidden: timer callbacks', hiddenTrace.timers <= C.hiddenTimers, hiddenTrace.callbacks, C.hiddenTimers);
+    await setHidden(tab, false);
+    if (optedIn) {
+      const wake = await tab.evaluate(() => new Promise(resolve => {
+        const st0 = window.WsCompanion.debugStage().vrm.framesRendered;
+        let n = 0;
+        const step = () => { n++; if (window.WsCompanion.debugStage().vrm.framesRendered > st0 || n > 30) return resolve(n); requestAnimationFrame(step); };
+        requestAnimationFrame(step);
+      }));
+      R.wakeFrames = wake;
+      check(name, 'companion wakes within frames after reveal', wake <= C.wakeFrames, wake, C.wakeFrames);
+    }
+    await settle(tab, frame, name + ' revealed');
+    const draftRevealed = await frame.evaluate(() => document.querySelector('#composer .wsc-editor').textContent);
+    check(name, 'draft survives hide/reveal', draftRevealed === draft, draftRevealed, draft);
+
+    // Idle quiescence while visible.
+    const idleEvents = await trace(cdp, async () => { await idleWindow(); });
+    const idle = analyze(idleEvents);
+    const idleLease = cosmetic((await measure(tab, cdp)).leaseDocs);
+    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: idle.forced, callbacks: idle.callbacks, lease: idleLease };
+    check(name, 'visible idle: script-forced layouts', idle.forced.length === 0, idle.forced, 0);
+    if (optedIn) {
+      check(name, 'opted-in visible: animation stays alive', idle.raf >= C.optedInMinRaf, idle.raf, C.optedInMinRaf);
+      check(name, 'opted-in visible: max frame callback ms', idle.maxRafMs <= C.optedInMaxFrameMs, idle.maxRafMs, C.optedInMaxFrameMs);
+      check(name, 'opted-in visible: frame callback ms per window', idle.rafMs <= C.optedInFrameMsPerWindow, idle.rafMs, C.optedInFrameMsPerWindow);
+    } else {
+      check(name, 'opted-out visible idle: rAF callbacks', idle.raf === 0, idle.callbacks, 0);
+      check(name, 'opted-out visible idle: cosmetic lease rAF+timers', idleLease.raf + idleLease.timers === 0, idleLease.owners, {});
+      check(name, 'opted-out visible idle: timer callbacks', idle.timers <= C.idleTimers, idle.callbacks, C.idleTimers);
+    }
+
+    // A -> B -> A: drafts, asks, the docked panel and the reading anchor
+    // survive; the switch has its own forced-layout budget.
+    await wheelTo(tab, frame, bcol, 1);
+    await settle(tab, frame, name + ' pre-switch');
+    const anchor = await frame.evaluate(topAnchor);
+    const switchEvents = await trace(cdp, async () => {
+      await switchTo(tab, 'livepeer');
+      frame = await sessionFrame(tab);
+      await settle(tab, frame, name + ' on B');
+      await switchTo(tab, 'livesession');
+      frame = await sessionFrame(tab);
+      await settle(tab, frame, name + ' back on A');
+    });
+    const sw = analyze(switchEvents);
+    R.switch = { forced: sw.forced.length, where: sw.forced.slice(0, 12) };
+    check(name, 'A -> B -> A forced layouts (transition budget)', sw.forced.length <= C.switchForced, sw.forced.length, C.switchForced);
+    const back = await frame.evaluate(() => ({ draft: document.querySelector('#composer .wsc-editor').textContent, docked: window.WsCards.list('panel').filter(c => c.pinned && window.WsCards.isDocked(c.el)).length }));
+    check(name, 'draft survives A -> B -> A', back.draft === draft, back.draft, draft);
+    check(name, 'docked panel survives A -> B -> A', back.docked >= 1, back.docked, '>=1');
+    check(name, 'open asks survive A -> B -> A', (await asks()) === asksBefore, await asks(), asksBefore);
+    const anchorBack = await frame.evaluate(topAnchor);
+    check(name, 'reading anchor survives A -> B -> A', anchorBack === anchor, anchorBack, anchor);
+    const end = await measure(tab, cdp);
+    R.end = { connected: end.connected, renderer: end.renderer, unexplained: end.unexplained, transitions: end.transitions, leakHeld: end.leakHeld };
+    check(name, 'after A -> B -> A connected DOM under ceiling', end.connected <= C.connectedPeak, end.connected, C.connectedPeak);
+    check(name, 'after A -> B -> A settled transitions = 0', end.transitions === 0, end.transitions, 0);
+    check(name, 'no page errors', errors.length === 0, errors.slice(0, 5), []);
+  } finally {
+    await context.close();
+  }
+}
+
+(async () => {
+  // The renderer-wide DOM counter must cover the sandboxed doc frames too:
+  // keep them in the shell's renderer process.
+  const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-features=IsolateSandboxedIframes'] });
+  try {
+    for (const name of ['optedOut', 'optedIn']) await runProfile(browser, name);
+  } finally { await browser.close(); }
+  console.log('COMPOSITE-REPORT ' + JSON.stringify(report, null, 1));
+  if (CALIBRATE) { console.log('CALIBRATE: ceilings not enforced'); return; }
+  if (failures.length) {
+    console.error('COMPOSITE-BUDGET FAIL (' + failures.length + ')\n  ' + failures.join('\n  '));
+    console.error('identity ' + JSON.stringify({ head: IDENTITY.head, dirty: IDENTITY.dirty, liveSource: IDENTITY.liveSource }));
+    process.exit(1);
+  }
+  console.log('PASS composite accumulation budget (' + Object.values(report.profiles).reduce((s, p) => s + (p.checks || []).length, 0) + ' checks)');
+})().catch(e => { console.error(e); console.log('COMPOSITE-REPORT ' + JSON.stringify(report)); process.exit(1); });

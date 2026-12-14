@@ -296,14 +296,45 @@ pure-scroll forced layouts = 0 across same-origin documents, a layout duration
 cap, and idle quiescence; require 0 cosmetic callbacks when hidden/opted-out and
 a bounded visible opted-in budget, recording fixture sizes, settle interval,
 numeric caps, and observed values so repeated traversal cannot conceal
-accumulation behind a short trace. Under `(3807)=a`, running targeted
+accumulation behind a short trace.
+
+The gate is `TestCompositeAccumulationBudgetBrowser`
+(`internal/wsdashboard/composite_budget_browser_test.go`, driver
+`testdata/composite-budget.browser.cjs`). Its frozen ceilings, fixture sizes,
+settle interval, and calibration observations live in
+`testdata/composite-budget.json`; they are never derived per run. Run it from
+the module root through `ws/exec.locked` with `exclusive: true` (duration
+ceilings must not be measured under shared-pool noise). If
+`ws/config.get(key: "exec.lock_profiles")` lists a calibration host, pass
+that profile. Otherwise omit `profile` and run locally:
+
+```sh
+WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
+  go test -tags browser -count=1 -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+```
+
+`WS_REQUIRE_BROWSER_GATE=1` makes a missing Playwright module, missing
+`node`, or `-short` a failure instead of a skip. On failure, the gate prints the
+full observed report. The report carries the deployed identity: checkout
+`HEAD`, dirty state, live source, and a sha256 for every served script and
+stylesheet, so each trace location resolves to exact source.
+`WS_COMPOSITE_CALIBRATE=1` prints the report without enforcing it, for
+recalibration only, and the gate refuses it under
+`WS_REQUIRE_BROWSER_GATE=1`. To recalibrate, fix every offender first, then
+raise a ceiling only with its observed value and the reason recorded in
+`calibration`. The pure-scroll forced-layout 0 and the settled-transition 0
+are hard limits; never relax them. `WS_COMPOSITE_INJECT=forced-layout`,
+`dom-leak`, or `detached-leak` injects a deliberate offender and must fail
+the gate.
+
+Under `(3807)=a`, running targeted
 `go test -tags browser -run <specific>` checks (including this composite budget
 or a specific browser bug repro) is **opt-in ONLY** when a ticket explicitly
 verifies a quantitative runtime/protocol/budget contract or reproduces a
 specific browser bug. Do **not** run unfiltered per-ticket
 `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
 sweeps (45–60 min runtime, pre-existing env-broken baseline tests, heavy
-`w5090` contention), never spend retry loops babysitting unrelated flaky
+shared exec-pool contention), never spend retry loops babysitting unrelated flaky
 browser tests, and do not modify `scripts/ci-test-shard.sh` or
 `ci_contract_test.go` shard contracts for routine frontend tickets.
 
