@@ -18,7 +18,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
-var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT"}
+var inheritedWSEnvExemptions = []string{
+	"WS_TEST_EMBEDDED_PACKAGES",
+	"WS_TEST_WAIT_TIMEOUT",
+	"WS_PLAYWRIGHT_MODULE",
+	"WS_ALLOW_PLAYWRIGHT_SKIP",
+}
 
 // TestMain selects canonical build inputs for bare go test independently of
 // legacy caller resource roots.
@@ -146,6 +151,8 @@ func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
 	env := []string{
 		"WS_TEST_WAIT_TIMEOUT=42s",
 		"WS_TEST_EMBEDDED_PACKAGES=1",
+		"WS_PLAYWRIGHT_MODULE=/opt/playwright",
+		"WS_ALLOW_PLAYWRIGHT_SKIP=1",
 		"WS_UNRELATED_SCRUB_CHECK=drop",
 		"PATH=/usr/bin",
 	}
@@ -154,7 +161,13 @@ func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
 		unset[key] = true
 		return nil
 	}, inheritedWSEnvExemptions...)
-	for _, preserved := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_TEST_EMBEDDED_PACKAGES", "PATH"} {
+	for _, preserved := range []string{
+		"WS_TEST_WAIT_TIMEOUT",
+		"WS_TEST_EMBEDDED_PACKAGES",
+		"WS_PLAYWRIGHT_MODULE",
+		"WS_ALLOW_PLAYWRIGHT_SKIP",
+		"PATH",
+	} {
 		if unset[preserved] {
 			t.Fatalf("%s was unexpectedly unset", preserved)
 		}
