@@ -376,7 +376,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T08:21:41Z"
+        "touched_at": "2026-12-14T08:22:00Z",
+        "impl": {
+          "branch": "impl/develop/acid-canon-gamma"
+        }
       }
     },
     "261214-bug-session-children-full-key-store-scan": {
