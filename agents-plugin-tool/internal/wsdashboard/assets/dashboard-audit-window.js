@@ -932,7 +932,7 @@
     // matching raw obj.code lines. Only whitespace between tokens changes;
     // strings, templates (incl. nested ${...}), comments and regex literals
     // stay verbatim. Lexing or bracket-balance failure returns null.
-    var FMT_MAX = 65536, FMT_LONG = 160, FMT_AVG = 400, FMT_INLINE = 72;
+    var FMT_MAX = 65536, FMT_LONG = 160, FMT_AVG = 400, FMT_INLINE = 72, FMT_MAX_INDENT = 16, FMT_MAX_OUT = 262144;
     var RE_AFTER_WORD = words("return typeof case do else in of new delete void throw instanceof yield await");
     var KEEP_AFTER_BRACE = words("else catch finally while");
     function shouldFormat(code) {
@@ -1043,53 +1043,70 @@
         for (var q = idx + 1; q < end; q++) {
           if (toks[q].t === "lc" || toks[q].v === ";") return "objb";
           len += toks[q].v.length;
+          if (len > FMT_INLINE) return "objb";
         }
-        return len <= FMT_INLINE ? "inline" : "objb";
+        return "inline";
       }
-      var lines = [], cur = "", depth = 0, frames = [], sp = false;
-      function nl() { if (cur.trim()) lines.push(cur.replace(/[ \t]+$/, "")); cur = ""; }
+      var lines = [], cur = "", depth = 0, frames = [], sp = false, outLen = 0;
+      var maxOut = Math.min(FMT_MAX_OUT, Math.max(4096, code.length * 4));
+      function nl() {
+        var s = cur.replace(/[ \t]+$/, "");
+        if (s.trim()) {
+          outLen += s.length + (lines.length ? 1 : 0);
+          if (outLen > maxOut) return false;
+          lines.push(s);
+        }
+        cur = "";
+        return true;
+      }
       function put(s, space) {
-        if (!cur) cur = new Array(depth + 1).join("  ");
+        if (!cur) cur = new Array(Math.min(depth, FMT_MAX_INDENT) + 1).join("  ");
         else if (space && !/[ \t(\[]$/.test(cur)) cur += " ";
         cur += s;
         sp = false;
+        return outLen + (lines.length ? 1 : 0) + cur.length <= maxOut;
       }
       for (i = 0; i < toks.length; i++) {
         var t = toks[i], v = t.v, top = frames[frames.length - 1];
-        if (t.t === "ws") { if (v.indexOf("\n") >= 0) nl(); else sp = true; continue; }
-        if (t.t === "lc") { put(v, true); nl(); continue; }
-        if (t.t !== "p") { put(v, sp); continue; }
+        if (t.t === "ws") { if (v.indexOf("\n") >= 0) { if (!nl()) return null; } else sp = true; continue; }
+        if (t.t === "lc") { if (!put(v, true) || !nl()) return null; continue; }
+        if (t.t !== "p") { if (!put(v, sp)) return null; continue; }
         if (v === "{") {
           var mode = braceMode(i);
           frames.push(mode);
-          if (mode === "inline") { put(v, sp); continue; }
-          put(v, mode === "block" || sp); depth++; nl(); continue;
+          if (mode === "inline") { if (!put(v, sp)) return null; continue; }
+          if (!put(v, mode === "block" || sp)) return null;
+          depth++;
+          if (!nl()) return null;
+          continue;
         }
         if (v === "}") {
           var fm = frames.pop();
-          if (fm === "inline") { put(v, sp); continue; }
-          nl(); depth = Math.max(0, depth - 1); put(v, false);
+          if (fm === "inline") { if (!put(v, sp)) return null; continue; }
+          if (!nl()) return null;
+          depth = Math.max(0, depth - 1);
+          if (!put(v, false)) return null;
           var nx = nextSig(i);
           if (!nx) continue;
           if (nx.t === "word" && KEEP_AFTER_BRACE[nx.v]) sp = true;
-          else if (!(nx.t === "p" && /^(?:[)\],;.]|\?\.)/.test(nx.v))) nl();
+          else if (!(nx.t === "p" && /^(?:[)\],;.]|\?\.)/.test(nx.v))) { if (!nl()) return null; }
           continue;
         }
-        if (v === "(" || v === "[") { frames.push("paren"); put(v, sp); continue; }
-        if (v === ")" || v === "]") { frames.pop(); put(v, false); continue; }
+        if (v === "(" || v === "[") { frames.push("paren"); if (!put(v, sp)) return null; continue; }
+        if (v === ")" || v === "]") { frames.pop(); if (!put(v, false)) return null; continue; }
         if (v === ";") {
-          put(v, false);
-          if (top === "paren" || top === "inline") sp = true; else nl();
+          if (!put(v, false)) return null;
+          if (top === "paren" || top === "inline") sp = true; else if (!nl()) return null;
           continue;
         }
         if (v === ",") {
-          put(v, false);
-          if (top === "objb") nl(); else sp = true;
+          if (!put(v, false)) return null;
+          if (top === "objb") { if (!nl()) return null; } else sp = true;
           continue;
         }
-        put(v, sp);
+        if (!put(v, sp)) return null;
       }
-      nl();
+      if (!nl()) return null;
       k = lines.join("\n");
       return lines.length > lineCount(code) ? k : null;
     }
@@ -1343,7 +1360,13 @@
       state.disposed = true;
       state.copyGen++;
       if (state.copyTimers && state.copyTimers.size) {
-        state.copyTimers.forEach(function (tid) { clearTimeout(tid); });
+        state.copyTimers.forEach(function (tid, btnEl) {
+          clearTimeout(tid);
+          if (btnEl && typeof btnEl.getAttribute === "function") {
+            var lbl = btnEl.getAttribute("data-au-wd-label");
+            if (lbl) btnEl.textContent = lbl;
+          }
+        });
         state.copyTimers.clear();
       }
       if (typeof state.clearBindTimers === "function") state.clearBindTimers();

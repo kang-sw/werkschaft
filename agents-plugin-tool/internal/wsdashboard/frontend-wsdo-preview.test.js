@@ -1394,3 +1394,150 @@ test('formatter falls back on oversized, unbalanced or unterminated input', () =
   assert.ok(badRes && !/>formatted</.test(badRes.html), 'unbalanced renders raw');
   assert.equal((codePane(badRes.html).match(/class="au-line"/g) || []).length, 1);
 });
+
+test('formatter caps indentation depth and output size on deeply nested minified objects', () => {
+  const I = loadInspector();
+  // 50 levels stays within the 4 KiB output budget and caps indentation at 16 levels (32 spaces).
+  const mid = '{a:'.repeat(50) + '1' + '}'.repeat(50);
+  assert.equal(I.shouldFormat(mid), true);
+  const midOut = I.formatCode(mid);
+  assert.equal(typeof midOut, 'string');
+  const maxIndent = midOut.split('\n').reduce((m, l) => Math.max(m, /^ */.exec(l)[0].length), 0);
+  assert.equal(maxIndent, 32, 'indentation capped at 16 two-space levels');
+
+  // 3000 levels and max-under-FMT_MAX objects stay bounded and fall back cleanly without throwing.
+  for (const depth of [3000, 16380]) {
+    const deep = '{a:'.repeat(depth) + '1' + '}'.repeat(depth);
+    assert.ok(deep.length <= 65536, 'stays under FMT_MAX at depth ' + depth);
+    assert.equal(I.shouldFormat(deep), true);
+    const out = I.formatCode(deep);
+    assert.ok(out === null || (out.length <= 262144 && out.length <= deep.length * 4), 'bounded output or fallback at depth ' + depth);
+    const res = I.render(doEvent(deep), 'in', { wrap: true });
+    assert.ok(res && res.wsdo, 'render succeeds at depth ' + depth);
+    if (out === null) {
+      assert.ok(!/>formatted</.test(res.html), 'exceeded output cap falls back to raw');
+      assert.equal((codePane(res.html).match(/class="au-line"/g) || []).length, 1);
+    }
+  }
+});
+
+test('scanSpawns groups children in one pass so querySelectorAll count is O(1) across groups', () => {
+  function runCase(groupCount) {
+    const { M, root, byId } = loadMotion();
+    const list = new El('ul', 'au-calls');
+    const groups = [];
+    for (let g = 0; g < groupCount; g++) {
+      const id = 'g' + g;
+      const head = new El('div', 'conv-row au-row au-do-head', { 'data-sumi': 'wsdo', 'data-do-group': id });
+      const headTool = new El('span', 'au-tool'); headTool.textContent = 'ws/do';
+      head.add(new El('span', 'row-content').add(headTool));
+      const groupLi = new El('li', 'au-do-group', { 'data-do-id': id }).add(head);
+      list.add(groupLi);
+      const rows = [];
+      for (let s = 0; s < 3; s++) {
+        const c = callRow('agent.spawn_playbook', JSON.stringify({ playbook: 'pb-' + g, label: 'lbl-' + g + '-' + s, tier: 'small' }), 'spawn', id + '-c' + s);
+        list.add(new El('li', 'au-do-child', { 'data-do-id': id }).add(c.det));
+        rows.push(c.row);
+      }
+      groups.push({ groupLi, head, rows });
+    }
+    const convo = byId(new El('div'), 'convo').add(list);
+    root.add(convo);
+
+    let convoQsa = 0, convoQs = 0, listQsa = 0, listQs = 0;
+    const origConvoQsa = convo.querySelectorAll.bind(convo);
+    const origConvoQs = convo.querySelector.bind(convo);
+    const origListQsa = list.querySelectorAll.bind(list);
+    const origListQs = list.querySelector.bind(list);
+    convo.querySelectorAll = (sel) => { convoQsa++; return origConvoQsa(sel); };
+    convo.querySelector = (sel) => { convoQs++; return origConvoQs(sel); };
+    list.querySelectorAll = (sel) => { listQsa++; return origListQsa(sel); };
+    list.querySelector = (sel) => { listQs++; return origListQs(sel); };
+
+    const fx = [];
+    const eng = { spawnFX: (li, preset, info) => { fx.push([li, info.count]); return true; } };
+    const decorated = M.scanSpawns([convo], true, eng);
+    return { decorated, groups, fx, convoQsa, convoQs, listQsa, listQs };
+  }
+
+  const one = runCase(1);
+  const many = runCase(25);
+  assert.equal(one.decorated, 1);
+  assert.equal(many.decorated, 25);
+  assert.equal(many.fx.length, 2, 'burst remains capped at last 2 groups');
+  many.groups.forEach(({ groupLi, head, rows }) => {
+    assert.equal(groupLi.getAttribute('data-wsdp-spawn'), '3');
+    assert.equal(head.querySelector('.d-wsdp-robots').getAttribute('data-wsdp-count'), '3');
+    assert.equal(groupLi.querySelectorAll('.d-wsdp-card').length, 3);
+    rows.forEach((r) => assert.equal(r.getAttribute('data-wsdp-spawn-row'), '1'));
+  });
+  assert.equal(many.convoQsa, one.convoQsa, 'convo querySelectorAll count is constant across group counts');
+  assert.equal(many.convoQs, 0, 'no fallback convo.querySelector calls');
+  assert.equal(many.listQsa, 0, 'no per-group list.querySelectorAll calls');
+  assert.equal(many.listQs, 0, 'no per-row list.querySelector calls');
+});
+
+test('scanSpawns skips JSON.parse on unchanged finished flat rows and refreshes when hydrated', () => {
+  let parseCalls = 0;
+  const wrappedJSON = {
+    parse: (s) => { parseCalls++; return JSON.parse(s); },
+    stringify: JSON.stringify,
+  };
+  const { M, root, byId } = loadMotion({ JSON: wrappedJSON });
+  const list = new El('ol', 'au-calls');
+  const coded = callRow('mcp_ws_do', JSON.stringify({ code: 'ws.agent.spawn({ prompt: "x" });' }), 'tool', 'flat1');
+  const li = new El('li').add(coded.det);
+  list.add(li);
+  const convo = byId(new El('div'), 'convo').add(list);
+  root.add(convo);
+
+  assert.equal(M.scanSpawns([convo], false, null), 1);
+  assert.equal(parseCalls, 1);
+  assert.equal(li.getAttribute('data-wsdp-spawn'), '1');
+
+  // Re-scan while finished and unchanged skips JSON.parse.
+  assert.equal(M.scanSpawns([convo], false, null), 1);
+  assert.equal(parseCalls, 1, 'unchanged finished flat row does not re-parse');
+
+  // Changing data-spawn-count invalidates the cached signature and updates badges.
+  li.setAttribute('data-spawn-count', '4');
+  assert.equal(M.scanSpawns([convo], false, null), 1);
+  assert.equal(parseCalls, 2, 'hydrated data-spawn-count triggers re-parse');
+  assert.equal(li.getAttribute('data-wsdp-spawn'), '4');
+});
+
+test('WsDoInspect.dispose restores Copy button label from data-au-wd-label when clearing pending copy timer', () => {
+  const f = inspectorFixture();
+  const m = f.mountWindow(31);
+  m.copyBtn.dispatchEvent({ type: 'click' });
+  assert.equal(m.copyBtn.textContent, 'Copied');
+  assert.equal(m.copyBtn.getAttribute('data-au-wd-label'), 'Copy code');
+  assert.equal(f.timers.size, 1);
+  f.I.dispose(m.win);
+  assert.equal(f.timers.size, 0);
+  assert.equal(m.copyBtn.textContent, 'Copy code', 'Copied label restored on dispose');
+
+  // Also restores "Copy failed" when clipboard/copyText is unavailable.
+  const fFail = inspectorFixture({ copyText: null });
+  const ctx = {
+    window: Object.assign({}, fFail.winObj, { isSecureContext: false }),
+    document: { documentElement: fFail.root, createElement: (t) => makeInspectEl(t), createTextNode: (s) => ({ nodeType: 3, textContent: String(s), children: [], parentNode: null }) },
+    setTimeout: (fn, ms) => { const id = fFail.timers.size + 1; fFail.timers.set(id, { id, fn, ms }); return id; },
+    clearTimeout: (id) => { fFail.timers.delete(id); },
+  };
+  const IFail = loadInspector(ctx);
+  const panel = makeInspectEl('div', 'au-panel');
+  const wd = makeInspectEl('div', 'au-wd');
+  const btn = makeInspectEl('button', 'au-wd-btn', { 'data-au-wd-copy': 'code' });
+  btn.textContent = 'Copy code';
+  wd.add(btn);
+  panel.add(wd);
+  const win = { id: 32 };
+  IFail.bind(panel, win, { wsdo: { tab: 'in', code: 'return 1', blobs: {} } });
+  btn.dispatchEvent({ type: 'click' });
+  assert.equal(btn.textContent, 'Copy failed');
+  assert.equal(fFail.timers.size, 1);
+  IFail.dispose(win);
+  assert.equal(fFail.timers.size, 0);
+  assert.equal(btn.textContent, 'Copy code', 'Copy failed label restored on dispose');
+});

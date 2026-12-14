@@ -1921,29 +1921,17 @@
       info.failed = !!(row.classList && row.classList.contains("au-fail"));
       return info;
     }
-    function cssIdent(s) {
-      return typeof CSS !== "undefined" && CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, "\\$&");
-    }
-    function spawnHeadFor(li) {
-      var id = li.getAttribute("data-do-id"), list = li.parentNode;
-      if (!id) return null;
-      var sel = '.au-do-head[data-do-group="' + cssIdent(id) + '"]';
-      var head = list && list.querySelector ? list.querySelector(sel) : null;
-      if (!head && typeof document !== "undefined" && document && typeof document.getElementById === "function") {
-        var convo = document.getElementById("convo");
-        head = convo ? convo.querySelector(sel) : null;
-      }
-      return head;
-    }
-    function groupSpawnRows(head) {
-      var id = head.getAttribute("data-do-group"), li = head.parentNode, list = li && li.parentNode;
-      if (!id || !list || !list.querySelectorAll) return [];
-      var rows = [];
-      list.querySelectorAll('.au-do-child[data-do-id] summary.au-row[data-sumi="spawn"]').forEach(function (row) {
-        var child = row.closest(".au-do-child");
-        if (child && child.getAttribute("data-do-id") === id) rows.push(row);
+    function indexDoHeads(root, headsById) {
+      if (!root || !root.querySelectorAll) return;
+      root.querySelectorAll(".au-do-head[data-do-group]").forEach(function (head) {
+        var id = head.getAttribute("data-do-group");
+        if (!id) return;
+        var li = head.parentNode, list = li && li.parentNode;
+        var byList = headsById.get(id);
+        if (!byList) { byList = new Map(); headsById.set(id, byList); }
+        if (list && !byList.has(list)) byList.set(list, head);
+        if (!byList.has(null)) byList.set(null, head);
       });
-      return rows;
     }
     function spawnEl(d, tag, cls, text, attrs) {
       var n = d.createElement(tag);
@@ -2105,16 +2093,37 @@
     // returns how many it decorated. Fresh arrivals of unseen spawn calls
     // fire one effect per group/row (at most two per sync).
     function scanSpawns(roots, fresh, eng) {
-      var heads = new Map(), burst = [];
-      (roots || []).forEach(function (root) {
+      var listRoots = Array.isArray(roots) ? roots : [];
+      var headsById = new Map(), groups = new Map(), seenRows = new Set(), burst = [];
+      var convoHeads = null;
+      listRoots.forEach(function (root) { indexDoHeads(root, headsById); });
+      listRoots.forEach(function (root) {
         if (!root || !root.querySelectorAll) return;
         root.querySelectorAll('.au-do-child[data-do-id] summary.au-row[data-sumi="spawn"]').forEach(function (row) {
-          var head = spawnHeadFor(row.closest(".au-do-child"));
-          if (head && !heads.has(head)) heads.set(head, true);
+          if (seenRows.has(row)) return;
+          seenRows.add(row);
+          var child = row.closest ? row.closest(".au-do-child") : null;
+          if (!child) return;
+          var id = child.getAttribute("data-do-id"), list = child.parentNode;
+          if (!id) return;
+          var byList = headsById.get(id);
+          var head = byList ? (byList.get(list) || byList.get(null) || null) : null;
+          if (!head && typeof document !== "undefined" && document && typeof document.getElementById === "function") {
+            if (!convoHeads) {
+              convoHeads = new Map();
+              indexDoHeads(document.getElementById("convo"), convoHeads);
+            }
+            var cByList = convoHeads.get(id);
+            head = cByList ? (cByList.get(list) || cByList.get(null) || null) : null;
+          }
+          if (!head) return;
+          var rows = groups.get(head);
+          if (!rows) { rows = []; groups.set(head, rows); }
+          rows.push(row);
         });
       });
-      heads.forEach(function (_, head) {
-        var rows = groupSpawnRows(head), infos = [], fresh0 = 0;
+      groups.forEach(function (rows, head) {
+        var infos = [], fresh0 = 0;
         rows.forEach(function (row) {
           var info = spawnInfoFromRow(row);
           infos.push(info);
@@ -2131,7 +2140,7 @@
       // Flat ws/do rows (no .au-do-group; e.g. Gemini mcp_ws_do) decorate
       // their own li and summary row.
       var flats = new Set(), flatCount = 0;
-      (roots || []).forEach(function (root) {
+      listRoots.forEach(function (root) {
         if (!root || !root.querySelectorAll) return;
         root.querySelectorAll("summary.au-row[data-call]").forEach(function (row) {
           var det = row.parentNode, li = det && det.parentNode, list = li && li.parentNode;
@@ -2142,10 +2151,26 @@
           if (!toolEl || !isDoToolName(toolEl.getAttribute("title") || toolEl.textContent)) return;
           if (flats.has(row)) return;
           flats.add(row);
+          var call = row.getAttribute("data-call") || "";
+          var running = !!(row.classList && row.classList.contains("au-run"));
+          var exact = spawnCountAttr([row, det, li]);
+          var doneState = row.classList && row.classList.contains("au-fail") ? "fail" : "done";
+          if (!running && exact !== 0 &&
+              li.getAttribute("data-wsdp-sig") &&
+              li.getAttribute("data-wsdp-sc") === String(exact) &&
+              li.getAttribute("data-wsdp-done") === doneState &&
+              row.querySelector(".d-wsdp-chips") &&
+              (!fresh || !call || spawnSeen.has(call))) {
+            flatCount++;
+            return;
+          }
           var info = flatDoSpawnInfo(row);
           if (!info) return;
           flatCount++;
           li.setAttribute("data-wsdp-flat", "1");
+          li.setAttribute("data-wsdp-sc", String(exact));
+          if (!info.running) li.setAttribute("data-wsdp-done", info.failed ? "fail" : "done");
+          else li.removeAttribute("data-wsdp-done");
           decorateSpawnGroup(row, [info], li);
           if (info.call && !spawnSeen.has(info.call)) {
             spawnSeen.add(info.call);
@@ -2158,7 +2183,7 @@
         spawnSeen.forEach(function (k) { if (drop-- > 0) spawnSeen.delete(k); });
       }
       if (eng && fresh) burst.slice(-2).forEach(function (b) { eng.spawnFX(b.li, null, { count: b.count }); });
-      return heads.size + flatCount;
+      return groups.size + flatCount;
     }
     var subLast = { tree: -1, convlive: -1 };
     function readSubCount(name) {
