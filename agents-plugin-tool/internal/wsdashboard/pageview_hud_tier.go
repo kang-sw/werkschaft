@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -72,14 +73,65 @@ func hudTierModelsMatch(harness, a, b string, sets ...HarnessTraitSet) bool {
 	return false
 }
 
+func normalizeHUDTierSize(tier string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(tier))
+	if slices.Contains(hudTierSizes, norm) {
+		return norm, true
+	}
+	return "", false
+}
+
+func matchHUDTierBundle(name string, b wsconfig.TierBundle, match func(wsconfig.TierSlot) bool) (string, string, bool) {
+	if b.Slots == nil {
+		if match(wsconfig.TierSlot{Harness: b.Harness, Model: b.Model, Effort: b.Effort}) {
+			return "small", "bundle:" + name, true
+		}
+		return "", "", false
+	}
+	for _, size := range hudTierSizes {
+		if t, ok := b.Slots[size]; ok && match(t) {
+			return size, "bundle:" + name + "/" + size, true
+		}
+	}
+	return "", "", false
+}
+
 func resolveHUDTierRank(harness, model, effort string, cfg hudTierConfig) (string, string) {
-	harness = hudTierHarness(harness, cfg.harnesses)
-	model = strings.TrimSpace(model)
-	effort = hudTierEffort(effort)
+	return resolveHUDNodeTierRank(HUDNode{Harness: harness, Model: model, Effort: effort}, cfg)
+}
+
+func resolveHUDNodeTierRank(n HUDNode, cfg hudTierConfig) (string, string) {
+	bundle := strings.TrimSpace(n.TierBundle)
+	// 1. Direct bundle provenance overrides harness-table reverse lookup.
+	if bundle != "" {
+		if tier, ok := normalizeHUDTierSize(n.TierBundleTier); ok {
+			if b, exists := cfg.routing.Bundles[bundle]; exists && b.Slots == nil {
+				// Single-slot bundles have no size slots; suppress synthetic
+				// spawn ranks (such as "xlarge") and keep the single-slot form.
+				return "small", "bundle:" + bundle
+			}
+			return tier, "bundle:" + bundle + "/" + tier
+		}
+	}
+	harness := hudTierHarness(n.Harness, cfg.harnesses)
+	model := strings.TrimSpace(n.Model)
+	effort := hudTierEffort(n.Effort)
 	if model == "" {
 		return "unknown", ""
 	}
 	sameModel := func(m string) bool { return hudTierModelsMatch(harness, model, m, cfg.harnesses) }
+	match := func(t wsconfig.TierSlot) bool {
+		return (strings.TrimSpace(t.Harness) == "" || hudTierHarness(t.Harness, cfg.harnesses) == harness) && sameModel(t.Model) && hudTierEffort(t.Effort) == effort
+	}
+	// 2. Bundle-scoped reverse lookup when TierBundleTier is absent or unrecognized.
+	if bundle != "" {
+		if b, exists := cfg.routing.Bundles[bundle]; exists {
+			if rank, source, matched := matchHUDTierBundle(bundle, b, match); matched {
+				return rank, source
+			}
+		}
+	}
+	// 3. Fallback: harness default table -> unambiguous model-only -> all bundles.
 	for _, size := range hudTierSizes {
 		t := cfg.tiers[harness][size]
 		if sameModel(t.Model) && effort == hudTierEffort(t.Effort) {
@@ -107,21 +159,9 @@ func resolveHUDTierRank(harness, model, effort string, cfg hudTierConfig) (strin
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	match := func(t wsconfig.TierSlot) bool {
-		return (strings.TrimSpace(t.Harness) == "" || hudTierHarness(t.Harness, cfg.harnesses) == harness) && sameModel(t.Model) && hudTierEffort(t.Effort) == effort
-	}
 	for _, name := range names {
-		b := cfg.routing.Bundles[name]
-		if b.Slots == nil {
-			if match(wsconfig.TierSlot{Harness: b.Harness, Model: b.Model, Effort: b.Effort}) {
-				return "small", "bundle:" + name
-			}
-			continue
-		}
-		for _, size := range hudTierSizes {
-			if t, ok := b.Slots[size]; ok && match(t) {
-				return size, "bundle:" + name + "/" + size
-			}
+		if rank, source, matched := matchHUDTierBundle(name, cfg.routing.Bundles[name], match); matched {
+			return rank, source
 		}
 	}
 	return "unknown", ""
@@ -222,7 +262,7 @@ func (c *hudTierCache) project(nodes []HUDNode, root string, opts wsconfig.Optio
 				nodeRoot = registered
 			}
 		}
-		n.TierRank, n.TierSource = resolveHUDTierRank(n.Harness, n.Model, n.Effort, c.get(nodeRoot, opts, now))
+		n.TierRank, n.TierSource = resolveHUDNodeTierRank(*n, c.get(nodeRoot, opts, now))
 		c.project(n.Children, nodeRoot, opts, now, rootFor)
 	}
 }
