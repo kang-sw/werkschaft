@@ -638,7 +638,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T15:41:08Z"
+        "touched_at": "2026-12-14T15:41:26Z",
+        "impl": {
+          "branch": "impl/develop/zips-bash-navy"
+        }
       }
     },
     "261215-fix-daemon-swap-start-backend-cancel-and-defer": {
