@@ -380,8 +380,8 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		row.Working = true
 	}
 	if metaFound {
-		row.TierBundle = meta.TierBundle
-		row.Badge = resolveTierBadge(row.TierBundle, in.Badges)
+		row.TierBundle, row.TierBundleTier = meta.TierBundle, meta.TierBundleTier
+		row.Badge = resolveTierBadge(row.TierBundle, row.TierBundleTier, row.Harness, in.Badges)
 	}
 	if reg.Hosted && live {
 		if in.AgentMeta != nil {

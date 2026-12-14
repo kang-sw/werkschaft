@@ -8,6 +8,14 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
+type tierBadgeMap map[string]tierBadgeEntry
+
+// A slug can carry a bundle default, slot overrides, or both.
+type tierBadgeEntry struct {
+	wsconfig.TierRoutingBadge
+	Slots map[string]wsconfig.TierRoutingTierBadge
+}
+
 // TierBadge is the render-only badge payload shared by HTML and the HUD JSON.
 // Execution identity remains in Harness even when a bundle supplies the emblem.
 type TierBadge struct {

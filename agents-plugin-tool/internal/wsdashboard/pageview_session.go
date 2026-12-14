@@ -8,7 +8,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -180,7 +179,7 @@ func (e ConvEntry) WhiteboardFallback() string {
 type pageInputs struct {
 	TierBundle     string
 	TierBundleTier string
-	Badges         wsconfig.TierRoutingBadges
+	Badges         tierBadgeMap
 	Session        Session
 	Page           PageContent
 	// Snapshot is the session's live snapshot; nil when it has none.
@@ -294,7 +293,8 @@ func buildSessionView(in pageInputs) SessionView {
 		ProjectName:       filepath.Base(reg.Project),
 		Harness:           reg.Harness,
 		TierBundle:        in.TierBundle,
-		Badge:             resolveTierBadge(in.TierBundle, in.Badges),
+		TierBundleTier:    in.TierBundleTier,
+		Badge:             resolveTierBadge(in.TierBundle, in.TierBundleTier, reg.Harness, in.Badges),
 		Live:              reg.Live(in.Now),
 		Lifecycle:         DeriveSessionLifecycle(reg, in.Session.Hidden, in.Now),
 		ProcessRunning:    harnessRunning(reg, in.Now),
