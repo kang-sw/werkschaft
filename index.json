@@ -551,6 +551,9 @@
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
+    "261215-bug-mailbox-recv-empty-json-array": {
+      "registered_at": "2026-12-14T22:56:23Z"
+    },
     "261215-bug-sweep12-chart-expression-tickcount-and-test-hardening": {
       "registered_at": "2026-12-14T20:30:24Z",
       "lease": {
