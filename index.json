@@ -465,7 +465,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-14T13:33:00Z"
+        "touched_at": "2026-12-14T13:33:40Z",
+        "impl": {
+          "branch": "impl/develop/spree-moody-clone"
+        }
       }
     },
     "261214-feat-custom-bundle-per-tier-badge-precedence": {
