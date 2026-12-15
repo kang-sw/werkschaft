@@ -387,6 +387,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       this.loaded = [];
       this.reloads = [];
       contents.id = windows.length;
+      contents.mainFrame.origin = PIN;
       contents.reloadIgnoringCache = () => this.reloads.push('force');
       contents.reload = () => this.reloads.push('normal');
       contents.setZoomFactor = value => { this.zoom = value; };
@@ -456,7 +457,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     },
   };
   const core = new Set([
-    './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
+    './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
     './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
     './speech-loader.cjs', './window-chrome.cjs',
   ]);
@@ -762,6 +763,114 @@ function crashWindow(window, details = rendererLoss) {
 function incidents(logs, event) {
   return logs.filter(line => line.startsWith('{')).map(line => JSON.parse(line)).filter(row => row.event === event);
 }
+
+function sendBreadcrumb(s, seq, { event = senderEvent(s.contents), message = 'loading', fatal = false } = {}) {
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  s.ipcMain.deliver(DASHBOARD.FRONTEND_BREADCRUMBS, event, {
+    entries: [{ seq, t: s.clock.now(), kind: 'error', message, session: 'demo', tab: 'terminal' }], fatal,
+  });
+}
+
+function crashFiles(s) {
+  const logs = path.join(s.root, 'logs');
+  if (!fs.existsSync(logs)) return [];
+  return fs.readdirSync(logs).filter(file => /^crash-breadcrumbs-\d+\.json$/.test(file))
+    .map(file => JSON.parse(fs.readFileSync(path.join(logs, file), 'utf8')));
+}
+
+test('breadcrumb IPC accepts only the current pinned main frame and both matching document URLs', async ctx => {
+  const s = await startApp(ctx);
+  const { contents, runtime } = s;
+  const frame = contents.mainFrame;
+  const other = 'http://127.0.0.1:39418';
+  const pin = runtime.pin;
+  s.main.openHandler({ url: PIN + '/s/demo' });
+  const reject = (event = senderEvent(contents)) => sendBreadcrumb(s, 1, { event, fatal: true });
+  reject(senderEvent(s.windows[1].webContents));
+  reject(senderEvent(contents, null));
+  reject(senderEvent(contents, { ...frame }));
+  reject(senderEvent(contents, { ...frame, parent: frame }));
+  frame.detached = true;
+  reject();
+  frame.detached = false;
+  frame.origin = other;
+  reject();
+  frame.origin = PIN;
+  frame.url = other + '/';
+  reject();
+  frame.url = PIN + '/';
+  contents.url = other + '/';
+  reject();
+  for (const route of ['/?login=x', '/s/demo?frame=1', '/s/demo/fs/view']) {
+    contents.navigate(PIN + route);
+    reject();
+  }
+  contents.navigate(PIN + '/');
+  runtime.pin = null;
+  reject();
+  runtime.pin = { origin: other, url: other + '/' };
+  reject();
+  runtime.pin = pin;
+  sendBreadcrumb(s, 1, { message: {}, fatal: true });
+  assert.deepEqual(crashFiles(s), []);
+  sendBreadcrumb(s, 1, { fatal: true, message: 'Bearer privateValue' });
+  const rows = crashFiles(s);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].event, 'fatal');
+  assert.equal(rows[0].entries.length, 1);
+  assert.equal(rows[0].entries[0].seq, 1);
+  assert.doesNotMatch(JSON.stringify(rows), /privateValue/);
+});
+
+test('only a committed replacement resets breadcrumb history and admits sequence one again', async ctx => {
+  const s = await startApp(ctx);
+  const url = s.contents.getURL();
+  sendBreadcrumb(s, 1);
+  s.contents.emit('did-start-navigation', { isMainFrame: true, url });
+  s.contents.emit('did-navigate-in-page', {}, url, true);
+  sendBreadcrumb(s, 1, { message: 'replay', fatal: true });
+  assert.deepEqual(crashFiles(s), []);
+  s.main.emit('unresponsive');
+  assert.deepEqual(crashFiles(s)[0].entries.map(e => e.message), ['loading']);
+  s.contents.emit('did-navigate', {}, url);
+  sendBreadcrumb(s, 1, { message: 'replacement', fatal: true });
+  const fatal = crashFiles(s).find(row => row.event === 'fatal');
+  assert.deepEqual(fatal.entries.map(e => e.message), ['replacement']);
+});
+
+test('only the owning view saves each incident with the shared session evidence', async ctx => {
+  const s = await startApp(ctx);
+  const { app, main, contents } = s;
+  sendBreadcrumb(s, 1);
+  main.openHandler({ url: PIN + '/s/demo' });
+  const secondary = s.windows[1];
+  const card = new FakeWebContents('https://user:privateValue@example.test/page?x=privateValue');
+  card.id = 33;
+  for (const owner of [contents, secondary.webContents, card]) app.emit('render-process-gone', {}, owner, rendererLoss);
+  app.emit('child-process-gone', {}, { type: 'GPU', ...rendererLoss });
+  main.emit('responsive');
+  assert.deepEqual(crashFiles(s), []);
+  secondary.emit('unresponsive');
+  secondary.emit('responsive');
+  crashWindow(secondary);
+  s.cardOptions.onRendererIncident(card, { event: 'render-process-gone', view: 'webcard', id: card.id, ...rendererLoss });
+  contents.emit('preload-error', {}, '/preload', new Error('Cookie: sid=privateValue'));
+  crashWindow(main);
+  const rows = crashFiles(s);
+  assert.deepEqual(rows.map(r => [r.view, r.id, r.event, r.url]).sort(), [
+    ['main', contents.id, 'preload-error', PIN + '/'],
+    ['main', contents.id, 'render-process-gone', PIN + '/'],
+    ['secondary', secondary.webContents.id, 'unresponsive', PIN + '/s/demo'],
+    ['secondary', secondary.webContents.id, 'render-process-gone', PIN + '/s/demo'],
+    ['webcard', card.id, 'render-process-gone', 'https://example.test/page'],
+  ].sort());
+  for (const row of rows) {
+    assert.equal(row.entries.length, 1);
+    assert.equal(row.entries[0].session, 'demo');
+    assert.equal(row.entries[0].tab, 'terminal');
+  }
+  assert.doesNotMatch(JSON.stringify([rows, s.logs]), /privateValue/);
+});
 
 function holdRecovery(s) {
   let resolve, reject, calls = 0;

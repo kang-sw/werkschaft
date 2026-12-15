@@ -78,6 +78,17 @@ test('redaction keeps safe reasons and removes embedded credentials, query strin
   ]) assert.doesNotMatch(scrubText(value), /privateValue|[\r\n\u2028]/);
 });
 
+test('crash log redaction covers embedded HTML, screenshot cookies and short Basic credentials', () => {
+  const samples = [
+    '<input type="password" value="privateValue">',
+    '<script>privateValue</script>', '<style>privateValue</style>',
+    'ws_dashboard_screenshot_render=privateValue',
+    'Basic abcdef; trailing',
+    'Basic ajph; trailing', // base64 for j:a
+  ];
+  assert.deepEqual(samples.filter(text => /privateValue|abcdef|ajph/.test(scrubText(text))), []);
+});
+
 test('ordinary diagnostic prose and punctuation survive scrubbing', () => {
   for (const message of [
     'exit code: 1', 'state: failed', 'basic check failed', 'digest mismatch',
