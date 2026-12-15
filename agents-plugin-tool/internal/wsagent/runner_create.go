@@ -288,27 +288,6 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, badRequest("%s", why)
 		}
 	}
-	if spawn != nil {
-		releaseAdmission := r.holdParentAdmission(spawn.Parent)
-		defer releaseAdmission()
-		level, source, err := resolveWorkerPermission(rp.Definition, spawn.PermissionLevel, spawn.PermissionLevel != "", nil)
-		if err != nil {
-			return State{}, err
-		}
-		level = r.legacyDetachedWorkerLevel(spawn.Parent, level, source)
-		if spawn.PermissionLevel != "" && !spawn.delegatedAuthority {
-			current := legacyWorkerPermission(rp.Definition)
-			if current.rank() == 0 {
-				return State{}, badRequest("the worker's current permission level is unresolved")
-			}
-			if err := authorizePermission(current, level, spawn.permissionUser, spawn.PermissionFullAck); err != nil {
-				return State{}, err
-			}
-		}
-		if err := r.admitWorkerLevel(spawn.Parent, level, spawn.delegatedAuthority || source == "legacy-derived"); err != nil {
-			return State{}, err
-		}
-	}
 	if lead != nil && lead.ApprovalStrategy == ApprovalStrategyNativeAuto {
 		if lead.PermissionLevel != PermissionWorkdirWrite {
 			return State{}, badRequest("approval_strategy native_auto requires permission_level workdir-write")
@@ -346,32 +325,11 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		spawn.WebResearchOnly = spawn.WebResearchOnly || spawn.inlinePlaybook.WebResearchOnly
 	}
-	backend := rp.Definition.Backend
-	explicitSlot := lead != nil && lead.AccountSlotID != ""
-	var slotID string
-	var activeRev uint64
-	if wscred.SupportedSlotHarness(backend) {
-		if spawn != nil && spawn.WebResearchOnly {
-			ownerID := ""
-			if spawn.Parent != nil {
-				ownerID = spawn.Parent.ReplyID
-			}
-			slotID, activeRev = r.webResearchAccountSlot(ownerID, backend)
-			if r.strictSlotAdmission(backend) && spawn.webResearchAccountSlotID != "" {
-				slotID = spawn.webResearchAccountSlotID
-			}
-		} else if r.opts.AccountSlots != nil {
-			slotID, activeRev = r.opts.AccountSlots.ActiveSlotState(backend)
-		}
+	slot, releaseAdmission, err := r.holdCreateAdmission(rp.Definition, lead, spawn)
+	if err != nil {
+		return State{}, err
 	}
-	if explicitSlot {
-		slotID = lead.AccountSlotID
-	}
-	if r.strictSlotAdmission(backend) && (explicitSlot || wscred.NormalizeAccountSlotID(slotID) != wscred.DefaultAccountSlotID) {
-		if err := r.slotTargetAuthPreflight(Record{Backend: backend}, slotID); err != nil {
-			return State{}, err
-		}
-	}
+	defer releaseAdmission()
 	releaseDurableCreation := func() {}
 	if r.durableProcess(rp.Definition.Backend) {
 		release, err := r.admitDurableTransition()
@@ -496,8 +454,8 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		}
 		rec.selectPermissionMode(rec.PermissionMode)
 	}
-	rec.AccountSlotID = storedAccountSlotID(slotID)
-	rec.stampAccountSlot(activeRev)
+	rec.AccountSlotID = storedAccountSlotID(slot.id)
+	rec.stampAccountSlot(slot.activeRev)
 	if spawn != nil {
 		spawn.apply(&rec)
 		if rec.RootLeadHarness == "" && rec.Parent != nil {
