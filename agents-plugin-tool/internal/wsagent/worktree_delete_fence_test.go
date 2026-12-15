@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -140,4 +141,88 @@ func TestDeleteIdleWorktreeFenceRollbackAndRevival(t *testing.T) {
 		t.Fatal("reopen did not publish a new live incarnation")
 	}
 	checkDeleteFences(t, r, jobs, c.id, false)
+}
+
+// With no saved incarnation, rollback must rely on prior fence ownership.
+func TestMoveRollbackAfterWorktreeDeleteRetiresSource(t *testing.T) {
+	h, c, deadline := newDeleteLead(t, nil)
+	defer close(deadline)
+	r := h.runner
+	stores := &fakeMigrationStores{}
+	r.opts.SessionMigration = stores
+	jobs := newFakeExecJobs()
+	r.BindExecJobs(jobs)
+	owner, err := r.ExecOwner(c.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	research := newGate(t, func() {})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	delayed := deleteResearchContext{Context: ctx, afterOwner: sync.OnceFunc(research.wait)}
+	var researchErr error
+	joinResearch := startDeleteRaceCall(t, "delayed research returned", func() {
+		_, researchErr = r.RunWebResearch(delayed, nil, WebResearchRequest{Owner: c.id, Prompt: "research"})
+	}, research)
+	research.awaitEntered(t)
+	var dstID string
+	fencesAfterDelete := 0
+	countFences := func() int {
+		n := 0
+		for _, call := range jobs.log() {
+			if call == "fence "+c.id {
+				n++
+			}
+		}
+		return n
+	}
+	stores.onCopyAttachments = func(src, dst string) error {
+		if src != c.id || dst == src {
+			t.Fatal("expected separate migration destination")
+		}
+		dstID = dst
+		finish := startLeadDeletion(t, h)
+		finish(nil)
+		wstestutil.WaitSignal(t, "source deletion loop exited before Move fences", c.done)
+		if _, live := r.liveOwners.Load(c.id); live {
+			t.Fatal("deleted source still owns live ID")
+		}
+		checkDeleteFences(t, r, jobs, c.id, true)
+		fencesAfterDelete = countFences()
+		return nil
+	}
+	_, err = r.ExecuteSessionMigration(ctx, wsdashboard.SessionMigrationRequest{
+		SourceReplyID: c.id, Mode: wsdashboard.MigrationMove, TargetRoot: t.TempDir(),
+	})
+	assertMigrationRefusal(t, "move after committed deletion", err)
+	if dstID == "" || fencesAfterDelete == 0 || countFences() != fencesAfterDelete+1 {
+		t.Fatalf("Move did not acquire its second fence: dst=%q calls=%v", dstID, jobs.log())
+	}
+	stores.mu.Lock()
+	discards := slices.Clone(stores.discardCalls)
+	stores.mu.Unlock()
+	if len(discards) != 1 || discards[0].ReplyID != dstID {
+		t.Fatalf("destination discards=%+v", discards)
+	}
+	if _, err := r.Get(dstID); !errors.Is(err, errUnknown) {
+		t.Fatalf("destination survived rollback: %v", err)
+	}
+	// Forcing acquired=true would unfence here: liveOwners was empty, so
+	// incarnation is nil and rollbackExec's deletionReleased check cannot help.
+	checkDeleteFences(t, r, jobs, c.id, true)
+	if tryDeleteTestLaunch(jobs, owner.ID) {
+		t.Error("delayed hosted admission bypassed deletion fence")
+	}
+	research.release()
+	joinResearch()
+	if researchErr == nil || !strings.Contains(researchErr.Error(), "owner is closing") {
+		t.Errorf("delayed research error=%v, want closing fence refusal", researchErr)
+	}
+	if _, err := r.ExecOwner(c.id); !errors.Is(err, errClosed) {
+		t.Errorf("retired owner lookup=%v", err)
+	}
+	if _, live := r.liveOwners.Load(c.id); live {
+		t.Error("delayed admission revived deleted owner")
+	}
+	checkDeleteFences(t, r, jobs, c.id, true)
 }
