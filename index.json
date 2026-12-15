@@ -506,7 +506,14 @@
       "registered_at": "2026-12-14T22:56:23Z"
     },
     "261215-bug-sweep13-r3-reset-admission-stale-retry-and-filter-test": {
-      "registered_at": "2026-12-15T07:38:28Z"
+      "registered_at": "2026-12-15T07:38:28Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T07:54:01Z"
+      }
     },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
       "registered_at": "2026-12-14T20:51:35Z",
