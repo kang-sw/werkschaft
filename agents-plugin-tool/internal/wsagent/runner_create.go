@@ -350,14 +350,17 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	explicitSlot := lead != nil && lead.AccountSlotID != ""
 	var slotID string
 	var activeRev uint64
-	if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(backend) {
+	if wscred.SupportedSlotHarness(backend) {
 		if spawn != nil && spawn.WebResearchOnly {
 			ownerID := ""
 			if spawn.Parent != nil {
 				ownerID = spawn.Parent.ReplyID
 			}
 			slotID, activeRev = r.webResearchAccountSlot(ownerID, backend)
-		} else {
+			if r.strictSlotAdmission(backend) && spawn.webResearchAccountSlotID != "" {
+				slotID = spawn.webResearchAccountSlotID
+			}
+		} else if r.opts.AccountSlots != nil {
 			slotID, activeRev = r.opts.AccountSlots.ActiveSlotState(backend)
 		}
 	}

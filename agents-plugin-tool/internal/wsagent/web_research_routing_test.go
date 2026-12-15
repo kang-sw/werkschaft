@@ -540,3 +540,74 @@ func TestWebResearchRoutingBundleSlots(t *testing.T) {
 		assertPlaybookSpawn(t, h, caller, "", "small", "a-cloud", "")
 	})
 }
+
+func TestWebResearchDirectPlaybookPinsCheckedSlot(t *testing.T) {
+	for _, scenario := range []string{"named", "default", "lost-auth", "lost-registry"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, caller := webResearchRoutingHarness(t)
+			reg, dir := compactionSlotRegistry(t, BackendClaude)
+			initial, next := "slot-next", wscred.DefaultAccountSlotID
+			if scenario == "default" {
+				initial, next = next, initial
+			}
+			if err := reg.SetActive(BackendClaude, initial); err != nil {
+				t.Fatal(err)
+			}
+			h.runner.Close()
+			useStrictClaudeBackend(&h.config)
+			h.config.AccountSlots = reg
+			h.config.SlotAuthPreflight = nil
+			h.config.ExplicitHome = t.TempDir()
+			h.start()
+			setTierRouting(t, h.config.Config, `{"nodes":{"playbook-web-research":{"small":"claude.small"}}}`)
+			starts := h.backend.startCount()
+			render := func(_ AgentCaller, _ AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
+				if _, err := resolve(WebResearchTierRole + ":small"); err != nil {
+					return AgentPlaybook{}, err
+				}
+				if err := reg.SetActive(BackendClaude, next); err != nil {
+					t.Fatal(err)
+				}
+				switch scenario {
+				case "lost-auth":
+					if err := os.Remove(filepath.Join(dir, ".credentials.json")); err != nil {
+						t.Fatal(err)
+					}
+				case "lost-registry":
+					h.runner.opts.AccountSlots = nil
+				}
+				return AgentPlaybook{Role: "leaf", WebResearchOnly: true,
+					Bind: func(string) string { return PlaybookWebResearchOnlyMarker + "\nResearch." }}, nil
+			}
+			res, err := h.runner.AgentSpawnPlaybook(caller, AgentPlaybookSpawnRequest{
+				Playbook: WebResearchPlaybookStem, Prompt: "research", Authority: "read-only",
+			}, render)
+			if strings.HasPrefix(scenario, "lost-") {
+				if err == nil || h.backend.startCount() != starts {
+					t.Fatalf("lost named credentials redirected: result=%+v err=%v", res, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.backend.waitProc(t, starts).nextSent(t)
+			launch := h.backend.start(starts)
+			wantDir := dir
+			if initial == wscred.DefaultAccountSlotID {
+				wantDir = ""
+			}
+			if launch.AccountSlotID != initial || launch.AccountConfigDir != wantDir {
+				t.Fatalf("launch slot=%q dir=%q, want %q dir=%q", launch.AccountSlotID, launch.AccountConfigDir, initial, wantDir)
+			}
+			rec := h.record(agentID(res.Address))
+			if wscred.NormalizeAccountSlotID(rec.AccountSlotID) != initial {
+				t.Fatalf("checked slot %q became %q", initial, rec.AccountSlotID)
+			}
+			_, rev := reg.ActiveSlotState(BackendClaude)
+			if rec.AccountSlotRev != rev {
+				t.Fatalf("creation revision = %d, want %d", rec.AccountSlotRev, rev)
+			}
+		})
+	}
+}

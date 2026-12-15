@@ -76,6 +76,9 @@ type TurnReport struct {
 // SpawnSpec is a spawned conversation's launch: Runner.Spawn.
 type SpawnSpec struct {
 	WebResearchOnly bool
+	// webResearchAccountSlotID pins the strict route checked during rendering.
+	// Normalized default means inherited CLI-managed authentication.
+	webResearchAccountSlotID string
 	// Profile is a non-lead agent profile; Root anchors mail and config
 	// (absolute). A Pi worker's ws session key is bound to Cwd instead.
 	Profile string
