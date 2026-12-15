@@ -655,7 +655,7 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 	}
 	emptySub := wswake.Mailbox.Subscribe()
 	defer emptySub.Close()
-	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, nil); err != nil {
+	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, nil); err != nil {
 		t.Fatalf("TransferMail empty no-op: %v", err)
 	}
 	revAfterEmpty, err := mbStore.Revisions()
@@ -727,7 +727,7 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 		}
 	}()
 
-	transferErr := stores.TransferMail(ctx, srcReplyID, dstReplyID, claimed)
+	transferErr := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, claimed)
 	close(stopReader)
 	readerWG.Wait()
 	if transferErr != nil {
@@ -978,7 +978,7 @@ func TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead(t *testing.T) {
 	claimed := formatMailBatch(leadMailLabel, leadMailRecvTool, srcKey, []wsmailbox.Envelope{
 		{From: "id:olderone", Content: "claimed-first", SentAt: "2026-12-14T10:58:00Z"},
 	})
-	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, claimed); err != nil {
+	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, claimed); err != nil {
 		t.Fatalf("TransferMail: %v", err)
 	}
 
@@ -1025,7 +1025,7 @@ func TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, nil); err != nil {
+	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, nil); err != nil {
 		t.Fatalf("sweep TransferMail: %v", err)
 	}
 	revAfter, err := mbStore.Revisions()

@@ -974,32 +974,28 @@ func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey 
 	})
 }
 
-// TransferMail atomically moves srcReplyID's pending mail onto the head of
-// dstReplyID's mailbox queue (see LeadMailbox.TransferMail): claimed texts
-// parsed back via parseMailText, then srcReplyID's reply-id queue, then the
-// queues of named inboxes srcReplyID owns, all in one Store().Update
-// transaction, followed by a mailbox wake. Nothing pending is a no-op.
-func (s *SessionMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error {
+// TransferMail moves pending mail with a durable receipt for forward sweeps.
+func (s *SessionMigrationStores) TransferMail(ctx context.Context, opID, srcReplyID, dstReplyID string, claimed []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s.mailbox == nil {
-		return fmt.Errorf("transfer mail: mailbox is not configured")
-	}
-	return s.mailbox.TransferMail(srcReplyID, dstReplyID, claimed)
+	return s.mailbox.TransferMail(opID, srcReplyID, dstReplyID, claimed)
 }
 
-// TransferMail atomically moves srcReplyID's pending mail onto dstReplyID's
-// reply-id queue in a single mailbox store transaction, then wakes the
-// mailbox. The moved mail goes ahead of anything already queued for
-// dstReplyID (mail redirected there once the Move's redirect was recorded is
-// newer), in this order: parsed claimed texts (preserving their order), every
-// envelope still queued for srcReplyID (preserving queue order), then every
-// envelope queued in a named inbox whose presence owner is srcReplyID's
-// session (store path, then name order; each queue's order preserved). Named
-// queues other sessions own are untouched. Moved envelopes lose any
-// collection hold. Nothing pending is a no-op without waking.
-func (m *LeadMailbox) TransferMail(srcReplyID, dstReplyID string, claimed []string) error {
+// ClearMailReceipt releases the replay guard once recovery is complete.
+func (s *SessionMigrationStores) ClearMailReceipt(ctx context.Context, opID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.mailbox == nil || s.mailbox.server == nil {
+		return fmt.Errorf("clear mail receipt: mailbox is not configured")
+	}
+	return s.mailbox.server.mailboxPaths().Store().ClearMigrationReceipt(opID)
+}
+
+// TransferMail parses the source record outside the store lock and wakes
+// the mailbox only after a nonempty transfer commits.
+func (m *LeadMailbox) TransferMail(opID, srcReplyID, dstReplyID string, claimed []string) error {
 	if m == nil || m.server == nil {
 		return fmt.Errorf("transfer mail: mailbox is not configured")
 	}
@@ -1018,49 +1014,8 @@ func (m *LeadMailbox) TransferMail(srcReplyID, dstReplyID string, claimed []stri
 	}
 
 	store := m.server.mailboxPaths().Store()
-	// The named stores the state holds. A named inbox the source owns was
-	// written (its presence registered) long before the Move, so it is listed.
-	_, namedPaths, err := store.QueuePaths()
+	moved, err := store.TransferMigrationMail(opID, srcReplyID, dstReplyID, parsed)
 	if err != nil {
-		return err
-	}
-
-	moved := false
-	if err := store.Update("migrate", func(tx *wsmailbox.Tx) error {
-		moved = false
-		transferred := append([]wsmailbox.Envelope(nil), parsed...)
-		queued, err := tx.ClaimQueue("", srcReplyID, false)
-		if err != nil {
-			return err
-		}
-		transferred = append(transferred, queued...)
-		for _, path := range namedPaths {
-			named, err := tx.Named(path)
-			if err != nil {
-				return err
-			}
-			var owned []string
-			for name, p := range named.Presence {
-				if p.Owner != "" && len(named.Queues[name]) > 0 && wsmailbox.ReplyID(p.Owner) == srcReplyID {
-					owned = append(owned, name)
-				}
-			}
-			sort.Strings(owned)
-			for _, name := range owned {
-				envs, err := tx.ClaimQueue(path, name, false)
-				if err != nil {
-					return err
-				}
-				transferred = append(transferred, envs...)
-			}
-		}
-		if len(transferred) == 0 {
-			return nil
-		}
-		tx.PrependReply(dstReplyID, transferred)
-		moved = true
-		return nil
-	}); err != nil {
 		return err
 	}
 	if moved && m.wake != nil {

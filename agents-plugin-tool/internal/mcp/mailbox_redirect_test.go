@@ -825,7 +825,7 @@ func TestMailboxRedirectResolvedInsideSendTx(t *testing.T) {
 	host.redirects[sourceID] = targetID
 	host.retired[sourceID] = true
 	host.mu.Unlock()
-	if err := (&LeadMailbox{server: s}).TransferMail(sourceID, targetID, nil); err != nil {
+	if err := (&LeadMailbox{server: s}).TransferMail("", sourceID, targetID, nil); err != nil {
 		t.Fatalf("TransferMail: %v", err)
 	}
 

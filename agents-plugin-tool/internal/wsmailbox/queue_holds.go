@@ -94,15 +94,24 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 
 // PrependReply returns claimed mail without restoring its former holds.
 func (tx *Tx) PrependReply(name string, returned []Envelope) {
+	tx.insertReply(name, 0, returned)
+}
+
+// insertReply restores already accepted mail without applying the new-send
+// backlog cap. Shift destination holds with their slots on a private copy.
+func (tx *Tx) insertReply(name string, pos int, returned []Envelope) {
 	slot := queueSlot{name: name}
 	reply := tx.Reply()
 	if holds := tx.holds(slot); len(holds) > 0 {
-		tx.setHolds(slot, append(make([]QueueHold, len(returned)), holds...))
+		next := make([]QueueHold, len(holds)+len(returned))
+		copy(next, holds[:pos])
+		copy(next[pos+len(returned):], holds[pos:])
+		tx.setHolds(slot, next)
 	}
 	if reply.Queues == nil {
 		reply.Queues = make(map[string][]Envelope)
 	}
-	reply.Queues[name] = append(returned, reply.Queues[name]...)
+	reply.Queues[name] = slices.Insert(reply.Queues[name], pos, returned...)
 }
 
 // ClaimQueue takes deliverable entries for automatic consumers and every

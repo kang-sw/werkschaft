@@ -11,7 +11,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
+type fakeMailReceipt struct {
+	src, dst string
+	position int
+}
+
 type fakeTransferCall struct {
+	opID    string
 	src     string
 	dst     string
 	claimed []string
@@ -26,22 +32,23 @@ type fakeMigrationStores struct {
 	lastKeys     []string
 	discardCalls []MigrationSessionRef
 
-	calls               []string
-	boards              map[string]string
-	agendas             map[string]string
-	attachments         map[string][]string
-	mailQueues          map[string][]string
-	transferCalls       []fakeTransferCall
-	copyAgendaErr       error
-	copyWhiteboardErr   error
-	copyAttachmentsErr  error
-	transferMailErr     error
-	discardErr          error
-	onCopyAgenda        func(srcKey, dstKey string) error
-	onCopyWhiteboard    func(src, dst MigrationSessionRef) error
-	onCopyAttachments   func(srcReplyID, dstReplyID string) error
-	onTransferMail      func(srcReplyID, dstReplyID string, claimed []string) error
-	onDiscardDest       func(dst MigrationSessionRef) error
+	calls              []string
+	boards             map[string]string
+	agendas            map[string]string
+	attachments        map[string][]string
+	mailQueues         map[string][]string
+	transferCalls      []fakeTransferCall
+	mailReceipts       map[string]fakeMailReceipt
+	copyAgendaErr      error
+	copyWhiteboardErr  error
+	copyAttachmentsErr error
+	transferMailErr    error
+	discardErr         error
+	onCopyAgenda       func(srcKey, dstKey string) error
+	onCopyWhiteboard   func(src, dst MigrationSessionRef) error
+	onCopyAttachments  func(srcReplyID, dstReplyID string) error
+	onTransferMail     func(srcReplyID, dstReplyID string, claimed []string) error
+	onDiscardDest      func(dst MigrationSessionRef) error
 }
 
 func (f *fakeMigrationStores) recordedCalls() []string {
@@ -152,13 +159,14 @@ func (f *fakeMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey str
 	return nil
 }
 
-func (f *fakeMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error {
+func (f *fakeMigrationStores) TransferMail(ctx context.Context, opID, srcReplyID, dstReplyID string, claimed []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	f.calls = append(f.calls, "TransferMail:"+srcReplyID+"->"+dstReplyID)
 	f.transferCalls = append(f.transferCalls, fakeTransferCall{
+		opID:    opID,
 		src:     srcReplyID,
 		dst:     dstReplyID,
 		claimed: slices.Clone(claimed),
@@ -175,17 +183,41 @@ func (f *fakeMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstR
 		return err
 	}
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	dst := f.mailQueues[dstReplyID]
+	pos := 0
+	if receipt, ok := f.mailReceipts[opID]; ok {
+		if receipt.src != srcReplyID || receipt.dst != dstReplyID {
+			return errors.New("mail receipt mismatch")
+		}
+		claimed = nil
+		pos = min(receipt.position, len(dst))
+	}
+	moved := append(slices.Clone(claimed), f.mailQueues[srcReplyID]...)
+	if len(moved) == 0 {
+		return nil
+	}
 	if f.mailQueues == nil {
 		f.mailQueues = map[string][]string{}
 	}
-	if len(claimed) > 0 {
-		f.mailQueues[dstReplyID] = append(f.mailQueues[dstReplyID], claimed...)
+	f.mailQueues[dstReplyID] = slices.Insert(dst, pos, moved...)
+	delete(f.mailQueues, srcReplyID)
+	if opID != "" {
+		if f.mailReceipts == nil {
+			f.mailReceipts = make(map[string]fakeMailReceipt)
+		}
+		f.mailReceipts[opID] = fakeMailReceipt{srcReplyID, dstReplyID, pos + len(moved)}
 	}
-	if queued := f.mailQueues[srcReplyID]; len(queued) > 0 {
-		f.mailQueues[dstReplyID] = append(f.mailQueues[dstReplyID], queued...)
-		delete(f.mailQueues, srcReplyID)
+	return nil
+}
+
+func (f *fakeMigrationStores) ClearMailReceipt(ctx context.Context, opID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	f.mu.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.mailReceipts, opID)
 	return nil
 }
 

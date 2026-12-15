@@ -146,7 +146,7 @@ func (r *Runner) settleInterruptedMoveSourceAtStart(rec *Record, index map[strin
 	}
 	if m := r.opts.SessionMigration; m != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
-		err := m.TransferMail(ctx, id, target, rec.Mail)
+		err := m.TransferMail(ctx, migrationOperationID(id, target), id, target, rec.Mail)
 		cancel()
 		if err != nil {
 			// The claimed texts stay on the closed record rather than vanish.

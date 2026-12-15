@@ -249,7 +249,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			}
 			mailRestoredToQueue := false
 			if mailTransferred {
-				if err := r.opts.SessionMigration.TransferMail(context.Background(), dstID, sourceID, nil); err != nil {
+				if err := r.opts.SessionMigration.TransferMail(context.Background(), "", dstID, sourceID, nil); err != nil {
 					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback mail transfer: %w", err))
 				} else {
 					mailRestoredToQueue = true
@@ -280,7 +280,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		// stamp retirement flags in the same c.update so close cannot lose or
 		// re-queue claimed mail.
 		claimed = slices.Clone(srcConv.record().Mail)
-		if err := r.opts.SessionMigration.TransferMail(ctx, sourceID, dstID, claimed); err != nil {
+		if err := r.opts.SessionMigration.TransferMail(ctx, migrationOperationID(sourceID, dstID), sourceID, dstID, claimed); err != nil {
 			stepErr = fmt.Errorf("transfer mail: %w", err)
 			rollbackOnActor()
 			return
@@ -363,7 +363,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	// leaving a half-retired source. The sweep uses a detached, bounded context:
 	// a dropped request or route timeout must not skip it.
 	sweepCtx, cancelSweep := context.WithTimeout(context.Background(), migrationSweepTimeout)
-	if err := r.opts.SessionMigration.TransferMail(sweepCtx, sourceID, dstID, nil); err != nil && r.opts.Log != nil {
+	if err := r.opts.SessionMigration.TransferMail(sweepCtx, migrationOperationID(sourceID, dstID), sourceID, dstID, nil); err != nil && r.opts.Log != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: post-close migration mail sweep to %s: %v\n", sourceID, dstID, err)
 	}
 	cancelSweep()
