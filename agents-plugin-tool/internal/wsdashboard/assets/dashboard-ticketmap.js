@@ -1112,7 +1112,7 @@
           if (!mounted || isOpen() || pageHidden() || !dockShown()) return;
           if (!shown) {
             suspend();
-            if (wantOpen) expand();
+            // A selected dock can still be sliding into view. Keep focus pending until it intersects.
             return;
           }
           if (!dockVis) {
