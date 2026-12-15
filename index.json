@@ -717,7 +717,14 @@
       "registered_at": "2026-12-15T05:45:44Z"
     },
     "261215-feat-compaction-summary-default-tier-small": {
-      "registered_at": "2026-12-15T10:31:41Z"
+      "registered_at": "2026-12-15T10:31:41Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T11:10:05Z"
+      }
     },
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
