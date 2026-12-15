@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5f6db0ae8b794a18
 sage-review-completeness-reviewed: 5f6db0ae8b794a18
+completed: 2026-12-15
 ---
 
 # Sweep 13 R2: `rationale-cache-v2.db` Isolation, Terminal Cleanup Coordination, Snapshot Budget, Indexed Window Queries, and Test Portability
