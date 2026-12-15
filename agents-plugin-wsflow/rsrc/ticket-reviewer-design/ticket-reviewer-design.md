@@ -154,9 +154,8 @@ verdict keys (`verdict:`, `sufficiency:`, `ticket_verdicts:`, `coherence:`).
 Once all delegated explorers have returned, emit the complete verdict. If a late
 explorer report or follow-up changes conclusions, apply the same wait, then
 return the entire updated output for the same review in its original
-single-ticket or batch format to supersede the previous report. Keep the
-**Batch review boundary** delta boundary and baseline reversal rules intact on
-any updated batch output.
+single-ticket or batch format to supersede the previous report. For batches,
+preserve the original scope and reversal rules in **Batch review boundary**.
 
 Single ticket:
 

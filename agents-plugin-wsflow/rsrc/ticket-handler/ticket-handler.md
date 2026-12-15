@@ -156,8 +156,8 @@ fallback, or start a native prompt with
      is waiting for delegated children and contains no verdict keys. Wait for
      complete output per the reviewer's format before acting or stamping. Only
      the latest complete result from the same reviewer for the same round and
-     reviewed body counts, keeping **Batch review boundary** delta reversal
-     requirements for baseline passes.
+     reviewed body counts. For baseline passes, apply the delta reversal
+     rules in **Batch design review** below.
    - Fix `autonomous` issues unless a policy decision is needed; queue those and
      every `missing` issue, then return to step 2.
    - After fixes → rerun design review with prior findings, or delta design
