@@ -253,7 +253,7 @@ func TestFullJSONSharedPathGroup(t *testing.T) {
 		t.Fatalf("bad group summary: %d bytes, %v, cursor %q", len(data), got.Omitted, got.NextBefore)
 	}
 	for _, r := range got.Threads[0].Records {
-		if r.Pointer != "first" || r.Text != "shared" || r.Paths == nil || len(r.Paths) != 0 {
+		if r.Pointer != "first" || r.Text != "shared" || r.Paths == nil || len(*r.Paths) != 0 {
 			t.Fatalf("unexpected record after dropping paths: %+v", r)
 		}
 	}

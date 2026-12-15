@@ -368,7 +368,7 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 		t.Fatalf("full thread: total=%d records=%d", ft.TotalRecords, len(ft.Records))
 	}
 	for _, rec := range ft.Records {
-		if len(rec.Paths) != 2 || len(rec.Stems) == 0 || rec.Provenance == nil {
+		if rec.Paths == nil || len(*rec.Paths) != 2 || rec.Stems == nil || len(*rec.Stems) == 0 || rec.Provenance == nil {
 			t.Fatalf("full record fields: %+v", rec)
 		}
 	}

@@ -241,31 +241,23 @@ type jsonRecord struct {
 	Subject    *string                  `json:"subject"`
 	// Paths, Stems, and Provenance are full-detail only; compact JSON keeps
 	// OtherStems (the record's stems are the thread stem plus these).
-	Paths      []string `json:"paths,omitempty"`
-	Stems      []string `json:"stems,omitempty"`
-	OtherStems []string `json:"other_stems,omitempty"`
-	Score      float64  `json:"score"`
-	full       bool
+	// Paths and Stems are pointers so compact leaves them nil (omitted) while
+	// full detail always emits an iterable array, even when empty. Do not
+	// replace this with a MarshalJSON method: toolgen degrades types with
+	// custom marshalers to `unknown` in the generated ReturnShape.
+	Paths      *[]string `json:"paths,omitempty"`
+	Stems      *[]string `json:"stems,omitempty"`
+	OtherStems []string  `json:"other_stems,omitempty"`
+	Score      float64   `json:"score"`
 }
 
-// MarshalJSON keeps the record arrays optional in the shared schema while
-// restoring iterable empty arrays for full-detail callers.
-func (r jsonRecord) MarshalJSON() ([]byte, error) {
-	type wire jsonRecord
-	if !r.full {
-		return json.Marshal(wire(r))
+// presentArray returns a pointer to s, normalizing nil to an empty slice so
+// omitempty keeps the field on the wire.
+func presentArray(s []string) *[]string {
+	if s == nil {
+		s = []string{}
 	}
-	if r.Paths == nil {
-		r.Paths = []string{}
-	}
-	if r.Stems == nil {
-		r.Stems = []string{}
-	}
-	return json.Marshal(struct {
-		wire
-		Paths []string `json:"paths"`
-		Stems []string `json:"stems"`
-	}{wire(r), r.Paths, r.Stems})
+	return &s
 }
 
 type jsonSite struct {
@@ -344,9 +336,8 @@ func (v *view) jsonRecord(rec Record) jsonRecord {
 		Score:      rec.Score,
 	}
 	if v.full {
-		jr.full = true
-		jr.Paths = rec.Paths
-		jr.Stems = rec.Stems
+		jr.Paths = presentArray(rec.Paths)
+		jr.Stems = presentArray(rec.Stems)
 		if rec.Kind == "commit" {
 			jr.Provenance = rec.Provenance
 		}
