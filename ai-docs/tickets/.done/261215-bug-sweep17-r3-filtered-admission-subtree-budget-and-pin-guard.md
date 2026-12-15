@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9130a140773c9b29
 sage-review-completeness-reviewed: 9130a140773c9b29
+completed: 2026-12-15
 ---
 # Fix Sweep 17 R3 Filtered History Ownership, 500-Topic Admission Count Bound, Subtree Growth Recovery, Docked Pin Requeue, and Rolling Recount Guard
 
