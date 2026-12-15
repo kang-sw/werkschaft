@@ -29,6 +29,7 @@ A named ticket wins; else run **Bundled launch** `ticket-selector`, authority: "
 - **`done` + `next: merge`:** release any checkout, then call `{{.McpNamespace}}/git.merge` (auto on `merge_confirm: skip`, else on approval); in serial mode, sequence merges after any active immediate sweep. Follow `### Git` on watermark diagnostics or any non-`merged` status (send conflicts to Delegate), and ask to close the parent epic if its last open child landed.
 - **`done` + `next: keep-branch`:** keep `impl` and `HEAD`; merge mid-ticket only for a dependency via the same gate.
 - **`ask-user`:** answer with source if settled; else ask the user and resume or merge under the same gates.
+- **`review-scope`:** Decide `skip`, `lite`, or `full` yourself from context and `diff --stat` without asking the user, and resume the worker (bias `full` on any risk, contract, or ambiguity; `skip` only for verified trivial/doc edits).
 - **`blocked` + `next: retry`:** retry **once total per run** with the retry playbook on the same branch and `retry_context:`; a second retry or failed `xlarge` goes to the user.
 - **`blocked` + `next: revise`:** run Ticket `revise` in the **worker's worktree at tier +1 (clamped at `xlarge`)** with `proposed_resolution:` verbatim, worker tier, and branch; resume on `done`, else escalate.
 - **`blocked` + `next: vouch`:** judge from context or a bounded explore whether the branch belongs to this ticket; if so, resume with `vouch: policy.branch.identity_vouch {branch: <branch>, ticket_stem: <stem>}` matching both, else leave stopped.

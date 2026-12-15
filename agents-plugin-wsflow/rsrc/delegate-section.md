@@ -24,3 +24,4 @@ State outcome, input paths, authorized actions, settled constraints, verificatio
 - Send follow-ups to the same executor via `{{.McpNamespace}}/mailbox.send`; start a fresh agent for a new assignment or independent judgment.
 - Preserve label, handle, purpose, state, last result, and next instruction across compaction; if lost, start an explicit replacement.
 - On `delegate-report`: read the child's mailed report for the structured fields (followed in the same wake by its one-line turn report; fall back to the final output when no mail came). For `done`, check against the assignment and send corrections to the same agent; for `blocked` or `ask-user`, relay `tell_user` and `ask` and return the answer to the same agent. Move broader scope into a ticket carrying the brief rather than widening the task.
+- On `review-scope`, decide `skip`, `lite`, or `full` yourself (bias `full` on risk/ambiguity; `skip` only for verified trivial edits) and reply to the same agent.

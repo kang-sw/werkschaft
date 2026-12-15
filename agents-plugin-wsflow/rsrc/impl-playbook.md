@@ -49,3 +49,36 @@
 - Record non-obvious invariants, ordering constraints, or cross-module
   contracts in commit `## AI Context`, and note any misleading documentation
   you discovered in your completion report.
+
+## Review
+
+- **Verify before fixing:** Check each Critical/Important finding against the
+  code and stated contract first. Fix valid in-envelope findings; decline
+  factually false premises untouched under `unresolved:` with `file:line`
+  evidence (never `[won't fix]`), and pass declined items to Round 2 (with
+  `Accepted dispositions` as the sole deferral authority for any lead-accepted
+  deferrals) so Round 2 verifies rather than re-opens them.
+- **Envelope boundary:** Fix findings clearly warranted by the stated spec or
+  surrounding codebase's resilience bar. When a technically valid finding raises
+  "should this product handle this load or edge case?" beyond what surrounding
+  code clearly settles, escalate it to the lead with surrounding-code context
+  and apply or defer per the lead's answer (record lead-accepted deferrals under
+  `unresolved:` and supply them to reviewers solely through
+  `Accepted dispositions`).
+- **Review-scope query:** Explicit task or route scope overrides take precedence
+  without querying (even under `lite` or `off`). Otherwise, when `review_phase`
+  is `full` (automatic `full` with no pinned override), after edits and
+  verification pass, send the lead a compact `review-scope` message (summary,
+  `branch`, `<base>..<head>`, `diff --stat`, verification,
+  `proposed: skip|lite|full` + 1-line reason; never ask the user) and pause for
+  its reply — execute only the selected option (selecting `skip` or `lite`
+  replaces full dispatch and its two-round policy). Under builtin `lite`, run
+  one-pass `lite` directly without querying or escalating to `full`; under
+  unoverridden `off`, skip review:
+  - `skip`: no reviewers; log `review skipped by lead (<reason>)` under
+    `omitted:`.
+  - `lite`: one-pass `code-review-lite` (+ `code-review-performance:medium` on
+    runtime/asset diffs), no re-review.
+  - `full`: `code-review-correctness:large`, `code-review-fit:large`,
+    `code-review-test:large`, `code-review-performance:large` in parallel (up to
+    two rounds).

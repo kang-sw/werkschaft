@@ -72,11 +72,34 @@ remain.
 
 ## Review dispatch
 
-Only when the assignment requires independent review (otherwise skip):
-- **Lite:** `code-review-lite`, plus `code-review-performance:medium` in parallel
-  for runtime code/assets (skip performance for docs, tickets, locales, or notes only).
+Only when the assignment requires independent review (otherwise skip). Honor
+explicit assignment review scope first without querying (even under `lite` or
+`off`); otherwise read effective project `review_phase` via `config.get` (unset
+means builtin `lite`). This lookup does not require `route.resolve_implement` or
+a lead scope query under `lite`. If scope is not pinned and `review_phase` is
+`full`, after verification passes send the lead a compact `review-scope` message
+(summary, `<base>..<head>`, `diff --stat`, verification,
+`proposed: skip|lite|full` + reason; never ask the user) and pause for its reply
+— execute only the selected option (selecting `skip` or `lite` replaces full
+dispatch and its two-round policy). Under builtin `lite`, run one-pass `lite`
+directly without querying or escalating to `full`; under unoverridden `off`,
+skip review:
+- **Skip:** no reviewers; record `review skipped by lead (<reason>)` under
+  `omitted:`.
+- **Lite:** one-pass `code-review-lite` (no re-review), plus
+  `code-review-performance:medium` in parallel for runtime code/assets (skip
+  performance for docs, tickets, locales, or notes only).
 - **Full:** `code-review-correctness:large`, `code-review-fit:large`,
-  `code-review-test:large`, and `code-review-performance:large` in parallel.
+  `code-review-test:large`, and `code-review-performance:large` in parallel (up
+  to two rounds).
+- **Envelope boundary:** Verify Critical/Important findings against the code and
+  stated contract first. Fix valid in-envelope findings; decline factually false
+  premises untouched under `unresolved:` with `file:line` evidence (never
+  `[won't fix]`), passing declined items to Round 2 alongside
+  `Accepted dispositions` as the sole deferral authority for any lead-accepted
+  deferrals; escalate spec/surrounding-code resilience boundary calls to the
+  lead with surrounding-code context instead of speculating or silently widening
+  scope.
 - If a reviewer's tier exceeds your own, or `agent.spawn*` refuses a higher
   tier, clamp its `:<size>` to your own tier and record the downgrade under
   `omitted:`.
