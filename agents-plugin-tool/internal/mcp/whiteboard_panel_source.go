@@ -13,7 +13,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsstate"
-	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 type panelSourceCandidate struct {
@@ -27,8 +26,8 @@ var boardChartOpening = regexp.MustCompile(`(?i)<v:chart\b(?:[^>"']|"[^"]*"|'[^'
 var boardSourceMention = regexp.MustCompile(`(?i)src`)
 var boardSourceAttribute = regexp.MustCompile(`(?i)\b(?:data-)?src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 
-func (s *Server) boardSourcesNeedPool(commands, root string) bool {
-	for _, src := range wswhiteboard.PanelSources(commands) {
+func (s *Server) boardSourcesNeedPool(commands, root string, panels []string) bool {
+	for _, src := range panels {
 		if filepath.IsAbs(src) && !pathUnder(root, filepath.Clean(src)) {
 			return true
 		}
@@ -120,8 +119,8 @@ func (s *Server) panelSourceResolver(key, root string) func(string) (string, str
 }
 
 // The returned fallback is called only by Apply with the session-store mutex
-// held. Config and dirs are captured before mutation; Git discovery is deferred until an external
-// chart source is actually requested and cached for this batch.
+// held. Capture config and dirs before mutation. Discover and cache worktrees
+// for this batch only when a chart actually requests an external source.
 func (s *Server) lazyPanelSourceResolver(key, root string) func(string) (string, string, func(), error) {
 	key = strings.TrimSpace(key)
 	resolver := s.sessionResolver(key, builtinConfigDefaults())

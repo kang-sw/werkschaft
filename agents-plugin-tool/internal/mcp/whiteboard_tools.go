@@ -208,10 +208,11 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			if sublead != nil {
 				sourceKey = sublead.callerKey
 			}
-			if s.boardSourcesNeedPool(commands, rec.Root) {
+			panels := wswhiteboard.PanelSources(commands)
+			if s.boardSourcesNeedPool(commands, rec.Root, panels) {
 				sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
 				chartResolver = sourceResolver
-			} else if len(wswhiteboard.PanelSources(commands)) > 0 {
+			} else if len(panels) > 0 {
 				chartResolver = s.lazyPanelSourceResolver(sourceKey, rec.Root)
 			}
 		}
