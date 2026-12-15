@@ -1,80 +1,90 @@
 package wsagent
 
 import (
-	"strings"
-	"sync/atomic"
-	"testing"
-
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"testing"
+	"time"
 )
 
 func TestParkRaceReportDeliver(t *testing.T) {
-	for _, point := range []string{"reportChild", "reportParent"} {
+	for _, point := range []string{"child", "parent"} {
 		t.Run(point, func(t *testing.T) {
-			var calls atomic.Int32
+			mail := &fakeMail{}
 			var parent *conv
-			text := "fresh report after parking"
-			report := PendingReport{ID: "park-race-ready", Result: TurnResult{Status: TurnDone, Message: text}}
-			h, first := siblingParkFixture(t, func(p string, c *conv) {
-				if p != point {
-					return
+			var target, sender string
+			posts := 0
+			replace := func(stale *conv) *conv {
+				waitParkEligible(t, stale)
+				if !tryParkOnLoop(t, stale) {
+					t.Fatal("park refused")
 				}
-				n := calls.Add(1)
-				if n != 1 {
-					if point == "reportParent" {
-						c.do(func() { c.replaying = true })
+				fresh := stale.r.unpark(stale.id)
+				if fresh == nil || fresh == stale {
+					t.Fatal("loop was not replaced")
+				}
+				if stale.do(func() { t.Error("stale loop accepted submission") }) {
+					t.Fatal("stale loop accepted work")
+				}
+				return fresh
+			}
+			h, _ := agentHarness(t, func(o *Options) {
+				o.ParkIdleChildren = true
+				o.Now = time.Now
+				o.heartbeat = time.Hour
+				o.Mail = mail
+				o.ChildMail = func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+					if recipient != target {
+						return nil
 					}
-					return
-				}
-				if point == "reportChild" {
-					// A concurrent claim drains the old pending report before parking.
-					// The retry must read the replacement's fresh pending report.
-					c.do(func() { c.update(func(r *Record) { r.PendingReports = nil }) })
-				}
-				waitParkEligible(t, c)
-				if !tryParkOnLoop(t, c) {
-					t.Fatal("report boundary did not park")
-				}
-				if point == "reportChild" {
-					replacement := c.r.unpark(c.id)
-					if replacement == nil {
-						t.Fatal("child did not rehydrate")
+					posts++
+					if hold != nil || env.ReplyTo != wsmailbox.ReplyIDPrefix+sender || env.From != "" {
+						t.Fatalf("unexpected envelope: %+v", env)
 					}
-					replacement.do(func() { replacement.update(func(r *Record) { r.PendingReports = []PendingReport{report} }) })
+					// Park after preparing the envelope, before mailbox handoff.
+					if point == "parent" {
+						parent = replace(parent)
+						parent.do(func() { parent.replaying = true })
+					}
+					mail.deliverFrom(parent.record().WSKey, sender, env.Content)
+					return nil
 				}
 			})
-			parent = first
-			id, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "independent work", Tier: "small", Authority: "read-only"})
-			proc.reply("done")
-			wstestutil.Wait(t, "independent turn settled", func() (bool, string) { r := h.record(id); return r.LastTurn != nil && !r.TurnOpen, "turn open" })
-			h.asleep(id)
-			child := h.runner.conv(id)
-			waitParkEligible(t, child)
-			if point == "reportChild" {
+			settled := func(prompt string) *conv {
+				id, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: prompt, Tier: "small", Authority: "read-only"})
+				proc.reply("old report")
+				wstestutil.Wait(t, "turn settled", func() (bool, string) { r := h.record(id); return r.LastTurn != nil && !r.TurnOpen, "turn open" })
+				h.asleep(id)
+				c := h.runner.conv(id)
+				waitParkEligible(t, c)
+				return c
+			}
+			parent = settled("parent work")
+			child := settled("independent child work")
+			target, sender = parent.id, child.id
+			// Relate independent sessions only in the record: an open-child
+			// index would correctly prevent the parent from parking.
+			child.do(func() {
+				child.update(func(r *Record) { r.Parent = &ParentRef{Kind: ParentConversation, ReplyID: parent.id} })
+			})
+			if point == "child" {
+				child = replace(child)
 				parent.do(func() { parent.replaying = true })
 			}
-			// Use independent waiting sessions and relate only the record. A normal
-			// resident open-child index would correctly prevent parent parking, hiding
-			// the lookup-to-do seam this focused fixture needs to exercise.
-			child.do(func() {
-				child.update(func(r *Record) {
-					r.Parent = &ParentRef{Kind: ParentConversation, ReplyID: parent.id}
-					r.PendingReports = []PendingReport{{ID: "old-ready", Result: TurnResult{Status: TurnDone, Message: "old report"}}}
-					if point == "reportParent" {
-						r.PendingReports = []PendingReport{report}
-					}
-				})
-			})
-			h.runner.deliver(id)
-			if calls.Load() != 2 {
-				t.Fatalf("attempts=%d, want 2", calls.Load())
+			const text = "fresh mail after parking"
+			child.do(func() { child.update(func(r *Record) { r.Label = text }) })
+			fresh := child.record()
+			if err := h.runner.postChildMail(fresh, *fresh.Parent, fresh.Label); err != nil {
+				t.Fatal(err)
 			}
-			if r := h.record(id); len(r.PendingReports) != 0 {
-				t.Fatalf("pending reports=%+v", r.PendingReports)
+			wstestutil.Wait(t, "replacement claimed mail", func() (bool, string) { return len(h.record(parent.id).Mail) == 1, "mail not claimed" })
+			// A second claim is a causal barrier against duplicate delivery.
+			if !parent.do(func() { parent.mailChanged() }) {
+				t.Fatal("replacement unavailable")
 			}
 			r := h.record(parent.id)
-			if strings.Count(strings.Join(r.Reports, "\n"), text) != 1 {
-				t.Fatalf("parent reports=%q", r.Reports)
+			if posts != 1 || len(r.Mail) != 1 || r.Mail[0] != "(child) "+text || len(mail.waiting(r.WSKey)) != 0 {
+				t.Fatalf("posts=%d mail=%q mailbox=%q", posts, r.Mail, mail.waiting(r.WSKey))
 			}
 		})
 	}
