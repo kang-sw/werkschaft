@@ -722,7 +722,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T10:33:24Z"
+        "touched_at": "2026-12-15T10:34:45Z",
+        "impl": {
+          "branch": "impl/develop/sadly-cloud-prior"
+        }
       }
     },
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
