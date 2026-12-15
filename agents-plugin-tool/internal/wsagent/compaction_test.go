@@ -733,11 +733,13 @@ func TestCompactionLateAdvisoryPrecedesMailboxWake(t *testing.T) {
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	h.idle(id)
 	c := h.runner.conv(id)
+	var got []string
 	c.do(func() {
 		h.mail.deliver(c.rec.WSKey, "mail that was already waiting")
 		c.handle(compactionUsage(72000))
+		// Snapshot issuance before queued genuine mail can steer the advisory.
+		got = h.userInputs(holder)
 	})
-	got := h.userInputs(holder)
 	if len(got) != 2 || !strings.HasPrefix(got[1], "Context usage is 72000 tokens") || strings.Contains(got[1], "mail that was already waiting") {
 		t.Fatalf("advisory turn = %q", got)
 	}
