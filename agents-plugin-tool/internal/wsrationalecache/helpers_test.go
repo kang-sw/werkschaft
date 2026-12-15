@@ -10,11 +10,13 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // newTestManager returns a Manager whose cache lives under a fresh temp
@@ -43,7 +45,13 @@ func initRepo(t *testing.T) string {
 
 func runGit(t *testing.T, root string, env []string, args ...string) string {
 	t.Helper()
+	return runGitInput(t, root, env, nil, args...)
+}
+
+func runGitInput(t *testing.T, root string, env []string, stdin io.Reader, args ...string) string {
+	t.Helper()
 	cmd := exec.Command("git", args...)
+	cmd.Stdin = stdin
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), env...)
 	var stderr bytes.Buffer
@@ -73,7 +81,8 @@ func commitAt(t *testing.T, root, author, committer string, files map[string]str
 		}
 	}
 	runGit(t, root, nil, "add", "-A")
-	runGit(t, root, dateEnv(author, committer), "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-m", message)
+	// Large size-valve fixtures exceed both Windows and Linux argv limits.
+	runGitInput(t, root, dateEnv(author, committer), strings.NewReader(message), "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-F", "-")
 	return runGit(t, root, nil, "rev-parse", "HEAD")
 }
 
@@ -225,4 +234,67 @@ func tipCount(t *testing.T, m *Manager, dir string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// The foreground resolves HEAD once. Hold lazy prepare at its own resolution,
+// before even the complete-tip fast path can inspect or change the cache.
+type lazyGateRunner struct {
+	countingRunner
+	resolves atomic.Int32
+	g        *gate
+	err      error // injected before releasing g
+}
+
+func (r *lazyGateRunner) StreamGit(ctx context.Context, root string, consume func(io.Reader) error, args ...string) error {
+	if len(args) > 0 && args[0] == "rev-parse" && r.resolves.Add(1) == 2 {
+		if err := r.g.wait(ctx); err != nil {
+			return err
+		}
+		if r.err != nil {
+			return r.err
+		}
+	}
+	return r.countingRunner.StreamGit(ctx, root, consume, args...)
+}
+
+func waitLazyIdle(t *testing.T, m *Manager) {
+	t.Helper()
+	wstestutil.Wait(t, "lazy maintenance finished", func() (bool, string) {
+		return !m.backfillRunning(), "manager backfill slot occupied"
+	})
+}
+
+// requireLazyQuery proves the reply is independent of maintenance. A zero
+// want means the caller must get an empty set and fall back to Git.
+func requireLazyQuery(t *testing.T, ctx context.Context, m *Manager, root string, q wsrationale.CommitQuery, want wsrationale.CommitSet, held func(*lazyGateRunner)) *lazyGateRunner {
+	t.Helper()
+	r := &lazyGateRunner{g: newGate()}
+	var got wsrationale.CommitSet
+	var ok bool
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		got, ok, err = m.Source(r).Commits(ctx, root, q)
+	}()
+	defer func() {
+		r.g.release()
+		wstestutil.WaitSignal(t, "join foreground query", done)
+	}()
+	wstestutil.WaitSignal(t, "foreground reply before lazy maintenance release", done)
+	if err != nil || ok != (want.Commits != nil) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Commits(%+v) returned OIDs=%v truncatedAt=%d ok=%v err=%v, expected served=%v", q, hashes(got.Commits), got.TruncatedAt, ok, err, want.Commits != nil)
+	}
+	// Admission is synchronous. A missing trigger should fail immediately.
+	if !m.backfillRunning() {
+		t.Fatalf("Commits(%+v) returned without scheduling lazy maintenance", q)
+	}
+	wstestutil.WaitSignal(t, "lazy prepare reached second rev-parse", r.g.entered)
+	held(r)
+	r.g.release()
+	waitLazyIdle(t, m)
+	if n := r.resolves.Load(); n != 2 {
+		t.Fatalf("HEAD resolutions=%d, want one query and one lazy check", n)
+	}
+	return r
 }

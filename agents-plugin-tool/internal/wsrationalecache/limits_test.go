@@ -1,16 +1,16 @@
 package wsrationalecache
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -41,15 +41,9 @@ func limitEmpty(t *testing.T, st *store, cap int64) {
 	}
 }
 
-// An oversized commit body must never travel through argv.
-func commitOversizedBody(t *testing.T, ctx context.Context, root string) {
+func commitOversizedBody(t *testing.T, root string) {
 	t.Helper()
-	cmd := exec.CommandContext(ctx, "git", "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-F", "-")
-	cmd.Dir = root
-	cmd.Stdin = strings.NewReader("large commit\n\n" + strings.Repeat("x", 256<<10))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("commit oversized body: %v\n%s", err, out)
-	}
+	commitOn(t, root, "2026-09-04", nil, "large commit\n\n"+strings.Repeat("x", 256<<10))
 }
 
 // Run the competing write after the foreground reader reaches its Git
@@ -64,7 +58,10 @@ func requireRefusalAcrossGate(t *testing.T, ctx context.Context, src wsrationale
 		defer close(done)
 		set, ok, err = src.Commits(ctx, root, q)
 	}()
-	defer g.release()
+	defer func() {
+		g.release()
+		wstestutil.WaitSignal(t, "join foreground query", done)
+	}()
 	wstestutil.WaitSignal(t, "foreground Git barrier", g.entered)
 	write()
 	g.release()
@@ -80,7 +77,7 @@ func TestTerminalResetDuringInlineFetch(t *testing.T) {
 			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			root := makeRepo(t, 1)
-			commitOversizedBody(t, ctx, root)
+			commitOversizedBody(t, root)
 			// Two missing OIDs exercise either a streamed flush or only
 			// the final partial flush after git log returns.
 			m := newTestManager(t, "", Options{ChunkSize: chunk, MaxDBBytes: 128 << 10})
@@ -126,7 +123,7 @@ func TestLoadSnapshotLimitAcrossWorktrees(t *testing.T) {
 			a := makeRepo(t, 3)
 			b := filepath.Join(t.TempDir(), "other")
 			runGit(t, a, nil, "worktree", "add", "--detach", b, "HEAD~1")
-			commitOversizedBody(t, ctx, b)
+			commitOversizedBody(t, b)
 			m := newTestManager(t, "", Options{MaxDBBytes: 128 << 10})
 			writer := newTestManager(t, m.opts.State.CacheHome, Options{})
 			st, dir := limitStore(t, m, a)
@@ -336,30 +333,54 @@ func TestLoadLimitsBoundaryScan(t *testing.T) {
 	}
 }
 
+// Use real Git paths shared by many commits. Each path costs one dictionary
+// entry on disk but a decoded reference for every commit that touched it.
+// Fast-import avoids thousands of filesystem writes on Windows.
+func payloadRepo(t *testing.T, ctx context.Context) (root string, m *Manager, st *store, dir string, want []wsrationale.Commit) {
+	t.Helper()
+	const commits, paths = 48, 768
+	root = initRepo(t)
+	var stream strings.Builder
+	base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC).Unix()
+	for i := 0; i < commits; i++ {
+		ts := base + int64(i)
+		if i == commits-1 {
+			ts += 9 * 86400 // a later date can select HEAD alone
+		}
+		fmt.Fprintf(&stream, "blob\nmark :%d\ndata 2\n%02d\n", i+1, i)
+		msg := fmt.Sprintf("shared paths %d\n\n## AI Context\n- cache decision %d\n", i, i)
+		fmt.Fprintf(&stream, "commit refs/heads/main\ncommitter T <t@example.com> %d +0000\ndata %d\n%s", ts, len(msg), msg)
+		for j := 0; j < paths; j++ {
+			fmt.Fprintf(&stream, "M 644 :%d f%d\n", i+1, j)
+		}
+	}
+	runGitInput(t, root, nil, strings.NewReader(stream.String()), "fast-import", "--quiet")
+	want = expectedCommits(t, root)
+	if len(want) != commits {
+		t.Fatalf("imported %d commits, want %d", len(want), commits)
+	}
+	m = newTestManager(t, "", Options{TrimBatch: 2})
+	mustServe(t, m.Source(nil), root, wsrationale.CommitQuery{}, want)
+	st, dir = limitStore(t, m, root)
+	live, _, err := st.pageBytes(ctx)
+	// A repaired row can occupy a fresh SQLite page even when the number
+	// of commits stays fixed. Keep that growth below the page threshold.
+	m.opts.MaxDBBytes = live + 32<<10
+	if err != nil || live <= 1 || m.opts.MaxDBBytes >= (commits-2)*paths*8 {
+		t.Fatalf("expected live pages below decoded path bytes, live=%d err=%v", live, err)
+	}
+	return root, m, st, dir, want
+}
+
 func TestLoadLimitsPayloadBytes(t *testing.T) {
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	root := makeRepo(t, 4)
-	m := newTestManager(t, "", Options{})
-	if err := m.Warm(ctx, nil, root); err != nil {
-		t.Fatal(err)
-	}
-	st, dir := limitStore(t, m, root)
-	order := hashes(expectedCommits(t, root))
-	state := headState{store: st, fp: noShallow, order: order, pos: orderIndex(order)}
-	// Repeated references fit compactly on disk but cost eight bytes each
-	// when decoded. Use the fixture's actual path ID.
-	const references = 16 << 10
-	var ids []byte
-	if err := st.db.QueryRowContext(ctx, "SELECT path_ids FROM commits WHERE oid = ?", order[0]).Scan(&ids); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET path_ids = ?", bytes.Repeat(ids, references)); err != nil {
-		t.Fatal(err)
-	}
+	_, m, st, dir, want := payloadRepo(t, ctx)
+	order := hashes(want)
+	state := headState{store: st, head: order[0], fp: noShallow, order: order, pos: orderIndex(order)}
 	live, _, err := st.pageBytes(ctx)
-	if err != nil || len(ids) == 0 || live <= 1 || live >= int64(len(order))*references*8 {
-		t.Fatalf("expected live pages below decoded path bytes, live=%d err=%v", live, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, limit := range []struct {
 		maxBytes int64
@@ -371,6 +392,7 @@ func TestLoadLimitsPayloadBytes(t *testing.T) {
 		state.maxDBBytes = limit.maxBytes
 		for _, truncatedAt := range []int{0, len(order)} {
 			state.truncatedAt = truncatedAt
+			state.complete = truncatedAt == 0
 			for _, filter := range []bool{false, true} {
 				out, ok, err := st.load(ctx, state, filter, 0)
 				if !errors.Is(err, limit.want) || ok || out != nil {
@@ -382,6 +404,289 @@ func TestLoadLimitsPayloadBytes(t *testing.T) {
 	if m.oversized(dir) || m.wasReset(dir) {
 		t.Fatal("load recorded maintenance memo")
 	}
+}
+
+func requireChecked(t *testing.T, m *Manager, key refusalKey, want bool) {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.checkedRefusals.get(key); ok != want {
+		t.Fatalf("checked refusal %+v=%v, want %v", key, ok, want)
+	}
+}
+
+// Admission takes the slot synchronously. After it drains, every started
+// lazy check would have resolved HEAD again, even if it finished very fast.
+func requireRefusalWithoutJob(t *testing.T, ctx context.Context, m *Manager, root string, q wsrationale.CommitQuery) {
+	t.Helper()
+	r := &countingRunner{}
+	got, ok, err := m.Source(r).Commits(ctx, root, q)
+	if err != nil || ok || got.Commits != nil || got.TruncatedAt != 0 {
+		t.Fatalf("Commits(%+v): rows=%d truncatedAt=%d ok=%v err=%v", q, len(got.Commits), got.TruncatedAt, ok, err)
+	}
+	waitLazyIdle(t, m)
+	if len(r.calls) != 2 || r.calls[0][0] != "rev-parse" || r.calls[1][0] != "rev-list" {
+		t.Fatalf("expected only a foreground cache read, got %v", r.calls)
+	}
+}
+
+func TestLoadLimitsLazyRefusal(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root, m, st, dir, want := payloadRepo(t, ctx)
+	head := want[0].Hash
+	requireTip := func() {
+		t.Helper()
+		if complete, err := st.tipComplete(ctx, head, noShallow); err != nil || !complete {
+			t.Fatalf("lost complete tip for %s: complete=%v err=%v", head, complete, err)
+		}
+		if m.wasReset(dir) || m.oversized(dir) {
+			t.Fatal("decoded refusal triggered clone-wide size valve")
+		}
+	}
+	requireTip()
+	q := wsrationale.CommitQuery{}
+	full := m.refusalKey(dir, head, q.Since)
+	requireRefusalWithoutJob(t, ctx, m, root, q)
+	requireChecked(t, m, full, false)
+	m.EnableLazyBackfill()
+	func() {
+		if !m.claim() {
+			t.Fatal("expected idle slot")
+		}
+		defer m.unclaim()
+		if set, ok, err := m.Source(nil).Commits(ctx, root, q); err != nil || ok || set.Commits != nil || set.TruncatedAt != 0 {
+			t.Fatalf("busy refusal rows=%d truncatedAt=%d ok=%v err=%v", len(set.Commits), set.TruncatedAt, ok, err)
+		}
+		requireChecked(t, m, full, false)
+	}()
+
+	// The first nonempty date has its own check even if the full window
+	// was checked already. Neither refusal may invalidate the complete tip.
+	check := func(q wsrationale.CommitQuery) {
+		t.Helper()
+		key := m.refusalKey(dir, head, q.Since)
+		r := requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(*lazyGateRunner) {
+			requireChecked(t, m, key, false)
+			requireTip()
+		})
+		requireChecked(t, m, key, true)
+		requireTip()
+		if len(r.logStdins()) != 0 {
+			t.Fatal("complete tip caused a refetch")
+		}
+	}
+	check(q)
+	requireRefusalWithoutJob(t, ctx, m, root, q)
+
+	// Check the actual bounded Git invocation as well as the entire result.
+	opts := wsrationale.Options{Query: "cache decision"}
+	uncached := runQuery(t, root, opts)
+	src, fallback := &countingRunner{}, &countingRunner{}
+	opts.CommitSource = m.Source(src)
+	got, err := wsrationale.Query(ctx, fallback, root, opts)
+	waitLazyIdle(t, m)
+	if err != nil || len(got.Threads) == 0 || got.ScannedCommits != len(want) || !reflect.DeepEqual(got, uncached) {
+		t.Fatalf("fallback differs from Git: threads=%d scanned=%d err=%v", len(got.Threads), got.ScannedCommits, err)
+	}
+	if len(src.calls) != 2 || len(fallback.calls) != 1 || fallback.calls[0][0] != "log" {
+		t.Fatalf("expected one cache read then bounded Git fallback, source=%v fallback=%v", src.calls, fallback.calls)
+	}
+	args := fallback.calls[0]
+	if i := slices.Index(args, "-n"); i < 0 || i+1 >= len(args) || args[i+1] != "20001" {
+		t.Fatalf("expected Git scan cap plus one, got %v", args)
+	}
+
+	oldest := want[len(want)-1].CommitterUnix
+	check(wsrationale.CommitQuery{Since: "2026-09-07", SinceUnix: oldest - 86400})
+	q = wsrationale.CommitQuery{Since: "2026-09-08", SinceUnix: oldest}
+	check(q)
+	q.SinceUnix++
+	requireRefusalWithoutJob(t, ctx, m, root, q)
+	requireTip()
+	// Later the same day this scope fits. The memo must only suppress
+	// scheduling, never the cache read or its current timestamp predicate.
+	q.SinceUnix = want[1].CommitterUnix + 1
+	mustServe(t, m.Source(nil), root, q, want[:1])
+	mustServe(t, m.Source(nil), root, wsrationale.CommitQuery{Since: "2026-09-09", SinceUnix: q.SinceUnix + 86400}, want[:1])
+	requireTip()
+
+	// Add page pressure between syncHead and load under the checked key.
+	// The snapshot refusal must schedule real reclamation anyway.
+	q.SinceUnix = oldest
+	requireChecked(t, m, m.refusalKey(dir, head, q.Since), true)
+	g := newGate()
+	r := &revListGateRunner{g: g}
+	requireRefusalAcrossGate(t, ctx, m.Source(r), root, q, g, func() {
+		if _, err := st.db.ExecContext(ctx, "UPDATE commits SET body = ? WHERE oid = ?", strings.Repeat("x", 256<<10), head); err != nil {
+			t.Fatal(err)
+		}
+		if live, _, err := st.pageBytes(ctx); err != nil || live <= m.opts.MaxDBBytes {
+			t.Fatalf("expected page pressure, live=%d err=%v", live, err)
+		}
+	})
+	waitLazyIdle(t, m)
+	if !m.wasReset(dir) || m.oversized(dir) || !reflect.DeepEqual(fedOIDs(r.logStdins()), hashes(want)) {
+		t.Fatal("page pressure did not bypass suppression and rebuild the window")
+	}
+}
+
+func TestLoadLimitsRefusalEligibility(t *testing.T) {
+	for _, change := range []string{"lease", "error", "cancel", "head", "tip", "repair", "trim", "reset"} {
+		t.Run(change, func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			root, m, st, dir, want := payloadRepo(t, ctx)
+			head := want[0].Hash
+			// Keep two commits outside the cap so even HEAD^ is capped.
+			// Only the trim case reaches its stale-row threshold.
+			if change != "tip" {
+				m.opts.MaxHistoryCommits = len(want) - 2
+			}
+			if change != "trim" {
+				m.opts.TrimBatch = 3
+			}
+			log := &syncBuffer{}
+			m.opts.Log = log
+			m.EnableLazyBackfill()
+			key := m.refusalKey(dir, head, "")
+			r := requireLazyQuery(t, ctx, m, root, wsrationale.CommitQuery{}, wsrationale.CommitSet{}, func(r *lazyGateRunner) {
+				requireChecked(t, m, key, false)
+				switch change {
+				case "lease":
+					if ok, err := st.acquireLease(ctx, cloneLeaseName, "other", m.opts.Now(), m.opts.LeaseTTL); err != nil || !ok {
+						t.Fatalf("competing lease ok=%v err=%v", ok, err)
+					}
+				case "error":
+					r.err = errors.New("injected lazy git error")
+				case "cancel":
+					m.bgCancel()
+				case "head":
+					runGit(t, root, nil, "update-ref", "HEAD", want[1].Hash)
+				case "tip":
+					if err := st.dropTip(ctx, head); err != nil {
+						t.Fatal(err)
+					}
+				case "repair":
+					if _, err := st.db.ExecContext(ctx, "DELETE FROM commits WHERE oid = ?", head); err != nil {
+						t.Fatal(err)
+					}
+				case "reset":
+					if _, err := st.db.ExecContext(ctx, "UPDATE commits SET body = ? WHERE oid = ?", strings.Repeat("x", 256<<10), head); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			requireChecked(t, m, key, false)
+			if m.oversized(dir) || m.wasReset(dir) != (change == "reset") {
+				t.Fatalf("unexpected size valve state: reset=%v oversized=%v", m.wasReset(dir), m.oversized(dir))
+			}
+			if change != "lease" && change != "error" && log.String() != "" {
+				t.Fatal(log.String())
+			}
+			switch change {
+			case "lease":
+				if !strings.Contains(log.String(), ErrLeaseHeld.Error()) {
+					t.Fatalf("expected clone lease miss, log=%q", log.String())
+				}
+				if err := st.releaseLease(ctx, cloneLeaseName, "other"); err != nil {
+					t.Fatal(err)
+				}
+			case "error":
+				if !strings.Contains(log.String(), r.err.Error()) {
+					t.Fatalf("missing Git error, log=%q", log.String())
+				}
+			case "head":
+				requireChecked(t, m, m.refusalKey(dir, want[1].Hash, ""), false)
+				requireRevListMaxCount(t, r.calls, m.opts.MaxHistoryCommits+1)
+				if last := r.calls[len(r.calls)-1]; last[0] != "rev-list" || last[len(last)-1] != want[1].Hash {
+					t.Fatalf("lazy check missed changed HEAD: %v", r.calls)
+				}
+			case "tip":
+				if complete, err := st.tipComplete(ctx, head, noShallow); err != nil || !complete {
+					t.Fatalf("tip creation complete=%v err=%v", complete, err)
+				}
+			case "repair":
+				if got := fedOIDs(r.logStdins()); len(got) != 1 || got[0] != head || trimRows(t, m, root) != len(want) {
+					t.Fatalf("missing row not repaired: fetched %v", got)
+				}
+			case "trim", "reset":
+				if n := trimRows(t, m, root); n != m.opts.MaxHistoryCommits {
+					t.Fatalf("after %s rows=%d, want %d", change, n, m.opts.MaxHistoryCommits)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadLimitsCappedRefusal(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root, m, st, dir, want := payloadRepo(t, ctx)
+	m.opts.MaxHistoryCommits = len(want) - 1
+	m.opts.DeltaLimit = 1
+	m.EnableLazyBackfill()
+	head := want[0].Hash
+	q := wsrationale.CommitQuery{}
+	key := m.refusalKey(dir, head, "")
+	requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(*lazyGateRunner) {
+		requireChecked(t, m, key, false)
+	})
+	requireChecked(t, m, key, true)
+	requireRefusalWithoutJob(t, ctx, m, root, q)
+
+	// A larger gap must still trigger backfill for the checked scope.
+	if _, err := st.db.ExecContext(ctx, "DELETE FROM commits WHERE oid IN (?, ?)", head, want[1].Hash); err != nil {
+		t.Fatal(err)
+	}
+	r := requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(*lazyGateRunner) {
+		if n := trimRows(t, m, root); n != len(want)-2 {
+			t.Fatalf("foreground repaired large gap: rows=%d", n)
+		}
+	})
+	if got := fedOIDs(r.logStdins()); !reflect.DeepEqual(got, hashes(want[:2])) || trimRows(t, m, root) != len(want) {
+		t.Fatalf("gap bypass fetched %v", got)
+	}
+
+	// Inline repair sees two stale rows. Even though decoding refuses
+	// again for the checked key, trim must still be scheduled.
+	if _, err := st.db.ExecContext(ctx, "DELETE FROM commits WHERE oid = ?", head); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.insert(ctx, noShallow, []wsrationale.Commit{{Hash: strings.Repeat("a", 40)}}); err != nil {
+		t.Fatal(err)
+	}
+	requireChecked(t, m, key, true)
+	requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(r *lazyGateRunner) {
+		if got := fedOIDs(r.logStdins()); len(got) != 1 || got[0] != head || trimRows(t, m, root) != len(want)+1 {
+			t.Fatalf("inline repair fetched %v", got)
+		}
+	})
+	if n := trimRows(t, m, root); n != m.opts.MaxHistoryCommits || m.wasReset(dir) || m.oversized(dir) {
+		t.Fatalf("expected stale trim only, rows=%d", n)
+	}
+}
+
+func TestLoadLimitsRefusalFIFO(t *testing.T) {
+	m := newTestManager(t, "", Options{})
+	first := m.refusalKey("dir", "head", "")
+	m.mu.Lock()
+	m.checkedRefusals.set(first, struct{}{})
+	for i := 1; i < maxNegativeEntries; i++ {
+		m.checkedRefusals.set(m.refusalKey("dir", fmt.Sprint(i), ""), struct{}{})
+	}
+	m.checkedRefusals.set(first, struct{}{})
+	m.checkedRefusals.set(m.refusalKey("dir", "last", ""), struct{}{})
+	m.mu.Unlock()
+	requireChecked(t, m, first, false)
+	requireChecked(t, m, m.refusalKey("dir", "1", ""), true)
+	requireChecked(t, m, m.refusalKey("other", "1", ""), false)
+	requireChecked(t, m, m.refusalKey("dir", "1", "2026-09-01"), false)
+	m.opts.MaxHistoryCommits++
+	requireChecked(t, m, m.refusalKey("dir", "1", ""), false)
+	m.opts.MaxHistoryCommits--
+	m.opts.MaxDBBytes++
+	requireChecked(t, m, m.refusalKey("dir", "1", ""), false)
 }
 
 func TestSizeValveMemoFIFO(t *testing.T) {

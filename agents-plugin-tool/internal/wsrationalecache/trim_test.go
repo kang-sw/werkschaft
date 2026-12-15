@@ -182,34 +182,53 @@ func TestRecordTipRechecksGapAcrossHandles(t *testing.T) {
 }
 
 func TestTrimHysteresisSkewAndOldReader(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	root := makeRepo(t, 4)
 	m := newTestManager(t, "", Options{MaxHistoryCommits: 4, TrimBatch: 2, DeltaLimit: 10})
 	r := &countingRunner{}
-	trimWarm(t, m, r, root)
+	m.EnableLazyBackfill()
+	src := m.Source(r)
+	mustServe(t, src, root, wsrationale.CommitQuery{}, expectedCommits(t, root))
 	dir := cloneDir(t, m.opts.State.CacheHome, root)
 	if tipCount(t, m, dir) != 1 {
 		t.Fatal("initial full history must record a tip")
 	}
+	// Neither the initial single stale row nor a single stale row on
+	// top of the protected count should start another HEAD resolution.
+	belowThreshold := func() {
+		t.Helper()
+		r.reset()
+		assertServedWindow(t, src, root, wsrationale.CommitQuery{}, expectedCommits(t, root)[:4], 4)
+		waitLazyIdle(t, m)
+		if n := trimRows(t, m, root); n != 5 {
+			t.Fatalf("below threshold rows=%d", n)
+		}
+		resolves := 0
+		for _, args := range r.calls {
+			if args[0] == "rev-parse" {
+				resolves++
+			}
+		}
+		if resolves != 1 {
+			t.Fatalf("expected only foreground resolution below threshold, calls=%v", r.calls)
+		}
+	}
 	commitOn(t, root, "2026-09-05", nil, "fifth")
-	if st := trimSync(t, m, r, root); st.stale {
-		t.Fatal("scheduled below batch threshold")
-	}
-	trimWarm(t, m, r, root)
-	if n := trimRows(t, m, root); n != 5 {
-		t.Fatalf("below threshold rows=%d", n)
-	}
+	belowThreshold()
 	skew := commitOn(t, root, "2026-08-01", nil, "skew pinned")
-	if st := trimSync(t, m, r, root); !st.stale {
-		t.Fatal("did not cross threshold")
-	}
-	// Returning from sync is the causal boundary: it must leave deletion to Warm.
-	if n := trimRows(t, m, root); n != 6 {
-		t.Fatalf("query deleted rows: %d", n)
-	}
-	if tipCount(t, m, dir) != 1 {
-		t.Fatal("query cleared tips")
-	}
-	trimWarm(t, m, r, root)
+	want := wsrationale.CommitSet{Commits: expectedCommits(t, root)[:4], TruncatedAt: 4}
+	requireLazyQuery(t, ctx, m, root, wsrationale.CommitQuery{}, want, func(r *lazyGateRunner) {
+		if got := fedOIDs(r.logStdins()); len(got) != 1 || got[0] != skew {
+			t.Fatalf("inline insert fetched %v, want only %s", got, skew)
+		}
+		if n := trimRows(t, m, root); n != 6 {
+			t.Fatalf("before lazy trim rows=%d, want 6", n)
+		}
+		if tipCount(t, m, dir) != 1 {
+			t.Fatal("query cleared tips")
+		}
+	})
 	if n := trimRows(t, m, root); n != 4 {
 		t.Fatalf("trim rows=%d, want 4", n)
 	}
@@ -243,13 +262,7 @@ func TestTrimHysteresisSkewAndOldReader(t *testing.T) {
 	}
 	// One more insert sees one deletable row plus the pinned row, below P+batch.
 	commitOn(t, root, "2026-09-07", nil, "seventh")
-	if st := trimSync(t, m, r, root); st.stale {
-		t.Fatal("protected row defeated probe backoff")
-	}
-	trimWarm(t, m, r, root)
-	if n := trimRows(t, m, root); n != 5 {
-		t.Fatalf("backoff deleted residual rows: %d", n)
-	}
+	belowThreshold()
 }
 
 func TestProtectedWorktreesLongTailAndZeroProgress(t *testing.T) {
