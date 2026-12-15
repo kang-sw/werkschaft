@@ -43,9 +43,9 @@ test('an unexpected Crashpad path fails closed, keeps startup diagnostics and ne
   assert.doesNotMatch(JSON.stringify(log), /privateValue/);
 });
 
-test('the latest dump is a sanitized filename selected by mtime across Crashpad layouts', t => {
+test('the latest dump is a sanitized filename selected by mtime across Crashpad layouts', async t => {
   const { crashDumps } = temporaryPaths(t);
-  assert.equal(latestDump(crashDumps), null);
+  assert.equal(await latestDump(crashDumps), null);
   function write(file, mtime) {
     const target = path.join(crashDumps, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -54,17 +54,51 @@ test('the latest dump is a sanitized filename selected by mtime across Crashpad 
   }
   write('reports/metadata.json', 400);
   write('unrelated/skipped.dmp', 500);
-  assert.equal(latestDump(crashDumps), null);
+  assert.equal(await latestDump(crashDumps), null);
   write('old.dmp', 100);
-  assert.equal(latestDump(crashDumps), 'old.dmp');
+  assert.equal(await latestDump(crashDumps), 'old.dmp');
   write('reports/new.DMP', 300);
   write('pending/older.dmp', 200);
-  assert.equal(latestDump(crashDumps), 'new.DMP');
+  assert.equal(await latestDump(crashDumps), 'new.DMP');
+  const file = path.join(crashDumps, 'reports', 'new.DMP');
+  assert.equal(crashPayload({}, crashDumps, file).latestDump, 'new.DMP');
   write('completed/token=privateValue.dmp', 600);
-  const record = crashPayload({ reason: 'Bearer privateValue', exitCode: 'invalid' }, crashDumps);
+  const name = await latestDump(crashDumps);
+  assert.ok(name);
+  assert.doesNotMatch(name, /privateValue|completed/);
+  const details = { reason: 'Bearer privateValue', exitCode: 'invalid' };
+  assert.equal(crashPayload(details, crashDumps).latestDump, null);
+  const record = crashPayload(details, crashDumps, name);
   assert.equal(record.exitCode, null);
   assert.ok(record.latestDump);
   assert.doesNotMatch(JSON.stringify(record), /privateValue|opaque dump bytes/);
+});
+
+test('Crashpad limits concurrent stats and still inspects the entire directory', async t => {
+  const { crashDumps } = temporaryPaths(t);
+  fs.mkdirSync(crashDumps);
+  for (let i = 1; i <= 16; i++) {
+    const file = path.join(crashDumps, i + '.dmp');
+    fs.writeFileSync(file, '');
+    fs.utimesSync(file, i, i);
+  }
+  let active = 0, peak = 0;
+  const stat = fs.promises.stat;
+  const calls = t.mock.method(fs.promises, 'stat', async file => {
+    peak = Math.max(peak, ++active);
+    try { return await stat(file); }
+    finally { active--; }
+  });
+  assert.equal(await latestDump(crashDumps), '16.dmp');
+  assert.equal(calls.mock.callCount(), 16);
+  assert.ok(peak <= 4, 'peak concurrent stats: ' + peak);
+});
+
+test('standalone credentials are masked without discarding surrounding diagnostics', () => {
+  for (const prefix of ['sk-', 'ghp_', 'AIza']) {
+    const value = prefix + 'z'.repeat(36);
+    assert.equal(scrubText('failed ' + value + ' again'), 'failed [redacted] again');
+  }
 });
 
 test('redaction keeps safe reasons and removes embedded credentials, query strings, headers and line breaks', () => {

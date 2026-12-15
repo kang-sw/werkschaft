@@ -112,6 +112,8 @@ export type ShaderPackLoadOutcome =
   | { ok: false; superseded: true };
 
 export type ShaderPackEngineEvent =
+  /** The scenery proxy cleared quarantine on Reload after the selected pack was removed. */
+  | { type: "reload-no-source" }
   | { type: "committed"; id: string; layer: PackLayer; rev: string }
   | { type: "error"; id: string; layer: PackLayer; rev: string; issues: ShaderPackIssue[] }
   | { type: "quarantine"; id: string; layer: PackLayer; rev: string; reason: "slow-frames" | "context-loss" }

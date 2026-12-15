@@ -43,29 +43,40 @@ function scrubText(value) {
     cursor = start + raw.length;
   }
   text = parts.join('') + text.slice(cursor);
-  return redact(text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]').replace(/[a-f0-9]{32,}/gi, '[hex]'));
+  return redact(text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]')
+    .replace(/\b(?:sk-[\w-]{16,}|ghp_\w{20,}|AIza[\w-]{20,})/g, '[redacted]')
+    .replace(/[a-f0-9]{32,}/gi, '[hex]'));
 }
 
 // Crashpad uses different subdirectories across platforms. Look for type 5
 // blobs only on an incident, never read a dump or follow subdirectory links.
-function latestDump(directory) {
+async function latestDump(directory) {
   let latest = null;
   const dirs = [directory];
   for (const dir of dirs) {
     let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
-    for (const entry of entries) {
-      if (dir === directory && entry.isDirectory() && /^(reports|pending|completed|new)$/.test(entry.name)) {
-        dirs.push(path.join(dir, entry.name));
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    // Workers share one cursor so a large directory never queues a stat per file at once.
+    const pending = entries.values();
+    async function inspect() {
+      for (const entry of pending) {
+        if (dir === directory && entry.isDirectory() && /^(reports|pending|completed|new)$/.test(entry.name)) {
+          dirs.push(path.join(dir, entry.name));
+        }
+        if (!entry.isFile() || !/\.dmp$/i.test(entry.name)) continue;
+        try {
+          const { mtimeMs } = await fs.promises.stat(path.join(dir, entry.name));
+          if (!latest || mtimeMs > latest.mtimeMs) latest = { name: entry.name, mtimeMs };
+        } catch {} // The report may have moved from pending to completed.
       }
-      if (!entry.isFile() || !/\.dmp$/i.test(entry.name)) continue;
-      try {
-        const { mtimeMs } = fs.statSync(path.join(dir, entry.name));
-        if (!latest || mtimeMs > latest.mtimeMs) latest = { name: entry.name, mtimeMs };
-      } catch {} // The report may have moved from pending to completed.
     }
+    await Promise.all(Array.from({ length: Math.min(4, entries.length) }, inspect));
   }
-  return latest ? scrubText(latest.name) : null;
+  return latest ? dumpName(latest.name) : null;
+}
+
+function dumpName(name) {
+  return typeof name === 'string' && name ? scrubText(path.win32.basename(name)) : null;
 }
 
 function loss(details) {
@@ -75,10 +86,10 @@ function loss(details) {
   };
 }
 
-function crashPayload(details, directory) {
+function crashPayload(details, directory, latestDump = null) {
   return {
     kind: 'renderer-crash-loop', ...loss(details),
-    crashDumpsPath: scrubText(directory), latestDump: latestDump(directory),
+    crashDumpsPath: scrubText(directory), latestDump: dumpName(latestDump),
   };
 }
 

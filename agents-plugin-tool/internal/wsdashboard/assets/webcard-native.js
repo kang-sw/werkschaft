@@ -34,7 +34,7 @@
   var FLOATS = ".wstoasts > *, [role=\"menu\"], [role=\"listbox\"], [role=\"tooltip\"], [role=\"dialog\"]";
   // The refusals about the link itself, not about a local or private place.
   var LINK_CODES = { invalid: 1, scheme: 1, credentials: 1, no_host: 1, too_long: 1 };
-  var seq = 0, live = [], hiddenFrame = false, raf = 0, wired = false;
+  var seq = 0, live = [], hiddenFrame = false, raf = 0, rafGen = 0, wired = false;
 
   function top() {
     try { return window.top.WsNativeBrowser || null; } catch (e) { return null; }
@@ -127,9 +127,16 @@
     return box && !floated(box, el) ? box : null;
   }
 
+  function cancelRaf() {
+    rafGen++;
+    if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    raf = 0;
+  }
   function loop() {
     if (raf || hiddenFrame || !live.length) return;
+    var gen = ++rafGen;
     raf = requestAnimationFrame(function () {
+      if (gen !== rafGen) return;
       raf = 0;
       live.slice().forEach(function (c) { c.sync(); });
       loop();
@@ -141,8 +148,7 @@
   // shell nudged it after a Space switch (dashboard.js), when a frame
   // WKWebView held back may have left the loop's frame pending.
   function revive() {
-    if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
-    raf = 0;
+    cancelRaf();
     syncAll();
     loop();
   }
@@ -165,6 +171,7 @@
     window.addEventListener("pagehide", leave);
   }
   function unwire() {
+    cancelRaf();
     if (!wired) return;
     wired = false;
     doc.removeEventListener("scroll", syncAll, true);
@@ -188,11 +195,30 @@
     if (!t || !t.ready()) return null;
     // c.id changes with every child: a late word of a closed one is not
     // taken for the new one's.
-    var c = { id: "", alive: false, open: false, hold: false, crashed: false, url: "", confirmed: false }, ro = null;
+    var c = { id: "", alive: false, open: false, hold: false, crashed: false, url: "", confirmed: false }, ro = null, placing = false;
     function unlive() {
       var i = live.indexOf(c);
       if (i >= 0) live.splice(i, 1);
       if (!live.length) unwire();
+    }
+    function enlist() {
+      if (live.indexOf(c) < 0) live.push(c);
+      placing = true;
+      wire();
+      if (!ro && typeof ResizeObserver === "function") {
+        var obs = new ResizeObserver(function () {
+          if (placing && ro === obs) c.sync();
+        });
+        ro = obs;
+        obs.observe(slot);
+      }
+    }
+    // Retire active placement and observation while keeping the controller
+    // alive so explicit start() or reload() can reopen the card.
+    function park() {
+      placing = false;
+      if (ro) { ro.disconnect(); ro = null; }
+      unlive();
     }
     function handler(ev) {
       if (!ev || (ev.id && ev.id !== c.id)) return;
@@ -206,12 +232,15 @@
       // until asked. Idle on a healthy card: open again whenever it shows.
       if (ev.event === "closed") {
         c.open = false;
+        c.id = "";
         if (ev.reason === "evicted" || c.crashed) c.hold = true;
+        if (c.crashed && c.hold) park();
       }
       if (ev.event === "error") {
         if (ev.code === "renderer-crashed") {
           c.crashed = true;
           c.hold = true;
+          if (!c.open) park();
         } else if (!c.confirmed) {
           // An error before the first state is the child that never came up.
           c.open = false;
@@ -221,13 +250,14 @@
       cb(ev);
     }
     c.sync = function () {
-      if (!c.alive) return;
+      if (!c.alive || !placing || (!c.open && c.hold)) return;
       var box = measure(slot);
       if (!c.open) {
-        if (!box || c.hold) return;
+        if (!box) return;
         c.id = "c" + (++seq);
         c.confirmed = false;
         c.open = t.open(window, c.id, c.url, box, handler);
+        if (!c.open) c.id = "";
         c.hold = !c.open;
         return;
       }
@@ -238,12 +268,9 @@
       c.url = url;
       c.hold = false;
       c.crashed = false;
-      if (!c.alive) {
-        c.alive = true;
-        live.push(c);
-        wire();
-        if (typeof ResizeObserver === "function") { ro = new ResizeObserver(function () { c.sync(); }); ro.observe(slot); }
-      }
+      if (!c.open) c.id = "";
+      c.alive = true;
+      enlist();
       if (c.open) t.navigate(window, c.id, url);
       else c.sync();
       loop();
@@ -255,14 +282,15 @@
       if (!c.alive) return;
       c.hold = false;
       c.crashed = false;
-      if (c.open) { t.reload(window, c.id); return; }
-      if (c.url) { c.sync(); loop(); }
+      if (c.open) { enlist(); t.reload(window, c.id); return; }
+      c.id = "";
+      if (c.url) { enlist(); c.sync(); loop(); }
     };
     c.close = function () {
       if (c.open) t.close(window, c.id);
       c.open = c.alive = false;
-      if (ro) { ro.disconnect(); ro = null; }
-      unlive();
+      c.id = "";
+      park();
     };
     return c;
   }
