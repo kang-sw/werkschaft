@@ -202,7 +202,8 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		commands = str
 	}
 	var sourceResolver, chartResolver func(string) (string, string, func(), error)
-	mayIntroduceChartSource := strings.Contains(strings.ToLower(commands), "<wb:change")
+	// A patch can introduce a chart source without a complete tag in commands.
+	mayIntroduceChartSource := strings.Contains(commands, "<wb:change")
 	if boardSourceMention.MatchString(commands) || mayIntroduceChartSource {
 		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
 			sourceKey := key
