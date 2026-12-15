@@ -62,9 +62,11 @@ type conv struct {
 	// deletionReleased is permanent for this incarnation after checkout removal.
 	// Rollback paths read it without acquiring conversation or runner locks.
 	deletionReleased atomic.Bool
-	closedMirror     atomic.Bool // a parked loop ended without closing the binding
-	closedOrParked   atomic.Bool
-	awakeMirror      atomic.Bool
+	// deletionCloseConsumed is loop-owned, including exhausted persistence batches.
+	deletionCloseConsumed bool
+	closedMirror          atomic.Bool // a parked loop ended without closing the binding
+	closedOrParked        atomic.Bool
+	awakeMirror           atomic.Bool
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed

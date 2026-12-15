@@ -175,7 +175,7 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 		if c.parkedOut || owner == parkedOwnerSentinel {
 			return false, fmt.Errorf("worktree owner parked despite deletion pin: %s", c.rec.ReplyID)
 		}
-		if c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != "" || r.execLive(c.rec.ReplyID) > 0 {
+		if c.quitting || c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != "" || r.execLive(c.rec.ReplyID) > 0 {
 			return true, nil
 		}
 	}
@@ -256,7 +256,11 @@ const worktreeClosePersistAttempts = 3
 // fenced until a later explicit close or recovery.
 func (c *conv) closeDeletedWorktree(target string) {
 	defer c.syncLoopBusy()
-	if c.closed || c.quitting || c.rec.handedOff() {
+	if c.deletionCloseConsumed {
+		return
+	}
+	c.deletionCloseConsumed = true
+	if c.closed || c.rec.handedOff() {
 		return
 	}
 	if err := c.closeDeadBindingWithAttempts(checkoutReleasedRefusal(target), worktreeClosePersistAttempts); err != nil {
