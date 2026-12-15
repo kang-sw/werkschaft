@@ -23,9 +23,10 @@ import (
 type HeldView struct {
 	BoardTargets BoardTargetResolver
 	// ID is the inbox entry's ID, which the cancel and steer controls name.
-	ID string
-	// Steer is set once the user promoted the message to steering; the
-	// bubble then shows a steer marker instead of the steer control.
+	ID           string
+	SystemNotice bool
+	// CanSteer governs presentation. Steer retains the stored intent even after a demotion.
+	CanSteer    bool
 	Steer       bool
 	SteeredFrom string
 	VoiceInput  bool

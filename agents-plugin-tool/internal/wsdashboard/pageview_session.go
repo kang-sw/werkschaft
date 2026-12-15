@@ -177,6 +177,7 @@ func (e ConvEntry) WhiteboardFallback() string {
 
 // pageInputs is what buildSessionView reads.
 type pageInputs struct {
+	CanSteer       *bool
 	TierBundle     string
 	TierBundleTier string
 	Badges         tierBadgeMap
