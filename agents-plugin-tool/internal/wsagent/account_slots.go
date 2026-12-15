@@ -250,21 +250,18 @@ func (r *Runner) checkSlotAuth(rec Record, target, configDir string) error {
 // checkRotationSlot runs just before consuming a pending choice. A summary
 // can outlive a restart's credentials, but Switch Now keeps its single
 // admission through migration and fallback.
-func (r *Runner) checkRotationSlot(rec Record, req *compactRequest, target string) error {
+func (c *conv) checkRotationSlot(rec Record, req *compactRequest, target string) error {
 	if req.triggerPath == "account_slot_2b" {
 		return nil
 	}
-	if !r.strictSlotAdmission(rec.Backend) {
-		return r.slotTargetAuthPreflight(rec, target)
+	if req.restartProbe != nil {
+		return c.validatePendingRestart(rec, req.targetSlotID, req.admittedSlot, req.restartProbe)
+	}
+	if !c.r.strictSlotAdmission(rec.Backend) {
+		return c.r.slotTargetAuthPreflight(rec, target)
 	}
 	if req.triggerPath == "account_slot_restart_2b" {
-		current, err := r.admitSlotTarget(rec, req.targetSlotID)
-		if err != nil {
-			return err
-		}
-		if current != req.admittedSlot {
-			return errors.New("account_slot_not_found")
-		}
+		return errors.New("account_slot_not_found")
 	}
 	return nil
 }
@@ -327,8 +324,9 @@ func (c *conv) admitPendingAccountSlot(reason string) slotAdmission {
 	return admitted
 }
 
-// applyPendingAccountSlotOnStart automatically applies a queued, authenticated
-// PendingAccountSlotID whenever a processless conversation starts/wakes:
+// applyPendingAccountSlotOnStart handles starts without a native session
+// and non-strict backends. Strict native restarts enter restartOnPendingSlot
+// after their off-loop credential check:
 //   - SessionID == "": commits directly and starts on the target slot.
 //   - accountSlotContinuity backend (claude, codex, pi-rpc): runs Path 2a
 //     native resume (falling back to Path 2b rotateExternalSession on migration
@@ -365,13 +363,18 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 		c.watched()
 		return true, nil
 	}
+	return true, c.restartOnPendingSlot(rec, admitted, admitCur, nil)
+}
+
+func (c *conv) restartOnPendingSlot(rec Record, admitted slotAdmission, admitCur slotCursor, probe *pendingRestartProbe) error {
+	pending := admitted.id
 	if c.r.slotContinuity(rec.Backend) != nil {
 		ok, err := c.resumeSlot2a(rec, pending, admitCur, admitted)
 		if ok && err == nil {
-			return true, nil
+			return nil
 		}
 		if isNonFallbackStartError(err) {
-			return true, err
+			return err
 		}
 	}
 	req := &compactRequest{
@@ -380,10 +383,11 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 		triggerPath:     "account_slot_restart_2b",
 		targetSlotID:    pending,
 		admittedSlot:    admitted,
+		restartProbe:    probe,
 		slotOverrideRev: admitCur.rev,
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
-	return true, afterSessionRotation(rotated, err, func(rotated bool, err error) error {
+	return afterSessionRotation(rotated, err, func(rotated bool, err error) error {
 		if err != nil {
 			if checkout, ok := releasedInput(err); ok {
 				return deadCheckoutRefusal(checkout)

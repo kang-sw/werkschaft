@@ -552,9 +552,11 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		}
 		ladderBudget = min(passBudget, retiredSummaryRestartWallClockBudget)
 	}
-	c.r.wg.Add(1)
+	r := c.r
+	restart := req.triggerPath == "account_slot_restart_2b" && req.targetSlotID != "" && r.strictSlotAdmission(in.rec.Backend)
+	r.wg.Add(1)
 	go func() {
-		defer c.r.wg.Done()
+		defer r.wg.Done()
 		defer cancel(nil)
 		go func() {
 			select {
@@ -606,6 +608,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			},
 		})
 		cancelLadder()
+		if restart && ctx.Err() == nil && !r.stopping.Load() {
+			req.restartProbe = r.probePendingRestart(ctx, in.rec, req.targetSlotID)
+		}
 		summary, accepted, outcome := result.Summary, result.Accepted, result.Outcome
 		if !c.do(func() {
 			if c.summaryPending != p {
@@ -613,7 +618,10 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				return
 			}
 			c.summaryPending = nil
-			stopping := p.retired && !c.closed && c.r != nil && c.r.stopping.Load()
+			if restart {
+				defer c.publishCompaction(false)
+			}
+			stopping := (p.retired || restart) && !c.closed && r.stopping.Load()
 			select {
 			case <-c.r.quit:
 				stopping = true
@@ -621,6 +629,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			}
 			if stopping {
 				log("outcome", "aborted")
+				if restart {
+					c.compactCommand = false
+				}
 				// No CompactFailed without an emitted CompactStart: hold automatic
 				// restaging until a later turn boundary or genuine external input.
 				c.holdFailedCompaction()
@@ -634,6 +645,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			// resume the retired session: they land on the deterministic fallback
 			// prepared before the ladder and respawn. Only close or quit aborts.
 			superseded := ctx.Err() != nil || c.proc != proc || c.summaryTurnEpoch != turnEpoch
+			if restart && (c.restartCanceled(ctx) || c.restartSourceChanged(in.rec)) {
+				superseded = true
+			}
 			if c.closed || c.quitting || superseded && !p.retired {
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false

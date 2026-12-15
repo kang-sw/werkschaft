@@ -331,6 +331,7 @@ type compactRequest struct {
 	slotOverrideRev     uint64
 	targetSlotID        string
 	admittedSlot        slotAdmission
+	restartProbe        *pendingRestartProbe
 	// hint is the caller's raw compactor hint, carried whole (no length cap).
 	// Every prompt and checkpoint section rendering it scrubs and escapes it;
 	// it is never part of the flattened delta's byte-mass share.
@@ -1510,6 +1511,9 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	// Switch Now and pending restarts already checked this exact choice.
 	// Admit any other pinned strict target before starting a rotation.
 	if req.target == nil && req.targetSlotID != "" && req.admittedSlot.id == "" && c.r.strictSlotAdmission(c.rec.Backend) {
+		if req.triggerPath == "account_slot_restart_2b" {
+			return false, errors.New("account slot rotation target: account_slot_not_found")
+		}
 		admitted, err := c.r.admitSlotTarget(c.record(), req.targetSlotID)
 		if err != nil {
 			return false, fmt.Errorf("account slot rotation target: %w", err)
@@ -1743,7 +1747,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				pendingSlot = admitted.id
 			}
 			if pendingSlot != "" {
-				if err := c.r.checkRotationSlot(fresh, req, pendingSlot); err != nil {
+				if err := c.checkRotationSlot(fresh, req, pendingSlot); err != nil {
 					return fmt.Errorf("account slot rotation target: %w", err)
 				}
 				fresh.AccountSlotID = storedAccountSlotID(pendingSlot)
