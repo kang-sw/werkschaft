@@ -380,7 +380,7 @@ func TestChartPanelStoredEscapedDataSourceTitleChangeNoRead(t *testing.T) {
 			var calls []string
 			env := chartPanelSpy(b, &calls)
 			st := &State{}
-			chartPanelApply(t, st, env, chartPanelXML("`<!--`\n\n"+`<ws:view>&lt;v:chart title="Sales" data-src="absent.json"&gt;{"mark":"bar"}&lt;/v:chart&gt;</ws:view>`))
+			chartPanelApply(t, st, env, chartPanelXML(prefix+`<ws:view>&lt;v:chart title="Sales" data-src="absent.json"&gt;{"mark":"bar"}&lt;/v:chart&gt;</ws:view>`))
 			if len(calls) != 0 {
 				t.Fatalf("escaped seed read sources: %v", calls)
 			}
@@ -394,7 +394,7 @@ func TestChartPanelStoredEscapedDataSourceTitleChangeNoRead(t *testing.T) {
 					body = e.Text
 				}
 			}
-			if body != "`<!--`\n\n"+`<ws:view><v:chart title="Revenue" data-src="absent.json">{"mark":"bar"}</v:chart></ws:view>` {
+			if body != prefix+`<ws:view><v:chart title="Revenue" data-src="absent.json">{"mark":"bar"}</v:chart></ws:view>` {
 				t.Fatalf("escaped example changed unexpectedly: %s", body)
 			}
 		})
