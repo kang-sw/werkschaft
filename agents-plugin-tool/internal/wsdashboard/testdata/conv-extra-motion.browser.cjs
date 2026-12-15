@@ -215,14 +215,44 @@ async function checkPulse(frame, mode, page, shot) {
 
     // 4. Optional mockup.html reference screenshot for visual diffing
     if (shotDir) {
+      assert.ok(mockupPath && fs.existsSync(mockupPath), `mockup reference file missing: ${mockupPath}`);
       const mCtx = await browser.newContext({ viewport: { width: 1320, height: 860 }, colorScheme: 'dark', reducedMotion: 'no-preference' });
       applyDefaultTimeouts(mCtx);
       const mPage = await mCtx.newPage();
-      await mPage.goto(pathToFileURL(mockupPath).href);
-      await mPage.waitForFunction(() => {
-        const canvas = document.querySelector('#wbv10-canvas');
-        return canvas && canvas.width >= 320 && document.fonts.status === 'loaded';
+      const mErrors = [];
+      mPage.on('pageerror', e => mErrors.push(e.message));
+      await mPage.goto(pathToFileURL(mockupPath).href, { waitUntil: 'domcontentloaded' });
+      assert.deepEqual(mErrors, [], `unexpected page errors on mockup load: ${mErrors.join('; ')}`);
+      await mPage.locator('#wbv10-root .wbv10-settings-card').waitFor();
+      const refPaint = await mPage.waitForFunction(async () => {
+        await document.fonts.ready;
+        const settings = document.querySelector('#wbv10-root .wbv10-settings-card');
+        const motionOn = document.querySelector('#wbv10-motion-on');
+        const rafText = document.querySelector('#wbv10-raf-text');
+        const stageTag = document.querySelector('#wbv10-stage-tag');
+        if (!settings || !motionOn?.classList.contains('is-active') || motionOn.getAttribute('aria-checked') !== 'true' || !rafText?.textContent?.trim() || !stageTag?.textContent?.trim()) {
+          return false;
+        }
+        const sRect = settings.getBoundingClientRect();
+        if (sRect.width <= 0 || sRect.height <= 0) return false;
+        const c = document.querySelector('#wbv10-canvas');
+        if (!c || !c.clientWidth || !c.clientHeight || !c.width || !c.height) return false;
+        // Read presented pixels via a separate scratch canvas to avoid touching target canvas context state.
+        const scratch = document.createElement('canvas');
+        scratch.width = c.width;
+        scratch.height = c.height;
+        const ctx = scratch.getContext('2d');
+        if (!ctx) return false;
+        ctx.drawImage(c, 0, 0);
+        const data = ctx.getImageData(0, 0, scratch.width, scratch.height).data;
+        let n = 0;
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 12) n++;
+        }
+        return n > 40 && n;
       });
+      console.log('mockup reference paint pixels', await refPaint.jsonValue());
+      assert.deepEqual(mErrors, [], `unexpected page errors in mockup reference run: ${mErrors.join('; ')}`);
       await mPage.screenshot({ path: path.join(shotDir, 'mockup-reference.png') });
       await mCtx.close();
     }
