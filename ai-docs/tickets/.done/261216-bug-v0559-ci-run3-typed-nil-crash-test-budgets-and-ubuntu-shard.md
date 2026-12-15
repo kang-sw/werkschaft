@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7d2a9682b74441be
 sage-review-completeness-reviewed: 7d2a9682b74441be
+completed: 2026-12-16
 ---
 
 # Fix v0.55.9 CI Run 3 typed-nil Windows crash, test wait/sync defects, and Ubuntu wsdashboard 3-shard balance
