@@ -61,7 +61,7 @@ func TestCollectionDurableHeldAdmission(t *testing.T) {
 				if err := c.completeTurn(TurnDone, "", 1); err != nil {
 					t.Fatal(err)
 				}
-				if !c.holding || len(mail.list()) != 0 || c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnDone {
+				if !c.holding || len(mail.list()) != 0 || c.rec.TurnOpen || c.rec.LastTurn != nil || c.rec.Voided != 1 {
 					t.Fatalf("interim was not suppressed by holding: holding=%v mail=%+v rec=%+v", c.holding, mail.list(), c.rec)
 				}
 				if input == "child report" {
@@ -172,7 +172,7 @@ func TestCollectionNativeHeldAdmission(t *testing.T) {
 			if mails := got.forRecipient(parent); len(mails) != 0 {
 				t.Fatalf("interim mail emitted while holding: %+v", mails)
 			}
-			if rec := h.record(member); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			if rec := h.record(member); rec.TurnOpen || rec.LastTurn != nil || rec.Voided != 1 {
 				t.Fatalf("interim settled record = %+v", rec)
 			}
 			if input == "child report" {

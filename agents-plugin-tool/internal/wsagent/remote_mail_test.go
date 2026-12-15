@@ -499,7 +499,7 @@ func TestRemoteMailCompletedReplayHeldReportSettlesOnlyAfterDurableCommit(t *tes
 		t.Fatal("committed held replay did not wake waiters")
 	}
 	if !c.holding || !c.holdingShell || c.rec.TurnOpen || c.rec.DurableTurn != nil ||
-		c.rec.LastTurn == nil || c.rec.LastTurn.Mark != 1 || c.rec.LastTurn.Result.Status != TurnDone ||
+		c.rec.LastTurn != nil || c.rec.Voided != 1 ||
 		c.settled.Status != TurnDone || c.settled.Message != "completed during replay" || childMails != 0 {
 		t.Fatalf("fixture did not settle holding replay result cleanly: holding=%v shell=%v mails=%d settled=%+v rec=%+v",
 			c.holding, c.holdingShell, childMails, c.settled, c.rec)

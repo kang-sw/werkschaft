@@ -218,7 +218,7 @@ func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
 	wstestutil.Wait(t, "Turn 1 settled while holding for live exec job", func() (bool, string) {
 		rec := h.record(worker.ID)
 		st := h.state(worker.ID)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Voided == 1 &&
 				st.Status == StatusIdle && st.Holding && st.HoldingShell && st.LiveExec,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
@@ -259,6 +259,8 @@ func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
 	if mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || mail.env.Content != wantBody {
 		t.Fatalf("terminal error child mail = %+v, want replyTo=%q content=%q", mail, wsmailbox.ReplyIDPrefix+worker.ID, wantBody)
 	}
+	// Mail publication precedes the loop finishing its terminal state update.
+	c.do(func() {})
 	if st := h.state(worker.ID); !st.Holding || !st.HoldingShell || !st.LiveExec {
 		t.Fatalf("worker state after terminal error while exec runs = %+v", st)
 	}
@@ -538,7 +540,7 @@ func TestAgyHeldWorkerKeepsItsReportForALiveExecJobAtAChildReport(t *testing.T) 
 	wstestutil.Wait(t, "Turn 1 settled while holding for live exec job", func() (bool, string) {
 		rec := h.record(id)
 		st := h.state(id)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Voided == 1 &&
 				st.Status == StatusIdle && st.Holding && st.HoldingShell,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
@@ -1039,7 +1041,7 @@ func TestExecEndFromExitDeliversNoticeBeforeReleaseHeld(t *testing.T) {
 			wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 				rec := h.record(id)
 				st := h.state(id)
-				return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+				return !rec.TurnOpen && rec.LastTurn == nil && rec.Voided == 1 &&
 						st.Status == StatusIdle && st.Holding && st.HoldingShell,
 					fmt.Sprintf("rec=%+v st=%+v", rec, st)
 			})
@@ -1160,7 +1162,7 @@ func TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice(t *testing.T) {
 	wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 		rec := h.record(w.ID)
 		st := h.state(w.ID)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Voided == 1 &&
 				st.Status == StatusIdle && st.Holding && st.HoldingShell,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
@@ -1236,7 +1238,7 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 			rec := h.record(w)
 			st := h.state(w)
-			return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+			return !rec.TurnOpen && rec.LastTurn == nil && rec.Voided == 1 &&
 					st.Status == StatusIdle && st.Holding && st.HoldingShell,
 				fmt.Sprintf("rec=%+v st=%+v", rec, st)
 		})
@@ -1279,7 +1281,7 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		if reps := got.list(); len(reps) != 0 {
 			t.Fatalf("unexpected fallback mail synthesized after wake refusal: %+v", reps)
 		}
-		if rec := h.record(w); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		if rec := h.record(w); rec.TurnOpen || rec.LastTurn != nil || rec.Voided != 1 {
 			t.Fatalf("worker record after wake refusal = %+v", rec)
 		}
 	})
@@ -1299,7 +1301,7 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		wstestutil.Wait(t, "Turn 1 settled while holding for live exec", func() (bool, string) {
 			rec := h.record(w)
 			st := h.state(w)
-			return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+			return !rec.TurnOpen && rec.LastTurn == nil && rec.Voided == 1 &&
 					st.Status == StatusIdle && st.Holding && st.HoldingShell,
 				fmt.Sprintf("rec=%+v st=%+v", rec, st)
 		})
@@ -1332,7 +1334,7 @@ func TestExecNoticeRefusedWakePublishesHeldReport(t *testing.T) {
 		if reps := got.list(); len(reps) != 0 {
 			t.Fatalf("unexpected fallback mail synthesized after queued wake refusal: %+v", reps)
 		}
-		if rec := h.record(w); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		if rec := h.record(w); rec.TurnOpen || rec.LastTurn != nil || rec.Voided != 1 {
 			t.Fatalf("worker record after queued wake refusal = %+v", rec)
 		}
 	})
