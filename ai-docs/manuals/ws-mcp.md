@@ -368,73 +368,72 @@ and key expiry does not delete active board databases.
     payload bytes (`heldEmptyBytes`), failing closed on uncertainty, symlinks,
     non-regular files, unparseable or noninterrupt entries, or budget
     exhaustion and returning a `fresh()` predicate. After skipping durable
-    members from the `SessionGCRecords` batch, for candidates with a known
-    runtime entry (`runtime[id].Known`), `pruneClosedChildren` first validates
-    the worker's family outside `a.mu` and `a.lane` via
-    `ChildGCPlanner.PrepareChildGC` (skipping the candidate when the planner is
-    absent or returns `nil`), then calls `prepareChildDetach` outside archive
-    locks to ensure `<daemon dir>/.session-reap` exists as a private `0700`
-    non-symlink directory and create a unique `child-*` wrapper path
-    (`<daemon dir>/.session-reap/child-*/session`). Under `r.mu`,
-    `PrepareChildGC` snapshots `descendantRev` and `childGCRev` (incremented on
-    `indexClosedLocked`, `removeClosedLocked`, `reserveParentSlot`, and
-    `releasePendingSpawnLocked`), validates the candidate and descendants
-    through `childGCRecordLocked` from in-memory `closed` and `closedIndex`
-    summaries without hydrating cold records (requiring `!r.closing`, absence
-    from `convs`, `parked`, `unparking`, and `expiring`, `!Lead`, closed or
-    handed-off timestamps, and `pendingSpawns[parent] == 0`), and walks
-    `childrenIndex` in bounded constant-depth DFS up to depth `32`, releasing
-    and reacquiring `r.mu` every `64` edges and failing closed (`nil`) on
-    cancellation, `r.closing`, depth `> 32`, or any revision change without
-    resuming a suspended map iterator. `pruneClosedChildren` then acquires
-    `a.mu` and `a.lane` and runs one of two paths. For gone workers absent
-    from runtime, index, agent records, common records, and `sessions.db` whose
-    session directory is missing on `Lstat`, `ReleaseChildExpiry` deletes the
-    hot `closed_subagent` row and archive side rows while `agent_records`,
-    `durable_agent_records`, and `session_archive_intents` remain absent. For
-    closed workers still backed by agent, runtime, and inbox proof,
-    `ReadRegistrationFresh` and `childExpiryBasis` validate merged common
-    records (rejecting malformed or active records and malformed non-empty
-    stamps), raw registration, record, and runtime clocks before cutoff, and
-    `closed_subagent` status, using a verified removed-project fallback
-    (`projectStatRemoved`) when unindexed. `ConfirmChildExpiry` persists the
-    rounded-up maximum clock (`MAX(expiry_basis_at)`) while `agent_records`
-    exists and `durable_agent_records` and `session_archive_intents` remain
-    absent, `fresh()` revalidates the inbox, `wslive.DropRing` drops the live
-    ring, and the one-use `ChildGCCommit` closure checks `ctx.Err()`,
-    `!r.closing`, unchanged `descendantRev`/`childGCRev`, and
-    `childGCRecordLocked` under the registry lock `r.mu` around a single
-    atomic `a.rename` into `.session-reap` and `O(1)` in-memory forget
-    (`removeClosedLocked`, `deadRefusals`, `dropParkedLocked`). On veto or
-    rename failure, `commit` leaves the runner untouched and
-    `pruneClosedChildren` removes the empty `child-*` wrapper after unlock. On
-    commit success, `notifyRegistration`, the returned `finish` closure
-    (`pruneClosedBase`, plus `cronGone`, `removeWebResearchScratchOnPurge`,
-    `deleteDurableRecord`, and `deleteMetaSession` when `!CronKnown`),
-    `deleteSessionMeta` (logging errors without aborting the loop),
+    members from the `SessionGCRecords` batch, candidates with
+    `runtime[id].Known` prepare outside `a.mu` and `a.lane`.
+    `pruneClosedChildren` calls `ChildGCPlanner.PrepareChildGC` and skips the
+    candidate if the planner is absent or returns `nil`. Under `r.mu`,
+    `PrepareChildGC` snapshots the edge-only `descendantRev` and the liveness
+    and pending-spawn `childGCRev`, which increments on `indexClosedLocked`,
+    `removeClosedLocked`, `reserveParentSlot`, and `releasePendingSpawnLocked`.
+    It reads only in-memory `closed` and `closedIndex` summaries via
+    `childGCRecordLocked` without hydrating cold records, requiring
+    `!r.closing`, no live, parked, unparking, or expiring conversation, `!Lead`,
+    a closed or handed-off timestamp, and zero `pendingSpawns`. It traverses
+    `childrenIndex` by bounded constant-depth DFS up to depth `32`, yielding
+    `r.mu` every `64` edges and failing closed on cancellation, `r.closing`,
+    depth `> 32`, or any revision change without resuming a suspended map
+    iterator. Next, `prepareChildDetach` ensures `<daemon dir>/.session-reap`
+    is a private `0700` non-symlink directory and creates a unique `child-*`
+    wrapper path there. `pruneClosedChildren` then acquires `a.mu` and `a.lane`
+    and runs one of two paths. For gone workers absent from runtime, index,
+    agent records, common records, and `sessions.db` whose session directory is
+    missing on `Lstat`, `ReleaseChildExpiry` deletes the hot `closed_subagent`
+    row and archive side rows while `agent_records`, `durable_agent_records`,
+    and `session_archive_intents` remain absent. For closed workers still
+    backed by agent, runtime, and inbox proof, `ReadRegistrationFresh` and
+    `childExpiryBasis` validate merged common records, rejecting malformed or
+    active records and malformed non-empty stamps, along with raw
+    registration, record, and runtime clocks before cutoff and `closed_subagent`
+    status, using `projectStatRemoved` when unindexed. `ConfirmChildExpiry`
+    persists `MAX(expiry_basis_at)` while `agent_records` exists and
+    `durable_agent_records` and `session_archive_intents` remain absent. Then
+    `fresh()` revalidates the inbox, `wslive.DropRing` drops the live ring, and
+    the one-use `ChildGCCommit` closure takes `r.mu`, rechecks `ctx.Err()`,
+    `!r.closing`, `descendantRev`, `childGCRev`, and `childGCRecordLocked`,
+    runs a single atomic `a.rename` into `.session-reap`, and removes the
+    worker in `O(1)` via `removeClosedLocked`, `deadRefusals`, and
+    `dropParkedLocked`. On veto or rename failure, `commit` leaves the runner
+    untouched and `pruneClosedChildren` deletes the empty `child-*` wrapper
+    after unlock. On commit success, `notifyRegistration`, the returned
+    `finish` closure (`pruneClosedBase`, plus `cronGone`,
+    `removeWebResearchScratchOnPurge`, `deleteDurableRecord`, and
+    `deleteMetaSession` when `!CronKnown`), `deleteSessionMeta`,
     `deleteConvIndexSession`, and `scheduleRegistrationRead` run outside
-    `a.mu` and `a.lane`. Because `<daemon dir>/.session-reap` sits outside
-    `sessions/`, detached trees never reappear in registration scans. A `defer`
-    registered at entry to `pruneClosedChildren` before its readiness,
+    `a.mu` and `a.lane`, logging `deleteSessionMeta` errors when `d.log != nil`
+    without aborting the loop. Because `<daemon dir>/.session-reap` sits
+    outside `sessions/`, detached trees never reappear in registration scans. A
+    `defer` registered at entry to `pruneClosedChildren` before readiness,
     `childGC.retryAt` backoff, and metadata gates runs `reapDetachedChildren`
-    at the end of every ready `runSessionGC` pass, including the first ready GC
-    pass after a restart and passes skipped by the `12 h` `childGC.retryAt`
-    backoff. `reapDetachedChildren` removes `.session-reap` contents as opaque
-    Storage Type 5 blobs in bounded serial passes (`childReapBudget = 256`
-    entries read via `Readdirnames(1)` and `256` removals per pass,
-    `childReapDepth = 64`), retaining no file handles or traversal state across
-    passes and spawning no background workers. Relying on a private `0700`
-    root under single-owner serial GC ownership to exclude concurrent
-    ancestor-swap races, it skips non-`child-[0-9]+` entries and non-directory
-    or symlink top-level entries, closes each directory handle before removal,
-    and checks `os.Lstat` plus `os.SameFile` before opening and removing.
-    Missing entries (`os.IsNotExist`) count as removed and successful deletions
-    expose remaining entries on subsequent passes, whereas invalid or symlink
-    roots, depth `>= 64`, `Readdirnames`/`Lstat`/`Close` errors, permission
-    failures, and open-handle removal errors are joined and logged when
+    at the end of every ready `runSessionGC` pass, including the first ready
+    pass after startup or restart and passes skipped by the `12 h`
+    `childGC.retryAt` backoff. `reapDetachedChildren` removes `.session-reap`
+    contents as opaque Storage Type 5 blobs in serial passes bounded to
+    `childReapBudget = 256` entries read via `Readdirnames(1)`, `256` removals,
+    and `childReapDepth = 64`, with no background workers or handles or
+    traversal state surviving a pass. It relies on private `0700` single-owner
+    serial GC ownership under `<daemon dir>` to exclude concurrent
+    ancestor-swap races. Top-level unowned non-`child-[0-9]+` entries and
+    unreadable, non-directory, or symlink wrappers skip silently. Each visited
+    directory is `Lstat`-checked before `os.Open`, verified with `os.SameFile`
+    on the opened handle afterward, closed before removal, and rechecked with
+    `os.Lstat` plus `os.SameFile` before `remove`. Missing targets
+    (`os.IsNotExist`) count as gone and successful deletions expose remaining
+    entries on later passes. Invalid or symlink roots, depth `>= 64`,
+    `Readdirnames`/`Lstat`/`Close` errors, permission failures, and open-handle
+    removal errors are joined and logged when `d.log != nil` and
     `ctx.Err() == nil` without failing `runSessionGC`, stalling later
-    `.session-reap` entries once permanent failures fill the `256`-entry or
-    `256`-removal budget until resolved externally.
+    `.session-reap` entries once permanent failures fill the `256` budget until
+    resolved externally.
     When `!Runtime.Known`, hot upkeep (`session_archive_hot.go`) preserves that
     prior hot `closed_subagent` proof only for an inactive, still-indexed
     non-lead agent (`f.Session.Agent`) without index uncertainty, support
