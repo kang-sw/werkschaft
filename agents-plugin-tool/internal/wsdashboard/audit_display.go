@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -157,12 +158,25 @@ func auditHookEntry(raw json.RawMessage) string {
 	return ""
 }
 
-// Mask after JSON decoding (escapes can hide credentials from the store's
-// body pass) and before clipping (a partial token may no longer match).
+// Bound display work after JSON decoding, leaving enough lookahead to mask
+// tokens crossing the final title clip. Evidence checks use the original body.
+const auditHookPreviewMax = 1024
+
+var auditHookPartialURL = regexp.MustCompile(`(?i)(https?://)[^/\s]*$`)
+
 func auditHookLabel(text string) string {
-	if text == "" {
-		return ""
+	switch text {
+	case "", "started", "completed", "running", "success", "failed", "blocked", "denied", "hook_started", "hook_progress", "hook_response":
+		return text // Closed list of credential-free literals, never a prefix match.
 	}
+	preview := clipUTF8(text, auditHookPreviewMax)
+	line, _, newline := strings.Cut(preview, "\n")
+	if !newline && len(preview) < len(text) {
+		// A cut authority can hide its final @ beyond the preview. Mask the
+		// entire unfinished authority rather than exposing partial userinfo.
+		line = auditHookPartialURL.ReplaceAllString(line, "${1}***")
+	}
+	text = line
 	text = RedactCredentials(wsredact.Secrets(strings.ToValidUTF8(text, "\uFFFD")))
 	if len(text) > auditTitleMax {
 		return strings.Clone(clipUTF8(text, auditTitleMax))

@@ -182,6 +182,30 @@ func TestAuditDisplayHookRedaction(t *testing.T) {
 	}
 }
 
+func TestAuditDisplayHookBoundedPreview(t *testing.T) {
+	prefix := strings.Repeat("x", auditTitleMax-4) + " "
+	for _, tc := range []struct{ name, text, want string }{
+		{"multiline", "check\n" + strings.Repeat("token=private\n", 80000), "check"},
+		{"boundary token", prefix + "sk-" + strings.Repeat("a", 1<<20), prefix + "***"},
+		{"boundary assignment", prefix + "token=" + strings.Repeat("a", 1<<20), strings.Clone(clipUTF8(prefix+"token=***", auditTitleMax))},
+		{"long URL authority", "check https://user:" + strings.Repeat("p", 1<<20) + "@host/path", "check https://***"},
+		{"Unicode before URL", "İ check https://user:" + strings.Repeat("p", 1<<20) + "@host/path", "İ check https://***"},
+		{"long URL mixed case", "check HTTPS://user:" + strings.Repeat("p", 1<<20) + "@host/path", "check HTTPS://***"},
+		{"long URL embedded at", "check https://user:p@" + strings.Repeat("p", 1<<20) + "@host/path", "check https://***"},
+		{"complete URL", "check https://user:password@host/path\n" + strings.Repeat("x", 1<<20), "check https://***@host/path"},
+		{"rune boundary", strings.Repeat("界", 1<<19), strings.Repeat("界", auditTitleMax/3)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := wsaudit.Envelope{Kind: wsaudit.KindHook, Harness: "claude", Out: tc.text,
+				Meta: map[string]any{"phase": "hook_response", "outcome": "success", "exit_code": 0}}
+			got := summarize([]wsaudit.Envelope{ev}, []int{0})[0]
+			if got.Hook == nil || got.Hook.SilentSuccess || got.Hook.Message != tc.want || got.Title != tc.want || !utf8.ValidString(got.Title) {
+				t.Errorf("title %q hook %+v, want %q", got.Title, got.Hook, tc.want)
+			}
+		})
+	}
+}
+
 func TestAuditDisplayRetainedRoutes(t *testing.T) {
 	type fields = map[string]any
 	const quiet = `"status":"completed","statusMessage":null,"entries":[]`
