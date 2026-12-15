@@ -76,7 +76,7 @@ assert.equal(laterEl.querySelector("[data-steer]").getAttribute("data-steer"), "
   assert.equal(laterEl.querySelector("[data-cancel]").getAttribute("data-cancel"), "C");
 });
 
-function patchHarness(initialOutbox) {
+function patchHarness(initialOutbox, canSteer = true) {
   const convSrc = read("dashboard-conversation.js");
   const bubbleSrc = read("dashboard-composer-outbox-bubble.js");
   const cur = new El("div");
@@ -86,17 +86,23 @@ function patchHarness(initialOutbox) {
   convlive.appendChild(cur);
   const heldacts = new El("template");
   heldacts.setAttribute("id", "heldacts");
+  // Render the real clone template with Korean server translations. wsT below
+  // deliberately has no held.* entries, matching the client table.
+  const translations = JSON.parse(fs.readFileSync(path.join(__dirname, "../../wsi18n/tables/ko.json"), "utf8"));
+  const markup = read("dashboard.tmpl").match(/<template id="heldacts">(.*?)<\/template>/s)[1]
+    .replace(/{{if \.CanSteer}}(.*?){{end}}/g, (_, body) => canSteer ? body : "")
+    .replace(/{{template "hsteer" ""}}/g, '<button class="btn mini hsteer" data-steer=""></button>')
+    .replace(/{{template "hcancel" ""}}/g, '<button class="btn mini hcancel" data-cancel=""></button>')
+    .replace(/{{t "([^"]+)"}}/g, (_, key) => translations[key]);
+  const content = new El("div");
+  parse(markup).forEach(el => content.appendChild(el));
   heldacts.content = {
-    children: [
-      parse('<button class="btn mini hsteer" data-steer=""></button>')[0],
-      parse('<button class="btn mini hcancel" data-cancel=""></button>')[0],
-      parse('<span class="heldtag steertag" title="Steering on next tool">즉시 전달</span>')[0],
-    ],
     querySelector(sel) {
-      for (const ch of this.children) {
-        if (ch.matches && ch.matches(sel)) return ch;
+      // The shared minimal DOM does not implement :not; preserve its CSS meaning.
+      if (sel === ".heldtag:not(.steertag)") {
+        return content.querySelectorAll(".heldtag").find(el => !el.classList.contains("steertag")) || null;
       }
-      return null;
+      return content.querySelector(sel);
     },
   };
   const outbox = initialOutbox.map(m => Object.assign({}, m));
@@ -109,6 +115,7 @@ function patchHarness(initialOutbox) {
       querySelector: sel => sel === "#r-convlive .clive" ? cur
         : sel === "#heldacts" ? heldacts
         : sel === "#convo .msg .src.wb" ? null
+        : sel.startsWith("#r-convlive ") ? cur.querySelector(sel.slice("#r-convlive ".length))
         : convlive.querySelector(sel),
       querySelectorAll: sel => convlive.querySelectorAll(sel),
     },
@@ -225,7 +232,7 @@ test("outboxSync drops optimistic entry A when a full-replace render carries B w
 // Keep persistence and transport completion under test control; use the real
 // flush, pump, settle, acknowledgement, promotion and optimistic DOM paths.
 function deliveryHarness(capability) {
-  const h = patchHarness([]), {ctx, cur} = h;
+  const h = patchHarness([], capability !== "0"), {ctx, cur} = h;
   if (capability !== undefined) cur.setAttribute("data-can-steer", capability);
   const posts = [], timers = new Map();
   Object.assign(ctx, {
@@ -325,4 +332,18 @@ test("supported in-flight delivery settles before promotion and draft acknowledg
   ack(posts[2], true);
   assert.equal(ctx.composerFlush, null);
   assert.equal(posts.length, 3);
+});
+
+for (const capability of ["0", "1"]) test("first held bubble clones localized template capability=" + capability, () => {
+  const {ctx, cur} = patchHarness([], capability === "1");
+  cur.setAttribute("data-can-steer", capability);
+  assert.equal(cur.querySelector(".heldtag"), null);
+  const bubble = ctx.outboxBubbleExport({id: "first", body: {steer: false}, pics: [], back: {text: "first", chips: [], topics: [], mentions: []}});
+  const tag = bubble.querySelector(".heldtag");
+  const translations = JSON.parse(fs.readFileSync(path.join(__dirname, "../../wsi18n/tables/ko.json"), "utf8"));
+  assert.ok(translations["held.held"].trim());
+  assert.ok(translations["held.held.title"].trim());
+  assert.equal(tag.textContent, translations["held.held"]);
+  assert.equal(tag.getAttribute("title"), translations["held.held.title"]);
+  assert.equal(bubble.querySelector(".steertag"), null);
 });
