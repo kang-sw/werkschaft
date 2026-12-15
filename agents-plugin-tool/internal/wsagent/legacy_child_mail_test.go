@@ -13,12 +13,170 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
+
+func TestLegacyChildMailAdmissionFailedMigrationRetry(t *testing.T) {
+	paths := wsmailbox.Paths{Config: wsconfig.Options{ConfigHome: t.TempDir()}, State: wsstate.Options{CacheHome: t.TempDir()}}
+	persistent, err := wsmailbox.OpenPersistent(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := persistent.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	store := paths.Store()
+	dir := t.TempDir()
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocked, []byte("block"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw := legacyRecordJSON(t, baseLegacyRecord("retrychild", dir, map[string]any{
+		"turn_mark": 9,
+		"pending_reports": []legacyPendingReport{
+			{ID: "one", Result: TurnResult{Status: TurnDone, Message: "same"}},
+			{ID: "two", Result: TurnResult{Status: TurnDone, Message: "same"}},
+			{Result: TurnResult{Status: TurnDone, Message: "same"}},
+			{Result: TurnResult{Status: TurnDone, Message: "same"}},
+		},
+		"held_turn": TurnResult{Status: TurnFailed, Message: "held"},
+		"last_turn": legacyPendingReport{Mark: 1, Result: TurnResult{Status: TurnDone, Message: "raw"}},
+		"report_id": "raw-id",
+	}))
+	rec, err := decodeRecord("fixture", "retrychild", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner(Options{Dir: blocked, ChildMailStore: func() wsmailbox.Store { return store }})
+	records := []Record{rec, {ReplyID: leadParent.ReplyID}}
+	open, _ := r.drainLegacyChildMail(records, slices.Clone(records), nil)
+	if !hasLegacyChildMailKeys(open[0].unknown) {
+		t.Fatal("failed migration discarded payload")
+	}
+	claim := func(want int) {
+		t.Helper()
+		if err := store.Update("test-claim", func(tx *wsmailbox.Tx) error {
+			mail, err := tx.ClaimQueue("", leadParent.ReplyID, false)
+			if err == nil && len(mail) != want {
+				return fmt.Errorf("claimed %d, want %d", len(mail), want)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim(6)
+	reply, err := store.LoadReply()
+	if err != nil || len(reply.Queues) < 6 {
+		t.Fatalf("missing retry witnesses: %+v, %v", reply, err)
+	}
+	r.opts.Dir = dir
+	open, _ = r.drainLegacyChildMail(open, open, nil)
+	claim(0)
+	if hasLegacyChildMailKeys(open[0].unknown) {
+		t.Fatal("successful migration retained payload")
+	}
+	if open[0].LastTurn == nil || open[0].LastTurn.Mark != 9 || open[0].LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("held metadata overwritten: %+v", open[0].LastTurn)
+	}
+	reply, err = store.LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key := range reply.Queues {
+		if strings.HasPrefix(key, "!remote-admission:") {
+			t.Fatalf("witness retained: %s", key)
+		}
+	}
+}
+
+func TestLegacyChildMailAdmissionRetainedSuffix(t *testing.T) {
+	paths := wsmailbox.Paths{Config: wsconfig.Options{ConfigHome: t.TempDir()}, State: wsstate.Options{CacheHome: t.TempDir()}}
+	persistent, err := wsmailbox.OpenPersistent(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := persistent.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	store := paths.Store()
+	dir := t.TempDir()
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocked, []byte("block"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bad := wsmailbox.Paths{State: wsstate.Options{CacheHome: blocked}}.Store()
+	raw := legacyRecordJSON(t, baseLegacyRecord("suffixchild", dir, map[string]any{
+		"pending_reports": []legacyPendingReport{
+			{ID: "duplicate", Result: TurnResult{Status: TurnDone, Message: "same"}},
+			{Result: TurnResult{Status: TurnDone, Message: "same"}},
+			{Result: TurnResult{Status: TurnDone, Message: "same"}},
+			{ID: "duplicate", Result: TurnResult{Status: TurnDone, Message: "same"}},
+			{Result: TurnResult{Status: TurnDone, Message: "same"}},
+		},
+		"held_turn": TurnResult{Status: TurnDone, Message: "same"},
+	}))
+	rec, err := decodeRecord("fixture", "suffixchild", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	r := NewRunner(Options{Dir: dir, ChildMailStore: func() wsmailbox.Store {
+		calls++
+		if calls == 3 {
+			return bad
+		}
+		return store
+	}})
+	records := []Record{rec, {ReplyID: leadParent.ReplyID}}
+	open, _ := r.drainLegacyChildMail(records, slices.Clone(records), nil)
+	var suffix []legacyPendingReport
+	if err := json.Unmarshal(open[0].unknown[legacyKeyPendingReports], &suffix); err != nil || len(suffix) != 3 {
+		t.Fatalf("retained suffix: %+v, %v", suffix, err)
+	}
+	if err := store.Update("test-claim", func(tx *wsmailbox.Tx) error {
+		mail, err := tx.ClaimQueue("", leadParent.ReplyID, false)
+		if err == nil && len(mail) != 2 {
+			return fmt.Errorf("first claim: %d", len(mail))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.opts.ChildMailStore = func() wsmailbox.Store { return store }
+	open, _ = r.drainLegacyChildMail(open, slices.Clone(open), nil)
+	if hasLegacyChildMailKeys(open[0].unknown) {
+		t.Fatal("retry retained payload")
+	}
+	if err := store.Update("test-claim", func(tx *wsmailbox.Tx) error {
+		mail, err := tx.ClaimQueue("", leadParent.ReplyID, false)
+		if err == nil && len(mail) != 3 {
+			return fmt.Errorf("retry claim: %d, want two IDless suffix entries and held only", len(mail))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := store.LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key := range reply.Queues {
+		if strings.HasPrefix(key, "!remote-admission:") {
+			t.Fatalf("witness retained: %s", key)
+		}
+	}
+}
 
 type parkedPeekingMail struct {
 	*peekingMail

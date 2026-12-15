@@ -34,6 +34,7 @@ type legacyPendingReport struct {
 }
 
 type legacyMailItem struct {
+	identity   string
 	res        TurnResult
 	pendingIdx int
 	isHeld     bool
@@ -116,6 +117,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			}
 		}
 
+		persistedPendingCount := len(pending)
 		// Feed the historical callback result through the pending queue before held.
 		lastPendingIdx := -1
 		var last legacyPendingReport
@@ -128,10 +130,10 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			if last.Result.Message != "" || last.Result.Error != "" {
 				found := false
 				for i, p := range pending {
-					if p.ID == reportID {
+					if reportID != "" && p.ID == reportID {
 						lastPendingIdx = i
 					}
-					found = found || p.ID == reportID
+					found = found || (reportID != "" && p.ID == reportID)
 				}
 				if !found {
 					lastPendingIdx = len(pending)
@@ -145,6 +147,16 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			continue
 		}
 		items, heldOverlapped := buildLegacyMailItems(pending, held, durableHeldID)
+		for j := range items {
+			item := &items[j]
+			if !item.isHeld && pending[item.pendingIdx].ID == "" {
+				item.identity = fmt.Sprintf("pending:%d", persistedPendingCount-item.pendingIdx)
+				if item.pendingIdx >= persistedPendingCount {
+					item.identity = "last"
+				}
+			}
+		}
+		var admitted []legacyMailItem
 		keepPendingFrom := -1
 		keepHeld := false
 		failedFirst := false
@@ -157,7 +169,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 				if idx == len(items)-1 {
 					text += nudge
 				}
-				if err := r.postChildMail(rec, *rec.Parent, text); err != nil {
+				if err := r.admitChildMail(rec, *rec.Parent, text, childAdmissionKey(rec, "legacy", item.identity)); err != nil {
 					postedAll = false
 					if idx == 0 {
 						failedFirst = true
@@ -176,6 +188,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 					}
 					break
 				}
+				admitted = append(admitted, item)
 			}
 			if postedAll && !drainedSeen[rec.Parent.ReplyID] {
 				drainedSeen[rec.Parent.ReplyID] = true
@@ -189,8 +202,8 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 		}
 
 		if !pendingDecodeErr {
-			if keepPendingFrom >= 0 {
-				if raw, err := json.Marshal(pending[keepPendingFrom:]); err != nil {
+			if keepPendingFrom >= 0 && keepPendingFrom < persistedPendingCount {
+				if raw, err := json.Marshal(pending[keepPendingFrom:persistedPendingCount]); err != nil {
 					r.logf("agent %s: encode remaining legacy %s: %v\n", rec.ReplyID, legacyKeyPendingReports, err)
 				} else {
 					cloned[legacyKeyPendingReports] = raw
@@ -216,7 +229,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 
 		if _, ok := cloned["last_turn"]; ok && (keepPendingFrom < 0 || lastPendingIdx < keepPendingFrom) {
 			delete(cloned, "last_turn")
-			if last.Result.Status != "" {
+			if last.Result.Status != "" && (rec.LastTurn == nil || rec.LastTurn.Mark <= last.Mark) {
 				rec.LastTurn = turnStamp(last.Mark, last.Result.Status)
 			}
 		}
@@ -235,6 +248,23 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 		if err := r.persistAgentRecord(dir, rec); err != nil {
 			r.logf("agent %s: persist legacy child mail migration: %v\n", rec.ReplyID, err)
 			continue
+		}
+		// Keep witnesses for duplicate IDs still present in the retained suffix.
+		retained := make(map[string]bool)
+		if keepPendingFrom >= 0 {
+			for _, p := range pending[keepPendingFrom:] {
+				if p.ID != "" {
+					retained["id:"+p.ID] = true
+				}
+			}
+		}
+		if keepHeld && durableHeldID != "" {
+			retained["id:"+durableHeldID] = true
+		}
+		for _, item := range admitted {
+			if !retained[item.identity] {
+				r.finalizeChildMail(childAdmissionKey(rec, "legacy", item.identity))
+			}
 		}
 		open[i] = rec
 		if idx, ok := allByID[rec.ReplyID]; ok && all[idx].ClosedAt == "" && !all[idx].handedOff() {
@@ -255,14 +285,22 @@ func buildLegacyMailItems(pending []legacyPendingReport, held *TurnResult, durab
 			}
 			seenIDs[p.ID] = true
 		}
-		items = append(items, legacyMailItem{res: p.Result, pendingIdx: i})
+		identity := "id:" + p.ID
+		if p.ID == "" {
+			identity = fmt.Sprintf("pending:%d", len(pending)-i)
+		}
+		items = append(items, legacyMailItem{identity: identity, res: p.Result, pendingIdx: i})
 	}
 	if held == nil {
 		return items, false
 	}
 	overlapped := durableHeldID != "" && seenIDs[durableHeldID]
 	if !overlapped {
-		items = append(items, legacyMailItem{res: *held, isHeld: true})
+		identity := "held"
+		if durableHeldID != "" {
+			identity = "id:" + durableHeldID
+		}
+		items = append(items, legacyMailItem{identity: identity, res: *held, isHeld: true})
 	}
 	return items, overlapped
 }
