@@ -143,7 +143,7 @@ test("S20-I2 static property paths and selected Unicode strings have exact total
 });
 
 test("S20-I2 invalid JSON, paths and unsupported selections refuse safely", () => {
-  for (const property of ["missing", "a..b", "a[", 'a["b]', "a[]", "a]", "a\\", "a[datum.x]"]) {
+  for (const property of ["missing", "a..b", "a[", 'a["b]', 'a["b', "a[]", "a]", "a]b", "a\\", "a[datum.x]"]) {
     expectRefusal({ mark: "point", data: { values: { a: { b: [] } }, format: { property } } }, /format.property/);
   }
   for (const rows of [null, 1, true]) {
@@ -601,7 +601,27 @@ test("S20 R2 literal quotes and escapes match splitAccessPath substring starts",
   }
   expectRefusal({ mark: "point", data: { values: { data: { "O'Brien": Array(10001).fill(0) } },
     format: { property: "data.O'Brien" } } }, /exceed 10000 rows/);
-  for (const property of ["a[", 'a["b]', "a[]", "a]", "a\\", "a[datum.x]", 'a["b"junk]', "a['b'junk]"]) {
+  for (const property of ["a[", 'a["b]', 'a["b', "a[]", "a]", "a]b", "a\\", "a[datum.x]", 'a["b"junk]', "a['b'junk]"]) {
     expectRefusal({ mark: "point", data: { values: { a: { b: [1, 2] } }, format: { property } } }, /format.property/);
+  }
+});
+
+
+test("S20 R2 repeated sequences enforce expanded row totals and reject ambiguous names", () => {
+  for (const stop of [5000, 5001]) {
+    const spec = { repeat: { layer: ["a", "b"] },
+      spec: { mark: "point", data: { sequence: { start: 0, stop } } } };
+    const data = compile(spec as TopLevelSpec).spec.data!;
+    assert.deepEqual(data.map(d => d.name).sort(), ["source_0", "source_1"]);
+    for (const source of data) {
+      assert.deepEqual(source.transform, [{ type: "sequence", start: 0, stop }]);
+    }
+    if (stop === 5000) expectRows(spec, 10000);
+    else expectRefusal(spec, /exceed 10000 rows/);
+  }
+  for (const datasets of [undefined, { repeated: [] }]) {
+    expectRefusal({ repeat: { layer: ["a", "b"] }, datasets,
+      spec: { mark: "point", data: { name: "repeated", sequence: { start: 0, stop: 1 } } }
+    }, /ambiguous.*repeated generator name/);
   }
 });
