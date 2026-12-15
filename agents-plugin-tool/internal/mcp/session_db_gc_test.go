@@ -441,3 +441,57 @@ func TestSessionGCCandidateIdentityAndActivityOrdering(t *testing.T) {
 		t.Fatalf("deleted=%v calls=%d err=%v", deleted, calls, err)
 	}
 }
+
+func TestSessionGCMaintenanceReclaimsBatch(t *testing.T) {
+	db, now := sessionGCFixture(t)
+	sessionGCExec(t, db, "CREATE TABLE gc_payload (payload BLOB)")
+	sessionGCExec(t, db, "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 512) INSERT INTO gc_payload SELECT zeroblob(8192) FROM n")
+	sessionGCExec(t, db, "DELETE FROM gc_payload")
+	freelist := func() int {
+		t.Helper()
+		var n int
+		if err := db.db.QueryRow("PRAGMA freelist_count").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := freelist()
+	if before < 256 {
+		t.Fatalf("insufficient freelist: %d", before)
+	}
+	db.gcRetryAt = now.Add(time.Hour)
+	db.gcDeleted = sessionGCMaintenanceDeletes
+	if _, err := db.pruneSessionRows(context.Background(), nil, now, time.Hour, sessionGCApprove); err != nil {
+		t.Fatal(err)
+	}
+	if after := freelist(); before-after != 128 {
+		t.Fatalf("reclaimed %d pages, want 128 (before=%d after=%d)", before-after, before, after)
+	}
+	if !db.gcMaintenanceAt.Equal(now) || db.gcDeleted != 0 {
+		t.Fatal("successful maintenance retained debt")
+	}
+	var busy, log, checkpointed int
+	if err := db.db.QueryRow("PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &log, &checkpointed); err != nil {
+		t.Fatal(err)
+	}
+	if busy != 0 || log != 0 || checkpointed != 0 {
+		t.Fatalf("WAL not truncated: %d %d %d", busy, log, checkpointed)
+	}
+}
+
+func TestSessionGCMaintenanceFailureRetainsDebt(t *testing.T) {
+	db, now := sessionGCFixture(t)
+	db.gcRetryAt = now.Add(time.Hour)
+	db.gcMaintenanceAt = now.Add(-time.Hour)
+	db.gcDeleted = sessionGCMaintenanceDeletes
+	before := db.gcMaintenanceAt
+	if err := db.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.pruneSessionRows(context.Background(), nil, now, time.Hour, sessionGCApprove); err == nil {
+		t.Fatal("closed database maintenance succeeded")
+	}
+	if !db.gcMaintenanceAt.Equal(before) || db.gcDeleted != sessionGCMaintenanceDeletes {
+		t.Fatal("failed maintenance cleared debt")
+	}
+}

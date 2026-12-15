@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -34,12 +35,8 @@ func (db *sessionDB) pruneSessionRows(ctx context.Context, records *SessionRecor
 			return
 		}
 		if db.gcMaintenanceAt.IsZero() || now.Sub(db.gcMaintenanceAt) >= sessionGCMaintenanceAge || db.gcDeleted >= sessionGCMaintenanceDeletes {
-			db.mu.Lock()
-			_, err := db.db.ExecContext(ctx, "PRAGMA incremental_vacuum(128)")
-			if err == nil {
-				_, err = db.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
-			}
-			db.mu.Unlock()
+			// The bound handle is pinned; keep file I/O outside the cache mutex.
+			err := db.gcMaintain(ctx)
 			if err == nil {
 				db.gcMaintenanceAt = now
 				db.gcDeleted = 0
@@ -176,4 +173,31 @@ func (db *sessionDB) gcDelete(ctx context.Context, r sessionGCRow, cutoff int64)
 		db.invalidateLocked(r.key)
 	}
 	return n != 0, nil
+}
+
+// incremental_vacuum yields once per reclaimed page; Exec stops after the
+// first yield with this driver. Drain through SQLITE_DONE before checkpointing.
+func (db *sessionDB) gcMaintain(ctx context.Context) error {
+	rows, err := db.db.QueryContext(ctx, "PRAGMA incremental_vacuum(128)")
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+	}
+	iterErr := rows.Err()
+	closeErr := rows.Close()
+	if iterErr != nil {
+		return iterErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	var busy, log, checkpointed int
+	if err := db.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 || log != 0 || checkpointed != 0 {
+		return fmt.Errorf("session GC checkpoint incomplete: busy=%d log=%d checkpointed=%d", busy, log, checkpointed)
+	}
+	return nil
 }
