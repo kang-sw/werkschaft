@@ -93,7 +93,7 @@ func readSQLiteRecordMembers(t *testing.T, store *wsmeta.Store, id string) map[s
 
 func assertLegacyKeysStripped(t *testing.T, members map[string]json.RawMessage, id string) {
 	t.Helper()
-	for _, k := range legacyChildMailKeys {
+	for _, k := range []string{"pending_reports", "held_turn", "durable_held_report_id", "report_id", "last_reported_turn"} {
 		if _, ok := members[k]; ok {
 			t.Fatalf("%s retained legacy key %q in persisted JSON", id, k)
 		}
@@ -840,8 +840,19 @@ func TestLegacyChildMailHistoricalLeadRetry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			r := startRunnerOverStore(t, Options{Dir: dir, ChildMail: func(string, wsmailbox.Envelope, *CollectionMailHold) error { return errors.New("retry") }}, store, snap)
+			attempts := &reports{}
+			r := startRunnerOverStore(t, Options{Dir: dir, ChildMail: func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+				_ = attempts.add(recipient, env, hold)
+				return errors.New("retry")
+			}}, store, snap)
 			r.Close()
+			wantAttempts := 1
+			if failure == "registration" {
+				wantAttempts = 0
+			}
+			if len(attempts.list()) != wantAttempts {
+				t.Fatalf("enqueue attempts = %d, want %d", len(attempts.list()), wantAttempts)
+			}
 			members := readSQLiteRecordMembers(t, store, "historical")
 			if !strings.Contains(string(members["last_turn"]), "original body") || string(members["report_id"]) != `"outstanding"` || string(members["custom_ext"]) != `{"keep":true}` {
 				t.Fatalf("retry lost original data: %s", members)
@@ -862,23 +873,34 @@ func TestLegacyChildMailHistoricalLeadRetry(t *testing.T) {
 			}
 			members = readSQLiteRecordMembers(t, store, "historical")
 			assertLegacyKeysStripped(t, members, "historical")
-			if strings.Contains(string(members["last_turn"]), "original body") {
-				t.Fatal("body survived successful migration")
+			assertHistoricalSettlementJSON(t, members, TurnDone)
+			snap, err = store.Load(context.Background())
+			if err != nil {
+				t.Fatal(err)
 			}
+			second := &reports{}
+			r3 := startRunnerOverStore(t, Options{Dir: dir, ChildMail: second.add}, store, snap)
+			r3.Close()
+			if len(second.list()) != 0 {
+				t.Fatalf("post-retry startup delivered: %+v", second.list())
+			}
+
 		})
 	}
 }
 
 func TestLegacyChildMailHistoricalLeadSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name, reported, body string
-		duplicate            bool
-		want                 int
+		name, reported, body, terminalError string
+		duplicate                           bool
+		want                                int
 	}{
-		{"outstanding", "previous", "result", false, 1},
-		{"delivered", "report", "result", false, 0},
-		{"stub", "previous", "", false, 0},
-		{"pending", "previous", "result", true, 1},
+		{"outstanding", "previous", "result", "", false, 1},
+		{"terminal-error", "previous", "", "terminal failure", false, 1},
+		{"delivered-error", "report", "", "terminal failure", false, 0},
+		{"delivered", "report", "result", "", false, 0},
+		{"stub", "previous", "", "", false, 0},
+		{"pending", "previous", "result", "", true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := wstestutil.CanonicalTempDir(t)
@@ -891,12 +913,18 @@ func TestLegacyChildMailHistoricalLeadSelection(t *testing.T) {
 			if _, err := store.Cutover(context.Background(), wsmeta.CutoverOptions{Validate: map[string]wsmeta.LegacyValidator{"agent_record": ValidateLegacyRecord}}); err != nil {
 				t.Fatal(err)
 			}
+			status := TurnDone
+			if tc.terminalError != "" {
+				status = TurnFailed
+			}
+			// Literal JSON names match the 0.55.7 persisted Go fields.
 			extra := map[string]any{
-				"report_id": "report", "last_reported_turn": tc.reported,
-				"last_turn": map[string]any{"mark": 1, "result": map[string]any{"status": TurnDone, "message": tc.body}},
+				"custom_ext": map[string]any{"keep": true},
+				"report_id":  "report", "last_reported_turn": tc.reported,
+				"last_turn": map[string]any{"mark": 1, "result": map[string]any{"id": "selection", "status": status, "message": tc.body, "error": tc.terminalError}},
 			}
 			if tc.duplicate {
-				extra["pending_reports"] = []legacyPendingReport{{ID: "report", Result: TurnResult{Status: TurnDone, Message: tc.body}}}
+				extra["pending_reports"] = []map[string]any{{"id": "report", "mark": 1, "result": map[string]any{"id": "selection", "status": status, "message": tc.body}}}
 			}
 			snap := seedSQLiteRecords(t, store, map[string][]byte{"selection": legacyRecordJSON(t, baseLegacyRecord("selection", root, extra))})
 			got := &reports{}
@@ -905,7 +933,52 @@ func TestLegacyChildMailHistoricalLeadSelection(t *testing.T) {
 			if mails := got.lead(); len(mails) != tc.want {
 				t.Fatalf("mails = %+v, want %d", mails, tc.want)
 			}
-			assertLegacyKeysStripped(t, readSQLiteRecordMembers(t, store, "selection"), "selection")
+
+			if mails := got.lead(); tc.want == 1 {
+				want := tc.body
+				if tc.terminalError != "" {
+					want = "turn failed: " + tc.terminalError
+				}
+				if mails[0].env.Content != want {
+					t.Fatalf("body = %q, want %q", mails[0].env.Content, want)
+				}
+			}
+			members := readSQLiteRecordMembers(t, store, "selection")
+			assertLegacyKeysStripped(t, members, "selection")
+			assertHistoricalSettlementJSON(t, members, status)
+			snap, err = store.Load(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := &reports{}
+			r2 := startRunnerOverStore(t, Options{Dir: dir, ChildMail: second.add}, store, snap)
+			r2.Close() // Startup completion and Close join potential migration posters.
+			if len(second.list()) != 0 {
+				t.Fatalf("second startup delivered: %+v", second.list())
+			}
+
 		})
+	}
+}
+
+// Check the wire shape without decoding into the narrowed production stamp.
+func assertHistoricalSettlementJSON(t *testing.T, members map[string]json.RawMessage, status string) {
+	t.Helper()
+	var stamp map[string]json.RawMessage
+	if err := json.Unmarshal(members["last_turn"], &stamp); err != nil {
+		t.Fatal(err)
+	}
+	if len(stamp) != 2 || string(stamp["mark"]) != "1" {
+		t.Fatalf("last_turn = %s", members["last_turn"])
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(stamp["result"], &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result) != 1 || string(result["status"]) != fmt.Sprintf("%q", status) {
+		t.Fatalf("result = %s", stamp["result"])
+	}
+	if string(members["custom_ext"]) != `{"keep":true}` {
+		t.Fatalf("unknown field = %s", members["custom_ext"])
 	}
 }
