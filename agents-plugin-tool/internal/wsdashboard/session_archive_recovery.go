@@ -185,6 +185,8 @@ func (a *sessionArchive) start(ctx context.Context) error {
 	if err := a.reconcile(ctx, a.snapshotListed()); err != nil {
 		return err
 	}
+	// A completed migration can predate this boot and its outstanding intents.
+	a.reconciled.Store(true)
 	a.workerDone = make(chan struct{})
 	go func() { defer close(a.workerDone); a.runWorker(ctx) }()
 	return nil

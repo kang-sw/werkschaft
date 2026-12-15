@@ -91,6 +91,7 @@ type sessionArchive struct {
 	listedSorted                              bool
 	listedCaptured                            bool
 	listedConsumed                            bool
+	reconciled                                atomic.Bool // this boot recovered intents and reconciled the hot listing
 	workerDone                                chan struct{}
 	repairReadDir                             func(string) ([]os.DirEntry, error)
 	repairBuckets                             []os.DirEntry
