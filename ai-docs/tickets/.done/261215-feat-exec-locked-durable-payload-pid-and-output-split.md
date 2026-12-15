@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8d4b76d3fd295e9e
 sage-review-completeness-reviewed: 8d4b76d3fd295e9e
+completed: 2026-12-15
 ---
 
 # ws/exec.locked Durable PayloadPID Tracking and holder_pid/payload_pid Output Split
