@@ -148,3 +148,17 @@ Root-cause tracing across `agents-plugin-tool/internal/wsagent/` and `agents-plu
      - `go test -race ./internal/wscred/... ./internal/wsagent/...`
      - `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` (module-wide wait/CI-parity guards covering `internal/wsagent` and `internal/wscred`; see `agents-plugin-tool/internal/wstestutil/testwait_guard_test.go:98` and `agents-plugin-tool/internal/wstestutil/wstestutil_test.go:206`)
      - `GOOS=windows go vet ./internal/wscred/... ./internal/wsagent/...` and `GOOS=windows go test -c ./internal/wsagent ./internal/wscred`
+
+### Result (2d361194df) - 2026-12-15
+
+- Removed quota-driven slot changes across harnesses. A usage limit preserves current and pending slots. Hosted leads retain same-slot continuation and manual-only pauses. The existing `finishEndedTurn` and `settleTurn` path delivers one worker exhaustion report through `quota_hop`, including when parked on a scheduled lead (4322). Manual and pending transitions, shared restore delivery, and quota reset lookup remain in place.
+- Claude opts into strict admission separately from credential checking. A failed Switch Now leaves the session intact. The admitted directory follows an authenticated switch through resume or fresh-session fallback. Named cold launches recheck credentials. Explicit defaults are checked before normalization, while inherited defaults stay CLI-managed. Pool keys distinguish the two for strict backends. Summaries and web research retain selection intent through launch, including direct playbook creation.
+- Default Claude credentials use the platform Keychain exemption only for an absent file on a Keychain-capable platform. The read-only parser accepts refreshable credentials and rejects expired access without refresh. Added OAuth rejection patterns, updated the manual and regression fixtures, and removed one obsolete sleep exception. T0 remains unchanged.
+- Under (4319), the AGY shard test is absent on this base. Home Sub owns its replacement during the later multiplexer sync. Neither multiplexer ticket was edited.
+
+Verification on the local locked runner passed.
+
+- `GOMAXPROCS=2 WS_TEST_WAIT_TIMEOUT=3m go test -json -race -timeout 45m -count=1 ./internal/wscred/... ./internal/wsagent/...` passed 2,853 top-level tests. Six skipped (two helper processes, two opt-in live probes, two requiring Python 3.10+). All 33 warning lines were expected compaction fixture output (31 threshold or advisory messages and two capped audit events). No race reports.
+- Earlier attempts hit the package deadline, a missing archive fixture credential fixed in `2d361194df`, intermittent Git subprocess crashes and timing-sensitive failures. The affected tests passed twice in isolation under the race detector. The final run used two scheduler threads without excluding tests. Fourteen focused regressions also passed five race runs each with zero skips or warnings.
+- `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed. Windows vet and test cross-compilation passed for both packages with zero warnings. Native Windows execution was outside this run.
+- Independent correctness and performance reviews of `79829b8a2e..2d361194df` found no issues. `git diff --check` and the obsolete failover symbol search were clean.
