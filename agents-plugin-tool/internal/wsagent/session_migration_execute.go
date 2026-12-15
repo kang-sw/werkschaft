@@ -100,7 +100,10 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 	// Step 2: Readiness check for the requested mode (excluding our own in-flight
 	// reservation) and same-root validation.
-	readiness, err := r.migrationReadinessExcludingSelf(ctx, sourceID)
+	// Capture the generation before the lease scan. Clone leaves the source
+	// free to run and rejects any interference with the snapshot.
+	var baseline migrationTurnSnap
+	readiness, err := r.evaluateMigrationReadiness(ctx, sourceID, true, &baseline)
 	if err != nil {
 		return wsdashboard.SessionMigrationResult{}, err
 	}
@@ -136,12 +139,17 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if r.sameMigrationRoot(srcRec.Root, targetRoot) {
 		return wsdashboard.SessionMigrationResult{}, badRequest("target_root %q must differ from source root", targetRoot)
 	}
-	checkpoint, turnSnap, err := srcConv.migrationCheckpointSnapshot()
+	checkpoint, turnSnap, err := srcConv.migrationCheckpointSnapshot(&baseline)
 	if err != nil {
 		if errors.Is(err, errClosed) {
 			return wsdashboard.SessionMigrationResult{}, r.closedMigrationRefusal(sourceID)
 		}
 		return wsdashboard.SessionMigrationResult{}, err
+	}
+	if !isMove {
+		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
+			return wsdashboard.SessionMigrationResult{}, err
+		}
 	}
 	srcLabel := readiness.Label
 	if srcLabel == "" {
@@ -207,6 +215,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	}
 
 	if req.Mode == wsdashboard.MigrationClone {
+		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
+			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		}
 		committed = true
 		dstConv.releaseMigrationHold()
 		return wsdashboard.SessionMigrationResult{
@@ -313,8 +324,13 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 		// 6(c): Close the source through the normal hosted-lead close path,
 		// atomically re-verifying under wmu+mu that no Send/PageInput raced in.
+		var closeBlockers []wsdashboard.SessionMigrationBlocker
 		closed, closeErr := srcConv.closeIfPermitted(func() bool {
-			return moveStillPermittedLocked(srcConv, turnSnap)
+			if moveStillPermittedLocked(srcConv, turnSnap) {
+				return true
+			}
+			closeBlockers = srcConv.migrationHarnessWorkLocked().appendBlockers(nil, nil, 0)
+			return false
 		})
 		if closeErr != nil {
 			stepErr = fmt.Errorf("close retired source: %w", closeErr)
@@ -322,9 +338,10 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			return
 		}
 		if !closed {
-			stepErr = &wsdashboard.SessionMigrationRefusal{
-				Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockMail, Count: 1}},
+			if len(closeBlockers) == 0 {
+				closeBlockers = []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockMail, Count: 1}}
 			}
+			stepErr = &wsdashboard.SessionMigrationRefusal{Blockers: closeBlockers}
 			rollbackOnActor()
 			return
 		}
@@ -431,22 +448,17 @@ func (r *Runner) moveLeaseRefusal(ctx context.Context, srcRec Record, sourceID s
 // BlockTurn when c admitted input or started a turn since snap (the
 // checkpoint). Must run on c's loop without holding r.mu or c.mu.
 func (r *Runner) revalidateMoveInActor(c *conv, snap migrationTurnSnap) (refusal *wsdashboard.SessionMigrationRefusal) {
+	r.mu.Lock()
+	transition := r.convs[c.id] != c || r.expiring[c.id] != nil || r.closing
+	r.mu.Unlock()
 	c.mu.Lock()
 	rec := c.rec
 	loopClosed := c.closed || c.parkedOut || rec.ClosedAt != "" || rec.handedOff()
 	loopRetired := rec.RetiredNonRecoverable
-	convTurn := c.turn
-	convCmpActive := c.cmpActive
-	convHolding := c.holding
-	convStarting := c.starting
-	convHeld := c.held
-	convHeldExec := c.heldExec
-	genChanged := snap.changedLocked(c)
-	var convApprovals []ApprovalRequest
-	if len(c.approvals) > 0 {
-		convApprovals = make([]ApprovalRequest, len(c.approvals))
-		copy(convApprovals, c.approvals)
-	}
+	work := c.migrationHarnessWorkLocked()
+	convHeld, convHeldExec := c.held, c.heldExec
+	convApprovals := slices.Clone(c.approvals)
+	blockers := c.snapshotBlockersLocked(&snap, transition)
 	c.mu.Unlock()
 
 	id := rec.ReplyID
@@ -460,33 +472,6 @@ func (r *Runner) revalidateMoveInActor(c *conv, snap migrationTurnSnap) (refusal
 		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationNotHosted}
 	}
 
-	r.mu.Lock()
-	expiring := r.expiring[id] != nil
-	closing := r.closing
-	r.mu.Unlock()
-
-	// A turn or input since the checkpoint (even one that already settled)
-	// would be missing from the destination's restore checkpoint.
-	loopTurn := convTurn || rec.TurnOpen || rec.DurableTurn != nil || c.wrapHold || c.quotaInjecting || genChanged
-	loopCompacting := convCmpActive || c.compacting || c.compactCommand ||
-		c.compactPending != nil || c.summaryPending != nil ||
-		pendingCompactionInFlight(rec.PendingCompaction)
-	loopHolding := convHolding || c.heldRes != nil || rec.HeldTurn != nil
-	loopTransition := convStarting || c.replaying || c.spawning || c.expiring || expiring || closing
-
-	var blockers []wsdashboard.SessionMigrationBlocker
-	if loopTurn {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTurn})
-	}
-	if loopCompacting {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockCompacting})
-	}
-	if loopHolding {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockHolding})
-	}
-	if loopTransition {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTransition})
-	}
 	if len(convApprovals) > 0 {
 		items := make([]string, 0, len(convApprovals))
 		for _, a := range convApprovals {
@@ -523,26 +508,7 @@ func (r *Runner) revalidateMoveInActor(c *conv, snap migrationTurnSnap) (refusal
 	}
 
 	descendants := r.DescendantIDs(id)
-	if activeChildren := r.openDescendants(descendants); len(activeChildren) > 0 {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{
-			Kind:  wsdashboard.BlockChildren,
-			Count: len(activeChildren),
-			Items: activeChildren,
-		})
-	}
-
-	execUnbound := r.exec.deferred.Load() && !r.exec.bound.Load()
-	if execCount := r.migrationExecCount(id, descendants); execCount > 0 {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{
-			Kind:  wsdashboard.BlockExec,
-			Count: execCount,
-		})
-	}
-	if execUnbound {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{
-			Kind: wsdashboard.BlockExecUnbound,
-		})
-	}
+	blockers = r.appendMigrationWorkBlockers(blockers, id, descendants, work)
 
 	if len(blockers) > 0 {
 		return &wsdashboard.SessionMigrationRefusal{Blockers: blockers}
@@ -557,14 +523,14 @@ func moveStillPermittedLocked(c *conv, snap migrationTurnSnap) bool {
 	if c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff() {
 		return false
 	}
-	if c.turn || c.rec.TurnOpen || c.rec.DurableTurn != nil || c.cmpActive || c.holding || c.starting {
+	if c.bgTasks > 0 || c.live.hasRunningNativeAgents() || len(c.snapshotBlockersLocked(&snap, false)) != 0 {
 		return false
 	}
 	if len(c.approvals) > 0 || len(c.rec.Queued) > 0 || len(c.rec.DurableInboxClaims) > 0 ||
 		len(c.rec.DurableSteers) > 0 || len(c.rec.Reports) > 0 || len(c.rec.Steered) > 0 {
 		return false
 	}
-	if c.held > 0 || c.heldExec > 0 || snap.changedLocked(c) || len(c.inboxC) > 0 {
+	if c.held > 0 || c.heldExec > 0 || len(c.inboxC) > 0 {
 		return false
 	}
 	return true

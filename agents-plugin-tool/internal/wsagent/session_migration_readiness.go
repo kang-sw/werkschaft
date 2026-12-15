@@ -74,14 +74,14 @@ func (r *Runner) SessionMigrationReadiness(ctx context.Context, sourceReplyID st
 // treat an in-flight migration for id as BlockTransition; an execute path that
 // already holds beginSessionMigration(id) uses migrationReadinessExcludingSelf.
 func (r *Runner) migrationReadiness(ctx context.Context, id string) (wsdashboard.SessionMigrationReadiness, error) {
-	return r.evaluateMigrationReadiness(ctx, id, false)
+	return r.evaluateMigrationReadiness(ctx, id, false, nil)
 }
 
 func (r *Runner) migrationReadinessExcludingSelf(ctx context.Context, id string) (wsdashboard.SessionMigrationReadiness, error) {
-	return r.evaluateMigrationReadiness(ctx, id, true)
+	return r.evaluateMigrationReadiness(ctx, id, true, nil)
 }
 
-func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, ignoreSelfMigrating bool) (wsdashboard.SessionMigrationReadiness, error) {
+func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, ignoreSelfMigrating bool, baseline *migrationTurnSnap) (wsdashboard.SessionMigrationReadiness, error) {
 	if r == nil || r.opts.SessionMigration == nil {
 		return wsdashboard.SessionMigrationReadiness{}, errSessionMigrationDisabled
 	}
@@ -114,31 +114,11 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 	_, migrating := r.migrating[id]
 	r.mu.Unlock()
 
-	var (
-		rec           Record
-		convClosed    bool
-		convTurn      bool
-		convCmpActive bool
-		convHolding   bool
-		convStarting  bool
-		convHeld      int
-		convHeldExec  int
-		convApprovals []ApprovalRequest
-	)
+	var rec Record
+	var convClosed bool
 	if c != nil {
 		c.mu.Lock()
-		rec = c.rec
-		convClosed = c.closed
-		convTurn = c.turn
-		convCmpActive = c.cmpActive
-		convHolding = c.holding
-		convStarting = c.starting
-		convHeld = c.held
-		convHeldExec = c.heldExec
-		if len(c.approvals) > 0 {
-			convApprovals = make([]ApprovalRequest, len(c.approvals))
-			copy(convApprovals, c.approvals)
-		}
+		rec, convClosed = c.rec, c.closed
 		c.mu.Unlock()
 	} else if inClosed {
 		rec = closedRec
@@ -162,7 +142,7 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 		res.Ineligible = wsdashboard.MigrationUnknown
 		return res, nil
 	}
-	if rec.ClosedAt != "" || rec.handedOff() || (c != nil && convClosed) || (c == nil && !parked && !unparking) {
+	if convClosed || rec.ClosedAt != "" || rec.handedOff() || (c == nil && !parked && !unparking) {
 		res.Ineligible = wsdashboard.MigrationClosed
 		return res, nil
 	}
@@ -181,14 +161,13 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 
 	// Read loop-owned fields strictly inside the conversation's actor loop.
 	var (
-		loopClosed     bool
-		loopRetired    bool
-		loopCompacting bool
-		loopHolding    bool
-		loopTransition bool
-		loopTurn       bool
-		loopSteered    int
+		loopClosed, loopRetired             bool
+		convHeld, convHeldExec, loopSteered int
+		convApprovals                       []ApprovalRequest
+		cloneBlockers                       []wsdashboard.SessionMigrationBlocker
+		work                                migrationHarnessWork
 	)
+	transition := unparking || expiring || closing || (!ignoreSelfMigrating && migrating)
 	loopAlive := true
 	if c != nil {
 		ran := make(chan struct{})
@@ -200,25 +179,14 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 			rec = c.rec
 			loopClosed = c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff()
 			loopRetired = c.rec.RetiredNonRecoverable
-			convTurn = c.turn
-			convCmpActive = c.cmpActive
-			convHolding = c.holding
-			convStarting = c.starting
-			convHeld = c.held
-			convHeldExec = c.heldExec
-			if len(c.approvals) > 0 {
-				convApprovals = make([]ApprovalRequest, len(c.approvals))
-				copy(convApprovals, c.approvals)
-			} else {
-				convApprovals = nil
+			convHeld, convHeldExec = c.held, c.heldExec
+			convApprovals = slices.Clone(c.approvals)
+			cloneBlockers = c.snapshotBlockersLocked(nil, transition)
+			work = c.migrationHarnessWorkLocked()
+			if baseline != nil {
+				*baseline = c.migrationTurnSnapLocked()
 			}
 			c.mu.Unlock()
-			loopTurn = convTurn || rec.TurnOpen || rec.DurableTurn != nil || c.wrapHold || c.quotaInjecting
-			loopCompacting = convCmpActive || c.compacting || c.compactCommand ||
-				c.compactPending != nil || c.summaryPending != nil ||
-				pendingCompactionInFlight(rec.PendingCompaction)
-			loopHolding = convHolding || c.heldRes != nil || rec.HeldTurn != nil
-			loopTransition = convStarting || c.replaying || c.spawning || c.expiring
 			loopSteered = len(c.steered)
 		}:
 			<-ran
@@ -229,10 +197,7 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 		}
 	} else {
 		// Non-resident (parked/unparking) conversation: never dereference c.
-		loopTurn = rec.TurnOpen || rec.DurableTurn != nil
-		loopCompacting = pendingCompactionInFlight(rec.PendingCompaction)
-		loopHolding = rec.HeldTurn != nil
-		loopTransition = true
+		cloneBlockers = snapshotBlockers(rec.TurnOpen || rec.DurableTurn != nil, pendingCompactionInFlight(rec.PendingCompaction), rec.HeldTurn != nil, true)
 	}
 
 	if !loopAlive || loopClosed {
@@ -251,21 +216,6 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 	res.SourceRoot = rec.Root
 	res.Label = r.leadLabelOf(rec)
 	res.Eligible = true
-
-	// Clone blockers (snapshot boundary), in canonical constant declaration order.
-	var cloneBlockers []wsdashboard.SessionMigrationBlocker
-	if loopTurn {
-		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTurn})
-	}
-	if loopCompacting {
-		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockCompacting})
-	}
-	if loopHolding {
-		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockHolding})
-	}
-	if unparking || expiring || closing || (!ignoreSelfMigrating && migrating) || loopTransition {
-		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTransition})
-	}
 
 	// Move blockers = every Clone blocker plus active-resource guards, in
 	// canonical constant declaration order.
@@ -308,26 +258,7 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 	}
 
 	descendants := r.DescendantIDs(id)
-	if activeChildren := r.openDescendants(descendants); len(activeChildren) > 0 {
-		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
-			Kind:  wsdashboard.BlockChildren,
-			Count: len(activeChildren),
-			Items: activeChildren,
-		})
-	}
-
-	execUnbound := r.exec.deferred.Load() && !r.exec.bound.Load()
-	if execCount := r.migrationExecCount(id, descendants); execCount > 0 {
-		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
-			Kind:  wsdashboard.BlockExec,
-			Count: execCount,
-		})
-	}
-	if execUnbound {
-		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
-			Kind: wsdashboard.BlockExecUnbound,
-		})
-	}
+	moveBlockers = r.appendMigrationWorkBlockers(moveBlockers, id, descendants, work)
 
 	keys := r.migrationWorktreeKeys(rec, descendants)
 	leased, err := r.opts.SessionMigration.LeasedWorktrees(ctx, rec.Root, keys)
@@ -356,6 +287,71 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 	res.CloneReady = res.Eligible && len(cloneBlockers) == 0
 	res.MoveReady = res.Eligible && len(moveBlockers) == 0
 	return res, nil
+}
+
+// snapshotBlockersLocked checks the actor-owned snapshot boundary under c.mu.
+// A generation comparison also catches work that began and ended between checks.
+func (c *conv) snapshotBlockersLocked(prior *migrationTurnSnap, transition bool) []wsdashboard.SessionMigrationBlocker {
+	rec := &c.rec
+	turn := c.turn || rec.TurnOpen || rec.DurableTurn != nil || c.wrapHold || c.quotaInjecting
+	compacting := c.cmpActive || c.compacting || c.compactCommand || c.compactPending != nil ||
+		c.summaryPending != nil || pendingCompactionInFlight(rec.PendingCompaction)
+	if prior != nil {
+		turn = turn || prior.changedLocked(c)
+		compacting = compacting || prior.compactionChangedLocked(c)
+	}
+	return snapshotBlockers(turn, compacting, c.holding || c.heldRes != nil || rec.HeldTurn != nil,
+		transition || c.starting || c.replaying || c.spawning || c.expiring || c.quitting)
+}
+
+func snapshotBlockers(turn, compacting, holding, transition bool) []wsdashboard.SessionMigrationBlocker {
+	var blockers []wsdashboard.SessionMigrationBlocker
+	if turn {
+		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTurn})
+	}
+	if compacting {
+		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockCompacting})
+	}
+	if holding {
+		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockHolding})
+	}
+	if transition {
+		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTransition})
+	}
+	return blockers
+}
+
+// Harness jobs and native agents can outlive their initiating turn. They
+// prevent retirement even when the source is idle enough for a snapshot.
+type migrationHarnessWork struct {
+	background, native int
+}
+
+func (c *conv) migrationHarnessWorkLocked() migrationHarnessWork {
+	work := migrationHarnessWork{background: max(0, c.bgTasks)}
+	if c.live != nil {
+		work.native = int(c.live.runningNativeAgents.Load())
+	}
+	return work
+}
+
+func (r *Runner) appendMigrationWorkBlockers(blockers []wsdashboard.SessionMigrationBlocker, id string, descendants []string, work migrationHarnessWork) []wsdashboard.SessionMigrationBlocker {
+	children := r.openDescendants(descendants)
+	blockers = work.appendBlockers(blockers, children, r.migrationExecCount(id, descendants))
+	if r.exec.deferred.Load() && !r.exec.bound.Load() {
+		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockExecUnbound})
+	}
+	return blockers
+}
+
+func (work migrationHarnessWork) appendBlockers(blockers []wsdashboard.SessionMigrationBlocker, children []string, jobs int) []wsdashboard.SessionMigrationBlocker {
+	if count := len(children) + work.native; count > 0 {
+		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockChildren, Count: count, Items: children})
+	}
+	if count := jobs + work.background; count > 0 {
+		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockExec, Count: count})
+	}
+	return blockers
 }
 
 // pendingCompactionInFlight reports whether pc represents an active or queued
