@@ -130,24 +130,23 @@
         explicitNull = true;
         appliedPack = null; releaseApplied();
         void mounted.setShaderPack(null);
-      } else {
-        explicitNull = false;
-        if (key !== appliedPack) {
-          // Copy the identity: the feed mutates catalog entries on revision events.
-          Promise.resolve(feed.load(Object.assign({}, entry))).then(function (source) {
-            if (!current()) return;
-            if (overlay) overlay.source(source);
-            return mounted.setShaderPack(source);
-          }).then(function (outcome) {
-            if (!current() || !outcome || !outcome.ok) return;
-            appliedPack = keyOf(mounted.getStats().pack);
-            if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
-            if (!appliedPack) releaseApplied();
-          }).catch(function (error) {
-            // Transport failure keeps the committed revision or safe scene.
-            if (current() && overlay) overlay.event(error);
-          });
-        }
+      } else if (key !== appliedPack) {
+        // Copy the identity: the feed mutates catalog entries on revision events.
+        Promise.resolve(feed.load(Object.assign({}, entry))).then(function (source) {
+          if (!current()) return;
+          if (overlay) overlay.source(source);
+          // Explicit null survives suspension and catalog reappearance until a current source reaches setShaderPack.
+          explicitNull = false;
+          return mounted.setShaderPack(source);
+        }).then(function (outcome) {
+          if (!current() || !outcome || !outcome.ok) return;
+          appliedPack = keyOf(mounted.getStats().pack);
+          if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
+          if (!appliedPack) releaseApplied();
+        }).catch(function (error) {
+          // Transport failure keeps the committed revision or safe scene.
+          if (current() && overlay) overlay.event(error);
+        });
       }
     }
     var contextCreations = 0, mountCount = 0, generation = 0, lastNotice = "", coldSpan = null, stats = null;
