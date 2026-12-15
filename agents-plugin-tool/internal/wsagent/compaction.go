@@ -330,6 +330,7 @@ type compactRequest struct {
 	target              *harnessTarget
 	slotOverrideRev     uint64
 	targetSlotID        string
+	admittedSlot        slotAdmission
 	// hint is the caller's raw compactor hint, carried whole (no length cap).
 	// Every prompt and checkpoint section rendering it scrubs and escapes it;
 	// it is never part of the flattened delta's byte-mass share.
@@ -1506,6 +1507,15 @@ postCompact:
 // lead or ws-mode worker: builds the checkpoint, replaces the holder, and
 // records the explicit audit cut before sending any input to the replacement.
 func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool, error) {
+	// Switch Now and pending restarts already checked this exact choice.
+	// Admit any other pinned strict target before starting a rotation.
+	if req.target == nil && req.targetSlotID != "" && req.admittedSlot.id == "" && c.r.strictSlotAdmission(c.rec.Backend) {
+		admitted, err := c.r.admitSlotTarget(c.record(), req.targetSlotID)
+		if err != nil {
+			return false, fmt.Errorf("account slot rotation target: %w", err)
+		}
+		req.admittedSlot = admitted
+	}
 	c.cancelSummaryRotation(errSummarySuperseded)
 	rec := c.record()
 	var (
@@ -1714,7 +1724,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		// Rotation may spend time retiring the holder. Refresh a global
 		// pending choice immediately before consuming it; explicit SwitchNow
 		// keeps its admission cursor and commits that choice only on success.
-		if req.target == nil && req.targetSlotID == "" && req.triggerPath != "account_slot_2b" {
+		if req.target == nil && req.targetSlotID == "" {
 			c.reconcileAdoptedAccountSlot()
 		}
 		fresh := c.record()
@@ -1723,16 +1733,19 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 		fresh.SessionFile = ""
 		pendingSlot := ""
+		var admitted slotAdmission
 		if req.target == nil {
 			if req.targetSlotID != "" {
 				pendingSlot = wscred.NormalizeAccountSlotID(req.targetSlotID)
-			} else if req.triggerPath == "account_slot_2b" {
-				pendingSlot = c.pendingAccountSlot()
+				admitted = req.admittedSlot
 			} else {
-				pendingSlot = c.authenticatedPendingAccountSlot("rotate")
+				admitted = c.admitPendingAccountSlot("rotate")
+				pendingSlot = admitted.id
 			}
 			if pendingSlot != "" {
-				if req.triggerPath != "account_slot_2b" {
+				// Strict switches carry their original admission through 2b.
+				// Other backends retain the manual fallback after a failed 2a.
+				if !c.r.strictSlotAdmission(fresh.Backend) && req.triggerPath != "account_slot_2b" {
 					if err := c.r.slotTargetAuthPreflight(fresh, pendingSlot); err != nil {
 						return fmt.Errorf("account slot rotation target: %w", err)
 					}
@@ -1741,11 +1754,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				clearPendingAccountSlotIfApplied(&fresh, pendingSlot)
 			}
 		}
-		start := c.startLead
-		if !rec.Lead {
-			start = c.startWorker
-		}
-		if err := start(fresh, rp.Definition, false); err != nil {
+		if err := c.startOnSlot(fresh, rp.Definition, admitted); err != nil {
 			if req.target != nil {
 				c.r.revokeToken(rec.ReplyID)
 			}
