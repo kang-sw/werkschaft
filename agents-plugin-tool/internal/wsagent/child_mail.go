@@ -183,7 +183,7 @@ func (r *Runner) flushParentChildMail(id string) {
 }
 
 // finalizeChildMail retires a witness only after the caller checkpoints delivery.
-// Failure leaves a harmless witness for recovery; finalization never wakes.
+// Failed appends are retried by the park sweeper. Finalization never wakes.
 func (r *Runner) finalizeChildMail(key string) {
 	if key == "" {
 		return
@@ -195,21 +195,26 @@ func (r *Runner) finalizeChildMails(keys []string) {
 	if r == nil || len(keys) == 0 || r.opts.ChildMailStore == nil {
 		return
 	}
-	if err := r.opts.ChildMailStore().FinalizeAdmissions(keys); err != nil && r.opts.Log != nil {
-		fmt.Fprintf(r.opts.Log, "child mail finalize: %v\n", err)
+	if err := r.opts.ChildMailStore().FinalizeAdmissions(keys); err != nil {
+		r.childMailRetry.add(keys)
+		r.logf("child mail finalize: %v\n", err)
 	}
 }
 
-// childAdmissionKey keeps child admissions separate from remote mail witnesses.
-func childAdmissionKey(rec Record, kind, identity string) string {
+// childAdmissionKey reserves 96 bits for the runner and 160 for the intent.
+// A runner without a known directory can deduplicate but cannot sweep a ring.
+func (r *Runner) childAdmissionKey(rec Record, kind, identity string) string {
 	digest := sha256.Sum256([]byte(fmt.Sprintf("%q/%d/%q/%q", rec.ReplyID, rec.OpenGen, kind, identity)))
-	return fmt.Sprintf("child-%x", digest)
+	if r.childMailScope == "" {
+		return fmt.Sprintf("child-%x", digest)
+	}
+	return fmt.Sprintf("%s%x", r.childMailScope, digest[:20])
 }
 
 // childTurnKey uses only persisted turn identity, unchanged by interrupted replay.
-func childTurnKey(rec Record) string {
+func (r *Runner) childTurnKey(rec Record) string {
 	if rec.DurableTurn != nil && rec.DurableTurn.ID != "" {
-		return childAdmissionKey(rec, "turn", "durable:"+rec.DurableTurn.ID)
+		return r.childAdmissionKey(rec, "turn", "durable:"+rec.DurableTurn.ID)
 	}
-	return childAdmissionKey(rec, "turn", fmt.Sprintf("turn:%d:%d", rec.TurnStartSeq, rec.TurnStartedAt))
+	return r.childAdmissionKey(rec, "turn", fmt.Sprintf("turn:%d:%d", rec.TurnStartSeq, rec.TurnStartedAt))
 }

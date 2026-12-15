@@ -134,7 +134,7 @@ func TestChildMailAdmissionNormalCompletion(t *testing.T) {
 	id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 	c := h.settledLoop(id)
 	rec := c.record()
-	key := childSettlementKey(rec, rec.TurnMark)
+	key := h.runner.childSettlementKey(rec, rec.TurnMark)
 	var witnessed bool
 	var lookupErr error
 	c.wmu.Lock()
@@ -192,7 +192,7 @@ func TestChildMailAdmissionReplay(t *testing.T) {
 			}
 			c := h.settledLoop(id)
 			rec := c.record()
-			key := childSettlementKey(rec, rec.TurnMark)
+			key := h.runner.childSettlementKey(rec, rec.TurnMark)
 			var err error
 			c.do(func() {
 				c.setStatus(func() { c.turn = false })
@@ -261,7 +261,7 @@ func TestChildMailAdmissionQueuedInput(t *testing.T) {
 			id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "first", Tier: "small", Authority: "read-only"})
 			c := h.settledLoop(id)
 			rec := c.record()
-			key := childSettlementKey(rec, rec.TurnMark)
+			key := h.runner.childSettlementKey(rec, rec.TurnMark)
 			var restore func()
 			if failure == "enqueue" {
 				restore = blockAdmission(t, store)
@@ -369,7 +369,7 @@ func TestChildMailAdmissionAsyncOwned(t *testing.T) {
 				t.Fatalf("pending failure = %+v", pending)
 			}
 			requireUnsettledChild(t, h, id, !prelaunch)
-			key := childSettlementKey(c.record(), pending.mark)
+			key := h.runner.childSettlementKey(c.record(), pending.mark)
 			restore()
 			allowWrite := rejectChildCheckpoint(c)
 			c.do(c.heartbeat)
@@ -414,8 +414,8 @@ func TestChildMailAdmissionAbandonedCut(t *testing.T) {
 	if !interim || rec.TurnOpen || rec.LastTurn != nil || rec.Voided != 1 {
 		t.Fatalf("self-cut: settled=%v open=%v last=%+v voided=%d", interim, rec.TurnOpen, rec.LastTurn, rec.Voided)
 	}
-	key := childSettlementKey(rec, rec.TurnMark)
-	if key == childTurnKey(rec) {
+	key := h.runner.childSettlementKey(rec, rec.TurnMark)
+	if key == h.runner.childTurnKey(rec) {
 		t.Fatal("abandoned cut reused an open turn's key")
 	}
 	var pending settlementRetry

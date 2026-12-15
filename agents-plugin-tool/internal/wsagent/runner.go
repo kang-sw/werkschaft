@@ -510,6 +510,9 @@ type Runner struct {
 	archiveAdoptMu  sync.Mutex
 	parkedWatchMu   sync.Mutex // serializes watch registration with synchronous archive detach
 
+	childMailScope string // immutable prefix derived from the runner directory
+	childMailRetry childMailCleanup
+
 	instance         string            // random per-runner launch identity, never a version
 	scratchRoots     map[string]string // immutable reply-id lineage; under mu
 	scratchCacheOnce sync.Once

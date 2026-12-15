@@ -371,7 +371,7 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	rec := c.record()
 	var key string
 	if rec.Parent != nil {
-		key = childSettlementKey(rec, mark)
+		key = c.r.childSettlementKey(rec, mark)
 		if store := c.r.opts.ChildMailStore; decision == settlementUndecided && interim && store != nil {
 			// After a crash the parent may already have answered this result.
 			// Its new mail cannot turn an admitted completion into an interim.
@@ -622,13 +622,13 @@ func (c *conv) publishTurn(res TurnResult, interim bool) {
 	c.settled = res
 }
 
-func childSettlementKey(rec Record, mark uint64) string {
+func (r *Runner) childSettlementKey(rec Record, mark uint64) string {
 	if rec.TurnOpen {
-		return childTurnKey(rec)
+		return r.childTurnKey(rec)
 	}
 	// A failed launch or abandoned standalone cut can follow an already
 	// consumed boundary. Never reuse the open turn's witness.
-	return childAdmissionKey(rec, "terminal", fmt.Sprintf("%d:%d:%d", rec.TurnStartSeq, rec.TurnStartedAt, mark))
+	return r.childAdmissionKey(rec, "terminal", fmt.Sprintf("%d:%d:%d", rec.TurnStartSeq, rec.TurnStartedAt, mark))
 }
 
 // childTurnMail describes the recipient for this call only. A scheduled
@@ -702,7 +702,7 @@ func (m *childTurnMail) afterCommit(r *Runner, rec Record, res TurnResult, membe
 		return
 	}
 	text := m.text(r, rec, res)
-	key := childSettlementKey(rec, res.mark)
+	key := r.childSettlementKey(rec, res.mark)
 	target, parent := m.target, m.route.conv
 	r.grantWorkLater(func() {
 		parked := false

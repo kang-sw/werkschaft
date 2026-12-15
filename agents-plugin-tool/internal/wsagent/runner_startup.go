@@ -101,6 +101,7 @@ func NewRunner(opts Options) *Runner {
 		panic(fmt.Sprintf("runner instance nonce: %v", err))
 	}
 	r := &Runner{instance: hex.EncodeToString(nonce[:]), opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
+	r.childMailScope = childAdmissionScope(opts.Dir)
 	r.startCtx, r.cancelStart = context.WithCancel(context.Background())
 	r.escalations = NewRootEscalationBroker(opts.EscalationClock, DefaultRootEscalationTimeout, r.escalationsChanged, r.escalationNotice)
 	r.awake = newKeepAwake(opts)
@@ -166,7 +167,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	if notify != nil {
 		r.notify = notify
 	}
-	private := r.openDurableAgentRecords()
+	private, recordsComplete := r.openDurableAgentRecords()
 	recordsPhase := wsstate.BeginStartupPhase()
 	var all, open []Record
 	if r.meta != nil {
@@ -191,23 +192,28 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 				ar := r.metaSnap.Records[id]
 				rec, err := decodeRecord("sqlite agent record", id, ar.JSON)
 				if err != nil {
+					recordsComplete = false
 					fmt.Fprintf(r.opts.Log, "agent: skip %s: %v\n", id, err)
 					continue
 				}
 				if r.durableProcess(rec.Backend) {
+					recordsComplete = false // missing authoritative private row
 					rec = durableHistoryProjection(rec)
 				}
 				all = append(all, rec)
 			}
 		}
 	} else {
-		entries, _ := wsstate.ReadDir(filepath.Join(r.opts.Dir, "sessions"))
+		entries, err := wsstate.ReadDir(filepath.Join(r.opts.Dir, "sessions"))
+		recordsComplete = recordsComplete && err == nil
+		loadedPrivate := 0
 		for _, e := range entries {
 			if !e.IsDir() || !wsdashboard.ValidReplyID(e.Name()) {
 				continue
 			}
 			dir := wsdashboard.SessionDir(r.opts.Dir, e.Name())
 			if rec, ok := private[e.Name()]; ok {
+				loadedPrivate++
 				r.restoreDurableProjection(dir, rec)
 				all = append(all, rec)
 				continue
@@ -215,18 +221,26 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			rec, err := readRecord(dir)
 			if err != nil {
 				if !errors.Is(err, os.ErrNotExist) {
+					recordsComplete = false
 					fmt.Fprintf(r.opts.Log, "agent: skip %s: %v\n", e.Name(), err)
 				}
 				continue
 			}
 			// The history projection is never an input to the durable scheduler.
 			if r.durableProcess(rec.Backend) {
+				recordsComplete = false // missing authoritative private row
 				rec = durableHistoryProjection(rec)
 			}
 			all = append(all, rec)
 		}
+		recordsComplete = recordsComplete && loadedPrivate == len(private)
 	}
 	recordsPhase.Count("decoded", int64(len(all)))
+	// Only the persisted, pre-replay inventory can prove a witness orphaned.
+	// Neither legacy drain nor a worker may admit mail during this comparison.
+	if recordsComplete {
+		r.reconcileChildAdmissions(all, private != nil)
+	}
 	// Fold wsmeta Move tombstones onto the decoded records and settle any
 	// Move a crash interrupted, before any record is loaded or started.
 	r.reconcileSessionMigrationsAtStart(all)

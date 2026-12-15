@@ -58,9 +58,7 @@ func jsonRawIsNull(raw json.RawMessage) bool {
 // Keep raw last-turn bodies and IDless ordinals identical across replay and cleanup.
 type legacyMailState struct {
 	pending               []legacyPendingReport
-	pendingDecodeErr      bool
 	held                  *TurnResult
-	heldDecodeErr         bool
 	durableHeldID         string
 	persistedPendingCount int
 	lastPendingIdx        int
@@ -73,53 +71,54 @@ func legacyOutstandingMail(rec Record, logf func(string, ...any)) (legacyMailSta
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	// A partial decode can change both duplicate suppression and IDless
+	// ordinals. Neither drain nor cleanup may use that partial inventory.
+	decode := func(key string, value any) bool {
+		raw := rec.unknown[key]
+		if jsonRawIsNull(raw) {
+			return true
+		}
+		if err := json.Unmarshal(raw, value); err != nil {
+			logf("agent %s: decode legacy %s: %v\n", rec.ReplyID, key, err)
+			return false
+		}
+		return true
+	}
 	var pending []legacyPendingReport
-	pendingDecodeErr := false
-	if raw, ok := rec.unknown[legacyKeyPendingReports]; ok && !jsonRawIsNull(raw) {
-		if err := json.Unmarshal(raw, &pending); err != nil {
-			pendingDecodeErr = true
-			logf("agent %s: decode legacy %s: %v\n", rec.ReplyID, legacyKeyPendingReports, err)
-		}
-	}
-
 	var held *TurnResult
-	heldDecodeErr := false
-	if raw, ok := rec.unknown[legacyKeyHeldTurn]; ok && !jsonRawIsNull(raw) {
-		if err := json.Unmarshal(raw, &held); err != nil {
-			heldDecodeErr = true
-			logf("agent %s: decode legacy %s: %v\n", rec.ReplyID, legacyKeyHeldTurn, err)
-		}
+	var durableHeldID, reportID string
+	var last legacyPendingReport
+	if !decode(legacyKeyPendingReports, &pending) || !decode(legacyKeyHeldTurn, &held) ||
+		!decode(legacyKeyDurableHeldReportID, &durableHeldID) || !decode(legacyKeyReportID, &reportID) ||
+		!decode("last_turn", &last) {
+		return legacyMailState{}, false
 	}
 
-	var durableHeldID string
-	if raw, ok := rec.unknown[legacyKeyDurableHeldReportID]; ok && !jsonRawIsNull(raw) {
-		if err := json.Unmarshal(raw, &durableHeldID); err != nil {
-			logf("agent %s: decode legacy %s: %v\n", rec.ReplyID, legacyKeyDurableHeldReportID, err)
+	// Historical records use either an ID or a turn stamp here. A malformed
+	// value makes the raw last-turn delivery decision ambiguous.
+	if raw := bytes.TrimSpace(rec.unknown[legacyKeyLastReportedTurn]); len(raw) != 0 {
+		var reportedID string
+		var stamp lastTurn
+		if raw[0] == '{' {
+			if !decode(legacyKeyLastReportedTurn, &stamp) {
+				return legacyMailState{}, false
+			}
+		} else if !decode(legacyKeyLastReportedTurn, &reportedID) {
+			return legacyMailState{}, false
 		}
 	}
-
 	persistedPendingCount := len(pending)
 	// Feed the historical callback result through the pending queue before held.
 	lastPendingIdx := -1
-	var last legacyPendingReport
-	var reportID string
-	json.Unmarshal(rec.unknown[legacyKeyReportID], &reportID)
-	if raw := rec.unknown["last_turn"]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &last); err != nil {
-			return legacyMailState{}, false
+	if last.Result.Message != "" || last.Result.Error != "" {
+		for i, p := range pending {
+			if reportID != "" && p.ID == reportID {
+				lastPendingIdx = i
+			}
 		}
-		if last.Result.Message != "" || last.Result.Error != "" {
-			found := false
-			for i, p := range pending {
-				if reportID != "" && p.ID == reportID {
-					lastPendingIdx = i
-				}
-				found = found || (reportID != "" && p.ID == reportID)
-			}
-			if !found {
-				lastPendingIdx = len(pending)
-				pending = append(pending, legacyPendingReport{ID: reportID, Result: last.Result, Mark: last.Mark})
-			}
+		if lastPendingIdx < 0 {
+			lastPendingIdx = len(pending)
+			pending = append(pending, legacyPendingReport{ID: reportID, Result: last.Result, Mark: last.Mark})
 		}
 	}
 	items, heldOverlapped := buildLegacyMailItems(pending, held, durableHeldID)
@@ -132,7 +131,7 @@ func legacyOutstandingMail(rec Record, logf func(string, ...any)) (legacyMailSta
 			}
 		}
 	}
-	return legacyMailState{pending: pending, pendingDecodeErr: pendingDecodeErr, held: held, heldDecodeErr: heldDecodeErr, durableHeldID: durableHeldID, persistedPendingCount: persistedPendingCount, lastPendingIdx: lastPendingIdx, last: last, items: items, heldOverlapped: heldOverlapped}, true
+	return legacyMailState{pending: pending, held: held, durableHeldID: durableHeldID, persistedPendingCount: persistedPendingCount, lastPendingIdx: lastPendingIdx, last: last, items: items, heldOverlapped: heldOverlapped}, true
 }
 
 // drainLegacyChildMail runs during daemon startup before expireBeforeServing and
@@ -178,9 +177,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			continue
 		}
 		pending := state.pending
-		pendingDecodeErr := state.pendingDecodeErr
 		held := state.held
-		heldDecodeErr := state.heldDecodeErr
 		durableHeldID := state.durableHeldID
 		persistedPendingCount := state.persistedPendingCount
 		lastPendingIdx := state.lastPendingIdx
@@ -208,7 +205,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 				if idx == len(items)-1 {
 					text += nudge
 				}
-				if err := r.admitChildMail(rec, *rec.Parent, text, childAdmissionKey(rec, "legacy", item.identity)); err != nil {
+				if err := r.admitChildMail(rec, *rec.Parent, text, r.childAdmissionKey(rec, "legacy", item.identity)); err != nil {
 					postedAll = false
 					if idx == 0 {
 						failedFirst = true
@@ -235,24 +232,22 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			}
 		}
 
-		if failedFirst && !pendingDecodeErr && !heldDecodeErr {
+		if failedFirst {
 			// Nothing posted yet; preserve undelivered reports to avoid silent loss.
 			continue
 		}
 
-		if !pendingDecodeErr {
-			if keepPendingFrom >= 0 && keepPendingFrom < persistedPendingCount {
-				if raw, err := json.Marshal(pending[keepPendingFrom:persistedPendingCount]); err != nil {
-					r.logf("agent %s: encode remaining legacy %s: %v\n", rec.ReplyID, legacyKeyPendingReports, err)
-				} else {
-					cloned[legacyKeyPendingReports] = raw
-				}
+		if keepPendingFrom >= 0 && keepPendingFrom < persistedPendingCount {
+			if raw, err := json.Marshal(pending[keepPendingFrom:persistedPendingCount]); err != nil {
+				r.logf("agent %s: encode remaining legacy %s: %v\n", rec.ReplyID, legacyKeyPendingReports, err)
 			} else {
-				delete(cloned, legacyKeyPendingReports)
+				cloned[legacyKeyPendingReports] = raw
 			}
+		} else {
+			delete(cloned, legacyKeyPendingReports)
 		}
 
-		if !heldDecodeErr && !keepHeld {
+		if !keepHeld {
 			if held != nil && rec.Parent != nil {
 				status := held.Status
 				if status == "" {
@@ -303,7 +298,7 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 		var finalizeKeys []string
 		for _, item := range admitted {
 			if !retained[item.identity] {
-				finalizeKeys = append(finalizeKeys, childAdmissionKey(rec, "legacy", item.identity))
+				finalizeKeys = append(finalizeKeys, r.childAdmissionKey(rec, "legacy", item.identity))
 			}
 		}
 		r.finalizeChildMails(finalizeKeys)

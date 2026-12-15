@@ -531,6 +531,7 @@ func (r *Runner) startParkSweeper() {
 		for {
 			select {
 			case <-ticker.C:
+				r.flushChildMailCleanup()
 				r.sweepParkedExpiry()
 			case <-r.quit:
 				return
