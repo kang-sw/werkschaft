@@ -171,6 +171,13 @@ Builds on Phase 1's unified `offscreen-worker.ts` bridge and fallback fixes.
    - Run `node frontend/build.mjs --install` so embedded/generated assets match Phase 1–2 edits.
    - Run `npm run --prefix frontend verify`, `node --test internal/wsdashboard/testdata/conv-extra-motion.test.cjs` (and any new sibling `.test.cjs`), and `go test -tags browser -count=1 -run '^TestConvExtraMotionEmbeddedAndUnitHarness$' ./internal/wsdashboard`.
 
+### Result (1be28a09dd) - 2026-12-15
+
+- `821bc2ec12` cancels pending geometry reads, writes and snapshots on suspension, idle and teardown. Only the current job may post geometry, and resume measures again. The adapter evicts the oldest entries above 12 rows or 6 flocks immediately, clears their effects, and ignores late replies. Active keys use a map and pruning checks at most four seen identities per arrival to avoid rescanning the list.
+- `1be28a09dd` loads the real activity lease, supplies the browser canvas capability in the fixture and removes the duplicate property. Eight isolated regressions passed and all eight failed as expected against the prior adapter. They cover lease transitions, cancellation, stale writes, key handoff and delayed replies across 640 rows and 10 flocks.
+- `node frontend/build.mjs --install` built 80 bundles with one existing remote-chat size warning. Both protected scenery diffs were clean. `npm run --prefix frontend verify` passed both TypeScript projects, 4,148/4,148 tests and both Go contracts. The motion Node suite passed 43/43, the combined motion and sumi suites passed 58/58, and `TestConvExtraMotionEmbeddedAndUnitHarness` passed with the browser tag. Zero test skips or warnings.
+- Independent lite and performance reviews returned no findings. The adapter and test file remain below 81,920 bytes.
+
 ### Phase 3: Real-Chromium Browser Acceptance & Board JSON Golden Parity (S18-08, S18-10, S18-11, S18-01)
 
 Builds on Phase 1–2 worker/adapter fixes and rebuilt bundles.
