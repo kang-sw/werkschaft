@@ -609,3 +609,46 @@ test("one 500-entry budget evicts oldest shell and session evidence and drains o
   assert.equal(entries.at(-1)?.message, "child-259");
   assert.equal(cursor, 521);
 });
+
+test("native ResizeObserver loop warnings without a JS stack retain diagnostics without triggering fatal", async t => {
+  const { page, advance } = browser(t);
+  const p = page({ mirror: true });
+  p.boot();
+
+  const nativeWarnings = [
+    "ResizeObserver loop completed with undelivered notifications.",
+    "ResizeObserver loop completed with undelivered notifications",
+    "ResizeObserver loop limit exceeded",
+  ];
+  for (let i = 0; i < 6; i++) {
+    emit(p.w, "error", { message: nativeWarnings[i % nativeWarnings.length] });
+  }
+  await Promise.resolve();
+  advance(100);
+
+  assert.equal(p.banners(), 0);
+  assert.equal(p.ipc.length, 1);
+  assert.ok(!p.ipc[0]!.fatal);
+  assert.ok(p.posts.length > 0);
+  assert.equal(p.posts[0]!.body.kind, "error");
+  assert.equal(p.posts[0]!.body.message, nativeWarnings[0]);
+  assert.equal(p.entries().filter(e => e.kind === "error").length, 6);
+
+  // Interleaving native ResizeObserver warnings with real errors still triggers fatal on the 3rd real error.
+  emit(p.w, "error", { message: "real error 1" });
+  emit(p.w, "error", { message: nativeWarnings[0] });
+  emit(p.w, "error", { message: "ResizeObserver loop limit exceeded", error: { stack: "Error: ResizeObserver loop limit exceeded\n    at init" } });
+  assert.equal(p.banners(), 0);
+  emit(p.w, "unhandledrejection", { reason: "ResizeObserver loop limit exceeded" });
+  assert.equal(p.banners(), 1);
+  assert.equal(p.ipc.at(-1)?.fatal, true);
+
+  // Non-exact ResizeObserver messages without a stack are not excluded.
+  const other = page({ mirror: true });
+  other.boot();
+  emit(other.w, "error", { message: "ResizeObserver loop limit exceeded." });
+  emit(other.w, "error", { message: "ResizeObserver loop completed with undelivered notifications. extra" });
+  emit(other.w, "error", { message: "ResizeObserver custom error" });
+  assert.equal(other.banners(), 1);
+  assert.equal(other.ipc.at(-1)?.fatal, true);
+});

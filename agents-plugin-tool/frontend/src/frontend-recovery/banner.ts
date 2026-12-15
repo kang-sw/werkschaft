@@ -70,6 +70,7 @@ interface RecoveryI18nHost {
     ".ws-rb-status[hidden]{display:none}",
     ".ws-rb-actions{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;flex:none;margin-left:auto}",
     ".ws-rb-btn{appearance:none;border:0;border-radius:7px;min-height:26px;padding:0 10px;background:var(--ws-rb-muted);color:var(--ws-rb-fg);font:600 12px/1 var(--ws-rb-sans);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}",
+    ".ws-rb-btn[hidden]{display:none}",
     ".ws-rb-btn:hover:not(:disabled){background:color-mix(in srgb,var(--ws-rb-fg) 12%,var(--ws-rb-muted))}",
     ".ws-rb-btn:focus-visible{outline:2px solid var(--ws-rb-primary);outline-offset:2px}",
     ".ws-rb-btn:disabled{opacity:.55;cursor:not-allowed}",

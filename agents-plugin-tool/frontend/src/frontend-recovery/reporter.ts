@@ -15,9 +15,20 @@ export function installReporter(w: RecoveryWindow) {
   let booted = false, checked = false, paused = false, disposed = false, busy = false;
   const errors: number[] = [];
 
+  function isResizeObserverLoopWarning(raw: RawEntry): boolean {
+    if (raw.kind !== "error" || raw.stack?.trim()) return false;
+    const msg = raw.msg ?? "";
+    return (
+      msg === "ResizeObserver loop completed with undelivered notifications." ||
+      msg === "ResizeObserver loop completed with undelivered notifications" ||
+      msg === "ResizeObserver loop limit exceeded"
+    );
+  }
+
   function fatal(raw: RawEntry) {
     if (raw.kind === "boot") return true;
     if (raw.kind !== "error" && raw.kind !== "unhandledrejection") return false;
+    if (isResizeObserverLoopWarning(raw)) return false;
     while (errors.length && raw.t - errors[0]! > 5000) errors.shift();
     errors.push(raw.t);
     if (errors.length < 3) return false;
