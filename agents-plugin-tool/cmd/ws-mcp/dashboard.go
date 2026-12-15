@@ -302,6 +302,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
 		Backends:            poolBackends,
+		OnTokenUsage:        callHarnessTokenUsage,
 		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
 		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
 		ScratchRoot:         companionScratchRoot(dir, logw),

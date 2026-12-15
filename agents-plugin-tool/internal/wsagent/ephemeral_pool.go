@@ -130,6 +130,10 @@ type EphemeralPoolOptions struct {
 	// backends with credentials or Command overrides, or fakes in tests).
 	// Missing harnesses fall back to builtinRegistration(harness).Backend.
 	Backends map[string]Backend
+	// OnTokenUsage receives one nonzero aggregate per model at turn completion,
+	// including partial usage on failure. Calls have no session or project
+	// identity. The callback must be fast and safe across concurrent slots.
+	OnTokenUsage func(TokenUsageDelta)
 	// ActiveAccountSlotID supplies the default slot for slot-less requests.
 	ActiveAccountSlotID func(harness string) string
 	// ResolveAccountSlot authenticates a resolved slot at process startup.
@@ -285,6 +289,7 @@ type ephemeralSlot struct {
 // FIFO per-slot serialization, bounded rotation or per-call reset, idle TTL
 // eviction, and bounded cleanup of isolated harness state directories.
 type EphemeralPool struct {
+	onTokenUsage        func(TokenUsageDelta)
 	activeAccountSlotID func(harness string) string
 	resolveAccountSlot  func(harness, slot string) (string, error)
 	backends            map[string]Backend
@@ -343,6 +348,7 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &EphemeralPool{
+		onTokenUsage:        opts.OnTokenUsage,
 		activeAccountSlotID: opts.ActiveAccountSlotID,
 		resolveAccountSlot:  opts.ResolveAccountSlot,
 		backends:            backends,
