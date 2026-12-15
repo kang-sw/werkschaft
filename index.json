@@ -525,7 +525,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T17:42:15Z"
+        "touched_at": "2026-12-15T17:42:59Z",
+        "impl": {
+          "branch": "impl/develop/king-music-perky"
+        }
       }
     },
     "261216-bug-v0559-ci-run2-sync-exec-liveness-and-holder-drain-test": {
