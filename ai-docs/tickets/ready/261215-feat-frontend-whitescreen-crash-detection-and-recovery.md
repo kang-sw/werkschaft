@@ -165,6 +165,14 @@ Per `AGENTS.md` `### Compatibility Tiers` and `ai-docs/manuals/release-compatibi
    - Exercise a healthy pin with an exhausted daemon recovery budget, an in-flight connect, updater failure/success, stale completion after escalation, Retry reset and once-only navigation. Test the pinned crash card actions and payload, unchanged pinned denial outside the card, wrong sender/frame/URL, updater denial and revocation after Retry.
    - Run `npm test --prefix desktop` from `agents-plugin-tool/` and `go test -count=1 ./internal/frontendcontract/... -run TestJSTestwaitRatchet` via `ws/exec.locked`.
 
+### Result (a6ffa9d7b5) - 2026-12-15
+
+The shell forces a fresh document on renderer loss while preserving healthy reconnects. The third crash within 60 seconds latches a restricted local recovery card. Secondary windows have independent counters. Native Web Cards require explicit navigation or reload after a crash, including after idle retirement. The existing dashboard reload action already delegates to the controller. Startup diagnostics, process hooks, local-only Crashpad and 11 translations landed in this phase.
+
+The focused Node group passed 212 tests. After installing pinned Desktop dependencies offline, the locked Desktop run with Chromium passed 752 tests with five Windows-only skips. The unrelated AppImage swap test failed once and passed alone and in the integrated rerun. TestJSTestwaitRatchet and the wsi18n package passed. Zero warnings.
+
+Performance review found no defects. Correctness review led to 87d8936d21, preserving ordinary diagnostic prose, punctuation and safe fields during credential scrubbing. Its 78 focused tests passed before the final integrated rerun. If the local recovery page itself crashes while latched, the menu remains the manual fallback to prevent another automatic loop. Native crash acceptance follows in Phase 3.
+
 ### Phase 2: Pre-Crash Breadcrumb Mirroring IPC, Crash-Only RAM Flush, and Daemon `POST /api/frontend-errors` Rotating Log
 
 Depends on Phase 1 for process hooks and renderer lifecycle. The renderer producer follows in Phase 3.
