@@ -256,8 +256,7 @@ func (c *conv) closeDeletedWorktree(target string) {
 	if c.closed || c.rec.handedOff() {
 		return
 	}
-	releaseDiscard := c.acquireWorktreeDiscard()
-	if err := c.closeDeadBindingWithDiscardRelease(checkoutReleasedRefusal(target), worktreeClosePersistAttempts, releaseDiscard); err != nil {
+	if err := c.closeDeadBindingWithAttempts(checkoutReleasedRefusal(target), worktreeClosePersistAttempts); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: close deleted worktree session after %d attempts: %v\n", c.id, worktreeClosePersistAttempts, err)
 	}
 }
