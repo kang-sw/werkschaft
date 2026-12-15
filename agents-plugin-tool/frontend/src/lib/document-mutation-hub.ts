@@ -55,6 +55,7 @@ export interface DocumentMutationHub {
 export interface DocumentMutationObserverLike {
   observe(target: any, options?: MutationObserverInit): void;
   disconnect(): void;
+  takeRecords?(): DocumentMutationRecord[];
 }
 
 export type DocumentMutationObserverCtor = new (
@@ -97,24 +98,28 @@ function wantsAttributes(options: DocumentMutationOptions): boolean {
 }
 
 function matchesSubscription(record: DocumentMutationRecord, sub: ActiveSubscription): boolean {
-  const target = record.target;
-  if (!target) return false;
-  if (sub.options.subtree ? !nodeContains(sub.root, target) : target !== sub.root) {
-    return false;
-  }
   switch (record.type) {
     case "childList":
-      return Boolean(sub.options.childList);
+      if (!sub.options.childList) return false;
+      break;
     case "characterData":
-      return Boolean(sub.options.characterData);
-    case "attributes": {
+      if (!sub.options.characterData) return false;
+      break;
+    case "attributes":
       if (!sub.wantsAttributes) return false;
-      if (!sub.attributeFilterSet) return true;
-      return typeof record.attributeName === "string" && sub.attributeFilterSet.has(record.attributeName);
-    }
+      if (
+        sub.attributeFilterSet &&
+        (typeof record.attributeName !== "string" || !sub.attributeFilterSet.has(record.attributeName))
+      ) {
+        return false;
+      }
+      break;
     default:
       return false;
   }
+  const target = record.target;
+  if (!target) return false;
+  return sub.options.subtree ? nodeContains(sub.root, target) : target === sub.root;
 }
 
 function mergeOptions(subs: Iterable<ActiveSubscription>): MutationObserverInit | null {
@@ -211,6 +216,7 @@ export function createDocumentMutationHub(ObserverCtor: DocumentMutationObserver
   };
 
   const reobserveAll = (): void => {
+    const pending = active.size > 0 ? observer.takeRecords?.() : undefined;
     observer.disconnect();
     if (active.size === 0) return;
     const byRoot = new Map<DocumentMutationNode, ActiveSubscription[]>();
@@ -226,6 +232,7 @@ export function createDocumentMutationHub(ObserverCtor: DocumentMutationObserver
       const merged = mergeOptions(list);
       if (merged) observer.observe(root, merged);
     }
+    if (pending && pending.length > 0) dispatch(pending);
   };
 
   return {

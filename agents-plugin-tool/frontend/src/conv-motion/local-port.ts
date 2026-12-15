@@ -54,7 +54,11 @@ export function createLocalConvMotionPort(
   const deliver = typeof onMessage === "function" ? onMessage : () => {};
   const timerSet = typeof h.setTimeout === "function" ? h.setTimeout : (cb: () => void, ms: number) => globalThis.setTimeout(cb, ms);
   const timerClear = typeof h.clearTimeout === "function" ? h.clearTimeout : (id: unknown) => globalThis.clearTimeout(id as ReturnType<typeof globalThis.setTimeout>);
-  const now = typeof h.now === "function" ? h.now : () => Date.now();
+  const now = typeof h.now === "function"
+    ? h.now
+    : typeof globalThis.performance?.now === "function"
+      ? () => globalThis.performance.now()
+      : () => Date.now();
   let ctx: ConvMotionContext2D | null = null;
   let disposed = false;
 

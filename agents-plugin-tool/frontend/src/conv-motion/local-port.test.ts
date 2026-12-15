@@ -111,3 +111,85 @@ test("dispose cancels frames and ignores later messages", () => {
   assert.equal(port.inspect().contextResolved, false);
   port.post({ type: "dispose" });
 });
+
+test("default now prefers performance.now() over Date.now() while honoring host.now precedence", () => {
+  const perfDesc = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  const origDateNow = Date.now;
+  let perfNowValue = 1234;
+  let dateNowValue = 1_700_000_000_000;
+  try {
+    Object.defineProperty(globalThis, "performance", {
+      configurable: true,
+      writable: true,
+      value: { now: () => perfNowValue },
+    });
+    Date.now = () => dateNowValue;
+
+    // Without host.now, slow-loop sleep compares against performance.now(), matching rAF timestamps.
+    const sched = manualScheduler();
+    const timeouts: number[] = [];
+    let rafCb: ((ts: number) => void) | null = null;
+    const portPerf = createLocalConvMotionPort(fakeCanvas(recordingContext()), {
+      frames: {
+        requestAnimationFrame(cb) { rafCb = cb; return 1; },
+        cancelAnimationFrame() { rafCb = null; },
+      },
+      setTimeout(cb, ms) { timeouts.push(ms); return sched.setTimeout(cb, ms); },
+      clearTimeout(id) { sched.clearTimeout(id); },
+    }, () => {});
+    portPerf.post({ type: "canvas", canvas: null, width: 200, height: 100, dpr: 1 });
+    portPerf.post({ type: "runner", mode: "thinking", catId: "thinking", reset: true, popIn: null });
+    portPerf.post({ type: "wake", urgent: false });
+    assert.ok(rafCb);
+    perfNowValue = 1254;
+    (rafCb as (ts: number) => void)(1234);
+    assert.equal(timeouts.length, 1);
+    assert.ok(timeouts[0]! > 0 && timeouts[0]! < 1000 / 15, `expected bounded slow-loop delay, got ${timeouts[0]}`);
+    portPerf.dispose();
+
+    // Injected host.now takes precedence over performance.now().
+    let hostNowCalls = 0;
+    const hostPort = createLocalConvMotionPort(fakeCanvas(recordingContext()), {
+      frames: {
+        requestAnimationFrame(cb) { rafCb = cb; return 1; },
+        cancelAnimationFrame() { rafCb = null; },
+      },
+      now: () => { hostNowCalls++; return 5010; },
+      setTimeout(cb, ms) { timeouts.push(ms); return sched.setTimeout(cb, ms); },
+      clearTimeout(id) { sched.clearTimeout(id); },
+    }, () => {});
+    hostPort.post({ type: "canvas", canvas: null, width: 200, height: 100, dpr: 1 });
+    hostPort.post({ type: "runner", mode: "thinking", catId: "thinking", reset: true, popIn: null });
+    hostPort.post({ type: "wake", urgent: false });
+    (rafCb as (ts: number) => void)(5000);
+    assert.ok(hostNowCalls > 0);
+    assert.equal(Math.round(timeouts.at(-1)!), Math.round(1000 / 15 - 10));
+    hostPort.dispose();
+
+    // Without globalThis.performance.now, falls back to Date.now().
+    Object.defineProperty(globalThis, "performance", {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    const fallbackPort = createLocalConvMotionPort(fakeCanvas(recordingContext()), {
+      frames: {
+        requestAnimationFrame(cb) { rafCb = cb; return 1; },
+        cancelAnimationFrame() { rafCb = null; },
+      },
+      setTimeout(cb, ms) { timeouts.push(ms); return sched.setTimeout(cb, ms); },
+      clearTimeout(id) { sched.clearTimeout(id); },
+    }, () => {});
+    fallbackPort.post({ type: "canvas", canvas: null, width: 200, height: 100, dpr: 1 });
+    fallbackPort.post({ type: "runner", mode: "thinking", catId: "thinking", reset: true, popIn: null });
+    fallbackPort.post({ type: "wake", urgent: false });
+    dateNowValue = 1_700_000_000_012;
+    (rafCb as (ts: number) => void)(1_700_000_000_000);
+    assert.equal(Math.round(timeouts.at(-1)!), Math.round(1000 / 15 - 12));
+    fallbackPort.dispose();
+  } finally {
+    Date.now = origDateNow;
+    if (perfDesc) Object.defineProperty(globalThis, "performance", perfDesc);
+    else delete (globalThis as { performance?: unknown }).performance;
+  }
+});

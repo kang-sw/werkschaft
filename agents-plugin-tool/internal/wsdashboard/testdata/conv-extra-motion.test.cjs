@@ -8,8 +8,9 @@ const { installDocumentFragments } = require("./document-fragments.cjs");
 const assetsDir = path.resolve(__dirname, "../assets");
 // The engine bridge (WsConvMotionCore) runs before the conv-motion adapter,
 // exactly as the dashboard script orders them.
+const adapterOnlySource = fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
 const motionSource = fs.readFileSync(path.join(assetsDir, "generated", "conv-motion-classic.mjs"), "utf8") + "\n" +
-  fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
+  adapterOnlySource;
 const dashboardSource = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
 
 function makeCanvasCtx(log) {
@@ -46,12 +47,24 @@ function makeFakeElement(tag, opts = {}) {
   const el = {
     tagName: tag.toUpperCase(),
     id: opts.id || "",
-    className: "",
+    get className() { return Array.from(classes).join(" "); },
+    set className(v) {
+      classes.clear();
+      String(v || "").split(/\s+/).forEach(c => { if (c) classes.add(c); });
+    },
     textContent: opts.textContent || "",
     title: "",
     hidden: !!opts.hidden,
     parentNode: null,
+    ownerDocument: opts.ownerDocument || null,
+    innerHTML: "",
     children,
+    get firstChild() { return children[0] || null; },
+    get nextSibling() {
+      const p = el.parentNode;
+      if (!p) return null;
+      return p.children[p.children.indexOf(el) + 1] || null;
+    },
     style: (() => { const props = new Map(); return { setProperty(k, v) { props.set(String(k), String(v)); }, removeProperty(k) { props.delete(String(k)); }, getPropertyValue(k) { return props.has(String(k)) ? props.get(String(k)) : ""; } }; })(),
     get isConnected() { for (let n = el; n; n = n.parentNode) if (n._connRoot) return true; return false; },
     _rect: opts.rect || { left: 0, top: 0, width: 100, height: 24, right: 100, bottom: 24 },
@@ -67,8 +80,17 @@ function makeFakeElement(tag, opts = {}) {
     hasAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k); },
     removeAttribute(k) { delete attrs[k]; },
     appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
       child.parentNode = el;
       children.push(child);
+      return child;
+    },
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = ref ? children.indexOf(ref) : -1;
+      if (idx < 0) children.push(child);
+      else children.splice(idx, 0, child);
+      child.parentNode = el;
       return child;
     },
     removeChild(child) {
@@ -108,6 +130,8 @@ function makeFakeElement(tag, opts = {}) {
     },
     closest(sel) {
       if (sel === "[data-motion-mute]" && attrs["data-motion-mute"]) return el;
+      if (sel === ".au-do-child" && classes.has("au-do-child")) return el;
+      if (sel === ".au-do-child[data-do-id]" && classes.has("au-do-child") && Object.prototype.hasOwnProperty.call(attrs, "data-do-id")) return el;
       return el.parentNode && el.parentNode.closest ? el.parentNode.closest(sel) : null;
     },
     querySelector(sel) {
@@ -122,6 +146,18 @@ function makeFakeElement(tag, opts = {}) {
         if (sel === ".spin") return node.classList.contains("spin");
         if (sel === "[data-motion-mute]") return node.hasAttribute("data-motion-mute");
         if (sel === "[data-conv-turn] .turn-tok" || sel === "[data-conv-turn-tokens]") return node.classList.contains("turn-tok");
+        if (sel === ".au-do-head[data-do-group]") return node.classList.contains("au-do-head") && node.hasAttribute("data-do-group");
+        if (sel === '.au-do-child[data-do-id] summary.au-row[data-sumi="spawn"]') {
+          return node.tagName === "SUMMARY" && node.classList.contains("au-row") && node.getAttribute("data-sumi") === "spawn" && !!node.closest(".au-do-child[data-do-id]");
+        }
+        if (sel === "summary.au-row[data-call]") return node.tagName === "SUMMARY" && node.classList.contains("au-row") && node.hasAttribute("data-call");
+        if (sel === ".d-wsdp-chips") return node.classList.contains("d-wsdp-chips");
+        if (sel === ".d-wsdp-rowchip") return node.classList.contains("d-wsdp-rowchip");
+        if (sel === ".d-wsdp-robots") return node.classList.contains("d-wsdp-robots");
+        if (sel === ".row-content") return node.classList.contains("row-content");
+        if (sel === ".au-tool") return node.classList.contains("au-tool");
+        if (sel === ".au-pv") return node.classList.contains("au-pv");
+        if (sel === "pre.au-call-input") return node.tagName === "PRE" && node.classList.contains("au-call-input");
         if (sel.includes("summary.au-row")) return (node.tagName === "SUMMARY" && node.classList.contains("au-row")) || node.classList.contains("au-do-head");
         if (sel === ".au-tok:not(:empty)") return node.classList.contains("au-tok") && !!node.textContent;
         if (sel === "[data-conv-turn-summary]") return node.hasAttribute("data-conv-turn-summary");
@@ -167,7 +203,7 @@ function createHarness(opts = {}) {
     documentElement: root,
     body: makeFakeElement("body"),
     createElement(tag) {
-      const el = makeFakeElement(tag, tag === "canvas" ? { rect: { left: 0, top: 0, width: 520, height: 320 } } : {});
+      const el = makeFakeElement(tag, tag === "canvas" ? { rect: { left: 0, top: 0, width: 520, height: 320 }, ownerDocument: doc } : { ownerDocument: doc });
       if (tag === "canvas" && opts.worker) workerCanvas(el);
       return el;
     },
@@ -359,7 +395,7 @@ function createHarness(opts = {}) {
   // accounting below measures only what the motion engine adds and removes.
   vm.runInNewContext(fs.readFileSync(path.join(assetsDir, "hold-confirm.js"), "utf8"), sandbox);
   const engineListenerBaseline = [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0);
-  vm.runInNewContext(motionSource, sandbox);
+  vm.runInNewContext(opts.noCore ? adapterOnlySource : motionSource, sandbox);
 
   const overlay = grid.children.find(c => c.className === "d-conv-motion-overlay");
   assert.ok(overlay, "overlay wrapper mounted on swap-stable #grid host");
@@ -436,6 +472,7 @@ function createHarness(opts = {}) {
     setExtraMotion: setExtraMotionMock,
     setLiveDOM,
     entriesEl,
+    convMotionSync: sandbox.convMotionSync,
     // Historical completed-turn footer: lives in #r-entries, never in #r-convlive.
     addHistoricalTurn(top = 14) {
       const sum = makeFakeElement("summary", { classes: ["conv-row", "d-turn-sum"], attrs: { "data-conv-turn": "1" } });
@@ -1204,4 +1241,93 @@ test("worker mode: a runtime worker error continues locally on a fresh canvas", 
   assert.equal(h.engine.getState().canvasHidden, false);
   h.stepRaf(3, 34);
   assert.equal(h.engine.getState().rafActive || h.timers.size > 0, true);
+});
+
+test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays static/hidden, syncSpawns decorates, and lifecycle methods are safe", () => {
+  const h = createHarness({ noCore: true, manualTimers: true });
+  const overlay = h.grid.children.find(c => c.className === "d-conv-motion-overlay");
+  assert.ok(overlay);
+  assert.equal(h.win.WsConvMotionCore, undefined);
+  assert.equal(h.WsConvMotion.classifyTool("ws/exec.shell"), "file");
+
+  const st0 = h.engine.getState();
+  assert.equal(st0.engine, "static");
+  assert.equal(st0.canvasHidden, true);
+  assert.equal(st0.rafActive, false);
+  assert.equal(st0.rafId, 0);
+  assert.equal(st0.loopRate, "idle");
+  assert.equal(h.canvas.hidden, true);
+  assert.equal(overlay.hidden, true);
+  assert.equal(h.engine.spawnBlockReason(), "static");
+  assert.equal(h.engine.spawnFX(null, { count: 2 }), false);
+  assert.equal(h.engine.pulseSpawnBadge(0), false);
+  assert.equal(h.engine.pulseAnchor("ok"), false);
+
+  // observe / syncFromDOM / pulseAnchor / stepFrame / relayout are safe with port === null
+  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, hasActivity: true });
+  h.engine.observe({ phase: "tool", tool: "ws/exec.shell", done: 2, failed: 2, hasActivity: true, hasRows: false });
+  assert.equal(h.engine.pulseAnchor("fail"), false);
+  h.engine.stepFrame(0.016);
+  h.engine.measureGeometry();
+  h.engine.relayout();
+  h.engine.cancelSpawnFx();
+
+  const act = h.convlive.querySelector(".clive .activity");
+  assert.ok(act);
+  assert.equal(act.getAttribute("data-motion-fallback"), "1");
+  assert.equal(act.getAttribute("data-motion-active"), null);
+
+  // syncEntries with fresh arrival rows is safe and leaves arrivals empty
+  const userRow = makeFakeElement("div", { classes: ["msg", "user"], attrs: { "data-entry": "e1" }, ownerDocument: h.doc });
+  userRow.matches = sel => sel.includes(".msg.user") || sel.includes(".user");
+  h.entriesEl.appendChild(userRow);
+  h.engine.syncEntries([h.entriesEl], true);
+
+  // syncSpawns still decorates ws/do spawn groups when WsConvMotionCore is absent
+  const list = makeFakeElement("ul", { classes: ["au-calls"], ownerDocument: h.doc });
+  const head = makeFakeElement("div", { classes: ["conv-row", "au-row", "au-do-head"], attrs: { "data-sumi": "wsdo", "data-do-group": "g1" }, ownerDocument: h.doc });
+  const headTool = makeFakeElement("span", { classes: ["au-tool"], textContent: "ws/do", ownerDocument: h.doc });
+  const headContent = makeFakeElement("span", { classes: ["row-content"], ownerDocument: h.doc });
+  headContent.appendChild(headTool);
+  head.appendChild(headContent);
+  const group = makeFakeElement("li", { classes: ["au-do-group"], attrs: { "data-do-id": "g1" }, ownerDocument: h.doc });
+  group.appendChild(head);
+
+  const childLi = makeFakeElement("li", { classes: ["au-do-child"], attrs: { "data-do-id": "g1" }, ownerDocument: h.doc });
+  const det = makeFakeElement("details", { classes: ["au-call-details"], ownerDocument: h.doc });
+  const row = makeFakeElement("summary", { classes: ["au-row"], attrs: { "data-sumi": "spawn", "data-call": "c1" }, ownerDocument: h.doc });
+  const rowTool = makeFakeElement("span", { classes: ["au-tool"], textContent: "agent.spawn_playbook", ownerDocument: h.doc });
+  const rowContent = makeFakeElement("span", { classes: ["row-content"], ownerDocument: h.doc });
+  rowContent.appendChild(rowTool);
+  row.appendChild(rowContent);
+  const pre = makeFakeElement("pre", { classes: ["au-call-input"], textContent: '{"playbook":"code-review-lite","label":"review","tier":"small"}', ownerDocument: h.doc });
+  det.appendChild(row);
+  det.appendChild(pre);
+  childLi.appendChild(det);
+  list.appendChild(group);
+  list.appendChild(childLi);
+  h.entriesEl.appendChild(list);
+
+  h.convMotionSync("entries", [h.entriesEl]);
+  assert.equal(group.getAttribute("data-wsdp-spawn"), "1");
+  assert.equal(row.getAttribute("data-wsdp-spawn-row"), "1");
+  assert.ok(head.querySelector(".d-wsdp-robots"));
+  assert.ok(head.querySelector(".d-wsdp-chips"));
+
+  const st1 = h.engine.getState();
+  assert.equal(st1.engine, "static");
+  assert.equal(st1.canvasHidden, true);
+  assert.equal(st1.rafActive, false);
+  assert.equal(st1.arrivals.length, 0);
+  assert.equal(st1.spawnFx.length, 0);
+  assert.equal(h.canvas.hidden, true);
+  assert.equal(overlay.hidden, true);
+  assert.equal(h.rafStats.requests, 0);
+
+  h.WsConvMotion.unmount();
+  assert.equal(h.WsConvMotion.getInstance(), null);
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.rafQueue.size, 0);
+  assert.equal(h.listenerCount(), 0);
 });

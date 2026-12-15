@@ -44,6 +44,7 @@ class FakeMutationObserver implements DocumentMutationObserverLike {
   readonly callback: (records: DocumentMutationRecord[], observer: DocumentMutationObserverLike) => void;
   readonly observeCalls: ObserveCall[] = [];
   readonly activeObservations = new Map<unknown, MutationObserverInit | undefined>();
+  queuedRecords: DocumentMutationRecord[] = [];
   disconnectCount = 0;
 
   constructor(callback: (records: DocumentMutationRecord[], observer: DocumentMutationObserverLike) => void) {
@@ -59,6 +60,17 @@ class FakeMutationObserver implements DocumentMutationObserverLike {
   disconnect(): void {
     this.disconnectCount++;
     this.activeObservations.clear();
+    this.queuedRecords = [];
+  }
+
+  takeRecords(): DocumentMutationRecord[] {
+    const out = this.queuedRecords;
+    this.queuedRecords = [];
+    return out;
+  }
+
+  queueRecords(records: DocumentMutationRecord[]): void {
+    this.queuedRecords.push(...records);
   }
 
   emit(records: DocumentMutationRecord[]): void {
@@ -354,4 +366,82 @@ test("incompatible version tag or malformed global yields a private hub without 
     assert.equal(winBad[DOCUMENT_MUTATION_HUB_GLOBAL], malformed);
     assert.equal(FakeMutationObserver.instances.length, 1);
   }
+});
+
+test("unsubscribe drains pending observer records before disconnect and dispatches only to remaining subscribers", () => {
+  FakeMutationObserver.reset();
+  const hub = createDocumentMutationHub(FakeMutationObserver);
+  const observer = FakeMutationObserver.instances[0]!;
+  const root = makeNode("html");
+  const child = makeNode("div", root);
+
+  const leavingBatches: DocumentMutationRecord[][] = [];
+  const activeBatches: DocumentMutationRecord[][] = [];
+  let activeObservationsAtDispatch = 0;
+
+  const unsubLeaving = hub.subscribe({
+    root,
+    options: { childList: true, subtree: true },
+    callback: records => leavingBatches.push(records),
+  });
+  const unsubActive = hub.subscribe({
+    root,
+    options: { childList: true, attributes: true, attributeFilter: ["data-rid"], subtree: true },
+    callback: records => {
+      activeObservationsAtDispatch = observer.activeObservations.size;
+      activeBatches.push(records);
+    },
+  });
+
+  const pendingChild: DocumentMutationRecord = { type: "childList", target: child };
+  const pendingAttr: DocumentMutationRecord = { type: "attributes", target: root, attributeName: "data-rid" };
+  observer.queueRecords([pendingChild, pendingAttr]);
+
+  // Unsubscribing drains queued records before disconnect() clears them,
+  // re-observes remaining subscribers first, and delivers to active ones only.
+  unsubLeaving();
+  assert.equal(leavingBatches.length, 0);
+  assert.equal(activeBatches.length, 1);
+  assert.deepEqual(activeBatches[0], [pendingChild, pendingAttr]);
+  assert.equal(activeObservationsAtDispatch, 1);
+  assert.equal(observer.queuedRecords.length, 0);
+
+  unsubActive();
+});
+
+test("matchesSubscription filters type, flags, and attributeFilter before calling root.contains", () => {
+  FakeMutationObserver.reset();
+  const hub = createDocumentMutationHub(FakeMutationObserver);
+  const observer = FakeMutationObserver.instances[0]!;
+
+  let containsCalls = 0;
+  const root: DocumentMutationNode = {
+    contains() {
+      containsCalls++;
+      return true;
+    },
+  };
+  const other: DocumentMutationNode = { parentNode: root };
+  const seen: DocumentMutationRecord[] = [];
+
+  const unsub = hub.subscribe({
+    root,
+    options: { attributes: true, attributeFilter: ["data-ok"], subtree: true },
+    callback: records => seen.push(...records),
+  });
+
+  observer.emit([
+    { type: "childList", target: other },
+    { type: "characterData", target: other },
+    { type: "attributes", target: other, attributeName: "class" },
+  ]);
+  assert.equal(containsCalls, 0);
+  assert.equal(seen.length, 0);
+
+  const matching: DocumentMutationRecord = { type: "attributes", target: other, attributeName: "data-ok" };
+  observer.emit([matching]);
+  assert.equal(containsCalls, 1);
+  assert.deepEqual(seen, [matching]);
+
+  unsub();
 });
