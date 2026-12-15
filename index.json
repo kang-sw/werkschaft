@@ -329,19 +329,6 @@
     "261211-feat-daemon-shutdown-headerless-rejection": {
       "registered_at": "2026-12-11T11:28:44Z"
     },
-    "261211-feat-session-rail-cross-workspace-move": {
-      "registered_at": "2026-12-11T12:27:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T12:09:28Z",
-        "impl": {
-          "branch": "impl/develop/dance-ocean-lent"
-        }
-      }
-    },
     "261212-feat-lead-hotfix-mode-and-reconciliation": {
       "registered_at": "2026-12-12T12:24:04Z",
       "lease": {
@@ -528,7 +515,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T22:54:15Z",
         "impl": {
           "branch": "impl/develop/stoke-gawk-yodel"
