@@ -230,3 +230,35 @@ func TestWhiteboardChartLocalHTMLFragmentWithPooledReference(t *testing.T) {
 	chartSourceCall(t, s, key, `<wb:topic name="charts"><wb:panel name="chart" recap="fragment" src="fragment.html"/></wb:topic>`, false)
 	chartSourceAssertSnapshot(t, s, key, "snapshot-marker")
 }
+
+func TestWhiteboardChartLocalPanelPooledLineage(t *testing.T) {
+	_, root, base, lead := worktreeListServer(t)
+	s := newTestBoardOwner(t, root, "test")
+	t.Cleanup(s.Close)
+	seedLeadBoard(t, s, lead, chartSourcePanel("initial"))
+	a := mintSublead(t, s, root, lead, "a")
+	b := mintSublead(t, s, root, lead, "b")
+	own := acquireForTest(t, s, 1, a, base, "impl/test/chart-lineage-a")
+	sibling := acquireForTest(t, s, 2, b, base, "impl/test/chart-lineage-b")
+	descendant := acquireForTest(t, s, 3, own.WorkerKey, base, "impl/test/chart-lineage-descendant")
+	for _, lease := range []worktreeAcquireResult{sibling, descendant} {
+		chartSourceWrite(t, filepath.Join(lease.Path, "spec.json"), chartSourceTestSpec)
+	}
+	fragment := filepath.Join(root, "fragment.md")
+	commands := `<wb:topic name="charts"><wb:panel recap="snapshot" src="fragment.md"/></wb:topic>`
+	before := boardTopicTexts(t, s, lead, "charts")
+	chartSourceWrite(t, fragment, chartSourceTag(filepath.Join(sibling.Path, "spec.json")))
+	denied := callToolOnce(t, s, 10, "whiteboard.update", map[string]any{"session_key": a, "commands": commands})
+	if !strings.Contains(toolText(t, denied), "<wb:failed") {
+		t.Fatalf("sibling chart admitted: %s", denied)
+	}
+	if after := boardTopicTexts(t, s, lead, "charts"); !reflect.DeepEqual(before, after) {
+		t.Fatalf("denied chart changed lead board: before=%q after=%q", before, after)
+	}
+	chartSourceWrite(t, fragment, chartSourceTag(filepath.Join(descendant.Path, "spec.json")))
+	accepted := callToolOnce(t, s, 11, "whiteboard.update", map[string]any{"session_key": a, "commands": commands})
+	if toolIsError(t, accepted) || strings.Contains(toolText(t, accepted), "<wb:failed") {
+		t.Fatalf("descendant chart refused: %s", accepted)
+	}
+	chartSourceAssertSnapshot(t, s, lead, "snapshot-marker")
+}
