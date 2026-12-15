@@ -518,6 +518,9 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
+    "261216-bug-sweep24-audit-agy-shard-compaction-and-rationale-fixes": {
+      "registered_at": "2026-12-15T17:29:31Z"
+    },
     "261216-bug-v0559-ci-run2-sync-exec-liveness-and-holder-drain-test": {
       "registered_at": "2026-12-15T17:11:21Z",
       "lease": {
