@@ -27,4 +27,4 @@ Assigned partition: **Correctness** (general reviewer contract appended below). 
 
 - Runtime performance, idle burn, scaling regressions, and resource retention on error paths -> Performance partition.
 - Conventions, naming, reuse, patterns, and post-change call-site pattern/naming consistency -> Fit partition.
-- Assertion validity, test coverage, unrecorded behavior change, and mock integrity -> Test partition.
+- Assertion validity, test coverage (except shared Gate 3 non-vacuous verification on stateful transitions), unrecorded behavior change, and mock integrity -> Test partition.

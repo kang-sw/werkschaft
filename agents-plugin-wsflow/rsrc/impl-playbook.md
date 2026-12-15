@@ -55,26 +55,27 @@
 - **Verify before fixing:** Check each Critical/Important finding against the
   code and stated contract first. Fix valid in-envelope findings; decline
   factually false premises untouched under `unresolved:` with `file:line`
-  evidence (never `[won't fix]`), and pass declined items to Round 2 (with
-  `Accepted dispositions` as the sole deferral authority for any lead-accepted
-  deferrals) so Round 2 verifies rather than re-opens them.
-- **Envelope boundary:** Fix findings clearly warranted by the stated spec or
-  surrounding codebase's resilience bar. When a technically valid finding raises
-  "should this product handle this load or edge case?" beyond what surrounding
-  code clearly settles, escalate it to the lead with surrounding-code context
-  and apply or defer per the lead's answer (record lead-accepted deferrals under
-  `unresolved:` and supply them to reviewers solely through
-  `Accepted dispositions`).
-- **Review-scope query:** Explicit task or route scope overrides take precedence
-  without querying (even under `lite` or `off`). Otherwise, when `review_phase`
-  is `full` (automatic `full` with no pinned override), after edits and
-  verification pass, send the lead a compact `review-scope` message (summary,
-  `branch`, `<base>..<head>`, `diff --stat`, verification,
-  `proposed: skip|lite|full` + 1-line reason; never ask the user) and pause for
-  its reply — execute only the selected option (selecting `skip` or `lite`
-  replaces full dispatch and its two-round policy). Under builtin `lite`, run
-  one-pass `lite` directly without querying or escalating to `full`; under
-  unoverridden `off`, skip review:
+  evidence (never `[won't fix]`). In `full`, pass declined items with that
+  evidence to Round 2 so it verifies rather than re-opens them; `lite` is
+  one-pass and records declines or unfixed Important items under `unresolved:`
+  only. Report any Important finding still unresolved after the round budget to
+  the lead under `unresolved:` (never add a stop for Important).
+- **Envelope boundary:** Fix findings warranted by the stated spec or
+  surrounding codebase's resilience bar. When a valid finding raises "should
+  this product handle this load or edge case?" beyond what surrounding code
+  settles, escalate to the lead with surrounding-code context, then apply or
+  defer per its answer (record lead-accepted deferrals under `unresolved:` and
+  supply them to Round 2 solely through `Accepted dispositions`).
+- **Review-scope query:** Honor an explicit task review scope first, then an
+  explicit route scope override (even under `lite` or `off`), without querying;
+  automatic allocation alone does not pin scope. Otherwise, when `review_phase`
+  is `full`, commit the candidate after edits and verification pass, then send
+  the lead a compact `review-scope` message (summary, `branch`,
+  `<base>..<head>`, `diff --stat`, verification, `proposed: skip|lite|full` +
+  1-line reason; never ask the user) and pause for its reply — run only the
+  selected option (replacing full dispatch and its two-round policy when `skip`
+  or `lite` is chosen). Under builtin `lite`, run one-pass `lite` directly
+  without querying or escalating; under unoverridden `off`, skip review:
   - `skip`: no reviewers; log `review skipped by lead (<reason>)` under
     `omitted:`.
   - `lite`: one-pass `code-review-lite` (+ `code-review-performance:medium` on

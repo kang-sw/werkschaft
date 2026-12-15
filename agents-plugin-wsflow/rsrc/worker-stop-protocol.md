@@ -55,10 +55,13 @@ implementation branch on exit — merging belongs to the lead after your report.
    Reviewers must be fresh read-only delegates that did not write the change.
    If allocation is `none`, note the skip in `omitted:`.
    Envelope boundary: decline factually false premises under `unresolved:` with
-   `file:line` evidence (never `[won't fix]`), passing declined items to Round 2
-   with `Accepted dispositions` as the sole deferral authority for lead-accepted
-   deferrals; escalate spec/surrounding-code resilience boundary calls to the
-   lead with surrounding-code context instead of speculating or widening scope.
+   `file:line` evidence (never `[won't fix]`), passing declined items with that
+   evidence (and `Accepted dispositions` as the sole deferral authority) into
+   full Round 2; `lite` records declines and unfixed Important items under
+   `unresolved:` only. Escalate spec/surrounding-code resilience boundary calls
+   to the lead with surrounding-code context, and report any Important finding
+   still unresolved after the round budget under `unresolved:` (never add a
+   stop).
 4. **Record:** Append `### Result (<short-hash>) - YYYY-MM-DD` to each
    completed phase (what landed, verification evidence, decisions). When every
    phase has a Result, call `{{.McpNamespace}}/tickets.close(stem: <stem>,
