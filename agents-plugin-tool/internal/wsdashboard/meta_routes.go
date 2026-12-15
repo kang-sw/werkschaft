@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -288,6 +290,9 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 		if !d.closeMiniBeforePrune(replyID) {
 			return false
 		}
+		if !d.retainPrunedChildExpiry(replyID, now, retention) {
+			return false
+		}
 		if checker != nil {
 			return checker.CanForgetClosed(replyID)
 		}
@@ -308,6 +313,59 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 			d.index.scheduleRegistrationRead(replyID)
 		}
 	})
+}
+
+// retainPrunedChildExpiry runs before ForgetClosed erases the runner proof.
+// If hot maintenance has not classified the child yet, defer directory pruning.
+func (d *Daemon) retainPrunedChildExpiry(id string, now time.Time, retention time.Duration) bool {
+	if d.onSessionGC == nil {
+		return true
+	}
+	// Leads do not need child closure proof or archive serialization.
+	rec, ok := d.agentRecord(id)
+	if !ok {
+		return false
+	}
+	if rec.Lead {
+		return true
+	}
+	a := d.archive
+	if !a.Enabled() {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	release := a.lane([]string{id})
+	defer release()
+	rec, ok = d.agentRecord(id)
+	if !ok || rec.Lead {
+		return false
+	}
+	end := (agentRecordEnd{ClosedAt: rec.ClosedAt, HandedOffAt: rec.HandedOffAt}).endedAt()
+	if end.IsZero() {
+		return false
+	}
+	ctx := context.Background()
+	rows, err := a.meta.CatalogGet(ctx, []string{id})
+	if err != nil {
+		return false
+	}
+	row, ok := rows[id]
+	if !ok || row.Location != wsmeta.ArchiveHot || row.ExpiryClass != "closed_subagent" || row.ExpiryBasisAt <= 0 {
+		return false
+	}
+	reg, err := ReadRegistrationFresh(d.dir, id)
+	if err != nil {
+		return false
+	}
+	basis := max(row.ExpiryBasisAt, end.UnixMilli(), reg.LastSeen().UnixMilli())
+	if basis != row.ExpiryBasisAt {
+		row.ExpiryBasisAt = basis
+		if err := a.meta.CatalogPutHot(ctx, []wsmeta.CatalogRow{row}, nil, nil, nil); err != nil {
+			return false
+		}
+	}
+	return time.UnixMilli(basis).Add(retention).Before(now)
 }
 
 // endedAt is the later of the record's close and handoff stamps; zero when
