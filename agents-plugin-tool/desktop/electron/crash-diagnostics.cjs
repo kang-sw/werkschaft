@@ -6,13 +6,14 @@ const { redact } = require('./diagnostics.cjs');
 // Ambiguous short names are credentials only in structured assignments or
 // queries. Header lists and complex values still fail closed as a unit.
 const sensitive = /ws_dashboard_localhost|token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier/i;
-const shortSensitive = /^(?:session|login|key|sig|code|state|otp|private)$/i;
+const shortSensitive = /^(?:session|login|key|link|sig|code|state|otp|private)$/i;
 function scrubText(value) {
   let text = String(value).slice(0, 16_384).replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ')
-    .replace(/(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/[^\s"'<>]+|(?:data|blob):[^\s"'<>]+|[?#](?=[\w.-]+=)[^\s"'<>]+/gi, '[url]');
+    .replace(/(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/[^\s"'<>]+|(?:data|blob):[^\s"'<>]+|[?#][^\s"'<>]+/gi,
+      (part, index, input) => /^#\d+$/.test(part) && (index === 0 || /\s/.test(input[index - 1])) ? part : '[url]');
   if (/\bbearer\s+\S|\bbasic\s+\S+\s*$|\bdigest\s+\w+\s*=|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@/i.test(text)) return '[redacted]';
   for (const match of text.matchAll(/\b(?:basic|digest)\s+([a-z0-9+/=_-]+)/gi)) {
-    if (/[A-Z0-9+/=]/.test(match[1])) return '[redacted]';
+    if (/[A-Z0-9+/=]/.test(match[1]) || (/^basic/i.test(match[0]) && match[1].length >= 8)) return '[redacted]';
   }
   const parts = [];
   let cursor = 0;
@@ -24,7 +25,8 @@ function scrubText(value) {
     if (offset < cursor) continue;
     const structured = /["'=]/.test(separator) ||
       /[{,]\s*["']?$/.test(text.slice(Math.max(0, offset - 32), offset));
-    if (!sensitive.test(name) && !(structured && shortSensitive.test(name))) continue;
+    if (!sensitive.test(name) && !(structured && (shortSensitive.test(name) ||
+        /(?:^|[-_. ])(?:state|otp|private)(?:$|[-_. ])/i.test(name)))) continue;
     const start = offset + field.length;
     const raw = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,;}\s]*)/.exec(text.slice(start))[0];
     if (/auth|cookie/i.test(name) || /\\/.test(separator + raw) ||
@@ -36,7 +38,7 @@ function scrubText(value) {
     cursor = start + raw.length;
   }
   text = parts.join('') + text.slice(cursor);
-  return redact(text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]'));
+  return redact(text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]').replace(/[a-f0-9]{32,}/gi, '[hex]'));
 }
 
 // Crashpad uses different subdirectories across platforms. Look for type 5

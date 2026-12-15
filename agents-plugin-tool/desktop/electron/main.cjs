@@ -27,6 +27,7 @@ const trayMenu = require('./tray-menu.cjs');
 const zoomStore = require('./zoom.cjs');
 const devToolsShortcut = require('./devtools-shortcut.cjs');
 const crash = require('./crash-diagnostics.cjs');
+const { createCrashBreadcrumbs, isBreadcrumbSender } = require('./crash-breadcrumbs.cjs');
 const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
 
@@ -130,6 +131,7 @@ function createMainWindow() {
   const host = {
     window, contents: window.webContents, strip: null, cards: null,
     crashes: [], crashRecovery: null, reloadPending: false,
+    breadcrumbs: createCrashBreadcrumbs({ paths, log, now: Date.now }),
   };
   state.main = host;
   if (bridges) bridges.attachAttention(window);
@@ -150,6 +152,9 @@ function createMainWindow() {
       host.cards = new cardsModule.BrowserCards({
         window, WebContentsView, session, log,
         dashboard: host.contents,
+        onRendererIncident: (contents, details) => {
+          if (state.main === host) onRendererIncident(contents, details);
+        },
         onCameraInput: bridges?.camera.cardInput,
         emitState: (payload) => { if (state.main === host) sendDashboard(DASHBOARD.BROWSER_STATE, payload); },
         openExternal: (url) => openExternal(url),
@@ -259,6 +264,13 @@ function applyZoom(contents) {
   if (state.main?.contents === contents) state.main.strip?.syncTitlebar();
 }
 
+// Only the owning view snapshots the shared dashboard ring. The app-level
+// process observer logs the same loss separately and never writes a snapshot.
+function onRendererIncident(contents, details) {
+  if (!state.main || state.quitting || state.finalized) return;
+  state.main.breadcrumbs.flush({ ...details, url: urlOf(contents) });
+}
+
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
 function wireContents(window, isMainWindow) {
   const contents = window.webContents;
@@ -306,13 +318,20 @@ function wireContents(window, isMainWindow) {
   const current = () => alive(window) && alive(contents) &&
     (isMainWindow ? contents === mainContents() : state.secondaries.has(window));
   const report = (event, details = {}) => {
-    crash.incident(log, event, { view, processType: 'renderer', id: contents.id, ...details });
+    const fields = { view, processType: 'renderer', id: contents.id, ...details };
+    crash.incident(log, event, fields);
+    if (event === 'render-process-gone' || event === 'unresponsive' || event === 'preload-error') {
+      onRendererIncident(contents, { event, ...fields });
+    }
   };
   for (const event of ['unresponsive', 'responsive']) {
     window.on(event, () => {
       if (current()) report(event, { reason: event, exitCode: null });
     });
   }
+  contents.on('preload-error', (_event, _script, error) => {
+    if (current()) report('preload-error', crash.loss({ reason: error?.message || 'preload-error' }));
+  });
   window.on('closed', () => { crashes.length = 0; });
   contents.on('did-fail-load', (_event, errorCode, description, validatedURL, isMainFrame) => {
     if (!current() || !isMainFrame || errorCode === -3 || !errorCode) return;
@@ -349,7 +368,13 @@ function wireContents(window, isMainWindow) {
       clearCrashRecovery();
     }
   }
-  contents.on('did-navigate', (_event, url) => clearOnDeparture(url));
+  contents.on('did-navigate', (_event, url) => {
+    if (!current()) return;
+    // A committed replacement starts its own sequence, including reloads
+    // of the same URL. In-page and cancelled navigations keep the ring.
+    state.main.breadcrumbs.reset();
+    clearOnDeparture(url);
+  });
   contents.on('did-navigate-in-page', (_event, url, mainFrame) => {
     if (mainFrame) clearOnDeparture(url);
   });
@@ -794,6 +819,16 @@ async function start() {
   }
   registerLocalPreload(ses);
   installPermissions(ses);
+
+  ipcMain.on(DASHBOARD.FRONTEND_BREADCRUMBS, (event, batch) => {
+    try {
+      if (connectionBlocked() || !isDashboardSender(event) ||
+          !isBreadcrumbSender(event, mainContents(), runtime.pinned())) return;
+      if (state.main.breadcrumbs.accept(batch) && batch.fatal === true) {
+        onRendererIncident(event.sender, { event: 'fatal', view: 'main', id: event.sender.id, reason: 'fatal' });
+      }
+    } catch {} // Detached frames and malformed IPC cannot disrupt recovery.
+  });
 
   // preload.cjs's synchronous handshake (the Tauri init scripts' gates).
   ipcMain.on(DASHBOARD.INIT, (event) => {

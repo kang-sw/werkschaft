@@ -35,6 +35,7 @@ const CHANNELS = Object.freeze({
   TITLEBAR_STATE: 'ws:titlebar:state',
 
   DUMP_COPY: 'ws:dump:copy',
+  FRONTEND_BREADCRUMBS: 'ws:frontend:breadcrumbs',
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
   INIT: 'ws:init',
   BROWSER: 'ws:browser',
@@ -460,7 +461,120 @@ function installFolderDrop() {
   }));
 }
 
+// The sandbox cannot import the main-process validator. Enforce the wire
+// format on both sides, including the size before any redaction reduces it.
+const encoder = new TextEncoder();
+const utf8Bytes = value => encoder.encode(value).length;
+const breadcrumbKinds = new Set([
+  'console.error', 'console.warn', 'resource-error', 'error', 'unhandledrejection',
+  'csp', 'webgl', 'canvas', 'lifecycle', 'boot', 'intervention', 'unclean-exit',
+]);
+const breadcrumbLimits = { message: 2048, source: 512, session: 128, tab: 128 };
+const breadcrumbFields = ['seq', 't', 'kind', ...Object.keys(breadcrumbLimits)];
+
+// Check the flat schema before serialization. Never walk arbitrary nested
+// data or let an accessor/toJSON change the batch after the byte check.
+function breadcrumbRecord(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== null && proto !== Object.prototype) return false;
+  return Reflect.ownKeys(value).every(key => {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    return keys.includes(key) && field.enumerable && Object.hasOwn(field, 'value');
+  });
+}
+
+function validBreadcrumbs(batch, previous) {
+  if (!breadcrumbRecord(batch, ['entries', 'fatal']) || !Object.hasOwn(batch, 'entries') ||
+      (Object.hasOwn(batch, 'fatal') && typeof batch.fatal !== 'boolean')) return false;
+  const { entries } = batch;
+  if (!Array.isArray(entries) || Object.getPrototypeOf(entries) !== Array.prototype ||
+      !entries.length || entries.length > 32 ||
+      Reflect.ownKeys(entries).length !== entries.length + 1) return false;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = Object.getOwnPropertyDescriptor(entries, i)?.value;
+    if (!breadcrumbRecord(entry, breadcrumbFields) ||
+        !['seq', 't', 'kind', 'message'].every(key => Object.hasOwn(entry, key)) ||
+        !Number.isSafeInteger(entry.seq) || entry.seq <= previous ||
+        !Number.isSafeInteger(entry.t) || entry.t <= 0 || entry.t > 8_640_000_000_000_000 ||
+        !breadcrumbKinds.has(entry.kind)) return false;
+    for (const [key, max] of Object.entries(breadcrumbLimits)) {
+      if (!Object.hasOwn(entry, key)) continue;
+      const value = entry[key];
+      if (typeof value !== 'string' || value.length > max || utf8Bytes(value) > max) return false;
+    }
+    previous = entry.seq;
+  }
+  return utf8Bytes(JSON.stringify(batch)) <= 65_536;
+}
+
+function scrubBreadcrumb(value, max) {
+  // Mask the entire field for ambiguous headers, assignments and embedded
+  // credentials. Keep safe surrounding prose for ordinary URL references.
+  let text = value.replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ')
+    .replace(/(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/[^\s"'<>]+|(?:data|blob):[^\s"'<>]+|[?#][^\s"'<>]+/gi, '[url]');
+  if (/\b(?:bearer|basic|digest)\s+\S|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@/i.test(text) ||
+      /(?:token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier|ws_dashboard_localhost)[\w.-]*\\*["']?\s*[:=]/i.test(text) ||
+      /(?:^|[^a-z0-9])(?:session|login|key|link|sig|code|(?:state|otp|private)(?:[-_. ][\w.-]*)?)\\*["']?\s*[:=]/i.test(text)) return '[redacted]';
+  text = text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]').replace(/[a-f0-9]{32,}/gi, '[hex]');
+  return utf8Bytes(text) <= max ? text : '[redacted]';
+}
+
+function installFrontendLog(origin) {
+  const eligible = () => {
+    const url = new URL(location.href);
+    return isTop() && location.origin === origin && !loginGate() &&
+      !url.searchParams.has('login') && url.searchParams.get('frame') !== '1' &&
+      /^(?:\/|\/s\/[a-z0-9]{1,64}|\/w\/.+|\/insights|\/settings)$/.test(url.pathname);
+  };
+  if (!eligible()) return;
+
+  // Send the leading delta promptly. Keep only the newest bounded batch
+  // while throttled, with one wakeup only when there is something to send.
+  let pending = [], bytes = 0, fatal = false, previous = 0;
+  let timer = null, lastSend = -Infinity, lastFatal = -Infinity;
+  function send() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    const batch = { entries: pending.map(item => item.entry) };
+    if (fatal) batch.fatal = true;
+    pending = [];
+    bytes = 0;
+    fatal = false;
+    try {
+      if (!eligible()) return;
+      lastSend = performance.now();
+      if (batch.fatal) lastFatal = lastSend;
+      ipcRenderer.send(CHANNELS.FRONTEND_BREADCRUMBS, batch);
+    } catch {} // Diagnostics must never trigger a new frontend error.
+  }
+  function mirror(batch) {
+    try {
+      if (!eligible() || !validBreadcrumbs(batch, previous)) return;
+      for (const item of batch.entries) {
+        const entry = { seq: item.seq, t: item.t, kind: item.kind };
+        for (const [key, max] of Object.entries(breadcrumbLimits)) {
+          if (Object.hasOwn(item, key)) entry[key] = scrubBreadcrumb(item[key], max);
+        }
+        const size = utf8Bytes(JSON.stringify(entry)) + 1; // including the comma
+        pending.push({ entry, size });
+        bytes += size;
+        previous = entry.seq;
+      }
+      fatal ||= batch.fatal === true;
+      const overhead = fatal ? '{"entries":[],"fatal":true}'.length : '{"entries":[]}'.length;
+      while (pending.length > 32 || bytes - 1 + overhead > 65_536) bytes -= pending.shift().size;
+      const now = performance.now();
+      const delay = 100 - (now - lastSend);
+      if (delay <= 0 || (fatal && now - lastFatal >= 10_000)) send();
+      else if (timer === null) timer = setTimeout(send, delay);
+    } catch {} // Treat uncloneable or malformed input as an invalid batch.
+  }
+  expose('werkschaftFrontendLog', Object.freeze({ mirror }));
+}
+
 function installAll(init) {
+  installFrontendLog(init.origin);
   const caps = installCaps(init.caps);
   // The update bridge first: the daemon notice offers its check.
   installDesktop(init);
