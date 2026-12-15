@@ -198,7 +198,7 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	unlock()
 	// The admin directory (and its durable marker) was removed by Git. Persist
 	// closure on each record, including leads, before registration purge.
-	for _, candidate := range convs {
+	for i, candidate := range convs {
 		r.atParkBoundary("deleteClose", candidate)
 		current := candidate
 		for retries := 0; ; retries++ {
@@ -209,13 +209,18 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				break
 			}
 			accepted, timedOut, closeErr := waitForWorktreeClose(c.reqs, c.done, r.opts.Timer, func() error {
-				defer c.syncLoopBusy()
-				if !c.closed && !c.quitting && !c.rec.handedOff() {
-					return c.closeDeadBinding(checkoutReleasedRefusal(target))
-				}
+				c.closeDeletedWorktree(target)
 				return nil
 			})
 			if timedOut {
+				// An accepted callback still owns its close after the caller
+				// leaves. Only queue requests the loops haven't received.
+				if !accepted {
+					c.signalWorktreeClose(target)
+				}
+				for _, sibling := range convs[i+1:] {
+					sibling.signalWorktreeClose(target)
+				}
 				return false, closeErr
 			}
 			if !accepted && c.isParkedOut() {
@@ -225,13 +230,37 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				}
 				continue
 			}
-			if closeErr != nil {
-				fmt.Fprintln(r.opts.Log, "close deleted worktree session:", closeErr)
-			}
 			break
 		}
 	}
 	return false, nil
+}
+
+// A pending close already covers this binding. Never wait for a loop or
+// take its locks once the synchronous deadline has expired.
+func (c *conv) signalWorktreeClose(target string) {
+	if c.closedMirror.Load() {
+		return
+	}
+	select {
+	case c.worktreeCloseC <- target:
+	default:
+	}
+}
+
+const worktreeClosePersistAttempts = 3
+
+// Both synchronous and queued closes run on the loop. Report a failed
+// write here even if the caller has already left. The open binding stays
+// fenced until a later explicit close or recovery.
+func (c *conv) closeDeletedWorktree(target string) {
+	defer c.syncLoopBusy()
+	if c.closed || c.quitting || c.rec.handedOff() {
+		return
+	}
+	if err := c.closeDeadBindingWithAttempts(checkoutReleasedRefusal(target), worktreeClosePersistAttempts); err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: close deleted worktree session after %d attempts: %v\n", c.id, worktreeClosePersistAttempts, err)
+	}
 }
 
 // waitForWorktreeClose bounds both admission to a conversation loop and the

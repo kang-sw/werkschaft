@@ -49,7 +49,9 @@ type conv struct {
 	reqs              chan func()
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
-	done   chan struct{}
+	// worktreeCloseC holds a missed deletion request until the loop resumes.
+	worktreeCloseC chan string
+	done           chan struct{}
 	// owned is bound on the loop before the initial spawn send.
 	owned          *OwnedTurn
 	ephemeralClose sync.Once
@@ -895,6 +897,8 @@ func (c *conv) loop() {
 			default:
 			}
 			fn()
+		case target := <-c.worktreeCloseC:
+			c.closeDeletedWorktree(target)
 		case <-c.inboxC:
 			c.inboxChanged()
 		case <-c.mailC:

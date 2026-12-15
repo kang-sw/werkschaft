@@ -234,6 +234,8 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		mailC:        make(chan struct{}, 1),
 		done:         make(chan struct{}),
 		settleC:      make(chan struct{}),
+		// A deletion timeout must wake even a loop still handling another request.
+		worktreeCloseC: make(chan string, 1),
 	}
 	if migrationHold {
 		c.migrationHold.Store(true)
