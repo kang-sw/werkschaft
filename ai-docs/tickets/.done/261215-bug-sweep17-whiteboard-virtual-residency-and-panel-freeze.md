@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 6dde12e035460e3b
 sage-review-design-reviewed: 6dde12e035460e3b
+completed: 2026-12-15
 ---
 
 # Fix Whiteboard Virtualization Residency, Open-Ask Lease Sync, and Panel Freeze Regressions (Sweep 17)
