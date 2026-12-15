@@ -72,6 +72,8 @@ func ownerBucketKey(owner, domainID string) string {
 5. **(4423) Model admission interleavings explicitly.** Use bounded owner- and scheduler-aware scenarios over a flat-capacity, role-only model because the latter merges distinct contenders and cannot expose a head change between guard evaluation and publication. Keep the existing drain proofs scoped to recurring normal contenders against exclusive and Wave 1 waiters.
    - Rejected: extending only the scenario list with new owner labels while retaining the existing wait and gate transitions.
 
+6. **(4403)=a / Office (4148)=a — Phase 1 progress assumption.** Keep the all-peer cooldown check from (4422) at every gate. Safety must hold for arbitrary gate delays. For progress under weak fairness, assume an eventually stable suffix in which each tentative guard completes gate validation within its positive cooldown. Production imposes no gate deadline. If tentative claims repeatedly age past cooldown, two contenders can alternate withdrawals indefinitely even after arrivals stop. Retain the unrestricted-delay counterexample and verify progress from every reachable state once those delays cease. Admitted holders still age out under weak fairness. This decision leaves the protocol, record format and mixed-version behavior unchanged.
+
 ## Constraints
 
 - Convention: `ai-docs/manuals/shipped-surface-boundary.md` (declared for `agents-plugin-wsflow/`, `agents-plugin-tool/`)
