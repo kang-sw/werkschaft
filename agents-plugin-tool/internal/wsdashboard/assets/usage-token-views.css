@@ -275,3 +275,126 @@
 .d-price-unmatched { display: block; font: 9px var(--wb-sans, sans-serif); color: var(--wb-muted-fg); }
 .up-tv-d-table td:not(:first-child) { font-variant-numeric: tabular-nums; }
 .up-tv-d-table { min-width: 760px; }
+
+.up-pinned[data-token-view="telemetry"] {
+  max-height: 64%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.up-pinned .up-tv-d-toolbar { gap: 6px 10px; }
+.up-tv-d-filters {
+  flex: 1 1 310px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.up-tv-d-filters select {
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: 100%;
+  height: 27px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  font: 600 11.5px var(--wb-sans);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.up-tv-d-filters select.is-active {
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+  color: var(--wb-primary);
+}
+.up-tv-d-filters select:disabled { opacity: .65; cursor: default; }
+.up-tv-d-filters option { color: var(--wb-fg); background: var(--wb-card); }
+.up-tv-d-filters option:disabled { color: var(--wb-muted-fg); }
+.up-tv-d-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--up-tv-well);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.up-tv-d-status[data-state="loading"] { color: var(--wb-muted-fg); }
+.up-tv-d-status[data-state="error"] { color: var(--wb-fail); }
+.up-tv-d-retry { color: var(--wb-primary); }
+.up-tv-d-dialog {
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 18px 20px;
+  overflow: auto;
+  border: 0;
+  border-radius: var(--wb-radius, 12px);
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi);
+  font: 13px/1.45 var(--wb-sans);
+  text-align: start;
+}
+.up-tv-d-dialog::backdrop { background: rgb(0 0 0 / .46); }
+.up-tv-d-header, .up-tv-d-actions { display: flex; align-items: center; gap: 8px; }
+.up-tv-d-header { justify-content: space-between; font-size: 15px; }
+.up-tv-d-zone { margin: 2px 0 16px; font-size: 11.5px; color: var(--wb-muted-fg); }
+.up-tv-d-endpoint {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  margin: 12px 0 0;
+  border: 0;
+}
+.up-tv-d-endpoint legend { padding: 0 0 5px; font-size: 12px; font-weight: 600; }
+.up-tv-d-endpoint input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding: 8px;
+  border-radius: 7px;
+  border: 0;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+:root:not([data-theme="light"]) :is(.up-tv-d-endpoint input, .up-tv-d-filters select) { color-scheme: dark; }
+.up-tv-d-validation { margin: 8px 0; min-height: 1.5em; color: var(--wb-fail); font-size: 12px; }
+.up-tv-d-actions { justify-content: flex-end; }
+.up-tv-d-actions button, .up-tv-d-close {
+  padding: 8px 15px;
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+  border: 0;
+  border-radius: 8px;
+  font: 600 12.5px var(--wb-sans);
+  cursor: pointer;
+}
+.up-tv-d-close { width: 28px; height: 28px; padding: 0; font-size: 18px; color: var(--wb-muted-fg); }
+.up-tv-d-close:hover, .up-tv-d-cancel:hover { background: var(--wb-muted); }
+.up-tv-d-actions .up-tv-d-apply { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.up-tv-d-apply:hover { box-shadow: var(--wb-shadow); }
+.up-tv-d-dialog :focus-visible, .up-tv-d-toolbar :focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: 2px;
+}
+@media (max-width: 400px) {
+  .up-tv-d-endpoint { grid-template-columns: minmax(0, 1fr); }
+  .up-tv-d-dialog { padding: 14px; }
+}
+@container usage-pop (max-width: 620px) {
+  .up-pinned[data-token-view="telemetry"] { padding: 6px 9px; }
+  .up-pinned .up-tv-d-kpis { gap: 3px 10px; }
+  .up-pinned .up-tv-d-ribbon { gap: 4px; }
+  .up-tv-d-filters { flex-basis: 100%; }
+}

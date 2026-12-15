@@ -74,7 +74,14 @@
       return (cr / denom) * 100;
     }
 
+    // A history refresh must not tear down a modal or replace an explicit
+    // range snapshot. Switching views and closing still dispose it normally.
+    function keepTelemetry() {
+      return mode === "telemetry" && renderedTokenView === mode && tokenRenderCleanup && tokenRenderCleanup.keep();
+    }
+
     function hasTokenMatrixData() {
+      if (keepTelemetry()) return true;
       var tm = data && data.tokenMatrix;
       if (!tm || !tm.harnesses) return false;
       for (var i = 0; i < TM_HARNESSES.length; i++) {
@@ -216,6 +223,10 @@
         return;
       }
       pendingTokenMode = null;
+      if (view === "telemetry" && keepTelemetry()) {
+        tokenRenderCleanup.refresh(data.tokenMatrix, now);
+        return;
+      }
       if (tokenRenderCleanup) tokenRenderCleanup();
       tokenRenderCleanup = null;
       if (pinned && (view !== renderedTokenView || !pinned.hidden || (pinned.children && pinned.children.length))) {
