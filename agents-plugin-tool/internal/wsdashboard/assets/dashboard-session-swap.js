@@ -44,9 +44,8 @@
   // draw it, as JSON. A fragment of this page's kind is written in: the
   // regions, the per-session <html> attributes, the title and the slots,
   // then the page boots it (bindSession, bootSession, the boot hooks) and
-  // opens its stream. Anything else (another kind: 409, a failed read, a
-  // late answer superseded by a newer swap) loads the next page in this
-  // same frame instead (location.replace), as the shell's fallback would.
+  // opens its stream. A failed read or kind mismatch loads the next page
+  // in this frame. Superseded reads cannot apply or navigate.
   var SWAP_ROOT = ["data-rid", "data-board-incarnation", "data-can-edit-settings", "data-handed", "data-project"];
   var swapGen = 0, swapping = false, swapReset = false;
   // swapCapable tells whether this page can swap: a framed live or history
@@ -86,15 +85,26 @@
       if (gen === swapGen && window.WsCards) window.WsCards.releaseSessionHold();
     });
   }
-  if (framed) window.wsPrepareCancelLeave = function () {
+  if (framed) window.wsPrepareCancelLeave = function (target) {
+    var active = swapSession.active;
+    // The failure post may still be queued while the frame drains drafts
+    // or even after location.replace. Leave that navigation with the frame.
+    if (active && active.frameFallback && active.rid === target) return Promise.resolve(false);
     ++swapGen;
+    swapSession.active = { shellFallback: target };
+    if (active && active.controller) active.controller.abort();
     return prepareCancelLeave();
   };
   // swapSession runs the shell's swap message m; resync drops the frame's
   // sent header and layout so the next post tells the shell afresh.
   function swapSession(m, resync) {
     if (!m.rid && !swapping) return;
+    var previous = swapSession.active;
+    // A queued swap message can arrive after the shell took over its load.
+    if (previous && previous.shellFallback && (!m.rid || previous.shellFallback === m.rid)) return;
     var gen = ++swapGen;
+    var attempt = swapSession.active = { rid: m.rid };
+    if (previous && previous.controller) previous.controller.abort();
     var fetchTok = null;
     if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "start");
     function leave(navigate) {
@@ -116,6 +126,8 @@
     function fail(error) {
       if (fetchTok) { WsJank.end(fetchTok, { event: "failed" }); fetchTok = null; }
       if (gen !== swapGen) return;
+      attempt.frameFallback = true;
+      if (attempt.controller) { attempt.controller.abort(); attempt.controller = null; }
       if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid, reason: error && error.message ? String(error.message).slice(0, 200) : "swap gate refused" });
       return leave(function () { location.replace(src); });
@@ -142,7 +154,7 @@
       swapReset = true;
       swapStep("resetSession", resetSession);
       live = sessionCurrent();
-      var ctl = typeof sessionAbort === "function" ? sessionAbort() : null;
+      var ctl = attempt.controller = typeof sessionAbort === "function" ? sessionAbort() : null;
       fetchTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("session-swap", "fetch", true) : null;
       return fetch(url, ctl ? { credentials: "same-origin", cache: "no-store", signal: ctl.signal } : { credentials: "same-origin", cache: "no-store" });
     }).then(function readSwapFragment(r) {
@@ -150,6 +162,7 @@
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function applySessionFragment(a) {
+      attempt.controller = null;
       if (fetchTok) { WsJank.end(fetchTok); fetchTok = null; }
       if (gen !== swapGen) return;
       if (!live || !live()) {
