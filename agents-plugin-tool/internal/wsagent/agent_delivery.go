@@ -876,6 +876,38 @@ func (r *Runner) deleteSessionRecord(rec Record) bool {
 // whose input waits on a refused wake is not quiet here; its loop's
 // heartbeat retires it once its start is refused again.
 func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal) []string {
+	return r.expiredAtStartProtected(open, dead, nil)
+}
+
+func (r *Runner) expiredAtStartProtected(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []string {
+	if protected == nil {
+		protected = map[string]bool{}
+	}
+	candidates := r.expiredAtStartTree(open, dead, protected)
+	if r.opts.Mail == nil || len(candidates) == 0 {
+		return candidates
+	}
+	byID := make(map[string]Record, len(open))
+	for _, rec := range open {
+		byID[rec.ReplyID] = rec
+	}
+	// Inspect only proposed retirements, outside the runner lock.
+	// An unreadable inbox protects the subtree.
+	peeker, canPeek := r.opts.Mail.(MailPeeker)
+	for _, id := range candidates {
+		rec := byID[id]
+		if !canPeek {
+			continue
+		}
+		senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
+		if err != nil || len(senders) > 0 {
+			protected[id] = true
+		}
+	}
+	return r.expiredAtStartTree(open, dead, protected)
+}
+
+func (r *Runner) expiredAtStartTree(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []string {
 	now := r.opts.Now()
 	expiry := r.childWaitingExpiry()
 	byID := map[string]Record{}
@@ -905,7 +937,10 @@ func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal
 		if rec.LastTurn != nil {
 			mark = max(mark, rec.LastTurn.Mark)
 		}
-		return dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&
+		return !protected[rec.ReplyID] &&
+			(rec.PendingCompaction == nil || !rec.PendingCompaction.Resume) &&
+			rec.DurableTurn == nil && len(rec.DurableSteers)+len(rec.DurableInboxClaims) == 0 &&
+			!hasLegacyChildMailKeys(rec.unknown) && dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&
 			rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered) == 0
 	}
 	lookup := func(id string) expiryNode {

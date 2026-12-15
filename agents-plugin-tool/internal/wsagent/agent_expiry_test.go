@@ -2,6 +2,7 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -920,3 +921,48 @@ func TestChildWaitingExpiryClearsFlagOnRunnerClosing(t *testing.T) {
 // agentLeadHarness runs hosted leads (claude with common permission levels,
 // and a lead-only "codex" backend) whose agent.spawn children are Pi workers
 // under fake holders.
+
+func TestExpiredAtStartProtectsRecoverySubtree(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"compaction", "durable", "legacy", "drained", "unread", "peek-error"} {
+		t.Run(kind, func(t *testing.T) {
+			h, clk := expiryHarness(t)
+			h.runner.Close()
+			write := expiryRecordWriter(h, clk)
+			write("ancestor", leadParent, 3*day, false, false)
+			write("leaf", ParentRef{Kind: ParentConversation, ReplyID: "ancestor"}, 3*day, false, false)
+			a, err := readRecord(wsdashboard.SessionDir(h.dir, "ancestor"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := readRecord(wsdashboard.SessionDir(h.dir, "leaf"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			protected := map[string]bool{}
+			mail := newPeekingMail()
+			switch kind {
+			case "compaction":
+				b.PendingCompaction = &PendingCompaction{Resume: true}
+			case "durable":
+				b.DurableTurn = &durableTurnInput{ID: "resume", Text: "continue"}
+			case "legacy":
+				b.unknown = map[string]json.RawMessage{legacyKeyHeldTurn: json.RawMessage(`{"status":"done","message":"retry"}`)}
+			case "drained":
+				protected["leaf"] = true
+			case "unread":
+				mail.deliverFrom(b.WSKey, "child", "waiting")
+			}
+			r := NewRunner(Options{Dir: h.dir, Now: clk.Now, ChildWaitingDays: 2, Mail: mail})
+			if kind == "peek-error" {
+				r.opts.Mail = &errorMailPeeker{fakeMail: newFakeMail()}
+			}
+			if got := r.expireBeforeServingProtected([]Record{a, b}, nil, protected); len(got) != 2 {
+				t.Fatalf("recovery subtree was retired: %+v", got)
+			}
+			if kind != "unread" && kind != "peek-error" && mail.peekCount(a.WSKey)+mail.peekCount(b.WSKey) != 0 {
+				t.Fatal("peeked inbox for a subtree without expiry candidates")
+			}
+		})
+	}
+}

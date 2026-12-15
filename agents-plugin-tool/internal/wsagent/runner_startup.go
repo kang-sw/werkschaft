@@ -278,7 +278,11 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	}
 	var drainedParents []string
 	open, drainedParents = r.drainLegacyChildMail(all, open, dead)
-	open = r.expireBeforeServing(open, dead)
+	protected := make(map[string]bool, len(drainedParents))
+	for _, id := range drainedParents {
+		protected[id] = true
+	}
+	open = r.expireBeforeServingProtected(open, dead, protected)
 	orphans := r.orphansAtStart(open)
 	startup := make([]*conv, 0, len(open))
 	type startupTarget struct {
@@ -468,7 +472,11 @@ func (r *Runner) kickAfterServing() {
 // expireBeforeServing applies the purge guard before any open record starts
 // a loop. A descendant that could not be retired still protects its ancestors.
 func (r *Runner) expireBeforeServing(open []Record, dead map[string]*admissionRefusal) []Record {
-	expired := r.expiredAtStart(open, dead)
+	return r.expireBeforeServingProtected(open, dead, nil)
+}
+
+func (r *Runner) expireBeforeServingProtected(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []Record {
+	expired := r.expiredAtStartProtected(open, dead, protected)
 	if len(expired) == 0 {
 		return open
 	}

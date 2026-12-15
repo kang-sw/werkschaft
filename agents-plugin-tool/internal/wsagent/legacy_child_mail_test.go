@@ -416,7 +416,7 @@ func TestLegacyChildMailOrphanAndClosedParentStripsKeysWithoutDelivery(t *testin
 			"backend":        BackendClaude,
 			"root":           root,
 			"ws_session_key": "key-openconv",
-			"created_at":     "2026-12-14T00:00:00Z",
+			"created_at":     "2020-01-01T00:00:00Z",
 			"parent":         map[string]any{"kind": ParentLead, "reply_id": leadParent.ReplyID},
 		}),
 		"childopenconv": legacyRecordJSON(t, map[string]any{
@@ -487,6 +487,10 @@ func TestLegacyChildMailOrphanAndClosedParentStripsKeysWithoutDelivery(t *testin
 	mails := got.forRecipient("openconv")
 	if len(mails) != 1 || mails[0].recipient != "openconv" || mails[0].env.Content != "delivered to open parent" {
 		t.Fatalf("unexpected delivered mails = %+v", got.list())
+	}
+
+	if rec, ok := r.RecordByReplyID("openconv"); !ok || rec.ClosedAt != "" {
+		t.Fatalf("aged migrated parent expired: ok=%v rec=%+v", ok, rec)
 	}
 
 	// Open parent should flush its mailbox via flushDrainedLegacyParents and take both messages in one turn.
