@@ -124,7 +124,9 @@
   }
 
   function auIsProtocolNoiseEvent(ev) {
-    if (!ev || ev.kind !== "system") return false;
+    if (!ev) return false;
+    if (ev.kind === "thinking" || ev.kind === "hook") return auIsSuppressedAuditEvent(ev);
+    if (ev.kind !== "system") return false;
     if (auIsSessionStartEvent(ev) || auEventOwnerKind(ev)) return false;
     var sub = String(ev.subkind || "").trim().toLowerCase();
     if (!sub) return false;
@@ -191,114 +193,51 @@
     return ia < ib ? -1 : 1;
   }
 
-  function auT(key) {
-    return typeof wsT === "function" ? wsT.apply(null, arguments) : key;
-  }
-
   function auHiddenKindLabel(kind) {
     var meta = AU_HIDDEN_SET[kind];
-    if (meta && typeof wsT === "function") return wsT(meta.i18n);
+    if (meta) return wsT(meta.i18n);
     return kind || "event";
   }
 
-  function auExtractReadableText(raw, depth) {
-    if (raw == null) return "";
-    var s = String(raw).trim();
-    if (!s) return "";
-    var d = depth || 0;
-    if (s.charAt(0) === "{") {
-      if (d >= 2) return "";
-      try {
-        var obj = JSON.parse(s);
-        if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-          var keys = ["message", "text", "reason", "systemMessage", "content", "output", "stderr", "stdout", "additionalContext"];
-          for (var i = 0; i < keys.length; i++) {
-            if (typeof obj[keys[i]] === "string") {
-              var extracted = auExtractReadableText(obj[keys[i]], d + 1);
-              if (extracted) return extracted;
-            }
-          }
-          if (obj.run && typeof obj.run === "object") {
-            if (typeof obj.run.statusMessage === "string") {
-              var sm = auExtractReadableText(obj.run.statusMessage, d + 1);
-              if (sm) return sm;
-            }
-            if (Array.isArray(obj.run.entries)) {
-              for (var e = 0; e < obj.run.entries.length; e++) {
-                var ent = obj.run.entries[e];
-                var em = typeof ent === "string" ? auExtractReadableText(ent, d + 1)
-                  : (ent && typeof ent === "object" ? auExtractReadableText(JSON.stringify(ent), d + 1) : "");
-                if (em) return em;
-              }
-            }
-            if (typeof obj.run.status === "string" && obj.run.status && obj.run.status !== "completed") {
-              return auExtractReadableText(obj.run.status, d + 1);
-            }
-            if (typeof obj.run.outcome === "string" && obj.run.outcome && obj.run.outcome !== "success") {
-              return auExtractReadableText(obj.run.outcome, d + 1);
-            }
-            if (typeof obj.run.exitCode === "number" && isFinite(obj.run.exitCode) && obj.run.exitCode !== 0) {
-              return auT("js.audit.hook.exit", obj.run.exitCode);
-            }
-          }
-        }
-      } catch (err) {
-        if (/^\{\s*(?:"|\}|$)/.test(s)) return "";
-        return s.split(/\r?\n/)[0].trim();
-      }
-      return "";
-    }
-    if (s.charAt(0) === "[") {
-      try {
-        if (Array.isArray(JSON.parse(s))) return "";
-      } catch (err2) {
-        if (/^\[\s*(?:\{|"(?:[^"\\]|\\.)*"\s*(?:,|\]|$)|\]|\d+\s*,|true\s*,|false\s*,|null\s*,)/.test(s)) return "";
-      }
-    }
-    var lines = s.split(/\r?\n/);
-    for (var l = 0; l < lines.length; l++) {
-      var line = lines[l].trim();
-      if (line) return line;
-    }
-    return "";
+  function auIsRawHookPayload(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return true;
+    return /^\{\s*(?:"|\}|$)/.test(s) || /^\[\s*(?:\{|\[|"|\d|-|true\b|false\b|null\b|\]|$)/.test(s);
   }
 
   function auFormatHiddenPreview(ev, fmtBytesFn) {
     if (!ev) return "";
     var parts = [];
-    var sub = ev.subkind ? auExtractReadableText(ev.subkind) : "";
-    if (sub) parts.push(sub);
+    if (ev.subkind) parts.push(String(ev.subkind));
     if (ev.kind === "thinking") {
-      if (auIsThinkingIncomplete(ev)) parts.push(auT("js.audit.thinking.incomplete"));
-      var tTitle = ev.title ? auExtractReadableText(ev.title) : "";
-      if (tTitle && parts.indexOf(tTitle) < 0) parts.push(tTitle);
+      if (auIsThinkingIncomplete(ev)) parts.push(wsT("js.audit.thinking.incomplete"));
+      if (ev.title) parts.push(String(ev.title));
     } else if (ev.kind === "hook") {
       var h = ev.hook;
       if (h && typeof h === "object") {
         var detailCount = 0;
-        var status = auExtractReadableText(h.status);
-        var outcome = auExtractReadableText(h.outcome);
-        var phase = auExtractReadableText(h.phase);
-        var msg = auExtractReadableText(h.message);
+        var status = String(h.status || "").trim();
+        var outcome = String(h.outcome || "").trim();
+        var phase = String(h.phase || "").trim();
+        var msg = String(h.message || "").trim();
         var hasExit = typeof h.exit_code === "number" && isFinite(h.exit_code);
         if (status && status !== "completed") { parts.push(status); detailCount++; }
         if (outcome && outcome !== "success" && outcome !== status) { parts.push(outcome); detailCount++; }
-        if (hasExit && h.exit_code !== 0) { parts.push(auT("js.audit.hook.exit", h.exit_code)); detailCount++; }
+        if (hasExit && h.exit_code !== 0) { parts.push(wsT("js.audit.hook.exit", h.exit_code)); detailCount++; }
         if (msg) { parts.push(msg); detailCount++; }
         if (!detailCount) {
           if (status) parts.push(status);
           else if (outcome) parts.push(outcome);
-          else if (hasExit) parts.push(auT("js.audit.hook.exit", h.exit_code));
+          else if (hasExit) parts.push(wsT("js.audit.hook.exit", h.exit_code));
           else if (phase) parts.push(phase);
         }
       }
-      if (parts.length === (sub ? 1 : 0) && ev.title) {
-        var hTitle = auExtractReadableText(ev.title);
+      if (parts.length === (ev.subkind ? 1 : 0) && ev.title && !auIsRawHookPayload(ev.title)) {
+        var hTitle = String(ev.title).trim();
         if (hTitle && parts.indexOf(hTitle) < 0) parts.push(hTitle);
       }
     } else {
-      var title = ev.title ? auExtractReadableText(ev.title) : "";
-      if (title) parts.push(title);
+      if (ev.title) parts.push(String(ev.title));
     }
     if (!parts.length && fmtBytesFn) {
       var bytes = ev.out_bytes || ev.in_bytes || 0;
@@ -594,7 +533,7 @@
     for (var j = 0; j < sorted.length; j++) {
       var row = sorted[j];
       if (!auIsHiddenAuditKind(row.kind)) continue;
-      if (auIsProtocolNoiseEvent(row) || auIsSuppressedAuditEvent(row)) continue;
+      if (auIsProtocolNoiseEvent(row)) continue;
       var turn = owningTurn(row.at);
       if (!turn && row.kind === "thinking") turn = coveringTurn(row.at);
       var timeline = turn ? turnItems(turn) : null;
