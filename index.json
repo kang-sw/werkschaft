@@ -541,19 +541,6 @@
         }
       }
     },
-    "261215-bug-sweep14-rail-history-boundary-and-wait-guard": {
-      "registered_at": "2026-12-14T21:18:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T21:28:41Z",
-        "impl": {
-          "branch": "impl/develop/cusp-tint-turf"
-        }
-      }
-    },
     "261215-bug-worker-hosted-prompt-mailbox-codemode-hint": {
       "registered_at": "2026-12-14T21:53:14Z",
       "lease": {
@@ -638,7 +625,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T22:15:14Z",
         "impl": {
           "branch": "impl/develop/urban-gory-plod"
