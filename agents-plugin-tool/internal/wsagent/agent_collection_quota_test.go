@@ -68,7 +68,7 @@ func TestCollectionQuotaAfterManualReleaseKeepsLegacyPark(t *testing.T) {
 	routing, proceed := make(chan struct{}), make(chan struct{})
 	var startOnce, proceedOnce sync.Once
 	unblock := func() { proceedOnce.Do(func() { close(proceed) }) }
-	t.Cleanup(unblock)
+	defer unblock()
 	env.h.config.WorktreeNudge = func(_, _ string) string {
 		startOnce.Do(func() { close(routing) })
 		<-proceed
@@ -132,6 +132,104 @@ func TestCollectionQuotaAfterManualReleaseKeepsLegacyPark(t *testing.T) {
 	})
 	if r.CollectionRestoreState(lead.ID) != "" {
 		t.Fatal("the released collection remained queued")
+	}
+	if mails := env.mailsFor(lead.ID); len(mails) != 0 {
+		t.Fatalf("the parked report produced immediate child mail: %+v", mails)
+	}
+	requireNoProcSend(t, env.h, lead.ID, leadProc, "parked report must wait for the scheduled continuation")
+}
+
+func TestCollectionQuotaDelayedParkAcrossNextTurn(t *testing.T) {
+	env := newHopTestEnv(t, false, map[string]string{
+		wsconfig.ItemAgentQuotaContinuation + "." + BackendClaude: "auto",
+	})
+	env.h.runner.Close()
+	reg := env.h.config.Backends[BackendClaude]
+	reg.PermissionLevels = BuiltinBackendRegistrations()[BackendClaude].PermissionLevels
+	env.h.config.Backends[BackendClaude] = reg
+	routing, proceed := make(chan struct{}), make(chan struct{})
+	var startOnce, proceedOnce sync.Once
+	unblock := func() { proceedOnce.Do(func() { close(proceed) }) }
+	defer unblock()
+	env.h.config.WorktreeNudge = func(_, _ string) string {
+		startOnce.Do(func() { close(routing) })
+		<-proceed
+		return ""
+	}
+
+	env.h.start()
+	r := env.h.runner
+
+	// The conversation-parent path uses the recorded permission selection.
+	lead, err := r.CreateLead(BackendClaude, env.h.root, LeadOptions{
+		Model: "claude-large", PermissionLevel: PermissionReadOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Send(lead.ID, "work"); err != nil {
+		t.Fatal(err)
+	}
+	leadProc := env.h.backend.waitProc(t, 0)
+	leadProc.nextSent(t)
+	resetsAt := env.currentNow().Add(10 * time.Minute).UnixMilli()
+	env.failWithUsageLimit(leadProc, "lead quota", resetsAt)
+	wstestutil.Wait(t, "lead scheduled quota continuation", func() (bool, string) {
+		qc := env.h.state(lead.ID).QuotaContinuation
+		return qc != nil && qc.Status == QuotaContinuationScheduled, "waiting for scheduled continuation"
+	})
+
+	caller := LeadCaller(lead.ID, env.h.root, BackendClaude, env.h.config.Config)
+	caller.Parent.Kind = ParentConversation
+	out, err := r.AgentSpawnBatch(caller, AgentBatchRequest{
+		Collect: true, Agents: []AgentBatchItem{collectionItem("leaf")},
+	}, nil)
+	if err != nil || out.Collection == nil {
+		t.Fatalf("batch = %+v, %v", out, err)
+	}
+	member := out.Collection.Members[0]
+	childProc := env.h.backend.waitProc(t, 1)
+	childProc.nextSent(t)
+	env.failWithUsageLimit(childProc, "member quota", resetsAt)
+	wstestutil.WaitSignal(t, "exhaustion report did not reach its routing step", routing)
+	if rec, ok := r.recordOf(member); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("expected settled failed member before release: %+v (ok=%v)", rec, ok)
+	}
+	if state := r.CollectionRestoreState(lead.ID); !strings.Contains(state, member+": terminal, pending report") {
+		t.Fatalf("expected terminal collected member before release: %s", state)
+	}
+	parent := r.conv(lead.ID)
+	parkEntered, parkProceed, parkDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var parkOnce sync.Once
+	releasePark := func() { parkOnce.Do(func() { close(parkProceed) }) }
+	defer releasePark()
+	go func() {
+		defer close(parkDone)
+		parent.do(func() { close(parkEntered); <-parkProceed })
+	}()
+	wstestutil.WaitSignal(t, "parent loop holds delayed park", parkEntered)
+	unblock()
+	child := r.conv(member)
+	child.do(func() {}) // Quota routing has scheduled the off-loop handoff.
+	if _, err := r.Send(member, "next turn while quota report is delayed"); err != nil {
+		t.Fatal(err)
+	}
+	childProc.nextSent(t)
+	childProc.events <- Event{TurnStart: true}
+	child.do(func() {})
+	releasePark()
+	wstestutil.WaitSignal(t, "parent loop released", parkDone)
+	wstestutil.Wait(t, "legacy quota handoff parks the report", func() (bool, string) {
+		var parked bool
+		parent.do(func() {
+			parked = parent.reportsParked() && len(parent.rec.Reports) == 1 &&
+				strings.Contains(parent.rec.Reports[0], "ALL ANCESTORS QUOTA-EXHAUSTED") &&
+				strings.Contains(parent.rec.Reports[0], AgentAddress(member))
+		})
+		return parked && r.CollectionRestoreState(lead.ID) == "", "waiting for parked exhaustion report and collection release"
+	})
+	if r.CollectionRestoreState(lead.ID) != "" {
+		t.Fatal("the parked collection remained queued")
 	}
 	if mails := env.mailsFor(lead.ID); len(mails) != 0 {
 		t.Fatalf("the parked report produced immediate child mail: %+v", mails)

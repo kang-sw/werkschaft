@@ -517,6 +517,8 @@ func (c *conv) routeExhaustion(res TurnResult, note *wslive.Notice) bool {
 	}
 	if route.conv != nil && route.all && route.view.lead && route.view.qc != nil &&
 		route.view.qc.Status == QuotaContinuationScheduled && route.view.qc.ResumeAt > c.r.opts.Now().UnixMilli() {
+		// Resolve loop-owned record state before the asynchronous parent handoff.
+		member := c.collectionTarget()
 		c.r.grantWorkLater(func() {
 			parked := false
 			route.conv.do(func() {
@@ -526,11 +528,11 @@ func (c *conv) routeExhaustion(res TurnResult, note *wslive.Notice) bool {
 				}
 			})
 			if parked {
-				c.collectionTarget().noReport()
+				member.noReport()
 				return
 			}
 			if err := c.r.postChildMail(rec, route.ref, text); err != nil && rec.Parent != nil && route.ref == *rec.Parent {
-				c.collectionTarget().noReport()
+				member.noReport()
 			}
 		})
 		return true
