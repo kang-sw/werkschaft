@@ -327,25 +327,28 @@ func drainTexts(mail *LeadMailbox, root, key string) ([]string, error) {
 	return texts, err
 }
 
-// The daemon's delivery opens each message's body with how its sender
-// relates to the receiver, and a returned text parses back to the envelope
-// its untagged text does. An older binary's parse (a downgrade's Return)
-// keeps the sender and stamp, with the line left in the body.
+// Delivery adds exactly one relation line. Return must recover the original
+// body even if the sender quoted another relation at the start of the text.
 func TestMailRelationTagRoundTrips(t *testing.T) {
-	env := wsmailbox.Envelope{ReplyTo: "id:abc123", Content: "line one\nline two", SentAt: "2026-11-18T01:02:03Z"}
-	texts := formatMailBatch(leadMailLabel, leadMailRecvTool, "key", []wsmailbox.Envelope{env, env}, "child", "")
-	if !strings.HasSuffix(texts[0], "\n\nmail from id:abc123 (2026-11-18T01:02:03Z):\n[relation: child]\nline one\nline two") {
-		t.Fatalf("the tagged text = %q", texts[0])
+	const head = "mail from id:peer (2026-11-18T01:02:03Z):\n"
+	tagged := wsmailbox.Envelope{From: "id:peer", Content: "[relation: child]\nline one\nline two", SentAt: "2026-11-18T01:02:03Z"}
+	plain := tagged
+	plain.Content = "line one\nline two"
+	for _, relation := range []string{"parent", "child", "peer", "remote", "remote-owner", "remote-room"} {
+		texts := formatMailBatch(leadMailLabel, leadMailRecvTool, "key", []wsmailbox.Envelope{tagged, plain}, relation, "")
+		if len(texts) != 2 || !strings.HasSuffix(texts[0], "\n\n"+head+"[relation: "+relation+"]\n"+tagged.Content) || texts[1] != head+plain.Content {
+			t.Fatalf("%s batch = %q", relation, texts)
+		}
+		if got := parseMailText(texts[0]); got != tagged {
+			t.Fatalf("%s parsed as %+v, want %+v", relation, got, tagged)
+		}
+		if got := parseMailText(texts[1]); got != plain {
+			t.Fatalf("untagged mail parsed as %+v, want %+v", got, plain)
+		}
 	}
-	if texts[1] != "mail from id:abc123 (2026-11-18T01:02:03Z):\nline one\nline two" {
-		t.Fatalf("an untagged message = %q", texts[1])
-	}
-	want := parseMailText(texts[1])
-	if want.Content != env.Content || want.SentAt != env.SentAt {
-		t.Fatalf("the untagged text parses to %+v", want)
-	}
-	if got := parseMailText(texts[0]); got != want {
-		t.Fatalf("the tagged text parses to %+v, want %+v", got, want)
+	plain.Content = "[relation: future]\nbody"
+	if got := parseMailText(formatMailEnvelope(plain, "")); got != plain {
+		t.Fatalf("unknown relation changed the envelope: %+v", got)
 	}
 }
 
