@@ -613,11 +613,13 @@ async function wheelTo(tab, frame, sc, dir, onStep) {
   await aim(tab, frame, sc);
   let steps = 0, stalls = 0;
   for (; steps < M.maxWheelSteps; steps++) {
+    // A fractional scroll range leaves up to 1px the wheel cannot take:
+    // that is the edge.
     let left = await room(frame, sc.selector, dir);
-    if (left < 1) {
+    if (left <= 1) {
       await settle(tab, frame, sc.selector + ' edge');
       left = await room(frame, sc.selector, dir);
-      if (left < 1) break;
+      if (left <= 1) break;
     }
     const before = await wheelState(frame, sc.selector);
     if (before.away) throw new Error(`the gallery is away from the Main Board before wheel step ${steps} on ${sc.selector}`);
@@ -772,6 +774,15 @@ async function runProfile(browser, name) {
     assert.ok(pinState.pins > 0, 'served panel pin present: ' + JSON.stringify(pinState));
     await pin.click();
     await frame.waitForFunction(() => window.WsCards.list('panel').some(c => c.pinned && window.WsCards.isDocked(c.el)));
+    // In the narrow layout the pin shows the docked page over the Main Board
+    // (data-gal-away); the panel stays docked while the gallery returns to
+    // the Main Board for the board traversal.
+    R.pinPagedAway = await frame.evaluate(() => document.documentElement.hasAttribute('data-gal-away'));
+    if (R.pinPagedAway) {
+      await frame.locator('#bgal .gal-dot.main').evaluate(el => el.click());
+      await frame.waitForFunction(() => !document.documentElement.hasAttribute('data-gal-away') && !document.querySelector('#r-board').closest('[inert]'));
+      await frame.waitForFunction(() => window.WsCards.list('panel').some(c => c.pinned && window.WsCards.isDocked(c.el)));
+    }
     const asks = () => frame.evaluate(() => [...document.querySelectorAll('#r-board .wb-asks [id^="item-"]')].map(e => e.id).sort().join(','));
     const asksBefore = await asks();
     check(name, 'open asks rendered', asksBefore.length > 0, asksBefore.split(',').length, '>0');
