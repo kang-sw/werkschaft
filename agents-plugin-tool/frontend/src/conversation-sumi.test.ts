@@ -18,6 +18,35 @@ test("flat stream consumes server Sumi tiers and structured group identity", () 
   assert.doesNotMatch(template, /define "turnsummary"|data-conv-turn-drawer/);
 });
 
+test("failed whiteboard and spawn rows use ordinary failure chrome", () => {
+  const css = asset("-audit-rows.css");
+  const block = (selector: string) => {
+    const start = css.indexOf(selector);
+    assert.ok(start >= 0, `${selector} is missing`);
+    const open = css.indexOf("{", start);
+    const close = css.indexOf("}", open);
+    assert.ok(open >= 0 && close > open, `${selector} has no rule body`);
+    return css.slice(open + 1, close);
+  };
+  for (const sumi of ["wb", "spawn"]) {
+    const selector = `.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="${sumi}"]`;
+    const rule = block(selector);
+    for (const declaration of [
+      /height: var\(--sumi-height, 22px\);/,
+      /padding-block: 0;/,
+      /margin-block: 0;/,
+      /border-radius: 6px;/,
+      /background: transparent;/,
+      /opacity: \.95;/,
+      /--sumi-tool: var\(--wb-fail\);/,
+    ]) assert.match(rule, declaration);
+    assert.match(block(`${selector} .au-tool`), /font: 600 11px\/1\.3 var\(--wb-mono\);/);
+    assert.match(block(`${selector} .au-tool`), /color: var\(--wb-fail\);/);
+    assert.match(block(`${selector} .au-mk`), /color: var\(--wb-fail\);/);
+    assert.match(block(`${selector}:is(:hover, :focus-visible, .au-cur, .au-sel)`), /background: var\(--wb-muted\);/);
+  }
+});
+
 function scene() {
   const frames = new Set<number>();
   const arcs: number[] = [], labels: string[] = [];

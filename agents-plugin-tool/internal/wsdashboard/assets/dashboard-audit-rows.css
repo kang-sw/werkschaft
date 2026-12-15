@@ -228,6 +228,33 @@
   font: 700 12.5px/1.3 var(--wb-sans);
   color: var(--sumi-spawn);
 }
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="wb"],
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="spawn"] {
+  height: var(--sumi-height, 22px);
+  min-height: var(--sumi-height, 22px);
+  padding-block: 0;
+  border-radius: 6px;
+  margin-block: 0;
+  opacity: .95;
+  background: transparent;
+  box-shadow: none;
+  --sumi-tool: var(--wb-fail);
+  font-size: 12px;
+}
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="wb"] .au-tool,
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="spawn"] .au-tool {
+  font: 600 11px/1.3 var(--wb-mono);
+  color: var(--wb-fail);
+}
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="wb"] .au-mk,
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="spawn"] .au-mk {
+  color: var(--wb-fail);
+}
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="wb"]:is(:hover, :focus-visible, .au-cur, .au-sel),
+.au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="spawn"]:is(:hover, :focus-visible, .au-cur, .au-sel) {
+  background: var(--wb-muted);
+  --sumi-tool: var(--wb-fail);
+}
 .au-calls .au-row:is([data-sumi="recv"], [data-sumi="send"]) {
   height: var(--sumi-height, 22px);
   min-height: var(--sumi-height, 22px);
