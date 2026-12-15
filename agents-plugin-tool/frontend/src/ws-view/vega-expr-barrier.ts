@@ -7,6 +7,7 @@
 // take precedence over Vega's own sequence/pad/regexp/test/replace/split.
 // Vega-Lite 5.23 emits only sequence() internally (interpolated size ranges,
 // impute keyvals); both stay well under CHART_MAX_ROWS.
+import * as vega from "vega";
 import { CHART_MAX_ROWS } from "./chart.ts";
 
 /** Longest pad() result length (and pad character string) a chart may request. */
@@ -17,9 +18,17 @@ export type ExpressionFunctionRegistrar = (name: string, fn?: unknown, visitor?:
 
 type AnyFn = (...args: unknown[]) => unknown;
 
+// Vega 5 exports the d3-time interval factories but omits them from its types.
+type IntervalFactory = (unit: string) => {
+  ceil(start: number): Date;
+  offset(date: Date, step: number): Date;
+  floor(date: Date): Date;
+};
+type VegaIntervals = { timeInterval: IntervalFactory; utcInterval: IntervalFactory };
+
 const DAY = 864e5;
-// Lower bounds (ms) per Vega time unit, so length estimates never undercount
-// across DST shifts or short months.
+// Conservative calendar estimates in ms. Local offset changes can shorten
+// steps further, so the elapsed-time bound alone cannot prove the item cap.
 const TIME_UNIT_MIN_MS: Record<string, number> = {
   year: 365 * DAY, quarter: 89 * DAY, month: 27 * DAY, week: 6 * DAY,
   date: DAY - 36e5, day: DAY - 36e5, dayofyear: DAY - 36e5,
@@ -32,18 +41,21 @@ function isRegExpValue(v: unknown): boolean {
   return Object.prototype.toString.call(v) === "[object RegExp]";
 }
 
-/**
- * Throws unless start..stop by step is a finite, non-zero step that reaches
- * stop within CHART_MAX_ROWS items. unitMs scales the step for time units.
- */
-function checkRange(fn: string, start: number, stop: number, step: number, unitMs: number): void {
+function validateRange(fn: string, start: number, stop: number, step: number): void {
   if (!Number.isFinite(start) || !Number.isFinite(stop) || !Number.isFinite(step)) {
     throw new Error(fn + "() start, stop and step must be finite numbers");
   }
   if (step === 0) throw new Error(fn + "() step must not be 0");
   if (stop !== start && (stop > start) !== (step > 0)) throw new Error(fn + "() step never reaches stop");
+}
+
+function tooManyItems(fn: string): never {
+  throw new Error(fn + "() generates more than " + CHART_MAX_ROWS + " items");
+}
+
+function checkLinearCount(fn: string, start: number, stop: number, step: number, unitMs: number): void {
   const n = Math.ceil(Math.abs(stop - start) / (Math.abs(step) * unitMs));
-  if (!(n <= CHART_MAX_ROWS)) throw new Error(fn + "() generates more than " + CHART_MAX_ROWS + " items");
+  if (!(n <= CHART_MAX_ROWS)) tooManyItems(fn);
 }
 
 function boundedSequence(orig: AnyFn): AnyFn {
@@ -52,7 +64,8 @@ function boundedSequence(orig: AnyFn): AnyFn {
     const start = args.length < 2 ? 0 : Number(args[0]);
     const stop = Number(args.length < 2 ? args[0] : args[1]);
     const step = args.length < 3 ? 1 : Number(args[2]);
-    checkRange("sequence", start, stop, step, 1);
+    validateRange("sequence", start, stop, step);
+    checkLinearCount("sequence", start, stop, step, 1);
     return orig.apply(this, args);
   };
 }
@@ -91,6 +104,32 @@ function boundedTimeOffset(fn: string, orig: AnyFn): AnyFn {
   };
 }
 
+function checkTimeCount(
+  fn: string, unit: string, unitMs: number, start: number, stop: number, step: number
+): void {
+  if (step < 0) return checkLinearCount(fn, start, stop, step, unitMs);
+
+  const local = fn === "timeSequence";
+  const interval = local
+    ? (vega as unknown as VegaIntervals).timeInterval(unit)
+    : (vega as unknown as VegaIntervals).utcInterval(unit);
+  const first = interval.ceil(start);
+  if (!(+first < stop)) return; // Empty range, including an invalid first date.
+  // Subtracting first from stop can round away a fractional excess.
+  if (stop > +first + CHART_MAX_ROWS * step * unitMs) tooManyItems(fn);
+  if (!local || unit === "milliseconds" || unit === "seconds") return;
+
+  // Mirror d3-time's offset then floor, including historical sub-minute
+  // zone changes. A further timestamp after the last allowed item overflows.
+  let current = first;
+  for (let i = 0; i < CHART_MAX_ROWS; i++) {
+    const next = interval.floor(interval.offset(current, step));
+    if (!(current < next && +next < stop)) return;
+    current = next;
+  }
+  tooManyItems(fn);
+}
+
 function boundedTimeSequence(fn: string, orig: AnyFn): AnyFn {
   return function (this: unknown, ...args: unknown[]) {
     const unit = String(args[0]);
@@ -103,7 +142,10 @@ function boundedTimeSequence(fn: string, orig: AnyFn): AnyFn {
         checkQuarterDate(fn, args[1], step);
         checkQuarterDate(fn, args[2], step);
       }
-      checkRange(fn, Number(args[1]), Number(args[2]), step, unitMs);
+      const start = Number(args[1]);
+      const stop = Number(args[2]);
+      validateRange(fn, start, stop, step);
+      checkTimeCount(fn, unit, unitMs, start, stop, step);
     }
     return orig.apply(this, args);
   };
@@ -139,7 +181,7 @@ function rejectCall(fn: string): AnyFn {
 
 /** The builtin split(str, separator, limit) the interpreter would otherwise call. */
 function stringSplit(...args: unknown[]): unknown {
-  return String(args[0]).split(args[1] as string, args[2] == null ? undefined : Number(args[2]));
+  return String(args[0]).split(args[1] as string, args[2] === undefined ? undefined : Number(args[2]));
 }
 
 /**

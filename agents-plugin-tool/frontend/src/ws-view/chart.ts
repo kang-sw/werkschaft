@@ -266,7 +266,7 @@ function walkSpec(
   }
   if (key === "data") {
     if (own(v, "url")) return "external data.url is not allowed; use inline data.values";
-    if (own(v, "values")) st.rows += inlineRows(v.values);
+    if (!inValues && own(v, "values")) st.rows += inlineRows(v.values);
     if (own(v, "sequence")) {
       const n = sequenceRows(v.sequence, "data.sequence");
       if (typeof n === "string") return n;
