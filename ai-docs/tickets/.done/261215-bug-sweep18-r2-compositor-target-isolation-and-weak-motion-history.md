@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 2efdca3b55c26ad1
 sage-review-design-reviewed: 2efdca3b55c26ad1
+completed: 2026-12-15
 ---
 
 # Sweep 18 R2: Compositor Target Isolation and Weak Motion History (S18-10, S18-12)
