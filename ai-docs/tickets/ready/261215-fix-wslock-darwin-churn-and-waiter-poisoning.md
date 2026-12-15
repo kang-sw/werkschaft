@@ -135,3 +135,18 @@ Implement both fixes per `## Decisions` and cover them with the following determ
    - `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil/...`
    - `GOOS=linux go vet ./internal/wslock/...`
    - `GOOS=windows go vet ./internal/wslock/... ./cmd/ws-mcp/...`
+
+### Result (0202382638) - 2026-12-15
+
+Darwin now confirms exact, nonzero process identities across both snapshots and retains verified nonmembers between scans. The last live S1 bounds the cache. A verified exit no longer costs another pass. A changed start still forces a retry even if the replacement has already exited. The lead’s Important review finding on zombie PID reuse was reproduced before the fix and covered in `0202382638` by matching and changed-start tests. Both cases leave the cache empty.
+
+Waiters count unproven peers while delaying repeat inspections from twice the poll interval up to one second. The failed-acquisition defer adds the current peer diagnostics in ID order only on deadlines, including a lost queue gate, before handling the waiter's own cleanup. Cancellation, one-shot reaping and retained-result tests passed. The routed lite and performance reviews were clean on `7089365e68..459010caef`.
+
+T0 remains transparent in both directions. Neither cache is serialized. Both versions read and publish the same version-1 records (`internal/wslock/lock.go:127-152,317-368,514-540`) and use the same protocol and retained-result controls (`internal/wslockremote/frame.go:18`, `control.go:62-76`). Reopening needs no reconstruction.
+
+Verification on Darwin at `0202382638` produced zero warnings.
+
+- Both unfiltered package race suites passed on the same code, with `GORACE=atexit_sleep_ms=0 go test -count=1 -race -timeout 35m`. The combined run passed `./internal/wslock/...` in 26.126s (166 top-level passes, one Linux-only skip). The standalone rerun passed `./cmd/ws-mcp/...` in 870.176s (701 top-level passes, nine top-level and four nested skips for platform, Python, rsync and opt-in fixtures).
+- The first attempt hit Go’s default 10-minute package limit. A queued retry hit the installed runner's own exit 3 before payload start. Earlier runs saw intermittent composer output, remote startup and cleanup failures and a Git subprocess crash. Every affected test passed twice in isolation under the race detector and again in the full standalone controller run.
+- `GOMAXPROCS=2 go test -race -count=5 ./internal/wslock` passed in 251.759s including both new zombie cases five times. Each run skipped only Linux binfmt. The 1,000-acquisition fixture measured 20 wrapper file operations per acquisition both before and after the waiter change. Five known-peer inspections reopened zero records.
+- Both listed cross-platform vet commands, the test wait ratchet and Windows static guards passed. No baseline files changed. Formatting and whitespace checks passed.
