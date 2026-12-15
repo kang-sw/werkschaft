@@ -220,7 +220,7 @@ func steeredGenuine(recs []wsinbox.Record) bool {
 // compactHardAbort).
 func (c *conv) noteGenuineSteer() {
 	if c.compactInternalTurn {
-		c.compactInternalTurn = false
+		c.compactInternalTurn, c.idleNudge.nudgeTurn = false, false
 		if c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0) {
 			startedAt := time.Now().UnixMilli()
 			if c.r != nil && c.r.opts.Now != nil {

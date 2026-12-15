@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -901,5 +902,56 @@ func TestIdleCompactionNudgePostWakeRechecksPendingWorkAndIdle(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// Exercise the timer-created nudge: ordinary compaction advisories do not
+// set nudgeTurn and cannot expose a stale idle-nudge classification.
+func TestIdleNudgeGenuineSteerPromotion(t *testing.T) {
+	for _, recovery := range []bool{false, true} {
+		for _, genuine := range []bool{false, true} {
+			t.Run(fmt.Sprintf("recovery=%v/genuine=%v", recovery, genuine), func(t *testing.T) {
+				f := newIdleNudgeRig(t)
+				f.end(105_000)
+				f.fire()
+				f.c.doT(t, func(failf func(string, ...any)) {
+					if !f.c.turn || !f.c.compactInternalTurn || !f.c.idleNudge.nudgeTurn || !f.c.idleNudge.latched {
+						failf("timeout did not start an internal idle nudge")
+					}
+				})
+				sendSteerEntry(t, f.h.dir, f.id, wsinbox.Entry{Parts: []string{"mid-turn input"}, SystemNotice: !genuine}, time.Now())
+				f.h.runner.InboxChanged(f.id)
+				// InboxChanged and this loop barrier establish acceptance or deferral.
+				f.c.doT(t, func(failf func(string, ...any)) {
+					c := f.c
+					// Native and ACP session recovery both pass this classification to
+					// sendRestoredSlotContinuation before onIdleCompactionTurnEnd runs.
+					internal := c.compactInternalTurn || c.idleNudge.nudgeTurn
+					if internal == genuine {
+						failf("recovery internal=%v, genuine=%v", internal, genuine)
+						return
+					}
+					if recovery {
+						if err := c.sendRestoredSlotContinuation("resume interrupted work", internal, c.idleNudge.continuationTurn); err != nil {
+							failf("recovery continuation: %v", err)
+							return
+						}
+						if c.compactInternalTurn == genuine {
+							failf("recovery changed reportability: internal=%v", c.compactInternalTurn)
+						}
+					}
+				})
+				if !recovery {
+					f.c.doT(t, func(failf func(string, ...any)) {
+						// Inspect before kick starts the deferred daemon notice.
+						f.c.onIdleCompactionTurnEnd(true, f.c.compactInternalTurn, false, false)
+						n := f.c.idleNudge
+						if n.lastTurnNonReportable == genuine || n.lastTurnInternal == genuine || n.latched == genuine || n.eligibleForIdle != genuine {
+							failf("turn-end classification genuine=%v: %+v", genuine, n)
+						}
+					})
+				}
+			})
+		}
 	}
 }
