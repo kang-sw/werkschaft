@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -336,25 +337,27 @@ func mailGroupRouteFor(r mailboxRecipient, ring string) mailGroupRoute {
 	return route
 }
 
-func (s *Server) mailGroupRecipient(r mailboxRecipient, ring string) (string, mailGroupRoute) {
-	route := mailGroupRouteFor(r, ring)
-	if s.mailRedirectLookup() == nil {
+// The audience is visible before the first enqueue. Never take a
+// tentative redirect as a display hint or a grant to read the group.
+// Preserve a refused preflight as a per-copy failure through fan-out.
+func (s *Server) mailGroupRecipient(r *mailboxRecipient, ring string) (string, mailGroupRoute) {
+	route := mailGroupRouteFor(*r, ring)
+	if r.pathErr != nil || s.mailRedirectLookup() == nil {
 		return r.address, route
 	}
-	switch r.addr.Kind {
-	case wsmailbox.AddressReplyID:
-		if final, redirected, err := s.resolveMailRedirect(r.addr.ReplyID); err == nil && redirected {
-			return wsmailbox.ReplyIDPrefix + final, mailGroupRoute{ring: ring, queue: final}
+	for attempt := 0; attempt < maxMailRouteAttempts; attempt++ {
+		resolved, err := s.resolveMailboxRoute(r.addr, r.path)
+		if errors.Is(err, errMailRouteChanged) {
+			continue
 		}
-	case wsmailbox.AddressSlug:
-		if r.pathErr == nil && r.path != "" {
-			if ownerReplyID := s.namedOwnerReplyID(r.path, r.addr.Name); ownerReplyID != "" {
-				if final, redirected, err := s.resolveMailRedirect(ownerReplyID); err == nil && redirected {
-					return wsmailbox.ReplyIDPrefix + final, mailGroupRoute{ring: ring, queue: final}
-				}
-			}
+		if err != nil {
+			r.pathErr = err
+		} else if resolved.redirected() {
+			return wsmailbox.ReplyIDPrefix + resolved.final, mailGroupRoute{ring: ring, queue: resolved.final}
 		}
+		return r.address, route
 	}
+	r.pathErr = errMailRouteChanged
 	return r.address, route
 }
 
@@ -373,7 +376,8 @@ func (s *Server) recordMailGroup(sessionKey string, entry sessionEntry, sender m
 	}
 	g := mailGroup{sentAt: sentAt, sender: mailGroupMember{address: address, route: mailGroupRoute{ring: ring, queue: replyID}}}
 	seenRoutes := make(map[mailGroupRoute]bool, len(f.recipients))
-	for _, r := range f.recipients {
+	for i := range f.recipients {
+		r := &f.recipients[i]
 		memberAddr, route := s.mailGroupRecipient(r, ring)
 		dedupable := route.queue != "" && (!route.named || route.path != "")
 		if dedupable && seenRoutes[route] {

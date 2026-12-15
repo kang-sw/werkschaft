@@ -229,7 +229,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	recordsPhase.Count("decoded", int64(len(all)))
 	// Fold wsmeta Move tombstones onto the decoded records and settle any
 	// Move a crash interrupted, before any record is loaded or started.
-	r.reconcileSessionMigrationsAtStart(all)
+	all = r.reconcileSessionMigrationsAtStart(all)
 	// Startup record decoding has consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil
@@ -665,6 +665,11 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 			continue
 		}
 		if (meta.Kind != holderKindLead && meta.Kind != holderKindAgentWorker) || owned[info.ID] || r.holders.isRejected(info.ID) {
+			continue
+		}
+		// An unresolved Move withheld this record from admission. It
+		// still owns its holder until a healthy startup can reconcile it.
+		if r.migrationRecoveryPending(meta.ReplyID) {
 			continue
 		}
 		fmt.Fprintf(r.opts.Log, "agent: ending conversation holder %s of %s: no open conversation runs under it\n", info.ID, meta.ReplyID)

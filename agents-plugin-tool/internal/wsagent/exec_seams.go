@@ -373,6 +373,9 @@ func (r *Runner) AdmitCompletion(id string, gen uint64, eventID, text string) (C
 	for {
 		c, err := r.open(id)
 		if err != nil {
+			if r.migrationAdmissionError(id) != nil {
+				return CompletionDeferred, nil
+			}
 			r.mu.Lock()
 			rec, known := r.closedRecordLocked(id)
 			r.mu.Unlock()
@@ -394,6 +397,10 @@ func (r *Runner) AdmitCompletion(id string, gen uint64, eventID, text string) (C
 			continue
 		}
 		defer c.wmu.Unlock()
+		if r.migrationAdmissionError(id) != nil {
+			c.mu.Unlock()
+			return CompletionDeferred, nil
+		}
 		if c.closed || c.rec.OpenGen != gen {
 			c.mu.Unlock()
 			return CompletionSuppressed, nil

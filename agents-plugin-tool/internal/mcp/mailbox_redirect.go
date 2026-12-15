@@ -1,9 +1,12 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
@@ -26,11 +29,10 @@ const (
 )
 
 type mailRedirectLookup interface {
-	MailRedirect(replyID string) (target string, ok bool)
-}
-
-type retiredByMoveLookup interface {
-	RetiredByMove(replyID string) bool
+	// LookupMailRedirect may read durable state. Only the generation check
+	// is safe inside a mailbox transaction.
+	LookupMailRedirect(string) (target string, pending <-chan struct{}, err error)
+	MailRouteGeneration() uint64
 }
 
 type mailRedirectNudgeKey struct {
@@ -68,7 +70,7 @@ func (n *mailRedirectNudgeSet) forget(sender, source string) {
 	n.mu.Unlock()
 }
 
-// mailRedirectLookup resolves the runner's in-memory single-hop redirect
+// mailRedirectLookup resolves the runner's single-hop delivery
 // lookup. Leads receive the runner via s.agents; forwarding worker connections
 // omit s.agents and reach the same runner via s.callerBinding.
 func (s *Server) mailRedirectLookup() mailRedirectLookup {
@@ -79,19 +81,6 @@ func (s *Server) mailRedirectLookup() mailRedirectLookup {
 		return r
 	}
 	if r, ok := s.callerBinding.(mailRedirectLookup); ok {
-		return r
-	}
-	return nil
-}
-
-func (s *Server) retiredByMoveLookup() retiredByMoveLookup {
-	if s == nil {
-		return nil
-	}
-	if r, ok := s.agents.(retiredByMoveLookup); ok {
-		return r
-	}
-	if r, ok := s.callerBinding.(retiredByMoveLookup); ok {
 		return r
 	}
 	return nil
@@ -110,38 +99,81 @@ func (s *Server) drainDeadBindingMail(replyID string) {
 	}
 }
 
-// resolveMailRedirect resolves replyID across in-memory Move redirect hops
-// with visited-set cycle detection and maxRedirectHops cap. Memory-only: never
-// touches disk or wsmeta, and allocates nothing when replyID does not redirect.
-func (s *Server) resolveMailRedirect(replyID string) (final string, redirected bool, err error) {
-	if replyID == "" {
-		return "", false, nil
+// Every retry starts with a fresh owner and the original address. A Move
+// may fence a source between any two hops or after prefetch. Its first
+// sweep uses the same mailbox lock as send, so a validated send either
+// precedes that sweep or observes the new generation and retries.
+const maxMailRouteAttempts = 8
+
+var errMailRouteChanged = errors.New("mailbox route changed, retry the send")
+
+type mailboxRoute struct {
+	lookup        mailRedirectLookup
+	gen           uint64
+	owner         string // exact named owner key, never exposed in a response
+	source, final string
+	hops          []string // prior reply IDs, for dedupe if a previous recipient moved
+}
+
+func (r mailboxRoute) current() bool {
+	return r.lookup == nil || r.lookup.MailRouteGeneration() == r.gen
+}
+
+func (r mailboxRoute) redirected() bool { return r.final != r.source }
+
+func (s *Server) resolveMailboxRoute(addr wsmailbox.Address, path string) (mailboxRoute, error) {
+	route := mailboxRoute{source: addr.ReplyID}
+	if addr.Kind == wsmailbox.RemotePeer {
+		return mailboxRoute{}, nil
 	}
-	lookup := s.mailRedirectLookup()
-	if lookup == nil {
-		return replyID, false, nil
+	if addr.Kind == wsmailbox.AddressSlug {
+		p, _, _, err := s.mailboxPaths().Store().NamedQueue(path, addr.Name)
+		if err != nil {
+			return mailboxRoute{}, err
+		}
+		route.owner = p.Owner
+		if p.Owner != "" {
+			route.source = s.mailboxReplyID(p.Owner)
+		}
 	}
-	rawNext, ok := lookup.MailRedirect(replyID)
-	next := strings.TrimSpace(rawNext)
-	if !ok || next == "" {
-		return replyID, false, nil
+	route.final = route.source
+	if route.source == "" {
+		return route, nil
 	}
-	visited := map[string]struct{}{replyID: {}}
-	cur := replyID
-	for hops := 1; ; hops++ {
-		if _, seen := visited[next]; seen {
-			return "", false, fmt.Errorf("mailbox redirect cycle detected for %s%s", wsmailbox.ReplyIDPrefix, replyID)
+	route.lookup = s.mailRedirectLookup()
+	if route.lookup == nil {
+		return route, nil
+	}
+	route.gen = route.lookup.MailRouteGeneration()
+	for {
+		if slices.Contains(route.hops, route.final) {
+			return mailboxRoute{}, fmt.Errorf("mailbox redirect cycle detected for %s%s", wsmailbox.ReplyIDPrefix, route.source)
 		}
-		if hops > maxRedirectHops {
-			return "", false, fmt.Errorf("mailbox redirect exceeded %d hops for %s%s", maxRedirectHops, wsmailbox.ReplyIDPrefix, replyID)
+		if len(route.hops) > maxRedirectHops {
+			return mailboxRoute{}, fmt.Errorf("mailbox redirect exceeded %d hops for %s%s", maxRedirectHops, wsmailbox.ReplyIDPrefix, route.source)
 		}
-		visited[next] = struct{}{}
-		cur = next
-		rawNext, ok = lookup.MailRedirect(cur)
-		next = strings.TrimSpace(rawNext)
-		if !ok || next == "" {
-			return cur, true, nil
+		next, pending, err := route.lookup.LookupMailRedirect(route.final)
+		if err != nil {
+			return mailboxRoute{}, err
 		}
+		if !route.current() {
+			return mailboxRoute{}, errMailRouteChanged
+		}
+		if pending != nil {
+			timer := time.NewTimer(30 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-pending:
+				return mailboxRoute{}, errMailRouteChanged
+			case <-timer.C:
+				return mailboxRoute{}, fmt.Errorf("mailbox id:%s is still moving, retry the send", route.final)
+			}
+		}
+		if next == "" {
+			return route, nil
+		}
+		route.hops = append(route.hops, route.final)
+		route.final = next
 	}
 }
 
@@ -187,21 +219,6 @@ func isMailboxGroupMarkerLine(line string, namespaces ...string) bool {
 	return false
 }
 
-func (s *Server) isSenderRetiredByMove(replyID string) bool {
-	if replyID == "" {
-		return false
-	}
-	if lookup := s.retiredByMoveLookup(); lookup != nil && lookup.RetiredByMove(replyID) {
-		return true
-	}
-	if lookup := s.mailRedirectLookup(); lookup != nil {
-		if target, ok := lookup.MailRedirect(replyID); ok && strings.TrimSpace(target) != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Server) shouldPostMailRedirectNudge(env wsmailbox.Envelope, senderReplyID, sourceReplyID, finalReplyID string) bool {
 	if senderReplyID == "" || sourceReplyID == "" || finalReplyID == "" {
 		return false
@@ -213,9 +230,6 @@ func (s *Server) shouldPostMailRedirectNudge(env wsmailbox.Envelope, senderReply
 		return false
 	}
 	if isMailRedirectNudgeContent(env.Content, s.runtimeNamespace()) {
-		return false
-	}
-	if s.isSenderRetiredByMove(senderReplyID) {
 		return false
 	}
 	return true
@@ -238,11 +252,29 @@ func (s *Server) maybePostMailRedirectNudge(sessionKey, senderRoot, senderReplyI
 	if !s.shouldPostMailRedirectNudge(env, senderReplyID, sourceReplyID, finalReplyID) {
 		return false
 	}
+	// The delivery is committed. Suppress the optional hint if the sender
+	// or advertised target has since moved or cannot be verified safely.
+	lookup := s.mailRedirectLookup()
+	if lookup == nil {
+		return false
+	}
+	gen := lookup.MailRouteGeneration()
+	for _, id := range []string{senderReplyID, finalReplyID} {
+		if target, pending, err := lookup.LookupMailRedirect(id); err != nil || pending != nil || target != "" {
+			return false
+		}
+	}
 	if !s.mailbox.redirectNudges.claim(senderReplyID, sourceReplyID) {
 		return false
 	}
-	text := formatMailRedirectNudge(sourceReplyID, finalReplyID)
-	if err := s.mailboxPaths().Store().PostSystem(senderReplyID, wsmailbox.SystemLabel, text, mailboxNow()); err != nil {
+	nudge := wsmailbox.Envelope{Label: wsmailbox.SystemLabel, Content: formatMailRedirectNudge(sourceReplyID, finalReplyID), SentAt: mailboxNowString()}
+	err := s.mailboxPaths().Store().Update("system", func(tx *wsmailbox.Tx) error {
+		if lookup.MailRouteGeneration() != gen {
+			return errMailRouteChanged
+		}
+		return tx.Enqueue("", senderReplyID, nudge, nil)
+	})
+	if err != nil {
 		s.mailbox.redirectNudges.forget(senderReplyID, sourceReplyID)
 		s.debugEvent("mailbox.redirect_nudge_error", map[string]any{"error": err.Error()})
 		return false

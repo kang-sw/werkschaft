@@ -437,21 +437,8 @@ type mailboxContact struct {
 	Cwd     string
 }
 
-// mailboxContactFor builds the contact for address, reading a slug
-// counterparty's presence record from its scope store (resolved against the
-// caller's root). An unreadable store or missing record leaves the
-// metadata empty: it is descriptive only.
-func mailboxContactFor(paths wsmailbox.Paths, address, root string) mailboxContact {
-	store := paths.Store()
-	return mailboxContactWith(paths, address, root, func(path, name string) (wsmailbox.Presence, bool, error) {
-		p, ok, _, err := store.NamedQueue(path, name)
-		return p, ok, err
-	})
-}
-
-// mailboxContactInTx is mailboxContactFor inside a mailbox transaction,
-// which reads the presence through tx (a store call there would wait on the
-// transaction itself).
+// mailboxContactInTx resolves the presence for a received contact through
+// tx (a store call there would wait on the transaction itself).
 func mailboxContactInTx(tx *wsmailbox.Tx, paths wsmailbox.Paths, address, root string) mailboxContact {
 	return mailboxContactWith(paths, address, root, func(path, name string) (wsmailbox.Presence, bool, error) {
 		store, err := tx.Named(path)
@@ -493,8 +480,9 @@ func mailboxContactWith(paths wsmailbox.Paths, address, root string, presence fu
 // caller's own reply-id is skipped (self-exclusion).
 func (s *Server) publishReplyID(callerSessionKey, root, ownNamed string, contacts ...mailboxContact) (string, error) {
 	var replyID string
+	caller, _ := s.sessions.lookup(callerSessionKey)
 	err := s.mailboxPaths().Store().WithReplyLock(func(store *wsmailbox.ReplyStore) error {
-		replyID = s.publishReplyEntry(store, callerSessionKey, root, ownNamed, contacts...)
+		replyID = s.publishReplyEntry(store, callerSessionKey, root, ownNamed, caller.companionRole != "", contacts...)
 		return nil
 	})
 	if err != nil {
@@ -506,14 +494,14 @@ func (s *Server) publishReplyID(callerSessionKey, root, ownNamed string, contact
 // publishReplyEntry is publishReplyID's change to store, for a caller that
 // makes it inside a larger mailbox transaction (a send, a recv). It reaps
 // expired entries (wsmailbox.ReapReplyEntries) in the same change.
-func (s *Server) publishReplyEntry(store *wsmailbox.ReplyStore, callerSessionKey, root, ownNamed string, contacts ...mailboxContact) string {
+func (s *Server) publishReplyEntry(store *wsmailbox.ReplyStore, callerSessionKey, root, ownNamed string, hidden bool, contacts ...mailboxContact) string {
 	replyID := s.mailboxReplyID(callerSessionKey)
 	nowStr := mailboxNowString()
 	harness := s.currentHarness()
 	wsmailbox.ReapReplyEntries(store, mailboxNow())
 	entry := store.Entries[replyID]
 	entry.LastSeen = nowStr
-	if callerEntry, ok := s.sessions.lookup(callerSessionKey); ok && callerEntry.companionRole != "" {
+	if hidden {
 		entry.Hidden = true
 	}
 	// A caller that does not know its harness (the dashboard daemon

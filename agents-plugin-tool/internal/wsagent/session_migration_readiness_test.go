@@ -2,7 +2,10 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -11,7 +14,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
+type fakeMailReceipt struct {
+	src, dst string
+	position int
+	// The batch is private until receipt publication. A reverse sweep
+	// returns it to the source while preserving the replay guard.
+	batch    []string
+	reversed bool
+}
+
 type fakeTransferCall struct {
+	opID    string
 	src     string
 	dst     string
 	claimed []string
@@ -26,22 +39,29 @@ type fakeMigrationStores struct {
 	lastKeys     []string
 	discardCalls []MigrationSessionRef
 
-	calls               []string
-	boards              map[string]string
-	agendas             map[string]string
-	attachments         map[string][]string
-	mailQueues          map[string][]string
-	transferCalls       []fakeTransferCall
-	copyAgendaErr       error
-	copyWhiteboardErr   error
-	copyAttachmentsErr  error
-	transferMailErr     error
-	discardErr          error
-	onCopyAgenda        func(srcKey, dstKey string) error
-	onCopyWhiteboard    func(src, dst MigrationSessionRef) error
-	onCopyAttachments   func(srcReplyID, dstReplyID string) error
-	onTransferMail      func(srcReplyID, dstReplyID string, claimed []string) error
-	onDiscardDest       func(dst MigrationSessionRef) error
+	calls              []string
+	boards             map[string]string
+	agendas            map[string]string
+	attachments        map[string][]string
+	mailQueues         map[string][]string
+	transferCalls      []fakeTransferCall
+	mailReceipts       map[string]fakeMailReceipt
+	moveFences         map[[2]string]bool
+	onCheckMoveMail    func(src string, claimed int) error
+	onReserveMoveMail  func(op, src, dst string, claimed int) error
+	onFenceMoveMail    func(op, recipient string) error
+	onReleaseMoveMail  func(op, recipient string) error
+	copyAgendaErr      error
+	copyWhiteboardErr  error
+	copyAttachmentsErr error
+	transferMailErr    error
+	discardErr         error
+	onCopyAgenda       func(srcKey, dstKey string) error
+	onCopyWhiteboard   func(src, dst MigrationSessionRef) error
+	onCopyAttachments  func(srcReplyID, dstReplyID string) error
+	onClearMailReceipt func(string) error
+	onTransferMail     func(srcReplyID, dstReplyID string, claimed []string) error
+	onDiscardDest      func(dst MigrationSessionRef) error
 }
 
 func (f *fakeMigrationStores) recordedCalls() []string {
@@ -91,6 +111,10 @@ func (f *fakeMigrationStores) CopyWhiteboard(ctx context.Context, src, dst Migra
 	f.mu.Lock()
 	if f.boards != nil {
 		if b, ok := f.boards[src.ReplyID]; ok {
+			if stage := CloneStageFromContext(ctx); stage != nil {
+				f.mu.Unlock()
+				return stage.Write("board", func(w io.Writer) error { return json.NewEncoder(w).Encode(b) })
+			}
 			f.boards[dst.ReplyID] = b
 		}
 	}
@@ -118,6 +142,10 @@ func (f *fakeMigrationStores) CopyAttachments(ctx context.Context, srcReplyID, d
 	f.mu.Lock()
 	if f.attachments != nil {
 		if a, ok := f.attachments[srcReplyID]; ok {
+			if stage := CloneStageFromContext(ctx); stage != nil {
+				f.mu.Unlock()
+				return stage.Write("attachments", func(w io.Writer) error { return json.NewEncoder(w).Encode(a) })
+			}
 			f.attachments[dstReplyID] = slices.Clone(a)
 		}
 	}
@@ -145,6 +173,10 @@ func (f *fakeMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey str
 	f.mu.Lock()
 	if f.agendas != nil {
 		if ag, ok := f.agendas[srcKey]; ok {
+			if stage := CloneStageFromContext(ctx); stage != nil {
+				f.mu.Unlock()
+				return stage.Write("agenda", func(w io.Writer) error { return json.NewEncoder(w).Encode(ag) })
+			}
 			f.agendas[dstKey] = ag
 		}
 	}
@@ -152,13 +184,128 @@ func (f *fakeMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey str
 	return nil
 }
 
-func (f *fakeMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error {
+func (f *fakeMigrationStores) PublishCloneStores(ctx context.Context, dst MigrationSessionRef) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return CloneStageFromContext(ctx).Install(dst, func(name, path string) error {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if name == "attachments" {
+			var files []string
+			if err := json.Unmarshal(raw, &files); err != nil {
+				return err
+			}
+			f.attachments[dst.ReplyID] = files
+			return nil
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if name == "agenda" {
+			f.agendas[dst.WSKey] = value
+		} else {
+			f.boards[dst.ReplyID] = value
+		}
+		return nil
+	})
+}
+
+func (f *fakeMigrationStores) CheckMoveMail(ctx context.Context, src string, claimed int) error {
+	f.mu.Lock()
+	hook := f.onCheckMoveMail
+	n := claimed + len(f.mailQueues[src])
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(src, claimed)
+	}
+	if n > 200 {
+		return ErrMoveMailCapacity
+	}
+	return ctx.Err()
+}
+
+func (f *fakeMigrationStores) ReserveMoveMail(ctx context.Context, op, src, dst string, claimed int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	hook := f.onReserveMoveMail
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(op, src, dst, claimed); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	receipt, replay := f.mailReceipts[op]
+	if replay {
+		if receipt.src != src || receipt.dst != dst {
+			return errors.New("mail receipt mismatch")
+		}
+		claimed = 0
+	}
+	if claimed+len(receipt.batch)+len(f.mailQueues[src])+len(f.mailQueues[dst]) > 200 {
+		return ErrMoveMailCapacity
+	}
+	f.fenceMoveLocked(op, dst)
+	return nil
+}
+
+func (f *fakeMigrationStores) fenceMoveLocked(op, recipient string) {
+	if f.moveFences == nil {
+		f.moveFences = make(map[[2]string]bool)
+	}
+	f.moveFences[[2]string{op, recipient}] = true
+}
+
+func (f *fakeMigrationStores) moveFenced(op, recipient string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.moveFences[[2]string{op, recipient}]
+}
+
+func (f *fakeMigrationStores) FenceMoveMail(op, recipient string) error {
+	f.mu.Lock()
+	hook := f.onFenceMoveMail
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(op, recipient); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fenceMoveLocked(op, recipient)
+	return nil
+}
+
+func (f *fakeMigrationStores) ReleaseMoveMail(op, recipient string) error {
+	f.mu.Lock()
+	hook := f.onReleaseMoveMail
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(op, recipient); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.moveFences, [2]string{op, recipient})
+	return nil
+}
+
+func (f *fakeMigrationStores) TransferMail(ctx context.Context, opID, srcReplyID, dstReplyID string, claimed []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	f.calls = append(f.calls, "TransferMail:"+srcReplyID+"->"+dstReplyID)
 	f.transferCalls = append(f.transferCalls, fakeTransferCall{
+		opID:    opID,
 		src:     srcReplyID,
 		dst:     dstReplyID,
 		claimed: slices.Clone(claimed),
@@ -175,17 +322,85 @@ func (f *fakeMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstR
 		return err
 	}
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.mailQueues == nil {
 		f.mailQueues = map[string][]string{}
 	}
-	if len(claimed) > 0 {
-		f.mailQueues[dstReplyID] = append(f.mailQueues[dstReplyID], claimed...)
-	}
-	if queued := f.mailQueues[srcReplyID]; len(queued) > 0 {
-		f.mailQueues[dstReplyID] = append(f.mailQueues[dstReplyID], queued...)
+	if opID == "" {
+		op := migrationOperationID(dstReplyID, srcReplyID)
+		receipt, ok := f.mailReceipts[op]
+		if ok {
+			if receipt.src != dstReplyID || receipt.dst != srcReplyID {
+				return errors.New("rollback receipt mismatch")
+			}
+			claimed = receipt.batch
+			receipt.batch, receipt.position, receipt.reversed = nil, 0, true
+			f.mailReceipts[op] = receipt
+		}
+		back := slices.Concat(claimed, f.mailQueues[srcReplyID])
+		f.mailQueues[dstReplyID] = slices.Concat(back, f.mailQueues[dstReplyID])
 		delete(f.mailQueues, srcReplyID)
+		return nil
 	}
+	receipt, replay := f.mailReceipts[opID]
+	if replay {
+		if receipt.src != srcReplyID || receipt.dst != dstReplyID {
+			return errors.New("mail receipt mismatch")
+		}
+		claimed = nil
+	}
+	dst := slices.Concat(receipt.batch, f.mailQueues[dstReplyID])
+	moved := slices.Concat(claimed, f.mailQueues[srcReplyID])
+	if len(dst)+len(moved) > 200 {
+		return ErrMoveMailCapacity
+	}
+	if len(dst)+len(moved) == 0 && !replay && !f.moveFences[[2]string{opID, dstReplyID}] {
+		return nil
+	}
+	pos := min(receipt.position, len(dst))
+	if f.mailReceipts == nil {
+		f.mailReceipts = make(map[string]fakeMailReceipt)
+	}
+	f.mailReceipts[opID] = fakeMailReceipt{
+		src: srcReplyID, dst: dstReplyID, position: pos + len(moved),
+		batch: slices.Insert(dst, pos, moved...),
+	}
+	delete(f.mailQueues, srcReplyID)
+	delete(f.mailQueues, dstReplyID)
+	return nil
+}
+
+func (f *fakeMigrationStores) MailReceiptIDs(ctx context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ids []string
+	for id := range f.mailReceipts {
+		ids = append(ids, id)
+	}
+	return ids, ctx.Err()
+}
+
+func (f *fakeMigrationStores) ClearMailReceipt(ctx context.Context, opID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	hook := f.onClearMailReceipt
 	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(opID); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if receipt, ok := f.mailReceipts[opID]; ok && !receipt.reversed {
+		dst := slices.Concat(receipt.batch, f.mailQueues[receipt.dst])
+		pos := min(receipt.position, len(dst))
+		f.mailQueues[receipt.dst] = slices.Insert(dst, pos, f.mailQueues[receipt.src]...)
+		delete(f.mailQueues, receipt.src)
+	}
+	delete(f.mailReceipts, opID)
 	return nil
 }
 
@@ -760,5 +975,32 @@ func TestSessionMigrationReadinessExecUnboundDoesNotFakeExecCount(t *testing.T) 
 	}
 	if !got.MoveReady || len(got.MoveBlockers) != 0 {
 		t.Fatalf("bound empty exec readiness = %+v, want move ready with no blockers", got)
+	}
+}
+
+func TestSessionMigrationReadinessLeaseUncertain(t *testing.T) {
+	for _, cause := range []error{errors.New("unreadable lease"), context.Canceled, context.DeadlineExceeded} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			stores := &fakeMigrationStores{leasedErr: &MigrationLeaseUncertainError{Err: cause}}
+			h := newLeadHarness(t)
+			h.opts.SessionMigration = stores
+			h.runner = NewRunner(h.opts)
+			h.runner.Start(func(string, string) {})
+			t.Cleanup(h.runner.Close)
+			t.Cleanup(h.holders.drain)
+			lead := h.lead(BackendClaude, LeadOptions{Label: "Lease"})
+			got, err := h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+			if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+				if !errors.Is(err, cause) {
+					t.Fatalf("error = %v, want %v", err, cause)
+				}
+			} else if err != nil || !got.CloneReady || got.MoveReady || !slices.Equal(blockerKinds(got.MoveBlockers), []string{wsdashboard.BlockWorktree}) {
+				t.Fatalf("readiness = %+v, err = %v", got, err)
+			}
+			rec := Record{Root: lead.Root}
+			if refusal, err := h.runner.moveLeaseRefusal(context.Background(), rec, lead.ID); !errors.Is(err, cause) || refusal != nil {
+				t.Fatalf("recheck = %v, %v", refusal, err)
+			}
+		})
 	}
 }

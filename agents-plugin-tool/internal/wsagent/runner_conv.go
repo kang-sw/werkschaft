@@ -263,10 +263,11 @@ type conv struct {
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
-	cmpActive bool
-	cmpCount  int
-	cmpWarn   int
-	cmpLast   string
+	cmpActive     bool
+	cmpGeneration uint64 // advances even when a queued compaction fails before completion
+	cmpCount      int
+	cmpWarn       int
+	cmpLast       string
 
 	// A nudge and any requested post-compaction continuation have no parent result.
 	compactNudge                               compactionNudge
