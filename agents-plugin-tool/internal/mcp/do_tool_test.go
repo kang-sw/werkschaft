@@ -75,6 +75,14 @@ func doValue(t *testing.T, resp response) any {
 	return value
 }
 
+func TestDoMailboxRecvEmptyArray(t *testing.T) {
+	s, key := doTestServer(t)
+	got := doValue(t, runDo(t, s, key, "const res = ws.mailbox_recv(); return Array.isArray(res) && res.length === 0;"))
+	if got != true {
+		t.Fatalf("empty mailbox.recv array check = %#v, want true", got)
+	}
+}
+
 func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 	t.Parallel()
 

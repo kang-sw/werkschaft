@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1f4c87310dc0b12b
 sage-review-completeness-reviewed: 1f4c87310dc0b12b
+completed: 2026-12-16
 ---
 
 # Fix mailbox.recv returning JSON null instead of empty array []
@@ -92,3 +93,11 @@ Root cause chain (verified against current HEAD):
      - `go test -race ./internal/mcp ./internal/wsdo ./internal/wsmailbox`
      - `go test ./internal/mcp -run '^TestDocReturnShapePreservesExistingSurfaces$'` (without `WS_REGEN_RETURN_SHAPE_BASELINE`, verifying zero drift)
      - `GOOS=windows go vet ./internal/mcp ./internal/wsdo ./internal/wsmailbox`
+
+### Result (0ed488043b) - 2026-12-16
+
+- `86d4c39ffc` made empty JSON receives return `[]` in `labelEnvelopes` and regenerated the catalog with an `Envelope[]` root. The TypeScript return type and baseline stayed unchanged. The Claude adapter comment now documents legacy `null` handling.
+- `0ed488043b` tightened five existing tests and added `TestDoMailboxRecvEmptyArray`. It checks the JavaScript array and its length through the default `ws.mailbox_recv()` call.
+- **T0 transparent.** Only the structured response uses this mapper (`mailbox_legend.go:64-68`, `mailbox_tools.go:357-362`). Text output, automatic claims (`lead_mail.go:383`) and stored mail are unchanged. The Claude parser accepts both wire forms (`watcher.ts:310-320`), confirmed with legacy, empty and populated inputs. No stored data needs recovery.
+- Local `exec.locked` verification passed. The full `wsdo` and `wsmailbox` race suites passed on Go 1.26.2. After two MCP timeouts with Darwin ThreadSanitizer fork failures, the full MCP suite passed with `GOTOOLCHAIN=go1.23.12 go test -race -count=1 -timeout 40m -parallel 4 ./internal/mcp` (1627.036s). The sole failure at default parallelism on Go 1.23.12, `TestRationaleQueryDoBudgetCancelsLongScan`, also passed twice in isolation under the race detector.
+- All 18 focused race tests passed, including catalog and TypeScript checks. The return-shape baseline passed without regeneration. Windows vet for all three packages, wait and Windows static guards, and `git diff --check` passed. Zero warnings. Independent correctness and performance reviews found no issues.

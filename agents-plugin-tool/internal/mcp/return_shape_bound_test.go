@@ -107,14 +107,14 @@ func returnShapeBoundStateHandlers(t *testing.T, samples *returnShapeSamples) {
 
 func returnShapeBoundMailboxHandlers(t *testing.T, samples *returnShapeSamples) {
 	f := newFanOutFixture(t)
-	recv := func(id int, branch int) any {
-		return samples.raw("mailbox.recv", callToolWithKey(t, f.alice, id, f.aliceKey, "mailbox.recv", map[string]any{"format": "json"}), branch)
+	recv := func(id int) any {
+		return samples.raw("mailbox.recv", callToolWithKey(t, f.alice, id, f.aliceKey, "mailbox.recv", map[string]any{"format": "json"}))
 	}
-	if recv(1, 1) != nil {
-		t.Fatal("empty mailbox must preserve null")
+	if got, ok := recv(1).([]any); !ok || len(got) != 0 {
+		t.Fatalf("empty mailbox.recv = %#v, want empty array", got)
 	}
 	callToolWithKey(t, f.sender, 2, f.workerKey, "mailbox.send", map[string]any{"to": "alice@worktree", "content": "actual bound handler\nbody", "format": "json"})
-	rows := recv(3, 0).([]any)
+	rows := recv(3).([]any)
 	if len(rows) != 1 {
 		t.Fatalf("recv envelopes=%d", len(rows))
 	}
