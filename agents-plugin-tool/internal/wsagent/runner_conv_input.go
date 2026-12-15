@@ -72,26 +72,8 @@ func (c *conv) mailChanged() {
 	// turn that outlived the release. Its release state was settled when it
 	// was loaded, so a claim made before the first holder scan knows it too.
 	released := c.released()
-	if released == "" && len(c.rec.Mail) > 0 && !c.mailDebounce.noKick {
-		steered := 0
-		for _, text := range c.rec.Mail {
-			if !c.steerMail(ClaimedMail{Text: text}) {
-				break
-			}
-			steered++
-		}
-		if steered > 0 {
-			remaining := len(c.rec.Mail) - steered
-			if remaining == 0 {
-				c.heldSenders = nil
-				c.update(func(rec *Record) { rec.Mail = nil })
-			} else {
-				if len(c.heldSenders) > remaining {
-					c.heldSenders = slices.Clone(c.heldSenders[len(c.heldSenders)-remaining:])
-				}
-				c.update(func(rec *Record) { rec.Mail = slices.Clone(rec.Mail[steered:]) })
-			}
-		}
+	if released == "" && !c.mailDebounce.noKick {
+		c.steerQueuedMail()
 	}
 	var held []string
 	for _, m := range mail {
@@ -158,9 +140,7 @@ func (c *conv) tellRefusedWake() {
 
 // holdSender records the sender of one pending message. It runs in the loop.
 func (c *conv) holdSender(sender string) {
-	if sender == "" {
-		return
-	}
+	// Anonymous mail occupies a position too, even after a restart.
 	c.heldSenders = append(c.heldSenders, sender)
 }
 
@@ -176,6 +156,9 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 	dead := c.r.deadBindingRefusal(c.record(), checkout)
 	seen := make(map[string]bool)
 	for _, sender := range senders {
+		if sender == "" {
+			continue
+		}
 		if dead != nil {
 			c.r.tellUndeliverable(sender, c.rec.ReplyID, dead)
 		} else if !seen[sender] {
@@ -216,107 +199,35 @@ func (c *conv) steersMail() bool {
 // leaves it for the next turn. The steer is a submission of its own, so it
 // carries the legend of its own sender (mailLegend). It runs in the loop.
 func (c *conv) steerMail(m ClaimedMail) bool {
-	if !c.steersMail() {
+	if !c.steersMail() || c.released() != "" {
 		return false
 	}
-	text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
 	ctl := controlsFor(c.proc)
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
+		text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
 		queued := false
 		c.admitInput(func() {
 			steer := c.directedSteer(text, nil, 0)
 			steer.Mail = m.Text
 			queued = c.queueDurableSteer(p, steer, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
 		})
-		if queued {
-			c.noteGenuineSteer()
-		}
 		return queued
 	}
-	if c.rec.Lead {
-		clean := text
-		directed := c.steerWithDirective(clean, nil)
-		if ctl.confirmSteer {
-			c.steerSeq++
-			seq := c.steerSeq
-			ambientID := newReportID()
-			c.compactionAmbientSteerQueued(ambientID)
-			steered := steeredReport{
-				Text:      directed,
-				Seq:       seq,
-				Mail:      m.Text,
-				AmbientID: ambientID,
-			}
-			if directed != clean {
-				steered.Clean = clean
-			}
-			c.steered = append(c.steered, steered)
-			if c.steerLive == nil {
-				c.steerLive = map[int][]wslive.Event{}
-			}
-			c.steerLive[seq] = []wslive.Event{*wakeEvent("mail", "mailbox", "", directed).Live}
-			c.saveSteered()
-			var err error
-			if refusedBy := c.admitInput(func() { err = ctl.steer.Steer(directed) }); refusedBy != "" {
-				err = checkoutReleasedRefusal(refusedBy)
-			}
-			if err != nil {
-				c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-				delete(c.steerLive, seq)
-				c.dropAmbientSteer(ambientID)
-				c.saveSteered()
-				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-				return false
-			}
-			c.noteGenuineSteer()
-			c.modelWaitExternalSteered()
-			return true
-		}
-		if err := ctl.steer.Steer(directed); err != nil {
-			c.compactionAmbientSettled(false)
-			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-			return false
-		}
-		c.compactionAmbientSettled(true)
-		c.submittedRemoteMail(m.Text)
-		c.noteGenuineSteer()
-		c.modelWaitExternalSteered()
-		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
-		return true
+	if !c.rec.Lead || ctl.confirmSteer {
+		return c.steerConfirmedMail(ctl, []ClaimedMail{m}, nil)
 	}
-	// Persist before the holder write. The child can accept the steer and
-	// outlive this daemon before its acknowledgement reaches the runner.
-	// Text is the labeled steer the child's taken messages match; Mail
-	// keeps Drain's text for a requeue (steeredReport.requeued).
-	clean := text
-	text = c.steerWithDirective(text, nil)
-	ambientID := newReportID()
-	c.compactionAmbientSteerQueued(ambientID)
-	c.steerSeq++
-	seq := c.steerSeq
-	steered := steeredReport{Text: text, Seq: seq, AmbientID: ambientID}
-	if text != clean {
-		steered.Clean = clean
-	}
-	steered.Mail = m.Text
-	c.steered = append(c.steered, steered)
-	c.saveSteered()
-	var err error
-	if refusedBy := c.admitInput(func() { err = ctl.reports.Steer(text) }); refusedBy != "" {
-		// A release landed after mailChanged's snapshot: the mail is held
-		// and its sender told (mailChanged).
-		err = checkoutReleasedRefusal(refusedBy)
-	}
-	if err != nil {
-		c.dropAmbientSteer(ambientID)
-		c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-		c.saveSteered()
+	text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
+	directed := c.steerWithDirective(text, nil)
+	if err := c.submitMailSteer(ctl.steer, directed); err != nil {
+		c.compactionAmbientSettled(false)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 		return false
 	}
+	c.compactionAmbientSettled(true)
+	c.submittedRemoteMail(m.Text)
 	c.noteGenuineSteer()
-	c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
-	c.changed(false)
+	c.modelWaitExternalSteered()
+	c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 	return true
 }
 
@@ -1147,9 +1058,9 @@ func (c *conv) kickInput() {
 			}
 		}
 	}
-	if len(mail) > 0 {
-		// The held mail reached a turn: no refusal is owed its senders.
-		c.heldSenders = nil
+	if !durable && len(mail) > 0 {
+		// The durable path trims senders at commit, even if submit retries.
+		c.trimHeldSenders()
 	}
 	// Mail shows on the page through the session's mail history, so only
 	// the dashboard's own text is a user entry; a turn of mail alone is

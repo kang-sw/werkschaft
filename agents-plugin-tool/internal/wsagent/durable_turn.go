@@ -100,6 +100,7 @@ func (c *conv) admitDurableTurnWithMail(text string, rest []QueuedInput, mark ui
 	}
 	err = c.commitDurableRecord(stage, func() {
 		c.holding, c.holdingShell = false, false
+		c.trimHeldSenders()
 	})
 	if err != nil {
 		if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {

@@ -1483,6 +1483,7 @@ postCompact:
 		c.compactCutResume = false
 		c.submittedRemoteMail(mail...)
 		c.update(func(rec *Record) { consumeCompactionMail(rec, mail) })
+		c.trimHeldSenders()
 		c.clearPendingNote()
 		// Post-compaction continuations open normal steerable turns for both leads and workers.
 		c.compactInternalTurn, c.compactResumeInternal = false, false

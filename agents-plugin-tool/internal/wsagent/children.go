@@ -489,29 +489,9 @@ func (c *conv) steerWorker() {
 	if c.holdsNotices(ctl) || c.holdsSteer(ctl) || len(c.rec.Reports) > 0 {
 		return
 	}
-	if len(c.rec.Mail) > 0 {
-		steered := 0
-		for _, text := range c.rec.Mail {
-			if !c.steerMail(ClaimedMail{Text: text}) {
-				break
-			}
-			steered++
-		}
-		if steered > 0 {
-			remaining := len(c.rec.Mail) - steered
-			if remaining == 0 {
-				c.heldSenders = nil
-				c.update(func(rec *Record) { rec.Mail = nil })
-			} else {
-				if len(c.heldSenders) > remaining {
-					c.heldSenders = slices.Clone(c.heldSenders[len(c.heldSenders)-remaining:])
-				}
-				c.update(func(rec *Record) { rec.Mail = slices.Clone(rec.Mail[steered:]) })
-			}
-		}
-		if len(c.rec.Mail) > 0 {
-			return
-		}
+	c.steerQueuedMail()
+	if len(c.rec.Mail) > 0 || c.proc == nil {
+		return
 	}
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
 		c.steerDurableInbox(p)
@@ -785,6 +765,11 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 			queued = append(queued, s.Queued...)
 		case c.rec.Lead && s.Mail != "":
 			mail = append(mail, s.Mail)
+			// A requeued steer has no sender to notify. Keep any earlier
+			// held senders aligned with their original messages.
+			if len(c.heldSenders) > 0 {
+				c.holdSender("")
+			}
 		default:
 			reports = append(reports, splitReportTexts(s.requeued())...)
 		}
@@ -831,8 +816,12 @@ func (c *conv) committedClaims() []string {
 	return out
 }
 
+func (c *conv) needsSteeredRecord() bool {
+	return c.rec.HolderID != "" || len(c.rec.Steered) > 0 || c.rec.TurnMark != c.turnMark || c.rec.Lead && len(c.steered) > 0
+}
+
 func (c *conv) saveSteered() {
-	if c.rec.HolderID == "" && len(c.rec.Steered) == 0 && c.rec.TurnMark == c.turnMark && !(c.rec.Lead && len(c.steered) > 0) {
+	if !c.needsSteeredRecord() {
 		return
 	}
 	c.update(func(rec *Record) {
