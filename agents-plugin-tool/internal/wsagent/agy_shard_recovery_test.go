@@ -112,7 +112,8 @@ func TestAgyShard429QuotaExhaustionAndTokenRevoke(t *testing.T) {
 	if !strings.HasPrefix(holderA, "gs-") {
 		t.Fatalf("expected gs- holder, got %q", holderA)
 	}
-	tokA := h.record(id).MCPToken
+	before := h.record(id)
+	tokA := before.MCPToken
 	if tokA == "" {
 		t.Fatal("initial worker missing MCPToken")
 	}
@@ -142,7 +143,7 @@ func TestAgyShard429QuotaExhaustionAndTokenRevoke(t *testing.T) {
 	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || !strings.Contains(h.state(id).Error, "rate limit exceeded") {
 		t.Fatalf("unexpected exhaustion result: %+v", rec)
 	}
-	if rec.AccountSlotID != wscred.DefaultAccountSlotID || rec.PendingAccountSlotID != "" || rec.QuotaContinuation != nil || h.state(id).QuotaContinuation != nil {
+	if rec.AccountSlotID != before.AccountSlotID || rec.PendingAccountSlotID != before.PendingAccountSlotID || rec.QuotaContinuation != nil || h.state(id).QuotaContinuation != nil {
 		t.Fatalf("worker switched slots or scheduled continuation: %+v", rec)
 	}
 	if rec.HolderID != holderA || len(shardHost.launches()) != 1 || len(agyPromptIDs(h, holderA)) != 1 {
