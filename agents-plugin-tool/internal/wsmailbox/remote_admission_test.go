@@ -487,6 +487,79 @@ func TestFinalizeAdmissionsAtomicBatchAndRecovery(t *testing.T) {
 	}
 }
 
+func TestFinalizeAdmissionsClaimedChildAfterFailedAppendAndRotation(t *testing.T) {
+	f := newMemFixture(t)
+	p := f.open()
+	store := f.paths.Store()
+	checkpointed := "child-" + strings.Repeat("a", 64)
+	open := "child-" + strings.Repeat("b", 64)
+	remote := strings.Repeat("c", 64)
+	keys := []string{checkpointed, open, remote}
+	for _, key := range keys {
+		if fresh, err := store.AdmitOnce(key, "parent", Envelope{Content: key}, nil); err != nil || !fresh {
+			t.Fatalf("admit %s = %v, %v", key, fresh, err)
+		}
+	}
+	if err := store.Update("claim", func(tx *Tx) error {
+		got, err := tx.ClaimQueue("", "parent", false)
+		if err != nil {
+			return err
+		}
+		if contents(got) != strings.Join(keys, ",") {
+			return fmt.Errorf("claimed %v, want %v", got, keys)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sub := wswake.Mailbox.Subscribe()
+	defer sub.Close()
+	// The parent has consumed all mail when the child's checkpoint commits.
+	// Fail the actual delta append, then drop the daemon without exporting.
+	if err := p.in.ring.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinalizeAdmissions([]string{checkpointed}); err == nil {
+		t.Fatal("finalization succeeded on a closed ring descriptor")
+	}
+	f.kill(p)
+	p = f.open()
+	rotateAndRestore := func(wantChildren []string) {
+		t.Helper()
+		if err := p.in.ring.rotate(&p.in.st); err != nil {
+			t.Fatal(err)
+		}
+		f.kill(p)
+		p = f.open()
+		got, err := store.ChildAdmissions()
+		slices.Sort(got)
+		if err != nil || !slices.Equal(got, wantChildren) {
+			t.Fatalf("rotated witnesses = %v, %v, want %v", got, err, wantChildren)
+		}
+		reply, err := store.LoadReply()
+		if err != nil || len(reply.Queues) != len(wantChildren)+1 {
+			t.Fatalf("restored queues = %+v, %v", reply.Queues, err)
+		}
+		for _, key := range append(slices.Clone(wantChildren), remote) {
+			if !admissionWitness(reply.Queues[remoteAdmissionPrefix+key], key) {
+				t.Fatalf("missing restored witness for %s", key)
+			}
+			if fresh, err := store.AdmitOnce(key, "parent", Envelope{Content: key}, nil); err != nil || fresh {
+				t.Fatalf("replayed %s = %v, %v", key, fresh, err)
+			}
+		}
+		if q, err := store.ReplyQueue("parent"); err != nil || len(q) != 0 || len(sub.Hard()) != 0 {
+			t.Fatalf("redelivery after rotation: queue=%+v wakes=%d err=%v", q, len(sub.Hard()), err)
+		}
+	}
+	rotateAndRestore([]string{checkpointed, open})
+	if err := store.FinalizeAdmissions([]string{checkpointed}); err != nil {
+		t.Fatal(err)
+	}
+	rotateAndRestore([]string{open})
+}
+
 func TestChildAdmissionsOnlyExactPrivateWitnesses(t *testing.T) {
 	store := newMemFixture(t).paths.Store()
 	key := "child-" + strings.Repeat("0a", 32)
