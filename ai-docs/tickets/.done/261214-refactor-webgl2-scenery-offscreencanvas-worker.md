@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ec9ff3a842a14356
 sage-review-completeness-reviewed: ec9ff3a842a14356
+completed: 2026-12-15
 ---
 
 # OffscreenCanvas DedicatedWorker Isolation for WebGL2 Procedural Scenery
@@ -96,3 +97,65 @@ A feasibility audit confirmed that the scenery renderer is **100% procedural Web
    - Local (from `agents-plugin-tool/`): `node frontend/build.mjs --install`, `npm run --prefix frontend typecheck`, `npm test --prefix frontend`, `python3 scripts/generate-package-assets.py --check`.
    - Remote offload profile from `exec.lock_profiles` if one is configured, else local `ws/exec.locked` (from `agents-plugin-tool/`): `npm run --prefix frontend verify`, `go test ./internal/frontendcontract/...`, and targeted `go test ./internal/wsdashboard` unit tests.
    - Targeted browser checks for the suites adapted under `(3989)`: `go test -tags browser -run '^(TestSceneryPortalBrowser|TestShaderPackBrowser|TestGalleryLaunchBrowser)$' ./internal/wsdashboard`. `TestSceneryPortalBrowser` runs `scenery-portal.browser.cjs` and `TestShaderPackBrowser` runs `shader-pack.browser.cjs`. `TestGalleryLaunchBrowser` runs `gallery-launch.browser.cjs`, and `gallery-dock.browser.cjs` runs inside it. The suites need `WS_PLAYWRIGHT_MODULE`. Cover worker mode and the test-only fallback override, on the same remote-or-local `ws/exec.locked` route. Never run an unfiltered `-tags browser` sweep (`(3807)=a`).
+
+### Result (cb22182033) - 2026-12-15
+
+**What landed (5ead63cac3..cb22182033):**
+- `52a7acaa3d`: added the protocol spine in `frontend/src/scenery/worker-protocol.ts`. It holds the command and reply unions and the `SceneryWorkerSnapshot`. Snapshots are posted on init, on state transitions and throttled at `SCENERY_WORKER_STATS_INTERVAL_MS` (250 ms), never once per frame.
+- `35f9e5195b`: extracted a DOM-free renderer core, `scenery-renderer.ts` (`mountSceneryRenderer(surface, options)`). It also holds `SCENERY_GL_FLAGS` and the pure helpers `sceneryState`, `sceneryAttributes` and `nextReseedSeed`. `scenery-host.ts` `mount()` is now the main-thread DOM wrapper, with the same signature, `HostOptions` and behavior. Every existing scenery test passes unchanged. The wrapper keeps the `win.requestAnimationFrame` reference inside `mount`, so the `scenery-host.ts mount` debt row stays valid, and it adds `retainedWeatherState()`.
+- `7fc9ebac80`: added the shared, self-contained `(3998)` helper `frontend/src/lib/offscreen-worker.ts` (`startBlobWorker`, `supportsOffscreenTransfer`, `transferCanvas`). `terminate()` is idempotent and is the only place the Blob URL is revoked. Also added the worker runtime `scenery-worker-runtime.ts` behind an injected scope, the entry `scenery-worker-main.ts`, and `scenery-worker-source.ts`, which imports `worker-source:` text so the worker ships as a classic Blob worker with zero CSP or route change.
+- `97b29d124a`:
+  - Added `scenery-mount.ts`, the selector plus the `applyWeatherState` broadcast; `gallery-scenery.ts` re-exports from it.
+  - Added `scenery-worker-proxy.ts`. It implements the unchanged `SceneryHostHandle` over snapshots `(3987)` and mirrors `__wsSceneryStats`, `__wsShaderPackFrameCost` and `data-scenery-seed`/`-archetype` (writes only on change). `reseed()` and `applyWeatherState()` set attributes synchronously. Pointer updates are coalesced through `layoutSchedulerFor(win).writePhase`. It posts `resize {width,height,dpr}` with a `matchMedia` resolution listener `(3990)`, forwards visibility and reduced motion, and applies a pack snapshot before notifying pack listeners. On `context-restoring` it dispatches a synthetic `webglcontextrestored`. Dispose terminates the worker on the `disposed` ack or after a 1000 ms grace timer.
+  - `dashboard-scenery-manager.js`: the only change moves the `webglcontextrestored` listener from the canvas to `bg` with `capture: true`, so it survives a fresh-canvas fallback.
+  - `allowlist.tsv`: one `adapter` raf row (`frontend/src/scenery/scenery-worker-main.ts` / `sceneryWorkerFrames.request`). The `scenery-host.ts mount` and `create.afterPaint` debt rows are unchanged, and so is `DebtCeiling` `(3988)`.
+- `12c401be01`, `cb22182033`: adapted the browser suites `(3989)`, covered in the browser-suite list under Verification.
+
+**Fallback rule (incl. `TestWeatherBrowser` finding):** The worker path runs only when all of these hold:
+- `externalPresentation === true`, and the host is not a `<canvas>`.
+- None of the non-cloneable hooks `registry`, `glFactory`, `now`, `raf`, `cancelRaf`, `setTimeout`, `clearTimeout`, `yieldTask` or `isIdle` is passed.
+- The test-only override `window.__wsSceneryRenderMode` is not `'main'`. It is never a user setting.
+- `Worker`, `Blob`, `URL.createObjectURL`, `OffscreenCanvas` and `transferControlToOffscreen` exist, and the bundled worker source is loaded.
+
+`t`, `onReady`, `onContextLost`, `onContextRestored`, `onInitStage` and `onFallback` stay on the main thread inside the proxy and do not force a fallback, because the production manager passes them. `onInitStage` therefore carries the worker-measured `WsJank` stages. Under this rule `weather.browser.cjs` (`registry` + `now`) and the gallery-dock mounts (raf/now hooks) stay on the main thread, while production `dashboard-scenery-manager.js` and `gal-launch.js` mounts take the worker path.
+
+After the canvas is transferred, a worker reply of `unsupported` (`webgl2-unavailable` / `worker-raf-unavailable`), a worker `error`, or a `DataCloneError` triggers the main-thread fallback. The proxy terminates the worker (which revokes the URL) and swaps in `canvas.cloneNode(false)`. It mounts `scenery-host.ts` with the original options. It then replays presentation, active, weather and the last shader pack. It resubscribes pack listeners, and the outer handle stays the same object. A failure before the transfer mounts on the main thread on the untouched canvas. A `webgl2-init-failed` reply goes to `onFallback`.
+
+**Visibility lifecycle `(3987)`:** Case "not wired". Neither `scenery-host.ts` nor `dashboard-scenery-manager.js` registered with `wsActivityLease`; only `gal-launch.js` holds its own listener/observer lease. This phase adds a lease registration for the worker loop: owner `scenery-worker`, surface `scenery:worker`, with `raf = snapshot.looping ? 1 : 0`. The worker reports `looping` only on loop start and stop transitions, so hidden-state ticking stays detectable. The main-thread fallback loop is not registered; it keeps its existing behavior.
+
+**Persistence `(3996)`:** Preset, archetype, visibility and pause changes are posted to the single worker. `terminate()` runs only on dispose (true unmount or shell teardown) and on the switch to main-thread fallback. GPU programs and buffers are released inside the worker on context loss and dispose through the core's existing `clearResources`/`packs.dispose` paths.
+
+**Verification:**
+- Local, from `agents-plugin-tool/` at `12c401be01`:
+  - `node frontend/build.mjs --install`: 78 bundles, 0 warnings, tree clean afterwards.
+  - `npm run --prefix frontend typecheck`: pass.
+  - `npm test --prefix frontend`: 4031 tests, 4028 pass, 0 fail, 3 skipped.
+  - `python3 scripts/generate-package-assets.py --check`: pass.
+  - `cb22182033` changed only browser `.cjs` fixtures and `jstestwait-baseline.tsv`, so this local evidence still covers the frontend.
+- Unit tests (Node doubles), new: `scenery-renderer.test.ts`, `scenery-worker-runtime.test.ts`, `scenery-worker-proxy.test.ts`, `scenery-worker-selector.test.ts` and `lib/offscreen-worker.test.ts`. `node --test src/scenery/*.test.ts src/lib/offscreen-worker.test.ts` shows 212/212 pass. `scenery-manager.test.cjs` shows 13/13 pass.
+- w5090:
+  - `go test ./internal/frontendcontract/...` passes after `cb22182033`, including `TestJSTestwaitRatchet`. Two retired `(top)` baseline rows were removed and none added.
+  - `go test -run 'Scenery|Gallery|Frontend' ./internal/wsdashboard`: pass.
+- Targeted browser runs (`-tags browser -run`), adapted under `(3989)`:
+  - `scenery-portal`: the shell and standalone scenarios each run in worker mode, then main mode. In worker mode the suite asserts one `transferControlToOffscreen`, zero page webgl2 contexts, zero main-thread scenery rAF, and lease raf=1 while live. Quiescence now also counts scheduler-mediated scenery frames and requires a non-empty lease entry. Synthetic context loss is main-only.
+  - `shader-pack`: `galleryPack` runs in worker mode; GL introspection and the GL-error sweep run under the main override.
+  - `gallery-launch` `sceneryAcceptance`: dark runs in both modes, light and reduced in worker mode, and unavailable-WebGL2 and context loss in main mode. Worker runs assert zero scenery rAF; main runs assert more than zero.
+  - `TestSceneryPortalBrowser`: PASS (both modes).
+  - `TestGalleryLaunchBrowser`: all scenery iterations, worker and main, pass. The suite still FAILS on two issues. First, fixture 503s on `/api/locks?history=0` and `/api/alerts/history`; these reproduce on base `5ead63cac3`. With them filtered in a diagnostic remote copy only (never committed), every scenery run passed. Second, the later unchanged gallery-dock check "no labels wrap ... at 680". It is unverified on base, because the base run hit an unrelated 30 s locator timeout first.
+  - `TestShaderPackBrowser`: the worker `galleryPack` step passes. The error sweep fails on the same 503s plus a companion THREE `KHR_parallel_shader_compile` warning; base `5ead63cac3` also fails this suite, at its slow-frames quarantine step.
+  - `TestWeatherBrowser`: FAILS on the same fixture 503s, identically on base `5ead63cac3`. The test file is untouched and runs on the main thread.
+
+**Review (lite):**
+- `code-review-lite`: 0 Critical, 2 Important, both fixed in `cb22182033` (jstestwait ratchet keys; rAF quiescence probe tightened to include scheduler-mediated frames).
+- `code-review-performance:medium`: clean, 4 Minor findings.
+
+**Open (Minor):**
+- The `gallery-scenery.mjs` bundle grows from 465 KB to 989 KB, because `worker-source:` inlines the worker without minification. Enabling `minify` in the shared `build.mjs` plugin would also change the companion worker bundle, so it is left for the sibling-track reconciliation.
+- `initStats` is cloned on each throttled snapshot.
+- `sceneryAttributes` is computed every frame before the dedupe.
+- No-op `presentation`/`pointer` posts are not suppressed.
+- `bundledWorkerSource` resolves two microtasks after module evaluation. This is safe for the manager, which waits `afterPaint`, but a direct `await import(); mount()` caller would take the main thread.
+- After a worker-crash fallback, a reseed made in worker mode is not replayed.
+- Worker-side `unsupported` fallback and OffscreenCanvas context loss are covered only by Node doubles, not Chromium.
+
+**Coordination:** `261213-feat-frontend-composite-accumulation-budget-gate` must re-check its composite fixture against worker mode, using the `scenery-worker` lease and the `__wsSceneryStats` mirror. Sibling T1 should adopt `lib/offscreen-worker.ts` rather than adding a second helper `(3998)`.

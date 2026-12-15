@@ -1,20 +1,36 @@
 // Real WebGL acceptance for the persistent shell portal. Counters are installed
 // in every document before scripts run; only Scenery's bound rAF is counted.
+// Every scenario runs twice: in the production worker mode (the canvas is
+// transferred to a DedicatedWorker, so page GL hooks see nothing and Scenery
+// must request zero main-thread frames) and with the test-only
+// __wsSceneryRenderMode='main' override, which keeps the GL introspection
+// (context counts, draw counts, synthetic context loss) on the main thread.
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const [base, standaloneBase] = process.argv.slice(2);
 const key = 'ws.gallery.scenery.v1';
-const probe = () => {
-  window.__sc = {contexts:0, ticks:0, draws:0, contextAt:0, paintAt:0, fallback:null};
+const probe = render => {
+  if (render === 'main') window.__wsSceneryRenderMode = 'main';
+  window.__sc = {contexts:0, transfers:0, ticks:0, scheduled:0, draws:0, contextAt:0, paintAt:0, fallback:null};
+  const launcherFallback = () => {
+    const frame = document.querySelector('iframe.sframe.on');
+    const launcher = (frame?.contentDocument || document).querySelector('.gal-plus[data-active]');
+    window.__sc.fallback = launcher && {background:getComputedStyle(launcher).backgroundColor,
+      width:launcher.getBoundingClientRect().width, portal:launcher.hasAttribute('data-scenery-portal')};
+  };
+  const transfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+  if (transfer) HTMLCanvasElement.prototype.transferControlToOffscreen = function(...args) {
+    if (this.classList.contains('gl-scenery-canvas')) {
+      window.__sc.transfers++; window.__sc.contextAt = performance.now(); launcherFallback();
+    }
+    return transfer.apply(this, args);
+  };
   const seen = new WeakSet(), get = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function(type, ...args) {
     const gl = get.call(this, type, ...args);
     if (type === 'webgl2' && this.classList.contains('gl-scenery-canvas') && gl && !seen.has(gl)) {
-      seen.add(gl); window.__sc.contexts++; window.__sc.contextAt = performance.now();
-      const frame = document.querySelector('iframe.sframe.on');
-      const launcher = (frame?.contentDocument || document).querySelector('.gal-plus[data-active]');
-      window.__sc.fallback = launcher && {background:getComputedStyle(launcher).backgroundColor,
-        width:launcher.getBoundingClientRect().width, portal:launcher.hasAttribute('data-scenery-portal')};
+      seen.add(gl); window.__sc.contexts++; window.__sc.contextAt = performance.now(); launcherFallback();
       for (const method of ['drawArrays','drawElements','drawArraysInstanced','drawElementsInstanced']) {
         const original = gl[method].bind(gl);
         gl[method] = (...values) => {window.__sc.draws++; return original(...values);};
@@ -24,9 +40,14 @@ const probe = () => {
   };
   const raf = window.requestAnimationFrame.bind(window);
   window.__nativeRaf = raf;
+  // A tick is a frame Scenery code requests itself (its immediate caller is the
+  // Scenery bundle). Coalesced layout-scheduler phases requested on Scenery's
+  // behalf (worker pointer forwarding) are counted apart as `scheduled`.
   window.requestAnimationFrame = cb => {
-    const scenery = /gallery-scenery[^/]*\.mjs/.test(new Error().stack || '');
-    return raf(t => {if (scenery) window.__sc.ticks++; cb(t);});
+    const stack = new Error().stack || '', module = /gallery-scenery[^/]*\.mjs/;
+    const scenery = module.test(stack.split('\n').slice(2).find(Boolean) || '');
+    const scheduled = !scenery && module.test(stack);
+    return raf(t => {if (scenery) window.__sc.ticks++; else if (scheduled) window.__sc.scheduled++; cb(t);});
   };
   new PerformanceObserver(list => {
     for (const entry of list.getEntries()) if (entry.name === 'first-contentful-paint') window.__sc.paintAt = entry.startTime;
@@ -46,14 +67,25 @@ const frames = tab => tab.evaluate(() => +document.querySelector('.gl-scenery-ca
 async function paint(tab) {
   await tab.evaluate(() => new Promise(resolve => window.__nativeRaf(() => window.__nativeRaf(() => setTimeout(resolve,0)))));
 }
+// The worker's activity lease mirrors its render loop (raf 1 while looping).
+const workerRaf = tab => tab.evaluate(() => (window.wsActivityLease?.snapshot().owners['scenery-worker']?.entries || []).map(e => e.raf));
 // Caller first establishes the suspended state. The 250ms observation covers
-// several 30Hz scheduling opportunities without introducing any test rAF.
-async function quiet(tab, label) {
-  const counts = () => tab.evaluate(() => ({ticks:window.__sc.ticks, draws:window.__sc.draws}));
+// several 30Hz scheduling opportunities without introducing any test rAF. In
+// worker mode the stopped loop's final snapshot arrives first, then the
+// mirrored frame count must hold still.
+async function quiet(tab, label, render) {
+  if (render === 'worker') await tab.waitForFunction(() => {
+    const entries = window.wsActivityLease?.snapshot().owners['scenery-worker']?.entries || [];
+    return entries.length > 0 && entries.every(e => e.raf === 0);
+  });
+  await paint(tab);
+  const counts = () => tab.evaluate(() => ({ticks:window.__sc.ticks, scheduled:window.__sc.scheduled,
+    draws:window.__sc.draws,
+    frames:+document.querySelector('.gl-scenery-canvas')?.__wsSceneryStats?.frames || 0}));
   const before = await counts();
   await tab.evaluate(() => new Promise(resolve => setTimeout(resolve,250)));
-  assert.deepEqual(await counts(), before, label+': zero Scenery callbacks and GPU submissions');
-  console.log('ok - '+label+' ticks=0 draws=0');
+  assert.deepEqual(await counts(), before, label+' ('+render+'): zero Scenery callbacks, scheduled phases, GPU submissions and frames');
+  console.log('ok - '+label+' ('+render+') ticks=0 scheduled=0 draws=0 frames held');
 }
 async function live(tab) {
   await tab.waitForFunction(() => window.WsSceneryManager?.getDiagnostics().active);
@@ -73,11 +105,25 @@ async function fallback(page, selector='#bgal .gal-plus') {
       getComputedStyle(dock).visibility === 'visible' && el.getBoundingClientRect().width > 0;
   }), selector+': static background and glass dock remain in the session');
 }
-(async () => {
-  const browser = await chromium.launch({headless:true, args:['--enable-unsafe-swiftshader']});
+// Worker mode positively proves the transfer and that no main-thread Scenery
+// frame or WebGL context exists; forced main mode keeps the GL counters.
+async function rendererMode(tab, render, label) {
+  const sc = await tab.evaluate(() => window.__sc);
+  if (render === 'main') {
+    assert.equal(sc.contexts,1,label+': one main-thread Scenery context');
+    assert.equal(sc.transfers,0,label+': forced main thread keeps the canvas');
+    assert.ok(sc.ticks>0 && sc.draws>0,label+': active Scenery produces instrumented callbacks and GPU draws');
+  } else {
+    assert.equal(sc.transfers,1,label+': the Scenery canvas was transferred to the worker');
+    assert.equal(sc.contexts,0,label+': no main-thread Scenery WebGL context');
+    assert.equal(sc.ticks,0,label+': worker Scenery requests zero main-thread frames');
+    console.log('ok - '+label+' (worker): transfers=1 contexts=0 ticks=0 layout-scheduler phases='+sc.scheduled);
+  }
+}
+async function shellRun(browser, render) {
+  const context = await browser.newContext({viewport:{width:1600,height:1000}, reducedMotion:'no-preference'});
   try {
-    const context = await browser.newContext({viewport:{width:1600,height:1000}, reducedMotion:'no-preference'});
-    await context.addInitScript(probe);
+    await context.addInitScript(probe, render);
     // Hold only module delivery: destination content must paint with its static
     // background before asynchronous renderer initialization can begin.
     let release, requested;
@@ -85,7 +131,7 @@ async function fallback(page, selector='#bgal .gal-plus') {
     const moduleGate = new Promise(resolve => {release = resolve;});
     await context.route(/gallery-scenery-.*\.mjs/, async route => {requested(); await moduleGate; await route.continue();});
     const tab = await context.newPage(), errors = [], documents = [];
-    tab.setDefaultTimeout(15000);
+    applyDefaultTimeouts(tab);
     tab.on('pageerror', e => {errors.push(e.message); console.log('pageerror',e.message,e.stack);});
     tab.on('framenavigated', f => {if (f !== tab.mainFrame() && /\/s\/(?:livesession|livepeer|boardsession)/.test(f.url())) documents.push(f.url());});
     await tab.goto(base+'/s/livesession');
@@ -94,11 +140,13 @@ async function fallback(page, selector='#bgal .gal-plus') {
     await showLauncher(page); await requestedModule; await paint(tab);
     await fallback(page);
     assert.equal(await tab.evaluate(() => window.__sc.contexts),0,'cold fallback paints before WebGL acquisition');
+    assert.equal(await tab.evaluate(() => window.__sc.transfers),0,'cold fallback paints before the worker transfer');
     assert.ok((await page.locator('#bgal .gal-plus').screenshot()).length>1000,'painted static launcher while module is pending');
     release(); await live(tab);
     const cold = await diag(tab), timing = await tab.evaluate(() => window.__sc);
     assert.equal(cold.contextCreations,1); assert.equal(cold.mountCount,1);
-    assert.ok(timing.ticks>0 && timing.draws>0,'active Scenery produces instrumented callbacks and GPU draws');
+    await rendererMode(tab, render, 'cold mount');
+    if (render === 'worker') assert.ok((await workerRaf(tab)).includes(1),'worker activity lease reports its live render loop');
     assert.ok(timing.paintAt>0 && timing.paintAt<timing.contextAt,'first contentful paint precedes cold mount');
     assert.ok(timing.fallback.width>0 && !timing.fallback.portal && timing.fallback.background!=='rgba(0, 0, 0, 0)');
     assert.ok(cold.initStats.stages.length>5); assert.ok(cold.initStats.taskCount>5);
@@ -107,7 +155,7 @@ async function fallback(page, selector='#bgal .gal-plus') {
     const crumbs = await tab.evaluate(() => WsJank.getCrumbs().filter(c => c.kind==='scenery'));
     assert.ok(crumbs.length>1,'WsJank contains named cold-mount stages');
     console.log('cold initStats '+JSON.stringify({parallelCompile:cold.initStats.parallelCompile,maxTaskMs:cold.initStats.maxTaskMs,taskCount:cold.initStats.taskCount,slowest:cold.initStats.stages.toSorted((a,b)=>b.ms-a.ms).slice(0,5)}));
-    console.log('ok - destination first paint and fallback precede asynchronous mount; jank stages='+crumbs.length);
+    console.log('ok - destination first paint and fallback precede asynchronous mount ('+render+'); jank stages='+crumbs.length);
 
     const portal = tab.locator('#ws-scenery-portal'), canvas = portal.locator('canvas');
     const node = await canvas.elementHandle();
@@ -136,23 +184,23 @@ async function fallback(page, selector='#bgal .gal-plus') {
 
     for (let i=0;i<3;i++) {
       await portal.locator('.gl-scenery-toggle').click(); await portal.waitFor({state:'hidden'});
-      await quiet(tab,'OFF cycle '+i);
+      await quiet(tab,'OFF cycle '+i,render);
       await page.locator('#bgal .gl-scenery-toggle').click(); await live(tab);
     }
     await page.locator('#bgal .gal-dot.main').click(); await portal.waitFor({state:'hidden'});
-    await quiet(tab,'away from gallery');
+    await quiet(tab,'away from gallery',render);
     await showLauncher(page); await live(tab);
     await tab.evaluate(() => {
       Object.defineProperty(document,'hidden',{configurable:true,value:true});
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    assert.equal((await diag(tab)).active,false); await quiet(tab,'document hidden');
+    assert.equal((await diag(tab)).active,false); await quiet(tab,'document hidden',render);
     await tab.evaluate(() => {
       Object.defineProperty(document,'hidden',{configurable:true,value:false});
       document.dispatchEvent(new Event('visibilitychange'));
     }); await live(tab);
     await tab.evaluate(() => WsSceneryManager.beginSwap()); await portal.waitFor({state:'hidden'});
-    await quiet(tab,'swap hold');
+    await quiet(tab,'swap hold',render);
     await tab.evaluate(() => {
       const s=WsShellState().on;
       s.el.contentWindow.postMessage({wsShell:'sync'},location.origin);
@@ -182,7 +230,7 @@ async function fallback(page, selector='#bgal .gal-plus') {
         if (kind==='dialog') el.showModal();
       },kind);
       await portal.waitFor({state:'hidden'}); await paint(tab);
-      await fallback(page); await quiet(tab,kind+' yield');
+      await fallback(page); await quiet(tab,kind+' yield',render);
       if (kind==='popover') await page.locator('.lmenu.gal-card-menu').press('Escape');
       await page.evaluate(() => {
         document.querySelector('#portal-overlay-fixture')?.remove();
@@ -191,15 +239,19 @@ async function fallback(page, selector='#bgal .gal-plus') {
       await live(tab);
     }
 
-    await canvas.evaluate(el => el.dispatchEvent(new Event('webglcontextlost',{cancelable:true})));
-    await portal.waitFor({state:'hidden'}); await paint(tab);
-    assert.equal(await page.evaluate(key => localStorage.getItem(key),key),'1');
-    assert.equal((await diag(tab)).failed,false,'genuine loss does not invoke fallback failure');
-    assert.equal((await diag(tab)).contextLost,true);
-    await fallback(page); await quiet(tab,'context lost');
-    await canvas.evaluate(el => el.dispatchEvent(new Event('webglcontextrestored')));
-    await live(tab);
-    assert.equal((await diag(tab)).contextLost,false);
+    // Synthetic loss events reach only a main-thread context's canvas listeners;
+    // a transferred canvas's context lives in the worker.
+    if (render === 'main') {
+      await canvas.evaluate(el => el.dispatchEvent(new Event('webglcontextlost',{cancelable:true})));
+      await portal.waitFor({state:'hidden'}); await paint(tab);
+      assert.equal(await page.evaluate(key => localStorage.getItem(key),key),'1');
+      assert.equal((await diag(tab)).failed,false,'genuine loss does not invoke fallback failure');
+      assert.equal((await diag(tab)).contextLost,true);
+      await fallback(page); await quiet(tab,'context lost',render);
+      await canvas.evaluate(el => el.dispatchEvent(new Event('webglcontextrestored')));
+      await live(tab);
+      assert.equal((await diag(tab)).contextLost,false);
+    }
 
     // A held real fragment response makes swap suspension observable.
     await page.evaluate(() => {window.__documentIdentity='warm-document';});
@@ -212,7 +264,7 @@ async function fallback(page, selector='#bgal .gal-plus') {
     },id);
     await tab.waitForFunction(() => WsShellState().on.ready && WsShellState().on.el.contentWindow.wsCanSwapSession());
     await navigate('livepeer'); await gotFragment;
-    await portal.waitFor({state:'hidden'}); await quiet(tab,'pending session swap');
+    await portal.waitFor({state:'hidden'}); await quiet(tab,'pending session swap',render);
     releaseFragment();
     await page.waitForFunction(() => document.documentElement.dataset.rid==='livepeer');
     await showLauncher(page); await live(tab);
@@ -222,6 +274,7 @@ async function fallback(page, selector='#bgal .gal-plus') {
     await showLauncher(page); await live(tab);
     assert.equal(await page.evaluate(() => window.__documentIdentity),'warm-document','B to A is warm');
     assert.equal(await page.evaluate(() => window.__sc.contexts),0,'warm session documents never acquire Scenery WebGL');
+    assert.equal(await page.evaluate(() => window.__sc.transfers),0,'warm session documents never transfer a Scenery canvas');
     // Force the existing full iframe navigation fallback through a 409 response.
     await context.route(/\/s\/boardsession\/fragment/, route => route.fulfill({status:409,json:{error:'frameKind'}}));
     await navigate('boardsession');
@@ -232,12 +285,13 @@ async function fallback(page, selector='#bgal .gal-plus') {
     page=await frameOf(tab); await showLauncher(page); await live(tab);
     assert.equal(await page.evaluate(() => window.__documentIdentity),undefined,'fallback created a fresh frame document');
     assert.equal(await page.evaluate(() => window.__sc.contexts),0);
+    assert.equal(await page.evaluate(() => window.__sc.transfers),0);
     assert.ok(documents.length>=2,'frame navigation fallback was observed');
     assert.equal(await canvas.evaluate((el,old) => el===old,node),true,'shell retains exact canvas through iframe navigation');
-    assert.equal(await tab.evaluate(() => window.__sc.contexts),1);
+    await rendererMode(tab, render, 'warm A/B/A and 409 navigation');
     assert.equal((await diag(tab)).contextCreations,1);
     assert.equal((await diag(tab)).mountCount,1);
-    console.log('ok - warm A/B/A and 409 iframe navigation reuse one shell context, zero frame contexts');
+    console.log('ok - warm A/B/A and 409 iframe navigation reuse one shell context, zero frame contexts ('+render+')');
 
     // Real portal controls forward to the active boardsession, including input,
     // validation, target selection and the launcher's own failure toast.
@@ -247,7 +301,7 @@ async function fallback(page, selector='#bgal .gal-plus') {
     await portal.locator('[data-tool="term"]').click();
     await portal.waitFor({state:'hidden'}); await paint(tab); await fallback(page);
     assert.ok(await page.locator('#wstoasts').textContent(),'launcher failure produces a visible session toast');
-    await quiet(tab,'launcher failure toast');
+    await quiet(tab,'launcher failure toast',render);
     assert.ok(requests.includes('/s/boardsession/terminals'),'terminal action reaches active session');
     assert.ok(!requests.includes('/s/livesession/terminals'),'no stale session action');
     await page.locator('#wstoasts').evaluate(el => el.replaceChildren()); await live(tab);
@@ -267,37 +321,49 @@ async function fallback(page, selector='#bgal .gal-plus') {
     await files.waitFor(); await files.fill('/portal-missing-fixture'); await files.press('Escape');
     await page.waitForFunction(() => document.querySelector('#bgal .gl-files-form').hidden);
     await portal.locator('[data-tool="files"]').click(); await files.fill('/portal-missing-fixture');
-    const filesPost=tab.waitForRequest(r => r.method()==='POST' && new URL(r.url()).pathname==='/api/gallery/global-panels');
+    const filesPost=tab.waitForResponse(r => r.request().method()==='POST' && new URL(r.url()).pathname==='/api/gallery/global-panels');
     await portal.locator('.gl-files-form .gl-go').click();
-    const filesPayload=(await filesPost).postDataJSON();
+    const filesPayload=(await filesPost).request().postDataJSON();
     assert.equal(filesPayload.kind,'explorer');
     assert.equal(filesPayload.data.root,'/portal-missing-fixture','Files form forwards its value through the active session');
+    await page.waitForFunction(() => !document.querySelector('#bgal .gl-files-form .gl-go')?.disabled);
     await page.locator('#wstoasts').evaluate(el => el.replaceChildren()); await showLauncher(page);
-    console.log('ok - portal geometry, glass, reseed, toggle, active-session cards, Web/Files inline controls');
+    await rendererMode(tab, render, 'portal controls');
+    console.log('ok - portal geometry, glass, reseed, toggle, active-session cards, Web/Files inline controls ('+render+')');
     assert.deepEqual(errors,[]);
-    await context.close();
-
-    // The Go fixture renders a genuine Frame:false session at this origin.
-    // With no parent shell, the launcher uses its local persistent manager.
-    const localContext=await browser.newContext({viewport:{width:1600,height:1000},reducedMotion:'no-preference'});
-    await localContext.addInitScript(probe);
-    const local=await localContext.newPage(); local.setDefaultTimeout(15000);
+  } finally {await context.close();}
+}
+async function standaloneRun(browser, render) {
+  // The Go fixture renders a genuine Frame:false session at this origin.
+  // With no parent shell, the launcher uses its local persistent manager.
+  const localContext=await browser.newContext({viewport:{width:1600,height:1000},reducedMotion:'no-preference'});
+  try {
+    await localContext.addInitScript(probe, render);
+    const local=await localContext.newPage(); applyDefaultTimeouts(local);
     await local.goto(standaloneBase+'/s/livesession');
     assert.equal(await local.locator('html[data-frame], html[data-shell]').count(),0);
     await showLauncher(local);
     await local.waitForFunction(() => (+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames || 0) >= 3);
     assert.equal(await local.locator('#ws-scenery-portal').count(),0);
     const localCanvas=await local.locator('#bgal .gal-plus canvas').elementHandle();
-    assert.ok(await local.evaluate(() => window.__sc.ticks>0 && window.__sc.draws>0));
+    await rendererMode(local, render, 'standalone');
     for(let i=0;i<2;i++) {
       await local.locator('#bgal .gl-scenery-toggle').click(); await paint(local);
-      await quiet(local,'standalone OFF '+i);
+      await quiet(local,'standalone OFF '+i,render);
       await local.locator('#bgal .gl-scenery-toggle').click();
       await local.waitForFunction(() => !document.querySelector('#bgal .gl-scenery-bg').hidden);
     }
     assert.equal(await local.locator('#bgal .gal-plus canvas').evaluate((el,old)=>el===old,localCanvas),true);
-    assert.equal(await local.evaluate(() => window.__sc.contexts),1);
-    await localContext.close();
-    console.log('ok - standalone local renderer retains one context across OFF/ON and is frame-free OFF');
+    await rendererMode(local, render, 'standalone OFF/ON');
+    console.log('ok - standalone local renderer retains one context across OFF/ON and is frame-free OFF ('+render+')');
+  } finally {await localContext.close();}
+}
+(async () => {
+  const browser = await chromium.launch({headless:true, args:['--enable-unsafe-swiftshader']});
+  try {
+    for (const render of ['worker','main']) {
+      await shellRun(browser, render);
+      await standaloneRun(browser, render);
+    }
   } finally {await browser.close();}
 })().catch(e => {console.error(e);process.exitCode=1;});
