@@ -406,37 +406,11 @@
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
       "registered_at": "2026-12-14T10:47:36Z"
     },
-    "261214-feat-agy-acp-single-process-multiplexer": {
-      "registered_at": "2026-12-14T13:15:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T14:36:05Z",
-        "impl": {
-          "branch": "impl/develop/shout-smoky-banjo"
-        }
-      }
-    },
     "261214-feat-codex-app-server-multiplexer": {
       "registered_at": "2026-12-14T14:37:17Z"
     },
     "261214-feat-pi-sdk-wsholdergo-shard-host-and-pirpc-cutover": {
       "registered_at": "2026-12-14T13:17:37Z"
-    },
-    "261214-feat-rationale-query-compact-high-signal-output": {
-      "registered_at": "2026-12-14T14:42:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T21:59:56Z",
-        "impl": {
-          "branch": "impl/develop/sandy-mauve-whole"
-        }
-      }
     },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
       "registered_at": "2026-12-14T13:43:47Z",
@@ -522,19 +496,6 @@
     },
     "261215-feat-electron-perfetto-trace-capture-toggle": {
       "registered_at": "2026-12-15T11:42:53Z"
-    },
-    "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
-      "registered_at": "2026-12-15T06:20:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T14:06:29Z",
-        "impl": {
-          "branch": "impl/develop/lens-unzip-fame"
-        }
-      }
     },
     "261215-feat-review-scope-envelope-rebalance-and-integration-sweep": {
       "registered_at": "2026-12-15T13:15:32Z"
