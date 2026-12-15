@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bb2eb3def1ea85d9
 sage-review-completeness-reviewed: bb2eb3def1ea85d9
+completed: 2026-12-15
 ---
 
 # AGY ACP Single-Process Multiplexing Shard Pool (wsholdergo Transparent Virtual-Stdio)
@@ -174,6 +175,15 @@ To capture the latency, memory, and token-contention wins with minimal regressio
   - `agy.acp_multiplexer=false` (default) preserves 1:1 `--process-per-session` verbatim; leads and `FrameTrace` bypass shards even when enabled.
   - Config/settings parity tests (`config_manifest_parity_test.go`, `dashboard_settings_ui_catalog_test.go`, `settings_description_digest_test.go`, `wsi18n` table tests) and static guards (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestCommonCodeHasNoHarnessNameBranch`, `TestACPCoreHasNoHarnessIdentifiers`).
 
+### Result (274ad22d6c) - 2026-12-15
+
+- Implemented through e675e69d66 on `impl/develop/shout-smoky-banjo`. Workers and subagents can share an ACP process when `agy.acp_multiplexer` is enabled. Dedicated launch remains the default. This phase kept hosted leads on their existing path. The Settings catalog, 11 languages, description digest, and portable adapter transfer inventory include the new flag.
+- Reused the holder's 32-hex identity for the instance suffix and locks in `holders-go/shards/`. A per-boot pool separates account slots and launch profiles, fences credential generations, and retries only known pre-admission refusals. Shard holders default to eight concurrent children and 64 lifetime reservations. Draining retires the shared host when its last child exits. Shared PIDs count once, and complete census absence settles an exited virtual session independently of its siblings. The process log cutoff stays off for actual `gs-` holders while normal model waits continue.
+- **Live gate passed.** On AGY 1.5.30 two simultaneous sessions used the literal MCP name `ws` with separate temporary working directories, HTTP endpoints and synthetic Bearers. Each identify call returned its own result and both permission requests included the correct session ID. Enabled `TestMuxLiveIsolation` passed under `-race` with the sibling usable after stdin EOF. Kept the canonical name. No rewrite or reserved suffix was necessary.
+- Correctness review found no Critical or Important defects. Both Important performance findings were repaired. Cold starts use per-instance locks and one authenticated record. Exit and shutdown probe only the matching record and shutdown shares results across children. Minor observations remain about profile normalization of alternate environments or bare executables, partial input counts on multi-line errors, and line parsing or buffer reuse.
+- Verification passed for the holder, hub and adapter packages under `-race`, `wsagent` under `-short -race`, and focused CLI, Settings, transfer, digest, shared-PID, neutrality and wait guards. Host and Windows-target vet, package generation and `--check`, localization, TypeScript and 19 Settings tests passed. The final checks emitted zero warnings.
+- The initial run caught test-goroutine violations and a token-revocation timing assumption, repaired in e675e69d66. Two unrelated Git and Python subprocess crashes passed in isolation. The base pins `record.go:530` in `TestPooledSummaryActionIODelta` while the actual write is at line 532. Used only the existing `pooled_compaction_test.go` from develop commit a3189babcd via Go's test overlay for wsagent verification. No unrelated test files changed.
+
 ### Phase 2: Lead `WS_HOSTED_SESSION_*` Non-Usage Verification Gate and Hosted AGY Lead Sharding Extension
 
 *Depends on Phase 1's landed `### Result`.*
@@ -194,3 +204,22 @@ To capture the latency, memory, and token-contention wins with minimal regressio
   - Sharded hosted leads return `agyStallUnknown` for `agyStallLog` while keeping model-wait timeout active.
   - `AuthRefresh` on a hosted lead triggers graceful shard `Drain` (`reattach_only`) + fresh shard spawn for the refreshed slot without disturbing leads on other account slots.
   - Full `go test -race` across `./internal/wsholdergo/...`, `./internal/holderhub/...`, `./internal/wsagent/...`, and `./internal/mcp/...`, plus `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestCommonCodeHasNoHarnessNameBranch`, and `TestACPCoreHasNoHarnessIdentifiers`.
+
+### Result (bebb79ff44) - 2026-12-15
+
+- **Hosted lead gate passed before admission changed.** The AGY 1.5.30 arm64 binary contained none of the three hosted-session environment names. The storage and process-per-session flags were visible as controls. Under `-race`, `TestMuxLiveHostedLeads` and `TestMuxLiveIsolation` passed. Two concurrent sessions on one PID each reached only their own authenticated `/mcp` endpoint, returned the correct random identify value and ran `sh ./check.sh` in separate working directories. Each shell wrote its own proof file with no hosted variables in its environment.
+- AGY sometimes reported `ws_<8 lowercase hex>` in permission metadata despite both sessions registering `ws`. The live test permits this precise alias only for the synthetic identify call with empty arguments. Production keeps the literal server name and the existing per-session MCP authentication path.
+- Through cee6453f56, fresh hosted leads use the opt-in shard pool with the credential generation sampled at launch. Shared hosts drop hosted-session variables and `PWD` before profile hashing and spawn. Windows profile keys ignore case. Frame tracing, HTTP/2 capture or debug, and custom lead environments keep dedicated processes. Shared-log cutoffs stay disabled for shard holders and the normal model timeout remains active.
+- An eligible login-failure restart drains the affected slot even when the restart was queued and no sign-in advanced its generation. Cancel leaves the shard intact. Tests cover all four refresh modes, sibling-slot isolation, default and traced launches, and separate lead identities. A test now waits for the event loop to finish processing the restart before checking its state.
+- Correctness and performance reviews found no Critical or Important issues. Minor coverage gaps remain for a standalone held-lead hot-restart test and an explicit identify-approval assertion. The live test checks the authenticated call and its exact response.
+- Full race runs passed for `wsholdergo`, `holderhub` and `acpshard`. The full `wsagent` race suite passed with `GOMAXPROCS=2 -parallel=2` and the same upstream test-only overlay documented in Phase 1. Initial Git subprocess crashes and a dashboard callback lock assertion did not recur. Focused tests ran without the overlay. The wait, Windows, callback and harness-neutrality guards, host and Windows vet, and asset check passed.
+- The first full MCP race run failed in `TestGitattributesPattern` (Git crashed) and `TestWatermarkLandedMergeHandoffMatrix` (missing checkpoint). The reduced-parallelism retry reached the 40-minute package timeout four seconds into test 2744 of 2833 with no preceding failure. A separate race run passed all 168 selected tests, including both failures, the final 90 tests, parallel-test files and the affected Settings checks. `mcp/toolgen` passed. No single unfiltered MCP run passed. No data races were reported. Final checks emitted zero warnings. Two earlier runs each logged 33 compaction fixture warnings and zero compiler warnings.
+
+#### Edition (034a5f65c9) - 2026-12-15
+
+- **Upstream sync:** `c5e47c5086` (`origin/develop @ 44023a4f18`, 0 conflicts, 25 overlaps verified preserving Target #1/#2/#5 and Sweeps 15/19/20).
+- **Final repair commits (`81856a30c8..034a5f65c9`):** decision `(4319)` + Target #1 shard tests (`81856a30c8`, `6b56164466`, `15ede492ee`), Perf I2 lost-Ack reconnect reconciliation (`49495a5f9b`), Lite I1 Windows cold/warm publisher coordination + Lite I2/M2 tests (`ca8ebf19f9`, `0069e0d25b`), Perf I1 unpublished shard lock cleanup (`034a5f65c9`).
+- **Downgrade disclosure (Lite M1):** Older daemons skip AGY ACP shards and cannot rejoin or stop `gs-` shard children; active orphan shards can outlast idle grace indefinitely, so drain opted-in AGY sessions before downgrading to an older daemon.
+- **Verification:** 101/101 targeted `-race` PASS (`acpshard`, `wsholdergo`, `holderhub`, `wsagent`, `cmd/ws-mcp`, `wstestutil` incl. `TestTestwaitRatchet` 0 new baseline rows & `TestWindowsTestStaticGuards`), `generate-package-assets.py --check`, `go build ./...`, native & `GOOS=windows go vet ./...`, 5 Windows test cross-builds (`GOOS=windows go test -c`).
+- **Independent sign-off:** `agy.large` `code-review-lite` (`53f6acd3-01-findings.md`) CLEAN (0C/0I/0M).
+- **Deferred non-blocking follow-ups:** Lite I3 (3-process manually collided `--instance-id` lock unlink race), Perf M1/M4/M5.

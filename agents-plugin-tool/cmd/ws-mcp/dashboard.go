@@ -1044,7 +1044,12 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 		OnExit:       onExit,
 		AuditChannel: true,
 	})
-	opts.PrepareLaunch = dashboardHolderLaunch(dir, logw, opts)
+	if opts.PrepareLaunch == nil {
+		opts.PrepareLaunch = dashboardHolderLaunch(dir, logw, opts)
+		if opts.PrepareShardLaunch == nil {
+			opts.PrepareShardLaunch = dashboardShardLaunch(opts.PrepareLaunch)
+		}
+	}
 	coreManager, err := wsholdergo.NewManager(opts)
 	if err != nil {
 		panic(err)

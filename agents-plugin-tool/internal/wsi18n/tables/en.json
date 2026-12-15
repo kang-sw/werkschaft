@@ -4466,6 +4466,8 @@
   "js.settings.key.agent.worker_supervisor_cooldown_minutes.label": "Supervisor cooldown",
   "js.settings.key.agents.tier.description": "Map each capability tier to a backend, model and reasoning effort for the selected harness.",
   "js.settings.key.agents.tier.label": "Capability tier matrix",
+  "js.settings.key.agy.acp_multiplexer.description": "Hosted agy sessions: share one agy acp process across eligible sessions on the same account slot instead of launching a dedicated process per session. Sessions with HTTP/2 frame trace or incompatible custom per-session environment variables bypass sharing onto a dedicated process, and the short silence log cutoff (agy.stall_log_check) is disabled on shared sessions. Read at process launch.",
+  "js.settings.key.agy.acp_multiplexer.label": "ACP process multiplexer",
   "js.settings.key.agy.avoid_agy_subagent.description": "Hosted agy leads: include guidance to prefer an external harness tier in ws/agent.spawn when agy.prefer_native_subagent is disabled.",
   "js.settings.key.agy.avoid_agy_subagent.label": "Steer away from agy spawns",
   "js.settings.key.agy.http2_frame_trace.description": "Hosted agy leads: start agy with an HTTP/2 frame trace and keep a filtered frame summary in the session directory (best-effort, diagnostic).",

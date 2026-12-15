@@ -59,6 +59,7 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	h.mu.Unlock()
 	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
 	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")
+	h.scanManager(ctx, h.shardDiscovery, nil, "shard")
 }
 
 // scanManager censuses one holder kind across its current namespace and the
@@ -107,6 +108,27 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 	h.mu.Lock()
 	h.incomplete = h.incomplete || err != nil
 	h.mu.Unlock()
+	if kind == "shard" {
+		var foreign []string
+		for _, d := range records {
+			if !d.Authenticated && d.Dead {
+				continue
+			}
+			if d.Record.ID != "" && !h.ownsShard(d.Record.ID) {
+				foreign = append(foreign, d.Record.ID)
+			}
+		}
+		if len(foreign) > 0 {
+			h.mu.Lock()
+			if h.drainOnly == nil {
+				h.drainOnly = map[string]bool{}
+			}
+			for _, id := range foreign {
+				h.drainOnly[id] = true
+			}
+			h.mu.Unlock()
+		}
+	}
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
@@ -173,6 +195,19 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				g = h.adopt(d.Record, c)
 			}
 			h.census(ctx, g, c)
+			h.mu.Lock()
+			drainShard := !h.closed && !h.stopping && g.record.Kind == "shard" && g.err == nil && h.drainOnly[g.record.ID]
+			h.mu.Unlock()
+			if drainShard {
+				if err := c.Drain(ctx); err != nil {
+					var wire *core.Error
+					if (!errors.As(err, &wire) || wire.Code != "unsupported_feature") && c.Err() == nil {
+						h.mu.Lock()
+						h.incomplete = true
+						h.mu.Unlock()
+					}
+				}
+			}
 		}()
 	}
 	wg.Wait()
@@ -224,7 +259,17 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			return
 		}
 		for _, st := range inv.Children {
-			if st.State == "reserved" || st.Acked {
+			if st.State == "reserved" {
+				continue
+			}
+			if st.Acked {
+				h.mu.Lock()
+				if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen &&
+					(only == nil || e.role == *only) && (g.record.Kind == "shard" || e.needsReattach) {
+					e.status.Acked = true
+					h.retireEntryLocked(e)
+				}
+				h.mu.Unlock()
 				continue
 			}
 			h.mu.Lock()
@@ -437,7 +482,7 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 		h.dispatchEvent(g, c, ev)
 	}
 	h.mu.Lock()
-	if h.closed || g.clients[role] != c {
+	if h.closed || h.generations[g.record.ID] != g || g.clients[role] != c {
 		h.mu.Unlock()
 		return
 	}
@@ -493,15 +538,8 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 				h.Scan()
 			}
 			h.mu.Lock()
-			connected := g.clients[role] != nil && g.clients[role].Err() == nil
+			connected := h.roleConnectedLocked(g, role)
 			closed := h.closed || h.generations[g.record.ID] != g
-			for _, e := range h.entries {
-				// A displaced entry belongs to the reclaim loop: a foreign-owned
-				// child must not keep this loop scanning every second.
-				if e.generation == g && e.role == role && e.status.State != "reserved" && e.needsReattach && !e.displaced {
-					connected = false
-				}
-			}
 			h.mu.Unlock()
 			if closed || connected {
 				return
@@ -510,6 +548,22 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 		}
 	}()
 }
+
+// roleConnectedLocked reports whether role recovery has no pending attachments.
+// The caller holds Hub.mu.
+func (h *Hub) roleConnectedLocked(g *generation, role connectionRole) bool {
+	if g.clients[role] == nil || g.clients[role].Err() != nil {
+		return false
+	}
+	for _, e := range h.entries {
+		// Displaced entries belong to the reclaim loop.
+		if e.generation == g && e.role == role && e.status.State != "reserved" && e.needsReattach && !e.displaced {
+			return false
+		}
+	}
+	return true
+}
+
 func translate(ev core.Event) wsholder.Event {
 	v := wsholder.Event{Event: ev.Op, PayloadPID: ev.PayloadPID, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
 		At: ev.At, Anchor: ev.Anchor, Index: ev.Index, Next: ev.Next, Through: ev.Through, Sent: ev.Sent, Dropped: ev.Dropped, Final: ev.Final, LostBefore: ev.LostBefore}
@@ -544,7 +598,19 @@ func (h *Hub) deliver(id string, e *entry) {
 		case <-h.done:
 			return
 		case <-e.done:
-			return
+			if e.generation == nil || e.generation.record.Kind != "shard" {
+				return
+			}
+			for {
+				select {
+				case <-h.done:
+					return
+				case d := <-e.queue:
+					h.deliverOne(id, e, d, &auditEpoch)
+				default:
+					return
+				}
+			}
 		case d := <-e.queue:
 			h.deliverOne(id, e, d, &auditEpoch)
 			h.resync(e)
@@ -559,7 +625,7 @@ func (h *Hub) deliver(id string, e *entry) {
 func (h *Hub) resync(e *entry) {
 	h.mu.Lock()
 	c := e.overflowClient
-	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.clientLocked() != c || c.Err() != nil {
+	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.clientLocked() != c || c.Err() != nil || h.entries[e.id] != e {
 		h.mu.Unlock()
 		return
 	}
@@ -749,6 +815,24 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		_ = h.persistExit(e)
 	}
 }
+
+type onExitPersistError struct{ err error }
+
+func (e onExitPersistError) Error() string { return e.err.Error() }
+func (e onExitPersistError) Unwrap() error { return e.err }
+
+func fallbackShardStartedAt(genStartedAt, stoppedAt string) string {
+	for _, candidate := range []string{genStartedAt, stoppedAt} {
+		if candidate == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, candidate); err == nil && !t.IsZero() {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func (h *Hub) persistExit(e *entry) error {
 	e.persistMu.Lock()
 	defer e.persistMu.Unlock()
@@ -775,19 +859,33 @@ func (h *Hub) persistExit(e *entry) error {
 		return wsholder.ErrDetached
 	}
 	if st.StartedAt == "" {
-		ctx, cancel := h.callContext()
-		current, err := c.Status(ctx, e.raw)
-		cancel()
-		if err != nil {
-			return err
+		var current core.Status
+		var err error
+		if c.Err() == nil {
+			ctx, cancel := h.callContext()
+			current, err = c.Status(ctx, e.raw)
+			cancel()
+		} else {
+			err = c.Err()
 		}
-		h.mu.Lock()
-		e.updateStatusLocked(current)
-		st = e.status
-		h.mu.Unlock()
+		if err == nil {
+			h.mu.Lock()
+			e.updateStatusLocked(current)
+			st = e.status
+			h.mu.Unlock()
+		} else if e.generation.record.Kind != "shard" || c.Err() == nil {
+			return err
+		} else {
+			st.StartedAt = fallbackShardStartedAt(e.generation.record.StartedAt, exit.StoppedAt)
+		}
 	}
-	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
-	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
+	var startedAt float64
+	if st.StartedAt != "" {
+		if started, parseErr := time.Parse(time.RFC3339Nano, st.StartedAt); parseErr == nil && !started.IsZero() {
+			startedAt = float64(started.UnixNano()) / float64(time.Second)
+		}
+	}
+	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: startedAt}
 	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt, Detail: exit.Detail}
 	if exit.Signal != "" && durable.Signal == nil {
 		durable.Reason = exit.Signal
@@ -795,10 +893,16 @@ func (h *Hub) persistExit(e *entry) error {
 	var err error
 	if e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
 		err = h.opts.OnExit(desc, durable)
+		if err != nil && e.generation.record.Kind == "shard" {
+			err = onExitPersistError{err: err}
+		}
 	}
 	if err == nil {
 		ctx, cancel := h.callContext()
 		err = c.Ack(ctx, e.raw)
+		if err != nil && e.generation.record.Kind == "shard" && c.Err() != nil && h.shardRetiredOnDisk(ctx, e.generation.record) {
+			err = nil
+		}
 		cancel()
 	}
 	h.mu.Lock()

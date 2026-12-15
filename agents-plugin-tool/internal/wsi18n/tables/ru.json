@@ -4466,6 +4466,8 @@
   "js.settings.key.agent.worker_supervisor_cooldown_minutes.label": "Пауза надзора",
   "js.settings.key.agents.tier.description": "Связывает каждый уровень с бэкендом, моделью и усилием рассуждения в выбранной среде.",
   "js.settings.key.agents.tier.label": "Матрица уровней возможностей",
+  "js.settings.key.agy.acp_multiplexer.description": "Размещённые сеансы agy: использовать один общий процесс agy acp для подходящих сеансов в одном слоте учётной записи вместо запуска отдельного процесса на каждый сеанс. Сеансы с трассировкой кадров HTTP/2 или несовместимыми пользовательскими переменными среды для сеанса обходят совместное использование и запускают отдельный процесс, а короткое прерывание по тишине, подтверждаемое журналом (agy.stall_log_check), в общих сеансах отключается. Читается при запуске процесса.",
+  "js.settings.key.agy.acp_multiplexer.label": "Мультиплексор процессов ACP",
   "js.settings.key.agy.avoid_agy_subagent.description": "Размещённые лиды agy: добавлять указание предпочитать внешний уровень harness в ws/agent.spawn, когда agy.prefer_native_subagent отключён.",
   "js.settings.key.agy.avoid_agy_subagent.label": "Избегать запусков в agy",
   "js.settings.key.agy.http2_frame_trace.description": "Размещённые лиды agy: запускать agy с трассировкой кадров HTTP/2 и хранить отфильтрованную сводку кадров в каталоге сеанса (без гарантий, для диагностики).",

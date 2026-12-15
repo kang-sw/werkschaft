@@ -36,9 +36,12 @@ type Endpoint struct {
 type holderType string
 
 const (
-	holderCore holderType = "core"
-	holderPTY  holderType = "pty"
-	modePTY               = "pty"
+	holderCore              holderType = "core"
+	holderPTY               holderType = "pty"
+	holderShard             holderType = "shard"
+	DefaultShardLiveEntries            = 8
+	DefaultShardLifetime               = 64
+	modePTY                            = "pty"
 )
 
 func holderKind(kind string) holderType {
@@ -47,10 +50,11 @@ func holderKind(kind string) holderType {
 	}
 	return holderType(kind)
 }
-func (k holderType) isPTY() bool { return k == holderPTY }
+func (k holderType) isPTY() bool   { return k == holderPTY }
+func (k holderType) isShard() bool { return k == holderShard }
 func validKind(kind string) bool {
 	k := holderType(kind)
-	return k == holderCore || k == holderPTY
+	return k == holderCore || k == holderPTY || k == holderShard
 }
 
 func validHex(s string, n int) bool {
@@ -106,6 +110,9 @@ func uncertain(code, message, child string) *Error {
 // Stdin admission requires the per-child cap, the child's role cap (exec or
 // non-exec, from the immutable spawn kind) and the aggregate StdinBytes cap.
 type Limits struct {
+	// LifetimeEntries bounds total shard reservations including expired ones.
+	// Core and PTY holders have no lifetime limit.
+	LifetimeEntries   uint64
 	LiveEntries       int
 	TerminalEntries   int
 	MetadataBytes     int
@@ -153,7 +160,9 @@ type wallClock struct{}
 func (wallClock) Now() time.Time                            { return time.Now() }
 func (wallClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
 
-// Process represents one independently owned tree. Exactly one runtime goroutine
+// Process represents one independently owned tree or one virtual session.
+// For a virtual session, PID identifies its shared host, and SignalTree and
+// Close act exclusively on the session. ShardStarter owns the shared tree. Exactly one runtime goroutine
 // calls Wait. SignalTree must continue to cover descendants after root exit.
 // Close joins/reaps remaining owned descendants and closes OS ownership handles.
 // An error retains ownership and permits retry; it MUST NOT mean cleanup done.
@@ -184,6 +193,16 @@ type ProcessOutputFinisher interface{ FinishOutput() }
 
 type Starter interface {
 	Start(context.Context, SpawnSpec) (Process, error)
+}
+
+// ShardStarter exposes a shared process as independent virtual pipes.
+// SetDrain runs before the first Start. On host failure the adapter calls
+// drain before publishing virtual exits. CloseHost joins the shared tree
+// after all virtual children finish and must tolerate cleanup retries.
+type ShardStarter interface {
+	Starter
+	SetDrain(drain func())
+	CloseHost() error
 }
 
 // CleanupNotifier optionally signals when a failed Close can be retried without

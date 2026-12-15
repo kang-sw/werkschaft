@@ -109,6 +109,7 @@ func agyReplyTailFailure(reply string) string {
 // loadModelWait reads agy's model-wait settings once at process start for
 // hosted agy leads and workers. Never touches disk during turns or timer ticks.
 func (c *conv) loadModelWait() {
+	c.shardEnabled = false
 	if c.rec.Backend != BackendAgy {
 		c.modelWaitTimeout, c.modelWaitMaxRetries = 0, 0
 		return
@@ -155,6 +156,7 @@ func (c *conv) loadModelWait() {
 	bools := wsconfig.NewResolver(cfg, map[string]string{
 		wsconfig.ItemAgyStallLogCheck:   strconv.FormatBool(DefaultAgyStallLogCheck),
 		wsconfig.ItemAgyHTTP2FrameTrace: strconv.FormatBool(DefaultAgyHTTP2FrameTrace),
+		wsconfig.ItemAgyACPMultiplexer:  "false",
 	}, reader, nil)
 	readBool := func(item string, def bool) bool {
 		rv, err := bools.Get(c.rec.WSKey, item)
@@ -173,6 +175,7 @@ func (c *conv) loadModelWait() {
 	if c.rec.Lead && readBool(wsconfig.ItemAgyHTTP2FrameTrace, DefaultAgyHTTP2FrameTrace) && c.dir != "" {
 		c.agyFrameTrace = filepath.Join(c.dir, AgyFrameLogName)
 	}
+	c.shardEnabled = readBool(wsconfig.ItemAgyACPMultiplexer, false)
 }
 
 // markModelWaitBoundary records that a fresh model request started at or
@@ -185,14 +188,32 @@ func (c *conv) markModelWaitBoundary(at time.Time) {
 	c.modelWaitContent = false
 }
 
+// isShardHolder reports whether this conversation's active process runs under a
+// multiplexed shard holder ("gs-") rather than a dedicated process. On new or
+// rejoined processes, HolderInfo reports the actual holder ID; test stubs
+// without holderProcess fall back to the record's HolderID.
+func (c *conv) isShardHolder() bool {
+	if c.proc != nil {
+		if hp, ok := c.proc.(holderProcess); ok {
+			id, _, held := hp.HolderInfo()
+			if held {
+				return strings.HasPrefix(id, "gs-")
+			}
+			return false
+		}
+	}
+	return strings.HasPrefix(c.rec.HolderID, "gs-")
+}
+
 // silenceTimerEnabled reports whether the silence timer may arm: always in
 // the raw test mode, otherwise only for the log-confirmed
-// cutoff while the current attempt has a boundary and no model content.
+// cutoff on non-sharded processes while the current attempt has a boundary
+// and no model content.
 func (c *conv) silenceTimerEnabled() bool {
 	if agySilenceWatchdogEnabled {
 		return true
 	}
-	return c.modelWaitLogCheck && !c.modelWaitBoundary.IsZero() && !c.modelWaitContent
+	return c.modelWaitLogCheck && !c.isShardHolder() && !c.modelWaitBoundary.IsZero() && !c.modelWaitContent
 }
 
 // newAgyLog is the worker log state of an agy process starting (or
@@ -212,6 +233,9 @@ func (c *conv) newAgyLog(rec Record) *agyStallLog {
 // response headers. A log that cannot be located, read, verified, or parsed
 // is not confirmation; the session logs one notice for it.
 func (c *conv) headerlessStall() bool {
+	if c.isShardHolder() {
+		return false
+	}
 	if c.agyLog == nil {
 		c.agyLog = c.newAgyLog(c.rec)
 	}

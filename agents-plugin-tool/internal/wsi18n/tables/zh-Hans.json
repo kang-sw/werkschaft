@@ -4466,6 +4466,8 @@
   "js.settings.key.agent.worker_supervisor_cooldown_minutes.label": "监督冷却时间",
   "js.settings.key.agents.tier.description": "为所选宿主的每个档位指定后端、模型和推理强度。",
   "js.settings.key.agents.tier.label": "能力档位矩阵",
+  "js.settings.key.agy.acp_multiplexer.description": "托管 agy 会话：同一账号槽位下符合条件的会话共享一个 agy acp 进程，而不是为每个会话单独启动专用进程。启用 HTTP/2 帧跟踪或存在不兼容的按会话自定义环境变量的会话将绕过共享并使用专用进程，且共享会话将禁用基于日志确认的短静默中断检查（agy.stall_log_check）。在进程启动时读取。",
+  "js.settings.key.agy.acp_multiplexer.label": "ACP 进程多路复用器",
   "js.settings.key.agy.avoid_agy_subagent.description": "托管 agy 主导会话：在 agy.prefer_native_subagent 禁用时，附加在 ws/agent.spawn 中优先选择外部 harness 层级的指引。",
   "js.settings.key.agy.avoid_agy_subagent.label": "避免从 agy 启动",
   "js.settings.key.agy.http2_frame_trace.description": "托管 agy 主导会话：以 HTTP/2 帧跟踪启动 agy，并在会话目录中保留过滤后的帧摘要（尽力而为，用于诊断）。",

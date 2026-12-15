@@ -452,6 +452,10 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	var startCredGen uint64
 	if !attach {
 		startCredGen = c.r.slotCredGen(rec.Backend, spec.AccountSlotID)
+		if spec.Holder != nil {
+			spec.Holder.shardEnabled = c.shardEnabled
+			spec.Holder.credGen = startCredGen
+		}
 	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {

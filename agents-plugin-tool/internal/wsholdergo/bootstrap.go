@@ -27,6 +27,10 @@ func startBootstrapTransaction(start func() error, childEnds, allEnds func()) er
 }
 
 func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error) {
+	k := holderKind(o.Kind)
+	if _, err := instanceGeneration(o.Executable, string(k), o.InstanceID); err != nil {
+		return Record{}, err
+	}
 	readyRead, readyWrite, err := os.Pipe()
 	if err != nil {
 		return Record{}, err
@@ -55,10 +59,13 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	}
 	// The CLI takes a cache ROOT, not its holders-go child directory.
 	root := filepath.Dir(dir)
-	if holderKind(o.Kind).isPTY() {
+	if k.isPTY() || k.isShard() {
 		root = filepath.Dir(root)
 	}
-	args := []string{"holder", "serve", "--kind=" + string(holderKind(o.Kind)), "--cache-dir=" + root, "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
+	args := []string{"holder", "serve", "--kind=" + string(k), "--cache-dir=" + root, "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
+	if k.isShard() {
+		args = append(args, "--instance-id="+o.InstanceID)
+	}
 	release := func() {}
 	if o.PrepareLaunch != nil {
 		identity, unlock, prepareErr := o.PrepareLaunch(ctx)
@@ -141,6 +148,9 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 				return Record{}, ctx.Err()
 			}
 		}
+		if k.isShard() && r.ID != o.InstanceID {
+			return Record{}, refusal("identity", "bootstrap shard id does not match request")
+		}
 		// Publication won, even when cancellation raced readiness. Leave the
 		// detached service intact; the caller handles hash mismatch or cancel.
 		return r, nil
@@ -168,7 +178,11 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 // Only a missing generation record proves this failed startup is unpublished.
 // Invalid or unreadable records remain available for explicit recovery.
 func unpublishedCore(dir string, o EnsureOptions) bool {
-	_, err := readRecord(filepath.Join(dir, o.Executable.generation(holderKind(o.Kind))+".json"), o.Observe)
+	gen, err := instanceGeneration(o.Executable, o.Kind, o.InstanceID)
+	if err != nil {
+		return false
+	}
+	_, err = readRecord(filepath.Join(dir, gen+".json"), o.Observe)
 	return errors.Is(err, os.ErrNotExist)
 }
 
