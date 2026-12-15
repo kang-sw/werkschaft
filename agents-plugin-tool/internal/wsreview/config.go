@@ -13,10 +13,10 @@ import (
 const DefaultStalenessCommits = 10
 
 const (
-	// Shipped metric-mode defaults: 10 eligible first-parent merges or 5,000
+	// Shipped metric-mode defaults: 10 eligible first-parent merges or 30,000
 	// net changed text lines since the clearing review frontier.
 	DefaultMergesThreshold = 10
-	DefaultLinesThreshold  = 5000
+	DefaultLinesThreshold  = 30000
 	defaultMergesThreshold = DefaultMergesThreshold
 	defaultLinesThreshold  = DefaultLinesThreshold
 )

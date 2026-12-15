@@ -165,7 +165,7 @@ func TestCheckpointNudgeShippedDefaultsTriggerAtEquality(t *testing.T) {
 			t.Fatalf("seed ledger: %v", err)
 		}
 
-		// 4999 eligible lines + 200 direct ai-docs lines must stay quiet.
+		// 29999 eligible lines + 200 direct ai-docs lines must stay quiet.
 		checkpointTestCommitFiles(t, root, "direct-below", map[string][]byte{
 			"big.txt":               checkpointTestLines(defaultLinesThreshold - 1),
 			"ai-docs/direct-doc.md": checkpointTestLines(200),
@@ -174,13 +174,13 @@ func TestCheckpointNudgeShippedDefaultsTriggerAtEquality(t *testing.T) {
 			t.Fatalf("at %d eligible lines (+200 ai-docs), got %q, want quiet", defaultLinesThreshold-1, got)
 		}
 
-		// 1 more eligible line crosses the 5000-line threshold even with 0 merges.
+		// 1 more eligible line crosses the 30000-line threshold even with 0 merges.
 		checkpointTestCommitFiles(t, root, "direct-cross", map[string][]byte{
 			"one.txt": []byte("one\n"),
 		})
 		got := CheckpointNudge(context.Background(), root)
-		if !strings.Contains(got, "0 merges, 5000 net lines behind main") {
-			t.Fatalf("at 5000 net lines, got %q, want 0 merges and 5000 net lines", got)
+		if !strings.Contains(got, "0 merges, 30000 net lines behind main") {
+			t.Fatalf("at 30000 net lines, got %q, want 0 merges and 30000 net lines", got)
 		}
 	})
 }
