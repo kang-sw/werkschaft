@@ -513,7 +513,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T21:22:18Z"
+        "touched_at": "2026-12-15T21:23:03Z",
+        "impl": {
+          "branch": "impl/develop/rocky-carat-kelp"
+        }
       }
     },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
