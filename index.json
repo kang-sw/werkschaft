@@ -590,7 +590,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T05:49:21Z"
+        "touched_at": "2026-12-15T05:49:58Z",
+        "impl": {
+          "branch": "impl/develop/spry-exact-ogle"
+        }
       }
     },
     "261215-bug-sweep19-claude-mcp-recovery-and-worktree-close-hardening": {
