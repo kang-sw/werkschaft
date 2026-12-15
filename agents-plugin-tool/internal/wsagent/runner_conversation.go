@@ -196,10 +196,18 @@ func (r *Runner) startConv(rec Record, seed []wslive.SlashCommand) *conv {
 }
 
 func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding) *conv {
-	return r.startConvWithCursor(rec, seed, spawnPending, claimWidth, loaded, slotCursor{}, false, false)
+	return r.startConvInternal(rec, seed, spawnPending, claimWidth, loaded, slotCursor{}, false, false, false)
+}
+
+func (r *Runner) startConvWithMigrationHold(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func()) *conv {
+	return r.startConvInternal(rec, seed, spawnPending, claimWidth, nil, slotCursor{}, false, false, true)
 }
 
 func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool) *conv {
+	return r.startConvInternal(rec, seed, spawnPending, claimWidth, loaded, initCursor, hasInitCursor, syncSlotOnStart, false)
+}
+
+func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool, migrationHold bool) *conv {
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
@@ -226,6 +234,9 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		mailC:        make(chan struct{}, 1),
 		done:         make(chan struct{}),
 		settleC:      make(chan struct{}),
+	}
+	if migrationHold {
+		c.migrationHold.Store(true)
 	}
 	if rec.Parent != nil {
 		c.tokenUsageParentID = rec.Parent.ReplyID
@@ -286,6 +297,13 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 			// order delivery after holder reconciliation.
 			c.restorePendingCompaction(pc)
 		}
+	} else if loaded == nil && rec.PendingCompaction != nil && rec.PendingCompaction.Origin == migrationCompactionOrigin {
+		// Newly created migrated leads carry a seeded checkpoint so their
+		// first turn renders <ws-restore> with the checkpoint. Only the
+		// migration origin restores here: no other loaded == nil start
+		// (unpark, reopen, take-over) carries a PendingCompaction today, and
+		// one that later does must choose its restore path explicitly.
+		c.restorePendingCompaction(rec.PendingCompaction)
 	}
 	if loaded != nil && (rec.PendingCompaction == nil || stalePendingCompaction) && r.opts.RestoreBundle != nil {
 		// Install the marker before the loop or any inbox/mail signal can
@@ -449,6 +467,12 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 		}
 	}
 	r.convs[rec.ReplyID] = c
+	if migrationHold {
+		if r.migrating == nil {
+			r.migrating = make(map[string]struct{})
+		}
+		r.migrating[rec.ReplyID] = struct{}{}
+	}
 	if r.convGen == nil {
 		r.convGen = map[string]uint64{}
 	}

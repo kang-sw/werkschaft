@@ -367,6 +367,10 @@ type Options struct {
 	// from memory when the child holds no tracked lease: it runs on every
 	// reported turn.
 	WorktreeNudge func(wsKey, replyID string) string
+	// SessionMigration, when not nil, supplies the out-of-runner stores a
+	// session Clone/Move inspects and copies (session_migration.go). Nil
+	// disables migration.
+	SessionMigration SessionMigrationStores
 	// OnCompanionTurnEnd, when not nil, is called when a companion-role
 	// conversation's turn settles (normal turn end, start failure, or
 	// process-loss turn failure). Must not block on the runner.
@@ -527,21 +531,29 @@ type Runner struct {
 	// until all conversations have drained.
 	// meta and metaSnap bind the shared daemon SQLite metadata store when
 	// cutover is active (SetMeta); the daemon owns closing meta.
-	meta               *wsmeta.Store
-	metaSnap           *wsmeta.Snapshot
-	recordBaseMu       sync.Mutex
-	recordBase         map[string][]byte // reply-id -> last persisted JSON in SQLite
-	perms              sync.Map          // reply-id -> *permissionSelection (when meta != nil)
-	hiredByReqMu       sync.Mutex
-	hiredByReq         map[string]string // request-id -> reply-id (when meta != nil)
-	durableRecords     *wsmeta.Store
-	durableRecordsErr  error
-	durableProjections sync.Map   // reply-id -> last published projection digest
-	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
-	piPurgeMu          sync.Mutex
-	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
-	piPurgeLoadErr     error
+	meta         *wsmeta.Store
+	metaSnap     *wsmeta.Snapshot
+	recordBaseMu sync.Mutex
+	recordBase   map[string][]byte // reply-id -> last persisted JSON in SQLite
+	perms        sync.Map          // reply-id -> *permissionSelection (when meta != nil)
+	hiredByReqMu sync.Mutex
+	hiredByReq   map[string]string // request-id -> reply-id (when meta != nil)
+	// sessionRedirectCache is the bounded LRU of Move redirect answers for ids
+	// with no resident record and for retirements not yet on a record
+	// (lookupSessionRedirect). Writers (record/forget) serialize under
+	// sessionRedirectMu, never nested with mu or c.mu; the cache's own mutex
+	// is a leaf. sessionRedirectColdReads counts cold wsmeta lookups.
+	sessionRedirectMu        sync.Mutex
+	sessionRedirectCache     sessionRedirectCache
+	sessionRedirectColdReads atomic.Int64
+	durableRecords           *wsmeta.Store
+	durableRecordsErr        error
+	durableProjections       sync.Map   // reply-id -> last published projection digest
+	deadClosureMu            sync.Mutex // serializes persistence of holder-backed dead closures
+	piPurgeMu                sync.Mutex
+	piPurgeStore             *wsmeta.Store
+	piPurges                 map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
+	piPurgeLoadErr           error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
 	durableStopping    atomic.Bool
@@ -636,6 +648,9 @@ type Runner struct {
 	parkStop  map[string]func()
 	unparking map[string]chan struct{}
 	expiring  map[string]chan struct{}
+	// migrating tracks source reply-ids with an active Clone/Move execution in
+	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
+	migrating map[string]struct{}
 	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
 	// QueueHarnessAccountSlot broadcast per harness combining durable registry
 	// revisions with a runner-wide monotonic in-memory epoch so parked children

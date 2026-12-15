@@ -120,3 +120,73 @@ test('12. BoardViewport.reset releases cards, drops stale board content, zeroes 
     assert.ok(board.children.length === 1 && board.firstChild === bar && bar.parentNode === board, 'only the toolbar stays');
   }
 });
+
+test('13. 500-card applyFree full pass resolves selection/edit snapshot once with zero per-card virtualHasSelection/virtualSyncLeases/countDomNodes', () => {
+  const spec = Array.from({ length: 500 }, (_, i) => (i === 100 ? { card: 'b100', height: 320 } : { topic: `t${i}`, height: 320 }));
+  let countDomNodesCalls = 0;
+  const w = makeFreeCanvasWorld(spec, {
+    viewH: 800,
+    extra: {
+      wsResidencyLedger: {
+        createByteCache: () => new Map(),
+        countDomNodes: () => { countDomNodesCalls++; return 5; },
+        syncOwnerLeases: () => {},
+        setSurfaceItemNodes: () => {},
+        disposeOwner: () => {},
+        deleteSurfaceItemNodes: () => {},
+        onExhaustionChange: () => {},
+        canAutoExpand: () => true,
+        beginTransition: () => {},
+        endTransition: () => {},
+      },
+    },
+  });
+  const { ctx, bcol, board, nodes } = w;
+  // Mark off-window special cases: selection, activeElement, docked, maximized, overview placeholder.
+  // Append directly to off-window topic sections (not in virtualExemptSet) so parking proves snapshot resolution.
+  const selNode = makeEl('span', { text: 'selected text' });
+  nodes[20].appendChild(selNode);
+  ctx.getSelection = () => ({ isCollapsed: false, anchorNode: selNode, focusNode: selNode });
+
+  const inputEl = makeEl('textarea', { value: 'typing' });
+  nodes[40].appendChild(inputEl);
+  ctx.doc.activeElement = inputEl;
+
+  nodes[60].setAttribute('data-test-docked', '1');
+  ctx.WsCards.isDocked = n => n.hasAttribute && n.hasAttribute('data-test-docked');
+
+  nodes[80].setAttribute('data-has-panel-max', '1');
+
+  const ph = makeEl('section', {
+    cls: ['topic', 'overview-placeholder'],
+    attrs: { 'data-overview-placeholder': '', 'data-topic': 'ph' },
+    offsetHeight: 320,
+  });
+  board.appendChild(ph);
+  nodes.push(ph);
+
+  let hasSelCalls = 0, hasEditCalls = 0, syncLeaseCalls = 0;
+  const origSel = ctx.virtualHasSelection, origEdit = ctx.virtualHasActiveEdit, origSync = ctx.virtualSyncLeases;
+  ctx.virtualHasSelection = s => { hasSelCalls++; return origSel(s); };
+  ctx.virtualHasActiveEdit = s => { hasEditCalls++; return origEdit(s); };
+  ctx.virtualSyncLeases = (n, d, l) => { syncLeaseCalls++; return origSync(n, d, l); };
+
+  ctx.WsBoardVirtual.resetStats();
+  countDomNodesCalls = 0;
+  const model = ctx.BoardViewport.model();
+  model.setItems(nodes.map((n, i) => ctx.anchorId(n) || 'i:' + i), () => 320);
+  ctx.BoardViewportDOM.applyFree(bcol, board, nodes, { start: 0, end: 4 }, model, { boardOriginY: 0, topPadding: 0, more: null }, 0, 4, true);
+
+  assert.equal(hasSelCalls, 0, 'zero virtualHasSelection calls inside 500-card applyFree loop');
+  assert.equal(hasEditCalls, 0, 'zero virtualHasActiveEdit calls inside 500-card applyFree loop');
+  assert.equal(syncLeaseCalls, 0, 'zero virtualSyncLeases calls inside 500-card applyFree loop');
+  assert.equal(countDomNodesCalls, 0, 'zero countDomNodes calls inside 500-card applyFree loop');
+  assert.equal(ctx.WsBoardVirtual.stats().describes, 0, 'zero virtualDescribeFlags/Node calls inside 500-card applyFree loop');
+
+  assert.equal(nodes[20].getAttribute('data-wb-offwindow'), 'parked', 'selected topic parks');
+  assert.equal(nodes[40].getAttribute('data-wb-offwindow'), 'parked', 'activeElement topic parks');
+  assert.equal(nodes[60].getAttribute('data-wb-offwindow'), 'parked', 'docked topic parks');
+  assert.equal(nodes[100].getAttribute('data-wb-offwindow'), 'parked', 'non-topic bcard parks');
+  assert.equal(nodes[150].getAttribute('data-wb-offwindow'), 'hidden', 'ordinary off-window topic hides');
+  assert.equal(ph.getAttribute('data-wb-offwindow'), 'hidden', 'inert overview placeholder hides');
+});

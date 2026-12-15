@@ -1,0 +1,505 @@
+package wsagent
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+)
+
+var errSessionMigrationDisabled = errors.New("session migration is disabled")
+
+// beginSessionMigration reserves id as having an active migration in flight
+// under r.mu. Returns false when the runner is closing or id is already
+// undergoing migration.
+func (r *Runner) beginSessionMigration(id string) bool {
+	_, ok := r.beginSessionMigrationHolding(id, false)
+	return ok
+}
+
+// beginSessionMigrationHolding reserves id like beginSessionMigration and,
+// when hold is set, installs the migration hold on id's resident conversation
+// in the same r.mu critical section, so no turn kick or mail drain can start
+// on the source once the reservation is visible. It answers the held
+// conversation (nil when hold is unset or id has no resident conversation);
+// the caller releases that hold on abort before endSessionMigration.
+func (r *Runner) beginSessionMigrationHolding(id string, hold bool) (*conv, bool) {
+	if r == nil || id == "" {
+		return nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing {
+		return nil, false
+	}
+	if _, busy := r.migrating[id]; busy {
+		return nil, false
+	}
+	if r.migrating == nil {
+		r.migrating = make(map[string]struct{})
+	}
+	r.migrating[id] = struct{}{}
+	if !hold {
+		return nil, true
+	}
+	c := r.convs[id]
+	if c != nil {
+		c.migrationHold.Store(true)
+	}
+	return c, true
+}
+
+// endSessionMigration releases the in-flight migration reservation for id.
+func (r *Runner) endSessionMigration(id string) {
+	if r == nil || id == "" {
+		return
+	}
+	r.mu.Lock()
+	delete(r.migrating, id)
+	r.mu.Unlock()
+}
+
+// SessionMigrationReadiness inspects sourceReplyID without changing it:
+// eligibility (an open, top-level, non-companion hosted lead that no Move
+// retired), Clone's snapshot boundary and Move's active-resource guard.
+// An unknown session answers Eligible=false, Ineligible=MigrationUnknown
+// and a nil error; an error means the bridge is disabled or inspection failed.
+func (r *Runner) SessionMigrationReadiness(ctx context.Context, sourceReplyID string) (wsdashboard.SessionMigrationReadiness, error) {
+	return r.migrationReadiness(ctx, sourceReplyID)
+}
+
+// migrationReadiness is the core readiness evaluator. External preflight calls
+// treat an in-flight migration for id as BlockTransition; an execute path that
+// already holds beginSessionMigration(id) uses migrationReadinessExcludingSelf.
+func (r *Runner) migrationReadiness(ctx context.Context, id string) (wsdashboard.SessionMigrationReadiness, error) {
+	return r.evaluateMigrationReadiness(ctx, id, false)
+}
+
+func (r *Runner) migrationReadinessExcludingSelf(ctx context.Context, id string) (wsdashboard.SessionMigrationReadiness, error) {
+	return r.evaluateMigrationReadiness(ctx, id, true)
+}
+
+func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, ignoreSelfMigrating bool) (wsdashboard.SessionMigrationReadiness, error) {
+	if r == nil || r.opts.SessionMigration == nil {
+		return wsdashboard.SessionMigrationReadiness{}, errSessionMigrationDisabled
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return wsdashboard.SessionMigrationReadiness{}, err
+	}
+
+	id = strings.TrimSpace(id)
+	res := wsdashboard.SessionMigrationReadiness{SourceReplyID: id}
+	if id == "" {
+		res.Ineligible = wsdashboard.MigrationUnknown
+		return res, nil
+	}
+
+	_, hasRedirect := r.MailRedirect(id)
+
+	r.mu.Lock()
+	c := r.convs[id]
+	closedRec, inClosed := r.closedRecordLocked(id)
+	parked := r.parked[id]
+	unparking := r.unparking[id] != nil
+	expiring := r.expiring[id] != nil
+	closing := r.closing
+	_, migrating := r.migrating[id]
+	r.mu.Unlock()
+
+	var (
+		rec           Record
+		convClosed    bool
+		convTurn      bool
+		convCmpActive bool
+		convHolding   bool
+		convStarting  bool
+		convHeld      int
+		convHeldExec  int
+		convApprovals []ApprovalRequest
+	)
+	if c != nil {
+		c.mu.Lock()
+		rec = c.rec
+		convClosed = c.closed
+		convTurn = c.turn
+		convCmpActive = c.cmpActive
+		convHolding = c.holding
+		convStarting = c.starting
+		convHeld = c.held
+		convHeldExec = c.heldExec
+		if len(c.approvals) > 0 {
+			convApprovals = make([]ApprovalRequest, len(c.approvals))
+			copy(convApprovals, c.approvals)
+		}
+		c.mu.Unlock()
+	} else if inClosed {
+		rec = closedRec
+	}
+
+	res.SourceRoot = rec.Root
+	res.Label = r.leadLabelOf(rec)
+
+	// Eligibility order:
+	// 1. retired by Move (redirect index or Record.RetiredNonRecoverable)
+	// 2. unknown (absent from resident, closed, parked, and unparking state)
+	// 3. closed or handed off
+	// 4. child conversation (spawned or card-bound)
+	// 5. companion / mini / web-research-only
+	// 6. non-lead or foreign (terminal-owned) session
+	if hasRedirect || rec.RetiredNonRecoverable {
+		res.Ineligible = wsdashboard.MigrationRetired
+		return res, nil
+	}
+	if c == nil && !inClosed && !parked && !unparking {
+		res.Ineligible = wsdashboard.MigrationUnknown
+		return res, nil
+	}
+	if rec.ClosedAt != "" || rec.handedOff() || (c != nil && convClosed) || (c == nil && !parked && !unparking) {
+		res.Ineligible = wsdashboard.MigrationClosed
+		return res, nil
+	}
+	if rec.Parent != nil || r.isChildRecord(rec) {
+		res.Ineligible = wsdashboard.MigrationChild
+		return res, nil
+	}
+	if rec.CompanionRole != "" || rec.MiniOwnerReplyID != "" || rec.WebResearchOnly {
+		res.Ineligible = wsdashboard.MigrationCompanion
+		return res, nil
+	}
+	if !rec.Lead || (c != nil && c.isForeign()) {
+		res.Ineligible = wsdashboard.MigrationNotHosted
+		return res, nil
+	}
+
+	// Read loop-owned fields strictly inside the conversation's actor loop.
+	var (
+		loopClosed     bool
+		loopRetired    bool
+		loopCompacting bool
+		loopHolding    bool
+		loopTransition bool
+		loopTurn       bool
+		loopSteered    int
+	)
+	loopAlive := true
+	if c != nil {
+		ran := make(chan struct{})
+		select {
+		case c.reqs <- func() {
+			defer close(ran)
+			defer c.syncLoopBusy()
+			c.mu.Lock()
+			rec = c.rec
+			loopClosed = c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff()
+			loopRetired = c.rec.RetiredNonRecoverable
+			convTurn = c.turn
+			convCmpActive = c.cmpActive
+			convHolding = c.holding
+			convStarting = c.starting
+			convHeld = c.held
+			convHeldExec = c.heldExec
+			if len(c.approvals) > 0 {
+				convApprovals = make([]ApprovalRequest, len(c.approvals))
+				copy(convApprovals, c.approvals)
+			} else {
+				convApprovals = nil
+			}
+			c.mu.Unlock()
+			loopTurn = convTurn || rec.TurnOpen || rec.DurableTurn != nil || c.wrapHold || c.quotaInjecting
+			loopCompacting = convCmpActive || c.compacting || c.compactCommand ||
+				c.compactPending != nil || c.summaryPending != nil ||
+				pendingCompactionInFlight(rec.PendingCompaction)
+			loopHolding = convHolding || c.heldRes != nil || rec.HeldTurn != nil
+			loopTransition = convStarting || c.replaying || c.spawning || c.expiring
+			loopSteered = len(c.steered)
+		}:
+			<-ran
+		case <-c.done:
+			loopAlive = false
+		case <-ctx.Done():
+			return wsdashboard.SessionMigrationReadiness{}, ctx.Err()
+		}
+	} else {
+		// Non-resident (parked/unparking) conversation: never dereference c.
+		loopTurn = rec.TurnOpen || rec.DurableTurn != nil
+		loopCompacting = pendingCompactionInFlight(rec.PendingCompaction)
+		loopHolding = rec.HeldTurn != nil
+		loopTransition = true
+	}
+
+	if !loopAlive || loopClosed {
+		if loopRetired || r.RetiredByMove(id) {
+			res.Ineligible = wsdashboard.MigrationRetired
+		} else {
+			res.Ineligible = wsdashboard.MigrationClosed
+		}
+		return res, nil
+	}
+	if c != nil && c.isForeign() {
+		res.Ineligible = wsdashboard.MigrationNotHosted
+		return res, nil
+	}
+
+	res.SourceRoot = rec.Root
+	res.Label = r.leadLabelOf(rec)
+	res.Eligible = true
+
+	// Clone blockers (snapshot boundary), in canonical constant declaration order.
+	var cloneBlockers []wsdashboard.SessionMigrationBlocker
+	if loopTurn {
+		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTurn})
+	}
+	if loopCompacting {
+		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockCompacting})
+	}
+	if loopHolding {
+		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockHolding})
+	}
+	if unparking || expiring || closing || (!ignoreSelfMigrating && migrating) || loopTransition {
+		cloneBlockers = append(cloneBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTransition})
+	}
+
+	// Move blockers = every Clone blocker plus active-resource guards, in
+	// canonical constant declaration order.
+	moveBlockers := slices.Clone(cloneBlockers)
+
+	if len(convApprovals) > 0 {
+		items := make([]string, 0, len(convApprovals))
+		for _, a := range convApprovals {
+			name := strings.TrimSpace(a.Tool)
+			if name == "" {
+				name = a.ID
+			}
+			items = append(items, name)
+		}
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
+			Kind:  wsdashboard.BlockApprovals,
+			Count: len(convApprovals),
+			Items: items,
+		})
+	}
+
+	// Untransferable mail/input in flight. Record.Mail alone is transferable
+	// via TransferMail and intentionally does not block Move.
+	untransferableMail := len(rec.Queued) +
+		len(rec.DurableInboxClaims) +
+		len(rec.DurableSteers) +
+		len(rec.Reports) +
+		max(len(rec.Steered), loopSteered) +
+		convHeld +
+		convHeldExec +
+		r.activeCollectionHoldCount(id)
+	if rec.DurableTurn != nil {
+		untransferableMail++
+	}
+	if untransferableMail > 0 {
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
+			Kind:  wsdashboard.BlockMail,
+			Count: untransferableMail,
+		})
+	}
+
+	descendants := r.DescendantIDs(id)
+	if activeChildren := r.openDescendants(descendants); len(activeChildren) > 0 {
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
+			Kind:  wsdashboard.BlockChildren,
+			Count: len(activeChildren),
+			Items: activeChildren,
+		})
+	}
+
+	execUnbound := r.exec.deferred.Load() && !r.exec.bound.Load()
+	if execCount := r.migrationExecCount(id, descendants); execCount > 0 {
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
+			Kind:  wsdashboard.BlockExec,
+			Count: execCount,
+		})
+	}
+	if execUnbound {
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
+			Kind: wsdashboard.BlockExecUnbound,
+		})
+	}
+
+	keys := r.migrationWorktreeKeys(rec, descendants)
+	leased, err := r.opts.SessionMigration.LeasedWorktrees(ctx, rec.Root, keys)
+	if err != nil {
+		return wsdashboard.SessionMigrationReadiness{}, err
+	}
+	if len(leased) > 0 {
+		items := slices.Clone(leased)
+		slices.Sort(items)
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{
+			Kind:  wsdashboard.BlockWorktree,
+			Count: len(items),
+			Items: items,
+		})
+	}
+
+	res.CloneBlockers = cloneBlockers
+	res.MoveBlockers = moveBlockers
+	res.CloneReady = res.Eligible && len(cloneBlockers) == 0
+	res.MoveReady = res.Eligible && len(moveBlockers) == 0
+	return res, nil
+}
+
+// pendingCompactionInFlight reports whether pc represents an active or queued
+// compaction rotation rather than an unconsumed completed checkpoint.
+func pendingCompactionInFlight(pc *PendingCompaction) bool {
+	if pc == nil {
+		return false
+	}
+	return pc.Stage == compactStageQueued || pc.Stage == compactStageRunning || pc.Stage == compactStageRetired
+}
+
+// leadLabelOf resolves a conversation's display label from RAM without holding
+// r.mu or c.mu: live dashboard label first, then Record.Label, then the
+// runner's createdLeadLabels map.
+func (r *Runner) leadLabelOf(rec Record) string {
+	if r != nil && r.opts.SessionAddressContext != nil && rec.ReplyID != "" {
+		if _, _, live := r.opts.SessionAddressContext(rec.ReplyID, rec.Root, rec.Label); live != "" {
+			return live
+		}
+	}
+	if rec.Label != "" {
+		return rec.Label
+	}
+	if r != nil && rec.ReplyID != "" {
+		r.leadLabelMu.Lock()
+		lbl := r.createdLeadLabels[rec.ReplyID]
+		r.leadLabelMu.Unlock()
+		if lbl != "" {
+			return lbl
+		}
+	}
+	return ""
+}
+
+// activeCollectionHoldCount counts unreleased collection holds belonging to id.
+// Acquires only collectionMu, never nested with r.mu or c.mu.
+func (r *Runner) activeCollectionHoldCount(id string) int {
+	if r == nil || id == "" {
+		return 0
+	}
+	r.collectionMu.Lock()
+	defer r.collectionMu.Unlock()
+	total := 0
+	for _, g := range r.collections {
+		if g == nil || g.parent.ReplyID != id || g.ready.Load() {
+			continue
+		}
+		held := len(g.mail) + len(g.reports)
+		if held == 0 && len(g.members) > 0 {
+			held = len(g.members)
+		}
+		total += held
+	}
+	return total
+}
+
+// openDescendants filters descendant reply-ids to those still open or active
+// (resident non-closed, parked, or unparking), sorted deterministically.
+// Releases r.mu before taking any c.mu.
+func (r *Runner) openDescendants(descendants []string) []string {
+	if len(descendants) == 0 {
+		return nil
+	}
+	type snap struct {
+		id        string
+		c         *conv
+		parked    bool
+		unparking bool
+		inClosed  bool
+		closedRec Record
+	}
+	snaps := make([]snap, 0, len(descendants))
+	r.mu.Lock()
+	for _, d := range descendants {
+		closedRec, inClosed := r.closedRecordLocked(d)
+		snaps = append(snaps, snap{
+			id:        d,
+			c:         r.convs[d],
+			parked:    r.parked[d],
+			unparking: r.unparking[d] != nil,
+			inClosed:  inClosed,
+			closedRec: closedRec,
+		})
+	}
+	r.mu.Unlock()
+
+	var active []string
+	for _, s := range snaps {
+		switch {
+		case s.c != nil:
+			s.c.mu.Lock()
+			closed := s.c.closed || s.c.rec.ClosedAt != "" || s.c.rec.handedOff()
+			s.c.mu.Unlock()
+			if !closed {
+				active = append(active, s.id)
+			}
+		case s.parked || s.unparking:
+			active = append(active, s.id)
+		case s.inClosed:
+			if s.closedRec.ClosedAt == "" && !s.closedRec.handedOff() {
+				active = append(active, s.id)
+			}
+		}
+	}
+	slices.Sort(active)
+	return active
+}
+
+// migrationExecCount sums observed running exec jobs (agent-origin, user-origin,
+// and web research) across id and all descendants without reading execLive's
+// synthetic pre-bind sentinel.
+func (r *Runner) migrationExecCount(id string, descendants []string) int {
+	var live, liveAgent, liveUser map[string]int
+	if p := r.exec.live.Load(); p != nil {
+		live = *p
+	}
+	if p := r.exec.liveAgent.Load(); p != nil {
+		liveAgent = *p
+	}
+	if p := r.exec.liveUser.Load(); p != nil {
+		liveUser = *p
+	}
+	countFor := func(owner string) int {
+		return max(live[owner], liveAgent[owner]+liveUser[owner])
+	}
+	total := countFor(id)
+	for _, d := range descendants {
+		total += countFor(d)
+	}
+	return total
+}
+
+// migrationWorktreeKeys gathers distinct non-empty ws session keys for src and
+// every descendant (including closed descendants retained in memory, which may
+// still hold an unreleased pooled worktree lease on disk).
+func (r *Runner) migrationWorktreeKeys(src Record, descendants []string) []string {
+	seen := make(map[string]struct{}, len(descendants)+1)
+	keys := make([]string, 0, len(descendants)+1)
+	add := func(k string) {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			return
+		}
+		if _, dup := seen[k]; dup {
+			return
+		}
+		seen[k] = struct{}{}
+		keys = append(keys, k)
+	}
+	add(src.WSKey)
+	for _, d := range descendants {
+		if drec, ok := r.memoryRecordOf(d); ok {
+			add(drec.WSKey)
+		}
+	}
+	return keys
+}

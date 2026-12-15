@@ -23,7 +23,7 @@ test('popover settings refreshes controls without layout and measures before mut
 test('stub settle encloses hydration and reconcile in one transaction, even on failure', () => {
   const calls = [];
   const ctx = { BoardViewport: { generation: () => 1 }, stubSpan: () => null, stubEnd() {}, stubCurrent: () => true, BoardScroll: { beginUpdate: why => { calls.push(why); return 42; }, commitUpdate: token => calls.push(token) },
-    virtualHydrate: (...args) => { assert.equal(args.length, 1); calls.push('hydrate'); },
+    virtualHydrate: (...args) => { assert.equal(args.length, 2); assert.deepEqual({ ...args[1] }, { deferPost: true }); calls.push('hydrate'); },
     virtualReconcile: () => calls.push('reconcile'), stubSt: () => ({ queue: [], settleSlice: 0 }) };
   vm.createContext(ctx);
   vm.runInContext(fn(asset('dashboard-board-stub.js'), 'stubSettle'), ctx);

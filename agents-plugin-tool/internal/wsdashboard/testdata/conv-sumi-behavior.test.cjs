@@ -6,6 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { parse, harness, callLi, liveRegionHtml, completedTurn } = require('./conv-live-harness.cjs');
 const asset = n => fs.readFileSync(path.join(__dirname, '../assets/dashboard-' + n + '.js'), 'utf8');
+// The engine bridge (WsConvMotionCore) loads before the conv-motion adapter.
+const motionCoreBridge = fs.readFileSync(path.join(__dirname, '../assets/generated/conv-motion-classic.mjs'), 'utf8');
 function inspector() {
   const [convo] = parse('<div id="convo"><div data-entry="r0" data-at="2026-12-12T00:00:00Z"></div><div data-entry="r1" data-at="2026-12-12T00:00:02Z"><li class="au-do-child" data-do-id="r1:do-7"><summary class="au-row" data-call="do-7-1"></summary></li></div><div data-entry="mail" data-at="2026-12-12T00:00:03Z"></div><div data-entry="r2" data-at="2026-12-12T00:00:04Z"><li class="au-do-child" data-do-id="r1:do-7"><summary class="au-row" data-call="do-7-2"></summary></li><li class="au-do-child" data-do-id="other"><summary class="au-row" data-call="do-7-3"></summary></li></div></div>');
   const [head] = parse('<div class="au-do-head" data-do-group="r1:do-7"></div>');
@@ -44,7 +46,7 @@ test('Enter and Space activate group heads within the conversation',()=>{
 function motion(){
  const noop=()=>{}; const frames=new Set(); let glides=0, reveals=0;
  const ctx=new Proxy({createLinearGradient:()=>({addColorStop:noop}),createRadialGradient:()=>({addColorStop:noop})},{get:(o,k)=>o[k]||noop});
- const Ws=vm.runInNewContext(asset('conv-motion')+';WsConvMotion',{ConvoScroll:{following:()=>true,glideToBottom:()=>glides++,finishGlide:noop}});
+ const Ws=vm.runInNewContext(motionCoreBridge+'\n'+asset('conv-motion')+';WsConvMotion',{ConvoScroll:{following:()=>true,glideToBottom:()=>glides++,finishGlide:noop}});
  const engine=Ws.createEngine({canvas:{getContext:()=>ctx,getBoundingClientRect:()=>({left:0,top:0,width:300,height:300})},enabled:true,convoVisible:true,requestAnimationFrame:()=>{frames.add(1);return 1},cancelAnimationFrame:id=>frames.delete(id)});
  function row(html){const [r]=parse(html);r.isRoot=true;r.animate=()=>{reveals++;return {cancel:noop}};r.getBoundingClientRect=()=>({left:10,top:10,width:100,height:20});return r;}
  return {engine,frames,row,counts:()=>({glides,reveals})};

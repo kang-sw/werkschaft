@@ -1,0 +1,60 @@
+package wsagent
+
+import "context"
+
+// MigrationNotice is a migrated destination lead's provenance, persisted on
+// its Record until the first turn carrying the identity-check block is
+// accepted. Mode is "clone" or "move" (wsdashboard.MigrationClone /
+// MigrationMove); the destination's own reply-id and session key are on its
+// Record. Additive optional member (T0).
+type MigrationNotice struct {
+	Mode          string `json:"mode"`
+	SourceReplyID string `json:"source_reply_id"`
+	SourceRoot    string `json:"source_root"`
+	TargetRoot    string `json:"target_root"`
+}
+
+// MigrationSessionRef names one side of a session migration for the stores
+// outside the runner. Root is the session's bound root (Record.Root).
+type MigrationSessionRef struct {
+	ReplyID string
+	WSKey   string
+	Root    string
+}
+
+// SessionMigrationStores are the session stores a Clone/Move inspects or
+// copies that live outside the runner (whiteboard boards, attachments, the
+// per-key session state, the mailbox queue, pooled worktree leases).
+// cmd/ws-mcp supplies them from internal/mcp through Options.SessionMigration;
+// a nil value disables migration (the readiness answer refuses Move and
+// Clone alike with an error). Every method is safe to call off the
+// conversation actor and must not call back into the Runner.
+type SessionMigrationStores interface {
+	// LeasedWorktrees answers the pooled worktrees of root (the source's
+	// bound root) leased to any of keys (session keys of the source and its
+	// descendants), merging the in-memory child lease registry with an
+	// on-disk ws-worktree-lease.json scan so a daemon restart cannot hide a
+	// lease. Paths are absolute; order is stable.
+	LeasedWorktrees(ctx context.Context, root string, keys []string) ([]string, error)
+	// CopyWhiteboard copies src's whiteboard (topics, entries, panels,
+	// mockup bundles; not item holds or revision receipts) into dst's empty
+	// board, rewriting /s/<src>/attachment/<name> URLs to dst's reply-id.
+	// A source without a board is a no-op.
+	CopyWhiteboard(ctx context.Context, src, dst MigrationSessionRef) error
+	// CopyAttachments copies src's regular attachment files into dst's
+	// attachments directory, refusing symlinks and irregular files.
+	CopyAttachments(ctx context.Context, srcReplyID, dstReplyID string) error
+	// CopyAgenda copies sessions/<srcKey>/agenda.json to dstKey; a missing
+	// source agenda is a no-op. Other per-key state stays fresh.
+	CopyAgenda(ctx context.Context, srcKey, dstKey string) error
+	// TransferMail atomically moves srcReplyID's pending mail onto
+	// dstReplyID's mailbox queue: claimed (the source Record's older
+	// undelivered claimed Mail texts, parsed back into envelopes) first,
+	// then every still-queued envelope from srcReplyID's queue, preserving
+	// each group's order. An empty claimed slice and empty source queue is
+	// a no-op.
+	TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error
+	// DiscardDestination removes every copy made for dst (board directory,
+	// attachments, per-key state) during a failed migration's rollback.
+	DiscardDestination(ctx context.Context, dst MigrationSessionRef) error
+}

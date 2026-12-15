@@ -145,11 +145,26 @@
 .gal-pane > section.topic { overflow: hidden; overflow: clip; }
 .gal-pane > section.topic > .tophead { flex: none; position: static; }
 .gal-pbody { flex: 1 1 auto; min-height: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: contain; }
-/* The board's visible-only rendering never skips a docked body: the
-   gallery keeps its pages rendered and off the view by transform alone. */
+/* The board's visible-only rendering never skips a docked body on the
+   active page: it stays rendered and moves off the view by transform alone.
+   Only an inactive page's docked bodies (data-active lives on the .gal-page
+   holding the panes; a global page is itself a .gal-page) and a docked body
+   the panel freeze holds off-screen (data-wb-frozen on its pane,
+   dashboard-panel-freeze.js) take content-visibility: auto, which keeps
+   their DOM, frames and scroll offsets and skips rendering while out of
+   view at their last laid-out size. Never skipped: a maximized topic or
+   card, a card holding focus, and a pane or page holding a protection
+   lease (data-wb-protected: edit, IME, selection, open ask, terminal). A
+   topic body takes no focus guard (as on the board); an inactive page is
+   inert, and focus thaws a frozen pane. */
 .gal-pane > section.topic > .gal-pbody { content-visibility: visible !important; }
 .gal-pane > .bcard > .bc-in > .bc-body,
 .gal-global-page > .bcard > .bc-in > .bc-body { content-visibility: visible !important; }
+.gal-page:not([data-active]) .gal-pane:not([data-wb-protected]) > section.topic:not([data-max]):not([data-has-panel-max]) > .gal-pbody:not(.tophead),
+.gal-pane[data-wb-frozen]:not([data-wb-protected]) > section.topic:not([data-max]):not([data-has-panel-max]) > .gal-pbody:not(.tophead),
+.gal-page:not([data-active]) .gal-pane:not([data-wb-protected]) > .bcard:not([data-max]):not(:focus-within) > .bc-in > .bc-body,
+.gal-pane[data-wb-frozen]:not([data-wb-protected]) > .bcard:not([data-max]):not(:focus-within) > .bc-in > .bc-body,
+.gal-global-page:not([data-active]):not([data-wb-protected]) > .bcard:not([data-max]):not(:focus-within) > .bc-in > .bc-body { content-visibility: auto !important; contain-intrinsic-block-size: auto 480px; }
 .gal-pane > .bcard > .bc-in { flex: 1 1 auto; min-height: 0; }
 .gal-pane > .bcard > .bc-in > .bc-hd { flex: none; }
 .gal-pane > .bcard:not([data-max]) > .bc-in > .bc-body { flex: 1 1 auto; height: auto !important; }

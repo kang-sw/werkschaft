@@ -371,6 +371,18 @@ func (a *windowsAnchor) Admit(p StartGatePayload) error {
 	return nil
 }
 
+// PayloadPID returns the admitted payload process PID once Admit has resumed
+// and recorded payloadCmd, or 0 when payloadCmd (or its Process) is nil.
+// Unlike POSIX, this never returns the suspended anchor stub's Identity().PID.
+func (a *windowsAnchor) PayloadPID() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.payloadCmd == nil || a.payloadCmd.Process == nil {
+		return 0
+	}
+	return a.payloadCmd.Process.Pid
+}
+
 func (a *windowsAnchor) Abort() error {
 	a.mu.Lock()
 	if a.admitted || a.closed || a.aborted {

@@ -232,6 +232,12 @@ type AgentSessionMeta struct {
 	HarnessInstructions *AgentHarnessInstructionsStatus
 	CredentialStale     bool
 	AuthRefreshQueued   bool
+	// RetiredNonRecoverable is set for a hosted lead a session Move retired
+	// (record flag or wsmeta session_redirects tombstone); RedirectTo is the
+	// destination reply-id. Views refuse revival and cross-group migration
+	// for such a row. RAM overlay: never written back to registration.json.
+	RetiredNonRecoverable bool
+	RedirectTo            string
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory

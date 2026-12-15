@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,9 @@ func TestWindowsAnchorHelperProcess(t *testing.T) {
 		if marker := os.Getenv("WSLOCK_ANCHOR_MARKER"); marker != "" {
 			_ = os.WriteFile(marker, []byte("ran"), 0o644)
 		}
+		os.Exit(0)
+	case "print_pid":
+		fmt.Printf("%d\n", os.Getpid())
 		os.Exit(0)
 	case "sleep_forever":
 		select {}
@@ -937,4 +941,189 @@ func TestWindowsAnchorInvalidExecutable126(t *testing.T) {
 	if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 126 {
 		t.Fatalf("exit=%d,%v", code, ok)
 	}
+}
+
+func TestWindowsAnchorPayloadPIDLifecycle(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("success_differs_from_stub_and_retains_after_exit", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		outPath := filepath.Join(tmpDir, "stdout.txt")
+		outFile, err := os.Create(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer outFile.Close()
+
+		env := isolatedAnchorTestEnv(t,
+			"WSLOCK_ANCHOR_TEST_HELPER=1",
+			"WSLOCK_ANCHOR_HELPER_MODE=print_pid",
+		)
+		spec := AnchorSpec{
+			Argv:   []string{exe, "-test.run=^TestWindowsAnchorHelperProcess$"},
+			Dir:    tmpDir,
+			Env:    env,
+			Stdout: outFile,
+		}
+		anchor, notice, err := StartAnchor(uuid.NewString(), spec, StartDomainOptions{})
+		if err != nil {
+			t.Fatalf("StartAnchor: %v (notice=%q)", err, notice)
+		}
+		defer anchor.Close()
+
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("pre-admission PayloadPID = %d, want 0", got)
+		}
+		stubPID := anchor.Identity().PID
+		if stubPID <= 0 {
+			t.Fatalf("Identity().PID = %d, want > 0", stubPID)
+		}
+
+		if err := anchor.Admit(StartGatePayload{}); err != nil {
+			t.Fatalf("Admit: %v", err)
+		}
+		admittedPID := anchor.PayloadPID()
+		if admittedPID <= 0 {
+			t.Fatalf("post-admission PayloadPID = %d, want > 0", admittedPID)
+		}
+		if admittedPID == stubPID {
+			t.Fatalf("post-admission PayloadPID %d == suspended stub Identity().PID %d, want distinct PID", admittedPID, stubPID)
+		}
+
+		if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 0 {
+			t.Fatalf("Wait() exit = %d,%v, want 0", code, ok)
+		}
+		if afterExit := anchor.PayloadPID(); afterExit != admittedPID {
+			t.Fatalf("post-exit PayloadPID = %d, want retained %d", afterExit, admittedPID)
+		}
+
+		_ = outFile.Close()
+		data, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		childPID, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil || childPID != admittedPID {
+			t.Fatalf("child stdout PID = %q (err=%v), want %d", string(data), err, admittedPID)
+		}
+	})
+
+	t.Run("abort", func(t *testing.T) {
+		anchor, notice, err := StartAnchor(uuid.NewString(), AnchorSpec{
+			Argv: []string{exe, "-test.run=^TestWindowsAnchorHelperProcess$"},
+			Dir:  t.TempDir(),
+			Env: isolatedAnchorTestEnv(t,
+				"WSLOCK_ANCHOR_TEST_HELPER=1",
+				"WSLOCK_ANCHOR_HELPER_MODE=print_pid",
+			),
+		}, StartDomainOptions{})
+		if err != nil {
+			t.Fatalf("StartAnchor: %v (notice=%q)", err, notice)
+		}
+		defer anchor.Close()
+
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("pre-abort PayloadPID = %d, want 0", got)
+		}
+		if err := anchor.Abort(); err != nil {
+			t.Fatalf("Abort: %v", err)
+		}
+		if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 125 {
+			t.Fatalf("Wait() exit = %d,%v, want 125", code, ok)
+		}
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("post-abort PayloadPID = %d, want 0", got)
+		}
+		if err := anchor.Admit(StartGatePayload{}); err == nil {
+			t.Fatal("Admit after Abort succeeded, want error")
+		}
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after failed post-abort Admit = %d, want 0", got)
+		}
+	})
+
+	t.Run("lookup_failure_127", func(t *testing.T) {
+		dir := t.TempDir()
+		anchor, notice, err := StartAnchor(uuid.NewString(), AnchorSpec{
+			Argv: []string{"definitely-missing-wslock-anchor-bin"},
+			Dir:  dir,
+			Env:  isolatedAnchorTestEnv(t),
+		}, StartDomainOptions{})
+		if err != nil {
+			t.Fatalf("StartAnchor: %v (notice=%q)", err, notice)
+		}
+		defer anchor.Close()
+
+		if err := anchor.Admit(StartGatePayload{}); !errors.Is(err, exec.ErrNotFound) {
+			t.Fatalf("Admit = %v, want exec.ErrNotFound", err)
+		}
+		if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 127 {
+			t.Fatalf("Wait() exit = %d,%v, want 127", code, ok)
+		}
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after lookup failure = %d, want 0", got)
+		}
+	})
+
+	t.Run("start_failure_126", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "bad.exe")
+		if err := os.WriteFile(path, []byte("not PE"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		anchor, notice, err := StartAnchor(uuid.NewString(), AnchorSpec{
+			Argv: []string{path},
+			Dir:  dir,
+			Env:  isolatedAnchorTestEnv(t),
+		}, StartDomainOptions{})
+		if err != nil {
+			t.Fatalf("StartAnchor: %v (notice=%q)", err, notice)
+		}
+		defer anchor.Close()
+
+		var startErr *PayloadStartError
+		if err := anchor.Admit(StartGatePayload{}); !errors.As(err, &startErr) {
+			t.Fatalf("Admit = %v, want *PayloadStartError", err)
+		}
+		if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 126 {
+			t.Fatalf("Wait() exit = %d,%v, want 126", code, ok)
+		}
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after start failure = %d, want 0", got)
+		}
+	})
+
+	t.Run("invalid_env_overlay", func(t *testing.T) {
+		anchor, notice, err := StartAnchor(uuid.NewString(), AnchorSpec{
+			Argv: []string{exe, "-test.run=^TestWindowsAnchorHelperProcess$"},
+			Dir:  t.TempDir(),
+			Env: isolatedAnchorTestEnv(t,
+				"WSLOCK_ANCHOR_TEST_HELPER=1",
+				"WSLOCK_ANCHOR_HELPER_MODE=print_pid",
+			),
+		}, StartDomainOptions{})
+		if err != nil {
+			t.Fatalf("StartAnchor: %v (notice=%q)", err, notice)
+		}
+		defer anchor.Close()
+
+		if err := anchor.Admit(StartGatePayload{Env: map[string]string{"BAD=KEY": "x"}}); err == nil {
+			t.Fatal("Admit accepted invalid env key")
+		}
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after invalid env = %d, want 0", got)
+		}
+		if err := anchor.Abort(); err != nil {
+			t.Fatalf("Abort: %v", err)
+		}
+		if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 125 {
+			t.Fatalf("Wait() exit = %d,%v, want 125", code, ok)
+		}
+		if got := anchor.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after abort = %d, want 0", got)
+		}
+	})
 }

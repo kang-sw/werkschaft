@@ -469,7 +469,8 @@ a { color: var(--wb-primary); }
 @keyframes ws-block-1 { 0%, 24.9% { opacity: .24; } 25%, 49.9% { opacity: 1; } 50%, 74.9% { opacity: .24; } 75%, 100% { opacity: 1; } }
 @keyframes ws-block-2 { 0%, 49.9% { opacity: .24; } 50%, 74.9% { opacity: 1; } 75%, 100% { opacity: .24; } }
 
-@keyframes ws-scan-sweep { to { -webkit-mask-position: 0 0, 120% 0; mask-position: 0 0, 120% 0; } }
+/* The sweep head is a one-sixth-wide pseudo; transform keeps it on the compositor. */
+@keyframes ws-scan-sweep { to { transform: translateX(600%); } }
 
 .ws-spin-blocks { display: inline-flex; align-items: center; gap: 1px; width: 11px; height: 3px; flex: none; vertical-align: middle; }
 .ws-spin-blocks > i { width: 3px; height: 3px; border-radius: .6px; background: currentColor; opacity: .24; animation: ws-block-0 var(--T4) step-end infinite; }
@@ -498,3 +499,5 @@ a { color: var(--wb-primary); }
 /* step-end at each authored stop prevents subdividing eight frames into 64. */
 @keyframes ws-eq8 { 0.0% { background-size: 2px 35%, 2px 80%, 2px 55%; animation-timing-function: step-end; } 12.5% { background-size: 2px 60%, 2px 55%, 2px 40%; animation-timing-function: step-end; } 25.0% { background-size: 2px 90%, 2px 40%, 2px 35%; animation-timing-function: step-end; } 37.5% { background-size: 2px 65%, 2px 35%, 2px 60%; animation-timing-function: step-end; } 50.0% { background-size: 2px 45%, 2px 60%, 2px 90%; animation-timing-function: step-end; } 62.5% { background-size: 2px 80%, 2px 90%, 2px 65%; animation-timing-function: step-end; } 75.0% { background-size: 2px 55%, 2px 65%, 2px 45%; animation-timing-function: step-end; } 87.5% { background-size: 2px 40%, 2px 45%, 2px 80%; animation-timing-function: step-end; } }
 @keyframes ws-shimmer8 { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+/* Compositor form of ws-shimmer8: a 500%-wide strip of 200%-wide tiles slides half a host width per frame. */
+@keyframes ws-shimmer8-slide { to { transform: translateX(80%); } }
