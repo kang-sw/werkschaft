@@ -626,7 +626,14 @@
       }
     },
     "261215-bug-sweep21-recovery-redaction-lifecycle-and-scenery-reload": {
-      "registered_at": "2026-12-15T11:42:32Z"
+      "registered_at": "2026-12-15T11:42:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T12:30:54Z"
+      }
     },
     "261215-bug-ticket-reviewer-design-child-wait-and-handler-supersede": {
       "registered_at": "2026-12-15T03:05:51Z"
