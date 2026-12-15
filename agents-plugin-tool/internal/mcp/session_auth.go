@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -13,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -142,20 +140,7 @@ const sessionRecordSchemaVersion = 2
 
 // touchGuardWindow throttles touch() so a burst of keyed calls against the same
 // session only issues one last_touched_at update per window, not one per call.
-//
-// pruneScanCadence and keyRetentionAge govern session retention windows.
-// Touch keeps active sessions' last_touched_at timestamps fresh, so retention
-// only bites records that have gone genuinely idle for keyRetentionAge.
-const (
-	touchGuardWindow = time.Hour
-	pruneScanCadence = 24 * time.Hour
-	keyRetentionAge  = 30 * 24 * time.Hour
-)
-
-// pruneMarkerName is a legacy bookkeeping file (not a session key) once placed
-// directly in sessions/ to record when the last prune scan ran. Its leading
-// dot is outside sessionKeyFilenamePattern, so legacy enumeration ignores it.
-const pruneMarkerName = ".prune-marker"
+const touchGuardWindow = time.Hour
 
 // sessionKeyFilenamePattern bounds valid session key strings (and legacy file
 // paths). It is deliberately a safety guard (no separators, no dots, lowercase
@@ -177,8 +162,6 @@ var sessionKeyFilenamePattern = regexp.MustCompile(`^[a-z0-9-]{1,128}$`)
 // presents only the opaque key, never its root, so the store resolves from
 // the key plus the globally-deterministic cache root.
 type sessionStore struct {
-	doStates        func() *wsdostate.DoStateStores
-	statFile        func(string) (os.FileInfo, error)
 	boards          *WhiteboardStores
 	boardRetirement *whiteboardRetirement
 

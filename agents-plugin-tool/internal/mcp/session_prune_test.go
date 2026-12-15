@@ -17,6 +17,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+// pruneMarkerName is the legacy prune bookkeeping filename used by import fixtures.
+const pruneMarkerName = ".prune-marker"
+
 // --- Touch: mtime refresh on successful keyed resolution -------------------
 
 // backdateMtime rewrites path's mtime to age in the past, simulating a
