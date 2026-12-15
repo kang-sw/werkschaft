@@ -489,7 +489,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T13:58:22Z",
         "impl": {
           "branch": "impl/develop/poser-swab-suds"
@@ -505,125 +505,8 @@
     "261215-bug-mailbox-recv-empty-json-array": {
       "registered_at": "2026-12-14T22:56:23Z"
     },
-    "261215-bug-sweep15-cross-workspace-move-hardening": {
-      "registered_at": "2026-12-15T01:35:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T05:33:36Z",
-        "impl": {
-          "branch": "impl/develop/diary-emit-gear"
-        }
-      }
-    },
-    "261215-bug-sweep15-r2-migration-settlement-fence-staging-and-cap": {
-      "registered_at": "2026-12-15T08:41:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T09:11:52Z",
-        "impl": {
-          "branch": "impl/develop/diary-emit-gear"
-        }
-      }
-    },
-    "261215-bug-sweep17-r2-virtual-residency-and-freeze-hardening": {
-      "registered_at": "2026-12-15T07:24:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T08:03:59Z",
-        "impl": {
-          "branch": "impl/develop/rule-sauna-clean"
-        }
-      }
-    },
-    "261215-bug-sweep17-r3-filtered-admission-subtree-budget-and-pin-guard": {
-      "registered_at": "2026-12-15T09:35:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T09:58:15Z",
-        "impl": {
-          "branch": "impl/develop/rule-sauna-clean"
-        }
-      }
-    },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
-    },
-    "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
-      "registered_at": "2026-12-15T01:29:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T05:41:46Z",
-        "impl": {
-          "branch": "impl/develop/rule-sauna-clean"
-        }
-      }
-    },
-    "261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity": {
-      "registered_at": "2026-12-15T02:05:40Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T05:49:58Z",
-        "impl": {
-          "branch": "impl/develop/spry-exact-ogle"
-        }
-      }
-    },
-    "261215-bug-sweep18-r2-compositor-target-isolation-and-weak-motion-history": {
-      "registered_at": "2026-12-15T09:44:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T10:00:30Z",
-        "impl": {
-          "branch": "impl/develop/spry-exact-ogle"
-        }
-      }
-    },
-    "261215-bug-sweep20-r2-chart-guard-edge-cases-and-offlock-restart-recheck": {
-      "registered_at": "2026-12-15T10:56:20Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T11:10:50Z",
-        "impl": {
-          "branch": "impl/develop/mule-skirt-plank"
-        }
-      }
-    },
-    "261215-bug-sweep20-slot-preflight-chart-selector-and-state-path": {
-      "registered_at": "2026-12-15T08:41:55Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T09:05:05Z",
-        "impl": {
-          "branch": "impl/develop/mule-skirt-plank"
-        }
-      }
     },
     "261215-bug-sweep21-recovery-redaction-lifecycle-and-scenery-reload": {
       "registered_at": "2026-12-15T11:42:32Z",
