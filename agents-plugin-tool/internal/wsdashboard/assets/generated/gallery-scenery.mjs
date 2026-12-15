@@ -12515,6 +12515,7 @@ function mountSceneryWorkerProxy(options, deps) {
   let graceTimer = null;
   let packSerial = 0, lastPack = options.shaderPack ?? null;
   let quarantineHeld = false, reloadSerial = null;
+  let quarantineReason = "slow-frames", workerReloadPending = false;
   const pendingPacks = /* @__PURE__ */ new Map();
   const packListeners = /* @__PURE__ */ new Set();
   const cleanup = [];
@@ -12597,8 +12598,16 @@ function mountSceneryWorkerProxy(options, deps) {
         return;
       case "pack-event":
         apply(reply.snapshot);
-        if (reply.event.type === "quarantine") quarantineHeld = true;
-        if (reply.event.type === "committed" && reply.snapshot.stats.pack) quarantineHeld = false;
+        if (reply.event.type === "quarantine") {
+          quarantineHeld = true;
+          quarantineReason = reply.event.reason;
+          workerReloadPending = false;
+        } else if (reply.event.type === "committed") {
+          if (reply.snapshot.stats.pack) quarantineHeld = false;
+          workerReloadPending = false;
+        } else if (reply.event.type === "error") {
+          workerReloadPending = false;
+        }
         emitPack(reply.event);
         return;
       case "pack-result": {
@@ -12674,6 +12683,9 @@ function mountSceneryWorkerProxy(options, deps) {
     pendingPacks.clear();
     const outcome = packSerial && !quarantineHeld ? handle2.setShaderPack(lastPack) : null;
     latest?.(outcome);
+    const pendingReload = workerReloadPending && quarantineHeld && lastPack ? { id: lastPack.id, layer: lastPack.layer, rev: lastPack.rev, reason: quarantineReason } : null;
+    workerReloadPending = false;
+    if (pendingReload) emitPack({ type: "quarantine", ...pendingReload });
   }
   function acceptsPointer() {
     return engaged() && !reduced && !presentation.dragging && !doc.hidden;
@@ -12781,6 +12793,7 @@ function mountSceneryWorkerProxy(options, deps) {
       lastPack = source;
       const id = ++packSerial;
       if (mode === "main") return inner && !quarantineHeld ? inner.setShaderPack(source) : Promise.resolve(null);
+      if (!source) workerReloadPending = false;
       const result = new Promise((resolve) => pendingPacks.set(id, resolve));
       if (!post({ type: "shader-pack", id, source })) fallback();
       return result;
@@ -12793,7 +12806,9 @@ function mountSceneryWorkerProxy(options, deps) {
     },
     clearQuarantine() {
       if (mode === "worker") {
-        if (post({ type: "clear-quarantine" }) && !lastPack) quarantineHeld = false;
+        if (!lastPack) quarantineHeld = false;
+        else if (quarantineHeld) workerReloadPending = true;
+        if (!post({ type: "clear-quarantine" })) fallback();
         return;
       }
       if (!inner) return;
@@ -12896,6 +12911,7 @@ function mountSceneryWorkerProxy(options, deps) {
       for (const resolve of pendingPacks.values()) resolve(null);
       pendingPacks.clear();
       packListeners.clear();
+      workerReloadPending = false;
       if (previous === "worker" && worker) {
         const current2 = worker;
         try {
