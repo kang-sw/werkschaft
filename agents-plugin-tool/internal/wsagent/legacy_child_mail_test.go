@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -805,6 +806,106 @@ func TestLegacyChildMailPartialEnqueueRetry(t *testing.T) {
 				t.Fatalf("third startup redelivered mail: %+v", got3.list())
 			}
 			r3.Close()
+		})
+	}
+}
+
+// TestLegacyChildMailHistoricalLeadRetry covers the old publish-before-callback
+// window, including a startup rewrite while the parent cannot be read.
+func TestLegacyChildMailHistoricalLeadRetry(t *testing.T) {
+	for _, failure := range []string{"registration", "callback"} {
+		t.Run(failure, func(t *testing.T) {
+			dir := wstestutil.CanonicalTempDir(t)
+			root := wstestutil.CanonicalTempDir(t)
+			store, err := wsmeta.Open(dir, wsmeta.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wstestutil.CloseBeforeTempDir(t, store.Close)
+			if _, err := store.Cutover(context.Background(), wsmeta.CutoverOptions{Validate: map[string]wsmeta.LegacyValidator{"agent_record": ValidateLegacyRecord}}); err != nil {
+				t.Fatal(err)
+			}
+			raw := legacyRecordJSON(t, baseLegacyRecord("historical", root, map[string]any{
+				"report_id": "outstanding", "last_reported_turn": "previous",
+				"last_turn":  map[string]any{"mark": 1, "result": map[string]any{"status": TurnDone, "message": "original body"}},
+				"custom_ext": map[string]any{"keep": true},
+			}))
+			snap := seedSQLiteRecords(t, store, map[string][]byte{"historical": raw})
+			if failure == "registration" {
+				path := wsdashboard.RegistrationPath(dir, leadParent.ReplyID)
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := startRunnerOverStore(t, Options{Dir: dir, ChildMail: func(string, wsmailbox.Envelope, *CollectionMailHold) error { return errors.New("retry") }}, store, snap)
+			r.Close()
+			members := readSQLiteRecordMembers(t, store, "historical")
+			if !strings.Contains(string(members["last_turn"]), "original body") || string(members["report_id"]) != `"outstanding"` || string(members["custom_ext"]) != `{"keep":true}` {
+				t.Fatalf("retry lost original data: %s", members)
+			}
+			if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{ReplyID: leadParent.ReplyID, Project: root}); err != nil {
+				t.Fatal(err)
+			}
+			snap, err = store.Load(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := &reports{}
+			r2 := startRunnerOverStore(t, Options{Dir: dir, ChildMail: got.add}, store, snap)
+			r2.Close()
+			mails := got.lead()
+			if len(mails) != 1 || mails[0].env.Content != "original body" {
+				t.Fatalf("recovered mails: %+v", mails)
+			}
+			members = readSQLiteRecordMembers(t, store, "historical")
+			assertLegacyKeysStripped(t, members, "historical")
+			if strings.Contains(string(members["last_turn"]), "original body") {
+				t.Fatal("body survived successful migration")
+			}
+		})
+	}
+}
+
+func TestLegacyChildMailHistoricalLeadSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name, reported, body string
+		duplicate            bool
+		want                 int
+	}{
+		{"outstanding", "previous", "result", false, 1},
+		{"delivered", "report", "result", false, 0},
+		{"stub", "previous", "", false, 0},
+		{"pending", "previous", "result", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := wstestutil.CanonicalTempDir(t)
+			root := wstestutil.CanonicalTempDir(t)
+			store, err := wsmeta.Open(dir, wsmeta.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wstestutil.CloseBeforeTempDir(t, store.Close)
+			if _, err := store.Cutover(context.Background(), wsmeta.CutoverOptions{Validate: map[string]wsmeta.LegacyValidator{"agent_record": ValidateLegacyRecord}}); err != nil {
+				t.Fatal(err)
+			}
+			extra := map[string]any{
+				"report_id": "report", "last_reported_turn": tc.reported,
+				"last_turn": map[string]any{"mark": 1, "result": map[string]any{"status": TurnDone, "message": tc.body}},
+			}
+			if tc.duplicate {
+				extra["pending_reports"] = []legacyPendingReport{{ID: "report", Result: TurnResult{Status: TurnDone, Message: tc.body}}}
+			}
+			snap := seedSQLiteRecords(t, store, map[string][]byte{"selection": legacyRecordJSON(t, baseLegacyRecord("selection", root, extra))})
+			got := &reports{}
+			r := startRunnerOverStore(t, Options{Dir: dir, ChildMail: got.add}, store, snap)
+			r.Close()
+			if mails := got.lead(); len(mails) != tc.want {
+				t.Fatalf("mails = %+v, want %d", mails, tc.want)
+			}
+			assertLegacyKeysStripped(t, readSQLiteRecordMembers(t, store, "selection"), "selection")
 		})
 	}
 }

@@ -359,6 +359,15 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &members); err != nil {
 		return err
 	}
+	// Older ParentLead writers persisted the result before invoking the callback.
+	// Keep that body only until the outstanding report is migrated.
+	var legacyLast json.RawMessage
+	var reportID, reportedID string
+	json.Unmarshal(members[legacyKeyReportID], &reportID)
+	json.Unmarshal(members[legacyKeyLastReportedTurn], &reportedID)
+	if decoded.Parent != nil && decoded.Parent.Kind == ParentLead && reportID != "" && reportID != reportedID {
+		legacyLast = append(json.RawMessage(nil), members["last_turn"]...)
+	}
 	fields := reflect.TypeOf(decoded)
 	for i := 0; i < fields.NumField(); i++ {
 		field := fields.Field(i)
@@ -379,6 +388,9 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+	if len(legacyLast) > 0 {
+		members["last_turn"] = legacyLast
+	}
 	*rec = Record(decoded)
 	rec.unknown = members
 	return nil
@@ -397,7 +409,9 @@ func (rec Record) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	for key, value := range rec.unknown {
-		if _, known := members[key]; !known {
+		// A failed startup migration must not replace the retained body with
+		// the current status-only stamp on the next write.
+		if _, known := members[key]; !known || key == "last_turn" {
 			members[key] = value
 		}
 	}

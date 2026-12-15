@@ -72,18 +72,17 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 		return open, nil
 	}
 
-	allByID := make(map[string]Record, len(all))
-	for _, rec := range all {
-		allByID[rec.ReplyID] = rec
+	allByID := make(map[string]int, len(all))
+	for i := range all {
+		allByID[all[i].ReplyID] = i
 	}
-	openByID := make(map[string]Record, len(open))
+	openByID := make(map[string]bool, len(open))
 	for _, rec := range open {
-		openByID[rec.ReplyID] = rec
+		openByID[rec.ReplyID] = true
 	}
-	regCache := make(map[string]bool)
+	regCache := make(map[string]legacyReachability)
 	var drainedParents []string
 	drainedSeen := make(map[string]bool)
-	var synced map[string]bool
 
 	for i := range open {
 		rec := open[i]
@@ -117,12 +116,40 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			}
 		}
 
+		// Feed the historical callback result through the pending queue before held.
+		lastPendingIdx := -1
+		var last legacyPendingReport
+		var reportID string
+		json.Unmarshal(cloned[legacyKeyReportID], &reportID)
+		if raw := cloned["last_turn"]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &last); err != nil {
+				continue
+			}
+			if last.Result.Message != "" || last.Result.Error != "" {
+				found := false
+				for i, p := range pending {
+					if p.ID == reportID {
+						lastPendingIdx = i
+					}
+					found = found || p.ID == reportID
+				}
+				if !found {
+					lastPendingIdx = len(pending)
+					pending = append(pending, legacyPendingReport{ID: reportID, Result: last.Result, Mark: last.Mark})
+				}
+			}
+		}
+		reach := r.legacyParentReachable(rec.Parent, all, allByID, openByID, dead, regCache)
+		// Registration I/O or parse failures do not establish parent closure.
+		if reach == legacyRetry {
+			continue
+		}
 		items, heldOverlapped := buildLegacyMailItems(pending, held, durableHeldID)
 		keepPendingFrom := -1
 		keepHeld := false
 		failedFirst := false
 
-		if len(items) > 0 && !rec.Lead && rec.Parent != nil && r.legacyParentReachable(rec.Parent, allByID, openByID, dead, regCache) {
+		if len(items) > 0 && !rec.Lead && rec.Parent != nil && reach == legacyReachable {
 			nudge := r.worktreeNudge(rec)
 			postedAll := true
 			for idx, item := range items {
@@ -187,8 +214,16 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			delete(cloned, legacyKeyDurableHeldReportID)
 		}
 
-		delete(cloned, legacyKeyReportID)
-		delete(cloned, legacyKeyLastReportedTurn)
+		if _, ok := cloned["last_turn"]; ok && (keepPendingFrom < 0 || lastPendingIdx < keepPendingFrom) {
+			delete(cloned, "last_turn")
+			if last.Result.Status != "" {
+				rec.LastTurn = turnStamp(last.Mark, last.Result.Status)
+			}
+		}
+		if _, retained := cloned["last_turn"]; !retained {
+			delete(cloned, legacyKeyReportID)
+			delete(cloned, legacyKeyLastReportedTurn)
+		}
 
 		if len(cloned) == 0 {
 			rec.unknown = nil
@@ -202,18 +237,8 @@ func (r *Runner) drainLegacyChildMail(all, open []Record, dead map[string]*admis
 			continue
 		}
 		open[i] = rec
-		allByID[rec.ReplyID] = rec
-		if synced == nil {
-			synced = make(map[string]bool)
-		}
-		synced[rec.ReplyID] = true
-	}
-
-	if len(synced) > 0 {
-		for i := range all {
-			if synced[all[i].ReplyID] && all[i].ClosedAt == "" && !all[i].handedOff() {
-				all[i] = allByID[all[i].ReplyID]
-			}
+		if idx, ok := allByID[rec.ReplyID]; ok && all[idx].ClosedAt == "" && !all[idx].handedOff() {
+			all[idx] = rec
 		}
 	}
 
@@ -242,32 +267,49 @@ func buildLegacyMailItems(pending []legacyPendingReport, held *TurnResult, durab
 	return items, overlapped
 }
 
+type legacyReachability uint8
+
+const (
+	legacyClosed legacyReachability = iota
+	legacyReachable
+	legacyRetry
+)
+
+func legacyReachableIf(ok bool) legacyReachability {
+	if ok {
+		return legacyReachable
+	}
+	return legacyClosed
+}
+
 func (r *Runner) legacyParentReachable(
 	parent *ParentRef,
-	allByID map[string]Record,
-	openByID map[string]Record,
+	all []Record,
+	allByID map[string]int,
+	openByID map[string]bool,
 	dead map[string]*admissionRefusal,
-	regCache map[string]bool,
-) bool {
+	regCache map[string]legacyReachability,
+) legacyReachability {
 	if parent == nil || parent.ReplyID == "" {
-		return false
+		return legacyClosed
 	}
 	switch parent.Kind {
 	case ParentConversation:
 		_, ok := openByID[parent.ReplyID]
-		return ok && dead[parent.ReplyID] == nil
+		return legacyReachableIf(ok && dead[parent.ReplyID] == nil)
 	case ParentLead:
-		rec, inAll := allByID[parent.ReplyID]
+		idx, inAll := allByID[parent.ReplyID]
 		if inAll {
+			rec := &all[idx]
 			if rec.ClosedAt != "" {
-				return false
+				return legacyClosed
 			}
 			if !rec.handedOff() {
 				_, ok := openByID[parent.ReplyID]
-				return ok && dead[parent.ReplyID] == nil
+				return legacyReachableIf(ok && dead[parent.ReplyID] == nil)
 			}
 			if !rec.Lead {
-				return false
+				return legacyClosed
 			}
 		}
 		if cached, ok := regCache[parent.ReplyID]; ok {
@@ -277,23 +319,23 @@ func (r *Runner) legacyParentReachable(
 		regCache[parent.ReplyID] = reachable
 		return reachable
 	default:
-		return false
+		return legacyClosed
 	}
 }
 
-func (r *Runner) externalLeadReachable(replyID string, hadHandedOffRecord bool) bool {
+func (r *Runner) externalLeadReachable(replyID string, hadHandedOffRecord bool) legacyReachability {
 	if r.opts.Dir == "" {
-		return !hadHandedOffRecord
+		return legacyReachableIf(!hadHandedOffRecord)
 	}
 	reg, err := wsdashboard.ReadRegistrationFresh(r.opts.Dir, replyID)
 	if err == nil {
-		return reg.EndedAt == "" && !reg.Hosted && !reg.Agent
+		return legacyReachableIf(reg.EndedAt == "" && !reg.Hosted && !reg.Agent)
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return !hadHandedOffRecord
+		return legacyReachableIf(!hadHandedOffRecord)
 	}
 	r.logf("agent %s: read parent registration: %v\n", replyID, err)
-	return false
+	return legacyRetry
 }
 
 func (r *Runner) logf(format string, args ...any) {
