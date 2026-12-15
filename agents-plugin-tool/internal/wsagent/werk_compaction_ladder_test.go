@@ -96,8 +96,10 @@ func TestWerkSummaryFoldAttemptBudgetsAndNoSelfTuple(t *testing.T) {
 	if err == nil || res.Prose != nil {
 		t.Fatalf("exhausted fold = %+v %v", res, err)
 	}
-	if len(attempts) != 8*summaryFoldAttemptsPerPass {
-		t.Fatalf("attempts=%d want %d", len(attempts), 8*summaryFoldAttemptsPerPass)
+	// The nonfinal last pass purchases neither inference nor repair.
+	wantAttempts := (summaryFoldMaxPasses - 1) * summaryFoldAttemptsPerPass
+	if len(attempts) != wantAttempts {
+		t.Fatalf("attempts=%d want %d", len(attempts), wantAttempts)
 	}
 	foldEnd := start.Add(werkSummaryFoldBudget())
 	if !foldEnd.Before(start.Add(werkCompactWatchdogTimeout())) {
@@ -183,7 +185,7 @@ func TestWerkSummaryFlattenedSpanAndCutLink(t *testing.T) {
 				}
 			}
 			if mode == "failed" {
-				if len(prompts) != 8 || err == nil || res.Prose != nil || res.Link.Pass != 0 {
+				if len(prompts) != 7 || err == nil || res.Prose != nil || res.Link.Pass != 0 {
 					t.Fatalf("failed fold=%+v err=%v calls=%d", res, err, len(prompts))
 				}
 			} else {

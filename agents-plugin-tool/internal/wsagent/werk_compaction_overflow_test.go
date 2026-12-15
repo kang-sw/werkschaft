@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,8 @@ func TestWerkCompactionOverflowFoldContext(t *testing.T) {
 			req := werk.CompactionSummaryRequest{Transcript: foldTranscript()}
 			res, err := c.werkCompactionSummarizer()(context.Background(), req, nil)
 			prose := res.Prose
-			want := 8
+			// The last nonfinal pass is rejected before inference.
+			want := summaryFoldMaxPasses - 1
 			if mode == "nonoverflow" {
 				want = 1
 			}
@@ -100,7 +102,7 @@ func TestWerkCompactionOverflowFoldContext(t *testing.T) {
 
 func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 	t.Parallel()
-	for stage := 1; stage <= summaryFoldMaxPasses; stage++ {
+	for stage := 1; stage <= (summaryFoldMaxPasses-1)*summaryFoldAttemptsPerPass; stage++ {
 		t.Run(fmt.Sprint(stage), func(t *testing.T) {
 			base, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -113,6 +115,9 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 					<-ctx.Done()
 					return "", ctx.Err()
 				}
+				if calls%summaryFoldAttemptsPerPass == 1 {
+					return "{}", ErrSchemaViolation
+				}
 				return "", overflowFixtureError()
 			}}
 			c := werkFoldAuditFixture(t, "small", pool, foldAuditFixture(96))
@@ -121,6 +126,37 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 			// its deterministic fallback) and stops before any later pass.
 			if calls != stage || res.Prose != nil || !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("calls=%d prose=%v err=%v", calls, res.Prose, err)
+			}
+		})
+	}
+	for attempt := 1; attempt <= summaryFoldAttemptsPerPass; attempt++ {
+		t.Run(fmt.Sprintf("final-at-cap/%d", attempt), func(t *testing.T) {
+			base, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// Two records fit per window, so the eighth pass is final.
+			span := foldDriverSpan(t, slices.Repeat([]int{6000}, 16)...)
+			input := werkFoldInput(werk.CompactionSummaryRequest{Transcript: foldTranscript()}, span, "loaded state", "secret")
+			calls := 0
+			want := (summaryFoldMaxPasses-1)*summaryFoldAttemptsPerPass + attempt
+			f := newFoldDriver(foldDriverRequest(BackendWerk), input, 22_000, func(ctx context.Context, req EphemeralRequest) (string, error) {
+				calls++
+				if calls == want {
+					if !strings.HasPrefix(req.Prompt, foldWindowOpen(summaryFoldMaxPasses, summaryFoldMaxPasses, true)) {
+						t.Fatalf("last pass is not final: %.100s", req.Prompt)
+					}
+					cancel()
+					<-ctx.Done()
+					return "", ctx.Err()
+				}
+				if calls%summaryFoldAttemptsPerPass == 1 {
+					return "{}", ErrSchemaViolation
+				}
+				return `{"current_work":"merged"}`, nil
+			})
+			f.MaxPasses = summaryFoldMaxPasses
+			res := runSummaryFold(foldDeadlineContext{base}, f)
+			if calls != want || res.Summary != nil || res.Accepted || !errors.Is(res.Err, context.Canceled) && !errors.Is(res.Err, context.DeadlineExceeded) {
+				t.Fatalf("calls=%d want=%d result=%+v", calls, want, res)
 			}
 		})
 	}

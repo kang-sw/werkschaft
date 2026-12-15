@@ -138,6 +138,9 @@ func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]an
 	return toolTextResponse(id, wsrationale.FormatFollowups(result), err)
 }
 
+// rationaleJSONObserverKey scopes the strict formatter probe to one dispatch.
+type rationaleJSONObserverKey struct{}
+
 func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	for _, name := range []string{"before", "detail"} {
 		if value, present := args[name]; present {
@@ -221,14 +224,18 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		// Inside ws/do: no 32 KiB record budget and no 4096-byte record
 		// text cut; the whole result fits the ceiling or fails closed. The
 		// record limit default and the scan caps stay.
-		var text string
+		const narrowing = "limit, paths, or a narrower query"
 		if wantsJSON(args) {
-			text = wsrationale.FormatJSON(result) + "\n"
-		} else {
-			text = wsrationale.FormatText(result)
+			observe, _ := ctx.Value(rationaleJSONObserverKey{}).(func(int, bool))
+			text, ok := wsrationale.FormatJSONWithinObserved(result, budget.Max()-1, observe)
+			if !ok {
+				return toolTextResponse(id, "", budget.Exceeded("rationale.query", -1, narrowing))
+			}
+			return toolTextResponse(id, text+"\n", nil)
 		}
+		text := wsrationale.FormatText(result)
 		if !budget.Fits(len(text)) {
-			return toolTextResponse(id, "", budget.Exceeded("rationale.query", len(text), "limit, paths, or a narrower query"))
+			return toolTextResponse(id, "", budget.Exceeded("rationale.query", len(text), narrowing))
 		}
 		return toolTextResponse(id, text, nil)
 	}

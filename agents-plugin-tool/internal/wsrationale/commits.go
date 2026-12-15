@@ -197,7 +197,16 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 func commitRecords(c rawCommit) []Record {
 	c.body = stripTrailerBlock(c.body)
 	date := sourceDate(c.date)
-	stems := prioritizeStems(extractStems(c.body), c.body, c.paths)
+	stems := extractStems(c.body)
+	if len(stems) > 1 {
+		touched := map[string]bool{}
+		for _, p := range c.paths {
+			if stem := ticketDocStem(p); stem != "" {
+				touched[stem] = true
+			}
+		}
+		stems = prioritizeStems(stems, c.body, touched)
+	}
 	var records []Record
 	for _, sec := range commitSections {
 		for _, block := range collectSections(c.body, exactOrPrefixHeading(sec.heading), sec.prefix) {
@@ -217,17 +226,21 @@ func commitRecords(c rawCommit) []Record {
 	return records
 }
 
+func ticketDocStem(p string) string {
+	p = filepath.ToSlash(p)
+	if strings.HasPrefix(p, "ai-docs/tickets/") && strings.HasSuffix(p, ".md") {
+		return strings.TrimSuffix(path.Base(p), ".md")
+	}
+	return ""
+}
+
 // prioritizeStems orders a commit's stems for canonical primary-thread choice:
 // stems whose ticket document the commit touches (a path under
 // ai-docs/tickets/ named <stem>.md, the allPathsOwnTicketDoc test), then stems
 // in first-mention order inside `## Ticket Updates`, then the remaining
 // first-mention order. Touched-ticket-first keeps a related stem cited early
-// in `## AI Context` from capturing the record. stems is returned unchanged
-// (same backing array) when it has fewer than two entries.
-func prioritizeStems(stems []string, body string, paths []string) []string {
-	if len(stems) < 2 {
-		return stems
-	}
+// in `## AI Context` from capturing the record.
+func prioritizeStems(stems []string, body string, touched map[string]bool) []string {
 	mentioned := make(map[string]bool, len(stems))
 	for _, stem := range stems {
 		mentioned[stem] = true
@@ -238,13 +251,6 @@ func prioritizeStems(stems []string, body string, paths []string) []string {
 		if mentioned[stem] && !placed[stem] {
 			placed[stem] = true
 			out = append(out, stem)
-		}
-	}
-	touched := map[string]bool{}
-	for _, p := range paths {
-		p = filepath.ToSlash(p)
-		if strings.HasPrefix(p, "ai-docs/tickets/") && strings.HasSuffix(p, ".md") {
-			touched[strings.TrimSuffix(path.Base(p), ".md")] = true
 		}
 	}
 	for _, stem := range stems {

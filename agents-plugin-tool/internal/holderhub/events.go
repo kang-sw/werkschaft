@@ -195,18 +195,8 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				g = h.adopt(d.Record, c)
 			}
 			h.census(ctx, g, c)
-			h.mu.Lock()
-			drainShard := !h.closed && !h.stopping && g.record.Kind == "shard" && g.err == nil && h.drainOnly[g.record.ID]
-			h.mu.Unlock()
-			if drainShard {
-				if err := c.Drain(ctx); err != nil {
-					var wire *core.Error
-					if (!errors.As(err, &wire) || wire.Code != "unsupported_feature") && c.Err() == nil {
-						h.mu.Lock()
-						h.incomplete = true
-						h.mu.Unlock()
-					}
-				}
+			if kind == "shard" {
+				h.drainScannedShard(ctx, g, c)
 			}
 		}()
 	}
@@ -221,14 +211,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				continue
 			}
 			if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
-				delete(h.generations, id)
-				delete(h.drainOnly, id)
-				g.wakeReclaimLocked()
-				for _, e := range h.entries {
-					if e.generation == g {
-						h.retireEntryLocked(e)
-					}
-				}
+				h.forgetGenerationLocked(id, g)
 			}
 		}
 		h.mu.Unlock()
@@ -469,7 +452,9 @@ func (h *Hub) dispatchEvent(g *generation, c *core.Client, ev core.Event) {
 		if ev.Op == "detached" && ev.AttachmentEpoch > e.detachedEpoch {
 			e.detachedEpoch = ev.AttachmentEpoch
 		}
-		e.enqueueLocked(delivery{event: ev, client: c})
+		if e.enqueueLocked(delivery{event: ev, client: c}) && ev.Op == "exit" && g.record.Kind == "shard" {
+			e.shardExitClient = c
+		}
 	}
 	h.mu.Unlock()
 }
@@ -495,6 +480,12 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 			e.needsReattach = true
 			e.status.AttachmentEpoch = 0
 		}
+	}
+	if g.record.Kind == "shard" {
+		scan := h.shardScan
+		h.mu.Unlock()
+		h.reconnectShard(g, role, c, scan)
+		return
 	}
 	h.wg.Add(1)
 	h.mu.Unlock()
@@ -771,6 +762,10 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		e.status.PID = 0
 		if !e.exitSeen {
 			e.exitSeen = true
+			h.dirtyShardLocked(e.generation)
+			if e.generation.shard.pending() {
+				h.requestRetirement()
+			}
 			close(e.exitDelivered)
 		}
 	}
@@ -847,6 +842,7 @@ func (h *Hub) persistExit(e *entry) error {
 	}
 	st := e.status
 	c := e.clientLocked()
+	persisted := e.shardDurable
 	h.mu.Unlock()
 	exit := st.Exit
 	if c == nil {
@@ -891,13 +887,14 @@ func (h *Hub) persistExit(e *entry) error {
 		durable.Reason = exit.Signal
 	}
 	var err error
-	if e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
+	if !persisted && e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
 		err = h.opts.OnExit(desc, durable)
 		if err != nil && e.generation.record.Kind == "shard" {
 			err = onExitPersistError{err: err}
 		}
 	}
 	if err == nil {
+		persisted = true
 		ctx, cancel := h.callContext()
 		err = c.Ack(ctx, e.raw)
 		if err != nil && e.generation.record.Kind == "shard" && c.Err() != nil && h.shardRetiredOnDisk(ctx, e.generation.record) {
@@ -906,6 +903,13 @@ func (h *Hub) persistExit(e *entry) error {
 		cancel()
 	}
 	h.mu.Lock()
+	if persisted && e.generation.record.Kind == "shard" {
+		e.shardDurable = true
+		// Retirement may have raced the failed Ack and its disk probe.
+		if h.generations[e.generation.record.ID] != e.generation {
+			err = nil
+		}
+	}
 	e.persistErr = err
 	if err == nil {
 		e.status.Acked = true

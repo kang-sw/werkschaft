@@ -270,7 +270,8 @@ func TestShardLifetimeReplacement(t *testing.T) {
 	t.Setenv(shardFixtureLifetimeLimitEnv, "2")
 	t.Setenv(shardFixtureModeEnv, "native")
 	root := wstestutil.CanonicalTempDir(t)
-	h := newRealShardHub(t, root, func(wsholder.Descriptor, wsholder.Exit) error { return nil })
+	ops := newShardOpCounter()
+	h := newObservedShardHub(t, root, func(o *core.EnsureOptions) { o.Observe = ops.observe })
 	sink := newShardRecorderSink()
 	h.AddSink(sink)
 
@@ -318,6 +319,7 @@ func TestShardLifetimeReplacement(t *testing.T) {
 	wstestutil.Wait(t, "c1 output during lifetime drain", func() (bool, string) {
 		return strings.Contains(sink.output(c1), "pipe-reply:from-s1"), sink.output(c1)
 	})
+	checkIsolation := observeShardIsolation(t, h, root, ops)
 	if err := h.Input(c1, []byte("exit\n"), false); err != nil {
 		t.Fatal(err)
 	}
@@ -327,6 +329,7 @@ func TestShardLifetimeReplacement(t *testing.T) {
 	waitShardEntryRetired(t, h, c1)
 	waitShardEntryRetired(t, h, c2)
 	waitShardGenerationRetired(t, h, g1.record.ID)
+	checkIsolation()
 }
 
 func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {

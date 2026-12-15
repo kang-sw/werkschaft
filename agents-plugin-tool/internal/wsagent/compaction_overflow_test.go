@@ -133,7 +133,7 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 		{"invalid_json", ErrInvalidJSONResponse, 2},
 		{"schema_violation", ErrSchemaViolation, 2},
 		{"rejected_summary", nil, 2},
-		{"pass_limit", overflowFixtureError(), 8},
+		{"pass_limit", overflowFixtureError(), 7},
 	} {
 		t.Run(tc.class, func(t *testing.T) {
 			var prompts, logs []string
@@ -161,7 +161,7 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 			if tc.calls == 2 && prompts[1] != prompts[0]+summaryRepairSuffix {
 				t.Fatal("repair changed input")
 			}
-			if tc.class == "pass_limit" && (!isCompactionOverflow(r.Err) || !strings.Contains(strings.Join(logs, " "), "pass8:context overflow")) {
+			if tc.class == "pass_limit" && (!isCompactionOverflow(r.Err) || !strings.Contains(strings.Join(logs, " "), "pass7:context overflow")) {
 				t.Fatalf("overflow cause lost: %+v logs=%v", r, logs)
 			}
 			if strings.Contains(strings.Join(logs, " "), "secret-body") {
@@ -278,7 +278,7 @@ func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
 			}
 			pass, exists := cut.Meta["summary_pass"]
 			if mode == "exhaust" {
-				if len(requests) != 8 || exists || !strings.Contains(cut.Out, "<dialog>") || !strings.Contains(cut.Out, "original task") || strings.Contains(cut.Out, "pooled unique checkpoint") {
+				if len(requests) != 7 || exists || !strings.Contains(cut.Out, "<dialog>") || !strings.Contains(cut.Out, "original task") || strings.Contains(cut.Out, "pooled unique checkpoint") {
 					t.Fatalf("fallback calls=%d pass=%v checkpoint=%.500s", len(requests), pass, cut.Out)
 				}
 				assertSummaryLog(t, logs, id, "outcome", "mechanical")

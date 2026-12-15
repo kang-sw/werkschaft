@@ -617,11 +617,10 @@ func sendJSONRPC(t *testing.T, h *Hub, id string, req any) {
 	}
 }
 
-// drainGateWrap intercepts inbound "drain" requests on the service side so a
-// test can force the first Drain RPC to return an error before passing.
+// Count requests on all connections to one shard, including discovery probes.
 type drainGateWrap struct {
-	attempts atomic.Int32
-	failOnce atomic.Bool
+	requests, lists, drains, acks, shutdowns atomic.Int32
+	failOnce                                 atomic.Bool
 }
 
 type drainInterceptConn struct {
@@ -645,10 +644,20 @@ func (c *drainInterceptConn) Read(b []byte) (int, error) {
 			var req struct {
 				Op string `json:"op"`
 			}
-			if json.Unmarshal(bytes.TrimSpace(line), &req) == nil && req.Op == "drain" {
-				c.gate.attempts.Add(1)
-				if c.gate.failOnce.Swap(false) {
-					line = bytes.Replace(line, []byte(`"drain"`), []byte(`"xxxxx"`), 1)
+			if json.Unmarshal(bytes.TrimSpace(line), &req) == nil {
+				c.gate.requests.Add(1)
+				switch req.Op {
+				case "list":
+					c.gate.lists.Add(1)
+				case "ack":
+					c.gate.acks.Add(1)
+				case "shutdown":
+					c.gate.shutdowns.Add(1)
+				case "drain":
+					c.gate.drains.Add(1)
+					if c.gate.failOnce.Swap(false) {
+						line = bytes.Replace(line, []byte(`"drain"`), []byte(`"xxxxx"`), 1)
+					}
 				}
 			}
 			c.out = append(c.out, line...)

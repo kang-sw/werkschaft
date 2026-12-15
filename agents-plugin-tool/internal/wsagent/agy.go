@@ -311,13 +311,9 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 			return nil, fmt.Errorf("agy backend: %w", err)
 		}
 		defer releaseShardGate()
-		if spec.Holder.slotCredGen != nil {
-			if gen := spec.Holder.slotCredGen(BackendAgy, slot); gen > spec.Holder.credGen {
-				spec.Holder.credGen = gen
-			}
-		}
 		key := agyBuildShardKey(spec, resolvedArgv, slotHome, cmdEnv)
 		spec.Holder.shardKey = &key
+		spec.Holder.shardStartErr = ctx.Err
 	} else {
 		args = agyLaunchArgs(pre, spec)
 		cmdDir = spec.workDir()

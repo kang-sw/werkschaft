@@ -253,6 +253,11 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			log(r.Class)
 			return r
 		}
+		if !w.Final && pass == foldPassLimit(f.MaxPasses) {
+			r.Class = "pass_limit"
+			log(r.Class)
+			return r
+		}
 		var merged *wscompact.LeadSummary
 		var accepted bool
 		prompt := w.Prompt

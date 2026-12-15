@@ -360,11 +360,7 @@ func queryPickaxe(ctx context.Context, runner wsgit.Runner, root string, opts Op
 	if err != nil {
 		return Result{}, err
 	}
-	records, err := buildRecords(ctx, commits, nil)
-	if err != nil {
-		return Result{}, err
-	}
-	res, err := assemble(ctx, records, opts, since, until)
+	res, err := assembleProjected(ctx, runner, root, commits, opts, since, until)
 	if err != nil {
 		return Result{}, err
 	}
@@ -387,11 +383,7 @@ func querySite(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	if err != nil {
 		return Result{}, err
 	}
-	records, err := buildRecords(ctx, commits, nil)
-	if err != nil {
-		return Result{}, err
-	}
-	res, err := assemble(ctx, records, opts, since, until)
+	res, err := assembleProjected(ctx, runner, root, commits, opts, since, until)
 	if err != nil {
 		return Result{}, err
 	}
@@ -418,6 +410,18 @@ func querySite(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	}
 	res.Omitted = append(res.Omitted, "renames not followed")
 	return res, nil
+}
+
+// Site and pickaxe paths are projections. Stem order affects thread ownership
+// but never filter membership or rank, so only the selected page needs Git.
+func assembleProjected(ctx context.Context, runner wsgit.Runner, root string, commits []rawCommit, opts Options, since, until string) (Result, error) {
+	records, err := buildRecords(ctx, commits, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	return assemblePage(ctx, records, opts, since, until, func(page []Record) (map[string][]string, error) {
+		return projectedStemOrder(ctx, runner, root, commits, page)
+	})
 }
 
 // buildRecords turns raw commits and tickets into the flat record list, wiring
@@ -499,6 +503,10 @@ func mergePaths(existing []string, extra map[string]bool) []string {
 // pages at limit, and groups the surviving records into ordered threads. It
 // reports limit cuts independently of scan truncation.
 func assemble(ctx context.Context, records []Record, opts Options, since, until string) (Result, error) {
+	return assemblePage(ctx, records, opts, since, until, nil)
+}
+
+func assemblePage(ctx context.Context, records []Record, opts Options, since, until string, resolveStems func([]Record) (map[string][]string, error)) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -580,7 +588,21 @@ func assemble(ctx context.Context, records []Record, opts Options, since, until 
 	}
 	n := pageLen(candidates, effectiveLimit(opts.Limit))
 	page := candidates[:n]
+	var resolved map[string][]string
+	if resolveStems != nil {
+		var err error
+		resolved, err = resolveStems(page)
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	for i := range page {
+		if stems := resolved[page[i].Hash]; stems != nil {
+			page[i].Stems = stems
+			if i == 0 || page[i-1].Hash != page[i].Hash {
+				primaries[page[i].Hash] = primaryKey(page[i], stemFilter, opts.ExcludeStem)
+			}
+		}
 		page[i].seq = i
 	}
 

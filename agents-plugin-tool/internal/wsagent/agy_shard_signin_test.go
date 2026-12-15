@@ -63,7 +63,7 @@ func (s *strictCredGenShardHost) launchedKeys() []wsholder.ShardKey {
 	return slices.Clone(s.seenKeys)
 }
 
-func setupAgySlotHarness(t *testing.T, slot string) (*leadHarness, *shardFakeHolders, *strictCredGenShardHost) {
+func setupAgySlotHarness(t *testing.T, slot string, configure ...func(*Options)) (*leadHarness, *shardFakeHolders, *strictCredGenShardHost) {
 	t.Helper()
 
 	regDir := wstestutil.CanonicalTempDir(t)
@@ -84,6 +84,9 @@ func setupAgySlotHarness(t *testing.T, slot string) (*leadHarness, *shardFakeHol
 		opts.AccountSlots = reg
 		strictHost = newStrictCredGenShardHost(opts.Holders.(*shardFakeHolders))
 		opts.Holders = strictHost
+		for _, apply := range configure {
+			apply(opts)
+		}
 	})
 	return h, shardHost, strictHost
 }

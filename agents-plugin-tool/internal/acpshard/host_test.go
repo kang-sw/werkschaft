@@ -1513,16 +1513,17 @@ func TestMuxHostQueueOverflowUnderBlockedPhysicalPipe(t *testing.T) {
 	})
 
 	// Next write from c1 blocks on backpressure.
+	waitEntered := make(chan struct{})
+	var waitOnce sync.Once
+	host.mu.Lock()
+	host.onStdinWait = func() { waitOnce.Do(func() { close(waitEntered) }) }
+	host.mu.Unlock()
 	blockedWriteErr := make(chan error, 1)
 	go func() {
 		_, err := vp1.Stdin().Write(notif)
 		blockedWriteErr <- err
 	}()
-	wstestutil.Wait(t, "c1 blocked waiting for stdinSpace", func() (bool, string) {
-		host.mu.Lock()
-		defer host.mu.Unlock()
-		return len(host.stdinQueue) == defaultMaxHostStdinLines, fmt.Sprintf("len=%d", len(host.stdinQueue))
-	})
+	wstestutil.WaitSignal(t, "c1 blocked waiting for stdinSpace", waitEntered)
 
 	// Closing sibling vp2 stdin emits a critical session/close route while queue is full,
 	// triggering failLocked("host_stdin_overflow"), drain, host TERM, and releasing c1 & c2.
@@ -1534,16 +1535,17 @@ func TestMuxHostQueueOverflowUnderBlockedPhysicalPipe(t *testing.T) {
 	lr1.expectEOF(t)
 	lr2.expectEOF(t)
 
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
-	select {
-	case err := <-blockedWriteErr:
-		if !errors.Is(err, io.ErrClosedPipe) {
-			t.Fatalf("blocked write err = %v, want io.ErrClosedPipe", err)
+	wstestutil.Wait(t, "blocked write released by overflow", func() (bool, string) {
+		select {
+		case err := <-blockedWriteErr:
+			if !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("blocked write err = %v, want io.ErrClosedPipe", err)
+			}
+			return true, "released"
+		default:
+			return false, "write pending"
 		}
-	case <-timer.C:
-		t.Fatal("blocked child write did not unblock after queue overflow")
-	}
+	})
 
 	st1 := waitExitWithDeadline(t, vp1)
 	st2 := waitExitWithDeadline(t, vp2)

@@ -39,6 +39,7 @@ func auditIncomplete(ev *wsaudit.Envelope) bool {
 	return ev.Meta[wsaudit.MetaIncomplete] == true || reason != "" || lost > 0 || count > 0 || !ev.StoredTrunc.IsEmpty()
 }
 
+// Retained name check: decode harness identifiers in retained persisted audit envelopes.
 func summarizeAuditHook(ev *wsaudit.Envelope) auditHookSummary {
 	var h auditHookSummary
 	h.Phase, _ = ev.Meta["phase"].(string)
