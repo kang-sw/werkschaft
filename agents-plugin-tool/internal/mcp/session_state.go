@@ -504,7 +504,7 @@ const implementReviewLaunchClause = "Use fresh read-only reviewers via agent.spa
 const implementReviewOwnArtifactClause = "Do not pre-generate artifact paths; each reviewer writes under its own session and returns the path to read."
 const implementReviewFixClause = "Verify each Critical/Important finding against code and stated contract first. Fix valid in-envelope findings yourself (elevated orchestrators may assign bounded repair leaves; no relay-only wrapper), decline factually false premises under unresolved: with file:line evidence, and escalate spec/surrounding-code resilience boundary calls to the lead with surrounding-code context. Note Minor in summary only."
 const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer with Round 1's findings path, declined/deferred items, Accepted dispositions for lead-accepted deferrals, and repair range <prior-sha>..<head>, locked strictly to prior finding closure, lead-accepted deferrals, and Critical or in-envelope regressions introduced by the repair diff. Escalate spec/surrounding-code resilience boundary calls to the lead. An unresolved valid Critical after Round 2 stops the run (blocked / retry)."
-const implementReviewLiteClause = "One pass, no re-review: fix valid in-envelope Critical/Important findings once; an unfixable valid Critical stops (blocked / retry). Record unfixed Important, factually false premises (file:line evidence), or lead-accepted deferrals under unresolved:; escalate spec/surrounding-code resilience boundary calls to the lead rather than widening scope."
+const implementReviewLiteClause = "One pass, no re-review: fix valid in-envelope Critical/Important findings once; an unfixable valid Critical stops (blocked / retry). Record unfixed Important, factually false premises (file:line evidence), or lead-accepted deferrals under `unresolved:`."
 const implementReviewNoStampClause = "Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track."
 
 func implementReviewInstruction(verdict implementTodoVerdict) string {
@@ -514,7 +514,7 @@ func implementReviewInstruction(verdict implementTodoVerdict) string {
 	if implementReviewScopeQueryEligible(verdict.ReviewPhase, verdict.ReviewOverride) {
 		lite := verdict
 		lite.ReviewAlloc = implementReviewAllocLite
-		return "After verification, send the lead a review-scope message with summary, <base>..<head>, diff --stat, verification, and proposed skip | lite | full with reason. Pause until the lead replies; this is a lead message, not a new RPC. Execute exactly one mutually exclusive labeled option below; only the selected option's dispatch and round policy applies. Selecting skip or lite replaces full dispatch and its two-round policy.\n" +
+		return "After verification, send the lead a review-scope message with summary, branch, <base>..<head>, diff --stat, verification, proposed: skip | lite | full and a one-line reason. Wait for the reply. Apply only the selected option below, including its round limit.\n" +
 			"skip: " + implementReviewAllocationInstruction(implementTodoVerdict{ReviewAlloc: implementReviewAllocNone}) + "\n" +
 			"lite: " + implementReviewAllocationInstruction(lite) + "\n" +
 			"full: " + implementReviewAllocationInstruction(verdict)
