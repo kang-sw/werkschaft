@@ -972,6 +972,7 @@ func TestWorktreeAcquireRejectsNonLeadAndBadArgs(t *testing.T) {
 
 	root, base := worktreeFixture(t)
 	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
 	leadKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)

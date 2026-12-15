@@ -1090,6 +1090,7 @@ func TestGitMergeRejectsNonArrayAIContext(t *testing.T) {
 	root, branch := mergeFixture(t, "develop")
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -1412,6 +1413,7 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 		root = canonicalRootForTest(t, root)
 		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+		t.Cleanup(s.Close)
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1463,6 +1465,7 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 		root = canonicalRootForTest(t, root)
 		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+		t.Cleanup(s.Close)
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1492,6 +1495,7 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 		root = canonicalRootForTest(t, root)
 		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+		t.Cleanup(s.Close)
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)

@@ -26,6 +26,7 @@ func TestServeStdioTicketsCreateUsesResolvedSageReviewConfig(t *testing.T) {
 	}
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902600, root, nil))
 
 	resp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -64,6 +65,7 @@ func TestServeStdioTicketsCreateEpicIgnoresDesignKnob(t *testing.T) {
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902601, root, nil))
 
 	resp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -99,6 +101,7 @@ func TestServeStdioGlobalSageReviewDesignAutoRequiresTicketBoundaryReview(t *tes
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902602, root, nil))
 
 	tuneResp := callToolWithKey(t, server, 1, key, "config.tune", map[string]any{
@@ -131,6 +134,7 @@ func TestServeStdioTicketsCreateEmptyStatesSkeletonCaveat(t *testing.T) {
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902605, root, nil))
 
 	resp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -163,6 +167,7 @@ func TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction(t *testing.T)
 		"---\ntitle: Ready move\nsage-review-design: recommended\nsage-review-completeness: recommended\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902606, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -202,6 +207,7 @@ func TestServeStdioTicketsMoveToReadySettledSageGateOmitsNextInstruction(t *test
 		"---\ntitle: Ready move\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902604, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -235,6 +241,7 @@ func TestServeStdioTicketsCloseUnresolvedPhaseStatesSoftWarnNextInstruction(t *t
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), body)
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902607, root, nil))
 
 	closeResp := callToolWithKey(t, server, 1, key, "tickets.close", map[string]any{
@@ -275,6 +282,7 @@ func TestServeStdioTicketsCloseMergeReviewNudgeOnUnmergedImplBranch(t *testing.T
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: Merge review nudge\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
@@ -304,6 +312,7 @@ func TestServeStdioTicketsCloseWarnsWhenImplMergeStateUnverifiable(t *testing.T)
 	stem := "260101-feat-close-unverifiable-merge"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: Merge warning\n---\n\nBody.\n")
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	resp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{"stem": stem, "status": "done"})
 	if !strings.Contains(resp, "Warning: could not verify implementation merge state") {
@@ -336,6 +345,7 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeWhenImplBranchClean(t *testing.
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: No merge review nudge\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
@@ -366,6 +376,7 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeOnPlainBranch(t *testing.T) {
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: No merge review nudge\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
@@ -395,6 +406,7 @@ func TestServeStdioTicketsMoveToReadyUnresolvedPostureWarnsInResponse(t *testing
 		"---\ntitle: Unresolved\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902608, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -437,6 +449,7 @@ func TestServeStdioTicketsMoveNonReadyBlockedRejectsInResponse(t *testing.T) {
 		"---\ntitle: Blocked\nsage-review-design: blocked\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902610, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -483,6 +496,7 @@ func TestServeStdioTicketsMoveNonReadyBlockedSurfacesPartialMutationNotice(t *te
 		"---\ntitle: Sage\nsage-review: blocked\n---\n\nBody.\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902611, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -520,6 +534,7 @@ func TestServeStdioTicketsCreateEmptyReadyUnresolvedPostureWarnsInResponse(t *te
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902609, root, nil))
 
 	createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -561,6 +576,7 @@ func TestServeStdioTicketsMoveDefaultsToSkippedDesignReview(t *testing.T) {
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902602, root, nil))
 
 	createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -616,6 +632,7 @@ func TestServeStdioTicketsMoveExplicitOverrideWinsOverBuiltinDefault(t *testing.
 	}
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902603, root, nil))
 
 	createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{

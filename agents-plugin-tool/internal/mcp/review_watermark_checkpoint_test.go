@@ -21,7 +21,9 @@ import (
 func reviewNudgeServer(t *testing.T, root string) *Server {
 	t.Helper()
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
-	return NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
+	return s
 }
 
 // reviewNudgeTestRepo inits a repo on an explicit "main" branch (avoiding any

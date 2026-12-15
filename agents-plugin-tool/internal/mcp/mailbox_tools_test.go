@@ -67,6 +67,7 @@ func TestMailboxSendChecksDeadBindingAfterEnqueue(t *testing.T) {
 	root := t.TempDir()
 	initGit(t, root)
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
 	key := mailboxLogin(t, s, 1, root)
 	replyID := wsmailbox.ReplyID(mailboxLogin(t, s, 2, root))
 	var calls int
