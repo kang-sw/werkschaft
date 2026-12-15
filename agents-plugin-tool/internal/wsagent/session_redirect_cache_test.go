@@ -23,15 +23,12 @@ func startRedirectCacheRunner(t *testing.T, cacheCap int) *leadHarness {
 
 func assertRedirect(t *testing.T, r *Runner, id, want string) {
 	t.Helper()
-	target, ok := r.MailRedirect(id)
-	if want == "" {
-		if ok || target != "" {
-			t.Fatalf("MailRedirect(%s) = (%q, %v), want no redirect", id, target, ok)
-		}
-		return
+	target, pending, err := r.LookupMailRedirect(id)
+	if err != nil || pending != nil {
+		t.Fatalf("LookupMailRedirect(%s) pending=%v err=%v", id, pending, err)
 	}
-	if !ok || target != want {
-		t.Fatalf("MailRedirect(%s) = (%q, %v), want (%q, true)", id, target, ok, want)
+	if target != want {
+		t.Fatalf("LookupMailRedirect(%s) = %q, want %q", id, target, want)
 	}
 }
 

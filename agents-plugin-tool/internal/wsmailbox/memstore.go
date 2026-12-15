@@ -433,6 +433,7 @@ type Tx struct {
 	listening      map[string]*ListeningMarker
 	queueHolds     map[queueSlot][]QueueHold
 	queueCallbacks []func()
+	charges        map[*moveGuard]int
 	visibility     queueVisibility
 }
 
@@ -519,6 +520,7 @@ type instance struct {
 	loaded     map[string]bool
 	lastStamp  time.Time
 	queueHolds map[queueSlot][]QueueHold
+	moves      map[string]map[moveKey]*moveGuard
 }
 
 // state is the whole mailbox state of one cache root, and the body of a
@@ -1030,8 +1032,8 @@ func (s Store) namedQueue(path, name string, automatic bool) (presence Presence,
 			return err
 		}
 		presence, ok = store.Presence[name]
-		queue = in.visibleQueue(queueSlot{in.key(path), name}, store.Queues[name], automatic)
-		return nil
+		queue, err = in.migrationView(queueSlot{in.key(path), name}, store.Queues, automatic)
+		return err
 	})
 	return presence, ok, queue, err
 }
@@ -1051,8 +1053,9 @@ func (s Store) ReplyQueueAutomatic(id string) ([]Envelope, error) {
 func (s Store) replyQueue(id string, automatic bool) ([]Envelope, error) {
 	var queue []Envelope
 	err := s.read(func(in *instance) error {
-		queue = in.visibleQueue(queueSlot{name: id}, in.st.Reply.Queues[id], automatic)
-		return nil
+		var err error
+		queue, err = in.migrationView(queueSlot{name: id}, in.st.Reply.Queues, automatic)
+		return err
 	})
 	return queue, err
 }

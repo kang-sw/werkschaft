@@ -179,5 +179,21 @@ test("refusals fold into the preview; results and reason keys read back", () => 
   });
   assert.equal(parseResult({ reply_id: "x y", url: "https://elsewhere" })?.url, "/s/x%20y", "only a same-page /s/ url is followed");
   assert.equal(migrationReasonKey("exec"), "js.rail.mig.exec");
+  assert.equal(migrationReasonKey("mail"), "js.rail.mig.mail");
+  assert.equal(migrationReasonKey("mail_capacity"), "js.rail.mig.mail_capacity");
   assert.equal(migrationReasonKey("nonsense"), "js.rail.mig.blocked");
+
+  const capPreview = preview({ move_ready: false, move_blockers: [{ kind: "mail_capacity", count: 201 }] });
+  assert.equal(capPreview.moveReady, false);
+  assert.equal(capPreview.cloneReady, true);
+  assert.deepEqual(capPreview.moveBlockers, [{ kind: "mail_capacity", count: 201, items: [] }]);
+
+  const capRefusal = parseRefusal({ error: "drain backlog", blockers: [{ kind: "mail_capacity", count: 201 }] });
+  assert.ok(capRefusal);
+  const afterCap = applyRefusal(p, "move", capRefusal);
+  assert.equal(afterCap.moveReady, false);
+  assert.equal(afterCap.cloneReady, true);
+  assert.deepEqual(afterCap.moveBlockers, [{ kind: "mail_capacity", count: 201, items: [] }]);
+  assert.deepEqual(migrationGate(afterCap, "move", { workspace: "/w/beta", worktree: "/w/beta" }, false, false), { ok: false, reason: "blocked" });
+  assert.deepEqual(migrationGate(afterCap, "clone", { workspace: "/w/beta", worktree: "/w/beta" }, false, false), { ok: true, reason: "" });
 });

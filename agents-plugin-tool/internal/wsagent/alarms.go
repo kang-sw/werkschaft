@@ -89,7 +89,7 @@ func (r *Runner) DeliverAlarmCheck(replyID string, expectedGen uint64, text stri
 	}
 	err := ErrAlarmLeadBusy
 	c.do(func() {
-		if c.closed || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
+		if r.migrationAdmissionError(replyID) != nil || c.closed || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
 			c.compacting || c.compactCommand || c.hasPendingKick() || c.alarmActivityGen != expectedGen {
 			return
 		}

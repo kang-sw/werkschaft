@@ -53,16 +53,17 @@ const (
 // snapshot boundary kinds (turn, compacting, holding, transition); Move
 // checks every kind.
 const (
-	BlockTurn        = "turn"         // an open or busy turn
-	BlockCompacting  = "compacting"   // a compaction is queued, running or rotating
-	BlockHolding     = "holding"      // a held turn result awaits children
-	BlockTransition  = "transition"   // unparking, expiring, closing or migrating
-	BlockApprovals   = "approvals"    // pending tool approval prompts
-	BlockMail        = "mail"         // mail claimed into an undelivered turn input or held by a collection
-	BlockChildren    = "children"     // open or active child/descendant agents
-	BlockExec        = "exec"         // live agent or user exec jobs on the session or its descendants
-	BlockExecUnbound = "exec_unbound" // exec-job tracking not yet bound after restart
-	BlockWorktree    = "worktree"     // leased pooled worktrees (in-memory or on-disk lease)
+	BlockTurn         = "turn"          // an open or busy turn
+	BlockCompacting   = "compacting"    // a compaction is queued, running or rotating
+	BlockHolding      = "holding"       // a held turn result awaits children
+	BlockTransition   = "transition"    // unparking, expiring, closing or migrating
+	BlockApprovals    = "approvals"     // pending tool approval prompts
+	BlockMail         = "mail"          // mail claimed into an undelivered turn input or held by a collection
+	BlockMailCapacity = "mail_capacity" // mailbox backlog exceeds the 200-envelope Move limit
+	BlockChildren     = "children"      // open or active child/descendant agents
+	BlockExec         = "exec"          // live agent or user exec jobs on the session or its descendants
+	BlockExecUnbound  = "exec_unbound"  // exec-job tracking not yet bound after restart
+	BlockWorktree     = "worktree"      // leased pooled worktrees (in-memory or on-disk lease)
 )
 
 // SessionMigrationBlocker is one reason a mode is refused. Items names the

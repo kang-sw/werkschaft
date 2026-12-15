@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"testing"
@@ -139,6 +140,16 @@ func openImportedDashboardMeta(t *testing.T, dir string) *wsmeta.Store {
 
 func TestSessionRedirectsSurvivePruneAndWorktreePurge(t *testing.T) {
 	ctx := context.Background()
+	recordJSON := func(t *testing.T, id, key, root string) []byte {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{
+			"schema_version": 1, "reply_id": id, "ws_session_key": key, "root": root,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
 
 	t.Run("PruneRegistrationsFor", func(t *testing.T) {
 		dir := t.TempDir()
@@ -146,7 +157,7 @@ func TestSessionRedirectsSurvivePruneAndWorktreePurge(t *testing.T) {
 		project := t.TempDir()
 		reg := register(t, dir, "prunesrc", project, testNow.Add(-2*RegistryRetention))
 
-		recJSON := []byte(`{"schema_version":1,"reply_id":"prunesrc","ws_session_key":"k1","root":"` + project + `"}`)
+		recJSON := recordJSON(t, reg.ReplyID, "k1", project)
 		if err := store.PutRecord(ctx, reg.ReplyID, "gen1", recJSON); err != nil {
 			t.Fatal(err)
 		}
@@ -191,7 +202,7 @@ func TestSessionRedirectsSurvivePruneAndWorktreePurge(t *testing.T) {
 		worktree := t.TempDir()
 		reg := register(t, dir, "purgesrc", worktree, testNow.Add(-2*time.Hour))
 
-		recJSON := []byte(`{"schema_version":1,"reply_id":"purgesrc","ws_session_key":"k2","root":"` + worktree + `"}`)
+		recJSON := recordJSON(t, reg.ReplyID, "k2", worktree)
 		if err := store.PutRecord(ctx, reg.ReplyID, "gen1", recJSON); err != nil {
 			t.Fatal(err)
 		}

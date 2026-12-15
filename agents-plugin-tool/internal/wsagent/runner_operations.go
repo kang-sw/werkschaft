@@ -308,6 +308,10 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 		return r.sendAdmitted(id, text, operator, user, sender, true, systemNotice)
 	}
 	defer c.wmu.Unlock()
+	if err := r.migrationAdmissionError(id); err != nil {
+		c.mu.Unlock()
+		return State{}, err
+	}
 	if c.closed {
 		err := endedError(c.rec)
 		c.mu.Unlock()
@@ -711,6 +715,10 @@ func (r *Runner) CloseConversation(id string) (State, error) {
 // closeConversation returns the deepest-first order on success, or a nil
 // order if the cascade fails.
 func (r *Runner) closeConversation(id string) (State, []string, error) {
+	// Refuse before closing a mini or waiting for the Move's resume lock.
+	if err := r.migrationAdmissionError(id); err != nil {
+		return State{}, nil, err
+	}
 	unfenceMini, err := r.closeOwnedMiniForClose(id)
 	if err != nil {
 		return State{}, nil, err
@@ -740,6 +748,9 @@ func (r *Runner) closeConversation(id string) (State, []string, error) {
 }
 
 func (r *Runner) closeConversationExpiry(id string, checkAge bool) (State, []string, error) {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return State{}, nil, err
+	}
 	if err := r.awaitExecBound(); err != nil {
 		return State{}, nil, fmt.Errorf("close %s: %w", id, err)
 	}
@@ -1104,6 +1115,9 @@ func (r *Runner) ConvHistoryAccess(id string) bool {
 // ReviveLead unhides an archived lead or reopens a closed lead. Live leads are
 // a no-op; child/worker sessions and unknown/pruned IDs return a clear error.
 func (r *Runner) ReviveLead(id string) error {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return err
+	}
 	if err := r.retiredByMoveError(id, nil); err != nil {
 		return err
 	}
@@ -1151,9 +1165,22 @@ func (r *Runner) ReviveLead(id string) error {
 	}
 }
 
+// A held Move source still takes input until recovery owns it. The
+// destination fence is installed before publication and remains through
+// rollback or commit, including the transition out of migrationHold.
+func (r *Runner) migrationAdmissionError(id string) error {
+	if r.provisionalMigrationDestination(id) || r.migrationRecoveryPending(id) {
+		return conflict("session is unavailable during migration or recovery")
+	}
+	return nil
+}
+
 // open returns the open conversation id: errClosed for a closed one,
 // errUnknown for one the runner never had.
 func (r *Runner) open(id string) (*conv, error) {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return nil, err
+	}
 	if _, err := r.promoteUnknown(id); err != nil {
 		return nil, err
 	}
@@ -1177,8 +1204,13 @@ func (r *Runner) openAdmitted(id string) (*conv, error) {
 		rec, closed = r.closedRecordLocked(id)
 		r.mu.Unlock()
 	}
+	// Recheck after resolving the owner, including callers that bypass
+	// archive promotion and arrivals during publication.
 	switch {
 	case open:
+		if err := r.migrationAdmissionError(id); err != nil {
+			return nil, err
+		}
 		return c, nil
 	case closed:
 		return nil, endedError(rec)

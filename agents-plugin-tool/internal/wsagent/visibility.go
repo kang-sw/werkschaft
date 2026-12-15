@@ -79,6 +79,9 @@ func (c *conv) setHidden(hidden bool) error {
 // message restores a hidden session asynchronously; generic InboxChanged
 // signals and Runner.Send remain passive.
 func (r *Runner) PageInput(id string, write func() bool) error {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return err
+	}
 	if err := r.retiredByMoveError(id, nil); err != nil {
 		return err
 	}
@@ -93,6 +96,9 @@ func (r *Runner) PageInput(id string, write func() bool) error {
 		committed, hidden, parked, err := func() (bool, bool, bool, error) {
 			c.wmu.Lock()
 			defer c.wmu.Unlock()
+			if err := r.migrationAdmissionError(id); err != nil {
+				return false, false, false, err
+			}
 			c.mu.Lock()
 			if c.parkedOut {
 				c.mu.Unlock()

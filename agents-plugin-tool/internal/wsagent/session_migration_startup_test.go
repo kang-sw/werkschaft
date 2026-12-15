@@ -2,7 +2,9 @@ package wsagent
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -11,9 +13,69 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
+// A non-integer timestamp causes a real Scan error for the batch and
+// for one key only. The other lead should still be admitted.
+func TestSessionMigrationStartupRedirectBatchError(t *testing.T) {
+	t.Parallel()
+	h, stores, store := startMigrationMetaHarness(t)
+	src := h.lead(BackendClaude, LeadOptions{}).ID
+	dst := h.lead(BackendClaude, LeadOptions{}).ID
+	other := h.lead(BackendClaude, LeadOptions{}).ID
+	h.runner.Close()
+	mutateMetaRecord(t, store, src, func(rec *Record) { rec.Mail = []string{"claim"} })
+	mutateMetaRecord(t, store, dst, func(rec *Record) {
+		rec.MigrationNotice = &MigrationNotice{Mode: string(wsdashboard.MigrationMove), SourceReplyID: src}
+	})
+	putMoveTombstone(t, store, src, dst)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, wsmeta.DBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE session_redirects SET retired_at = 'broken' WHERE source_reply_id = ?`, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, _ = openCutoverTestMeta(t, h.dir)
+	if _, err := store.SessionRedirectsFor(context.Background(), []string{src, dst, other}); err == nil {
+		t.Fatal("fixture did not cause a redirect batch failure")
+	}
+	restartMigrationMetaRunner(t, h, store)
+	if h.runner.residentConv(src) || h.runner.residentConv(dst) || !h.runner.residentConv(other) {
+		t.Fatal("startup failed to isolate the unresolved Move")
+	}
+	if rec := h.record(dst); rec.ClosedAt != "" || rec.MigrationNotice == nil {
+		t.Fatal("unresolved redirect destructively closed the destination")
+	}
+	if rec := h.record(src); rec.ClosedAt != "" || !slices.Equal(rec.Mail, []string{"claim"}) {
+		t.Fatal("unresolved redirect modified the source")
+	}
+	h.runner.Close()
+	putMoveTombstone(t, store, src, dst)
+	restartMigrationMetaRunner(t, h, store)
+	if h.runner.residentConv(src) || !h.runner.residentConv(dst) || !h.runner.RetiredByMove(src) ||
+		!slices.Equal(stores.queueOf(dst), []string{"claim"}) {
+		t.Fatal("healthy startup failed to settle the Move")
+	}
+	assertMigrationSettled(t, store, stores)
+}
+
 // startMigrationMetaHarness starts a wsmeta-backed runner with fake migration
 // stores.
 func startMigrationMetaHarness(t *testing.T) (*leadHarness, *fakeMigrationStores, *wsmeta.Store) {
+	t.Helper()
+	return startMigrationMetaWithServing(t, nil)
+}
+
+// Keep serving pending when testing source ownership after refusal.
+// Releasing a Move hold normally kicks a turn that consumes Record.Mail.
+func startMigrationMetaWithServing(t *testing.T, serving <-chan struct{}) (*leadHarness, *fakeMigrationStores, *wsmeta.Store) {
 	t.Helper()
 	stores := &fakeMigrationStores{}
 	h := newLeadHarness(t)
@@ -21,7 +83,11 @@ func startMigrationMetaHarness(t *testing.T) (*leadHarness, *fakeMigrationStores
 	store, snap := openCutoverTestMeta(t, h.dir)
 	r := NewRunner(h.opts)
 	r.SetMeta(store, snap)
-	r.Start(nil)
+	if serving == nil {
+		r.Start(nil)
+	} else {
+		r.StartForPublication(nil, serving)
+	}
 	t.Cleanup(r.Close)
 	h.runner = r
 	t.Cleanup(h.holders.drain)
@@ -34,15 +100,21 @@ func restartMigrationMetaRunner(t *testing.T, h *leadHarness, store *wsmeta.Stor
 	t.Helper()
 	h.runner.Close()
 	h.holders.restart()
+	// Receipts and private batches survive a crash. Delivery fences do not.
+	if stores, ok := h.opts.SessionMigration.(*fakeMigrationStores); ok {
+		stores.mu.Lock()
+		clear(stores.moveFences)
+		stores.mu.Unlock()
+	}
 	snap, err := store.Load(context.Background())
 	if err != nil {
 		t.Fatalf("wsmeta.Load: %v", err)
 	}
 	r := NewRunner(h.opts)
 	r.SetMeta(store, snap)
+	h.runner = r // startup transfer hooks inspect this runner's store
 	r.Start(nil)
 	t.Cleanup(r.Close)
-	h.runner = r
 }
 
 // mutateMetaRecord rewrites id's stored record through fn while no runner

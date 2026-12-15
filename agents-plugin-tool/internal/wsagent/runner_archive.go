@@ -150,6 +150,9 @@ func (r *Runner) ArchiveDetach(id string) error {
 // AdoptArchived restores exactly one record after a promotion or rollback,
 // using startup's closed/handed-off classification without launching a process.
 func (r *Runner) AdoptArchived(id string) error {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return err
+	}
 	r.archiveAdoptMu.Lock()
 	defer r.archiveAdoptMu.Unlock()
 	r.mu.Lock()
@@ -176,6 +179,12 @@ func (r *Runner) AdoptArchived(id string) error {
 	rec, err := decodeRecord("archived agent record", id, ar.JSON)
 	if err != nil {
 		return fmt.Errorf("adopt archived session %s: %w", id, err)
+	}
+	// A cold row may have bypassed startup reconciliation. Never publish
+	// an incomplete destination as parked or as reopenable history.
+	if rec.CloneIncomplete {
+		r.deferMigrationRecovery(id)
+		return conflict("cannot restore an incomplete session clone")
 	}
 	if r.durableProcess(rec.Backend) {
 		rec = durableHistoryProjection(rec)

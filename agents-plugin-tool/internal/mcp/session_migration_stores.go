@@ -168,7 +168,11 @@ func (s *SessionMigrationStores) LeasedWorktrees(ctx context.Context, root strin
 	// (a) In-memory child lease registry (confirmed against each lease's
 	// admin-dir lease file, evicting out-of-band releases).
 	if s.leases != nil {
-		for _, p := range s.leases.unreleasedPathsForKeys(keySet, ownerIDs) {
+		paths, err := s.leases.unreleasedPathsForKeys(keySet, ownerIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range paths {
 			addPath(p)
 		}
 	}
@@ -198,11 +202,17 @@ func (s *SessionMigrationStores) LeasedWorktrees(ctx context.Context, root strin
 					return nil, err
 				}
 				adminDir, err := worktreeAdminDir(ctx, runner, e.Path)
-				if err != nil {
-					continue
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return nil, ctxErr
 				}
-				lease, err := readWorktreeLeaseFromDir(adminDir)
-				if err != nil || lease == nil {
+				if err != nil {
+					return nil, &wsagent.MigrationLeaseUncertainError{Err: fmt.Errorf("admin directory for %s: %w", e.Path, err)}
+				}
+				lease, err := migrationWorktreeLease(adminDir)
+				if err != nil {
+					return nil, err
+				}
+				if lease == nil {
 					continue
 				}
 				if _, ok := keySet[strings.TrimSpace(lease.WorkerKey)]; ok {
@@ -271,7 +281,7 @@ func isPlainFolderNotGitRepo(runner wsgit.Runner, root string, gitErr error) boo
 // unreleasedPathsForKeys confirms and returns the paths of tracked leases
 // whose ParentKey or Conversation is in ownerIDs or whose WorkerKey is in
 // keySet, evicting stale entries whose lease file is gone or reassigned.
-func (r *worktreeLeaseRegistry) unreleasedPathsForKeys(keySet map[string]struct{}, ownerIDs []string) []string {
+func (r *worktreeLeaseRegistry) unreleasedPathsForKeys(keySet map[string]struct{}, ownerIDs []string) ([]string, error) {
 	matched := r.owned(ownerIDs...)
 	seenPath := make(map[string]struct{}, len(matched))
 	for _, l := range matched {
@@ -291,25 +301,44 @@ func (r *worktreeLeaseRegistry) unreleasedPathsForKeys(keySet map[string]struct{
 		r.mu.Unlock()
 	}
 	if len(matched) == 0 {
-		return nil
+		return nil, nil
 	}
 	var out []string
 	for _, l := range matched {
-		data, err := readTrackedWorktreeFile(filepath.Join(l.AdminDir, worktreeLeaseFileName))
+		lease, err := migrationWorktreeLease(l.AdminDir)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				r.forgetIf(l.Path, l.WorkerKey)
-			}
-			continue
+			return nil, err
 		}
-		var lease worktreeLease
-		if json.Unmarshal(data, &lease) != nil || lease.WorkerKey != l.WorkerKey || lease.ParentKey != l.ParentKey {
+		if lease == nil || lease.WorkerKey != l.WorkerKey || lease.ParentKey != l.ParentKey {
 			r.forgetIf(l.Path, l.WorkerKey)
 			continue
 		}
 		out = append(out, l.Path)
 	}
-	return out
+	return out, nil
+}
+
+// migrationWorktreeLease distinguishes absence from unreadable or incomplete ownership.
+func migrationWorktreeLease(adminDir string) (*worktreeLease, error) {
+	uncertain := func(err error) (*worktreeLease, error) { return nil, &wsagent.MigrationLeaseUncertainError{Err: err} }
+	if strings.TrimSpace(adminDir) == "" {
+		return uncertain(errors.New("missing worktree admin directory"))
+	}
+	data, err := readTrackedWorktreeFile(filepath.Join(adminDir, worktreeLeaseFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return uncertain(err)
+	}
+	var lease worktreeLease
+	if err := json.Unmarshal(data, &lease); err != nil {
+		return uncertain(err)
+	}
+	if strings.TrimSpace(lease.WorkerKey) == "" || strings.TrimSpace(lease.ParentKey) == "" {
+		return uncertain(errors.New("missing worktree lease ownership"))
+	}
+	return &lease, nil
 }
 
 // CopyWhiteboard exports src's whiteboard through WhiteboardStores' exclusive
@@ -356,6 +385,11 @@ func (s *SessionMigrationStores) CopyWhiteboard(ctx context.Context, src, dst ws
 		return err
 	}
 
+	if stage := wsagent.CloneStageFromContext(ctx); stage != nil {
+		return stage.Write("board", func(w io.Writer) error {
+			return rewriteWhiteboardArchive(w, archiveBytes, srcReplyID, dstReplyID, whiteboardMigrationArchiveMaxBytes)
+		})
+	}
 	tmpDir, err := os.MkdirTemp("", "ws-board-migrate-*")
 	if err != nil {
 		return fmt.Errorf("copy whiteboard: create temp dir: %w", err)
@@ -886,6 +920,17 @@ func (s *SessionMigrationStores) CopyAttachments(ctx context.Context, srcReplyID
 			continue
 		}
 
+		if stage := wsagent.CloneStageFromContext(ctx); stage != nil {
+			err := stage.Write("attachment/"+name, func(w io.Writer) error {
+				_, err := io.Copy(w, srcFile)
+				return err
+			})
+			_ = srcFile.Close()
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if !dstCreated {
 			if err := os.MkdirAll(dstDir, 0o755); err != nil {
 				_ = srcFile.Close()
@@ -963,6 +1008,9 @@ func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey 
 		return nil
 	}
 
+	if stage := wsagent.CloneStageFromContext(ctx); stage != nil {
+		return stage.Write("agenda", func(w io.Writer) error { return json.NewEncoder(w).Encode(srcAgenda) })
+	}
 	cloned := make(map[string]json.RawMessage, len(srcAgenda))
 	for k, v := range srcAgenda {
 		cloned[k] = append(json.RawMessage(nil), v...)
@@ -974,32 +1022,44 @@ func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey 
 	})
 }
 
-// TransferMail atomically moves srcReplyID's pending mail onto the head of
-// dstReplyID's mailbox queue (see LeadMailbox.TransferMail): claimed texts
-// parsed back via parseMailText, then srcReplyID's reply-id queue, then the
-// queues of named inboxes srcReplyID owns, all in one Store().Update
-// transaction, followed by a mailbox wake. Nothing pending is a no-op.
-func (s *SessionMigrationStores) TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error {
+// TransferMail moves pending mail with a durable receipt for forward sweeps.
+func (s *SessionMigrationStores) TransferMail(ctx context.Context, opID, srcReplyID, dstReplyID string, claimed []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if s.mailbox == nil {
-		return fmt.Errorf("transfer mail: mailbox is not configured")
-	}
-	return s.mailbox.TransferMail(srcReplyID, dstReplyID, claimed)
+	return s.mailbox.TransferMail(opID, srcReplyID, dstReplyID, claimed)
 }
 
-// TransferMail atomically moves srcReplyID's pending mail onto dstReplyID's
-// reply-id queue in a single mailbox store transaction, then wakes the
-// mailbox. The moved mail goes ahead of anything already queued for
-// dstReplyID (mail redirected there once the Move's redirect was recorded is
-// newer), in this order: parsed claimed texts (preserving their order), every
-// envelope still queued for srcReplyID (preserving queue order), then every
-// envelope queued in a named inbox whose presence owner is srcReplyID's
-// session (store path, then name order; each queue's order preserved). Named
-// queues other sessions own are untouched. Moved envelopes lose any
-// collection hold. Nothing pending is a no-op without waking.
-func (m *LeadMailbox) TransferMail(srcReplyID, dstReplyID string, claimed []string) error {
+// MailReceiptIDs lets startup find completed transfers whose final
+// receipt deletion was interrupted.
+func (s *SessionMigrationStores) MailReceiptIDs(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.mailbox == nil || s.mailbox.server == nil {
+		return nil, fmt.Errorf("list mail receipts: mailbox is not configured")
+	}
+	return s.mailbox.server.mailboxPaths().Store().MigrationReceiptIDs()
+}
+
+// ClearMailReceipt releases the replay guard once recovery is complete.
+func (s *SessionMigrationStores) ClearMailReceipt(ctx context.Context, opID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.mailbox == nil || s.mailbox.server == nil {
+		return fmt.Errorf("clear mail receipt: mailbox is not configured")
+	}
+	err := s.mailbox.server.mailboxPaths().Store().ClearMigrationReceipt(opID)
+	if err == nil && s.mailbox.wake != nil {
+		s.mailbox.wake.Wake()
+	}
+	return moveMailError(err)
+}
+
+// TransferMail parses the source record outside the store lock and wakes
+// the mailbox only after a nonempty transfer commits.
+func (m *LeadMailbox) TransferMail(opID, srcReplyID, dstReplyID string, claimed []string) error {
 	if m == nil || m.server == nil {
 		return fmt.Errorf("transfer mail: mailbox is not configured")
 	}
@@ -1018,50 +1078,9 @@ func (m *LeadMailbox) TransferMail(srcReplyID, dstReplyID string, claimed []stri
 	}
 
 	store := m.server.mailboxPaths().Store()
-	// The named stores the state holds. A named inbox the source owns was
-	// written (its presence registered) long before the Move, so it is listed.
-	_, namedPaths, err := store.QueuePaths()
+	moved, err := store.TransferMigrationMail(opID, srcReplyID, dstReplyID, parsed)
 	if err != nil {
-		return err
-	}
-
-	moved := false
-	if err := store.Update("migrate", func(tx *wsmailbox.Tx) error {
-		moved = false
-		transferred := append([]wsmailbox.Envelope(nil), parsed...)
-		queued, err := tx.ClaimQueue("", srcReplyID, false)
-		if err != nil {
-			return err
-		}
-		transferred = append(transferred, queued...)
-		for _, path := range namedPaths {
-			named, err := tx.Named(path)
-			if err != nil {
-				return err
-			}
-			var owned []string
-			for name, p := range named.Presence {
-				if p.Owner != "" && len(named.Queues[name]) > 0 && wsmailbox.ReplyID(p.Owner) == srcReplyID {
-					owned = append(owned, name)
-				}
-			}
-			sort.Strings(owned)
-			for _, name := range owned {
-				envs, err := tx.ClaimQueue(path, name, false)
-				if err != nil {
-					return err
-				}
-				transferred = append(transferred, envs...)
-			}
-		}
-		if len(transferred) == 0 {
-			return nil
-		}
-		tx.PrependReply(dstReplyID, transferred)
-		moved = true
-		return nil
-	}); err != nil {
-		return err
+		return moveMailError(err)
 	}
 	if moved && m.wake != nil {
 		m.wake.Wake()

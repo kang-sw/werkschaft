@@ -2206,6 +2206,7 @@ func (c *conv) publishCompaction(completed bool) {
 	c.setStatus(func() {
 		if c.cmpActive != active {
 			c.cmpActive, flipped = active, true
+			c.cmpGeneration++
 		}
 	})
 	if flipped || completed {
