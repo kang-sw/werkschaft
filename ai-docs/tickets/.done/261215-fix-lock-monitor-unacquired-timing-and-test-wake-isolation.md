@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 969378d2b769d14d
 sage-review-completeness-reviewed: 969378d2b769d14d
+completed: 2026-12-15
 ---
 
 # Fix Lock Monitor Unacquired Cancellation Timing, #0 Slot Synthesis, and Test Wake Leakage
