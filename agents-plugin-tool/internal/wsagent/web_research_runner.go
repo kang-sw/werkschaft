@@ -217,7 +217,7 @@ func (r *Runner) RunWebResearch(ctx context.Context, drain <-chan struct{}, req 
 	s.jobs[id] = j
 	s.mu.Unlock()
 	r.notifyWebResearchChanged()
-	target, routeErr := r.ResolveWebResearchTarget(req.Caller, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem, Size: "small"})
+	target, routeErr := r.resolveWebResearchTarget(req.Caller, req.Owner, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem, Size: "small"})
 	s.mu.Lock()
 	j.result.Harness, j.result.Model = target.Harness, target.Binding.Model
 	s.mu.Unlock()
@@ -548,7 +548,15 @@ func (r *Runner) executeWebResearch(j *webResearchJob, req WebResearchRequest, t
 		spec.ephemeralStateDir = state
 		defer os.RemoveAll(state)
 	}
-	if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.Harness) {
+	if r.strictSlotAdmission(target.Harness) {
+		// Credentials or the registry may have changed since routing. Use
+		// the directory admitted here without a second registry lookup.
+		spec.AccountSlotID = target.accountSlotID
+		spec.AccountConfigDir, err = r.ResolveEphemeralAccountSlot(target.Harness, storedAccountSlotID(target.accountSlotID))
+		if err != nil {
+			return "", err
+		}
+	} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.Harness) {
 		slot, _ := r.webResearchAccountSlot(req.Owner, target.Harness)
 		spec.AccountSlotID = r.resolveAccountSlotID(target.Harness, slot)
 		spec.AccountConfigDir = r.resolveAccountSlotConfigDir(target.Harness, slot)
