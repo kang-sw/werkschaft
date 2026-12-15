@@ -423,8 +423,9 @@
     });
     while (dotsEl.children.length > wantTop.length) dotsEl.removeChild(dotsEl.lastChild);
     var rail = !!(lay && lay.rail), shown = rail;
-    galEl.hidden = !shown && !doc.documentElement.hasAttribute("data-overview-preview");
-    railEl.hidden = !rail;
+    var hide = !shown && !doc.documentElement.hasAttribute("data-overview-preview");
+    if (galEl.hidden !== hide) galEl.hidden = hide;
+    if (railEl.hidden !== !rail) railEl.hidden = !rail;
     galEl.setAttribute("data-pos", String(pos));
     galEl.setAttribute("data-pages", String(n));
     var curSys = G.sysAt(gal, pos, gc), curGi = G.globalAt(gal, pos, gc);
@@ -464,15 +465,18 @@
   // into view jumps there, or settles from the flip's overshoot.
   function slide(el, off, dir) {
     if (!el) return;
+    var was = el.hasAttribute("data-active");
     if (off) {
-      el.removeAttribute("data-active");
+      if (was) {
+        if (window.WsPanelFreeze) window.WsPanelFreeze.beforeHide(el);
+        el.removeAttribute("data-active");
+      }
       el.style.setProperty("--gal-off", String(off));
       el.setAttribute("aria-hidden", "true");
       el.inert = true;
       return;
     }
-    var was = el.hasAttribute("data-active");
-    el.setAttribute("data-active", "");
+    if (!was) el.setAttribute("data-active", "");
     el.style.removeProperty("--gal-off");
     el.removeAttribute("aria-hidden");
     el.inert = false;

@@ -88,15 +88,19 @@
     var main = cv.active === G.CV_MAIN, before = cvRoot.getAttribute('data-cv-active');
     // Hosts observe data-cv-active as the page switch: written only on change.
     if (before !== cv.active) cvRoot.setAttribute("data-cv-active", cv.active);
-    if (main) cvShell.removeAttribute("data-cv-off"); else cvShell.setAttribute("data-cv-off", "");
+    function flag(el, name, on) {
+      if (el.hasAttribute(name) === on) return;
+      if (on) el.setAttribute(name, ""); else el.removeAttribute(name);
+    }
+    flag(cvShell, "data-cv-off", !main);
     if (cvPlus) {
-      if (cv.active === G.PLUS) { cvPlus.removeAttribute("data-cv-off"); cvPlus.setAttribute("data-active", ""); }
-      else { cvPlus.setAttribute("data-cv-off", ""); cvPlus.removeAttribute("data-active"); }
+      flag(cvPlus, "data-cv-off", cv.active !== G.PLUS);
+      flag(cvPlus, "data-active", cv.active === G.PLUS);
       if (cv.active === G.PLUS && before !== G.PLUS && cvLaunch) { syncLaunchGlobalState(); cvLaunch.refresh(); }
     }
     Object.keys(cvViews).forEach(function (id) {
       var el = cvViews[id].pageEls[id];
-      if (id === cv.active) el.removeAttribute("data-cv-off"); else el.setAttribute("data-cv-off", "");
+      flag(el, "data-cv-off", id !== cv.active);
     });
     cvPaintStrip();
     if (main && before && before !== G.CV_MAIN && opt.convo.revealed) opt.convo.revealed();
