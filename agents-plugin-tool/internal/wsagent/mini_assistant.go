@@ -32,7 +32,12 @@ type MiniUnavailableError struct {
 	Message string `json:"message"`
 }
 
-func (e *MiniUnavailableError) Error() string { return e.Message }
+func (e *MiniUnavailableError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	return e.Message
+}
 
 // MiniState contains only public session metadata; it never exposes a WSKey.
 type MiniState struct {
