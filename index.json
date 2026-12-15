@@ -512,7 +512,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T02:29:25Z"
+        "touched_at": "2026-12-15T02:32:57Z",
+        "impl": {
+          "branch": "impl/develop/curly-dish-await"
+        }
       }
     },
     "261215-bug-sweep12-chart-expression-tickcount-and-test-hardening": {
