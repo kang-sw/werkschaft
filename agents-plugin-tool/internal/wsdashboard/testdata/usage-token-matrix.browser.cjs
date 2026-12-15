@@ -215,7 +215,11 @@ async function captureReference(browser, mode, width, out) {
         const box = await pop.boundingBox();
         assert.ok(Math.abs(box.width - Math.min(1000, width - 16)) <= 1);
         assert.ok(Math.abs(box.height - Math.min(620, height - 84)) <= 1);
-        if (reference) for (const key of ['width', 'height', 'x', 'y']) assert.ok(Math.abs(box[key] - reference[key]) <= 1, mode + '/' + width + '/' + key);
+        if (reference) for (const key of ['width', 'height', 'x', 'y']) {
+          if (Math.abs(box[key] - reference[key]) <= 1) continue;
+          const toggle = await page.locator('.usage-toggle').boundingBox();
+          assert.fail(mode + '/' + width + '/' + key + ': ' + JSON.stringify({ box, reference, toggle }));
+        }
         reference = box;
         if (width === 1440 && ['matrix', 'telemetry'].includes(mode)) {
           const metrics = await pop.locator('.up-scroll').evaluate(node => ({ scroll: node.scrollHeight, client: node.clientHeight, overflow: getComputedStyle(node).overflowY }));
