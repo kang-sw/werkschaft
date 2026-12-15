@@ -8,9 +8,11 @@
   const notices = Array.from(document.querySelectorAll('[data-notice]'));
 
   const text = (key, value) => {
-    if (el[key].textContent !== value) el[key].textContent = value;
+    if (el[key] && el[key].textContent !== value) el[key].textContent = value;
   };
-  const show = (key, visible) => { el[key].hidden = !visible; };
+  const show = (key, visible) => {
+    if (el[key]) el[key].hidden = !visible;
+  };
   const str = (value) => (typeof value === 'string' && value.trim() ? value : null);
   const ver = (value) => {
     const v = str(value);
@@ -208,22 +210,68 @@
     text('dTail', str(p.stderrTail) || 'No daemon-start output was captured.');
   };
 
+  const isCrashLoop = (p) => !!(p && p.kind === 'renderer-crash-loop');
+
+  const clearCrash = () => {
+    text('cTag', '');
+    show('cExitPill', false);
+    text('cExitPill', '');
+    text('cTitle', '');
+    text('cCopy', '');
+    text('cReason', '');
+    show('cExitRow', false);
+    text('cExit', '');
+    show('cDumpsRow', false);
+    text('cDumpsPath', '');
+    show('cDumpRow', false);
+    text('cLatestDump', '');
+    if (el.cLatestDump) el.cLatestDump.className = '';
+  };
+
+  const renderCrash = (p) => {
+    const reason = str(p.reason) || 'unknown';
+    const exit = Number.isInteger(p.exitCode) ? String(p.exitCode) : null;
+    const dumpsPath = str(p.crashDumpsPath);
+    const latestDump = str(p.latestDump);
+
+    text('cTag', 'Renderer Crash Loop');
+    show('cExitPill', exit !== null);
+    text('cExitPill', exit !== null ? 'Exit code ' + exit : '');
+    text('cTitle', 'Dashboard renderer stopped repeatedly');
+    text('cCopy', 'The dashboard closed unexpectedly several times within 60 seconds. Choose Retry to reload the dashboard, or copy diagnostics and open logs to inspect crash dumps.');
+    text('cReason', reason);
+    show('cExitRow', true);
+    text('cExit', exit !== null ? exit : 'Unavailable');
+    show('cDumpsRow', !!dumpsPath);
+    text('cDumpsPath', dumpsPath || '');
+    show('cDumpRow', true);
+    text('cLatestDump', latestDump || 'None captured');
+    if (el.cLatestDump) el.cLatestDump.className = latestDump ? 'code' : '';
+  };
+
   const renderMain = () => {
     const p = payload;
-    const blocked = !!(p && p.floorBlocked);
+    const crashLoop = isCrashLoop(p);
+    const blocked = !crashLoop && !!(p && p.floorBlocked);
     show('idle', !p);
-    show('failure', !!p && !blocked);
+    show('crash', crashLoop);
+    show('failure', !!p && !crashLoop && !blocked);
     show('blocked', blocked);
-    show('diag', !!p);
+    show('diag', !!p && !crashLoop);
     renderStartupProgress();
-    if (p) {
-      if (blocked) renderBlocked(p); else renderFailure(p);
-      renderDiagnostics(p);
+    if (crashLoop) {
+      renderCrash(p);
+    } else {
+      clearCrash();
+      if (p) {
+        if (blocked) renderBlocked(p); else renderFailure(p);
+        renderDiagnostics(p);
+      }
     }
     // One update card: inside the blocked card, else below the main card.
-    if (blocked && el.update.parentNode !== el.blocked) {
+    if (blocked && el.update && el.blocked && el.update.parentNode !== el.blocked) {
       el.blocked.insertBefore(el.update, el.bActions);
-    } else if (!blocked && el.update.nextElementSibling !== el.diag) {
+    } else if (!blocked && el.update && el.diag && el.update.nextElementSibling !== el.diag) {
       el.diag.parentNode.insertBefore(el.update, el.diag);
     }
   };
@@ -236,6 +284,11 @@
   };
 
   window.__werkschaftStartupProgress = (next) => {
+    if (isCrashLoop(payload)) {
+      startupProgress = null;
+      renderStartupProgress();
+      return;
+    }
     startupProgress = next && typeof next === 'object' && str(next.stage) ? next : null;
     renderStartupProgress();
   };
@@ -311,6 +364,10 @@
   const TONE = { ok: 'pill pill-ok', fail: 'pill pill-fail', primary: 'pill pill-primary', '': 'pill' };
 
   function renderUpdate() {
+    if (isCrashLoop(payload)) {
+      show('update', false);
+      return;
+    }
     // Until the bridge shows up the card stays out, so a release build never
     // flashes the development notice.
     const known = bound || waited;

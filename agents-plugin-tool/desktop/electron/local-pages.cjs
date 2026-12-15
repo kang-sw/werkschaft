@@ -15,6 +15,7 @@ const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { safeSend, currentUrl, logger } = require('./bridge-util.cjs');
 const diagnostics = require('./diagnostics.cjs');
+const { scrubText } = require('./crash-diagnostics.cjs');
 
 const LOCAL_CHANNELS = Object.freeze({
   TITLEBAR_ANCHOR: 'ws:titlebar:anchor',
@@ -49,10 +50,34 @@ function isConnectUrl(url, page = CONNECT_PAGE) {
   return typeof url === 'string' && url === pathToFileURL(page).href;
 }
 
+const RECOVERY_CHANNELS = new Set([LOCAL_CHANNELS.RECOVERY, LOCAL_CHANNELS.NOTICE]);
+
+function sanitizeCrashRecovery(record, { redact = diagnostics.redact, env = process.env, platform = process.platform } = {}) {
+  const clean = (value) => {
+    const scrubbed = scrubText(value);
+    try {
+      return String(redact(scrubbed, { env, platform }));
+    } catch {
+      return scrubbed;
+    }
+  };
+  const reasonRaw = typeof record.reason === 'string' && record.reason.trim() ? record.reason : 'unknown';
+  const dumpsRaw = typeof record.crashDumpsPath === 'string' && record.crashDumpsPath.trim() ? record.crashDumpsPath : '';
+  const latestRaw = typeof record.latestDump === 'string' && record.latestDump.trim() ? record.latestDump : null;
+  return {
+    kind: 'renderer-crash-loop',
+    reason: clean(reasonRaw).slice(0, 256),
+    exitCode: Number.isInteger(record.exitCode) ? record.exitCode : null,
+    crashDumpsPath: dumpsRaw ? clean(dumpsRaw) : '',
+    latestDump: latestRaw ? clean(latestRaw) : null,
+  };
+}
+
 // The recovery page payload of a failure: a Diagnostics object as is, a
-// RuntimeManager connect error's `.diagnostics` (object or JSON report), or
-// a bare reason. null clears the page to its idle card.
-function recoveryPayload(failure) {
+// tagged renderer-crash-loop record (sanitized), a RuntimeManager connect
+// error's `.diagnostics` (object or JSON report), or a bare reason. null
+// clears the page to its idle card.
+function recoveryPayload(failure, options) {
   if (failure === null || failure === undefined) return null;
   const parse = (value) => {
     if (value && typeof value === 'object' && !Array.isArray(value)) return value;
@@ -66,11 +91,15 @@ function recoveryPayload(failure) {
   };
   if (failure instanceof Error || (typeof failure === 'object' && 'diagnostics' in failure)) {
     const parsed = parse(failure.diagnostics);
-    if (parsed) return parsed;
+    if (parsed) {
+      return parsed.kind === 'renderer-crash-loop' ? sanitizeCrashRecovery(parsed, options) : parsed;
+    }
     return diagnostics.createDiagnostics(failure.message || String(failure.code || 'Werkschaft could not start the bundled daemon'), { home: null });
   }
   const parsed = parse(failure);
-  if (parsed) return parsed;
+  if (parsed) {
+    return parsed.kind === 'renderer-crash-loop' ? sanitizeCrashRecovery(parsed, options) : parsed;
+  }
   return diagnostics.createDiagnostics(String(failure), { home: null });
 }
 
@@ -87,7 +116,7 @@ function normalizeStartupProgress(progress) {
 
 function installLocalPages({
   ipcMain, getMainWindow, runtime, updater, clipboard, shell, paths, log,
-  onRetry, isLocalSender, fs = nodeFs, redact = diagnostics.redact, env = process.env, platform = process.platform,
+  onRetry, isLocalSender, isCrashRecovery, fs = nodeFs, redact = diagnostics.redact, env = process.env, platform = process.platform,
 } = {}) {
   if (!ipcMain) throw new TypeError('installLocalPages needs ipcMain');
   const say = logger(log);
@@ -107,16 +136,26 @@ function installLocalPages({
   };
   const mainContents = () => {
     const window = mainWindow();
-    return window ? window.webContents : null;
+    const contents = window ? window.webContents : null;
+    return contents && !(typeof contents.isDestroyed === 'function' && contents.isDestroyed()) ? contents : null;
   };
+  const crashLatched = (contents) => {
+    try {
+      return typeof isCrashRecovery === 'function' && !!contents && isCrashRecovery(contents) === true;
+    } catch {
+      return false;
+    }
+  };
+  const crashCardActive = (contents) => crashLatched(contents) || !!(failure && failure.kind === 'renderer-crash-loop');
   // updates.rs `authorized` for Origin::Local, recovery.rs `on_page`.
   const defaultLocalSender = (event) => {
     try {
       const contents = mainContents();
       if (!event || !contents || event.sender !== contents) return false;
-      if (event.senderFrame && event.senderFrame !== contents.mainFrame) return false;
-      const url = event.senderFrame && typeof event.senderFrame.url === 'string' ? event.senderFrame.url : currentUrl(contents);
-      return isConnectUrl(url) && !pinned();
+      if (!event.senderFrame || !contents.mainFrame || event.senderFrame !== contents.mainFrame) return false;
+      const frameUrl = typeof event.senderFrame.url === 'string' ? event.senderFrame.url : '';
+      if (!isConnectUrl(frameUrl) || !isConnectUrl(currentUrl(contents))) return false;
+      return !pinned() || crashLatched(contents);
     } catch {
       return false;
     }
@@ -124,10 +163,18 @@ function installLocalPages({
   const allowed = (event) => {
     try { return (typeof isLocalSender === 'function' ? isLocalSender(event) : defaultLocalSender(event)) === true; } catch { return false; }
   };
-  // Pushes to the connect view only.
+  // Pushes to the connect view only. While pinned (or while the crash card is
+  // active even after subsequent pin loss), updates and startup progress stay fenced.
   const push = (channel, value) => {
     const contents = mainContents();
-    if (!contents || !isConnectUrl(currentUrl(contents)) || pinned()) return false;
+    if (!contents || !contents.mainFrame) return false;
+    const frameUrl = typeof contents.mainFrame.url === 'string' ? contents.mainFrame.url : '';
+    if (!isConnectUrl(frameUrl) || !isConnectUrl(currentUrl(contents))) return false;
+    if (pinned()) {
+      if (!crashLatched(contents) || !RECOVERY_CHANNELS.has(channel)) return false;
+    } else if (crashCardActive(contents) && !RECOVERY_CHANNELS.has(channel)) {
+      return false;
+    }
     return safeSend(contents, channel, value);
   };
   const notice = (text) => push(LOCAL_CHANNELS.NOTICE, String(text || ''));
@@ -135,6 +182,10 @@ function installLocalPages({
   function onInit(event) {
     if (!allowed(event)) {
       event.returnValue = null;
+      return;
+    }
+    if (pinned() || crashCardActive(mainContents())) {
+      event.returnValue = { update: null };
       return;
     }
     let update = null;
@@ -179,6 +230,7 @@ function installLocalPages({
   async function retry() {
     say('Retry from the recovery page');
     if (typeof onRetry === 'function') return onRetry('connect');
+    if (failure && failure.kind === 'renderer-crash-loop') failure = null;
     if (runtime && typeof runtime.connect === 'function') return runtime.connect('connect');
     return undefined;
   }
@@ -199,15 +251,22 @@ function installLocalPages({
   }
 
   function onUpdate(event, command) {
-    if (!allowed(event) || !UPDATE_COMMANDS.includes(command)) return;
+    if (!allowed(event) || pinned() || crashCardActive(mainContents()) || !UPDATE_COMMANDS.includes(command)) return;
     if (!updater || typeof updater.command !== 'function') return;
     Promise.resolve()
       .then(() => updater.command(command))
       .catch((error) => say(`Update command ${command} failed: ${error && error.message ? error.message : error}`));
   }
 
-  const onStatus = (status) => push(LOCAL_CHANNELS.UPDATE_STATUS, status);
+  const onStatus = (status) => {
+    if (pinned() || crashCardActive(mainContents())) return false;
+    return push(LOCAL_CHANNELS.UPDATE_STATUS, status);
+  };
   const showStartupProgress = (next) => {
+    if (crashCardActive(mainContents())) {
+      startupProgress = null;
+      return null;
+    }
     startupProgress = normalizeStartupProgress(next);
     watch();
     push(LOCAL_CHANNELS.STARTUP_PROGRESS, startupProgress);
@@ -216,7 +275,9 @@ function installLocalPages({
   // A (re)loaded connect view gets the recorded failure and live startup progress again.
   const onLoad = () => {
     push(LOCAL_CHANNELS.RECOVERY, failure);
-    if (startupProgress) push(LOCAL_CHANNELS.STARTUP_PROGRESS, startupProgress);
+    if (startupProgress && !crashCardActive(mainContents())) {
+      push(LOCAL_CHANNELS.STARTUP_PROGRESS, startupProgress);
+    }
   };
   let watched = null;
   const watch = () => {
@@ -238,7 +299,8 @@ function installLocalPages({
     // Records the failure (Diagnostics, a connect error, or null while an
     // attempt runs) and shows it if the connect view is up.
     showRecovery(next) {
-      failure = recoveryPayload(next);
+      failure = recoveryPayload(next, { redact, env, platform });
+      if (failure && failure.kind === 'renderer-crash-loop') startupProgress = null;
       watch();
       push(LOCAL_CHANNELS.RECOVERY, failure);
       return failure;
