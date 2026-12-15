@@ -301,6 +301,7 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 			filepath.Clean(slotBDir):         false,
 		}
 		h.runner.Close()
+		useStrictClaudeBackend(&h.config)
 		h.config.ExplicitHome = filepath.Dir(defaultClaudeDir)
 		h.config.AccountSlots = registry
 		h.config.SlotAuthPreflight = func(harness, configDir string) error {
@@ -318,9 +319,13 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 			t.Fatalf("active unauthenticated slot should skip claude, got=%+v err=%v", got, err)
 		}
 
-		// Spawn owner while slot-b is active (so owner gets AccountSlotID "slot-b"), then switch
-		// active slot to authenticated default: routing must inspect slot-b and still skip Claude.
+		// Authenticate the named owner before simulating credential loss.
+		slotAuth[filepath.Clean(slotBDir)] = true
 		owner, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "owner", Tier: "claude.small", Authority: "read-only"})
+		if slot := h.record(owner).AccountSlotID; slot != "slot-b" {
+			t.Fatalf("owner inherited slot %q", slot)
+		}
+		slotAuth[filepath.Clean(slotBDir)] = false
 		if err := registry.SetActive(BackendClaude, wscred.DefaultAccountSlotID); err != nil {
 			t.Fatal(err)
 		}
@@ -340,11 +345,34 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 		// Explicit route pointing to unauthenticated Claude (active default) must NOT silently reroute to Codex.
 		slotAuth[filepath.Clean(slotBDir)] = false
 		setTierRouting(t, h.config.Config, `{"nodes":{"playbook-web-research":{"small":"claude.small"}}}`)
-		got, err = h.runner.ResolveWebResearchTarget(caller, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem})
-		if err != nil || got.Harness != BackendClaude {
-			t.Fatalf("explicit route must not silently reroute, got=%+v err=%v", got, err)
+		for _, source := range []AgentCaller{caller, h.holderOf(owner)} {
+			got, err = h.runner.ResolveWebResearchTarget(source, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem})
+			if !errors.Is(err, os.ErrPermission) || got.Harness != BackendClaude {
+				t.Fatalf("explicit Claude route ignored rejection or redirected: got=%+v err=%v", got, err)
+			}
 		}
 	})
+}
+
+func TestWebResearchExplicitRoutePreservesOtherSlotPolicies(t *testing.T) {
+	for _, harness := range []string{BackendCodex, BackendAgy} {
+		t.Run(harness, func(t *testing.T) {
+			h, caller := webResearchRoutingHarness(t)
+			reg, _ := compactionSlotRegistry(t, harness)
+			if err := reg.SetActive(harness, "slot-next"); err != nil {
+				t.Fatal(err)
+			}
+			h.runner.Close()
+			h.config.AccountSlots = reg
+			h.config.SlotAuthPreflight = func(string, string) error { return os.ErrPermission }
+			h.start()
+			setTierRouting(t, h.config.Config, `{"nodes":{"playbook-web-research":{"small":"`+harness+`.small"}}}`)
+			got, err := h.runner.ResolveWebResearchTarget(caller, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem})
+			if err != nil || got.Harness != harness {
+				t.Fatalf("explicit %s route = %+v, %v", harness, got, err)
+			}
+		})
+	}
 }
 
 func TestWebResearchRoutingBundleSlots(t *testing.T) {
