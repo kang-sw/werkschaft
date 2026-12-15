@@ -191,3 +191,12 @@ frontend unit test, including the existing named Werk account-pinning test
 with `ws/config.get`; run heavy checks with `ws/exec.locked` using a profile
 returned by that local setting when one exists, or omit `profile` for local
 execution. Do not hardcode a machine-specific remote profile name.
+
+### Result (2846445a16) - 2026-12-15
+
+- Completed the T0 bridge and cache-aware audit row in `5d9acd1bff..2846445a16`. All five terminal paths report once per resolved model before cleanup. The pool clock timestamps each group at completion and the existing dashboard bridge counts one turn per group. The audit row keeps a single combined total.
+- Empty session and project identity keep these deltas out of parent turns and workspace resolution. Normal Werk cost accounting remains active. The unchanged v0.55.8 bucket and daily tables accept the same additive writes on upgrade, downgrade and reopen (`internal/wsmeta/store.go:608-623,647-664`, `internal/wsmeta/harness_usage.go:144-211`, `internal/wsdashboard/plan_usage_token_matrix.go:261-305`). No schema, MCP, config or wire changes.
+- Go 1.23.0 passed 30 focused top-level tests across `internal/wsagent`, `internal/wsdashboard`, `cmd/ws-mcp` and `internal/wstestutil`. These include `TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount`, the Go wait ratchet and Windows static guards, and the existing audit zero-file-touch check. The five new or adapted Go tests and nine subtests passed under `-race`. No skips, warnings or baseline additions.
+- `node --test src/lib/ephemeral-audit-logic.test.ts` passed 10/10. `npm run --prefix frontend verify` passed both TypeScript checks, 4,183 tests with zero skips, and source and JS wait guards. Both `node frontend/build.mjs --install` and `--check` passed, with two size warnings total for the unrelated 1.1 MB `remote-chat.mjs` bundle. Package asset generation and parity, `gofmt -l` and `git diff --check` passed.
+- Isolated Chromium rendered `2.4k / 60` for 800 input, 1,200 cache read, 400 cache write and 60 output. The title retained the raw breakdown. An unchanged refresh made zero token-cell mutations and missing usage cleared the title. The first smoke fixture omitted the required effort string. The corrected fixture passed without production changes. No live daemon swap or broad browser suite was run.
+- Independent `code-review-lite` and `code-review-performance:medium` reviews of `5d9acd1bff..2846445a16` were clean. Neither reviewer identified outstanding findings.
