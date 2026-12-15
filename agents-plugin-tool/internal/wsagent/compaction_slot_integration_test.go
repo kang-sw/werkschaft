@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -394,7 +393,7 @@ func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
 	}
 }
 
-func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
+func TestPooledSummaryWorkerSlotRotationHoldsReport(t *testing.T) {
 	for _, mode := range []string{"success", "failure", "repair_success", "interrupt", "threshold_interrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)
@@ -402,8 +401,7 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			slot, _ := reg.ResolveSlot(BackendAgy, "slot-next")
 			writeTestAgyAuth(t, slot.ConfigDir, "ya29.healthy")
 			b := &wsCompactBackend{}
-			var mu sync.Mutex
-			var reports []TurnReport
+			got := &reports{}
 			runner, _ := newMultiHarnessSlotRunner(t, t.TempDir(), reg, t.TempDir(), map[string]Backend{BackendAgy: b}, func(o *Options) {
 				if mode == "threshold_interrupt" {
 					// Natural-end rotation without native command support reaches the pool directly.
@@ -411,7 +409,7 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 					reg.NativeCompaction = &CompactionProtocol{}
 					o.Backends[BackendAgy] = reg
 				}
-				o.Report = func(rep TurnReport) { mu.Lock(); defer mu.Unlock(); reports = append(reports, rep) }
+				o.Report = got.add
 			})
 			pool := newControlledSummaryPool()
 			if mode == "failure" {
@@ -438,34 +436,46 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				return len(s) == 1
 			})
 			c := runner.conv(worker.ID)
-			c.do(func() {
-				if mode == "threshold_interrupt" {
-					// A ws worker rotates at its natural turn-end threshold without reopening the logical turn.
+			if mode == "threshold_interrupt" {
+				// A worker at its natural threshold retires before summarization.
+				c.do(func() {
 					c.handle(hardUsage(550_000, 1_000_000))
 					c.endTurn("", false)
-				} else {
-					c.quotaFailoverSlot = "slot-next"
-					c.endTurn("429 exhausted", false)
+				})
+			} else {
+				if _, err := runner.QueueConversationAccountSlot(worker.ID, "slot-next"); err != nil {
+					t.Fatal(err)
 				}
-			})
+				if res := runner.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
+					t.Fatalf("worker compaction = %+v", res)
+				}
+				c.do(func() {
+					if c.compactPending == nil {
+						t.Error("missing queued worker compaction")
+						return
+					}
+					if mode == "interrupt" {
+						// Pin the slot so this rotation can abort before retiring its holder.
+						c.compactPending.targetSlotID = "slot-next"
+					}
+					c.endTurn("", false)
+				})
+			}
 			req := awaitSummaryRequest(t, pool)
 			if mode != "threshold_interrupt" && req.Acquire.AccountSlotID != "slot-next" {
-				t.Fatalf("summary used wrong quota target: %+v", req.Acquire)
+				t.Fatalf("summary used wrong pending slot: %+v", req.Acquire)
 			}
 			c.do(func() {
-				if !c.compactHoldsReport() {
+				if !c.compactHoldsReport() || (mode != "threshold_interrupt" && c.heldRes == nil) {
 					t.Error("worker report hold missing")
 				}
 			})
-			mu.Lock()
-			n := len(reports)
-			mu.Unlock()
-			if n != 0 && mode != "threshold_interrupt" {
+			if n := len(got.list()); n != 0 && mode != "threshold_interrupt" {
 				t.Fatalf("premature reports=%d", n)
 			}
 			starts, _, _ := b.snapshot()
 			if len(starts) != 1 {
-				t.Fatalf("retired before summary: %d", len(starts))
+				t.Fatalf("unexpected replacement before summary: %d starts", len(starts))
 			}
 			if strings.Contains(mode, "interrupt") {
 				// A threshold rotation retired its holder before the summary, so
@@ -489,7 +499,7 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 						t.Fatal("Interrupt returned without finishing rotation")
 					}
 				}
-				waitWSCompact(t, "interrupted worker report delivered", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
+				waitWSCompact(t, "interrupted worker report delivered", func() bool { return len(got.list()) == 1 })
 				c.do(func() {
 					if c.rec.TurnOpen || c.rec.PendingCompaction != nil && !retired || c.summaryPending != nil || c.compactCommand || c.compactResume || c.compactResumeInternal || c.compactOrigin != "" && !retired {
 						t.Errorf("worker not settled after interrupt: open=%v pending=%+v summary=%v command=%v", c.rec.TurnOpen, c.rec.PendingCompaction, c.summaryPending, c.compactCommand)
@@ -509,7 +519,7 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				return
 			}
 			close(pool.release)
-			waitWSCompact(t, "quota continuation", func() bool {
+			waitWSCompact(t, "worker resumed on queued slot", func() bool {
 				starts, _, _ := b.snapshot()
 				if len(starts) != 2 {
 					return false
@@ -517,6 +527,10 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				s, _ := b.latest().sent()
 				return len(s) == 1
 			})
+			starts, _, _ = b.snapshot()
+			if rec := c.record(); starts[1].AccountSlotID != "slot-next" || rec.AccountSlotID != "slot-next" || rec.PendingAccountSlotID != "" {
+				t.Fatalf("replacement slot=%q current=%q pending=%q", starts[1].AccountSlotID, rec.AccountSlotID, rec.PendingAccountSlotID)
+			}
 			_, audit := b.latest().audits()
 			if len(audit) != 1 || !strings.Contains(audit[0].Out, `<compaction-checkpoint role="worker">`) || (mode == "failure" && !strings.Contains(audit[0].Out, "worker task")) {
 				t.Fatalf("worker checkpoint missing: %+v", audit)
@@ -546,14 +560,11 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 			if mode == "repair_success" && !strings.Contains(calls[1].Prompt, "field=summary rule=nonempty_usable") {
 				t.Fatalf("repair attempt lacks fixed diagnostic: %q", calls[1].Prompt)
 			}
-			mu.Lock()
-			n = len(reports)
-			mu.Unlock()
-			if n != 0 {
+			if n := len(got.list()); n != 0 {
 				t.Fatalf("premature report after continuation: %d", n)
 			}
 			b.latest().events <- Event{TurnEnd: true}
-			waitWSCompact(t, "one worker report", func() bool { mu.Lock(); defer mu.Unlock(); return len(reports) == 1 })
+			waitWSCompact(t, "one worker report", func() bool { return len(got.list()) == 1 })
 		})
 	}
 }

@@ -1,7 +1,6 @@
 package wsagent
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -789,398 +787,159 @@ func TestCompactionTimingCommitsPendingAccountSlotAllHarnesses(t *testing.T) {
 	})
 }
 
-func TestUsageLimitAutoFailoverAndPingPongGuard(t *testing.T) {
-	t.Run("agy_lead_429_fails_over_2b_skips_unauth_and_exhausted_and_continues", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		unauthDir := filepath.Join(t.TempDir(), "agy-unauth")
-		if err := os.MkdirAll(unauthDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		exhaustedDir := filepath.Join(t.TempDir(), "agy-exhausted")
-		writeTestAgyAuth(t, exhaustedDir, "ya29.tok-exhausted")
-		healthyDir := filepath.Join(t.TempDir(), "agy-healthy")
-		writeTestAgyAuth(t, healthyDir, "ya29.tok-healthy")
-
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		for _, slot := range []wscred.AccountSlot{
-			{ID: "slot-unauth", Harness: BackendAgy, Label: "Unauth", ConfigDir: unauthDir, Managed: true},
-			{ID: "slot-exhausted", Harness: BackendAgy, Label: "Busy", ConfigDir: exhaustedDir, Managed: true},
-			{ID: "slot-healthy", Harness: BackendAgy, Label: "Healthy", ConfigDir: healthyDir, Managed: true},
-		} {
-			if _, err := reg.AddSlot(slot); err != nil {
-				t.Fatal(err)
-			}
-		}
-
-		var logBuf bytes.Buffer
-		var logMu sync.Mutex
-		logW := &lockedWriter{mu: &logMu, buf: &logBuf}
-		b := &wsCompactBackend{}
-		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-			opts.Log = logW
-			opts.QuotaResetAtForSlot = func(backend, slotID, model string) int64 {
-				if backend == BackendAgy && slotID == "slot-exhausted" {
-					return now.Add(2 * time.Hour).UnixMilli()
-				}
-				return 0
-			}
-		})
-		st, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		settleWarmTurn(t, runner, b, st.ID, "agy-failover-1")
-
-		// Start a second turn that hits 429 (NoticeUsageLimit).
-		if _, err := runner.Send(st.ID, "do work"); err != nil {
-			t.Fatal(err)
-		}
-		p1 := b.latest()
-		waitWSCompact(t, "work turn sent", func() bool {
-			sends, _ := p1.sent()
-			return len(sends) == 2
-		})
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{
-			Kind:     wslive.NoticeUsageLimit,
-			Text:     "HTTP 429 rate limit exceeded",
-			ResetsAt: now.Add(3 * time.Hour).UnixMilli(),
-		}}
-		p1.events <- Event{TurnEnd: true, TurnError: "HTTP 429 rate limit exceeded"}
-
-		// Must automatically fail over via Path 2b onto slot-healthy and send continuation!
-		waitWSCompact(t, "agy auto-failover to slot-healthy", func() bool {
-			starts, _, _ := b.snapshot()
-			if len(starts) != 2 {
-				return false
-			}
-			sends, _ := b.latest().sent()
-			return len(sends) == 1
-		})
-		starts, _, _ := b.snapshot()
-		if starts[1].AccountConfigDir != healthyDir || starts[1].SessionID != "" {
-			t.Fatalf("failover start = %+v, want healthyDir fresh session", starts[1])
-		}
-		waitSlotRecord(t, runner, st.ID, "slot-healthy", "agy 429 failover")
-
-		c := runner.conv(st.ID)
-		var hasQC bool
-		var fail *wslive.Notice
-		c.do(func() {
-			hasQC = c.hasQuotaContinuation()
-			fail = c.failure
-		})
-		if hasQC {
-			t.Fatal("failover to healthy slot must NOT arm a long QuotaContinuation wait timer")
-		}
-		if fail != nil {
-			t.Fatalf("stale usage-limit failure not cleared after failover: %+v", fail)
-		}
-		sends, _ := b.latest().sent()
-		if !strings.Contains(sends[0], "<ws-restore") || !strings.Contains(sends[0], "slot-healthy") {
-			t.Fatalf("continuation prompt missing restore/failover context: %q", sends[0])
-		}
-		logMu.Lock()
-		logText := logBuf.String()
-		logMu.Unlock()
-		if !strings.Contains(logText, "failed over to healthy slot slot-healthy") {
-			t.Fatalf("expected failover audit log, got: %q", logText)
-		}
-	})
-
-	t.Run("agy_lead_429_ping_pong_guard_falls_back_to_quota_continuation", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		slotBDir := filepath.Join(t.TempDir(), "agy-slot-b")
-		writeTestAgyAuth(t, slotBDir, "ya29.tok-b")
-
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendAgy, Label: "B", ConfigDir: slotBDir, Managed: true}); err != nil {
-			t.Fatal(err)
-		}
-
-		b := &wsCompactBackend{}
-		runner, cfgOpts := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-			opts.QuotaContinuationJitter = func(time.Duration) time.Duration { return 0 }
-		})
-		rCfg := wsconfig.NewResolver(cfgOpts, nil, nil, nil)
-		if err := rCfg.Set(wsconfig.ItemAgentQuotaContinuation+"."+BackendAgy, "auto", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
-			t.Fatal(err)
-		}
-
-		st, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		settleWarmTurn(t, runner, b, st.ID, "agy-pp-1")
-
-		// 1st 429 on default -> fails over to slot-b.
-		if _, err := runner.Send(st.ID, "step 1"); err != nil {
-			t.Fatal(err)
-		}
-		p1 := b.latest()
-		waitWSCompact(t, "step 1 sent", func() bool {
-			sends, _ := p1.sent()
-			return len(sends) == 2
-		})
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{
-			Kind:     wslive.NoticeUsageLimit,
-			Text:     "429 on default",
-			ResetsAt: now.Add(2 * time.Hour).UnixMilli(),
-		}}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 on default"}
-
-		waitWSCompact(t, "failed over to slot-b", func() bool {
-			starts, _, _ := b.snapshot()
-			if len(starts) != 2 {
-				return false
-			}
-			sends, _ := b.latest().sent()
-			return len(sends) == 1
-		})
-		waitSlotRecord(t, runner, st.ID, "slot-b", "first failover to slot-b")
-
-		// 2nd 429 on slot-b -> ping-pong guard MUST prevent bouncing back to default
-		// and instead fall back to normal QuotaContinuation!
-		p2 := b.latest()
-		resetB := now.Add(4 * time.Hour).UnixMilli()
-		p2.events <- Event{Alert: &wslive.Notice{
-			Kind:     wslive.NoticeUsageLimit,
-			Text:     "429 on slot-b",
-			ResetsAt: resetB,
-		}}
-		p2.events <- Event{TurnEnd: true, TurnError: "429 on slot-b"}
-
-		c := runner.conv(st.ID)
-		waitWSCompact(t, "quota continuation armed after all slots exhausted", func() bool {
-			var scheduled bool
-			c.do(func() {
-				scheduled = !c.turn && c.rec.QuotaContinuation != nil && c.rec.QuotaContinuation.Status == QuotaContinuationScheduled
+func TestUsageLimitKeepsCurrentAndPendingAccountSlots(t *testing.T) {
+	for _, backend := range []string{BackendAgy, BackendClaude, BackendCodex, BackendPiRPC} {
+		for _, manualOnly := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/manualOnly=%t", backend, manualOnly), func(t *testing.T) {
+				testUsageLimitWithHealthySlots(t, backend, manualOnly)
 			})
-			return scheduled
-		})
-		starts, _, _ := b.snapshot()
-		if len(starts) != 2 {
-			t.Fatalf("ping-pong occurred: starts=%d, want 2", len(starts))
 		}
-		if got := wscred.NormalizeAccountSlotID(c.record().AccountSlotID); got != "slot-b" {
-			t.Fatalf("slot changed during ping-pong guard: got %q, want slot-b", got)
+	}
+}
+
+func testUsageLimitWithHealthySlots(t *testing.T, backend string, manualOnly bool) {
+	t.Helper()
+	root := t.TempDir()
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	for _, id := range []string{"slot-b", "slot-c"} {
+		dir := t.TempDir()
+		switch backend {
+		case BackendAgy:
+			writeTestAgyAuth(t, dir, "ya29."+id)
+		case BackendClaude:
+			writeTestClaudeAuth(t, dir, id)
+		case BackendCodex:
+			writeTestCodexAuth(t, dir, id)
+		case BackendPiRPC:
+			writeTestPiAuth(t, dir, "anthropic", id)
 		}
+		if _, err := reg.AddSlot(wscred.AccountSlot{ID: id, Harness: backend, ConfigDir: dir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rev, _, err := reg.SetActiveWithRevision(backend, wscred.DefaultAccountSlotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &wsCompactBackend{}
+	got := &reports{}
+	clock := &stallClock{now: time.Now().Truncate(time.Millisecond)}
+	timers := &stallTimers{clock: clock}
+	runner, cfg := newMultiHarnessSlotRunner(t, root, reg, t.TempDir(), map[string]Backend{backend: b}, func(opts *Options) {
+		opts.Now = clock.Now
+		opts.Timer = timers.start
+		opts.QuotaContinuationJitter = func(time.Duration) time.Duration { return 0 }
+		opts.Report = got.add
 	})
+	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemAgentQuotaContinuation+"."+backend, "auto", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	var opts LeadOptions
+	if backend == BackendPiRPC {
+		opts.Model = "anthropic/claude-sonnet-4-6"
+	}
+	lead, err := runner.CreateLead(backend, root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := runner.conv(lead.ID)
+	for _, id := range []string{"slot-b", "slot-c"} {
+		if err := runner.slotTargetAuthPreflight(parent.record(), id); err != nil {
+			t.Fatalf("expected healthy alternate %s: %v", id, err)
+		}
+	}
 
-	t.Run("pirpc_lead_429_fails_over_2a_and_continues", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		defaultPi := filepath.Join(home, ".pi", "agent")
-		writeTestPiAuth(t, defaultPi, "anthropic", "sk-def")
-		slotBDir := filepath.Join(t.TempDir(), "pi-slot-b")
-		writeTestPiAuth(t, slotBDir, "anthropic", "sk-b")
-
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendPiRPC, Label: "B", ConfigDir: slotBDir}); err != nil {
+	// Queue after launch so only a later restart or compaction may apply the choice.
+	reset := clock.Now().Add(quotaResetBuffer).UnixMilli()
+	failTurn := func(c *conv, text string, manual bool) {
+		t.Helper()
+		if _, err := runner.QueueConversationAccountSlot(c.id, "slot-c"); err != nil {
 			t.Fatal(err)
 		}
-		b := &pirpcSlotTestBackend{}
-		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-		})
-		st, err := runner.CreateLead(BackendPiRPC, root, LeadOptions{Model: "anthropic/claude-sonnet-4-6"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		settleWarmTurn(t, runner, &b.wsCompactBackend, st.ID, "pi-429-sid")
-
-		if _, err := runner.Send(st.ID, "work"); err != nil {
-			t.Fatal(err)
-		}
-		p1 := b.latest()
-		waitWSCompact(t, "work sent", func() bool {
-			sends, _ := p1.sent()
-			return len(sends) == 2
-		})
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 rate limited"}}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 rate limited"}
-
-		waitWSCompact(t, "pi-rpc failed over via 2a", func() bool {
-			starts, _, _ := b.snapshot()
-			if len(starts) != 2 {
-				return false
-			}
-			sends, _ := b.latest().sent()
-			return len(sends) == 1
-		})
-		starts, _, _ := b.snapshot()
-		if len(starts) != 2 {
-			t.Fatalf("expected exactly 2 starts, got %d", len(starts))
-		}
-		if starts[1].AccountConfigDir != slotBDir || starts[1].AccountSlotID != "slot-b" || starts[1].SessionID != "pi-429-sid" {
-			t.Fatalf("pi-rpc 429 failover start = %+v, want 2a on slot-b with preserved SessionID", starts[1])
-		}
-		p2 := b.latest()
-		p2Sends, _ := p2.sent()
-		if len(p2Sends) != 1 || !strings.Contains(p2Sends[0], "slot-b") {
-			t.Fatalf("expected continuation prompt mentioning slot-b, got %q", p2Sends)
-		}
-		// Finding 1 check: old 429 TurnEnd must NOT have consumed newly armed slot2aVerifyPending.
-		c := runner.conv(st.ID)
-		var verifyArmed bool
-		c.do(func() { verifyArmed = c.slot2aVerifyPending })
-		if !verifyArmed {
-			t.Fatal("slot2aVerifyPending was prematurely cleared by old 429 TurnEnd")
-		}
-		// Clean completion of the Path 2a turn clears slot2aVerifyPending without triggering 2b fallback.
-		p2.events <- Event{TurnEnd: true}
-		waitWSCompact(t, "pi-rpc 2a turn settled cleanly", func() bool {
-			var idle bool
-			c.do(func() { idle = !c.turn && !c.slot2aVerifyPending })
-			return idle
-		})
-		starts, _, _ = b.snapshot()
-		if len(starts) != 2 {
-			t.Fatalf("clean 2a continuation unexpectedly triggered extra start: got %d, want 2", len(starts))
-		}
-		waitSlotRecord(t, runner, st.ID, "slot-b", "pi-rpc 429 failover")
-	})
-
-	t.Run("worker_429_fails_over_and_quota_hop_checks_parent_slot", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		slotBDir := filepath.Join(t.TempDir(), "agy-slot-b")
-		writeTestAgyAuth(t, slotBDir, "ya29.tok-b")
-
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendAgy, Label: "B", ConfigDir: slotBDir, Managed: true}); err != nil {
-			t.Fatal(err)
-		}
-
-		var reportMu sync.Mutex
-		var reports []TurnReport
-		b := &wsCompactBackend{}
-		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-			opts.Report = func(rep TurnReport) {
-				reportMu.Lock()
-				reports = append(reports, rep)
-				reportMu.Unlock()
-			}
-			// Mark default slot exhausted in QuotaResetAtForSlot while slot-b is healthy!
-			opts.QuotaResetAtForSlot = func(backend, slotID, model string) int64 {
-				if backend == BackendAgy && slotID == wscred.DefaultAccountSlotID {
-					return now.Add(2 * time.Hour).UnixMilli()
-				}
-				return 0
+		c.do(func() {
+			c.handle(Event{TurnStart: true})
+			c.handle(Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: text, ResetsAt: reset}, AlertManualOnly: manual})
+			c.handle(Event{TurnEnd: true, TurnError: text})
+			if c.turn || c.failure == nil || c.failure.Kind != wslive.NoticeUsageLimit {
+				t.Errorf("quota turn did not pause: running=%v failure=%+v", c.turn, c.failure)
 			}
 		})
-
-		// Spawn a parent lead on healthy slot-b.
-		if err := reg.SetActive(BackendAgy, "slot-b"); err != nil {
-			t.Fatal(err)
-		}
-		lead, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Reset active to default so the worker starts on default.
-		if err := reg.SetActive(BackendAgy, wscred.DefaultAccountSlotID); err != nil {
-			t.Fatal(err)
-		}
-		worker, err := runner.Spawn(SpawnSpec{
-			Profile:            AgentWorkerProfile(BackendAgy),
-			Root:               root,
-			Model:              "gemini-2.5-pro",
-			Prompt:             "worker job",
-			Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
-			spawnerBackend:     BackendAgy,
-			PermissionLevel:    PermissionReadOnly,
-			delegatedAuthority: true,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitWSCompact(t, "worker started", func() bool {
-			p := b.latest()
-			if p == nil {
-				return false
-			}
+		assertRevisionFailoverSlot(t, c, wscred.DefaultAccountSlotID, "slot-c", rev)
+	}
+	if _, err := runner.Send(lead.ID, "lead work"); err != nil {
+		t.Fatal(err)
+	}
+	waitWSCompact(t, "lead work sent", func() bool {
+		if p := b.latest(); p != nil {
 			sends, _ := p.sent()
 			return len(sends) == 1
-		})
-		p1 := b.latest()
-		p1.events <- Event{SessionID: "w-sid-1"}
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 on worker default"}}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 on worker default"}
-
-		// Worker automatically fails over to healthy slot-b without sending a premature TurnFailed report!
-		waitWSCompact(t, "worker failed over to slot-b", func() bool {
-			starts, _, _ := b.snapshot()
-			if len(starts) != 2 {
-				return false
-			}
-			sends, _ := b.latest().sent()
-			return len(sends) == 1
-		})
-		reportMu.Lock()
-		premature := len(reports)
-		reportMu.Unlock()
-		if premature != 0 {
-			t.Fatalf("expected 0 premature reports after worker failover, got %d", premature)
 		}
-		waitSlotRecord(t, runner, worker.ID, "slot-b", "worker failover")
-
-		// Now verify quota_hop distinguishes healthy parent slot-b from exhausted default slot:
-		// If worker ALSO hits 429 on slot-b (all slots exhausted), exhaustionRoute MUST deliver
-		// to lead (which is on healthy slot-b) with route.all == false!
-		p2 := b.latest()
-		p2.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 on worker slot-b"}}
-		p2.events <- Event{TurnEnd: true, TurnError: "429 on worker slot-b"}
-
-		waitWSCompact(t, "worker exhaustion report delivered after all slots exhausted", func() bool {
-			reportMu.Lock()
-			defer reportMu.Unlock()
-			return len(reports) == 1
+		return false
+	})
+	original := b.latest()
+	failTurn(parent, "lead quota", manualOnly)
+	starts, _, _ := b.snapshot()
+	sends, _ := original.sent()
+	if len(starts) != 1 || len(sends) != 1 {
+		t.Fatalf("unexpected immediate retry: starts=%d sends=%d", len(starts), len(sends))
+	}
+	if manualOnly {
+		parent.do(func() {
+			if parent.hasQuotaContinuation() {
+				t.Error("manual-only pause scheduled a continuation")
+			}
 		})
-		reportMu.Lock()
-		rep := reports[0]
-		reportMu.Unlock()
-		if !strings.HasPrefix(rep.Text, "QUOTA EXHAUSTED:") || strings.HasPrefix(rep.Text, "ALL ANCESTORS") {
-			t.Fatalf("expected healthy parent on slot-b to receive QUOTA EXHAUSTED (not ALL ANCESTORS), got:\n%s", rep.Text)
+		return
+	}
+	qc := parent.record().QuotaContinuation
+	if qc == nil || qc.Status != QuotaContinuationScheduled || qc.Manual || qc.ResumeAt != reset+quotaResetBuffer.Milliseconds() {
+		t.Fatalf("lead continuation = %+v", qc)
+	}
+
+	worker, err := runner.Spawn(SpawnSpec{
+		Profile: AgentWorkerProfile(backend), Root: root, Prompt: "worker task", Label: "slot-worker",
+		Parent: &ParentRef{Kind: ParentLead, ReplyID: lead.ID}, spawnerBackend: backend,
+		PermissionLevel: PermissionReadOnly, delegatedAuthority: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitWSCompact(t, "worker task sent", func() bool {
+		p := b.latest()
+		sends, _ := p.sent()
+		return p != original && len(sends) == 1
+	})
+	child := runner.conv(worker.ID)
+	failTurn(child, "worker quota", false)
+	rec := child.record()
+	if rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || rec.ReportID == "" || rec.LastReportedTurn != rec.ReportID || len(rec.PendingReports) != 0 || rec.QuotaContinuation != nil {
+		t.Fatalf("worker settlement: last=%+v reported=%q id=%q pending=%d continuation=%+v", rec.LastTurn, rec.LastReportedTurn, rec.ReportID, len(rec.PendingReports), rec.QuotaContinuation)
+	}
+	// Revisit delivery after settlement. A parked report must already be acknowledged.
+	child.do(child.reportLast)
+	header := "ALL ANCESTORS QUOTA-EXHAUSTED: slot-worker (" + AgentAddress(worker.ID) + ")"
+	parent.do(func() {
+		parent.kick()
+		if !parent.reportsParked() || parent.turn || len(parent.rec.Reports) != 1 || !strings.HasPrefix(parent.rec.Reports[0], header) || !strings.Contains(parent.rec.Reports[0], "worker quota") {
+			t.Errorf("expected one parked exhaustion report, running=%v reports=%q", parent.turn, parent.rec.Reports)
 		}
 	})
-}
-
-type lockedWriter struct {
-	mu  *sync.Mutex
-	buf *bytes.Buffer
-}
-
-func (w *lockedWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
-}
-
-type failSendBackend struct {
-	wsCompactBackend
-	failSendOnStart int
-	sendErr         error
+	timers.advance(time.UnixMilli(qc.ResumeAt).Sub(clock.Now()))
+	waitWSCompact(t, "scheduled retry on original lead process", func() bool {
+		sends, _ := original.sent()
+		return len(sends) >= 2
+	})
+	sends, _ = original.sent()
+	starts, _, _ = b.snapshot()
+	if len(starts) != 2 || len(sends) != 2 || strings.Count(sends[1], header) != 1 || !strings.Contains(sends[1], quotaContinuationPrompt(true)) {
+		t.Fatalf("same-slot retry: starts=%d lead sends=%q", len(starts), sends)
+	}
+	assertRevisionFailoverSlot(t, parent, wscred.DefaultAccountSlotID, "slot-c", rev)
+	if len(parent.record().Reports) != 0 || len(got.list()) != 0 {
+		t.Fatalf("duplicate worker delivery: queued=%q generic=%+v", parent.record().Reports, got.list())
+	}
 }
 
 type failSendProc struct {
@@ -1195,732 +954,7 @@ func (p *failSendProc) Send(text string) error {
 	return p.wsCompactProc.Send(text)
 }
 
-func (b *failSendBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
-	proc, err := b.wsCompactBackend.Start(ctx, spec)
-	if err != nil {
-		return nil, err
-	}
-	b.mu.Lock()
-	idx := len(b.starts)
-	failIdx := b.failSendOnStart
-	sendErr := b.sendErr
-	b.mu.Unlock()
-	if failIdx > 0 && idx == failIdx && sendErr != nil {
-		return &failSendProc{wsCompactProc: proc.(*wsCompactProc), sendErr: sendErr}, nil
-	}
-	return proc, nil
-}
-
-// A rejected Path 2a turn stays logically open through Path 2b and exactly one
-// restored continuation. An unrelated authenticated-but-exhausted pending slot
-// must neither override the healthy failover target nor be consumed.
-func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name                                       string
-		worker, queued, syncReject, localExhausted bool
-		failure                                    string
-	}{
-		{name: "lead_async"},
-		{name: "worker_async", worker: true},
-		{name: "lead_async_queued", queued: true},
-		{name: "worker_async_queued", worker: true, queued: true, localExhausted: true},
-		{name: "lead_sync", syncReject: true},
-		{name: "worker_sync", worker: true, syncReject: true},
-		{name: "lead_async_rotation_failure", failure: "rotation"},
-		{name: "worker_async_rotation_failure", worker: true, failure: "rotation"},
-		{name: "lead_async_send_failure", failure: "send"},
-		{name: "worker_async_send_failure", worker: true, failure: "send"},
-		{name: "worker_async_p3_failure", worker: true, failure: "p3"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root, home := t.TempDir(), t.TempDir()
-			now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-			writeTestPiAuth(t, filepath.Join(home, ".pi", "agent"), "anthropic", "sk-def")
-			slotBDir, slotCDir := t.TempDir(), t.TempDir()
-			writeTestPiAuth(t, slotBDir, "anthropic", "sk-b")
-			writeTestPiAuth(t, slotCDir, "anthropic", "sk-c")
-			reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-			t.Cleanup(reg.Close)
-			for _, slot := range []wscred.AccountSlot{
-				{ID: "slot-b", Harness: BackendPiRPC, Label: "B", ConfigDir: slotBDir},
-				{ID: "slot-c", Harness: BackendPiRPC, Label: "C", ConfigDir: slotCDir},
-			} {
-				if _, err := reg.AddSlot(slot); err != nil {
-					t.Fatal(err)
-				}
-			}
-			b := &pirpcSlotTestBackend{}
-			if tc.syncReject {
-				b.failSendOnStart, b.sendErr = 2, errors.New("401 unauthorized: invalid session")
-			}
-			if tc.failure == "rotation" {
-				b.failStartAt = 3
-			}
-			if tc.failure == "send" {
-				b.failSendOnStart, b.sendErr = 3, errors.New("p3 continuation transport broken")
-			}
-			oldRev, _, err := reg.SetActiveWithRevision(BackendPiRPC, wscred.DefaultAccountSlotID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var reportMu sync.Mutex
-			var reports []TurnReport
-			runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: b}, func(opts *Options) {
-				opts.Now = func() time.Time { return now }
-				opts.Report = func(rep TurnReport) {
-					reportMu.Lock()
-					reports = append(reports, rep)
-					reportMu.Unlock()
-				}
-				opts.QuotaResetAtForSlot = func(backend, slotID, model string) int64 {
-					if slotID == "slot-c" && !tc.localExhausted {
-						return now.Add(time.Hour).UnixMilli()
-					}
-					return 0
-				}
-			})
-			lead, err := runner.CreateLead(BackendPiRPC, root, LeadOptions{Model: "anthropic/claude-sonnet-4-6"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			id, initialSends := lead.ID, 2
-			const task = "important interrupted task"
-			if tc.worker {
-				worker, err := runner.Spawn(SpawnSpec{
-					Profile: AgentWorkerProfile(BackendPiRPC), Root: root,
-					Model: "anthropic/claude-sonnet-4-6", Prompt: task,
-					Parent:         &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
-					spawnerBackend: BackendPiRPC, PermissionLevel: PermissionReadOnly, delegatedAuthority: true,
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				id, initialSends = worker.ID, 1
-			} else {
-				settleWarmTurn(t, runner, &b.wsCompactBackend, id, "pi-lead-task")
-				if _, err := runner.Send(id, task); err != nil {
-					t.Fatal(err)
-				}
-			}
-			waitWSCompact(t, "initial task delivered", func() bool {
-				p := b.latest()
-				if p == nil {
-					return false
-				}
-				sends, _ := p.sent()
-				return len(sends) == initialSends
-			})
-			p1 := b.latest()
-			p1.events <- Event{SessionID: "pi-interrupted-task"}
-			p1.events <- Event{TurnStart: true}
-			c := runner.conv(id)
-			queuedCount := func() int {
-				c.mu.Lock()
-				defer c.mu.Unlock()
-				held, err := wsinbox.Held(c.inbox)
-				if err != nil {
-					return -1
-				}
-				return len(held) + len(c.rec.Queued)
-			}
-			waitWSCompact(t, "task running", func() bool {
-				var running bool
-				c.do(func() { running = c.turn && c.rec.SessionID == "pi-interrupted-task" })
-				return running
-			})
-			// Commit B without fan-out, then pin C at that revision. Automatic
-			// failover must consume B while retaining the newer explicit choice.
-			rev, _, err := reg.SetActiveWithRevision(BackendPiRPC, "slot-b")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := runner.QueueConversationAccountSlot(id, "slot-c"); err != nil {
-				t.Fatal(err)
-			}
-			if tc.localExhausted {
-				c.do(func() {
-					c.slotExhaustedUntil = map[string]int64{slotExhaustedKey(BackendPiRPC, "slot-c"): now.Add(time.Hour).UnixMilli()}
-				})
-			}
-			p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 rate limited"}}
-			p1.events <- Event{TurnEnd: true, TurnError: "429 rate limited"}
-
-			if !tc.syncReject {
-				waitWSCompact(t, "Path 2a continuation delivered", func() bool {
-					starts, _, _ := b.snapshot()
-					if len(starts) != 2 {
-						return false
-					}
-					sends, _ := b.latest().sent()
-					return len(sends) == 1
-				})
-				var armed bool
-				c.do(func() { armed = c.slot2aVerifyPending })
-				if !armed {
-					t.Fatal("old 429 TurnEnd consumed the new Path 2a verification")
-				}
-				assertRevisionFailoverSlot(t, c, "slot-b", "slot-c", rev)
-				p2 := b.latest()
-				if tc.queued {
-					if _, err := runner.Send(id, "queued follow-up input"); err != nil {
-						t.Fatal(err)
-					}
-					waitWSCompact(t, "follow-up queued", func() bool { return queuedCount() == 1 })
-				}
-				p2.events <- Event{TurnEnd: true, TurnError: "401 unauthorized: invalid session"}
-			}
-
-			if tc.failure == "rotation" || tc.failure == "send" {
-				waitWSCompact(t, "recovery failure settled", func() bool {
-					var settled bool
-					c.do(func() {
-						settled = !c.turn && strings.Contains(c.lastErr, map[string]string{"rotation": "simulated start failure", "send": "p3 continuation transport broken"}[tc.failure])
-					})
-					return settled
-				})
-				if tc.worker {
-					reportMu.Lock()
-					defer reportMu.Unlock()
-					if len(reports) != 1 || reports[0].Result.Status != TurnFailed {
-						t.Fatalf("recovery failure reports = %+v", reports)
-					}
-				}
-				if tc.failure == "send" && c.record().PendingCompaction == nil {
-					t.Fatal("failed continuation lost its restore checkpoint")
-				}
-				return
-			}
-			waitWSCompact(t, "Path 2b continuation delivered", func() bool {
-				starts, _, _ := b.snapshot()
-				if len(starts) != 3 {
-					return false
-				}
-				sends, _ := b.latest().sent()
-				return len(sends) == 1
-			})
-			starts, _, procs := b.snapshot()
-			if starts[2].AccountSlotID != "slot-b" || starts[2].AccountConfigDir != slotBDir || starts[2].SessionID != "" {
-				t.Fatalf("Path 2b start = %+v, want fresh session on healthy B", starts[2])
-			}
-			p2Sends, _ := procs[1].sent()
-			wantP2 := 1
-			if tc.syncReject {
-				wantP2 = 0
-			}
-			if len(p2Sends) != wantP2 {
-				t.Fatalf("rejected p2 received queued input: %q", p2Sends)
-			}
-			p3 := procs[2]
-			sends, _ := p3.sent()
-			if len(sends) != 1 || !strings.Contains(sends[0], "<ws-restore") || !strings.Contains(sends[0], "<compaction-checkpoint") || !strings.Contains(sends[0], task) {
-				t.Fatalf("want exactly one restored task on p3, got %q", sends)
-			}
-			var running, noteConsumed bool
-			c.do(func() {
-				running = c.turn && (!tc.worker || c.rec.TurnOpen)
-				noteConsumed = c.compactNote == "" && c.rec.PendingCompaction == nil
-			})
-			if !running || !noteConsumed {
-				t.Fatalf("continuation state: running=%v noteConsumed=%v", running, noteConsumed)
-			}
-			if rec := c.record(); rec.AccountSlotID != "slot-b" || rec.PendingAccountSlotID != "slot-c" {
-				t.Fatalf("slot selection = %+v", rec)
-			}
-			assertRevisionFailoverSlot(t, c, "slot-b", "slot-c", rev)
-			if q, s, err := runner.QueueHarnessAccountSlotAt(BackendPiRPC, wscred.DefaultAccountSlotID, oldRev); err != nil || q != 0 || s != 0 {
-				t.Fatalf("stale fan-out = (%d, %d, %v)", q, s, err)
-			}
-			assertRevisionFailoverSlot(t, c, "slot-b", "slot-c", rev)
-			reportMu.Lock()
-			premature := len(reports)
-			reportMu.Unlock()
-			if premature != 0 {
-				t.Fatalf("premature parent reports before p3 completion: %d", premature)
-			}
-			if tc.queued && queuedCount() != 1 {
-				t.Fatal("recovery consumed queued follow-up")
-			}
-			end := Event{TurnEnd: true}
-			if tc.failure == "p3" {
-				end.TurnError = "p3 task failed"
-			}
-			p3.events <- end
-			if tc.worker {
-				waitWSCompact(t, "p3 completion reported", func() bool { reportMu.Lock(); defer reportMu.Unlock(); return len(reports) == 1 })
-				reportMu.Lock()
-				rep := reports[0]
-				reportMu.Unlock()
-				want := TurnDone
-				if tc.failure == "p3" {
-					want = TurnFailed
-				}
-				if rep.Result.Status != want {
-					t.Fatalf("p3 report = %+v, want %s", rep, want)
-				}
-			}
-			if tc.queued {
-				waitWSCompact(t, "queued follow-up delivered after recovery completion", func() bool { sends, _ := p3.sent(); return len(sends) == 2 })
-				sends, _ := p3.sent()
-				if !strings.Contains(sends[1], "queued follow-up input") {
-					t.Fatalf("lost follow-up: %q", sends)
-				}
-				p3.events <- Event{TurnEnd: true}
-			}
-			waitWSCompact(t, "recovered task settled", func() bool { var idle bool; c.do(func() { idle = !c.turn }); return idle })
-		})
-	}
-}
-
-// Finding 2 regression: continuation Send failure must never silently drop work
-// (leads keep failure/lastErr/QuotaContinuation; workers report TurnFailed),
-// and direct fresh failover (SessionID == "") must preserve the interrupted
-// task via <ws-restore> + <compaction-checkpoint>.
-func TestReviewFinding2_FailoverContinuationSendErrorAndFreshTaskPreservation(t *testing.T) {
-	t.Run("lead_continuation_send_failure_preserves_failure_and_schedules_recovery", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		slotBDir := filepath.Join(t.TempDir(), "agy-slot-b")
-		writeTestAgyAuth(t, slotBDir, "ya29.tok-b")
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendAgy, Label: "B", ConfigDir: slotBDir, Managed: true}); err != nil {
-			t.Fatal(err)
-		}
-		b := &failSendBackend{
-			failSendOnStart: 2,
-			sendErr:         errors.New("transport pipe broken"),
-		}
-		runner, cfgOpts := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-			opts.QuotaContinuationJitter = func(time.Duration) time.Duration { return 0 }
-		})
-		rCfg := wsconfig.NewResolver(cfgOpts, nil, nil, nil)
-		if err := rCfg.Set(wsconfig.ItemAgentQuotaContinuation+"."+BackendAgy, "auto", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
-			t.Fatal(err)
-		}
-
-		st, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		settleWarmTurn(t, runner, &b.wsCompactBackend, st.ID, "agy-f2-lead")
-
-		if _, err := runner.Send(st.ID, "important work"); err != nil {
-			t.Fatal(err)
-		}
-		p1 := b.latest()
-		waitWSCompact(t, "work turn sent", func() bool {
-			sends, _ := p1.sent()
-			return len(sends) == 2
-		})
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{
-			Kind:     wslive.NoticeUsageLimit,
-			Text:     "429 rate limited",
-			ResetsAt: now.Add(2 * time.Hour).UnixMilli(),
-		}}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 rate limited"}
-
-		c := runner.conv(st.ID)
-		waitWSCompact(t, "failover continuation failure surfaced and recovery armed", func() bool {
-			var ok bool
-			c.do(func() {
-				ok = !c.turn &&
-					strings.Contains(c.lastErr, "transport pipe broken") &&
-					c.failure != nil &&
-					c.failure.Kind == wslive.NoticeUsageLimit &&
-					c.rec.QuotaContinuation != nil &&
-					c.rec.QuotaContinuation.Status == QuotaContinuationScheduled &&
-					c.rec.PendingCompaction != nil
-			})
-			return ok
-		})
-	})
-
-	t.Run("worker_continuation_send_failure_reports_turn_failed_to_parent", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		slotBDir := filepath.Join(t.TempDir(), "agy-slot-b")
-		writeTestAgyAuth(t, slotBDir, "ya29.tok-b")
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendAgy, Label: "B", ConfigDir: slotBDir, Managed: true}); err != nil {
-			t.Fatal(err)
-		}
-
-		var reportMu sync.Mutex
-		var reports []TurnReport
-		b := &failSendBackend{
-			failSendOnStart: 2,
-			sendErr:         errors.New("worker failover pipe closed"),
-		}
-		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-			opts.Report = func(rep TurnReport) {
-				reportMu.Lock()
-				reports = append(reports, rep)
-				reportMu.Unlock()
-			}
-		})
-		lead, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		worker, err := runner.Spawn(SpawnSpec{
-			Profile:            AgentWorkerProfile(BackendAgy),
-			Root:               root,
-			Model:              "gemini-2.5-pro",
-			Prompt:             "worker job",
-			Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
-			spawnerBackend:     BackendAgy,
-			PermissionLevel:    PermissionReadOnly,
-			delegatedAuthority: true,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitWSCompact(t, "worker started", func() bool {
-			p := b.latest()
-			if p == nil {
-				return false
-			}
-			sends, _ := p.sent()
-			return len(sends) == 1
-		})
-		p1 := b.latest()
-		p1.events <- Event{SessionID: "w-f2-sid"}
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 worker"}}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 worker"}
-
-		waitWSCompact(t, "worker failure reported to parent", func() bool {
-			reportMu.Lock()
-			defer reportMu.Unlock()
-			return len(reports) == 1
-		})
-		reportMu.Lock()
-		rep := reports[0]
-		reportMu.Unlock()
-		if rep.Child.ID != worker.ID || !strings.HasPrefix(rep.Text, "QUOTA EXHAUSTED:") {
-			t.Fatalf("unexpected worker report after continuation send failure: %+v", rep)
-		}
-	})
-
-	t.Run("fresh_session_empty_session_id_failover_preserves_interrupted_task", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		slotBDir := filepath.Join(t.TempDir(), "agy-slot-b")
-		writeTestAgyAuth(t, slotBDir, "ya29.tok-b")
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendAgy, Label: "B", ConfigDir: slotBDir, Managed: true}); err != nil {
-			t.Fatal(err)
-		}
-
-		b := &wsCompactBackend{}
-		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-		})
-		lead, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		worker, err := runner.Spawn(SpawnSpec{
-			Profile:            AgentWorkerProfile(BackendAgy),
-			Root:               root,
-			Model:              "gemini-2.5-pro",
-			Prompt:             "build fresh widget alpha",
-			Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
-			spawnerBackend:     BackendAgy,
-			PermissionLevel:    PermissionReadOnly,
-			delegatedAuthority: true,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitWSCompact(t, "fresh worker started", func() bool {
-			p := b.latest()
-			if p == nil {
-				return false
-			}
-			sends, _ := p.sent()
-			return len(sends) == 1
-		})
-		// Hit 429 on first turn BEFORE any Event.SessionID is ever emitted (SessionID == "").
-		p1 := b.latest()
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 before session id"}}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 before session id"}
-
-		waitWSCompact(t, "fresh worker failed over to slot-b with task context", func() bool {
-			starts, _, _ := b.snapshot()
-			if len(starts) != 2 {
-				return false
-			}
-			sends, _ := b.latest().sent()
-			return len(sends) == 1
-		})
-		sends, _ := b.latest().sent()
-		if !strings.Contains(sends[0], "<ws-restore") || !strings.Contains(sends[0], "build fresh widget alpha") {
-			t.Fatalf("fresh SessionID==\"\" failover lost interrupted task context: %q", sends[0])
-		}
-		waitSlotRecord(t, runner, worker.ID, "slot-b", "fresh SessionID failover")
-	})
-}
-
-// Finding 3 regression: slotExhaustedUntil must be scoped by (harness, slotID)
-// and cleared on SwitchHarness so exhausting agy/default never suppresses
-// healthy codex/default after switching harnesses.
-func TestReviewFinding3_SlotExhaustedUntilScopedByHarnessAndClearedOnSwitch(t *testing.T) {
-	root := t.TempDir()
-	home := t.TempDir()
-	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-	defaultCodex := filepath.Join(home, ".codex")
-	writeTestCodexAuth(t, defaultCodex, "tok-codex-def")
-	codexWorkDir := filepath.Join(t.TempDir(), "codex-work")
-	writeTestCodexAuth(t, codexWorkDir, "tok-codex-work")
-
-	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-	t.Cleanup(reg.Close)
-	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "work", Harness: BackendCodex, Label: "Codex Work", ConfigDir: codexWorkDir}); err != nil {
-		t.Fatal(err)
-	}
-
-	agyB := &wsCompactBackend{}
-	codexB := &slotTestBackend{}
-	runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{
-		BackendAgy:   agyB,
-		BackendCodex: codexB,
-	}, func(opts *Options) {
-		opts.Now = func() time.Time { return now }
-	})
-
-	st, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	settleWarmTurn(t, runner, agyB, st.ID, "agy-f3-sid")
-
-	// Exhaust agy/default (no alternate agy slot exists, so it marks agy/default exhausted).
-	if _, err := runner.Send(st.ID, "hit agy limit"); err != nil {
-		t.Fatal(err)
-	}
-	pAgy := agyB.latest()
-	waitWSCompact(t, "agy prompt sent", func() bool {
-		sends, _ := pAgy.sent()
-		return len(sends) == 2
-	})
-	pAgy.events <- Event{TurnStart: true}
-	pAgy.events <- Event{Alert: &wslive.Notice{
-		Kind:     wslive.NoticeUsageLimit,
-		Text:     "429 agy default",
-		ResetsAt: now.Add(2 * time.Hour).UnixMilli(),
-	}}
-	pAgy.events <- Event{TurnEnd: true, TurnError: "429 agy default"}
-	c := runner.conv(st.ID)
-	waitWSCompact(t, "agy default marked exhausted", func() bool {
-		var marked bool
-		c.do(func() {
-			marked = !c.turn && c.slotExhaustedUntil[slotExhaustedKey(BackendAgy, wscred.DefaultAccountSlotID)] > now.UnixMilli()
-		})
-		return marked
-	})
-
-	// Switch harness from agy to codex, then switch to codex/work.
-	if err := runner.SwitchHarness(context.Background(), st.ID, HarnessSwitchSpec{Backend: BackendCodex}); err != nil {
-		t.Fatalf("SwitchHarness to codex: %v", err)
-	}
-	// Verify SwitchHarness cleared prior harness slotExhaustedUntil state.
-	var exhaustedLen int
-	c.do(func() { exhaustedLen = len(c.slotExhaustedUntil) })
-	if exhaustedLen != 0 {
-		t.Fatalf("SwitchHarness left stale slotExhaustedUntil entries: %d", exhaustedLen)
-	}
-
-	// Switch onto codex/work and establish a warm session.
-	if _, err := runner.SwitchConversationAccountSlotNow(st.ID, "work"); err != nil {
-		t.Fatalf("SwitchConversationAccountSlotNow(work): %v", err)
-	}
-	settleWarmTurn(t, runner, &codexB.wsCompactBackend, st.ID, "codex-f3-sid")
-	writeTestCodexRollout(t, codexWorkDir, "codex-f3-sid")
-
-	// Also inject a stale agy/default exhaustion entry directly to prove composite
-	// key isolation protects codex/default even if another harness entry exists.
-	c.do(func() {
-		if c.slotExhaustedUntil == nil {
-			c.slotExhaustedUntil = map[string]int64{}
-		}
-		c.slotExhaustedUntil[slotExhaustedKey(BackendAgy, wscred.DefaultAccountSlotID)] = now.Add(3 * time.Hour).UnixMilli()
-	})
-
-	// Hit 429 on codex/work -> MUST fail over to healthy codex/default!
-	if _, err := runner.Send(st.ID, "codex work turn"); err != nil {
-		t.Fatal(err)
-	}
-	pCodex := codexB.latest()
-	waitWSCompact(t, "codex work turn sent", func() bool {
-		sends, _ := pCodex.sent()
-		return len(sends) == 2
-	})
-	pCodex.events <- Event{TurnStart: true}
-	pCodex.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 codex work"}}
-	pCodex.events <- Event{TurnEnd: true, TurnError: "429 codex work"}
-
-	waitSlotRecord(t, runner, st.ID, wscred.DefaultAccountSlotID, "codex/work failed over to healthy codex/default")
-	starts, _, _ := codexB.snapshot()
-	last := starts[len(starts)-1]
-	if last.AccountSlotID != wscred.DefaultAccountSlotID || last.AccountConfigDir != "" {
-		t.Fatalf("expected failover onto codex/default, got start=%+v", last)
-	}
-}
-
-// Finding 4 regression: explicit user QueueConversationAccountSlot(C) arriving
-// after Alert stages A -> B must be preferred at commit time (when C is healthy
-// & authenticated) or preserved as PendingAccountSlotID (when failover must use
-// healthy B instead of unauthenticated C).
-func TestReviewFinding4_QueuedSlotAfterFailoverStagingPreferredOrPreserved(t *testing.T) {
-	t.Run("healthy_queued_slot_C_overrides_staged_slot_B", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		slotBDir := filepath.Join(t.TempDir(), "agy-slot-b")
-		writeTestAgyAuth(t, slotBDir, "ya29.tok-b")
-		slotCDir := filepath.Join(t.TempDir(), "agy-slot-c")
-		writeTestAgyAuth(t, slotCDir, "ya29.tok-c")
-
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendAgy, Label: "B", ConfigDir: slotBDir, Managed: true}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-c", Harness: BackendAgy, Label: "C", ConfigDir: slotCDir, Managed: true}); err != nil {
-			t.Fatal(err)
-		}
-		b := &wsCompactBackend{}
-		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendAgy: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-		})
-		st, err := runner.CreateLead(BackendAgy, root, LeadOptions{Model: "gemini-2.5-pro"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		settleWarmTurn(t, runner, b, st.ID, "agy-f4a")
-
-		if _, err := runner.Send(st.ID, "work"); err != nil {
-			t.Fatal(err)
-		}
-		p1 := b.latest()
-		waitWSCompact(t, "work sent", func() bool {
-			sends, _ := p1.sent()
-			return len(sends) == 2
-		})
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 on default"}}
-
-		c := runner.conv(st.ID)
-		waitWSCompact(t, "failover staged to slot-b", func() bool {
-			var staged string
-			c.do(func() { staged = c.quotaFailoverSlot })
-			return staged == "slot-b"
-		})
-		// User queues slot-c before TurnEnd arrives.
-		if _, err := runner.QueueConversationAccountSlot(st.ID, "slot-c"); err != nil {
-			t.Fatal(err)
-		}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 on default"}
-
-		waitWSCompact(t, "failover applied user-queued slot-c", func() bool {
-			starts, _, _ := b.snapshot()
-			return len(starts) == 2 && starts[1].AccountConfigDir == slotCDir
-		})
-		waitSlotRecord(t, runner, st.ID, "slot-c", "user-queued slot-c applied")
-	})
-
-	t.Run("unauth_queued_slot_C_is_preserved_when_failover_applies_healthy_B", func(t *testing.T) {
-		root := t.TempDir()
-		home := t.TempDir()
-		now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-
-		defaultPi := filepath.Join(home, ".pi", "agent")
-		writeTestPiAuth(t, defaultPi, "anthropic", "sk-def")
-		slotBDir := filepath.Join(t.TempDir(), "pi-slot-b")
-		writeTestPiAuth(t, slotBDir, "anthropic", "sk-b")
-		slotUnauthDir := filepath.Join(t.TempDir(), "pi-slot-unauth")
-		if err := os.MkdirAll(slotUnauthDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-
-		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
-		t.Cleanup(reg.Close)
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendPiRPC, Label: "B", ConfigDir: slotBDir}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-unauth", Harness: BackendPiRPC, Label: "Unauth", ConfigDir: slotUnauthDir}); err != nil {
-			t.Fatal(err)
-		}
-		b := &pirpcSlotTestBackend{}
-		runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: b}, func(opts *Options) {
-			opts.Now = func() time.Time { return now }
-		})
-		st, err := runner.CreateLead(BackendPiRPC, root, LeadOptions{Model: "anthropic/claude-sonnet-4-6"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		settleWarmTurn(t, runner, &b.wsCompactBackend, st.ID, "pi-f4b")
-
-		if _, err := runner.Send(st.ID, "work"); err != nil {
-			t.Fatal(err)
-		}
-		p1 := b.latest()
-		waitWSCompact(t, "work sent", func() bool {
-			sends, _ := p1.sent()
-			return len(sends) == 2
-		})
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 on default"}}
-
-		c := runner.conv(st.ID)
-		waitWSCompact(t, "failover staged to slot-b", func() bool {
-			var staged string
-			c.do(func() { staged = c.quotaFailoverSlot })
-			return staged == "slot-b"
-		})
-		// User queues unauthenticated slot-unauth before TurnEnd arrives.
-		if _, err := runner.QueueConversationAccountSlot(st.ID, "slot-unauth"); err != nil {
-			t.Fatal(err)
-		}
-		p1.events <- Event{TurnEnd: true, TurnError: "429 on default"}
-
-		waitWSCompact(t, "failover applied healthy slot-b via 2a", func() bool {
-			starts, _, _ := b.snapshot()
-			return len(starts) == 2 && starts[1].AccountConfigDir == slotBDir
-		})
-		// The start spec precedes the record commit; waitSlotRecord requires
-		// no pending slot, but this case must preserve the queued slot.
-		eventually(t, "healthy slot-b record committed", func() bool {
-			return wscred.NormalizeAccountSlotID(c.record().AccountSlotID) == "slot-b"
-		})
-		rec := c.record()
-		if wscred.NormalizeAccountSlotID(rec.AccountSlotID) != "slot-b" {
-			t.Fatalf("AccountSlotID = %q, want slot-b", rec.AccountSlotID)
-		}
-		if rec.PendingAccountSlotID != "slot-unauth" {
-			t.Fatalf("PendingAccountSlotID = %q, want preserved slot-unauth", rec.PendingAccountSlotID)
-		}
-	})
-}
-
-// Finding 5 regression: when the Pi RPC harness active slot is named slot "work"
-// and a conversation fails over to "default", real PiRPCBackend (wired via
-// NewRunner's slotHomeBinder) must NOT fall back to b.ResolveHome() ("work")!
+// An explicit Pi RPC switch to default must override the active named home.
 func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess or external harness")
@@ -1928,7 +962,6 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 
 	root := t.TempDir()
 	home := t.TempDir()
-	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 
 	defaultPi := filepath.Join(home, ".pi", "agent")
 	writeTestPiAuth(t, defaultPi, "anthropic", "sk-def")
@@ -1944,12 +977,10 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 		t.Fatal(err)
 	}
 
-	// 1. Verify Runner failover from active named slot "work" -> "default"
+	// 1. Verify a manual switch from active named slot "work" -> "default"
 	// populates StartSpec.AccountSlotID="default" and AccountConfigDir="".
 	fakePi := &pirpcSlotTestBackend{}
-	runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: fakePi}, func(opts *Options) {
-		opts.Now = func() time.Time { return now }
-	})
+	runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: fakePi}, nil)
 	st, err := runner.CreateLead(BackendPiRPC, root, LeadOptions{Model: "anthropic/claude-sonnet-4-6"})
 	if err != nil {
 		t.Fatal(err)
@@ -1960,26 +991,17 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 		t.Fatalf("initial start = %+v, want work (%q)", starts[0], workPi)
 	}
 
-	if _, err := runner.Send(st.ID, "trigger 429 on work"); err != nil {
-		t.Fatal(err)
+	res, err := runner.SwitchConversationAccountSlotNow(st.ID, wscred.DefaultAccountSlotID)
+	if err != nil || res.Mode != "restarted_2a" {
+		t.Fatalf("switch to default: result=%+v err=%v", res, err)
 	}
-	p1 := fakePi.latest()
-	waitWSCompact(t, "work turn sent", func() bool {
-		sends, _ := p1.sent()
-		return len(sends) == 2
-	})
-	p1.events <- Event{TurnStart: true}
-	p1.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "429 on pi work"}}
-	p1.events <- Event{TurnEnd: true, TurnError: "429 on pi work"}
-
-	waitWSCompact(t, "pi-rpc failed over from work to default", func() bool {
-		starts, _, _ := fakePi.snapshot()
-		return len(starts) == 2
-	})
 	starts, _, _ = fakePi.snapshot()
-	failoverSpec := starts[1]
-	if failoverSpec.AccountSlotID != wscred.DefaultAccountSlotID || failoverSpec.AccountConfigDir != "" {
-		t.Fatalf("failover StartSpec = %+v, want AccountSlotID=default AccountConfigDir=\"\"", failoverSpec)
+	if len(starts) != 2 || starts[1].SessionID != "pi-f5-sid" {
+		t.Fatalf("expected a single native resume of pi-f5-sid, got %d starts", len(starts))
+	}
+	defaultSpec := starts[1]
+	if defaultSpec.AccountSlotID != wscred.DefaultAccountSlotID || defaultSpec.AccountConfigDir != "" {
+		t.Fatalf("manual switch StartSpec = %+v, want AccountSlotID=default AccountConfigDir=\"\"", defaultSpec)
 	}
 
 	// 2. Wire a REAL PiRPCBackend through NewRunner (slotHomeBinder binds
@@ -2007,8 +1029,8 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 	if got := boundPi.resolvedAccountConfigDir(StartSpec{}); got != filepath.Clean(workPi) {
 		t.Fatalf("ephemeral/unset-slot resolvedAccountConfigDir = %q, want active workPi %q", got, filepath.Clean(workPi))
 	}
-	if got := boundPi.resolvedAccountConfigDir(failoverSpec); got != "" {
-		t.Fatalf("explicit default failover resolvedAccountConfigDir = %q, want \"\" (must not fall back to active work slot %q)", got, workPi)
+	if got := boundPi.resolvedAccountConfigDir(defaultSpec); got != "" {
+		t.Fatalf("explicit default resolvedAccountConfigDir = %q, want \"\" (must not fall back to active work slot %q)", got, workPi)
 	}
 
 	logPath := filepath.Join(t.TempDir(), "standin-f5.jsonl")
@@ -2016,14 +1038,14 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 	proc, err := boundPi.Start(context.Background(), StartSpec{
 		Root:             root,
 		Dir:              t.TempDir(),
-		AccountSlotID:    failoverSpec.AccountSlotID,
-		AccountConfigDir: failoverSpec.AccountConfigDir,
+		AccountSlotID:    defaultSpec.AccountSlotID,
+		AccountConfigDir: defaultSpec.AccountConfigDir,
 		PermissionLevel:  PermissionWorkdirWrite,
 		MCPSession:       &MCPSession{URL: "http://127.0.0.1:4567/mcp", Token: "tok-f5"},
 		Env:              append(os.Environ(), pirpcStandinLogEnv+"="+logPath),
 	})
 	if err != nil {
-		t.Fatalf("boundPi.Start on failover default spec: %v", err)
+		t.Fatalf("boundPi.Start on explicit default spec: %v", err)
 	}
 	_ = proc.Close()
 
@@ -2033,7 +1055,7 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 	}
 	for _, kv := range recs[0].Env {
 		if val, ok := strings.CutPrefix(kv, "PI_CODING_AGENT_DIR="); ok && filepath.Clean(val) == filepath.Clean(workPi) {
-			t.Fatalf("Pi RPC default failover relaunched active exhausted named slot workPi=%q (env=%v)", workPi, kv)
+			t.Fatalf("Pi RPC default switch relaunched active named slot workPi=%q (env=%v)", workPi, kv)
 		}
 	}
 }

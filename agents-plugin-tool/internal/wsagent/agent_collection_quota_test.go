@@ -129,7 +129,7 @@ func TestCollectionQuotaAfterManualReleaseKeepsLegacyPark(t *testing.T) {
 	noSend(t, leadProc, "parked report must wait for the scheduled continuation")
 }
 
-func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
+func TestCollectionQuotaFailureReleasesMemberWithoutRetry(t *testing.T) {
 	root, home, alternate := t.TempDir(), t.TempDir(), t.TempDir()
 	writeTestAgyAuth(t, alternate, "ya29.alternate")
 	slots := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
@@ -147,7 +147,7 @@ func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
 			reported.add(rep)
 		}
 	})
-	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 60)
+	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 0)
 	st, err := r.Spawn(SpawnSpec{
 		Profile: AgentWorkerProfile(BackendAgy), Root: root, Prompt: "work", Parent: &leadParent,
 		Tier: "small", PermissionLevel: PermissionReadOnly, delegatedAuthority: true, spawnerBackend: BackendAgy,
@@ -165,28 +165,30 @@ func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
 		sent, _ := p.sent()
 		return len(sent) == 1
 	})
+	if state := r.CollectionRestoreState(leadParent.ReplyID); !strings.Contains(state, st.ID+": pending") {
+		t.Fatalf("worker missing from collection before quota failure: %s", state)
+	}
 	first := b.latest()
 	first.events <- Event{TurnStart: true}
-	first.events <- Event{Alert: &wslive.Notice{
-		Kind: wslive.NoticeUsageLimit, Text: "quota", ResetsAt: time.Now().Add(time.Hour).UnixMilli(),
-	}}
+	first.events <- Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "quota"}}
 	first.events <- Event{TurnEnd: true, TurnError: "quota"}
-	waitWSCompact(t, "collected worker continues on another account", func() bool {
-		starts, _, _ := b.snapshot()
-		if len(starts) != 2 || starts[1].AccountSlotID != "alternate" {
-			return false
-		}
-		sent, _ := b.latest().sent()
-		return len(sent) == 1
+	child := r.conv(st.ID)
+	eventually(t, "collected worker acknowledged its report", func() bool {
+		rec := child.record()
+		return rec.ReportID != "" && rec.LastReportedTurn == rec.ReportID
 	})
-	if got := r.CollectionRestoreState(leadParent.ReplyID); !strings.Contains(got, st.ID+": pending") || len(reported.lead()) != 0 {
-		t.Fatalf("quota failure settled the collected generation: %s, %v", got, reported.lead())
+	child.do(child.reportLast)
+	got := reported.list()
+	if len(got) != 1 || got[0].Parent != leadParent || got[0].Child.ID != st.ID || got[0].Result.Status != TurnFailed ||
+		!strings.HasPrefix(got[0].Text, "QUOTA EXHAUSTED:") || got[0].CollectionHold() == nil {
+		t.Fatalf("expected one collected exhaustion report, got %+v", got)
 	}
-	b.latest().events <- Event{TurnStart: true}
-	b.latest().events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "retry completed", Final: true}}
-	b.latest().events <- Event{TurnEnd: true}
-	eventually(t, "retry's report released the group", func() bool {
-		got := reported.lead()
-		return len(got) == 1 && got[0].Result.Status == TurnDone && r.CollectionRestoreState(leadParent.ReplyID) == ""
-	})
+	if state := r.CollectionRestoreState(leadParent.ReplyID); state != "" {
+		t.Fatalf("collection still active after exhaustion report: %s", state)
+	}
+	starts, _, _ := b.snapshot()
+	sent, _ := first.sent()
+	if len(starts) != 1 || starts[0].AccountSlotID != wscred.DefaultAccountSlotID || len(sent) != 1 {
+		t.Fatalf("expected one launch and one prompt on default, got %d starts and %d prompts", len(starts), len(sent))
+	}
 }
