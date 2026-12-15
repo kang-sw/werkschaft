@@ -1348,6 +1348,9 @@ func (c *conv) compactIdle() bool {
 					c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 					c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 				} else {
+					if !errors.Is(err, errRunnerStopping) || !c.quitKeepsRetiredHandoff() {
+						c.abandonStandaloneCut(err.Error())
+					}
 					c.compactResume, c.compactResumeInternal, c.compactOrigin = false, false, ""
 					c.holdFailedCompaction()
 					c.publishCompaction(false)
@@ -1432,6 +1435,7 @@ postCompact:
 					// and a daemon shutdown leaves it for the next daemon.
 					return true
 				}
+				c.abandonStandaloneCut("resume after compaction: " + err.Error())
 				c.compactResume, c.compactResumeInternal = false, false
 				c.clearPendingCompactionResume()
 				var refused *admissionRefusal
@@ -1463,6 +1467,7 @@ postCompact:
 		}
 		c.compactResume = false
 		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
+			c.abandonStandaloneCut("continuation after compaction: " + err.Error())
 			c.compactResumeInternal = false
 			c.clearPendingCompactionResume()
 			if checkout, ok := releasedInput(err); ok {
@@ -2033,6 +2038,21 @@ func (c *conv) stopCompactWatchdog() {
 	c.compactC, c.compactStop = nil, nil
 }
 
+// abandonStandaloneCut settles the work held for a self-cut continuation.
+// Durable handoffs retain their separate retry owner.
+func (c *conv) abandonStandaloneCut(reason string) {
+	if !c.compactCutResume || c.rec.Lead || c.r.durableProcess(c.rec.Backend) || c.quitKeepsRetiredHandoff() {
+		return
+	}
+	c.compactCutResume = false
+	if !c.compactResumeInternal && !c.compactInternalTurn && !c.replaying {
+		if reason == "" {
+			reason = "compaction failed"
+		}
+		c.completeTurn(TurnFailed, reason, c.turnMark)
+	}
+}
+
 func (c *conv) compactTimedOut() {
 	c.compactC, c.compactStop = nil, nil
 	if !c.compacting && !c.compactCommand {
@@ -2086,6 +2106,8 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued = true, true, true, true
 		c.compactFailHold = false
 	case wslive.CompactFailed:
+		cut := c.compactCutResume
+		c.abandonStandaloneCut(ev.Text)
 		c.compacting, c.compactResume = false, false
 		c.compactResumeInternal = false
 		// A failed compaction holds restaging until the next turn boundary or genuine input.
@@ -2093,7 +2115,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.holdFailedCompaction()
 		c.compactOrigin = ""
 		if pc := c.rec.PendingCompaction; pc != nil {
-			cut := c.compactCutResume
 			c.compactCutResume = false
 			nonDurableQueued := pc.Stage == compactStageQueued && !c.r.durableProcess(c.rec.Backend)
 			clearNonCut := !c.replaying && ((nonDurableQueued && c.compactPending == nil) || (!nonDurableQueued && !c.rec.Lead))

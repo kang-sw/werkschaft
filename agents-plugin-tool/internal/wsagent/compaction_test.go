@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -2004,13 +2005,8 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		if len(inputs) != 3 || !strings.Contains(inputs[1], "Hard compaction threshold reached") || inputs[2] != "/compact" {
 			t.Fatalf("auto-hard inputs while grandchild open = %q, want [prompt, hard steer, /compact]", inputs)
 		}
-		if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || !h.state(worker.ID).Holding {
+		if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn != nil || !h.state(worker.ID).Holding {
 			t.Fatalf("auto-hard compaction disturbed settled durable state or holding: rec=%+v holding=%v", rec, h.state(worker.ID).Holding)
-		}
-		ctx, cancel := wstestutil.WaitContext(t)
-		defer cancel()
-		if res, err := h.runner.Wait(ctx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "held worker result" {
-			t.Fatalf("Wait during holding = %+v, err=%v", res, err)
 		}
 		if len(got.forRecipient(lead.ID)) != 0 || len(got.list()) != 0 {
 			t.Fatalf("parent received mail before grandchild closed: %+v", got.list())
@@ -2035,6 +2031,8 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		if rep := got.forRecipient(lead.ID)[0]; rep.recipient != lead.ID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || rep.env.Content != "after grandchild closed" {
 			t.Fatalf("unexpected lead mail after grandchild closed: %+v", rep)
 		}
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
 		if res, err := h.runner.Wait(ctx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "after grandchild closed" {
 			t.Fatalf("Turn 2 Wait = %+v, err=%v", res, err)
 		}
@@ -2547,4 +2545,65 @@ func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
 			t.Fatalf("unexpected promoted child mail: %+v", m)
 		}
 	})
+}
+
+type compactContinuationFailureProc struct{ Process }
+
+func (p compactContinuationFailureProc) Send(string) error {
+	return errors.New("continuation transport failed")
+}
+
+func TestCompactionWorkerCutResumeFailure(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"send", "timeout"} {
+		t.Run(path, func(t *testing.T) {
+			h, got := newHeldWorkerHarness(t)
+			reg := h.runner.opts.Backends[BackendClaude]
+			reg.NativeCompaction = fixtureCompaction()
+			h.runner.opts.Backends[BackendClaude] = reg
+			lead := h.lead(BackendClaude, LeadOptions{})
+			child, err := h.runner.Spawn(SpawnSpec{Profile: AgentWorkerProfile(BackendClaude), PermissionLevel: PermissionWorkdirWrite, delegatedAuthority: true, Root: h.root, Prompt: "work", Parent: &ParentRef{Kind: ParentLead, ReplyID: lead.ID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := h.holder(child.ID)
+			h.holders.out(holder, stateLine(HarnessRunning))
+			wstestutil.Wait(t, "worker running", func() (bool, string) { st := h.state(child.ID); return st.Status == StatusRunning, st.Status })
+			if res := h.runner.Compact(h.record(child.ID).WSKey, "", nil); res.Status != "queued" {
+				t.Fatal(res)
+			}
+			h.holders.out(holder, recoveryWorkerReply("interim")...)
+			wstestutil.Wait(t, "compaction started", func() (bool, string) { n := countCompactInputs(h.userInputs(holder)); return n == 1, fmt.Sprint(n) })
+			if len(got.list()) != 0 {
+				t.Fatal("interim result escaped")
+			}
+			c := h.runner.conv(child.ID)
+			c.doT(t, func(failf func(string, ...any)) {
+				// Model the owned cut after its interim done was suppressed.
+				c.compactCutResume = true
+				if path == "timeout" {
+					c.compactTimedOut()
+				} else {
+					c.stopCompactWatchdog()
+					c.compacting, c.compactCommand = false, false
+					c.compactResume = true
+					c.compactNote = "saved work"
+					c.proc = compactContinuationFailureProc{c.proc}
+					c.compactIdle()
+				}
+				if c.compactCutResume {
+					failf("stale cut resume")
+				}
+			})
+			wstestutil.Wait(t, "terminal failure", func() (bool, string) {
+				rec := h.record(child.ID)
+				return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed, fmt.Sprintf("%+v", rec.LastTurn)
+			})
+			// A loop barrier after a duplicate timeout proves there is no second settlement.
+			c.doT(t, func(failf func(string, ...any)) { c.compactTimedOut() })
+			if mails := got.list(); len(mails) != 1 || mails[0].recipient != lead.ID {
+				t.Fatalf("terminal mails=%+v", mails)
+			}
+		})
+	}
 }
