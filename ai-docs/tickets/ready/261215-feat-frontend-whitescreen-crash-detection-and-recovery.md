@@ -193,6 +193,12 @@ Depends on Phase 1 for process hooks and renderer lifecycle. The renderer produc
    - Add Go unit and HTTP tests (`internal/wsdashboard/frontend_error_route_test.go`) covering `TrustedWrite` rejection (cross-origin / untrusted LAN), payload cap, rate limiting, JSONL delta-append formatting, `8 MiB` -> `.1` rotation, and `TestTestwaitRatchet` / `TestWindowsTestStaticGuards` compliance (`CanonicalTempDir`, `CloseBeforeTempDir`, OS-guarded file permissions).
    - Add Electron unit tests covering preload `isTop()` / origin gating, RAM ring bounding, zero disk writes during normal mirroring, crash-triggered flush, and 10-file whole-file rotation.
 
+### Result (64d1ba9aef) - 2026-12-15
+
+The pinned main document sends up to 32 entries and 64 KiB per batch. Electron keeps 500 entries in RAM with no routine file operations. A committed navigation resets the sequence. Native incidents and fatal signals save at most ten whole snapshots. Fatal writes have a ten-second cooldown. The trusted local POST admits 30 attempts per minute and adds server time in Unix milliseconds. Each accepted report uses one warm append to an 8 MiB log with one retained generation and a handle closed on shutdown.
+
+Tests first exposed HTML, screenshot cookie and short Basic credential leaks. The repair passed all 102 focused Desktop tests. The locked Desktop and JS wait run passed 766 tests with five Windows-only skips. Go 1.23.0 passed TestFrontendError*, TestFrontendDump*, TestTestwaitRatchet and TestWindowsTestStaticGuards, including admission, direct redaction, warm I/O and rotation. Zero warnings. Independent reviews found no blocking issues. Two minor cases of conservative masking remain. The preload can hide ordinary state labels and the daemon can absorb a trailing quote after a URL query. Producer and live session relay checks follow in Phase 3.
+
 ### Phase 3: Frontend Fatal-Error Auto-Reporting, Non-Intrusive Recovery Banner, Browser Post-Mortem Detection, and End-to-End Verification
 
 Depends on the Phase 2 mirror and HTTP contract. Verify the full path together with Phase 1 recovery.
