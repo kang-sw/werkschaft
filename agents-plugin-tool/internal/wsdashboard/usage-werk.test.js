@@ -219,6 +219,7 @@ test('all 11 locales localize Group 2 Tab 1 & Tab 2 without raw js.usage.* keys'
 test('railPopPlace clamps 1000px wide usage popover within viewport margins from bottom bar and top header', () => {
   const railWin = {};
   vm.runInNewContext(RAIL_SOURCE, { window: railWin });
+  const boxFn = POP_SOURCE.match(/\n  function railPopBox\([\s\S]*?\n  \}/)[0];
   const placeFn = POP_SOURCE.match(/\n  function railPopPlace\([\s\S]*?\n  \}/)[0];
 
   function runPlace({ vw, vh, popW, popH, inBotBar, anchor }) {
@@ -235,7 +236,7 @@ test('railPopPlace clamps 1000px wide usage popover within viewport margins from
       hdPlace() {}
     };
     vm.createContext(ctx);
-    vm.runInContext(placeFn, ctx);
+    vm.runInContext(boxFn + '\n' + placeFn, ctx);
     ctx.railPopPlace();
     return {
       left: parseInt(el.style.left, 10),

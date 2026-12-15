@@ -27,6 +27,8 @@ type openAIUsageStore interface {
 // werkUsageView carries the additive Werk OpenAI usage projection on
 // /rail/usage (attached to unified "codex_openai" and separate "werk_openai").
 type werkUsageView struct {
+	// Only the server uses the client ID to associate token ledger rows.
+	clientID          string
 	Unified           bool                `json:"unified,omitempty"`
 	Mode              string              `json:"mode,omitempty"`
 	FallbackReason    string              `json:"fallbackReason,omitempty"`
@@ -181,6 +183,7 @@ func (s *planUsageStore) unifiedCodexOpenAIEntryLocked(now int64, id wscred.Open
 		mode = "remote"
 	}
 	x.Werk = &werkUsageView{
+		clientID:          id.ClientID,
 		Unified:           true,
 		Mode:              mode,
 		PlanPaused:        id.PlanPaused,
@@ -200,6 +203,7 @@ func (s *planUsageStore) werkOpenAIEntryLocked(now int64, id wscred.OpenAIUsageI
 	}
 	models, totalIn, totalOut, totalCost, latestModelAt := s.werkModelRowsLocked(string(wscred.ProviderOpenAI), true, id.ClientID, true)
 	view := &werkUsageView{
+		clientID:          id.ClientID,
 		Mode:              "local",
 		PlanPaused:        id.PlanPaused,
 		TokenFirst:        true,
