@@ -281,22 +281,44 @@ and key expiry does not delete active board databases.
   directly.
 - **Session retention GC (`sessions.db`, local `do-state.db`, `mailbox-history/`).**
   Retention cleanup runs asynchronously inside `cacheGCLoop`
-  (`internal/wsdashboard/cache_gc.go`, `session_gc.go`, `internal/mcp/session_db_gc.go`,
-  `session_gc.go`, `session_gc_side.go`, `internal/wsdostate/session_gc.go`,
-  `cmd/ws-mcp/dashboard.go`), starting after `45 s` (`cacheGCStartDelay`) and
-  repeating every `6 h` (`cacheGCInterval`, or `WS_CACHE_GC_INTERVAL` floored at
-  `1 m`, disabled when `WS_CACHE_GC=off`).
-  - **Fail-closed startup and uncertainty gates.** Both `wsdashboard.runSessionGC`
-    and `mcp.PruneSessions` skip all deletions until `d.InitialRefreshDone()`
-    closes, `d.index` is loaded with zero `readErrors` and certain registration
-    reads (`!registeredUncertain`), `d.meta != nil`, `d.archive` is enabled and
-    ready with `ArchiveMigrationState.Complete`, and `sessions.db` has committed
-    `import_complete = 1`. Readiness is re-checked before and after every
-    `64`-candidate policy batch (`SessionGCCheck`). Any candidate with unread
-    mail, open asks/acks, pending reports, active runner/exec/cron state,
-    `HostPID != 0` or `HolderID != ""`, unparseable non-empty timestamps, unknown
-    harnesses, or `conflict`/`missing` catalog status is preserved.
-  - **Retention classes and clock parity (`dashboard.session_retention_days`, `180 d` default).**
+  (`internal/wsdashboard/cache_gc.go`, `session_gc.go`, `meta_routes.go`,
+  `session_archive_recovery.go`, `session_archive_hot.go`,
+  `internal/mcp/session_db_gc.go`, `session_gc.go`, `session_gc_side.go`,
+  `internal/wsdostate/session_gc.go`, `internal/wsmeta/session_gc.go`,
+  `internal/wsagent/support.go`, `cmd/ws-mcp/dashboard.go`,
+  `cmd/ws-mcp/dashboard_archive.go`), starting after `45 s`
+  (`cacheGCStartDelay`) and repeating every `6 h` (`cacheGCInterval`, or
+  `WS_CACHE_GC_INTERVAL` floored at `1 m`, disabled when `WS_CACHE_GC=off`).
+  - **Fail-closed startup, hydration, and uncertainty gates.** Both
+    `wsdashboard.runSessionGC` and `mcp.PruneSessions` skip all deletions until
+    `d.InitialRefreshDone()` closes, `d.index` is loaded with zero `readErrors`
+    and certain registration reads (`!registeredUncertain`), `d.meta != nil`,
+    `d.archive` is enabled with `d.archive.rt != nil`,
+    `ArchiveMigrationState.Complete` is persisted, the current boot's archive
+    intent recovery and hot-listing reconciliation have completed
+    (`d.archive.reconciled`, distinct from persisted migration because
+    `InitialRefreshDone()` closes before `archive.start`),
+    `WaitArchiveReady` has completed (`Runner.WaitStartupLoaded` and
+    `cronHost.waitReady`), and `sessions.db` has committed
+    `import_complete = 1`. Readiness is re-checked at the start and end of each
+    `SessionGCCheck` policy batch. Under one `d.index.mu` lock, `runSessionGC`
+    snapshots `readErrors` together with each candidate's `entry.session` and
+    `entry.pendingHydration` (`pending[id]`), vetoing entries still awaiting
+    deferred hydration so unhydrated registration-only entries cannot pass with
+    zero ask/ack counts. Registered lookup uses `sort.Search` over the
+    `ReadDir`-ordered `registered` slice (no pass-wide census map), and
+    support membership uses candidate-scoped `ArchiveSupportMembership` backed by
+    incremental `supportRefs` (failing closed if unknown). Definite vetoes
+    short-circuit before `wsmeta.Store.SessionGCRecords` (batches of up to `64`
+    survivor IDs reading `agent_records`, `agent_record_deltas` without
+    `agent_holder_cursors`, and `durable_agent_records` membership in one read
+    transaction, decoding and merging outside `wsmeta`'s lock), and
+    durable/common-record vetoes run before probing `ReadRegistrationFresh` on
+    disk. Any candidate with unread mail, open asks/acks, pending reports,
+    active runner/exec/cron state, `HostPID != 0` or `HolderID != ""`,
+    unparseable non-empty timestamps, unknown harnesses, or `conflict`/`missing`
+    catalog status is preserved.
+  - **Retention classes, clock parity, and closed-worker proof (`dashboard.session_retention_days`, `180 d` default).**
     Candidates selected by `last_touched_at < now - retention` expire only when
     every valid timestamp (`last_touched_at`, catalog `ExpiryBasisAt`/`PromotedAt`,
     runtime `EndedAt`/`LastActiveAt`/`CreatedAt`, registration timestamps/`LastSeen`,
@@ -304,15 +326,27 @@ and key expiry does not delete active board databases.
     `now - retention` (equivalent to `max(...) < cutoff`). Permanently retained
     records include active, parked, stopped, and non-deleted archived hosted
     leads, `durable_agent_records`, support owners
-    (`wsagent.Support.ArchiveSupportIDs()`), `CompanionRole != ""` /
+    (`wsagent.Support.ArchiveSupportMembership`), `CompanionRole != ""` /
     `MiniOwnerReplyID` / `MiniReplyID` sessions, `retainsPiHistory(harness)`
     sessions, duplicate `reply_id` rows, and every ancestor (`parent` or
     `policy_parent`) of any retained or live descendant. Only three classes
     expire, namely `retired_lead` (explicitly deleted hosted lead), `ended_cli`
     (ended standalone CLI session, including catalog/registry/runtime-absent
     parentless lead keys when all sources are healthy), and `closed_subagent`
-    (closed non-lead worker or subagent).
-  - **Bounded pagination, `12 h` backoff, maintenance intervals, and orphan safety.**
+    (closed non-lead worker or subagent). Before hourly registration pruning
+    (`pruneRegistrationsInMeta`) calls `ForgetClosed`, `retainPrunedChildExpiry`
+    defers directory removal unless hot maintenance has classified the closed
+    non-lead worker as `closed_subagent` with valid clocks/inbox state, and
+    persists the rounded-up maximum verified timestamp via `CatalogPutHot`
+    (`MAX(expiry_basis_at)` for hot `closed_subagent` rows); hot upkeep keeps
+    that `closed_subagent` proof when the runner record is gone
+    (`!Runtime.Known`), and startup `reconcileOne` retains verified hot
+    `closed_subagent` catalog rows whose directory is missing until both
+    retention elapses (`max(ExpiryBasisAt, PromotedAt) + retention < now`) and
+    `SessionRecordCaches.SessionKeyAbsent` confirms `sessions.db` key absence
+    (protecting genuinely unclassified keys and failing closed on unbound,
+    closing, or `!import_complete` stores).
+  - **Bounded pagination, `12 h` backoff, maintenance debt, and orphan safety.**
     Each pass inspects at most `512` `sessions.db` rows (`8` × `64`-row SQL
     pages via `(last_touched_at, key)` keyset cursor on `sessions_activity` so
     retained `>180 d` leads never starve newer expired keys), at most `32`
@@ -320,28 +354,47 @@ and key expiry does not delete active board databases.
     `64`-scope SQL pages via `LocalSessionPage`), and at most `512`
     `<cache root>/mailbox-history/<key>/` entries (`ReadDir(512)`). Each tree
     (`sessions.db`, `gcProjects`, `gcHistory`) keeps an independent resumable
-    cursor so transient errors yield bounded eventual cleanup on later passes
-    without discarding other cursors. When a full cycle makes zero deletions,
-    that tree sets a `12 h` backoff (`sessionGCNoProgressRetry = 12 h`, skipping
-    one standard `6 h` pass), while any row deletion in `pruneSessionRows` lets
-    `gcProjects` and `gcHistory` bypass backoff on that pass. `pruneSessionRows`
-    runs `PRAGMA incremental_vacuum(128)` and `PRAGMA wal_checkpoint(TRUNCATE)`
-    on the first pass, after `24 h` (`sessionGCMaintenanceAge = 24 h`), or after
-    `64` deletions (`sessionGCMaintenanceDeletes = 64`). `gcDelete` re-checks
+    cursor without discarding other cursors. When a full cycle makes zero
+    deletions, that tree sets a `12 h` backoff (`sessionGCNoProgressRetry = 12 h`,
+    skipping one standard `6 h` pass), while any row deletion in
+    `pruneSessionRows` lets `gcProjects` and `gcHistory` bypass backoff on that
+    pass. `pruneSessionRows` runs `gcMaintain` outside `db.mu` on the first
+    pass, after `24 h` (`sessionGCMaintenanceAge = 24 h`), or after `64`
+    deletions (`sessionGCMaintenanceDeletes = 64`), draining
+    `PRAGMA incremental_vacuum(128)` via `QueryContext` through `SQLITE_DONE`
+    before checking `PRAGMA wal_checkpoint(TRUNCATE)` (`busy == 0 && log == 0 &&
+    checkpointed == 0`), and clears `gcMaintenanceAt` / `gcDeleted` only on full
+    success so incomplete vacuum or checkpoint debt retries. `gcDelete` re-checks
     `last_touched_at`, `identity`, `parent`/`policy_parent`/`scope`/`root`, and
     `NOT EXISTS` child, policy, and duplicate-`reply_id` rows inside SQLite so
-    newer touches or children protect rows. Side-store cleanup requires `key`
-    (and its `reply_id`, `parent`, `policy_parent`) to be absent from
-    `sessions.db` plus `SessionGCCheck` (`Missing: true`) approval. Local
-    `do-state.db` scopes whose keys were deleted in the current pass may be
-    removed despite a recent local update if `gcSideAbsent`, `SessionGCCheck`,
-    `sameSideRoot`, and the `PruneLocalSessions` `MAX(updated_at) == age.UpdatedMS`
-    transaction check all pass. Other orphan local scopes require their newest
-    `updated_at` timestamp to precede `cutoff`, and projects deferred when the
-    per-pass cap (`32` projects or `512` scopes) is hit are handled as orphans
-    on later passes. `gcHistorySide` re-checks directory identity
-    (`sameSideRoot`) and `ModTime < cutoff` before `os.RemoveAll`, so newer
-    local writes or directory activity protect stale orphans. Preserving a
+    newer touches or children protect rows. Side-store cleanup (`gcSideData`)
+    requires `key` (and its `reply_id`, `parent`, `policy_parent`) to be absent
+    from `sessions.db` plus `SessionGCCheck` (`Missing: true`) approval;
+    `decisions` are cleared at each `approve` call and on any policy failure,
+    with no cross-batch permission reuse across each `64`-scope local page or
+    `64`-key history group and no policy callback inside local delete
+    transactions. `PruneLocalSessions` bounds *deleted* rows (not row-read caps)
+    to `32` deleted rows per transaction (`pruneLocalSessionChunk`) and `256`
+    deleted rows per sampled `64`-scope local page, releasing `writeMu`, the
+    connection, and the maintenance store reservation and checking cancellation
+    between chunks so oversize scopes prune partially and are revisited on wrap.
+    Each chunk takes non-blocking `writeMu.TryLock()` (skipping contended
+    stores cleanly), temporarily sets `100 ms` `PRAGMA busy_timeout`
+    (`CommitProvenanceBusyTimeout`, restoring the prior timeout in `defer`),
+    re-verifies `schema_version`, and rechecks `MAX(updated_at) == age.UpdatedMS`
+    atomically inside `DELETE` (preserving the newest timestamp until the
+    scope's final chunk). Local `do-state.db` scopes whose keys were deleted in
+    the current pass may be removed despite a recent local update if
+    `gcSideAbsent`, `SessionGCCheck`, `sameSideRoot`, and the `MAX(updated_at)`
+    transaction check all pass; other orphan local scopes require
+    `MAX(updated_at) < cutoff`, and projects deferred when the per-pass cap
+    (`32` projects or `512` scopes) is hit are handled as orphans on later
+    passes. `gcHistorySideRemove` filters by `permitted(key)` before `os.Lstat`
+    (`ModTime < cutoff`) and `gcSideAbsent`, collects per-entry `os.RemoveAll`
+    errors while continuing across the `512`-entry page, and retains `c.dir`
+    across bounded passes (resetting only on cancellation, root replacement, or
+    cycle completion at `io.EOF` / `< 512` entries) so failed entries retry on
+    wrap without starving later directories. Preserving a
     `<cache root>/mailbox-history/<key>/` directory keeps legacy downgrade files
     on disk without governing `mailbox.history` retention (see Mailbox store).
   - **Offline SQLite recovery and lack of automatic recovery on re-upgrade.**
@@ -2711,9 +2764,12 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    0 grace and closed leads after 24 h), cleans orphan native artifacts after
    a 24 h mtime grace within managed `<cache>/dashboard/slots/`, and
    runs session retention GC across `sessions.db`, `proj/` local `do-state.db`
-   scopes, and `mailbox-history/` once startup refresh and legacy import
-   complete (see Session key store). These steps use the shared
-   `WS_CACHE_GC=off` gate and retry Windows-locked items on the next pass.
+   scopes, and `mailbox-history/` once startup refresh, current-boot archive
+   reconciliation, and legacy import complete (see Session key store). These
+   steps use the shared `WS_CACHE_GC=off` gate: failed native transcript or
+   staged artifact removals retry when rescanned, while bounded local
+   `do-state.db` and `mailbox-history/` cursors continue past failures or
+   contention and retry affected items on wrap.
    The launcher then waits up to
    `DefaultStartWait` + 5 s (Windows
    + 10 s) for a healthy daemon and applies the replace rule to the one
