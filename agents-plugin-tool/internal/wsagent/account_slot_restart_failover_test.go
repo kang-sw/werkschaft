@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1110,6 +1111,265 @@ func TestReviewFinding6_PiRPCAuthPreflightRejectsMetadataOnlyEntries(t *testing.
 			err := (PiRPCBackend{}).slotTargetAuthPreflight(Record{Backend: BackendPiRPC, Provider: tc.provider}, "slot-b", dir)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("slotTargetAuthPreflight() err = %v, wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func startSlotProcess(t *testing.T, c *conv) error {
+	t.Helper()
+	var err error
+	if !c.do(func() { err = c.startProcess() }) {
+		t.Fatal("conversation ended before launch")
+	}
+	return err
+}
+
+func TestClaudeSlotColdLaunch(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	for _, tc := range []struct {
+		name, active, explicit string
+		worker                 bool
+	}{
+		{"explicit_named_lead", "default", "slot-next", false},
+		{"inherited_named_lead", "slot-next", "", false},
+		{"inherited_named_worker", "slot-next", "", true},
+		{"explicit_named_worker", "default", "slot-next", true},
+		{"explicit_default_worker", "slot-next", "default", true},
+		{"explicit_default_lead", "slot-next", "default", false},
+		{"implicit_default_lead", "default", "", false},
+		{"implicit_default_worker", "default", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg, named := compactionSlotRegistry(t, BackendClaude)
+			if err := reg.SetActive(BackendClaude, tc.active); err != nil {
+				t.Fatal(err)
+			}
+			root, home := t.TempDir(), t.TempDir()
+			b := &claudeSlotTestBackend{}
+			log := &logBuffer{}
+			r, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendClaude: b}, func(opts *Options) { opts.Log = log })
+			if tc.worker {
+				// A profile worker opens without sending a prompt, so credentials
+				// can change between creation and its first launch.
+				cfg := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
+				if err := cfg.SetStructured(ProfilePrefix+"slot-worker", json.RawMessage(`{"backend":"claude"}`), wsconfig.ScopeGlobal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Workers have no slot field at creation. Their explicit selection
+			// is a direct Switch Now before the first prompt.
+			var st State
+			if tc.worker && tc.explicit != "" {
+				var err error
+				st, err = r.Create("slot-worker", root)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			admit := func() error {
+				if tc.worker && tc.explicit != "" {
+					res, err := r.SwitchConversationAccountSlotNow(st.ID, tc.explicit)
+					if err == nil && res.Mode != "immediate" {
+						t.Fatalf("direct worker switch = %q", res.Mode)
+					}
+					return err
+				}
+				var err error
+				if tc.worker {
+					st, err = r.Create("slot-worker", root)
+				} else {
+					st, err = r.CreateLead(BackendClaude, root, LeadOptions{AccountSlotID: tc.explicit})
+				}
+				return err
+			}
+			target := tc.explicit
+			if target == "" {
+				target = tc.active
+			}
+			dir := named
+			if target == "default" {
+				dir = filepath.Join(home, ".claude")
+			}
+			if target != "default" || tc.explicit != "" {
+				writeExpiredClaudeAuth(t, dir)
+				requireClaudeSlotError(t, admit(), "claude_slot_unauthenticated")
+				if tc.worker && tc.explicit != "" {
+					if r.conv(st.ID).record().AccountSlotID != storedAccountSlotID(tc.active) {
+						t.Fatal("failed switch changed worker slot")
+					}
+				} else if st.ID != "" {
+					t.Fatal("failed admission created a conversation")
+				}
+				if b.latest() != nil {
+					t.Fatal("failed admission started a process")
+				}
+				writeTestClaudeAuth(t, dir, "admitted")
+			}
+			if err := admit(); err != nil {
+				t.Fatal(err)
+			}
+			c := r.conv(st.ID)
+			if c.record().AccountSlotID != storedAccountSlotID(target) || b.latest() != nil {
+				t.Fatal("creation lost the selected slot or launched prematurely")
+			}
+			if target != "default" {
+				// Creation and first send can be arbitrarily far apart.
+				if err := os.Remove(filepath.Join(named, ".credentials.json")); err != nil {
+					t.Fatal(err)
+				}
+				requireClaudeSlotError(t, startSlotProcess(t, c), "claude_slot_unauthenticated")
+				if b.latest() != nil || c.record().AccountSlotID != target {
+					t.Fatal("lost credentials silently redirected the first launch")
+				}
+				writeTestClaudeAuth(t, named, "repaired")
+			}
+			if err := startSlotProcess(t, c); err != nil {
+				t.Fatal(err)
+			}
+			starts, _, _ := b.snapshot()
+			wantDir := named
+			if target == "default" {
+				wantDir = ""
+			}
+			if len(starts) != 1 || starts[0].AccountSlotID != target || starts[0].AccountConfigDir != wantDir || (starts[0].Lead == nil) != tc.worker {
+				t.Fatalf("expected one %s launch on %q, got %d starts", tc.name, target, len(starts))
+			}
+			checks := b.checks.Load()
+			if target == "default" && tc.explicit == "" && checks != 0 {
+				t.Fatal("implicit default checked local credentials")
+			}
+			if target != "default" {
+				writeExpiredClaudeAuth(t, named)
+			}
+			settleWarmTurn(t, r, &b.wsCompactBackend, st.ID, "warm-session")
+			if state, err := r.Get(st.ID); err != nil || !state.Process {
+				t.Fatalf("read warm state: process=%t, err=%v", state.Process, err)
+			}
+			if b.checks.Load() != checks {
+				t.Fatal("steady-state turn or state query rechecked credentials")
+			}
+			if target != "default" {
+				stopConvProcess(t, r, st.ID)
+				requireClaudeSlotError(t, startSlotProcess(t, c), "claude_slot_unauthenticated")
+				if tc.explicit != "" {
+					if err := reg.RemoveSlot(BackendClaude, target); err != nil {
+						t.Fatal(err)
+					}
+					requireClaudeSlotError(t, startSlotProcess(t, c), "account_slot_not_found")
+				}
+				if starts, _, _ := b.snapshot(); len(starts) != 1 || c.record().SessionID != "warm-session" {
+					t.Fatal("failed wake launched a process or changed native identity")
+				}
+			}
+			if strings.Contains(log.String(), expiredClaudeToken) {
+				t.Fatal("credential contents leaked to runner log")
+			}
+		})
+	}
+}
+
+func TestPiRPCSlotPreflightFailureStillUses2b(t *testing.T) {
+	root, home, target := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTestPiAuth(t, filepath.Join(home, ".pi", "agent"), "anthropic", "source")
+	writeTestPiAuth(t, target, "openai", "wrong-provider")
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "other", Harness: BackendPiRPC, ConfigDir: target}); err != nil {
+		t.Fatal(err)
+	}
+	b := &pirpcSlotTestBackend{}
+	log := &logBuffer{}
+	r, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: b}, func(o *Options) { o.Log = log })
+	st, err := r.CreateLead(BackendPiRPC, root, LeadOptions{Model: "anthropic/claude-sonnet-4-6"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settleWarmTurn(t, r, &b.wsCompactBackend, st.ID, "pi-session")
+	before := r.conv(st.ID).record()
+	res, err := r.SwitchConversationAccountSlotNow(st.ID, "other")
+	if err != nil || res.Mode != "rotated_2b" || !strings.Contains(log.String(), "pirpc_slot_provider_unauthenticated") {
+		t.Fatalf("provider preflight did not fall back to 2b: mode=%q, err=%v", res.Mode, err)
+	}
+	starts, _, _ := b.snapshot()
+	after := r.conv(st.ID).record()
+	if len(starts) != 2 || starts[1].SessionID != "" || starts[1].AccountConfigDir != target ||
+		after.AccountSlotID != "other" || after.ReplyID != before.ReplyID || after.WSKey != before.WSKey {
+		t.Fatal("Pi RPC fallback failed to start a fresh target session with original ws identity")
+	}
+}
+
+func TestClaudeSlotRejectedPendingTarget(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	for _, target := range []string{"slot-next", "default"} {
+		t.Run(target, func(t *testing.T) {
+			reg, named := compactionSlotRegistry(t, BackendClaude)
+			root, home := t.TempDir(), t.TempDir()
+			current, currentDir, rejectedDir := "default", "", named
+			if target == "default" {
+				current, currentDir, rejectedDir = "slot-next", named, filepath.Join(home, ".claude")
+			}
+			if err := reg.SetActive(BackendClaude, current); err != nil {
+				t.Fatal(err)
+			}
+			b := &claudeSlotTestBackend{}
+			log := &logBuffer{}
+			r, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendClaude: b}, func(o *Options) { o.Log = log })
+			cfg := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
+			if err := cfg.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			NotifyCompactionConfigChanged()
+			st, err := r.CreateLead(BackendClaude, root, LeadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := r.conv(st.ID)
+			writeExpiredClaudeAuth(t, rejectedDir)
+			rev, _, err := reg.SetActiveWithRevision(BackendClaude, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.do(func() { c.reconcileAdoptedAccountSlot() })
+			assertRevisionFailoverSlot(t, c, current, target, rev)
+			settleWarmTurn(t, r, &b.wsCompactBackend, st.ID, "original")
+			stopConvProcess(t, r, st.ID)
+			if err := startSlotProcess(t, c); err != nil {
+				t.Fatal(err)
+			}
+			settleWarmTurn(t, r, &b.wsCompactBackend, st.ID, "resumed")
+			assertRevisionFailoverSlot(t, c, current, target, rev)
+
+			resume := false
+			if res := r.CompactWithSummary(c.record().WSKey, "", &resume, wscompact.NewLeadDraft()); res.Status != "queued" {
+				t.Fatalf("compaction = %+v", res)
+			}
+			waitWSCompact(t, "compaction restarted on current slot", func() bool {
+				starts, _, _ := b.snapshot()
+				return len(starts) == 3
+			})
+			assertRevisionFailoverSlot(t, c, current, target, rev)
+			stopConvProcess(t, r, st.ID)
+			if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: "clear"}}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			c.signalInbox()
+			waitWSCompact(t, "clear delivered to current slot", func() bool {
+				_, commands := b.latest().sent()
+				return len(commands) == 1 && commands[0].Name == "clear"
+			})
+			assertRevisionFailoverSlot(t, c, current, target, rev)
+			starts, _, _ := b.snapshot()
+			if len(starts) != 4 || starts[1].SessionID != "original" || b.migrations.Load() != 0 {
+				t.Fatalf("unexpected migration or restart sequence, starts=%d", len(starts))
+			}
+			for i, spec := range starts {
+				if spec.AccountSlotID != current || spec.AccountConfigDir != currentDir {
+					t.Fatalf("launch %d used %q, want %q", i, spec.AccountSlotID, current)
+				}
+			}
+			if msg := log.String(); !strings.Contains(msg, "claude_slot_unauthenticated") || strings.Contains(msg, expiredClaudeToken) {
+				t.Fatal("expected a sanitized pending-slot rejection in the log")
 			}
 		})
 	}
