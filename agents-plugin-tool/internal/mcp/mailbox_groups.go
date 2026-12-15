@@ -336,10 +336,35 @@ func mailGroupRouteFor(r mailboxRecipient, ring string) mailGroupRoute {
 	return route
 }
 
-// recordMailGroup keeps f's audience under a new group id and returns it.
-// The sender is identified by the reply identity the send runs under; To
-// and CC keep their routes; BCC keeps routes only.
-func (s *Server) recordMailGroup(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, f *mailboxFanOut, sentAt string) string {
+func (s *Server) mailGroupRecipient(r mailboxRecipient, ring string) (string, mailGroupRoute) {
+	route := mailGroupRouteFor(r, ring)
+	if s.mailRedirectLookup() == nil {
+		return r.address, route
+	}
+	switch r.addr.Kind {
+	case wsmailbox.AddressReplyID:
+		if final, redirected, err := s.resolveMailRedirect(r.addr.ReplyID); err == nil && redirected {
+			return wsmailbox.ReplyIDPrefix + final, mailGroupRoute{ring: ring, queue: final}
+		}
+	case wsmailbox.AddressSlug:
+		if r.pathErr == nil && r.path != "" {
+			if ownerReplyID := s.namedOwnerReplyID(r.path, r.addr.Name); ownerReplyID != "" {
+				if final, redirected, err := s.resolveMailRedirect(ownerReplyID); err == nil && redirected {
+					return wsmailbox.ReplyIDPrefix + final, mailGroupRoute{ring: ring, queue: final}
+				}
+			}
+		}
+	}
+	return r.address, route
+}
+
+// recordMailGroup keeps f's audience under a new group id and returns it along
+// with its public (To + CC) count. The sender is identified by the reply
+// identity the send runs under; To and CC keep their routes; BCC keeps routes
+// only. Redirected recipients resolve to their final reply-id routes and are
+// deduplicated by route (keeping their first, most public role) so the target
+// session can authorize mailbox.recipients.
+func (s *Server) recordMailGroup(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, f *mailboxFanOut, sentAt string) (string, int) {
 	ring := s.mailboxPaths().Store().RingIdentity()
 	replyID := s.mailboxReplyID(sessionKey)
 	address := wsmailbox.ReplyIDPrefix + replyID
@@ -347,18 +372,26 @@ func (s *Server) recordMailGroup(sessionKey string, entry sessionEntry, sender m
 		address = sender.ownNamed
 	}
 	g := mailGroup{sentAt: sentAt, sender: mailGroupMember{address: address, route: mailGroupRoute{ring: ring, queue: replyID}}}
+	seenRoutes := make(map[mailGroupRoute]bool, len(f.recipients))
 	for _, r := range f.recipients {
-		route := mailGroupRouteFor(r, ring)
+		memberAddr, route := s.mailGroupRecipient(r, ring)
+		dedupable := route.queue != "" && (!route.named || route.path != "")
+		if dedupable && seenRoutes[route] {
+			continue
+		}
+		if dedupable {
+			seenRoutes[route] = true
+		}
 		switch r.role {
 		case mailboxRoleTo:
-			g.to = append(g.to, mailGroupMember{address: r.address, route: route})
+			g.to = append(g.to, mailGroupMember{address: memberAddr, route: route})
 		case mailboxRoleCc:
-			g.cc = append(g.cc, mailGroupMember{address: r.address, route: route})
+			g.cc = append(g.cc, mailGroupMember{address: memberAddr, route: route})
 		default:
 			g.bcc = append(g.bcc, route)
 		}
 	}
-	return s.mailGroups.add(g)
+	return s.mailGroups.add(g), len(g.to) + len(g.cc)
 }
 
 // inMailGroup reports whether the caller is g's sender or one of its To,

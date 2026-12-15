@@ -703,7 +703,9 @@ func writeHostedMetaWithOptions(b *strings.Builder, v execjob.HostedView, evicte
 		fmt.Fprintf(b, "command: %s\n", displayArgv(v.Argv))
 	}
 	fmt.Fprintf(b, "cwd: %s\n", v.Cwd)
-	if v.PID != 0 {
+	if v.LockDomain != "" {
+		writeHostedLockedPIDs(b, v)
+	} else if v.PID != 0 {
 		fmt.Fprintf(b, "pid: %d\n", v.PID)
 	}
 	if v.StartedAt > 0 {
@@ -780,9 +782,24 @@ func formatHostedList(views []execjob.HostedView, more int) string {
 		fmt.Fprintf(&b, "%s  %s  %d bytes  %s\n", v.ID, hostedStatus(v), v.Written[execjob.StreamCombined], cmd)
 		formatHostedProbe(&b, v)
 		formatHostedLock(&b, v)
+		writeHostedLockedPIDs(&b, v)
 	}
 	if more > 0 {
 		fmt.Fprintf(&b, "(%d older jobs not shown)\n", more)
 	}
 	return b.String()
+}
+
+// writeHostedLockedPIDs emits holder_pid and payload_pid for locked jobs when
+// non-zero, leaving unlocked jobs and zero values omitted.
+func writeHostedLockedPIDs(b *strings.Builder, v execjob.HostedView) {
+	if v.LockDomain == "" {
+		return
+	}
+	if v.PID != 0 {
+		fmt.Fprintf(b, "holder_pid: %d\n", v.PID)
+	}
+	if v.PayloadPID != 0 {
+		fmt.Fprintf(b, "payload_pid: %d\n", v.PayloadPID)
+	}
 }

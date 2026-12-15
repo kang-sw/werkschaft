@@ -21,6 +21,7 @@ raf	frontend/src/overview-agents.ts	createController.scheduleFit	debt	Existing f
 raf	frontend/src/remote-chat/ui-chat.ts	createTimeline.scrollToBottom	debt	Existing frame acquisition in createTimeline.scrollToBottom	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat.syncViewport	debt	Existing frame acquisition in mountRemoteChat.syncViewport	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/scenery/scenery-host.ts	mount	debt	Existing frame acquisition in mount	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/scenery/scenery-worker-main.ts	sceneryWorkerFrames.request	adapter	Worker-side OffscreenCanvas scenery render loop off the main thread	permanent designated adapter
 raf	frontend/src/ws-view/camera-render.ts	checkFallbackAfterPaint	debt	Existing frame acquisition in checkFallbackAfterPaint	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas	debt	Existing frame acquisition in buildInteractiveCanvas	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas.renderDetailViews	debt	Existing frame acquisition in buildInteractiveCanvas.renderDetailViews	migrate this component to the document scheduler in follow-up work
@@ -85,7 +86,7 @@ raf	internal/wsdashboard/assets/dashboard-ide-shell.js	(top)	debt	Existing frame
 raf	internal/wsdashboard/assets/dashboard-locks-view.js	lkFlingFrame	debt	Existing frame acquisition in lkFlingFrame	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-locks-view.js	lkFlingStart	debt	Existing frame acquisition in lkFlingStart	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-locks-view.js	lkSchedule	debt	Existing frame acquisition in lkSchedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-rail-interactions.js	rdOver	debt	Existing frame acquisition in rdOver	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/dashboard-rail-interactions.js	rdOverAt	debt	Existing frame acquisition in rdOverAt (the body of rdOver)	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-rail-popover-actions.js	rpConfMake.P.focus	debt	Existing frame acquisition in rpConfMake.P.focus	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-rail-popover-actions.js	rpFoldMake.P.focus	debt	Existing frame acquisition in rpFoldMake.P.focus	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-rail.js	railBarQueue	debt	Existing frame acquisition in railBarQueue	migrate this component to the document scheduler in follow-up work

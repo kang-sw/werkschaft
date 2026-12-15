@@ -562,6 +562,15 @@ check("rowMeta & risks", [
   R.rowRisks(mLead), R.rowRisks(mAct1), R.rowRisks(mArchPlain)
 ], [false, true, true, ["proc"], ["kids", "bg"], []]);
 
+// a Move-retired row (data-retired) and the worktree a row sits in feed the
+// Move/Clone eligibility and drop target (rail-session-migrate.mjs).
+var rtWt = new El("rws", { "data-ws": "/w/r" }).appendChild(new El("rwt", { "data-g": "/w/r/wt" }));
+var rtRow = rtWt.appendChild(new El("rsessions")).appendChild(new El("rs", { "data-rid": "rt" }));
+rtRow.appendChild(new El("drgrip", { "data-host": "1", "data-retired": "1" }));
+check("rowMeta retired & worktree", [
+  R.rowMeta(rtRow).retired, R.rowMeta(rtRow).wt, R.rowMeta(rtRow).ws, mAct1.retired, mAct1.wt, R.rowMeta(flatArch).wt
+], [true, "/w/r/wt", "/w/r", false, "/w/a/wt1", ""]);
+
 check("active->arch/del valid & risky", [
   R.lifecycleDrop(mLead, { section: "arch", groupKey: R.groupKey(lrfhA) }, { canControl: true }),
   R.lifecycleDrop(mAct1, { section: "del", groupKey: R.groupKey(lrfhD) }, { canControl: true }),

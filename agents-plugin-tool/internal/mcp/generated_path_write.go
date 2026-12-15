@@ -1,13 +1,15 @@
 package mcp
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
-	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -41,197 +43,180 @@ func normalizeGeneratedPathKeyForOS(path string, isWindows bool) string {
 	return prefix + rest
 }
 
-// generatedPathWrites records cache-artifact capabilities minted by
-// path.generate. Repository-local plan paths and clone-shared documents are
-// deliberately excluded: path.write exists only for sandbox-independent
-// review/report/prompt handoffs. Allocation (path.generate) and write
-// authority (path.write) stay separate: a report grant is usable only by a
-// caller whose profile already carries path.write.
+// generatedPathWrites pairs token authority with the optional held-FD cache.
+// After restart or FD eviction POSIX inode reuse remains possible; the 24h TTL
+// and the session's own cache path bound that residual identity window.
 type generatedPathWrites struct {
-	mu    sync.RWMutex
-	paths map[string]map[string]*generatedPathGrant
+	tokens generatedPathTokenStore
+	fds    *generatedPathFDCache
+	// fileID is an isolated grant test seam. Writes always use the OS helper.
+	fileID func(*os.File, os.FileInfo, os.FileInfo) (wsstate.FileID, error)
+	// afterParentPinned is a write-path test barrier that runs after the
+	// parent directory handle is pinned and before any leaf access.
+	afterParentPinned func()
 }
 
-type generatedPathGrant struct {
-	mu sync.Mutex
-	// file is the held path.write descriptor where holdGeneratedPathGrant is
-	// set; nil on Windows, where path.write reopens the path instead.
-	file *os.File
-	// identity is the granted file as opened at grant time; path.write
-	// refuses any file that is not this one.
-	identity os.FileInfo
-	created  time.Time
-	consumed bool
-}
+var processGeneratedWrites = generatedPathWrites{tokens: &processGeneratedPathTokens, fds: &processGeneratedPathFDs}
 
-// close releases the held descriptor, if any. The caller holds g.mu or owns
-// the grant exclusively.
-func (g *generatedPathGrant) close() {
-	if g.file != nil {
-		_ = g.file.Close()
-		g.file = nil
+func (s *Server) generatedWrites() generatedPathWrites {
+	if s.generatedPathTokens != nil {
+		return generatedPathWrites{tokens: s.generatedPathTokens, fds: &processGeneratedPathFDs}
 	}
+	return processGeneratedWrites
 }
 
-const maxGeneratedPathGrants = 64
+func generatedPathKindMatches(path, kind string) bool {
+	return (kind == "review" || kind == "report" || kind == "prompt") && filepath.Base(filepath.Dir(path)) == kind+"-paths"
+}
 
-// processGeneratedWrites is shared by the daemon's per-connection MCP
-// servers, so an ordinary reconnect does not lose a session's minted path.
-// Session keys are globally unique within the cache root; a daemon restart
-// intentionally revokes these short-lived cache-write capabilities instead
-// of introducing a persisted authority record.
-var processGeneratedWrites generatedPathWrites
-
-func (g *generatedPathWrites) grant(sessionKey string, generated []wsstate.GeneratedPath) error {
+func (g generatedPathWrites) grant(sessionKey string, generated []wsstate.GeneratedPath) error {
 	sessionKey = strings.TrimSpace(sessionKey)
 	if sessionKey == "" {
 		return fmt.Errorf("path.generate: session_key is required for writable cache artifacts")
 	}
-	eligible := make([]wsstate.GeneratedPath, 0, len(generated))
-	for _, item := range generated {
+	eligible := make([]wsstate.GeneratedPath, 0, wsmeta.MaxGeneratedPathGrantsPerSession)
+	seen := make(map[string]bool)
+	for i := len(generated) - 1; i >= 0 && len(eligible) < wsmeta.MaxGeneratedPathGrantsPerSession; i-- {
+		item := generated[i]
 		if item.Kind != "review" && item.Kind != "report" && item.Kind != "prompt" {
 			continue
 		}
+		item.Path = normalizeGeneratedPathKey(item.Path)
+		if seen[item.Path] {
+			continue
+		}
+		seen[item.Path] = true
 		eligible = append(eligible, item)
 	}
-	// The descriptor budget bounds path.write capabilities, not path.generate:
-	// a legacy batch larger than the budget still returns every path, and only
-	// its newest maxGeneratedPathGrants entries become writable, matching the
-	// oldest-first eviction a sequence of smaller batches would produce.
-	if len(eligible) > maxGeneratedPathGrants {
-		eligible = eligible[len(eligible)-maxGeneratedPathGrants:]
+	if len(eligible) == 0 {
+		return nil
 	}
-
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.paths == nil {
-		g.paths = make(map[string]map[string]*generatedPathGrant)
-	}
-
-	// Every new grant is validated and opened before any earlier grant is
-	// evicted, so a refused call leaves the existing grants intact.
-	opened := make(map[string]*generatedPathGrant, len(eligible))
-	for _, item := range eligible {
-		// A reservation whose creation identity is unknown cannot be told
-		// from an entry another process put there: refuse, fail closed.
+	g.fds.grantMu.Lock()
+	defer g.fds.grantMu.Unlock()
+	staged := make(map[wsmeta.GeneratedPathKey]*os.File, len(eligible))
+	defer func() {
+		for _, file := range staged {
+			_ = file.Close()
+		}
+	}()
+	grants := make([]wsmeta.GeneratedPathGrant, 0, len(eligible))
+	for i := len(eligible) - 1; i >= 0; i-- {
+		item := eligible[i]
 		if item.Created == nil {
-			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: writable cache artifact %q has no creation identity", item.Path)
 		}
-		itemPath := normalizeGeneratedPathKey(item.Path)
-		before, err := lstatGeneratedPath(itemPath)
+		if !generatedPathKindMatches(item.Path, item.Kind) {
+			return fmt.Errorf("path.generate: writable cache artifact %q has invalid kind", item.Path)
+		}
+		before, err := lstatGeneratedPath(item.Path)
 		if err != nil {
-			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: inspect writable cache artifact %q: %w", item.Path, err)
 		}
 		if !before.Mode().IsRegular() {
-			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: writable cache artifact %q is not a regular file", item.Path)
 		}
-		file, err := openGeneratedPathGrant(itemPath)
+		file, err := openGeneratedPathGrant(item.Path)
 		if err != nil {
-			closeGeneratedPathGrants(opened)
 			return fmt.Errorf("path.generate: open writable cache artifact %q: %w", item.Path, err)
 		}
+		key := wsmeta.GeneratedPathKey{SessionKey: sessionKey, Path: item.Path}
+		staged[key] = file
 		after, err := file.Stat()
-		if err != nil || !os.SameFile(before, after) || !os.SameFile(item.Created, after) {
-			_ = file.Close()
-			closeGeneratedPathGrants(opened)
+		if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) || !os.SameFile(item.Created, after) {
 			return fmt.Errorf("path.generate: writable cache artifact %q changed while it was granted", item.Path)
 		}
-		grant := &generatedPathGrant{identity: after, created: time.Now()}
-		if holdGeneratedPathGrant {
-			grant.file = file
-		} else {
+		identity := generatedPathFileID
+		if g.fileID != nil {
+			identity = g.fileID
+		}
+		id, err := identity(file, before, after)
+		grant := wsmeta.GeneratedPathGrant{Path: item.Path, Kind: item.Kind, ID: id}
+		if err != nil || !grant.Valid() {
+			return fmt.Errorf("path.generate: writable cache artifact %q has invalid file identity: %v", item.Path, err)
+		}
+		if !holdGeneratedPathGrant {
 			_ = file.Close()
+			delete(staged, key)
 		}
-		opened[itemPath] = grant
+		grants = append(grants, grant)
 	}
-	for g.grantCountLocked()+len(opened) > maxGeneratedPathGrants {
-		g.evictOldestLocked()
+	g.fds.mu.Lock()
+	defer g.fds.mu.Unlock()
+	removed, err := g.tokens.GrantGeneratedPaths(context.Background(), sessionKey, grants)
+	if err != nil {
+		return fmt.Errorf("path.generate: store writable cache artifacts: %w", err)
 	}
-	for path, grant := range opened {
-		if g.paths[sessionKey] == nil {
-			g.paths[sessionKey] = make(map[string]*generatedPathGrant)
+	absent := make(map[wsmeta.GeneratedPathKey]bool, len(removed))
+	for _, key := range removed {
+		absent[key] = true
+		g.fds.dropLocked(key)
+	}
+	for _, grant := range grants {
+		key := wsmeta.GeneratedPathKey{SessionKey: sessionKey, Path: grant.Path}
+		g.fds.dropLocked(key)
+		if holdGeneratedPathGrant && !absent[key] {
+			g.fds.putLocked(key, staged[key])
+			delete(staged, key)
 		}
-		if prior := g.paths[sessionKey][path]; prior != nil {
-			prior.mu.Lock()
-			prior.close()
-			prior.mu.Unlock()
-		}
-		g.paths[sessionKey][path] = grant
 	}
 	return nil
 }
 
-func closeGeneratedPathGrants(grants map[string]*generatedPathGrant) {
-	for _, grant := range grants {
-		grant.close()
-	}
-}
-
-func (g *generatedPathWrites) grantCountLocked() int {
-	total := 0
-	for _, paths := range g.paths {
-		total += len(paths)
-	}
-	return total
-}
-
-func (g *generatedPathWrites) evictOldestLocked() {
-	var oldestKey, oldestPath string
-	var oldest *generatedPathGrant
-	for key, paths := range g.paths {
-		for path, grant := range paths {
-			if oldest == nil || grant.created.Before(oldest.created) {
-				oldestKey, oldestPath, oldest = key, path, grant
-			}
-		}
-	}
-	if oldest == nil {
-		return
-	}
-	delete(g.paths[oldestKey], oldestPath)
-	if len(g.paths[oldestKey]) == 0 {
-		delete(g.paths, oldestKey)
-	}
-	oldest.mu.Lock()
-	oldest.close()
-	oldest.mu.Unlock()
-}
-
-func (g *generatedPathWrites) write(sessionKey, path, content string) error {
+func (g generatedPathWrites) write(sessionKey, path, content string) error {
 	sessionKey = strings.TrimSpace(sessionKey)
 	path = normalizeGeneratedPathKey(path)
-	g.mu.Lock()
-	grant := g.paths[sessionKey][path]
-	if grant == nil {
-		g.mu.Unlock()
-		return fmt.Errorf("path.write refused: path was not generated for this session key as a writable cache artifact; call path.generate with your own key and return that path to your caller")
+	key := wsmeta.GeneratedPathKey{SessionKey: sessionKey, Path: path}
+	g.fds.mu.Lock()
+	grant, err := g.tokens.ConsumeGeneratedPath(context.Background(), key)
+	var file *os.File
+	if err == nil || errors.Is(err, wsmeta.ErrGeneratedPathMissing) || errors.Is(err, wsmeta.ErrGeneratedPathConsumed) {
+		file = g.fds.takeLocked(key)
 	}
-	if grant.consumed {
-		g.mu.Unlock()
+	g.fds.mu.Unlock()
+	if file != nil {
+		defer file.Close()
+	}
+	if errors.Is(err, wsmeta.ErrGeneratedPathConsumed) {
 		return fmt.Errorf("path.write refused: one-shot path was already consumed; call path.generate to mint a new path")
 	}
-	// Retain a tombstone within the existing global 64-entry budget. It
-	// carries no open descriptor after the write and adds no file reads.
-	grant.consumed = true
-	grant.mu.Lock()
-	g.mu.Unlock()
-	defer func() {
-		grant.close()
-		grant.mu.Unlock()
-	}()
-
-	pathInfo, err := lstatGeneratedPath(path)
+	if errors.Is(err, wsmeta.ErrGeneratedPathMissing) {
+		return fmt.Errorf("path.write refused: path was not generated for this session key as a writable cache artifact; call path.generate with your own key and return that path to your caller")
+	}
+	if err != nil {
+		return fmt.Errorf("path.write claim artifact: %w", err)
+	}
+	if !grant.Valid() || grant.Path != path || !generatedPathKindMatches(path, grant.Kind) {
+		return fmt.Errorf("path.write refused: generated target is not a regular file")
+	}
+	refused := fmt.Errorf("path.write refused: generated target is not a regular file")
+	dir, name := filepath.Dir(path), filepath.Base(path)
+	parentInfo, err := lstatGeneratedPath(dir)
 	if err != nil {
 		return fmt.Errorf("path.write inspect target: %w", err)
 	}
-	file := grant.file
+	if parentInfo.Mode().Type() != os.ModeDir {
+		return refused
+	}
+	// Every leaf lookup below resolves through this no-follow directory handle,
+	// never through the mutable pathname, so a parent swapped after this point
+	// cannot redirect the lookup; the binding is re-verified before mutation.
+	parent, err := openGeneratedPathParent(dir)
+	if err != nil {
+		return fmt.Errorf("path.write inspect target: %w", err)
+	}
+	defer parent.Close()
+	pinnedInfo, err := parent.Stat()
+	if err != nil || !pinnedInfo.IsDir() || !os.SameFile(parentInfo, pinnedInfo) {
+		return refused
+	}
+	if g.afterParentPinned != nil {
+		g.afterParentPinned()
+	}
+	if !generatedPathMatchesAt(parent, name, grant.ID) {
+		return refused
+	}
 	if file == nil {
-		// Windows: no descriptor was held, so a replace-save stays possible;
-		// reopen and let the identity check below refuse a replaced file.
-		file, err = openGeneratedPathGrant(path)
+		file, err = openGeneratedPathAt(parent, name)
 		if err != nil {
 			return fmt.Errorf("path.write open artifact: %w", err)
 		}
@@ -241,8 +226,23 @@ func (g *generatedPathWrites) write(sessionKey, path, content string) error {
 	if err != nil {
 		return fmt.Errorf("path.write inspect granted artifact: %w", err)
 	}
-	if !pathInfo.Mode().IsRegular() || !fileInfo.Mode().IsRegular() || !os.SameFile(grant.identity, fileInfo) || !os.SameFile(pathInfo, fileInfo) {
-		return fmt.Errorf("path.write refused: generated target is not a regular file")
+	if !fileInfo.Mode().IsRegular() {
+		return refused
+	}
+	// The leaf name was matched to grant.ID through the pinned parent above, so
+	// the descriptor's own identity stands in for the path-side probe here.
+	id, err := generatedPathFileID(file, fileInfo, fileInfo)
+	if err != nil || id.Index == 0 || id != grant.ID {
+		return refused
+	}
+	// Re-verify, immediately before mutation, that the pathname's parent is still
+	// the pinned directory and that its leaf is still the granted file.
+	currentParent, err := lstatGeneratedPath(dir)
+	if err != nil || currentParent.Mode().Type() != os.ModeDir || !os.SameFile(currentParent, pinnedInfo) {
+		return refused
+	}
+	if !generatedPathMatchesAt(parent, name, grant.ID) {
+		return refused
 	}
 	if err := file.Truncate(0); err != nil {
 		return fmt.Errorf("path.write truncate artifact: %w", err)

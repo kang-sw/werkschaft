@@ -67,6 +67,19 @@ dialog.rsleepdlg { line-height: 1.4; }
 .rsleepdlg .pbtn.go { display: inline-flex; align-items: center; gap: 5px; }
 .rsleepdlg .pbtn.go .i { width: 12px; height: 12px; }
 .rdeldlg .pbtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+/* the Move/Clone modal (rail-session-migrate.mjs): the delete modal's frame,
+   a segmented Move|Clone toggle on a muted track, borderless tonal target
+   selects, the preview's facts, and a danger Move or a primary Clone */
+.rdeldlg.rmigdlg .rdhd .i { color: var(--wb-primary); }
+.rmigdlg .rmig-seg { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--wb-muted); }
+.rmigdlg .rmig-opt { flex: 1 1 0; min-width: 0; font: inherit; font-size: 12px; font-weight: 700; border: 0; border-radius: 999px; padding: 4px 10px; cursor: pointer; background: transparent; color: var(--wb-muted-fg); }
+.rmigdlg .rmig-opt.on { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+.rmigdlg .rmig-opt:focus-visible, .rmigdlg .rmig-sel:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.rmigdlg .rmig-field { display: grid; gap: 4px; min-width: 0; }
+.rmigdlg .rmig-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--wb-muted-fg); }
+.rmigdlg .rmig-sel { width: 100%; min-width: 0; box-sizing: border-box; font: 12.5px var(--wb-sans); border: 0; border-radius: 8px; padding: 5px 8px; background: var(--wb-muted); color: var(--wb-fg); }
+.rmigdlg .rdnote.rmig-info { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); color: var(--wb-fg); }
+.rmigdlg .rdfact.ok, .rmigdlg .rdfact.ok .i { color: var(--wb-ok); }
 /* ===== Inline Collapsible Unregistered Workspace Admission Panel =====
    Lives inside #rlist directly after registered workspaces (before #rlist's
    bottom scroll clearance) so sparse rails have no mid-rail void and rich rails

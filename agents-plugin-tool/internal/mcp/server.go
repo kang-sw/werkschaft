@@ -35,9 +35,10 @@ import (
 )
 
 type Server struct {
-	doStatesMu    sync.Mutex
-	doStates      *wsdostate.DoStateStores
-	doStatesOwned bool
+	generatedPathTokens generatedPathTokenStore
+	doStatesMu          sync.Mutex
+	doStates            *wsdostate.DoStateStores
+	doStatesOwned       bool
 	// rationaleCache* is the rationale.query commit cache (rationale_cache.go):
 	// daemon-injected, or created on first use and owned by a standalone server.
 	// Hosted marks a daemon-hosted server without an injected manager (no

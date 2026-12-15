@@ -114,6 +114,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-workpanel.js",
 	"dashboard-frame-inline.js",
 	"dashboard-frame-cap.js",
+	"dashboard-panel-freeze.js",
 	"dashboard-frames.js",
 	"dashboard-conversation-frames.js",
 	"dashboard-git.js",
@@ -593,6 +594,7 @@ type pageAssetsData struct {
 	ContextBarFile         string
 	SessionUsageFile       string
 	RailFolderDropFile     string
+	RailSessionMigrateFile string
 	RailHistoryFile        string
 	ClaudeImportPickerFile string
 	BoardAuditFile         string
@@ -826,6 +828,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	contextBarName, _ := asset(contextBarAssetFor(snap))
 	sessionUsageName, _ := asset(sessionUsageModalAssetFor(snap))
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
+	railSessionMigrateName, _ := asset(railSessionMigrateAssetFor(snap))
 	railHistoryName, _ := asset(railHistoryAssetFor(snap))
 	claudeImportPickerName, _ := asset(claudeImportPickerAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
@@ -977,6 +980,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			ContextBarFile:          contextBarName,
 			SessionUsageFile:        sessionUsageName,
 			RailFolderDropFile:      railFolderDropName,
+			RailSessionMigrateFile:  railSessionMigrateName,
 			RailHistoryFile:         railHistoryName,
 			ClaudeImportPickerFile:  claudeImportPickerName,
 			BoardAuditFile:          boardAuditName,

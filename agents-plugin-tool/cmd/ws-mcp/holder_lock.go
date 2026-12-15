@@ -108,6 +108,8 @@ func (s *holderLockStarter) matches(path string) bool {
 }
 func (s *holderLockStarter) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
 	if spec.Mode != "pipe" || len(spec.Argv) < 2 || spec.Argv[1] != "lock" || !s.matches(spec.Argv[0]) {
+		// Native ws-mcp lock fallback (hash mismatch or non-pipe mode) has no
+		// PayloadPIDNotifier, so Status.PID is the controller PID and payload_pid is omitted.
 		return s.native.Start(ctx, spec)
 	}
 	if spec.Cwd == "" {
@@ -157,6 +159,7 @@ type holderLockProcess struct {
 	in, out, errout  *os.File
 	files            []*os.File
 	stops            chan os.Signal
+	payloadPIDs      chan int
 	cancel           context.CancelCauseFunc
 	force            lockForce
 	done             chan struct{}
@@ -166,11 +169,17 @@ type holderLockProcess struct {
 	closeOnce        sync.Once
 }
 
+var _ wsholdergo.PayloadPIDNotifier = (*holderLockProcess)(nil)
+
 func startHolderLock(parent context.Context, spec wsholdergo.SpawnSpec) (*holderLockProcess, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
-	p := &holderLockProcess{stops: make(chan os.Signal, 1), done: make(chan struct{})}
+	p := &holderLockProcess{
+		stops:       make(chan os.Signal, 1),
+		payloadPIDs: make(chan int, 1),
+		done:        make(chan struct{}),
+	}
 	pipe := func() (*os.File, *os.File, error) {
 		r, w, e := os.Pipe()
 		if e == nil {
@@ -199,10 +208,29 @@ func startHolderLock(parent context.Context, spec wsholdergo.SpawnSpec) (*holder
 	p.in, p.out, p.errout = input, out, er
 	ctx, cancel := context.WithCancelCause(parent)
 	p.cancel = cancel
-	rt := lockRuntime{Env: append([]string{}, spec.Env...), Dir: spec.Cwd, HostedInHolder: true, Stdin: in, Stdout: output, Stderr: errorsOut, Stops: p.stops, Force: &p.force}
+	var payloadPIDOnce sync.Once
+	rt := lockRuntime{
+		Env:            append([]string{}, spec.Env...),
+		Dir:            spec.Cwd,
+		HostedInHolder: true,
+		Stdin:          in,
+		Stdout:         output,
+		Stderr:         errorsOut,
+		Stops:          p.stops,
+		Force:          &p.force,
+		OnPayloadPID: func(pid int) {
+			if pid <= 0 {
+				return
+			}
+			payloadPIDOnce.Do(func() {
+				p.payloadPIDs <- pid
+			})
+		},
+	}
 	go func() {
 		code := runLockCommand(ctx, spec.Argv[2:], rt)
 		cancel(nil)
+		close(p.payloadPIDs)
 		in.Close()
 		output.Close()
 		errorsOut.Close()
@@ -223,10 +251,11 @@ func startHolderLock(parent context.Context, spec wsholdergo.SpawnSpec) (*holder
 	}()
 	return p, nil
 }
-func (p *holderLockProcess) PID() int              { return os.Getpid() }
-func (p *holderLockProcess) Stdin() io.WriteCloser { return p.in }
-func (p *holderLockProcess) Stdout() io.ReadCloser { return p.out }
-func (p *holderLockProcess) Stderr() io.ReadCloser { return p.errout }
+func (p *holderLockProcess) PID() int                { return os.Getpid() }
+func (p *holderLockProcess) PayloadPIDs() <-chan int { return p.payloadPIDs }
+func (p *holderLockProcess) Stdin() io.WriteCloser   { return p.in }
+func (p *holderLockProcess) Stdout() io.ReadCloser   { return p.out }
+func (p *holderLockProcess) Stderr() io.ReadCloser   { return p.errout }
 func (p *holderLockProcess) Wait() wsholdergo.ExitStatus {
 	<-p.done
 	p.mu.Lock()

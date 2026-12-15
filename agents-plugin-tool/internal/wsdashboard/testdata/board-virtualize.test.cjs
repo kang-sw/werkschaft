@@ -552,3 +552,36 @@ test('typing inside a focus-ime leased topic skips lease rescans; focus moves st
   fire('selectionchange', ctx.doc);
   assert.ok(synced.length > 0, 'unfocused selection changes rescan exempt topics again');
 });
+
+test('500-topic full reconcile skips countDomNodes for collapsing off-screen topics and retains exempt leases', () => {
+  const nodes = Array.from({ length: 500 }, (_, i) => makeTopic(`t${i}`));
+  nodes[50].setAttribute('data-test-docked', '1');
+  nodes[300].setAttribute('data-test-docked', '1');
+  const { ctx } = loadVirtualWorld(nodes, true);
+  const ledger = ctx.wsResidencyLedger;
+  const origCount = ledger.countDomNodes;
+  let countCalls = 0;
+  ledger.countDomNodes = n => { countCalls++; return origCount(n); };
+
+  const nearSet = new Set(nodes.slice(0, 3));
+  ctx.WsBoardVirtual.reconcile({ nearSet, full: true });
+
+  assert.ok(countCalls <= nearSet.size + 2, `countDomNodes bounded during 500-topic reconcile, got ${countCalls}`);
+  assert.equal(nodes[0].hasAttribute('data-wb-virtual'), false, 'near topic stays hydrated');
+  assert.equal(nodes[10].hasAttribute('data-wb-virtual'), true, 'ordinary off-screen topic collapses');
+  assert.equal(nodes[499].hasAttribute('data-wb-virtual'), true, 'far off-screen topic collapses');
+  assert.equal(nodes[50].hasAttribute('data-wb-virtual'), false, 'docked off-screen topic stays hydrated');
+  assert.equal(nodes[300].hasAttribute('data-wb-virtual'), false, 'second docked off-screen topic stays hydrated');
+  assert.equal(ledger.hasLease('topic:t50', 'docked'), true, 'docked off-screen topic holds ledger lease');
+  assert.equal(ledger.hasLease('topic:t300', 'docked'), true, 'second docked off-screen topic holds ledger lease');
+
+  // Delta reconcile must not unconditionally invalidate memoized counts on hydrated near cards.
+  ctx.virtualDescribeNode(nodes[2]);
+  const afterNearDescribe = countCalls;
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(1, 4)), leaving: new Set([nodes[0]]) });
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(2, 5)), leaving: new Set([nodes[1]]) });
+  const beforeMemoCheck = countCalls;
+  ctx.virtualDescribeNode(nodes[2]);
+  assert.equal(countCalls, beforeMemoCheck, 'delta reconcile preserves memoized topic count epoch for hydrated near card');
+  assert.ok(afterNearDescribe >= 1);
+});

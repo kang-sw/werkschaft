@@ -188,7 +188,7 @@ func (c *conv) mailWaitingLocked() bool {
 // armed==false before armed.Store(true) and then deciding==false after
 // holdChildMail returns.
 func (c *conv) mailDeferring() bool {
-	return c.mailDebounce.deciding.Load() || c.mailDebounce.armed.Load()
+	return c.migrationHold.Load() || c.mailDebounce.deciding.Load() || c.mailDebounce.armed.Load()
 }
 
 // takeReportsWithMail takes a child's report texts (deliver) together with
