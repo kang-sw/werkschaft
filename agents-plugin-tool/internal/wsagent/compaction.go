@@ -1472,6 +1472,7 @@ postCompact:
 			c.setStatus(func() { c.lastErr = err.Error() })
 			return false
 		}
+		c.compactCutResume = false
 		c.submittedRemoteMail(mail...)
 		c.update(func(rec *Record) { consumeCompactionMail(rec, mail) })
 		c.clearPendingNote()
