@@ -79,7 +79,12 @@ func TestLegacyChildMailAdmissionFailedMigrationRetry(t *testing.T) {
 		t.Fatalf("missing retry witnesses: %+v, %v", reply, err)
 	}
 	r.opts.Dir = dir
+	calls := 0
+	r.opts.ChildMailStore = func() wsmailbox.Store { calls++; return store }
 	open, _ = r.drainLegacyChildMail(open, open, nil)
+	if calls != 7 {
+		t.Fatalf("store calls = %d, want six admissions and one batch finalize", calls)
+	}
 	claim(0)
 	if hasLegacyChildMailKeys(open[0].unknown) {
 		t.Fatal("successful migration retained payload")
@@ -1142,5 +1147,61 @@ func assertHistoricalSettlementJSON(t *testing.T, members map[string]json.RawMes
 	}
 	if string(members["custom_ext"]) != `{"keep":true}` {
 		t.Fatalf("unknown field = %s", members["custom_ext"])
+	}
+}
+
+func TestLegacyChildMailBookkeepingSkipsUnreadableRegistration(t *testing.T) {
+	for _, kind := range []string{"empty", "delivered", "lead", "nonchild", "outstanding"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			path := wsdashboard.RegistrationPath(dir, leadParent.ReplyID)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{broken"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			extra := map[string]any{"report_id": "same", "last_reported_turn": "same", "custom_ext": true}
+			if kind != "empty" {
+				extra["last_turn"] = legacyPendingReport{Mark: 1, Result: TurnResult{Status: TurnDone, Message: "body"}}
+			}
+			if kind == "outstanding" || kind == "lead" || kind == "nonchild" {
+				extra["last_reported_turn"] = "previous"
+				extra["pending_reports"] = []legacyPendingReport{{ID: "pending", Result: TurnResult{Status: TurnDone, Message: "pending"}}}
+			}
+			rec, err := decodeRecord("fixture", "bookkeeping", legacyRecordJSON(t, baseLegacyRecord("bookkeeping", dir, extra)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == "lead" {
+				rec.Lead = true
+			}
+			if kind == "nonchild" {
+				rec.Parent = nil
+			}
+			var logs strings.Builder
+			r := NewRunner(Options{Dir: dir, Log: &logs,
+				ChildMailStore: func() wsmailbox.Store { t.Fatal("unexpected store access"); return wsmailbox.Store{} },
+			})
+			open, parents := r.drainLegacyChildMail([]Record{rec}, []Record{rec}, nil)
+			if len(parents) != 0 {
+				t.Fatalf("drained parents = %v", parents)
+			}
+			if kind == "outstanding" {
+				if !hasLegacyChildMailKeys(open[0].unknown) || !strings.Contains(logs.String(), "read parent registration") {
+					t.Fatalf("lost retry: %+v, %s", open[0].unknown, logs.String())
+				}
+				return
+			}
+			if hasLegacyChildMailKeys(open[0].unknown) {
+				t.Fatalf("bookkeeping retained: %+v", open[0].unknown)
+			}
+			if strings.Contains(logs.String(), "read parent registration") {
+				t.Fatalf("bookkeeping read registry: %s", logs.String())
+			}
+			if string(open[0].unknown["custom_ext"]) != "true" {
+				t.Fatal("lost unrelated key")
+			}
+		})
 	}
 }

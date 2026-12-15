@@ -185,10 +185,17 @@ func (r *Runner) flushParentChildMail(id string) {
 // finalizeChildMail retires a witness only after the caller checkpoints delivery.
 // Failure leaves a harmless witness for recovery; finalization never wakes.
 func (r *Runner) finalizeChildMail(key string) {
-	if r == nil || key == "" || r.opts.ChildMailStore == nil {
+	if key == "" {
 		return
 	}
-	if err := r.opts.ChildMailStore().FinalizeRemote(key); err != nil && r.opts.Log != nil {
+	r.finalizeChildMails([]string{key})
+}
+
+func (r *Runner) finalizeChildMails(keys []string) {
+	if r == nil || len(keys) == 0 || r.opts.ChildMailStore == nil {
+		return
+	}
+	if err := r.opts.ChildMailStore().FinalizeAdmissions(keys); err != nil && r.opts.Log != nil {
 		fmt.Fprintf(r.opts.Log, "child mail finalize: %v\n", err)
 	}
 }
