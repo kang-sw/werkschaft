@@ -531,19 +531,6 @@
         }
       }
     },
-    "261216-bug-v0559-ci-run2-sync-exec-liveness-and-holder-drain-test": {
-      "registered_at": "2026-12-15T17:11:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T17:28:48Z",
-        "impl": {
-          "branch": "impl/develop/smite-stoop-eaten"
-        }
-      }
-    },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
       "registered_at": "2026-12-15T15:37:04Z"
     },
