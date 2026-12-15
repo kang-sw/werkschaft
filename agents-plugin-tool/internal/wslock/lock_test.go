@@ -85,7 +85,8 @@ func TestFlatDirectory1000Acquisitions(t *testing.T) {
 	l := testLock(t, t.TempDir(), Options{})
 	before := l.CountFileIO()
 	peak := 0
-	ctx := testContext(t)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	for n := 0; n < 1000; n++ {
 		d := newFake(l)
 		a, err := l.Acquire(ctx, d)
