@@ -247,6 +247,28 @@ func (r *Runner) checkSlotAuth(rec Record, target, configDir string) error {
 	return nil
 }
 
+// checkRotationSlot runs just before consuming a pending choice. A summary
+// can outlive a restart's credentials, but Switch Now keeps its single
+// admission through migration and fallback.
+func (r *Runner) checkRotationSlot(rec Record, req *compactRequest, target string) error {
+	if req.triggerPath == "account_slot_2b" {
+		return nil
+	}
+	if !r.strictSlotAdmission(rec.Backend) {
+		return r.slotTargetAuthPreflight(rec, target)
+	}
+	if req.triggerPath == "account_slot_restart_2b" {
+		current, err := r.admitSlotTarget(rec, req.targetSlotID)
+		if err != nil {
+			return err
+		}
+		if current != req.admittedSlot {
+			return errors.New("account_slot_not_found")
+		}
+	}
+	return nil
+}
+
 // launchSlotConfigDir never redirects a missing named slot to the default
 // home. A held process already has its environment, so rejoin only observes it.
 func (r *Runner) launchSlotConfigDir(rec Record, attach bool, admitted slotAdmission) (string, error) {

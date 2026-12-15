@@ -1743,12 +1743,8 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				pendingSlot = admitted.id
 			}
 			if pendingSlot != "" {
-				// Strict switches carry their original admission through 2b.
-				// Other backends retain the manual fallback after a failed 2a.
-				if !c.r.strictSlotAdmission(fresh.Backend) && req.triggerPath != "account_slot_2b" {
-					if err := c.r.slotTargetAuthPreflight(fresh, pendingSlot); err != nil {
-						return fmt.Errorf("account slot rotation target: %w", err)
-					}
+				if err := c.r.checkRotationSlot(fresh, req, pendingSlot); err != nil {
+					return fmt.Errorf("account slot rotation target: %w", err)
 				}
 				fresh.AccountSlotID = storedAccountSlotID(pendingSlot)
 				clearPendingAccountSlotIfApplied(&fresh, pendingSlot)
