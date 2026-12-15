@@ -26,11 +26,34 @@ const sessionRedirectColdTimeout = 5 * time.Second
 // not grow with the number of lifetime tombstones. gen advances on every
 // record/forget so a cold lookup that raced one never caches a stale answer.
 type sessionRedirectCache struct {
-	mu      sync.Mutex
-	cap     int // 0 means sessionRedirectCacheCap
-	gen     uint64
-	entries map[string]*list.Element
-	lru     list.List // front = most recently used; values are *sessionRedirectEntry
+	mu       sync.Mutex
+	cap      int // 0 means sessionRedirectCacheCap
+	gen      uint64
+	entries  map[string]*list.Element
+	recovery map[string]bool // failed rollbacks fenced until restart
+	lru      list.List       // front = most recently used; values are *sessionRedirectEntry
+}
+
+// migrationRecoveryPending reports a failed rollback or an unresolved
+// startup lookup. Neither identity is safe to admit until reconciliation.
+func (r *Runner) migrationRecoveryPending(id string) bool {
+	c := &r.sessionRedirectCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.recovery[id]
+}
+
+func (r *Runner) deferMigrationRecovery(ids ...string) {
+	c := &r.sessionRedirectCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.recovery == nil {
+		c.recovery = make(map[string]bool)
+	}
+	for _, id := range ids {
+		c.recovery[id] = true
+	}
+	c.gen++
 }
 
 type sessionRedirectEntry struct {
@@ -210,6 +233,24 @@ func (r *Runner) coldSessionRedirect(replyID string) (string, bool) {
 	}
 	r.sessionRedirectCache.putIfGen(replyID, target, gen)
 	return target, target != ""
+}
+
+// beginMoveTransfer publishes the redirect only after the retry payload
+// and tombstone share a durable commit. The actor owns the claimed slice.
+func (r *Runner) beginMoveTransfer(src, dst string, claimed []string, at int64) (wsmeta.SessionMigrationRetry, error) {
+	retry := wsmeta.SessionMigrationRetry{
+		OpID: migrationOperationID(src, dst), SourceReplyID: src,
+		TargetReplyID: dst, ClaimedMail: claimed, CreatedAt: at,
+	}
+	r.sessionRedirectMu.Lock()
+	defer r.sessionRedirectMu.Unlock()
+	if r.meta != nil {
+		if err := r.meta.BeginSessionMigration(context.Background(), retry); err != nil {
+			return retry, err
+		}
+	}
+	r.sessionRedirectCache.put(src, dst)
+	return retry, nil
 }
 
 // recordSessionRedirect durably writes a Move redirect tombstone to wsmeta

@@ -45,10 +45,10 @@ const migrationSweepTimeout = 30 * time.Second
 //     stop, run a post-close mail sweep on a detached context (6d), and rename
 //     the destination label if creation had to dedupe it.
 //  7. Roll back on any failure before commit: before (6a) discard the partial
-//     destination; after (6a) forget the redirect, return transferred mail,
-//     restore source flags/mail inside the same actor turn, and discard the
-//     destination. Either way release the source hold, which kicks any input
-//     it deferred.
+//     destination; after (6a) return transferred mail,
+//     restore the source, forget the redirect and retry, and discard the
+//     destination. Release the source hold only after a successful rollback.
+//     Failed reversal keeps both identities fenced for startup recovery.
 //  8. Release the destination hold and return the created destination summary.
 func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.SessionMigrationRequest) (wsdashboard.SessionMigrationResult, error) {
 	if r == nil || r.opts.SessionMigration == nil {
@@ -85,8 +85,11 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
 		}
 	}
-	committed := false
+	committed, recoveryPending := false, false
 	defer func() {
+		if recoveryPending {
+			return
+		}
 		// Release the hold before the reservation so a following migration's
 		// hold is never cleared by this one.
 		if heldSrc != nil && !committed {
@@ -162,7 +165,11 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		return wsdashboard.SessionMigrationResult{}, err
 	}
 	dstID := dstSt.ID
-	defer r.endSessionMigration(dstID)
+	defer func() {
+		if !recoveryPending {
+			r.endSessionMigration(dstID)
+		}
+	}()
 
 	dstConv := r.resident(dstID)
 	if dstConv == nil {
@@ -235,61 +242,60 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			return
 		}
 
-		var (
-			redirectRecorded bool
-			mailTransferred  bool
-			flagsUpdated     bool
-			claimed          []string
-		)
-		rollbackOnActor := func() {
-			if redirectRecorded {
-				if err := r.forgetSessionRedirect(sourceID); err != nil {
-					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback redirect: %w", err))
-				}
-			}
-			mailRestoredToQueue := false
-			if mailTransferred {
-				if err := r.opts.SessionMigration.TransferMail(context.Background(), "", dstID, sourceID, nil); err != nil {
-					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback mail transfer: %w", err))
-				} else {
-					mailRestoredToQueue = true
-				}
-			}
-			if flagsUpdated {
-				if err := srcConv.update(func(rec *Record) {
-					rec.RetiredNonRecoverable = false
-					rec.RedirectTo = ""
-					if len(claimed) > 0 && !mailRestoredToQueue {
-						rec.Mail = slices.Clone(claimed)
-					}
-				}); err != nil {
-					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback source record: %w", err))
-				}
-			}
-		}
-
-		// 6(a): Durably record the redirect tombstone before transferring mail so
-		// new sends redirect to dst from this instant.
-		if err := r.recordSessionRedirect(sourceID, dstID, r.opts.Now()); err != nil {
+		// 6(a): Capture the full replay payload before any queue or source
+		// mutation. A crash from here until rollback commits rolls forward.
+		claimed := slices.Clone(srcConv.record().Mail)
+		retry, err := r.beginMoveTransfer(sourceID, dstID, claimed, r.opts.Now().UnixMilli())
+		if err != nil {
 			stepErr = fmt.Errorf("record session redirect: %w", err)
 			return
 		}
-		redirectRecorded = true
 
-		// 6(b): Transfer claimed + queued mail to dst, then clear rec.Mail and
-		// stamp retirement flags in the same c.update so close cannot lose or
-		// re-queue claimed mail.
-		claimed = slices.Clone(srcConv.record().Mail)
-		if err := r.opts.SessionMigration.TransferMail(ctx, migrationOperationID(sourceID, dstID), sourceID, dstID, claimed); err != nil {
+		mailTransferred := false
+		deferRecovery := func(err error) {
+			// Neither identity may run or be discarded. Startup owns
+			// settlement from the still-durable tombstone and claims.
+			recoveryPending = true
+			r.deferMigrationRecovery(sourceID, dstID)
+			actorRBErrs = append(actorRBErrs, fmt.Errorf("move rollback requires restart for recovery: %w", err))
+		}
+		rollbackOnActor := func() {
+			if mailTransferred {
+				// Keep the forward receipt through reversal. If we crash
+				// with mail back on src, recovery sweeps it to dst without
+				// also injecting the stale claimed texts.
+				if err := r.opts.SessionMigration.TransferMail(context.Background(), "", dstID, sourceID, nil); err != nil {
+					deferRecovery(fmt.Errorf("rollback mail transfer: %w", err))
+					return
+				}
+				if err := srcConv.update(func(rec *Record) {
+					rec.RetiredNonRecoverable = false
+					rec.RedirectTo = ""
+					rec.Mail = nil // now in the source queue
+				}); err != nil {
+					deferRecovery(fmt.Errorf("rollback source record: %w", err))
+					return
+				}
+			}
+			if err := r.forgetSessionRedirect(sourceID); err != nil {
+				deferRecovery(fmt.Errorf("rollback redirect: %w", err))
+				return
+			}
+			if mailTransferred {
+				if err := r.opts.SessionMigration.ClearMailReceipt(context.Background(), retry.OpID); err != nil {
+					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback receipt: %w", err))
+				}
+			}
+		}
+
+		// 6(b): Once the mailbox commits, its receipt guards the claims
+		// through source close and the second sweep.
+		if err := r.opts.SessionMigration.TransferMail(ctx, retry.OpID, sourceID, dstID, claimed); err != nil {
 			stepErr = fmt.Errorf("transfer mail: %w", err)
 			rollbackOnActor()
 			return
 		}
 		mailTransferred = true
-
-		// Mark flagsUpdated before checking update's error because c.update
-		// mutates c.rec in memory before persistRecord runs.
-		flagsUpdated = true
 		if err := srcConv.update(func(rec *Record) {
 			rec.Mail = nil
 			rec.RetiredNonRecoverable = true
@@ -331,6 +337,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if !sourceClosed {
 		r.unfenceExec(sourceID)
 		r.resumeMu.Unlock()
+		if recoveryPending {
+			return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, stepErr, actorRBErrs...)
+		}
 		return wsdashboard.SessionMigrationResult{}, rollbackDestination(stepErr, actorRBErrs...)
 	}
 
@@ -363,8 +372,11 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	// leaving a half-retired source. The sweep uses a detached, bounded context:
 	// a dropped request or route timeout must not skip it.
 	sweepCtx, cancelSweep := context.WithTimeout(context.Background(), migrationSweepTimeout)
-	if err := r.opts.SessionMigration.TransferMail(sweepCtx, migrationOperationID(sourceID, dstID), sourceID, dstID, nil); err != nil && r.opts.Log != nil {
+	opID := migrationOperationID(sourceID, dstID)
+	if err := r.opts.SessionMigration.TransferMail(sweepCtx, opID, sourceID, dstID, nil); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: post-close migration mail sweep to %s: %v\n", sourceID, dstID, err)
+	} else {
+		r.completeMoveTransfer(sweepCtx, opID)
 	}
 	cancelSweep()
 
