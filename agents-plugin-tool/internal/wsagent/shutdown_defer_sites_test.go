@@ -74,6 +74,8 @@ func TestSendFailureWhileStoppingKeepsQueue(t *testing.T) {
 	c := h.settledLoop(id)
 	before := h.record(id)
 	reportsBefore := got.list()
+	var settledBefore uint64
+	c.do(func() { settledBefore = c.settled.n })
 
 	h.backend.setFailSends(1)
 	h.runner.BeginShutdown()
@@ -86,9 +88,12 @@ func TestSendFailureWhileStoppingKeepsQueue(t *testing.T) {
 	// Causal barrier: the loop finished the step that handled the process end.
 	h.settledLoop(id)
 
-	var sendsDrained, sendsVoided uint64
+	var sendsDrained, sendsVoided, settledAfter uint64
 	var retried bool
-	c.do(func() { sendsDrained, sendsVoided, retried = c.drained, c.voided, c.sendRetried })
+	c.do(func() {
+		sendsDrained, sendsVoided, retried = c.drained, c.voided, c.sendRetried
+		settledAfter = c.settled.n
+	})
 	rec := h.record(id)
 	if len(rec.Queued) != 1 || !strings.Contains(rec.Queued[0].Text, "carry me") {
 		t.Fatalf("persisted queue after the failed send = %+v", rec.Queued)
@@ -99,17 +104,15 @@ func TestSendFailureWhileStoppingKeepsQueue(t *testing.T) {
 	if rec.TurnOpen {
 		t.Fatal("the failed send left the turn open")
 	}
-	if before.LastTurn == nil || rec.LastTurn == nil || rec.LastTurn.ID != before.LastTurn.ID || rec.LastTurn.Result.Status != before.LastTurn.Result.Status || rec.LastTurn.Result.Status == TurnFailed {
+	if before.LastTurn == nil || rec.LastTurn == nil || rec.LastTurn.Mark != before.LastTurn.Mark || rec.LastTurn.Result.Status != before.LastTurn.Result.Status || rec.LastTurn.Result.Status == TurnFailed {
 		t.Fatalf("the failed send settled a turn: before %+v, after %+v", before.LastTurn, rec.LastTurn)
 	}
 	reps := got.list()
 	if len(reps) != len(reportsBefore) {
 		t.Fatalf("the failed send reported to the parent: before %+v, after %+v", reportsBefore, reps)
 	}
-	for _, rep := range reps {
-		if rep.Result.Status == TurnFailed {
-			t.Fatalf("a TurnFailed report: %+v", reps)
-		}
+	if settledAfter != settledBefore {
+		t.Fatalf("the failed send advanced local settlement: before %d, after %d", settledBefore, settledAfter)
 	}
 	if retried || h.backend.startCount() != 1 {
 		t.Fatalf("the failed send retried while stopping: sendRetried=%v starts=%d", retried, h.backend.startCount())
