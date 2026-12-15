@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -38,7 +39,7 @@ func waitParkEligible(t *testing.T, c *conv) {
 	})
 }
 
-func worktreeParkFixture(t *testing.T, n int) (*harness, string, []*conv) {
+func worktreeParkFixture(t *testing.T, n int, configure ...func(*Options)) (*harness, string, []*conv) {
 	t.Helper()
 	h, _, wt, _ := releaseHarness(t)
 	h.runner.Close()
@@ -46,6 +47,9 @@ func worktreeParkFixture(t *testing.T, n int) (*harness, string, []*conv) {
 	h.config.heartbeat = time.Hour
 	// Stream flush timers compare against Now; let their deadlines advance.
 	h.config.Now = time.Now
+	for _, configure := range configure {
+		configure(&h.config)
+	}
 	h.start()
 	var children []*conv
 	for i := 0; i < n; i++ {
@@ -120,7 +124,7 @@ func TestParkRaceWorktreeQuiet(t *testing.T) {
 }
 
 func TestParkRaceWorktreeDelete(t *testing.T) {
-	for _, mode := range []string{"success", "remove failure", "fresh running", "different owner"} {
+	for _, mode := range []string{"success", "remove failure", "fresh running", "different owner snapshot", "different owner retry", "wake repark retry"} {
 		t.Run(mode, func(t *testing.T) {
 			h, wt, children := worktreeParkFixture(t, 2)
 			jobs := newFakeExecJobs()
@@ -143,7 +147,7 @@ func TestParkRaceWorktreeDelete(t *testing.T) {
 					if !tryParkOnLoop(t, c) {
 						t.Fatal("second snapshot child did not park")
 					}
-					if mode == "different owner" {
+					if mode == "different owner snapshot" {
 						replacement = h.runner.unpark(c.id)
 						if replacement == nil || replacement == c {
 							t.Fatal("unpark did not create a different owner")
@@ -159,6 +163,18 @@ func TestParkRaceWorktreeDelete(t *testing.T) {
 					}
 					if tryParkOnLoop(t, first) {
 						t.Fatal("unlocked pinned sibling parked")
+					}
+					if mode == "different owner retry" || mode == "wake repark retry" {
+						replacement = h.runner.unpark(c.id)
+						if replacement == nil || replacement == c {
+							t.Fatal("retry wake did not replace owner")
+						}
+						if mode == "wake repark retry" {
+							waitParkEligible(t, replacement)
+							if !tryParkOnLoop(t, replacement) {
+								t.Fatal("replacement did not repark")
+							}
+						}
 					}
 					if mode == "fresh running" {
 						jobs.set(c.id, 1)
@@ -234,10 +250,114 @@ func TestParkRaceWorktreeDelete(t *testing.T) {
 				if !busy || err != nil || removed {
 					t.Fatalf("busy=%v err=%v removed=%v", busy, err, removed)
 				}
+				if replacement != nil {
+					if replacement.closedMirror.Load() || h.record(second.id).ClosedAt != "" {
+						t.Fatal("replacement closed")
+					}
+					assertParkDeleteUnwound(t, h.runner, jobs, first, second, replacement)
+					if mode != "different owner snapshot" && !retried {
+						t.Fatal("competing wake missed retry")
+					}
+				}
 				if mode == "fresh running" && !retried {
 					t.Fatal("fresh running check missed retry")
 				}
 			}
 		})
 	}
+}
+
+// assertParkDeleteUnwound checks both fence sources and every incarnation's pin.
+func assertParkDeleteUnwound(t *testing.T, r *Runner, jobs *fakeExecJobs, cs ...*conv) {
+	t.Helper()
+	for _, c := range cs {
+		c.mu.Lock()
+		pin := c.noPark
+		c.mu.Unlock()
+		jobs.mu.Lock()
+		hosted := jobs.fenced[c.id]
+		jobs.mu.Unlock()
+		r.webResearch.mu.Lock()
+		research := r.webResearch.fenced[c.id]
+		r.webResearch.mu.Unlock()
+		if pin != 0 || hosted || research {
+			t.Errorf("owner %s retained pin=%d hosted=%v research=%v", c.id, pin, hosted, research)
+		}
+	}
+}
+
+func TestParkRaceWorktreeDeleteResearchAdmission(t *testing.T) {
+	var r *Runner
+	var second *conv
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	locked, started := false, false
+	h, wt, children := worktreeParkFixture(t, 2, func(o *Options) {
+		o.afterUnparkStartupReconcile = func(id string) {
+			if second == nil || id != second.id {
+				return
+			}
+			r.exec.mu.Lock()
+			locked = true
+			started = true
+			go func() {
+				defer close(done)
+				_, _ = r.RunWebResearch(ctx, nil, WebResearchRequest{Owner: id, Prompt: "research"})
+			}()
+			wstestutil.Wait(t, "research admitted before late fence", func() (bool, string) {
+				n := r.webResearchRunningOwners()[id]
+				return n > 0, fmt.Sprintf("research count=%d", n)
+			})
+			if r.execLive(id) != 0 {
+				t.Fatal("research count published despite publication barrier")
+			}
+		}
+	})
+	r = h.runner
+	jobs := newFakeExecJobs()
+	r.BindExecJobs(jobs)
+	defer func() {
+		cancel()
+		if locked {
+			r.exec.mu.Unlock()
+		}
+		if started {
+			wstestutil.WaitSignal(t, "research caller joined", done)
+		}
+	}()
+	for _, c := range children {
+		waitParkEligible(t, c)
+	}
+	var first *conv
+	r.opts.parkRace = func(point string, c *conv) {
+		if point != "deleteSnapshot" {
+			return
+		}
+		if first == nil {
+			first = c
+			return
+		}
+		second = c
+		if !tryParkOnLoop(t, c) {
+			t.Fatal("second snapshot owner did not park")
+		}
+	}
+	removed := false
+	unexpected := errors.New("unexpected remove")
+	busy, err := r.DeleteIdleWorktree(wt, func() error {
+		removed = true
+		return unexpected
+	})
+	if !busy || err != nil || removed || !started {
+		t.Fatalf("busy=%v err=%v removed=%v admitted=%v", busy, err, removed, started)
+	}
+	if n := jobs.RunningOwners()[second.id]; n != 0 || r.execLive(second.id) != 0 {
+		t.Fatalf("hosted=%d published=%d", n, r.execLive(second.id))
+	}
+	replacement := r.conv(second.id)
+	if replacement == nil || replacement == second || replacement.closedMirror.Load() {
+		t.Fatal("rehydrated owner not open")
+	}
+	assertParkDeleteUnwound(t, r, jobs, first, second, replacement)
 }
