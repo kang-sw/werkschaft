@@ -334,3 +334,36 @@ func rotationFallback(records []wslive.RingRecord, rec Record, tr *wscompact.Tra
 	}
 	return wscompact.DraftFromSummary(fb).Overlay(prior).Summary(), len(fb.Paths) > 0
 }
+
+// buildRotationCheckpoint constructs the compaction checkpoint text together
+// with the scrubbed prose and effective reread paths recorded on the cut.
+func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, workerRotation int, omitLeadChildren bool) (checkpoint string, prose, effectivePaths []string) {
+	prose = wscompact.WithCarryoverUnavailableNote(scrubRotationProse(in.summary), in.carryoverUnavailable)
+	// <dialog> is only a safety net for the mechanical fallback (pool disabled
+	// or incomplete fold). A complete fold sets summaryPass >= 1, and
+	// zero-delta or explicit (req.lead) rotations carry authored/prior prose.
+	dialog := ""
+	if in.hasDelta && noExplicitLead && in.summaryPass == 0 {
+		dialog = in.dialog.Dialog
+	}
+	rereads, effectivePaths := formatRotationRereads(in.rec.Root, in.rec.WSKey, in.summary.Paths, in.autoFallback)
+	checkpoint = wscompact.BuildCheckpoint(wscompact.CheckpointInput{
+		Lead:                in.rec.Lead,
+		WorkerRotation:      workerRotation,
+		WorkerRotationLimit: compactTurnRotationCap,
+		Ticket:              in.ticket,
+		Playbook:            in.dialog.Playbook,
+		InitialPrompt:       in.initialPrompt,
+		LatestInstruction:   in.latestInstruction,
+		State:               in.state,
+		OmitChildren:        in.rec.Lead && omitLeadChildren,
+		LiveStateOnly:       true,
+		Prose:               prose,
+		Rereads:             rereads,
+		Dialog:              dialog,
+		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
+		Hint:                in.hint,
+		Secrets:             []string{in.rec.WSKey},
+	})
+	return checkpoint, prose, effectivePaths
+}
