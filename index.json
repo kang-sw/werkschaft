@@ -532,7 +532,14 @@
       }
     },
     "261215-bug-sweep12-chart-inline-row-split-null-and-ms-bound": {
-      "registered_at": "2026-12-15T03:34:55Z"
+      "registered_at": "2026-12-15T03:34:55Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T03:52:07Z"
+      }
     },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
       "registered_at": "2026-12-14T20:51:35Z",
