@@ -415,38 +415,40 @@ and key expiry does not delete active board databases.
     `defer` registered at entry to `pruneClosedChildren` before readiness,
     `childGC.retryAt` backoff, and metadata gates runs `reapDetachedChildren`
     with the caller's GC clock `now` at the end of every ready `runSessionGC`
-    pass, including the first ready pass after startup or restart and passes
-    skipped by the `12 h` `childGC.retryAt` backoff. `reapDetachedChildren`
-    removes `.session-reap` contents as opaque Storage Type 5 blobs in serial
-    passes bounded to `childReapBudget = 256` entries read via
-    `Readdirnames(1)`, `256` removals, and `childReapDepth = 64`, with no
-    background workers, open handles, or traversal cursors surviving a pass.
-    It relies on private `0700` single-owner serial GC ownership under
-    `<daemon dir>` to exclude concurrent ancestor-swap races. Top-level unowned
-    non-`child-[0-9]+` entries and unreadable, non-directory, symlink, or
-    irregular wrappers skip silently, while nested directory symlinks and
-    irregular entries inside a wrapper are removed directly as leaves without
-    traversal. Each visited real directory is `Lstat`-checked before
-    `os.Open`, verified with `os.SameFile` on the opened handle afterward,
-    closed before removal, and rechecked with `os.Lstat` plus `os.SameFile`
-    before `remove`. Missing targets (`os.IsNotExist`) count as gone, and
-    successful deletions expose remaining entries on later passes. Each owned
-    wrapper tracks an independent daemon-local `12 h` cooldown
-    (`childReapRetryCooldown` in `childGC.reapRetry`, capped at `256` entries
-    and cleared on daemon restart): only a wrapper whose non-cancelled walk
-    fails with zero successful removals sets a retry deadline, whereas partial
-    progress, `256`-budget exhaustion alone, and cancellation remain eligible on
-    the next pass; cooling wrappers skip walking without extending their
-    deadlines so healthy siblings keep draining. When the root listing
-    completes (`io.EOF` or missing root), vanished or expired wrapper rows are
-    pruned; on an incomplete listing, active unseen retries survive within
-    available slots up to the `256` cap, with encountered names taking
-    priority. Invalid, symlink, or irregular roots, depth `>= 64`,
-    `Readdirnames`/`Lstat`/`Close` errors, permission failures, and open-handle
-    removal errors are joined and logged when `d.log != nil` and
-    `ctx.Err() == nil` without failing `runSessionGC`, and sufficient blocked
-    or cooling wrappers at root can still consume the `256`-entry name budget
-    before reaching later entries.
+    pass. That includes the first ready pass after startup or restart and
+    passes skipped by the `12 h` `childGC.retryAt` backoff.
+    `reapDetachedChildren` removes `.session-reap` contents as opaque Storage
+    Type 5 blobs in serial passes bounded to `childReapBudget = 256` returned
+    names via `Readdirnames(1)`, `256` removal attempts (failures spend budget),
+    and `childReapDepth = 64`. No background workers, open handles, or
+    traversal cursors survive a pass. It relies on private `0700` single-owner
+    serial GC ownership under `<daemon dir>` to exclude concurrent
+    ancestor-swap races. Top-level unowned non-`child-[0-9]+` entries skip
+    silently. Initial top-level wrapper `os.Lstat` errors and non-directory,
+    symlink, or irregular wrappers also skip silently. By contrast, a real
+    top-level directory whose `os.Open` fails records an error and can trigger
+    wrapper cooldown. Nested directory symlinks and irregular entries inside a
+    wrapper are removed directly as leaves without traversal. Each visited real
+    directory is `Lstat`-checked before `os.Open`, verified with `os.SameFile` on
+    the opened handle afterward, closed before removal, and rechecked with
+    `os.Lstat` plus `os.SameFile` before `remove`. Missing targets
+    (`os.IsNotExist`) count as gone, and successful deletions expose remaining
+    entries on later passes. Each owned wrapper tracks an independent
+    daemon-local `12 h` cooldown (`childReapRetryCooldown` in
+    `childGC.reapRetry`, capped at `256` entries and cleared on daemon restart).
+    Only a wrapper whose non-cancelled walk fails with zero successful removals
+    sets a retry deadline. Partial progress, `256`-budget exhaustion alone, and
+    cancellation leave the wrapper eligible on the next pass. Cooling wrappers
+    skip walking without extending their deadlines so healthy siblings keep
+    draining. When the root listing completes (`io.EOF` or missing root),
+    vanished or expired wrapper rows are pruned. On an incomplete listing,
+    active unseen retries survive within available slots up to the `256` cap,
+    with encountered names taking priority. Invalid, symlink, or irregular
+    roots, depth `>= 64`, `Readdirnames`/`Lstat`/`Close`/`os.Open` errors,
+    permission failures, and open-handle removal errors are joined and logged
+    when `d.log != nil` and `ctx.Err() == nil` without failing `runSessionGC`.
+    Sufficient blocked or cooling wrappers at root can still consume the
+    `256`-name budget before reaching later entries.
     When `!Runtime.Known`, hot upkeep (`session_archive_hot.go`) preserves that
     prior hot `closed_subagent` proof only for an inactive, still-indexed
     non-lead agent (`f.Session.Agent`) without index uncertainty, support
