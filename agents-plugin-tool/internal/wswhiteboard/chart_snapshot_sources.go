@@ -18,7 +18,10 @@ type chartSnapshotSource struct {
 	valuesPresent        bool
 }
 
-type chartSnapshotSourceKey struct{ group, value, name string }
+type chartSnapshotSourceKey struct {
+	group       [2]string
+	value, name string
+}
 
 // chartSnapshotValueKey writes a single canonical stream, rather than building
 // nested serialized strings. Sorted object keys and float64 numbers match JSON
@@ -119,7 +122,7 @@ func chartSnapshotSourceCount(spec map[string]any) (int, error) {
 		}
 		feature, _ := format["feature"].(string)
 		mesh, _ := format["mesh"].(string)
-		group := chartSnapshotValueKey([]any{feature, mesh})
+		group := [2]string{feature, mesh}
 		nameKey := chartSnapshotSourceKey{group: group, name: name}
 		values, hasValues := data["values"]
 		var key chartSnapshotSourceKey
