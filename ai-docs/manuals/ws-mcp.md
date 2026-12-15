@@ -3268,9 +3268,13 @@ For CI parity, follow `.github/workflows/ws-mcp-ci.yml`, the required test
 gate consumed by `.github/workflows/ws-mcp-release.yml`. Strip **all**
 inherited `WS_*` variables from hosted sessions; set only
 `WS_TEST_EMBEDDED_PACKAGES=1` and `WS_REQUIRE_FRONTEND_BUILD=1`.
-Leave `WS_PLAYWRIGHT_MODULE` unset unless intentionally opting into Chromium
-browser tests. From the repository root, this portable wrapper prepares inputs
-before asset drift checks and embedded Go tests:
+Leave `WS_PLAYWRIGHT_MODULE` unset unless intentionally overriding the module
+path. `internal/wstestutil/playwright.go` still discovers `playwright` from
+`NODE_PATH` even when `WS_PLAYWRIGHT_MODULE` is unset. Because the wrapper sets
+`CI="1"`, `scripts/ci-test-shard.sh` defaults `WS_ALLOW_PLAYWRIGHT_SKIP` to `1`
+so Node-only hosts skip unavailable Playwright, while explicit broken paths and
+resolved load or launch failures still fail. From the repository root, this
+portable wrapper prepares inputs before asset drift checks and embedded Go tests.
 
 ```bash
 python3 - <<'PY'
@@ -3307,11 +3311,18 @@ equivalence. Compare resolved identities rather than rejecting equivalent
 short and long spellings; retain confinement checks.
 
 
-Level 1 validates routine Go and MCP changes:
+Level 1 validates routine Go and MCP changes. With `CI` unset locally,
+`lite all` (`-tags=browser -short`) fails loud by default when Playwright is
+absent from `WS_PLAYWRIGHT_MODULE` and `NODE_PATH`. Pass
+`WS_ALLOW_PLAYWRIGHT_SKIP=1` on Node-only hosts to skip unavailable Playwright,
+noting that explicit broken paths and resolved load or launch failures still
+fail.
 
 ```bash
 cd agents-plugin-tool
 bash scripts/ci-test-shard.sh lite all
+# Node-only host without Playwright
+# WS_ALLOW_PLAYWRIGHT_SKIP=1 bash scripts/ci-test-shard.sh lite all
 # Only when explicitly requested:
 # bash scripts/ci-test-shard.sh long
 scripts/smoke-ws-mcp.sh ..
