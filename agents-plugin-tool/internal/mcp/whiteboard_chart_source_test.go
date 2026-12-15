@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"html"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -261,4 +263,48 @@ func TestWhiteboardChartLocalPanelPooledLineage(t *testing.T) {
 		t.Fatalf("descendant chart refused: %s", accepted)
 	}
 	chartSourceAssertSnapshot(t, s, lead, "snapshot-marker")
+	t.Run("unrelated siblings add no Git probes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX git execution spy; lineage cases above remain cross-platform")
+		}
+		bin := t.TempDir()
+		marker := filepath.Join(bin, "called")
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\nexec '%s' \"$@\"\n", marker, git)
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		s.env = newProcEnv(os.Environ())
+		probe := func(id int) []string {
+			t.Helper()
+			if err := os.WriteFile(marker, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			result := callToolOnce(t, s, id, "whiteboard.update", map[string]any{"session_key": a, "commands": commands})
+			if toolIsError(t, result) || strings.Contains(toolText(t, result), "<wb:failed") {
+				t.Fatalf("descendant refused: %s", result)
+			}
+			data, err := os.ReadFile(marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			if !strings.Contains(string(data), "worktree list") || !strings.Contains(string(data), "rev-parse --path-format=absolute --git-common-dir") {
+				t.Fatalf("spy missed expected discovery Git: %s", data)
+			}
+			chartSourceAssertSnapshot(t, s, lead, "snapshot-marker")
+			return lines
+		}
+		before := probe(20)
+		acquireForTest(t, s, 21, b, base, "impl/test/chart-lineage-unrelated")
+		after := probe(22)
+		if len(after) != len(before) {
+			t.Fatalf("unrelated sibling added Git probes: before=%d %q after=%d %q", len(before), before, len(after), after)
+		}
+	})
+
 }
