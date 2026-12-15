@@ -29,9 +29,16 @@ import (
 // end inside it answers OutcomeDone, otherwise the job goes on as async and
 // owes its owner one completion notice. ctx's end inside the window (the
 // caller's interrupt) stops the job; drain's (a daemon replacement)
-// converts it instead.
+// converts it instead. Before a successful synchronous return, OnRunning
+// observes the terminal transition even if its store write is still pending.
 func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLaunch) (HostedView, error) {
-	return h.launchForPlatform(ctx, drain, req, goruntime.GOOS == "windows")
+	v, err := h.launchForPlatform(ctx, drain, req, goruntime.GOOS == "windows")
+	if err == nil && v.Outcome == OutcomeDone && v.Terminal() && !v.Notify {
+		// The caller can finish its turn as soon as Launch returns. Refresh
+		// owner liveness now, leaving lock lifecycle work to the exit path.
+		h.hudChanged()
+	}
+	return v, err
 }
 
 // launchForPlatform keeps platform command preparation on the production path
