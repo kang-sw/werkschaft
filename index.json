@@ -596,19 +596,13 @@
         }
       }
     },
-    "261215-bug-sweep19-claude-mcp-recovery-and-worktree-close-hardening": {
-      "registered_at": "2026-12-15T02:47:04Z"
-    },
-    "261215-bug-sweep19-r2-closure-races-and-recovery-scan-bound": {
-      "registered_at": "2026-12-15T07:38:34Z"
-    },
     "261215-bug-sweep20-r2-chart-guard-edge-cases-and-offlock-restart-recheck": {
       "registered_at": "2026-12-15T10:56:20Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-15T11:10:50Z",
         "impl": {
           "branch": "impl/develop/mule-skirt-plank"
