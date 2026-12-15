@@ -34,7 +34,7 @@ import (
 //
 // Inventory of the optional process controls (processControls):
 //   - approval, mode    -> ItemApproval
-//   - steer, reports    -> ItemSteer (reports is the worker steer path)
+//   - steer, reports    -> ItemSteer (reports acknowledges worker steers)
 //   - commands          -> ItemCompaction (the command mapping /compact uses)
 //   - mcp               -> left out: MCP status and reconnect recover the MCP
 //     injection admission condition, which is never graded
