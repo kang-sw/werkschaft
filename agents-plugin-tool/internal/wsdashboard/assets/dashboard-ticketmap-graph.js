@@ -187,7 +187,7 @@
       btn(z, "d-tm-zb", "+", "tmzin", wsT("js.tmap.c.zoomin"), function () { animZoom(1.35); });
       btn(z, "d-tm-zb d-tm-zs", wsT("js.tmap.c.fit"), "tmzfit", wsT("js.tmap.c.fit.tip"), function () { fit(true); });
       btn(z, "d-tm-zb d-tm-zs", "1:1", "tmz100", wsT("js.tmap.c.reset"), function () {
-        if (!ready || !live() || opening) { pendingReset = true; pendingZoom = 1; return; }
+        if (!ready || !live() || opening || pendingEgo) { pendingReset = true; pendingZoom = 1; return; }
         animTo(geo.zoomAt(cam, W / 2, H / 2, 1));
       });
       edgeSync();
@@ -581,16 +581,21 @@
       anim = wsWritePhase(step, job("camera"));
     }
     function animZoom(f) {
-      if (!ready || !live() || opening) { pendingZoom *= f; return; }
+      if (!ready || !live() || opening || pendingEgo) { pendingZoom *= f; return; }
       animTo(geo.zoomAt(cam, W / 2, H / 2, cam.k * f), 200);
     }
     function bounds(set) { return geo.bounds(P, function (i) { return set ? set.has(i) : shownI(i); }); }
     function fit(animate) {
-      if (!ready || !live() || (animate && opening)) { pendingFit = true; pendingReset = false; pendingZoom = 1; return; }
+      if (!ready || !live() || (animate && (opening || pendingEgo))) { pendingFit = true; pendingReset = false; pendingZoom = 1; return; }
       var b = bounds(E ? E.set : null);
       if (!b) return;
       var t = geo.fitCam(b, W, H, 64, 54, 1.6);
       if (animate) animTo(t); else setCam(t);
+    }
+    function applyCameraRequests() {
+      if (pendingFit) { pendingFit = false; stopCam(); fit(false); }
+      if (pendingReset) { pendingReset = false; stopCam(); setCam(geo.zoomAt(cam, W / 2, H / 2, 1)); }
+      if (pendingZoom !== 1) { animZoom(pendingZoom); pendingZoom = 1; }
     }
     function centerOn(i, kLo, kHi, ms) {
       var p = P[i], k = Math.max(kLo, Math.min(cam.k, kHi)), t = { k: k, x: W / 2 - p.x * k, y: H / 2 - p.y * k };
@@ -638,7 +643,12 @@
         U.hint.style.visibility = "";
         applySize(r);
         if (opening) publish();
-        else schedule();
+        else {
+          if (pendingEgo && S.sel !== null && G.nodes[S.sel].stem === pendingEgo) egoOn(S.sel);
+          pendingEgo = null;
+          applyCameraRequests();
+          schedule();
+        }
       }, job("viewport"));
     }
     function applySize(r) {
@@ -840,7 +850,7 @@
       tweenTo(g.pos, null);
       animTo(geo.egoCam(Array.from(g.pos.values()), c0, W, H), 420);
       highlight();
-      inspector(i);
+      resize();
       camFor = i;
     }
     // egoOff puts every star back; recenter (Esc) centers the kept
@@ -870,7 +880,10 @@
       highlight();
       if (S.sel !== null && G.nodes[S.sel]) centerOn(S.sel, 0.9, 1.2, 420); else fit(true);
     }
-    function exitEgo() { if (E) egoOff(true); }
+    function exitEgo() {
+      pendingEgo = null;
+      if (E) egoOff(true); else highlight();
+    }
     function tweenTo(T, done) {
       if (tween) tween.cancel();
       var from = new Map(), t0 = performance.now();
@@ -1110,9 +1123,12 @@
     function focus(i) {
       if (!ready || !live() || opening) { pendingEgo = null; camFor = null; return; }
       if (!G.nodes[i]) return;
-      if (egoNext || E) { egoOn(i); return; }
-      highlight();
+      // Opening the inspector changes the viewport. A double click can
+      // select and ring a star before the first resize has been measured.
+      pendingEgo = egoNext || E ? G.nodes[i].stem : null;
       inspector(i);
+      if (pendingEgo) return;
+      highlight();
       if (clicking) camFor = i;
       else if (fitted && !box.hidden) centerOn(i, 0.95, Infinity, 280);
     }
@@ -1150,18 +1166,17 @@
       if (resumeTween && !tween) resumeTween();
       if (resumeAnim && !anim) resumeAnim();
       if (E && S.sel !== E.i) {
-        if (S.sel !== null && G.nodes[S.sel]) egoOn(S.sel); else egoOff(true);
+        if (S.sel !== null && G.nodes[S.sel]) pendingEgo = G.nodes[S.sel].stem; else egoOff(true);
       }
       if (S.sel !== null && G.nodes[S.sel]) inspector(S.sel); else tm.inspShow(false);
       edgeSync();
       if (simThreshold !== S.simEdgeTh) buildSim(); else filter();
       if (!fitted) { fit(false); fitted = true; autoCam = { k: cam.k, x: cam.x, y: cam.y }; }
       if (S.sel !== null && G.nodes[S.sel] && !E && camFor !== S.sel) centerOn(S.sel, 0.95, Infinity, 0);
-      if (pendingEgo && S.sel !== null && G.nodes[S.sel].stem === pendingEgo) enterEgo(S.sel);
-      pendingEgo = null;
-      if (pendingFit) { pendingFit = false; stopCam(); fit(false); }
-      if (pendingReset) { pendingReset = false; stopCam(); setCam(geo.zoomAt(cam, W / 2, H / 2, 1)); }
-      if (pendingZoom !== 1) { animZoom(pendingZoom); pendingZoom = 1; }
+      // A retained ring or a request from View B needs the inspector's
+      // next measurement too. Explicit camera actions still run last.
+      if (pendingEgo && (S.sel === null || G.nodes[S.sel].stem !== pendingEgo)) pendingEgo = null;
+      if (!pendingEgo) applyCameraRequests();
       if (frame) frame.cancel();
       frame = null;
       draw();
@@ -1181,7 +1196,7 @@
       var k = e.key;
       if (e.altKey) return false;
       if ((k === "e" || k === "E") && S.sel !== null) {
-        if (E && S.ego === S.sel) exitEgo(); else enterEgo(S.sel);
+        if (pendingEgo || (E && S.ego === S.sel)) exitEgo(); else enterEgo(S.sel);
         return true;
       }
       if (k === "+" || k === "=") { animZoom(1.35); return true; }
@@ -1204,6 +1219,6 @@
     return {
       mount: mount, render: render, pause: pause, clear: clear, filter: filter, focus: focus, unfocus: unfocus,
       isFocus: function () { return S.sel !== null; }, show: show, hide: hide, layout: resize, key: key,
-      isEgo: function () { return !!E; }, exitEgo: exitEgo, enterEgo: enterEgo, probe: probe
+      isEgo: function () { return !!E || !!pendingEgo; }, exitEgo: exitEgo, enterEgo: enterEgo, probe: probe
     };
   })();

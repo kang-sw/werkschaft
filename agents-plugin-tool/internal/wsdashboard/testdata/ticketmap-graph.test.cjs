@@ -390,6 +390,56 @@ test('pending search, focus, show, filter and fit use the completed layout befor
   assert.deepEqual(plain(tm.S.cam), plain(geo.fitCam(bounds, W, H, 64, 54, 1.6)), 'explicit fit wins over centering');
 });
 
+test('a double click frames the Ego Ring in the viewport left by the inspector', async () => {
+  const w = mapWorld(), { tm, byId } = w;
+  await w.drain();
+  const data = constellation(['center', 'outer']);
+  data.sim = [[0, 1, 0.87]];
+  w.click(byId('tmexpand'));
+  const vp = byId('tmvp'), inspector = byId('tminsp');
+  vp.getBoundingClientRect = () => {
+    const width = inspector.hidden ? 1600 : 1260;
+    return { left: 0, top: 0, right: width, bottom: 888, width, height: 888 };
+  };
+  w.requests[0].reply(data);
+  await w.drain();
+  const probe = w.win.__tmapc;
+  assert.equal(probe.stats().W, 1600);
+  // Both clicks arrive before the scheduler measures the changed viewport.
+  tm.select(0);
+  tm.graph.enterEgo(0);
+  await w.drain();
+  assert.equal(probe.stats().W, 1260);
+  assert.deepEqual([tm.S.sel, tm.S.ego], [0, 0]);
+  const [center, outer] = probe.pos(), cam = tm.S.cam;
+  assert.equal(center[0] * cam.k + cam.x, 630);
+  const ring = geo.ego({ i: 0, up: [], down: [], rel: [], sim: [[1, 0.87]] }, 1260, { x: 0, y: 0 });
+  assert.equal(outer[0] - center[0], ring.R2);
+  assert.ok(byId('tmlbl').querySelectorAll('.d-tm-lb').every(e => e.classList.contains('on')));
+  w.reset();
+});
+
+test('a ring request can be cancelled or zoomed before the inspector measurement', async () => {
+  const w = mapWorld(), { tm } = w;
+  await w.drain();
+  w.requests[0].reply(constellation(['one', 'two']));
+  await w.drain();
+  tm.graph.enterEgo(1);
+  assert.equal(tm.graph.isEgo(), true);
+  tm.graph.exitEgo();
+  await w.drain();
+  assert.deepEqual([tm.S.sel, tm.S.ego], [1, null]);
+  assert.equal(w.byId('tmworld').querySelector('.d-tm-sel').getAttribute('data-i'), '1');
+
+  const k = tm.S.cam.k;
+  tm.graph.enterEgo(1);
+  w.click(w.byId('tmzin'));
+  await w.drain();
+  assert.equal(tm.S.ego, 1);
+  assert.equal(tm.S.cam.k, geo.clampK(k * 1.35));
+  w.reset();
+});
+
 test('reset cancels a partial layout and an obsolete continuation cannot publish into the next session', async () => {
   const w = mapWorld(), { c, tm, requests } = w;
   const write = c.wsWritePhase;
