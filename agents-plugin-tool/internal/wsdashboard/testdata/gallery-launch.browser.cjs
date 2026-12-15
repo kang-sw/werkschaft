@@ -433,7 +433,21 @@ async function sceneryAcceptance(browser, done) {
         const s = getComputedStyle(el), r = el.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && s.color !== s.backgroundColor && s.opacity !== '0';
       }), 'readable shell surfaces in '+mode);
-      if (mode !== 'reduced') {
+      if (mode === 'reduced') {
+        const original = await canvas.elementHandle();
+        assert.ok(await original.isVisible(), 'reduced motion starts on a visible canvas');
+        await sceneryQuiet(tab, 'visible reduced motion', render);
+        assert.ok(await original.isVisible(), 'the reduced canvas stays visible while settled');
+        const frames = await original.evaluate(el => el.__wsSceneryStats.frames);
+        assert.ok(frames >= 1, 'the settled scene has rendered');
+        await tab.emulateMedia({reducedMotion:'no-preference'});
+        await tab.waitForFunction(({original, frames}) =>
+          document.querySelector('#ws-scenery-portal canvas') === original &&
+          original.__wsSceneryStats.frames > frames + 1, {original, frames});
+        assert.ok(await original.isVisible(), 'animation resumes on the same visible canvas');
+        await original.dispose();
+        done.push('visible reduced motion settles and resumes on the same worker canvas');
+      } else {
         await tab.waitForFunction(() => +document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.frames >= 3);
         assert.ok((await canvas.screenshot()).length > 10000, 'nonblank rendered scenery');
         const before = await canvas.getAttribute('data-scenery-seed');
