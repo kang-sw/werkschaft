@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 861b60e995404efd
 sage-review-completeness-reviewed: 861b60e995404efd
+completed: 2026-12-15
 ---
 
 # Sweep 12 R4: Chart `datasets` Style Tick Cap, Go Lint Parity, and `wslock` Wait Budget Hardening
@@ -110,3 +111,13 @@ This follow-up ticket replaces `955af3f41410` with a clean `ticket-worker-elevat
    - `gofmt -l` clean; `git diff --check` clean; `go vet ./...` and `GOOS=windows go vet ./...` (from `agents-plugin-tool/`)
    - `go test -race -count=1 -timeout 40m ./internal/wswhiteboard/... ./internal/wslock/... ./internal/wstestutil/... ./internal/frontendcontract/...`
    - Independent pre-closure review (`code-review-lite` + `code-review-performance:medium`) before writing `### Result` and closing to `.done/`.
+
+### Result (df5fcace66) - 2026-12-15
+
+- Verified both prerequisites closed and both `4f96eee2a85a` and `4bbe2b39f00d` in the ancestry of integration base `da572794eb`. The excluded `955af3f41410` is absent. All five implementation commits carry the `ticket-worker-elevated` trailer.
+- `53f9d9b820` and `89c6800fec` limit offset magnitude and date headroom checks to quarters, preserve sequence bounds, and distinguish root datasets from styles. The real interpreter rendered one mark for an object in either a named dataset or `data.values` while the validator counted zero. Each now contributes one row to the combined cap. Tests compare mark data and logged errors, exercise both style names, and reject nested prototype keys.
+- `078c927a6e` and `0ccefaf5d7` keep Go advisories active on styles, check forbidden keys recursively with one warning per chart, and preserve ordinary datum fields and entry URL checks. T0 remains unchanged. Both versions consume the same chart JSON in memory with no persistence or protocol changes.
+- `df5fcace66` gives the 1,000-acquisition loop one unified wait context with deferred cancellation. The merged helper already used that budget, and its legacy baseline rows had already been removed. No new baseline rows.
+- Frontend build produced 80 bundles. Typecheck, verify (4,137 passed, 3 unrelated optional browser skips), source contracts, asset generation and parity passed. With frontend assets required, the embed smoke, synchronized live chart removal and rail session migration route tests passed.
+- Native and Windows vet, gofmt and diff checks passed. The requested four-package race run passed with 1,267 top-level passes and seven skips (six optional historical or fixture checks and one Linux-only check). The acquisition test passed in 0.81s under race detection. Both Go static guards passed. Zero warnings across verification.
+- Independent correctness and performance reviews of `da572794eb..df5fcace66` were clean. No outstanding findings. Broad browser suites and a live swap were outside this validator-only frontend change. Quarter `timeUnit` transforms remain separate as planned.

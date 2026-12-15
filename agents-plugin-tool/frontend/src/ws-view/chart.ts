@@ -19,6 +19,8 @@ export const CHART_MAX_STEP = 200;
 export const CHART_MAX_GRATICULE_POINTS = 10 * CHART_MAX_ROWS;
 /** Highest polynomial regression order (Vega solves an (order+1)^2 system). */
 export const CHART_MAX_REGRESSION_ORDER = 20;
+/** Highest axis/legend/scale tickCount allowed in a chart spec. */
+export const CHART_MAX_TICK_COUNT = 100;
 /** Containers narrower than this (Companion Messenger bubbles) use the compact config. */
 export const CHART_COMPACT_WIDTH = 400;
 export const CHART_DEFAULT_HEIGHT = 280;
@@ -52,8 +54,9 @@ const GRATICULE_MAJOR_STEP: readonly [number, number] = [90, 360];
 const GRATICULE_MINOR_STEP: readonly [number, number] = [10, 10];
 const GRATICULE_PRECISION = 2.5;
 const CONFIG_VIEW_SIZE_KEYS = ["continuousWidth", "continuousHeight", "discreteWidth", "discreteHeight", "width", "height"];
-const EXPR_KEYS = new Set(["calculate", "expr", "filter", "test", "labelExpr", "toggle", "signal", "update"]);
-const EXPR_SEQUENCE_CALL = /\bsequence\s*\(/;
+const FORMAT_TYPE_KEYS = new Set(["formatType", "numberFormatType", "timeFormatType", "normalizedNumberFormatType"]);
+const EXPR_KEYS = new Set([...FORMAT_TYPE_KEYS, "calculate", "expr", "filter", "test", "labelExpr", "toggle", "signal", "update", "on", "clear", "translate", "zoom"]);
+const EXPR_FORBIDDEN_CALL = /\b((?:time|utc)?sequence|pad|regexp)\s*\(/i;
 
 export type JsonObject = Record<string, unknown>;
 
@@ -98,6 +101,7 @@ function finiteNumber(v: unknown): v is number {
 
 function inlineRows(values: unknown): number {
   if (Array.isArray(values)) return values.length;
+  if (isPlainObject(values)) return 1;
   if (typeof values === "string") return values.split("\n").length;
   return 0;
 }
@@ -219,6 +223,19 @@ function validateParamBind(bind: unknown, selection: boolean): string | null {
   return null;
 }
 
+function unescapeUnicode(s: string): string {
+  if (!s.includes("\\u")) return s;
+  return s.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g, (m, brace: string | undefined, hex4: string | undefined) => {
+    const cp = parseInt(brace ?? hex4!, 16);
+    return cp <= 0x10FFFF ? String.fromCodePoint(cp) : m;
+  });
+}
+
+function forbiddenExprCall(v: string): string | null {
+  const m = EXPR_FORBIDDEN_CALL.exec(unescapeUnicode(v));
+  return m ? m[1]!.toLowerCase() + "() expressions are not allowed" : null;
+}
+
 function walkSpec(
   v: unknown, depth: number, key: string, st: WalkState,
   inHref: boolean, inImage: boolean, inBind: boolean, inPredicate: boolean, inValues: boolean
@@ -227,7 +244,11 @@ function walkSpec(
   if (typeof v === "string") {
     if ((key === "href" || (inHref && key === "value")) && !safeURL(v)) return "unsafe href URL";
     if ((key === "background" || inImage) && URL_LIKE.test(v)) return "remote URLs are not allowed in background or image settings";
-    if (!inValues && (EXPR_KEYS.has(key) || inPredicate) && EXPR_SEQUENCE_CALL.test(v)) return "sequence() expressions are not allowed";
+    if (!inValues && (EXPR_KEYS.has(key) || (key === "legend" && inBind) || inPredicate)) {
+      // Vega-Lite compiles custom format types as function calls.
+      const err = forbiddenExprCall(FORMAT_TYPE_KEYS.has(key) ? v + "(" : v);
+      if (err) return err;
+    }
     return null;
   }
   if (Array.isArray(v)) {
@@ -245,7 +266,7 @@ function walkSpec(
   }
   if (key === "data") {
     if (own(v, "url")) return "external data.url is not allowed; use inline data.values";
-    if (own(v, "values")) st.rows += inlineRows(v.values);
+    if (!inValues && own(v, "values")) st.rows += inlineRows(v.values);
     if (own(v, "sequence")) {
       const n = sequenceRows(v.sequence, "data.sequence");
       if (typeof n === "string") return n;
@@ -270,7 +291,8 @@ function walkSpec(
     const err = validateBin(v);
     if (err) return err;
   }
-  if (key === "datasets") {
+  const isDatasets = depth === 1 && key === "datasets";
+  if (isDatasets) {
     for (const k of keys) {
       const entry = v[k];
       if (isPlainObject(entry) && own(entry, "url")) return "external datasets URLs are not allowed";
@@ -298,8 +320,14 @@ function walkSpec(
   for (const k of keys) {
     const child = v[k];
     if (k === "mark" && child === "image") return "image marks are not allowed";
-    const nextValues = inValues || (k === "values" && (key === "data" || key === "datasets")) || (key === "datasets" && Array.isArray(child));
+    const nextValues = inValues || (k === "values" && key === "data") || isDatasets;
     const nextPred = !nextValues && ((k === "filter" || k === "test") || (inPredicate && (k === "and" || k === "or" || k === "not")));
+    if (!nextValues && k === "tickCount" && (!finiteNumber(child) || child < 0 || child > CHART_MAX_TICK_COUNT)) {
+      return "tickCount must be a number from 0 to " + CHART_MAX_TICK_COUNT;
+    }
+    if (!nextValues && key === "scale" && k === "base" && (!finiteNumber(child) || child <= 1 || child > 100)) {
+      return "scale.base must be a finite number greater than 1 and at most 100";
+    }
     const err = walkSpec(
       child, depth + 1, k, st,
       inHref || k === "href",

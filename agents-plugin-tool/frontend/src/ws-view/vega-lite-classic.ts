@@ -4,10 +4,14 @@
 // publishing the bridge; chart.ts owns compilation, sandboxing and rendering
 // and is reachable from ws-view only through bridge.mountChart.
 import { compile } from "vega-lite";
-import { parse, View, Warn } from "vega";
+import { expressionFunction, parse, View, Warn } from "vega";
 import { expressionInterpreter } from "vega-interpreter";
 import { createChartController } from "./chart.ts";
 import type { VegaLiteBridge } from "./types.ts";
+import { installExpressionBarrier } from "./vega-expr-barrier.ts";
+
+// Bound generator/regex expression functions before any chart view parses.
+installExpressionBarrier(expressionFunction);
 
 const bridge: VegaLiteBridge = {
   compile, parse, View, expressionInterpreter, warnLogLevel: Warn,

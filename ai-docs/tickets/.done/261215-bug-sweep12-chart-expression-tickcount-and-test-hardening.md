@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: dd55684bdfbbf43f
 sage-review-completeness-reviewed: dd55684bdfbbf43f
+completed: 2026-12-15
 ---
 
 # Sweep 12 `<v:chart>` Expression-Generator Guard, `tickCount` Bound, Compiler Lifecycle Tests, and Live-Asset Removal Sync
@@ -119,3 +120,30 @@ All behavior below implements the already-settled `<v:chart>` bounded-generator 
   - `go test -race -count=1 ./internal/wswhiteboard ./internal/wsdashboard` (inside `ws/exec.locked`) — explicitly including `TestWSViewModuleDevRoot` and `ws_view_lint` tests.
   - `go test -tags browser -count=1 -run TestWSViewChartBrowser ./internal/wswhiteboard` (inside `ws/exec.locked`, using `env.playwright-local-path`) confirming valid charts still render cleanly under the new runtime `expressionFunction` barrier.
   - `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` (or `scripts/ci-test-shard.sh verify`) and `GOOS=windows go vet ./...`.
+
+### Result (fca15a143c) - 2026-12-15
+
+**Landed** (`b8ea7b2648..fca15a143c`):
+
+- `228496025c`: new `frontend/src/ws-view/vega-expr-barrier.ts` (`installExpressionBarrier`, `CHART_MAX_PAD_LENGTH = 256`), installed by `vega-lite-classic.ts` before publishing `window.__wbVegaLite`. It re-registers `sequence`/`timeSequence`/`utcSequence` (throws on non-finite bounds, zero step, a step that never reaches stop, or more than `CHART_MAX_ROWS` items; time units use per-unit minimum durations), `pad` (length and pad string at most 256), `regexp` and `test` (always rejected), and `replace`/`split` (RegExp-valued arguments rejected).
+- `f4ad8dd392`: `chart.ts` adds `on`/`clear`/`translate`/`zoom` to `EXPR_KEYS` and scans string `bind.legend`. It unescapes `\uXXXX` and `\u{...}` before matching the case-insensitive `\b((?:time|utc)?sequence|pad|regexp)\s*\(`, and adds `CHART_MAX_TICK_COUNT = 100`: any `tickCount` outside inline data rows must be a finite number in `[0, 100]`. The tests are in the new `chart-guards.test.ts` and `vega-expr-barrier.test.ts`; the barrier test runs real `vega` + `vega-interpreter`.
+- `16b5b74d1c`: `ws_view_lint.go` gets the same rules as advisory warnings (`chartExprForbiddenRE`, `chartUnescapeUnicode`, `chartMaxTickCount`, and an `inBind` flag for the `bind.legend` scan). S12-M12: lint strings now derive their limits from `chartMaxRows`/`chartMaxRegressionOrder`, with identical text. Adds `TestViewSchemaChartExpressionGuardAndTickCount`. `TestWSViewModuleDevRoot` now uses `removeLiveAsset`.
+- `b2c54540e2`: the `compiler.ts` fallback is now `source: el.textContent || ""` (S12-M9, a 1-line diff). The new `chart-mount.test.ts` drives `createView` through four cases: absent `__wbVegaLite`, a throwing `mountChart`, the render/refreshTheme/destroy lifecycle, and an index-less chart. The test fails against the old `source: ""`. In `chart.test.ts`, the unreachable `bridge: null` half was removed and the test retitled to the sandbox-rejection case.
+- `fca15a143c`: review-lite Minor fix. The barrier now looks up time units with `Object.hasOwn`.
+
+**Decisions / evidence:**
+
+- **Runtime overrides work, so the static regex-literal fallback was not needed.** In vega 5.33.1 / vega-interpreter 1.2.1, the interpreter's `CallExpression` resolves `$.fn[name]` (`Object.create(functionContext)`) before its builtin table, and `buildFunctions` copies `functionContext` over codegen builtins. `expressionFunction` overrides therefore take effect in both modes.
+- **Vega-Lite 5.23.0 only emits `sequence()`.** It uses it in `scale/range.js` `interpolateRange` and for impute keyvals, both bounded. It never emits `regexp`/`test`/`replace`/`split`/`pad`, so `regexp` is rejected outright with no fallback.
+- **`test()` is rejected entirely, not just for RegExp arguments.** Its pattern argument is always compiled to a `RegExp`, so string patterns can cause catastrophic backtracking too.
+- **Barrier errors show up in the logger, not as rejections.** They do not reject `view.runAsync()`: Vega logs them through the view logger, and the barrier test asserts via a capturing logger.
+
+**Verification:**
+
+- `node frontend/build.mjs --install` (exec.locked): built 78 bundles.
+- `npm run --prefix frontend verify`: exit 0 (typecheck; node tests 3979 pass / 0 fail / 3 skipped (pre-existing); `TestFrontendSourceContract` + `TestJSTestwaitRatchet` ok; 0 warnings).
+- `go test -race -count=1 -timeout 40m ./internal/wswhiteboard ./internal/wsdashboard` (exec.locked): ok (642s / 1973s), which includes `TestWSViewModuleDevRoot` and the lint tests.
+- `WS_PLAYWRIGHT_MODULE=... WS_REQUIRE_FRONTEND_BUILD=1 go test -tags browser -count=1 -run TestWSViewChartBrowser ./internal/wswhiteboard`: PASS; every valid chart rendered with `err:false` under the barrier.
+- `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: ok. `GOOS=windows go vet` on the touched packages: clean.
+- After `fca15a143c`: `npm run typecheck`, the barrier + guards node tests (6/6), and `node build.mjs --check` passed.
+- Reviews: code-review-performance:medium clean; code-review-lite clean with 2 Minor findings. One is fixed in `fca15a143c`. The other, `_`-prefixed aliases such as `_sequence(` slipping past the static `\b` match, is not exploitable: the Vega parser rejects unregistered function names, and the runtime barrier catches the stripped name.

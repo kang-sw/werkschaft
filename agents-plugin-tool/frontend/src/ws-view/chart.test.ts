@@ -413,7 +413,7 @@ interface FixtureTimers { queued: Array<() => void>; cleared: number[]; sync: bo
 
 // sync timers run the deferred observer work inline so tests can assert right
 // after fire(); queued timers expose the one-task deferral itself.
-function controllerFixture(t: TestContext, source: string, attrs: Record<string, string> = {}, bridgeOverride?: VegaLiteBridge | null, timers: FixtureTimers = { queued: [], cleared: [], sync: true }) {
+function controllerFixture(t: TestContext, source: string, attrs: Record<string, string> = {}, bridgeOverride?: VegaLiteBridge, timers: FixtureTimers = { queued: [], cleared: [], sync: true }) {
   stubComputedStyle(t);
   FakeResizeObserver.all = [];
   const doc = new ChartDoc();
@@ -437,27 +437,27 @@ function controllerFixture(t: TestContext, source: string, attrs: Record<string,
   return { doc, chart, log, shell, ro: FakeResizeObserver.all[0] };
 }
 
-test("missing bridge and sandbox rejections render an error card without Vega work", t => {
-  const missing = controllerFixture(t, JSON.stringify(BAR), { title: "Latency" }, null);
-  const card = missing.shell.querySelector(".wsv-chart-err")!;
-  assert.ok(card);
-  assert.equal(card.querySelector(".wsv-chart-err-title")!.textContent, "Chart unavailable: Latency");
-  assert.match(card.querySelector(".wsv-chart-err-reason")!.textContent, /renderer is not loaded/);
-  assert.equal(card.querySelector("code")!.textContent, JSON.stringify(BAR));
-  assert.equal(missing.shell.getAttribute("aria-label"), "Latency");
-  assert.equal(missing.shell.querySelector(".wsv-chart-title")!.textContent, "Latency");
-  assert.equal(missing.ro, undefined, "no observer for a terminal error card");
-  missing.chart.render();
-  missing.chart.refreshTheme();
-  missing.chart.destroy();
-
+test("sandbox rejections render an error card without Vega work", t => {
   const hostile = '{"data":{"url":"https://evil.example/x"},"mark":"bar","title":"<img src=x onerror=alert(1)>"}';
   const rejected = controllerFixture(t, hostile);
-  assert.match(rejected.shell.querySelector(".wsv-chart-err-reason")!.textContent, /data\.url/);
-  assert.equal(rejected.shell.querySelector(".wsv-chart-err")!.querySelector("code")!.textContent, hostile, "raw JSON preview is text only");
+  const card = rejected.shell.querySelector(".wsv-chart-err")!;
+  assert.ok(card);
+  assert.equal(card.querySelector(".wsv-chart-err-title")!.textContent, "Chart unavailable");
+  assert.match(card.querySelector(".wsv-chart-err-reason")!.textContent, /data\.url/);
+  assert.equal(card.querySelector("code")!.textContent, hostile, "raw JSON preview is text only");
   assert.equal(rejected.shell.querySelector("img"), null);
   assert.equal(rejected.log.compile.length, 0);
   assert.equal(rejected.shell.getAttribute("aria-label"), "Chart");
+  assert.equal(rejected.ro, undefined, "no observer for a terminal error card");
+  rejected.chart.render();
+  rejected.chart.refreshTheme();
+  rejected.chart.destroy();
+
+  const titled = controllerFixture(t, '{"mark":"image"}', { title: "Latency" });
+  assert.equal(titled.shell.getAttribute("aria-label"), "Latency");
+  assert.equal(titled.shell.querySelector(".wsv-chart-title")!.textContent, "Latency");
+  assert.equal(titled.shell.querySelector(".wsv-chart-err-title")!.textContent, "Chart unavailable: Latency");
+  assert.equal(titled.log.compile.length, 0);
 });
 
 test("charts defer until visible with width, coalesce theme changes and resize by >= 2px", async t => {

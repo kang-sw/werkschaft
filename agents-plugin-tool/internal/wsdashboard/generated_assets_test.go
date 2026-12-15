@@ -602,7 +602,7 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 		}
 		previousChart = chartName
 	}
-	if err := os.Remove(filepath.Join(gen, wsViewVegaLiteClassicModule)); err != nil {
+	if err := removeLiveAsset(t, filepath.Join(gen, wsViewVegaLiteClassicModule)); err != nil {
 		t.Fatal(err)
 	}
 	_, err = generatedAssetFrom(root, wsViewVegaLiteClassicModule)
