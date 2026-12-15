@@ -355,6 +355,7 @@ func TestSpawnReportsSettledTurns(t *testing.T) {
 	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "the answer" {
 		t.Fatalf("child mail = %+v", rep)
 	}
+	h.settledLoop(id)
 	rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id))
 	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("settled record = %+v", rec)
@@ -377,6 +378,7 @@ func TestSpawnReportsSettledTurns(t *testing.T) {
 	if rep := got.list()[2]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(rep.env.Content, "turn "+TurnFailed+": ") {
 		t.Fatalf("lost process child mail = %+v", rep)
 	}
+	h.settledLoop(id)
 	if rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id)); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("lost process record = %+v", rec)
 	}
@@ -390,6 +392,7 @@ func TestSpawnReportsSettledTurns(t *testing.T) {
 	if rep := got.list()[3]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(rep.env.Content, "turn "+TurnFailed+": ") || !strings.Contains(rep.env.Content, errNoPi.Error()) {
 		t.Fatalf("start failure child mail = %+v", rep)
 	}
+	h.settledLoop(id)
 	if rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id)); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("start failure record = %+v", rec)
 	}
@@ -523,6 +526,7 @@ func TestDaemonExitReportsTheCutTurnAsInterrupted(t *testing.T) {
 	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(rep.env.Content, "turn "+TurnInterrupted) {
 		t.Fatalf("interrupted mail = %+v", rep)
 	}
+	h.settledLoop(id)
 	rec, _ := readRecord(wsdashboard.SessionDir(h.dir, id))
 	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
 		t.Fatalf("interrupted record = %+v", rec)

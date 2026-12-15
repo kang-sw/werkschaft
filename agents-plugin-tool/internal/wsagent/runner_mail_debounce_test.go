@@ -274,6 +274,7 @@ func TestMailDebounceHandsHeldMailWithAChildReportToAnIdleParent(t *testing.T) {
 	if len(childMails) != 1 || childMails[0].recipient != a || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+b || childMails[0].env.Content != "b done" {
 		t.Fatalf("b's completion envelope = %+v", childMails)
 	}
+	h.settledLoop(b)
 	if bRec := h.record(b); bRec.TurnOpen || bRec.LastTurn == nil || bRec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("b durable record = %+v", bRec)
 	}
@@ -322,6 +323,7 @@ func TestMailDebounceHandsHeldMailWithAChildReportToARunningParent(t *testing.T)
 	if len(childMails) != 1 || childMails[0].recipient != a || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+b || childMails[0].env.Content != "b done" {
 		t.Fatalf("b's completion envelope = %+v", childMails)
 	}
+	h.settledLoop(b)
 	if bRec := h.record(b); bRec.TurnOpen || bRec.LastTurn == nil || bRec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("b durable record = %+v", bRec)
 	}

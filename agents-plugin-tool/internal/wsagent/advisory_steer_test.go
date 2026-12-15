@@ -117,6 +117,7 @@ func TestAdvisorySteerGenuineVsDaemonPromotion(t *testing.T) {
 		if rep := got.lead()[1]; rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "promoted answer" {
 			t.Fatalf("promoted child mail = %+v", rep)
 		}
+		h.settledLoop(a)
 		if rec = h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 			t.Fatalf("settled promoted record = %+v", rec)
 		}
@@ -132,7 +133,12 @@ func TestAdvisorySteerGenuineVsDaemonPromotion(t *testing.T) {
 		wstestutil.Wait(t, "turn 1 child mail", func() (bool, string) {
 			return len(got.lead()) == 1, fmt.Sprintf("mails=%d", len(got.lead()))
 		})
-		firstMark := h.record(a).LastTurn.Mark
+		h.settledLoop(a)
+		firstRec := h.record(a)
+		if firstRec.LastTurn == nil {
+			t.Fatalf("turn 1 settled without a LastTurn stamp: %+v", firstRec)
+		}
+		firstMark := firstRec.LastTurn.Mark
 
 		c := h.runner.conv(a)
 		startAdvisoryTurn(t, c, 10, "advisory only")
