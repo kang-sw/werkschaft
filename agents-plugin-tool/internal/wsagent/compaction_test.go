@@ -1031,13 +1031,14 @@ func TestCompactionWorkerAdvisoryPreservesHeldResult(t *testing.T) {
 	child, _ := h.agentRunning(h.holderOf(worker), AgentSpawnRequest{Prompt: "child task", Tier: "small", Authority: "workdir-write"})
 	c := h.runner.conv(worker)
 	c.do(func() { c.handle(compactionUsage(72000)) })
+	consumedMark := c.record().TurnMark
 	proc.reply("original worker result")
 	if turn := proc.nextSent(t); !strings.HasPrefix(turn, "Context usage is 72000 tokens") {
 		t.Fatalf("worker advisory turn = %q", turn)
 	}
-	// Turn 1 settled for Wait and durable status; while the internal advisory turn is
+	// Turn 1 settled locally without a terminal stamp; while the internal advisory turn is
 	// running, derived Holding is false (it holds only when idle) and parent mail stays suppressed.
-	if rec := h.record(worker); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+	if rec := h.record(worker); rec.TurnOpen || rec.LastTurn != nil || consumedMark == 0 || rec.Voided != consumedMark {
 		t.Fatalf("Turn 1 durable status = %+v", rec)
 	}
 	c.doT(t, func(failf func(string, ...any)) {
@@ -1301,18 +1302,19 @@ func TestCompactionBeginTurnPreservesHeldReportOnCompactFailure(t *testing.T) {
 	if res := h.runner.Compact(h.record(child.ID).WSKey, "", nil); res.Status != "queued" {
 		t.Fatal(res)
 	}
+	consumedMark := h.record(child.ID).TurnMark
 	h.holders.out(holder, recoveryWorkerReply("turn-1-work")...)
 	wstestutil.Wait(t, "worker compact dispatched", func() (bool, string) {
 		n := countCompactInputs(h.userInputs(holder))
 		return n == 1, fmt.Sprintf("compactInputs=%d", n)
 	})
-	// Compaction emits TurnStart while compactCommand is true: Turn 1's settled Wait and durable status survive.
+	// Compaction emits TurnStart while compactCommand is true: Turn 1's local settlement survives without a terminal stamp.
 	h.holders.out(holder, stateLine(HarnessRunning))
 	c := h.runner.conv(child.ID)
 	wstestutil.Wait(t, "compaction TurnStart observed with Turn 1 settled", func() (bool, string) {
 		var ok bool
 		c.do(func() {
-			ok = c.turn && c.compactCommand && !c.rec.TurnOpen && c.rec.LastTurn != nil && c.rec.LastTurn.Result.Status == TurnDone
+			ok = c.turn && c.compactCommand && !c.rec.TurnOpen && c.rec.LastTurn == nil && consumedMark > 0 && c.rec.Voided == consumedMark && c.settled.Status == TurnDone && c.settled.Message == "turn-1-work"
 		})
 		return ok, "waiting for compaction TurnStart"
 	})
@@ -1326,7 +1328,7 @@ func TestCompactionBeginTurnPreservesHeldReportOnCompactFailure(t *testing.T) {
 	if reps := got.list(); len(reps) != 0 {
 		t.Fatalf("unexpected fallback parent mail after failed compaction: %+v", reps)
 	}
-	if rec := h.record(child.ID); rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || rec.TurnOpen {
+	if rec := h.record(child.ID); rec.LastTurn != nil || rec.TurnOpen || rec.Voided != consumedMark {
 		t.Fatalf("unexpected worker record after failed compaction: %+v", rec)
 	}
 	ctx, cancel := wstestutil.WaitContext(t)

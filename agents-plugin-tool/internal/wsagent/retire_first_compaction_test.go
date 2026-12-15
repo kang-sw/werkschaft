@@ -148,8 +148,8 @@ func TestRetireFirstNoInterruptWorkerStopsAtToolBoundary(t *testing.T) {
 		if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired || !pc.Resume {
 			failf("retired worker handoff: %+v", pc)
 		}
-		if c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnDone {
-			failf("retired worker settled stamp: %+v", c.rec.LastTurn)
+		if c.rec.LastTurn != nil || c.rec.TurnMark == 0 || c.rec.Voided != c.rec.TurnMark || c.settled.Status != TurnDone {
+			failf("retired worker interim settlement: record=%+v settled=%+v", c.rec, c.settled)
 		}
 	})
 	if st, err := r.Get(id); err != nil || !st.Holding || !st.Compacting {
@@ -183,8 +183,8 @@ func TestRetireFirstNoInterruptWorkerStopsAtToolBoundary(t *testing.T) {
 	replacement.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "continuation reply"}}
 	replacement.events <- Event{TurnEnd: true}
 	wstestutil.Wait(t, "held input delivered after continuation", func() (bool, string) {
-		joined := joinedSends(replacement)
-		return strings.Contains(joined, "held during summary"), joined
+		sends, _ := replacement.sent()
+		return len(sends) == 2 && strings.Contains(sends[1], "held during summary"), fmt.Sprintf("sends=%q", sends)
 	})
 	c.do(func() {})
 	replacement.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "held input reply"}}

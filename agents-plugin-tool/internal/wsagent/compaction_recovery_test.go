@@ -349,6 +349,7 @@ func TestWorkerResumeCompactionSurvivesDaemonRestart(t *testing.T) {
 		if res := h.runner.Compact(h.record(child.ID).WSKey, "", nil); res.Status != "queued" {
 			t.Fatal(res)
 		}
+		consumedMark := h.record(child.ID).TurnMark
 		h.holders.out(holder, recoveryWorkerReply("held turn 1 report")...)
 		wstestutil.Wait(t, "worker /compact dispatched", func() (bool, string) {
 			n := countCompactInputs(h.userInputs(holder))
@@ -377,13 +378,16 @@ func TestWorkerResumeCompactionSurvivesDaemonRestart(t *testing.T) {
 		if reps := got.list(); len(reps) != 0 {
 			t.Fatalf("unexpected fallback parent mail after failed compaction: %+v", reps)
 		}
-		if rec := h.record(child.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		if rec := h.record(child.ID); rec.TurnOpen || rec.LastTurn != nil || consumedMark == 0 || rec.Voided != consumedMark {
 			t.Fatalf("unexpected worker record after failed compaction: %+v", rec)
 		}
-		ctxPost, cancelPost := wstestutil.WaitContext(t)
-		defer cancelPost()
-		if res, err := h.runner.Wait(ctxPost, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone {
-			t.Fatalf("Turn 1 Wait after failed compaction = %+v, err=%v", res, err)
-		}
+		// The pre-restart Wait above proves local success. Suppressed results
+		// are deliberately not restored as terminal settlement after restart.
+		c := h.runner.conv(child.ID)
+		c.doT(t, func(failf func(string, ...any)) {
+			if settled := c.settled; settled.Status == TurnDone {
+				failf("suppressed result restored as terminal settlement: %+v", settled)
+			}
+		})
 	})
 }
