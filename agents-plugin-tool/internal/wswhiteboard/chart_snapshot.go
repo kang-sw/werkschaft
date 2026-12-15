@@ -200,6 +200,8 @@ func chartSnapshotRows(value any) int {
 	switch node := value.(type) {
 	case []any:
 		return len(node)
+	case map[string]any:
+		return 1
 	case string:
 		return strings.Count(node, "\n") + 1
 	default:
