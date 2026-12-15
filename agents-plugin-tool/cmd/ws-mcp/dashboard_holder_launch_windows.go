@@ -23,7 +23,17 @@ func dashboardHolderLaunch(dir string, logw io.Writer, o wsholdergo.EnsureOption
 }
 
 func dashboardShardLaunch(prepare holderLaunch) holderLaunch {
-	return cachedShardLaunch(prepare, pinShardExecutable)
+	if prepare == nil {
+		return nil
+	}
+	c := &shardLaunchCache{
+		prepare: prepare,
+		pin:     pinShardExecutable,
+		readGuard: func(ctx context.Context, path string) (func(), error) {
+			return wsdashboard.AcquirePublisherReader(ctx, filepath.Dir(path))
+		},
+	}
+	return c.launch
 }
 
 // pinShardExecutable opens path once with GENERIC_READ and FILE_SHARE_READ

@@ -24,8 +24,9 @@ type shardLaunchRefresh struct {
 }
 
 type shardLaunchCache struct {
-	prepare holderLaunch
-	pin     func(string) (*os.File, error)
+	prepare   holderLaunch
+	pin       func(string) (*os.File, error)
+	readGuard func(context.Context, string) (func(), error)
 
 	mu       sync.Mutex
 	gen      uint64
@@ -35,9 +36,9 @@ type shardLaunchCache struct {
 }
 
 // cachedShardLaunch wraps a canonical executable preparer with a one-entry
-// pin-validated cache. Cold misses hold the publisher lock only until pin and
-// f.Stat transfer protection to the open read-only handle; cache hits reopen
-// via pin and match file ID, size, and mtime without hashing or publisher lock.
+// pin-validated cache. Cold misses retain the publisher lock through caller
+// release. Cache hits match file ID, size, and mtime without hashing; an optional
+// read guard excludes publishers through caller release.
 func cachedShardLaunch(prepare holderLaunch, pin func(string) (*os.File, error)) holderLaunch {
 	if prepare == nil {
 		return nil
@@ -116,6 +117,24 @@ func (c *shardLaunchCache) launch(ctx context.Context) (wsholdergo.ExecutableIde
 }
 
 func (c *shardLaunchCache) tryHit(ctx context.Context, entry shardLaunchEntry) (wsholdergo.ExecutableIdentity, func(), bool, error) {
+	releaseGuard := func() {}
+	if c.readGuard != nil {
+		release, err := c.readGuard(ctx, entry.identity.Path)
+		if err != nil {
+			if release != nil {
+				release()
+			}
+			return wsholdergo.ExecutableIdentity{}, nil, false, err
+		}
+		releaseGuard = release
+	}
+	// Failed hits release the reader before refresh can acquire the publisher.
+	retained := false
+	defer func() {
+		if !retained {
+			releaseGuard()
+		}
+	}()
 	f, err := c.pin(entry.identity.Path)
 	if err != nil {
 		if f != nil {
@@ -138,7 +157,11 @@ func (c *shardLaunchCache) tryHit(ctx context.Context, entry shardLaunchEntry) (
 		_ = f.Close()
 		return wsholdergo.ExecutableIdentity{}, nil, false, err
 	}
-	return entry.identity, sync.OnceFunc(func() { _ = f.Close() }), true, nil
+	retained = true
+	return entry.identity, sync.OnceFunc(func() {
+		_ = f.Close()
+		releaseGuard()
+	}), true, nil
 }
 
 func (c *shardLaunchCache) prepareVerified(ctx context.Context) (wsholdergo.ExecutableIdentity, func(), error) {
@@ -241,11 +264,12 @@ func (c *shardLaunchCache) runColdRefresh(ctx context.Context, flight *shardLaun
 		return wsholdergo.ExecutableIdentity{}, nil, err
 	}
 
-	// Transfer protection from the publisher lock to the open pin handle before
-	// publishing the cache entry or allowing the caller to spawn the child.
-	releasePub()
-
+	// Keep publication excluded until the caller has verified child identity.
+	// Close the pin first so the next publisher can replace the executable.
 	entry := shardLaunchEntry{identity: id, info: info}
 	finish(&entry, nil, false)
-	return id, sync.OnceFunc(func() { _ = f.Close() }), nil
+	return id, sync.OnceFunc(func() {
+		_ = f.Close()
+		releasePub()
+	}), nil
 }
