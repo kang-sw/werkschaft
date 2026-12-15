@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7ac595a40acb6fdd
 sage-review-completeness-reviewed: 7ac595a40acb6fdd
+completed: 2026-12-15
 ---
 
 # Sweep 19 R2: Worktree-Delete Shutdown/Close Races and Bounded Timeout Native-Discard Concurrency
