@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -118,8 +119,11 @@ type liveRender struct {
 
 // pageSource renders one page and computes its refresh stamp.
 type pageSource struct {
-	timing *ServerTiming
-	key    pageKey
+	// requestCtx belongs to the requesting viewer. Never store it in
+	// a flight or publication. Stream sources leave it nil.
+	requestCtx context.Context
+	timing     *ServerTiming
+	key        pageKey
 	// render renders the page; live is nil for a full render (every read
 	// afresh).
 	render func(live *liveRender) pageRender
@@ -133,6 +137,13 @@ type pageSource struct {
 	// ok false means the page has inputs the stamp cannot cover, so every
 	// refresh tick re-renders it.
 	stamp func(in refreshInputs) (stamp string, ok bool)
+}
+
+func (src pageSource) requestContext() context.Context {
+	if src.requestCtx != nil {
+		return src.requestCtx
+	}
+	return context.Background()
 }
 
 // pageCache holds the shared pages open streams read.
@@ -277,11 +288,15 @@ func StampWatched(h io.Writer, watch []string) {
 // taken at or after since is reused, whoever took it, so every page shares
 // one look per path per foreign look (foreign_schedule.go). A zero since is
 // StampWatched's one-second window.
-func stampWatchedSince(h io.Writer, watch []string, since time.Time) {
-	watchedStamps.writeWatched(h, watch, since)
+func stampWatchedSince(ctx context.Context, h io.Writer, watch []string, since time.Time) {
+	watchedStamps.writeWatchedContext(ctx, h, watch, since)
 }
 
 func (c *watchedStampCache) writeWatched(h io.Writer, watch []string, since time.Time) {
+	c.writeWatchedContext(context.Background(), h, watch, since)
+}
+
+func (c *watchedStampCache) writeWatchedContext(ctx context.Context, h io.Writer, watch []string, since time.Time) {
 	watched := make(map[string]bool, len(watch))
 	for _, path := range watch {
 		watched[path] = true
@@ -293,6 +308,9 @@ func (c *watchedStampCache) writeWatched(h io.Writer, watch []string, since time
 		}
 	}
 	for _, path := range watch {
+		if ctx.Err() != nil {
+			return
+		}
 		switch {
 		case listed[path]:
 			// Listed even when its own directory is listed too: that listing

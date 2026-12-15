@@ -21,6 +21,24 @@ const cancelKey = (row, id) => JSON.stringify(['cancel', row, id]);
 const localCancelKey = (row, id) => 'ws.dashboard.draft-cancel-entry.' + row + ':' + id;
 const copy = value => JSON.parse(JSON.stringify(value));
 
+// Drive the real shell arbitration with the real frame leave hook. Timers are
+// callback barriers: no wall-clock delay is needed to choose either winner.
+function shellFor(p) {
+  const timers = [], loads = [];
+  const ent = { el: { contentWindow: p.c, contentDocument: {} } };
+  const c = { window: {}, shOn: ent, shFrames: [ent], shIndex: 0,
+    location: { hash: '' }, SH_SWAP_MS: 4000,
+    setTimeout: cb => { timers.push(cb); return timers.length; }, clearTimeout() {},
+    shCamBump() {}, shRid() {}, shRailFlush() {}, shHistoryIndex: () => 0,
+    shSend: (entry, name, message) => p.c.swapSession(message) };
+  c.window.WsShell = p.c.WsShell;
+  p.c.location.replace = src => loads.push(src);
+  vm.createContext(c);
+  const host = source('dashboard-shell-host');
+  vm.runInContext(['shSwapFallback', 'shSwap', 'shLoadIn', 'shSwapLoad', 'shSwapped'].map(name => fn(host, name)).join('\n'), c);
+  return { c, ent, timers, loads, start: () => c.shSwap(ent, { rid: 'B', path: '/s/B?frame=1' }, false) };
+}
+
 function storage(protectedDB = false) {
   const local = new Map(), rows = new Map();
   const sessions = new Map();
@@ -574,4 +592,69 @@ test('only receipts with unretired journal entries remain on a partial deletion'
   assert.equal(state.local.has(localCancelKey('A', 'one')), false);
   assert.equal(state.local.has(localCancelKey('A', 'two')), true);
   assert.deepEqual(copy(p.c.draftStore.load('A').cancelReceipts), ['two']);
+});
+
+for (const winner of ['timeout', 'failure']) {
+  test(`shell ${winner} wins competing fallback while body and draft callbacks are held`, async () => {
+    const p = page(storage());
+    await p.open();
+    const fragment = p.fragment(), body = deferred(), entered = deferred();
+    const controller = new AbortController();
+    p.c.sessionAbort = () => controller;
+    const shell = shellFor(p);
+    shell.start();
+    await turn();
+    fragment.resolve({ ok: true, json() { entered.resolve(); return body.promise; } });
+    await entered.promise;
+    const leave = deferred();
+    p.c.prepareCancelLeave = () => leave.promise;
+    if (winner === 'timeout') {
+      shell.timers[0]();
+      assert.equal(controller.signal.aborted, true, 'timeout aborts even during body decoding');
+      body.resolve(null);
+    } else {
+      body.resolve(null);
+      await turn();
+      assert.equal(controller.signal.aborted, false, 'decoded body no longer owns an active fetch');
+      const failure = p.posted.find(([name, m]) => name === 'swapped' && !m.ok);
+      assert.ok(failure);
+      shell.c.shSwapped(shell.ent, failure[1]);
+      assert.equal(await p.c.wsPrepareCancelLeave('B'), false, 'frame retains fallback ownership');
+      shell.timers[0]();
+    }
+    await turn();
+    assert.deepEqual(shell.loads, [], 'navigation waits for draft leave barrier');
+    leave.resolve();
+    await turn();
+    assert.deepEqual(shell.loads, ['/s/B?frame=1']);
+    shell.timers[0]();
+    await turn();
+    assert.equal(shell.loads.length, 1);
+    assert.equal(p.posted.filter(([name, m]) => name === 'swapped' && m.ok).length, 0);
+  });
+}
+
+test('superseding swap discards a delayed save and a late decoded body', async () => {
+  const p = page(storage());
+  await p.open();
+  const save = deferred(), fragment = p.fragment(), body = deferred(), entered = deferred();
+  p.c.saveDraft = () => save.promise;
+  p.c.swapSession({ rid: 'B', path: '/s/B' });
+  p.c.saveDraft = () => true;
+  p.c.swapSession({ rid: 'C', path: '/s/C' });
+  await turn();
+  fragment.resolve({ ok: true, json() { entered.resolve(); return body.promise; } });
+  await entered.promise;
+  const next = p.fragment();
+  p.c.swapSession({ rid: 'D', path: '/s/D' });
+  await turn();
+  save.resolve(true); body.resolve({ v: 1, kind: 'session', boot: { rid: 'C' } });
+  await turn();
+  assert.deepEqual(p.navigation, []);
+  assert.deepEqual(p.posted, []);
+  next.resolve(status409);
+  await turn();
+  assert.deepEqual(p.navigation, ['/s/D']);
+  assert.equal(p.posted.length, 1);
+  assert.equal(p.posted[0][1].rid, 'D');
 });

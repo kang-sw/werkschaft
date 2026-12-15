@@ -29,13 +29,17 @@
     var box = null, vp = null, svg = null, world = null, lbl = null, tipEl = null, lay = {}, U = {};
     var G = null, P = [], Bp = [], R = [], gN = [], gI = [], micro = [], lbs = [], cbs = [], soup = [], soupOrder = [], sects = [];
     var edges = [], sims = [], egoEdges = [], hullPoly = {}, hullTop = {}, hovMarked = [];
-    var cam = S.cam, W = 0, H = 0, frame = 0, anim = 0, tween = 0, ns = 1, lastK = -1, ready = false, fitted = false;
+    var cam = S.cam, W = 0, H = 0, frame = null, anim = null, tween = null, ns = 1, lastK = -1, ready = false, fitted = false;
     // autoCam is the camera the last automatic fit left; lastMode the dock
     // or the overlay the viewport was last measured in.
     var autoCam = null, lastMode = "";
-    var stemKey = "", camFor = null, layoutMs = 0, drag = null, lastClick = null, pins = new Map(), pinch = null;
+    var camFor = null, layoutMs = 0, drag = null, lastClick = null, pins = new Map(), pinch = null;
     var hov = null, kwHover = null, kwSet = null, nb = new Set(), stg = 1, soupA = 1, nLabels = 0, nSoup = 0;
-    var E = null, pinned = false, egoNext = false, clicking = false, keepCam = false;
+    var E = null, pinned = false, egoNext = false, clicking = false;
+    var generation = 0, owner = {}, active = false, staging = false, opening = false;
+    var pendingFit = false, pendingReset = false, pendingEgo = null, pendingZoom = 1, moved = false;
+    var viewport = null, blocks = [], tipSeq = 0, simThreshold = null;
+    var resumeAnim = null, resumeTween = null;
     var wcache = new Map(), mctx = null, fam = "", mono = "";
 
     function el(tag, cls, text) { return tm.el(tag, cls, text); }
@@ -79,23 +83,17 @@
         defs.appendChild(mk);
       });
       svg.appendChild(defs);
-      world = sv("g", { id: "tmworld" });
-      [["hull", ""], ["guide", ""], ["edge", "d-tm-cge"], ["ego", ""], ["node", ""]].forEach(function (p) {
-        lay[p[0]] = sv("g", p[1] ? { "class": p[1] } : {});
-        world.appendChild(lay[p[0]]);
-      });
-      lay.hov = world.appendChild(sv("circle", { "class": "d-tm-chov", r: 0 }));
-      lay.sel = world.appendChild(sv("circle", { "class": "d-tm-csel", r: 0 }));
-      svg.appendChild(world);
       vp.appendChild(svg);
-      lbl = mk(vp, "div", "d-tm-clbl", null, "tmlbl");
       tools();
       tipEl = mk(box, "div", "d-tm-ctip", null, "tmtip");
       tipEl.setAttribute("role", "tooltip");
       bind();
-      if (window.ResizeObserver) new window.ResizeObserver(resize).observe(vp);
+      if (window.ResizeObserver) {
+        var sizes = new window.ResizeObserver(resize);
+        [vp, U.tool, U.legend, U.zoom].forEach(function (e) { sizes.observe(e); });
+      }
       // A theme switch re-measures the label text and re-tints the soup.
-      if (window.MutationObserver) new window.MutationObserver(function () { wcache = new Map(); fam = ""; schedule(); }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+      if (window.MutationObserver) new window.MutationObserver(function () { wcache = new Map(); fam = ""; resize(); }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     }
     function glyph(kind) {
       var g = sv("svg", { viewBox: "0 0 22 8", "class": "d-tm-cgly d-tm-cgly-" + kind, "aria-hidden": "true" });
@@ -141,7 +139,7 @@
         S.simEdgeTh = +U.th.value;
         U.tho.textContent = S.simEdgeTh + "%";
         tm.savePrefs();
-        if (ready) { buildSim(); highlight(); }
+        if (ready && live()) buildSim();
       });
       U.tho = mk(t, "output", "d-tm-cout");
       U.simn = mk(mk(t, "span", "d-tm-ccnt", wsT("js.tmap.c.edges")), "b", "", "0", "tmsimn");
@@ -188,7 +186,10 @@
       U.zrd.setAttribute("aria-label", wsT("js.tmap.c.zoomlevel"));
       btn(z, "d-tm-zb", "+", "tmzin", wsT("js.tmap.c.zoomin"), function () { animZoom(1.35); });
       btn(z, "d-tm-zb d-tm-zs", wsT("js.tmap.c.fit"), "tmzfit", wsT("js.tmap.c.fit.tip"), function () { fit(true); });
-      btn(z, "d-tm-zb d-tm-zs", "1:1", "tmz100", wsT("js.tmap.c.reset"), function () { animTo(geo.zoomAt(cam, W / 2, H / 2, 1)); });
+      btn(z, "d-tm-zb d-tm-zs", "1:1", "tmz100", wsT("js.tmap.c.reset"), function () {
+        if (!ready || !live() || opening || pendingEgo) { pendingReset = true; pendingZoom = 1; return; }
+        animTo(geo.zoomAt(cam, W / 2, H / 2, 1));
+      });
       edgeSync();
     }
     function edgeSync() {
@@ -198,55 +199,122 @@
     }
 
     // --- per payload ------------------------------------------------------
-    // render lays out the payload once: the stars, their labels, cluster
-    // headers, soup, edges and hulls. A Refresh over the same stem set keeps
-    // the camera; any other payload is fitted on show.
-    function render(o) {
-      o = o || {};
-      stopAnims();
-      if (E) egoOff(false);
-      G = tm.data();
-      ["hull", "guide", "edge", "ego", "node"].forEach(function (k) { lay[k].textContent = ""; });
-      lbl.textContent = "";
-      P = []; Bp = []; R = []; gN = []; gI = []; micro = []; lbs = []; cbs = []; soup = []; sects = []; edges = []; sims = []; egoEdges = [];
-      hullPoly = {}; hullTop = {}; hovMarked = []; hov = null; kwHover = null; nb = new Set();
-      lastK = -1;
-      ready = false;
+    function live() { return active && S.view === "C" && !box.hidden && G === tm.data(); }
+    function job(key) { return { owner: owner, key: key }; }
+    function pause() {
+      generation++;
+      active = staging = opening = false;
+      window.wsLayoutScheduler.cancelOwner(owner);
+      frame = anim = tween = null;
+      drag = pinch = lastClick = null;
+      pins.clear();
+      pinned = false;
+      vp.classList.remove("d-tm-grab", "d-tm-ndrag");
       hideTip();
-      if (!G) return;
-      var key = G.nodes.map(function (n) { return n.stem; }).join("\n");
-      keepCam = !!o.refresh && key === stemKey && fitted;
-      if (!keepCam) { fitted = false; camFor = null; }
-      stemKey = key;
-      settle();
-      buildNodes();
-      buildSoup();
-      buildEdges();
-      ready = true;
-      edgeSync();
-      buildSim();
+      if (!ready) discard();
     }
-    function settle() {
-      var t0 = performance.now(), cix = {};
-      G.clusters.forEach(function (c, ix) { cix[c.id] = ix; });
-      var nodes = G.nodes.map(function (n) {
-        R[n.i] = geo.radius(n.status, n.deg, n.cat === "epic");
-        var x = [];
-        n.X.forEach(function (l, j) {
-          var r = l.rels;
-          x.push([j, r.has("parent") || r.has("blocked-by") || r.has("child") || r.has("blocks") ? 1 : 0.5]);
-        });
-        return { k: cix[n.cluster] || 0, r: R[n.i], x: x, sim: n.sim.slice(0, 3).map(function (s) { return [s.j, s.s]; }) };
-      });
-      var res = geo.layout(nodes, Math.max(1, G.clusters.length), 42);
-      G.nodes.forEach(function (n) {
-        P[n.i] = { x: res.x[n.i], y: res.y[n.i] };
-        Bp[n.i] = { x: res.x[n.i], y: res.y[n.i] };
-      });
-      layoutMs = performance.now() - t0;
+    function discard() {
+      if (world) world.remove();
+      if (lbl) lbl.remove();
+      world = lbl = null;
+      lay = {};
+      P = []; Bp = []; R = []; gN = []; gI = []; micro = []; lbs = []; cbs = []; soup = []; soupOrder = []; sects = [];
+      edges = []; sims = []; egoEdges = [];
+      hullPoly = {}; hullTop = {}; hovMarked = []; hov = kwHover = kwSet = null; nb.clear();
+      wcache.clear();
+      lastK = -1;
+      ready = moved = false;
     }
-    function buildNodes() {
-      G.nodes.forEach(function (n) {
+    function clear() {
+      pause();
+      if (ready) discard();
+      U.kw.hidden = true;
+      U.kwt.textContent = U.kw.title = "";
+      U.simn.textContent = "0";
+      G = E = S.ego = autoCam = camFor = viewport = null;
+      resumeAnim = resumeTween = null;
+      fitted = false;
+      lastMode = "";
+      W = H = nLabels = nSoup = layoutMs = 0;
+      blocks = [];
+      svg.classList.remove("d-tm-egoon");
+      box.classList.remove("d-tm-ego");
+      U.egobar.hidden = true;
+      U.egot.textContent = U.egot.title = "";
+      U.ego.disabled = true;
+      if (U.mention) U.mention.disabled = true;
+      tipEl.textContent = "";
+    }
+    function render() {
+      var data = tm.data();
+      if (G && data !== G) clear();
+      G = data;
+      if (!G) { pendingFit = pendingReset = false; pendingEgo = null; pendingZoom = 1; return; }
+      show();
+    }
+    // One immutable baseline on the host's single cached graph. Alt-drag
+    // and ring transitions edit only the two working copies.
+    function* construct() {
+      if (!G.settled) {
+        var nodes = [], cix = {};
+        G.clusters.forEach(function (c, ix) { cix[c.id] = ix; });
+        for (var n of G.nodes) {
+          var x = [], r = geo.radius(n.status, n.deg, n.cat === "epic");
+          for (var [j, l] of n.X) {
+            var rel = l.rels;
+            x.push([j, rel.has("parent") || rel.has("blocked-by") || rel.has("child") || rel.has("blocks") ? 1 : 0.5]);
+            if (x.length % 128 === 0) yield;
+          }
+          nodes.push({ k: cix[n.cluster] || 0, r: r, x: x, sim: n.sim.slice(0, 3).map(function (s) { return [s.j, s.s]; }) });
+          if (nodes.length % 64 === 0) yield;
+        }
+        var result = yield* geo.layoutSteps(nodes, Math.max(1, G.clusters.length), 42);
+        var base = [];
+        for (n of G.nodes) {
+          base.push(Object.freeze({ x: result.x[n.i], y: result.y[n.i], r: nodes[n.i].r }));
+          if (base.length % 128 === 0) yield;
+        }
+        G.settled = Object.freeze(base);
+      }
+      yield;
+      world = sv("g", { id: "tmworld" });
+      [["hull", ""], ["guide", ""], ["edge", "d-tm-cge"], ["ego", ""], ["node", ""]].forEach(function (p) {
+        lay[p[0]] = sv("g", p[1] ? { "class": p[1] } : {});
+        world.appendChild(lay[p[0]]);
+      });
+      lay.hov = world.appendChild(sv("circle", { "class": "d-tm-chov", r: 0 }));
+      lay.sel = world.appendChild(sv("circle", { "class": "d-tm-csel", r: 0 }));
+      lbl = el("div", "d-tm-clbl");
+      lbl.id = "tmlbl";
+      for (var p of G.settled) {
+        P.push({ x: p.x, y: p.y });
+        Bp.push({ x: p.x, y: p.y });
+        R.push(p.r);
+      }
+      yield* buildNodes();
+      yield* buildSoup();
+      yield* buildEdges();
+      yield* simSteps();
+    }
+    function start() {
+      staging = true;
+      var steps = construct(), gen = generation;
+      if (!G.settled) layoutMs = 0;
+      function slice() {
+        if (gen !== generation || !live()) return;
+        var start = performance.now(), n = 0, result, timing = !G.settled;
+        do { result = steps.next(); } while (!result.done && ++n < 128 && performance.now() - start < 4);
+        if (timing) layoutMs += performance.now() - start;
+        if (!result.done) { wsWritePhase(slice, job("layout")); return; }
+        staging = false;
+        opening = true;
+        resize();
+      }
+      wsWritePhase(slice, job("layout"));
+    }
+    function* buildNodes() {
+      for (var n of G.nodes) {
+        if (n.i % 12 === 11) yield;
         var r = R[n.i] * ns;
         var g = tm.hue(sv("g", { "class": "d-tm-cnd d-tm-st-" + n.status, "data-i": n.i, transform: tr(P[n.i]) }), cl(n.cluster));
         g.appendChild(sv("circle", { "class": "d-tm-ccore", r: r.toFixed(2) }));
@@ -260,8 +328,9 @@
         lb.setAttribute("data-i", n.i);
         lbl.appendChild(lb);
         lbs[n.i] = lb;
-      });
-      G.clusters.forEach(function (c) {
+      }
+      for (var c of G.clusters) {
+        if (cbs.length % 12 === 11) yield;
         var b = tm.hue(el("div", "d-tm-cb"), c), full = tm.clusterLabel(c);
         b.setAttribute("data-cl", c.id);
         b.appendChild(el("i"));
@@ -270,7 +339,7 @@
         b.appendChild(el("small", "", String(c.open || 0)));
         lbl.appendChild(b);
         cbs.push({ c: c, el: b, name: name, full: full, short: full.split(" · ")[0] });
-      });
+      }
       sects = ["js.tmap.c.sect.up", "js.tmap.c.sect.down", "js.tmap.c.sect.rel", "js.tmap.c.sect.rel", "js.tmap.c.sect.sim"].map(function (k) {
         var d = el("div", "d-tm-sect", wsT(k));
         lbl.appendChild(d);
@@ -278,8 +347,9 @@
       });
     }
     // buildSoup takes each cluster's first 8 keywords outside its name.
-    function buildSoup() {
-      G.clusters.forEach(function (c) {
+    function* buildSoup() {
+      for (var c of G.clusters) {
+        yield;
         var names = new Set((c.nameTerms || []).map(function (t) { return String(t).toLowerCase(); }));
         var list = (G.kw[String(c.id)] || []).filter(function (x) { return !names.has(String(x.term).toLowerCase()); }).slice(0, 8);
         var max = 1e-6;
@@ -294,37 +364,48 @@
           lbl.appendChild(e);
           soup.push({ j: soup.length, c: c, rank: rank, term: String(x.term), code: !!x.code, fs: fs, nw: nw, ids: x.ticketIds || [], tw: x.tw || [], item: x, el: e, wx: 0, wy: 0, n: 0, on: false });
         });
-      });
+      }
       soupOrder = soup.slice().sort(function (a, b) { return a.rank - b.rank || b.nw - a.nw; });
     }
     // Structural edges: parent child -> parent, blocked-by blocker ->
     // blocked (arrow), related once per pair.
-    function buildEdges() {
+    function* buildEdges() {
       function add(a, b, cls) {
         var p = sv("path", { "class": "d-tm-ced d-tm-ce-" + cls });
         if (cls === "blocked") p.setAttribute("marker-end", "url(#tmarw)");
         lay.edge.appendChild(p);
-        edges.push({ a: a, b: b, cls: cls, el: p });
+        var e = { a: a, b: b, cls: cls, el: p };
+        edges.push(e);
+        setPath(e);
       }
-      G.nodes.forEach(function (n) {
-        n.X.forEach(function (x, j) {
+      var count = 0;
+      for (var n of G.nodes) {
+        for (var [j, x] of n.X) {
+          if (++count % 24 === 0) yield;
           if (x.rels.has("parent")) add(n.i, j, "parent");
           if (x.rels.has("blocked-by")) add(j, n.i, "blocked");
           if (x.rels.has("related") && n.i < j) add(n.i, j, "related");
-        });
-      });
+        }
+      }
     }
-    // buildSim picks the similarity edges at or above the threshold, most
-    // similar first, at most 3 per star.
-    function buildSim() {
-      sims.forEach(function (e) { e.el.remove(); e.hit.remove(); });
-      sims = geo.simPick(G.nodes.map(function (n) { return n.sim; }), S.simEdgeTh / 100).map(function (p, ix) {
-        var e = sv("path", { "class": "d-tm-ced d-tm-ce-sim" }), hit = sv("path", { "class": "d-tm-cehit", "data-e": ix });
+    function* simSteps() {
+      simThreshold = S.simEdgeTh;
+      var picked = geo.simPick(G.nodes.map(function (n) { return n.sim; }), S.simEdgeTh / 100);
+      for (var p of picked) {
+        var e = sv("path", { "class": "d-tm-ced d-tm-ce-sim" }), hit = sv("path", { "class": "d-tm-cehit", "data-e": sims.length });
         lay.edge.appendChild(e);
         lay.edge.appendChild(hit);
-        return { a: p[1], b: p[2], s: p[0], terms: p[3], cls: "sim", el: e, hit: hit };
-      });
-      placeEdges();
+        var edge = { a: p[1], b: p[2], s: p[0], terms: p[3], cls: "sim", el: e, hit: hit };
+        sims.push(edge);
+        setPath(edge);
+        if (sims.length % 24 === 0) yield;
+      }
+    }
+    function buildSim() {
+      sims.forEach(function (e) { e.el.remove(); e.hit.remove(); });
+      sims = [];
+      var steps = simSteps();
+      while (!steps.next().done) { /* interactive slider */ }
       filter();
     }
     function epath(e) {
@@ -351,7 +432,7 @@
 
     // --- filters and highlights -----------------------------------------------
     function filter() {
-      if (!ready) return;
+      if (!ready || !live()) return;
       G.nodes.forEach(function (n) {
         gN[n.i].classList.toggle("d-tm-fx", !vis(n));
         gN[n.i].classList.toggle("d-tm-qh", tm.isHit(n.i));
@@ -393,7 +474,7 @@
       schedule();
     }
     function highlight() {
-      if (!ready) return;
+      if (!ready || !live()) return;
       var s = S.sel;
       nb = new Set();
       if (s !== null && G.nodes[s]) {
@@ -416,7 +497,7 @@
     // applyKw highlights the hovered soup word's or the keyword filter's
     // visible tickets and syncs the chip.
     function applyKw() {
-      if (!ready) return;
+      if (!ready || !live()) return;
       var ids = kwHover !== null && soup[kwHover] ? soup[kwHover].ids : S.kw ? Array.from(S.kw.ids) : null;
       kwSet = ids ? new Set(ids.filter(function (i) { return vis(G.nodes[i]); })) : null;
       svg.classList.toggle("d-tm-haskw", !!kwSet && !E);
@@ -450,7 +531,7 @@
       applyKw();
     }
     function setHover(i) {
-      if (hov === i) return;
+      if (!ready || hov === i) return;
       hovMarked.forEach(function (e) { e.classList.remove("d-tm-hv", "d-tm-hvn"); });
       hovMarked = [];
       hov = i;
@@ -471,44 +552,106 @@
 
     // --- camera -----------------------------------------------------------------
     function schedule() {
-      if (!frame) frame = requestAnimationFrame(function () { frame = 0; draw(); });
+      if (!ready || !live() || frame) return;
+      frame = wsWritePhase(function () { frame = null; draw(); }, job("draw"));
     }
     function setCam(t) { cam.x = t.x; cam.y = t.y; cam.k = t.k; schedule(); }
+    function stopCam() {
+      if (anim) anim.cancel();
+      anim = resumeAnim = null;
+    }
     function stopAnims() {
-      cancelAnimationFrame(anim);
-      cancelAnimationFrame(tween);
-      anim = 0; tween = 0;
+      stopCam();
+      if (tween) tween.cancel();
+      tween = resumeTween = null;
     }
     function animTo(t, ms) {
-      cancelAnimationFrame(anim);
+      if (!ready || !live()) return;
+      stopCam();
       var f = { x: cam.x, y: cam.y, k: cam.k }, t0 = performance.now();
       ms = ms || 280;
-      function step(now) {
-        var u = Math.min(1, (now - t0) / ms), e = geo.easeOut(u);
+      function step() {
+        var u = Math.min(1, (performance.now() - t0) / ms), e = geo.easeOut(u);
         if (u >= 1) setCam(t);
         else setCam({ x: f.x + (t.x - f.x) * e, y: f.y + (t.y - f.y) * e, k: f.k + (t.k - f.k) * e });
-        anim = u < 1 ? requestAnimationFrame(step) : 0;
+        anim = u < 1 ? wsWritePhase(step, job("camera")) : null;
+        if (!anim) resumeAnim = null;
       }
-      anim = requestAnimationFrame(step);
+      resumeAnim = step;
+      anim = wsWritePhase(step, job("camera"));
     }
-    function animZoom(f) { animTo(geo.zoomAt(cam, W / 2, H / 2, cam.k * f), 200); }
+    function animZoom(f) {
+      if (!ready || !live() || opening || pendingEgo) { pendingZoom *= f; return; }
+      animTo(geo.zoomAt(cam, W / 2, H / 2, cam.k * f), 200);
+    }
     function bounds(set) { return geo.bounds(P, function (i) { return set ? set.has(i) : shownI(i); }); }
     function fit(animate) {
-      if (!ready) return;
+      if (!ready || !live() || (animate && (opening || pendingEgo))) { pendingFit = true; pendingReset = false; pendingZoom = 1; return; }
       var b = bounds(E ? E.set : null);
       if (!b) return;
       var t = geo.fitCam(b, W, H, 64, 54, 1.6);
       if (animate) animTo(t); else setCam(t);
+    }
+    function applyCameraRequests() {
+      if (pendingFit) { pendingFit = false; stopCam(); fit(false); }
+      if (pendingReset) { pendingReset = false; stopCam(); setCam(geo.zoomAt(cam, W / 2, H / 2, 1)); }
+      if (pendingZoom !== 1) { animZoom(pendingZoom); pendingZoom = 1; }
     }
     function centerOn(i, kLo, kHi, ms) {
       var p = P[i], k = Math.max(kLo, Math.min(cam.k, kHi)), t = { k: k, x: W / 2 - p.x * k, y: H / 2 - p.y * k };
       if (ms) animTo(t, ms); else setCam(t);
       camFor = i;
     }
+    // Snapshot the viewport, label obstacles and font before applying
+    // resize/fit. Camera frames and pointer listeners reuse this snapshot.
     function resize() {
-      if (!vp) return;
+      if (!live() || (!opening && !ready)) return;
+      if (U.hint.hidden && !E) {
+        wsWritePhase(function () {
+          U.hint.hidden = false;
+          U.hint.style.visibility = "hidden";
+          wsReadPhase(measure, job("viewport"));
+        }, job("hint"));
+      } else wsReadPhase(measure, job("viewport"));
+    }
+    function measure() {
+      if (!live()) return;
       var r = vp.getBoundingClientRect();
-      if (!r.width) return;
+      if (!r.width || !r.height) return;
+      var next = [], tool, hintOff = !!E;
+      [U.tool, U.hint, U.legend, U.egobar, U.zoom].forEach(function (e) {
+        if (e.hidden || !e.offsetParent) return;
+        var b = e.getBoundingClientRect();
+        if (!b.width) return;
+        if (e === U.tool) tool = b;
+        if (e === U.hint) {
+          if (tool && tool.right + 8 > b.left && tool.bottom > b.top) hintOff = true;
+          if (hintOff) return;
+        }
+        next.push({ x: b.left - r.left - 4, y: b.top - r.top - 4, w: b.width + 8, h: b.height + 8 });
+      });
+      if (!fam) {
+        var cs = window.getComputedStyle(box);
+        fam = cs.fontFamily;
+        mono = cs.getPropertyValue("--wb-mono").trim() || "monospace";
+      }
+      wsWritePhase(function () {
+        if (!live()) return;
+        viewport = r;
+        blocks = next;
+        U.hint.hidden = hintOff;
+        U.hint.style.visibility = "";
+        applySize(r);
+        if (opening) publish();
+        else {
+          if (pendingEgo && S.sel !== null && G.nodes[S.sel].stem === pendingEgo) egoOn(S.sel);
+          pendingEgo = null;
+          applyCameraRequests();
+          schedule();
+        }
+      }, job("viewport"));
+    }
+    function applySize(r) {
       var w0 = W, h0 = H, m = tm.isDocked() ? "dock" : "full";
       W = r.width; H = r.height;
       // Docking or expanding keeps the picture: an untouched fit refits to
@@ -521,18 +664,11 @@
         }
         lastMode = m;
       }
-      // The hint yields to the toolbar when they would meet.
-      U.hint.hidden = !!E;
-      if (!E) {
-        var a = U.tool.getBoundingClientRect(), b = U.hint.getBoundingClientRect();
-        if (a.width && b.width && a.right + 8 > b.left && a.bottom > b.top) U.hint.hidden = true;
-      }
-      schedule();
     }
 
     // --- drawing: the camera, star scale and every label ---------------------
     function draw() {
-      if (!ready || S.view !== "C" || box.hidden || !W) return;
+      if (!ready || !live() || !W) return;
       world.setAttribute("transform", "matrix(" + cam.k + ",0,0," + cam.k + "," + cam.x + "," + cam.y + ")");
       U.zrd.textContent = Math.round(cam.k * 100) + "%";
       var n2 = geo.nodeScale(cam.k);
@@ -564,11 +700,6 @@
       var key = wt + "|" + size + (isMono ? "m" : "") + "|" + s, w = wcache.get(key);
       if (w === undefined) {
         if (!mctx) mctx = doc.createElement("canvas").getContext("2d");
-        if (!fam) {
-          var cs = getComputedStyle(box);
-          fam = cs.fontFamily;
-          mono = cs.getPropertyValue("--wb-mono").trim() || "monospace";
-        }
         mctx.font = wt + " " + size + "px " + (isMono ? mono : fam);
         w = mctx.measureText(s).width;
         wcache.set(key, w);
@@ -592,17 +723,11 @@
     // obstacles) and applies it: titles only from stage 2 or on
     // interaction, the soup while it shows.
     function labels() {
-      var k = cam.k, ego = !!E, s = S.sel, hv = hov, blocks = [], stars = [];
+      var k = cam.k, ego = !!E, s = S.sel, hv = hov, stars = [];
       stg = geo.stage(k, ego);
       soupA = geo.soupAlpha(k, ego, s !== null);
       lbl.style.setProperty("--d-tm-soup", soupA.toFixed(3));
       svg.classList.toggle("d-tm-calm", stg === 1);
-      var vr = vp.getBoundingClientRect();
-      [U.tool, U.hint, U.legend, U.egobar, U.zoom].forEach(function (e) {
-        if (e.hidden || !e.offsetParent) return;
-        var r = e.getBoundingClientRect();
-        if (r.width) blocks.push({ x: r.left - vr.left - 4, y: r.top - vr.top - 4, w: r.width + 8, h: r.height + 8 });
-      });
       G.nodes.forEach(function (n) {
         if (!shownI(n.i)) return;
         var x = P[n.i].x * k + cam.x, y = P[n.i].y * k + cam.y, p;
@@ -669,7 +794,12 @@
 
     // --- Ego Ring -------------------------------------------------------------
     function enterEgo(i) {
-      if (!ready || !G.nodes[i]) return;
+      if (!ready || !live() || opening) {
+        var data = tm.data();
+        if (data && data.nodes[i]) pendingEgo = data.nodes[i].stem;
+        return;
+      }
+      if (!G.nodes[i]) return;
       egoNext = true;
       clicking = true;
       try { tm.select(i); } finally { egoNext = false; clicking = false; }
@@ -720,7 +850,7 @@
       tweenTo(g.pos, null);
       animTo(geo.egoCam(Array.from(g.pos.values()), c0, W, H), 420);
       highlight();
-      inspector(i);
+      resize();
       camFor = i;
     }
     // egoOff puts every star back; recenter (Esc) centers the kept
@@ -738,8 +868,8 @@
       if (!G) return;
       G.nodes.forEach(function (m) { gN[m.i].classList.remove("d-tm-eg"); });
       if (!recenter) {
-        cancelAnimationFrame(tween);
-        tween = 0;
+        if (tween) tween.cancel();
+        tween = resumeTween = null;
         G.nodes.forEach(function (m) { P[m.i] = { x: Bp[m.i].x, y: Bp[m.i].y }; gN[m.i].setAttribute("transform", tr(P[m.i])); });
         placeEdges();
         return;
@@ -750,13 +880,16 @@
       highlight();
       if (S.sel !== null && G.nodes[S.sel]) centerOn(S.sel, 0.9, 1.2, 420); else fit(true);
     }
-    function exitEgo() { if (E) egoOff(true); }
+    function exitEgo() {
+      pendingEgo = null;
+      if (E) egoOff(true); else highlight();
+    }
     function tweenTo(T, done) {
-      cancelAnimationFrame(tween);
+      if (tween) tween.cancel();
       var from = new Map(), t0 = performance.now();
       T.forEach(function (t, i) { from.set(i, { x: P[i].x, y: P[i].y }); });
-      function step(now) {
-        var u = Math.min(1, (now - t0) / 420), e = geo.easeInOut(u);
+      function step() {
+        var u = Math.min(1, (performance.now() - t0) / 420), e = geo.easeInOut(u);
         T.forEach(function (t, i) {
           var f = from.get(i);
           P[i] = u >= 1 ? { x: t.x, y: t.y } : { x: f.x + (t.x - f.x) * e, y: f.y + (t.y - f.y) * e };
@@ -765,10 +898,12 @@
         egoEdges.forEach(setPath);
         placeRings();
         schedule();
-        tween = u < 1 ? requestAnimationFrame(step) : 0;
+        tween = u < 1 ? wsWritePhase(step, job("ring")) : null;
+        if (!tween) resumeTween = null;
         if (u >= 1 && done) done();
       }
-      tween = requestAnimationFrame(step);
+      resumeTween = step;
+      tween = wsWritePhase(step, job("ring"));
     }
 
     // --- tooltip ------------------------------------------------------------------
@@ -776,10 +911,16 @@
       tipEl.textContent = "";
       fill(tipEl);
       tipEl.classList.add("on");
-      var p = geo.tipPos(mx, my, tipEl.offsetWidth, tipEl.offsetHeight, box.clientWidth, box.clientHeight);
-      tipEl.style.transform = "translate(" + Math.round(p.x) + "px," + Math.round(p.y) + "px)";
+      var seq = ++tipSeq;
+      wsReadPhase(function () {
+        if (seq !== tipSeq) return;
+        var p = geo.tipPos(mx, my, tipEl.offsetWidth, tipEl.offsetHeight, W, H);
+        wsWritePhase(function () {
+          if (seq === tipSeq) tipEl.style.transform = "translate(" + Math.round(p.x) + "px," + Math.round(p.y) + "px)";
+        }, job("tip"));
+      }, job("tip"));
     }
-    function hideTip() { if (tipEl) tipEl.classList.remove("on"); }
+    function hideTip() { tipSeq++; if (tipEl) tipEl.classList.remove("on"); }
     function row(c) { return tm.hue(el("div", "d-tm-ttr"), c); }
     function nodeTip(i, mx, my) {
       var n = G.nodes[i];
@@ -840,17 +981,21 @@
     // hitOf: a star under a soup word wins over the word.
     function hitOf(t, ev) {
       var k0 = kind(t);
-      var stack = k0.type === "soup" && ev && doc.elementsFromPoint ? doc.elementsFromPoint(ev.clientX, ev.clientY).map(kind) : [];
-      return geo.resolveHit(k0, stack);
+      if (k0.type !== "soup") return k0;
+      var m = local(ev);
+      for (var i = P.length - 1; i >= 0; i--) {
+        if (shownI(i) && Math.hypot(m.x - cam.x - P[i].x * cam.k, m.y - cam.y - P[i].y * cam.k) <= (R[i] * ns + 1) * cam.k)
+          return geo.resolveHit(k0, [{ type: "node", i: i }]);
+      }
+      return k0;
     }
-    function local(e) { var r = vp.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    function local(e) { return { x: e.clientX - viewport.left, y: e.clientY - viewport.top }; }
     function bind() {
       vp.addEventListener("wheel", function (e) {
         e.preventDefault();
-        if (!ready) return;
+        if (!ready || !live()) return;
         var m = local(e);
-        cancelAnimationFrame(anim);
-        anim = 0;
+        stopCam();
         setCam(geo.zoomAt(cam, m.x, m.y, geo.wheelK(cam.k, geo.wheelDy(e.deltaY, e.deltaMode), e.ctrlKey)));
       }, { passive: false });
       vp.addEventListener("pointerdown", down);
@@ -869,10 +1014,9 @@
       vp.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     }
     function down(e) {
-      if (e.button === 2 || !ready) return;
+      if (e.button === 2 || !ready || !live()) return;
       if (e.button === 1) e.preventDefault();
-      cancelAnimationFrame(anim);
-      anim = 0;
+      stopCam();
       pinned = false;
       hideTip();
       if (e.pointerType === "touch") {
@@ -895,6 +1039,7 @@
       vp.classList.add(nodeDrag ? "d-tm-ndrag" : "d-tm-grab");
     }
     function moveP(e) {
+      if (!live()) return;
       if (pinch && pins.has(e.pointerId)) {
         pins.set(e.pointerId, local(e));
         var a = Array.from(pins.values()), c = pinch.c0;
@@ -912,6 +1057,7 @@
         else {
           var i = drag.hit.i;
           P[i] = { x: drag.p0.x + dx / cam.k, y: drag.p0.y + dy / cam.k };
+          moved = true;
           Bp[i] = { x: P[i].x, y: P[i].y };
           gN[i].setAttribute("transform", tr(P[i]));
           edges.concat(sims).forEach(function (x) { if (x.a === i || x.b === i) setPath(x); });
@@ -975,50 +1121,82 @@
     // a selection made outside the canvas (search, inspector, history)
     // also centers the camera on it.
     function focus(i) {
-      if (!ready || !G.nodes[i]) return;
-      if (egoNext || E) { egoOn(i); return; }
-      highlight();
+      if (!ready || !live() || opening) { pendingEgo = null; camFor = null; return; }
+      if (!G.nodes[i]) return;
+      // Opening the inspector changes the viewport. A double click can
+      // select and ring a star before the first resize has been measured.
+      pendingEgo = egoNext || E ? G.nodes[i].stem : null;
       inspector(i);
-      if (clicking || keepCam) camFor = i;
+      if (pendingEgo) return;
+      highlight();
+      if (clicking) camFor = i;
       else if (fitted && !box.hidden) centerOn(i, 0.95, Infinity, 280);
-      keepCam = false;
     }
     function unfocus() {
-      if (!ready) return;
+      pendingEgo = null;
+      if (!ready || !live()) return;
       if (E) egoOff(true);
       highlight();
       tm.inspShow(false);
       resize();
     }
-    // show: a payload's first show fits it; a selection carried from View
-    // B (or the search) is centered at k >= .95 with its label framed.
-    function show() {
-      if (!ready) return;
-      // A selection changed in View B moves a retained ring to it, or
-      // leaves the ring when the selection is gone.
-      if (E && S.sel !== E.i) {
-        if (S.sel !== null && G.nodes[S.sel]) egoOn(S.sel); else egoOff(true);
+    function show(options) {
+      if (!G || S.view !== "C" || box.hidden) return;
+      active = true;
+      if (staging || opening) return;
+      if (!ready) { start(); return; }
+      if (options && options.refresh) {
+        var restore = moved || E || resumeTween;
+        stopAnims();
+        if (moved) {
+          G.settled.forEach(function (p, i) { Bp[i] = { x: p.x, y: p.y }; });
+          moved = false;
+        }
+        if (restore) egoOff(false);
       }
-      if (S.sel !== null && G.nodes[S.sel]) inspector(S.sel); else { tm.inspShow(false); resize(); }
-      keepCam = false;
+      opening = true;
+      resize();
+    }
+    // Publish the staged tree at once. Selection, filters and ring requests
+    // may have changed while settling, so resolve them against current state.
+    function publish() {
+      var first = !ready;
+      ready = true;
+      opening = false;
+      if (resumeTween && !tween) resumeTween();
+      if (resumeAnim && !anim) resumeAnim();
+      if (E && S.sel !== E.i) {
+        if (S.sel !== null && G.nodes[S.sel]) pendingEgo = G.nodes[S.sel].stem; else egoOff(true);
+      }
+      if (S.sel !== null && G.nodes[S.sel]) inspector(S.sel); else tm.inspShow(false);
       edgeSync();
-      filter();
+      if (simThreshold !== S.simEdgeTh) buildSim(); else filter();
       if (!fitted) { fit(false); fitted = true; autoCam = { k: cam.k, x: cam.x, y: cam.y }; }
       if (S.sel !== null && G.nodes[S.sel] && !E && camFor !== S.sel) centerOn(S.sel, 0.95, Infinity, 0);
+      // A retained ring or a request from View B needs the inspector's
+      // next measurement too. Explicit camera actions still run last.
+      if (pendingEgo && (S.sel === null || G.nodes[S.sel].stem !== pendingEgo)) pendingEgo = null;
+      if (!pendingEgo) applyCameraRequests();
+      if (frame) frame.cancel();
+      frame = null;
+      draw();
+      if (first) {
+        svg.appendChild(world);
+        vp.appendChild(lbl);
+      }
+      tm.graphDone();
     }
-    // hide keeps the camera, the ring and the selection for the next show.
     function hide() {
-      drag = null; pinch = null; pins.clear(); pinned = false;
+      pause();
       setHover(null);
       kwHov(null);
-      hideTip();
       tm.inspShow(false);
     }
     function key(e) {
       var k = e.key;
       if (e.altKey) return false;
       if ((k === "e" || k === "E") && S.sel !== null) {
-        if (E && S.ego === S.sel) exitEgo(); else enterEgo(S.sel);
+        if (pendingEgo || (E && S.ego === S.sel)) exitEgo(); else enterEgo(S.sel);
         return true;
       }
       if (k === "+" || k === "=") { animZoom(1.35); return true; }
@@ -1031,16 +1209,16 @@
     // gate as window.__tmap): layout and label stats, positions, the soup's
     // anchors, and a synchronous draw.
     var probe = {
-      stats: function () { return { stage: stg, soupA: soupA, soup: nSoup, labels: nLabels, ns: ns, layoutMs: layoutMs, W: W, H: H, simEdges: sims.length }; },
-      pos: function () { return P.map(function (p) { return [p.x, p.y]; }); },
-      base: function () { return Bp.map(function (p) { return [p.x, p.y]; }); },
-      soup: function () { return soup.map(function (s) { return { j: s.j, term: s.term, cluster: s.c.id, wx: s.wx, wy: s.wy, n: s.n, on: s.on }; }); },
-      draw: function () { cancelAnimationFrame(frame); frame = 0; draw(); },
+      stats: function () { return { stage: stg, soupA: soupA, soup: nSoup, labels: nLabels, ns: ns, layoutMs: layoutMs, W: W, H: H, simEdges: ready ? sims.length : 0 }; },
+      pos: function () { return !ready ? [] : P.map(function (p) { return [p.x, p.y]; }); },
+      base: function () { return !ready ? [] : Bp.map(function (p) { return [p.x, p.y]; }); },
+      soup: function () { return !ready ? [] : soup.map(function (s) { return { j: s.j, term: s.term, cluster: s.c.id, wx: s.wx, wy: s.wy, n: s.n, on: s.on }; }); },
+      draw: function () { if (frame) frame.cancel(); frame = null; draw(); },
       setCam: function (c) { stopAnims(); setCam(c); probe.draw(); }
     };
     return {
-      mount: mount, render: render, filter: filter, focus: focus, unfocus: unfocus,
+      mount: mount, render: render, pause: pause, clear: clear, filter: filter, focus: focus, unfocus: unfocus,
       isFocus: function () { return S.sel !== null; }, show: show, hide: hide, layout: resize, key: key,
-      isEgo: function () { return !!E; }, exitEgo: exitEgo, enterEgo: enterEgo, probe: probe
+      isEgo: function () { return !!E || !!pendingEgo; }, exitEgo: exitEgo, enterEgo: enterEgo, probe: probe
     };
   })();

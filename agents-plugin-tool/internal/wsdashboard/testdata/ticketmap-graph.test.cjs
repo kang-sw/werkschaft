@@ -6,6 +6,7 @@
 // candidate offsets, the convex hull and point-in-polygon test on
 // degenerate input, the tooltip clamp, the Ego Ring geometry, the label
 // planner, the similarity-edge pick and the pointer hit resolver.
+// Mounted VM cases also exercise scheduled publication and cancellation.
 // Run: node --test internal/wsdashboard/testdata/ticketmap-*.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -51,6 +52,55 @@ test('the layout is deterministic for a seed and differs across seeds', () => {
   // The rng is mulberry32: the first draws for seed 42 (the v5 reference's).
   const r = geo.rng(42);
   assert.deepEqual([r(), r(), r()].map(v => v.toFixed(9)), ['0.601103752', '0.448290559', '0.852465793']);
+});
+
+test('layout steps yield during both force loops and preserve the original seeded coordinates', () => {
+  const nodes = board(3, 2);
+  // Each round visits three center pairs. Only springs and containment
+  // call hypot after those 900 rounds, so we can see both phases pause.
+  const centerPairs = 900 * 3;
+  let calls = 0, centerPauses = 0, nodePauses = 0;
+  const math = Object.create(Math);
+  math.hypot = (x, y) => { calls++; return Math.hypot(x, y); };
+  const sandbox = { ticketMap: {}, Math: math };
+  vm.runInNewContext(src, sandbox);
+  const steps = sandbox.ticketMap.geom.layoutSteps(nodes, 3, 42);
+  let result;
+  while (!(result = steps.next()).done) {
+    assert.equal(result.value, undefined);
+    if (calls > 0 && calls < centerPairs) centerPauses++;
+    if (calls > centerPairs) nodePauses++;
+  }
+  assert.ok(centerPauses > 0 && nodePauses > 0);
+  const { x, y, cx, cy, cr } = result.value;
+  // Sampled from the synchronous layout before introducing the iterator.
+  assert.deepEqual([x[0], y[0], x[5], y[5], cx[0], cy[0], cr[0]], [
+    82.5884432117838, 58.891065293153986, -14.71890232539952, -81.02694532531014,
+    123.90839835739261, 57.84277386092749, 76.42640687119285
+  ]);
+});
+
+test('large layouts resume within a round and match synchronous output across caller budgets', () => {
+  const nodes = board(9, 50);
+  const expected = geo.layout(nodes, 9, 7);
+  // Advance two independent layouts in interleaved bursts.
+  const runs = [1, 37].map(budget => ({ budget, steps: geo.layoutSteps(nodes, 9, 7), pauses: 0 }));
+  while (runs.some(run => !run.done)) {
+    for (const run of runs) {
+      for (let i = 0; !run.done && i < run.budget; i++) {
+        const step = run.steps.next();
+        if (step.done) {
+          assert.deepEqual(step.value, expected);
+          run.done = true;
+        } else {
+          assert.equal(step.value, undefined);
+          run.pauses++;
+        }
+      }
+    }
+  }
+  assert.equal(runs[0].pauses, runs[1].pauses);
+  assert.ok(runs[0].pauses > 2 * geo.iterations(nodes.length), 'large rounds are split');
 });
 
 test('every star settles inside its cluster: within CR - r - 10 of the center', () => {
@@ -261,6 +311,165 @@ test('the hit resolver lets a star under a soup word win', () => {
   assert.equal(geo.resolveHit(label, [label, node]), label);
   assert.equal(geo.resolveHit(edge, [edge, node]), edge);
   assert.equal(geo.resolveHit(bg, []), bg);
+});
+
+// Drive the real host, including its read/write queue and asynchronous fetch.
+const { mapWorld } = require('./session-swap-voice-ticketmap-overlays.test.cjs');
+
+function constellation(stems) {
+  return {
+    clusters: [{ id: 0, label: 'One' }, { id: 1, label: 'Two' }],
+    nodes: stems.map((stem, i) => ({
+      stem, title: stem, status: stem === 'hidden' ? 'idea' : 'todo', cluster: i % 2, cat: 'feat'
+    })),
+    edges: [], sim: [], meta: {}, clusterKeywords: {}
+  };
+}
+
+async function expectPublication(w) {
+  const { byId, tm } = w, probe = w.win.__tmapc;
+  const cam = plain(tm.S.cam);
+  assert.equal(byId('tmrefresh').disabled, true);
+  await w.drain(() => {
+    if (!byId('tmrefresh').disabled) return true;
+    assert.equal(byId('tmworld'), null);
+    assert.equal(byId('tmlbl'), null);
+    assert.equal(probe.pos().length, 0);
+    assert.equal(probe.base().length, 0);
+    assert.equal(probe.stats().W, 0);
+    assert.deepEqual(plain(tm.S.cam), cam);
+    assert.equal(tm.insp().firstChild, undefined);
+    return false;
+  });
+  const n = tm.data().nodes.length;
+  assert.equal(probe.pos().length, n);
+  assert.equal(probe.base().length, n);
+  assert.ok(probe.stats().W > 0);
+  assert.match(byId('tmworld').getAttribute('transform'), /^matrix\(/);
+  assert.equal(byId('tmworld').querySelectorAll('.d-tm-cnd').length, n);
+  assert.equal(byId('tmlbl').querySelectorAll('.d-tm-lb').length, n);
+  await w.drain();
+}
+
+test('pending search, focus, show, filter and fit use the completed layout before Refresh re-enables', async () => {
+  const w = mapWorld(), { tm, requests, byId, click } = w;
+  await w.drain();
+  const q = byId('tmq');
+  q.value = 'target';
+  q.dispatchEvent({ type: 'input' });
+  w.win.dispatchEvent({ type: 'keydown', key: 'Enter', target: q, preventDefault() {}, stopPropagation() {} });
+  assert.equal(tm.S.sel, null);
+  requests[0].reply(constellation(['other', 'target', 'hidden']));
+  await w.drain(() => w.counts.layout === 1);
+  assert.equal(tm.S.sel, 1, 'pending search selects by the new data');
+  assert.equal(tm.data().settled, undefined, 'force iteration has yielded');
+  tm.graph.show();
+  await expectPublication(w);
+  assert.equal(w.counts.layout, 1, 'show joined the pending layout');
+  const probe = w.win.__tmapc, [x, y] = probe.pos()[1], { W, H } = probe.stats();
+  assert.equal(tm.S.cam.x, W / 2 - x * tm.S.cam.k);
+  assert.equal(tm.S.cam.y, H / 2 - y * tm.S.cam.k);
+  assert.equal(tm.insp().querySelector('.d-tm-stem').textContent, 'target');
+
+  click(byId('tmrefresh'));
+  assert.equal(byId('tmrefresh').disabled, true);
+  requests[1].reply(constellation(['target', 'hidden', 'other', 'new']));
+  await w.drain(() => w.counts.layout === 2);
+  assert.equal(tm.S.sel, 0, 'Refresh follows the stem to its new index');
+  const previous = plain(tm.S.cam);
+  tm.select(3);
+  click(w.doc.querySelector('[data-st="idea"]'));
+  click(byId('tmzfit'));
+  assert.deepEqual(plain(tm.S.cam), previous);
+  await expectPublication(w);
+  const stars = byId('tmworld').querySelectorAll('.d-tm-cnd');
+  assert.deepEqual(stars.map(e => e.classList.contains('d-tm-fx')), [false, true, false, false]);
+  assert.deepEqual(stars.map(e => e.classList.contains('d-tm-sel')), [false, false, false, true]);
+  assert.equal(tm.insp().querySelector('.d-tm-stem').textContent, 'new');
+  const bounds = geo.bounds(probe.base().map(([x, y]) => ({ x, y })), i => i !== 1);
+  assert.deepEqual(plain(tm.S.cam), plain(geo.fitCam(bounds, W, H, 64, 54, 1.6)), 'explicit fit wins over centering');
+});
+
+test('a double click frames the Ego Ring in the viewport left by the inspector', async () => {
+  const w = mapWorld(), { tm, byId } = w;
+  await w.drain();
+  const data = constellation(['center', 'outer']);
+  data.sim = [[0, 1, 0.87]];
+  w.click(byId('tmexpand'));
+  const vp = byId('tmvp'), inspector = byId('tminsp');
+  vp.getBoundingClientRect = () => {
+    const width = inspector.hidden ? 1600 : 1260;
+    return { left: 0, top: 0, right: width, bottom: 888, width, height: 888 };
+  };
+  w.requests[0].reply(data);
+  await w.drain();
+  const probe = w.win.__tmapc;
+  assert.equal(probe.stats().W, 1600);
+  // Both clicks arrive before the scheduler measures the changed viewport.
+  tm.select(0);
+  tm.graph.enterEgo(0);
+  await w.drain();
+  assert.equal(probe.stats().W, 1260);
+  assert.deepEqual([tm.S.sel, tm.S.ego], [0, 0]);
+  const [center, outer] = probe.pos(), cam = tm.S.cam;
+  assert.equal(center[0] * cam.k + cam.x, 630);
+  const ring = geo.ego({ i: 0, up: [], down: [], rel: [], sim: [[1, 0.87]] }, 1260, { x: 0, y: 0 });
+  assert.equal(outer[0] - center[0], ring.R2);
+  assert.ok(byId('tmlbl').querySelectorAll('.d-tm-lb').every(e => e.classList.contains('on')));
+  w.reset();
+});
+
+test('a ring request can be cancelled or zoomed before the inspector measurement', async () => {
+  const w = mapWorld(), { tm } = w;
+  await w.drain();
+  w.requests[0].reply(constellation(['one', 'two']));
+  await w.drain();
+  tm.graph.enterEgo(1);
+  assert.equal(tm.graph.isEgo(), true);
+  tm.graph.exitEgo();
+  await w.drain();
+  assert.deepEqual([tm.S.sel, tm.S.ego], [1, null]);
+  assert.equal(w.byId('tmworld').querySelector('.d-tm-sel').getAttribute('data-i'), '1');
+
+  const k = tm.S.cam.k;
+  tm.graph.enterEgo(1);
+  w.click(w.byId('tmzin'));
+  await w.drain();
+  assert.equal(tm.S.ego, 1);
+  assert.equal(tm.S.cam.k, geo.clampK(k * 1.35));
+  w.reset();
+});
+
+test('reset cancels a partial layout and an obsolete continuation cannot publish into the next session', async () => {
+  const w = mapWorld(), { c, tm, requests } = w;
+  const write = c.wsWritePhase;
+  let queued;
+  c.wsWritePhase = (fn, job) => {
+    if (job?.key === 'layout') queued = fn;
+    return write(fn, job);
+  };
+  await w.drain();
+  requests[0].reply(constellation(['obsolete', 'old']));
+  await w.drain(() => w.counts.layout === 1);
+  const stale = queued;
+  assert.equal(typeof stale, 'function');
+  tm.select(1);
+  w.reset();
+  assert.equal(w.frames.size, 0);
+  assert.equal(w.win.wsLayoutScheduler.residency().keys, 0);
+  assert.equal(tm.data(), null);
+  c.rid = 'new';
+  w.boot();
+  await w.drain();
+  requests[1].reply(constellation(['fresh', 'current', 'replacement']));
+  await w.drain(() => w.counts.layout === 2);
+  // Simulate delivery after cancellation with a new map already active.
+  // A stale slice must not resume its generator or replace the new slice.
+  write(stale);
+  await expectPublication(w);
+  assert.equal(tm.S.sel, null);
+  assert.equal(tm.data().nodes[0].stem, 'fresh');
+  assert.ok(w.win.__tmapc.pos().every(p => p.every(Number.isFinite)));
 });
 
 // --- date filter (assets/dashboard-ticketmap-date.js) --------------------------

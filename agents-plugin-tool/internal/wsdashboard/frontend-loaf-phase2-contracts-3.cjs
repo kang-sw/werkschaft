@@ -52,13 +52,21 @@ test('fill never opens or measures closed-fold rows above the lower-bound stop',
   const board = h.mount('<div id="bcol">' + topicHtml('tail', {noGap: true}).replace(rowHtml(100), rows) + '</div>');
   h.window.wbHistory.init(board);
   cost.clear();
-  h.stepFrame();
+  const expanded = new Set(), probed = new Set();
+  let frames = 0;
+  do {
+    cost.clear(); h.stepFrame();
+    assert.ok(cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row')).length <= 64);
+    cost.opened.forEach(row => expanded.add(row));
+    cost.measured.forEach(row => probed.add(row));
+    assert.ok(++frames < 20, 'lower-bound discovery and expansion converge');
+  } while (h.rafQueue.size);
   const liveRows = board.querySelectorAll('.timeline-row');
   for (const row of liveRows.slice(0, 50)) {
-    assert.equal(cost.opened.has(row), false, row.getAttribute('data-row') + ' above lower-bound cut stays closed');
-    assert.equal(cost.measured.has(row), false, 'no geometry read above lower-bound cut');
+    assert.equal(expanded.has(row), false, row.getAttribute('data-row') + ' above lower-bound cut stays closed');
+    assert.equal(probed.has(row), false, 'no geometry read above lower-bound cut');
   }
-  assert.equal(cost.opened.size, 50, 'only the last 1000px of closed lower bounds are probed');
+  assert.equal(expanded.size, 50, 'only the last 1000px of closed lower bounds are probed');
   assert.equal(board.querySelector('.wb-history')._wbHistoryFilling, false);
   assert.ok(liveRows.every(r => !r.querySelector('details').open), 'measurement restores every fold');
 });
@@ -73,8 +81,8 @@ test('automatic histories share 64 measurement rows per frame and converge to wh
     cost.clear();
     h.stepFrame();
     while (await h.stepOneIdleSlice(false)) await h.drainMicrotasks();
-    const rows = new Set([...cost.inserted, ...cost.opened]);
-    assert.ok(rows.size <= 64, 'global automatic measurement rows=' + rows.size);
+    const reads = cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row')).length;
+    assert.ok(reads <= 64, 'global automatic measurement reads=' + reads);
     if (frames === 0) deferred = board.querySelectorAll('.wb-history').some(n => n._wbHistoryPending.length);
     assert.ok(++frames < 30, 'automatic work converges');
   } while (h.rafQueue.size || h.idleQueue.size);
@@ -96,7 +104,7 @@ test('closed-fold fill shares the frame budget and retains expanded-height windo
   let frames = 0;
   do {
     cost.clear(); h.stepFrame();
-    assert.ok(cost.opened.size <= 64, 'global fold measurement rows=' + cost.opened.size);
+    assert.ok(cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row')).length <= 64, 'closed and expanded probes share the cap');
     assert.ok(++frames < 20, 'fold fill converges');
   } while (h.rafQueue.size);
   for (const history of board.querySelectorAll('.wb-history')) {
@@ -123,9 +131,15 @@ test('restore captures every anchor before row mutations and batches pending mea
   const firstRead = cost.trace.findIndex((e, i) => i > firstInsert && e[0] === 'read');
   const beforeMeasure = cost.trace.slice(firstInsert, firstRead);
   assert.equal(new Set(beforeMeasure.filter(e => e[0] === 'insert').map(e => e[1].closest('.wb-history'))).size, 3, 'all histories mutate before batch measurement');
-  assert.ok(cost.inserted.size > 64, 'owner restore operations bypass the automatic measurement budget');
+  assert.ok(cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row')).length <= 64, 'restored pending work is automatic');
   const firstApply = cost.trace.findIndex(e => e[0] === 'apply');
   assert.ok(firstApply > firstRead, 'anchor restoration follows batch measurement');
+  let frames = 0;
+  while (h.rafQueue.size) {
+    cost.clear(); h.stepFrame();
+    assert.ok(cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row')).length <= 64);
+    assert.ok(++frames < 20, 'restored work eventually settles');
+  }
   for (const history of board.querySelectorAll('.wb-history')) {
     const ids = Array.from(history.querySelector('.history-live').children.filter(n => n.matches('.timeline-row')), n => n.getAttribute('data-row'));
     assert.deepEqual(ids, ['e60', 'e100', 'e101']);
@@ -134,8 +148,8 @@ test('restore captures every anchor before row mutations and batches pending mea
   }
   const captured = h.window.wbHistory.capture(board);
   for (const state of captured) assert.ok(state.loaded.includes('e60'), 'owner-loaded membership survives restore');
-  assert.equal(h.keepEvents.filter(e => e.type === 'start').length, 6, 'restore and pending batch each capture all three histories');
-  assert.equal(h.keepEvents.filter(e => e.type === 'apply').length, 6);
+  assert.ok(h.keepEvents.filter(e => e.type === 'start').length >= 6, 'restore and pending batches capture anchors');
+  assert.equal(h.keepEvents.filter(e => e.type === 'apply').length, h.keepEvents.filter(e => e.type === 'start').length);
   assert.deepEqual(h.stat.scrollJumps, [], 'restoring rows preserves reading reservations');
 });
 

@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9f2d55e8f95a92cd
 sage-review-completeness-reviewed: 9f2d55e8f95a92cd
+completed: 2026-12-16
 ---
 
 # Dashboard swap timeout, Ticket Map, usage, and git-marks latency
@@ -190,6 +191,16 @@ for timeout-error paths, and a causal barrier or an adjacent
 not add raw sleeps/timers, arbitrary positive `WaitFor`/`Deadline`, or baseline
 rows. Run focused tests first, then the applicable fast untagged Go checks.
 
+### Result (e4f342562f) - 2026-12-16
+
+- Fragment waiters now leave on request cancellation. Switch reads check cancellation between stages and before publication. Shared producers continue for other viewers. Mutex acquisition, individual source reads, template execution, encoding and compression still finish their current operation.
+- Ordinary and forced cold usage polls return response-only Pending while one store-owned probe runs. Shutdown cancels and joins probes. Slot revision and credential checks guard publication. No wire or store change (T0).
+- Git marks retain the 64-entry, 4 MiB limits and 1/3 s refresh/hard ages (negative TTL 1 s). Authorized callers coalesce enumeration and Git by key and generation. Writes fence publication on entry and release. Both single-pass reviews identified detached worker lifetime. Repair b93ac9fa6d limits the daemon to four workers across generations, cancels Git and drains on shutdown. Cold callers wait cancellably at capacity. Stale callers return immediately. Filesystem calls may run until the shutdown deadline. The minor concern about a missing lifetime context applies only to hand-built usage stores outside production constructors.
+- Verification on darwin/arm64, Go 1.23.12, passed 114 focused dashboard tests, four wait/Windows guards, 11 targeted race tests and five race repetitions of all six Git cache tests. d65dac643b makes cancelled file search supply its own cancelled context. The initially failing companion SSE case passed three isolated runs. Untagged packages passed with 3,625 dashboard and 1,032 whiteboard top-level passes, 8 and 6 fixture/opt-in skips respectively, zero warnings. The dashboard rerun used a 25-minute package timeout after reaching the default 10-minute limit.
+- Same-workload TestDashboardLatencyTrace (e77d19606a baseline, d65dac643b result, SHA-256 32 MiB hold). Warm live fragment handler 19.352 to 0.111 ms, cancel-to-return 19.279 to 0.028 ms, two renders to one, existing 503 path before release. Cold usage 42.304 to 33.159 ms, one fake probe, Pending false to true before release, then 41% on completion.
+- Local Git Trace2, fake clock 0/0/2/5 s (cold/warm/eligible/hard). Handler ms 33.456/0.438/0.336/34.505 to 35.751/0.354/0.310/39.162. Processes 3/0/0/3 to 3/0/3/3. Stale refresh settled at 36.657 ms. Bytes 267/267/267/289 to 267/267/289/289, one entry, zero evictions. Native Windows measurements remain unrun because this host has no configured Windows profile.
+- Chromium 159, 1440×960, reduced motion. TestDashboardLatencyBrowser (c78b9148ef baseline, d65dac643b result), graph 333ded9e6bb226a5, 179 nodes. Cold dock, same-hash Refresh and reveal (16 topics × 48 updates, 40 messages) respectively had max frame ms 154.9/146.5/163.2 to 148.8/154.1/168, one LoAF each at 174.9/150.1/139 to 184.5/158.7/141.5 ms, forced layouts 9/6/20 to 8/6/20. Board and entries both applied in frame 0. TestSessionSwapLoafBrowser (36 topics, 90 history) had 11 to 8 LoAFs, max 227.1 to 231.1 ms and 325 to 317 forced layouts, with anchors retained. Timings are diagnostic samples.
+
 ### Phase 2: Frontend jank
 
 Remove synchronous swap/reveal stalls without changing visible behavior:
@@ -209,6 +220,17 @@ shared JS/TS wait helpers (`waitUntil`, `waitBudgetMs`, `suiteBudgetMs`, and
 `shortTimeoutMs`) rather than fixed per-test timeouts or sleeps. Run only
 targeted browser tests when they explicitly verify this latency/frame-budget
 contract; do not run unfiltered dashboard/whiteboard browser sweeps.
+
+### Result (af418a7f45) - 2026-12-16
+
+- Session swap keeps the 4 s deadline. The shell invalidates the frame generation and aborts the active fragment including JSON parsing before waiting for drafts. A claimed frame fallback suppresses a duplicate navigation. No wire changes.
+- Ticket Map activates only for an open modal or visible selected dock, including the default selection. One payload hash retains one derived graph and immutable settled layout per mount. Resumable deterministic geometry, batched viewport reads and detached SVG staging fence partial or obsolete publication. Five direct animation-frame allowances retired. Chromium caught early modal expansion during dock entry and stale Ego Ring centering during inspector resize. b21e4ec3a5 and 68c0cc6905 fixed both with VM coverage.
+- Multi-region reveals use the existing ordered live queue, one name per frame. Repeated visibility events cannot flush remaining work. Single reveals and explicit barriers remain synchronous. Automatic history reads share 4 ms and 64 reads per frame. One indivisible read may overrun. Explicit loads keep their watchdog. Restored membership alone grants no exemption. No changes to board residency or motion policy.
+- Timing on darwin/arm64, Go 1.23.12, same workloads as Phase 1. Fragment handler 0.120 ms, cancel-to-return 0.033 ms before release, one render. Usage 28.003 ms, one pending probe then 41%. Git cold/warm/eligible/hard handler ms 34.134/0.361/0.360/34.125, background settlement 32.026 ms. Processes 3/0/3/3, bytes 267/267/289/289, one entry and zero evictions. No Windows execution profile available.
+- TestSessionSwapLoafBrowser intermittently sampled five startup Mermaid blocks before their heights grew by 160 px and jumped topics while five nearby bodies awaited mounting. The same failures reproduced in 3/4 runs with all nine pre-Phase 2 assets embedded via Go overlay. af418a7f45 synchronizes on render and mount completion, retaining all thresholds. Three runs per version then passed. Board offset remained 319 px, history shifted 0.47 px, retained topics 20 to 18. Baseline LoAF count/max ms/forced layouts for three runs were 8/233.4/333, 11/236.4/326, 9/237.4/323 and current 8/235/315, 9/229.4/309, 8/225.3/292.
+- Chromium 159 on the same 179-node graph and reveal fixture, baseline c78b9148ef to af418a7f45 (exec_buddhism-graded-curled). Cold/Refresh/reveal wall ms 199.9/146.5/163.2 to 242.7/74.2/427.6, max frame ms 154.9/146.5/163.2 to 39.4/23.9/113.8. LoAF counts 1/1/1 to 1/0/2, max ms 174.9/150.1/139 to 52.8/0/87.1, forced layouts 9/6/20 to 9/1/75. Board and entries moved from frame 0 together to frames 0 and 1 with no held work left. Cold and reveal took longer to finish. A stack trace attributed 15 layouts to row reads and 45 to board and viewport work across the extra frames. A temporary eight-row speculative cap still took 15 frames and forced 77 layouts twice, so it was discarded. These single-host figures are diagnostic. TestTicketMapGraphBrowser passed the 170/300-ticket interaction and layout checks in both themes.
+- Verification included 82 frontend bundles and package parity, 316 tests in 19 Node suites and 31 focused dashboard and whiteboard Go tests. Frontend verify passed TypeScript, 4,270 JS tests and contract checks. All 23 frontendcontract tests and four Go wait/Windows guards passed. No skips or warnings in these runs.
+- Single-pass independent correctness and performance reviews of aedd6ba228..af418a7f45 found no actionable defects. The initial diagnostic run mounted 30 folds while the final comparison and baseline each mounted 15. The longer reveal time and extra layouts remain a measured tradeoff. No live daemon mutations or unrestricted browser or backend race sweeps.
 
 ## Verification Plan
 

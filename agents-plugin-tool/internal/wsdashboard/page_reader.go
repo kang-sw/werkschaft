@@ -3,6 +3,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -151,10 +152,13 @@ func adapterStampOf(snap *wslive.Snapshot, now time.Time) (bool, string) {
 		subagents, running, bg, mon, failKind, failText, failResetsAt)
 }
 
-func (r pageReader) readPage(s Session) (PageContent, bool, error) {
+func (r pageReader) readPage(ctx context.Context, s Session) (PageContent, bool, error) {
 	metaStart := r.timing.Start()
 	r.bindBoardAgents()
 	r.timing.End("meta", metaStart, "")
+	if err := ctx.Err(); err != nil {
+		return PageContent{}, false, err
+	}
 	if r.boardJSON {
 		if src, ok := r.source.(BoardJSONPageSource); ok {
 			page, found, err := src.ReadPageBoardJSON(s.Registration, r.lang, r.timing)
@@ -189,13 +193,24 @@ func (r pageReader) served(replyID string) (Session, PageContent, bool) {
 }
 
 func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool, error) {
+	return r.servedWithErrorContext(context.Background(), replyID)
+}
+
+func (r pageReader) servedWithErrorContext(ctx context.Context, replyID string) (Session, PageContent, bool, error) {
 	r = r.coldReader(replyID)
+	if err := ctx.Err(); err != nil {
+		return Session{}, PageContent{}, false, err
+	}
 	started := r.timing.Start()
 	if r.index == nil || !ValidReplyID(replyID) {
 		r.timing.End("meta", started, "")
 		return Session{}, PageContent{}, false, nil
 	}
 	if err := r.index.hydratePending(replyID); err != nil {
+		r.timing.End("meta", started, "")
+		return Session{}, PageContent{}, false, err
+	}
+	if err := ctx.Err(); err != nil {
 		r.timing.End("meta", started, "")
 		return Session{}, PageContent{}, false, err
 	}
@@ -206,7 +221,10 @@ func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool,
 		return Session{}, PageContent{}, false, err
 	}
 	r.timing.End("meta", started, "")
-	page, ok, err := r.readPage(s)
+	if err := ctx.Err(); err != nil {
+		return Session{}, PageContent{}, false, err
+	}
+	page, ok, err := r.readPage(ctx, s)
 	return s, page, ok, err
 }
 
@@ -294,13 +312,26 @@ type sessionReads struct {
 // inboxChanged. An inbox prev did not read (no adapter showed then) is read
 // when an adapter arrives. It returns the reads it used.
 func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChanged, inboxChanged bool) (SessionView, refreshInputs, *sessionReads, bool, error) {
+	return r.readSessionWithContext(context.Background(), replyID, prev, ringChanged, inboxChanged)
+}
+
+func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, prev *sessionReads, ringChanged, inboxChanged bool) (SessionView, refreshInputs, *sessionReads, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	r = r.coldReader(replyID)
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	if r.index != nil && ValidReplyID(replyID) {
 		if err := r.index.hydratePending(replyID); err != nil {
 			return SessionView{}, refreshInputs{}, nil, false, err
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	var s Session
 	var page PageContent
 	var err error
@@ -312,17 +343,28 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		agentsChanged := ok && r.boardAgentsChanged(replyID, page)
 		r.timing.End("meta", metaStart, "")
 		if agentsChanged {
-			page, ok, err = r.readPage(s)
+			page, ok, err = r.readPage(ctx, s)
 		}
 	} else {
-		s, page, ok, err = r.servedWithError(replyID)
+		s, page, ok, err = r.servedWithErrorContext(ctx, replyID)
+	}
+	// Page sources do not accept a context. Stop here before invalidating
+	// a snapshot or opening conversation stores after a cancelled read.
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
 	}
 	if !ok || err != nil {
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
 	started := r.timing.Start()
+	span := "meta"
+	defer func() { r.timing.End(span, started, "") }()
 	reads := &sessionReads{page: page}
-	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Badges: r.badgeSnapshot(), Now: r.clock(), Version: r.version}
+	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Version: r.version}
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
+	in.Badges, in.Now = r.badgeSnapshot(), r.clock()
 	in.IsChild = sessionIsChild(s, r.cardBound, r.agents)
 	metaHost, hasSessionMeta := r.agents.(AgentSessionMetaHost)
 	if hasSessionMeta {
@@ -373,6 +415,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				in.Model, in.Effort = record.Model, record.Effort
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
 	}
 	if !s.Registration.Hosted && !s.Live {
 		if hasRecordHost {
@@ -430,8 +475,11 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if s.Registration.Hosted && s.Registration.HostPID > 0 {
 		inputs.pids = append(inputs.pids, s.Registration.HostPID)
 	}
-	r.timing.End("meta", started, "")
-	started = r.timing.Start()
+	r.timing.End(span, started, "")
+	span, started = "conv", r.timing.Start()
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	present := adapterPresent(in.Snapshot, in.Now)
 	if present || !s.Agent || r.coldID == replyID {
 		inbox := r.inboxFor(replyID)
@@ -446,6 +494,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				reads.ring, _ = r.entries.readRing(replyID, wslive.RingDir(r.sessionDirFor(replyID)))
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return SessionView{}, refreshInputs{}, nil, false, err
+		}
 		if present || r.coldID == replyID {
 			reads.conversation = true
 			if prev != nil && prev.conversation && !inboxChanged {
@@ -454,12 +505,21 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				if r.coldID == replyID {
 					var body coldInboxBody
 					_ = r.coldRead(replyID, "inbox", &body, func() (any, error) {
+						if err := ctx.Err(); err != nil {
+							return nil, err
+						}
 						held, err := r.entries.readHeld(replyID, inbox)
 						if err != nil {
 							return nil, err
 						}
+						if err := ctx.Err(); err != nil {
+							return nil, err
+						}
 						claimed, err := r.entries.readClaimed(inbox)
 						if err != nil {
+							return nil, err
+						}
+						if err := ctx.Err(); err != nil {
 							return nil, err
 						}
 						drained, err := r.entries.readDrained(replyID, inbox)
@@ -468,10 +528,19 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 					reads.held, reads.claimed, reads.drained = body.Held, body.Claimed, body.Drained
 				} else {
 					reads.held, _ = r.entries.readHeld(replyID, inbox)
+					if err := ctx.Err(); err != nil {
+						return SessionView{}, refreshInputs{}, nil, false, err
+					}
 					reads.claimed, _ = r.entries.readClaimed(inbox)
+					if err := ctx.Err(); err != nil {
+						return SessionView{}, refreshInputs{}, nil, false, err
+					}
 					reads.drained, _ = r.entries.readDrained(replyID, inbox)
 				}
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return SessionView{}, refreshInputs{}, nil, false, err
 		}
 		in.Ring, in.Held, in.Claimed, in.Drained = reads.ring, reads.held, reads.claimed, reads.drained
 		var through int64
@@ -493,6 +562,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		inputs.watch = append(inputs.watch, in.AttachDir)
 		inputs.contacts = len(page.Contacts) > 0
 	}
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	// After the ring read: a lazily pinned ring seeds its accumulator on load.
 	var injectedPromptBytes int
 	if hasRecordHost {
@@ -504,7 +576,13 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if r.coldID == replyID {
 		in.Session.Agent = false
 	}
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	view := buildSessionView(in)
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	if r.coldID == replyID {
 		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
 		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
@@ -513,6 +591,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
 	r.planUsage.projectHUDUsage(view.Tree.HUD.Roots, r.clock().UnixMilli())
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	if r.tiers != nil {
 		now := r.clock()
 		if len(view.Tree.HUD.Roots) > 0 {
@@ -528,8 +609,11 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			r.tiers.get(s.Registration.Project, r.tierOptions, now)
 		}
 	}
-	r.timing.End("conv", started, "")
-	metaStart := r.timing.Start()
+	r.timing.End(span, started, "")
+	span, started = "meta", r.timing.Start()
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	for id := range looked {
 		if id != replyID {
 			inputs.ids = append(inputs.ids, id)
@@ -541,7 +625,9 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	inputs.watch = slices.Compact(inputs.watch)
 	slices.Sort(inputs.pids)
 	inputs.pids = slices.Compact(inputs.pids)
-	r.timing.End("meta", metaStart, "")
+	if err := ctx.Err(); err != nil {
+		return SessionView{}, refreshInputs{}, nil, false, err
+	}
 	return view, inputs, reads, true, nil
 }
 
@@ -556,7 +642,11 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 // stamp (mailStamp). ok is false when the page shows contacts the source
 // cannot re-read.
 func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool) {
-	if r.index == nil {
+	return r.sessionStampContext(context.Background(), replyID, in)
+}
+
+func (r pageReader) sessionStampContext(ctx context.Context, replyID string, in refreshInputs) (string, bool) {
+	if r.index == nil || ctx.Err() != nil {
 		return "", false
 	}
 	now := r.clock()
@@ -591,8 +681,14 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 			io.WriteString(h, "cmp\x01")
 		}
 	}
+	if ctx.Err() != nil {
+		return "", false
+	}
 	io.WriteString(h, r.boardAgentStamp(replyID, in.boardAgents))
 	for _, id := range in.ids {
+		if ctx.Err() != nil {
+			return "", false
+		}
 		s, ok := r.index.Session(id)
 		if r.tiers != nil && ok {
 			r.tiers.get(s.Registration.Project, r.tierOptions, now)
@@ -601,14 +697,23 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 		fmt.Fprintf(h, "%s\x00%t\x00%d\x00%t\x00%t\x00%s\x01", id, ok, s.Rev, ok && s.Registration.Live(now), ok && present, evidence)
 	}
 	for _, pid := range in.pids {
+		if ctx.Err() != nil {
+			return "", false
+		}
 		fmt.Fprintf(h, "pid\x00%d\x00%t\x01", pid, processAlive(pid))
 	}
-	stampWatchedSince(h, in.watch, r.foreign.filesSince())
+	if ctx.Err() != nil {
+		return "", false
+	}
+	stampWatchedSince(ctx, h, in.watch, r.foreign.filesSince())
+	if ctx.Err() != nil {
+		return "", false
+	}
 	key := replyID
 	if in.contacts {
 		key += "\x00contacts"
 	}
-	mail, contacts, ok := r.foreign.mailStamp(key, func() (string, []Contact, bool) { return r.mailStamp(replyID, in.contacts) })
+	mail, contacts, ok := r.foreign.mailStamp(key, func() (string, []Contact, bool) { return r.mailStamp(ctx, replyID, in.contacts) })
 	if !ok {
 		return "", false
 	}
@@ -616,6 +721,9 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	// A contact's lapse follows the clock and its process, so it is folded
 	// every tick; a recovery needs a store read, at the next mailbox look.
 	for _, c := range contacts {
+		if ctx.Err() != nil {
+			return "", false
+		}
 		fmt.Fprintf(h, "live\x00%t\x01", c.liveAt(now))
 	}
 	return sumHex(h), true
@@ -626,7 +734,7 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 // when the page shows contacts, the contacts as re-read now, which it also
 // returns. ok is false when the page shows contacts the source cannot
 // re-read.
-func (r pageReader) mailStamp(replyID string, contacts bool) (string, []Contact, bool) {
+func (r pageReader) mailStamp(ctx context.Context, replyID string, contacts bool) (string, []Contact, bool) {
 	var b strings.Builder
 	var list []Contact
 	if src, ok := r.source.(MailPrintSource); ok {
@@ -635,6 +743,9 @@ func (r pageReader) mailStamp(replyID string, contacts bool) (string, []Contact,
 				fmt.Fprintf(&b, "mail\x00%s\x01", print)
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		return "", nil, false
 	}
 	if contacts {
 		src, ok := r.source.(ContactSource)
