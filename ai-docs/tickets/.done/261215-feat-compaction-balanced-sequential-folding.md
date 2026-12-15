@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 04fd31a1b098bed3
 sage-review-completeness-reviewed: 04fd31a1b098bed3
+completed: 2026-12-15
 ---
 
 # Introduce Small-Only Balanced Sequential Folding Compaction Windows
