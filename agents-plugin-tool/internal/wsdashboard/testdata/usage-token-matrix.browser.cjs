@@ -206,18 +206,24 @@ async function captureReference(browser, mode, width, out) {
     await assertFitsViewport(pop);
 
     assert.equal(await page.locator('.usage-toggle').evaluate(node => !!node.closest('#shell-bottom')), true, 'geometry suite exercises the production bottom-bar anchor');
-    // Frame geometry is invariant across every tab, including viewport clamps.
+    // Frame size and y stay invariant; x follows the live bottom-bar anchor.
     for (const [width, height] of [[1440, 900], [1120, 800], [720, 800], [420, 800], [1280, 560]]) {
       await page.setViewportSize({ width, height });
       let reference;
       for (const mode of modes) {
         await select(mode);
-        const box = await pop.boundingBox();
+        // Bottom-bar siblings can move the toggle between modes. Sample both
+        // rectangles together so stale placement still fails against the live anchor.
+        const { box, toggle } = await pop.evaluate(node => ({
+          box: node.getBoundingClientRect().toJSON(),
+          toggle: node.ownerDocument.querySelector('.usage-toggle').getBoundingClientRect().toJSON(),
+        }));
+        const expectedX = Math.max(8, Math.min(toggle.right - box.width, width - box.width - 8));
+        assert.ok(Math.abs(box.x - expectedX) <= 1, mode + '/' + width + '/x: ' + JSON.stringify({ box, toggle, expectedX }));
         assert.ok(Math.abs(box.width - Math.min(1000, width - 16)) <= 1);
         assert.ok(Math.abs(box.height - Math.min(620, height - 84)) <= 1);
-        if (reference) for (const key of ['width', 'height', 'x', 'y']) {
+        if (reference) for (const key of ['width', 'height', 'y']) {
           if (Math.abs(box[key] - reference[key]) <= 1) continue;
-          const toggle = await page.locator('.usage-toggle').boundingBox();
           assert.fail(mode + '/' + width + '/' + key + ': ' + JSON.stringify({ box, reference, toggle }));
         }
         reference = box;
