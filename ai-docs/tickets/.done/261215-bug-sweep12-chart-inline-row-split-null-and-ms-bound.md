@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 268b2aab9c5748c3
 sage-review-completeness-reviewed: 268b2aab9c5748c3
+completed: 2026-12-15
 ---
 
 # Sweep 12 R5: Chart Inline-Row Double Counting, `split(..., null)` Limit Coercion, and Fractional Time-Sequence Bounds
