@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 947146e883af2e76
 sage-review-completeness-reviewed: 947146e883af2e76
+completed: 2026-12-15
 ---
 # Fix WebGL2 Scenery Worker Fallback, Quiescence, and Quarantine Recovery Regressions (Sweep 16)
 
