@@ -518,6 +518,9 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
+    "261216-feat-pirpc-openrouter-model-catalog-refresh": {
+      "registered_at": "2026-12-15T15:36:54Z"
+    },
     "261216-feat-unified-model-selector-and-overlay-expansion": {
       "registered_at": "2026-12-15T15:36:41Z"
     }
