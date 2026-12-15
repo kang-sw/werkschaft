@@ -36,7 +36,7 @@ func startSlotRunAt(t *testing.T, dir string, opts AcquireOptions, start <-chan 
 			r.blocked.Add(1)
 		}
 	}})
-	ctx, cancel := context.WithCancel(testContext(t))
+	ctx, cancel := wstestutil.WaitContext(t)
 	go func() {
 		if start != nil {
 			select {
@@ -274,7 +274,11 @@ func publishLegacy(t *testing.T, l *Lock, s *supervisor, ticket uint64, phase st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(l.dir, e.filename()), data, 0600); err != nil {
+	staged := filepath.Join(l.dir, ".tmp", e.filename())
+	if err = os.WriteFile(staged, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(staged, filepath.Join(l.dir, e.filename())); err != nil {
 		t.Fatal(err)
 	}
 	return e

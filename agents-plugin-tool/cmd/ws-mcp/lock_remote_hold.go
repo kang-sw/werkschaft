@@ -106,7 +106,7 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 	code := runLockControllerCore(ctx, lockControllerOptions{
 		DisableLaneFallback: !wslockremote.HasFeature(start.Features, wslockremote.FeatureLaneFallback),
 		Workspace:           remoteWorkspaceIdentity(start),
-		Lane:                start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive,
+		Lane:                start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Owner: start.Owner, Exclusive: start.Exclusive,
 		LockRoot: root, ProfileFile: profile, Stdout: io.Discard, Stderr: diagnostic,
 	}, nil, hooks)
 	if failed || r.hasProtocolFailure() {
