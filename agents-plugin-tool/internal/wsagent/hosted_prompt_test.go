@@ -14,9 +14,15 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-const wantHostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
+const wantMailboxCodeModeHint = "In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
 
-const wantHostedReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Continue a hosted child with ws `mailbox.send`. In Code Mode, call mailbox.send through ws/do using ws.mailbox_send({...}); it is not a direct mcp__ws__mailbox_send tool."
+const wantChildSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`."
+
+const wantChildReadOnlySpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Continue a hosted child with ws `mailbox.send`."
+
+const wantHostedSpawnSteer = wantChildSpawnSteer + " " + wantMailboxCodeModeHint
+
+const wantHostedReadOnlySpawnSteer = wantChildReadOnlySpawnSteer + " " + wantMailboxCodeModeHint
 
 // TestSubagentSteerFollowsPolicyAndCatalog: the native-subagent line goes
 // to a session under the removal policy (a lead, an agent.spawn worker)
@@ -311,7 +317,7 @@ func TestAgentChildPromptCarriesTheSteer(t *testing.T) {
 	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. " +
 		"This key is bound to worktree `" + h.record(a).Root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
 		"Your direct parent's mailbox address is `id:" + leadParent.ReplyID + "`. Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work. " +
-		"Never use the native `Agent` tool. " + wantHostedReadOnlySpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
+		wantMailboxCodeModeHint + " Never use the native `Agent` tool. " + wantChildReadOnlySpawnSteer + "\n\n" + hostedAsyncWaitGuidance + "\n"
 	scratch := h.runner.scratchBinding(h.record(a))
 	if !h.backend.start(0).ScratchWrites {
 		t.Fatal("fixture must have a scratch write surface")
@@ -319,6 +325,30 @@ func TestAgentChildPromptCarriesTheSteer(t *testing.T) {
 	want += "\nShared session scratchpad `" + scratch.SessionDir() + "` is read-only for you; your writable folder is `" + scratch.ChildDir() + "` via ws/fs.write / ws/fs.edit, created on first write; deleted after 7 days idle.\n"
 	if text != want {
 		t.Fatalf("the child's appended prompt = %q, want %q", text, want)
+	}
+}
+
+func TestComposeInstructionsParentlessReadOnlyKeepsMailboxCodeModeSteer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rec := Record{Root: t.TempDir(), WSKey: "parentless-ro"}
+	path, err := composeInstructions(dir, rec, Profile{WSTools: AgentWSTools}, PermissionReadOnly, "Probe.", "", hostedSpawnSteer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, wantHostedReadOnlySpawnSteer) {
+		t.Fatalf("parentless read-only instructions missing %q:\n%s", wantHostedReadOnlySpawnSteer, text)
+	}
+	if strings.Contains(text, "Use ws `agent.spawn`") {
+		t.Fatalf("parentless read-only instructions unexpectedly kept agent.spawn steer:\n%s", text)
+	}
+	if got := strings.Count(text, wantMailboxCodeModeHint); got != 1 {
+		t.Fatalf("parentless read-only instructions Code Mode hint count = %d, want 1:\n%s", got, text)
 	}
 }
 

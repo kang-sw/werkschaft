@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 4adaee87c9c0001f
 sage-review-design-reviewed: 4adaee87c9c0001f
+completed: 2026-12-15
 ---
 
 # Unify Code Mode `ws.mailbox_send` hint in worker hosted-session instructions
@@ -90,3 +91,13 @@ Fixing the instruction cleanly and updating the exact-match and constant-based c
    - `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
    - `go test -race -count=1 ./internal/wsagent/...` and targeted `go test -race -count=1 -run TestHostedWorkerPlaybookPrompt ./internal/mcp/...` (using `ws/exec.locked` for full-package `-race`).
    - Independent `code-review-lite`.
+
+### Result (5f601bc088) - 2026-12-15
+
+Hosted children with `mailbox.send` now get one Code Mode hint immediately after the parent-report instructions, including workers that cannot delegate. The continuation sentence still requires both delegation and mailbox access. Children without mailbox access get neither guidance block. Lead prompts remain byte-identical.
+
+- Extracted the sentence in `internal/wsagent/hosted_prompt.go:98–100` so both prompt locations share one literal. This adds one file to the six planned paths. The worker composer removes the full mailbox guidance for disabled mailboxes before handling child-only deduplication.
+- T0 remains unchanged. Each launch generates the prompt from that binary's instructions (`internal/wsagent/runner_process.go:442–462`, `runner_instructions.go:63–88`). No persistent schema, tool access, reporting protocol or playbook resource changed.
+- Exact worker prompts, parentless read-only guidance, permission variants and all 16 hosted backend/scenario combinations passed. `gofmt -l`, `git diff --check`, native and Windows `go vet ./...`, `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...` and `go test -race -count=1 -run TestHostedWorkerPlaybookPrompt ./internal/mcp/...` passed. The MCP toolgen subpackage had no matching tests.
+- The initial full worker race run timed out during Git fixture setup after a Git deadline and a subprocess segmentation fault. It logged 33 compaction fixture warning lines and no data race. All five affected tests passed twice in isolation. After an owner-requested pause, `go test -race -count=1 -parallel 2 -timeout 25m ./internal/wsagent/...` passed in 430.332s. Successful checks emitted zero warnings.
+- Independent `code-review-lite:medium` and `code-review-performance:medium` found no issues in `a3adf2a114..5f601bc088`. The merge preview against `develop` at `44023a4f18e4` was clean.
