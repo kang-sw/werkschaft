@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestEnsureDesktopStartGuardsTheObservedPredecessor(t *testing.T) {
@@ -149,8 +151,6 @@ func TestDesktopGatedSuccessorChild(t *testing.T) {
 }
 
 func TestEnsureElectronPreflightAndFreshHealth(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	noColdStart := func([]string) error { return errors.New("unexpected cold start") }
 	t.Run("strict preflight failure leaves old serving", func(t *testing.T) {
 		dir := t.TempDir()
@@ -171,7 +171,14 @@ func TestEnsureElectronPreflightAndFreshHealth(t *testing.T) {
 		old := startTestDaemon(t, dir, "0.48.0")
 		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 		defer sp.closeAll()
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		wait := time.Until(wstestutil.WaitDeadline(t))
+		sp.lockWait = wait
+		logBuf := &bytes.Buffer{}
 		opts := ensureOpts(dir, "0.48.0", noColdStart)
+		opts.StartWait = wait
+		opts.Log = logBuf
 		opts.PrepareSuccessor = func(args []string) (func(bool) error, error) {
 			if _, err := Health(ctx, testClient(), old.Endpoint()); err != nil {
 				t.Fatalf("predecessor stopped before successor readiness: %v", err)
@@ -184,9 +191,9 @@ func TestEnsureElectronPreflightAndFreshHealth(t *testing.T) {
 			}, nil
 		}
 		opts.Replace, opts.SpawnBeforeShutdown = true, true
-		outcome, err := Ensure(context.Background(), opts)
+		outcome, err := Ensure(ctx, opts)
 		if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 1 {
-			t.Fatalf("Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+			t.Fatalf("Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 		}
 		waitDone(t, old)
 	})
@@ -224,7 +231,14 @@ func TestEnsureElectronPreflightAndFreshHealth(t *testing.T) {
 		old := startTestDaemon(t, dir, "0.49.3")
 		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.50.1"}}
 		defer sp.closeAll()
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		wait := time.Until(wstestutil.WaitDeadline(t))
+		sp.lockWait = wait
+		logBuf := &bytes.Buffer{}
 		opts := ensureOpts(dir, "0.50.1", noColdStart)
+		opts.StartWait = wait
+		opts.Log = logBuf
 		opts.PrepareSuccessor = func(args []string) (func(bool) error, error) {
 			return func(allow bool) error {
 				if allow {
@@ -234,9 +248,9 @@ func TestEnsureElectronPreflightAndFreshHealth(t *testing.T) {
 			}, nil
 		}
 		opts.SpawnBeforeShutdown, opts.PreserveRunningLAN = true, true
-		outcome, err := Ensure(context.Background(), opts)
+		outcome, err := Ensure(ctx, opts)
 		if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 1 {
-			t.Fatalf("Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+			t.Fatalf("Ensure = %s, %v, %d spawns (%s)", outcome, err, len(sp.calls), ensureFailureDetails(sp, logBuf))
 		}
 		waitDone(t, old)
 	})

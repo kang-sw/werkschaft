@@ -148,7 +148,7 @@ func TestSessionRecordCacheReadMetadataRace(t *testing.T) {
 				if err := store.writeFileAtomic(p, []byte(`{"root":"new"}`)); err != nil {
 					t.Fatal(err)
 				}
-				old := now.Add(-time.Minute)
+				old := now.Add(-2 * time.Minute)
 				if err := os.Chtimes(p, old, old); err != nil {
 					t.Fatal(err)
 				}
