@@ -96,34 +96,10 @@ func chartSnapshotJSON(env Env, src, dataSrc *string, body string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	rows := 0
-	chartSnapshotWalk(spec, "", func(obj map[string]any, key string) {
-		if err != nil {
-			return
-		}
-		if key == "data" {
-			if _, exists := obj["url"]; exists {
-				err = fmt.Errorf("external data.url is not allowed")
-			}
-			rows += chartSnapshotRows(obj["values"])
-		}
-		if key == "datasets" {
-			for _, entry := range obj {
-				if dataset, ok := entry.(map[string]any); ok {
-					if _, exists := dataset["url"]; exists {
-						err = fmt.Errorf("external datasets URLs are not allowed")
-					}
-				}
-				rows += chartSnapshotRows(entry)
-			}
-		}
-		if key == "mark" && obj["type"] == "image" {
-			err = fmt.Errorf("image marks are not allowed")
-		}
-		if mark, ok := obj["mark"].(string); ok && mark == "image" {
-			err = fmt.Errorf("image marks are not allowed")
-		}
-	})
+	if err := chartSnapshotValidateSpec(spec, "", true); err != nil {
+		return "", err
+	}
+	rows, err := chartSnapshotSourceCount(spec)
 	if err != nil {
 		return "", err
 	}
@@ -179,6 +155,52 @@ func chartSnapshotObject(body string) (map[string]any, error) {
 		return nil, fmt.Errorf("chart specification must be a JSON object")
 	}
 	return obj, nil
+}
+
+// Payload boundaries are checked before descent, including through arrays.
+// Only root datasets declares payloads; nested datasets remains spec metadata.
+func chartSnapshotValidateSpec(value any, key string, root bool) error {
+	switch node := value.(type) {
+	case []any:
+		for _, item := range node {
+			if err := chartSnapshotValidateSpec(item, key, false); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		if key == "data" {
+			if _, exists := node["url"]; exists {
+				return fmt.Errorf("external data.url is not allowed")
+			}
+		}
+		if key == "mark" && node["type"] == "image" {
+			return fmt.Errorf("image marks are not allowed")
+		}
+		if mark, ok := node["mark"].(string); ok && mark == "image" {
+			return fmt.Errorf("image marks are not allowed")
+		}
+		for childKey, child := range node {
+			if key == "data" && childKey == "values" {
+				continue
+			}
+			if root && childKey == "datasets" {
+				if datasets, ok := child.(map[string]any); ok {
+					for _, entry := range datasets {
+						if obj, ok := entry.(map[string]any); ok {
+							if _, exists := obj["url"]; exists {
+								return fmt.Errorf("external datasets URLs are not allowed")
+							}
+						}
+					}
+				}
+				continue
+			}
+			if err := chartSnapshotValidateSpec(child, childKey, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Arrays inherit their containing key, matching chart.ts walkSpec.
