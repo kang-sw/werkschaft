@@ -477,7 +477,7 @@
           if (settledStream && replyEntry === settledEntry &&
               settledStream.segments.has(row.getAttribute?.("data-reply-seg"))) return;
         }
-        if (fresh && row.matches?.("summary.au-row, .au-do-head")) turnToolRows++;
+        if (fresh && (call != null || row.matches?.("summary.au-row, .au-do-head"))) turnToolRows++;
         if (!play) return;
         var kind = data || (call != null ? "tool" : row.matches?.(".wbupdate") ? "wb" : row.matches?.(".user") ? "user" :
           row.matches?.(".fromlead") ? "lead" : row.matches?.(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :

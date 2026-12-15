@@ -48,10 +48,10 @@ function events(listeners) {
 }
 
 function makeFakeElement(tag, opts = {}) {
-  const attrs = Object.assign({}, opts.attrs || {});
+  const attrs = { ...opts.attrs };
   const classes = new Set(opts.classes || []);
   const listeners = Object.create(null);
-  const children = [];
+  const children = [], props = new Map();
   const el = {
     tagName: tag.toUpperCase(),
     id: opts.id || "",
@@ -73,7 +73,11 @@ function makeFakeElement(tag, opts = {}) {
       if (!p) return null;
       return p.children[p.children.indexOf(el) + 1] || null;
     },
-    style: (() => { const props = new Map(); return { setProperty(k, v) { props.set(String(k), String(v)); }, removeProperty(k) { props.delete(String(k)); }, getPropertyValue(k) { return props.has(String(k)) ? props.get(String(k)) : ""; } }; })(),
+    style: {
+      setProperty(k, v) { props.set(String(k), String(v)); },
+      removeProperty(k) { props.delete(String(k)); },
+      getPropertyValue(k) { return props.get(String(k)) ?? ""; }
+    },
     get isConnected() { for (let n = el; n; n = n.parentNode) if (n._connRoot) return true; return false; },
     _rect: opts.rect || { left: 0, top: 0, width: 100, height: 24, right: 100, bottom: 24 },
     _ctxLog: { clears: 0, fills: 0, strokes: 0, arcs: [], texts: [] },
@@ -84,8 +88,8 @@ function makeFakeElement(tag, opts = {}) {
       toggle(c, on) { if (on === undefined) on = !classes.has(c); if (on) classes.add(c); else classes.delete(c); return on; }
     },
     setAttribute(k, v) { attrs[k] = String(v); },
-    getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
-    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k); },
+    getAttribute(k) { return Object.hasOwn(attrs, k) ? attrs[k] : null; },
+    hasAttribute(k) { return Object.hasOwn(attrs, k); },
     removeAttribute(k) { delete attrs[k]; },
     appendChild(child) {
       if (child.parentNode) child.parentNode.removeChild(child);
@@ -132,13 +136,10 @@ function makeFakeElement(tag, opts = {}) {
     closest(sel) {
       if (sel === "[data-motion-mute]" && attrs["data-motion-mute"]) return el;
       if (sel === ".au-do-child" && classes.has("au-do-child")) return el;
-      if (sel === ".au-do-child[data-do-id]" && classes.has("au-do-child") && Object.prototype.hasOwnProperty.call(attrs, "data-do-id")) return el;
+      if (sel === ".au-do-child[data-do-id]" && classes.has("au-do-child") && Object.hasOwn(attrs, "data-do-id")) return el;
       return el.parentNode && el.parentNode.closest ? el.parentNode.closest(sel) : null;
     },
-    querySelector(sel) {
-      const all = el.querySelectorAll(sel);
-      return all[0] || null;
-    },
+    querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
     querySelectorAll(sel) {
       const res = [];
       function matches(node) {
@@ -636,15 +637,21 @@ test("counter deltas never chase or mutate historical [data-conv-turn] .turn-tok
   assert.equal("targetX" in st, false);
 });
 
-test("counter deltas do not duplicate-fire once per-call rows were observed this turn", t => {
+for (const minimal of [false, true]) test(`per-call rows suppress success pulses, minimal=${minimal}`, t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", turn: "c1" });
+  const turn = { phase: "tool", tool: "ws/exec.shell", turn: "c1" };
+  h.setLiveDOM(turn);
   h.stepRaf(3, 16);
-  h.addToolRow("call-c1");
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c1" });
+  if (minimal) {
+    const row = makeFakeElement("summary", { classes: ["au-row"], attrs: { "data-call": "c1" } });
+    delete row.matches;
+    h.engine.syncEntries([h.entriesEl.appendChild(row)], true);
+  } else h.addToolRow("call-c1");
+  assert.equal(h.engine.getState().arrivals.length, 1);
+  h.setLiveDOM({ ...turn, done: 1 });
   assert.equal(h.engine.getState().impacts, 0, "ok delta covered by the arrival");
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, turn: "c1" });
+  h.setLiveDOM({ ...turn, done: 1, failed: 1 });
   assert.equal(h.engine.getState().impacts, 1);
 
   h.stepRaf(60, 16);
@@ -1507,9 +1514,9 @@ function streamProbe(t, weak = true) {
   function final(entry, segment = "0") {
     return lead({ "data-entry": entry, "data-reply-seg": segment, "data-reply-h": "AB" });
   }
-  function sync(rows, expected, fresh = true) {
+  function sync(rows, expected, fresh = true, tools = 0) {
     h.engine.syncEntries(rows, fresh);
-    assert.equal(messages("arrival").length, expected.length, "worker arrivals");
+    assert.equal(messages("arrival").length, expected.length + tools, "worker arrivals");
     assert.equal(animated.length, expected.length, "row reveals");
     expected.forEach((row, i) => assert.equal(animated[i], row, "revealed row " + i));
   }
@@ -1802,14 +1809,16 @@ for (const weak of [true, false]) {
     const one = track(convlive.querySelectorAll(".fromlead")[1]);
     const expected = [zero, held, one];
     sync([convlive], expected);
-    sync([minimalTool("509")], expected); // matches everything, still a tool
+    sync([minimalTool("509")], expected);
+    sync([track(minimalTool("new"))], expected, true, 1);
+    assert.equal(messages("arrival").at(-1).kind, "tool");
     const children = [0, 1].map(i => `<div class="msg fromlead" data-reply-seg="${i}" data-reply-h="AB"></div>`);
     const [batch] = parse('<div data-entry="r80">' + children.join("") + '</div>');
     batch.children.forEach(track);
-    sync([batch], expected);
+    sync([batch], expected, true, 1);
     assert.ok(history("entry:r80:0").has("entry:r80:1"));
     const next = final("r81");
-    sync([next], [...expected, next]);
+    sync([next], [...expected, next], true, 1);
   });
 }
 
