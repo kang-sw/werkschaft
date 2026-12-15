@@ -120,33 +120,44 @@ func TestHostedLeadSpawnRowsSurviveDaemonReplacement(t *testing.T) {
 	if snap := h.snapshot(lead.ID); snap.ReplyID != lead.ID || snap.Adapter != BackendClaude {
 		t.Fatalf("wrong authoritative snapshot: %+v", snap)
 	}
+	beforeInputs := len(h.userInputs(childHolder))
 	h.holders.out(leafHolder, recoveryWorkerReply("leaf done")...)
 	ctx, _ := wstestutil.WaitContext(t)
 	if res, err := h.runner.Wait(ctx, leaf.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "leaf done" {
 		t.Fatalf("leaf wait = %+v, err=%v", res, err)
 	}
-	wstestutil.Wait(t, "leaf mail queued on child", func() (bool, string) {
+	wstestutil.Wait(t, "leaf mail steers running child", func() (bool, string) {
 		mails := got.forRecipient(child.ID)
-		rec := h.record(child.ID)
-		return len(mails) == 1 && len(rec.Mail) == 1, fmt.Sprintf("mails=%d recMail=%d", len(mails), len(rec.Mail))
+		inputs := h.userInputs(childHolder)
+		return len(mails) == 1 && len(inputs) == beforeInputs+1,
+			fmt.Sprintf("mails=%d inputs=%q", len(mails), inputs)
 	})
+	// The stdin write precedes publication; join the loop step before checking
+	// its single live row and the absence of a pending journal or completion.
+	h.quiesce(child.ID)
+	if inputs := h.userInputs(childHolder); len(inputs) != beforeInputs+1 || !strings.Contains(inputs[beforeInputs], "leaf done") {
+		t.Fatalf("leaf steer inputs = %q", inputs)
+	}
+	mailRows := 0
+	for _, row := range h.ring(child.ID) {
+		if row.Kind == wslive.RingWake && row.Cause == "mail" && row.Source == "mailbox" && strings.Contains(row.Text, "leaf done") {
+			mailRows++
+		}
+	}
+	if mailRows != 1 {
+		t.Fatalf("leaf steer rows = %d, want 1", mailRows)
+	}
+	if rec := h.record(child.ID); len(rec.Mail) != 0 || len(rec.Steered) != 0 || !rec.TurnOpen {
+		t.Fatalf("child initial turn after steer = %+v", rec)
+	}
 	if rep := got.forRecipient(child.ID)[0]; rep.recipient != child.ID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+leaf.ID || rep.env.Content != "leaf done" {
 		t.Fatalf("leaf child mail = %+v", rep)
 	}
 	waitRows(wslive.StatusRunning, wslive.StatusDone)
-	// Finish child's initial turn so it claims leaf's mail into turn 2 (holding
-	// lead auto-mail while rec.Mail is non-empty) before the holder fails.
-	beforeInputs := len(h.holders.inputs(childHolder, "user"))
-	h.holders.out(childHolder, recoveryWorkerReply("child reading")...)
-	wstestutil.Wait(t, "child consumes leaf mail", func() (bool, string) {
-		inputs := len(h.holders.inputs(childHolder, "user"))
-		rec := h.record(child.ID)
-		return inputs > beforeInputs && len(rec.Mail) == 0 && rec.TurnOpen,
-			fmt.Sprintf("inputs=%d/%d recMail=%d turnOpen=%v", inputs, beforeInputs, len(rec.Mail), rec.TurnOpen)
-	})
 	if leads := got.lead(); len(leads) != 0 {
-		t.Fatalf("child mailed lead while mail queued: %+v", leads)
+		t.Fatalf("child mailed lead during initial turn: %+v", leads)
 	}
+	// Fail the holder while the initial turn is still running after its steer.
 	h.holders.exit(childHolder, 1)
 	waitRows(wslive.StatusFailed, wslive.StatusDone)
 	// A settled failure is durable; losing lastErr on replacement must not
