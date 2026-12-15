@@ -489,17 +489,7 @@
       "registered_at": "2026-12-15T13:15:32Z"
     },
     "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
-      "registered_at": "2026-12-15T08:07:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T19:37:30Z",
-        "impl": {
-          "branch": "impl/develop/polka-carol-haste"
-        }
-      }
+      "registered_at": "2026-12-15T08:07:30Z"
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
