@@ -298,9 +298,10 @@ func (c *phaseDeadlineContext) Err() error {
 	frame, _ := runtime.CallersFrames(pcs[:]).Next()
 	if frame.Function == c.phase {
 		c.checks++
-		// Entry, i=0, i=stride, then i=2*stride. With three strides
-		// of input, this expires strictly inside the loop.
-		if c.checks == 4 {
+		// Entry, i=0, i=stride, i=2*stride, then i=3*stride. With four
+		// strides of input, five checks expire strictly inside the loop
+		// and exceed entry + i=0 + the two post-loop checks in assemble.
+		if c.checks == 5 {
 			c.expired = true
 			return context.DeadlineExceeded
 		}
@@ -315,7 +316,7 @@ func TestPostLoadQueryPeriodicDeadline(t *testing.T) {
 	scanTimeout = 0
 	t.Cleanup(func() { scanTimeout = previous })
 
-	commits := make([]Commit, 3*ctxCheckStride+1)
+	commits := make([]Commit, 4*ctxCheckStride+1)
 	for i := range commits {
 		commits[i] = Commit{
 			Hash: fmt.Sprintf("%040x", i+1), Date: "2026-01-01",
@@ -325,8 +326,7 @@ func TestPostLoadQueryPeriodicDeadline(t *testing.T) {
 	for _, phase := range []string{"buildRecords", "assemble"} {
 		t.Run(phase, func(t *testing.T) {
 			root := t.TempDir()
-			acquisitions := 0
-			source := postLoadCancelingSource{commits: commits, cancel: func() { acquisitions++ }}
+			source := &fakeCommitSource{set: CommitSet{Commits: commits}}
 			opts := Options{CommitSource: source, Query: "signal", Order: "relevance"}
 			base, cancel := wstestutil.WaitContext(t)
 			defer cancel()
@@ -356,10 +356,10 @@ func TestPostLoadQueryPeriodicDeadline(t *testing.T) {
 			}
 			ctx := &phaseDeadlineContext{Context: base, phase: "github.com/kang-sw/devenv/internal/wsrationale." + phase}
 			got, err := Query(ctx, &blockingMockRunner{}, root, opts)
-			if acquisitions != 2 {
-				t.Fatalf("successful acquisitions = %d, want control + injected query", acquisitions)
+			if len(source.queries) != 2 {
+				t.Fatalf("CommitSource queries = %d, want control + injected query", len(source.queries))
 			}
-			if !ctx.expired || ctx.checks != 4 {
+			if !ctx.expired || ctx.checks != 5 {
 				t.Fatalf("%s checkpoints=%d expired=%v; periodic check did not fire", phase, ctx.checks, ctx.expired)
 			}
 			if !errors.Is(err, context.DeadlineExceeded) {
