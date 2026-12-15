@@ -726,7 +726,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T11:10:05Z"
+        "touched_at": "2026-12-15T11:11:37Z",
+        "impl": {
+          "branch": "impl/develop/crumb-ninja-doze"
+        }
       }
     },
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
