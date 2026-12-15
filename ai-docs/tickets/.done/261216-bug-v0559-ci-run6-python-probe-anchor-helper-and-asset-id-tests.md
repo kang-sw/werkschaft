@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f7521b82e0290e04
 sage-review-completeness-reviewed: f7521b82e0290e04
+completed: 2026-12-16
 ---
 
 # Fix v0.55.9 CI Run 6 Windows Python probe fixture budget, wslock helper deadlock, and dashboard asset-ID test runtime
