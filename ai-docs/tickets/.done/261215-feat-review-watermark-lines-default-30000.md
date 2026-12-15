@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d706146a297e4893
 sage-review-completeness-reviewed: d706146a297e4893
+completed: 2026-12-15
 ---
 
 # Raise shipped review.watermark_lines builtin default from 5000 to 30000
@@ -95,3 +96,13 @@ Update every shipped builtin default declaration, onboarding UI fallback, shippe
 - `GOTOOLCHAIN=go1.23.0 go -C agents-plugin-tool test -race ./internal/mcp -run 'ReviewWatermark|ReviewNudge|ReviewMarker|Settings|Manifest|Config'` (plus full affected package test checks required by `testing.md`)
 - `node --test agents-plugin-tool/internal/wsdashboard/testdata/onboarding.test.cjs`
 - `GOTOOLCHAIN=go1.23.0 go -C agents-plugin-tool vet ./...`
+
+### Result (31cae73911) - 2026-12-15
+
+The built-in review watermark now triggers at 30,000 net lines or 10 eligible merges. The shared Go constant supplies the registry and policy fallback. The onboarding fallback, template, resource digest and generated package agree. An added onboarding assertion checks the missing-snapshot case. The MCP fixture derives its seed size from the shared constant. Explicit 5,000-line overrides, the review mode and local configuration remain unchanged (T0).
+
+- Independent code-review-lite and performance reviews cleared `fd5d27756d..31cae73911` without findings.
+- Regenerated the resource manifest and embedded assets. Both generator checks passed and the 96-entry inventory matched byte for byte. Python discovery ran 251 tests with 5 skips and no failures.
+- The frontend build succeeded with one existing size warning for remote-chat.mjs. Frontend verification passed (4,200 passed, 3 skipped), including typechecking and source contracts. All 26 onboarding tests passed.
+- Go 1.23.0 vet, wait and Windows static guards, focused tests, full race tests for wsreview, wsrsrc, wsi18n and wspackage, and the planned MCP race filter passed. The checkpoint test verified silence at 29,999 eligible lines and a nudge at 30,000.
+- The full dashboard race run failed only in `TestDaemonBridgeCompanionPauseEchoAndDeniedMapping` at daemon_bridge_test.go:466 and emitted five invalid-cookie log warnings. In three targeted race runs both watermark route and policy tests passed every time. The companion test failed once. The lead confirmed this unrelated 500 ms expiry flake on a separate branch and assigned it to separate triage. No companion code changed.

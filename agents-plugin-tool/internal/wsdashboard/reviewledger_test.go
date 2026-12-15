@@ -89,8 +89,8 @@ func TestReviewLedgerRouteStates(t *testing.T) {
 		if st.State != wsreview.CheckpointOK || !st.HasLedger || st.Frontier.Head != head || st.Frontier.Verdict != wsreview.VerdictPass || st.Track != "main" || st.Nudge {
 			t.Fatalf("status = %+v, want ok on main at %s", st, head)
 		}
-		if st.MergesThreshold != 10 || st.LinesThreshold != 5000 {
-			t.Errorf("thresholds = %d / %d, want the shipped 10 / 5000", st.MergesThreshold, st.LinesThreshold)
+		if st.MergesThreshold != 10 || st.LinesThreshold != 30000 {
+			t.Errorf("thresholds = %d / %d, want the shipped 10 / 30000", st.MergesThreshold, st.LinesThreshold)
 		}
 		writeReviewLocal(t, f.project, "## Checkpoint Nudge\nlines: 1\n")
 		gitCommit(t, f.project, "more.txt")
