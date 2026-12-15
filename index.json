@@ -538,7 +538,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T18:45:39Z"
+        "touched_at": "2026-12-15T18:46:32Z",
+        "impl": {
+          "branch": "impl/develop/twine-nerd-heave"
+        }
       }
     },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
