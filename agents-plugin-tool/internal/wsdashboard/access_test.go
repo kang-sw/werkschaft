@@ -50,8 +50,8 @@ type viewer struct {
 }
 
 // serve runs one request through the daemon's handler as v and returns the
-// recorder. A stream route returns once its first render is sent, since the
-// request's context is already done.
+// recorder. Only SSE requests start cancelled so streams stop after the first
+// render. Finite routes must be able to wait on shared work like real clients.
 func serve(d *Daemon, v viewer, method, target, body string) *httptest.ResponseRecorder {
 	if v.query != "" {
 		sep := "?"
@@ -80,7 +80,10 @@ func serve(d *Daemon, v viewer, method, target, body string) *httptest.ResponseR
 		req.AddCookie(&http.Cookie{Name: localhostCookieName, Value: value})
 	}
 	ctx, cancel := context.WithCancel(req.Context())
-	cancel()
+	defer cancel()
+	if method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/events") {
+		cancel()
+	}
 	rec := httptest.NewRecorder()
 	d.Handler().ServeHTTP(rec, req.WithContext(ctx))
 	return rec
