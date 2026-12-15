@@ -461,7 +461,14 @@
       "registered_at": "2026-12-14T01:33:34Z"
     },
     "261215-bug-dashboard-mail-wake-batch-ambient-and-relation-matching": {
-      "registered_at": "2026-12-15T05:20:46Z"
+      "registered_at": "2026-12-15T05:20:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T19:19:24Z"
+      }
     },
     "261215-bug-mailbox-recv-empty-json-array": {
       "registered_at": "2026-12-14T22:56:23Z"
