@@ -308,3 +308,40 @@ func TestWhiteboardChartLocalPanelPooledLineage(t *testing.T) {
 	})
 
 }
+
+func TestWhiteboardChartStandalonePooledAttributeChange(t *testing.T) {
+	_, root, base, _ := worktreeListServer(t)
+	s := newTestBoardOwner(t, root, "test")
+	t.Cleanup(s.Close)
+	// Independent, unmarked leads keep panel permissions out of source authorization.
+	lead, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLeadBoard(t, s, lead, chartSourcePanel(`<ws:view><v:chart title="Sales">{"mark":"bar"}</v:chart></ws:view>`))
+	owned := acquireForTest(t, s, 1, lead, base, "impl/test/chart-attribute-owned")
+	sibling := acquireForTest(t, s, 2, peer, base, "impl/test/chart-attribute-sibling")
+	ownedRows := filepath.Join(owned.Path, "rows.json")
+	siblingRows := filepath.Join(sibling.Path, "rows.json")
+	chartSourceWrite(t, ownedRows, `[{"x":"owned-rows","y":9}]`)
+	chartSourceWrite(t, siblingRows, `[{"x":"sibling-rows","y":13}]`)
+	change := func(path string) string {
+		return chartSourcePanel(fmt.Sprintf(`<wb:change><wb:old>title="Sales"</wb:old><wb:new>title="Sales" data-src="%s"</wb:new></wb:change>`, html.EscapeString(filepath.ToSlash(path))))
+	}
+	before := boardTopicTexts(t, s, lead, "charts")
+	chartSourceCall(t, s, lead, change(siblingRows), true)
+	if after := boardTopicTexts(t, s, lead, "charts"); !reflect.DeepEqual(before, after) {
+		t.Fatalf("sibling refusal changed panel: before=%q after=%q", before, after)
+	}
+	chartSourceCall(t, s, lead, change(ownedRows), false)
+	chartSourceAssertSnapshot(t, s, lead, "owned-rows")
+	texts := boardTopicTexts(t, s, lead, "charts")
+	body := html.UnescapeString(texts[len(texts)-1])
+	if !strings.Contains(body, `title="Sales"`) || !strings.Contains(body, `"values":[{"x":"owned-rows","y":9}]`) {
+		t.Fatalf("attribute change lost title or inline rows: %s", body)
+	}
+}
