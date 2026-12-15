@@ -66,7 +66,7 @@ func requireRefusalAcrossGate(t *testing.T, ctx context.Context, src wsrationale
 	write()
 	g.release()
 	wstestutil.WaitSignal(t, "foreground query returned", done)
-	if err != nil || ok || len(set.Commits) != 0 || set.TruncatedAt != 0 {
+	if err != nil || ok || set.Commits != nil || set.TruncatedAt != 0 {
 		t.Fatalf("foreground rows=%d truncatedAt=%d ok=%v err=%v", len(set.Commits), set.TruncatedAt, ok, err)
 	}
 }
@@ -81,22 +81,158 @@ func TestTerminalResetDuringInlineFetch(t *testing.T) {
 			// Two missing OIDs exercise either a streamed flush or only
 			// the final partial flush after git log returns.
 			m := newTestManager(t, "", Options{ChunkSize: chunk, MaxDBBytes: 128 << 10})
-			st, dir := limitStore(t, m, root)
-			g := newGate()
-			r := &hookRunner{before: blockFirst(g)}
-			requireRefusalAcrossGate(t, ctx, m.Source(r), root, wsrationale.CommitQuery{}, g, func() {
-				if err := m.Warm(ctx, &countingRunner{}, root); !errors.Is(err, ErrRepoTooLarge) {
-					t.Fatalf("Warm during foreground git log: %v", err)
-				}
-				if !m.wasReset(dir) || !m.oversized(dir) {
-					t.Fatal("Warm returned before publishing terminal cleanup")
-				}
-				limitEmpty(t, st, m.opts.MaxDBBytes)
-			})
-			if oids := fedOIDs(r.logStdins()); len(oids) != 2 {
-				t.Fatalf("foreground git log received %v, want both OIDs", oids)
+			dir := cloneDir(t, m.opts.State.CacheHome, root)
+			h, err := m.acquire(ctx, dir)
+			if err != nil {
+				t.Fatal(err)
 			}
-			limitEmpty(t, st, m.opts.MaxDBBytes)
+			t.Cleanup(func() { m.release(h) })
+
+			// Pin the open handle before installing Now so neither caller
+			// consults the negative-cache clock under m.mu. Pause only the
+			// second reset, at its first lease renewal inside the gate.
+			reset := newGate()
+			clock := newFakeClock()
+			m.opts.Now = func() time.Time {
+				m.mu.Lock()
+				resetting := h.resetDrain != nil
+				m.mu.Unlock()
+				if resetting && m.wasReset(dir) {
+					_ = reset.wait(ctx)
+				}
+				return clock.Now()
+			}
+			inline := func(whileFetching func()) {
+				t.Helper()
+				g := newGate()
+				r := &hookRunner{before: blockFirst(g)}
+				requireRefusalAcrossGate(t, ctx, m.Source(r), root, wsrationale.CommitQuery{}, g, whileFetching)
+				if oids := fedOIDs(r.logStdins()); len(oids) != 2 {
+					t.Fatalf("foreground git log received %v, want both OIDs", oids)
+				}
+			}
+
+			// Both queries have already observed a cold cache. Release the
+			// inner one during reset and the outer one after publication.
+			inline(func() {
+				var warmErr error
+				done := make(chan struct{})
+				inline(func() {
+					go func() {
+						defer close(done)
+						warmErr = m.Warm(ctx, nil, root)
+					}()
+					t.Cleanup(func() {
+						reset.release()
+						wstestutil.WaitSignal(t, "join Warm", done)
+					})
+					wstestutil.WaitSignal(t, "terminal reset before renewal", reset.entered)
+					// Duplicate writes would otherwise be ignored and the
+					// page limit alone could produce the same refusal.
+					if _, err := h.st.db.ExecContext(ctx, `CREATE TRIGGER reject_insert BEFORE INSERT ON commits
+						BEGIN SELECT RAISE(ABORT, 'insert during terminal reset'); END`); err != nil {
+						t.Fatal(err)
+					}
+				})
+				if ctx.Err() != nil || m.oversized(dir) {
+					t.Fatalf("foreground missed reset gate: ctx=%v oversized=%v", ctx.Err(), m.oversized(dir))
+				}
+				reset.release()
+				wstestutil.WaitSignal(t, "terminal reset published", done)
+				if !errors.Is(warmErr, ErrRepoTooLarge) || !m.wasReset(dir) || !m.oversized(dir) {
+					t.Fatalf("Warm=%v reset=%v oversized=%v", warmErr, m.wasReset(dir), m.oversized(dir))
+				}
+				limitEmpty(t, h.st, m.opts.MaxDBBytes)
+			})
+			limitEmpty(t, h.st, m.opts.MaxDBBytes)
+		})
+	}
+}
+
+func TestTerminalResetCallerCancellation(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := makeRepo(t, 1)
+	m := newTestManager(t, "", Options{ChunkSize: 3})
+	h, err := m.acquire(ctx, cloneDir(t, m.opts.State.CacheHome, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.release(h)
+	reset := newGate()
+	done := make(chan struct{})
+	var resetErr error
+	go func() {
+		defer close(done)
+		resetErr = m.withResetGate(ctx, h, func() error { return reset.wait(ctx) })
+	}()
+	defer func() {
+		reset.release()
+		wstestutil.WaitSignal(t, "join held reset", done)
+		if resetErr != nil {
+			t.Errorf("reset: %v", resetErr)
+		}
+	}()
+	wstestutil.WaitSignal(t, "reset closed admission", reset.entered)
+
+	// Cancel after Git succeeds but before the final partial flush.
+	// The busy gate must not turn caller cancellation into a cache miss.
+	caller, stop := context.WithCancel(ctx)
+	defer stop()
+	r := &hookRunner{after: func(int) { stop() }}
+	set, ok, err := m.Source(r).Commits(caller, root, wsrationale.CommitQuery{})
+	if !errors.Is(err, context.Canceled) || ok || set.Commits != nil || set.TruncatedAt != 0 || ctx.Err() != nil {
+		t.Fatalf("canceled flush: rows=%d truncatedAt=%d ok=%v err=%v ctx=%v", len(set.Commits), set.TruncatedAt, ok, err, ctx.Err())
+	}
+}
+
+func TestTerminalResetDrainsAdmittedInsert(t *testing.T) {
+	for _, cancelReset := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancel_%v", cancelReset), func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			m := newTestManager(t, "", Options{})
+			h := &handle{dir: "clone"}
+			done := make(chan struct{})
+			var resetErr error
+			var ran bool
+			err := m.withInsertGate(ctx, h, func() error {
+				go func() {
+					defer close(done)
+					resetErr = m.withResetGate(ctx, h, func() error {
+						m.mu.Lock()
+						defer m.mu.Unlock()
+						if h.activeInserts != 0 {
+							return errors.New("reset overtook an admitted insert")
+						}
+						ran = true
+						return nil
+					})
+				}()
+				t.Cleanup(func() { wstestutil.WaitSignal(t, "join reset", done) })
+				wstestutil.Wait(t, "reset waiting for admitted batch", func() (bool, string) {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return h.resetDrain != nil, "reset has not closed admission"
+				})
+				err := m.withInsertGate(ctx, h, func() error { return errors.New("late insert admitted") })
+				if !errors.Is(err, errResetBusy) {
+					t.Fatalf("insert while draining: %v", err)
+				}
+				if cancelReset {
+					cancel()
+					wstestutil.WaitSignal(t, "reset canceled before insert returns", done)
+				}
+				return nil
+			})
+			wstestutil.WaitSignal(t, "reset finished", done)
+			var want error
+			if cancelReset {
+				want = context.Canceled
+			}
+			if err != nil || !errors.Is(resetErr, want) || ran == cancelReset || h.resetDrain != nil {
+				t.Fatalf("insert=%v reset=%v ran=%v drain=%v", err, resetErr, ran, h.resetDrain)
+			}
 		})
 	}
 }
@@ -504,6 +640,26 @@ func TestLoadLimitsLazyRefusal(t *testing.T) {
 	q.SinceUnix++
 	requireRefusalWithoutJob(t, ctx, m, root, q)
 	requireTip()
+
+	// A sibling trim drops all tips, including this checked, filtered
+	// target. Its rows survive, so one lazy check can restore just the tip.
+	filtered := m.refusalKey(dir, head, q.Since)
+	requireChecked(t, m, filtered, true)
+	if err := st.dropTip(ctx, head); err != nil {
+		t.Fatal(err)
+	}
+	repair := requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(*lazyGateRunner) {
+		if complete, err := st.tipComplete(ctx, head, noShallow); err != nil || complete {
+			t.Fatalf("before tip repair: complete=%v err=%v", complete, err)
+		}
+	})
+	if len(repair.logStdins()) != 0 {
+		t.Fatal("tip repair refetched retained rows")
+	}
+	requireTip()
+	requireChecked(t, m, filtered, true)
+	requireRefusalWithoutJob(t, ctx, m, root, q)
+
 	// Later the same day this scope fits. The memo must only suppress
 	// scheduling, never the cache read or its current timestamp predicate.
 	q.SinceUnix = want[1].CommitterUnix + 1
@@ -620,6 +776,12 @@ func TestLoadLimitsRefusalEligibility(t *testing.T) {
 }
 
 func TestLoadLimitsCappedRefusal(t *testing.T) {
+	for _, block := range []string{"idle", "busy", "lease"} {
+		t.Run(block, func(t *testing.T) { testCappedRefusal(t, block) })
+	}
+}
+
+func testCappedRefusal(t *testing.T, block string) {
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	root, m, st, dir, want := payloadRepo(t, ctx)
@@ -657,13 +819,166 @@ func TestLoadLimitsCappedRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireChecked(t, m, key, true)
-	requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(r *lazyGateRunner) {
-		if got := fedOIDs(r.logStdins()); len(got) != 1 || got[0] != head || trimRows(t, m, root) != len(want)+1 {
-			t.Fatalf("inline repair fetched %v", got)
+	trim := newStaleKey(dir, root, head, noShallow, want[m.opts.MaxHistoryCommits-1].Hash)
+	repaired := func(r *countingRunner) {
+		t.Helper()
+		got := fedOIDs(r.logStdins())
+		n := trimRows(t, m, root)
+		if !slices.Equal(got, []string{head}) || n != len(want)+1 || m.staleGeneration(trim) == 0 {
+			t.Fatalf("inline repair fetched %v, rows=%d, pending=%d", got, n, m.staleGeneration(trim))
+		}
+		requireChecked(t, m, key, true)
+	}
+	switch block {
+	case "idle":
+		requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(r *lazyGateRunner) {
+			repaired(&r.countingRunner)
+		})
+	case "busy":
+		func() {
+			if !m.claim() {
+				t.Fatal("expected idle slot")
+			}
+			defer m.unclaim()
+			r := &countingRunner{}
+			set, ok, err := m.Source(r).Commits(ctx, root, q)
+			if err != nil || ok || set.Commits != nil || set.TruncatedAt != 0 {
+				t.Fatalf("busy refusal rows=%d truncatedAt=%d ok=%v err=%v", len(set.Commits), set.TruncatedAt, ok, err)
+			}
+			repaired(r)
+		}()
+	case "lease":
+		log := &syncBuffer{}
+		m.opts.Log = log
+		if ok, err := st.acquireLease(ctx, cloneLeaseName, "other", m.opts.Now(), m.opts.LeaseTTL); err != nil || !ok {
+			t.Fatalf("competing lease ok=%v err=%v", ok, err)
+		}
+		r := requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(r *lazyGateRunner) {
+			repaired(&r.countingRunner)
+		})
+		if !strings.Contains(log.String(), ErrLeaseHeld.Error()) {
+			t.Fatalf("expected clone lease miss, log=%q", log.String())
+		}
+		repaired(&r.countingRunner)
+		if err := st.releaseLease(ctx, cloneLeaseName, "other"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if block != "idle" {
+		// With every window OID present this identical query cannot
+		// rediscover staleness through an inline insertion.
+		retry := requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(*lazyGateRunner) {
+			requireChecked(t, m, key, true)
+		})
+		if got := retry.logStdins(); len(got) != 0 {
+			t.Fatalf("idle retry refetched commits: %v", got)
+		}
+	}
+	if n := trimRows(t, m, root); n != m.opts.MaxHistoryCommits || m.wasReset(dir) || m.oversized(dir) || m.staleGeneration(trim) != 0 {
+		t.Fatalf("expected stale trim only, rows=%d pending=%d", n, m.staleGeneration(trim))
+	}
+	requireRefusalWithoutJob(t, ctx, m, root, q)
+}
+
+func TestLoadLimitsPendingTrimGeneration(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := makeRepo(t, 4)
+	sibling := filepath.Join(t.TempDir(), "other")
+	runGit(t, root, nil, "worktree", "add", "--detach", sibling, "HEAD~1")
+	m := newTestManager(t, "", Options{MaxHistoryCommits: 3, TrimBatch: 2})
+	want := expectedCommits(t, root)
+	mustServe(t, m.Source(nil), sibling, wsrationale.CommitQuery{}, want[1:])
+	dir := cloneDir(t, m.opts.State.CacheHome, root)
+	key := newStaleKey(dir, root, want[0].Hash, noShallow, want[2].Hash)
+
+	// Warm has taken its generation snapshot by the time it fetches
+	// HEAD. Simulate another positive probe before that fill completes.
+	m.markStale(key)
+	old := m.staleGeneration(key)
+	r := &hookRunner{after: func(int) { m.markStale(key) }}
+	if err := m.Warm(ctx, r, root); err != nil {
+		t.Fatal(err)
+	}
+	next := m.staleGeneration(key)
+	if old == 0 || next == 0 || old == next {
+		t.Fatalf("older fill lost newer probe: old=%d pending=%d", old, next)
+	}
+
+	// The sibling can take its complete-tip fast path even with the
+	// slot occupied. Then check it at the very same capped HEAD.
+	func() {
+		if !m.claim() {
+			t.Fatal("expected idle slot")
+		}
+		defer m.unclaim()
+		if err := m.Warm(ctx, nil, sibling); err != nil {
+			t.Fatalf("sibling complete tip: %v", err)
+		}
+	}()
+	if m.staleGeneration(key) != next {
+		t.Fatal("sibling fast path consumed pending trim")
+	}
+	runGit(t, sibling, nil, "update-ref", "HEAD", key.head)
+	if err := m.Warm(ctx, nil, sibling); err != nil {
+		t.Fatal(err)
+	}
+	if m.staleGeneration(key) != next {
+		t.Fatal("sibling capped fill consumed pending trim")
+	}
+
+	// A served read without inserts still schedules the matching check.
+	m.EnableLazyBackfill()
+	window := wsrationale.CommitSet{Commits: want[:3], TruncatedAt: 3}
+	check := requireLazyQuery(t, ctx, m, root, wsrationale.CommitQuery{}, window, func(*lazyGateRunner) {
+		if m.staleGeneration(key) != next {
+			t.Fatal("admission cleared pending trim before the check")
 		}
 	})
-	if n := trimRows(t, m, root); n != m.opts.MaxHistoryCommits || m.wasReset(dir) || m.oversized(dir) {
-		t.Fatalf("expected stale trim only, rows=%d", n)
+	if m.staleGeneration(key) != 0 || len(check.logStdins()) != 0 {
+		t.Fatal("matching check left work pending or refetched commits")
+	}
+}
+
+func TestLoadLimitsPendingTrimFIFO(t *testing.T) {
+	m := newTestManager(t, "", Options{})
+	key := func(i int) staleKey {
+		return newStaleKey("dir", "root", fmt.Sprint(i), noShallow, "boundary")
+	}
+	first := key(0)
+	refusal := m.refusalKey(first.dir, first.head, "2026-09-01")
+	m.mu.Lock()
+	m.checkedRefusals.set(refusal, struct{}{})
+	m.mu.Unlock()
+	for i := 0; i < maxNegativeEntries; i++ {
+		m.markStale(key(i))
+	}
+	// Completing a non-head slot makes room without evicting pending
+	// work or invalidating suppression.
+	completed := key(2)
+	m.clearStale(completed, m.staleGeneration(completed))
+	m.markStale(key(maxNegativeEntries))
+	if m.staleGeneration(completed) != 0 || m.staleGeneration(first) == 0 {
+		t.Fatal("completed trim did not free its slot")
+	}
+	requireChecked(t, m, refusal, true)
+
+	// A fresh probe keeps the oldest target at the head of the FIFO.
+	// Overflow must let evicted decoded refusals retry.
+	initial := m.staleGeneration(first)
+	m.markStale(first)
+	old := m.staleGeneration(first)
+	m.markStale(key(maxNegativeEntries + 1))
+	if old == 0 || m.staleGeneration(first) != 0 || m.staleGeneration(key(1)) == 0 {
+		t.Fatal("overflow did not evict the oldest pending trim")
+	}
+	requireChecked(t, m, refusal, false)
+	m.markStale(first)
+	m.clearStale(first, initial)
+	m.clearStale(first, old)
+	if m.staleGeneration(first) == 0 || m.staleGeneration(key(1)) != 0 {
+		t.Fatal("obsolete completion or FIFO eviction lost reentered target")
 	}
 }
 
