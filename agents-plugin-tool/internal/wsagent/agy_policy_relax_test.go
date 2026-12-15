@@ -37,8 +37,8 @@ func TestAgyAuthFailuresAreTerminalAndNeverQuota(t *testing.T) {
 			}
 			c := h.runner.conv(id)
 			c.do(func() {
-				if c.modelWaitRetries != 0 || c.modelWaitBackoffC != nil || c.modelWaitDrainC != nil || c.quotaFailoverSlot != "" {
-					t.Error("auth failure armed recovery or failover")
+				if c.modelWaitRetries != 0 || c.modelWaitBackoffC != nil || c.modelWaitDrainC != nil {
+					t.Error("auth failure armed recovery")
 				}
 			})
 			if st := h.state(id); st.Failure != nil {
@@ -82,8 +82,8 @@ func TestAgyRPCAuthErrorsCannotTriggerQuotaOrCancelledRetry(t *testing.T) {
 				t.Fatalf("auth error became quota: %+v", st.Failure)
 			}
 			c.do(func() {
-				if c.modelWaitRetries != 0 || c.quotaFailoverSlot != "" {
-					t.Error("auth RPC retried or failed over")
+				if c.modelWaitRetries != 0 {
+					t.Error("auth RPC retried")
 				}
 			})
 		})

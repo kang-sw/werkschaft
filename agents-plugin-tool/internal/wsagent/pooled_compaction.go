@@ -152,32 +152,46 @@ func (c *conv) pooledSummaryEnabled(req *compactRequest) bool {
 }
 
 func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) string {
-	// Non-slot harnesses must use the same empty slot for every ladder tuple.
-	if !wscred.SupportedSlotHarness(routedHarness) {
-		return ""
+	spec := AcquireSpec{Harness: routedHarness}
+	c.bindSummaryAccountSlot(req, &spec)
+	return spec.AccountSlotID
+}
+
+// Pin each ladder tuple before leaving the actor. Pending and explicit targets
+// are user choices even when their normalized ID matches the current default.
+func (c *conv) bindSummaryAccountSlot(req *compactRequest, spec *AcquireSpec) {
+	if req.target != nil || spec.Harness != c.rec.Backend {
+		c.r.bindActiveSummarySlot(spec)
+		return
 	}
-	destination := c.rec.Backend
-	if req.target != nil {
-		destination = req.target.backend
+	if !wscred.SupportedSlotHarness(spec.Harness) {
+		return
 	}
-	if req.target != nil || routedHarness != destination {
-		harness := routedHarness
-		if c.r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(harness) {
-			slot, _ := c.r.effectiveHarnessSlotTarget(harness)
-			if slot == "" {
-				slot = c.r.opts.AccountSlots.ActiveSlot(harness).ID
-			}
-			return wscred.NormalizeAccountSlotID(slot)
-		}
-		return ""
+	slot := req.targetSlotID
+	if slot == "" {
+		slot = c.pendingAccountSlot()
 	}
-	if req.targetSlotID != "" {
-		return wscred.NormalizeAccountSlotID(req.targetSlotID)
+	if slot != "" {
+		spec.AccountSlotID = wscred.NormalizeAccountSlotID(slot)
+		spec.implicitDefault = false
+		return
 	}
-	if pending := c.pendingAccountSlot(); pending != "" {
-		return wscred.NormalizeAccountSlotID(pending)
+	spec.AccountSlotID = wscred.NormalizeAccountSlotID(c.rec.AccountSlotID)
+	spec.implicitDefault = spec.AccountSlotID == wscred.DefaultAccountSlotID
+}
+
+// Cross-harness summaries, including Werk's ladder, inherit the routed
+// harness's active slot. Use the in-memory registry snapshot even at revision 0.
+func (r *Runner) bindActiveSummarySlot(spec *AcquireSpec) {
+	if !wscred.SupportedSlotHarness(spec.Harness) || r.opts.AccountSlots == nil {
+		return
 	}
-	return wscred.NormalizeAccountSlotID(c.rec.AccountSlotID)
+	slot, _ := r.effectiveHarnessSlotTarget(spec.Harness)
+	if slot == "" {
+		slot, _ = r.opts.AccountSlots.ActiveSlotState(spec.Harness)
+	}
+	spec.AccountSlotID = wscred.NormalizeAccountSlotID(slot)
+	spec.implicitDefault = spec.AccountSlotID == wscred.DefaultAccountSlotID
 }
 
 // pendingRotation carries completion through callers without blocking the conv
@@ -468,11 +482,11 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	targetKey := summaryTargetKey{harness, summaryTierCeiling(in.rec.Tier)}
 	spec, primaryAvailable := c.summaryCache.targets[targetKey]
 	if primaryAvailable {
-		spec.AccountSlotID = c.summaryAccountSlot(req, spec.Harness)
+		c.bindSummaryAccountSlot(req, &spec)
 	}
 	largeSpec, largeAvailable := c.summaryCache.large[harness]
 	if largeAvailable {
-		largeSpec.AccountSlotID = c.summaryAccountSlot(req, largeSpec.Harness)
+		c.bindSummaryAccountSlot(req, &largeSpec)
 	}
 	w := c.r.compactionSummaryWiring()
 	summaryTier := c.summaryCache.tiers[targetKey]

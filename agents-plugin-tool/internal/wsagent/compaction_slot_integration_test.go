@@ -392,7 +392,7 @@ func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
 	}
 }
 
-func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
+func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 	for _, mode := range []string{"success", "failure", "repair_success", "interrupt", "threshold_interrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)
@@ -435,38 +435,51 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				return len(s) == 1, fmt.Sprintf("sent=%d", len(s))
 			})
 			c := runner.conv(worker.ID)
-			c.do(func() {
-				if mode == "threshold_interrupt" {
-					// A ws worker rotates at its natural turn-end threshold without reopening the logical turn.
+			if mode == "threshold_interrupt" {
+				// A worker at its natural threshold retires before summarization.
+				c.do(func() {
 					c.handle(hardUsage(550_000, 1_000_000))
 					c.endTurn("", false)
-				} else {
-					c.quotaFailoverSlot = "slot-next"
-					c.endTurn("429 exhausted", false)
+				})
+			} else {
+				if _, err := runner.QueueConversationAccountSlot(worker.ID, "slot-next"); err != nil {
+					t.Fatal(err)
 				}
-			})
+				if res := runner.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
+					t.Fatalf("worker compaction = %+v", res)
+				}
+				c.do(func() {
+					if c.compactPending == nil {
+						t.Error("missing queued worker compaction")
+						return
+					}
+					if mode == "interrupt" {
+						// Pin the slot so this rotation can abort before retiring its holder.
+						c.compactPending.targetSlotID = "slot-next"
+					}
+					c.endTurn("", false)
+				})
+			}
 			req := awaitSummaryRequest(t, pool)
 			if mode != "threshold_interrupt" && req.Acquire.AccountSlotID != "slot-next" {
-				t.Fatalf("summary used wrong quota target: %+v", req.Acquire)
+				t.Fatalf("summary used wrong pending slot: %+v", req.Acquire)
 			}
 			c.do(func() {
 				if c.summaryPending == nil || !c.compactCommand {
 					t.Errorf("worker summary rotation state missing: summaryPending=%v compactCommand=%v", c.summaryPending != nil, c.compactCommand)
 				}
-				if mode == "threshold_interrupt" {
-					if c.rec.TurnOpen || !c.holding {
-						t.Errorf("threshold rotation state unexpected: turnOpen=%v holding=%v", c.rec.TurnOpen, c.holding)
-					}
-				} else if !c.rec.TurnOpen {
-					t.Error("quota failover settled worker turn prematurely")
+				if c.rec.TurnOpen || !c.holding {
+					t.Errorf("rotation state unexpected: turnOpen=%v holding=%v", c.rec.TurnOpen, c.holding)
 				}
 			})
-			if mails := got.list(); mode != "threshold_interrupt" && len(mails) != 0 {
-				t.Fatalf("premature child mails=%+v", mails)
+			// Threshold rotation starts after a terminal turn. Queued rotation
+			// instead suppresses interim success until continuation or interruption.
+			if mails := got.list(); len(mails) != map[bool]int{false: 0, true: 1}[mode == "threshold_interrupt"] {
+				t.Fatalf("unexpected child mails before rotation=%+v", mails)
 			}
 			starts, _, _ := b.snapshot()
 			if len(starts) != 1 {
-				t.Fatalf("retired before summary: %d", len(starts))
+				t.Fatalf("unexpected replacement before summary: %d starts", len(starts))
 			}
 			if strings.Contains(mode, "interrupt") {
 				// A threshold rotation retired its holder before the summary, so
@@ -494,9 +507,9 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 					mails := got.forRecipient(lead.ID)
 					return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
 				})
-				wantStatus, wantErr := TurnFailed, "429 exhausted"
-				if retired {
-					wantStatus, wantErr = TurnDone, ""
+				wantStatus, wantErr := TurnDone, ""
+				if !retired {
+					wantStatus, wantErr = TurnInterrupted, errSummaryInterrupted.Error()
 				}
 				wantContent := childMailBody(TurnResult{Status: wantStatus, Error: wantErr})
 				if m := got.forRecipient(lead.ID)[0]; m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != wantContent {
@@ -529,7 +542,7 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				return
 			}
 			close(pool.release)
-			wstestutil.Wait(t, "quota continuation", func() (bool, string) {
+			wstestutil.Wait(t, "worker resumed on queued slot", func() (bool, string) {
 				starts, _, _ := b.snapshot()
 				if len(starts) != 2 {
 					return false, fmt.Sprintf("starts=%d", len(starts))
@@ -537,6 +550,10 @@ func TestPooledSummaryWorkerQuotaHoldsReport(t *testing.T) {
 				s, _ := b.latest().sent()
 				return len(s) == 1, fmt.Sprintf("sent=%d", len(s))
 			})
+			starts, _, _ = b.snapshot()
+			if rec := c.record(); starts[1].AccountSlotID != "slot-next" || rec.AccountSlotID != "slot-next" || rec.PendingAccountSlotID != "" {
+				t.Fatalf("replacement slot=%q current=%q pending=%q", starts[1].AccountSlotID, rec.AccountSlotID, rec.PendingAccountSlotID)
+			}
 			_, audit := b.latest().audits()
 			if len(audit) != 1 || !strings.Contains(audit[0].Out, `<compaction-checkpoint role="worker">`) || (mode == "failure" && !strings.Contains(audit[0].Out, "worker task")) {
 				t.Fatalf("worker checkpoint missing: %+v", audit)

@@ -17,7 +17,7 @@
 // A worker that later reports it cannot render falls back to the main thread
 // on a fresh canvas inside the same handle (see scenery-worker-proxy.ts).
 import { applyWeatherState as broadcastMain, mount as mountMain, retainedWeatherState } from './scenery-host.ts';
-import type { HostOptions } from './scenery-host.ts';
+import type { HostOptions, MainHostOptions } from './scenery-host.ts';
 import { supportsOffscreenTransfer } from '../lib/offscreen-worker.ts';
 import { mountSceneryWorkerProxy } from './scenery-worker-proxy.ts';
 import type { SceneryWorkerProxy } from './scenery-worker-proxy.ts';
@@ -58,7 +58,7 @@ export function sceneryWorkerEligible(options: HostOptions, source: string | nul
 
 export interface SceneryMountDeps {
   workerSource(): string | null;
-  mountMain(options: HostOptions): SceneryHostHandle;
+  mountMain(options: MainHostOptions): SceneryHostHandle;
   broadcastMain(payload: WeatherStatePayload | null): void;
   retainedWeather(): WeatherStatePayload | null;
 }

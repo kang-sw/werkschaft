@@ -67,6 +67,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		return AgentSpawnResult{}, depthRefusal(tool, depth)
 	}
 	var harness, bare string
+	var webResearchAccountSlotID string
 	var tierBundle bundleOrigin
 	var mapping wsconfig.AgentTier
 	lastTier := ""
@@ -75,6 +76,9 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		var err error
 		if playbook != nil && (webResearch || strings.HasPrefix(strings.ToLower(tier), WebResearchTierRole+":")) {
 			target, resolveErr := r.ResolveWebResearchTarget(caller, tier, playbook.ref)
+			if webResearch {
+				webResearchAccountSlotID = target.accountSlotID
+			}
 			harness, bare, mapping, tierBundle, err = target.Harness, target.Size, target.Binding, bundleOrigin{target.TierBundle, target.TierBundleTier}, resolveErr
 		} else {
 			harness, bare, mapping, tierBundle, err = r.resolveTierWithBundle(caller, tier)
@@ -202,31 +206,32 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		owned = playbook.owned
 	}
 	st, err := r.Spawn(SpawnSpec{
-		owned:              owned,
-		WebResearchOnly:    webResearch,
-		Profile:            r.opts.Backends[harness].WorkerProfile,
-		Root:               root,
-		Cwd:                cwd,
-		Model:              mapping.Model,
-		provider:           mapping.Provider,
-		Effort:             mapping.Effort,
-		Tier:               bare,
-		TierBundle:         tierBundle.slug,
-		TierBundleTier:     tierBundle.slot,
-		Prompt:             req.Prompt,
-		Label:              label,
-		Parent:             &parent,
-		PermissionLevel:    level,
-		delegatedAuthority: true,
-		SystemPrompt:       system,
-		Playbook:           playbookStem,
-		Role:               playbookRole,
-		claimWidth:         claimWidth,
-		spawnerBackend:     caller.VerifiedBackend,
-		rootLeadHarness:    r.RootLeadHarness(caller),
-		policyKey:          caller.PolicyKey,
-		inlinePlaybook:     inline,
-		collectionMember:   member,
+		owned:                    owned,
+		WebResearchOnly:          webResearch,
+		Profile:                  r.opts.Backends[harness].WorkerProfile,
+		Root:                     root,
+		Cwd:                      cwd,
+		Model:                    mapping.Model,
+		provider:                 mapping.Provider,
+		Effort:                   mapping.Effort,
+		Tier:                     bare,
+		TierBundle:               tierBundle.slug,
+		TierBundleTier:           tierBundle.slot,
+		Prompt:                   req.Prompt,
+		Label:                    label,
+		Parent:                   &parent,
+		PermissionLevel:          level,
+		delegatedAuthority:       true,
+		SystemPrompt:             system,
+		Playbook:                 playbookStem,
+		Role:                     playbookRole,
+		claimWidth:               claimWidth,
+		spawnerBackend:           caller.VerifiedBackend,
+		rootLeadHarness:          r.RootLeadHarness(caller),
+		policyKey:                caller.PolicyKey,
+		inlinePlaybook:           inline,
+		webResearchAccountSlotID: webResearchAccountSlotID,
+		collectionMember:         member,
 	})
 	if err != nil {
 		return AgentSpawnResult{}, err

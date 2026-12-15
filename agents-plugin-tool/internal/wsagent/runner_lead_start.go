@@ -22,6 +22,14 @@ import (
 // holds for. The row says 0 until the process exists, so a harness that
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
+	return c.startLeadOnSlot(rec, def, attach, slotAdmission{})
+}
+
+func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
+	if err != nil {
+		return err
+	}
 	c.sessionConfirmed, c.resumeInputs = false, nil
 	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 	var launchedAuto, installed bool
@@ -151,7 +159,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		Provider:         rec.Provider,
 		Effort:           rec.Effort,
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir: slotDir,
 		SessionID:        rec.SessionID,
 		Cwd:              rec.Cwd,
 		SessionFile:      rec.SessionFile,

@@ -44,7 +44,13 @@ test('selector: the production manager option shape renders in the worker', () =
   assert.equal(sceneryWorkerEligible(options, SOURCE), true);
 });
 
-for (const hook of SCENERY_MAIN_THREAD_HOOKS) {
+const requiredHooks = ['registry', 'glFactory', 'now', 'raf', 'cancelRaf', 'setTimeout', 'clearTimeout', 'yieldTask', 'isIdle'] as const;
+
+test('selector: the hook inventory matches the independent fallback contract', () => {
+  assert.deepEqual([...SCENERY_MAIN_THREAD_HOOKS].sort(), [...requiredHooks].sort());
+});
+
+for (const hook of requiredHooks) {
   test(`selector: supplying ${hook} keeps the main thread`, () => {
     const { options } = managerOptions({}, { [hook]: hook === 'registry' ? {} : () => 0 });
     assert.equal(sceneryWorkerEligible(options, SOURCE), false);

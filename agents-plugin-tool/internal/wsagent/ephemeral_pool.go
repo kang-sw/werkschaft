@@ -78,6 +78,8 @@ func (e ephemeralStartError) Is(target error) bool { return target == ErrEphemer
 type AcquireSpec struct {
 	// summaryConsumer delegates output normalization to the compaction consumer only.
 	summaryConsumer bool
+	// A summary may already have pinned the inherited default before acquisition.
+	implicitDefault bool
 	AccountSlotID   string
 	Harness         string
 	Model           string
@@ -131,7 +133,7 @@ type EphemeralPoolOptions struct {
 	// ActiveAccountSlotID supplies the default slot for slot-less requests.
 	ActiveAccountSlotID func(harness string) string
 	// ResolveAccountSlot authenticates a resolved slot at process startup.
-	// Empty slots preserve the backend's existing default environment.
+	// An empty slot denotes an implicit default on strict backends.
 	ResolveAccountSlot func(harness, slot string) (configDir string, err error)
 	// ScratchRoot is the parent directory for pool-owned empty scratch cwds
 	// and isolated ephemeral state trees. Empty uses os.TempDir().
@@ -156,13 +158,14 @@ type EphemeralPoolOptions struct {
 }
 
 type ephemeralSlotKey struct {
-	accountSlotID string
-	harness       string
-	model         string
-	effort        string
-	provider      string
-	mode          AcquireMode
-	systemPrompt  string
+	implicitDefault bool
+	accountSlotID   string
+	harness         string
+	model           string
+	effort          string
+	provider        string
+	mode            AcquireMode
+	systemPrompt    string
 }
 
 func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
@@ -171,13 +174,14 @@ func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
 		slot = wscred.NormalizeAccountSlotID(slot)
 	}
 	return ephemeralSlotKey{
-		accountSlotID: slot,
-		harness:       strings.TrimSpace(spec.Harness),
-		model:         strings.TrimSpace(spec.Model),
-		effort:        strings.TrimSpace(spec.Effort),
-		provider:      strings.TrimSpace(spec.Provider),
-		mode:          spec.Mode,
-		systemPrompt:  strings.TrimSpace(spec.SystemPrompt),
+		implicitDefault: spec.implicitDefault && slot == wscred.DefaultAccountSlotID,
+		accountSlotID:   slot,
+		harness:         strings.TrimSpace(spec.Harness),
+		model:           strings.TrimSpace(spec.Model),
+		effort:          strings.TrimSpace(spec.Effort),
+		provider:        strings.TrimSpace(spec.Provider),
+		mode:            spec.Mode,
+		systemPrompt:    strings.TrimSpace(spec.SystemPrompt),
 	}
 }
 

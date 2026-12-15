@@ -8,11 +8,17 @@ import { fakeGL } from './testing/sky-fixture.ts';
 import { SCENERY_WORKER_STATS_INTERVAL_MS } from './worker-protocol.ts';
 import type { SceneryWorkerCommand, SceneryWorkerReply, SceneryWorkerSnapshot } from './worker-protocol.ts';
 
+import { recordingSkyGL } from '../shader-pack/testing/sky-gl.ts';
+import { galleryPack } from '../shader-pack/testing/gallery-fixture.ts';
+import { waitUntil } from '../../../internal/wstestutil/js/testwait.mjs';
+import type { GroundFrameInput } from './types.ts';
+
 const clock = () => new Date(2024, 6, 15, 12);
 
-function fixture(options: { frames?: boolean; gl?: boolean } = {}) {
+function fixture(options: { frames?: boolean; gl?: boolean; pack?: boolean } = {}) {
   const canvas = Object.assign(new EventTarget(), { width: 0, height: 0 }) as EventTarget & SceneryWorkerCanvas;
-  const base = fakeGL();
+  const base = options.pack ? recordingSkyGL() : fakeGL();
+  const inputs: GroundFrameInput[] = [];
   let losses = 0;
   const gl = new Proxy(base.gl, { get(target, key) {
     if (key === 'canvas') return canvas;
@@ -38,6 +44,7 @@ function fixture(options: { frames?: boolean; gl?: boolean } = {}) {
   const registry = createGroundRegistry({ meadow: () => ({
     id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0, dispose() {},
+    renderFrame(_camera, _sky, input) { if (input) inputs.push({ ...input }); return { drawCalls: 0, grassInstances: 0 }; },
     render() { return { drawCalls: 0, grassInstances: 0 }; },
   }) });
   const runtime = createSceneryWorkerRuntime(scope, { registry, now: clock });
@@ -47,7 +54,7 @@ function fixture(options: { frames?: boolean; gl?: boolean } = {}) {
       weather: null, options: { groundId: 'meadow', reduced: false, shaderPack: null }, ...extra });
   }
   return {
-    canvas, replies, rafs, timers, contexts, send, init,
+    canvas, replies, rafs, timers, contexts, send, init, inputs, calls: base.calls,
     get losses() { return losses; }, get closed() { return closed; },
     advance(ms: number) { now += ms; },
     frame(time: number) { const entries = [...rafs.values()]; rafs.clear(); for (const fn of entries) fn(time); },
@@ -127,11 +134,13 @@ test('reseed, weather, reduced motion, active and pointer commands reach the ren
   f.send({ type: 'active', active: true });
   assert.equal(f.lastSnapshot()!.looping, true);
   f.send({ type: 'pointer', nx: .5, ny: -.5 });
+  f.frame(100);
+  assert.deepEqual([f.inputs.at(-1)!.pointerX, f.inputs.at(-1)!.pointerY, f.inputs.at(-1)!.pointerActive], [.75, .25, true]);
   f.send({ type: 'reduced-motion', reduced: true });
+  assert.deepEqual([f.inputs.at(-1)!.pointerX, f.inputs.at(-1)!.pointerY, f.inputs.at(-1)!.pointerActive], [.5, .5, false]);
   f.advance(SCENERY_WORKER_STATS_INTERVAL_MS); f.frame(200);
   assert.equal(f.last('snapshot')!.type, 'snapshot');
   assert.equal(f.lastSnapshot()!.stats.fpsMode, 6, 'reduced motion drops to the 6 fps cadence');
-  f.send({ type: 'frame-cost', ms: 5 });
   f.send({ type: 'dispose' });
 });
 
@@ -176,4 +185,81 @@ test('dispose releases the context, acknowledges, closes and ignores later comma
   f.send({ type: 'presentation', presentation: { visible: true } }); f.send({ type: 'dispose' });
   f.canvas.dispatchEvent(new Event('webglcontextrestored'));
   assert.equal(f.replies.length, count); assert.equal(f.closed, 1);
+});
+
+test('static presentation resizes publish the final snapshot within the protocol interval with one draw', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture();
+  f.init({ options: { groundId: 'meadow', reduced: true, shaderPack: null } });
+  f.send({ type: 'presentation', presentation: { visible: true, width: 380, height: 190 } });
+  for (let i = 1; i <= 200 && f.rafs.size; i++) f.frame(i * 200);
+  assert.equal(f.lastSnapshot()!.looping, false, 'initial sky transition settled');
+  for (const [width, height] of [[400, 200], [420, 210], [460, 230]]) {
+    const before = f.inputs.length;
+    f.advance(1);
+    f.send({ type: 'presentation', presentation: { visible: true, width, height } });
+    assert.equal(f.inputs.length, before + 1);
+    assert.equal(f.replies.at(-1)!.type, 'snapshot', 'static draw publishes immediately, before the 250ms throttle');
+    assert.equal(f.lastSnapshot()!.looping, false);
+    assert.deepEqual([f.lastSnapshot()!.stats.width, f.lastSnapshot()!.stats.height], [width, height]);
+    assert.equal(f.lastSnapshot()!.stats.frames, f.inputs.length);
+    assert.equal(f.rafs.size, 0);
+  }
+  const before = f.inputs.length, backingWidth = f.canvas.width;
+  f.send({ type: 'resize', width: 460, height: 230, dpr: 2 });
+  assert.equal(f.inputs.length, before + 1, 'DPR-only resize draws exactly once');
+  assert.ok(f.canvas.width > backingWidth);
+  assert.equal(f.lastSnapshot()!.stats.frames, f.inputs.length);
+  assert.equal(f.lastSnapshot()!.looping, false);
+  assert.equal(f.rafs.size, 0);
+  f.send({ type: 'dispose' });
+});
+
+test('real gallery revision quarantines on cost and renders again after Reload', async t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture({ pack: true });
+  t.after(() => f.send({ type: 'dispose' }));
+  f.init();
+  f.send({ type: 'presentation', presentation: { visible: true, width: 400, height: 200 } });
+  const source = galleryPack();
+  const marker = '0.123457';
+  source.text['out.glsl'] = source.text['out.glsl']!.replace('void main(){', `void main(){float q=${marker};`);
+  f.send({ type: 'shader-pack', id: 8, source });
+  await waitUntil('pack result', () => !!f.last('pack-result'));
+  const result = f.last('pack-result') as Extract<SceneryWorkerReply, { type: 'pack-result' }>;
+  assert.equal(result.id, 8);
+  assert.equal(result.outcome?.ok, true, JSON.stringify(result.outcome));
+  const committed = () => f.replies.filter(r => r.type === 'pack-event' && r.event.type === 'committed');
+  assert.equal(committed().length, 1);
+  assert.equal(result.snapshot.stats.pack!.rev, source.rev);
+  f.send({ type: 'frame-cost', ms: 1000 });
+  for (let frame = 1; frame <= 12; frame++) { f.advance(1000); f.frame(frame * 1000); }
+  const quarantine = f.replies.find(r => r.type === 'pack-event' && r.event.type === 'quarantine');
+  assert.ok(quarantine && quarantine.type === 'pack-event' && quarantine.event.type === 'quarantine');
+  assert.equal(quarantine.event.rev, source.rev);
+  assert.equal(quarantine.snapshot.stats.pack, null);
+  f.send({ type: 'frame-cost', ms: 0 });
+  f.send({ type: 'clear-quarantine' });
+  await waitUntil('retained revision recommits', () => committed().length === 2);
+  const groundFrames = f.inputs.length;
+  for (let frame = 0; frame < 3; frame++) {
+    const start = f.calls.length;
+    f.advance(SCENERY_WORKER_STATS_INTERVAL_MS); f.frame(14000 + frame * SCENERY_WORKER_STATS_INTERVAL_MS);
+    // Require the marked pack program, so sky bakes cannot satisfy this draw.
+    let marked = false;
+    assert.ok(f.calls.slice(start).some(({ name, args }) => {
+      if (name === 'useProgram') {
+        const program = args[0] as { shaders: { source: string }[] } | null;
+        marked = !!program?.shaders.some(shader => shader.source.includes(marker));
+      }
+      return marked && name === 'drawArrays';
+    }), `the retained gallery pack drew frame ${frame + 1}`);
+    assert.equal(f.lastSnapshot()!.stats.pack!.rev, source.rev);
+    assert.equal(f.inputs.length, groundFrames, 'the committed pack replaces safe-ground rendering');
+    assert.equal(f.lastSnapshot()!.looping, true);
+    assert.equal(f.replies.filter(r => r.type === 'pack-event' && r.event.type === 'quarantine').length, 1,
+      'three recovered pack frames must not trigger a second quarantine');
+    assert.equal(committed().length, 2, 'the same retained revision stays committed');
+  }
+  assert.equal(f.types().includes('failed'), false);
 });

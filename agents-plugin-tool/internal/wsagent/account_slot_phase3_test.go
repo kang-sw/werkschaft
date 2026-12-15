@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,7 +101,7 @@ func TestPhase3ClaudeSlotEnvIsolationAndLeadPlugins(t *testing.T) {
 }
 
 func TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
 	srcDir := t.TempDir()
 	dstDir := t.TempDir()
 
@@ -192,8 +194,19 @@ func TestPhase3ClaudeSlotPreflightTranscriptMigrationAnd2aRejection(t *testing.T
 
 type claudeSlotTestBackend struct {
 	wsCompactBackend
+	checks          atomic.Int32
+	migrations      atomic.Int32
 	failResumeStart bool
 	onStart         func(spec StartSpec) (Process, error)
+}
+
+func (*claudeSlotTestBackend) strictSlotAdmission() bool {
+	return ClaudeBackend{}.strictSlotAdmission()
+}
+
+func (b *claudeSlotTestBackend) slotTargetAuthPreflight(rec Record, target, dir string) error {
+	b.checks.Add(1)
+	return ClaudeBackend{}.slotTargetAuthPreflight(rec, target, dir)
 }
 
 func (b *claudeSlotTestBackend) slotAuthPreflight(configDir string) error {
@@ -201,6 +214,7 @@ func (b *claudeSlotTestBackend) slotAuthPreflight(configDir string) error {
 }
 
 func (b *claudeSlotTestBackend) migrateSlotSession(srcConfigDir, dstConfigDir, sessionID string) error {
+	b.migrations.Add(1)
 	return copyClaudeTranscript(srcConfigDir, dstConfigDir, sessionID)
 }
 
@@ -273,75 +287,35 @@ func newClaudeSlotTestRunner(t *testing.T, root, leadMode string, regSlots *wscr
 }
 
 func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
-	seedSession := func(t *testing.T, leadMode string, slotBValidCreds bool) (*Runner, *claudeSlotTestBackend, string, string, string) {
+	seedSession := func(t *testing.T) (*Runner, *claudeSlotTestBackend, string, string, string) {
 		t.Helper()
 		root := t.TempDir()
 		home := t.TempDir()
 		defaultClaude := filepath.Join(home, ".claude")
 		slotBDir := filepath.Join(t.TempDir(), "claude-slot-b")
-		for _, dir := range []string{defaultClaude, slotBDir} {
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		// Seed source transcript under default ~/.claude/projects/...
-		srcTranscript := filepath.Join(defaultClaude, "projects", "-repo", "claude-sid-1.jsonl")
-		if err := os.MkdirAll(filepath.Dir(srcTranscript), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(srcTranscript, []byte("{\"type\":\"user\",\"text\":\"from-slot-a\"}\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(defaultClaude, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-default"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if slotBValidCreds {
-			if err := os.WriteFile(filepath.Join(slotBDir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok-b"}}`), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
+		writeTestClaudeTranscript(t, defaultClaude, "claude-sid-1")
+		writeTestClaudeAuth(t, defaultClaude, "tok-default")
+		writeTestClaudeAuth(t, slotBDir, "tok-b")
 		reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 		t.Cleanup(reg.Close)
 		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendClaude, Label: "Slot B", ConfigDir: slotBDir}); err != nil {
 			t.Fatal(err)
 		}
 		b := &claudeSlotTestBackend{}
-		runner, id := newClaudeSlotTestRunner(t, root, leadMode, reg, home, b)
-		if _, err := runner.Send(id, "warm up"); err != nil {
-			t.Fatal(err)
-		}
-		waitWSCompact(t, "initial turn sent", func() bool {
-			p := b.latest()
-			if p == nil {
-				return false
-			}
-			sends, _ := p.sent()
-			return len(sends) == 1
-		})
-		p1 := b.latest()
-		p1.events <- Event{SessionID: "claude-sid-1"}
-		p1.events <- Event{TurnStart: true}
-		p1.events <- Event{TurnEnd: true}
-		waitWSCompact(t, "initial claude turn settled", func() bool {
-			c := runner.conv(id)
-			if c == nil {
-				return false
-			}
-			var settled bool
-			c.do(func() {
-				settled = c.rec.SessionID == "claude-sid-1" && !c.turn
-			})
-			return settled
-		})
+		runner, id := newClaudeSlotTestRunner(t, root, wsconfig.CompactionModeNative, reg, home, b)
+		settleWarmTurn(t, runner, &b.wsCompactBackend, id, "claude-sid-1")
 		return runner, b, id, defaultClaude, slotBDir
 	}
 
 	t.Run("2a_success_migrates_transcript_and_resumes_on_slot_b", func(t *testing.T) {
-		runner, b, id, _, slotBDir := seedSession(t, wsconfig.CompactionModeNative, true)
+		runner, b, id, _, slotBDir := seedSession(t)
 		orig := runner.conv(id).record()
 		res, err := runner.SwitchConversationAccountSlotNow(id, "slot-b")
 		if err != nil {
 			t.Fatalf("SwitchConversationAccountSlotNow: %v", err)
+		}
+		if got := b.checks.Load(); got != 1 {
+			t.Fatalf("2a checked credentials %d times, want once", got)
 		}
 		if res.Mode != "restarted_2a" {
 			t.Fatalf("mode = %q, want restarted_2a", res.Mode)
@@ -359,64 +333,86 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 		}
 	})
 
-	t.Run("2b_fallback_on_preflight_failure_preserves_ws_identity", func(t *testing.T) {
-		runner, b, id, _, slotBDir := seedSession(t, wsconfig.CompactionModeNative, false)
-		orig := runner.conv(id).record()
-		res, err := runner.SwitchConversationAccountSlotNow(id, "slot-b")
-		if err != nil {
-			t.Fatalf("SwitchConversationAccountSlotNow: %v", err)
-		}
-		if res.Mode != "rotated_2b" {
-			t.Fatalf("mode = %q, want rotated_2b", res.Mode)
-		}
-		starts, _, _ := b.snapshot()
-		if len(starts) != 2 || starts[1].AccountConfigDir != slotBDir || starts[1].SessionID != "" {
-			t.Fatalf("2b start spec = %+v", starts)
-		}
-		after := runner.conv(id).record()
-		if after.ReplyID != orig.ReplyID || after.WSKey != orig.WSKey || after.AccountSlotID != "slot-b" {
-			t.Fatalf("identity changed across 2b rotation: before=%+v after=%+v", orig, after)
-		}
-	})
-
-	t.Run("2b_fallback_on_post_resume_turn_rejection", func(t *testing.T) {
-		runner, b, id, _, slotBDir := seedSession(t, wsconfig.CompactionModeNative, true)
-		orig := runner.conv(id).record()
-		res, err := runner.SwitchConversationAccountSlotNow(id, "slot-b")
-		if err != nil || res.Mode != "restarted_2a" {
-			t.Fatalf("initial 2a switch = %+v, err=%v", res, err)
-		}
-		if _, err := runner.Send(id, "turn after cross-account resume"); err != nil {
-			t.Fatal(err)
-		}
-		waitWSCompact(t, "post-resume turn delivered", func() bool {
-			p := b.latest()
-			if p == nil {
-				return false
+	for _, failure := range []string{"migration", "resume"} {
+		t.Run("authenticated_2b_after_"+failure+"_failure", func(t *testing.T) {
+			runner, b, id, src, dst := seedSession(t)
+			orig := runner.conv(id).record()
+			wantStarts := 2
+			if failure == "migration" {
+				if err := os.Remove(filepath.Join(src, "projects", "-repo", orig.SessionID+".jsonl")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				b.mu.Lock()
+				b.failResumeStart = true
+				b.mu.Unlock()
+				wantStarts++
 			}
-			sends, _ := p.sent()
-			return len(sends) == 1
-		})
-		p2 := b.latest()
-		p2.events <- Event{TurnStart: true}
-		p2.events <- Event{TurnEnd: true, TurnError: "HTTP 401 authentication_error: account mismatch"}
-
-		waitWSCompact(t, "automatic 2a->2b fallback rotation", func() bool {
+			res, err := runner.SwitchConversationAccountSlotNow(id, "slot-b")
+			if err != nil || res.Mode != "rotated_2b" {
+				t.Fatalf("switch mode = %q, err = %v", res.Mode, err)
+			}
 			starts, _, _ := b.snapshot()
-			return len(starts) == 3
+			if len(starts) != wantStarts || starts[wantStarts-1].AccountConfigDir != dst || starts[wantStarts-1].SessionID != "" {
+				t.Fatalf("expected fresh slot-b session after %s failure, starts=%d", failure, len(starts))
+			}
+			if failure == "resume" && (starts[1].SessionID != orig.SessionID || starts[1].AccountConfigDir != dst) {
+				t.Fatal("missing attempt to resume the migrated session")
+			}
+			if b.checks.Load() != 1 || b.migrations.Load() != 1 {
+				t.Fatalf("checks = %d, migrations = %d, want one each", b.checks.Load(), b.migrations.Load())
+			}
+			after := runner.conv(id).record()
+			if after.ReplyID != orig.ReplyID || after.WSKey != orig.WSKey || after.AccountSlotID != "slot-b" || after.PendingAccountSlotID != "" {
+				t.Fatal("2b rotation lost conversation identity or failed to commit the target")
+			}
 		})
-		starts, _, _ := b.snapshot()
-		if starts[2].AccountConfigDir != slotBDir || starts[2].SessionID != "" {
-			t.Fatalf("fallback 2b start = %+v, want slot B fresh session", starts[2])
-		}
-		after := runner.conv(id).record()
-		if after.ReplyID != orig.ReplyID || after.WSKey != orig.WSKey || after.AccountSlotID != "slot-b" {
-			t.Fatalf("identity changed across post-resume 2b fallback: before=%+v after=%+v", orig, after)
-		}
-	})
+	}
+
+	for _, rejection := range []string{"HTTP 401 authentication_error: account mismatch", "OAuth session expired"} {
+		t.Run("2b_fallback_on_post_resume_turn_rejection_"+rejection, func(t *testing.T) {
+			runner, b, id, _, slotBDir := seedSession(t)
+			orig := runner.conv(id).record()
+			res, err := runner.SwitchConversationAccountSlotNow(id, "slot-b")
+			if err != nil || res.Mode != "restarted_2a" {
+				t.Fatalf("initial 2a switch = %+v, err=%v", res, err)
+			}
+			if _, err := runner.Send(id, "turn after cross-account resume"); err != nil {
+				t.Fatal(err)
+			}
+			waitWSCompact(t, "post-resume turn delivered", func() bool {
+				p := b.latest()
+				if p == nil {
+					return false
+				}
+				sends, _ := p.sent()
+				return len(sends) == 1
+			})
+			p2 := b.latest()
+			p2.events <- Event{TurnStart: true}
+			p2.events <- Event{TurnEnd: true, TurnError: rejection}
+
+			waitWSCompact(t, "automatic 2a->2b fallback continuation", func() bool {
+				starts, _, procs := b.snapshot()
+				if len(starts) != 3 {
+					return false
+				}
+				sends, _ := procs[2].sent()
+				return len(sends) == 1
+			})
+			starts, _, _ := b.snapshot()
+			if starts[2].AccountConfigDir != slotBDir || starts[2].SessionID != "" {
+				t.Fatalf("fallback 2b start = %+v, want slot B fresh session", starts[2])
+			}
+			after := runner.conv(id).record()
+			if after.ReplyID != orig.ReplyID || after.WSKey != orig.WSKey || after.AccountSlotID != "slot-b" {
+				t.Fatalf("identity changed across post-resume 2b fallback: before=%+v after=%+v", orig, after)
+			}
+		})
+	}
 
 	t.Run("queued_pending_slot_defers_midturn_autocompact_and_cold_restarts_on_turn_end_and_clear", func(t *testing.T) {
-		runner, b, id, _, slotBDir := seedSession(t, wsconfig.CompactionModeNative, true)
+		runner, b, id, _, slotBDir := seedSession(t)
 		if _, err := runner.Send(id, "long turn"); err != nil {
 			t.Fatal(err)
 		}
@@ -440,7 +436,12 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 		}
 		p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart, Trigger: wslive.TriggerAuto}}
 		p1.events <- Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: wslive.TriggerAuto}}
-		time.Sleep(50 * time.Millisecond)
+		c := runner.conv(id)
+		waitWSCompact(t, "native compaction deferred the pending switch", func() bool {
+			var deferred bool
+			c.do(func() { deferred = c.turn && c.accountSlotBoundaryPending && c.proc == p1 })
+			return deferred
+		})
 		if starts, _, _ := b.snapshot(); len(starts) != 1 {
 			t.Fatalf("mid-turn native auto-compaction tore down process early: starts=%d", len(starts))
 		}
@@ -455,13 +456,15 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 		if starts[1].AccountConfigDir != slotBDir || starts[1].SessionID != "" {
 			t.Fatalf("deferred cold-restart spec = %+v, want slot B fresh session", starts[1])
 		}
-		waitSlotRecord(t, runner, id, "slot-b", "record after deferred cold-restart")
+		waitWSCompact(t, "record after deferred cold-restart", func() bool {
+			rec := c.record()
+			return rec.AccountSlotID == "slot-b" && rec.PendingAccountSlotID == ""
+		})
 
 		// Now queue back to default and verify /clear in kickInput forces cold-restart.
 		if _, err := runner.QueueConversationAccountSlot(id, wscred.DefaultAccountSlotID); err != nil {
 			t.Fatal(err)
 		}
-		c := runner.conv(id)
 		if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: "clear"}}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -470,6 +473,79 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 			starts, _, _ := b.snapshot()
 			return len(starts) == 3
 		})
-		waitSlotRecord(t, runner, id, wscred.DefaultAccountSlotID, "record after /clear")
+		waitWSCompact(t, "record after /clear", func() bool {
+			rec := c.record()
+			return rec.AccountSlotID == "" && rec.PendingAccountSlotID == ""
+		})
 	})
+}
+
+func TestPhase3ClaudeSwitchVetoPreservesSession(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	for _, current := range []string{"default", "slot-next"} {
+		for _, live := range []bool{false, true} {
+			t.Run(fmt.Sprintf("from_%s/live=%t", current, live), func(t *testing.T) {
+				reg, named := compactionSlotRegistry(t, BackendClaude)
+				root, home := t.TempDir(), t.TempDir()
+				src, dst, target := filepath.Join(home, ".claude"), named, "slot-next"
+				if current == "slot-next" {
+					src, dst, target = named, src, "default"
+				}
+				writeTestClaudeAuth(t, src, "source-token")
+				writeTestClaudeTranscript(t, src, "source-session")
+				writeExpiredClaudeAuth(t, dst)
+				queued := t.TempDir()
+				writeTestClaudeAuth(t, queued, "pending-token")
+				if _, err := reg.AddSlot(wscred.AccountSlot{Harness: BackendClaude, ID: "queued", ConfigDir: queued}); err != nil {
+					t.Fatal(err)
+				}
+				rev, _, err := reg.SetActiveWithRevision(BackendClaude, current)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b := &claudeSlotTestBackend{}
+				r, id := newClaudeSlotTestRunner(t, root, wsconfig.CompactionModeNative, reg, home, b)
+				if live {
+					settleWarmTurn(t, r, &b.wsCompactBackend, id, "source-session")
+				}
+				if _, err := r.QueueConversationAccountSlot(id, "queued"); err != nil {
+					t.Fatal(err)
+				}
+				c := r.conv(id)
+				assertRevisionFailoverSlot(t, c, current, "queued", rev)
+				before := c.record()
+				proc := b.latest()
+				checks := b.checks.Load()
+				_, order, _ := b.snapshot()
+				var cursor slotCursor
+				c.do(func() { cursor = c.harnessSlotCursor })
+				// Give Switch Now a newer cursor that must remain unconsumed on refusal.
+				if err := reg.SetActive(BackendClaude, target); err != nil {
+					t.Fatal(err)
+				}
+				_, err = r.SwitchConversationAccountSlotNow(id, target)
+				requireClaudeSlotError(t, err, "claude_slot_unauthenticated")
+				assertRevisionFailoverSlot(t, c, current, "queued", rev)
+				c.doT(t, func(failf func(string, ...any)) {
+					if c.harnessSlotCursor != cursor || c.compactCommand || c.summaryPending != nil || c.cmpActive {
+						failf("refused switch advanced cursor or entered rotation")
+					}
+				})
+				after := c.record()
+				if after.ReplyID != before.ReplyID || after.WSKey != before.WSKey || after.SessionID != before.SessionID ||
+					after.SessionFile != before.SessionFile || after.HolderID != before.HolderID || after.PendingCompaction != nil {
+					t.Fatal("refused switch changed session identity or staged compaction")
+				}
+				if _, got, _ := b.snapshot(); !slices.Equal(got, order) || b.latest() != proc || (proc != nil && retiredHolderClosed(proc)) {
+					t.Fatalf("refused switch changed process lifecycle: %v -> %v", order, got)
+				}
+				if b.checks.Load() != checks+1 || b.migrations.Load() != 0 {
+					t.Fatal("expected a single admission check before any migration")
+				}
+				if _, err := os.Stat(filepath.Join(dst, "projects", "-repo", "source-session.jsonl")); !os.IsNotExist(err) {
+					t.Fatalf("unexpected target transcript: %v", err)
+				}
+			})
+		}
+	}
 }

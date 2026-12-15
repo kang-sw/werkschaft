@@ -341,6 +341,37 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		*lead.prepareImport = rp
 		return State{}, nil
 	}
+	// An explicit default and an inherited default have the same stored
+	// identity. Check the user's choice before normalization and key creation.
+	if spawn != nil && spawn.inlinePlaybook != nil {
+		spawn.WebResearchOnly = spawn.WebResearchOnly || spawn.inlinePlaybook.WebResearchOnly
+	}
+	backend := rp.Definition.Backend
+	explicitSlot := lead != nil && lead.AccountSlotID != ""
+	var slotID string
+	var activeRev uint64
+	if wscred.SupportedSlotHarness(backend) {
+		if spawn != nil && spawn.WebResearchOnly {
+			ownerID := ""
+			if spawn.Parent != nil {
+				ownerID = spawn.Parent.ReplyID
+			}
+			slotID, activeRev = r.webResearchAccountSlot(ownerID, backend)
+			if r.strictSlotAdmission(backend) && spawn.webResearchAccountSlotID != "" {
+				slotID = spawn.webResearchAccountSlotID
+			}
+		} else if r.opts.AccountSlots != nil {
+			slotID, activeRev = r.opts.AccountSlots.ActiveSlotState(backend)
+		}
+	}
+	if explicitSlot {
+		slotID = lead.AccountSlotID
+	}
+	if r.strictSlotAdmission(backend) && (explicitSlot || wscred.NormalizeAccountSlotID(slotID) != wscred.DefaultAccountSlotID) {
+		if err := r.slotTargetAuthPreflight(Record{Backend: backend}, slotID); err != nil {
+			return State{}, err
+		}
+	}
 	releaseDurableCreation := func() {}
 	if r.durableProcess(rp.Definition.Backend) {
 		release, err := r.admitDurableTransition()
@@ -395,7 +426,6 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		spawn.SystemPrompt = spawn.inlinePlaybook.Bind(key)
-		spawn.WebResearchOnly = spawn.WebResearchOnly || spawn.inlinePlaybook.WebResearchOnly
 		if spawn.WebResearchOnly && !webResearchPrompt(spawn.SystemPrompt) {
 			spawn.SystemPrompt = PlaybookWebResearchOnlyMarker + "\n" + spawn.SystemPrompt
 		}
@@ -465,32 +495,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.PermissionMode = mode
 		}
 		rec.selectPermissionMode(rec.PermissionMode)
-		if lead.AccountSlotID != "" {
-			rec.AccountSlotID = storedAccountSlotID(lead.AccountSlotID)
-			if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-				_, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
-				rec.stampAccountSlot(activeRev)
-			}
-		} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-			activeID, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
-			rec.AccountSlotID = storedAccountSlotID(activeID)
-			rec.stampAccountSlot(activeRev)
-		}
-	} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-		var slotID string
-		var activeRev uint64
-		if spawn != nil && spawn.WebResearchOnly {
-			ownerID := ""
-			if spawn.Parent != nil {
-				ownerID = spawn.Parent.ReplyID
-			}
-			slotID, activeRev = r.webResearchAccountSlot(ownerID, rec.Backend)
-		} else {
-			slotID, activeRev = r.opts.AccountSlots.ActiveSlotState(rec.Backend)
-		}
-		rec.AccountSlotID = storedAccountSlotID(slotID)
-		rec.stampAccountSlot(activeRev)
 	}
+	rec.AccountSlotID = storedAccountSlotID(slotID)
+	rec.stampAccountSlot(activeRev)
 	if spawn != nil {
 		spawn.apply(&rec)
 		if rec.RootLeadHarness == "" && rec.Parent != nil {

@@ -13,6 +13,10 @@ export interface HostOptions extends SceneryMountOptions {
   setTimeout?: (callback: () => void, delay: number) => number;
   clearTimeout?: (id: number) => void;
 }
+/** A replacement renderer inherits the user's reseed independently of weather overrides. */
+export interface MainHostOptions extends HostOptions {
+  initialUserSeed?: number;
+}
 const mounts = new Set<SceneryHostHandle>();
 let retained: WeatherStatePayload | null = null;
 export function applyWeatherState(payload: WeatherStatePayload | null): void {
@@ -24,7 +28,7 @@ export function retainedWeatherState(): WeatherStatePayload | null {
   return retained === null ? null : { ...retained };
 }
 /** Main-thread DOM wrapper: an HTMLCanvasElement surface plus DOM observers driving the renderer core. */
-export function mount(options: HostOptions): SceneryHostHandle {
+export function mount(options: MainHostOptions): SceneryHostHandle {
   const host = options.host, doc = host.ownerDocument, win = doc.defaultView;
   const created = host.tagName !== 'CANVAS' && !host.querySelector('canvas');
   const canvas = (host.tagName === 'CANVAS' ? host : host.querySelector('canvas') ?? doc.createElement('canvas')) as HTMLCanvasElement;
@@ -150,7 +154,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }, {
     registry: options.registry, now: options.now, yieldTask: options.yieldTask, isIdle: options.isIdle,
     idleAfterMs: options.idleAfterMs, groundId: options.groundId, shaderPack: options.shaderPack,
-    asyncInit: options.asyncInit, weather: retained,
+    asyncInit: options.asyncInit, weather: retained, initialUserSeed: options.initialUserSeed,
     onReady: options.onReady, onContextLost: options.onContextLost, onContextRestored: options.onContextRestored,
     onInitStage: options.onInitStage, onFallback: options.onFallback,
   });
