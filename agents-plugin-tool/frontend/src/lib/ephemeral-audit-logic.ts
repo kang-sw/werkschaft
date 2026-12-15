@@ -183,7 +183,8 @@ export function hasUsageCounters(usage: EphemeralUsage | null | undefined): usag
 
 export function formatTokensCell(usage: EphemeralUsage | null | undefined): string {
   if (!hasUsageCounters(usage)) return "—";
-  return `${formatCompactToken(usage.input ?? 0)} / ${formatCompactToken(usage.output ?? 0)}`;
+  const totalInput = (usage.input ?? 0) + (usage.cache_read ?? 0) + (usage.cache_write ?? 0);
+  return `${formatCompactToken(totalInput)} / ${formatCompactToken(usage.output ?? 0)}`;
 }
 
 export function formatUsageMeta(
