@@ -229,6 +229,11 @@ func TestModelCheckSlots_DRRCooldownHeadChange(t *testing.T) {
 			t.Fatalf("missing fresh disjoint guard holders: %s", smcFormatState(st, bad))
 		}
 	}
+	// Per (4403)=a, safety is checked under unrestricted gate delays.
+	// Progress assumes an eventually stable suffix where tentative guards
+	// complete gate validation within their positive cooldown; production
+	// imposes no gate deadline. The stabilized proof starts at every reachable
+	// state, retaining this unrestricted counterexample.
 	// Weak fairness alone permits repeated delays longer than cooldown.
 	// Let one tentative claim expire, evaluate and publish the other, then
 	// withdraw the aged one on seeing its fresh peer. Roles can reverse.

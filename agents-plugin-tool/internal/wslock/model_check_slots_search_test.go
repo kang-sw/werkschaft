@@ -468,10 +468,13 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 				if age == 1 {
 					next := st
 					next.fresh[i] = 0
-					// Explore even arbitrary delays for safety. For stabilized
-					// progress only, classify expiry of a still tentative guard
-					// as a transient fault. Every reachable state (including
-					// the result of this step) seeds the suffix checks.
+					// Per (4403)=a, explore unrestricted gate delays for safety.
+					// Progress assumes an eventually stable suffix where each
+					// tentative guard validates within its positive cooldown;
+					// production imposes no gate deadline. Classify tentative
+					// expiry as a transient fault only for suffix progress.
+					// Every reachable state, including this result, seeds
+					// those checks; admitted holders still age out fairly.
 					c := st.contenders[i]
 					delayed := cfg.stabilizeGuards && c.flags&smcFlagGuard != 0 && c.pc < smcPCInCritical
 					if !enqueue(parentIdx, depth, next, smcAction{kind: smcActExpire, actor: uint8(i)}, g4Actor+1, delayed) {

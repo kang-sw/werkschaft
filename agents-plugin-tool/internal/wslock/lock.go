@@ -741,7 +741,10 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		cooldownWithdrawal := a.entry.phase == "held" && a.cooldownConflict(occupancy)
 		withdraw = withdraw || cooldownWithdrawal
 		if a.entry.phase == "waiting" {
-			occupancy.ahead = queue.ahead(a)
+			// Full occupancy blocks every admission path without ranking.
+			if occupancy.count < a.Capacity {
+				occupancy.ahead = queue.ahead(a)
+			}
 			blocked = occupancy.count+occupancy.ahead >= a.Capacity
 			if a.Exclusive {
 				blocked = occupancy.count != 0 || occupancy.ahead != 0
