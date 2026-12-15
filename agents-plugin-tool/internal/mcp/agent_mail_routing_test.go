@@ -260,7 +260,7 @@ func TestDirectAndNestedChildMailReachesOnlyItsParentOnce(t *testing.T) {
 			if again, err := mail.Drain(root, tc.recipient, nil); err != nil || len(again) != 0 {
 				t.Fatalf("duplicate claim = %+v, %v", again, err)
 			}
-			if got := strings.TrimSpace(callToolWithKey(t, server, 2, tc.recipient, "mailbox.recv", map[string]any{"format": "json"})); got != "null" && got != "[]" {
+			if got := strings.TrimSpace(callToolWithKey(t, server, 2, tc.recipient, "mailbox.recv", map[string]any{"format": "json"})); got != "[]" {
 				t.Fatalf("manual recv duplicated claim: %s", got)
 			}
 			if sent, err := readMailboxHistory("", child); err != nil || len(sent) != 1 || sent[0].Counterparty != address {

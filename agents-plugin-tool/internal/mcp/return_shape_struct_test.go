@@ -124,17 +124,16 @@ func TestReturnShapeNamedWrapperByteParity(t *testing.T) {
 	}
 }
 
-// An empty mailbox has always returned JSON null. Drive the real handler on
-// both sides of delivery so the documented nullable root preserves that wire
-// behavior and does not normalize it to an empty array.
+// Drive the real handler before and after delivery to require an empty JSON
+// array whenever the mailbox has no unread envelopes.
 func TestReturnShapeMailboxRecvEmptyAndPopulated(t *testing.T) {
 	f := newFanOutFixture(t)
 	receive := func(id int) any {
 		raw := callToolWithKey(t, f.alice, id, f.aliceKey, "mailbox.recv", map[string]any{"format": "json"})
 		return assertReturnShapeJSON(t, "mailbox.recv", raw)
 	}
-	if got := receive(1); got != nil {
-		t.Fatalf("empty mailbox.recv = %#v, want null", got)
+	if got, ok := receive(1).([]any); !ok || len(got) != 0 {
+		t.Fatalf("empty mailbox.recv = %#v, want empty array", got)
 	}
 	callToolWithKey(t, f.sender, 2, f.workerKey, "mailbox.send", map[string]any{
 		"to": "alice@worktree", "content": "return shape contract", "format": "json",
@@ -144,7 +143,7 @@ func TestReturnShapeMailboxRecvEmptyAndPopulated(t *testing.T) {
 	if !ok || len(rows) != 1 {
 		t.Fatalf("populated mailbox.recv = %#v, want one envelope", got)
 	}
-	if got := receive(4); got != nil {
-		t.Fatalf("drained mailbox.recv = %#v, want null", got)
+	if got, ok := receive(4).([]any); !ok || len(got) != 0 {
+		t.Fatalf("drained mailbox.recv = %#v, want empty array", got)
 	}
 }
