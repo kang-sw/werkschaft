@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: eba7d3ebd24da607
 sage-review-completeness-reviewed: eba7d3ebd24da607
+completed: 2026-12-15
 ---
 
 # Sweep 13 S13-P1/P2 Repair: Enforce Post-Load ctx Deadlines and Cap the Rationale Cache to a Recent-N Window with Hysteresis Trim
