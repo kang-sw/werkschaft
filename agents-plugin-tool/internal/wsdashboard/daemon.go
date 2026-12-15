@@ -744,7 +744,6 @@ type Daemon struct {
 	gcDone            chan struct{}
 	onCacheGC         func(context.Context)
 	onSessionGC       SessionGC
-	sessionKeyAbsent  func(context.Context, string) bool // only confirmed absence releases worker expiry evidence
 	sessionPruneEvery time.Duration
 	// Only the serialized cache GC loop advances this ephemeral hot-catalog cursor.
 	childGC struct {

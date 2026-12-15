@@ -260,13 +260,10 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 	if a.daemon != nil {
 		retention = a.daemon.sessionRetention()
 	}
-	// Preserve verified hot proof until both retention and key cleanup finish.
+	// The background child pass checks retention and key absence in batches.
+	// Startup cannot wait for the importer or query sessions.db under a.mu.
 	if a.daemon != nil && a.daemon.onSessionGC != nil && r.Location == wsmeta.ArchiveHot && r.ExpiryClass == "closed_subagent" && r.ExpiryBasisAt > 0 {
-		if !time.UnixMilli(max(r.ExpiryBasisAt, r.PromotedAt)).Add(retention).Before(a.now()) || a.daemon.sessionKeyAbsent == nil || !a.daemon.sessionKeyAbsent(ctx, id) {
-			return nil
-		}
-		a.invalidate(id)
-		return a.meta.CatalogDelete(ctx, []string{id})
+		return nil
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
 		a.invalidate(id)

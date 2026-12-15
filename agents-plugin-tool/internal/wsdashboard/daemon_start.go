@@ -502,11 +502,6 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.index.listenRegistrations()
 	}
 	if keys, ok := opts.SessionKeys.(interface {
-		SessionKeyAbsent(context.Context, string) bool
-	}); ok {
-		d.sessionKeyAbsent = keys.SessionKeyAbsent
-	}
-	if keys, ok := opts.SessionKeys.(interface {
 		AbsentSessionKeys(context.Context, []string) map[string]bool
 	}); ok {
 		d.childGC.absent = keys.AbsentSessionKeys
