@@ -568,7 +568,14 @@
       }
     },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
-      "registered_at": "2026-12-15T01:29:12Z"
+      "registered_at": "2026-12-15T01:29:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T05:41:10Z"
+      }
     },
     "261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity": {
       "registered_at": "2026-12-15T02:05:40Z"
