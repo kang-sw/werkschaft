@@ -44,6 +44,7 @@ test("failed whiteboard and spawn rows use ordinary failure chrome", () => {
     assert.match(block(`${selector} .au-tool`), /color: var\(--wb-fail\);/);
     assert.match(block(`${selector} .au-mk`), /color: var\(--wb-fail\);/);
     assert.match(block(`${selector}:is(:hover, :focus-visible, .au-cur, .au-sel)`), /background: var\(--wb-muted\);/);
+    assert.match(block(`.au-call-details[open] > summary.au-row.au-fail[data-sumi="${sumi}"]`), /background: var\(--wb-muted\);/);
   }
 });
 
