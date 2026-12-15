@@ -4,6 +4,7 @@
 // bundle must not import this module at runtime.
 import type { Loader, View as VegaView } from "vega";
 import { alpha, isDarkTheme, resolvePalette } from "./i18n-theme.ts";
+import { chartSourceRows, isPlainObject, VIEW_CHILD_LISTS } from "./chart-sources.ts";
 import { safeURL } from "./sanitize.ts";
 import type { ChartBlockSpec, ChartController, ChartMountDeps, VegaLiteBridge } from "./types.ts";
 
@@ -34,7 +35,6 @@ const DEFAULT_SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans K
 const VEGA_LITE_SCHEMA = /^https:\/\/vega\.github\.io\/schema\/vega-lite\/v[456](?:\.\d+)*\.json$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MULTI_VIEW_KEYS = ["facet", "hconcat", "vconcat", "concat", "repeat"];
-const VIEW_CHILD_LISTS = ["layer", "hconcat", "vconcat", "concat"];
 const URL_LIKE = /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)|url\s*\(/i;
 // vega-view's generic form() binding copies every key except signal/element onto
 // an <input> as an attribute (input -> type), so bind objects are allowlisted:
@@ -75,12 +75,6 @@ export type ChartSpecResult =
   }
   | { ok: false; reason: string };
 
-function isPlainObject(v: unknown): v is JsonObject {
-  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
-
 function own(obj: JsonObject, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
@@ -97,13 +91,6 @@ function clampSize(n: number): number {
 
 function finiteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
-}
-
-function inlineRows(values: unknown): number {
-  if (Array.isArray(values)) return values.length;
-  if (isPlainObject(values)) return 1;
-  if (typeof values === "string") return values.split("\n").length;
-  return 0;
 }
 
 interface WalkState { rows: number }
@@ -266,7 +253,6 @@ function walkSpec(
   }
   if (key === "data") {
     if (own(v, "url")) return "external data.url is not allowed; use inline data.values";
-    if (!inValues && own(v, "values")) st.rows += inlineRows(v.values);
     if (own(v, "sequence")) {
       const n = sequenceRows(v.sequence, "data.sequence");
       if (typeof n === "string") return n;
@@ -296,7 +282,6 @@ function walkSpec(
     for (const k of keys) {
       const entry = v[k];
       if (isPlainObject(entry) && own(entry, "url")) return "external datasets URLs are not allowed";
-      st.rows += inlineRows(entry);
     }
   }
   if (key === "mark" && v.type === "image") return "image marks are not allowed";
@@ -316,7 +301,6 @@ function walkSpec(
       }
     }
   }
-  if (st.rows > CHART_MAX_ROWS) return "inline and generated data exceed " + CHART_MAX_ROWS + " rows";
   for (const k of keys) {
     const child = v[k];
     if (k === "mark" && child === "image") return "image marks are not allowed";
@@ -430,6 +414,10 @@ export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, 
   const st: WalkState = { rows: 0 };
   const err = walkSpec(spec, 0, "", st, false, false, false, false, false);
   if (err) return { ok: false, reason: err };
+  const inline = chartSourceRows(spec);
+  if (typeof inline === "string") return { ok: false, reason: inline };
+  const rows = st.rows + inline;
+  if (rows > CHART_MAX_ROWS) return { ok: false, reason: "inline and generated data exceed " + CHART_MAX_ROWS + " rows" };
   const sizeErr = clampViewSizes(spec, 0) || clampConfigView(spec);
   if (sizeErr) return { ok: false, reason: sizeErr };
   const attrHeight = parseChartHeightAttr(attrs.height);
@@ -441,7 +429,7 @@ export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, 
     height = spec.height;
   }
   const multiView = MULTI_VIEW_KEYS.some(k => own(spec, k));
-  return { ok: true, spec, height, autoHeight: height === null && !isPlainObject(spec.height), multiView, rows: st.rows };
+  return { ok: true, spec, height, autoHeight: height === null && !isPlainObject(spec.height), multiView, rows };
 }
 
 function cloneJson(v: JsonObject): JsonObject {
