@@ -50,7 +50,7 @@ func (s *store) resetCache(ctx context.Context, fp string) error {
 		return nil
 	})
 	if err == nil {
-		// Reclaim freed pages outside writeMu/writeTx; best effort.
+		// Best-effort reclamation runs after releasing the writer gate.
 		_, _ = s.db.ExecContext(ctx, "PRAGMA incremental_vacuum")
 	}
 	return err

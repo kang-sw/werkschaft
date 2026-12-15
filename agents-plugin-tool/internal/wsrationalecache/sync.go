@@ -184,10 +184,12 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		st.trimKey = &key
 	}
 	if len(missing) > 0 {
-		if err := m.fetchAndInsert(ctx, h, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
-			if errors.Is(err, errResetBusy) || errors.Is(err, ErrRepoTooLarge) {
-				// Fall back to Git unless the caller canceled during the flush.
-				return fail(ctx.Err())
+		if err := m.fetchAndInsert(ctx, h, writeInline, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
+			// A busy cache yields to Git. Preserve caller cancellation even
+			// when the Git runner wraps it on a streamed flush.
+			if ctxErr := ctx.Err(); ctxErr != nil || errors.Is(err, errResetBusy) ||
+				errors.Is(err, errMaintenanceBusy) || errors.Is(err, ErrRepoTooLarge) {
+				return fail(ctxErr)
 			}
 			return fail(err)
 		}

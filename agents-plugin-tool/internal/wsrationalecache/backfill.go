@@ -356,7 +356,7 @@ refill:
 			}
 			unchanged = false
 			end := min(start+chunk, len(missing))
-			if err := m.fetchAndInsert(ctx, t.h, runner, t.root, t.fp, missing[start:end], chunk); err != nil {
+			if err := m.fetchAndInsert(ctx, t.h, writeMaintenance, runner, t.root, t.fp, missing[start:end], chunk); err != nil {
 				return false, err
 			}
 		}

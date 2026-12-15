@@ -40,7 +40,8 @@ type handle struct {
 var errResetBusy = errors.New("wsrationalecache: reset in progress")
 
 // withInsertGate admits one batch without waiting for reset. Concurrent
-// batches share admission and serialize only at store.writeMu.
+// batches share admission and contend for the store's writer gate
+// after releasing Manager.mu.
 func (m *Manager) withInsertGate(ctx context.Context, h *handle, insert func() error) error {
 	m.mu.Lock()
 	if h.resetDrain != nil {

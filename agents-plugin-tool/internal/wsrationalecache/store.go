@@ -40,8 +40,8 @@ const (
 	openRetryDelay    = 25 * time.Millisecond
 
 	// maxOpenConns lets WAL readers (concurrent queries) proceed while one
-	// backfill chunk holds a write transaction on another connection; writeMu
-	// still admits one in-process writer at a time. Four covers one writer,
+	// backfill chunk holds a write transaction on another connection.
+	// The writer gate admits one writer per store. Four covers one writer,
 	// a few concurrent worktree queries, and a lease renewal without letting
 	// a burst open unbounded file handles (Windows scans each). Two idle
 	// connections keep the common writer+reader pair warm.
@@ -71,13 +71,76 @@ var schemaDDL = []string{
 }
 
 // store is one open rationale-cache-v2.db handle. SQLite coordinates writers
-// across handles and processes (WAL, busy_timeout, BEGIN IMMEDIATE); writeMu
-// only serializes this handle's writers. Never locking_mode=EXCLUSIVE: other
-// worktrees' processes share the file.
+// across handles and processes (WAL, busy_timeout, BEGIN IMMEDIATE).
+// Never use locking_mode=EXCLUSIVE as other worktrees share the file.
 type store struct {
-	path    string
-	db      *sql.DB
-	writeMu sync.Mutex
+	path   string
+	db     *sql.DB
+	writer writerGate
+}
+
+type writeMode uint8
+
+const (
+	writerIdle writeMode = iota
+	writeAuxiliary
+	writeInline
+	writeMaintenance
+)
+
+var errMaintenanceBusy = errors.New("wsrationalecache: maintenance insert in progress")
+
+// writerGate serializes write transactions on one store. mu protects only
+// admission, so a waiter can observe the owner without waiting for SQLite.
+type writerGate struct {
+	mu       sync.Mutex
+	owner    writeMode
+	released chan struct{} // allocated on first contention with this owner
+}
+
+func (g *writerGate) acquire(ctx context.Context, mode writeMode) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		g.mu.Lock()
+		if g.owner == writerIdle {
+			g.owner = mode
+			g.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				g.release()
+				return err
+			}
+			return nil
+		}
+		if mode == writeInline && g.owner == writeMaintenance {
+			g.mu.Unlock()
+			return errMaintenanceBusy
+		}
+		if g.released == nil {
+			g.released = make(chan struct{})
+		}
+		released := g.released
+		g.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-released:
+			// Recheck the owner. Maintenance may have acquired the gate
+			// while an inline flush was waiting for another inline flush.
+		}
+	}
+}
+
+func (g *writerGate) release() {
+	g.mu.Lock()
+	g.owner = writerIdle
+	if g.released != nil {
+		close(g.released)
+		g.released = nil
+	}
+	g.mu.Unlock()
 }
 
 // storeDSN applies busy_timeout, synchronous, and journal_size_limit on every
@@ -186,8 +249,10 @@ func readSchemaVersion(ctx context.Context, q interface {
 }
 
 func (s *store) migrate(ctx context.Context, conn *sql.Conn) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := s.writer.acquire(ctx, writeAuxiliary); err != nil {
+		return err
+	}
+	defer s.writer.release()
 	return writeTx(ctx, conn, func(conn *sql.Conn) error {
 		if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"); err != nil {
 			return err
@@ -211,12 +276,17 @@ func (s *store) migrate(ctx context.Context, conn *sql.Conn) error {
 
 func (s *store) close() error { return s.db.Close() }
 
-// write runs fn inside BEGIN IMMEDIATE on a pinned connection. writeMu
-// admits one in-process writer at a time; readers use other pooled
-// connections and see the last committed WAL snapshot meanwhile.
 func (s *store) write(ctx context.Context, fn func(*sql.Conn) error) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	return s.writeWithMode(ctx, writeAuxiliary, fn)
+}
+
+// writeWithMode runs fn inside BEGIN IMMEDIATE on a pinned connection.
+// Readers use other pooled connections and see the last committed WAL snapshot.
+func (s *store) writeWithMode(ctx context.Context, mode writeMode, fn func(*sql.Conn) error) error {
+	if err := s.writer.acquire(ctx, mode); err != nil {
+		return err
+	}
+	defer s.writer.release()
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -225,7 +295,7 @@ func (s *store) write(ctx context.Context, fn func(*sql.Conn) error) error {
 	return writeTx(ctx, conn, fn)
 }
 
-// writeTx runs fn inside BEGIN IMMEDIATE on conn; the caller holds writeMu.
+// writeTx runs fn inside BEGIN IMMEDIATE on conn with the writer gate held.
 // Rollback uses a fresh context so a canceled caller never leaves the
 // transaction open.
 func writeTx(ctx context.Context, conn *sql.Conn, fn func(*sql.Conn) error) error {
@@ -449,7 +519,8 @@ func orderIndex(order []string) map[string]int {
 // progress survives cancellation. fp is the shallow fingerprint the caller
 // synced. A chunk aborts with errShallowChanged if another handle changed it,
 // errResetBusy during reset, or ErrRepoTooLarge after terminal cleanup.
-func (m *Manager) fetchAndInsert(ctx context.Context, h *handle, runner wsgit.StdinStreamRunner, root, fp string, oids []string, chunk int) error {
+// Inline chunks also yield to a maintenance insert with errMaintenanceBusy.
+func (m *Manager) fetchAndInsert(ctx context.Context, h *handle, mode writeMode, runner wsgit.StdinStreamRunner, root, fp string, oids []string, chunk int) error {
 	if len(oids) == 0 {
 		return nil
 	}
@@ -469,7 +540,7 @@ func (m *Manager) fetchAndInsert(ctx context.Context, h *handle, runner wsgit.St
 			return nil
 		}
 		return m.withInsertGate(ctx, h, func() error {
-			return h.st.insert(ctx, fp, batch)
+			return h.st.insertWithMode(ctx, mode, fp, batch)
 		})
 	}
 	err := runner.StreamGitStdin(ctx, root, strings.NewReader(input.String()), func(rd io.Reader) error {
@@ -489,14 +560,18 @@ func (m *Manager) fetchAndInsert(ctx context.Context, h *handle, runner wsgit.St
 	return flush()
 }
 
-// insert writes one chunk. Rows are immutable per OID (given the shallow
-// fingerprint), so INSERT OR IGNORE is an idempotent upsert that concurrent
-// worktrees never conflict on and that rewrites nothing already present.
 func (s *store) insert(ctx context.Context, fp string, batch []wsrationale.Commit) error {
+	return s.insertWithMode(ctx, writeAuxiliary, fp, batch)
+}
+
+// insertWithMode writes one chunk. Rows are immutable per OID (given the
+// shallow fingerprint), so concurrent worktrees can use INSERT OR IGNORE
+// without rewriting existing rows.
+func (s *store) insertWithMode(ctx context.Context, mode writeMode, fp string, batch []wsrationale.Commit) error {
 	if len(batch) == 0 {
 		return nil
 	}
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.writeWithMode(ctx, mode, func(conn *sql.Conn) error {
 		if ok, err := checkShallow(ctx, conn, fp); err != nil {
 			return err
 		} else if !ok {
