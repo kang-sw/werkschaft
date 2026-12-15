@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 const (
@@ -613,7 +615,7 @@ func pairMailWakes(items []DialogItem) {
 		if peer == "" {
 			continue
 		}
-		body = trimMailRelation(body)
+		body = wsmailbox.TrimRelationLine(body)
 		headerBytes := len(wake.Text) - len(body)
 		bodyBytes := 0
 		if wake.Truncated {
@@ -622,7 +624,7 @@ func pairMailWakes(items []DialogItem) {
 			}
 			bodyBytes = wake.bodyBytes - headerBytes
 		} else {
-			body = stripMailAmbient(body)
+			body = wsmailbox.StripMailAmbient(body)
 			bodyBytes = len(body)
 		}
 		match, count := -1, 0
@@ -656,15 +658,6 @@ func pairMailWakes(items []DialogItem) {
 			items[j].pairedReceipt = items[j].Text == ""
 		}
 	}
-}
-
-func trimMailRelation(body string) string {
-	for _, relation := range []string{"parent", "child", "peer", "remote", "remote-owner", "remote-room"} {
-		if rest, ok := strings.CutPrefix(body, "[relation: "+relation+"]\n"); ok {
-			return rest
-		}
-	}
-	return body
 }
 
 // mailBodyTitle mirrors mailboxHistoryTitle and its sender-note rules without

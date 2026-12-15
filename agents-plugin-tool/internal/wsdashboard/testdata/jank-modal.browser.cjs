@@ -37,14 +37,19 @@ const read = f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8');
     await page.locator('.d-jank-item').last().click();
     assert.equal(await page.locator('.d-jank-item').last().getAttribute('aria-selected'), 'true');
     assert.match(await page.locator('.d-jank-detail').textContent(), /500ms/);
-    await page.evaluate(() => {document.querySelector('time').setAttribute('data-ms',Date.now()-300000)});
-    await page.waitForFunction(()=>document.querySelector('time').textContent==='5 minutes ago');
     assert.ok(await page.locator('.d-jank-body').evaluate(e => {
      const r=e.getBoundingClientRect(), m=e.closest('.d-jank-modal').getBoundingClientRect();
      return r.height>100 && r.bottom<=m.bottom && e.scrollWidth<=e.clientWidth;
     }));
     assert.ok(await page.locator('.d-jank-list').evaluate(e=>e.clientHeight>0 && getComputedStyle(e).overflowY==='auto'));
    }
+   // Ingest a <60s stall so deadline-based dashboard-ticks.js uses 1s ticks below 60s (instead of 60s buckets above).
+   await page.evaluate(() => {
+    WsJank.clear();
+    WsJank.ingest({id:'fixture-tick',wallTs:Date.now()-57500,startPerf:0,durMs:500,source:'loaf',frameKind:'dash',scripts:[]});
+   });
+   assert.equal(await page.locator('.d-jank-item time[data-ms]').textContent(), 'just now');
+   await page.waitForFunction(() => document.querySelector('.d-jank-item time[data-ms]').textContent === '1 minutes ago');
    await page.close();
   }
   console.log('Chromium PASS: 0/1/10 stalls, desktop/mobile, dark/light, selection, initial and live relative times');

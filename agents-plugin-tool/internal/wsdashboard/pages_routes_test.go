@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsi18n"
@@ -166,8 +165,8 @@ func TestUnknownPagesAreNotFound(t *testing.T) {
 		t.Errorf("unreadable page = %d, want 404", code)
 	}
 	// The page has one URL, since it loads its assets by relative path.
-	noFollow := &http.Client{Timeout: 500 * time.Millisecond, Transport: localhostTestHTTPTransport(),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	noFollow := testClient()
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if resp, err := noFollow.Get(f.base + "/s/livesession/"); err != nil {
 		t.Fatal(err)
 	} else {
