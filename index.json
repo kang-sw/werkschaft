@@ -479,9 +479,6 @@
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
     },
-    "261215-bug-ticket-reviewer-design-child-wait-and-handler-supersede": {
-      "registered_at": "2026-12-15T03:05:51Z"
-    },
     "261215-bug-whiteboard-morphboard-selection-loss-and-hold-flag": {
       "registered_at": "2026-12-15T11:43:04Z"
     },
@@ -498,7 +495,14 @@
       "registered_at": "2026-12-15T13:15:32Z"
     },
     "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
-      "registered_at": "2026-12-15T08:07:30Z"
+      "registered_at": "2026-12-15T08:07:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T19:36:47Z"
+      }
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
