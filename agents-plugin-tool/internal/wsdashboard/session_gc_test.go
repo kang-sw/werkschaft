@@ -47,6 +47,7 @@ func newSessionGCFixture(t *testing.T) *sessionGCFixture {
 	rt := sessionGCRuntime{}
 	d := &Daemon{dir: dir, meta: meta, index: idx, initialRefreshDone: done, harnesses: HarnessTraitSet{"claude": {}, "codex": {}}}
 	d.archive = &sessionArchive{rt: rt, meta: meta, idx: idx, dir: dir}
+	d.archive.reconciled.Store(true)
 	shadowOK(t, meta.PutArchiveMigration(context.Background(), wsmeta.ArchiveMigration{Complete: true, Classified: true, Phase: "done"}))
 	return &sessionGCFixture{d: d, now: now, old: old, runtime: rt,
 		candidate: SessionGCCandidate{ReplyID: "gcsession01", Harness: "codex", Missing: true},
@@ -743,4 +744,92 @@ func TestSessionGCCacheLoopStopCancelsAndJoins(t *testing.T) {
 	}
 	close(release)
 	wstestutil.WaitSignal(t, "session GC joined", d.gcDone)
+}
+
+func TestSessionGCDeferredHydration(t *testing.T) {
+	f := newSessionGCFixture(t)
+	f.putRow(t)
+	id := f.candidate.ReplyID
+	entry := &indexEntry{session: Session{Registration: f.reg()}, pendingHydration: true}
+	f.d.index.mu.Lock()
+	f.d.index.sessions[id] = entry
+	f.d.index.mu.Unlock()
+	f.check(t, nil, false)
+	f.d.index.mu.Lock()
+	entry.pendingHydration = false
+	entry.session.OpenAskIDs = "open-ask"
+	f.d.index.mu.Unlock()
+	f.check(t, nil, false)
+	f.d.index.mu.Lock()
+	entry.session.OpenAskIDs = ""
+	f.d.index.mu.Unlock()
+	f.check(t, nil, true)
+}
+
+func TestSessionGCStartupRecovery(t *testing.T) {
+	f := newSessionGCFixture(t)
+	a := newSessionArchive(f.d)
+	a.rt = f.runtime
+	f.d.archive = a
+	id := f.candidate.ReplyID
+	bucket := "20251215"
+	f.row.Location = wsmeta.ArchiveArchived
+	f.row.BucketDate = bucket
+	f.putRow(t)
+	shadowOK(t, os.MkdirAll(ArchivedSessionDir(f.d.dir, bucket, id), 0700))
+	shadowOK(t, f.d.meta.PromoteBegin(context.Background(), wsmeta.ArchiveIntent{
+		ReplyID: id, GroupID: id, Op: "promote", BucketDate: bucket,
+		Src:       filepath.ToSlash(filepath.Join(sessionsDirName, id)),
+		Dst:       filepath.ToSlash(filepath.Join(sessionsArchiveDirName, bucket, id)),
+		CreatedAt: f.old.UnixMilli(),
+	}))
+	entered, release := make(chan struct{}), make(chan struct{})
+	failure := errors.New("recovery failed")
+	a.rename = func(string, string) error {
+		close(entered)
+		<-release
+		return failure
+	}
+	called := false
+	f.d.onSessionGC = func(context.Context, time.Time, time.Duration, SessionGCCheck) error {
+		called = true
+		return nil
+	}
+	result := make(chan error, 1)
+	go func() { result <- a.start(context.Background()) }()
+	wstestutil.WaitSignal(t, "recovery entered rename", entered)
+	shadowOK(t, f.d.runSessionGC(context.Background(), f.now, nil))
+	close(release)
+	var startErr error
+	wstestutil.Wait(t, "startup recovery failed", func() (bool, string) {
+		select {
+		case startErr = <-result:
+			return true, ""
+		default:
+			return false, "waiting for recovery"
+		}
+	})
+	if !errors.Is(startErr, failure) {
+		t.Fatalf("start error = %v", startErr)
+	}
+	shadowOK(t, f.d.runSessionGC(context.Background(), f.now, nil))
+	if called || a.reconciled.Load() {
+		t.Fatal("blocked or failed recovery authorized GC")
+	}
+}
+
+func TestSessionGCStartupSuccess(t *testing.T) {
+	f := newSessionGCFixture(t)
+	a := newSessionArchive(f.d)
+	a.rt = f.runtime
+	f.d.archive = a
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	shadowOK(t, a.start(ctx))
+	if !a.reconciled.Load() {
+		t.Fatal("successful startup did not publish readiness")
+	}
+	f.check(t, nil, true)
+	cancel()
+	wstestutil.WaitSignal(t, "archive worker stopped", a.workerDone)
 }

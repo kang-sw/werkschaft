@@ -25,7 +25,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 		default:
 			return false, nil
 		}
-		if d.index == nil || !d.index.Loaded() || d.meta == nil || !d.archive.Enabled() || d.archive.rt == nil {
+		if d.index == nil || !d.index.Loaded() || d.meta == nil || !d.archive.Enabled() || d.archive.rt == nil || !d.archive.reconciled.Load() {
 			return false, nil
 		}
 		d.index.mu.Lock()
@@ -63,6 +63,21 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				ids = append(ids, c.ReplyID)
 			}
 		}
+		// Snapshot evidence and hydration authority together without triggering reads.
+		indexed := make(map[string]Session, len(ids))
+		pending := make(map[string]bool, len(ids))
+		d.index.mu.Lock()
+		uncertain := len(d.index.readErrors) != 0
+		for _, id := range ids {
+			if entry := d.index.sessions[id]; entry != nil {
+				indexed[id] = entry.session
+				pending[id] = entry.pendingHydration
+			}
+		}
+		d.index.mu.Unlock()
+		if uncertain {
+			return allowed, nil
+		}
 		rows, err := d.meta.CatalogGet(ctx, ids)
 		if err != nil {
 			return nil, err
@@ -81,7 +96,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 		cutoff := now.Add(-retention)
 		for _, c := range candidates {
 			id := c.ReplyID
-			if !ValidReplyID(id) || support[id] || !d.sessionGCHarness(c.Harness) {
+			if !ValidReplyID(id) || pending[id] || support[id] || !d.sessionGCHarness(c.Harness) {
 				continue
 			}
 			row, cataloged := rows[id]
@@ -156,7 +171,12 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				}
 				inspect(s)
 			}
-			if s, found := d.index.PeekSession(id); found {
+			if s, found := indexed[id]; found {
+				// Match Index.session's projection outside the index lock.
+				at := d.index.opts.Now()
+				s.Registration = d.index.effective(s.Registration, at)
+				s.Live = s.Registration.Live(at)
+				s.Lifecycle = DeriveSessionLifecycle(s.Registration, s.Hidden, at)
 				inspect(s)
 			}
 			if reg, found := regs[id]; found {
