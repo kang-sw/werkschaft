@@ -88,11 +88,11 @@ func TestParkRaceSiblingCompactOwnedChild(t *testing.T) {
 	if out != (CompactResult{"unsupported", "native compaction lifecycle is unsupported by this harness descriptor"}) {
 		t.Fatalf("compaction result = %+v", out)
 	}
-	secondRehydration := h.runner.conv(childID)
+	secondRehydration := h.runner.resident(childID)
 	if firstRehydration == nil || firstRehydration == child || secondRehydration == nil || secondRehydration == firstRehydration || secondRehydration == child {
 		t.Fatal("child did not rehydrate twice into distinct resident conversations")
 	}
-	if h.runner.conv(parent.id) != parent {
+	if h.runner.resident(parent.id) != parent {
 		t.Fatal("distinct parent did not remain resident")
 	}
 }

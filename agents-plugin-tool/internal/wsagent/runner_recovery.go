@@ -113,8 +113,8 @@ func (c *conv) turnSettled(turnErr string, quiet, compactCommand bool) {
 }
 
 // mcpReported takes the MCP server list the harness reported with a turn:
-// a connected server is seen (and no longer broken), and a failed one is
-// reconnected.
+// a connected server is seen unless its init reported missing tools; failed
+// servers and connected servers with missing tools remain due for recovery.
 func (c *conv) mcpReported(servers []MCPServer, quiet bool) {
 	var failed []string
 	for _, s := range servers {

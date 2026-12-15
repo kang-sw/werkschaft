@@ -549,15 +549,21 @@ func TestClaudeMCPInitTwoTurnsWithBackgroundTasks(t *testing.T) {
 					c.do(func() { ready = c.turn && c.bgTasks == 1 })
 					return ready, "waiting for second turn"
 				})
+
+				var missing, seen, toolBroken, restarted, restartDue bool
+				var broken []string
 				c.do(func() {
-					if recovery == "listed" {
-						if c.mcpInitToolsMissing["ws"] || !c.mcpSeen["ws"] || len(c.mcpBroken) != 0 || !c.mcpToolRestarted["ws"] || c.mcpRestartDue() {
-							t.Error("listed tools did not clear connection recovery while preserving tool restart bound")
-						}
-					} else if !c.mcpInitToolsMissing["ws"] || !c.mcpToolBroken["ws"] || !slices.Equal(c.mcpBroken, []string{"ws"}) || !c.mcpRestartDue() {
-						t.Error("omitted tools cancelled deferred restart")
-					}
+					missing, seen = c.mcpInitToolsMissing["ws"], c.mcpSeen["ws"]
+					toolBroken, restarted = c.mcpToolBroken["ws"], c.mcpToolRestarted["ws"]
+					broken, restartDue = slices.Clone(c.mcpBroken), c.mcpRestartDue()
 				})
+				if recovery == "listed" {
+					if missing || !seen || len(broken) != 0 || !restarted || restartDue {
+						t.Error("listed tools did not clear connection recovery while preserving tool restart bound")
+					}
+				} else if !missing || !toolBroken || !slices.Equal(broken, []string{"ws"}) || !restartDue {
+					t.Error("omitted tools cancelled deferred restart")
+				}
 				if recovery == "live success" {
 					wsToolCall(h, holder, "second-turn-restored", false)
 					h.sync(id, holder)
