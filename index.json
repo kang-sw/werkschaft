@@ -519,7 +519,14 @@
       }
     },
     "261215-bug-sweep13-r4-cancellable-flush-and-direct-stale-admission": {
-      "registered_at": "2026-12-15T08:56:41Z"
+      "registered_at": "2026-12-15T08:56:41Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T09:11:51Z"
+      }
     },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
       "registered_at": "2026-12-14T20:51:35Z",
