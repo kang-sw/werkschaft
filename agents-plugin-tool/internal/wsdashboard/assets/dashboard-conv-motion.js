@@ -350,7 +350,8 @@
 
       // Revisions move keyed calls between live and completed turns. Seed on
       // mount and remember recent identities even while motion is disabled.
-      var seen = new Map(), liveNodes = new WeakSet(), streamSegments = new Set(), streamStart = "", settledSegments = new Set(), settledEntry = "";
+      var seen = new Map(), liveNodes = new WeakSet();
+      var liveStart = "", pendingStream = null, settledStream = null, settledEntry = "", abandonedStart = null;
       var rowSelector = ".wbupdate, .msg.user, .msg.fromlead, .mailline, .mail-notification, summary.au-row, .au-do-head, .au-hid.au-kind-subagent";
       // Keep mounted identities across arbitrarily large live tool gaps.
       // Revisit a bounded slice on each insertion so a connected prefix
@@ -361,8 +362,25 @@
           if (!seenCursor) seenCursor = seen.keys();
           var item = seenCursor.next();
           if (item.done) { seenCursor = null; break; }
-          if (seen.get(item.value).isConnected === false && !entriesByKey.has(item.value)) seen.delete(item.value);
+          var key = item.value;
+          if (entriesByKey.has(key)) continue;
+          var ref = seen.get(key), row = ref.deref();
+          if ((!row || row.isConnected === false) && seen.get(key) === ref) seen.delete(key);
         }
+      }
+
+      // History owns no DOM. Overwriting the sole weak reference also retires
+      // its bookkeeping, so no finalizer or idle cleanup is needed. Without
+      // WeakRef we cannot test liveness and keep just keys until teardown.
+      function rememberRow(key, row) {
+        var ref = seen.get(key);
+        if (typeof WeakRef === "function") {
+          if (!ref) pruneSeen();
+          if (!ref || ref.deref() !== row) seen.set(key, new WeakRef(row));
+        } else if (ref === undefined) {
+          seen.set(key, null);
+        }
+        return ref !== undefined;
       }
 
       function queueEntry(row, play, fresh) {
@@ -385,43 +403,51 @@
             if (child && seen.has("call:" + child.getAttribute("data-call"))) play = false;
           });
         }
-        // Content can change on finalization without a matching live snapshot.
-        // Keep observed segment indexes through an empty live tick, then bind
-        // them to exactly one finalized entry (including all its split rows).
-        // History scans seed identities only; only fresh deliveries may settle
-        // or abandon the handoff, even when motion itself is disabled.
-        if (row.hasAttribute("data-live-seg")) {
-          var start = row.getAttribute("data-live-start");
-          if (start && start !== streamStart) { streamSegments.clear(); streamStart = start; }
+        // Only segment zero carries the start. Even a known or stale row
+        // identifies its following siblings without changing the pending turn.
+        var live = row.hasAttribute("data-live-seg");
+        if (live) {
+          liveStart = row.getAttribute("data-live-start") || liveStart;
           var liveSegment = row.getAttribute("data-live-seg");
-          key = "live:" + streamStart + ":" + liveSegment;
-          if (!seen.has(key)) streamSegments.add(liveSegment);
-        } else if (fresh && row.hasAttribute("data-reply-h") && !seen.has(key)) {
-          var replyEntry = entry && entry.getAttribute("data-entry");
-          if (streamSegments.size && replyEntry !== settledEntry) {
-            settledEntry = replyEntry;
-            settledSegments = new Set(streamSegments);
-            streamSegments.clear();
-          }
-          if (replyEntry && replyEntry === settledEntry &&
-              settledSegments.has(row.getAttribute("data-reply-seg"))) play = false;
-        } else if (fresh && row.matches(".msg.user") && !seen.has(key)) {
-          // A new turn cannot inherit an abandoned streaming handoff.
-          streamSegments.clear();
+          key = "live:" + liveStart + ":" + liveSegment;
         }
         if (key) {
-          if (seen.has(key)) {
-            seen.set(key, row);
+          if (rememberRow(key, row)) {
             // Handoff can replace the element while a stroke is in flight.
             var current = entriesByKey.get(key);
             if (current) current.row = row;
             return;
           }
-          pruneSeen();
-          seen.set(key, row);
         } else {
           if (liveNodes.has(row)) return;
           liveNodes.add(row);
+        }
+        // Row eviction is independent of stream settlement. Keep the start
+        // and segment indexes through empty ticks and bind them to one entry
+        // even if its final content differs from every streamed snapshot.
+        if (live) {
+          if (liveStart === abandonedStart || (settledStream && liveStart === settledStream.start)) return;
+          if (!pendingStream || liveStart !== pendingStream.start) {
+            // History may seed a live stream on mount but cannot replace one.
+            if (pendingStream && !fresh) return;
+            if (pendingStream) abandonedStart = pendingStream.start;
+            pendingStream = { start: liveStart, segments: new Set() };
+          }
+          if (pendingStream.segments.has(liveSegment)) return;
+          pendingStream.segments.add(liveSegment);
+        } else if (fresh && row.hasAttribute("data-reply-h")) {
+          var replyEntry = (entry || row).getAttribute("data-entry");
+          if (pendingStream && replyEntry && replyEntry !== settledEntry) {
+            settledEntry = replyEntry;
+            settledStream = pendingStream;
+            pendingStream = null;
+          }
+          if (settledStream && replyEntry === settledEntry &&
+              settledStream.segments.has(row.getAttribute("data-reply-seg"))) return;
+        } else if (fresh && pendingStream && row.matches(".msg.user")) {
+          // A stale revision after a new turn must not re-arm suppression.
+          abandonedStart = pendingStream.start;
+          pendingStream = null;
         }
         if (fresh && row.matches && row.matches("summary.au-row, .au-do-head")) turnToolRows++;
         if (!play) return;
@@ -448,6 +474,7 @@
         refreshDocState();
         var play = animate && canAnimate() && !isReturnSettling(nowFn()) &&
           (typeof ConvoScroll === "undefined" || ConvoScroll.following());
+        if (pendingStream) liveStart = pendingStream.start;
         roots.forEach(function (root) {
           if (!root || !root.querySelectorAll) return;
           if (root.matches && root.matches(rowSelector)) queueEntry(root, play, animate);
@@ -996,6 +1023,9 @@
         stopAllMotion();
         seen.clear();
         seenCursor = null;
+        liveNodes = new WeakSet();
+        liveStart = settledEntry = "";
+        pendingStream = settledStream = abandonedStart = null;
         if (d && d.removeEventListener) {
           d.removeEventListener("ws-history-page", seedHistory);
           d.removeEventListener("ws-extra-motion", handleExtraMotionEvent);
