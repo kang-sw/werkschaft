@@ -577,7 +577,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T05:41:10Z"
+        "touched_at": "2026-12-15T05:41:46Z",
+        "impl": {
+          "branch": "impl/develop/rule-sauna-clean"
+        }
       }
     },
     "261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity": {
