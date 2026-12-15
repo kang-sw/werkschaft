@@ -138,13 +138,11 @@ type HostedOptions struct {
 	// and returns a cancel that reports false once f has started. Nil uses
 	// time.AfterFunc (a test seam: a test fires f when it chooses).
 	DeadlineAfter func(d time.Duration, f func()) (cancel func() bool)
-	// OnRunning is called, with no lock held, after a job enters or leaves
-	// the running set RunningOwners counts, after a job is spawned and
-	// saved (its start time and process are set), and after a user stop's
-	// notice outcome is recorded (what the job list shows); nil observes
-	// nothing.
-	// It runs on the launching or ending goroutine, so it must return
-	// promptly.
+	// OnRunning asks observers to reread owner liveness and HUD state
+	// after admission, spawn, end and notice updates. A synchronous
+	// completion also refreshes liveness before Launch returns, possibly
+	// before the exit path saves the row. Calls can overlap and run without
+	// h.mu or h.lockMu held. The callback must return promptly.
 	OnRunning func()
 }
 
@@ -235,6 +233,10 @@ type hostedJob struct {
 	stopNotice  string
 	noticeMu    sync.Mutex
 	delivering  bool
+	// noticeHold keeps the owner live from the terminal transition through
+	// the first notice attempt, including any wait for ID publication.
+	// Protected by h.mu and never restored or reacquired for retries.
+	noticeHold bool
 	// publishing: a converted job's id is being handed to its caller; its
 	// completion notice waits for that (deliver), so the id is out first.
 	publishing bool
@@ -416,9 +418,10 @@ func stdinFromHolderLocked(j *hostedJob, info wsholder.Info) {
 	j.stdinOpen = c.State == "running" && c.InputClosed != nil && !*c.InputClosed
 }
 
-// RunningOwners counts the jobs still running by their owning conversation
-// (HostedJobRow.Owner), including the running jobs a predecessor left that
-// Start has not settled yet. It reads memory only; a nil h counts none.
+// RunningOwners counts jobs keeping each owning conversation live. This
+// includes unsettled running jobs from a predecessor and jobs that ended
+// here but still await their first notice admission result. Deferred retries
+// do not count. It reads memory only and a nil h counts none.
 func (h *Hosted) RunningOwners() map[string]int {
 	out := map[string]int{}
 	if h == nil {
@@ -432,9 +435,7 @@ func (h *Hosted) RunningOwners() map[string]int {
 	return out
 }
 
-// RunningAgentOwners counts the agent-origin jobs still running by their
-// owning conversation (HostedJobRow.Owner), strictly excluding user-origin
-// composer `!` jobs. It reads memory only; a nil h counts none.
+// RunningAgentOwners is RunningOwners restricted to agent-origin jobs.
 func (h *Hosted) RunningAgentOwners() map[string]int {
 	out := map[string]int{}
 	if h == nil {
@@ -448,9 +449,7 @@ func (h *Hosted) RunningAgentOwners() map[string]int {
 	return out
 }
 
-// RunningUserOwners counts the user-origin jobs still running by their
-// owning conversation (HostedJobRow.Owner), strictly excluding agent-origin
-// jobs. It reads memory only; a nil h counts none.
+// RunningUserOwners is RunningOwners restricted to user-origin jobs.
 func (h *Hosted) RunningUserOwners() map[string]int {
 	out := map[string]int{}
 	if h == nil {
@@ -538,9 +537,15 @@ func (h *Hosted) Start() {
 	h.mu.Lock()
 	var gone []*hostedJob
 	var replay []*hostedJob
+	var stopped []*hostedJob
 	for _, j := range h.jobs {
 		switch {
 		case j.row.Terminal():
+			// A user stop before Start still awaits its first attempt.
+			// deliverPending handles only retries for these notices.
+			if j.stopOwed && j.noticeHold {
+				stopped = append(stopped, j)
+			}
 		case live[j.row.HolderID]:
 			replay = append(replay, j)
 		default:
@@ -570,6 +575,9 @@ func (h *Hosted) Start() {
 	}
 	h.sweepExitCopies()
 	h.deliverPending()
+	for _, j := range stopped {
+		h.noticeStopped(j)
+	}
 	h.pruneBeforeAdmit()
 	h.mu.Lock()
 	if !h.closed {
@@ -733,7 +741,7 @@ func (h *Hosted) endFromExitCopy(j *hostedJob, allowLost bool) bool {
 	defer h.finishScriptCleanup(h.endAtLocked(j, stoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.deliver(j)
+	h.deliverCompletion(j)
 	h.noticeStopped(j)
 	h.save(j, row, rev)
 	h.dropExitCopy(j)
@@ -818,7 +826,7 @@ func (h *Hosted) endFromExit(j *hostedJob, exit wsholder.Exit) {
 	defer h.finishScriptCleanup(h.endAtLocked(j, exit.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.deliver(j)
+	h.deliverCompletion(j)
 	h.noticeStopped(j)
 	h.save(j, row, rev)
 	h.dropExitCopy(j)
@@ -979,7 +987,7 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 	defer h.finishScriptCleanup(h.endAtLocked(j, ev.StoppedAt))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.deliver(j)
+	h.deliverCompletion(j)
 	h.noticeStopped(j)
 	h.save(j, row, rev)
 	h.runningChanged()
@@ -1165,6 +1173,12 @@ func (h *Hosted) endAtLocked(j *hostedJob, stoppedAt string) *scriptCleanup {
 	}
 	if j.row.Notify && (!j.stopping || j.row.State == HostedTimedOut) && j.row.Notice == NoticeNone {
 		j.row.Notice = NoticePending
+	}
+	// Any observer can reread all owners before this job reaches the
+	// session. Replace its running contribution under the same lock.
+	if !h.closed && (j.row.Notice == NoticePending || j.stopOwed) {
+		j.noticeHold = true
+		h.adjustOwnerLivenessLocked(j.row.Owner, j.origin, 1)
 	}
 	select {
 	case <-j.done:
@@ -1564,6 +1578,7 @@ func (h *Hosted) quitting() bool {
 // Close joins admitted background work before closing its dependencies.
 // The jobs keep running under their holders for the next daemon.
 func (h *Hosted) Close() error {
+	var released bool
 	h.closeOnce.Do(func() {
 		h.mu.Lock()
 		close(h.quit)
@@ -1576,6 +1591,11 @@ func (h *Hosted) Close() error {
 		}
 		for _, j := range h.jobs {
 			h.cancelDeadlineLocked(j)
+			// Close suppresses attempts waiting for Start or ID publication.
+			// An admission already in progress releases its own hold.
+			if !j.delivering && h.releaseNoticeHoldLocked(j) {
+				released = true
+			}
 		}
 		if h.retry != nil {
 			h.retry.Stop()
@@ -1593,5 +1613,9 @@ func (h *Hosted) Close() error {
 		}
 		h.closeErr = errors.Join(coldErr, h.opts.Store.Close(), lockErr)
 	})
+	// Only owner counts changed. The lock projector is already closed.
+	if released && h.opts.OnRunning != nil {
+		h.opts.OnRunning()
+	}
 	return h.closeErr
 }
