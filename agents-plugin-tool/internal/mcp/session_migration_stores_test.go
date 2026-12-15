@@ -1166,8 +1166,18 @@ func TestSessionMigrationLeasedWorktreesUncertain(t *testing.T) {
 					}
 				case "admin":
 					if !ram {
-						if err := os.WriteFile(filepath.Join(acq.Path, ".git"), []byte("broken"), 0o644); err != nil {
+						marker := filepath.Join(acq.Path, ".git")
+						f, err := os.OpenFile(marker, os.O_WRONLY|os.O_TRUNC, 0)
+						if err != nil {
 							t.Fatal(err)
+						}
+						_, err = f.Write([]byte("broken"))
+						closeErr := f.Close()
+						if err != nil {
+							t.Fatal(err)
+						}
+						if closeErr != nil {
+							t.Fatal(closeErr)
 						}
 					}
 				}

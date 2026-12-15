@@ -19,7 +19,7 @@
 #
 # Bare selectors use -tags=heavy,browser. Lite uses -tags=browser and -short.
 #
-# Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
+# Linux partitions `all` as separate `mcp`, `wsagent`, `rest`, `ws-mcp`, and
 # `wsdashboard 0..1 2`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
 # `wsagent 0..3 4`, `wsdashboard 0..5 6`, and `rest 0..1 2`.
 # Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
@@ -914,7 +914,7 @@ verify_shards() {
   fi
 
   # Resolve the same whole-selector union the runner uses to full module paths.
-  local whole_pkgs rest_whole rest0 rest1 joined_pkgs matrix_pkgs module_prefix
+  local whole_pkgs rest_whole rest0 rest1 linux_pkgs matrix_pkgs module_prefix
   # Normalize relative names without go list, which would hide duplicates.
   module_prefix="$(printf '%s\n' "$all_pkgs" | sed -n 's|/internal/mcp$||p')"
   whole_pkgs="$(select_whole_pkg_list mcp+wsdashboard+ws-mcp+wsagent+rest)"
@@ -923,14 +923,17 @@ verify_shards() {
   rest0="$(select_pkg_list rest 0 2)"
   rest1="$(select_pkg_list rest 1 2)"
   local partition expected label
-  joined_pkgs="$(select_whole_pkg_list mcp+wsagent+rest)"
-  joined_pkgs+=$'\n'"$(select_whole_pkg_list ws-mcp+wsdashboard)"
-  joined_pkgs="$(printf '%s\n' "$joined_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
+  # Check Linux's separate whole selectors; dashboard test partitions follow below.
+  linux_pkgs=""
+  for label in mcp wsagent rest ws-mcp wsdashboard; do
+    linux_pkgs+="$(select_whole_pkg_list "$label")"$'\n'
+  done
+  linux_pkgs="$(printf '%s' "$linux_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
   for label in whole rest linux; do
     case "$label" in
       whole) partition="$matrix_pkgs"; expected="$default_pkgs" ;;
       rest) partition="$(printf '%s\n%s\n' "$rest0" "$rest1" | LC_ALL=C sort)"; expected="$rest_whole" ;;
-      linux) partition="$joined_pkgs"; expected="$default_pkgs" ;;
+      linux) partition="$linux_pkgs"; expected="$default_pkgs" ;;
     esac
     dupes="$(printf '%s\n' "$partition" | uniq -d)"
     if [[ -n "$dupes" || "$partition" != "$expected" ]]; then
