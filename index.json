@@ -445,17 +445,7 @@
       "registered_at": "2026-12-14T13:20:33Z"
     },
     "261214-refactor-mcp-short-test-diet-and-parallelism": {
-      "registered_at": "2026-12-14T14:30:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T14:52:07Z",
-        "impl": {
-          "branch": "impl/develop/tug-ashen-finer"
-        }
-      }
+      "registered_at": "2026-12-14T14:30:21Z"
     },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
