@@ -4,7 +4,8 @@ const { mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { roster, total, quotaFixture, tokenFixture, telemetrySlots } = require('./usage-token-fixture.cjs');
+const { roster, total, quotaFixture, tokenFixture, telemetrySlots, pricedHistory } = require('./usage-token-fixture.cjs');
+const { exerciseHeatmap } = require('./usage-heatmap.browser.cjs');
 const { exerciseTelemetry } = require('./usage-telemetry.browser.cjs');
 const [base] = process.argv.slice(2);
 
@@ -61,6 +62,7 @@ async function captureReference(browser, mode, width, out) {
     let payload = { entries: quotaFixture(now), history: { samples: [] },
       tokenMatrix: { ...tokenFixture(now), slots: telemetrySlots(now) } };
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
+    await page.route('**/rail/usage/heatmap*', route => route.fulfill({ json: pricedHistory(payload.tokenMatrix) }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
     await page.goto(base + '/s/livesession');
     await page.locator('.usage-toggle').click();
@@ -73,6 +75,7 @@ async function captureReference(browser, mode, width, out) {
       await pop.locator('.up-as-opt[data-v="' + mode + '"]').click();
       assert.deepEqual(await pop.locator('.up-as-opt[aria-selected="true"]').evaluateAll(els => els.map(el => el.dataset.v)), [mode]);
       assert.equal(await pop.locator('.up-tm').count(), 0);
+      if (mode === 'heatmap') await pinned.locator('.up-tv-c-status[data-state="ready"]').waitFor({ state: 'attached' });
     };
     await pop.locator('.up-token-seg').waitFor();
     assert.deepEqual(await pop.locator('.up-as-opt').evaluateAll(els => els.map(el => el.dataset.v)), modes);
@@ -105,9 +108,11 @@ async function captureReference(browser, mode, width, out) {
     await lockQuotaPin();
     await select('heatmap');
     assert.equal(await pinned.locator('.up-tv-c-toolbar').count(), 1);
-    assert.equal(await pinned.locator('.up-tv-control').count(), roster.length + 4);
+    assert.deepEqual(await pinned.locator('select.up-tv-c-harness option').evaluateAll(els => els.map(el => el.value)), ['', ...roster]);
+    assert.equal(await pinned.locator('input.up-tv-c-model[role="combobox"]').count(), 1);
+    assert.equal(await pinned.locator('.up-tv-control').count(), 4);
     assert.equal(await pinned.locator('.up-tv-c-swatch').count(), 5);
-    assert.deepEqual(await pinned.locator('[data-metric]').evaluateAll(els => els.map(el => el.dataset.metric)), ['total', 'output', 'cacheRead']);
+    assert.deepEqual(await pinned.locator('[data-metric]').evaluateAll(els => els.map(el => el.dataset.metric)), ['total', 'output', 'cacheRead', 'pricedUSD']);
     assert.equal(await host.locator('.up-tv-c-toolbar').count(), 0);
     const heatmap = host.locator('.up-tv-c-grid');
     assert.equal(await heatmap.locator('.up-tv-c-cell').count(), 840);
@@ -336,6 +341,7 @@ async function captureReference(browser, mode, width, out) {
       }
       await pricingCtx.close();
     }
+    await exerciseHeatmap(ctx, base, out);
     assert.deepEqual(errors, []);
     console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1000/720/420px layout');
   } finally {

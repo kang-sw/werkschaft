@@ -132,9 +132,14 @@ test('heatmap metric, click pin, deduplicated pointer frames, and rolling cards'
   const pinned = el.querySelector('.up-pinned'), host = el.querySelector('.up-token-view');
   assert.equal(pinned.hidden, false);
   assert.ok(pinned.querySelector('.up-tv-c-toolbar'));
-  assert.equal(nodes(pinned, '.up-tv-control').length, roster.length + 4);
+  const harness = pinned.querySelector('.up-tv-c-harness');
+  assert.equal(harness.tagName, 'select');
+  assert.deepEqual(nodes(harness, 'option').map(option => option.value), ['', ...roster]);
+  assert.equal(pinned.querySelector('.up-tv-c-model').getAttribute('role'), 'combobox');
+  await flush();
+  assert.equal(pinned.querySelector('.up-tv-c-status').getAttribute('data-state'), 'ready');
   assert.equal(nodes(pinned, '.up-tv-c-swatch').length, 5);
-  assert.deepEqual(nodes(pinned, '.up-tv-control').map(b => b.getAttribute('data-metric')).filter(Boolean), ['total', 'output', 'cacheRead']);
+  assert.deepEqual(nodes(pinned, '.up-tv-control').map(b => b.getAttribute('data-metric')), ['total', 'output', 'cacheRead', 'pricedUSD']);
   assert.equal(host.querySelector('.up-tv-c-toolbar'), null);
   assert.ok(host.querySelector('.up-tv-c-grid'));
   const grid = el.querySelector('.up-tv-c-grid');
@@ -156,6 +161,7 @@ test('heatmap metric, click pin, deduplicated pointer frames, and rolling cards'
   assert.deepEqual(nodes(card, 'b').map(b => b.title), ['3h', '7d'].map(key => total(claude[key].totals).toLocaleString('en')));
   assert.match(card.textContent, /Savings \d+%/);
   card.emit('click');
+  assert.equal(harness.value, 'claude');
   grid.emit('click', { target: cell });
   const day = new Date(now).toDateString();
   const claudeToday = payload.harnesses.claude.hourly.filter(([offset]) =>
@@ -169,6 +175,7 @@ test('heatmap metric, click pin, deduplicated pointer frames, and rolling cards'
     String(peakHour).padStart(2, '0') + ':00'));
   card.emit('click');
   assert.equal(card.getAttribute('aria-pressed'), 'false');
+  assert.equal(harness.value, '');
   for (let i = 0; i < 5; i++) grid.emit('pointermove', { target: cell, clientX: i, clientY: 10 });
   assert.equal(env.rafQueue.length, 1);
   env.flushRaf();
@@ -221,6 +228,8 @@ test('local day and hour placement in UTC, half-hour timezones, and New York DST
       h.hourly = utcHours.map((hour, i) => [(midnight + hour * payload.bucketMs - payload.hourlyStart) / payload.bucketMs, 20 * (i + 1), 0, 0, 0, i + 1]);
       const pop = await open(makeEnv({ now: clock }), [], payload);
       modeButton(pop, 'heatmap').emit('click');
+      await flush();
+      assert.equal(pop.el.querySelector('.up-tv-c-status').getAttribute('data-state'), 'ready', zone);
       const today = nodes(pop.el, '.up-tv-c-day')[34];
       const cells = nodes(today, '.up-tv-c-cell');
       assert.deepEqual(cells.filter(c => c.getAttribute('data-state') === 'used').map(c => +c.getAttribute('data-hour')), localHours, zone);
@@ -231,6 +240,16 @@ test('local day and hour placement in UTC, half-hour timezones, and New York DST
       assert.equal(marked[0], cells[new Date(clock).getHours()], zone);
       assert.equal(pop.el.querySelector('.up-tv-c-pin-stats').title, '60', zone);
       assert.match(pop.el.querySelector('.up-tv-c-pin-stats').textContent, /3 turns/, zone);
+      nodes(pop.el, '.up-tv-control').find(b => b.getAttribute('data-metric') === 'pricedUSD').emit('click');
+      await flush();
+      assert.equal(pop.el.querySelector('.up-tv-c-price').textContent, '<$0.01', zone);
+      assert.deepEqual(cells.filter(c => c.getAttribute('data-state') === 'used').map(c => +c.getAttribute('data-hour')), localHours, zone);
+      assert.equal(cells[uncovered].getAttribute('data-state'), 'uncovered', zone);
+      const grid = pop.el.querySelector('.up-tv-c-grid');
+      grid.emit('pointermove', { target: cells[localHours[0]], clientX: 12, clientY: 20 });
+      const tip = pop.el.querySelector('.up-tv-c-tip');
+      assert.ok(tip.textContent.includes((localHours.length === 1 ? '60' : '20') + ' priced tokens'), zone);
+      assert.match(tip.textContent, /<\$0\.01/, zone);
       modeButton(pop, 'telemetry').emit('click');
       assert.equal(nodes(pop.el, '.up-tv-d-bar').at(-1).title, '60', zone);
     }
@@ -301,6 +320,11 @@ test('all eleven locales render all token views and headers', async () => {
     for (const key of ['matrix', 'heatmap', 'telemetry']) {
       modeButton(pop, key).emit('click');
       assert.deepEqual(selected(pop), [key]);
+      if (key === 'heatmap') {
+        await flush();
+        assert.equal(pop.el.querySelector('.up-tv-c-status').getAttribute('data-state'), 'ready', locale);
+        assert.doesNotMatch(pop.el.querySelector('.up-pinned').textContent, /js\.usage\.|\{\d+\}/);
+      }
       if (key === 'telemetry') {
         pop.el.querySelector('.up-tv-d-custom').emit('click');
         const dialog = pop.el.querySelector('.up-tv-d-dialog');

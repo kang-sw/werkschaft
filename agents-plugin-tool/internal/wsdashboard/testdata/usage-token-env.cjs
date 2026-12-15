@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { pricedHistory } = require('./usage-token-fixture.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const USAGE_SOURCE = readAssetSource('wsdashboard', 'usage.js');
@@ -72,6 +73,7 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
     addEventListener(key, fn) { (this.events[key] ||= []).push(fn); }
     emit(key, ev = { stopPropagation() {} }) { (this.events[key] || []).forEach(fn => fn(ev)); }
     focus() { this.focused = true; doc.activeElement = this; }
+    scrollIntoView(options) { this.scrolled = options; }
     showModal() { this.open = true; }
     close() { this.open = false; }
     getBoundingClientRect() { ops.layouts++; return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; }
@@ -107,8 +109,9 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
     setInterval(fn) { intervals.push(fn); return intervals.length; },
     setTimeout(fn, ms) { timers.push({ fn, ms, live: true }); return timers.length; },
     clearTimeout(id) { if (timers[id - 1]) timers[id - 1].live = false; },
-    fetch() {
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) });
+    fetch(url) {
+      const body = url === '/rail/usage/heatmap' ? pricedHistory(payload.tokenMatrix) : payload;
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
     }
   };
   if (withPerfHooks) {
