@@ -29,15 +29,24 @@ const ring = extra => `<span class="ws-ring-svg-host" style="position:relative;d
 const ringSweeps = '<svg class="ws-ring-svg" viewBox="0 0 24 24"><rect class="ws-ring-trk" x="0.75" y="0.75" width="22.5" height="22.5" rx="6.25" pathLength="80"/></svg>' +
   '<span class="ws-ring-mask"><span class="ws-ring-tail"></span></span><span class="ws-ring-mask"><span class="ws-ring-head"></span></span>';
 
-// Each case: id, css files beyond BASE, markup, keyframes (animation names it
-// must start), and leftover: true for a documented main-thread indicator.
+// Each case: id, css files beyond BASE, optional inlineCss, markup, keyframes
+// (animation names it must start and run), control ('idle' | 'main-thread'),
+// and leftover: true for a documented main-thread indicator.
 const CASES = [
-  { id: 'control (no animation)', css: [], html: '<span>idle</span>', names: null },
+  { id: 'control (no animation)', css: [], html: '<span>idle</span>', names: null, control: 'idle' },
+  {
+    id: 'control (main-thread layout/restyle)',
+    css: [],
+    inlineCss: '@keyframes ws-probe-main-restyle { 0% { width: 12px; } 50% { width: 24px; } 100% { width: 12px; } } .ws-probe-main-restyle { display: inline-block; height: 8px; width: 12px; background: currentColor; animation: ws-probe-main-restyle 1s steps(8, end) infinite; }',
+    html: '<span class="ws-probe-main-restyle"></span>',
+    names: ['ws-probe-main-restyle'],
+    control: 'main-thread',
+  },
   { id: 'ws-spin-blocks', css: [], html: '<span class="ws-spin-blocks"><i></i><i></i><i></i></span>', names: ['ws-block-0', 'ws-block-1', 'ws-block-2'] },
   { id: 'ws-ring-head/tail', css: [], html: ring(ringSweeps), names: ['ws-ring-chase'] },
   { id: 'ws-ring-permission', css: [], html: `<div class="hud-node" data-state="permission">${ring('<svg class="ws-ring-svg" viewBox="0 0 24 24"><rect class="ws-ring-trk" x="0.75" y="0.75" width="22.5" height="22.5" rx="6.25" pathLength="80"/></svg><span class="ws-ring-mask ws-ring-permission-mask"><span class="ws-ring-permission"></span></span>')}</div>`, names: ['ws-ring-chase'] },
   { id: '.spin', css: [], html: '<span class="spin"></span>', names: ['ws-step-rot'] },
-  { id: '.pulse', css: [], html: '<span class="pulse"></span>', names: null },
+  { id: '.pulse', css: [], html: '<span class="pulse"></span>', names: ['ws-step-rot'] },
   { id: '.caret', css: [D + 'dashboard-conversation.css'], html: '<div>text<span class="caret"></span></div>', names: ['ws-caret-blink'] },
   { id: 'rail .hb.perm::after', css: [D + 'dashboard-rail.css'], rootClass: 'rail-open', html: '<div class="rail"><span class="hb perm" style="position:relative;display:inline-block;width:20px;height:20px"></span></div>', names: ['ws-ring-chase'] },
   { id: 'workpanel .wp-ic', css: [D + 'dashboard-workpanel.css'], html: '<button class="wp-act-btn" disabled><svg class="wp-ic" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 8 8"/></svg>Go</button>', names: ['ws-step-rot'] },
@@ -63,7 +72,7 @@ const CASES = [
   { id: 'gitpage .gp-wt-scan::before', css: [D + 'dashboard-gitpage.css'], html: '<div class="gp-page"><span class="wtsize gp-wt-scan">12 MB</span></div>', names: ['ws-step-rot'] },
   { id: 'account .acc-pi-prog-bar', css: [D + 'dashboard-settings-account.css'], html: '<div class="acc-pi-prog" style="width:200px;height:6px;position:relative"><span class="acc-pi-prog-bar is-indeterminate"></span></div>', names: ['ws-scan-sweep'] },
   { id: 'tiers .skel i', css: [D + 'dashboard-settings-tiers.css'], html: '<div class="tr-card"><div class="skel"><i style="display:block;width:200px"></i></div></div>', names: ['ws-shimmer8-slide'] },
-  { id: 'tiers .pulse', css: [D + 'dashboard-settings-tiers.css'], html: '<div class="tr-card" style="display:flex"><span class="pulse"></span></div>', names: null },
+  { id: 'tiers .pulse', css: [D + 'dashboard-settings-tiers.css'], html: '<div class="tr-card" style="display:flex"><span class="pulse"></span></div>', names: ['ws-step-rot'] },
   { id: 'tiers-graph .wire.lit', css: [D + 'dashboard-settings-tiers.css', D + 'dashboard-settings-tiers-graph.css'], html: '<div class="tr-card"><svg class="wires" width="200" height="40"><path class="wire lit dash" d="M0 20H200"/></svg></div>', names: ['tr-flow'], leftover: true },
   { id: 'tiers-graph .dz-ok', css: [D + 'dashboard-settings-tiers.css', D + 'dashboard-settings-tiers-graph.css'], html: '<div class="tr-card dragging"><span class="dz-ok" style="display:block;width:120px;height:20px"></span></div>', names: ['ws-shimmer8'], leftover: true },
   { id: 'tiers-graph .rubber-path', css: [D + 'dashboard-settings-tiers.css', D + 'dashboard-settings-tiers-graph.css'], html: '<div class="tr-card"><svg width="200" height="40"><path class="rubber-path" d="M0 20H200"/></svg></div>', names: ['ws-edge-march'], leftover: true },
@@ -104,7 +113,7 @@ const IDLE_WINDOW_MS = 1000;
 const MAX_COMPOSITED_RECALCS = 2;
 
 async function probe(page, item, theme) {
-  const css = BASE.concat(item.css).map(read).join('\n');
+  const css = BASE.concat(item.css).map(read).concat(item.inlineCss ? [item.inlineCss] : []).join('\n');
   const rootAttrs = `data-theme="${theme}"` + (item.rootClass ? ` class="${item.rootClass}"` : '');
   await page.setContent(`<!doctype html><html ${rootAttrs}><head><style>${css}</style></head><body><div id="host" style="padding:20px"></div></body></html>`);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -148,12 +157,13 @@ async function probe(page, item, theme) {
   const inWindow = ev => ev.ts > firstTs + 250000 && ev.ts < firstTs + (IDLE_WINDOW_MS - 50) * 1000;
   const steady = recalcs.filter(ev => inWindow(ev) && elementCount(ev) > 0).length;
   const scheduled = events.filter(ev => ev.name === 'ScheduleStyleRecalculation' && inWindow(ev)).length;
+  const layouts = events.filter(ev => ev.name === 'Layout' && ev.ph === 'X' && inWindow(ev)).length;
   const rows = [];
   for (const [key, data] of begins) {
     const fail = failures.get(key);
     rows.push({ name: data.name || data.displayName || '', node: data.nodeName || '', composited: !fail, compositeFailed: fail ? fail.compositeFailed : 0, unsupported: fail ? fail.unsupportedProperties : [] });
   }
-  return { id: item.id, theme, live: live.animations, trace: rows, steadyRecalcs: steady, scheduledRecalcs: scheduled };
+  return { id: item.id, theme, live: live.animations, trace: rows, steadyRecalcs: steady, scheduledRecalcs: scheduled, steadyLayouts: layouts };
 }
 
 (async () => {
@@ -173,17 +183,42 @@ async function probe(page, item, theme) {
   const byId = new Map(CASES.map(c => [c.id, c]));
   if (process.env.WS_INDICATOR_PROBE_REPORT === '1') {
     for (const r of results) {
+      const item = byId.get(r.id);
+      const tag = item.control === 'idle' ? 'IDLE_CTRL ' : item.control === 'main-thread' ? 'MAIN_CTRL ' : item.leftover ? 'LEFTOVER ' : '';
       const trace = r.trace.map(t => `${t.name}@${t.node}:${t.composited ? 'cc' : `MAIN(0x${t.compositeFailed.toString(16)}${t.unsupported.length ? ' ' + t.unsupported.join('/') : ''})`}`).join(', ');
       const live = r.live.map(a => `${a.name}${a.pseudo}[${a.display},${a.playState}]`).join(', ');
-      console.log(`${byId.get(r.id).leftover ? 'LEFTOVER ' : ''}${r.id} | recalcs=${r.steadyRecalcs} sched=${r.scheduledRecalcs} | ${trace || '(no trace animation)'} | ${live || '(no live animation)'}`);
+      console.log(`${tag}${r.id} | recalcs=${r.steadyRecalcs} sched=${r.scheduledRecalcs} layouts=${r.steadyLayouts} | ${trace || '(no trace animation)'} | ${live || '(no live animation)'}`);
     }
   }
   for (const r of results) {
     const item = byId.get(r.id);
-    const live = new Set(r.live.map(a => a.name));
-    for (const name of item.names || []) assert.ok(live.has(name), `${r.id}: expected running ${name}, got ${[...live].join(', ') || 'none'}`);
+    if (item.control === 'idle') {
+      assert.equal(r.live.length, 0, `${r.id}: expected 0 live animations, got ${r.live.length}`);
+      assert.equal(r.trace.length, 0, `${r.id}: expected 0 trace animations, got ${r.trace.length}`);
+      assert.ok(r.steadyRecalcs <= MAX_COMPOSITED_RECALCS, `${r.id}: ${r.steadyRecalcs} idle element restyles`);
+      assert.equal(r.steadyLayouts, 0, `${r.id}: expected 0 idle layouts, got ${r.steadyLayouts}`);
+      continue;
+    }
+    assert.ok(Array.isArray(item.names) && item.names.length > 0, `${r.id}: expected non-empty names list`);
+    assert.ok(r.trace.length > 0, `${r.id}: expected non-empty trace rows`);
+    for (const name of item.names) {
+      const liveForName = r.live.filter(a => a.name === name);
+      const runningForName = liveForName.filter(a => a.playState === 'running');
+      assert.ok(runningForName.length > 0, `${r.id}: expected running ${name}, got ${r.live.map(a => `${a.name}:${a.playState}`).join(', ') || 'none'}`);
+      assert.equal(runningForName.length, liveForName.length, `${r.id}: expected all ${name} animations running, got ${liveForName.map(a => a.playState).join(', ')}`);
+      const traceForName = r.trace.filter(t => t.name === name);
+      assert.ok(traceForName.length >= runningForName.length, `${r.id}: expected >= ${runningForName.length} trace row(s) for ${name}, got ${traceForName.length} (${r.trace.map(t => t.name).join(', ') || 'none'})`);
+    }
+    if (item.control === 'main-thread') {
+      assert.ok(r.trace.some(t => item.names.includes(t.name) && !t.composited && t.compositeFailed !== 0 && t.unsupported.length > 0), `${r.id}: expected non-composited main-thread animation failure in trace`);
+      assert.ok(r.steadyRecalcs > MAX_COMPOSITED_RECALCS, `${r.id}: expected > ${MAX_COMPOSITED_RECALCS} steady restyles from main-thread control, got ${r.steadyRecalcs}`);
+      assert.ok(r.scheduledRecalcs > 0, `${r.id}: expected scheduled restyles from main-thread control, got ${r.scheduledRecalcs}`);
+      assert.ok(r.steadyLayouts > 0, `${r.id}: expected steady Layout events from main-thread control, got ${r.steadyLayouts}`);
+      continue;
+    }
     if (item.leftover) continue;
     for (const t of r.trace) assert.ok(t.composited, `${r.id}: ${t.name} failed compositing 0x${t.compositeFailed.toString(16)} ${t.unsupported.join('/')}`);
     assert.ok(r.steadyRecalcs <= MAX_COMPOSITED_RECALCS, `${r.id}: ${r.steadyRecalcs} idle element restyles`);
+    assert.equal(r.steadyLayouts, 0, `${r.id}: expected 0 idle layouts, got ${r.steadyLayouts}`);
   }
 })().catch(err => { console.error(err); process.exitCode = 1; });
