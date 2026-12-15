@@ -29,18 +29,19 @@ Key baseline defects in these 5 files:
 
 ## Decisions
 
-Follows cross-child decisions `(60)`–`(74)` and `(76)` recorded in `261214-epic-mcp-schema-diet-and-gap-audit`:
+Follows cross-child decisions `(60)`–`(76)` and owner-confirmed amendment `(4211)` recorded in `261214-epic-mcp-schema-diet-and-gap-audit`:
 - T0 patch-safe compatibility only (`(63)`).
 - Tiered `@brief` byte caps (`<= 80 B` Tier 0/1, `<= 96 B` Tier 2) locked with **zero exceptions** across all 175 tools (`(68)`).
 - All 3 ratchet allowlists from Child 1 (`@brief` cap, `Brief`/`Description` non-duplication, and `<= 1,450 B` wire cap across all listed surfaces) are deleted and turned into strict zero-exception CI assertions.
-- **29/29 Tier 1 `CatalogReturn` completion lock (`(70)`, `(74)`, `(76)`):** Child 7's 5 `.d.ts` files contain **0** opaque Tier 1 tools (all 31 tools are Tier 2). Child 7 locks the final **29/29 Tier 1 `CatalogReturn` coverage** (`23 @returnsGo` with `@catalogReturn auto` + `6 @returnShape` with explicit `@catalogReturn <TS>`) across the whole codebase under unchanged `12,000 B` Tier 1 / `30,000 B` full-lead caps.
+- **29/29 Tier 1 `CatalogReturn` completion lock (`(70)`, `(74)`, `(76)`, `(4211)`):** Child 7's 5 `.d.ts` files contain **0** opaque Tier 1 tools (all 31 tools are Tier 2). After Batches 2–6 land, Child 7 verifies all 29 projections under the `(4211)` working caps — standard lead `28,000 B`, full lead `32,500 B`, Tier 1 lead `14,000 B`, worker Tier 1 `8,500 B` — and locks final ceilings to the measured post-diet byte counts with modest headroom. The final **29/29 Tier 1 `CatalogReturn` coverage** is `23 @returnsGo` with `@catalogReturn auto` plus `6 @returnShape` with explicit `@catalogReturn <TS>`.
+- **(4211) readable projection policy:** All 29 Tier 1 opaque return projections are published with unchanged readable TypeScript catalog formatting; `RenderBriefCatalog` does not change comment style or compress whitespace. The shared cap literals are updated in the pre-batch one-file surgical change before Batches 2–6, leaving those batches parallel and merge-order-independent; Child 7 owns only the final measured-ceiling tightening after they land.
 
 ## Constraints
 
 - **Implementation Conventions manuals:** Read `ai-docs/manuals/shipped-surface-boundary.md`, `ai-docs/manuals/ws-mcp.md`, `ai-docs/manuals/release-compatibility.md`, `ai-docs/manuals/performance.md`, and `ai-docs/manuals/testing.md` before editing.
 - **Disjoint file ownership:** Edit ONLY `14_companion.d.ts`, `15_memo.d.ts`, `18_conversations.d.ts`, `20_computer_use.d.ts`, and `21_transcript.d.ts` among `toolsot/*.d.ts`, plus the ratchet-lock tests in `tool_catalog_test.go` / `tool_schema_size_test.go` and generated/baseline fixtures.
 - **Test pins:** Check `doc_return_shape_test.go` (`TestDocBoardReturnShapeFlattening` / `testdata/return-shapes/conv-board.txt` — regenerate intentionally if `conv.board` brief/desc/Common changes), `companion_act_catalog_test.go`, `companion_tools_test.go`, and `agents-plugin-wsflow/tests/` for any stale substring pins across all 175 tools.
-- **Testing host rule:** Run Go tests on `w5090` via `ws/exec.locked(profile: "w5090", ...)`; never run local `go test` on Windows.
+- **Testing host rule:** Run Go tests in the approved Go verification environment; never run local `go test` on Windows.
 
 ## Phases
 
@@ -63,12 +64,12 @@ Follows cross-child decisions `(60)`–`(74)` and `(76)` recorded in `261214-epi
      - `@brief` `<= 80 B` (Tier 0/1) and `<= 96 B` (Tier 2);
      - Zero `Brief`–`Description` exact/prefix duplication;
      - `<= 1,450 B` wire cap across all listed surfaces (`ordinary`, `cutover`, `daemon.*`, `studio.*`, `git.search`, `tracker.ui`, `fs.*`, `agent.*`).
-   - Lock **29/29 Tier 1 `CatalogReturn` coverage** per `(74)`: assert all 29 opaque Tier 1 tools (`23 @returnsGo` + `6 @returnShape`) render non-opaque shapes in `RenderBriefCatalog`, `TestToolCatalogTypeScriptSyntax` (`tsc --noEmit`) passes, and all 4 catalog byte caps (`12,000 B` Tier 1 / `30,000 B` full lead / `28,000 B` standard lead / `7,000 B` worker Tier 1) remain unbroken without loosening any cap.
-   - Audit `agents-plugin-wsflow/` playbooks/tests for any stale schema-pin breaks (`pytest` + `w5090` full Go package suite).
+   - Lock **29/29 Tier 1 `CatalogReturn` coverage** per `(4211)`: assert all 29 opaque Tier 1 tools (`23 @returnsGo` + `6 @returnShape`) render non-opaque shapes in `RenderBriefCatalog`, `TestToolCatalogTypeScriptSyntax` (`tsc --noEmit`) passes, and all 4 working catalog caps (`14,000 B` Tier 1 lead / `32,500 B` full lead / `28,000 B` standard lead / `8,500 B` worker Tier 1) remain unbroken before tightening each to its measured post-diet ceiling with modest headroom.
+   - Audit `agents-plugin-wsflow/` playbooks/tests for any stale schema-pin breaks (`pytest` plus the approved full Go package suite).
    - Regenerate `tools_generated.go`, `testdata/tools_golden.json`, `testdata/return-shapes/baseline.json`, and `testdata/return-shapes/conv-board.txt` (if changed); record full epic before-vs-after byte savings in `### Result` (pre-load `<tool-catalog>` standard/full/Tier1/worker, Tier 0 `tools/list`, full `tools_golden.json`, and aggregate `ws/doc` across all 175 tools).
 
 **Verification boundary:**
 - `ws-toolgen -check` passes cleanly.
-- `go test ./internal/mcp/... ./cmd/ws-toolgen/...` passes on `w5090` with zero ratchet allowlist entries remaining, 29/29 Tier 1 `CatalogReturn` coverage locked, `tsc --noEmit` passing, and unchanged `12,000 B`/`30,000 B`/`28,000 B`/`7,000 B` catalog caps.
+- `go test ./internal/mcp/... ./cmd/ws-toolgen/...` passes in the approved Go verification environment with zero ratchet allowlist entries remaining, 29/29 Tier 1 `CatalogReturn` coverage locked, `tsc --noEmit` passing, all 4 `(4211)` working caps verified (`28,000 B`/`32,500 B`/`14,000 B`/`8,500 B`), and the final post-diet ceilings tightened with modest headroom.
 - `agents-plugin-wsflow` contract tests (`pytest`) pass cleanly.
-- `### Result` records final epic-wide before/after byte measurements against the 2026-12-14 baseline (`tools_golden.json` 162,674 B, `<tool-catalog>` T1 11,170 B / T2 13,442 B, `ws/doc` 229,127 B).
+- `### Result` records final epic-wide before/after byte measurements against the 2026-12-14 baseline (`tools_golden.json` 162,674 B, `<tool-catalog>` T1 11,112 B / T2 13,442 B, `ws/doc` 229,127 B), plus the measured post-diet catalog ceilings.
