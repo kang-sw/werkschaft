@@ -509,9 +509,11 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		cap := max(1, laneCap[h.HostID][h.Lane])
 		h.Capacity = cap
 		// Older writers stored a synthetic zero for cancelled waiters. Hide
-		// that assignment in the view without changing the retained record.
-		if h.Outcome == wslock.OutcomeCancelled && h.StartedAt == 0 && len(h.Slots) == 0 &&
-			(h.SlotIndex == nil || *h.SlotIndex == 0) {
+		// that assignment and queue-only terminal attempts in the view without
+		// changing the retained record.
+		if h.StartedAt == 0 && len(h.Slots) == 0 &&
+			(h.EnqueuedAt > 0 && h.SlotIndex == nil ||
+				h.Outcome == wslock.OutcomeCancelled && (h.SlotIndex == nil || *h.SlotIndex == 0)) {
 			h.Slot = h.Lane
 			h.SlotIndex = nil
 			continue
@@ -537,6 +539,10 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 			continue
 		}
 		if cap <= 1 {
+			// Keep recorded acquisition evidence when the single-slot index is hidden.
+			if h.EnqueuedAt > 0 && h.StartedAt == 0 && h.SlotIndex != nil && len(h.Slots) == 0 {
+				h.Slots = []int{*h.SlotIndex}
+			}
 			h.Slot = h.Lane
 			h.SlotIndex = nil
 			continue
