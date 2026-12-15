@@ -43,7 +43,12 @@ type APIError struct {
 	Detail     map[string]any `json:"detail,omitempty"`
 }
 
-func (e *APIError) Error() string { return e.Code + ": " + e.Message }
+func (e *APIError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	return e.Code + ": " + e.Message
+}
 
 type TransportStatus struct {
 	State       ConnectionState
