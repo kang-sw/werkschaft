@@ -760,6 +760,128 @@ func testHostedSyncPublication(t *testing.T, overlap bool, origin string) {
 	}
 }
 
+// Ending inside OnConvert completes the ordinary exit wake before publication.
+// Only the later notice-admission (or Close) wake can clear the observer cache.
+func TestHostedConvertRefreshesObserverAfterPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		stop     bool
+		deferred bool
+		shutdown bool
+	}{
+		{name: "completion"},
+		{name: "deferred-completion", deferred: true},
+		{name: "user-stop", stop: true},
+		{name: "deferred-user-stop", stop: true, deferred: true},
+		{name: "shutdown-unclaimed-hold", shutdown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir()}
+			var mu sync.Mutex
+			type snapshot struct {
+				all, agent, user, attempts int
+			}
+			var observed []snapshot
+			var attempts int
+			var publishing = true
+			fx.onRunning = func() {
+				mu.Lock()
+				defer mu.Unlock()
+				observed = append(observed, snapshot{
+					fx.h.RunningOwners()["lead"],
+					fx.h.RunningAgentOwners()["lead"],
+					fx.h.RunningUserOwners()["lead"],
+					attempts,
+				})
+			}
+			fx.sessions.beforeNotify = func(string) {
+				mu.Lock()
+				defer mu.Unlock()
+				attempts++
+				if publishing {
+					t.Error("notice attempted before ID publication completed")
+				}
+			}
+			if tc.deferred {
+				fx.sessions.outcome = NoticeDeferred
+			}
+			fx.open(time.Hour)
+			t.Cleanup(func() {
+				if err := fx.h.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			drain := make(chan struct{})
+			fx.holders.onSpawn = func(string) { close(drain) }
+			v, err := fx.launch(context.Background(), drain, HostedLaunch{
+				Origin: OriginAgent,
+				OnConvert: func(v HostedView) error {
+					mu.Lock()
+					boundary := len(observed)
+					mu.Unlock()
+					if tc.stop {
+						if _, err := fx.h.StopByUser("lead", v.ID); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						fx.holders.exit(v.HolderID, 0)
+					}
+					terminal, err := fx.h.Get("lead", v.ID)
+					if err != nil || !terminal.Terminal() {
+						t.Fatalf("during publication: job = %+v, %v", terminal, err)
+					}
+					mu.Lock()
+					during := slices.Clone(observed[boundary:])
+					mu.Unlock()
+					if len(during) == 0 {
+						t.Fatal("terminal path did not publish its normal observer wake")
+					}
+					for _, got := range during {
+						if got != (snapshot{all: 1, agent: 1}) {
+							t.Errorf("terminal observer during ID publication = %+v; want one agent contribution and no notice", got)
+						}
+					}
+					if len(fx.sessions.noticeList()) != 0 {
+						t.Error("notice recorded during ID publication")
+					}
+					if tc.shutdown {
+						if err := fx.h.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+					mu.Lock()
+					publishing = false
+					mu.Unlock()
+					return nil
+				},
+			})
+			if err != nil || v.Outcome != OutcomeConverted {
+				t.Fatalf("launch = %+v, %v", v, err)
+			}
+			mu.Lock()
+			got := observed[len(observed)-1]
+			mu.Unlock()
+			wantAttempts := 1
+			if tc.shutdown {
+				wantAttempts = 0
+			}
+			// Deferred notices may legitimately retry before this read on a
+			// loaded host; every attempt must leave the owner cache cleared.
+			validAttempts := got.attempts == wantAttempts || (tc.deferred && got.attempts >= wantAttempts)
+			if got.all != 0 || got.agent != 0 || got.user != 0 || !validAttempts {
+				t.Errorf("final observer = %+v; want zero owners after %d initial notice attempts", got, wantAttempts)
+			}
+			wantNotices := wantAttempts
+			if tc.deferred {
+				wantNotices = 0
+			}
+			if notices := fx.sessions.noticeList(); len(notices) != wantNotices {
+				t.Errorf("notices = %+v; want %d", notices, wantNotices)
+			}
+		})
+	}
+}
+
 // TestHostedLateRunningRowNeverOverwritesTheEnd: a launch's running row
 // that reaches the store after the job's end does not replace the end's
 // row, so a reopen reads the job as exited, not lost.
