@@ -492,7 +492,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T22:58:18Z"
+        "touched_at": "2026-12-15T22:59:01Z",
+        "impl": {
+          "branch": "impl/develop/shy-santa-crook"
+        }
       }
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
