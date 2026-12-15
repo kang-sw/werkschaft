@@ -497,7 +497,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T23:53:34Z"
+        "touched_at": "2026-12-15T23:54:22Z",
+        "impl": {
+          "branch": "impl/develop/urban-gear-sank"
+        }
       }
     },
     "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
