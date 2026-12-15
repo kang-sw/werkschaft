@@ -93,7 +93,9 @@ jobs:
           WIN_SHARD: ${{ inputs.windows_shard }}
         run: |
           full_matrix='[
-            {"os":"ubuntu-latest","shard":"mcp-wsagent-rest","args":"mcp+wsagent+rest"},
+            {"os":"ubuntu-latest","shard":"mcp","args":"mcp"},
+            {"os":"ubuntu-latest","shard":"wsagent","args":"wsagent"},
+            {"os":"ubuntu-latest","shard":"rest","args":"rest"},
             {"os":"ubuntu-latest","shard":"ws-mcp","args":"ws-mcp"},
             {"os":"ubuntu-latest","shard":"wsdashboard-0","args":"wsdashboard 0 2"},
             {"os":"ubuntu-latest","shard":"wsdashboard-1","args":"wsdashboard 1 2"},
@@ -201,14 +203,10 @@ jobs:
       # Surface every leg's result; a Linux failure must not cancel the Windows
       # run, which is the one this workflow exists to catch early.
       fail-fast: false
-      # Both Ubuntu and Windows shard the default group so no single leg
-      # approaches the 20 min Go timeout or the 25 min job cap; measured Go
-      # test steps peak near 13 min (the Ubuntu joined shard) and stay under
-      # 11 min on Windows:
-      #   - Ubuntu runs internal/mcp, internal/wsagent, and every `rest`
-      #     package as one go test invocation (`mcp+wsagent+rest`), which go
-      #     test's package parallelism overlaps like the lite job's
-      #     whole-module run. cmd/ws-mcp runs whole and internal/wsdashboard
+      # Both Ubuntu and Windows shard the default group to give each leg
+      # its own watchdog budget:
+      #   - Ubuntu runs whole internal/mcp, internal/wsagent, and `rest`
+      #     in separate jobs. cmd/ws-mcp runs whole and internal/wsdashboard
       #     splits 2-way.
       #   - Windows splits internal/mcp and internal/wsdashboard 6-way,
       #     internal/wsagent 4-way, and cmd/ws-mcp and `rest` 2-way, with

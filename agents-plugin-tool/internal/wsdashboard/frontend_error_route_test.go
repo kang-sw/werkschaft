@@ -352,7 +352,7 @@ func TestFrontendErrorWarmAppendAndClose(t *testing.T) {
 		t.Fatalf("warm operations=%d, expected one write on same handle", writes)
 	}
 	f.d.frontendErrors.close()
-	if _, err := handle.Stat(); !errors.Is(err, os.ErrClosed) {
+	if _, err := handle.Write(nil); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("handle still open: %v", err)
 	}
 	f.post(t, validFrontendError, 503)

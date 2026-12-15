@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 87c73a6b5c24f6fc
 sage-review-completeness-reviewed: 87c73a6b5c24f6fc
+completed: 2026-12-16
 ---
 
 # Repair v0.55.9 CI Run 1 fixtures, Windows tests, bridge timing and Ubuntu sharding
@@ -113,6 +114,12 @@ sage-review-completeness-reviewed: 87c73a6b5c24f6fc
    - Remote Windows verification via `exec.locked` on a configured Windows profile if reachable: run the three Windows Go tests (`TestFrontendErrorWarmAppendAndClose`, `TestPackedRefsLock.*`, `TestSessionMigrationLeasedWorktreesUncertain`) and `-tags browser` for `TestRailDragTrackpadRelease|TestChatStreamQuestionCardsUnit|TestBoardFrameBands|TestCompanionChoiceContracts`.
    - Confirm that the Phase 1 implementation diff stays within the seven named files.
 
+### Result (91e7ce27b4) - 2026-12-16
+
+Repaired the four dashboard sandboxes and three Windows assumptions in exactly seven fixture files. Updated the question-card comment to reflect the browser tag. No production paths changed.
+
+All Phase 1 local checks passed with zero warnings or skips. The six Go files were gofmt-clean. Both native and Windows vet passed with and without the browser tag. Verbose runs confirmed both dashboard defaults, all four tagged cases with Node 25.9.0, 45 standalone Node cases, eight packed-refs tests, ten migration subtests and both static guards (1,082 legacy waits). The packed-refs selector also passed with Go 1.23.0. No remote Windows profile was configured, so native Windows results remain for Run 2. Independent review covers the combined change in Phase 3.
+
 ### Phase 2: Control daemon bridge expiry in tests
 
 Independent of Phase 1. Edit `agents-plugin-tool/internal/wsdashboard/daemon_bridge.go`, `daemon_bridge_test.go` in that package and only the two wait baseline files below.
@@ -125,6 +132,12 @@ Independent of Phase 1. Edit `agents-plugin-tool/internal/wsdashboard/daemon_bri
 3. Replace `waitForDaemonTabs` polling and `waitForWSEvent` timer with `wstestutil.Wait` and `WaitContext` respectively. Preserve event filtering and closed-stream failure. Delete only the four obsolete rows in `agents-plugin-tool/internal/wstestutil/testdata/testwait-baseline/` for the migrated calls (`internal-wsdashboard-01.tsv:68`, `internal-wsdashboard-2612-01.tsv:103-105`). The ratchet rejects unused entries. Add none.
 4. Verify from `agents-plugin-tool/` with gofmt, native and Windows vet as in Phase 1, `go test -race -count=3 -run '^TestDaemonBridge(NoActiveTabTimeoutAndDisconnect|RequestRoundTrip|CompanionPauseEchoAndDeniedMapping)$' ./internal/wsdashboard`, `go test -count=1 -run '^(TestDaemonBridge|TestDaemonCurlImmediateReadsAndGatedWrites)' ./internal/wsdashboard`, and both Phase 1 static guards. Repeat the three affected bridge tests on Windows when available. Report any missing platform evidence.
 
+### Result (005a975664) - 2026-12-16
+
+The private timer factory in 6c447a9804 uses real timers and deferred Stop by default. Each tested request now waits for its WebSocket event and timer registration before inspection or explicit expiry. Completion establishes the no-tab check. Buffered results and cleanup cancel and join outstanding operations on failure.
+
+The three cases passed with Go 1.23.0 and in three race-enabled repetitions on macOS. The broader bridge and gated curl selector, both static guards, gofmt and all four native and Windows vet variants passed with zero warnings. Exactly four obsolete wait exceptions were removed, taking the count from 1,082 to 1,078. The Windows runtime check remains unavailable without a configured remote profile. Independent review covers the complete change in Phase 3.
+
 ### Phase 3: Give Ubuntu package groups independent CI budgets
 
 Independent of Phases 1 and 2. Keep the existing selector interface.
@@ -133,3 +146,11 @@ Independent of Phases 1 and 2. Keep the existing selector interface.
 2. Align the exact Ubuntu expectations of `TestCITestShardSelection` in `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go:463` and retain its per-OS coverage and no-duplicates assertions. Preserve the separate joined-selector tests. Update `agents-plugin-tool/scripts/ci-test-shard.sh:22,926-935` to describe and verify the Linux partition with the separate selectors. Retain the existing selector execution paths. Correct the matrix description in `ai-docs/manuals/ws-mcp.md:2955`.
 3. Verify from `agents-plugin-tool/` using `bash -n scripts/ci-test-shard.sh`, `bash scripts/ci-test-shard.sh verify`, `python3 scripts/test_ci_test_shard.py`, and `go test -count=1 -v -run '^TestCI(TestShardSelection|WaitBudgetTimeoutAlignment|PrepWiring|Verdict|SelectorVerdictReleaseGate)$' ./internal/wsrsrc`. Confirm six Ubuntu and twenty Windows entries, full coverage exactly once per OS, and rejection of partial runs. Leave Run 2 execution to the release lead to assess separate job times.
 4. Obtain independent `code-review-lite` on the complete change before reporting `done` and `next: merge`.
+
+### Result (2f00f4011d) - 2026-12-16
+
+Ubuntu now gives mcp, wsagent and rest independent jobs with the existing watchdog. The matrix and selector contract landed in 02fda1674a. The runbook matches the resulting six Ubuntu jobs and twenty Windows jobs. Comparing against deba3a439b confirmed unchanged Windows entries and executable workflow logic outside the matrix.
+
+Bash syntax and full/lite verification passed for 104 default and two long packages with zero gaps or duplicates. All 27 Python tests, all five Go CI contract tests including rejection of partial dispatches, and both static guards passed without skips or warnings. The isolated Go 1.23.0 shard selector test passed in 165.49s after raising the external command limit from 120s to 600s. The CI time limits are unchanged.
+
+Independent code-review-lite and performance reviews of deba3a439b..2f00f4011d found no issues. Run 2 timing, native Windows results and the separate wsremote retry failure remain with the release lead.
