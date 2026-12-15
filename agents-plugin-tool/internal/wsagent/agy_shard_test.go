@@ -706,6 +706,17 @@ func TestAgyShardBypasses(t *testing.T) {
 func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 	t.Parallel()
 
+	closedTurn := func(t *testing.T, h *leadHarness, id string) Record {
+		t.Helper()
+		var rec Record
+		wstestutil.Wait(t, "closed turn snapshot", func() (bool, string) {
+			var err error
+			rec, err = h.readRecord(id)
+			return err == nil && !rec.TurnOpen && rec.LastTurn != nil, fmt.Sprintf("open=%v last=%v err=%v", rec.TurnOpen, rec.LastTurn != nil, err)
+		})
+		return rec
+	}
+
 	writeHeaderlessWorkerLog := func(t *testing.T, logDir string, boundary time.Time) {
 		t.Helper()
 		lines := []string{
@@ -829,7 +840,7 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 		shardHost.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"`+ids[len(ids)-1]+`"}`)
 
 		eventually(t, "worker fallback exhaustion report", func() bool { return len(got.lead()) == 1 })
-		res := h.record(id).LastTurn.Result
+		res := closedTurn(t, h, id).LastTurn.Result
 		if got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || res.Status != TurnFailed || !strings.Contains(got.lead()[0].env.Content, "660s after 1 automatic continue attempts") {
 			t.Fatalf("unexpected fallback exhaustion result: %+v", res)
 		}
@@ -876,7 +887,7 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 		ids := agyPromptIDs(h, holder)
 		shardHost.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"`+ids[len(ids)-1]+`"}`)
 		eventually(t, "in-band drain TurnFailed report", func() bool { return len(got.lead()) == 1 })
-		if rep := h.record(id).LastTurn.Result; got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.Status != TurnFailed {
+		if rep := closedTurn(t, h, id).LastTurn.Result; got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.Status != TurnFailed {
 			t.Fatalf("unexpected in-band failure report: %+v", rep)
 		}
 	})
@@ -943,7 +954,7 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 		ids := agyPromptIDs(h, holder)
 		shardHost.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"`+ids[len(ids)-1]+`"}`)
 		eventually(t, "bypassed worker headerless failure report", func() bool { return len(got.lead()) == 1 })
-		if rep := h.record(id).LastTurn.Result; got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.Status != TurnFailed {
+		if rep := closedTurn(t, h, id).LastTurn.Result; got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.Status != TurnFailed {
 			t.Fatalf("unexpected bypassed cutoff report: %+v", rep)
 		}
 	})

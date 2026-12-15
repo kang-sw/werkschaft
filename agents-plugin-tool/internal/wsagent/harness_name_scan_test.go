@@ -103,6 +103,12 @@ var harnessNameAllowlist = func() []nameSite {
 		credentials = "TestFSLocalDeniedProviderCredentials"
 	)
 
+	// Retained persisted-audit-envelope decoder boundary.
+	add(
+		site("internal/wsdashboard/audit_display.go", "codex", 1, classPersisted, "retained audit envelope harness identifier", "TestAuditDisplayHooks"),
+		site("internal/wsdashboard/audit_display.go", "claude", 1, classPersisted, "retained audit envelope harness identifier", "TestAuditDisplayHooks"),
+	)
+
 	// Import package and widget declarations; none selects a launch backend.
 	add(
 		site("internal/wsdashboard/claude_import_routes.go", "github.com/kang-sw/devenv/internal/wsclaudeimport", 1, classDeclarative, "import of the transcript format package", "TestClaudeImportHappyPipeline"),
