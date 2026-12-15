@@ -97,6 +97,13 @@ Verification boundary:
 - Run the package compile/typecheck gate and inspect the summary for failures, skips, or warnings; do not claim success from a truncated log.
 - Run `git diff --check` for the implementation checkout and retain raw audit records in assertions where applicable.
 
+### Result (5d5265903e) - 2026-12-15
+
+- Added optional thinking and hook evidence to both selected-page and call summaries in `1209a5cb35` and `cc8ba27943`. Codex capture keeps two presence booleans. Existing records use retained params. Missing or contradictory evidence, body loss and metadata overflow cannot certify silent success. Hook titles and messages use redacted text. Raw event detail, schema 1 rings and tool attachment IDs remain intact (T0).
+- `5d5265903e` exercises capture, live and reopened rings, legacy-shaped appends, selected-only pages, stored detail, and dropped Claude stderr. A single independent lite and performance review identified the same cost of redacting discarded lines. `f60c680a9d` limits sanitization to a rune-aligned 1 KiB first-line window, masks cut URL authorities and tests Unicode and credentials crossing the 160-byte display clip.
+- `go test -count=1 -run Audit -v ./internal/wsagent ./internal/wsdashboard` compiled both packages and passed 153 tests. Two holder tests skipped under the system Python and both passed with Python 3.15.2 under `-run '^TestAuditRealHolder'`. Focused display tests also passed on Go 1.23. Formatting and `git diff --check` passed. Zero warnings.
+- A temporary timing overlay compared `44023a4f18` with the repaired implementation on macOS arm64. Five runs of 300 warm `/s/sess/audit/events?n=100` requests on a mixed page measured median server latency of 120.272 µs before and 220.754 µs after, with 0 tracked file operations per page in both cases. The new code reads only the selected envelopes and makes no additional detail requests. These are local server measurements. A Windows scanner baseline and browser render latency were unavailable.
+
 ### Phase 2: Frontend stream filter, preview fallback, and turn-count suppression + node/i18n tests + verification
 
 Depends on Phase 1. Apply the settled backend metadata to conversation stream filtering, readable hidden previews, and turn audit counts for both live and historical data. Suppress only the confirmed unreadable/no-op categories, keep incomplete thinking visible with localized truncation text, and render concise summaries for informative hooks. Update all locale tables for any new labels. Cover interleaving, protocol-noise classification, hidden-preview fallback, row rendering, and count behavior with independently runnable node/i18n tests.
