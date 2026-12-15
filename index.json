@@ -692,7 +692,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T12:38:45Z"
+        "touched_at": "2026-12-15T12:39:27Z",
+        "impl": {
+          "branch": "impl/develop/mower-oval-tulip"
+        }
       }
     },
     "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
