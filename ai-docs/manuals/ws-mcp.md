@@ -282,13 +282,15 @@ and key expiry does not delete active board databases.
 - **Session retention GC (`sessions.db`, local `do-state.db`, `mailbox-history/`).**
   Retention cleanup runs asynchronously inside `cacheGCLoop`
   (`internal/wsdashboard/cache_gc.go`, `session_gc.go`, `session_child_gc.go`,
-  `session_child_policy.go`, `meta_routes.go`, `session_archive_recovery.go`,
-  `session_archive_hot.go`, `internal/mcp/session_db_gc.go`, `session_gc.go`,
-  `session_gc_side.go`, `internal/wsdostate/session_gc.go`,
-  `session_gc_stat_other.go`, `session_gc_stat_windows.go`,
-  `internal/wsmeta/session_gc.go`, `internal/wsinbox/inbox_empty.go`,
-  `internal/wsagent/support.go`, `cmd/ws-mcp/dashboard.go`,
-  `cmd/ws-mcp/dashboard_archive.go`), starting after `45 s`
+  `session_child_policy.go`, `session_child_reap.go`, `agent_sessions.go`,
+  `meta_routes.go`, `session_archive_recovery.go`, `session_archive_hot.go`,
+  `internal/mcp/session_db_gc.go`, `session_gc.go`, `session_gc_side.go`,
+  `internal/wsdostate/session_gc.go`, `session_gc_stat_other.go`,
+  `session_gc_stat_windows.go`, `internal/wsmeta/session_gc.go`,
+  `internal/wsinbox/inbox_empty.go`, `internal/wsagent/support.go`,
+  `runner_child_gc.go`, `runner_closed_cache.go`, `agent_admission.go`,
+  `runner.go`, `cmd/ws-mcp/dashboard.go`, `cmd/ws-mcp/dashboard_archive.go`),
+  starting after `45 s`
   (`cacheGCStartDelay`) and repeating every `6 h` (`cacheGCInterval`, or
   `WS_CACHE_GC_INTERVAL` floored at `1 m`, disabled when `WS_CACHE_GC=off`).
   When `onSessionGC` is set, `PruneRegistrationsFor` coalesces startup prune
@@ -366,7 +368,25 @@ and key expiry does not delete active board databases.
     payload bytes (`heldEmptyBytes`), failing closed on uncertainty, symlinks,
     non-regular files, unparseable or noninterrupt entries, or budget
     exhaustion and returning a `fresh()` predicate. After skipping durable
-    members from the `SessionGCRecords` batch, `pruneClosedChildren` acquires
+    members from the `SessionGCRecords` batch, for candidates with a known
+    runtime entry (`runtime[id].Known`), `pruneClosedChildren` first validates
+    the worker's family outside `a.mu` and `a.lane` via
+    `ChildGCPlanner.PrepareChildGC` (skipping the candidate when the planner is
+    absent or returns `nil`), then calls `prepareChildDetach` outside archive
+    locks to ensure `<daemon dir>/.session-reap` exists as a private `0700`
+    non-symlink directory and create a unique `child-*` wrapper path
+    (`<daemon dir>/.session-reap/child-*/session`). Under `r.mu`,
+    `PrepareChildGC` snapshots `descendantRev` and `childGCRev` (incremented on
+    `indexClosedLocked`, `removeClosedLocked`, `reserveParentSlot`, and
+    `releasePendingSpawnLocked`), validates the candidate and descendants
+    through `childGCRecordLocked` from in-memory `closed` and `closedIndex`
+    summaries without hydrating cold records (requiring `!r.closing`, absence
+    from `convs`, `parked`, `unparking`, and `expiring`, `!Lead`, closed or
+    handed-off timestamps, and `pendingSpawns[parent] == 0`), and walks
+    `childrenIndex` in bounded constant-depth DFS up to depth `32`, releasing
+    and reacquiring `r.mu` every `64` edges and failing closed (`nil`) on
+    cancellation, `r.closing`, depth `> 32`, or any revision change without
+    resuming a suspended map iterator. `pruneClosedChildren` then acquires
     `a.mu` and `a.lane` and runs one of two paths. For gone workers absent
     from runtime, index, agent records, common records, and `sessions.db` whose
     session directory is missing on `Lstat`, `ReleaseChildExpiry` deletes the
@@ -377,14 +397,44 @@ and key expiry does not delete active board databases.
     records (rejecting malformed or active records and malformed non-empty
     stamps), raw registration, record, and runtime clocks before cutoff, and
     `closed_subagent` status, using a verified removed-project fallback
-    (`projectStatRemoved`) when unindexed. After `CanForgetClosed` passes,
-    `ConfirmChildExpiry` persists the rounded-up maximum clock
-    (`MAX(expiry_basis_at)`) while `agent_records` exists and
-    `durable_agent_records` and `session_archive_intents` remain absent,
-    `fresh()` revalidates the inbox, `wslive.DropRing` and `removeSessionDir`
-    remove the directory, and `notifyRegistration`, `ForgetClosed`,
-    `deleteSessionMeta`, `deleteConvIndexSession`, and
-    `scheduleRegistrationRead` run outside the archive lock.
+    (`projectStatRemoved`) when unindexed. `ConfirmChildExpiry` persists the
+    rounded-up maximum clock (`MAX(expiry_basis_at)`) while `agent_records`
+    exists and `durable_agent_records` and `session_archive_intents` remain
+    absent, `fresh()` revalidates the inbox, `wslive.DropRing` drops the live
+    ring, and the one-use `ChildGCCommit` closure checks `ctx.Err()`,
+    `!r.closing`, unchanged `descendantRev`/`childGCRev`, and
+    `childGCRecordLocked` under the registry lock `r.mu` around a single
+    atomic `a.rename` into `.session-reap` and `O(1)` in-memory forget
+    (`removeClosedLocked`, `deadRefusals`, `dropParkedLocked`). On veto or
+    rename failure, `commit` leaves the runner untouched and
+    `pruneClosedChildren` removes the empty `child-*` wrapper after unlock. On
+    commit success, `notifyRegistration`, the returned `finish` closure
+    (`pruneClosedBase`, plus `cronGone`, `removeWebResearchScratchOnPurge`,
+    `deleteDurableRecord`, and `deleteMetaSession` when `!CronKnown`),
+    `deleteSessionMeta` (logging errors without aborting the loop),
+    `deleteConvIndexSession`, and `scheduleRegistrationRead` run outside
+    `a.mu` and `a.lane`. Because `<daemon dir>/.session-reap` sits outside
+    `sessions/`, detached trees never reappear in registration scans. A `defer`
+    registered at entry to `pruneClosedChildren` before its readiness,
+    `childGC.retryAt` backoff, and metadata gates runs `reapDetachedChildren`
+    at the end of every ready `runSessionGC` pass, including the first ready GC
+    pass after a restart and passes skipped by the `12 h` `childGC.retryAt`
+    backoff. `reapDetachedChildren` removes `.session-reap` contents as opaque
+    Storage Type 5 blobs in bounded serial passes (`childReapBudget = 256`
+    entries read via `Readdirnames(1)` and `256` removals per pass,
+    `childReapDepth = 64`), retaining no file handles or traversal state across
+    passes and spawning no background workers. Relying on a private `0700`
+    root under single-owner serial GC ownership to exclude concurrent
+    ancestor-swap races, it skips non-`child-[0-9]+` entries and non-directory
+    or symlink top-level entries, closes each directory handle before removal,
+    and checks `os.Lstat` plus `os.SameFile` before opening and removing.
+    Missing entries (`os.IsNotExist`) count as removed and successful deletions
+    expose remaining entries on subsequent passes, whereas invalid or symlink
+    roots, depth `>= 64`, `Readdirnames`/`Lstat`/`Close` errors, permission
+    failures, and open-handle removal errors are joined and logged when
+    `ctx.Err() == nil` without failing `runSessionGC`, stalling later
+    `.session-reap` entries once permanent failures fill the `256`-entry or
+    `256`-removal budget until resolved externally.
     When `!Runtime.Known`, hot upkeep (`session_archive_hot.go`) preserves that
     prior hot `closed_subagent` proof only for an inactive, still-indexed
     non-lead agent (`f.Session.Agent`) without index uncertainty, support
