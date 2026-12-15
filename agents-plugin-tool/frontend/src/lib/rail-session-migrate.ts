@@ -58,10 +58,33 @@ export interface MigrateOpenDetail {
   toast?: (text: string) => void;
 }
 
+export interface HoldConfirmOptions {
+  duration?: number;
+  mode?: "bar" | "radial";
+  canStart?: (el: HTMLElement) => boolean;
+  shouldHold?: (el: HTMLElement) => boolean;
+  onStart?: (el: HTMLElement) => void;
+  onReady?: (el: HTMLElement) => void;
+  onCancel?: (el: HTMLElement, reason: string) => void;
+  onConfirm?: (el: HTMLElement, held: boolean) => void;
+}
+
+export interface HoldConfirmHandle {
+  sync(): void;
+  cancel(): void;
+  destroy(): void;
+}
+
+export interface HoldConfirmApi {
+  DURATION?: number;
+  attach(el: HTMLElement, opts?: HoldConfirmOptions): HoldConfirmHandle;
+}
+
 export interface MigrateDialogOptions {
   doc: Document;
   fetch?: FetchLike;
   t?: TranslateFn;
+  hold?: HoldConfirmApi | null;
 }
 
 export interface MigrateSnapshot {
@@ -81,6 +104,7 @@ export interface MigrateSnapshot {
 export interface MigrateDialog {
   open(detail: MigrateOpenDetail): void;
   close(): void;
+  destroy(): void;
   snapshot(): MigrateSnapshot;
   readonly element: HTMLDialogElement | null;
 }
@@ -95,7 +119,11 @@ export interface RailMigrateApi {
   close(): void;
 }
 
-type WinWithMigrate = Window & { WsRailMigrate?: RailMigrateApi; wsT?: TranslateFn };
+type WinWithMigrate = Window & {
+  WsRailMigrate?: RailMigrateApi;
+  WsHoldConfirm?: HoldConfirmApi;
+  wsT?: TranslateFn;
+};
 
 function fill(key: string, args: Array<string | number>): string {
   return args.reduce<string>((acc, arg, i) => acc.replace(`{${i}}`, String(arg)), key);
@@ -159,6 +187,42 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
   let wsBuilt: MigrationTarget[] | null = null;
   let wtBuiltFor: MigrationTarget | null = null;
   let previewAC: AbortController | null = null;
+  let holdCtrl: HoldConfirmHandle | null = null;
+
+  function resolveHoldApi(): HoldConfirmApi | null {
+    if (opts.hold !== undefined) return opts.hold;
+    const win = doc.defaultView as WinWithMigrate | null;
+    const api = win && win.WsHoldConfirm;
+    return api && typeof api.attach === "function" ? api : null;
+  }
+
+  function ensureHold(): void {
+    if (holdCtrl) return;
+    const api = resolveHoldApi();
+    if (!api) return;
+    holdCtrl = api.attach(go, {
+      duration: 1500,
+      mode: "bar",
+      canStart: (el) =>
+        !(el as { disabled?: boolean }).disabled &&
+        el.getAttribute("aria-disabled") !== "true" &&
+        S.open &&
+        !S.busy &&
+        !S.checking &&
+        gateNow().ok,
+      shouldHold: () => S.mode === "move",
+      onConfirm: (_el, held) => {
+        if (S.mode === "move" && !held) return;
+        void submit(held || S.mode === "clone");
+      },
+    });
+  }
+
+  function destroyHold(): void {
+    if (!holdCtrl) return;
+    holdCtrl.destroy();
+    holdCtrl = null;
+  }
 
   function abortPreview(): void {
     if (previewAC) {
@@ -202,6 +266,8 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     wsSel.addEventListener("change", () => {
       if (!S.preview || S.busy) return;
       S.sel = reselectWorkspace(S.preview.targets, wsSel.value);
+      // Preserve any explicit stale drop expectation until a deliberate workspace choice.
+      if (S.sel.workspace) S.want = { ...S.sel };
       S.error = "";
       render();
     });
@@ -211,6 +277,8 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     wtSel.addEventListener("change", () => {
       if (!S.preview || S.busy) return;
       S.sel = { workspace: S.sel.workspace, worktree: wtSel.value };
+      // Preserve any explicit stale drop expectation until a deliberate valid worktree choice.
+      if (targetRoot(S.preview.targets, S.sel)) S.want = { ...S.sel };
       S.error = "";
       render();
     });
@@ -227,11 +295,15 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     go = row.appendChild(button("pbtn go", ""));
     recheck.addEventListener("click", () => {
       if (S.busy || S.checking) return;
-      S.want = { ...S.sel };
       preview();
     });
     cancel.addEventListener("click", () => close());
-    go.addEventListener("click", () => submit());
+    go.addEventListener("click", () => {
+      // WsHoldConfirm owns click/hold dispatch when attached; without it,
+      // Move fails closed and only Clone submits on click.
+      if (holdCtrl || S.mode !== "clone") return;
+      void submit(false);
+    });
     d.addEventListener("cancel", (e) => {
       e.preventDefault();
       close();
@@ -249,6 +321,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     S.seq++;
     S.open = false;
     abortPreview();
+    destroyHold();
     const detail = S.detail;
     S.detail = null;
     if (detail && detail.onClose) detail.onClose();
@@ -256,9 +329,17 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
 
   function setMode(m: MigrationMode): void {
     if (S.busy || S.mode === m) return;
+    holdCtrl?.cancel();
     S.mode = m;
     if (!S.failed) S.error = "";
     render();
+  }
+
+  function placeholderOption(): HTMLOptionElement {
+    const o = mk("option", "", "—");
+    o.value = "";
+    o.disabled = true;
+    return o;
   }
 
   function rebuildTargets(): void {
@@ -266,6 +347,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     if (wsBuilt === targets) return;
     wsBuilt = targets;
     wsSel.textContent = "";
+    if (targets.length) wsSel.appendChild(placeholderOption());
     for (const tg of targets) {
       const o = mk("option", "");
       o.value = tg.workspace;
@@ -282,6 +364,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     wtBuiltFor = tg;
     wtSel.textContent = "";
     if (!tg) return;
+    if (tg.worktrees.length) wtSel.appendChild(placeholderOption());
     for (const w of tg.worktrees) {
       const o = mk("option", "");
       o.value = w.path;
@@ -328,6 +411,11 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
           }
         }
       }
+      if (!targetRoot(p.targets, S.sel)) {
+        const tg = findTarget(p.targets, S.sel.workspace);
+        const reason = (tg && tg.disabled) || "no_target";
+        fact(t(p.targets.length ? migrationReasonKey(reason) : "js.rail.mig.none"), "warn");
+      }
       return;
     }
     if (!gate.ok && gate.reason !== "busy") {
@@ -368,6 +456,13 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     wtSel.value = showWt ? S.sel.worktree : "";
     wtSel.disabled = S.busy;
 
+    const wsInvalid = !!p && p.targets.length > 0 && !S.sel.workspace;
+    if (wsInvalid) wsSel.setAttribute("aria-invalid", "true");
+    else if (typeof wsSel.removeAttribute === "function") wsSel.removeAttribute("aria-invalid");
+    const wtInvalid = showWt && !S.sel.worktree;
+    if (wtInvalid) wtSel.setAttribute("aria-invalid", "true");
+    else if (typeof wtSel.removeAttribute === "function") wtSel.removeAttribute("aria-invalid");
+
     note.textContent = t(S.mode === "move" ? "js.rail.mig.move.warn" : "js.rail.mig.clone.note");
     note.className = "rdnote" + (S.mode === "move" ? " warn" : " rmig-info");
 
@@ -376,10 +471,14 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     msg.textContent = S.error;
     msg.hidden = !S.error;
 
+    const holdMissing = S.mode === "move" && !holdCtrl;
     go.textContent = t(S.mode === "move" ? "js.rail.mig.mode.move" : "js.rail.mig.mode.clone");
-    go.className = "pbtn " + (S.mode === "move" ? "danger" : "go");
-    go.disabled = !gate.ok;
+    go.classList.toggle("danger", S.mode === "move");
+    go.classList.toggle("go", S.mode !== "move");
+    go.disabled = !gate.ok || holdMissing;
     go.setAttribute("aria-busy", String(S.busy));
+    if (holdCtrl) holdCtrl.sync();
+    else go.classList.toggle("d-hold-btn", false);
     recheck.disabled = S.busy || S.checking;
     dl.setAttribute("data-mode", S.mode);
   }
@@ -440,10 +539,12 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     });
   }
 
-  function submit(): Promise<void> | undefined {
+  function submit(fromHold = false): Promise<void> | undefined {
     const gate = gateNow();
     if (!gate.ok || !S.preview) return undefined;
+    if (S.mode === "move" && (!holdCtrl || !fromHold)) return undefined;
     const root = targetRoot(S.preview.targets, S.sel);
+    if (!root) return undefined;
     const mode = S.mode;
     const detail = S.detail;
     const n = ++S.seq;
@@ -493,6 +594,7 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     S.busy = false;
     S.open = true;
     wsBuilt = null;
+    ensureHold();
     if (!dl.parentNode) doc.body.appendChild(dl);
     void preview();
     if (!dl.open) dl.showModal();
@@ -504,9 +606,24 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
     if (dl && dl.open) dl.close();
   }
 
+  function destroy(): void {
+    close();
+    destroyHold();
+    if (dl) {
+      if (typeof dl.remove === "function") dl.remove();
+      else if (dl.parentNode && typeof (dl.parentNode as { removeChild?: (n: Node) => void }).removeChild === "function") {
+        (dl.parentNode as { removeChild: (n: Node) => void }).removeChild(dl);
+      }
+      dl = null;
+    }
+    wsBuilt = null;
+    wtBuiltFor = null;
+  }
+
   return {
     open,
     close,
+    destroy,
     snapshot(): MigrateSnapshot {
       const p = S.preview;
       return {

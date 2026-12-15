@@ -290,15 +290,21 @@ function pickWorktree(t: MigrationTarget, want: string): string {
   return t.default;
 }
 
-// selectTarget preselects the dialog's target: the wanted workspace (a drop
-// target) even when it is disabled, so its reason shows; else the first
-// enabled workspace in rail order, else the first one. The worktree is the
-// wanted one when it may be picked, else the workspace's default.
+// selectTarget preselects the dialog's target: an explicit drop workspace
+// selects that workspace only (returning empty rather than substituting
+// another workspace when missing from targets, and leaving worktree empty
+// when an explicit worktree is missing); when no explicit drop workspace
+// was supplied (menu-opened), it selects the first enabled workspace in rail
+// order, else the first one, with its default worktree.
 export function selectTarget(targets: MigrationTarget[], want: Partial<MigrationSelection> = {}): MigrationSelection {
-  const wanted = want.workspace ? findTarget(targets, want.workspace) : null;
-  const t = wanted || targets.find((x) => !x.disabled) || targets[0] || null;
+  if (want.workspace) {
+    const wanted = findTarget(targets, want.workspace);
+    if (!wanted) return { workspace: "", worktree: "" };
+    return { workspace: wanted.workspace, worktree: pickWorktree(wanted, want.worktree || "") };
+  }
+  const t = targets.find((x) => !x.disabled) || targets[0] || null;
   if (!t) return { workspace: "", worktree: "" };
-  return { workspace: t.workspace, worktree: pickWorktree(t, t === wanted ? want.worktree || "" : "") };
+  return { workspace: t.workspace, worktree: pickWorktree(t, "") };
 }
 
 // reselectWorkspace is the selection after the user picks workspace.
