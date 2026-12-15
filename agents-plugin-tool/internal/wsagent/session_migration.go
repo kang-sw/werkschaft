@@ -58,3 +58,10 @@ type SessionMigrationStores interface {
 	// attachments, per-key state) during a failed migration's rollback.
 	DiscardDestination(ctx context.Context, dst MigrationSessionRef) error
 }
+
+// A migration creates a fresh destination. Neither reply ID can contain a
+// colon, so this pair also identifies the operation after a restart, even
+// for a Move begun before durable transfer receipts were introduced.
+func migrationOperationID(src, dst string) string {
+	return src + ":" + dst
+}
