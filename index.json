@@ -564,7 +564,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T04:00:35Z"
+        "touched_at": "2026-12-15T04:01:54Z",
+        "impl": {
+          "branch": "impl/develop/salsa-viral-maker"
+        }
       }
     },
     "261215-bug-sweep15-cross-workspace-move-hardening": {
