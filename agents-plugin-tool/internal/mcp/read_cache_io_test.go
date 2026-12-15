@@ -68,13 +68,13 @@ func TestKeyedCallReadsKeyAndConfigAtMostOnce(t *testing.T) {
 	}
 
 	type callObs struct {
-		value         any
-		configReads   int64
-		legacyIO      int64
-		hitsDelta     int64
-		missesDelta   int64
-		invalidDelta  int64
-		entriesAfter  int64
+		value        any
+		configReads  int64
+		legacyIO     int64
+		hitsDelta    int64
+		missesDelta  int64
+		invalidDelta int64
+		entriesAfter int64
 	}
 	id := 961000
 	get := func() callObs {
