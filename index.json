@@ -686,6 +686,9 @@
         }
       }
     },
+    "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
+      "registered_at": "2026-12-15T08:07:30Z"
+    },
     "261215-feat-ws-view-chart-local-json-snapshot": {
       "registered_at": "2026-12-14T22:19:01Z",
       "lease": {
