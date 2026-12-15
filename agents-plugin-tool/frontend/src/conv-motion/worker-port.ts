@@ -58,8 +58,8 @@ export interface ConvMotionHostPort extends ConvMotionPort {
   readonly canvas: HTMLCanvasElement | null;
   /**
    * Local mode: the engine snapshot. Worker mode: the last state the adapter
-   * posted plus the reported loop; transient particles live in the worker
-   * and are not mirrored (empty lists, zero impacts).
+   * posted plus the reported loop and active impact count; transient particle
+   * lists live in the worker and are not mirrored.
    */
   inspect(): ConvMotionLocalSnapshot;
 }
@@ -231,6 +231,7 @@ export function createWorkerConvMotionPort(
   // Mirrors for inspect() and for the replay onto a local port.
   const latest = new Map<ConvMotionInboundType, ConvMotionInbound>();
   let lastCanvas = { width: 0, height: 0, dpr: 1 };
+  let impacts = 0;
   const arrivals = new Set<number>();
   const flocks = new Set<number>();
   let loop: { active: boolean; rate: ConvMotionLoopRate } = { active: false, rate: "idle" };
@@ -242,6 +243,7 @@ export function createWorkerConvMotionPort(
   function receive(msg: ConvMotionOutbound): void {
     if (disposed || local) return;
     switch (msg.type) {
+      case "impactCount": impacts = msg.count; break;
       case "loop": loop = { active: !!msg.active, rate: msg.rate }; break;
       case "entryRetired": arrivals.delete(msg.id); break;
       case "spawnFxDone": flocks.delete(msg.id); break;
@@ -266,6 +268,7 @@ export function createWorkerConvMotionPort(
   // place of the stranded canvas and continue on the main thread.
   function failover(): void {
     if (disposed || local) return;
+    impacts = 0;
     current = freshCanvas(current, h);
     arrivals.forEach(id => deliver({ type: "entryRetired", id }));
     arrivals.clear();
@@ -297,6 +300,7 @@ export function createWorkerConvMotionPort(
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    impacts = 0;
     if (local) { local.dispose(); return; }
     if (session.receiver === receive) {
       session.receiver = null;
@@ -314,7 +318,7 @@ export function createWorkerConvMotionPort(
       runnerMode: runner ? runner.mode : "idle",
       catId: runner ? runner.catId : "file",
       arrivals: [],
-      impacts: 0,
+      impacts,
       popups: [],
       spawnFx: [],
       anchorX: geometry ? geometry.anchorX : 0,

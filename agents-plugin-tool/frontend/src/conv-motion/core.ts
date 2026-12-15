@@ -818,6 +818,8 @@ function drawButterfly(c: Ctx, cx: number, cy: number, ax: number, ay: number, S
 
 export interface ConvMotionCoreOptions {
   rng?: Rng | null;
+  /** Optional worker telemetry; called only when the active impact count changes. */
+  onImpactCount?: ((count: number) => void) | null;
   emit?: ((msg: ConvMotionOutbound) => void) | null;
   /** Resolves the 2D context of an attached surface (supplied by the port). */
   contextFor?: ((surface: ConvMotionSurface) => ConvMotionContext2D | null) | null;
@@ -867,6 +869,14 @@ export function createConvMotionCore(opts: ConvMotionCoreOptions = {}): ConvMoti
   let theme: ConvMotionTheme = "dark";
   let enabled = true, reduced = false, visible = true, stale = false, convoShown = true;
   let disposed = false;
+  let reportedImpacts = 0;
+
+  function reportImpactCount(): void {
+    const count = state.impacts.length;
+    if (count === reportedImpacts) return;
+    reportedImpacts = count;
+    opts.onImpactCount?.(count);
+  }
 
   const state: MotionState = {
     W: 0, H: 0, dpr: 1,
@@ -926,6 +936,7 @@ export function createConvMotionCore(opts: ConvMotionCoreOptions = {}): ConvMoti
     const arrivals = state.arrivals.splice(0);
     arrivals.forEach(retireArrival);
     state.impacts.length = 0;
+    reportImpactCount();
     state.popups.length = 0;
     state.drops.length = 0;
     state.motes.length = 0;
@@ -1103,6 +1114,7 @@ export function createConvMotionCore(opts: ConvMotionCoreOptions = {}): ConvMoti
       case "pulse":
         state.impacts = state.impacts.filter(imp => imp.entry);
         state.impacts.push({ kind: "okring", entry: null, x: state.anchorX, y: state.anchorY, t: 0, dur: 0.46, fail: !!msg.fail });
+        reportImpactCount();
         return;
       case "clear":
         clearTransientParticles();
@@ -1174,6 +1186,8 @@ export function createConvMotionCore(opts: ConvMotionCoreOptions = {}): ConvMoti
       imp.t += dt;
       if (imp.t >= imp.dur) state.impacts.splice(ii, 1);
     }
+
+    reportImpactCount();
 
     for (let pi = state.popups.length - 1; pi >= 0; pi--) {
       const pop = state.popups[pi]!;

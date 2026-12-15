@@ -134,7 +134,7 @@ export function installConvMotionWorker(scope: ConvMotionWorkerScope): ConvMotio
       if (!ctx) throw new Error("Conversation motion worker could not acquire a 2D context");
       return ctx;
     };
-    const core = createConvMotionCore({ emit, contextFor });
+    const core = createConvMotionCore({ emit, contextFor, onImpactCount: count => emit({ type: "impactCount", count }) });
     const runner = createConvMotionRunner({
       scheduler: {
         requestFrame,
