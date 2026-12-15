@@ -500,6 +500,16 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if !wsdashboard.ValidReplyID(rec.ReplyID) {
 		return State{}, fmt.Errorf("minted key gives an invalid reply-id %q", rec.ReplyID)
 	}
+	// Fence the fresh address before creating any visible destination state.
+	// On success ExecuteSessionMigration owns release through settlement.
+	if lead != nil && lead.migrationSeed != nil && lead.migrationSeed.holdDuringMigration {
+		r.fenceMigrationDestination(rec.ReplyID)
+		defer func() {
+			if createErr != nil {
+				r.finishMigrationRouting("", rec.ReplyID, false)
+			}
+		}()
+	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return State{}, err

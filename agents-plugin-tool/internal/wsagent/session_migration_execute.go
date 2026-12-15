@@ -165,7 +165,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		return wsdashboard.SessionMigrationResult{}, err
 	}
 	dstID := dstSt.ID
+	var routeSource string
 	defer func() {
+		r.finishMigrationRouting(routeSource, dstID, committed)
 		if !recoveryPending {
 			r.endSessionMigration(dstID)
 		}
@@ -205,6 +207,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	}
 
 	if req.Mode == wsdashboard.MigrationClone {
+		committed = true
 		dstConv.releaseMigrationHold()
 		return wsdashboard.SessionMigrationResult{
 			ReplyID:       dstID,
@@ -245,6 +248,8 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		// 6(a): Capture the full replay payload before any queue or source
 		// mutation. A crash from here until rollback commits rolls forward.
 		claimed := slices.Clone(srcConv.record().Mail)
+		routeSource = sourceID
+		r.fenceMigrationSource(sourceID)
 		retry, err := r.beginMoveTransfer(sourceID, dstID, claimed, r.opts.Now().UnixMilli())
 		if err != nil {
 			stepErr = fmt.Errorf("record session redirect: %w", err)

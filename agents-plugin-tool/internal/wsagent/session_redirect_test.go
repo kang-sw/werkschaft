@@ -234,10 +234,11 @@ func TestSessionRedirectRevivalRefusedViaMetaT2Recovery(t *testing.T) {
 	}
 
 	// Post-purge durability: ForgetClosed deletes agent_records via DeleteSession,
-	// yet the tombstone persists in memory and wsmeta and continues refusing revival.
+	// yet durable lookup still refuses revival and warms the bounded projection.
 	if !r2.ForgetClosed(id) {
 		t.Fatalf("ForgetClosed(%s) = false, want true", id)
 	}
+	assertRedirect(t, r2, id, "t2dest1")
 	if target, ok := r2.MailRedirect(id); !ok || target != "t2dest1" {
 		t.Fatalf("post-purge MailRedirect(%s) = (%q, %v), want (\"t2dest1\", true)", id, target, ok)
 	}

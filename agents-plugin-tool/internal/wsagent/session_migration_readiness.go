@@ -99,7 +99,10 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 		return res, nil
 	}
 
-	_, hasRedirect := r.MailRedirect(id)
+	_, hasRedirect, err := r.lookupSessionRedirect(id)
+	if err != nil {
+		return res, err
+	}
 
 	r.mu.Lock()
 	c := r.convs[id]

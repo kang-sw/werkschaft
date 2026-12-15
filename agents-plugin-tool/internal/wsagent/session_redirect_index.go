@@ -26,12 +26,14 @@ const sessionRedirectColdTimeout = 5 * time.Second
 // not grow with the number of lifetime tombstones. gen advances on every
 // record/forget so a cold lookup that raced one never caches a stale answer.
 type sessionRedirectCache struct {
-	mu       sync.Mutex
-	cap      int // 0 means sessionRedirectCacheCap
-	gen      uint64
-	entries  map[string]*list.Element
-	recovery map[string]bool // failed rollbacks fenced until restart
-	lru      list.List       // front = most recently used; values are *sessionRedirectEntry
+	mu           sync.Mutex
+	cap          int // 0 means sessionRedirectCacheCap
+	gen          uint64
+	entries      map[string]*list.Element
+	sources      map[string]chan struct{} // tentative Move, closed after settlement
+	destinations map[string]bool          // unpublished Move and Clone destinations
+	recovery     map[string]bool          // failed rollbacks fenced until restart
+	lru          list.List                // front = most recently used; values are *sessionRedirectEntry
 }
 
 // migrationRecoveryPending reports a failed rollback or an unresolved
@@ -57,8 +59,9 @@ func (r *Runner) deferMigrationRecovery(ids ...string) {
 }
 
 type sessionRedirectEntry struct {
-	id     string
-	target string
+	discarded bool
+	id        string
+	target    string
 }
 
 func (c *sessionRedirectCache) limit() int {
@@ -122,7 +125,7 @@ func (c *sessionRedirectCache) storeLocked(id, target string) {
 		c.entries = make(map[string]*list.Element)
 	}
 	if el, ok := c.entries[id]; ok {
-		el.Value.(*sessionRedirectEntry).target = target
+		*el.Value.(*sessionRedirectEntry) = sessionRedirectEntry{id: id, target: target}
 		c.lru.MoveToFront(el)
 		return
 	}
@@ -140,56 +143,48 @@ func (c *sessionRedirectCache) len() int {
 	return c.lru.Len()
 }
 
-// MailRedirect resolves replyID's single-hop Move redirect target. An id the
-// runner holds a record for (open, parked or closed) is answered from memory
-// with zero disk or wsmeta reads; only an id with no resident record and no
-// cached answer costs one primary-key wsmeta lookup, whose answer is cached.
-// Safe to call from any goroutine on the mailbox-send path.
+// MailRedirect projects the resident single-hop redirect for dashboard
+// readers. Delivery and revival must also check nonresident tombstones.
 func (r *Runner) MailRedirect(replyID string) (target string, ok bool) {
 	if r == nil || replyID == "" {
 		return "", false
 	}
-	target, retired := r.lookupSessionRedirect(replyID)
+	target, retired, _ := r.memorySessionRedirect(replyID)
 	return target, retired && target != ""
 }
 
-// RetiredByMove reports whether replyID was permanently retired by a session
-// Move: a recorded tombstone or the retirement flag on its record. Like
-// MailRedirect it answers resident ids from memory and costs one cached
-// primary-key wsmeta lookup otherwise, so a purged session stays refused.
+// RetiredByMove is an admission guard. On an uncertain read, refuse this
+// attempt without caching the failure as either a redirect or an absence.
 func (r *Runner) RetiredByMove(replyID string) bool {
 	if r == nil || replyID == "" {
 		return false
 	}
-	_, retired := r.lookupSessionRedirect(replyID)
-	return retired
+	_, retired, err := r.lookupSessionRedirect(replyID)
+	return err != nil || retired
 }
 
-// lookupSessionRedirect answers replyID's redirect target and retirement.
-// Order: a cached tombstone (it covers a Move between its durable tombstone
-// and the source's record flags); then the resident record, which is
-// authoritative for any id the runner holds (startup reconciliation folds
-// wsmeta tombstones onto records); then a cached negative answer; then one
-// cold wsmeta lookup. Takes cache, r.mu and c.mu one at a time, never nested.
-func (r *Runner) lookupSessionRedirect(replyID string) (target string, retired bool) {
+// memorySessionRedirect checks positive overlays first, then resident
+// records (including flag-only retirement), then cached negatives. No
+// nested locks. The last result distinguishes a miss from a known absence.
+func (r *Runner) memorySessionRedirect(replyID string) (target string, retired, known bool) {
 	cachedTarget, cached := r.sessionRedirectCache.get(replyID)
 	if cached && cachedTarget != "" {
-		return cachedTarget, true
+		return cachedTarget, true, true
 	}
 	r.mu.Lock()
 	c := r.convs[replyID]
 	if c == nil {
 		if rec, ok := r.closed[replyID]; ok {
 			r.mu.Unlock()
-			return rec.RedirectTo, rec.RetiredNonRecoverable
+			return rec.RedirectTo, rec.RetiredNonRecoverable, true
 		}
 		if s, ok := r.closedIndex[replyID]; ok {
 			r.mu.Unlock()
-			return s.redirectTo, s.retiredNonRecoverable
+			return s.redirectTo, s.retiredNonRecoverable, true
 		}
 		if r.parked[replyID] {
 			r.mu.Unlock()
-			return "", false
+			return "", false, true
 		}
 	}
 	r.mu.Unlock()
@@ -197,12 +192,20 @@ func (r *Runner) lookupSessionRedirect(replyID string) (target string, retired b
 		c.mu.Lock()
 		target, retired = c.rec.RedirectTo, c.rec.RetiredNonRecoverable
 		c.mu.Unlock()
-		return target, retired
+		return target, retired, true
 	}
-	if cached {
-		return "", false
+	return "", false, cached
+}
+
+func (r *Runner) lookupSessionRedirect(replyID string) (string, bool, error) {
+	if r.migrationRecoveryPending(replyID) {
+		return "", false, fmt.Errorf("session %s is awaiting migration recovery", replyID)
 	}
-	return r.coldSessionRedirect(replyID)
+	gen := r.sessionRedirectCache.generation()
+	if target, retired, known := r.memorySessionRedirect(replyID); known {
+		return target, retired, nil
+	}
+	return r.coldSessionRedirect(replyID, gen)
 }
 
 // coldSessionRedirect looks replyID's tombstone up in wsmeta by primary key
@@ -210,14 +213,12 @@ func (r *Runner) lookupSessionRedirect(replyID string) (target string, retired b
 // tombstone exists beyond the resident records, so the answer is negative.
 //
 // r.meta is a pre-start field (SetMeta refuses once started), so it may only
-// be read after r.started is observed true: the dashboard calls SessionMeta ->
-// MailRedirect from its own goroutines (insights backfill) while the daemon is
-// still wiring SetMeta. Before start the answer is negative and not cached.
-func (r *Runner) coldSessionRedirect(replyID string) (string, bool) {
+// be read after r.started is observed true: the daemon may still be wiring
+// SetMeta. Before start the answer is negative and not cached.
+func (r *Runner) coldSessionRedirect(replyID string, gen uint64) (string, bool, error) {
 	if !r.started.Load() || r.meta == nil || !wsdashboard.ValidReplyID(replyID) {
-		return "", false
+		return "", false, nil
 	}
-	gen := r.sessionRedirectCache.generation()
 	r.sessionRedirectColdReads.Add(1)
 	ctx, cancel := context.WithTimeout(context.Background(), sessionRedirectColdTimeout)
 	row, found, err := r.meta.SessionRedirect(ctx, replyID)
@@ -225,14 +226,17 @@ func (r *Runner) coldSessionRedirect(replyID string) (string, bool) {
 	if err != nil {
 		// Not cached: the next lookup retries.
 		fmt.Fprintf(r.opts.Log, "agent %s: session redirect lookup: %v\n", replyID, err)
-		return "", false
+		return "", false, fmt.Errorf("session %s redirect lookup failed: %w", replyID, err)
 	}
 	target := ""
 	if found {
+		if !wsdashboard.ValidReplyID(row.TargetReplyID) {
+			return "", false, fmt.Errorf("session %s has an invalid redirect", replyID)
+		}
 		target = row.TargetReplyID
 	}
 	r.sessionRedirectCache.putIfGen(replyID, target, gen)
-	return target, target != ""
+	return target, target != "", nil
 }
 
 // beginMoveTransfer publishes the redirect only after the retry payload
@@ -311,13 +315,12 @@ func (r *Runner) forgetSessionRedirect(src string) error {
 // retiredByMoveError returns a 409 Conflict when id was permanently retired by
 // a Move (either in the redirect index or on rec / in-memory runner state).
 func (r *Runner) retiredByMoveError(id string, rec *Record) error {
-	target, inIndex := r.MailRedirect(id)
-	retired := inIndex
-	if !retired && rec != nil {
-		retired = rec.RetiredNonRecoverable
+	target, retired, err := r.lookupSessionRedirect(id)
+	if err != nil {
+		return conflict("session retirement could not be verified and the session cannot be revived: %v", err)
 	}
-	if !retired {
-		retired = r.RetiredByMove(id)
+	if rec != nil && rec.RetiredNonRecoverable {
+		retired = true
 	}
 	if !retired {
 		return nil
