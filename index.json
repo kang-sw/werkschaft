@@ -625,6 +625,9 @@
         }
       }
     },
+    "261215-bug-sweep18-r2-compositor-target-isolation-and-weak-motion-history": {
+      "registered_at": "2026-12-15T09:44:01Z"
+    },
     "261215-bug-sweep19-claude-mcp-recovery-and-worktree-close-hardening": {
       "registered_at": "2026-12-15T02:47:04Z",
       "lease": {
