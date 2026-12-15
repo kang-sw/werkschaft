@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // agyFake is an ACP agent on a fake holder's child: it answers the
@@ -865,6 +868,44 @@ func TestAgyLeadBackgroundTaskWakeupClosesAutomatically(t *testing.T) {
 	})
 }
 
+func waitAgyWorkerChildMail(t *testing.T, h *leadHarness, got *reports, id string, idx int, wantStatus, wantContent, wantWaitMsg string) {
+	t.Helper()
+	wstestutil.Wait(t, "worker child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == idx+1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[idx]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != wantContent {
+		t.Fatalf("worker child mail[%d] = %+v", idx, m)
+	}
+	h.quiesce(id)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != wantStatus || res.Message != wantWaitMsg {
+		t.Fatalf("worker Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(id), h.state(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wantStatus || st.Holding {
+		t.Fatalf("worker settled state: rec=%+v st=%+v", rec, st)
+	}
+}
+
+func assertAgyPromptStillOpenOnMapper(t *testing.T, h *leadHarness, id string) (promptOpen, unsolicited, timerArmed bool) {
+	t.Helper()
+	h.quiesce(id)
+	c := h.runner.conv(id)
+	c.do(func() {
+		p, ok := c.proc.(*acpProcess)
+		if !ok {
+			return
+		}
+		p.m.mu.Lock()
+		promptOpen = p.m.reattachedPromptAfter != nil
+		unsolicited = p.m.unsolicitedTurn
+		timerArmed = p.m.wakeTimer != nil
+		p.m.mu.Unlock()
+	})
+	return promptOpen, unsolicited, timerArmed
+}
+
 func TestAgyWorkerReattachWaitsForPromptResponse(t *testing.T) {
 	const usageQuiet = 20 * time.Millisecond
 	const idleQuiet = 80 * time.Millisecond
@@ -875,10 +916,9 @@ func TestAgyWorkerReattachWaitsForPromptResponse(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		usage bool
-		quiet time.Duration
 	}{
-		{"usage quiet", true, usageQuiet},
-		{"idle quiet", false, idleQuiet},
+		{"usage quiet", true},
+		{"idle quiet", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, got := workerRecoveryHarness(t, BackendAgy)
@@ -895,7 +935,10 @@ func TestAgyWorkerReattachWaitsForPromptResponse(t *testing.T) {
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","name":"read_file","status":"in_progress"}}}`,
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}}}`,
 			)
-			eventually(t, "the first tool call completed", func() bool { return h.record(id).HolderSeq >= before.HolderSeq+2 })
+			wstestutil.Wait(t, "the first tool call completed", func() (bool, string) {
+				seq := h.record(id).HolderSeq
+				return seq >= before.HolderSeq+2, fmt.Sprintf("seq=%d want>=%d", seq, before.HolderSeq+2)
+			})
 			rejoinAgyWorker(t, h, id)
 			if rec := h.record(id); !rec.TurnOpen || rec.TurnStartedAt != before.TurnStartedAt || rec.TurnStartSeq != before.TurnStartSeq {
 				t.Fatalf("first prompt boundary after rejoin: open=%v time=%d seq=%d", rec.TurnOpen, rec.TurnStartedAt, rec.TurnStartSeq)
@@ -903,33 +946,27 @@ func TestAgyWorkerReattachWaitsForPromptResponse(t *testing.T) {
 
 			if tc.usage {
 				h.holders.out(holder, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":9404,"size":1048576}}}`)
-				eventually(t, "the resumed worker applied usage", func() bool {
+				wstestutil.Wait(t, "the resumed worker applied usage", func() (bool, string) {
 					used := h.state(id).ContextTokens
-					return used != nil && *used == 9404
+					return used != nil && *used == 9404, fmt.Sprintf("used=%v", used)
 				})
 			}
-			time.Sleep(3 * tc.quiet)
-			if reports := got.list(); len(reports) != 0 || !h.record(id).TurnOpen {
-				t.Fatalf("worker turn ended during %s: reports=%+v open=%v", tc.name, reports, h.record(id).TurnOpen)
+			promptOpen, unsolicited, timerArmed := assertAgyPromptStillOpenOnMapper(t, h, id)
+			if !promptOpen || unsolicited || timerArmed || len(got.lead()) != 0 || !h.record(id).TurnOpen {
+				t.Fatalf("worker turn ended during %s: promptOpen=%v unsolicited=%v timerArmed=%v mails=%+v open=%v", tc.name, promptOpen, unsolicited, timerArmed, got.lead(), h.record(id).TurnOpen)
 			}
 			h.holders.out(holder,
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t2","name":"read_file","status":"completed"}}}`,
 			)
 			completeRecoveryWorker(t, h, BackendAgy, holder)
-			eventually(t, "one worker result after the prompt response", func() bool { return len(got.list()) == 1 })
-			if result := got.list()[0].Result; result.Status != TurnDone || result.Message != "held result" || h.record(id).TurnOpen {
-				t.Fatalf("worker turn did not settle on the prompt response: %+v", result)
-			}
+			waitAgyWorkerChildMail(t, h, got, id, 0, TurnDone, "held result", "held result")
 
 			// A later wakeup has no prompt response and still closes on quiet.
 			h.holders.out(holder,
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"unsolicited wakeup"}}}}`,
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":9500,"size":1048576}}}`,
 			)
-			eventually(t, "the unsolicited worker wakeup settled", func() bool { return len(got.list()) == 2 })
-			if result := got.list()[1].Result; result.Status != TurnDone || result.Message != "unsolicited wakeup" {
-				t.Fatalf("unsolicited wakeup result: %+v", result)
-			}
+			waitAgyWorkerChildMail(t, h, got, id, 1, TurnDone, "unsolicited wakeup", "unsolicited wakeup")
 		})
 	}
 }
@@ -959,14 +996,17 @@ func rejoinAgyWorker(t *testing.T, h *leadHarness, id string) {
 	h.runner.Close()
 	h.holders.restart()
 	h.startAt("http://127.0.0.1:1")
-	eventually(t, "the worker rejoined its holder", func() bool {
+	wstestutil.Wait(t, "the worker rejoined its holder", func() (bool, string) {
 		c := h.runner.conv(id)
 		if c == nil {
-			return false
+			return false, "conv=nil"
 		}
-		ready := false
-		c.do(func() { ready = c.proc != nil && !c.replaying })
-		return ready
+		var procOK, replaying bool
+		c.do(func() {
+			procOK = c.proc != nil
+			replaying = c.replaying
+		})
+		return procOK && !replaying, fmt.Sprintf("proc=%v replaying=%v", procOK, replaying)
 	})
 }
 
@@ -996,14 +1036,17 @@ func TestAgyWorkerPromptRecordedOnlyOnceAccepted(t *testing.T) {
 		}
 		h.holders.restart()
 		h.startAt("http://127.0.0.1:1")
-		eventually(t, "the worker rejoined its holder", func() bool {
+		wstestutil.Wait(t, "the worker rejoined its holder", func() (bool, string) {
 			c := h.runner.conv(id)
 			if c == nil {
-				return false
+				return false, "conv=nil"
 			}
-			ready := false
-			c.do(func() { ready = c.proc != nil && !c.replaying })
-			return ready
+			var procOK, replaying bool
+			c.do(func() {
+				procOK = c.proc != nil
+				replaying = c.replaying
+			})
+			return procOK && !replaying, fmt.Sprintf("proc=%v replaying=%v", procOK, replaying)
 		})
 		h.quiesce(id)
 	}
@@ -1016,25 +1059,24 @@ func TestAgyWorkerPromptRecordedOnlyOnceAccepted(t *testing.T) {
 
 	// The daemon died before the holder took the prompt.
 	replace(atWrite)
-	eventually(t, "the queued input submitted once more", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
-	eventually(t, "the resubmitted prompt's record", func() bool {
+	wstestutil.Wait(t, "the queued input submitted once more", func() (bool, string) {
+		n := len(agyPromptIDs(h, holder))
+		return n == 2, fmt.Sprintf("prompts=%d", n)
+	})
+	wstestutil.Wait(t, "the resubmitted prompt's record", func() (bool, string) {
 		rec := h.record(id)
-		return rec.TurnOpen && rec.TurnStartedAt != 0 && len(rec.Queued) == 0
+		return rec.TurnOpen && rec.TurnStartedAt != 0 && len(rec.Queued) == 0, fmt.Sprintf("rec=%+v", rec)
 	})
 	prompt := agyPromptIDs(h, holder)[1]
 	h.holders.out(holder,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"resubmitted result"}}}}`,
 		jsonLine(map[string]any{"jsonrpc": "2.0", "id": prompt, "result": map[string]any{"stopReason": "end_turn"}}))
-	eventually(t, "one worker result", func() bool { return len(got.list()) == 1 })
-	if result := got.list()[0].Result; result.Status != TurnDone || result.Message != "resubmitted result" {
-		t.Fatalf("resubmitted result: %+v", result)
-	}
+	waitAgyWorkerChildMail(t, h, got, id, 0, TurnDone, "resubmitted result", "resubmitted result")
 }
 
 func TestAgyWorkerCompactionPromptSurvivesReattach(t *testing.T) {
-	const quiet = 40 * time.Millisecond
 	restoreUsage := agyWakeUsageQuiet
-	agyWakeUsageQuiet = quiet
+	agyWakeUsageQuiet = 40 * time.Millisecond
 	t.Cleanup(func() { agyWakeUsageQuiet = restoreUsage })
 
 	for _, tc := range []struct {
@@ -1063,7 +1105,7 @@ func TestAgyWorkerCompactionPromptSurvivesReattach(t *testing.T) {
 			id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 			<-atSend
 			completeRecoveryWorker(t, h, BackendAgy, holder)
-			eventually(t, "the original result", func() bool { return len(got.list()) == 1 })
+			waitAgyWorkerChildMail(t, h, got, id, 0, TurnDone, "held result", "held result")
 			c := h.runner.conv(id)
 			c.do(func() { tc.prepare(c) })
 			select {
@@ -1081,13 +1123,13 @@ func TestAgyWorkerCompactionPromptSurvivesReattach(t *testing.T) {
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"quiet","name":"read_file","status":"completed"}}}`,
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":9404,"size":1048576}}}`,
 			)
-			eventually(t, "the worker applied usage", func() bool {
+			wstestutil.Wait(t, "the worker applied usage", func() (bool, string) {
 				used := h.state(id).ContextTokens
-				return used != nil && *used == 9404
+				return used != nil && *used == 9404, fmt.Sprintf("used=%v", used)
 			})
-			time.Sleep(3 * quiet)
-			if count, status := len(got.list()), h.state(id).Status; count != 1 || status != StatusRunning {
-				t.Fatalf("compaction prompt settled during quiet: reports=%d status=%s", count, status)
+			promptOpen, unsolicited, timerArmed := assertAgyPromptStillOpenOnMapper(t, h, id)
+			if !promptOpen || unsolicited || timerArmed || len(got.lead()) != 1 || h.state(id).Status != StatusRunning {
+				t.Fatalf("compaction prompt settled during quiet: promptOpen=%v unsolicited=%v timerArmed=%v mails=%+v status=%s", promptOpen, unsolicited, timerArmed, got.lead(), h.state(id).Status)
 			}
 			if rec := h.record(id); start.TurnOpen != tc.reportable || start.TurnStartedAt == 0 || rec.TurnStartedAt != start.TurnStartedAt || rec.TurnStartSeq != start.TurnStartSeq {
 				t.Fatalf("compaction boundary after acceptance: open=%v time=%d seq=%d", start.TurnOpen, start.TurnStartedAt, start.TurnStartSeq)
@@ -1097,12 +1139,19 @@ func TestAgyWorkerCompactionPromptSurvivesReattach(t *testing.T) {
 				`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"continued"}}}}`,
 				jsonLine(map[string]any{"jsonrpc": "2.0", "id": prompt, "result": map[string]any{"stopReason": "end_turn"}}),
 			)
-			eventually(t, "the prompt response cleared the boundary", func() bool {
+			wstestutil.Wait(t, "the prompt response cleared the boundary", func() (bool, string) {
 				rec := h.record(id)
-				return !rec.TurnOpen && rec.TurnStartedAt == 0 && h.state(id).Status == StatusIdle && len(got.list()) == tc.wantReports
+				st := h.state(id)
+				mails := got.lead()
+				return !rec.TurnOpen && rec.TurnStartedAt == 0 && st.Status == StatusIdle && len(mails) == tc.wantReports,
+					fmt.Sprintf("rec=%+v st=%+v mails=%+v", rec, st, mails)
 			})
-			if tc.reportable && got.list()[1].Result.Message != "continued" {
-				t.Fatalf("continuation result: %+v", got.list()[1].Result)
+			h.runner.conv(id).do(func() {})
+			if mails := got.lead(); len(mails) != tc.wantReports {
+				t.Fatalf("child mails = %+v, want %d", mails, tc.wantReports)
+			}
+			if tc.reportable {
+				waitAgyWorkerChildMail(t, h, got, id, 1, TurnDone, "continued", "continued")
 			}
 		})
 	}
@@ -1121,17 +1170,22 @@ func TestAgyWorkerReattachInterceptsNativeFailureOnce(t *testing.T) {
 	h.opts.AgyModelWaitBackoff = func(int) time.Duration { return 0 }
 	h.startAt("http://127.0.0.1:1")
 	c := h.runner.conv(id)
-	eventually(t, "open worker turn rearmed after replay", func() bool {
-		var armed bool
-		c.do(func() { armed = !c.replaying && c.turn && c.rec.TurnOpen && c.modelWaitArmed })
-		return armed
+	wstestutil.Wait(t, "open worker turn rearmed after replay", func() (bool, string) {
+		var replaying, turn, turnOpen, armed bool
+		c.do(func() {
+			replaying, turn, turnOpen, armed = c.replaying, c.turn, c.rec.TurnOpen, c.modelWaitArmed
+		})
+		return !replaying && turn && turnOpen && armed, fmt.Sprintf("replaying=%v turn=%v open=%v armed=%v", replaying, turn, turnOpen, armed)
 	})
-	if started, _ := timers.counts(); started != 1 || len(got.list()) != 0 {
-		t.Fatalf("rejoin started %d timers and reported %d results", started, len(got.list()))
+	if started, _ := timers.counts(); started != 1 || len(got.lead()) != 0 {
+		t.Fatalf("rejoin started %d timers and mailed %+v", started, got.lead())
 	}
 	end := `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"` + first + `"}`
 	h.holders.out(holder, agyIdleTimeoutChunk, end)
-	eventually(t, "one automatic continue", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+	wstestutil.Wait(t, "one automatic continue", func() (bool, string) {
+		n := len(agyPromptIDs(h, holder))
+		return n == 2, fmt.Sprintf("prompts=%d", n)
+	})
 	prompts := h.holders.acpInputs(holder, "session/prompt")
 	var params struct{ Prompt []struct{ Text string } }
 	if err := json.Unmarshal(prompts[1], &params); err != nil || len(params.Prompt) != 1 || params.Prompt[0].Text != "continue" {
@@ -1146,10 +1200,7 @@ func TestAgyWorkerReattachInterceptsNativeFailureOnce(t *testing.T) {
 	h.holders.out(holder, end, // Duplicate response to the predecessor prompt.
 		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"retried result"}}}}`,
 		`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"`+retry+`"}`)
-	eventually(t, "one worker result", func() bool { return len(got.list()) == 1 })
-	if result := got.list()[0].Result; result.Status != TurnDone || result.Message != "retried result" {
-		t.Fatalf("retried result = %+v", result)
-	}
+	waitAgyWorkerChildMail(t, h, got, id, 0, TurnDone, "retried result", "retried result")
 	if count := len(agyPromptIDs(h, holder)); count != 2 || len(h.holders.acpInputs(holder, "session/cancel")) != 0 {
 		t.Fatalf("reattach sent %d prompts and %d cancels", count, len(h.holders.acpInputs(holder, "session/cancel")))
 	}
@@ -1160,7 +1211,7 @@ func TestAgyWorkerReattachDoesNotArmCompletedTurn(t *testing.T) {
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 	completeRecoveryWorker(t, h, BackendAgy, holder)
-	eventually(t, "completed worker result", func() bool { return len(got.list()) == 1 && !h.record(id).TurnOpen })
+	waitAgyWorkerChildMail(t, h, got, id, 0, TurnDone, "held result", "held result")
 	if n := len(agyPromptIDs(h, holder)); n != 1 {
 		t.Fatalf("prompts before the restart = %d, want 1", n)
 	}
@@ -1184,16 +1235,17 @@ func TestAgyWorkerReattachDoesNotArmCompletedTurn(t *testing.T) {
 	h.startAt("http://127.0.0.1:1")
 	c := h.runner.conv(id)
 	var armed, active, process bool
-	eventually(t, "completed worker rejoined and asleep", func() bool {
-		var ready bool
+	wstestutil.Wait(t, "completed worker rejoined and asleep", func() (bool, string) {
+		var replaying bool
+		stops := h.holders.opCount("stop " + holder)
 		c.do(func() {
-			ready = !c.replaying && h.holders.opCount("stop "+holder) == 1
+			replaying = c.replaying
 			armed, active, process = c.modelWaitArmed, c.turn, c.proc != nil
 		})
-		return ready
+		return !replaying && stops == 1, fmt.Sprintf("replaying=%v stops=%d", replaying, stops)
 	})
-	if started, _ := timers.counts(); armed || active || process || started != 0 || len(got.list()) != 1 || prompted.Load() != 0 {
-		t.Fatalf("completed worker rejoined with active=%v, armed=%v, process=%v, watchdog timers=%d, reports=%d, prompts=%d", active, armed, process, started, len(got.list()), prompted.Load())
+	if started, _ := timers.counts(); armed || active || process || started != 0 || len(got.lead()) != 1 || prompted.Load() != 0 {
+		t.Fatalf("completed worker rejoined with active=%v, armed=%v, process=%v, watchdog timers=%d, mails=%d, prompts=%d", active, armed, process, started, len(got.lead()), prompted.Load())
 	}
 	if n := h.holders.opCount("launch"); n != 1 {
 		t.Fatalf("the rejoin launched a process: %v", h.holders.opList())
@@ -1215,10 +1267,10 @@ func TestAgyWorkerReattachSuspendsNativeFailureForPendingToolOrApproval(t *testi
 			id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
 			h.holders.out(holder, tc.line)
 			c := h.runner.conv(id)
-			eventually(t, "pending work before rejoin", func() bool {
-				var ready bool
-				c.do(func() { ready = c.modelWaitPending == tc.tools && len(c.approvals) == tc.approvals })
-				return ready
+			wstestutil.Wait(t, "pending work before rejoin", func() (bool, string) {
+				var pending, approvals int
+				c.do(func() { pending, approvals = c.modelWaitPending, len(c.approvals) })
+				return pending == tc.tools && approvals == tc.approvals, fmt.Sprintf("pending=%d approvals=%d", pending, approvals)
 			})
 			h.runner.Close()
 			h.holders.restart()
@@ -1228,31 +1280,42 @@ func TestAgyWorkerReattachSuspendsNativeFailureForPendingToolOrApproval(t *testi
 			c = h.runner.conv(id)
 			var armed bool
 			var tools, approvals int
-			eventually(t, "worker rejoined with pending work", func() bool {
-				var ready bool
+			wstestutil.Wait(t, "worker rejoined with pending work", func() (bool, string) {
+				var procOK, replaying bool
 				c.do(func() {
-					ready = c.proc != nil && !c.replaying
+					procOK, replaying = c.proc != nil, c.replaying
 					armed, tools, approvals = c.modelWaitArmed, c.modelWaitPending, len(c.approvals)
 				})
-				return ready
+				return procOK && !replaying, fmt.Sprintf("proc=%v replaying=%v", procOK, replaying)
 			})
 			if !armed || tools != tc.tools || approvals != tc.approvals {
 				t.Fatalf("reattach watchdog: armed=%v, tools=%d, approvals=%d", armed, tools, approvals)
 			}
 			h.holders.out(holder, agyIdleTimeoutChunk)
-			eventually(t, "native failure excluded while work is pending", func() bool {
+			wstestutil.Wait(t, "native failure excluded while work is pending", func() (bool, string) {
 				var excluded bool
 				c.do(func() { excluded = c.modelWaitFailureExcluded })
-				return excluded
+				return excluded, fmt.Sprintf("excluded=%v", excluded)
 			})
 			if started, _ := timers.counts(); started != 0 {
 				t.Fatalf("failure during pending %s started %d timers", tc.name, started)
 			}
 			first := agyPromptIDs(h, holder)[0]
 			h.holders.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"`+first+`"}`)
-			eventually(t, "worker failure settled", func() bool { return len(got.list()) == 1 })
-			if result := got.list()[0].Result; result.Status != TurnFailed || !strings.HasPrefix(result.Error, "[stream idle timeout]") {
-				t.Fatalf("excluded failure result = %+v", result)
+			wstestutil.Wait(t, "worker failure settled", func() (bool, string) {
+				mails := got.lead()
+				return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+			})
+			if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.HasPrefix(m.env.Content, "turn "+TurnFailed+": [stream idle timeout]") {
+				t.Fatalf("excluded failure child mail = %+v", m)
+			}
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed || !strings.HasPrefix(res.Error, "[stream idle timeout]") {
+				t.Fatalf("excluded failure Wait = %+v, err=%v", res, err)
+			}
+			if rec, st := h.record(id), h.state(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || st.Holding {
+				t.Fatalf("excluded failure settled state: rec=%+v st=%+v", rec, st)
 			}
 			if len(agyPromptIDs(h, holder)) != 1 || len(h.holders.acpInputs(holder, "session/cancel")) != 0 {
 				t.Fatal("failure during pending work sent a cancel or prompt")

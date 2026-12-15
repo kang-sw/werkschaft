@@ -360,20 +360,30 @@
     rdLineEl.style.top = box.top + "px";
     rdLineEl.hidden = false;
   }
-  // rdHint shows why a drop is refused (why, a WsRail.dropRefusal value)
-  // beside the pointer, with the not-allowed cursor; an empty why hides it.
-  function rdHint(why, x, y) {
-    root.classList.toggle("drno", !!why);
-    if (!why) { if (rdHintEl) rdHintEl.hidden = true; return; }
+  var rdHintMig = false, rdHintText = "", rdHintDrno = false;
+  function rdHintShow(text, mig, x, y) {
+    var drno = !mig;
+    if (rdHintDrno !== drno) { rdHintDrno = drno; root.classList.toggle("drno", drno); }
     if (!rdHintEl) {
       rdHintEl = doc.body.appendChild(doc.createElement("div"));
       rdHintEl.className = "drhint";
       rdHintEl.setAttribute("role", "status");
     }
-    rdHintEl.textContent = wsT(WsRail.layoutRefusal(why));
+    if (rdHintMig !== !!mig) { rdHintMig = !!mig; rdHintEl.classList.toggle("rmig", rdHintMig); }
+    if (rdHintText !== text) { rdHintText = text; rdHintEl.textContent = text; }
     rdHintEl.style.left = Math.round(x + 14) + "px";
     rdHintEl.style.top = Math.round(y + 16) + "px";
-    rdHintEl.hidden = false;
+    if (rdHintEl.hidden) rdHintEl.hidden = false;
+  }
+  // rdHint shows why a drop is refused (why, a WsRail.dropRefusal value)
+  // beside the pointer, with the not-allowed cursor; an empty why hides it.
+  function rdHint(why, x, y) {
+    if (!why) {
+      if (rdHintDrno) { rdHintDrno = false; root.classList.remove("drno"); }
+      if (rdHintEl && !rdHintEl.hidden) rdHintEl.hidden = true;
+      return;
+    }
+    rdHintShow(wsT(WsRail.layoutRefusal(why)), false, x, y);
   }
   // rdKid outlines row, the parent a drop would attach to (the child
   // zone); none clears it.
@@ -493,6 +503,7 @@
     var n = WsRail.refind(railEl, d.key);
     if (!n) return false;
     d.item = n;
+    d.migSrc = undefined;
     if (d.on) {
       n.classList.add("rdrag");
       if (d.lifeEligible && n.classList.contains("rs")) {
@@ -583,12 +594,60 @@
     if (lr) top = Math.max(Math.round(lr.top), Math.min(Math.round(lr.bottom) - 2, top));
     rdLine({ left: left, width: width, top: top });
   }
+  // A hosted lead dropped over another workspace, or another worktree of
+  // its own, is a Move/Clone (WsRailMigrate): rdMig marks that place and
+  // keeps it in d.mig, and the drop opens the dialog instead of a layout
+  // op. False leaves the drop to rdRow (same-group places and refusals).
+  var rdMigEl = null;
+  function rdMigMark(el) {
+    if (rdMigEl === el) return;
+    if (rdMigEl) rdMigEl.classList.remove("d-rmig-target");
+    rdMigEl = el || null;
+    if (rdMigEl) rdMigEl.classList.add("d-rmig-target");
+  }
+  function rdWtAdmitted(rwt) {
+    if (!rwt) return true;
+    if (rwt.classList.contains("d-pend")) return false;
+    var adm = rwt.getAttribute("data-admission");
+    if (adm && adm !== "admitted") return false;
+    return !rwt.closest(".rpend, .rrej");
+  }
+  function rdMigSrc(d, dm) {
+    if (d.migSrc !== undefined) return d.migSrc;
+    if (!dm) dm = WsRail.rowMeta(d.item);
+    d.migSrc = dm ? { rid: dm.rid, local: root.hasAttribute("data-sysopen"), hosted: dm.hosted, child: dm.child, retired: dm.retired, section: dm.section, ws: dm.ws, wt: dm.wt } : null;
+    return d.migSrc;
+  }
+  function rdMig(d, over, x, y, dm) {
+    var M = window.WsRailMigrate, src = M ? rdMigSrc(d, dm) : null;
+    if (!M || !M.eligible(src)) return false;
+    var rws = over && over.closest ? over.closest(".rws") : null;
+    if (!rws || !railEl.contains(rws)) return false;
+    var rwt = over.closest(".rwt");
+    if (rwt && !rws.contains(rwt)) rwt = null;
+    var wtAdmitted = rdWtAdmitted(rwt);
+    if (!wtAdmitted) return false;
+    var tg = M.dropTarget(src, { ws: rws.getAttribute("data-ws") || "", wt: rwt ? rwt.getAttribute("data-g") || "" : "", wtAdmitted: wtAdmitted });
+    if (!tg) return false;
+    d.mig = tg;
+    d.migEl = tg.worktree && rwt ? rwt : rws;
+    d.noop = false;
+    rdLine(null);
+    rdHintShow(wsT("js.rail.mig.drop_hint"), true, x, y);
+    return true;
+  }
+  function rdMigOpen(item, tg) {
+    var M = window.WsRailMigrate;
+    if (!M) return;
+    M.open({ rid: item.getAttribute("data-rid") || "", label: railName(item), mode: "move", workspace: tg.workspace, worktree: tg.worktree, onOpenSession: function (u) { go(u); }, toast: toast });
+  }
   function rdRowOrLife(d, over, x, y, lr) {
     var dm = WsRail.rowMeta(d.item), canCtrl = root.hasAttribute("data-can-control");
     var hit = dm ? rdLifeHit(x, y, over, dm) : null;
     if (dm && dm.section === "active" && (!hit || hit.section === "active")) {
       rdLifeMark(null);
       d.life = null;
+      if (rdMig(d, over, x, y, dm)) return;
       rdRow(d, over, x, y, lr);
       return;
     }
@@ -625,6 +684,12 @@
   // instead. Near the list's top or bottom edge the list scrolls, and
   // keeps scrolling while the pointer stays there.
   function rdOver(x, y) {
+    rdOverAt(x, y);
+    var d = rdrag, mig = d && d.on && d.mig ? d.migEl : null;
+    rdMigMark(mig);
+    if (!mig && rdHintEl && rdHintMig && !rdHintEl.hidden) rdHint("");
+  }
+  function rdOverAt(x, y) {
     var d = rdrag, list = $("rlist");
     if (!d || !d.on || d.releaseTimer) return;
     d.x = x;
@@ -636,6 +701,7 @@
     d.noop = true;
     d.z = null;
     d.life = null;
+    d.mig = null;
     rdKid(null);
     if (remoteOver || !railEl.contains(doc.elementFromPoint(x, y))) {
       d.edge = 0; rdLifeMark(null); rdLine(null); rdHint(""); return;
@@ -698,7 +764,7 @@
       if (!item || (rdPeers(item).length < 2 && !rcRailPayload(t))) return;
     }
     var touch = e.pointerType === "touch";
-    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, remote: shell && rcRailPayload(grip ? item : t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
+    rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, remote: shell && rcRailPayload(grip ? item : t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, mig: null, migEl: null, migSrc: undefined, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
     if (rdrag.hold) rdrag.timer = setTimeout(function () { if (rdrag && !rdrag.on) rdBegin(); }, RD_HOLD);
   }
   function rdBegin() {
@@ -769,13 +835,14 @@
       rdLine(null);
       rdHint("");
       rdKid(null);
+      rdMigMark(null);
       rdragged = true;
       setTimeout(function () { rdragged = false; }, 0);
       var remoteDrop = d.remote && e && e.type === "pointerup" && rcPointerDrop(e.clientX, e.clientY);
       if (d.remote) rcEndRailDrag();
       try { d.item.releasePointerCapture(d.id); } catch (x) {}
       if (!remoteDrop && e && e.type === "pointerup" && !d.noop && d.item.isConnected) {
-        if (d.life) rdDropLife(d.item, d.life); else if (d.z) rdDrop(d.item, d.z); else rdSave(d.item, d.ref, d.after);
+        if (d.mig) rdMigOpen(d.item, d.mig); else if (d.life) rdDropLife(d.item, d.life); else if (d.z) rdDrop(d.item, d.z); else rdSave(d.item, d.ref, d.after);
       }
       railMarks();
     }

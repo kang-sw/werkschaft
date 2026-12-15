@@ -12,21 +12,18 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestSettingsGearScopeBrowser serves two projects (the first with a linked
 // worktree), two live sessions and an archived one, and has Chromium open
-// every kind of settings gear from every kind of view. Run with
-// WS_PLAYWRIGHT_MODULE pointing at an installed Playwright module and its
-// Chromium downloaded.
+// every kind of settings gear from every kind of view. Requires Playwright and Chromium.
 func TestSettingsGearScopeBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings gear scope Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	d, root, second, linked := startSettingsGearScopeDaemon(t)
 	runSettingsBrowserScript(t, "settings gear scope", "testdata/settings-gear-scope.browser.cjs", endpointURL(d.Endpoint(), ""),
 		settingsID("workspace", root), settingsID("workspace", second), settingsID("worktree", root), settingsID("worktree", linked),
@@ -42,9 +39,7 @@ func TestSettingsSectionTabBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings section tab Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	d, root, _, _ := startSettingsGearScopeDaemon(t)
 	runSettingsBrowserScript(t, "settings section tab", "testdata/settings-section-tab.browser.cjs", endpointURL(d.Endpoint(), ""),
 		settingsID("workspace", root), settingsID("worktree", root), "sessionone")

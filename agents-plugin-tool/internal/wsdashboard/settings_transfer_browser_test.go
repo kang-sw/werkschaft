@@ -25,9 +25,7 @@ func TestSettingsTransferUIBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run settings transfer Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_SETTINGS_TRANSFER_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_SETTINGS_TRANSFER_SHOTS must be absolute")

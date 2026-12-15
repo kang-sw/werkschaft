@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type nonHolderStub struct{ *fakeProc }
@@ -84,7 +85,10 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 		// Active turn -> SafeStop == false.
 		h.send(id, "work")
 		h.holders.out(holder, stateLine(HarnessRunning))
-		eventually(t, "active turn", func() bool { return h.state(id).Status == StatusRunning })
+		wstestutil.Wait(t, "active turn", func() (bool, string) {
+			st := h.state(id)
+			return st.Status == StatusRunning, fmt.Sprintf("status=%s", st.Status)
+		})
 		if st := h.state(id); !st.Process || st.SafeStop {
 			t.Fatalf("running turn state = %+v, want Process=true SafeStop=false", st)
 		}
@@ -101,7 +105,10 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 		if _, err := h.runner.Stop(id); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, "lead stopped", func() bool { return !h.state(id).Process })
+		wstestutil.Wait(t, "lead stopped", func() (bool, string) {
+			st := h.state(id)
+			return !st.Process, fmt.Sprintf("process=%v status=%s", st.Process, st.Status)
+		})
 		if st := h.state(id); st.Process || st.SafeStop {
 			t.Fatalf("stopped lead state = %+v, want Process=false SafeStop=false", st)
 		}
@@ -112,7 +119,7 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 
 	t.Run("hosted child session and parent descendant gating", func(t *testing.T) {
 		h, _ := newHeldWorkerHarness(t)
-		leadID, _ := h.settledLead()
+		leadID, leadHolder := h.settledLead()
 
 		// Spawn a holder-backed child under the lead.
 		childSt, err := h.runner.Spawn(SpawnSpec{
@@ -129,7 +136,10 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 		}
 		childHolder := h.holder(childSt.ID)
 		h.holders.out(childHolder, stateLine(HarnessRunning), initLine("child-s1", "dontAsk"))
-		eventually(t, "child running", func() bool { return h.state(childSt.ID).Status == StatusRunning })
+		wstestutil.Wait(t, "child running", func() (bool, string) {
+			st := h.state(childSt.ID)
+			return st.Status == StatusRunning, fmt.Sprintf("status=%s", st.Status)
+		})
 
 		// Manual sleep protects only the selected process; auto-idle still waits for children.
 		if st := h.state(childSt.ID); !st.Process || st.SafeStop {
@@ -159,6 +169,17 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 		if st := h.state(childSt.ID); !st.Process || !st.SafeStop {
 			t.Fatalf("idle holder-backed child state = %+v, want Process=true SafeStop=true", st)
 		}
+		// Child completion mail starts a real turn on the hosted lead; wait for
+		// the holder send and settle it before checking parent SafeStop.
+		wstestutil.Wait(t, "lead completion mail turn", func() (bool, string) {
+			inputs := h.userInputs(leadHolder)
+			return len(inputs) == 2, fmt.Sprintf("userInputs=%d", len(inputs))
+		})
+		h.holders.out(leadHolder, replyLine("u2", "done"), resultLine(), stateLine(HarnessIdle))
+		h.idle(leadID)
+		if st := h.state(childSt.ID); !st.Process || !st.SafeStop {
+			t.Fatalf("idle holder-backed child state after lead turn = %+v, want Process=true SafeStop=true", st)
+		}
 		if st := h.state(leadID); !st.Process || !st.SafeStop {
 			t.Fatalf("parent of idle holder-backed child state = %+v, want Process=true SafeStop=true", st)
 		}
@@ -186,7 +207,10 @@ func TestSafeStopStatesAndSessionMeta(t *testing.T) {
 		h, _ := childHarness(t)
 		w, p := finishableWorker(t, h)
 		p.reply("done")
-		eventually(t, "worker idle", func() bool { return h.state(w.ID).Status == StatusIdle })
+		wstestutil.Wait(t, "worker idle", func() (bool, string) {
+			st := h.state(w.ID)
+			return st.Status == StatusIdle, fmt.Sprintf("status=%s", st.Status)
+		})
 		st := h.state(w.ID)
 		if !st.Process || st.SafeStop {
 			t.Fatalf("direct fakeProc worker state = %+v, want Process=true SafeStop=false", st)

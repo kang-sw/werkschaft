@@ -4,12 +4,13 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The mirrored header button must send search to the shown frame even when
@@ -104,9 +105,7 @@ func TestSearchTriggerBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	f := startPageFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

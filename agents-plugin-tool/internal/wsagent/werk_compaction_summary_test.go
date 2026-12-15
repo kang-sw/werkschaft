@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -248,6 +249,52 @@ func TestWerkPooledSummarySnapshotRefresh(t *testing.T) {
 		c.summarySnapshot.Store(s)
 		if res, err := summarize(context.Background(), req, nil); res.Prose != nil || !errors.Is(err, errWerkSummaryUnavailable) {
 			t.Fatalf("unavailable route = %+v %v", res, err)
+		}
+	}
+}
+
+func TestWerkCompactionSummaryClaudeSlots(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "environment-only")
+	reg, named := compactionSlotRegistry(t, BackendClaude)
+	r := NewRunner(Options{ExplicitHome: t.TempDir(), AccountSlots: reg, Backends: BuiltinBackendRegistrations()})
+	t.Cleanup(r.Close)
+	var attempts []EphemeralRequest
+	r.SetCompactionSummary(CompactionSummaryWiring{Pool: werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
+		attempts = append(attempts, req)
+		if req.Attribution.Role == summaryRolePrimary {
+			return "", ErrEphemeralStartFailed
+		}
+		return `{"current_work":"ready"}`, nil
+	}}})
+	c := &conv{r: r, rec: Record{Backend: BackendWerk, Tier: "small", ReplyID: "fixture"}}
+	c.summarySnapshot.Store(&compactionSummaryCache{wired: true, mode: map[string]bool{BackendWerk: true},
+		targets: map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendClaude, Model: "small"}},
+		large:   map[string]AcquireSpec{BackendWerk: {Harness: BackendClaude, Model: "large"}},
+	})
+	summarize := c.werkCompactionSummarizer()
+	req := werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("dialog")}
+	if _, err := summarize(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkPinnedClaudeSummaryDefaults(t, r, attempts)
+
+	// A fresh ladder inherits the newly active named slot on both passes.
+	attempts = nil
+	if _, err := summarize(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 2 {
+		t.Fatalf("named summary attempts = %d", len(attempts))
+	}
+	writeExpiredClaudeAuth(t, named)
+	pool, _ := claudeSlotPool(t, r)
+	for _, attempt := range attempts {
+		if attempt.Acquire.AccountSlotID != "slot-next" || attempt.Acquire.implicitDefault {
+			t.Fatalf("named summary = %+v", attempt.Acquire)
+		}
+		if _, err := pool.Execute(context.Background(), attempt); !errors.Is(err, ErrEphemeralStartFailed) || !strings.Contains(err.Error(), claudeSlotUnauthenticated) {
+			t.Fatalf("expired named summary launch = %v", err)
 		}
 	}
 }

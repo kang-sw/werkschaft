@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -41,9 +42,7 @@ func TestScopedSelectAllBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	state := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{
 		Name: "Plan", Body: "First **card body** paragraph.\n\nSecond paragraph with `copyable code`.", Changed: 1,
 		Entries: []wswhiteboard.Entry{{ID: "e1", Kind: "agent", Text: "A single log entry to select."}},

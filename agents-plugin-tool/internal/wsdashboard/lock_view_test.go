@@ -1,8 +1,10 @@
 package wsdashboard
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wssqlite"
 )
 
 func slotKeys(slots []lockSlotView) []string {
@@ -526,6 +529,101 @@ func TestLockHistoryExclusiveKeepsRecordedSlotIndex(t *testing.T) {
 	for _, row := range hostSlotsByID(v.Hosts, "local") {
 		if row.Lane == "removed" && !row.Retired {
 			t.Fatal(row)
+		}
+	}
+}
+
+// TestLockViewUnassignedCancellation covers raw legacy records, bypassing
+// current write normalization so a stored synthetic zero remains observable.
+func TestLockViewUnassignedCancellation(t *testing.T) {
+	intPtr := func(n int) *int { return &n }
+	for _, capacity := range []int{1, 4} {
+		for _, exclusive := range []bool{false, true} {
+			for _, tc := range []struct {
+				name       string
+				start      int64
+				index      *int
+				slots      []int
+				outcome    string
+				unassigned bool
+			}{
+				{"absent", 0, nil, nil, wslock.OutcomeCancelled, true},
+				{"legacy_zero", 0, intPtr(0), nil, wslock.OutcomeCancelled, true},
+				{"acquired_zero", 1, intPtr(0), nil, wslock.OutcomeCancelled, false},
+				{"positive_start", 1, nil, nil, wslock.OutcomeCancelled, false},
+				{"explicit_slots", 0, intPtr(0), []int{0}, wslock.OutcomeCancelled, false},
+				{"nonzero_index", 0, intPtr(2), nil, wslock.OutcomeCancelled, false},
+				{"legacy_pass", 0, nil, nil, wslock.OutcomePass, false},
+			} {
+				t.Run(fmt.Sprintf("%s/capacity_%d/exclusive_%t", tc.name, capacity, exclusive), func(t *testing.T) {
+					d, _, initial, root := lockHistoryFixture(t)
+					if err := initial.Close(); err != nil {
+						t.Fatal(err)
+					}
+					path := filepath.Join(root, wslockhistory.StoreName)
+					entry := wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "local", Lane: "build",
+						Capacity: capacity, Exclusive: exclusive, StartedAt: tc.start, SlotIndex: tc.index,
+						Slots: tc.slots, Outcome: tc.outcome, FinishedAt: time.Now().UnixMilli()}
+					raw, err := json.Marshal(entry)
+					if err != nil {
+						t.Fatal(err)
+					}
+					db, err := sql.Open("sqlite", wssqlite.FileURI(path))
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = db.Exec("INSERT INTO lock_history(attempt_id,finished_at,release_timing,entry) VALUES(?,?,?,?)", entry.AttemptID, entry.FinishedAt, false, string(raw))
+					closeErr := db.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if closeErr != nil {
+						t.Fatal(closeErr)
+					}
+					for reopen := 0; reopen < 2; reopen++ {
+						store, err := wslockhistory.Open(path)
+						if err != nil {
+							t.Fatal(err)
+						}
+						t.Cleanup(func() { _ = store.Close() })
+						d.SetLockHistory(store)
+						view := d.locksView(wslockview.State{}, nil)
+						if len(view.History) != 1 {
+							t.Fatalf("history = %+v", view.History)
+						}
+						got := view.History[0]
+						if tc.unassigned {
+							if got.Slot != entry.Lane || got.SlotIndex != nil || len(got.Slots) != 0 {
+								t.Fatalf("unassigned cancellation = %+v", got)
+							}
+						} else {
+							wantIndex := 0
+							if tc.index != nil {
+								wantIndex = *tc.index
+							}
+							effectiveCapacity := max(capacity, wantIndex+1)
+							if effectiveCapacity > 1 {
+								if got.Slot != fmt.Sprintf("build#%d", wantIndex) || got.SlotIndex == nil || *got.SlotIndex != wantIndex {
+									t.Fatalf("recorded assignment changed: %+v", got)
+								}
+							} else if got.Slot != "build" || got.SlotIndex != nil {
+								t.Fatalf("single slot assignment changed: %+v", got)
+							}
+							if exclusive && effectiveCapacity > 1 && len(tc.slots) == 0 && len(got.Slots) != effectiveCapacity {
+								t.Fatalf("acquired exclusive range = %v", got.Slots)
+							}
+						}
+						retained := store.Snapshot().Entries
+						if len(retained) != 1 || !reflect.DeepEqual(retained[0].SlotIndex, entry.SlotIndex) ||
+							!reflect.DeepEqual(retained[0].Slots, entry.Slots) || retained[0].StartedAt != entry.StartedAt {
+							t.Fatalf("stored evidence changed after reopen %d: %+v", reopen, retained)
+						}
+						if err := store.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+				})
+			}
 		}
 	}
 }

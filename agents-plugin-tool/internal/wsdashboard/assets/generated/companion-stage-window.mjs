@@ -11662,12 +11662,16 @@ function createPackHost(state, fallback, changed, frameCostHook) {
 }
 
 // src/shader-pack/canvas-frame-cost.ts
-function canvasFrameCost(canvas) {
+function normalizeFrameCost(milliseconds) {
+  return Number.isFinite(milliseconds) ? Math.max(0, milliseconds) : 0;
+}
+function canvasFrameCost(canvas, onChange) {
   let cost = 0;
   Object.defineProperty(canvas, "__wsShaderPackFrameCost", {
     configurable: true,
     value: (milliseconds) => {
-      cost = Number.isFinite(milliseconds) ? Math.max(0, milliseconds) : 0;
+      cost = normalizeFrameCost(milliseconds);
+      onChange?.(cost);
     }
   });
   return () => cost;

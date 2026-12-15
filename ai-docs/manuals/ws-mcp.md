@@ -1416,9 +1416,14 @@ Differences from a support conversation:
   The older FAQ's consumer-plan account-rotation warning is not a prohibition
   on supported ACP wrapping. Automatic companion tier selection still excludes
   agy as a conservative ws policy; explicit companion selection and supervisor
-  checks remain available. Existing 429 quota slot
-  failover is unchanged; 403, auth, suspension and revocation errors are
-  terminal and never trigger slot failover or stall retries.
+  checks remain available. Automatic quota-exhaustion account-slot failover
+  is removed across all harnesses, leaving manual and pending slot switches
+  intact. A 429 or usage-limit notice leaves the current and queued account
+  slot unchanged. A hosted lead schedules a same-slot delayed retry
+  (`agent.quota_continuation`) when enabled except on manual-only pauses, while
+  a failed worker turn sends a single exhaustion report to its parent
+  (`quota_hop`). On agy, 403, auth, suspension, and revocation errors remain
+  terminal and never trigger continuation or stall retries.
   No caller-backend restriction applies to agy spawn tiers, aliases, graph
   routes, bundles, profile-based creation, wakes or holder rejoins. Existing
   spawner stamps remain provenance, not agy admission requirements. The
@@ -1436,6 +1441,31 @@ Differences from a support conversation:
   `--allowedTools mcp__ws` rule, and a launch with no ws-mcp at all is
   refused. Its ws tools are `mcp__ws__*`, not `mcp__plugin_<pkg>_<pkg>__*`,
   so user permission rules written for the plugin names do not match them.
+- **Claude account-slot authentication.** Ordinary implicit default Claude
+  launches (slot-less or inherited default, including ephemeral, summary, and
+  web-research calls) remain CLI-managed so environment-only authentication
+  works without a credential file. Web research inherits the owner or active
+  slot even under explicit harness routing, with no explicit default account
+  request. Warm ephemeral pools separate implicit and explicit Claude defaults
+  so reuse never bypasses preflight. Named Claude slots, pending targets,
+  explicit default selections, explicit default ephemeral requests, and
+  inherited or explicitly routed named-slot web-research calls run credential
+  preflight before switching or launching, without redirecting missing named
+  slots to the default home. For the Claude default slot, the platform Keychain
+  bypass applies only when `platformClaudeKeychain()` is non-nil (macOS) and
+  `<defaultConfigDir>/.credentials.json` is absent (`fs.ErrNotExist`), so
+  Windows and Linux (and macOS when `.credentials.json` exists) validate the
+  disk file directly, while named slots still check `.credentials.json` or
+  their slot-scoped Keychain item. Preflight inspects `claudeAiOauth`
+  (`expiresAt` accepts numeric or quoted epochs normalized to milliseconds and
+  RFC3339Nano strings) and rejects when both `accessToken` and `refreshToken`
+  are empty or when `accessToken` is expired with no `refreshToken`, while a
+  non-empty `refreshToken` (including refresh-only payloads) or an
+  omitted/unknown `expiresAt` remains ready. A failed check rejects a manual
+  Switch Now before mutating the slot, pending target, cursor, or session
+  (including processless direct bindings), while authenticated switches keep
+  Path 2a transcript migration and `--resume` with Path 2b fresh-session
+  fallback after migration or resume failure or post-resume auth rejection.
 - **Codex app-server.** A hosted Codex lead uses one sustained `codex
   app-server` under the existing holder, with thread/start or thread/resume
   and thread.cliVersion as the catalog version. It shadows the installed
@@ -3126,9 +3156,9 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 - **Reason:** optional `reason` string (T0 additive; callers should always pass a brief explanation of why the lock is needed). Precedence: normalized explicit `reason` > normalized `toolCallReason(ctx)` fallback (`summary`, `toolSummary`, `tool_summary`). `normalizeLockedReason` strips invalid UTF-8, collapses whitespace, control, and Unicode `Cf` format runes to single spaces, and truncates to at most 512 valid UTF-8 bytes. Persisted as additive schema-1 `call_reason` columns on `exec_jobs` and `lock_history`, and projected to the dashboard Locks view as `call_reason` (distinct from lock outcome/guard `reason`).
 - **Scheduling:** `exclusive` (boolean), `priority` (`"normal"` default | `"user"`), `job_breakaway` (boolean, Windows-only).
 
-**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, launch hint in `formatHostedLaunchView` in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
+**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, metadata, list, and launch hint in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
 
-`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run`, plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies are byte-identical with no lock lines):
+`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run` (with `holder_pid` and optional `payload_pid` replacing `pid`), plus these lock lines in order (emitted only for locked jobs, while unlocked `exec.shell`/`exec.run` replies remain byte-identical with plain `pid` when known, no lock lines, and no PID lines in `exec.list`):
 
 1. `lock_state: <state>` (`queued` | `syncing` | `running` | `fetching` | `done` | `stopped`)
 2. `queue_position: <n>` (only when `lock_state` is `queued`)
@@ -3142,6 +3172,16 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
 11. `lock_notice: <notice>` (when non-empty)
 12. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty; never replaces `lock_outcome` or `lock_notice`, and omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies)
+
+For locked jobs, `exec.locked`, `exec.tail` (including pattern search), and `exec.stop` emit `holder_pid` and optional `payload_pid` after `cwd` replacing `pid`. `exec.list` emits the same `holder_pid` and optional `payload_pid` lines immediately after the lock fields for locked jobs. Both PIDs appear only when known and are omitted when unknown. After a job exits, any reported `holder_pid` and `payload_pid` are historical values retained for inspection.
+
+- `holder_pid: <n>` reports the Core holder PID for in-process `ws-mcp lock` jobs, or the native lock controller PID under the native fallback.
+- `payload_pid: <n>` is optional and appears once local lock admission succeeds for local `run` and remote `mode: "hold"` jobs (reporting the admitted local payload PID on POSIX or Windows, or the admitted local hold PID for remote `hold`).
+- `payload_pid` is omitted while a job is queued, after lock abort (`125`), or on pre-admission launch failures (executable lookup failure `127` or pre-admission start failure `126`).
+- `payload_pid` is omitted for remote `run` and remote `probe` jobs because the payload runs on the remote host.
+- `payload_pid` is omitted under the native `ws-mcp lock` fallback when `ws-mcp lock` runs as a separate native child, leaving `holder_pid` as the native controller PID.
+- On POSIX, once the admission gate opens, a late runtime `exec` failure exits with a nonzero, shell-specific code (for example, macOS can return `1` for a missing interpreter) while `payload_pid` already reports the gate PID.
+- `payload_pid` is persisted in the job store and retained across child exit and daemon restarts, so `exec.tail`, `exec.stop`, and `exec.list` continue to report `holder_pid` and `payload_pid` after exit or restart.
 
 `fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 
@@ -3258,9 +3298,13 @@ For CI parity, follow `.github/workflows/ws-mcp-ci.yml`, the required test
 gate consumed by `.github/workflows/ws-mcp-release.yml`. Strip **all**
 inherited `WS_*` variables from hosted sessions; set only
 `WS_TEST_EMBEDDED_PACKAGES=1` and `WS_REQUIRE_FRONTEND_BUILD=1`.
-Leave `WS_PLAYWRIGHT_MODULE` unset unless intentionally opting into Chromium
-browser tests. From the repository root, this portable wrapper prepares inputs
-before asset drift checks and embedded Go tests:
+Leave `WS_PLAYWRIGHT_MODULE` unset unless intentionally overriding the module
+path. `internal/wstestutil/playwright.go` still discovers `playwright` from
+`NODE_PATH` even when `WS_PLAYWRIGHT_MODULE` is unset. Because the wrapper sets
+`CI="1"`, `scripts/ci-test-shard.sh` defaults `WS_ALLOW_PLAYWRIGHT_SKIP` to `1`
+so Node-only hosts skip unavailable Playwright, while explicit broken paths and
+resolved load or launch failures still fail. From the repository root, this
+portable wrapper prepares inputs before asset drift checks and embedded Go tests.
 
 ```bash
 python3 - <<'PY'
@@ -3297,11 +3341,18 @@ equivalence. Compare resolved identities rather than rejecting equivalent
 short and long spellings; retain confinement checks.
 
 
-Level 1 validates routine Go and MCP changes:
+Level 1 validates routine Go and MCP changes. With `CI` unset locally,
+`lite all` (`-tags=browser -short`) fails loud by default when Playwright is
+absent from `WS_PLAYWRIGHT_MODULE` and `NODE_PATH`. Pass
+`WS_ALLOW_PLAYWRIGHT_SKIP=1` on Node-only hosts to skip unavailable Playwright,
+noting that explicit broken paths and resolved load or launch failures still
+fail.
 
 ```bash
 cd agents-plugin-tool
 bash scripts/ci-test-shard.sh lite all
+# Node-only host without Playwright
+# WS_ALLOW_PLAYWRIGHT_SKIP=1 bash scripts/ci-test-shard.sh lite all
 # Only when explicitly requested:
 # bash scripts/ci-test-shard.sh long
 scripts/smoke-ws-mcp.sh ..

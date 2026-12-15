@@ -132,8 +132,6 @@ func TestSwitchHarnessDurableAuthorityRoundTrip(t *testing.T) {
 			rec.OpenGen = 7
 			rec.DurableClosedTurnID = "obsolete-turn"
 			rec.DurableSteers = []durableSteer{{ID: "obsolete-steer"}}
-			rec.DurableHeldReportID = "obsolete-report"
-			rec.HeldTurn = &TurnResult{Message: "obsolete result"}
 			rec.NativeDiscardedAt = "old-discard"
 		}); err != nil {
 			t.Error(err)
@@ -155,7 +153,7 @@ func TestSwitchHarnessDurableAuthorityRoundTrip(t *testing.T) {
 		t.Fatal("switch changed stable conversation identity")
 	}
 	if private.DurableClosedTurnID != "" || private.DurableTurn != nil || len(private.DurableSteers) != 0 ||
-		len(private.DurableInboxClaims) != 0 || private.DurableHeldReportID != "" || private.HeldTurn != nil || private.NativeDiscardedAt != "" {
+		len(private.DurableInboxClaims) != 0 || private.NativeDiscardedAt != "" {
 		t.Fatalf("obsolete durable fields survived: %+v", private)
 	}
 	if private.PendingCompaction == nil {

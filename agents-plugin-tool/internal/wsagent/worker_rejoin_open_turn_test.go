@@ -2,11 +2,74 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func waitRejoinedReplayFinished(t *testing.T, h *leadHarness, id, what string) {
+	t.Helper()
+	wstestutil.Wait(t, what, func() (bool, string) {
+		c := h.runner.conv(id)
+		if c == nil {
+			return false, "conversation not yet resident"
+		}
+		var ready bool
+		c.do(func() { ready = !c.replaying })
+		return ready, fmt.Sprintf("replaying=%v", !ready)
+	})
+}
+
+func assertSettledOpenTurnChild(t *testing.T, h *leadHarness, got *reports, id, wantStatus, wantMessage, wantErrSubstr string) {
+	t.Helper()
+	all := got.list()
+	mails := got.lead()
+	if len(all) != 1 || len(mails) != 1 {
+		t.Fatalf("child mail = %+v (lead=%+v), want 1 lead mail", all, mails)
+	}
+	mail := mails[0]
+	if mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mail.hold != nil {
+		t.Fatalf("child mail envelope = %+v, want recipient=%s empty From ReplyTo=%s nil hold", mail, leadParent.ReplyID, wsmailbox.ReplyIDPrefix+id)
+	}
+	if wantStatus == TurnDone {
+		if mail.env.Content != wantMessage {
+			t.Fatalf("child mail content = %q, want %q", mail.env.Content, wantMessage)
+		}
+	} else {
+		if !strings.HasPrefix(mail.env.Content, "turn "+wantStatus) {
+			t.Fatalf("child mail content = %q, want prefix %q", mail.env.Content, "turn "+wantStatus)
+		}
+		if wantErrSubstr != "" && !strings.Contains(mail.env.Content, wantErrSubstr) {
+			t.Fatalf("child mail content = %q, want substring %q", mail.env.Content, wantErrSubstr)
+		}
+	}
+
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
+	if err != nil || res.ID != id || res.Status != wantStatus {
+		t.Fatalf("runner.Wait = %+v, err=%v, want id=%s status=%s", res, err, id, wantStatus)
+	}
+	if wantStatus == TurnDone && res.Message != wantMessage {
+		t.Fatalf("runner.Wait message = %q, want %q", res.Message, wantMessage)
+	}
+	if wantErrSubstr != "" && !strings.Contains(res.Error+res.Message, wantErrSubstr) {
+		t.Fatalf("runner.Wait result = %+v, want substring %q", res, wantErrSubstr)
+	}
+
+	rec := h.record(id)
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wantStatus || rec.Sends > rec.LastTurn.Mark {
+		t.Fatalf("settled record = %+v, want !TurnOpen and LastTurn status %q covering sends", rec, wantStatus)
+	}
+	if st := h.state(id); st.Holding {
+		t.Fatalf("settled state = %+v, want !Holding", st)
+	}
+}
 
 // TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight verifies the
 // 2cecabaa fix in conv.replayDone: a hosted child with TurnOpen reattaching
@@ -28,25 +91,17 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 		holder := h.holder(id)
 		// Emit only init (no HarnessRunning / TurnStart yet) so replay has no TurnStart.
 		h.holders.out(holder, initLine("claude-s1", "dontAsk"))
-		eventually(t, "worker init seq persisted", func() bool {
+		wstestutil.Wait(t, "worker init seq persisted", func() (bool, string) {
 			rec := h.record(id)
-			return rec.TurnOpen && rec.TurnStartSeq == 0 && rec.HolderSeq >= 1
+			return rec.TurnOpen && rec.TurnStartSeq == 0 && rec.HolderSeq >= 1, fmt.Sprintf("rec=%+v", rec)
 		})
 		before := h.record(id)
 
 		h.runner.Close()
 		h.holders.restart()
 		h.startAt("http://127.0.0.1:1")
-		wait(t, "holder scan", h.runner.rejoined)
-		eventually(t, "open-turn child finished replay", func() bool {
-			c := h.runner.conv(id)
-			if c == nil {
-				return false
-			}
-			var ready bool
-			c.do(func() { ready = !c.replaying })
-			return ready
-		})
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+		waitRejoinedReplayFinished(t, h, id, "open-turn child finished replay")
 		h.quiesce(id)
 
 		if reps := got.list(); len(reps) != 0 {
@@ -69,14 +124,13 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 		}
 
 		h.holders.out(holder, replyLine("u1", "live final reply"), resultLine(), stateLine(HarnessIdle))
-		eventually(t, "exactly one TurnDone after live TurnEnd", func() bool {
-			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		wstestutil.Wait(t, "exactly one TurnDone after live TurnEnd", func() (bool, string) {
+			mails := got.lead()
+			rec := h.record(id)
+			return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%d turnOpen=%v", len(mails), rec.TurnOpen)
 		})
 		h.quiesce(id)
-		reps := got.list()
-		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != "live final reply" {
-			t.Fatalf("final report = %+v, want single TurnDone with live final reply", reps)
-		}
+		assertSettledOpenTurnChild(t, h, got, id, TurnDone, "live final reply", "")
 	})
 
 	t.Run("claude/skipped_turn_start_preserves_quiet_reply", func(t *testing.T) {
@@ -93,14 +147,15 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 			initLine("claude-s1", "dontAsk"),
 			replyLine("u1", "quiet replayed block"),
 		)
-		eventually(t, "pre-restart records applied", func() bool {
+		wstestutil.Wait(t, "pre-restart records applied", func() (bool, string) {
 			c := h.runner.conv(id)
 			if c == nil {
-				return false
+				return false, "conv not resident"
 			}
 			var seq uint64
 			c.do(func() { seq = c.seq })
-			return seq >= 3 && h.record(id).HolderSeq >= 3
+			rec := h.record(id)
+			return seq >= 3 && rec.HolderSeq >= 3, fmt.Sprintf("seq=%d holderSeq=%d", seq, rec.HolderSeq)
 		})
 		h.runner.Close()
 		// Persist TurnStartSeq at the TurnStart line so replay skips TurnStart (1 <= 1)
@@ -113,16 +168,8 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 
 		h.holders.restart()
 		h.startAt("http://127.0.0.1:1")
-		wait(t, "holder scan", h.runner.rejoined)
-		eventually(t, "open-turn child finished replay with skipped TurnStart", func() bool {
-			c := h.runner.conv(id)
-			if c == nil {
-				return false
-			}
-			var ready bool
-			c.do(func() { ready = !c.replaying })
-			return ready
-		})
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+		waitRejoinedReplayFinished(t, h, id, "open-turn child finished replay with skipped TurnStart")
 		h.quiesce(id)
 
 		if reps := got.list(); len(reps) != 0 {
@@ -142,15 +189,13 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 		}
 
 		h.holders.out(holder, replyLine("u2", "live final block"), resultLine(), stateLine(HarnessIdle))
-		eventually(t, "TurnDone preserves quiet reply and appends live block", func() bool {
-			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		wstestutil.Wait(t, "TurnDone preserves quiet reply and appends live block", func() (bool, string) {
+			mails := got.lead()
+			rec := h.record(id)
+			return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%d turnOpen=%v", len(mails), rec.TurnOpen)
 		})
 		h.quiesce(id)
-		reps := got.list()
-		want := "quiet replayed block\n\nlive final block"
-		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != want {
-			t.Fatalf("final report = %+v, want Message=%q", reps, want)
-		}
+		assertSettledOpenTurnChild(t, h, got, id, TurnDone, "quiet replayed block\n\nlive final block", "")
 	})
 
 	// startConvWithCursor (runner_conversation.go) already seeds c.turn = true
@@ -172,14 +217,15 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 			initLine("claude-s1", "dontAsk"),
 			replyLine("u1", "quiet replayed block"),
 		)
-		eventually(t, "pre-restart records applied", func() bool {
+		wstestutil.Wait(t, "pre-restart records applied", func() (bool, string) {
 			c := h.runner.conv(id)
 			if c == nil {
-				return false
+				return false, "conv not resident"
 			}
 			var seq uint64
 			c.do(func() { seq = c.seq })
-			return seq >= 3 && h.record(id).HolderSeq >= 3
+			rec := h.record(id)
+			return seq >= 3 && rec.HolderSeq >= 3, fmt.Sprintf("seq=%d holderSeq=%d", seq, rec.HolderSeq)
 		})
 		h.runner.Close()
 		rec := h.record(id)
@@ -190,16 +236,8 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 
 		h.holders.restart()
 		h.startAt("http://127.0.0.1:1")
-		wait(t, "holder scan", h.runner.rejoined)
-		eventually(t, "rejoin replay finished", func() bool {
-			c := h.runner.conv(id)
-			if c == nil {
-				return false
-			}
-			var ready bool
-			c.do(func() { ready = !c.replaying })
-			return ready
-		})
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+		waitRejoinedReplayFinished(t, h, id, "rejoin replay finished")
 		h.quiesce(id)
 
 		c := h.runner.conv(id)
@@ -228,15 +266,13 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 		}
 
 		h.holders.out(holder, replyLine("u2", "live final block"), resultLine(), stateLine(HarnessIdle))
-		eventually(t, "TurnDone preserves quiet reply and appends live block", func() bool {
-			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		wstestutil.Wait(t, "TurnDone preserves quiet reply and appends live block", func() (bool, string) {
+			mails := got.lead()
+			rec := h.record(id)
+			return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%d turnOpen=%v", len(mails), rec.TurnOpen)
 		})
 		h.quiesce(id)
-		reps := got.list()
-		want := "quiet replayed block\n\nlive final block"
-		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != want {
-			t.Fatalf("final report = %+v, want Message=%q", reps, want)
-		}
+		assertSettledOpenTurnChild(t, h, got, id, TurnDone, "quiet replayed block\n\nlive final block", "")
 	})
 
 	t.Run("codex/absent_turn_start", func(t *testing.T) {
@@ -256,24 +292,18 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 		}
 		id := agentID(res.Address)
 		holder := h.holder(id)
-		eventually(t, "codex turn/start accepted with TurnOpen", func() bool {
-			return len(h.holders.acpInputs(holder, "turn/start")) == 1 && h.record(id).TurnOpen
+		wstestutil.Wait(t, "codex turn/start accepted with TurnOpen", func() (bool, string) {
+			inputs := len(h.holders.acpInputs(holder, "turn/start"))
+			turnOpen := h.record(id).TurnOpen
+			return inputs == 1 && turnOpen, fmt.Sprintf("inputs=%d turnOpen=%v", inputs, turnOpen)
 		})
 		before := h.record(id)
 
 		h.runner.Close()
 		h.holders.restart()
 		h.startAt("http://127.0.0.1:1")
-		wait(t, "holder scan", h.runner.rejoined)
-		eventually(t, "codex child finished replay without TurnStart", func() bool {
-			c := h.runner.conv(id)
-			if c == nil {
-				return false
-			}
-			var ready bool
-			c.do(func() { ready = !c.replaying })
-			return ready
-		})
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+		waitRejoinedReplayFinished(t, h, id, "codex child finished replay without TurnStart")
 		h.quiesce(id)
 
 		if reps := got.list(); len(reps) != 0 {
@@ -293,14 +323,13 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 		}
 
 		h.holders.out(holder, codexSyntheticEnd("t1", "codex live final", "completed"))
-		eventually(t, "codex child TurnDone after live TurnEnd", func() bool {
-			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		wstestutil.Wait(t, "codex child TurnDone after live TurnEnd", func() (bool, string) {
+			mails := got.lead()
+			rec := h.record(id)
+			return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%d turnOpen=%v", len(mails), rec.TurnOpen)
 		})
 		h.quiesce(id)
-		reps := got.list()
-		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnDone || reps[0].Result.Message != "codex live final" {
-			t.Fatalf("codex final report = %+v", reps)
-		}
+		assertSettledOpenTurnChild(t, h, got, id, TurnDone, "codex live final", "")
 	})
 }
 
@@ -318,8 +347,9 @@ func TestHeldChildOpenTurnLostReplayAndDeadHolderSettle(t *testing.T) {
 				h, got := workerRecoveryHarness(t, BackendClaude)
 				id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 				h.holders.out(holder, replyLine("u1", "partial"))
-				eventually(t, "partial record applied", func() bool {
-					return h.record(id).HolderSeq >= 3
+				wstestutil.Wait(t, "partial record applied", func() (bool, string) {
+					seq := h.record(id).HolderSeq
+					return seq >= 3, fmt.Sprintf("holderSeq=%d", seq)
 				})
 
 				h.runner.Close()
@@ -331,19 +361,18 @@ func TestHeldChildOpenTurnLostReplayAndDeadHolderSettle(t *testing.T) {
 					h.holders.gapOnReplay(holder, 1, n)
 				}
 				h.startAt("http://127.0.0.1:1")
-				wait(t, "holder scan", h.runner.rejoined)
+				wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
 
 				// Claude has no workerRecoverer control, so probeWorkerRecovery
 				// fails explicitly via recoveryFailed instead of hanging or
 				// falsely settling TurnDone.
-				eventually(t, "probeWorkerRecovery settles TurnFailed", func() bool {
-					return len(got.list()) == 1 && !h.record(id).TurnOpen
+				wstestutil.Wait(t, "probeWorkerRecovery settles TurnFailed", func() (bool, string) {
+					mails := got.lead()
+					rec := h.record(id)
+					return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%d turnOpen=%v", len(mails), rec.TurnOpen)
 				})
 				h.quiesce(id)
-				reps := got.list()
-				if len(reps) != 1 || reps[0].Result.Status != TurnFailed || !strings.Contains(reps[0].Result.Error+reps[0].Result.Message, "cannot reconcile RPC messages") {
-					t.Fatalf("lost-replay worker result = %+v, want TurnFailed from probeWorkerRecovery", reps)
-				}
+				assertSettledOpenTurnChild(t, h, got, id, TurnFailed, "", "cannot reconcile RPC messages")
 				if h.holders.opCount("stop "+holder) != 1 {
 					t.Fatalf("recoveryFailed did not stop unrecoverable holder: %v", h.holders.opList())
 				}
@@ -358,16 +387,15 @@ func TestHeldChildOpenTurnLostReplayAndDeadHolderSettle(t *testing.T) {
 		h.holders.restart()
 		h.holders.exit(holder, 1)
 		h.startAt("http://127.0.0.1:1")
-		wait(t, "holder scan", h.runner.rejoined)
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
 
-		eventually(t, "exited child settles TurnInterrupted", func() bool {
-			return len(got.list()) == 1 && !h.record(id).TurnOpen
+		wstestutil.Wait(t, "exited child settles TurnInterrupted", func() (bool, string) {
+			mails := got.lead()
+			rec := h.record(id)
+			return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%d turnOpen=%v", len(mails), rec.TurnOpen)
 		})
 		h.quiesce(id)
-		reps := got.list()
-		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnInterrupted {
-			t.Fatalf("exited holder report = %+v, want TurnInterrupted", reps)
-		}
+		assertSettledOpenTurnChild(t, h, got, id, TurnInterrupted, "", "")
 	})
 
 	t.Run("vanished_holder_while_down_settles", func(t *testing.T) {
@@ -377,15 +405,14 @@ func TestHeldChildOpenTurnLostReplayAndDeadHolderSettle(t *testing.T) {
 		h.holders.restart()
 		h.holders.vanish(holder)
 		h.startAt("http://127.0.0.1:1")
-		wait(t, "holder scan", h.runner.rejoined)
+		wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
 
-		eventually(t, "vanished child settles TurnInterrupted", func() bool {
-			return len(got.list()) == 1 && !h.record(id).TurnOpen && h.record(id).HolderID == ""
+		wstestutil.Wait(t, "vanished child settles TurnInterrupted", func() (bool, string) {
+			mails := got.lead()
+			rec := h.record(id)
+			return len(mails) == 1 && !rec.TurnOpen && rec.HolderID == "", fmt.Sprintf("mails=%d turnOpen=%v holder=%q", len(mails), rec.TurnOpen, rec.HolderID)
 		})
 		h.quiesce(id)
-		reps := got.list()
-		if len(reps) != 1 || reps[0].Result.ID != id || reps[0].Result.Status != TurnInterrupted {
-			t.Fatalf("vanished holder report = %+v, want TurnInterrupted", reps)
-		}
+		assertSettledOpenTurnChild(t, h, got, id, TurnInterrupted, "", "")
 	})
 }

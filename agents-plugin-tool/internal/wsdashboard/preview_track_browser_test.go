@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestPreviewTrackBrowser drives the preview card's persistent Refresh node
@@ -19,9 +20,10 @@ import (
 // pause, real file writes and deletes, and the edit-mode exclusion. Set
 // WS_PREVIEW_TRACK_SHOT_DIR to keep visual captures (never committed).
 func TestPreviewTrackBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium preview tracking acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

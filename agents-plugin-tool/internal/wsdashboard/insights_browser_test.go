@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestInsightsPageBrowser drives /insights in cached Chromium through the
@@ -19,9 +20,10 @@ import (
 // report store. WS_INSIGHTS_SHOTS (absolute) also writes Tabs 1–3 in both
 // themes at two widths and the stored report opened standalone.
 func TestInsightsPageBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_INSIGHTS_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_INSIGHTS_SHOTS must be absolute")

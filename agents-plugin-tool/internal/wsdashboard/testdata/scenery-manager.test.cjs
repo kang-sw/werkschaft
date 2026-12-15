@@ -8,7 +8,7 @@ const {create} = require('../assets/dashboard-scenery-manager.js');
 class El {
   constructor(tag = 'div') {
     this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.style = {}; this.hidden = false;
-    this.className = ''; this.listeners = {}; this._html = '';
+    this.className = ''; this.listeners = {}; this.captured = {}; this._html = '';
     this.classList = {contains:c => this.className.split(' ').includes(c),
       toggle:(c,on) => {this.className = this.className.split(' ').filter(x => x && x !== c).concat(on ? [c] : []).join(' ');}};
   }
@@ -19,26 +19,37 @@ class El {
   appendChild(el) {if (el.parentNode) el.remove(); this.children.push(el); el.parentNode=this; return el;}
   insertBefore(el,before) {if (el.parentNode) el.remove(); const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i,0,el); el.parentNode=this;}
   remove() {if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this),1); this.parentNode=null;}
-  addEventListener(k,fn) {(this.listeners[k] ||= []).push(fn);}
-  removeEventListener(k,fn) {this.listeners[k] = (this.listeners[k] || []).filter(x => x !== fn);}
-  fire(k,e={}) {(this.listeners[k] || []).slice().forEach(fn => fn(e));}
-  querySelector() {return null;}
+  addEventListener(k,fn,capture) {(this.listeners[k] ||= []).push(fn); if (capture === true || capture?.capture) (this.captured[k] ||= []).push(fn);}
+  removeEventListener(k,fn) {this.listeners[k] = (this.listeners[k] || []).filter(x => x !== fn); this.captured[k] = (this.captured[k] || []).filter(x => x !== fn);}
+  // Ancestors' capture listeners run first, then the target's own listeners.
+  fire(k,e={}) {
+    const path = []; for (let p = this.parentNode; p; p = p.parentNode) path.unshift(p);
+    for (const p of path) (p.captured[k] || []).slice().forEach(fn => fn(e));
+    (this.listeners[k] || []).slice().forEach(fn => fn(e));
+  }
+  querySelector(selector) {
+    if (selector === 'canvas') return this.children.find(el=>el.tagName==='CANVAS') || null;
+    return null;
+  }
   contains(el) {return this === el || this.children.some(x => x.contains(el));}
   get innerHTML() {return this._html;}
   set innerHTML(v) {this._html=v;}
 }
-function fixture({browser=false,portal=true}={}) {
+function fixture({browser=false,portal=true,win=new El('window'),mount}={}) {
   const body = new El('body'), frames = new El(); frames.id = 'frames'; body.appendChild(frames);
   const doc = new El('document');
   doc.createElement = tag => new El(tag); doc.documentElement = new El('html'); doc.getElementById = id => id === 'frames' ? frames : null;
-  const win = new El('window'), raf = [], tasks = [], events = [], active = [], presentations = [], pointers = [], weather = [], notices = [];
+  const raf = [], tasks = [], events = [], active = [], presentations = [], pointers = [], weather = [], notices = [];
   if (browser) {win.requestAnimationFrame = fn => raf.push(fn); win.setTimeout = fn => tasks.push(fn);}
   win.performance = {now:()=>100}; win.WsJank = {begin:(k,m)=>(events.push(['begin',k,m]),{}), end:()=>events.push(['end']), stage:(...v)=>events.push(['stage',...v])};
   let mounts=0, imports=0, disposed=0, options, ready=false;
   const handle = {setActive:v=>active.push(v), setPresentation:v=>presentations.push(v), setPointer:(...p)=>pointers.push(p),
     applyWeatherState:v=>weather.push(v), dispose:()=>disposed++, reseed:()=>{}, isReady:()=>ready,
     getInitStats:()=>({maxTaskMs:12, parallelCompile:true, taskCount:2, stages:[{name:'ground',ms:12}]})};
-  const loadScenery = async()=>{imports++; return {mount:o=>(options=o,mounts++,handle)};};
+  const loadScenery = async()=>{
+    imports++;
+    return {mount(o) {options=o; mounts++; return mount ? mount(o,handle) : handle;}};
+  };
   const manager = create({window:win,document:doc,portal});
   function publish(slotId='board-gallery',patch={}) {
     manager.setPresentation({rid:'r1',slotId,on:true,visible:true,rect:{left:30,top:80,width:600,height:400},
@@ -74,6 +85,131 @@ test('one context and mounted promise survive OFF/ON, swap, handover, hide and o
   assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
   f.manager.dispose(); assert.equal(f.counts().disposed,1); assert.equal(f.portal(),undefined);
 });
+
+// Drive the real shell observer and mount selector. The main host records
+// calls directly, while worker mode also exercises the proxy's write queue.
+async function shellFixture(t, render) {
+  const {createSceneryMount} = require('../../../frontend/src/scenery/scenery-mount.ts');
+  const {FakeWindow, fakeScheduler, snapshotOf} = require('../../../frontend/src/scenery/testing/worker-doubles.ts');
+  const win = new FakeWindow(), events = new EventTarget();
+  win.addEventListener = events.addEventListener.bind(events);
+  win.removeEventListener = events.removeEventListener.bind(events);
+  const scheduler = fakeScheduler();
+  win.wsLayoutScheduler = scheduler;
+  if (render === 'main') win.__wsSceneryRenderMode = 'main';
+  const f = fixture({win, mount(options, handle) {
+    const selector = createSceneryMount({
+      workerSource:()=> '/* scenery */', mountMain:()=>handle, retainedWeather:()=>null,
+    });
+    // Spy on the manager boundary only. The proxy can retry a neutral sample
+    // internally when its visibility or media listener runs after the manager's.
+    return {...selector.mount(options)};
+  }});
+  t.after(()=>f.manager.dispose());
+  const {doc, body, manager} = f;
+  const canvas = win.document.createElement('canvas');
+  doc.body = body;
+  doc.defaultView = win;
+  win.document = doc;
+  canvas.ownerDocument = doc;
+  doc.createElement = tag => tag === 'canvas' ? canvas : Object.assign(new El(tag), {ownerDocument:doc});
+
+  let mutate;
+  win.MutationObserver = class {
+    constructor(callback) {this.callback = callback;}
+    observe(node, options) {
+      if (node === body && options.subtree && options.attributes) mutate = target => this.callback([{target}]);
+    }
+  };
+  const mod = {exports:{}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../assets/dashboard-scenery-manager.js'),'utf8'),
+    {module:mod, MutationObserver:win.MutationObserver});
+  const dialog = body.appendChild(new El('dialog')), ent = {f:{rid:'r1'},loaded:true};
+  doc.querySelectorAll = selector => selector.includes('dialog[open]') && dialog.open ? [dialog] : [];
+  win.WsSceneryManager = manager;
+  const bridge = mod.exports.bindShell({window:win,document:doc,current:()=>ent,t:k=>k,send(){}});
+  f.publish();
+  const handle = await manager.ensureMounted();
+  assert.equal(win.workers.length,render === 'worker' ? 1 : 0);
+  if (win.worker) win.worker.reply({type:'ready',snapshot:snapshotOf({ready:true})});
+  else f.resolveReady();
+  assert.equal(f.portal().hidden,false);
+  const active = t.mock.method(handle,'setActive').mock;
+  const presentation = t.mock.method(handle,'setPresentation').mock;
+  const pointer = t.mock.method(handle,'setPointer').mock;
+  const calls = () => ({active:active.callCount(),presentation:presentation.callCount(),
+    pointer:pointer.callCount(),messages:win.worker?.posted.length});
+  const move = () => doc.fire('pointermove',{clientX:480,clientY:180});
+  const shellMove = () => bridge.message(ent,{rid:'r1',slotId:'board-gallery',op:'pointer',payload:{nx:.3,ny:.4}});
+  const delivered = () => win.worker ? win.worker.messages('pointer').map(m=>[m.nx,m.ny]) : f.pointers;
+  const gates = {
+    overlay(on) {dialog.open=on; mutate(dialog);},
+    off(on) {f.publish('board-gallery',{on:!on});},
+    hidden(on) {doc.hidden=on; doc.fire('visibilitychange');},
+    reduced(on) {win.matchMedia('(prefers-reduced-motion: reduce)').flip(on);},
+    dragging(on) {manager.setDrag(on,'board-gallery','r1');},
+  };
+  return {f, gates, move, shellMove, delivered, calls, pointer, presentation, scheduler,
+    blur:()=>events.dispatchEvent(new Event('blur')), mutate:()=>mutate(f.frames)};
+}
+
+for (const render of ['worker','main']) {
+  for (const gate of ['overlay','off','hidden','reduced','dragging']) {
+    test(`${render} scenery stays quiet during ${gate} and recenters once on resume`,async t=>{
+      const {f,gates,move,shellMove,delivered,calls,pointer,presentation,scheduler,blur,mutate} = await shellFixture(t,render);
+      const {win,doc,manager} = f;
+      const setGate = gates[gate];
+      move(); scheduler.flush();
+      assert.deepEqual(delivered(),[[.5,.5]]);
+      if (win.worker) {
+        shellMove();
+        assert.equal(scheduler.jobs.length,1);
+      }
+      setGate(true);
+      assert.equal(f.portal().hidden,['overlay','off','hidden'].includes(gate));
+      if (gate==='overlay') assert.equal(manager.diagnostics().portalYielded,true);
+      if (gate==='dragging') assert.equal(presentation.calls.at(-1).arguments[0].dragging,true);
+      if (win.worker) {
+        assert.equal(scheduler.jobs.length,1,'suspension queues no further work');
+        assert.equal(scheduler.jobs[0].cancelled,true);
+        scheduler.flush();
+        assert.deepEqual(delivered(),[[.5,.5]]);
+      }
+      const before = calls();
+      const resize = gate==='overlay' || gate==='hidden';
+      if (resize) assert.equal(presentation.calls.at(-1).arguments[0].visible,false);
+      const portalWrites = t.mock.method(f.portal(),'setAttribute').mock;
+      mutate();
+      assert.equal(portalWrites.callCount(),0,'an unrelated shell mutation does not refresh the portal');
+      const patch = resize ? {rect:{left:30,top:80,width:720,height:450},theme:'light'} : {};
+      for (let i=0; i<2; i++) {
+        mutate(); setGate(true);
+        f.publish('board-gallery',{...patch,on:gate!=='off'});
+        move(); shellMove(); manager.setPointer(.1,.2);
+        if (gate==='hidden' || gate==='dragging') blur();
+        else doc.fire('pointerleave');
+      }
+      assert.deepEqual(calls(),before,'no host calls or worker messages from suspended input and shell changes');
+      assert.equal(scheduler.jobs.length,0);
+      setGate(false); mutate(); setGate(false);
+      assert.equal(f.portal().hidden,false);
+      assert.equal(pointer.callCount(),before.pointer+1);
+      assert.deepEqual(pointer.calls.at(-1).arguments,[null,null]);
+      assert.equal(scheduler.jobs.length,win.worker ? 1 : 0);
+      if (resize) {
+        assert.equal(presentation.callCount(),before.presentation+1);
+        const resumed = presentation.calls.at(-1).arguments[0];
+        assert.deepEqual([resumed.visible,resumed.width,resumed.height,resumed.theme],[true,720,450,'light']);
+        if (win.worker) assert.deepEqual(win.worker.messages('presentation').filter(m=>m.presentation.width===720),
+          [{type:'presentation',presentation:resumed}]);
+      }
+      scheduler.flush();
+      assert.deepEqual(delivered(),[[.5,.5],[null,null]]);
+      move(); scheduler.flush();
+      assert.deepEqual(delivered().at(-1),resize ? [.25,1-200/450] : [.5,.5]);
+    });
+  }
+}
 
 test('cold mount waits for rAF and a subsequent macrotask, keeping the static fallback until ready',async()=>{
   const f=fixture({browser:true}); f.publish();

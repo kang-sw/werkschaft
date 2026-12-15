@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
@@ -194,6 +197,146 @@ func TestLockWakeLaneFallbackLenientMetadata(t *testing.T) {
 		e := h.Snapshot().Entries[0]
 		if e.RequestedLane != tc.want || e.LaneFallback != tc.fallback {
 			t.Fatal(e)
+		}
+	}
+}
+
+// Exercise the two independent terminal writers through their production sinks.
+// Hosted's spawn clock must never become an acquisition clock for a waiter.
+func TestLockWakeCancelledTiming(t *testing.T) {
+	for _, tc := range []struct {
+		name, hostedOutcome, wakeOutcome  string
+		partial                           bool
+		capacity                          int
+		hosted, wake, acquired, exclusive bool
+	}{
+		{name: "hosted only", hosted: true, hostedOutcome: "cancelled"},
+		{name: "wake only", wake: true},
+		{name: "both cancelled", hosted: true, wake: true, hostedOutcome: "cancelled"},
+		{name: "holder fail queued cancellation", hosted: true, wake: true, hostedOutcome: "fail"},
+		{name: "acquired slot zero", hosted: true, wake: true, acquired: true, hostedOutcome: "cancelled"},
+		{name: "exclusive waiter", hosted: true, wake: true, exclusive: true, hostedOutcome: "cancelled"},
+		{name: "wake fail", wake: true, wakeOutcome: "fail"},
+		{name: "both fail", hosted: true, wake: true, hostedOutcome: "fail", wakeOutcome: "fail"},
+		{name: "acquired fail", hosted: true, wake: true, acquired: true, hostedOutcome: "fail", wakeOutcome: "fail"},
+		{name: "wake fail exclusive", wake: true, wakeOutcome: "fail", exclusive: true},
+		{name: "both fail exclusive", hosted: true, wake: true, hostedOutcome: "fail", wakeOutcome: "fail", exclusive: true},
+		{name: "acquired fail exclusive", hosted: true, wake: true, acquired: true, hostedOutcome: "fail", wakeOutcome: "fail", exclusive: true},
+		{name: "partial release capacity one", wake: true, partial: true, capacity: 1, wakeOutcome: "fail"},
+	} {
+		wakeOutcome := tc.wakeOutcome
+		if wakeOutcome == "" {
+			wakeOutcome = "cancelled"
+		}
+		capacity := tc.capacity
+		if capacity == 0 {
+			capacity = 3
+		}
+		orders := []string{"hosted first"}
+		if tc.hosted && tc.wake {
+			orders = append(orders, "wake first")
+		}
+		for _, order := range orders {
+			for _, reopen := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/reopen=%t", tc.name, order, reopen), func(t *testing.T) {
+					d, p, h, root := lockHistoryFixture(t)
+					id := uuid.NewString()
+					// Recent injected clocks avoid history retention pruning.
+					finish := time.Now().UnixMilli()
+					enqueued, spawned, acquired := finish-3000, finish-3008, int64(0)
+					event := "canceled"
+					if tc.acquired || tc.partial {
+						event = "released"
+					}
+					if tc.acquired {
+						acquired = finish - 1000
+					}
+					hosted := func() {
+						d.RecordLockFinished(execjob.LockFinish{
+							Domain: id, Lane: "multi", ExecID: "exec_cancelled", Owner: "lead",
+							Outcome: tc.hostedOutcome, StartedAt: time.UnixMilli(spawned),
+							FinishedAt: time.UnixMilli(finish), Exclusive: tc.exclusive,
+						})
+					}
+					wake := func() {
+						raw, err := json.Marshal(LockWakeBody{
+							Domain: id, Lane: "multi", Event: event, Outcome: wakeOutcome,
+							EnqueuedAt: enqueued, StartedAt: acquired, FinishedAt: finish,
+							Capacity: capacity, Slot: 0, Exclusive: tc.exclusive,
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+						if w := releaseLockWake(t, d, string(raw)); w.Code != http.StatusNoContent {
+							t.Fatalf("wake=%d %s", w.Code, w.Body.String())
+						}
+					}
+					var writes []func()
+					if tc.hosted {
+						writes = append(writes, hosted)
+					}
+					if tc.wake {
+						writes = append(writes, wake)
+					}
+					if order == "wake first" {
+						writes[0], writes[1] = writes[1], writes[0]
+					}
+					for _, write := range writes {
+						write()
+						if reopen {
+							if err := h.Close(); err != nil {
+								t.Fatal(err)
+							}
+							var err error
+							h, err = wslockhistory.Open(filepath.Join(root, wslockhistory.StoreName), wslockhistory.WithOnChange(d.LockHistoryChanged))
+							if err != nil {
+								t.Fatal(err)
+							}
+							t.Cleanup(func() { _ = h.Close() })
+							d.SetLockHistory(h)
+						}
+					}
+					rows := h.Snapshot().Entries
+					if len(rows) != 1 {
+						t.Fatalf("rows=%+v", rows)
+					}
+					e := rows[0]
+					wantEnqueued := int64(0)
+					if tc.wake {
+						wantEnqueued = enqueued
+					}
+					wantOutcome := tc.hostedOutcome
+					if tc.wake {
+						wantOutcome = wakeOutcome
+					}
+					if e.StartedAt != acquired || e.EnqueuedAt != wantEnqueued || e.FinishedAt != finish || e.Outcome != wantOutcome {
+						t.Errorf("terminal clocks/outcome=%+v", e)
+					}
+					state, err := p.State()
+					if err != nil {
+						t.Fatal(err)
+					}
+					history := d.locksView(state, nil).History
+					if len(history) != 1 {
+						t.Fatalf("history=%+v", history)
+					}
+					item := history[0]
+					if item.StartedAt != acquired || item.EnqueuedAt != wantEnqueued || item.FinishedAt != finish || item.Exclusive != tc.exclusive || item.Outcome != wantOutcome {
+						t.Errorf("projected clocks=%+v", item)
+					}
+					if tc.acquired {
+						if e.SlotIndex == nil || *e.SlotIndex != 0 || item.SlotIndex == nil || *item.SlotIndex != 0 || item.Slot != "multi#0" || item.DurationMS != 1000 {
+							t.Fatalf("lost acquisition: entry=%+v item=%+v", e, item)
+						}
+					} else if tc.partial {
+						if e.SlotIndex == nil || *e.SlotIndex != 0 || len(e.Slots) != 0 || item.SlotIndex != nil || item.Slot != "multi" || len(item.Slots) != 1 || item.Slots[0] != 0 || item.DurationMS != 0 {
+							t.Fatalf("lost partial release: entry=%+v item=%+v", e, item)
+						}
+					} else if e.SlotIndex != nil || len(e.Slots) != 0 || item.SlotIndex != nil || len(item.Slots) != 0 || item.Slot != "multi" || item.DurationMS != 0 {
+						t.Fatalf("fabricated acquisition: entry=%+v item=%+v", e, item)
+					}
+				})
+			}
 		}
 	}
 }

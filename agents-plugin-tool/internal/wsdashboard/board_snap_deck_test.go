@@ -63,6 +63,7 @@ func TestBoardVirtualizeContracts(t *testing.T) {
 	}
 
 	runNodeTestSuite(t, "testdata/board-virtualize.test.cjs")
+	runNodeTestSuite(t, "testdata/board-virtualize-r3.test.cjs")
 }
 
 func TestTitleClickScrollTopContracts(t *testing.T) {

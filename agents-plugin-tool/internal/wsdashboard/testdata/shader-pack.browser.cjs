@@ -8,8 +8,16 @@ const [base, official, gallery, midwater, moraine] = process.argv.slice(2);
 const stageCanvas = '.rail-companion-window canvas:not(.rail-window-fallback)';
 let invalidPathStep = false;
 
-function instrument() {
-  const qa = window.packQA = { gl: new Map(), errors: [], draws: 0, windows: [], config: false, samples: [], gpuTiming: { issued: 0, samples: 0, maxMs: 0, first: [] } };
+// render === 'main' sets the test-only override that keeps gallery Scenery on
+// the main thread for GL introspection; production mounts transfer the canvas.
+function instrument(render) {
+  if (render === 'main') window.__wsSceneryRenderMode = 'main';
+  const qa = window.packQA = { gl: new Map(), errors: [], draws: 0, windows: [], config: false, samples: [], transfers: 0, gpuTiming: { issued: 0, samples: 0, maxMs: 0, first: [] } };
+  const transfer = HTMLCanvasElement.prototype.transferControlToOffscreen;
+  if (transfer) HTMLCanvasElement.prototype.transferControlToOffscreen = function (...args) {
+    if (this.classList.contains('gl-scenery-canvas')) qa.transfers++;
+    return transfer.apply(this, args);
+  };
   if (self === top) {
     // Keep the avatar hidden while exercising the independently mounted scenery.
     localStorage.setItem('ws.companion.characterHidden', '1');
@@ -300,7 +308,7 @@ async function invalidSettingsPath(page) {
   console.log('ok invalid Settings path displays the real route error inline');
 }
 
-async function galleryPack(page) {
+async function galleryPack(page, render) {
   await register(page, gallery);
   const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
   await frame.locator('#bgal .gal-dot.empty').click();
@@ -308,19 +316,35 @@ async function galleryPack(page) {
   await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.pack?.id === 'meadow',
     null, 'gallery-only pack mounted');
   const canvas = page.locator('#ws-scenery-portal canvas');
-  const result = await canvas.evaluate(c => {
-    const gl = c.getContext('webgl2'), entry = packQA.gl.get(gl);
-    return { stats: c.__wsSceneryStats, draws: entry.draws, error: gl.getError(),
-      hook: Object.getOwnPropertyDescriptor(c, '__wsShaderPackFrameCost').enumerable };
-  });
-  assert.equal(result.stats.pack.layer, 'dev'); assert.ok(result.draws > 0); assert.equal(result.hook, false);
-  assert.equal(result.error, 0);
-  assert.ok(result.stats.frames > 0, 'gallery renderFrame published pack output');
+  if (render === 'main') {
+    const result = await canvas.evaluate(c => {
+      const gl = c.getContext('webgl2'), entry = packQA.gl.get(gl);
+      return { stats: c.__wsSceneryStats, draws: entry.draws, error: gl.getError(), transfers: packQA.transfers,
+        hook: Object.getOwnPropertyDescriptor(c, '__wsShaderPackFrameCost').enumerable };
+    });
+    assert.equal(result.stats.pack.layer, 'dev'); assert.ok(result.draws > 0); assert.equal(result.hook, false);
+    assert.equal(result.error, 0); assert.equal(result.transfers, 0, 'forced main thread keeps the gallery canvas');
+    assert.ok(result.stats.frames > 0, 'gallery renderFrame published pack output');
+  } else {
+    // The worker owns the context: assert through the canvas mirrors only.
+    await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.frames > 0,
+      null, 'worker gallery frames mirrored');
+    const result = await canvas.evaluate(c => ({ stats: c.__wsSceneryStats, transfers: packQA.transfers,
+      contexts: [...packQA.gl.values()].filter(e => e.canvas === c).length,
+      hook: Object.getOwnPropertyDescriptor(c, '__wsShaderPackFrameCost').enumerable,
+      hookType: typeof c.__wsShaderPackFrameCost,
+      lease: window.wsActivityLease?.snapshot().owners['scenery-worker']?.entries.map(e => e.surface) }));
+    assert.equal(result.stats.pack.layer, 'dev'); assert.ok(result.stats.frames > 0, 'worker renderFrame published pack output');
+    assert.equal(result.transfers, 1, 'gallery canvas transferred to the scenery worker');
+    assert.equal(result.contexts, 0, 'no main-thread WebGL context on the gallery canvas');
+    assert.equal(result.hook, false); assert.equal(result.hookType, 'function');
+    assert.deepEqual(result.lease, ['scenery:worker'], 'worker activity lease registered');
+  }
   await remove(page, gallery);
   await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.pack === null,
     null, 'gallery returns to legacy ground');
   await page.locator('#ws-scenery-portal .gl-scenery-toggle').click();
-  console.log('ok gallery-only meadow fixture renders through renderFrame and removal restores legacy');
+  console.log('ok gallery-only meadow fixture renders through renderFrame and removal restores legacy (' + render + ')');
 }
 
 (async () => {
@@ -329,9 +353,9 @@ async function galleryPack(page) {
     '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   ] });
   const errors = [], httpDiagnostics = [], readbackWarnings = [];
-  try {
+  async function openShell(render) {
     const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, locale: 'en-US' });
-    await context.addInitScript(instrument);
+    await context.addInitScript(instrument, render);
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', event => {
@@ -351,6 +375,17 @@ async function galleryPack(page) {
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [], rev: 0 } }));
     await page.goto(base + '/s/alpha01');
     await until(page, () => packQA.config && WsCompanion?.debugStage?.()?.vrm?.loaded, null, 'shell and synthetic VRM ready');
+    return { context, page };
+  }
+  const glErrorsOf = page => page.evaluate(() => {
+    for (const [gl] of packQA.gl) {
+      const error = gl.getError();
+      if (error && !(error === gl.CONTEXT_LOST_WEBGL && gl.isContextLost())) packQA.errors.push({ final: error });
+    }
+    return packQA.errors;
+  });
+  try {
+    const { context, page } = await openShell('worker');
     await page.evaluate(() => { window.__packDocument = 'same-document'; });
     await scrollAndCadence(page);
     await liveReload(page);
@@ -358,14 +393,8 @@ async function galleryPack(page) {
     await settingsShadow(page, 'midwater', midwater);
     await settingsShadow(page, 'moraine', moraine);
     await invalidSettingsPath(page);
-    await galleryPack(page);
-    const glErrors = await page.evaluate(() => {
-      for (const [gl] of packQA.gl) {
-        const error = gl.getError();
-        if (error && !(error === gl.CONTEXT_LOST_WEBGL && gl.isContextLost())) packQA.errors.push({ final: error });
-      }
-      return packQA.errors;
-    });
+    await galleryPack(page, 'worker');
+    const glErrors = await glErrorsOf(page);
     assert.deepEqual(errors, []); assert.deepEqual(glErrors, []);
     assert.ok(httpDiagnostics.length <= 1, 'at most one expected invalid-path resource diagnostic');
     console.log('ok zero console errors, page errors and GL errors; expected HTTP 400 diagnostics: ' + httpDiagnostics.length
@@ -374,5 +403,12 @@ async function galleryPack(page) {
     assert.ok(timing.issued > 0 && timing.samples > 0, 'real elapsed queries are issued and read back');
     console.log('GPU timing fixture: ' + JSON.stringify(timing));
     await context.close();
+    // Gallery GL introspection (draw counts, getError on the Scenery context)
+    // needs the main-thread renderer: a transferred canvas has no page context.
+    const main = await openShell('main');
+    await galleryPack(main.page, 'main');
+    assert.deepEqual(errors, []); assert.deepEqual(await glErrorsOf(main.page), []);
+    console.log('ok forced main-thread gallery pack: zero console, page and GL errors');
+    await main.context.close();
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

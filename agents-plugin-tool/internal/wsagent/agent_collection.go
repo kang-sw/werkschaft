@@ -44,31 +44,24 @@ type spawnCollection struct {
 	timeoutNotice string
 	members       []*collectionMember
 	mail          map[*CollectionMailHold]struct{}
-	reports       map[collectionReport]string
 }
 
 type collectionMember struct {
-	group      *spawnCollection
-	id, key    string
-	terminal   bool
-	noticed    bool
-	mailed     bool
-	leadReport *CollectionMailHold
-}
-
-type collectionReport struct {
-	child, id string
+	group    *spawnCollection
+	id, key  string
+	terminal bool
+	skipped  bool
+	mailed   bool
 }
 
 func (m *collectionMember) satisfied() bool {
-	return m.terminal && m.noticed || m.group.mode == CollectionAnyMail && m.mailed
+	return m.mailed || m.skipped
 }
 
 func (r *Runner) newSpawnCollection(parent ParentRef, mode CollectionMode, seconds int) *spawnCollection {
 	g := &spawnCollection{
 		r: r, id: newReportID(), parent: parent, mode: mode, timeoutSec: seconds,
-		mail: make(map[*CollectionMailHold]struct{}), reports: make(map[collectionReport]string),
-		wakeMailbox: wswake.Mailbox.Wake,
+		mail: make(map[*CollectionMailHold]struct{}), wakeMailbox: wswake.Mailbox.Wake,
 	}
 	r.collectionMu.Lock()
 	defer r.collectionMu.Unlock()
@@ -103,12 +96,6 @@ func (m *collectionMember) discard() {
 	}
 	delete(r.collectionMembers, m.id)
 	g.members = slices.DeleteFunc(g.members, func(member *collectionMember) bool { return member == m })
-	for key := range g.reports {
-		if key.child == m.id {
-			delete(g.reports, key)
-			delete(r.collectionReports, key)
-		}
-	}
 	for tag := range g.mail {
 		if tag.member == m {
 			delete(g.mail, tag)
@@ -136,7 +123,7 @@ func (g *spawnCollection) seal() *AgentCollection {
 	}
 	if g.timeoutSec > 0 {
 		d := time.Duration(g.timeoutSec) * time.Second
-		g.deadline = r.opts.Now().Add(d)
+		g.deadline = r.now().Add(d)
 		g.timer = time.AfterFunc(d, g.expire)
 	}
 	release := r.collectionSatisfiedLocked(g)
@@ -222,9 +209,8 @@ func (r *Runner) stopCollections() {
 	for _, g := range r.collections {
 		r.removeCollectionLocked(g)
 		g.markReady()
-		g.mail, g.members, g.reports = nil, nil, nil
+		g.mail, g.members = nil, nil
 	}
-	clear(r.collectionReports)
 }
 
 // collectionTarget holds every turn while this member remains enrolled.
@@ -244,7 +230,7 @@ func (m *collectionMember) terminalTurn() {
 }
 
 func (m *collectionMember) noReport() {
-	m.change(func() { m.noticed = true })
+	m.change(func() { m.skipped = true })
 }
 
 func (m *collectionMember) change(f func()) bool {
@@ -272,18 +258,18 @@ func (c *conv) collectionClosed() {
 	member := r.collectionMembers[c.rec.ReplyID]
 	r.collectionMu.Unlock()
 	member.change(func() {
-		member.terminal, member.noticed = true, true
+		member.terminal, member.skipped = true, true
 	})
 }
 
 // CollectionMailHold attaches authenticated provenance to one mailbox
 // queue slot. The group releases every slot with one readiness change.
 type CollectionMailHold struct {
-	member    *collectionMember
-	reportID  string
-	captured  atomic.Bool
-	posting   atomic.Bool
-	discarded atomic.Bool
+	member       *collectionMember
+	captured     atomic.Bool
+	posting      atomic.Bool
+	releaseOwner atomic.Bool
+	discarded    atomic.Bool
 }
 
 func (h *CollectionMailHold) Captured() bool {
@@ -309,34 +295,38 @@ func (h *CollectionMailHold) Held() bool {
 }
 
 func (h *CollectionMailHold) HoldGroup() string {
-	if h.discarded.Load() {
+	if h == nil || h.discarded.Load() {
 		return ""
 	}
 	return h.member.group.id
 }
 
 func (h *CollectionMailHold) Enqueued() {
+	if h == nil || h.member == nil || h.member.group == nil || h.member.group.r == nil {
+		return
+	}
 	m, g, r := h.member, h.member.group, h.member.group.r
 	r.collectionMu.Lock()
-	if r.collectionMembers[m.id] != m {
+	if r.collections[g.id] != g || r.collectionMembers[m.id] != m {
 		h.discarded.Store(true)
 		r.collectionMu.Unlock()
 		return
 	}
 	h.captured.Store(true)
 	g.mail[h] = struct{}{}
-	if h.reportID != "" {
-		m.noticed = true
-	}
 	m.mailed = true
 	release := r.collectionSatisfiedLocked(g)
-	r.collectionMu.Unlock()
 	if release {
-		r.wakeCollection(g)
+		g.markReady()
+		h.releaseOwner.Store(true)
 	}
+	r.collectionMu.Unlock()
 }
 
 func (h *CollectionMailHold) Removed() {
+	if h == nil || h.member == nil || h.member.group == nil || h.member.group.r == nil {
+		return
+	}
 	m := h.member
 	m.group.r.collectionMu.Lock()
 	defer m.group.r.collectionMu.Unlock()
@@ -357,42 +347,6 @@ func (r *Runner) CollectionMail(senderKey, recipient string) *CollectionMailHold
 	return &CollectionMailHold{member: m}
 }
 
-// continuingCollectionTurn keeps a held member enrolled across successor
-// inputs. The successor owns its final report, including failure; close and
-// collection timeout remain independent escape paths. No runner/child locks
-// are taken while collectionMu is held.
-func (c *conv) continuingCollectionTurn() bool {
-	return c.heldRes != nil && c.heldRes.collectionMember != nil &&
-		c.collectionTarget() == c.heldRes.collectionMember
-}
-
-func (c *conv) discardCollectionTurn() {
-	if c.heldRes != nil && !c.continuingCollectionTurn() {
-		c.heldRes.collectionMember.noReport()
-	}
-}
-
-func (rep TurnReport) CollectionHold() *CollectionMailHold { return rep.collectionHold }
-
-func (c *conv) collectionLeadReport(rep TurnReport, reportID string) {
-	m := rep.Result.collectionMember
-	if m != nil && m.group.parent == rep.Parent {
-		c.r.collectionMu.Lock()
-		if m.leadReport == nil || m.leadReport.reportID != reportID {
-			m.leadReport = &CollectionMailHold{member: m, reportID: reportID}
-		}
-		rep.collectionHold = m.leadReport
-		c.r.collectionMu.Unlock()
-	}
-	if report := c.r.opts.Report; report != nil {
-		report(rep)
-		if rep.collectionHold != nil {
-			return
-		}
-	}
-	m.noReport()
-}
-
 // CollectionRestoreState returns the live groups owned by this parent.
 func (r *Runner) CollectionRestoreState(replyID string) string {
 	r.collectionMu.Lock()
@@ -410,7 +364,7 @@ func (r *Runner) CollectionRestoreState(replyID string) string {
 	var b strings.Builder
 	b.WriteString("## Active agent collections\n")
 	for _, g := range groups {
-		fmt.Fprintf(&b, "- %s, mode %s, %d held entries", g.id, g.mode, len(g.mail)+len(g.reports))
+		fmt.Fprintf(&b, "- %s, mode %s, %d held entries", g.id, g.mode, len(g.mail))
 		if !g.deadline.IsZero() {
 			fmt.Fprintf(&b, ", deadline %s", g.deadline.UTC().Format(time.RFC3339))
 		}
@@ -428,41 +382,39 @@ func (r *Runner) CollectionRestoreState(replyID string) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func (r *Runner) wakeCollection(g *spawnCollection) {
-	if len(g.reports) > 0 || (g.timeoutNotice != "" && g.parent.Kind == ParentConversation) {
-		r.deliverCollectionLater(g)
-		return
+// FinishPost completes a successful enqueue outside the mailbox store lock.
+// Every captured slot suppresses the caller's ordinary wake, even after release.
+func (h *CollectionMailHold) FinishPost() bool {
+	if !h.Captured() {
+		return false
 	}
-	g.markReady()
-	if len(g.mail) > 0 {
-		g.wakeMailbox()
+	if h.releaseOwner.CompareAndSwap(true, false) {
+		h.member.group.r.wakeCollection(h.member.group)
 	}
-	if g.timeoutNotice != "" && g.parent.Kind == ParentLead {
-		r.deliverLeadTimeoutNotice(g)
-	}
-	g.mail, g.members = nil, nil
+	return true
 }
 
-func (r *Runner) deliverLeadTimeoutNotice(g *spawnCollection) {
-	switch {
-	case r.opts.SupervisorAlert != nil:
-		r.opts.SupervisorAlert(g.parent, g.timeoutNotice)
-		if len(g.mail) == 0 {
-			g.wakeMailbox()
+func (r *Runner) wakeCollection(g *spawnCollection) {
+	hasMail := len(g.mail) > 0
+	notice, parent := g.timeoutNotice, g.parent
+	g.markReady()
+	g.mail, g.members = nil, nil
+	if notice != "" {
+		if r.postParentNotice(parent, notice) == nil {
+			return // The notice already woke and flushed the released mail.
 		}
-	case r.opts.Report != nil:
-		r.opts.Report(TurnReport{Parent: g.parent, Text: g.timeoutNotice})
-		if len(g.mail) == 0 {
-			g.wakeMailbox()
-		}
-	case len(g.mail) == 0:
+	}
+	if hasMail || notice != "" {
 		g.wakeMailbox()
+		if hasMail {
+			r.flushParentChildMail(parent.ReplyID)
+		}
 	}
 }
 
 // Publish the release clock before readiness so sweep readers see both together.
 func (g *spawnCollection) markReady() bool {
-	now := g.r.opts.Now()
+	now := g.r.now()
 	g.releasedAt.CompareAndSwap(nil, &now)
 	return g.ready.Swap(true)
 }

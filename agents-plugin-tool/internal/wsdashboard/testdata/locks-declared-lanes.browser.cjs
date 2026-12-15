@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 const [base, shots, idsRaw] = process.argv.slice(2);
 const ids = JSON.parse(idsRaw || '{}');
@@ -39,6 +40,7 @@ async function runTheme(browser, theme) {
   });
 
   const page = await context.newPage();
+  applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', e => { errors.push('pageerror: ' + e.message); console.error('PAGEERROR ' + e.message); });
   page.on('console', m => {
@@ -53,10 +55,63 @@ async function runTheme(browser, theme) {
   try {
     await page.goto(base + '/s/livesession');
     await page.locator('#locks-trigger').waitFor();
+    const locksResPromise = page.waitForResponse(r => {
+      const u = new URL(r.url());
+      return u.pathname === '/api/locks' && u.search === '' && r.request().method() === 'GET';
+    });
     await page.locator('#locks-trigger').click();
     await page.locator('#lk-modal').waitFor();
+    const locksRes = await locksResPromise;
+    assert.equal(locksRes.status(), 200, `${tag}: GET /api/locks succeeded`);
+    const apiView = await locksRes.json();
     await page.locator('.lk-host-group[data-host="multi-box"]').waitFor();
     await page.locator('.lk-host-group[data-host="elastic-box"]').waitFor();
+
+    // Unassigned cancelled waits (plain and legacy-zero exclusive on multi-slot and
+    // single-slot lanes) remain retained in /api/locks and groupLockView history
+    // while keeping host row keys unchanged.
+    const unassignedCancelIds = [ids.pCancel, ids.pExclCancel, ids.sCancel, ids.sExclCancel];
+    const apiById = new Map((apiView.history || []).map(item => [item.attempt_id, item]));
+    for (const id of [ids.p4, ids.pExcl, ids.s1, ids.sExcl, ...unassignedCancelIds]) {
+      assert.ok(apiById.has(id), `${tag}: /api/locks retains history entry ${id}`);
+    }
+    for (const [id, wantLane, wantExcl] of [
+      [ids.pCancel, 'parallel', false],
+      [ids.pExclCancel, 'parallel', true],
+      [ids.sCancel, 'solo', false],
+      [ids.sExclCancel, 'solo', true],
+    ]) {
+      const item = apiById.get(id);
+      assert.equal(item.outcome, 'cancelled', `${tag}: ${id} outcome`);
+      assert.equal(item.lane, wantLane, `${tag}: ${id} lane`);
+      assert.equal(item.slot, wantLane, `${tag}: ${id} bare slot`);
+      assert.equal(item.slot_index ?? null, null, `${tag}: ${id} nil slot_index`);
+      assert.deepEqual(item.slots || [], [], `${tag}: ${id} empty slots`);
+      assert.equal(item.started_at || 0, 0, `${tag}: ${id} zero started_at`);
+      assert.equal(Boolean(item.exclusive), wantExcl, `${tag}: ${id} exclusive`);
+    }
+    const expectedMultiSlots = [
+      'default', 'lite#0', 'lite#1', 'lite#2', 'lite#3',
+      'parallel#0', 'parallel#1', 'parallel#2', 'parallel#4', 'solo', 'solo#1',
+    ];
+    const apiMulti = (apiView.hosts || []).find(h => h.id === 'multi-box');
+    assert.ok(apiMulti, `${tag}: /api/locks contains multi-box`);
+    assert.deepEqual((apiMulti.slots || []).map(s => s.key), expectedMultiSlots, `${tag}: /api/locks multi-box row keys unchanged`);
+    const grouped = await page.evaluate(v => (window.WsLockPool ? window.WsLockPool.groupLockView(v) : null), apiView);
+    if (process.env.WS_REQUIRE_FRONTEND_BUILD === '1') {
+      assert.ok(grouped, `${tag}: window.WsLockPool.groupLockView present`);
+    }
+    if (grouped) {
+      const groupedIds = new Set((grouped.history || []).map(item => item.attempt_id));
+      for (const id of unassignedCancelIds) {
+        assert.ok(groupedIds.has(id), `${tag}: groupLockView retains unassigned cancelled history ${id}`);
+      }
+      const groupedMulti = (grouped.hosts || []).find(h => h.id === 'multi-box');
+      // Pool grouping places current rows first, then the sparse retired rows.
+      const groupedKeys = ['default', 'lite#0', 'lite#1', 'lite#2', 'lite#3',
+        'parallel#0', 'parallel#1', 'solo', 'parallel#2', 'parallel#4', 'solo#1'];
+      assert.deepEqual(groupedMulti.slots.map(s => s.key), groupedKeys, `${tag}: groupLockView multi-box row keys unchanged`);
+    }
 
     // Seeded history entries span 2h-4h ago; switch from the 1h default to 9h.
     await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
@@ -90,6 +145,7 @@ async function runTheme(browser, theme) {
           borderTopStyle: rcs.borderTopStyle,
           pillBg: pill ? getComputedStyle(pill).backgroundColor : '',
           barIds: [...r.querySelectorAll('.lk-bar.is-hist')].map(b => b.getAttribute('data-lk-id')),
+          exclFor: [...r.querySelectorAll('.lk-excl-span')].map(b => b.getAttribute('data-lk-excl-for')),
         };
       });
     });
@@ -155,6 +211,26 @@ async function runTheme(browser, theme) {
     assert.equal(bySlot['solo'].multi, false, `${tag}: solo active row stays single-slot`);
     assert.equal(bySlot['solo'].name, 'solo', `${tag}: solo active label keeps raw key`);
     assert.equal(bySlot['solo'].barIds.includes(ids.s1), false, `${tag}: solo#1 bar absent from active solo`);
+    // Genuine acquired exclusive history still renders on active rows, while
+    // unassigned cancelled waits draw neither history bars nor exclusive spans.
+    assert.equal(bySlot['parallel#0'].barIds.includes(ids.pExcl), true, `${tag}: parallel#0 keeps genuine acquired exclusive bar`);
+    assert.equal(bySlot['parallel#1'].exclFor.includes(ids.pExcl), true, `${tag}: parallel#1 keeps genuine acquired exclusive span`);
+    assert.equal(bySlot['solo'].barIds.includes(ids.sExcl), true, `${tag}: solo keeps genuine acquired exclusive bar`);
+    const assertUnassignedAbsent = async (phase, ids = unassignedCancelIds) => {
+      for (const id of ids) {
+        assert.equal(
+          await page.locator(`.lk-host-group[data-host="multi-box"] .lk-bar.is-hist[data-lk-id="${id}"]`).count(),
+          0,
+          `${tag}: unassigned cancelled bar ${id} absent ${phase}`
+        );
+        assert.equal(
+          await page.locator(`.lk-host-group[data-host="multi-box"] .lk-excl-span[data-lk-excl-for="${id}"]`).count(),
+          0,
+          `${tag}: unassigned cancelled excl span ${id} absent ${phase}`
+        );
+      }
+    };
+    await assertUnassignedAbsent('before retired expand');
 
     const foldBtn = page.locator('.lk-retired-fold[data-host="multi-box"]');
     await foldBtn.waitFor();
@@ -205,6 +281,8 @@ async function runTheme(browser, theme) {
     assert.equal(s1.tone, bySlot['solo'].tone, `${tag}: solo#1 keeps solo lane tone`);
     assert.deepEqual(s1.barIds, [ids.s1], `${tag}: solo#1 holds its history bar`);
     assert.deepEqual(s1.exclFor, [ids.sExcl], `${tag}: solo#1 admits exclusive span via lkExclCovers`);
+    assert.deepEqual(retired[0].exclFor, [ids.pExcl], `${tag}: parallel#2 keeps genuine acquired exclusive span`);
+    await assertUnassignedAbsent('after retired expand');
     // Lane runs restart inside the retired fold section.
     assert.deepEqual(
       retired.map(r => [r.slot, r.head, r.cont, r.brk, r.alt]),
@@ -258,6 +336,90 @@ async function runTheme(browser, theme) {
       await page.locator('.lk-host-group[data-host="multi-box"]').scrollIntoViewIfNeeded();
       await shot(page.locator('.lk-host-group[data-host="multi-box"]'), `declared-lanes-${theme}-multibox`);
       await shot(page.locator('#lk-modal'), `declared-lanes-${theme}-modal`);
+    }
+
+    // Select real queue rows, then refresh each into unassigned terminal history.
+    const isLocksGet = url => {
+      const u = new URL(url);
+      return u.origin === base && u.pathname === '/api/locks' && u.search === '';
+    };
+    const nowMs = Date.now();
+    const queuedRow = {
+      host_id: 'multi-box', lane: 'parallel', slot: 'parallel', capacity: 2,
+      cwd: 'agents-plugin-tool', profile: 'multi-box', cancelable: true,
+    };
+    const cases = [
+      { name: 'cancel', tone: 'cancelled', waitMS: 125000, ageMS: 5000, wait: '0:02:05', exitCode: null },
+      { name: 'fail', tone: 'fail', waitMS: 65000, ageMS: 3000, wait: '0:01:05', exitCode: 1, exclusive: true },
+    ].map((tc, i) => ({ ...tc, row: {
+      ...queuedRow, attempt_id: `isolated-queued-${tc.name}-${theme}`,
+      queue_position: i + 1, enqueued_at: nowMs - tc.ageMS - tc.waitMS,
+      command: `go test ./internal/queued-${tc.name}`, ...(tc.exclusive ? { exclusive: true } : {}),
+    } }));
+    let queued = [...(apiView.queued || []), ...cases.map(tc => tc.row)];
+    const history = [...(apiView.history || [])];
+    const view = () => ({ ...apiView, queued, history: [...history],
+      summary: { ...(apiView.summary || {}), queued: queued.length } });
+    let interceptedLocks = view();
+    await page.route(isLocksGet, route => {
+      if (route.request().method() === 'GET' && interceptedLocks) {
+        return route.fulfill({ status: 200, json: interceptedLocks, headers: { 'Cache-Control': 'no-store' } });
+      }
+      return route.fallback();
+    });
+    try {
+      const qbadge = page.locator('.lk-host-qbadge[data-host-qbadge="multi-box"]');
+      await page.locator('#lk-refresh').click();
+      await page.locator('.lk-host-qbadge[data-host-qbadge="multi-box"][data-empty="false"]').waitFor();
+      assert.equal(await qbadge.locator('.lk-qb-sup').textContent(), '2', `${tag}: qbadge reports 2 queued attempts`);
+      for (const tc of cases) {
+        const id = tc.row.attempt_id;
+        await qbadge.click();
+        const qRow = page.locator(`.lk-q-popover .lk-qrow[data-lk-id="${id}"]`);
+        await qRow.waitFor();
+        await qRow.click();
+        await page.locator(`.lk-detail[data-lk-id="${id}"][data-tone="queued"]`).waitFor();
+
+        queued = queued.filter(row => row.attempt_id !== id).map(row =>
+          row.attempt_id === cases[1].row.attempt_id ? { ...row, queue_position: 1 } : row);
+        const { queue_position, cancelable, ...terminalRow } = tc.row;
+        history.push({ ...terminalRow, slot_index: null, slots: [], outcome: tc.tone,
+          exit_code: tc.exitCode, started_at: 0, finished_at: nowMs - tc.ageMS, duration_ms: 0 });
+        interceptedLocks = view();
+        await page.locator('#lk-refresh').click();
+        await page.locator(`.lk-detail[data-lk-id="${id}"][data-tone="${tc.tone}"]`).waitFor();
+        const det = await page.evaluate(tone => {
+          const d = document.querySelector('#lk-detail');
+          const labels = Object.fromEntries(['wait', 'ran', 'dur', 'result'].map(key =>
+            [key, window.wsT(`js.lk.d.f.${key}`)]));
+          const cells = [...d.querySelectorAll('.lk-d-card .lk-d-f')].map(f => ({
+            label: f.querySelector('.lk-d-k').textContent, value: f.querySelector('.lk-d-v').textContent,
+            liveWait: !!f.querySelector('[data-lk-wait]'),
+          }));
+          return { id: d.getAttribute('data-lk-id'), status: d.querySelector('.lk-d-hd .lk-st').textContent,
+            loc: d.querySelector('.lk-d-loc').textContent, labels, cells,
+            result: (d.querySelector(`.lk-d-chip.is-${tone}`) || {}).textContent || '',
+            exit: (d.querySelector('.lk-exit-chip') || {}).textContent || '', expectedStatus: window.wsT(`js.lk.out.${tone}`) };
+        }, tc.tone);
+        const waitCell = det.cells.find(c => c.label === det.labels.wait);
+        const checks = { id: [det.id, id], status: [det.status, det.expectedStatus],
+          location: [det.loc, 'multi-box · parallel'], wait: [waitCell?.value, tc.wait],
+          liveWait: [waitCell?.liveWait, false], result: [det.result, det.expectedStatus],
+          exit: [det.exit, `exit ${tc.exitCode ?? '-'}`],
+          ran: [det.cells.some(c => c.label === det.labels.ran), false],
+          duration: [det.cells.some(c => c.label === det.labels.dur), false],
+          resultCell: [det.cells.some(c => c.label === det.labels.result), true] };
+        for (const [field, [actual, expected]] of Object.entries(checks)) {
+          assert.equal(actual, expected, `${tag}: ${tc.tone} detail ${field}`);
+        }
+        await assertUnassignedAbsent('after queue transition', [id]);
+        assert.equal(await page.locator('.lk-host-group[data-host="multi-box"] .lk-slot-row[data-slot="parallel"]').count(),
+          0, `${tag}: queue-only ${id} synthesizes no bare parallel slot row`);
+        await shot(page.locator('#lk-detail'), `declared-lanes-${theme}-queued-${tc.name}-detail`);
+      }
+    } finally {
+      interceptedLocks = null;
+      await page.unroute(isLocksGet);
     }
 
     assert.deepEqual(errors, [], `${tag}: zero console and page errors`);

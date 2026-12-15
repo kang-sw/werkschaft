@@ -139,3 +139,11 @@ func TestSwitchHotfixClient(t *testing.T) {
 func TestFrontendWsdoPreviewContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-wsdo-preview.test.js")
 }
+
+func TestFrontendStreamReconnectBackoffContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/stream-reconnect-backoff.test.cjs")
+}
+
+func TestFrontendClockChipContainmentContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/clock-chip-containment.test.cjs")
+}

@@ -10,7 +10,12 @@
   function vpPx(v) { return Math.round(v * 100) / 100 + "px"; }
   function vpIsMaximized(e) { return !!(e && e.hasAttribute && (e.hasAttribute("data-max") || e.hasAttribute("data-has-panel-max"))); }
   // Exempt cards (live widgets, active edits) park instead of hiding; inert overview placeholders hide cleanly.
-  function vpParks(card) { return !vpHas(card, "data-overview-placeholder") && (!card.hasAttribute("data-topic") || virtualIsItemExempt(virtualDescribeNode(card))); }
+  function vpParks(card, snap) {
+    if (!card || vpHas(card, "data-overview-placeholder")) return false;
+    if (!card.hasAttribute || !card.hasAttribute("data-topic")) return true;
+    if (snap && snap.isParked) return snap.isParked(card);
+    return typeof virtualExemptSnapshot === "function" ? virtualExemptSnapshot().isParked(card) : virtualIsItemExempt(virtualDescribeNode(card));
+  }
 
   var BoardViewportDOM = {
     origin: function (col) { return col && col.getBoundingClientRect ? col.getBoundingClientRect().top + (col.clientTop || 0) : 0; },
@@ -52,9 +57,10 @@
     applyFree: function (col, board, nodes, mount, model, layout, prevStart, prevEnd, full) {
       var last = nodes.length - 1, showMore = !!(layout.more && mount.end >= last), i;
       BoardViewportDOM.setFreeOutput(col, board, true, model.boardHeight(), layout.more, showMore ? model.moreY() - layout.boardOriginY : null);
+      var snap = typeof virtualExemptSnapshot === "function" ? virtualExemptSnapshot() : null;
       var inBand = function (k) { return k >= mount.start && k <= mount.end; };
       var placeAt = function (k) { if (!vpIsMaximized(nodes[k])) BoardViewportDOM.place(nodes[k], layout.topPadding + model.prefix[k]); };
-      var hideAt = function (k) { if (nodes[k]) BoardViewportDOM.hide(nodes[k], vpParks(nodes[k])); };
+      var hideAt = function (k) { if (nodes[k]) BoardViewportDOM.hide(nodes[k], vpParks(nodes[k], snap)); };
       if (full || !(prevEnd >= prevStart)) {
         for (i = 0; i <= last; i++) if (inBand(i)) placeAt(i); else hideAt(i);
         return;

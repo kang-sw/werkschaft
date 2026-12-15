@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,7 +16,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -162,6 +162,14 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			c.compactNote = compactionRestoreMarker + note
 		} else {
 			c.compactNote = compactionRestoreMarker
+		}
+	} else if pc.RestoreBundle && pc.Origin == migrationCompactionOrigin {
+		fallback := strings.TrimSpace(c.compactionFallbackRestoreNote())
+		note := strings.TrimSpace(strings.TrimPrefix(pc.Note, compactionRestoreMarker))
+		if note != "" {
+			c.compactNote = fallback + "\n\n" + note
+		} else {
+			c.compactNote = fallback
 		}
 	} else {
 		c.compactNote = pc.Note
@@ -323,6 +331,8 @@ type compactRequest struct {
 	target              *harnessTarget
 	slotOverrideRev     uint64
 	targetSlotID        string
+	admittedSlot        slotAdmission
+	restartProbe        *pendingRestartProbe
 	// hint is the caller's raw compactor hint, carried whole (no length cap).
 	// Every prompt and checkpoint section rendering it scrubs and escapes it;
 	// it is never part of the flattened delta's byte-mass share.
@@ -409,127 +419,172 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 
 func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *wscompact.LeadDraft, forceRotate bool, hint string) CompactResult {
 	target = strings.TrimSpace(target)
-	var own, dest *conv
 	if target != "" {
 		// A parked target is rehydrated first: only open sessions compact.
 		for _, rec := range r.parkedRecords() {
 			if rec.WSKey == target || AgentAddress(rec.ReplyID) == target {
-				r.unpark(rec.ReplyID)
+				c := r.unpark(rec.ReplyID)
+				r.atParkBoundary("compactUnpark", c)
 			}
 		}
 	}
-	r.mu.Lock()
-	convs := make([]*conv, 0, len(r.convs))
-	for _, c := range r.convs {
-		convs = append(convs, c)
-	}
-	r.mu.Unlock()
-	for _, c := range convs {
-		rec := c.record()
-		if rec.WSKey == callerKey {
-			own = c
+	knownOwnID := ""
+	for retries := 0; ; retries++ {
+		var own, dest *conv
+		r.mu.Lock()
+		convs := make([]*conv, 0, len(r.convs))
+		for _, c := range r.convs {
+			convs = append(convs, c)
 		}
-		if rec.WSKey == target || AgentAddress(rec.ReplyID) == target {
-			dest = c
+		// Capture parked identities with the resident snapshot so a concurrent
+		// unpark cannot make the target disappear between two lookups.
+		parkedTargetID, parkedOwnID := "", ""
+		for id := range r.parked {
+			rec, ok := r.closed[id]
+			if !ok {
+				continue
+			}
+			if target != "" && (rec.WSKey == target || AgentAddress(id) == target) {
+				parkedTargetID = id
+			}
+			if id == knownOwnID || target != "" && rec.WSKey == callerKey && (target == callerKey || AgentAddress(id) == target) {
+				parkedOwnID = id
+			}
 		}
-	}
-	if own == nil {
-		return CompactResult{"unsupported", "the caller is not a hosted session"}
-	}
-	if target == "" || target == callerKey {
-		dest = own
-	}
-	if dest == nil {
-		return CompactResult{"error", "target is not an open hosted session"}
-	}
-	if dest != own && !r.compactDescendant(own.record(), dest.record()) {
-		return CompactResult{"error", "target is not this session's descendant"}
-	}
-	if strings.TrimSpace(hint) == "" {
-		hint = ""
-	} else if dest != own {
-		// Accept-time caller scrub (2882): before the hint is attached,
-		// appended or persisted, mask the hidden-target caller's key. A
-		// restart or a multi-caller append renders without knowing who sent
-		// it; render time still scrubs the compacted session's own key.
-		hint = wscompact.Scrub(hint, callerKey)
-	}
-	again := dest == own
-	if resume != nil {
-		again = *resume
-	}
-	out := CompactResult{"error", "session closed"}
-	dest.do(func() {
-		wsWorker := dest.wsManagedWorkerCompaction()
-		if why := dest.compactUnsupported(); why != "" && !wsWorker {
-			out = CompactResult{"unsupported", why}
-			return
+		r.mu.Unlock()
+		for _, c := range convs {
+			rec := c.record()
+			if rec.WSKey == callerKey {
+				own = c
+				knownOwnID = c.id
+			}
+			if rec.WSKey == target || AgentAddress(rec.ReplyID) == target {
+				dest = c
+			}
 		}
-		if lead != nil {
-			if dest != own || !(dest.rec.Lead || dest.workerAcceptsCompactionSummary()) {
-				out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
+		if own == nil && parkedOwnID != "" {
+			if r.retryUnpark(parkedOwnID, retries) != nil {
+				continue
+			}
+		}
+		if dest == nil && parkedTargetID != "" {
+			if r.retryUnpark(parkedTargetID, retries) != nil {
+				continue
+			}
+		}
+		if own == nil {
+			return CompactResult{"unsupported", "the caller is not a hosted session"}
+		}
+		if target == "" || target == callerKey {
+			dest = own
+		}
+		if dest == nil {
+			return CompactResult{"error", "target is not an open hosted session"}
+		}
+		if dest != own && !r.compactDescendant(own.record(), dest.record()) {
+			return CompactResult{"error", "target is not this session's descendant"}
+		}
+		if strings.TrimSpace(hint) == "" {
+			hint = ""
+		} else if dest != own {
+			// Accept-time caller scrub (2882): before the hint is attached,
+			// appended or persisted, mask the hidden-target caller's key. A
+			// restart or a multi-caller append renders without knowing who sent
+			// it; render time still scrubs the compacted session's own key.
+			hint = wscompact.Scrub(hint, callerKey)
+		}
+		again := dest == own
+		if resume != nil {
+			again = *resume
+		}
+		out := CompactResult{"error", "session closed"}
+		if dest.isParkedOut() {
+			if r.retryUnpark(dest.id, retries) != nil {
+				continue
+			}
+			return out
+		}
+		r.atParkBoundary("compact", dest)
+		ran := dest.do(func() {
+			if dest.quitting {
 				return
 			}
-		}
-		// An active compaction answers before the holder check: a retire-first
-		// rotation has no holder while its summarizer runs.
-		if dest.compactPending != nil || dest.compacting || dest.compactCommand {
-			out = CompactResult{"queued", "compaction already pending" + dest.coalesceCompactHint(hint) + dest.compactQueuedGuidance(dest == own)}
-			return
-		}
-		if dest.proc == nil {
-			out = CompactResult{"error", "compaction requires a running harness"}
-			return
-		}
-		if dest == own {
-			if why := dest.compactionBudgetError(); why != "" {
-				out = CompactResult{"error", why}
+			wsWorker := dest.wsManagedWorkerCompaction()
+			if why := dest.compactUnsupported(); why != "" && !wsWorker {
+				out = CompactResult{"unsupported", why}
 				return
 			}
-		} else {
-			// An explicit parent recovery starts a new external budget and
-			// lifts a worker's cap-abort fence.
-			dest.compactTurnRotations = 0
-			dest.compactCapAborted = nil
-			dest.resetHardOverflow()
-		}
-		req := &compactRequest{
-			selfQueued:  dest == own && dest.turn,
-			resume:      again,
-			internal:    dest.compactInternalTurn,
-			crossing:    dest.aboveCompactHard(),
-			forceRotate: forceRotate,
-			rotate:      forceRotate,
-			triggerPath: "manual",
-			lead:        lead,
-			hint:        hint,
-		}
-		hintNote := ""
-		if hint != "" && !dest.compactHintReaches(req) {
-			// Native harness /compact takes no hint (2881): drop it and say so.
-			req.hint, hintNote = "", compactHintNotAppliedNative
-		}
-		dest.compactPending, dest.compactCutResume = req, false
-		dest.armCompactBoundary(req.selfQueued)
-		dest.publishCompaction(false)
-		usesRotation := forceRotate || dest.wsManagedCompaction()
-		if usesRotation {
-			out = CompactResult{"queued", "ws-managed compaction queued" + hintNote + dest.compactQueuedGuidance(dest == own)}
-		} else {
-			out = CompactResult{"queued", "native compaction waits for the idle boundary" + hintNote + dest.compactQueuedGuidance(dest == own)}
-		}
-		dest.kick()
-		if req.err != nil {
-			out = CompactResult{"error", req.err.Error()}
-		} else if dest.compactPending == req && !dest.r.durableProcess(dest.rec.Backend) {
-			if dest.rec.Lead {
-				dest.persistLeadQueuedCompaction(req)
-			} else if req.resume {
-				dest.persistWorkerPendingCompaction(compactStageQueued, dest.seq)
+			if lead != nil {
+				if dest != own || !(dest.rec.Lead || dest.workerAcceptsCompactionSummary()) {
+					out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
+					return
+				}
 			}
+			// An active compaction answers before the holder check: a retire-first
+			// rotation has no holder while its summarizer runs.
+			if dest.compactPending != nil || dest.compacting || dest.compactCommand {
+				out = CompactResult{"queued", "compaction already pending" + dest.coalesceCompactHint(hint) + dest.compactQueuedGuidance(dest == own)}
+				return
+			}
+			if dest.proc == nil {
+				out = CompactResult{"error", "compaction requires a running harness"}
+				return
+			}
+			if dest == own {
+				if why := dest.compactionBudgetError(); why != "" {
+					out = CompactResult{"error", why}
+					return
+				}
+			} else {
+				// An explicit parent recovery starts a new external budget and
+				// lifts a worker's cap-abort fence.
+				dest.compactTurnRotations = 0
+				dest.mu.Lock()
+				dest.compactCapAborted = nil
+				dest.mu.Unlock()
+				dest.resetHardOverflow()
+			}
+			req := &compactRequest{
+				selfQueued:  dest == own && dest.turn,
+				resume:      again,
+				internal:    dest.compactInternalTurn,
+				crossing:    dest.aboveCompactHard(),
+				forceRotate: forceRotate,
+				rotate:      forceRotate,
+				triggerPath: "manual",
+				lead:        lead,
+				hint:        hint,
+			}
+			hintNote := ""
+			if hint != "" && !dest.compactHintReaches(req) {
+				// Native harness /compact takes no hint (2881): drop it and say so.
+				req.hint, hintNote = "", compactHintNotAppliedNative
+			}
+			dest.compactPending, dest.compactCutResume = req, false
+			dest.armCompactBoundary(req.selfQueued)
+			dest.publishCompaction(false)
+			usesRotation := forceRotate || dest.wsManagedCompaction()
+			if usesRotation {
+				out = CompactResult{"queued", "ws-managed compaction queued" + hintNote + dest.compactQueuedGuidance(dest == own)}
+			} else {
+				out = CompactResult{"queued", "native compaction waits for the idle boundary" + hintNote + dest.compactQueuedGuidance(dest == own)}
+			}
+			dest.kick()
+			if req.err != nil {
+				out = CompactResult{"error", req.err.Error()}
+			} else if dest.compactPending == req && !dest.r.durableProcess(dest.rec.Backend) {
+				if dest.rec.Lead {
+					dest.persistLeadQueuedCompaction(req)
+				} else if req.resume {
+					dest.persistWorkerPendingCompaction(compactStageQueued, dest.seq)
+				}
+			}
+		})
+		if !ran && dest.isParkedOut() && r.retryUnpark(dest.id, retries) != nil {
+			continue
 		}
-	})
-	return out
+		return out
+	}
 }
 
 // Not-applied hint notes (2872)/(2881). They extend an existing "queued"
@@ -1122,14 +1177,23 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 // compactIdle precedes inbox reads. Crossing and request-only flags stay in
 // memory; queued/retired/completed handoffs mirror PendingCompaction until dispatched or dropped.
 func (c *conv) compactIdle() bool {
+	if c.pendingSettlement != nil {
+		return true
+	}
+	// Ordinary kick probes do not change pending work. Retain refreshes on
+	// compaction failures and completions that never start a turn.
+	refresh := c.summaryPending != nil || c.compacting || c.compactCommand || c.accountSlotBoundaryPending || c.compactPending != nil || c.compactResume || c.compactUsageFresh
 	defer func() {
+		c.publishCompaction(false)
+		if refresh && c.refreshHolding() {
+			c.watched()
+		}
 		if c.turnDaemonInternal && !c.turn && !c.compacting && !c.compactCommand {
 			c.finishAlarmCompactionBoundary()
 			c.armIdle()
 			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 		}
 	}()
-	defer c.publishCompaction(false)
 	if c.summaryPending != nil || c.compacting || c.compactCommand {
 		return true
 	}
@@ -1176,7 +1240,6 @@ func (c *conv) compactIdle() bool {
 			// Record.CompanionSystemPrompt is already updated for the next start.
 			c.compactPending = nil
 			c.clearQueuedPendingCompaction()
-			c.releaseHeld()
 			return false
 		}
 		if req.promptRefresh && c.r.durableProcess(c.rec.Backend) {
@@ -1220,7 +1283,6 @@ func (c *conv) compactIdle() bool {
 			c.clearDroppedPendingCompaction()
 			c.holdFailedCompaction()
 			c.setStatus(func() { c.lastErr = "compaction requires a running harness" })
-			c.releaseHeld()
 			return false
 		}
 		if c.proc == nil && req.triggerPath == retiredSummaryTriggerPath {
@@ -1238,7 +1300,6 @@ func (c *conv) compactIdle() bool {
 			c.clearQueuedPendingCompaction()
 			c.compactCommand = false
 			c.publishCompaction(false)
-			c.releaseHeld()
 			return false
 		}
 		c.compactPending = nil
@@ -1254,7 +1315,6 @@ func (c *conv) compactIdle() bool {
 					c.setStatus(func() { c.lastErr = "account slot switch: " + err.Error() })
 				}
 				c.clearQueuedPendingCompaction()
-				c.releaseHeld()
 				return false
 			}
 			// Block c.proc reuse even in native compaction mode by routing
@@ -1286,7 +1346,6 @@ func (c *conv) compactIdle() bool {
 				c.holdFailedCompaction()
 				c.clearQueuedPendingCompaction()
 				c.dropReleasedInput("compaction", checkout)
-				c.releaseHeld()
 				return false
 			}
 			if err != nil {
@@ -1297,6 +1356,9 @@ func (c *conv) compactIdle() bool {
 					c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 					c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 				} else {
+					if !errors.Is(err, errRunnerStopping) || !c.quitKeepsRetiredHandoff() {
+						c.abandonStandaloneCut(err.Error())
+					}
 					c.compactResume, c.compactResumeInternal, c.compactOrigin = false, false, ""
 					c.holdFailedCompaction()
 					c.publishCompaction(false)
@@ -1305,7 +1367,6 @@ func (c *conv) compactIdle() bool {
 				if !errors.Is(err, errRunnerStopping) || !c.quitKeepsRetiredHandoff() {
 					c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 				}
-				c.releaseHeld()
 				return false
 			}
 			if rotated {
@@ -1347,7 +1408,6 @@ func (c *conv) compactIdle() bool {
 			c.holdFailedCompaction()
 			c.clearDroppedPendingCompaction()
 			c.dropReleasedInput("compaction", checkout)
-			c.releaseHeld()
 			return false
 		}
 		if err != nil {
@@ -1358,7 +1418,6 @@ func (c *conv) compactIdle() bool {
 			req.err = err
 			c.clearDroppedPendingCompaction()
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
-			c.releaseHeld()
 			return false
 		}
 		if !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume {
@@ -1384,6 +1443,7 @@ postCompact:
 					// and a daemon shutdown leaves it for the next daemon.
 					return true
 				}
+				c.abandonStandaloneCut("resume after compaction: " + err.Error())
 				c.compactResume, c.compactResumeInternal = false, false
 				c.clearPendingCompactionResume()
 				var refused *admissionRefusal
@@ -1404,7 +1464,8 @@ postCompact:
 		if c.r.durableProcess(c.rec.Backend) {
 			return c.compactDurableContinue()
 		}
-		note := c.compactionContinuationNote()
+		mail := slices.Clone(c.record().Mail)
+		note := c.compactionContinuationNote(mail)
 		text := strings.TrimSpace(note) + "\n\nContinue the work that was pending."
 		if !c.rec.Lead {
 			text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
@@ -1413,24 +1474,24 @@ postCompact:
 			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
 		}
 		c.compactResume = false
-		if err := c.sendStandalonePrompt(!c.compactResumeInternal, func() error { return c.proc.Send(text) }); err != nil {
+		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
+			c.abandonStandaloneCut("continuation after compaction: " + err.Error())
 			c.compactResumeInternal = false
 			c.clearPendingCompactionResume()
 			if checkout, ok := releasedInput(err); ok {
 				c.dropReleasedInput("continuation after compaction", checkout)
-				c.releaseHeld()
 				return false
 			}
 			c.setStatus(func() { c.lastErr = err.Error() })
-			c.releaseHeld()
 			return false
 		}
-		c.submittedRemoteMail(c.rec.Mail...)
-		c.update(func(rec *Record) { rec.Mail = nil })
+		c.compactCutResume = false
+		c.submittedRemoteMail(mail...)
+		c.update(func(rec *Record) { consumeCompactionMail(rec, mail) })
+		c.trimHeldSenders()
 		c.clearPendingNote()
-		// Only workers keep compactInternalTurn on continuation to protect the
-		// parent-report contract; leads must stay steerable for user input and incoming mail.
-		c.compactInternalTurn, c.compactResumeInternal = c.compactResumeInternal && !c.rec.Lead, false
+		// Post-compaction continuations open normal steerable turns for both leads and workers.
+		c.compactInternalTurn, c.compactResumeInternal = false, false
 		c.turnDaemonInternal = true
 		if c.rec.PendingCompaction != nil {
 			c.update(func(rec *Record) { rec.PendingCompaction = nil })
@@ -1456,6 +1517,18 @@ postCompact:
 // lead or ws-mode worker: builds the checkpoint, replaces the holder, and
 // records the explicit audit cut before sending any input to the replacement.
 func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool, error) {
+	// Switch Now and pending restarts already checked this exact choice.
+	// Admit any other pinned strict target before starting a rotation.
+	if req.target == nil && req.targetSlotID != "" && req.admittedSlot.id == "" && c.r.strictSlotAdmission(c.rec.Backend) {
+		if req.triggerPath == "account_slot_restart_2b" {
+			return false, errors.New("account slot rotation target: account_slot_not_found")
+		}
+		admitted, err := c.r.admitSlotTarget(c.record(), req.targetSlotID)
+		if err != nil {
+			return false, fmt.Errorf("account slot rotation target: %w", err)
+		}
+		req.admittedSlot = admitted
+	}
 	c.cancelSummaryRotation(errSummarySuperseded)
 	rec := c.record()
 	var (
@@ -1560,24 +1633,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	if usedFallback := in.hasDelta && req.lead == nil && in.summaryPass == 0; usedFallback {
 		dialog = dialogRes.Dialog
 	}
-	var rereads string
-	effectivePaths := summary.Paths
-	if len(summary.Paths) > 0 {
-		counts := wsdashboard.CountWorktreeTextLines(rec.Root, summary.Paths, wscompact.RereadLineScanBytes)
-		paths := summary.Paths
-		if autoFallback {
-			// Index only readable text among auto-extracted tool paths.
-			readable := make([]string, 0, len(paths))
-			for _, p := range paths {
-				if _, ok := counts[p]; ok {
-					readable = append(readable, p)
-				}
-			}
-			paths = readable
-		}
-		effectivePaths = paths
-		rereads = wscompact.FormatRereadIndex(paths, counts, rec.WSKey)
-	}
+	rereads, effectivePaths := formatRotationRereads(rec.Root, rec.WSKey, summary.Paths, autoFallback)
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:                rec.Lead,
 		WorkerRotation:      c.compactTurnRotations + 1,
@@ -1681,7 +1737,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		// Rotation may spend time retiring the holder. Refresh a global
 		// pending choice immediately before consuming it; explicit SwitchNow
 		// keeps its admission cursor and commits that choice only on success.
-		if req.target == nil && req.targetSlotID == "" && req.triggerPath != "account_slot_2b" {
+		if req.target == nil && req.targetSlotID == "" {
 			c.reconcileAdoptedAccountSlot()
 		}
 		fresh := c.record()
@@ -1690,29 +1746,24 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 		fresh.SessionFile = ""
 		pendingSlot := ""
+		var admitted slotAdmission
 		if req.target == nil {
 			if req.targetSlotID != "" {
 				pendingSlot = wscred.NormalizeAccountSlotID(req.targetSlotID)
-			} else if req.triggerPath == "account_slot_2b" {
-				pendingSlot = c.pendingAccountSlot()
+				admitted = req.admittedSlot
 			} else {
-				pendingSlot = c.authenticatedPendingAccountSlot("rotate")
+				admitted = c.admitPendingAccountSlot("rotate")
+				pendingSlot = admitted.id
 			}
 			if pendingSlot != "" {
-				if req.triggerPath != "account_slot_2b" {
-					if err := c.r.slotTargetAuthPreflight(fresh, pendingSlot); err != nil {
-						return fmt.Errorf("account slot rotation target: %w", err)
-					}
+				if err := c.checkRotationSlot(fresh, req, pendingSlot); err != nil {
+					return fmt.Errorf("account slot rotation target: %w", err)
 				}
 				fresh.AccountSlotID = storedAccountSlotID(pendingSlot)
 				clearPendingAccountSlotIfApplied(&fresh, pendingSlot)
 			}
 		}
-		start := c.startLead
-		if !rec.Lead {
-			start = c.startWorker
-		}
-		if err := start(fresh, rp.Definition, false); err != nil {
+		if err := c.startOnSlot(fresh, rp.Definition, admitted); err != nil {
 			if req.target != nil {
 				c.r.revokeToken(rec.ReplyID)
 			}
@@ -1965,7 +2016,9 @@ func (c *conv) sendCompactionNudge() bool {
 	if !c.compactionNudgeReady() {
 		return false
 	}
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 	if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(c.compactNudge.text) }); err != nil {
 		if checkout, ok := releasedInput(err); ok {
 			// A release refused the nudge: nothing was sent, and the
@@ -2001,6 +2054,21 @@ func (c *conv) stopCompactWatchdog() {
 	c.compactC, c.compactStop = nil, nil
 }
 
+// abandonStandaloneCut settles the work held for a self-cut continuation.
+// Durable handoffs retain their separate retry owner.
+func (c *conv) abandonStandaloneCut(reason string) {
+	if !c.compactCutResume || c.rec.Lead || c.r.durableProcess(c.rec.Backend) || c.quitKeepsRetiredHandoff() {
+		return
+	}
+	c.compactCutResume = false
+	if !c.compactResumeInternal && !c.compactInternalTurn && !c.replaying {
+		if reason == "" {
+			reason = "compaction failed"
+		}
+		c.settleOrRetry(TurnFailed, reason, c.turnMark)
+	}
+}
+
 func (c *conv) compactTimedOut() {
 	c.compactC, c.compactStop = nil, nil
 	if !c.compacting && !c.compactCommand {
@@ -2015,7 +2083,9 @@ func (c *conv) compactTimedOut() {
 	teardown()
 	c.changed(false)
 	c.kick()
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 }
 
 func (c *conv) compactEvent(ev wslive.Event) {
@@ -2052,6 +2122,8 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued = true, true, true, true
 		c.compactFailHold = false
 	case wslive.CompactFailed:
+		cut := c.compactCutResume
+		c.abandonStandaloneCut(ev.Text)
 		c.compacting, c.compactResume = false, false
 		c.compactResumeInternal = false
 		// A failed compaction holds restaging until the next turn boundary or genuine input.
@@ -2059,7 +2131,6 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.holdFailedCompaction()
 		c.compactOrigin = ""
 		if pc := c.rec.PendingCompaction; pc != nil {
-			cut := c.compactCutResume
 			c.compactCutResume = false
 			nonDurableQueued := pc.Stage == compactStageQueued && !c.r.durableProcess(c.rec.Backend)
 			clearNonCut := !c.replaying && ((nonDurableQueued && c.compactPending == nil) || (!nonDurableQueued && !c.rec.Lead))
@@ -2164,6 +2235,7 @@ func (c *conv) publishCompaction(completed bool) {
 	c.setStatus(func() {
 		if c.cmpActive != active {
 			c.cmpActive, flipped = active, true
+			c.cmpGeneration++
 		}
 	})
 	if flipped || completed {
@@ -2241,9 +2313,9 @@ func (c *conv) queueRestore(cause RestoreCause) {
 
 // Continuations deliver all held mail, rather than the bounded evidence preview.
 // Callers consume Mail only after send acceptance or durable input commit.
-func (c *conv) compactionContinuationNote() string {
+func (c *conv) compactionContinuationNote(mails []string) string {
 	note := c.renderPendingNote(c.compactNote)
-	if mails := c.record().Mail; len(mails) > 0 {
+	if len(mails) > 0 {
 		held := "<held-mail>\n" + wscompact.EscapeFramingCloseTags(strings.Join(c.mailLegend(mails, nil), "\n\n")) + "\n</held-mail>"
 		note = insertBeforeRestoreClose(note, held)
 	}

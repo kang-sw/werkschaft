@@ -124,6 +124,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 	}
 	d := &a.data
 	d.ScriptFile = add(string(d.Script), "js")
+	d.RecoveryDumpFile = add(a.recoveryDumpScript, "js")
 	d.FrameWhiteboardFile = add(string(d.WhiteboardCSS), "css")
 	d.FrameCSSFile = add(string(d.CSS)+"\n"+string(d.TrackerCSS), "css")
 	d.FrameXtermFile = add(string(d.XtermCSS), "css")

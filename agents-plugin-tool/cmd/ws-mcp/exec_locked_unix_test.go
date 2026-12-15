@@ -27,6 +27,7 @@ type execLockedFixture struct {
 	projection *wslockview.Projector
 	root       string
 	payload    string
+	environ    []string
 }
 
 func newExecLockedFixture(t *testing.T, binary string) *execLockedFixture {
@@ -57,7 +58,7 @@ func newExecLockedFixture(t *testing.T, binary string) *execLockedFixture {
 	}
 	link.hosted.Store(h)
 	h.Start()
-	f := &execLockedFixture{h: h, holders: holders, projection: projection, root: root, payload: payload}
+	f := &execLockedFixture{h: h, holders: holders, projection: projection, root: root, payload: payload, environ: lockTestEnv(t, os.Environ())}
 	t.Cleanup(func() {
 		// Stop joins the holder and its controller before temporary stores go away.
 		for _, info := range holders.List().Holders {
@@ -74,7 +75,7 @@ func newExecLockedFixture(t *testing.T, binary string) *execLockedFixture {
 
 func (f *execLockedFixture) request(mode, sentinel string) execjob.HostedLaunch {
 	return execjob.HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: f.root, Cwd: f.root,
-		Argv: []string{f.payload, "-test.run=^TestLockPayloadFixture$"}, Environ: append(os.Environ(), "LOCK_TEST_MODE="+mode, "LOCK_TEST_SENTINEL="+sentinel),
+		Argv: []string{f.payload, "-test.run=^TestLockPayloadFixture$"}, Environ: append(append([]string(nil), f.environ...), "LOCK_TEST_MODE="+mode, "LOCK_TEST_SENTINEL="+sentinel),
 		StdinOpen: true, Async: true, Lock: &execjob.LockSpec{Lane: "build", ETA: "1m", Notice: "fixture notice"}}
 }
 func (f *execLockedFixture) launch(t *testing.T, req execjob.HostedLaunch) execjob.HostedView {

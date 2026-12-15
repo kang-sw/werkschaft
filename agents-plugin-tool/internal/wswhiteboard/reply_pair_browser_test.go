@@ -15,13 +15,14 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The paired card in Chromium, dark and light: header disclosure, the reply
 // band that stays visible when folded, full-width placement, header tools,
 // lazy body mount on expand, re:#pN chips that scroll and flash without
 // unfolding (loaded, gap, lazy), the inert pending chip, unpaired panels,
-// and #eR arrival on the band. Needs WS_PLAYWRIGHT_MODULE.
+// and #eR arrival on the band. Requires Playwright.
 // WS_REPLY_PAIR_SHOTS=<dir> saves captures for the mockup check.
 func TestReplyPairBrowser(t *testing.T) {
 	if testing.Short() {
@@ -47,9 +48,7 @@ func TestReplyPairBrowser(t *testing.T) {
 		return `<!DOCTYPE html><html><head><style>` + string(assets.CSS) + `</style></head><body>` + string(assets.Sprite) + `<main>` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside>` + fetch + `<script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
 	}
 	eager, lazy := page(false), page(true)
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -213,9 +212,7 @@ func TestReplyPairCrossTopicChipBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

@@ -206,7 +206,7 @@ func TestActiveChildrenSummaryResidentOnly(t *testing.T) {
 	}
 	a, b, c, d := child("a", "lead"), child("b", "a"), child("c", "lead"), child("d", "lead")
 	a.turn = true
-	b.rec.PendingReports = []PendingReport{{}}
+	b.holding = true
 	c.bgTasks = 1
 	d.rec.Queued = []QueuedInput{{Text: "pending"}}
 	// A dormant direct child still connects an active descendant to its lead.
@@ -271,7 +271,7 @@ func TestAlarmLeadHookGatesAndCompactionSuppression(t *testing.T) {
 
 func alarmReceive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case v := <-ch:

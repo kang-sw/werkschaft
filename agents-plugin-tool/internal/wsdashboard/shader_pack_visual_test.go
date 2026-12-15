@@ -13,13 +13,15 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Captures are type-5 artifacts, written only in this opt-in acceptance lane.
 func TestShaderPackVisual(t *testing.T) {
-	if os.Getenv("WS_SHADER_VISUAL_DIR") == "" || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_SHADER_VISUAL_DIR and WS_PLAYWRIGHT_MODULE for pixel acceptance")
+	if os.Getenv("WS_SHADER_VISUAL_DIR") == "" {
+		t.Skip("set WS_SHADER_VISUAL_DIR for pixel acceptance")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)

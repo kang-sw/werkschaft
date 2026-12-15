@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The session telemetry modal inside the shell's session iframe raises the
@@ -18,9 +19,10 @@ import (
 // backdrop close, at 1440, 1920 and narrow 420. Set WS_SESSION_USAGE_SHOTS
 // (absolute dir) to keep the captures.
 func TestShellUsageModalDimBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium shell acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_SESSION_USAGE_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_SESSION_USAGE_SHOTS must be absolute")

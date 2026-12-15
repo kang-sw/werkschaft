@@ -12,6 +12,7 @@ const read = (n) => fs.readFileSync(path.join(assets, n), 'utf8');
 
 function load(file, globals, tail) {
   const ctx = vm.createContext(Object.assign({ TextEncoder, TextDecoder, setTimeout, clearTimeout, CompressionStream, Response, console }, globals));
+  if (file === 'dashboard-frontend-dump.js') vm.runInContext(read('dashboard-frontend-dump-core.js'), ctx, { filename: 'dashboard-frontend-dump-core.js' });
   vm.runInContext(read(file) + (tail || ''), ctx, { filename: file });
   return ctx;
 }
@@ -302,7 +303,7 @@ test('capture script is idempotent', () => {
 });
 
 test('orchestrator: daemon disk save first, blob in browsers and daemon echo in the desktop webview as fallbacks', async () => {
-  const mods = ['dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump.js'];
+  const mods = ['dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump-core.js', 'dashboard-frontend-dump.js'];
   // The blob URL revoke timer is 60s long in production; unref it so the test process can exit.
   const quietTimeout = (f, ms) => { const h = setTimeout(f, ms); if (ms > 1000) h.unref(); return h; };
   const ctx = vm.createContext({ TextEncoder, TextDecoder, setTimeout: quietTimeout, clearTimeout, CompressionStream, Response, console });
@@ -409,6 +410,7 @@ test('orchestrator: daemon disk save first, blob in browsers and daemon echo in 
 
 test('result toast never claims a save it cannot know about', () => {
   const ctx = vm.createContext({ console, wsT: (k, a) => k + (a === undefined ? '' : '|' + a) });
+  vm.runInContext(read('dashboard-frontend-dump-core.js'), ctx, { filename: 'dashboard-frontend-dump-core.js' });
   vm.runInContext(read('dashboard-frontend-dump.js'), ctx, { filename: 'dashboard-frontend-dump.js' });
   vm.runInContext('this.F = fdumpResult;', ctx);
   assert.equal(ctx.F({ via: 'disk', path: '/Users/me/Downloads/a.zip' }), 'js.fdump.savedas|/Users/me/Downloads/a.zip');
@@ -421,7 +423,7 @@ test('result toast never claims a save it cannot know about', () => {
 });
 
 test('new frontend dump assets stay under the 40,960 byte file limit', () => {
-  for (const f of ['dashboard-frontend-capture.js', 'dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump.js', 'dashboard-lifecycle.js', 'dashboard-shell-host.js', 'dashboard-shell-controls.js']) {
+  for (const f of ['dashboard-frontend-capture.js', 'dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump-core.js', 'dashboard-frontend-dump.js', 'dashboard-lifecycle.js', 'dashboard-shell-host.js', 'dashboard-shell-controls.js']) {
     assert.ok(fs.statSync(path.join(assets, f)).size < 40960, f + ' is ' + fs.statSync(path.join(assets, f)).size + ' bytes');
   }
 });

@@ -69,10 +69,9 @@ func TestResolveEphemeralAccountSlot(t *testing.T) {
 	}
 }
 
-// The default retains CLI-managed auth on every OS; named slots still need
-// isolated credentials even when the default home has no credential file.
+// Explicit ephemeral choices require their own credentials without a Keychain.
 func TestClaudeEphemeralDefaultAndNamedAuth(t *testing.T) {
-	t.Parallel()
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
 	home := t.TempDir()
 	registry := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(registry.Close)
@@ -84,18 +83,26 @@ func TestClaudeEphemeralDefaultAndNamedAuth(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".claude", ".credentials.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected absent default credentials: %v", err)
 	}
+	_, err := r.ResolveEphemeralAccountSlot(BackendClaude, "default")
+	requireClaudeSlotError(t, err, "claude_slot_unauthenticated")
+	writeTestClaudeAuth(t, filepath.Join(home, ".claude"), "valid-default")
 	if dir, err := r.ResolveEphemeralAccountSlot(BackendClaude, "default"); err != nil || dir != "" {
-		t.Fatalf("default = %q, %v", dir, err)
+		t.Fatalf("authenticated default = %q, %v", dir, err)
 	}
-	if err := r.slotTargetAuthPreflight(Record{Backend: BackendClaude}, "default"); err != nil {
-		t.Fatalf("default preflight: %v", err)
-	}
-	if _, err := r.ResolveEphemeralAccountSlot(BackendClaude, "claude-abcd"); err == nil || err.Error() != "claude_slot_unauthenticated" {
-		t.Fatalf("named slot without credentials: %v", err)
+	_, err = r.ResolveEphemeralAccountSlot(BackendClaude, "claude-abcd")
+	requireClaudeSlotError(t, err, "claude_slot_unauthenticated")
+	writeExpiredClaudeAuth(t, named)
+	_, err = r.ResolveEphemeralAccountSlot(BackendClaude, "claude-abcd")
+	requireClaudeSlotError(t, err, "claude_slot_unauthenticated")
+	writeTestClaudeAuth(t, named, "valid-named")
+	if dir, err := r.ResolveEphemeralAccountSlot(BackendClaude, "claude-abcd"); err != nil || dir != named {
+		t.Fatalf("authenticated named slot = %q, %v", dir, err)
 	}
 	denied := errors.New("explicit preflight denied")
 	r.opts.SlotAuthPreflight = func(string, string) error { return denied }
-	if _, err := r.ResolveEphemeralAccountSlot(BackendClaude, "default"); !errors.Is(err, denied) {
-		t.Fatalf("default bypassed explicit preflight: %v", err)
+	for _, id := range []string{"default", "claude-abcd"} {
+		if _, err := r.ResolveEphemeralAccountSlot(BackendClaude, id); !errors.Is(err, denied) {
+			t.Fatalf("%s bypassed explicit preflight: %v", id, err)
+		}
 	}
 }

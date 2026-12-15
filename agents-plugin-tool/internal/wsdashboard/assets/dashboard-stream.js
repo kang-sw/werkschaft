@@ -649,6 +649,7 @@
     if (info && info.restarted) {
       try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: info.version || "" })); } catch (x) {}
     }
+    window.WsFrontendLog?.beforeReload?.();
     location.reload();
   }
   async function manualAssetsReload(info) {
@@ -670,6 +671,7 @@
       try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: info.version || "" })); } catch (x) {}
     }
     draftDetached = true;
+    window.WsFrontendLog?.beforeReload?.();
     location.reload();
   }
   function hasRepoSettingsDrafts() {
@@ -796,6 +798,15 @@
     window.wsMarkAssetsSkewed = markAssetsSkewed;
   }
   var mainStream = null, lastCompanionSignature, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
+  var STREAM_RETRY_BASE_MS = 1000, STREAM_RETRY_FACTOR = 2, STREAM_RETRY_CAP_MS = 30000, STREAM_RETRY_JITTER = 0.25;
+  var mainRetryAttempt = 0;
+  function streamReconnectDelay(attempt, rand) {
+    var n = Math.max(0, Math.floor(attempt || 0));
+    var base = Math.min(STREAM_RETRY_CAP_MS, STREAM_RETRY_BASE_MS * Math.pow(STREAM_RETRY_FACTOR, n));
+    var r = typeof rand === "function" ? rand() : Math.random();
+    if (!(r >= 0 && r <= 1)) r = 0.5;
+    return Math.round(base * (1 + (r * 2 - 1) * STREAM_RETRY_JITTER));
+  }
   // Cold loads and long disconnects (> 60s, e.g. sleep/wake) silently
   // re-baseline rail attention so stale arrivals never storm; short reconnects
   // (<= 60s, e.g. daemon swap or delta recovery) preserve seen asks so genuine
@@ -820,7 +831,7 @@
     if (shHidden === mainPaused) return;
     mainPaused = shHidden;
     if (mainPaused) { railNoteDisconnect(); boardReturnEnd(); stopMainStream(); connected(false); trackerLost(); }
-    else { boardReturnShown(); connect(); }
+    else { mainRetryAttempt = 0; boardReturnShown(); connect(); }
   }
   doc.addEventListener("ws-page-visibility", syncMainStream);
   // Local shell bridge heartbeat: opts this local top-level shell tab into the
@@ -886,6 +897,7 @@
     function current() { return epoch === mainEpoch && !shHidden; }
     function retry(fn, delay) {
       if (!current()) return;
+      if (delay === 0) mainRetryAttempt = 0;
       if (mainRetry !== null) clearTimeout(mainRetry);
       mainRetry = setTimeout(function () { mainRetry = null; if (current()) fn(); }, delay);
     }
@@ -948,7 +960,11 @@
         if (daemonBridgeEnabled) doc.dispatchEvent(new CustomEvent("ws-daemon-guide-monitor", { detail: { active: false, monitors: [] } }));
         connected(false);
         trackerLost();
-        retry(connect, 3000);
+        if (current()) {
+          var delay = streamReconnectDelay(mainRetryAttempt);
+          mainRetryAttempt++;
+          retry(connect, delay);
+        }
       },
       events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, resumed: onResumed, "board-topics": onBoardTopics, "board-json-snapshot": function (ev) { onBoardJSON(ev, true); }, "board-json-delta": function (ev) { onBoardJSON(ev, false); }, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, cron: onCron, gone: onGone }
     });
@@ -1080,6 +1096,7 @@
         modeHash = ev.hash;
         liveMode = ev.html === "live";
         syncBadge();
+        mainRetryAttempt = 0;
         return;
       }
       if (ev.name === "board" && typeof boardJsonDowngrade === "function") boardJsonDowngrade();
@@ -1093,6 +1110,7 @@
     }
     function onResumed(ev) {
       if (!current() || assetsSkewed || !ev || !Array.isArray(ev.regions)) return;
+      mainRetryAttempt = 0;
       ev.regions.forEach(function (name) {
         if (resume.indexOf(name) >= 0 && streamBaselines[name]) companionSettled({ name: name });
       });
@@ -1181,6 +1199,7 @@
       if (ev.name === "rail" && !railFlushed && typeof shRailDefer === "function" && shRailDefer(ev, receiveRegion)) return;
       if (railFlushed && !current()) return;
       if (assetsSkewed) return;
+      mainRetryAttempt = 0;
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "receiveRegion") : null;
       try {
       if (ev.name === "board" && companionRelay) {
@@ -1283,7 +1302,7 @@
         if (!current()) return;
         mainProbe = null;
         if (res.status === 404) { banner(wsT("js.banner.gone")); return; }
-        if (res.ok) { connect(); return; }
+        if (res.ok) { mainRetryAttempt = 0; connect(); return; }
         retry(recheckGone, 3000);
       }).catch(function () { if (current()) { mainProbe = null; retry(recheckGone, 3000); } });
     }

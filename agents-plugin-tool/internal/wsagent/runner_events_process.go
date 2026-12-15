@@ -58,7 +58,7 @@ func (c *conv) processExitedWithoutRecovery() {
 			if c.replayTurnError != "" {
 				status = TurnFailed
 			}
-			c.settleTurn(status, c.replayTurnError, c.turnMark)
+			c.settleOrRetry(status, c.replayTurnError, c.turnMark)
 		} else {
 			c.interrupted()
 		}
@@ -80,8 +80,8 @@ func (c *conv) processExitedWithoutRecovery() {
 	})
 	c.processEnded()
 	c.notifyProcessCrash()
-	if !c.closed && !c.quitting {
-		c.releaseHeld()
+	if !c.closed && !c.quitting && c.refreshHolding() {
+		c.watched()
 	}
 	if rejoining {
 		// The process ended while no daemon ran: what waited goes to a new
@@ -167,10 +167,12 @@ func (c *conv) processEnded() {
 	// A process loss after retry exhaustion must publish the same visible
 	// diagnostic as TurnEnd before disarming the watchdog. Earlier losses still
 	// restore the failed attempt's saved reply when no final reply followed.
-	if c.modelWaitFailErr != "" && c.modelWaitRetries >= c.modelWaitMaxRetries {
-		c.publishModelWaitExhaustedDiagnostic()
-	} else {
-		c.restoreModelWaitDiagnostic()
+	if c.pendingSettlement == nil {
+		if c.modelWaitFailErr != "" && c.modelWaitRetries >= c.modelWaitMaxRetries {
+			c.publishModelWaitExhaustedDiagnostic()
+		} else {
+			c.restoreModelWaitDiagnostic()
+		}
 	}
 	c.disarmModelWait()
 	c.stopIdle()
@@ -195,9 +197,9 @@ func (c *conv) processEnded() {
 		// parent ended it), and the daemon's exit leaves it to the next
 		// daemon (interrupted).
 		if !c.closed && !c.quitting && !internal && c.rec.DurableTurn == nil && (c.rec.Parent == nil || c.rec.TurnOpen) {
-			c.settleTurn(TurnFailed, c.lastError(), c.turnMark)
+			c.settleOrRetry(TurnFailed, c.lastError(), c.turnMark)
 		}
-		if internal {
+		if internal && c.pendingSettlement == nil {
 			c.reply = ""
 			c.watched()
 		}
@@ -224,16 +226,12 @@ func (c *conv) processEnded() {
 	})
 	c.clearProcessMCP()
 	c.clearWorkerRejoin()
-	if hadBackgroundTasks || hadBgGrace || c.heldRes != nil {
-		// A child's held background turn settles and its parent's idle
+	holdingChanged := c.refreshHolding()
+	if hadBackgroundTasks || hadBgGrace || (!c.closed && !c.quitting && holdingChanged) {
+		// A child's held background state clears and its parent's idle
 		// timer re-arms once the process exits and clears background work
 		// (including when the process exits during bgResumeGrace).
-		if !c.closed && !c.quitting {
-			c.releaseHeld()
-		}
-		if hadBackgroundTasks || hadBgGrace {
-			c.watched()
-		}
+		c.watched()
 	}
 	c.retry, c.alerted, c.quotaUsageLimitAlerted, c.quotaUsageLimitHandled = nil, false, false, false
 	c.syncHost(true)
@@ -251,7 +249,7 @@ func (c *conv) processEnded() {
 		c.live.endAgents()
 		c.live.writeSnapshot()
 	}
-	if !c.closed && !c.quitting && !hadTurn && !hadBackgroundTasks && !hadBgGrace {
+	if !c.closed && !c.quitting && !hadTurn && !hadBackgroundTasks && !hadBgGrace && !holdingChanged {
 		c.watched()
 	}
 	c.r.notify(c.rec.ReplyID, c.rec.Root)
@@ -386,8 +384,8 @@ func (c *conv) stopProcess(reason string) {
 		return
 	}
 	if c.proc == nil {
-		if !c.closed && !c.quitting {
-			c.releaseHeld()
+		if !c.closed && !c.quitting && c.refreshHolding() {
+			c.watched()
 		}
 		return
 	}
@@ -421,8 +419,8 @@ func (c *conv) stopProcess(reason string) {
 	}
 	c.replaying, c.replayAsked = false, false
 	c.processEnded()
-	if !c.closed && !c.quitting {
-		c.releaseHeld()
+	if !c.closed && !c.quitting && c.refreshHolding() {
+		c.watched()
 	}
 }
 
@@ -436,12 +434,26 @@ func (c *conv) stopProcess(reason string) {
 // restore bundle with its input. The check runs here, after finishLine and
 // persistSeq, where the turn state is the loop's own.
 func (c *conv) letGo() {
+	// Removal publishes its obligation under this same lock before notifying
+	// the loop. Shutdown must consume it even if that notification is delayed.
+	c.mu.Lock()
 	c.quitting = true
+	deleted := c.deletionReleased.Load()
+	target := c.releasedCheckout
+	c.mu.Unlock()
+	if deleted {
+		c.closeDeletedWorktree(target)
+		// A successful close is already durable; an exhausted batch must stay
+		// fenced without retrying or flushing the still-open in-memory record.
+		return
+	}
 	// Held child mail stays in the mailbox for the next daemon.
 	c.stopMailDebounce()
-	c.drainCompaction()
-	c.finishLine()
-	c.persistSeq()
+	if c.pendingSettlement == nil {
+		c.drainCompaction()
+		c.finishLine()
+		c.persistSeq()
+	}
 	if hp, ok := c.proc.(holderProcess); ok {
 		if _, _, held := hp.HolderInfo(); held && !c.r.opts.detachFinishedAtShutdown && c.finishedIdleChild() && c.sleepAtShutdown(hp) {
 			c.flushRecord()
@@ -460,7 +472,7 @@ func (c *conv) letGo() {
 // process merely waits for its idle stop: no turn or wrap hold, replay,
 // background task, compaction or its continuation, quota continuation,
 // model-wait backoff, approval, live exec job, awake child, held retirement,
-// and no input, mail, report, held turn or inbox message waiting for it. Such
+// and no input, mail, report, or inbox message waiting for it. Such
 // a process is put to sleep across a daemon restart rather than kept alive
 // or restarted. It runs in the loop.
 func (c *conv) finishedIdleChild() bool {
@@ -476,7 +488,7 @@ func (c *conv) finishedIdleChild() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
-	if rec.TurnOpen || rec.HeldTurn != nil || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
+	if rec.TurnOpen || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
 		return false
 	}
 	// keepsAwakeLocked without its background count: idleNow above already
@@ -540,7 +552,7 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 // events are already on their way; a stream that stalls is not waited for.
 func (c *conv) finishLine() {
 	wait := time.After(time.Second)
-	for c.lineOpen != 0 && c.events != nil {
+	for c.lineOpen != 0 && c.events != nil && c.pendingSettlement == nil {
 		select {
 		case ev, ok := <-c.events:
 			if !ok {
@@ -556,7 +568,7 @@ func (c *conv) finishLine() {
 // idleNow reports whether the idle timer may stop the process. Read child
 // state here too: a spawn notification may still be queued when the timer fires.
 func (c *conv) idleNow() bool {
-	if c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() {
+	if c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() {
 		return false
 	}
 	kind := ParentConversation
@@ -608,7 +620,9 @@ func (c *conv) checkInterrupt() {
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
 		c.finishAlarmCompactionBoundary()
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 		c.publishCompaction(false)
 		if !c.turn && !c.compacting {
 			c.armIdle()

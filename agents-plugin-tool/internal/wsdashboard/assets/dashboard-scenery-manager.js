@@ -66,9 +66,12 @@
     var slots = new Map(), sequence = 0, selected = null, modulePromise = null, mountedPromise = null, handle = null;
     var portal = null, surface = null, bg = null, wrap = null, localParent = null, mountOptions = {};
     var active = true, swapping = false, yielded = false, ready = false, lost = false, failed = false, dead = false;
-    var pendingFocus = null;
+    var pendingFocus = null, pendingRecenter = false;
+    var sentHandle = null, sentActive, sentPresentation = null;
+    var reducedQuery = W && W.matchMedia ? W.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    var reduced = !!(reducedQuery && reducedQuery.matches), stopReduced = null;
     var mountedGroundId = "meadow", feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
-    var packGeneration = 0, packKey, appliedPack = null, overlay = null, overlayHost = null;
+    var packGeneration = 0, packKey, appliedPack = null, explicitNull = false, overlay = null, overlayHost = null;
     function keyOf(entry) { return entry ? entry.id + ":" + entry.layer + ":" + entry.rev : null; }
     // Pack status overlay: a sibling of the aria-hidden background, never inside it.
     function ensureOverlay() {
@@ -103,7 +106,11 @@
       if (!feed) return;
       ensureOverlay();
       if (!packUnsubscribe) packUnsubscribe = handle.onShaderPackEvent(function (event) {
-        if (event.type === "committed" || event.type === "error" || event.type === "quarantine") appliedPack = keyOf(handle.getStats().pack);
+        if (event.type === "reload-no-source") {
+          appliedPack = null;
+        } else if (event.type === "committed" || event.type === "error" || event.type === "quarantine") {
+          appliedPack = explicitNull ? null : keyOf(handle.getStats().pack);
+        }
         if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
         if (!appliedPack) releaseApplied();
         if (overlay) overlay.event(event);
@@ -112,8 +119,8 @@
         if (event.type === "catalog" || event.type === "revision" && event.event.id === mountedGroundId) syncPacks();
         else if (event.type === "error" && overlay) overlay.event(event);
       });
-      if (appliedPack && !releasePack) releasePack = feed.acquire();
       var entry = feed.resolve("gallery", mountedGroundId);
+      if (appliedPack && !releasePack && entry !== null) releasePack = feed.acquire();
       if (entry === undefined) return;
       if (overlay) overlay.track(entry);
       var key = keyOf(entry);
@@ -122,6 +129,7 @@
       var ticket = ++packGeneration, mounted = handle;
       function current() { return !dead && handle === mounted && ticket === packGeneration; }
       if (!entry) {
+        explicitNull = true;
         appliedPack = null; releaseApplied();
         void mounted.setShaderPack(null);
       } else if (key !== appliedPack) {
@@ -129,6 +137,8 @@
         Promise.resolve(feed.load(Object.assign({}, entry))).then(function (source) {
           if (!current()) return;
           if (overlay) overlay.source(source);
+          // Explicit null survives suspension and catalog reappearance until a current source reaches setShaderPack.
+          explicitNull = false;
           return mounted.setShaderPack(source);
         }).then(function (outcome) {
           if (!current() || !outcome || !outcome.ok) return;
@@ -210,10 +220,11 @@
       bg = element("div", "gl-scenery-bg"); bg.setAttribute("aria-hidden", "true");
       var canvas = element("canvas", "gl-scenery-canvas"); canvas.setAttribute("aria-hidden", "true"); bg.appendChild(canvas);
       // Restore engagement before the host starts rebuilding its retained context.
-      canvas.addEventListener("webglcontextrestored", function () {
+      // Captured on bg: survives a fallback canvas swap and hears the worker proxy's event.
+      bg.addEventListener("webglcontextrestored", function () {
         if (dead || !handle) return;
         lost = false; ready = false; sync();
-      });
+      }, true);
       if (shellPortal) {
         portal = element("div", "gal-plus"); portal.id = "ws-scenery-portal"; portal.hidden = true;
         portal.setAttribute("data-scenery", ""); portal.setAttribute("data-active", "");
@@ -248,9 +259,10 @@
     }
     function fail(reason) {
       failed = true; ready = false; lost = false; generation++; finishSpan();
-      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null;
+      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; explicitNull = false;
       slots.forEach(function (s) {s.on = false;}); selected = null;
       if (handle) handle.dispose(); handle = null; mountedPromise = null; modulePromise = null;
+      pendingRecenter = false; resetSent();
       sync(); removeSurface(); notify();
       slots.forEach(function (s) { if (s.fallback) s.fallback(reason); });
     }
@@ -271,7 +283,9 @@
           makeBackground();
           var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher", reason:options.reason || "launcher", contextCount:contextCreations + 1});
           mountCount++; contextCreations++;
-          var mounted = mod.mount({host:bg, t:options.t, reduced:!!(W && W.matchMedia && W.matchMedia("(prefers-reduced-motion: reduce)").matches),
+          if (reducedQuery) reduced = !!reducedQuery.matches;
+          else if (W && W.matchMedia) reduced = !!W.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          var mounted = mod.mount({host:bg, t:options.t, reduced:reduced,
             groundId:options.groundId || "meadow",
             externalPresentation:true, asyncInit:true,
             onInitStage:function (stage, ms) {
@@ -327,15 +341,38 @@
       surface._formOpen = !!openForm; pendingFocus = null;
     }
 
+    function resetSent() { sentHandle = null; sentActive = undefined; sentPresentation = null; }
+    function sendActive(value) {
+      value = !!value;
+      if (!handle) return;
+      if (sentHandle !== handle) { sentHandle = handle; sentActive = undefined; sentPresentation = null; }
+      if (sentActive === value) return;
+      sentActive = value;
+      handle.setActive(value);
+    }
+    function sendPresentation(want) {
+      if (!handle || !selected || !handle.setPresentation) return;
+      if (sentHandle !== handle) { sentHandle = handle; sentActive = undefined; sentPresentation = null; }
+      if (!want && sentPresentation && !sentPresentation.visible) return;
+      var next = {
+        visible: want, width: selected.rect.width, height: selected.rect.height,
+        theme: selected.theme, dragging: !!(selected.dragging || selected.dropOver), paused: !want
+      };
+      if (sentPresentation && sentPresentation.visible === next.visible && sentPresentation.width === next.width &&
+          sentPresentation.height === next.height && sentPresentation.theme === next.theme &&
+          sentPresentation.dragging === next.dragging && sentPresentation.paused === next.paused) return;
+      sentPresentation = next;
+      handle.setPresentation(next);
+    }
     function sync() {
       var want = engaged(), live = want && ready;
       if (want && !handle && !mountedPromise) ensureMounted(selected.options || {});
       if (handle) {
-        if (!want) handle.setActive(false);
-        if (selected && handle.setPresentation) handle.setPresentation({visible:want, width:selected.rect.width, height:selected.rect.height,
-          theme:selected.theme, dragging:!!(selected.dragging || selected.dropOver), paused:!want});
-        if (want) handle.setActive(true);
+        if (!want) sendActive(false);
+        sendPresentation(want);
+        if (want) sendActive(true);
       }
+      syncPointer();
       syncPacks();
       placeOverlay(live);
       if (shellPortal) { mirror(); if (portal) portal.hidden = !live; }
@@ -355,7 +392,7 @@
       slots.forEach(function (s) { if (s.visible && s.on && (!selected || s.order > selected.order)) selected = s; });
       if ((selected && selected.slotId) !== (previous && previous.slotId) || (selected && selected.rid) !== (previous && previous.rid)) {
         lastNotice = "";
-        if (handle) handle.setActive(false);
+        if (handle) sendActive(false);
         if (selected && handle && handle.applyWeatherState) handle.applyWeatherState(selected.weather || null);
       }
       if (selected) ensureMounted(selected.options || {});
@@ -377,34 +414,68 @@
       s.weather = payload;
       if (s === selected && handle) { handle.applyWeatherState(payload); notify(); }
     }
-    function setPointer(nx, ny) { if (handle && handle.setPointer) handle.setPointer(nx, ny); }
+    function acceptsPointer() { return engaged() && !reduced && !selected.dragging && !selected.dropOver; }
+    function syncPointer() {
+      if (!handle || !pendingRecenter || !acceptsPointer()) return;
+      pendingRecenter = false;
+      if (handle.setPointer) handle.setPointer(null, null);
+    }
+    function setPointer(nx, ny) {
+      if (dead) return;
+      if (!acceptsPointer()) {
+        if (handle && (nx === null || ny === null)) pendingRecenter = true;
+        return;
+      }
+      pendingRecenter = false;
+      if (handle && handle.setPointer) handle.setPointer(nx, ny);
+    }
     function pointer(e) {
-      if (!selected || !selected.rect) return;
+      if (!acceptsPointer() || !selected.rect) return;
       var r = selected.rect;
-      if (e.clientX < r.left || e.clientX > r.left+r.width || e.clientY < r.top || e.clientY > r.top+r.height) setPointer(null, null);
+      if (r.width <= 0 || r.height <= 0 || e.clientX < r.left || e.clientX > r.left+r.width || e.clientY < r.top || e.clientY > r.top+r.height) setPointer(null, null);
       else setPointer((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2);
     }
     function setDrag(value, slotId, rid) {
       var s = slots.get((rid || "") + ":" + slotId);
-      if (s) {s.dragging = !!value; sync();}
+      if (!s) return;
+      var next = !!value;
+      if (s.dragging === next) return;
+      s.dragging = next; sync();
     }
     function finishDrag() {if (selected) setDrag(false,selected.slotId,selected.rid);}
     function resetPointer() { setPointer(null, null); }
     function visibility() { sync(); }
+    function onMotion(e) {
+      var next = e && typeof e.matches === "boolean" ? e.matches : !!(reducedQuery && reducedQuery.matches);
+      if (next === reduced) return;
+      reduced = next;
+      syncPointer();
+    }
     function dispose() {
       if (dead) return; dead = true; generation++; ready = false; finishSpan();
-      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null;
+      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; explicitNull = false;
       if (handle) handle.dispose(); handle = null; mountedPromise = modulePromise = null;
+      pendingRecenter = false; resetSent();
       slots.clear(); removeSurface();
       selected = null;
+      if (stopReduced) { stopReduced(); stopReduced = null; }
       if (W && W.removeEventListener) { W.removeEventListener("pagehide", dispose); W.removeEventListener("blur", resetPointer); }
-      if (D.removeEventListener) { D.removeEventListener("visibilitychange", visibility); D.removeEventListener("pointermove", pointer); D.removeEventListener("pointerleave", resetPointer); D.removeEventListener("dragend", finishDrag); D.removeEventListener("drop", finishDrag); }
+      if (D.removeEventListener) { D.removeEventListener("visibilitychange", visibility); D.removeEventListener("ws-page-visibility", visibility); D.removeEventListener("pointermove", pointer); D.removeEventListener("pointerleave", resetPointer); D.removeEventListener("dragend", finishDrag); D.removeEventListener("drop", finishDrag); }
+    }
+    if (reducedQuery) {
+      if (typeof reducedQuery.addEventListener === "function") {
+        reducedQuery.addEventListener("change", onMotion);
+        stopReduced = function () { reducedQuery.removeEventListener("change", onMotion); };
+      } else if (typeof reducedQuery.addListener === "function") {
+        reducedQuery.addListener(onMotion);
+        stopReduced = function () { reducedQuery.removeListener(onMotion); };
+      }
     }
     if (W && W.addEventListener) { W.addEventListener("pagehide", dispose); W.addEventListener("blur", resetPointer); }
-    if (D.addEventListener) { D.addEventListener("visibilitychange", visibility); D.addEventListener("pointermove", pointer); D.addEventListener("pointerleave", resetPointer); D.addEventListener("dragend", finishDrag); D.addEventListener("drop", finishDrag); }
-    return {ensureMounted:ensureMounted, setPresentation:setPresentation, setActive:function (v) {active = !!v; sync();},
+    if (D.addEventListener) { D.addEventListener("visibilitychange", visibility); D.addEventListener("ws-page-visibility", visibility); D.addEventListener("pointermove", pointer); D.addEventListener("pointerleave", resetPointer); D.addEventListener("dragend", finishDrag); D.addEventListener("drop", finishDrag); }
+    return {ensureMounted:ensureMounted, setPresentation:setPresentation, setActive:function (v) { v = !!v; if (v === active) return; active = v; sync(); },
       setWeatherState:setWeatherState, setPointer:setPointer, setDrag:setDrag, reseed:function () {if (handle) {handle.reseed(); notify();}},
-      beginSwap:beginSwap, unregister:unregister, setOverlayYield:function (v) {yielded = !!v; sync();},
+      beginSwap:beginSwap, unregister:unregister, setOverlayYield:function (v) { v = !!v; if (v === yielded) return; yielded = v; sync(); },
       dispose:dispose, getDiagnostics:diagnostics, diagnostics:diagnostics};
   }
   var W = typeof window !== "undefined" ? window : null, D = typeof document !== "undefined" ? document : null;

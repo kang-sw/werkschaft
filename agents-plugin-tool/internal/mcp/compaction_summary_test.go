@@ -26,7 +26,7 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Role != wsagent.CompactionSummaryRole || st.Size != "medium" || strings.HasPrefix(st.SystemPrompt, "---") {
+		if st.Role != wsagent.CompactionSummaryRole || st.Size != "small" || strings.HasPrefix(st.SystemPrompt, "---") {
 			t.Fatalf("stage = %+v", st)
 		}
 		if !strings.Contains(st.SystemPrompt, "Write the summary in English regardless of the transcript language.") {
@@ -79,13 +79,13 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 			}
 		}
 		graph := wsconfig.NewTierGraph([]wsconfig.TierRole{role}, wsconfig.TierRouting{}, nil, []string{"codex"})
-		route, err := graph.Resolve("compaction-summary:medium", "codex")
-		if err != nil || route.Size != "medium" || route.Harness != "codex" {
+		route, err := graph.Resolve("compaction-summary:small", "codex")
+		if err != nil || route.Size != "small" || route.Harness != "codex" {
 			t.Fatalf("default route = %+v %v", route, err)
 		}
 		graph = wsconfig.NewTierGraph([]wsconfig.TierRole{role}, wsconfig.TierRouting{Nodes: map[string]map[string]string{"compaction-summary": {"*": "codex.small"}}}, nil, []string{"codex"})
-		route, err = graph.Resolve("compaction-summary:medium", "codex")
-		if err != nil || route.Size != "small" {
+		route, err = graph.Resolve("compaction-summary:small", "codex")
+		if err != nil || route.Size != "small" || route.CallerFallthrough {
 			t.Fatalf("override route = %+v %v", route, err)
 		}
 	}

@@ -109,6 +109,7 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 	if err := c.ackInboxClaims(); err != nil {
 		return false, fmt.Errorf("%w: acknowledge input: %w", errDurableClose, err)
 	}
+	send := c.prepareAbnormalExit("closed")
 	now := c.r.opts.Now()
 	selection := c.r.permissionSlot(c.rec.ReplyID, c.dir)
 	selection.admission.Lock()
@@ -123,7 +124,6 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 			rec.DurableClosedTurnID = rec.DurableTurn.ID
 		}
 		rec.TurnOpen, rec.DurableTurn, rec.DurableSteers = false, nil, nil
-		rec.HeldTurn, rec.DurableHeldReportID = nil, ""
 		rec.Queued, rec.Mail, rec.Reports, rec.DurableInboxClaims = nil, nil, nil, nil
 		rec.QuotaContinuation = nil
 		rec.Capability = ""
@@ -141,6 +141,9 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 	if err := wsinbox.DiscardClaims(c.inbox); err != nil {
 		// Reopen retries before the closed record can admit input again.
 		fmt.Fprintf(c.r.opts.Log, "agent %s: discard closed inbox claims: %v\n", c.rec.ReplyID, err)
+	}
+	if send != nil {
+		send()
 	}
 	c.finishClose()
 	return true, nil

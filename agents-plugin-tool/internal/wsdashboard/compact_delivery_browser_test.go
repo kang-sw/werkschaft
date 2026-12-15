@@ -14,12 +14,14 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCompactDeliveryBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for compact delivery acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if _, err := generatedAsset("textfile-classic.mjs"); err != nil {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
 			t.Fatalf("missing generated frontend assets (%v); run `node frontend/build.mjs --install` first", err)

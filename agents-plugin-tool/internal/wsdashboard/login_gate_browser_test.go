@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // File-backed native clipboard/clock seams let Chromium exercise the real auth
@@ -39,14 +40,7 @@ func TestLoginGateBrowser(t *testing.T) {
 	}
 
 	// Resolve the module and browser cache before HOME becomes disposable.
-	module := os.Getenv("WS_PLAYWRIGHT_MODULE")
-	if module == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
-	module, err := filepath.Abs(module)
-	if err != nil {
-		t.Fatal(err)
-	}
+	module := wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

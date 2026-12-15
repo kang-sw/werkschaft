@@ -540,3 +540,74 @@ test('focusedContents selects only a live shown focused browser view', () => {
   assert.equal(t.cards.focusedContents(), null);
   t.cards.closeAll();
 });
+
+test('hung cards report once, recover responsiveness, and stop publishing state on renderer loss', () => {
+  const incidents = [], input = [];
+  const t = setup({
+    onRendererIncident: (contents, details) => incidents.push({ contents, details }),
+    onCameraInput: (...args) => input.push(args),
+  });
+  t.open('one');
+  const { webContents: wc, ops } = t.views[0];
+  wc.isFocused = () => true;
+  wc.id = 42;
+  ops.length = 0;
+  t.take();
+  wc.emit('unresponsive');
+  wc.emit('unresponsive');
+  wc.emit('responsive');
+  assert.deepEqual(t.take(), [], 'a hang is not a crash');
+  assert.equal(t.cards.focusedContents(), wc);
+  wc.emit('render-process-gone', {}, { reason: 'oom', exitCode: 137 });
+  assert.equal(t.cards.focusedContents(), null);
+  assert.deepEqual(t.take(), [{ id: 'one', event: 'error', code: 'renderer-crashed' }]);
+  for (const event of ['render-process-gone', 'unresponsive', 'responsive', 'did-navigate', 'did-navigate-in-page',
+    'did-start-loading', 'did-stop-loading', 'did-fail-load', 'page-title-updated', 'before-input-event']) {
+    wc.emit(event, {}, 'stale');
+  }
+  assert.equal(wc.openHandler({ url: 'https://example.org/' }).action, 'deny');
+  for (const op of ['goBack', 'goForward']) t.run(op, { id: 'one' });
+  assert.deepEqual([t.take(), ops, input], [[], [], []]);
+  const logged = t.logs.map(line => JSON.parse(line));
+  assert.deepEqual(logged.map(row => row.event), ['unresponsive', 'responsive', 'render-process-gone']);
+  assert.deepEqual(logged[2], {
+    event: 'render-process-gone', view: 'webcard', processType: 'renderer', id: 42, cardId: 'one', reason: 'oom', exitCode: 137,
+  });
+  assert.deepEqual(incidents.map(x => x.details), [logged[0], logged[2]]);
+  assert.ok(incidents.every(x => x.contents === wc));
+  t.run('reload', { id: 'one' });
+  assert.deepEqual(ops, [['reload']]);
+  wc.emit('did-stop-loading');
+  assert.equal(t.take().at(-1).loading, false);
+  assert.equal(t.cards.focusedContents(), wc);
+});
+
+test('a crashed card can be navigated or reloaded explicitly and an idle predecessor cannot affect its replacement', () => {
+  const incidents = [];
+  const t = setup({ onRendererIncident: contents => incidents.push(contents) });
+  t.open('a');
+  const { webContents: old, ops } = t.views[0];
+  ops.length = 0;
+  old.url = 'about:blank';
+  old.emit('render-process-gone', {}, { reason: 'crashed' });
+  t.run('reload', { id: 'a' });
+  assert.deepEqual(ops, [['load', 'https://example.com/']]);
+  old.emit('render-process-gone', {}, { reason: 'crashed' });
+  t.run('navigate', { id: 'a', url: 'https://example.org/' });
+  assert.deepEqual(ops.slice(1), [['load', 'https://example.org/']]);
+  old.emit('render-process-gone', {}, { reason: 'crashed' });
+  t.take();
+  t.run('setVisible', { id: 'a', visible: false });
+  t.c.advance(IDLE_TTL + TICK);
+  assert.deepEqual(t.take(), [{ id: 'a', event: 'closed', reason: 'idle' }]);
+  t.open('a');
+  t.take();
+  old.emit('unresponsive');
+  old.emit('render-process-gone', {}, { reason: 'late' });
+  old.emit('did-stop-loading');
+  assert.deepEqual(t.take(), []);
+  assert.equal(incidents.length, 3);
+  t.views[1].webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  assert.deepEqual(t.take(), [{ id: 'a', event: 'error', code: 'renderer-crashed' }]);
+  assert.equal(incidents[3], t.views[1].webContents);
+});

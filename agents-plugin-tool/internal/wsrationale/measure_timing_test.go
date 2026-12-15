@@ -31,14 +31,19 @@ func TestMeasureUncachedScanSplit(t *testing.T) {
 		}
 		gitDur := time.Since(start)
 		start = time.Now()
-		tickets, err := scanTickets(root)
+		tickets, err := scanTickets(context.Background(), root)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ticketDur := time.Since(start)
 		start = time.Now()
-		records := buildRecords(commits, tickets)
-		_ = assemble(records, Options{Query: "cache sqlite rationale"}, "", "")
+		records, err := buildRecords(context.Background(), commits, tickets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := assemble(context.Background(), records, Options{Query: "cache sqlite rationale"}, "", ""); err != nil {
+			t.Fatal(err)
+		}
 		assembleDur := time.Since(start)
 		t.Logf("run %d: git_walk=%s commits=%d truncated=%v scan_tickets=%s tickets=%d build+assemble(bm25)=%s records=%d",
 			run, gitDur, len(commits), truncated, ticketDur, len(tickets), assembleDur, len(records))

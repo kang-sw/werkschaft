@@ -1,8 +1,13 @@
 package wsrationalecache
 
 import (
+	"container/list"
 	"context"
 	"errors"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -26,6 +31,74 @@ type handle struct {
 	lastUse uint64
 	timer   *time.Timer
 	gen     uint64
+	// Manager.mu protects admission while callers pin this handle.
+	// A non-nil resetDrain bars new batches even after the last insert
+	// closes it, until reset finishes publishing its memo.
+	activeInserts int
+	resetDrain    chan struct{}
+}
+
+var errResetBusy = errors.New("wsrationalecache: reset in progress")
+
+// withInsertGate admits one batch without waiting for reset. Concurrent
+// batches share admission and contend for the store's writer gate
+// after releasing Manager.mu.
+func (m *Manager) withInsertGate(ctx context.Context, h *handle, insert func() error) error {
+	m.mu.Lock()
+	if h.resetDrain != nil {
+		m.mu.Unlock()
+		return errResetBusy
+	}
+	h.activeInserts++
+	_, oversized := m.oversizedMemos.get(h.dir)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		h.activeInserts--
+		if h.activeInserts == 0 && h.resetDrain != nil {
+			close(h.resetDrain)
+		}
+		m.mu.Unlock()
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if oversized {
+		return ErrRepoTooLarge
+	}
+	return insert()
+}
+
+// withResetGate runs only in the Manager's single backfill slot. Stop
+// admission before waiting for prior batches, then renew leases, reset
+// and publish the memo without holding Manager.mu across waits or I/O.
+func (m *Manager) withResetGate(ctx context.Context, h *handle, reset func() error) error {
+	m.mu.Lock()
+	drained := make(chan struct{})
+	h.resetDrain = drained
+	if h.activeInserts == 0 {
+		close(drained)
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		h.resetDrain = nil
+		m.mu.Unlock()
+	}()
+
+	select {
+	case <-drained:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if m.oversized(h.dir) {
+		return ErrRepoTooLarge
+	}
+	return reset()
 }
 
 // stopIdle disarms the idle timer; the caller holds Manager.mu.
@@ -229,4 +302,218 @@ func (m *Manager) openHandles() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.handles)
+}
+
+// Since is the stable query scope. SinceUnix includes the current time of
+// day and is only used to select rows for each individual read.
+type refusalKey struct {
+	dir, head, since  string
+	maxHistoryCommits int
+	maxDBBytes        int64
+}
+
+func (m *Manager) refusalKey(dir, head, since string) refusalKey {
+	return refusalKey{
+		dir: dir, head: head, since: since,
+		maxHistoryCommits: m.opts.MaxHistoryCommits,
+		maxDBBytes:        m.opts.MaxDBBytes,
+	}
+}
+
+// A trim covers one capped worktree window across all query dates.
+type staleKey struct {
+	dir, root, head, fp, boundary string
+}
+
+func newStaleKey(dir, root, head, fp, boundary string) staleKey {
+	return staleKey{dir: dir, root: normalizeWorktreeRoot(root), head: head, fp: fp, boundary: boundary}
+}
+
+type pendingTrim struct {
+	generation uint64
+	slot       *list.Element
+}
+
+func (m *Manager) markStale(key staleKey) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, exists := m.pendingStale[key]
+	if !exists {
+		if len(m.pendingStale) >= maxNegativeEntries {
+			oldest := m.staleFIFO.Remove(m.staleFIFO.Front()).(staleKey)
+			delete(m.pendingStale, oldest)
+			// The evicted target may have checked refusals for many dates.
+			// Invalidate only that window in one bounded FIFO pass.
+			m.checkedRefusals.removeIf(func(k refusalKey) bool {
+				return k.dir == oldest.dir && k.head == oldest.head
+			})
+		}
+		p.slot = m.staleFIFO.PushBack(key)
+	}
+	// A fill may still hold a snapshot from before eviction and reentry.
+	m.staleSeq++
+	p.generation = m.staleSeq
+	m.pendingStale[key] = p
+}
+
+func (m *Manager) staleGeneration(key staleKey) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pendingStale[key].generation
+}
+
+func (m *Manager) clearStale(key staleKey, generation uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.pendingStale[key]; ok && !m.closed && p.generation == generation {
+		m.staleFIFO.Remove(p.slot)
+		delete(m.pendingStale, key)
+	}
+}
+
+type protectedKey struct {
+	dir  string
+	root string
+}
+
+// fifoMap is a bounded map with constant-time FIFO eviction at cap.
+type fifoMap[K comparable, V any] struct {
+	cap     int
+	entries map[K]V
+	ring    []K
+	head    int
+}
+
+func newFIFOMap[K comparable, V any](cap int) fifoMap[K, V] {
+	if cap <= 0 {
+		cap = maxNegativeEntries
+	}
+	return fifoMap[K, V]{
+		cap:     cap,
+		entries: make(map[K]V),
+		ring:    make([]K, 0, cap),
+	}
+}
+
+func (f *fifoMap[K, V]) get(k K) (V, bool) {
+	if f.entries == nil {
+		var zero V
+		return zero, false
+	}
+	v, ok := f.entries[k]
+	return v, ok
+}
+
+func (f *fifoMap[K, V]) set(k K, v V) {
+	limit := f.cap
+	if limit <= 0 {
+		limit = maxNegativeEntries
+	}
+	if f.entries == nil {
+		f.entries = make(map[K]V)
+		f.ring = make([]K, 0, limit)
+	}
+	if _, ok := f.entries[k]; ok {
+		f.entries[k] = v
+		return
+	}
+	if len(f.entries) >= limit {
+		oldest := f.ring[f.head]
+		delete(f.entries, oldest)
+		f.ring[f.head] = k
+		f.head = (f.head + 1) % limit
+	} else {
+		f.ring = append(f.ring, k)
+	}
+	f.entries[k] = v
+}
+
+// removeIf compacts both representations in FIFO order in one bounded pass.
+func (f *fifoMap[K, V]) removeIf(match func(K) bool) {
+	// A full ring may wrap. Rotate its oldest entry to index zero before
+	// filtering so subsequent appends and evictions preserve logical order.
+	if f.head != 0 {
+		slices.Reverse(f.ring[:f.head])
+		slices.Reverse(f.ring[f.head:])
+		slices.Reverse(f.ring)
+	}
+	f.head = 0
+	n := 0
+	for _, k := range f.ring {
+		if match(k) {
+			delete(f.entries, k)
+		} else {
+			f.ring[n] = k
+			n++
+		}
+	}
+	clear(f.ring[n:])
+	f.ring = f.ring[:n]
+}
+
+func normalizeWorktreeRoot(root string) string {
+	if root == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	} else {
+		root = filepath.Clean(root)
+	}
+	if runtime.GOOS == "windows" {
+		root = strings.ToLower(root)
+	}
+	return root
+}
+
+// oversized reports whether dir is memoized as exceeding MaxDBBytes.
+func (m *Manager) oversized(dir string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.oversizedMemos.get(dir)
+	return ok
+}
+
+// markOversized records dir in the bounded FIFO oversized memo.
+func (m *Manager) markOversized(dir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.oversizedMemos.set(dir, struct{}{})
+}
+
+// wasReset reports whether this Manager already reset dir's clone cache.
+func (m *Manager) wasReset(dir string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.resetDirs.get(dir)
+	return ok
+}
+
+// markReset records that this Manager has reset dir's clone cache.
+func (m *Manager) markReset(dir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resetDirs.set(dir, struct{}{})
+}
+
+// protectedCount returns the cached trailing protected row count for
+// (dir, normalized root), or 0 when unknown.
+func (m *Manager) protectedCount(dir, root string) int {
+	key := protectedKey{dir: dir, root: normalizeWorktreeRoot(root)}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n, _ := m.protectedCounts.get(key)
+	return n
+}
+
+// setProtectedCount records the trailing protected row count for
+// (dir, normalized root) in the bounded FIFO map.
+func (m *Manager) setProtectedCount(dir, root string, n int) {
+	if n < 0 {
+		n = 0
+	}
+	key := protectedKey{dir: dir, root: normalizeWorktreeRoot(root)}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.protectedCounts.set(key, n)
 }

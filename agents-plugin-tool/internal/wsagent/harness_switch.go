@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -289,7 +288,6 @@ type harnessSwitchState struct {
 	prevRecordDirty         bool
 	prevFailure             *wslive.Notice
 	prevMCPBroken           []string
-	prevHeldRes             *TurnResult
 	prevHolding             bool
 	prevCaps                *Capabilities
 	prevCommands            []wslive.SlashCommand
@@ -297,9 +295,6 @@ type harnessSwitchState struct {
 	prevReportedModel       string
 	prevDashboardControl    bool
 	prevUsageLimitSettled   bool
-	prevExhausted           map[string]wslive.Notice
-	prevExhaustReport       string
-	prevExhaustNotice       wslive.Notice
 	prevParkedReports       int
 	prevQuotaAlerted        bool
 	prevQuotaHandled        bool
@@ -307,10 +302,6 @@ type harnessSwitchState struct {
 	prevSlot2aVerify        bool
 	prevSlot2aVerifyGen     uint64
 	prevSlot2aFallback      bool
-	prevSlotExhaustedUntil  map[string]int64
-	prevQuotaFailoverSlot   string
-	prevQuotaFailoverNotice *wslive.Notice
-	prevQuotaFailoverManual bool
 	prevDirtyModel          bool
 	prevDirtyEffort         bool
 	prevDirtyMode           bool
@@ -332,6 +323,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	prevRec := c.record()
 	c.mu.Lock()
 	prevSlotCursor := c.harnessSlotCursor
+	prevHolding := c.holding
 	c.mu.Unlock()
 	var targetSlotID string
 	targetSlotCursor := c.r.currentHarnessSlotCursor(target.backend)
@@ -348,11 +340,6 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		f := *c.failure
 		prevFailure = &f
 	}
-	var prevFailoverNotice *wslive.Notice
-	if c.quotaFailoverNotice != nil {
-		n := *c.quotaFailoverNotice
-		prevFailoverNotice = &n
-	}
 	// A reported model is host state too: the target harness must not inherit
 	// the source's ACP model on its Host.
 	hadRetiredHostState := c.bgTasks != 0 || c.background != nil || c.monitors != nil || c.retry != nil || c.alerted || c.reportedModel != ""
@@ -365,17 +352,13 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		prevRecordDirty:         c.recordDirty,
 		prevFailure:             prevFailure,
 		prevMCPBroken:           slices.Clone(c.mcpBroken),
-		prevHeldRes:             c.heldRes,
-		prevHolding:             c.holding,
+		prevHolding:             prevHolding,
 		prevCaps:                c.caps,
 		prevCommands:            c.commands,
 		prevActiveMode:          c.activeMode,
 		prevReportedModel:       c.reportedModel,
 		prevDashboardControl:    c.dashboardControlEffective,
 		prevUsageLimitSettled:   c.usageLimitSettled,
-		prevExhausted:           c.exhausted,
-		prevExhaustReport:       c.exhaustReport,
-		prevExhaustNotice:       c.exhaustNotice,
 		prevParkedReports:       c.parkedReports,
 		prevQuotaAlerted:        c.quotaUsageLimitAlerted,
 		prevQuotaHandled:        c.quotaUsageLimitHandled,
@@ -383,10 +366,6 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		prevSlot2aVerify:        c.slot2aVerifyPending,
 		prevSlot2aVerifyGen:     c.slot2aVerifyGen,
 		prevSlot2aFallback:      c.slot2aFallbackRetried,
-		prevSlotExhaustedUntil:  maps.Clone(c.slotExhaustedUntil),
-		prevQuotaFailoverSlot:   c.quotaFailoverSlot,
-		prevQuotaFailoverNotice: prevFailoverNotice,
-		prevQuotaFailoverManual: c.quotaFailoverManualOnly,
 		prevDirtyModel:          c.dirtyModel,
 		prevDirtyEffort:         c.dirtyEffort,
 		prevDirtyMode:           c.dirtyMode,
@@ -417,7 +396,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.compactModeMu.Unlock()
 
 	c.setStatus(func() {
-		c.heldRes, c.holding = nil, false
+		c.holding, c.holdingShell = false, false
 		c.caps = nil
 		c.commands = nil
 		c.failure = nil
@@ -435,9 +414,6 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.retry = nil
 	c.alerted = false
 	c.usageLimitSettled = false
-	c.exhausted = nil
-	c.exhaustReport = ""
-	c.exhaustNotice = wslive.Notice{}
 	c.parkedReports = 0
 	c.quotaUsageLimitAlerted = false
 	c.quotaUsageLimitHandled = false
@@ -445,10 +421,6 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.slot2aVerifyPending = false
 	c.slot2aVerifyGen = 0
 	c.slot2aFallbackRetried = false
-	c.slotExhaustedUntil = nil
-	c.quotaFailoverSlot = ""
-	c.quotaFailoverNotice = nil
-	c.quotaFailoverManualOnly = false
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
 
 	c.wmu.Lock()
@@ -507,8 +479,6 @@ func resetHarnessDurableFields(rec *Record) {
 	rec.DurableTurn = nil
 	rec.DurableSteers = nil
 	rec.DurableInboxClaims = nil
-	rec.DurableHeldReportID = ""
-	rec.HeldTurn = nil
 }
 
 func (c *conv) restoreSwitchRecordLocked(prev Record) {
@@ -524,8 +494,6 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.DurableTurn = prev.DurableTurn
 	c.rec.DurableSteers = prev.DurableSteers
 	c.rec.DurableInboxClaims = prev.DurableInboxClaims
-	c.rec.DurableHeldReportID = prev.DurableHeldReportID
-	c.rec.HeldTurn = prev.HeldTurn
 	c.rec.PermissionMode = prev.PermissionMode
 	c.rec.AccountSlotID = prev.AccountSlotID
 	c.rec.PendingAccountSlotID = prev.PendingAccountSlotID
@@ -589,7 +557,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.agyFrameTrace = ""
 
 	c.setStatus(func() {
-		c.heldRes, c.holding = s.prevHeldRes, s.prevHolding
+		c.holding = s.prevHolding
 		c.caps = s.prevCaps
 		c.commands = s.prevCommands
 		c.failure = s.prevFailure
@@ -602,9 +570,6 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 		c.actionNeeded = s.prevActionNeeded
 	})
 	c.usageLimitSettled = s.prevUsageLimitSettled
-	c.exhausted = s.prevExhausted
-	c.exhaustReport = s.prevExhaustReport
-	c.exhaustNotice = s.prevExhaustNotice
 	c.parkedReports = s.prevParkedReports
 	c.quotaUsageLimitAlerted = s.prevQuotaAlerted
 	c.quotaUsageLimitHandled = s.prevQuotaHandled
@@ -612,10 +577,6 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.slot2aVerifyPending = s.prevSlot2aVerify
 	c.slot2aVerifyGen = s.prevSlot2aVerifyGen
 	c.slot2aFallbackRetried = s.prevSlot2aFallback
-	c.slotExhaustedUntil = s.prevSlotExhaustedUntil
-	c.quotaFailoverSlot = s.prevQuotaFailoverSlot
-	c.quotaFailoverNotice = s.prevQuotaFailoverNotice
-	c.quotaFailoverManualOnly = s.prevQuotaFailoverManual
 	c.dirtyModel = s.prevDirtyModel
 	c.dirtyEffort = s.prevDirtyEffort
 	c.dirtyMode = s.prevDirtyMode
@@ -632,6 +593,9 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	// Reconcile any source-harness slot broadcast skipped while c.rec.Backend
 	// provisionally held target.backend during the aborted switch.
 	c.reconcileAdoptedAccountSlot()
+	if c.refreshHolding() {
+		c.watched()
+	}
 }
 
 // commitHarnessSwitch persists all switched harness fields and PendingCompaction

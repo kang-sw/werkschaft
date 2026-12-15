@@ -59,9 +59,9 @@ type ElasticProfile struct {
 //     failure fails closed to the base rule.
 //   - Every held publication carries acquired_at (Unix ms, Options.Clock) and
 //     tier (TierBase when slot < BaseSlots, else TierElastic) in the same
-//     record write. The gate scan withdraws a tentative guard-path claim when
-//     a smaller-ticket held record's acquired_at lies within Cooldown of now.
-//     Records without acquired_at count as past cooldown.
+//     record write. At every gate scan a guard-path claim, even on a base
+//     slot, withdraws if any other held claim (including a tentative one)
+//     is within Cooldown. Records without acquired_at count as past cooldown.
 //   - Exclusive requests claim slots 0..MaxSlots-1 and never use the guard.
 type EffectiveElastic struct {
 	MaxSlots            int

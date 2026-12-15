@@ -76,6 +76,9 @@ func TestRationaleCacheInjectedServesPathlessQueryWithParity(t *testing.T) {
 	t.Cleanup(uncached.Close)
 
 	db := rationaleCacheDB(t, cached, root)
+	if filepath.Base(db) != "rationale-cache-v2.db" {
+		t.Fatalf("expected the isolated v2 cache, got %s", db)
+	}
 	for _, args := range []map[string]any{{}, {"query": "widget"}, {"query": "widget", "format": "json"}} {
 		want := rationaleCacheQuery(t, uncached, root, args)
 		got := rationaleCacheQuery(t, cached, root, args)

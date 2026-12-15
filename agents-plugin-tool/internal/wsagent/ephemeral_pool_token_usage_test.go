@@ -1,0 +1,194 @@
+package wsagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func tokenUsageBackend(events ...Event) Backend {
+	return &fakeEphemeralBackend{newProc: func(_ StartSpec, id int) *fakeEphemeralProcess {
+		p := newFakeEphemeralProcess(id, true)
+		p.onSend = func(p *fakeEphemeralProcess, _ string) {
+			// The script fits in the fake's buffer. Serialize it with Close
+			// in case the caller's wait budget expires during Send.
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.closed {
+				return
+			}
+			for _, ev := range events {
+				p.events <- ev
+			}
+		}
+		return p
+	}}
+}
+
+func TestEphemeralPoolTokenUsageTerminalOutcomes(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	schema := json.RawMessage(`{"type":"object","required":["answer"]}`)
+	turnErr := errors.New("model failed")
+	for _, tc := range []struct {
+		name    string
+		schema  json.RawMessage
+		reply   string
+		status  EphemeralCallStatus
+		wantErr error
+	}{
+		{"plain", nil, "done", EphemeralStatusSucceeded, nil},
+		{"schema", schema, `{"answer":"done"}`, EphemeralStatusSucceeded, nil},
+		{"rejected", schema, `{"other":"done"}`, EphemeralStatusFailed, ErrSchemaViolation},
+		{"failed", nil, "", EphemeralStatusFailed, turnErr},
+		{"inference_timeout", nil, "", EphemeralStatusTimedOut, ErrInferenceTimeout},
+		{"cancelled", nil, "", EphemeralStatusCancelled, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			req := EphemeralRequest{
+				Acquire:        AcquireSpec{Harness: BackendCodex, AccountSlotID: "default", Model: " slot "},
+				Prompt:         "question",
+				ResponseSchema: tc.schema,
+				Attribution:    EphemeralAttribution{Session: "caller"},
+			}
+			events := []Event{
+				{SessionID: "native", TokenUsages: []TokenUsageDelta{
+					{Model: " alpha ", Input: 10, Output: 2, CacheRead: 4, CacheWrite: 1,
+						Harness: BackendClaude, AccountKey: "foreign", ProjectRoot: "project",
+						EventID: "event", ReplyID: "reply", RootReplyID: "root", ParentID: "parent", AgentID: "agent"},
+					{Model: "beta", Input: 5, Output: 6},
+				}},
+				{TokenUsages: []TokenUsageDelta{
+					{Model: "alpha", Input: 3, Output: -1, CacheRead: 7, CacheWrite: 2},
+					{Model: "  ", CacheWrite: 8},
+					{Model: "unused"},
+				}},
+			}
+			switch tc.wantErr {
+			case ErrInferenceTimeout, context.Canceled:
+				req.InferenceTimeout = time.Minute
+				events = append(events, Event{ModelContent: true})
+			case turnErr:
+				events = append(events, Event{TurnEnd: true, TurnErrorVal: turnErr})
+			default:
+				events = append(events, Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: tc.reply, Final: true}, TurnEnd: true})
+			}
+
+			var mu sync.Mutex
+			var got []TokenUsageDelta
+			pool := NewEphemeralPool(EphemeralPoolOptions{
+				Backends:    map[string]Backend{BackendCodex: tokenUsageBackend(events...)},
+				ScratchRoot: t.TempDir(), SweepInterval: -1,
+				Now:                func() time.Time { return now },
+				ResolveAccountSlot: func(string, string) (string, error) { return "", nil },
+				OnTokenUsage: func(d TokenUsageDelta) {
+					mu.Lock()
+					got = append(got, d)
+					mu.Unlock()
+				},
+			})
+			// Only ModelContent arms the inference timer. Both earlier usage
+			// events have been consumed before we cancel or fire it.
+			pool.newPhaseTimer = func(d time.Duration) ephemeralPhaseTimer {
+				timer := &fakeEphemeralPhaseTimer{duration: d, ch: make(chan time.Time, 1)}
+				if tc.wantErr == context.Canceled {
+					cancel()
+				} else {
+					timer.fire()
+				}
+				return timer
+			}
+			reply, err := pool.Execute(ctx, req)
+			if !errors.Is(err, tc.wantErr) || (err == nil && reply != tc.reply) {
+				t.Errorf("Execute = (%q, %v), want error %v", reply, err, tc.wantErr)
+			}
+
+			want := []TokenUsageDelta{
+				{At: now, Harness: BackendCodex, Model: "alpha", Input: 13, Output: 2, CacheRead: 11, CacheWrite: 3},
+				{At: now, Harness: BackendCodex, Model: "beta", Input: 5, Output: 6},
+				{At: now, Harness: BackendCodex, Model: "slot", CacheWrite: 8},
+			}
+			mu.Lock()
+			if len(got) != len(want) {
+				t.Errorf("callbacks at Execute return = %+v, want %d", got, len(want))
+			}
+			mu.Unlock()
+			// Close joins asynchronous timeout/cancellation recovery.
+			if err := pool.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(want) {
+				t.Fatalf("callbacks after cleanup = %+v, want %d", got, len(want))
+			}
+			for _, d := range want {
+				if !slices.Contains(got, d) {
+					t.Errorf("missing isolated delta %+v in %+v", d, got)
+				}
+			}
+			calls := pool.CallLog().List("caller").Calls
+			total := EphemeralCallUsage{Input: 18, Output: 8, CacheRead: 11, CacheWrite: 11}
+			if len(calls) != 1 || calls[0].Status != tc.status || calls[0].Usage == nil || *calls[0].Usage != total ||
+				calls[0].Flags.Rejected != (tc.wantErr == ErrSchemaViolation) {
+				t.Fatalf("audit = %+v, want %s with usage %+v", calls, tc.status, total)
+			}
+		})
+	}
+}
+
+func TestEphemeralPoolTokenUsageMissingModelAndEmptyDeltas(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		usage []TokenUsageDelta
+		want  *EphemeralCallUsage
+	}{
+		{"nil", nil, nil},
+		{"zero", []TokenUsageDelta{{}, {Model: "ignored", Input: -1}}, nil},
+		{"missing_model", []TokenUsageDelta{{CacheRead: 9}}, &EphemeralCallUsage{CacheRead: 9}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var got []TokenUsageDelta
+			pool := NewEphemeralPool(EphemeralPoolOptions{
+				Backends:    map[string]Backend{BackendCodex: tokenUsageBackend(Event{TokenUsages: tc.usage, TurnEnd: true})},
+				ScratchRoot: dir, SweepInterval: -1,
+				ResolveAccountSlot: func(string, string) (string, error) { return dir, nil },
+				OnTokenUsage:       func(d TokenUsageDelta) { got = append(got, d) },
+			})
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			_, err := pool.Execute(ctx, EphemeralRequest{
+				Acquire: AcquireSpec{Harness: BackendCodex, AccountSlotID: "client-a"}, Prompt: "question",
+			})
+			if closeErr := pool.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := pool.CallLog().List("").Calls
+			if len(calls) != 1 {
+				t.Fatalf("audit = %+v", calls)
+			}
+			if tc.want == nil {
+				if len(got) != 0 || calls[0].Usage != nil {
+					t.Fatalf("empty usage emitted %+v, audit = %+v", got, calls[0].Usage)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Model != "" || got[0].AccountKey != "client-a" || got[0].CacheRead != 9 ||
+				calls[0].Usage == nil || *calls[0].Usage != *tc.want {
+				t.Fatalf("missing model usage = %+v, audit = %+v", got, calls[0].Usage)
+			}
+		})
+	}
+}

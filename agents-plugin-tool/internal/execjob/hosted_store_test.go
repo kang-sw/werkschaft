@@ -37,6 +37,7 @@ func hostedStoreFullRow() HostedJobRow {
 		Shell:      "sh",
 		HolderID:   "holder-1",
 		PID:        4321,
+		PayloadPID: 8765,
 		State:      HostedExited,
 		ExitCode:   &zero,
 		Signal:     nil,
@@ -346,10 +347,8 @@ func TestHostedStoreDeadlineMigratesV1AndSurvivesOldWriter(t *testing.T) {
 	}
 }
 
-// TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter verifies a pre-call_reason
-// schema-1 database opens cleanly at user_version=1, defaults legacy rows to "",
-// persists CallReason across Put/PutMeta, and survives older named-column updates.
-func TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter(t *testing.T) {
+func openPreColumnV1Store(t *testing.T, omitColumn string) (string, *SQLiteHostedStore) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "exec.sqlite")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -360,7 +359,7 @@ func TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, col := range hostedStoreAddedColumns {
-		if col.name == "call_reason" {
+		if col.name == omitColumn {
 			continue
 		}
 		if _, err := db.Exec(`ALTER TABLE exec_jobs ADD COLUMN ` + col.sql); err != nil {
@@ -385,8 +384,14 @@ func TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return path, hostedStoreTestOpen(t, path)
+}
 
-	s := hostedStoreTestOpen(t, path)
+// TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter verifies a pre-call_reason
+// schema-1 database opens cleanly at user_version=1, defaults legacy rows to "",
+// persists CallReason across Put/PutMeta, and survives older named-column updates.
+func TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter(t *testing.T) {
+	path, s := openPreColumnV1Store(t, "call_reason")
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
 		t.Fatalf("schema version = %d, err = %v", version, err)
@@ -426,5 +431,71 @@ func TestHostedStoreCallReasonMigratesV1AndSurvivesOldWriter(t *testing.T) {
 	metaRows, err := reopened.LoadMeta()
 	if err != nil || len(metaRows) != 2 || metaRows[1].CallReason != "run focused tests" {
 		t.Fatalf("LoadMeta = %+v, err = %v", metaRows, err)
+	}
+}
+
+// TestHostedStorePayloadPIDMigratesV1AndSurvivesOldWriter verifies a pre-payload_pid
+// schema-1 database opens cleanly at user_version=1, defaults legacy rows to 0,
+// persists PayloadPID via PutMeta without touching nonempty tails, and survives
+// older named-column updates across reopen and LoadMeta.
+func TestHostedStorePayloadPIDMigratesV1AndSurvivesOldWriter(t *testing.T) {
+	path, s := openPreColumnV1Store(t, "payload_pid")
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatalf("schema version = %d, err = %v", version, err)
+	}
+	rows, err := s.Load()
+	if err != nil || len(rows) != 1 || rows[0].PayloadPID != 0 {
+		t.Fatalf("legacy row after migration = %+v, err = %v", rows, err)
+	}
+
+	wantTails := [3][]byte{
+		StreamCombined: []byte("combined-tail\n"),
+		StreamStdout:   []byte("stdout-tail\n"),
+		StreamStderr:   []byte("stderr-tail\n"),
+	}
+	newRow := hostedStoreRunningRow("exec_with_payload_pid", 2000)
+	newRow.PayloadPID = 5678
+	newRow.Tails = wantTails
+	if err := s.Put(newRow); err != nil {
+		t.Fatal(err)
+	}
+
+	// PutMeta updates payload_pid while passing empty Tails, preserving stored nonempty tails.
+	metaUpdate := newRow
+	metaUpdate.PayloadPID = 6789
+	metaUpdate.Tails = [3][]byte{}
+	if err := s.PutMeta(metaUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE exec_jobs SET state=?, ended_at=? WHERE id=?", HostedExited, 3000, newRow.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := hostedStoreTestOpen(t, path)
+	got, err := reopened.Load()
+	if err != nil || len(got) != 2 {
+		t.Fatalf("reopen Load = %+v, err = %v", got, err)
+	}
+	if got[0].ID != "exec_legacy" || got[0].PayloadPID != 0 {
+		t.Fatalf("legacy row = %+v", got[0])
+	}
+	if got[1].ID != newRow.ID || got[1].PayloadPID != 6789 || got[1].State != HostedExited || got[1].EndedAt != 3000 {
+		t.Fatalf("updated row = %+v", got[1])
+	}
+	if !reflect.DeepEqual(got[1].Tails, wantTails) {
+		t.Fatalf("PutMeta modified tails: got %#v, want %#v", got[1].Tails, wantTails)
+	}
+	metaRows, err := reopened.LoadMeta()
+	if err != nil || len(metaRows) != 2 || metaRows[1].PayloadPID != 6789 {
+		t.Fatalf("LoadMeta = %+v, err = %v", metaRows, err)
+	}
+	for i, tail := range metaRows[1].Tails {
+		if tail != nil {
+			t.Fatalf("LoadMeta tail %d = %q, want nil", i, tail)
+		}
 	}
 }

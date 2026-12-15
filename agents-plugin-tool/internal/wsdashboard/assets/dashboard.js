@@ -275,14 +275,20 @@
       // "del" is a pending-deletion row's prune time, ahead of now; under
       // a day it takes the warning ink.
       var s = f === "since" ? dur(now - ms) : f === "rel" ? relAge(now - ms) : f === "relago" ? relAgo(now - ms) : f === "del" ? (ms > now ? wsT("js.rail.deletes", relAge(ms - now)) : wsT("js.rail.deletes.due")) : wsT("js.ago", dur(now - ms));
-      if (t.textContent !== s) t.textContent = s;
+      var textChanged = t.textContent !== s;
+      if (textChanged) t.textContent = s;
       if (f === "del") t.classList.toggle("soon", ms - now < 86400000);
+      if (f === "since" && (textChanged || t.wsFmt !== wsI18n.lang)) {
+        var stl = t.getAttribute("data-tl"), sAt = wsDtf("t").format(ms);
+        t.title = s + (stl || sAt ? " \u00b7 " + (stl ? stl + (sAt ? " \u00b7 " + sAt : "") : sAt) : "");
+      }
     }
     if (t.wsFmt === wsI18n.lang) return;
     t.wsFmt = wsI18n.lang;
     if (f === "wd") t.textContent = wsDtf("wd").format(ms);
     else if (f === "dt") t.textContent = wsDtf("dt").format(ms);
     else if (!rel) { var d = new Date(ms); t.textContent = two(d.getHours()) + ":" + two(d.getMinutes()); }
+    if (f === "since") return;
     // data-tl names what the time is; the title leads with it.
     var tl = t.getAttribute("data-tl");
     t.title = (tl ? tl + " \u00b7 " : "") + wsDtf("t").format(ms);

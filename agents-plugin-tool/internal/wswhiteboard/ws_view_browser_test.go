@@ -15,14 +15,17 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Only frame mounting and message transport are supplied by the harness.
 // Documents follow the real Apply -> renderPanel -> framedDoc path.
 func TestWSViewBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	refDir := "../../../ai-docs/assets/mockups/261201/wb-diagram-syntax"
 	index, err := os.ReadFile(filepath.Join(refDir, "index.html"))
 	if err != nil {

@@ -182,6 +182,9 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     // tail sections only.
     await reset();
     mark = log.length;
+    const stateTrigger = page.locator('.board-state-trigger');
+    if (await stateTrigger.isVisible()) await stateTrigger.click();
+    await page.locator('[role="radio"][data-filter="all"]:visible').click();
     // The reader scrolls the board to its end: the deferred chain's host
     // (the closed-more button) enters the window and its watch fires.
     for (let i = 0; i < 20 && await page.evaluate(() => !!document.querySelector('template[data-history-topic][data-lazy]')); i++) {
