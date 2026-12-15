@@ -390,51 +390,50 @@ func TestRunnerChildMailAppendsTheWorktreeNudge(t *testing.T) {
 		{name: "custom_reply_with_lease", sendInput: "again", waitPrompt: "again", reply: "CUSTOM BODY", wantBody: "CUSTOM BODY", wantNudge: true},
 		{name: "released_lease_clears_nudge", sendInput: "final", waitPrompt: "final", release: true, reply: "after release", wantBody: "after release", wantNudge: false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.release {
-				if rel := callToolOnce(t, s, 4, "worktree.release", map[string]any{"session_key": leadKey, "path": acq.Path}); toolIsError(t, rel) {
-					t.Fatalf("worktree.release: %s", rel)
+		t.Logf("step: %s", tc.name)
+		if tc.release {
+			if rel := callToolOnce(t, s, 4, "worktree.release", map[string]any{"session_key": leadKey, "path": acq.Path}); toolIsError(t, rel) {
+				t.Fatalf("worktree.release: %s", rel)
+			}
+		}
+		if tc.sendInput != "" {
+			if _, err := runner.Send(childID, tc.sendInput); err != nil {
+				t.Fatalf("Send(%q): %v", tc.sendInput, err)
+			}
+		}
+		waitSend(tc.waitPrompt)
+		backend.finish(proc.proc, tc.reply)
+		m := nextMail()
+		if m.recipient != parentID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+childID || m.hold != nil {
+			t.Fatalf("child mail = %+v", m)
+		}
+		if !strings.HasPrefix(m.env.Content, tc.wantBody) {
+			t.Fatalf("mail content = %q, want prefix %q", m.env.Content, tc.wantBody)
+		}
+		if hasNudge := strings.Contains(m.env.Content, "[unreleased worktrees]"); hasNudge != tc.wantNudge {
+			t.Fatalf("mail nudge present = %v, want %v: %q", hasNudge, tc.wantNudge, m.env.Content)
+		}
+		if tc.wantNudge {
+			for _, want := range []string{"- path: " + acq.Path + "\n", "  branch: impl/test/mail-nudge\n", "  worker_key: " + acq.WorkerKey + "\n", "worktree.release"} {
+				if !strings.Contains(m.env.Content, want) {
+					t.Fatalf("mail content lacks %q: %q", want, m.env.Content)
 				}
 			}
-			if tc.sendInput != "" {
-				if _, err := runner.Send(childID, tc.sendInput); err != nil {
-					t.Fatalf("Send(%q): %v", tc.sendInput, err)
-				}
-			}
-			waitSend(tc.waitPrompt)
-			backend.finish(proc.proc, tc.reply)
-			m := nextMail()
-			if m.recipient != parentID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+childID || m.hold != nil {
-				t.Fatalf("child mail = %+v", m)
-			}
-			if !strings.HasPrefix(m.env.Content, tc.wantBody) {
-				t.Fatalf("mail content = %q, want prefix %q", m.env.Content, tc.wantBody)
-			}
-			if hasNudge := strings.Contains(m.env.Content, "[unreleased worktrees]"); hasNudge != tc.wantNudge {
-				t.Fatalf("mail nudge present = %v, want %v: %q", hasNudge, tc.wantNudge, m.env.Content)
-			}
-			if tc.wantNudge {
-				for _, want := range []string{"- path: " + acq.Path + "\n", "  branch: impl/test/mail-nudge\n", "  worker_key: " + acq.WorkerKey + "\n", "worktree.release"} {
-					if !strings.Contains(m.env.Content, want) {
-						t.Fatalf("mail content lacks %q: %q", want, m.env.Content)
-					}
-				}
-			}
-			wstestutil.WaitSignal(t, "child mail woke mailbox", sub.Hard())
-			wstestutil.Wait(t, "child settled after turn", func() (bool, string) {
-				st, err := runner.Get(childID)
-				return err == nil && st.Status == wsagent.StatusIdle && !st.Holding, fmt.Sprintf("%+v %v", st, err)
-			})
-			if rec, ok := runner.RecordByReplyID(childID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnDone {
-				t.Fatalf("child record = %+v (ok=%v)", rec, ok)
-			}
-			out := callToolWithKey(t, s, 5, leadKey, "mailbox.recv", nil)
-			if !strings.Contains(out, wsmailbox.ReplyIDPrefix+childID+": "+tc.wantBody) || strings.Contains(out, "[subagent") || strings.Contains(out, "pi.send") {
-				t.Fatalf("mailbox.recv = %q", out)
-			}
-			if hasNudge := strings.Contains(out, "[unreleased worktrees]"); hasNudge != tc.wantNudge {
-				t.Fatalf("mailbox.recv nudge present = %v, want %v: %q", hasNudge, tc.wantNudge, out)
-			}
+		}
+		wstestutil.WaitSignal(t, "child mail woke mailbox", sub.Hard())
+		wstestutil.Wait(t, "child settled after turn", func() (bool, string) {
+			st, err := runner.Get(childID)
+			return err == nil && st.Status == wsagent.StatusIdle && !st.Holding, fmt.Sprintf("%+v %v", st, err)
 		})
+		if rec, ok := runner.RecordByReplyID(childID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnDone {
+			t.Fatalf("child record = %+v (ok=%v)", rec, ok)
+		}
+		out := callToolWithKey(t, s, 5, leadKey, "mailbox.recv", nil)
+		if !strings.Contains(out, wsmailbox.ReplyIDPrefix+childID+": "+tc.wantBody) || strings.Contains(out, "[subagent") || strings.Contains(out, "pi.send") {
+			t.Fatalf("mailbox.recv = %q", out)
+		}
+		if hasNudge := strings.Contains(out, "[unreleased worktrees]"); hasNudge != tc.wantNudge {
+			t.Fatalf("mailbox.recv nudge present = %v, want %v: %q", hasNudge, tc.wantNudge, out)
+		}
 	}
 }
