@@ -12515,6 +12515,7 @@ function mountSceneryWorkerProxy(options, deps) {
   let graceTimer = null;
   let packSerial = 0, lastPack = options.shaderPack ?? null;
   let quarantineHeld = false, reloadSerial = null;
+  let innerQuarantineNotice = false;
   let quarantineReason = "slow-frames", workerReloadPending = false;
   const pendingPacks = /* @__PURE__ */ new Map();
   const packListeners = /* @__PURE__ */ new Set();
@@ -12651,10 +12652,12 @@ function mountSceneryWorkerProxy(options, deps) {
     if (mode === "main") mountInner();
   }
   function onInnerPack(event) {
-    if (!quarantineHeld || event.type !== "committed" || !inner?.getStats().pack) {
+    if (event.type === "quarantine") innerQuarantineNotice = true;
+    if (!quarantineHeld && !innerQuarantineNotice || event.type !== "committed" || !inner?.getStats().pack) {
       emitPack(event);
       return;
     }
+    innerQuarantineNotice = false;
     quarantineHeld = false;
     const serial = packSerial;
     const replaced = reloadSerial !== null && reloadSerial !== serial && (!lastPack || lastPack.id !== event.id || lastPack.layer !== event.layer || lastPack.rev !== event.rev);
@@ -12805,23 +12808,27 @@ function mountSceneryWorkerProxy(options, deps) {
       };
     },
     clearQuarantine() {
-      if (mode === "worker") {
-        if (!lastPack) quarantineHeld = false;
-        else if (quarantineHeld) workerReloadPending = true;
-        if (!post({ type: "clear-quarantine" })) fallback();
-        return;
-      }
-      if (!inner) return;
-      inner.clearQuarantine();
-      if (!quarantineHeld) return;
-      if (!lastPack) {
+      if (mode === "disposed") return;
+      const noSource = !lastPack && (quarantineHeld || innerQuarantineNotice);
+      if (noSource) {
+        const cancelReload = reloadSerial !== null;
         quarantineHeld = false;
-        if (reloadSerial !== null) void inner.setShaderPack(null);
+        innerQuarantineNotice = false;
+        workerReloadPending = false;
         reloadSerial = null;
-        return;
+        if (cancelReload) void inner?.setShaderPack(null);
       }
-      reloadSerial = packSerial;
-      void inner.setShaderPack(lastPack);
+      if (mode === "worker") {
+        if (quarantineHeld) workerReloadPending = true;
+        if (!post({ type: "clear-quarantine" })) fallback();
+      } else if (inner) {
+        inner.clearQuarantine();
+        if (quarantineHeld && lastPack) {
+          reloadSerial = packSerial;
+          void inner.setShaderPack(lastPack);
+        }
+      }
+      if (noSource) emitPack({ type: "reload-no-source" });
     },
     setPresentation(value) {
       if (mode === "disposed") return;
