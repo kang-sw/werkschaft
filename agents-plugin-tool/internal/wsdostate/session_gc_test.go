@@ -31,6 +31,145 @@ func sessionGCRow(t *testing.T, s *Store, scope, id, key string, stamp int64) {
 	}
 }
 
+func TestSessionGCChunkBoundaries(t *testing.T) {
+	for _, action := range []string{"progress", "refresh", "schema", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			dir := t.TempDir()
+			r := sessionGCRegistry(t)
+			s, err := r.GetOrOpen(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 300; i++ {
+				sessionGCRow(t, s, ScopeLocal, "large", fmt.Sprintf("k%03d", i), int64(i+1))
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			chunks := 0
+			n, err := r.pruneLocalSessions(ctx, dir, []LocalSessionAge{{Key: "large", UpdatedMS: 300}}, func() {
+				chunks++
+				// This synchronous foreground operation is the causal barrier:
+				// it needs both the released connection and write mutex.
+				sessionGCRow(t, s, ScopeGlobal, "foreground", "a", 1)
+				var timeout int
+				if err := s.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 5000 {
+					t.Fatalf("timeout = %d, %v", timeout, err)
+				}
+				if chunks != 1 {
+					return
+				}
+				switch action {
+				case "refresh":
+					sessionGCRow(t, s, ScopeLocal, "large", "fresh", 999)
+				case "schema":
+					if _, err := s.db.Exec("UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(SchemaVersion+1)); err != nil {
+						t.Fatal(err)
+					}
+				case "cancel":
+					cancel()
+				}
+			})
+			want := int64(32)
+			if action == "progress" {
+				want = 256
+			}
+			if n != want {
+				t.Fatalf("removed %d, want %d", n, want)
+			}
+			switch action {
+			case "schema":
+				if !errors.Is(err, ErrNewerSchema) {
+					t.Fatal(err)
+				}
+			case "cancel":
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+			default:
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if action == "progress" {
+				page, err := r.LocalSessionPage(testCtx, dir, "", 64)
+				if err != nil || len(page) != 1 || page[0].UpdatedMS != 300 {
+					t.Fatalf("page: %v, %v", page, err)
+				}
+				n, err = r.PruneLocalSessions(testCtx, dir, page)
+				if err != nil || n != 44 {
+					t.Fatalf("wrap = %d, %v", n, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionGCContendedWriterAndTimeout(t *testing.T) {
+	dir := t.TempDir()
+	r := sessionGCRegistry(t)
+	s, err := r.GetOrOpen(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionGCRow(t, s, ScopeLocal, "keep", "a", 10)
+	approved := []LocalSessionAge{{Key: "keep", UpdatedMS: 10}}
+	s.writeMu.Lock()
+	n, err := r.PruneLocalSessions(testCtx, dir, approved)
+	s.writeMu.Unlock()
+	if n != 0 || err != nil {
+		t.Fatalf("contended = %d, %v", n, err)
+	}
+	other, err := sql.Open("sqlite", sqliteURI(filepath.Join(dir, DBName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer other.Exec("ROLLBACK")
+	n, err = r.PruneLocalSessions(testCtx, dir, approved)
+	if n != 0 || err == nil {
+		t.Fatalf("external contention = %d, %v", n, err)
+	}
+	var timeout int
+	if err := s.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 5000 {
+		t.Fatalf("restored timeout = %d, %v", timeout, err)
+	}
+	assertValue(t, s, ScopeLocal, "keep", "a", "1", 1)
+}
+
+func TestSessionGCColdSparsePage(t *testing.T) {
+	dir := t.TempDir()
+	s := openTestStore(t, dir, Options{})
+	var approved []LocalSessionAge
+	for i := 0; i < 64; i++ {
+		id := fmt.Sprintf("s%03d", i)
+		sessionGCRow(t, s, ScopeLocal, id, "a", 1)
+		approved = append(approved, LocalSessionAge{Key: id, UpdatedMS: 1})
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := sessionGCRegistry(t)
+	chunks := 0
+	n, err := r.pruneLocalSessions(testCtx, dir, approved, func() {
+		chunks++
+		if r.Opening(dir) || r.Existing(dir) != nil {
+			t.Fatal("cold resources retained between chunks")
+		}
+		// A foreground open can reserve this project at the chunk boundary.
+		foreground, release, err := r.localMaintenanceStore(testCtx, dir, false)
+		if err != nil || foreground == nil {
+			t.Fatalf("foreground open: %v", err)
+		}
+		release()
+	})
+	if err != nil || n != 64 || chunks > 3 {
+		t.Fatalf("sparse page = %d rows, %d chunks, %v", n, chunks, err)
+	}
+}
+
 func TestSessionGCBoundedCursor(t *testing.T) {
 	dir := t.TempDir()
 	r := sessionGCRegistry(t)

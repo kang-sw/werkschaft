@@ -3,7 +3,9 @@ package wsdostate
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -48,22 +50,81 @@ func (r *DoStateStores) LocalSessionPage(ctx context.Context, projectDir, after 
 // PruneLocalSessions deletes only approved local rows whose newest timestamp
 // still matches the sample in the write transaction. Empty approvals open nothing.
 func (r *DoStateStores) PruneLocalSessions(ctx context.Context, projectDir string, approved []LocalSessionAge) (int64, error) {
-	if len(approved) == 0 {
-		return 0, nil
-	}
-	s, release, err := r.localMaintenanceStore(ctx, projectDir, true)
-	if err != nil || s == nil {
-		return 0, err
-	}
-	defer release()
-	if !s.hasKVState {
-		return 0, nil
-	}
-	if err := checkExistingSchemaWithRetry(ctx, s.db, singleAttempt); err != nil {
-		return 0, err
+	return r.pruneLocalSessions(ctx, projectDir, approved, nil)
+}
+
+// between runs only after all chunk resources have been released.
+func (r *DoStateStores) pruneLocalSessions(ctx context.Context, projectDir string, approved []LocalSessionAge, between func()) (int64, error) {
+	if len(approved) > 64 {
+		approved = approved[:64]
 	}
 	var removed int64
-	err = s.writeWithRetry(ctx, func(conn *sql.Conn) error {
+	for len(approved) > 0 && removed < 256 {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		n, advanced, skipped, err := r.pruneLocalSessionChunk(ctx, projectDir, approved, min(32, int(256-removed)))
+		removed += n
+		if err != nil || skipped {
+			return removed, err
+		}
+		approved = approved[advanced:]
+		if between != nil {
+			between()
+		}
+	}
+	return removed, nil
+}
+
+func (r *DoStateStores) pruneLocalSessionChunk(ctx context.Context, projectDir string, approved []LocalSessionAge, budget int) (removed int64, advanced int, skipped bool, err error) {
+	s, release, err := r.localMaintenanceStore(ctx, projectDir, true)
+	if err != nil || s == nil {
+		return 0, 0, true, err
+	}
+	defer release()
+	if !s.hasKVState || !s.writeMu.TryLock() {
+		return 0, 0, true, nil
+	}
+	defer s.writeMu.Unlock()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	defer conn.Close()
+	var timeout int
+	if err = conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+		return
+	}
+	begun := false
+	defer func() {
+		var cleanupErr error
+		if begun {
+			_, cleanupErr = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+		if _, e := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA busy_timeout = %d", timeout)); e != nil {
+			cleanupErr = errors.Join(cleanupErr, e)
+		}
+		if cleanupErr != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	if _, err = conn.ExecContext(ctx, busyTimeoutPragma(CommitProvenanceBusyTimeout)); err != nil {
+		return
+	}
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	// modernc can report cancellation after a successful SQL step. Keep
+	// transaction boundaries unambiguous; busy_timeout bounds BEGIN contention.
+	if _, err = conn.ExecContext(context.WithoutCancel(ctx), "BEGIN IMMEDIATE"); err != nil {
+		return
+	}
+	begun = true
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	err = func() error {
 		// Recheck under the write lock in case another process upgraded the file.
 		var version string
 		if err := conn.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = 'schema_version'").Scan(&version); err != nil {
@@ -72,8 +133,10 @@ func (r *DoStateStores) PruneLocalSessions(ctx context.Context, projectDir strin
 		if err := checkSchemaVersion(version); err != nil {
 			return err
 		}
-		for _, age := range approved {
-			result, err := conn.ExecContext(ctx, "DELETE FROM kv_state WHERE scope = ? AND scope_id = ? AND (SELECT MAX(updated_at) FROM kv_state WHERE scope = ? AND scope_id = ?) = ?", ScopeLocal, age.Key, ScopeLocal, age.Key, age.UpdatedMS)
+		for advanced < len(approved) && removed < int64(budget) {
+			age := approved[advanced]
+			// Preserve the newest stamp until the final chunk, including ties.
+			result, err := conn.ExecContext(ctx, "DELETE FROM kv_state WHERE scope = ? AND scope_id = ? AND key IN (SELECT key FROM kv_state WHERE scope = ? AND scope_id = ? ORDER BY updated_at, key LIMIT ?) AND (SELECT MAX(updated_at) FROM kv_state WHERE scope = ? AND scope_id = ?) = ?", ScopeLocal, age.Key, ScopeLocal, age.Key, int64(budget)-removed, ScopeLocal, age.Key, age.UpdatedMS)
 			if err != nil {
 				return err
 			}
@@ -82,13 +145,23 @@ func (r *DoStateStores) PruneLocalSessions(ctx context.Context, projectDir strin
 				return err
 			}
 			removed += n
+			if removed < int64(budget) {
+				advanced++
+			}
 		}
 		return nil
-	}, singleAttempt)
+	}()
 	if err != nil {
-		return 0, err
+		return 0, 0, false, err
 	}
-	return removed, nil
+	if err = ctx.Err(); err != nil {
+		return 0, 0, false, err
+	}
+	if _, err = conn.ExecContext(context.WithoutCancel(ctx), "COMMIT"); err != nil {
+		return 0, 0, false, err
+	}
+	begun = false
+	return
 }
 
 // localMaintenanceStore pins active handles and reserves transient cold access
