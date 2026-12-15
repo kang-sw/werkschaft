@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d98d2262a673c3b3
 sage-review-completeness-reviewed: d98d2262a673c3b3
+completed: 2026-12-15
 ---
 
 # Detect Empty Claude HTTP MCP Tool Tables ("tools":[]) and Harden wsagent Recovery
