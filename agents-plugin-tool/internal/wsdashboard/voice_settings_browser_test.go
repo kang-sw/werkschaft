@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestVoiceSettingsBrowser drives Settings → Voice silence chunking in
@@ -22,9 +23,10 @@ import (
 // the real global overrides it wrote. The Voice section mounts only beside
 // Account, so this uses the real config backend and credential store.
 func TestVoiceSettingsBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium Settings → Voice")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	cache, config := t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", config)

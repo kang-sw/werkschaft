@@ -4,18 +4,19 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCaptureHandoffBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for isolated Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	f := startPageFixture(t)
 	writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))

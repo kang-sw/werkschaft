@@ -9,17 +9,17 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Numeric pills retain the approved tonal specimen. Topics and long paired
 // labels now follow Option B inline wrapping, checked separately below.
 func TestWrefTonalAppearanceBrowser(t *testing.T) {
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium appearance acceptance")
-	}
 	if testing.Short() {
 		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	assets, err := PageAssets()
 	if err != nil {
 		t.Fatal(err)

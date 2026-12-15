@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,13 +24,17 @@ import (
 // in order.
 type recordingWarmer struct {
 	m       *wsrationalecache.Manager
+	errs    map[string]error
 	mu      sync.Mutex
 	events  []string
 	enabled chan struct{}
 }
 
 func (r *recordingWarmer) Warm(ctx context.Context, runner wsgit.StdinStreamRunner, root string) error {
-	err := r.m.Warm(ctx, runner, root)
+	err := r.errs[root]
+	if err == nil && r.m != nil {
+		err = r.m.Warm(ctx, runner, root)
+	}
 	r.mu.Lock()
 	r.events = append(r.events, "warm "+root+" "+errString(err))
 	r.mu.Unlock()
@@ -36,14 +42,21 @@ func (r *recordingWarmer) Warm(ctx context.Context, runner wsgit.StdinStreamRunn
 }
 
 func (r *recordingWarmer) EnableLazyBackfill() {
-	r.m.EnableLazyBackfill()
+	if r.m != nil {
+		r.m.EnableLazyBackfill()
+	}
 	r.mu.Lock()
 	r.events = append(r.events, "enable")
 	r.mu.Unlock()
 	close(r.enabled)
 }
 
-func (r *recordingWarmer) Close() error { return r.m.Close() }
+func (r *recordingWarmer) Close() error {
+	if r.m != nil {
+		return r.m.Close()
+	}
+	return nil
+}
 
 func (r *recordingWarmer) snapshot() []string {
 	r.mu.Lock()
@@ -296,5 +309,76 @@ func TestRationaleWarmUpRootsSkipDeletedWorktreeAheadOfLiveSession(t *testing.T)
 	}
 	if got := indexed(); len(got) != 2 {
 		t.Fatalf("indexed projects after listing roots = %q; the stale row was dropped, so the regression was not exercised", got)
+	}
+}
+
+func TestRationaleWarmUpSkipsLeaseHeldAndRepoTooLargeAndContinues(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with real git")
+	}
+	repoLease := rationaleWarmRepo(t)
+	repoLarge := rationaleWarmRepo(t)
+	repoOK := rationaleWarmRepo(t)
+
+	m := wsrationalecache.NewManager(wsrationalecache.Options{State: wsstate.Options{CacheHome: t.TempDir()}})
+	t.Cleanup(func() { _ = m.Close() })
+
+	leaseErr := fmt.Errorf("wrapped: %w", wsrationalecache.ErrLeaseHeld)
+	largeErr := fmt.Errorf("wrapped: %w", wsrationalecache.ErrRepoTooLarge)
+	rec := &recordingWarmer{
+		m: m,
+		errs: map[string]error{
+			repoLease: leaseErr,
+			repoLarge: largeErr,
+		},
+		enabled: make(chan struct{}),
+	}
+	var logBuf syncBuffer
+	now := make(chan time.Time)
+	close(now)
+	d, err := StartDaemon(DaemonOptions{
+		Dir: t.TempDir(), Home: t.TempDir(), Version: "test", noGitBadge: true,
+		Log:                &logBuf,
+		WorkspacesFile:     writeWorkspacesFile(t, repoLease, repoLarge, repoOK),
+		rationaleWarmer:    rec,
+		rationaleWarmAfter: func(time.Duration) <-chan time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+
+	wstestutil.WaitSignal(t, "warm-up finished", d.rationaleWarmDone)
+	select {
+	case <-rec.enabled:
+	default:
+		t.Fatal("warm-up did not call EnableLazyBackfill after per-clone skips")
+	}
+
+	want := []string{
+		"warm " + repoLease + " " + leaseErr.Error(),
+		"warm " + repoLarge + " " + largeErr.Error(),
+		"warm " + repoOK + " ok",
+		"enable",
+	}
+	ev := rec.snapshot()
+	if len(ev) != len(want) {
+		t.Fatalf("warm-up events = %q, want %q", ev, want)
+	}
+	for i := range want {
+		if ev[i] != want[i] {
+			t.Fatalf("warm-up events[%d] = %q, want %q (all=%q)", i, ev[i], want[i], ev)
+		}
+	}
+
+	logs := logBuf.String()
+	for _, wantLine := range []string{
+		fmt.Sprintf("dashboard: rationale warm-up %s: lease held elsewhere; skipped\n", repoLease),
+		fmt.Sprintf("dashboard: rationale warm-up %s: repository exceeds cache size limit; skipped\n", repoLarge),
+		"dashboard: rationale warm-up clones=3 warmed=1 ",
+	} {
+		if !strings.Contains(logs, wantLine) {
+			t.Fatalf("warm-up log missing %q\nfull log:\n%s", wantLine, logs)
+		}
 	}
 }

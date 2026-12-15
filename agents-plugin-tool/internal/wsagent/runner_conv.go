@@ -49,16 +49,24 @@ type conv struct {
 	reqs              chan func()
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
-	done   chan struct{}
+	// worktreeCloseC holds a missed deletion request until the loop resumes.
+	worktreeCloseC chan string
+	done           chan struct{}
 	// owned is bound on the loop before the initial spawn send.
 	owned          *OwnedTurn
 	ephemeralClose sync.Once
 
-	// closedOrParked and awakeMirror mirror lock-guarded lifecycle/awake state
+	// These atomics mirror lock-guarded lifecycle and awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
 	// awakeChildrenLocked) never acquire c.mu.
-	closedOrParked atomic.Bool
-	awakeMirror    atomic.Bool
+	// deletionReleased is permanent for this incarnation after checkout removal.
+	// Rollback paths read it without acquiring conversation or runner locks.
+	deletionReleased atomic.Bool
+	// deletionCloseConsumed is loop-owned, including exhausted persistence batches.
+	deletionCloseConsumed bool
+	closedMirror          atomic.Bool // a parked loop ended without closing the binding
+	closedOrParked        atomic.Bool
+	awakeMirror           atomic.Bool
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
@@ -81,9 +89,12 @@ type conv struct {
 	turn      bool
 	lastErr   string
 	closed    bool
-	held      int // inbox messages, maintained at inbox changes/drains under mu
-	heldExec  int // exec completion notices in c.inbox, maintained alongside held under mu
-	hidden    bool
+	// abnormalCloseNotified prevents duplicate abnormal-exit close notices;
+	// guarded by mu and set only in prepareAbnormalExit's send closure.
+	abnormalCloseNotified bool
+	held                  int // inbox messages, maintained at inbox changes/drains under mu
+	heldExec              int // exec completion notices in c.inbox, maintained alongside held under mu
+	hidden                bool
 	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
 	// entering its select loop (before any kick, inbox, or mail is admitted),
 	// closing the unpark pre-publication broadcast window. Loop-owned after
@@ -96,6 +107,8 @@ type conv struct {
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
+	parkedGen     uint64 // under mu, the exact parked generation this loop handed off
+	noPark        int    // under mu, pins this incarnation across worktree deletion retries
 	contextTokens *float64
 	// contextWindow and contextCompaction are the context scale of the
 	// latest status that knew its window, kept while a later one does not
@@ -153,7 +166,7 @@ type conv struct {
 	cutoverNudge string
 	// cutoverInstructing reports that a turn's instruction prompt is on
 	// its way to the inbox, or in it and not yet taken by a turn: a
-	// worker's done report waits for the turn it starts (holdsReport);
+	// worker's done auto-mail is suppressed while holding (refreshHolding);
 	// loop-owned.
 	cutoverInstructing bool
 	// cutoverQueued: the instruction was admitted to the inbox while
@@ -189,15 +202,10 @@ type conv struct {
 	failure   *wslive.Notice
 	mcpBroken []string
 	// usageLimitSettled: the last turn to settle had a usage-limit alert
-	// (turnSettled), for publish's exhaustion check (quota_hop.go);
-	// exhausted holds that report's notice by pending report id, and
-	// exhaustReport/exhaustNotice by Record.ReportID, until delivered;
+	// (turnSettled), for completeTurn's exhaustion check (quota_hop.go);
 	// parkedReports counts the Record.Reports a hosted lead keeps for its
 	// scheduled continuation (reportsParked). All loop-owned and in-memory.
 	usageLimitSettled bool
-	exhausted         map[string]wslive.Notice
-	exhaustReport     string
-	exhaustNotice     wslive.Notice
 	parkedReports     int
 	// caps is the catalog profile resolved for the process's harness
 	// version and demoted by its init shape (harnessReported); nil for a
@@ -253,10 +261,11 @@ type conv struct {
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
-	cmpActive bool
-	cmpCount  int
-	cmpWarn   int
-	cmpLast   string
+	cmpActive     bool
+	cmpGeneration uint64 // advances even when a queued compaction fails before completion
+	cmpCount      int
+	cmpWarn       int
+	cmpLast       string
 
 	// A nudge and any requested post-compaction continuation have no parent result.
 	compactNudge                               compactionNudge
@@ -389,21 +398,16 @@ type conv struct {
 	// returns; pending -> firing commits the automatic continue instead.
 	modelWaitBackoffFence atomic.Uint32
 
-	// Hosted-lead quota continuation scheduler state (quota_continuation.go)
-	// and automatic 429 slot failover state (account_slot_failover.go).
-	quotaC                  <-chan time.Time
-	quotaStop               func()
-	quotaUsageLimitAlerted  bool
-	quotaUsageLimitHandled  bool
-	quotaInjecting          bool
-	quotaPendingFire        bool
-	quotaCancelFence        atomic.Uint32
-	quotaInputGen           atomic.Uint64
-	quotaArmedInputGen      uint64
-	slotExhaustedUntil      map[string]int64
-	quotaFailoverSlot       string
-	quotaFailoverNotice     *wslive.Notice
-	quotaFailoverManualOnly bool
+	// Hosted-lead quota continuation scheduler state (quota_continuation.go).
+	quotaC                 <-chan time.Time
+	quotaStop              func()
+	quotaUsageLimitAlerted bool
+	quotaUsageLimitHandled bool
+	quotaInjecting         bool
+	quotaPendingFire       bool
+	quotaCancelFence       atomic.Uint32
+	quotaInputGen          atomic.Uint64
+	quotaArmedInputGen     uint64
 	// Test-only hooks for quotaContinuationTimedOut race windows (nil in production).
 	onQuotaAfterFence func()
 	onQuotaBeforeSend func()
@@ -459,6 +463,10 @@ type conv struct {
 	// owner already holds its flock, without touching the lock file.
 	foreignRow atomic.Bool
 	rowHeld    atomic.Int32
+	// migrationHold defers mail draining and turn kicks on a newly created
+	// migration destination until ExecuteSessionMigration finishes copying
+	// stores (agenda, board, attachments) and committing Move retirement.
+	migrationHold atomic.Bool
 	// rowReads counts lockRowRead passes (the registration lock and file
 	// read); ownerProof is the hosted row identity the last one proved
 	// (lockSummaryWriter), which a RAM-only publish relies on
@@ -522,15 +530,24 @@ type conv struct {
 	// idle point (mcpRestartDue). mcpRestarted outlives the process: the
 	// servers an automatic
 	// restart was for that have not connected since. mcpChecking runs
-	// while a check is off the loop, and mcpAgain asks for one more after
-	// it, for mcpAgainNames.
+	// while a check is off the loop. mcpAgain remembers an untargeted
+	// check even if live successes clear all queued server names.
 	mcpSeen               map[string]bool
 	mcpReconnectAttempted map[string]bool
 	// Tool-table failure bounds survive transport reconnects and process replacement.
 	mcpToolBroken    map[string]bool
 	mcpToolRestarted map[string]bool
-	mcpAgainRefresh  []string
-	mcpRestarted     map[string]bool
+	// mcpInitToolsMissing are servers this process's live init reported
+	// connected without their tools; a connected status cannot clear them.
+	mcpInitToolsMissing map[string]bool
+	// mcpLiveOK tracks successful calls observed by the loop since the
+	// current check started. They supersede that check's failures only.
+	mcpLiveOK map[string]bool
+	// rejoinMCPCheck asks replayDone for one forced ws tool-table check: the
+	// rejoined process missed its MCP startup wait before restoration.
+	rejoinMCPCheck  bool
+	mcpAgainRefresh []string
+	mcpRestarted    map[string]bool
 	// mcpStale is a rejoined process whose ws-mcp route (Record.MCPURL)
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool
@@ -648,8 +665,7 @@ type conv struct {
 	// prompt's send is in flight.
 	awakeMember  bool
 	awakeSending bool
-	// loopBusy mirrors loop-owned safe-stop blockers (replaying, bgGraceTimer,
-	// compacting, compactCommand) for lock-free reads off the loop.
+	// loopBusy mirrors loop-owned safe-stop blockers for lock-free reads off the loop.
 	loopBusy atomic.Bool
 
 	// Turn settles (spawn.go). sends counts Runner.Send's messages and
@@ -675,29 +691,24 @@ type conv struct {
 	quitting     bool
 	kickDeferred atomic.Bool
 
-	// wmu orders the record writes of update, which other conversations'
-	// goroutines also make (children.go takes a delivered report).
+	pendingSettlement *settlementRetry // loop-owned, never persisted
+
+	// wmu orders the record writes of update.
 	wmu sync.Mutex
 	// recordDirty is guarded by wmu. Only Send's coverage/activity stamp waits;
 	// consumed input and replay-dedupe mutations still persist immediately.
 	recordDirty bool
 
-	// The spawn tree (children.go). settledReport is the pending report id
-	// of the last settled turn, and parentWaits counts the conversation
-	// parent's waits by target, and holding mirrors heldRes != nil; all
-	// three under mu. Loop-owned: heldRes is a
-	// done turn held for its children's reports; steered are the
-	// reports and user messages steered into the running turn and not yet taken
-	// by it, steerSeq the steer commands the process was written and
+	// Derived pending-work flags (refreshHolding) and mid-turn steered messages
+	// (children.go). holding and holdingShell are under mu and refreshed by the
+	// loop. steered are the steers written to the running turn and not yet
+	// taken by it, steerSeq the steer commands the process was written and
 	// steerAnswers how many it answered.
-	settledReport string
-	parentWaits   map[uint64]int
-	holding       bool
-	holdingShell  bool // protected by mu, refreshed by the loop
-	heldRes       *TurnResult
-	steered       []steeredReport
-	steerSeq      int
-	steerAnswers  int
+	holding      bool
+	holdingShell bool // protected by mu, refreshed by the loop
+	steered      []steeredReport
+	steerSeq     int
+	steerAnswers int
 
 	// Summary route/state caches and an in-flight rotation are loop-owned.
 	summaryCache       compactionSummaryCache
@@ -728,7 +739,7 @@ func (c *conv) do(fn func()) bool {
 }
 
 func (c *conv) syncLoopBusy() {
-	c.loopBusy.Store(c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
+	c.loopBusy.Store(c.pendingSettlement != nil || c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
 }
 
 // safeStopSelfLocked reports whether this conversation's own process is safe to
@@ -762,6 +773,19 @@ func (c *conv) signalMail() {
 	select {
 	case c.mailC <- struct{}{}:
 	default:
+	}
+}
+
+// releaseMigrationHold clears the destination hold installed while
+// ExecuteSessionMigration copies stores and commits Move retirement, then
+// wakes mail and inbox delivery for any waiting work.
+func (c *conv) releaseMigrationHold() {
+	if c == nil {
+		return
+	}
+	if c.migrationHold.Swap(false) {
+		c.signalMail()
+		c.signalInbox()
 	}
 }
 
@@ -812,7 +836,9 @@ func (c *conv) loop() {
 			c.signalInbox()
 		}
 	}
-	c.reportLast()
+	if c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil && (!c.r.durableProcess(c.rec.Backend) || c.rec.DurableTurn == nil) {
+		c.closeAfterReportLater()
+	}
 	if c.settle() {
 		return
 	}
@@ -824,7 +850,7 @@ func (c *conv) loop() {
 	// trusted holder: publish that before the replay settles it.
 	c.publishAwake(c.wantAwake())
 	c.restoreQuotaContinuation()
-	if c.refreshShellHold() {
+	if c.refreshHolding() {
 		c.watched()
 	}
 	for {
@@ -858,25 +884,33 @@ func (c *conv) loop() {
 		if c.live != nil {
 			streamC = c.live.streamTimerC()
 		}
+		// Keep successor input queued, including harness-initiated turns.
+		// Requests, cancellation, mail and the retry heartbeat stay live.
+		inboxC, events := c.inboxC, c.events
+		if c.pendingSettlement != nil {
+			inboxC, events = nil, nil
+		}
 		select {
 		case fn := <-c.reqs:
 			// An inbox change signaled before the request is handled
 			// first, so a request sees what a send that returned before
 			// it was made did, as when sends ran in the loop.
 			select {
-			case <-c.inboxC:
+			case <-inboxC:
 				c.inboxChanged()
 			default:
 			}
 			fn()
-		case <-c.inboxC:
+		case target := <-c.worktreeCloseC:
+			c.closeDeletedWorktree(target)
+		case <-inboxC:
 			c.inboxChanged()
 		case <-c.mailC:
 			c.mailChanged()
 		case <-mailDebounceC:
 			c.mailDebounceFired()
 		case <-c.spawnC:
-			if c.refreshShellHold() {
+			if c.refreshHolding() {
 				c.watched()
 			}
 			if c.compactResume && c.r.durableProcess(c.rec.Backend) {
@@ -901,7 +935,7 @@ func (c *conv) loop() {
 			if c.live.currentSlot() == nil {
 				c.changed(false)
 			}
-		case ev, ok := <-c.events:
+		case ev, ok := <-events:
 			if !ok {
 				c.processExited()
 			} else {
@@ -923,7 +957,9 @@ func (c *conv) loop() {
 			c.kick()
 		case <-bgGraceC:
 			c.bgGraceTimer = nil
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn {
 				c.armIdle()
 				c.restartIfDue()
@@ -964,12 +1000,29 @@ func (c *conv) loop() {
 // registration.json: that file is written only when its content changes.
 func (c *conv) heartbeat() {
 	c.live.heartbeatSnapshot()
+	if pending := c.pendingSettlement; pending != nil {
+		wasOpen := c.rec.TurnOpen
+		if !c.trySettlement(*pending) || (c.rec.CloseAfterReport && c.rec.LastTurn != nil) {
+			return
+		}
+		// Process loss can leave queued work without another kick. A
+		// failed launch or send, however, waits for a fresh input signal.
+		if wasOpen && c.hasPendingKick() {
+			c.signalInbox()
+		}
+		if c.proc != nil && !c.turn && !c.restartIfDue() {
+			c.armIdle()
+		}
+	}
 	c.persistSeq()
 	if c.replaying {
 		// A holder that attached late (a rescan) is found here.
 		c.checkReattach()
 	}
 	c.checkRow()
+	if c.pendingSettlement != nil {
+		return // checkReattach can itself have failed to settle a lost turn
+	}
 	c.expireIfDue()
 	c.maybePark()
 }

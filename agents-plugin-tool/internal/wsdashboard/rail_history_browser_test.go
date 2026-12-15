@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type railHistoryBrowserSeed struct {
@@ -49,9 +50,7 @@ func prepareBrowserEnv(t *testing.T) string {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -233,16 +232,19 @@ func startRailHistoryBrowserFixture(t *testing.T, hotIDs []string, cold []railHi
 		t.Fatal("fixture must use an ephemeral port, never the shared daemon port")
 	}
 
-	waitFor(t, "browser fixture hot sessions indexed and archive classified", func() bool {
-		if !d.Index().Loaded() || !d.archive.classified.Load() {
-			return false
+	wstestutil.Wait(t, "browser fixture hot sessions indexed and archive classified", func() (bool, string) {
+		if !d.Index().Loaded() {
+			return false, "index not loaded"
+		}
+		if !d.archive.classified.Load() {
+			return false, "archive not classified"
 		}
 		for _, id := range hotIDs {
 			if _, ok := d.Index().Session(id); !ok {
-				return false
+				return false, fmt.Sprintf("hot session %s not indexed", id)
 			}
 		}
-		return true
+		return true, ""
 	})
 
 	f := &railHistoryBrowserFixture{

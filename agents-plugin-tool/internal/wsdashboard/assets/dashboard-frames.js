@@ -251,7 +251,7 @@
   }
   var cvRO = window.ResizeObserver ? new ResizeObserver(function (list) {
     list.forEach(function (e) {
-      if (!e.contentRect.height) return;
+      if (!e.contentRect.height || cvHeld(e.target)) return;
       cvRO.unobserve(e.target);
       if (e.target.classList.contains("wb-asks")) return;
       if (typeof requestAnimationFrame !== "function") { e.target.setAttribute("data-wbcv", ""); return; }
@@ -267,6 +267,19 @@
       if (c.classList.contains("wb-asks")) { c.removeAttribute("data-wbcv"); return; }
       if (!c.classList.contains("tophead") && !c.hasAttribute("data-wbcv")) cvRO.observe(c);
     });
+  }
+  // cvHeld ignores a size a part of a frozen docked panel reports
+  // (dashboard-panel-freeze.js; a skipped body reports a placeholder size,
+  // not its own): the part stays watched, and the panel's thaw watches its
+  // topic's parts afresh once (cvRewatch), so each reports its size again.
+  function cvHeld(c) {
+    var t = c.parentNode;
+    return typeof WsPanelFreeze !== "undefined" && !!t && t.nodeType === 1 && WsPanelFreeze.defer(c, "cvRO:" + (t.getAttribute("data-topic") || ""), function () { cvRewatch(t); });
+  }
+  function cvRewatch(t) {
+    if (!cvRO || !t.isConnected) return;
+    Array.prototype.forEach.call(t.children, function (c) { if (!c.hasAttribute("data-wbcv")) cvRO.unobserve(c); });
+    cvWatch(t);
   }
   // A skipped part whose content changed meanwhile (a frame's height landing
   // in it) takes its new size only as it renders again, near the view: that
@@ -305,8 +318,17 @@
     frameCapBand(t, r.visible, t.wbNear);
     t.wbNear = r.visible;
     topicNear[t.getAttribute("data-topic")] = r.visible;
-    if (r.visible) wakeFrames(t);
-    if (r.visible && !t.hasAttribute("data-wb-virtual")) mountFramesPaced(t);
+    topicProject(t);
+  }
+  // topicProject wakes and mounts the frames of topic t while it is near.
+  // The band state above always follows the reports; only this projection
+  // waits while t's docked panel is frozen (dashboard-panel-freeze.js), and
+  // the panel's thaw runs it once for the band state current then.
+  function topicProject(t) {
+    if (!t.wbNear || !t.isConnected) return;
+    if (typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.defer(t, "topicBand:" + (t.getAttribute("data-topic") || ""), function () { topicProject(t); })) return;
+    wakeFrames(t);
+    if (!t.hasAttribute("data-wb-virtual")) mountFramesPaced(t);
   }
   // unmountFrames turns topic t's frames back into placeholders, except a
   // frame the page still holds: a graft's pair (wbNext, wbOut), the focused
@@ -415,6 +437,9 @@
     list.forEach(function (e) {
       var t = e.target, was = t.wbSize, box = e.borderBoxSize && e.borderBoxSize[0], h = box ? box.blockSize : e.contentRect.height;
       if (!t.isConnected) { topicRO.unobserve(t); return; }
+      // A frozen docked panel's sizes are a skipped body's: its last real
+      // size stays the one a change after the thaw is measured against.
+      if (typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.frozen(t)) return;
       t.wbSize = h;
       // A board card resizes in place: the current card's anchoring and key own placement.
       if (inBoard(t) && region("board") && region("board").contains(t)) return;

@@ -36,7 +36,7 @@ type child struct {
 	metadata, launchBytes                         int
 	expires                                       time.Time
 	proc                                          Process
-	pid                                           int
+	pid, payloadPID                               int
 	pty                                           bool
 	epoch                                         uint64
 	attachment                                    *subscription
@@ -330,6 +330,27 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 	close(c.launched)
 	s.wakeLocked(c)
 	s.mu.Unlock()
+	var payloadDone chan struct{}
+	if notifier, ok := p.(PayloadPIDNotifier); ok {
+		payloadDone = make(chan struct{})
+		pids := notifier.PayloadPIDs()
+		go func() {
+			defer close(payloadDone)
+			for pid := range pids {
+				if pid <= 0 {
+					continue
+				}
+				s.mu.Lock()
+				c.payloadPID = pid
+				if c.attachment != nil {
+					c.attachment.payloadPIDPending = true
+					s.notifyChildLocked(c)
+				}
+				s.mu.Unlock()
+				return
+			}
+		}()
+	}
 	go s.inputLoop(c)
 	readers := make(chan struct{})
 	go func() {
@@ -341,6 +362,11 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 	}()
 	// One and only one direct-process waiter, even during Stop/Shutdown.
 	exit := p.Wait()
+	// The notifier closes before Wait returns; join its buffered publication
+	// so even an instant exit retains the payload PID before becoming terminal.
+	if payloadDone != nil {
+		<-payloadDone
+	}
 	// A root exit is not tree completion: descendants can still hold the pipes.
 	if err := p.SignalTree("KILL"); err != nil {
 		exit.Reason = "tree_cleanup_failed"

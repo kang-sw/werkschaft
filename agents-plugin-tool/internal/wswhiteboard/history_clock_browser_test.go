@@ -13,19 +13,18 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // A check-ask row's clock reads relative time ("방금" / "N분 전") like the lead
 // row next to it, because every history clock shares the "clock" template.
-// Needs WS_PLAYWRIGHT_MODULE; WS_CLOCK_SHOT=<png> also saves a screenshot.
+// Requires Playwright; WS_CLOCK_SHOT=<png> also saves a screenshot.
 func TestHistoryClockRelativeForEveryRowBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

@@ -1,11 +1,12 @@
 import {
-  RAIL_HISTORY_RESIDENCY_CAP, type RailHistoryPage, type RailHistoryRow,
+  RAIL_HISTORY_RESIDENCY_CAP, type RailHistoryBoundary, type RailHistoryPage, type RailHistoryRow,
 } from "./rail-history-contract.ts";
 
 type Key = Pick<RailHistoryRow, "id" | "bucket" | "activity_ms" | "seq">;
+type KeySource = Pick<RailHistoryRow | RailHistoryBoundary, "id" | "bucket" | "activity_ms"> & { readonly seq?: number };
 
-function key({ id, bucket, activity_ms, seq }: Key): Key {
-  return { id, bucket, activity_ms, seq };
+function key({ id, bucket, activity_ms, seq }: KeySource): Key {
+  return { id, bucket, activity_ms, seq: seq ?? 0 };
 }
 
 function compare(a: Key, b: Key): number {
@@ -13,16 +14,18 @@ function compare(a: Key, b: Key): number {
   return (b.activity_ms ?? 0) - (a.activity_ms ?? 0) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1);
 }
 
+// Slot objects are DOM identities (rail-history.ts reconcile()). Boundary
+// extensions mutate cursor/end in place instead of replacing the slot.
 export interface Segment {
   readonly number: number;
-  readonly cursor: string;
+  cursor: string;
   end: Key;
   readonly rows: Key[];
 }
 
 export interface Gap {
   readonly cursor: string;
-  readonly end: Key;
+  end: Key;
 }
 
 export interface Reading {
@@ -46,6 +49,9 @@ export class RailHistoryModel {
   seq: number | undefined;
   private serial = 0;
   private readonly cap: number;
+  // A scanned range ahead of the first slot whose rows were all filtered.
+  // Never stored as an empty Segment; materialized when a row lands in it.
+  private covered?: { cursor: string; end: Key };
 
   constructor(cap = RAIL_HISTORY_RESIDENCY_CAP) {
     this.cap = cap;
@@ -57,6 +63,7 @@ export class RailHistoryModel {
     this.next = "";
     this.exhausted = false;
     this.seq = undefined;
+    this.covered = undefined;
   }
 
   page(page: RailHistoryPage, hot: ReadonlySet<string>, reading: Reading, gap?: Gap): Segment | undefined {
@@ -64,11 +71,13 @@ export class RailHistoryModel {
     if (index < 0 || page.state !== "ok") return;
     // Later page high-waters cannot acknowledge changes in earlier segments.
     this.seq ??= page.seq;
-    const last = page.rows.at(-1);
-    const complete = gap && (page.exhausted || (last && compare(last, gap.end) >= 0));
-    const end = complete ? gap.end : last && key(last);
+    // The raw boundary may lie past the last surviving row when the server
+    // filtered pending-hot rows; older servers omit it.
+    const rawEnd = page.end ?? page.rows.at(-1);
+    const complete = gap && (page.exhausted || (rawEnd && compare(key(rawEnd), gap.end) >= 0));
+    const end = complete ? gap.end : rawEnd && key(rawEnd);
     const cursor = gap?.cursor ?? this.next;
-    const segment = end && { number: ++this.serial, cursor, end, rows: [] as Key[] };
+    const segment: Segment | undefined = end ? { number: ++this.serial, cursor, end, rows: [] } : undefined;
     for (const row of page.rows) {
       if (!segment || (gap && compare(row, gap.end) > 0)) break;
       if (row.location === "hot" || (row.location !== "conflict" && hot.has(row.id)) || this.byId.has(row.id)) continue;
@@ -93,7 +102,16 @@ export class RailHistoryModel {
       this.next = page.next;
       this.exhausted = page.exhausted;
     }
-    if (!segment?.rows.length) return;
+    if (!segment?.rows.length) {
+      if (end) this.cover(index, cursor, end);
+      return;
+    }
+    // A covered prefix always lies before slots[0], so a segment landing there
+    // (append, partial or complete leading-gap refill) inherits its start.
+    if (index === 0 && this.covered) {
+      segment.cursor = this.covered.cursor;
+      this.covered = undefined;
+    }
     this.slots.splice(index, 0, segment);
     // Keep the requested page even when the reader invokes Load More
     // without scrolling to the bottom of the previous page.
@@ -109,18 +127,44 @@ export class RailHistoryModel {
     if (!segment.rows.length) {
       const at = this.slots.indexOf(segment);
       this.slots.splice(at, 1);
-      this.mergeGaps(at);
+      this.cover(at, segment.cursor, segment.end);
     }
     return true;
+  }
+
+  // Folds a scanned range [cursor, end] with no resident rows into the slot
+  // at `at`'s neighbors so its rows stay routable without an empty Segment.
+  private cover(at: number, cursor: string, end: Key): void {
+    const prev = this.slots[at - 1], next = this.slots[at];
+    if (prev) {
+      if (compare(end, prev.end) > 0) prev.end = end;
+      this.mergeGaps(at);
+    } else if (next && "rows" in next) {
+      next.cursor = this.covered?.cursor ?? cursor;
+      this.covered = undefined;
+    } else {
+      const covered = this.covered;
+      this.covered = { cursor: covered?.cursor ?? cursor, end: covered && compare(covered.end, end) > 0 ? covered.end : end };
+    }
   }
 
   // A boundary is the last server key seen, independent of which rows survived
   // deduplication. Never infer a key by decoding an opaque pagination token.
   private range(row: Key): Segment | undefined {
+    const covered = this.covered;
+    const inCovered = covered && compare(row, covered.end) <= 0;
     if (!this.slots.length) {
-      if (!this.exhausted) return;
-      const head: Segment = { number: ++this.serial, cursor: "", end: key(row), rows: [] };
+      if (!this.exhausted && !inCovered) return;
+      const end = covered && compare(covered.end, row) > 0 ? covered.end : key(row);
+      const head: Segment = { number: ++this.serial, cursor: covered?.cursor ?? "", end, rows: [] };
+      this.covered = undefined;
       this.slots.push(head);
+      return head;
+    }
+    if (covered && inCovered) {
+      const head: Segment = { number: ++this.serial, cursor: covered.cursor, end: covered.end, rows: [] };
+      this.covered = undefined;
+      this.slots.unshift(head);
       return head;
     }
     for (const slot of this.slots) {
@@ -194,7 +238,8 @@ export class RailHistoryModel {
   private mergeGaps(at: number): void {
     const left = this.slots[at - 1], right = this.slots[at];
     if (left && right && !("rows" in left) && !("rows" in right)) {
-      this.slots.splice(at - 1, 2, { cursor: left.cursor, end: right.end });
+      left.end = right.end;
+      this.slots.splice(at, 1);
     }
   }
 }

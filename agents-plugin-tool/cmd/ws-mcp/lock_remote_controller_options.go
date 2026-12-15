@@ -256,7 +256,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		env = mergeLockRemoteEnv(p.RemoteEnv, env, p.OSHint == "windows")
 	}
 	s = wslockremote.Control{Type: wslockremote.ControlStart, Lane: opts.Lane, Domain: opts.Domain, ETA: opts.ETA,
-		Priority: opts.Priority, Exclusive: opts.Exclusive, JobBreakaway: opts.JobBreakaway,
+		Priority: opts.Priority, Owner: opts.Owner, Exclusive: opts.Exclusive, JobBreakaway: opts.JobBreakaway,
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
 		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		PruneTTLHours: p.EffectivePruneTTLHours(), PruneMaxBytes: p.PruneMaxBytes,

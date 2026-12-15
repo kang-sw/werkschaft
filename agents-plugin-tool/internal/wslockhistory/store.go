@@ -399,7 +399,28 @@ func merge(old, next Entry) Entry {
 	if out.EnqueuedAt == 0 || next.ReleaseTiming && next.EnqueuedAt != 0 {
 		out.EnqueuedAt = next.EnqueuedAt
 	}
-	if out.StartedAt == 0 || next.ReleaseTiming && next.StartedAt != 0 {
+	// A controller with only queue evidence owns the zero acquisition clock too.
+	// Legacy wakes may carry a synthetic index zero; explicit slots and positive
+	// controller starts still prove acquisition. Keep this derivable after reopen.
+	queuedWithoutStart := func(e Entry) bool {
+		return e.ReleaseTiming && e.EnqueuedAt > 0 && e.StartedAt == 0 &&
+			e.SlotIndex == nil && len(e.Slots) == 0
+	}
+	cancelledWithoutStart := func(e Entry) bool {
+		return e.ReleaseTiming && e.Outcome == wslock.OutcomeCancelled && e.StartedAt == 0
+	}
+	switch {
+	case next.ReleaseTiming && next.StartedAt > 0:
+		out.StartedAt = next.StartedAt
+	case old.ReleaseTiming && old.StartedAt > 0:
+		// Preserve a genuine controller start through partial release updates.
+	case (queuedWithoutStart(old) || queuedWithoutStart(next)) &&
+		len(out.Slots) == 0 && out.SlotIndex == nil:
+		out.StartedAt = 0
+	case (cancelledWithoutStart(old) || cancelledWithoutStart(next)) &&
+		len(out.Slots) == 0 && (out.SlotIndex == nil || *out.SlotIndex == 0):
+		out.StartedAt = 0
+	case out.StartedAt == 0:
 		out.StartedAt = next.StartedAt
 	}
 	if out.FinishedAt == 0 || next.ReleaseTiming && next.FinishedAt != 0 {

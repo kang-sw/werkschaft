@@ -78,7 +78,11 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 // conversation opened) and starts the backend process, resuming the
 // recorded backend session.
 func (c *conv) startProcess() error {
-	err := c.startProcessOnce()
+	return c.startProcessWithRecovery(nil)
+}
+
+func (c *conv) startProcessWithRecovery(start *pendingRestartAdmission) error {
+	err := c.startProcessAttempt(start)
 	if err == nil {
 		return nil
 	}
@@ -89,10 +93,14 @@ func (c *conv) startProcess() error {
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	return c.startProcessOnce()
+	return c.startProcessAttempt(start)
 }
 
 func (c *conv) startProcessOnce() error {
+	return c.startProcessAttempt(nil)
+}
+
+func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	// A non-durable start after BeginShutdown would only be cancelled: the
 	// input it serves resumes on the next daemon. Durable admission stays
 	// with admitDurableTransition below.
@@ -105,6 +113,11 @@ func (c *conv) startProcessOnce() error {
 	}
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
+	}
+	if start == nil && c.rec.SessionID != "" && c.r.strictSlotAdmission(c.rec.Backend) {
+		if pending := c.pendingAccountSlot(); pending != "" {
+			return c.beginPendingRestart(c.record(), pending)
+		}
 	}
 	// A new process may hold a context that never saw the Brain's last live
 	// context: its next turn carries the full snapshot.
@@ -165,6 +178,9 @@ func (c *conv) startProcessOnce() error {
 		rec.SessionID = session
 		rec.NativeDiscardedAt = ""
 	}
+	if start != nil {
+		return c.startPendingRestart(rec, rp, start)
+	}
 	if !c.r.durableProcess(rec.Backend) {
 		if handled, err := c.applyPendingAccountSlotOnStart(rec, rp); handled || err != nil {
 			return err
@@ -176,7 +192,22 @@ func (c *conv) startProcessOnce() error {
 	return c.startWorker(rec, rp.Definition, false)
 }
 
+func (c *conv) startOnSlot(rec Record, def Profile, admitted slotAdmission) error {
+	if rec.Lead {
+		return c.startLeadOnSlot(rec, def, false, admitted)
+	}
+	return c.startWorkerOnSlot(rec, def, false, admitted)
+}
+
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
+	return c.startWorkerOnSlot(rec, def, attach, slotAdmission{})
+}
+
+func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
+	if err != nil {
+		return err
+	}
 	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 	installed := false
 	defer func() {
@@ -298,7 +329,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		Provider:         rec.Provider,
 		Effort:           rec.Effort,
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir: slotDir,
 		SessionID:        rec.SessionID,
 		SessionFile:      rec.SessionFile,
 		Cwd:              rec.Cwd,

@@ -3,6 +3,8 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,7 +12,32 @@ import (
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func werkUsageTurn(t *testing.T, loop *werkLoop, prompt string) []TokenUsageDelta {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if err := loop.Send(prompt); err != nil {
+		t.Fatal(err)
+	}
+	var usage []TokenUsageDelta
+	for {
+		select {
+		case ev, ok := <-loop.Events():
+			if !ok || ev.Fatal != nil || ev.TurnError != "" || ev.TurnErrorVal != nil || ev.ModelFailure != "" {
+				t.Fatalf("Werk turn %q failed (open=%v): %+v", prompt, ok, ev)
+			}
+			usage = append(usage, ev.TokenUsages...)
+			if ev.TurnEnd {
+				return usage
+			}
+		case <-ctx.Done():
+			t.Fatalf("waiting for Werk turn %q: %v", prompt, ctx.Err())
+		}
+	}
+}
 
 func TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount(t *testing.T) {
 	t.Parallel()
@@ -44,9 +71,38 @@ func TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount(t *testing.T) {
 		},
 	}}
 
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			Method string
+			ID     json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		result := map[string]any{}
+		switch call.Method {
+		case "initialize":
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
+			result["tools"] = []any{}
+		default:
+			t.Errorf("unexpected MCP method %q", call.Method)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": result})
+	}))
+	t.Cleanup(srv.Close)
 	spec := StartSpec{
-		Root:            t.TempDir(),
-		Ephemeral:       true,
+		Dir:             dir,
+		Root:            dir,
+		Env:             []string{"HOME=" + dir, "USERPROFILE=" + dir},
+		MCPSession:      &MCPSession{URL: srv.URL, Token: "fixture"},
 		Provider:        string(wscred.ProviderOpenAI),
 		Model:           "gpt-5.4",
 		PermissionLevel: PermissionReadOnly,
@@ -67,25 +123,45 @@ func TestWerkLoopReportsUsageWithTurnPinnedOpenAIAccount(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = loop.Close() })
 
-	if err := loop.Send("first"); err != nil {
-		t.Fatal(err)
-	}
-	nextWerkLoopEvent(t, loop, func(e Event) bool { return e.TurnEnd })
-	if err := loop.Send("second"); err != nil {
-		t.Fatal(err)
-	}
-	nextWerkLoopEvent(t, loop, func(e Event) bool { return e.TurnEnd })
+	werkUsageTurn(t, loop, "first")
+	werkUsageTurn(t, loop, "second")
 
 	mu.Lock()
 	defer mu.Unlock()
 	if len(deltas) != 2 {
 		t.Fatalf("deltas = %d, want 2: %+v", len(deltas), deltas)
 	}
-	if deltas[0].ProjectRoot != spec.Root || deltas[0].Provider != "openai" || deltas[0].AccountKey != "client-a" || deltas[0].Model != "gpt-5.4" || deltas[0].InputTokens != 300 {
+	if deltas[0].ProjectRoot != spec.Root || deltas[0].Provider != "openai" || deltas[0].AccountKey != "client-a" || deltas[0].Model != "gpt-5.4" || deltas[0].InputTokens != 300 || deltas[0].CostUSD != cost1 {
 		t.Fatalf("turn 1 delta = %+v", deltas[0])
 	}
-	if deltas[1].ProjectRoot != spec.Root || deltas[1].Provider != "openai" || deltas[1].AccountKey != "client-b" || deltas[1].Model != "gpt-5.4" || deltas[1].InputTokens != 400 {
+	if deltas[1].ProjectRoot != spec.Root || deltas[1].Provider != "openai" || deltas[1].AccountKey != "client-b" || deltas[1].Model != "gpt-5.4" || deltas[1].InputTokens != 400 || deltas[1].CostUSD != cost2 {
 		t.Fatalf("turn 2 delta = %+v", deltas[1])
+	}
+}
+
+func TestWerkLoopEphemeralDeliversTokensWithoutCostCallback(t *testing.T) {
+	t.Parallel()
+	spec := StartSpec{
+		Root: t.TempDir(), Ephemeral: true, Model: "gpt-5.4",
+		Provider: string(wscred.ProviderOpenAI), PermissionLevel: PermissionReadOnly,
+	}
+	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("done")}}
+	var callbacks atomic.Int32
+	loop, err := startWerkLoopWithHooks(context.Background(), spec, model, nil, func(wsdashboard.WerkUsageDelta) {
+		callbacks.Add(1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+
+	// TurnEnd follows usage delivery and any synchronous cost callback.
+	got := werkUsageTurn(t, loop, "ephemeral")
+	if len(got) != 1 || got[0].Model != spec.Model || got[0].Input != 50 || got[0].CacheRead != 150 || got[0].Output != 20 {
+		t.Fatalf("ephemeral mapper usage = %+v", got)
+	}
+	if n := callbacks.Load(); n != 0 {
+		t.Fatalf("ephemeral cost callbacks = %d, want 0", n)
 	}
 }
 

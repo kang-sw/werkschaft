@@ -991,7 +991,7 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
     if (tag === "v:chart") {
       // The JSON body never reaches the HTML parser; an index-less chart is unclosed.
       let chartIdx = parseInt(el.getAttribute("data-wsv-chart-idx") || "", 10);
-      let block = prep.chartBlocks[chartIdx] || { attrs: { title: el.getAttribute("title") || "" }, source: "" };
+      let block = prep.chartBlocks[chartIdx] || { attrs: { title: el.getAttribute("title") || "" }, source: el.textContent || "" };
       let chart = mountChart(doc, global, block);
       chartControllers.push(chart);
       cleanups.push(function () { chart.destroy(); });

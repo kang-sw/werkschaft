@@ -48,7 +48,7 @@ type ArchiveRuntimeFacts struct {
 	Lead                                                 bool
 	Parent, CompanionRole, MiniOwnerReplyID, MiniReplyID string
 	LastActiveAt, CreatedAt, EndedAt                     time.Time
-	UnreadMail, PendingReports, ExecLive                 int
+	UnreadMail, ExecLive                                 int
 	CronHeld, CronScheduled, TurnOpen, Busy              bool
 	CronUnverified                                       bool // RAM has no authoritative inbox proof; ArchiveDetach must verify.
 }

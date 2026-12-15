@@ -65,7 +65,7 @@ func (r *stateRevs) bumpNamed(deltas map[string]*namedDelta, live map[string]Sto
 	}
 }
 
-func (r *stateRevs) bumpReply(d *replyDelta, live ReplyStore) {
+func (r *stateRevs) bumpReply(d *replyDelta) {
 	if d == nil {
 		return
 	}
@@ -81,12 +81,10 @@ func (r *stateRevs) bumpReply(d *replyDelta, live ReplyStore) {
 		r.replyID[id] = r.reply
 	}
 	if len(r.replyID) > maxTrackedRevKeys {
+		// The epoch already supersedes every tracked revision. Discard the
+		// map at once so a large live registry never forces a sweep per write.
 		r.replyIDEpoch = r.reply
-		for id := range r.replyID {
-			if _, ok := live.Entries[id]; !ok && len(live.Queues[id]) == 0 {
-				delete(r.replyID, id)
-			}
-		}
+		r.replyID = nil
 	}
 }
 

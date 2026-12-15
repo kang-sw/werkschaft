@@ -10,7 +10,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wscompact"
-	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -71,25 +70,16 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 		if snap == nil || !snap.mode[rec.Backend] || !snap.wired || w.Pool == nil {
 			return res, errWerkSummaryUnavailable
 		}
-		bindSlot := func(spec *AcquireSpec) {
-			if wscred.SupportedSlotHarness(spec.Harness) && c.r.opts.AccountSlots != nil {
-				slot, _ := c.r.effectiveHarnessSlotTarget(spec.Harness)
-				if slot == "" {
-					slot = c.r.opts.AccountSlots.ActiveSlot(spec.Harness).ID
-				}
-				spec.AccountSlotID = wscred.NormalizeAccountSlotID(slot)
-			}
-		}
 		// Primary is capped at <= medium; large is compaction-summary:large.
 		// The session's own (possibly xlarge) tuple is never a candidate.
 		key := summaryTargetKey{rec.Backend, summaryTierCeiling(rec.Tier)}
 		var primary, large *AcquireSpec
 		if spec, ok := snap.targets[key]; ok {
-			bindSlot(&spec)
+			c.r.bindActiveSummarySlot(&spec)
 			primary = &spec
 		}
 		if spec, ok := snap.large[rec.Backend]; ok {
-			bindSlot(&spec)
+			c.r.bindActiveSummarySlot(&spec)
 			large = &spec
 		}
 		if primary == nil && large == nil {

@@ -17,7 +17,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type restoreProbeCall struct {
@@ -255,23 +257,37 @@ func TestRestartRestoreReattachedWorkerWaitsForMail(t *testing.T) {
 	}
 	h.startAt("http://127.0.0.1:1")
 	c := h.runner.conv(id)
-	eventually(t, "active worker rejoined", func() bool {
+	wstestutil.Wait(t, "active worker rejoined", func() (bool, string) {
 		ready := false
 		c.do(func() { ready = !c.replaying && c.turn })
-		return ready
+		return ready, fmt.Sprintf("rejoined=%v", ready)
 	})
 	completeRecoveryWorker(t, h, BackendAgy, holder)
-	eventually(t, "worker's original task reported", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "worker's original task mailed", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "held result" || m.hold != nil {
+		t.Fatalf("child mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "held result" {
+		t.Fatalf("Wait = %+v, err=%v", res, err)
+	}
 	h.idle(id)
 	if calls := probe.snapshot(); len(calls) != 0 || len(agyPromptIDs(h, holder)) != 1 {
 		t.Fatalf("idle reattached worker opened a restore turn: %+v", calls)
 	}
-	if rec := h.record(id); rec.HolderID != holder || rec.TurnOpen || rec.HeldTurn != nil {
-		t.Fatalf("idle reattached worker = %+v", rec)
+	if rec, st := h.record(id), h.state(id); rec.HolderID != holder || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("idle reattached worker: rec=%+v st=%+v", rec, st)
 	}
 
 	h.mail.deliver(h.record(id).WSKey, "follow-up task")
-	eventually(t, "worker mail prompt", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+	wstestutil.Wait(t, "worker mail prompt", func() (bool, string) {
+		n := len(agyPromptIDs(h, holder))
+		return n == 2, fmt.Sprintf("prompts=%d", n)
+	})
 	text := agyCutoverPrompts(t, h, holder)[1]
 	if restoreAt, workAt := strings.Index(text, "restore[worker-next-mail]"), strings.Index(text, "follow-up task"); restoreAt < 0 || workAt < restoreAt || !strings.Contains(text, "cause=restart") {
 		t.Fatalf("worker mail restore ordering = %q", text)

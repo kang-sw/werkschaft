@@ -88,8 +88,9 @@ files for plugin or tooling code unless a ticket changes the layout.
 
 ### Delegation Gate
 
-- **Surgical-only delegation gate.** Restrict `delegate-implementer` to 1-2 file
-  obvious surgical fixes or urgent hotfixes (with independent
+- **Surgical-only delegation gate.** Restrict lead-level `/lead-delegate`
+  (`delegate-implementer` outside a ticketed `ticket-worker-elevated` run) to
+  1-2 file obvious surgical fixes or urgent hotfixes (with independent
   `code-review-lite`), require a ticket and `ticket-worker-elevated` for
   multi-file (`>2`), structural, contract, concurrency, Windows, or
   `large`-tier code changes, and forbid playbook-less/untagged direct code

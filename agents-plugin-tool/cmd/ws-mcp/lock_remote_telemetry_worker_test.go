@@ -70,6 +70,8 @@ type telemetryWorkerFixture struct {
 
 func newTelemetryWorkerFixture(t *testing.T, lockRoots ...string) *telemetryWorkerFixture {
 	t.Helper()
+	// Serial fixtures join their workers before LIFO cleanup restores these homes.
+	setLockTestHomes(t)
 	// Allocate both stores before worker cleanup so LIFO cleanup joins the
 	// worker before removing either directory, including on early failures.
 	root := wstestutil.CanonicalTempDir(t)
@@ -245,6 +247,7 @@ func TestLockRemoteWorkerTelemetryLifecycle(t *testing.T) {
 }
 
 func TestLockRemoteWorkerTelemetryOldController(t *testing.T) {
+	setupSentinelHomeEndpoint(t)
 	f := newTelemetryWorkerFixture(t)
 	f.run(t, false, "")
 	f.finish(t)

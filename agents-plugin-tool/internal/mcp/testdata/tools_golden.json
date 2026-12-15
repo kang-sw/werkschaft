@@ -6280,7 +6280,7 @@
     "name": "agent.tiers"
   },
   {
-    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.",
+    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to hold and deliver the group's mail together (use timeout_sec for interactive children); mode \"turn_done\" is a deprecated alias for \"any_mail\".",
     "inputSchema": {
       "properties": {
         "agents": {
@@ -6296,7 +6296,7 @@
           "type": "boolean"
         },
         "mode": {
-          "description": "Wait for each turn and its notice (default), or for one mail or notice per member.",
+          "description": "Wait for one mail or exit notice per member; \"turn_done\" (default) is a deprecated alias for \"any_mail\".",
           "enum": [
             "turn_done",
             "any_mail"

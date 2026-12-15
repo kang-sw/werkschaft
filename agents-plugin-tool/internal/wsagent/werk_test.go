@@ -22,6 +22,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // werkModel is the fake model endpoint a werk child talks to in these
@@ -176,7 +178,7 @@ func werkHarnessWithBackend(t *testing.T, model *werkModel, backend WerkBackend)
 	t.Helper()
 	h := newLeadHarness(t)
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = h.recordChildMail(got)
 	h.opts.WSMCP = func(string) (MCPCommand, error) {
 		return MCPCommand{}, errors.New("daemon loop attempted to resolve a launcher")
 	}
@@ -264,10 +266,19 @@ func TestWerkWorkerRunsATurnAndReportsItThroughTheRunner(t *testing.T) {
 	h, fleet, got := werkHarness(t, model)
 	id := spawnWerk(t, h, "workdir-write")
 
-	eventually(t, "the worker's report", func() bool { return len(got.list()) == 1 })
-	rep := got.list()[0]
-	if rep.Result.Status != TurnDone || rep.Result.Message != "all done: clean tree" || rep.Result.ID != id {
-		t.Fatalf("report = %+v", rep)
+	wstestutil.Wait(t, "the worker's child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	rep := got.lead()[0]
+	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id ||
+		rep.env.Content != "all done: clean tree" || rep.hold != nil {
+		t.Fatalf("child mail = %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "all done: clean tree" {
+		t.Fatalf("wait = %+v, err=%v", res, err)
 	}
 	select {
 	case name := <-fleet.calls:
@@ -285,7 +296,8 @@ func TestWerkWorkerRunsATurnAndReportsItThroughTheRunner(t *testing.T) {
 	rec := werkRecord(t, h, id)
 	assertWerkRequestInstructions(t, model, rec)
 	if rec.Backend != BackendWerk || rec.SessionID == "" || rec.Model != "vendor/some-model" || rec.Effort != "medium" ||
-		rec.HolderID != "" || rec.MCPToken != "" || h.holders.opCount("spawn") != 0 {
+		rec.HolderID != "" || rec.MCPToken != "" || h.holders.opCount("spawn") != 0 ||
+		rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatal("daemon worker did not keep its stable identity without a holder")
 	}
 }
@@ -329,11 +341,7 @@ func TestWerkResumesActiveTurnAcrossRunnerReplacement(t *testing.T) {
 	}}
 	h, fleet, got := werkHarness(t, model)
 	id := spawnWerk(t, h, "workdir-write")
-	select {
-	case <-first:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no initial request")
-	}
+	wstestutil.WaitSignal(t, "initial model request", first)
 	before := werkRecord(t, h, id)
 	if before.DurableTurn == nil {
 		t.Fatal("the initial request lacked a durable turn")
@@ -344,10 +352,23 @@ func TestWerkResumesActiveTurnAcrossRunnerReplacement(t *testing.T) {
 	}
 
 	fleet.start(h)
-	eventually(t, "the resumed turn report", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "the resumed turn child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "resumed the request" || rep.hold != nil {
+		t.Fatalf("resumed child mail = %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "resumed the request" {
+		t.Fatalf("resumed wait = %+v, err=%v", res, err)
+	}
 	after := werkRecord(t, h, id)
-	if after.SessionID != before.SessionID || after.ReportID != before.DurableTurn.ID || after.DurableTurn != nil ||
-		after.LastTurn.Result.Message != "resumed the request" || h.holders.opCount("spawn") != 0 {
+	if after.SessionID != before.SessionID || after.TurnOpen || after.DurableTurn != nil ||
+		after.LastTurn == nil || after.LastTurn.Mark != before.TurnMark || after.LastTurn.Result.Status != TurnDone ||
+		h.holders.opCount("spawn") != 0 {
 		t.Fatal("the replacement lost the original logical turn")
 	}
 	assertWerkRequestInstructions(t, model, after)
@@ -374,7 +395,7 @@ func TestWerkCloseDuringRequestAllowsNewTurnInSameConversation(t *testing.T) {
 	h, fleet, _ := werkHarness(t, model)
 	id := h.lead(BackendWerk, LeadOptions{Model: "vendor/some-model"}).ID
 	h.send(id, "abandon this turn")
-	wait(t, "active werk request", started)
+	wstestutil.WaitSignal(t, "active werk request", started)
 	before := werkRecord(t, h, id)
 	if before.DurableTurn == nil || before.SessionID == "" {
 		t.Fatal("request has no durable turn or session identity")
@@ -388,12 +409,13 @@ func TestWerkCloseDuringRequestAllowsNewTurnInSameConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.send(id, "start a fresh turn")
-	eventually(t, "new turn settled", func() bool {
-		rec := werkRecord(t, h, id)
-		return rec.LastTurn != nil && rec.LastTurn.Result.Message == "new turn completed"
-	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "new turn completed" {
+		t.Fatalf("new turn wait = %+v, err=%v", res, err)
+	}
 	after := werkRecord(t, h, id)
-	if after.SessionID != before.SessionID || after.LastTurn.ID == before.DurableTurn.ID {
+	if after.SessionID != before.SessionID || after.DurableTurn != nil || after.TurnMark <= before.TurnMark {
 		t.Fatal("reopen did not run a new turn in the same conversation")
 	}
 	model.mu.Lock()
@@ -446,10 +468,11 @@ func TestWerkCloseReopenDiscardsInterruptedInboxClaim(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.send(id, "fresh input")
-			eventually(t, "fresh input settled", func() bool {
-				rec := werkRecord(t, h, id)
-				return rec.LastTurn != nil && rec.LastTurn.Result.Message == "fresh answer"
-			})
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "fresh answer" {
+				t.Fatalf("fresh input wait = %+v, err=%v", res, err)
+			}
 			model.mu.Lock()
 			defer model.mu.Unlock()
 			if len(model.reqs) != 1 || len(model.reqs[0].Input) != 1 ||
@@ -467,13 +490,14 @@ func TestWerkCostAccumulatesAcrossIdleWakeAndRunnerReplacement(t *testing.T) {
 	}}
 	h, fleet, _ := werkHarness(t, model)
 	id := h.lead(BackendWerk, LeadOptions{Model: "vendor/some-model"}).ID
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	turn := func(message string, want float64) {
 		t.Helper()
 		h.send(id, message)
-		eventually(t, message+" settled", func() bool {
-			rec := werkRecord(t, h, id)
-			return rec.LastTurn != nil && rec.LastTurn.Result.Message == message
-		})
+		if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != message {
+			t.Fatalf("%s wait = %+v, err=%v", message, res, err)
+		}
 		var usage *wslive.Usage
 		c := h.runner.conv(id)
 		c.do(func() { usage = c.live.st.Snapshot(c.r.opts.Now().UnixMilli()).Usage })
@@ -487,7 +511,10 @@ func TestWerkCostAccumulatesAcrossIdleWakeAndRunnerReplacement(t *testing.T) {
 		c.idleAfter = time.Millisecond
 		c.armIdle()
 	})
-	eventually(t, "werk went idle", func() bool { return !h.state(id).Process })
+	wstestutil.Wait(t, "werk went idle", func() (bool, string) {
+		st := h.state(id)
+		return !st.Process, fmt.Sprintf("process=%v", st.Process)
+	})
 	turn("second", 0.0042+0.0042)
 	h.runner.Close()
 	fleet.start(h)
@@ -509,11 +536,7 @@ func TestWerkResumesPendingSteerOnTheOriginalTurn(t *testing.T) {
 	}}
 	h, fleet, reports := werkHarness(t, model)
 	id := spawnWerk(t, h, "workdir-write")
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no initial model request")
-	}
+	wstestutil.WaitSignal(t, "initial model request", started)
 	h.send(id, "take this steer")
 	c := h.runner.conv(id)
 	held, err := wsinbox.Held(c.inbox)
@@ -524,8 +547,9 @@ func TestWerkResumesPendingSteerOnTheOriginalTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.signalInbox()
-	eventually(t, "the durable steer queue", func() bool {
-		return len(c.record().DurableSteers) == 1
+	wstestutil.Wait(t, "the durable steer queue", func() (bool, string) {
+		n := len(c.record().DurableSteers)
+		return n == 1, fmt.Sprintf("steers=%d", n)
 	})
 	var mailQueued bool
 	if !c.do(func() {
@@ -555,13 +579,25 @@ func TestWerkResumesPendingSteerOnTheOriginalTurn(t *testing.T) {
 		return nil
 	}
 	fleet.start(h)
-	eventually(t, "the original turn's report", func() bool { return len(reports.list()) == 1 })
+	wstestutil.Wait(t, "the original turn's child mail", func() (bool, string) {
+		mails := reports.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
 	if !failed.Load() {
 		t.Fatal("the fixture did not test a failed receipt write")
 	}
+	if rep := reports.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "resumed with steering" || rep.hold != nil {
+		t.Fatalf("resumed child mail = %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "resumed with steering" {
+		t.Fatalf("resumed steer wait = %+v, err=%v", res, err)
+	}
 	after := werkRecord(t, h, id)
-	if after.ReportID != before.DurableTurn.ID || after.LastTurn == nil || after.LastTurn.Mark != steer.Mark ||
-		len(after.DurableSteers) != 0 || len(after.Reports) != 0 {
+	if after.TurnOpen || after.DurableTurn != nil || after.LastTurn == nil || after.LastTurn.Mark != steer.Mark ||
+		after.LastTurn.Result.Status != TurnDone || len(after.DurableSteers) != 0 || len(after.Reports) != 0 {
 		t.Fatal("the resumed steer did not settle with its original turn and coverage")
 	}
 	model.mu.Lock()
@@ -595,23 +631,42 @@ func TestWerkInterruptAbortsTheTurnAndTheSessionStays(t *testing.T) {
 	}}
 	h, _, got := werkHarness(t, model)
 	id := spawnWerk(t, h, "workdir-write")
-	<-started
+	wstestutil.WaitSignal(t, "initial model request", started)
 	if _, err := h.runner.AgentInterrupt(LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config), "id:"+id); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the interrupted report", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "the interrupted child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
 	// The turn ends as an aborted one: it settles with no reply and no error,
 	// as an interrupted turn of every other harness does.
-	if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "" || rep.Result.Error != "" {
-		t.Fatalf("report result = %+v", rep.Result)
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "(no final message)" || rep.hold != nil {
+		t.Fatalf("interrupted child mail = %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "" || res.Error != "" {
+		t.Fatalf("interrupted wait = %+v, err=%v", res, err)
+	}
+	if rec := werkRecord(t, h, id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("interrupted record = %+v", rec)
 	}
 	if st := h.state(id); !st.Process {
 		t.Errorf("an interrupt ended the process: %+v", st)
 	}
 	h.send(id, "carry on")
-	eventually(t, "the next turn's report", func() bool { return len(got.list()) == 2 })
-	if rep := got.list()[1]; rep.Result.Status != TurnDone || rep.Result.Message != "after the interrupt" {
-		t.Fatalf("report = %+v", rep)
+	wstestutil.Wait(t, "the next turn's child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if rep := got.lead()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "after the interrupt" || rep.hold != nil {
+		t.Fatalf("next child mail = %+v", rep)
+	}
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "after the interrupt" {
+		t.Fatalf("next wait = %+v, err=%v", res, err)
 	}
 }
 
@@ -861,7 +916,10 @@ func TestWerkWakeResumesTheConversationFromItsLog(t *testing.T) {
 	}}
 	h, _, got := werkHarness(t, model)
 	id := spawnWerk(t, h, "workdir-write")
-	eventually(t, "the first report", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "the first child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
 	session := werkRecord(t, h, id).SessionID
 	if session == "" {
 		t.Fatal("the process reported no session id")
@@ -869,12 +927,24 @@ func TestWerkWakeResumesTheConversationFromItsLog(t *testing.T) {
 	if _, err := h.runner.Stop(id); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the process to end", func() bool { return !h.state(id).Process })
+	wstestutil.Wait(t, "the process to end", func() (bool, string) {
+		st := h.state(id)
+		return !st.Process, fmt.Sprintf("process=%v", st.Process)
+	})
 
 	h.send(id, "and now?")
-	eventually(t, "the second report", func() bool { return len(got.list()) == 2 })
-	if rep := got.list()[1]; rep.Result.Status != TurnDone || rep.Result.Message != "second answer" {
-		t.Fatalf("second report = %+v", rep.Result)
+	wstestutil.Wait(t, "the second child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if rep := got.lead()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "second answer" || rep.hold != nil {
+		t.Fatalf("second child mail = %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "second answer" {
+		t.Fatalf("second wait = %+v, err=%v", res, err)
 	}
 	if woken := werkRecord(t, h, id).SessionID; woken != session || h.holders.opCount("spawn") != 0 {
 		t.Fatal("the woken daemon loop changed sessions or launched a holder")
@@ -918,92 +988,131 @@ func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
 			h.runner.Close()
 			var attempts atomic.Int32
 			h.opts.beforeDurableWrite = func(rec Record) error {
-				if tc.beforeCommit && rec.DurableTurn == nil && (rec.ReportID != "" || rec.DurableHeldReportID != "") {
+				consumed := rec.LastTurn != nil
+				if tc.held {
+					consumed = rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends
+				}
+				if tc.beforeCommit && rec.DurableTurn == nil && !rec.TurnOpen && consumed {
 					attempts.Add(1)
 					return errors.New("fixture lost before turn settlement")
 				}
 				return nil
 			}
-			stoppedBeforeReport := make(chan Record, 1)
-			if !tc.beforeCommit {
-				h.opts.suppressReportDelivery = func(rec Record) bool {
-					select {
-					case stoppedBeforeReport <- rec:
-					default:
-					}
-					return true
-				}
-			}
 			fleet.start(h)
 			id := spawnWerk(t, h, "read-only")
-			select {
-			case <-started:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the first turn did not reach the model")
-			}
+			wstestutil.WaitSignal(t, "first turn reached the model", started)
 			original := werkRecord(t, h, id)
 			if original.DurableTurn == nil {
 				t.Fatal("the model started without the admitted turn")
 			}
-			turnID := original.DurableTurn.ID
 			if tc.held {
 				jobs.set(id, 1)
 				h.runner.ExecJobsChanged()
 			}
 			close(finish)
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			var settled Record
 			if tc.beforeCommit {
-				eventually(t, "an unsuccessful settlement", func() bool {
-					return attempts.Load() >= 2 && werkRecord(t, h, id).DurableTurn != nil
-				})
-			} else if tc.held {
-				eventually(t, "the durable report hold", func() bool {
-					return werkRecord(t, h, id).DurableHeldReportID == turnID && h.state(id).Holding
+				wstestutil.Wait(t, "an unsuccessful settlement", func() (bool, string) {
+					return attempts.Load() >= 2 && werkRecord(t, h, id).DurableTurn != nil,
+						fmt.Sprintf("attempts=%d", attempts.Load())
 				})
 				if len(reports.list()) != 0 {
-					t.Fatal("the runner reported before the held job ended")
+					t.Fatal("the first runner delivered child mail after a refused settlement")
 				}
-				jobs.set(id, 0)
-				h.runner.ExecJobsChanged()
-			}
-			var settled Record
-			if !tc.beforeCommit {
-				select {
-				case settled = <-stoppedBeforeReport:
-				case <-time.After(5 * time.Second):
-					t.Fatal("the settled turn did not reach report delivery")
+			} else if tc.held {
+				wstestutil.Wait(t, "the exec-held settlement", func() (bool, string) {
+					rec := werkRecord(t, h, id)
+					st := h.state(id)
+					return !rec.TurnOpen && rec.DurableTurn == nil && st.Holding && st.HoldingShell,
+						fmt.Sprintf("turnOpen=%v durable=%v holding=%v shell=%v", rec.TurnOpen, rec.DurableTurn != nil, st.Holding, st.HoldingShell)
+				})
+				settled = werkRecord(t, h, id)
+				requireInterimCheckpoint(t, settled)
+				if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != answer {
+					t.Fatalf("held wait = %+v, err=%v", res, err)
 				}
-				if settled.DurableTurn != nil || settled.HeldTurn != nil || settled.DurableHeldReportID != "" ||
-					settled.ReportID != turnID || settled.LastReportedTurn != "" ||
-					settled.LastTurn == nil || settled.LastTurn.Result.Message != answer {
-					t.Fatal("report delivery reached the wrong settlement boundary")
+				if len(reports.list()) != 0 {
+					t.Fatal("the runner mailed while an exec job was held")
 				}
-			}
-			if len(reports.list()) != 0 {
-				t.Fatal("the first runner delivered a report")
+			} else {
+				wstestutil.Wait(t, "the terminal settlement mail", func() (bool, string) {
+					mails := reports.lead()
+					rec := werkRecord(t, h, id)
+					return len(mails) == 1 && !rec.TurnOpen && rec.DurableTurn == nil,
+						fmt.Sprintf("mails=%d turnOpen=%v durable=%v", len(mails), rec.TurnOpen, rec.DurableTurn != nil)
+				})
+				if mails := reports.lead(); len(mails) != 1 || mails[0].recipient != leadParent.ReplyID || mails[0].env.From != "" ||
+					mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mails[0].env.Content != answer || mails[0].hold != nil {
+					t.Fatalf("settled child mail = %+v", mails)
+				}
+				settled = werkRecord(t, h, id)
+				if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != answer {
+					t.Fatalf("settled wait = %+v, err=%v", res, err)
+				}
 			}
 			h.runner.Close()
 			h.opts.beforeDurableWrite = nil
-			h.opts.suppressReportDelivery = nil
 			fleet.start(h)
-			if tc.held && tc.beforeCommit {
-				eventually(t, "the successor's report hold", func() bool {
-					r := werkRecord(t, h, id)
-					return r.DurableHeldReportID == turnID && h.state(id).Holding
-				})
+			if tc.held {
+				if tc.beforeCommit {
+					wstestutil.Wait(t, "the successor's exec-held settlement", func() (bool, string) {
+						rec := werkRecord(t, h, id)
+						st := h.state(id)
+						return !rec.TurnOpen && rec.DurableTurn == nil && st.Holding && st.HoldingShell,
+							fmt.Sprintf("turnOpen=%v durable=%v holding=%v shell=%v", rec.TurnOpen, rec.DurableTurn != nil, st.Holding, st.HoldingShell)
+					})
+					if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != answer {
+						t.Fatalf("successor held wait = %+v, err=%v", res, err)
+					}
+				} else {
+					wstestutil.Wait(t, "the successor restores derived exec hold", func() (bool, string) {
+						st := h.state(id)
+						return st.Holding && st.HoldingShell, fmt.Sprintf("holding=%v shell=%v", st.Holding, st.HoldingShell)
+					})
+				}
 				if len(reports.list()) != 0 {
-					t.Fatal("the successor reported before the held job ended")
+					t.Fatal("the successor mailed before the held job ended")
 				}
 				jobs.set(id, 0)
 				h.runner.ExecJobsChanged()
+				wstestutil.Wait(t, "exec hold clears", func() (bool, string) {
+					st := h.state(id)
+					return !st.Holding && !st.HoldingShell, fmt.Sprintf("holding=%v shell=%v", st.Holding, st.HoldingShell)
+				})
+				h.runner.conv(id).do(func() {})
+				if len(reports.list()) != 0 {
+					t.Fatal("releasing exec hold synthesized fallback child mail")
+				}
+			} else {
+				wstestutil.Wait(t, "one child mail across replacement", func() (bool, string) {
+					mails := reports.lead()
+					return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+				})
+				wantMessage := answer
+				if !tc.beforeCommit {
+					wantMessage = ""
+				}
+				if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != wantMessage {
+					t.Fatalf("replacement wait = %+v, err=%v", res, err)
+				}
 			}
-			eventually(t, "one original report", func() bool {
-				return werkRecord(t, h, id).LastReportedTurn == turnID
-			})
 			restored := werkRecord(t, h, id)
-			if restored.ReportID != turnID || restored.LastTurn == nil {
-				t.Fatal("replacement changed the report identity")
+			if tc.held {
+				requireInterimCheckpoint(t, restored)
+				if restored.Voided != original.TurnMark {
+					t.Fatalf("replacement voided=%d, want original mark %d", restored.Voided, original.TurnMark)
+				}
+				if !tc.beforeCommit && restored.Voided != settled.Voided {
+					t.Fatalf("replacement changed committed coverage from %d to %d", settled.Voided, restored.Voided)
+				}
+			} else if restored.TurnOpen || restored.DurableTurn != nil || restored.LastTurn == nil ||
+				restored.LastTurn.Mark != original.TurnMark || restored.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("replacement checkpoint: open=%v durable=%v last=%+v, want done at mark %d",
+					restored.TurnOpen, restored.DurableTurn != nil, restored.LastTurn, original.TurnMark)
 			}
-			if settled.LastTurn != nil {
+			if !tc.held && !tc.beforeCommit {
 				// Compare the persisted fields, excluding the loop's local turn counters.
 				before, err := json.Marshal(settled.LastTurn)
 				if err != nil {
@@ -1018,9 +1127,15 @@ func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
 				}
 			}
 			h.runner.Close()
-			got := reports.list()
-			if len(got) != 1 || got[0].Result.Message != answer || model.requestCount() != 1 {
-				t.Fatal("replacement repeated the finished model call or changed its report")
+			got := reports.lead()
+			if tc.held {
+				if len(got) != 0 || model.requestCount() != 1 {
+					t.Fatalf("replacement synthesized mail or repeated the model call: mails=%+v reqs=%d", got, model.requestCount())
+				}
+			} else if len(got) != 1 || got[0].recipient != leadParent.ReplyID || got[0].env.From != "" ||
+				got[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || got[0].env.Content != answer || got[0].hold != nil ||
+				model.requestCount() != 1 {
+				t.Fatalf("replacement repeated the finished model call or changed its child mail: mails=%+v reqs=%d", got, model.requestCount())
 			}
 		})
 	}

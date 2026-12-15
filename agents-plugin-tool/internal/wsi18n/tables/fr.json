@@ -7428,6 +7428,7 @@
   "js.web.native.badge": "Navigateur isolé",
   "js.web.native.blocked": "Un lien vers une adresse locale ou privée a été bloqué",
   "js.web.native.blocked_link": "Ce type de lien ne peut pas s'ouvrir dans le navigateur isolé",
+  "js.web.native.crashed": "Cette page s’est arrêtée de manière inattendue. Rechargez pour l’ouvrir de nouveau.",
   "js.web.native.evicted": "Fermée pour économiser la mémoire. Rechargez pour l’afficher de nouveau.",
   "js.web.native.fail": "Le navigateur isolé n’a pas pu ouvrir cette page",
   "js.web.native.forward": "Suivant",
@@ -8323,5 +8324,16 @@
   "js.conv.cluster.turns.other": "{0} tours repliés",
   "js.rail.menu.star": "Ajouter aux favoris",
   "js.rail.menu.unstar": "Retirer des favoris",
-  "js.rail.starred": "Favori"
+  "js.rail.starred": "Favori",
+  "js.recovery.banner.aria_label": "Récupération du tableau de bord",
+  "js.recovery.banner.dismiss": "Fermer",
+  "js.recovery.banner.dump": "Exporter",
+  "js.recovery.banner.dump_busy": "Préparation de l’export de diagnostic…",
+  "js.recovery.banner.dump_denied": "L’export de diagnostic est uniquement disponible dans une fenêtre principale locale.",
+  "js.recovery.banner.dump_failed": "Échec de l’export : {0}",
+  "js.recovery.banner.dump_saved": "Enregistré dans Téléchargements",
+  "js.recovery.banner.dump_saved_path": "Enregistré : {0}",
+  "js.recovery.banner.dump_started": "Téléchargement lancé",
+  "js.recovery.banner.reload": "Recharger",
+  "js.recovery.banner.title": "Une erreur d’affichage a interrompu la page."
 }

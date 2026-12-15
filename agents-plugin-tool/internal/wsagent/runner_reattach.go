@@ -396,6 +396,7 @@ func (c *conv) replayDone(lost bool) {
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
+			c.refreshHolding()
 			c.probeWorkerRecovery()
 			return
 		}
@@ -418,11 +419,13 @@ func (c *conv) replayDone(lost bool) {
 				if c.replayTurnError != "" {
 					status = TurnFailed
 				}
-				c.settleTurn(status, c.replayTurnError, c.turnMark)
+				c.settleOrRetry(status, c.replayTurnError, c.turnMark)
 			}
 		}
 		c.unsteer(true)
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 	}
 	if lost {
 		if boundary {
@@ -468,12 +471,24 @@ func (c *conv) replayDone(lost bool) {
 	if (c.mcpStale || c.cutoverStoreGone()) && c.restartIfDue() {
 		return
 	}
+	// A missed startup request may have evicted the ws tools. Reconnect
+	// even on a connected transport, but use the failed-server path so a
+	// reconnect during replay doesn't turn this probe into a second strike.
+	if c.rejoinMCPCheck && c.proc != nil {
+		c.rejoinMCPCheck = false
+		c.checkMCP([]string{ReservedMCPServer})
+	}
 	if !c.turn {
 		c.unsteer(true)
 		c.settleQuotaInFlightAfterReplay()
 		c.applySettings()
 		c.kick()
 		if !c.turn {
+			// Held input goes first on a current route. If none started a
+			// turn, replay itself may have left an idle restart due.
+			if c.restartIfDue() {
+				return
+			}
 			c.armIdle()
 		}
 	}
@@ -485,7 +500,7 @@ func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
 	if c.rec.TurnOpen {
-		c.settleTurn(TurnFailed, text, c.turnMark)
+		c.settleOrRetry(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil
 	c.stopProcess("")
@@ -597,7 +612,7 @@ func (c *conv) lineEnd(seq uint64) {
 }
 
 func (c *conv) persistSeq() {
-	if !c.seqDirty {
+	if !c.seqDirty || c.pendingSettlement != nil {
 		return
 	}
 	c.seqDirty, c.live.ringDirty = false, false

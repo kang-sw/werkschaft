@@ -219,3 +219,61 @@ test('events for another pack and quality events are ignored; re-tracking the sa
   h.o.track({id: 'reef', layer: 'dev', rev: 'r1'});
   assert.equal(list.children[0], before, 'an unchanged identity does not re-render');
 });
+
+test('reload-no-source clears busy and hides the quarantine banner after pack removal even while quarantined() stays true', () => {
+  let quarantined = true;
+  const h = overlay({options: {quarantined: () => quarantined}});
+  h.o.track({id: 'reef', layer: 'official', rev: 'r1'});
+  h.o.event({type: 'quarantine', id: 'reef', layer: 'official', rev: 'r1', reason: 'slow-frames'});
+  assert.equal(h.banner.hidden, false);
+  assert.equal(h.root.hidden, false);
+
+  h.o.track(null);
+  assert.equal(h.banner.hidden, false, 'null stats keep the banner visible until Reload resolves');
+  h.button.click();
+  assert.equal(h.calls.reload, 1);
+  assert.equal(h.button.disabled, true);
+  assert.equal(h.button.getAttribute('aria-busy'), 'true');
+  assert.equal(h.note.textContent, 'js.shader_pack.overlay.reloading');
+
+  h.o.event({type: 'reload-no-source'});
+  assert.equal(h.banner.hidden, true);
+  assert.equal(h.root.hidden, true);
+  assert.equal(h.button.disabled, false);
+  assert.equal(h.button.getAttribute('aria-busy'), 'false');
+  assert.deepEqual(h.o.state(), {tracked: null, issues: 0, errorVisible: false, banner: null, busy: false});
+
+  h.o.event({type: 'reload-no-source'});
+  h.o.track(null);
+  assert.equal(h.banner.hidden, true);
+  assert.equal(h.root.hidden, true);
+  assert.equal(h.button.disabled, false);
+
+  quarantined = false;
+  h.o.track({id: 'reef', layer: 'official', rev: 'r1'});
+  h.o.event({type: 'committed', id: 'reef', layer: 'official', rev: 'r1'});
+  assert.equal(h.banner.hidden, true);
+  assert.equal(h.root.hidden, true);
+  h.o.event({type: 'quarantine', id: 'reef', layer: 'official', rev: 'r1', reason: 'context-loss'});
+  h.button.click();
+  assert.equal(h.calls.reload, 2);
+});
+
+test('reload-no-source settles synchronously inside click and does not synthesize a commit over dev errors', () => {
+  let h;
+  h = overlay({
+    options: {quarantined: () => true},
+    reload: () => h.o.event({type: 'reload-no-source'}),
+  });
+  h.o.track({id: 'reef', layer: 'dev', rev: 'r1'});
+  h.o.event({type: 'error', id: 'reef', layer: 'dev', rev: 'r1', issues: [{code: 'compile', message: 'broken'}]});
+  h.o.event({type: 'quarantine', id: 'reef', layer: 'dev', rev: 'r1', reason: 'slow-frames'});
+  h.button.click();
+  assert.equal(h.calls.reload, 1);
+  assert.equal(h.banner.hidden, true);
+  assert.equal(h.button.disabled, false);
+  assert.equal(h.button.getAttribute('aria-busy'), 'false');
+  assert.equal(h.card.hidden, false, 'reload-no-source must not clear dev issues like a commit');
+  assert.equal(h.root.hidden, false);
+  assert.deepEqual(h.o.state(), {tracked: {id: 'reef', layer: 'dev', rev: 'r1'}, issues: 1, errorVisible: true, banner: null, busy: false});
+});

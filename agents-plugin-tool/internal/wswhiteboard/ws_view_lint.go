@@ -364,6 +364,7 @@ func isValidChartHeight(v string) bool {
 }
 
 type chartLintSeen struct {
+	forbiddenKey     bool
 	dataURL          bool
 	imageMark        bool
 	remoteBG         bool
@@ -373,18 +374,27 @@ type chartLintSeen struct {
 	sampledTransform bool
 	bin              bool
 	exprSequence     bool
+	tickCount        bool
+	scaleBase        bool
 }
 
 const (
 	chartMaxRows            = 10000
 	chartMaxGraticulePoints = 10 * chartMaxRows
 	chartMaxRegressionOrder = 20
+	chartMaxTickCount       = 100
 	chartGraticulePrecision = 2.5
 )
 
 var (
-	chartExprSequenceRE    = regexp.MustCompile(`\bsequence\s*\(`)
-	chartExprKeys          = map[string]bool{"calculate": true, "expr": true, "filter": true, "test": true, "labelExpr": true, "toggle": true, "signal": true, "update": true}
+	chartExprForbiddenRE = regexp.MustCompile(`(?i)\b((?:time|utc)?sequence|pad|regexp)\s*\(`)
+	chartUnicodeEscapeRE = regexp.MustCompile(`\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))`)
+	chartExprKeys        = map[string]bool{
+		"formatType": true, "numberFormatType": true, "timeFormatType": true, "normalizedNumberFormatType": true,
+		"calculate": true, "expr": true, "filter": true, "test": true,
+		"labelExpr": true, "toggle": true, "signal": true, "update": true,
+		"on": true, "clear": true, "translate": true, "zoom": true,
+	}
 	chartSampledTransforms = []string{"density", "loess", "regression"}
 	chartSampleStepKeys    = []string{"steps", "minsteps", "maxsteps"}
 )
@@ -412,7 +422,7 @@ func lintChartBody(body string, warn func(string)) {
 		}
 	}
 	var seen chartLintSeen
-	lintChartSpecNode(spec, 0, "", false, &seen, warn)
+	lintChartSpecNode(spec, 0, "", false, false, &seen, warn)
 }
 
 func chartFiniteFloat(v any) (float64, bool) {
@@ -442,7 +452,7 @@ func chartSequenceWarning(seq any, what string) string {
 		return what + " step never reaches stop"
 	}
 	if n := math.Ceil(math.Abs(stop-start) / math.Abs(step)); !(n <= chartMaxRows) {
-		return what + " generates more than 10000 rows"
+		return what + " generates more than " + strconv.Itoa(chartMaxRows) + " rows"
 	}
 	return ""
 }
@@ -551,13 +561,13 @@ func chartSampledTransformWarning(t map[string]any) string {
 			continue
 		}
 		if n, finite := chartFiniteFloat(val); !finite || n < 0 || n > chartMaxRows {
-			return "transform " + k + " must be a finite number of at most 10000"
+			return "transform " + k + " must be a finite number of at most " + strconv.Itoa(chartMaxRows)
 		}
 	}
 	if _, hasReg := t["regression"]; hasReg {
 		if ordVal, hasOrd := t["order"]; hasOrd {
 			if ord, finite := chartFiniteFloat(ordVal); !finite || ord < 0 || ord > chartMaxRegressionOrder {
-				return "regression order must be at most 20"
+				return "regression order must be at most " + strconv.Itoa(chartMaxRegressionOrder)
 			}
 		}
 	}
@@ -567,7 +577,7 @@ func chartSampledTransformWarning(t map[string]any) string {
 func chartBinWarning(bin map[string]any) string {
 	if maxVal, hasMax := bin["maxbins"]; hasMax {
 		if n, finite := chartFiniteFloat(maxVal); !finite || n > chartMaxRows {
-			return "bin maxbins must be a finite number of at most 10000"
+			return "bin maxbins must be a finite number of at most " + strconv.Itoa(chartMaxRows)
 		}
 	}
 	stepVal, hasStep := bin["step"]
@@ -582,7 +592,7 @@ func chartBinWarning(bin map[string]any) string {
 		if e0, ok0 := chartFiniteFloat(ext[0]); ok0 {
 			if e1, ok1 := chartFiniteFloat(ext[1]); ok1 {
 				if !(math.Abs(e1-e0)/step <= chartMaxRows) {
-					return "bin step yields more than 10000 bins"
+					return "bin step yields more than " + strconv.Itoa(chartMaxRows) + " bins"
 				}
 			}
 		}
@@ -598,17 +608,57 @@ func hasRemoteURLValue(s string) bool {
 		strings.Contains(lower, "url(")
 }
 
-func lintChartSpecNode(node any, depth int, parentKey string, inPredicate bool, seen *chartLintSeen, warn func(string)) {
+func chartUnescapeUnicode(s string) string {
+	if !strings.Contains(s, `\u`) {
+		return s
+	}
+	return chartUnicodeEscapeRE.ReplaceAllStringFunc(s, func(m string) string {
+		hexStr := m[2:]
+		if len(m) >= 4 && m[2] == '{' && m[len(m)-1] == '}' {
+			hexStr = m[3 : len(m)-1]
+		}
+		cp, err := strconv.ParseUint(hexStr, 16, 64)
+		if err != nil || cp > 0x10FFFF {
+			return m
+		}
+		return string(rune(cp))
+	})
+}
+
+func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicate bool, seen *chartLintSeen, warn func(string)) {
+	lintChartSpecNodeInline(node, depth, parentKey, inBind, inPredicate, false, seen, warn)
+}
+
+func lintChartSpecNodeInline(node any, depth int, parentKey string, inBind, inPredicate, inValues bool, seen *chartLintSeen, warn func(string)) {
 	if depth > 64 {
 		return
 	}
 	switch v := node.(type) {
 	case string:
-		if !seen.exprSequence && (chartExprKeys[parentKey] || inPredicate) && chartExprSequenceRE.MatchString(v) {
-			seen.exprSequence = true
-			warn("<v:chart> forbids sequence() in Vega expressions")
+		if !inValues && !seen.exprSequence && (chartExprKeys[parentKey] || (inBind && parentKey == "legend") || inPredicate) {
+			// Vega-Lite compiles custom format types as function calls.
+			switch parentKey {
+			case "formatType", "numberFormatType", "timeFormatType", "normalizedNumberFormatType":
+				v += "("
+			}
+			if m := chartExprForbiddenRE.FindStringSubmatch(chartUnescapeUnicode(v)); len(m) > 1 {
+				seen.exprSequence = true
+				warn("<v:chart> forbids " + strings.ToLower(m[1]) + "() in Vega expressions")
+			}
 		}
 	case map[string]any:
+		for k, child := range v {
+			if !seen.forbiddenKey && (k == "__proto__" || k == "constructor" || k == "prototype") {
+				seen.forbiddenKey = true
+				warn("<v:chart> forbidden key " + k)
+			}
+			if inValues {
+				lintChartSpecNodeInline(child, depth+1, k, false, false, true, seen, warn)
+			}
+		}
+		if inValues {
+			return
+		}
 		if dataVal, ok := v["data"]; ok {
 			checkData := func(d map[string]any) {
 				if _, hasURL := d["url"]; hasURL && !seen.dataURL {
@@ -659,7 +709,7 @@ func lintChartSpecNode(node any, depth int, parentKey string, inPredicate bool, 
 				warn("<v:chart> " + msg)
 			}
 		}
-		if dsVal, ok := v["datasets"]; ok {
+		if dsVal, ok := v["datasets"]; ok && depth == 0 {
 			if dsMap, ok := dsVal.(map[string]any); ok {
 				for _, entry := range dsMap {
 					if em, ok := entry.(map[string]any); ok {
@@ -701,17 +751,27 @@ func lintChartSpecNode(node any, depth int, parentKey string, inPredicate bool, 
 			}
 		}
 		for k, child := range v {
-			// Skip inline datum arrays and datasets (whose entry url keys were checked above)
-			// so user data fields named "url", "image", or "background" do not trigger spec warnings.
-			if k == "values" || k == "datasets" {
-				continue
+			// Only actual inline data skips spec checks; style names remain spec nodes.
+			// Inline children still traverse once for forbidden keys.
+			nextValues := (depth == 0 && k == "datasets") || (parentKey == "data" && k == "values")
+			if k == "tickCount" && !seen.tickCount {
+				if n, finite := chartFiniteFloat(child); !finite || n < 0 || n > chartMaxTickCount {
+					seen.tickCount = true
+					warn("<v:chart> tickCount must be a number from 0 to " + strconv.Itoa(chartMaxTickCount))
+				}
+			}
+			if parentKey == "scale" && k == "base" && !seen.scaleBase {
+				if n, finite := chartFiniteFloat(child); !finite || n <= 1 || n > 100 {
+					seen.scaleBase = true
+					warn("<v:chart> scale.base must be a finite number greater than 1 and at most 100")
+				}
 			}
 			nextPred := (k == "filter" || k == "test") || (inPredicate && (k == "and" || k == "or" || k == "not"))
-			lintChartSpecNode(child, depth+1, k, nextPred, seen, warn)
+			lintChartSpecNodeInline(child, depth+1, k, inBind || k == "bind", nextPred, nextValues, seen, warn)
 		}
 	case []any:
 		for _, item := range v {
-			lintChartSpecNode(item, depth+1, parentKey, inPredicate, seen, warn)
+			lintChartSpecNodeInline(item, depth+1, parentKey, inBind, inPredicate, inValues, seen, warn)
 		}
 	}
 }

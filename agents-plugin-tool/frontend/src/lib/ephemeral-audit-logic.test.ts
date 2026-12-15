@@ -156,6 +156,50 @@ test("token formatters handle compact cells and Meta N/A fallback", () => {
   );
 });
 
+test("formatTokensCell sums input and cache counters before compact rounding and handles cache-only usage", () => {
+  assert.equal(formatTokensCell(undefined), "—");
+  assert.equal(formatTokensCell({ output: 300 }), "0 / 300");
+  // Each input-side counter is below 1000, but their sum crosses the 1000 compact threshold before rounding.
+  assert.equal(
+    formatTokensCell({ input: 500, cache_read: 499, output: 50 }),
+    "999 / 50",
+  );
+  assert.equal(
+    formatTokensCell({ input: 500, cache_read: 500, output: 50 }),
+    "1.0k / 50",
+  );
+  assert.equal(
+    formatTokensCell({ input: 600, cache_read: 300, cache_write: 150, output: 120 }),
+    "1.1k / 120",
+  );
+  // Cache-only cases with omitted input (and omitted output).
+  assert.equal(formatTokensCell({ cache_read: 850, output: 40 }), "850 / 40");
+  assert.equal(formatTokensCell({ cache_write: 1250 }), "1.3k / 0");
+  assert.equal(
+    formatTokensCell({ cache_read: 400, cache_write: 700, output: 200 }),
+    "1.1k / 200",
+  );
+  assert.equal(formatTokensCell({ cache_read: 0 }), "0 / 0");
+});
+
+test("formatUsageMeta tooltip mode returns empty fallback and raw breakdown with both caches", () => {
+  assert.equal(formatUsageMeta(null, ""), "");
+  assert.equal(formatUsageMeta(undefined, ""), "");
+  assert.equal(formatUsageMeta({}, ""), "");
+  assert.equal(
+    formatUsageMeta({ input: 600, output: 120, cache_read: 300, cache_write: 150 }, ""),
+    "in 600 · out 120 · cache_read 300 · cache_write 150",
+  );
+  assert.equal(
+    formatUsageMeta({ cache_read: 1250, cache_write: 40 }, ""),
+    "in 0 · out 0 · cache_read 1,250 · cache_write 40",
+  );
+  assert.equal(
+    formatUsageMeta({ input: 500, output: 50, cache_read: 0, cache_write: 0 }, ""),
+    "in 500 · out 50",
+  );
+});
+
 test("truncationOmission computes omitted bytes from original_bytes and UTF-8 text length", () => {
   assert.equal(truncationOmission(null), null);
   assert.equal(

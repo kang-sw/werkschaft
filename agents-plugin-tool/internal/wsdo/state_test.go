@@ -221,6 +221,38 @@ func TestStateStrictGraphRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestStateUndefinedPathErrors(t *testing.T) {
+	cases := []struct {
+		name, expr, want string
+	}{
+		{"top-level", "undefined", "state value must not be undefined"},
+		{"object-field", "({foo:undefined})", "state value must not be undefined at foo"},
+		{"array-element", "[undefined]", "state value must not be undefined at [0]"},
+		{"nested-array-in-object", "({tools:[{}, {returnShape:undefined}]})", "state value must not be undefined at tools[1].returnShape"},
+		{"non-identifier-key", "({items:[{\"a.b\":undefined}]})", "state value must not be undefined at items[0][\"a.b\"]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vm := goja.New()
+			s := newRunState(context.Background(), vm, DefaultLimits())
+			defer s.close()
+			b := &hostBridge{vm: vm, state: s}
+			if err := b.bindState(vm.NewObject(), map[string]*goja.Object{}); err != nil {
+				t.Fatal(err)
+			}
+			value, err := vm.RunString(tc.expr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = b.encodeStateJSON(value)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestStateStrictAcceptedValues(t *testing.T) {
 	m := newMemoryState()
 	r := stateRun(stateAssert+`

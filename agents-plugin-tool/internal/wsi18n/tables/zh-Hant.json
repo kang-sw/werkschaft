@@ -7428,6 +7428,7 @@
   "js.web.native.badge": "隔離瀏覽器",
   "js.web.native.blocked": "已封鎖指向本機或私人位址的連結",
   "js.web.native.blocked_link": "此類連結無法在隔離瀏覽器中開啟",
+  "js.web.native.crashed": "此頁面意外停止。重新載入即可再次開啟。",
   "js.web.native.evicted": "為節省記憶體已關閉。重新載入即可再次顯示。",
   "js.web.native.fail": "隔離瀏覽器無法開啟此頁面",
   "js.web.native.forward": "下一頁",
@@ -8323,5 +8324,16 @@
   "js.conv.cluster.turns.other": "{0} 個摺疊輪次",
   "js.rail.menu.star": "加入收藏",
   "js.rail.menu.unstar": "取消收藏",
-  "js.rail.starred": "收藏"
+  "js.rail.starred": "收藏",
+  "js.recovery.banner.aria_label": "面板復原",
+  "js.recovery.banner.dismiss": "關閉",
+  "js.recovery.banner.dump": "傾印",
+  "js.recovery.banner.dump_busy": "正在準備診斷傾印…",
+  "js.recovery.banner.dump_denied": "僅本機頂層視窗可執行診斷傾印。",
+  "js.recovery.banner.dump_failed": "傾印失敗：{0}",
+  "js.recovery.banner.dump_saved": "已儲存至下載資料夾",
+  "js.recovery.banner.dump_saved_path": "已儲存：{0}",
+  "js.recovery.banner.dump_started": "已開始下載",
+  "js.recovery.banner.reload": "重新載入",
+  "js.recovery.banner.title": "顯示錯誤中斷了頁面。"
 }

@@ -4,6 +4,7 @@
 // bundle must not import this module at runtime.
 import type { Loader, View as VegaView } from "vega";
 import { alpha, isDarkTheme, resolvePalette } from "./i18n-theme.ts";
+import { chartSourceRows, isPlainObject, VIEW_CHILD_LISTS } from "./chart-sources.ts";
 import { safeURL } from "./sanitize.ts";
 import type { ChartBlockSpec, ChartController, ChartMountDeps, VegaLiteBridge } from "./types.ts";
 
@@ -19,6 +20,8 @@ export const CHART_MAX_STEP = 200;
 export const CHART_MAX_GRATICULE_POINTS = 10 * CHART_MAX_ROWS;
 /** Highest polynomial regression order (Vega solves an (order+1)^2 system). */
 export const CHART_MAX_REGRESSION_ORDER = 20;
+/** Highest axis/legend/scale tickCount allowed in a chart spec. */
+export const CHART_MAX_TICK_COUNT = 100;
 /** Containers narrower than this (Companion Messenger bubbles) use the compact config. */
 export const CHART_COMPACT_WIDTH = 400;
 export const CHART_DEFAULT_HEIGHT = 280;
@@ -32,7 +35,6 @@ const DEFAULT_SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans K
 const VEGA_LITE_SCHEMA = /^https:\/\/vega\.github\.io\/schema\/vega-lite\/v[456](?:\.\d+)*\.json$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MULTI_VIEW_KEYS = ["facet", "hconcat", "vconcat", "concat", "repeat"];
-const VIEW_CHILD_LISTS = ["layer", "hconcat", "vconcat", "concat"];
 const URL_LIKE = /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)|url\s*\(/i;
 // vega-view's generic form() binding copies every key except signal/element onto
 // an <input> as an attribute (input -> type), so bind objects are allowlisted:
@@ -52,8 +54,9 @@ const GRATICULE_MAJOR_STEP: readonly [number, number] = [90, 360];
 const GRATICULE_MINOR_STEP: readonly [number, number] = [10, 10];
 const GRATICULE_PRECISION = 2.5;
 const CONFIG_VIEW_SIZE_KEYS = ["continuousWidth", "continuousHeight", "discreteWidth", "discreteHeight", "width", "height"];
-const EXPR_KEYS = new Set(["calculate", "expr", "filter", "test", "labelExpr", "toggle", "signal", "update"]);
-const EXPR_SEQUENCE_CALL = /\bsequence\s*\(/;
+const FORMAT_TYPE_KEYS = new Set(["formatType", "numberFormatType", "timeFormatType", "normalizedNumberFormatType"]);
+const EXPR_KEYS = new Set([...FORMAT_TYPE_KEYS, "calculate", "expr", "filter", "test", "labelExpr", "toggle", "signal", "update", "on", "clear", "translate", "zoom"]);
+const EXPR_FORBIDDEN_CALL = /\b((?:time|utc)?sequence|pad|regexp)\s*\(/i;
 
 export type JsonObject = Record<string, unknown>;
 
@@ -71,12 +74,6 @@ export type ChartSpecResult =
     rows: number;
   }
   | { ok: false; reason: string };
-
-function isPlainObject(v: unknown): v is JsonObject {
-  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
 
 function own(obj: JsonObject, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
@@ -96,13 +93,12 @@ function finiteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
-function inlineRows(values: unknown): number {
-  if (Array.isArray(values)) return values.length;
-  if (typeof values === "string") return values.split("\n").length;
-  return 0;
+interface WalkState {
+  imputeRows: number;
+  // Keep validated counts on the original objects. Repeat normalization
+  // moves data independently of the view's transforms and encoding.
+  generated: Map<JsonObject, number>;
 }
-
-interface WalkState { rows: number }
 
 /**
  * Row count of a {start, stop, step?} sequence (data.sequence, impute keyvals),
@@ -219,6 +215,19 @@ function validateParamBind(bind: unknown, selection: boolean): string | null {
   return null;
 }
 
+function unescapeUnicode(s: string): string {
+  if (!s.includes("\\u")) return s;
+  return s.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g, (m, brace: string | undefined, hex4: string | undefined) => {
+    const cp = parseInt(brace ?? hex4!, 16);
+    return cp <= 0x10FFFF ? String.fromCodePoint(cp) : m;
+  });
+}
+
+function forbiddenExprCall(v: string): string | null {
+  const m = EXPR_FORBIDDEN_CALL.exec(unescapeUnicode(v));
+  return m ? m[1]!.toLowerCase() + "() expressions are not allowed" : null;
+}
+
 function walkSpec(
   v: unknown, depth: number, key: string, st: WalkState,
   inHref: boolean, inImage: boolean, inBind: boolean, inPredicate: boolean, inValues: boolean
@@ -227,7 +236,11 @@ function walkSpec(
   if (typeof v === "string") {
     if ((key === "href" || (inHref && key === "value")) && !safeURL(v)) return "unsafe href URL";
     if ((key === "background" || inImage) && URL_LIKE.test(v)) return "remote URLs are not allowed in background or image settings";
-    if (!inValues && (EXPR_KEYS.has(key) || inPredicate) && EXPR_SEQUENCE_CALL.test(v)) return "sequence() expressions are not allowed";
+    if (!inValues && (EXPR_KEYS.has(key) || (key === "legend" && inBind) || inPredicate)) {
+      // Vega-Lite compiles custom format types as function calls.
+      const err = forbiddenExprCall(FORMAT_TYPE_KEYS.has(key) ? v + "(" : v);
+      if (err) return err;
+    }
     return null;
   }
   if (Array.isArray(v)) {
@@ -245,11 +258,10 @@ function walkSpec(
   }
   if (key === "data") {
     if (own(v, "url")) return "external data.url is not allowed; use inline data.values";
-    if (own(v, "values")) st.rows += inlineRows(v.values);
     if (own(v, "sequence")) {
       const n = sequenceRows(v.sequence, "data.sequence");
       if (typeof n === "string") return n;
-      st.rows += n;
+      st.generated.set(v, n);
     }
     if (own(v, "graticule")) {
       const err = validateGraticule(v.graticule);
@@ -260,7 +272,7 @@ function walkSpec(
   if (own(v, "keyvals") && isPlainObject(v.keyvals)) {
     const n = sequenceRows(v.keyvals, "impute keyvals");
     if (typeof n === "string") return n;
-    st.rows += n;
+    st.imputeRows += n;
   }
   if (key === "transform" && SAMPLED_TRANSFORMS.some(t => own(v, t))) {
     const err = validateSampledTransform(v);
@@ -270,11 +282,11 @@ function walkSpec(
     const err = validateBin(v);
     if (err) return err;
   }
-  if (key === "datasets") {
+  const isDatasets = depth === 1 && key === "datasets";
+  if (isDatasets) {
     for (const k of keys) {
       const entry = v[k];
       if (isPlainObject(entry) && own(entry, "url")) return "external datasets URLs are not allowed";
-      st.rows += inlineRows(entry);
     }
   }
   if (key === "mark" && v.type === "image") return "image marks are not allowed";
@@ -294,12 +306,18 @@ function walkSpec(
       }
     }
   }
-  if (st.rows > CHART_MAX_ROWS) return "inline and generated data exceed " + CHART_MAX_ROWS + " rows";
   for (const k of keys) {
     const child = v[k];
     if (k === "mark" && child === "image") return "image marks are not allowed";
-    const nextValues = inValues || (k === "values" && (key === "data" || key === "datasets")) || (key === "datasets" && Array.isArray(child));
+    const nextValues = inValues || (k === "values" && key === "data") || isDatasets;
     const nextPred = !nextValues && ((k === "filter" || k === "test") || (inPredicate && (k === "and" || k === "or" || k === "not")));
+    if (!nextValues && k === "tickCount" && (!finiteNumber(child) || child < 0 || child > CHART_MAX_TICK_COUNT)) {
+      return "tickCount must be a number from 0 to " + CHART_MAX_TICK_COUNT;
+    }
+    if (!nextValues && key === "scale" && k === "base" && (!finiteNumber(child) || child <= 1 || child > 100)) {
+      return "scale.base must be a finite number greater than 1 and at most 100";
+    }
+    const before = st.imputeRows;
     const err = walkSpec(
       child, depth + 1, k, st,
       inHref || k === "href",
@@ -309,6 +327,9 @@ function walkSpec(
       nextValues
     );
     if (err) return err;
+    if ((k === "transform" || k === "encoding") && st.imputeRows > before) {
+      st.generated.set(v, (st.generated.get(v) ?? 0) + st.imputeRows - before);
+    }
   }
   return null;
 }
@@ -399,9 +420,13 @@ export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, 
   if (own(spec, "$schema") && (typeof spec.$schema !== "string" || !VEGA_LITE_SCHEMA.test(spec.$schema))) {
     return { ok: false, reason: "$schema must be a Vega-Lite v4-v6 schema URL" };
   }
-  const st: WalkState = { rows: 0 };
+  const st: WalkState = { imputeRows: 0, generated: new Map() };
   const err = walkSpec(spec, 0, "", st, false, false, false, false, false);
   if (err) return { ok: false, reason: err };
+  const sources = chartSourceRows(spec, st.generated, CHART_MAX_ROWS);
+  if (typeof sources === "string") return { ok: false, reason: sources };
+  const rows = st.imputeRows + sources;
+  if (rows > CHART_MAX_ROWS) return { ok: false, reason: "inline and generated data exceed " + CHART_MAX_ROWS + " rows" };
   const sizeErr = clampViewSizes(spec, 0) || clampConfigView(spec);
   if (sizeErr) return { ok: false, reason: sizeErr };
   const attrHeight = parseChartHeightAttr(attrs.height);
@@ -413,7 +438,7 @@ export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, 
     height = spec.height;
   }
   const multiView = MULTI_VIEW_KEYS.some(k => own(spec, k));
-  return { ok: true, spec, height, autoHeight: height === null && !isPlainObject(spec.height), multiView, rows: st.rows };
+  return { ok: true, spec, height, autoHeight: height === null && !isPlainObject(spec.height), multiView, rows };
 }
 
 function cloneJson(v: JsonObject): JsonObject {

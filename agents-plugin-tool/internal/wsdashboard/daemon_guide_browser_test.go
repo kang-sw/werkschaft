@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestDaemonGuideBrowser verifies the Phase 2 interactive-guide overlay in
@@ -59,9 +60,7 @@ func runGuideBrowserScript(t *testing.T, script string) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		if realHome, err := os.UserHomeDir(); err == nil && realHome != "" {
 			for _, candidate := range []string{

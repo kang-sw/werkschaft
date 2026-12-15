@@ -14,9 +14,27 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func TestSummaryStageSize(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ size, want string }{
+		{"", "small"},
+		{"  ", "small"},
+		{"invalid", "small"},
+		{"small", "small"},
+		{"medium", "medium"},
+		{"large", "large"},
+		{"xlarge", "xlarge"},
+	} {
+		if got := summaryStageSize(SupervisorStage{Size: tc.size}); got != tc.want {
+			t.Errorf("summaryStageSize(%q) = %q, want %q", tc.size, got, tc.want)
+		}
+	}
+}
 
 func TestPooledSummaryCeiling(t *testing.T) {
 	t.Parallel()
@@ -272,6 +290,87 @@ func assertSummaryLog(t *testing.T, log *logBuffer, id, step, class string) {
 	t.Helper()
 	want := fmt.Sprintf("agent %s: compaction summary %s: %s", id, step, class)
 	wstestutil.Wait(t, want, func() (bool, string) { got := log.String(); return strings.Contains(got, want), got })
+}
+
+// Run the captured tuples through the real pool after a registry change.
+// An empty ID would follow the new active slot, and an explicit default would
+// require a credential file even though the CLI has environment credentials.
+func checkPinnedClaudeSummaryDefaults(t *testing.T, r *Runner, attempts []EphemeralRequest) {
+	t.Helper()
+	if len(attempts) != 2 || attempts[0].Attribution.Role != summaryRolePrimary || attempts[1].Attribution.Role != summaryRoleLarge {
+		t.Fatal("expected a primary attempt followed by the large summary")
+	}
+	if err := r.opts.AccountSlots.SetActive(BackendClaude, "slot-next"); err != nil {
+		t.Fatal(err)
+	}
+	pool, backend := claudeSlotPool(t, r)
+	for _, req := range attempts {
+		spec := req.Acquire
+		if spec.Harness != BackendClaude || spec.AccountSlotID != wscred.DefaultAccountSlotID || !spec.implicitDefault {
+			t.Fatalf("%s lost inherited default: %+v", req.Attribution.Role, spec)
+		}
+		if _, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: spec, Prompt: "summary"}); err != nil {
+			t.Fatalf("%s launch: %v", req.Attribution.Role, err)
+		}
+	}
+	for _, start := range backend.specs {
+		if start.AccountSlotID != wscred.DefaultAccountSlotID || start.AccountConfigDir != "" {
+			t.Fatalf("summary launched on %q in %q", start.AccountSlotID, start.AccountConfigDir)
+		}
+	}
+}
+
+func TestPooledSummaryClaudeSlotLadder(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "environment-only")
+	reg, _ := compactionSlotRegistry(t, BackendClaude)
+	pool := newControlledSummaryPool()
+	pool.results = []summaryPoolResult{{err: ErrEphemeralStartFailed}}
+	r, _, _, c := pooledTestRunnerWith(t, pool, func(o *Options) {
+		o.ExplicitHome, o.AccountSlots = t.TempDir(), reg
+		useStrictClaudeBackend(o)
+	}, nil)
+	if result := r.Compact(c.record().WSKey, "", nil); result.Status != "queued" {
+		t.Fatal(result)
+	}
+	first := awaitSummaryRequest(t, pool)
+	var pending *pendingRotation
+	c.do(func() { pending = c.summaryPending })
+	close(pool.release)
+	second := awaitSummaryRequest(t, pool)
+	wstestutil.WaitSignal(t, "summary rotation", pending.done)
+	if err := awaitRotation(pending); err != nil {
+		t.Fatal(err)
+	}
+	checkPinnedClaudeSummaryDefaults(t, r, []EphemeralRequest{first, second})
+}
+
+func TestPooledSummaryClaudeSlotChoices(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "environment-only")
+	reg, named := compactionSlotRegistry(t, BackendClaude)
+	r := &Runner{opts: Options{ExplicitHome: t.TempDir(), AccountSlots: reg, Backends: BuiltinBackendRegistrations()}}
+	pool, backend := claudeSlotPool(t, r)
+	writeExpiredClaudeAuth(t, named)
+	for _, tc := range []struct{ name, current, pending, explicit, want string }{
+		{"inherited named", "slot-next", "", "", "slot-next"},
+		{"pending default", "slot-next", "default", "", "default"},
+		{"explicit default overrides pending", "", "slot-next", "default", "default"},
+		{"pending named", "", "slot-next", "", "slot-next"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &conv{r: r, rec: Record{Backend: BackendClaude, AccountSlotID: tc.current, PendingAccountSlotID: tc.pending}}
+			spec := AcquireSpec{Harness: BackendClaude}
+			c.bindSummaryAccountSlot(&compactRequest{targetSlotID: tc.explicit}, &spec)
+			if spec.AccountSlotID != tc.want || spec.implicitDefault {
+				t.Fatalf("summary slot = %+v", spec)
+			}
+			_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: spec, Prompt: "summary"})
+			if !errors.Is(err, ErrEphemeralStartFailed) || !strings.Contains(err.Error(), claudeSlotUnauthenticated) || backend.startCount() != 0 {
+				t.Fatalf("summary bypassed preflight: starts=%d err=%v", backend.startCount(), err)
+			}
+		})
+	}
 }
 
 // A failed first attempt advances per the ladder rules; the session's own

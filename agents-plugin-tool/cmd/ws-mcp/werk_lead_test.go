@@ -541,8 +541,17 @@ func TestWerkTierUsesSIWCOnlyWithBackgroundConsent(t *testing.T) {
 	if req.Provider != wscred.ProviderOpenAI || !req.Background || !req.AgentSession {
 		t.Fatalf("wrong worker credential scope: %+v", req)
 	}
-	report := awaitWerkFixture(t, f.reports, "worker report")
-	if "id:"+report.Result.ID != spawned.Address || report.Result.Status != wsagent.TurnDone || report.Child.Provider != "openai" {
+	mail := awaitWerkFixture(t, f.mails, "worker mail")
+	id := strings.TrimPrefix(spawned.Address, "id:")
+	if mail.recipient != "boundworkertestparent" || mail.hold != nil || mail.env.From != "" || mail.env.ReplyTo != spawned.Address || mail.env.Content != "Worker ran with consent." {
+		t.Fatal("unexpected worker mail")
+	}
+	rec, err := f.readRecord(&open, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := readWerkLastTurn(t, rec)
+	if last == nil || last.Result.Status != wsagent.TurnDone || rec.Provider != "openai" {
 		t.Fatal("worker did not complete on the selected provider")
 	}
 }

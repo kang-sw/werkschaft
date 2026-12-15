@@ -217,7 +217,7 @@ func (r *Runner) RunWebResearch(ctx context.Context, drain <-chan struct{}, req 
 	s.jobs[id] = j
 	s.mu.Unlock()
 	r.notifyWebResearchChanged()
-	target, routeErr := r.ResolveWebResearchTarget(req.Caller, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem, Size: "small"})
+	target, routeErr := r.resolveWebResearchTarget(req.Caller, req.Owner, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem, Size: "small"})
 	s.mu.Lock()
 	j.result.Harness, j.result.Model = target.Harness, target.Binding.Model
 	s.mu.Unlock()
@@ -425,7 +425,10 @@ func (r *Runner) stopWebResearchJob(j *webResearchJob) {
 	r.finishWebResearchNotice(j)
 }
 
-func (r *Runner) fenceWebResearch(ids []string, fenced bool) {
+// The two admission fences are always written together under exec.fenceMu,
+// so the research fence also tells us whether the hosted fence was ours.
+func (r *Runner) fenceWebResearch(ids []string) map[string]execFence {
+	fences := make(map[string]execFence, len(ids))
 	s := &r.webResearch
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -433,12 +436,15 @@ func (r *Runner) fenceWebResearch(ids []string, fenced bool) {
 		s.fenced = map[string]bool{}
 	}
 	for _, id := range ids {
-		if fenced {
-			s.fenced[id] = true
-		} else {
-			delete(s.fenced, id)
+		if _, seen := fences[id]; seen {
+			continue
 		}
+		owner, _ := r.liveOwners.Load(id)
+		c, _ := owner.(*conv)
+		fences[id] = execFence{incarnation: c, acquired: !s.fenced[id]}
+		s.fenced[id] = true
 	}
+	return fences
 }
 
 // fenceWebResearchInterrupt shares the admission lock with job insertion.
@@ -548,7 +554,15 @@ func (r *Runner) executeWebResearch(j *webResearchJob, req WebResearchRequest, t
 		spec.ephemeralStateDir = state
 		defer os.RemoveAll(state)
 	}
-	if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.Harness) {
+	if r.strictSlotAdmission(target.Harness) {
+		// Credentials or the registry may have changed since routing. Use
+		// the directory admitted here without a second registry lookup.
+		spec.AccountSlotID = target.accountSlotID
+		spec.AccountConfigDir, err = r.ResolveEphemeralAccountSlot(target.Harness, storedAccountSlotID(target.accountSlotID))
+		if err != nil {
+			return "", err
+		}
+	} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.Harness) {
 		slot, _ := r.webResearchAccountSlot(req.Owner, target.Harness)
 		spec.AccountSlotID = r.resolveAccountSlotID(target.Harness, slot)
 		spec.AccountConfigDir = r.resolveAccountSlotConfigDir(target.Harness, slot)

@@ -13,8 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const codexWorkerTestEnv = "WSAGENT_CODEX_WORKER_LOG"
@@ -164,15 +167,23 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			h.start()
 
 			id := h.agentSpawn(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "codex.small", Authority: tc.authority, SystemPrompt: "WORKER-SPINE"})
-			eventually(t, "the codex worker's report", func() bool { return len(got.list()) == 1 })
-			if report := got.list()[0]; report.Result.Status != TurnDone || report.Result.Message != "worker complete" {
-				t.Fatalf("report: %+v", report)
+			wstestutil.Wait(t, "the codex worker's child mail", func() (bool, string) {
+				mails := got.lead()
+				return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+			})
+			if mail := got.lead()[0]; mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mail.env.Content != "worker complete" || mail.hold != nil {
+				t.Fatalf("worker child mail = %+v", mail)
+			}
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "worker complete" {
+				t.Fatalf("worker Wait = %+v, err=%v", res, err)
 			}
 			rec := h.record(id)
-			if rec.Lead || rec.ComputerUseAccess || rec.MCPComputerUseAccess || rec.HolderID != "" || rec.MCPToken != "" || rec.Capability != "" || rec.Backend != BackendCodex || rec.Profile != AgentWorkerProfile(BackendCodex) || rec.Model == "" || rec.SessionID != "codex-worker-session" {
+			if rec.Lead || rec.ComputerUseAccess || rec.MCPComputerUseAccess || rec.HolderID != "" || rec.MCPToken != "" || rec.Capability != "" || rec.Backend != BackendCodex || rec.Profile != AgentWorkerProfile(BackendCodex) || rec.Model == "" || rec.SessionID != "codex-worker-session" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 				t.Fatalf("worker record: %+v", rec)
 			}
-			if st := h.state(id); len(st.Approvals) != 0 || st.Error != "" || st.Capabilities == nil || st.Capabilities.Grade(ItemApproval) != GradeSubstitute {
+			if st := h.state(id); st.Holding || len(st.Approvals) != 0 || st.Error != "" || st.Capabilities == nil || st.Capabilities.Grade(ItemApproval) != GradeSubstitute {
 				t.Fatalf("worker state: %+v", st)
 			}
 			mu.Lock()
@@ -233,7 +244,10 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			if _, err := h.runner.Deliver(id, Delivery{Text: "again"}); err != nil {
 				t.Fatal(err)
 			}
-			eventually(t, "the resumed report", func() bool { return len(got.list()) == 2 })
+			wstestutil.Wait(t, "the resumed child mail", func() (bool, string) {
+				mails := got.lead()
+				return len(mails) == 2, fmt.Sprintf("mails=%+v", mails)
+			})
 			resumed := codexWorkerCalls(t, path, "thread/resume")
 			if len(resumed) != 1 || resumed[0]["threadId"] != "codex-worker-session" || resumed[0]["sandbox"] != tc.sandbox || resumed[0]["approvalPolicy"] != tc.policy {
 				t.Fatalf("thread/resume: %v", resumed)
@@ -241,8 +255,17 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			if resumed[0]["excludeTurns"] != true {
 				t.Fatal("thread/resume must exclude turns")
 			}
-			if report := got.list()[1]; report.Result.Status != TurnDone || report.Result.Message != "worker complete" {
-				t.Fatalf("report after cold resume without turn history: %+v", report)
+			if mail := got.lead()[1]; mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mail.env.Content != "worker complete" || mail.hold != nil {
+				t.Fatalf("child mail after cold resume without turn history = %+v", mail)
+			}
+			if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "worker complete" {
+				t.Fatalf("resumed worker Wait = %+v, err=%v", res, err)
+			}
+			if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("resumed worker record: %+v", rec)
+			}
+			if st := h.state(id); st.Holding || st.Error != "" {
+				t.Fatalf("resumed worker state: %+v", st)
 			}
 			assertCodexWorkerSafeTools(t, "thread/resume", resumed[0], PermissionLevel(tc.authority), true)
 		})

@@ -2,8 +2,12 @@ package wsagent
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestHeldWorkerLaunchFailureHasNoDirectFallback(t *testing.T) {
@@ -97,12 +101,27 @@ func TestHeldWorkerMailWaitsForReplacementReconciliation(t *testing.T) {
 				t.Fatal("queued mail ran before reconciliation")
 			}
 			release()
-			eventually(t, "queued mail wakes same holder", func() bool { rec := h.record(id); return rec.TurnOpen && rec.TurnMark > first })
-			if rec := h.record(id); rec.HolderID != holder || h.holders.opCount("spawn") != 1 {
+			wstestutil.Wait(t, "queued mail wakes same holder", func() (bool, string) {
+				rec := h.record(id)
+				return rec.TurnOpen && rec.TurnMark > first, fmt.Sprintf("rec=%+v", rec)
+			})
+			rec := h.record(id)
+			if rec.HolderID != holder || h.holders.opCount("spawn") != 1 {
 				t.Fatal("queued mail replaced the surviving worker")
 			}
-			if reports := got.list(); len(reports) != 1 || reports[0].Result.Status != TurnDone {
-				t.Fatalf("replacement report: %+v", reports)
+			if rec.LastTurn == nil || rec.LastTurn.Mark != first || rec.LastTurn.Result.Status != TurnDone {
+				t.Fatalf("Turn 1 durable status = %+v, want mark %d status %q", rec.LastTurn, first, TurnDone)
+			}
+			if st := h.state(id); st.Holding {
+				t.Fatalf("restarted worker holding = %+v", st)
+			}
+			all := got.list()
+			mails := got.lead()
+			if len(all) != 1 || len(mails) != 1 {
+				t.Fatalf("replacement child mail = %+v (lead=%+v)", all, mails)
+			}
+			if mail := mails[0]; mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mail.env.Content != "held result" || mail.hold != nil {
+				t.Fatalf("replacement child mail = %+v", mail)
 			}
 		})
 	}

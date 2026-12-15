@@ -978,6 +978,16 @@ func newGCIndex(t *testing.T, state string, ownedLive func(string) bool, listen 
 	return x
 }
 
+func gcFileIOSiteDeltas(before, after map[string]int64) map[string]int64 {
+	deltas := make(map[string]int64)
+	for site, count := range after {
+		if delta := count - before[site]; strings.HasPrefix(site, "file_io_site:") && delta > 0 {
+			deltas[site] = delta
+		}
+	}
+	return deltas
+}
+
 func gcRegistrationReadDirDelta(before, after map[string]int64) int64 {
 	var n int64
 	for site, count := range after {
@@ -1016,6 +1026,7 @@ func TestRunCacheGCScratchCleanIndexAndChildProtection(t *testing.T) {
 		return id == "ownedlive" || id == "childowned"
 	}, false)
 	x.Refresh()
+	x.Settle() // Drain initial cold hydration before measuring global file I/O.
 	// Failed persistent index deletions do not make registration liveness uncertain.
 	x.mu.Lock()
 	x.indexDeletes["persisteddelete"] = true
@@ -1063,7 +1074,7 @@ func TestRunCacheGCScratchCleanIndexAndChildProtection(t *testing.T) {
 	after := wsstate.FileIOCounters()
 
 	if delta := gcRegistrationReadDirDelta(before, after); delta != 0 {
-		t.Fatalf("clean GCScratch triggered full registry read_dir=%d, want 0", delta)
+		t.Fatalf("clean GCScratch triggered full registry read_dir=%d, want 0; file I/O site deltas: %v", delta, gcFileIOSiteDeltas(before, after))
 	}
 	for path, want := range wantKeep {
 		if got := gcPresent(path); got != want {
@@ -1093,6 +1104,7 @@ func TestRunCacheGCScratchCleanIndexZeroScanFileOps(t *testing.T) {
 
 		x := newGCIndex(t, state, nil, false)
 		x.Refresh()
+		x.Settle() // Drain initial cold hydration before measuring global file I/O.
 		x.mu.Lock()
 		x.indexDeletes["staleindexrow"] = true
 		x.mu.Unlock()
@@ -1112,7 +1124,7 @@ func TestRunCacheGCScratchCleanIndexZeroScanFileOps(t *testing.T) {
 
 		for _, metric := range []string{"file_io_read_dir", "file_io_read_file", "file_io_stat", "file_io_total"} {
 			if delta := after[metric] - before[metric]; delta != 0 {
-				t.Fatalf("%s delta = %d, want 0 on RAM-indexed clean GCScratch pass", metric, delta)
+				t.Fatalf("%s delta = %d, want 0 on RAM-indexed clean GCScratch pass; file I/O site deltas: %v", metric, delta, gcFileIOSiteDeltas(before, after))
 			}
 		}
 		if !gcPresent(liveScratch) {
@@ -1138,6 +1150,7 @@ func TestRunCacheGCScratchCleanIndexZeroScanFileOps(t *testing.T) {
 		}
 		x := newGCIndex(t, state, nil, false)
 		x.Refresh()
+		x.Settle() // Drain initial cold hydration before measuring global file I/O.
 		d := &Daemon{dir: state, index: x, stop: make(chan struct{})}
 
 		before := wsstate.FileIOCounters()
@@ -1145,7 +1158,7 @@ func TestRunCacheGCScratchCleanIndexZeroScanFileOps(t *testing.T) {
 		after := wsstate.FileIOCounters()
 
 		if delta := after["file_io_total"] - before["file_io_total"]; delta != 0 {
-			t.Fatalf("file_io_total delta = %d, want 0 when no dead worktree triggers SessionActive", delta)
+			t.Fatalf("file_io_total delta = %d, want 0 when no dead worktree triggers SessionActive; file I/O site deltas: %v", delta, gcFileIOSiteDeltas(before, after))
 		}
 		if gcPresent(agedReview) {
 			t.Fatal("aged review-paths entry survived")
@@ -1185,7 +1198,7 @@ func TestRunCacheGCScratchCleanIndexZeroScanFileOps(t *testing.T) {
 		after := wsstate.FileIOCounters()
 
 		if delta := gcRegistrationReadDirDelta(before, after); delta != 1 {
-			t.Fatalf("lazy GCProjects dead-worktree read_dir delta = %d, want 1", delta)
+			t.Fatalf("lazy GCProjects dead-worktree read_dir delta = %d, want 1; file I/O site deltas: %v", delta, gcFileIOSiteDeltas(before, after))
 		}
 		if !gcPresent(deadCache) {
 			t.Fatal("dead worktree named by removed-project session was deleted")

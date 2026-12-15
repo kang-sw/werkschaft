@@ -15,6 +15,8 @@ type WebResearchTarget struct {
 	Harness, Size              string
 	TierBundle, TierBundleTier string
 	Binding                    wsconfig.AgentTier
+	// Strict backends pin the inherited slot across asynchronous startup.
+	accountSlotID string
 }
 
 func (r *Runner) webResearchCapable(caller AgentCaller, harness, provider string) bool {
@@ -41,10 +43,16 @@ func callerOwnerID(caller AgentCaller) string {
 // webResearchAccountSlot returns the account slot ID and registry revision that
 // web research execution on harness will inspect and use for ownerID.
 func (r *Runner) webResearchAccountSlot(ownerID, harness string) (string, uint64) {
-	if r == nil || r.opts.AccountSlots == nil || !wscred.SupportedSlotHarness(harness) {
+	if r == nil || !wscred.SupportedSlotHarness(harness) {
 		return "", 0
 	}
-	activeID, activeRev := r.opts.AccountSlots.ActiveSlotState(harness)
+	var activeID string
+	var activeRev uint64
+	if r.opts.AccountSlots != nil {
+		activeID, activeRev = r.opts.AccountSlots.ActiveSlotState(harness)
+	} else if !r.strictSlotAdmission(harness) {
+		return "", 0
+	}
 	if ownerID != "" {
 		if owner, ok := r.memoryRecordOf(ownerID); ok && owner.Backend == harness {
 			return owner.AccountSlotID, activeRev
@@ -53,17 +61,28 @@ func (r *Runner) webResearchAccountSlot(ownerID, harness string) (string, uint64
 	return activeID, activeRev
 }
 
-func (r *Runner) webResearchTargetReady(caller AgentCaller, harness string, binding wsconfig.AgentTier) bool {
-	if !r.webResearchCapable(caller, harness, binding.Provider) || r.workerProviderGap(harness, binding.Provider) != "" {
-		return false
+// An explicit research route chooses a harness. The account still comes
+// from the owner or active slot, so a default remains CLI-managed on strict
+// backends unless a preflight override is installed.
+func (r *Runner) bindWebResearchSlot(ownerID string, target *WebResearchTarget, explicitRoute bool) error {
+	harness := target.Harness
+	strict := r.strictSlotAdmission(harness)
+	if !wscred.SupportedSlotHarness(harness) || (explicitRoute && !strict) {
+		return nil
 	}
-	if wscred.SupportedSlotHarness(harness) {
-		slot, _ := r.webResearchAccountSlot(callerOwnerID(caller), harness)
-		if _, err := r.ResolveEphemeralAccountSlot(harness, slot); err != nil {
-			return false
-		}
+	slot, _ := r.webResearchAccountSlot(ownerID, harness)
+	if strict {
+		target.accountSlotID = wscred.NormalizeAccountSlotID(slot)
+		slot = storedAccountSlotID(slot)
 	}
-	return true
+	_, err := r.ResolveEphemeralAccountSlot(harness, slot)
+	return err
+}
+
+func (r *Runner) webResearchTargetReady(caller AgentCaller, ownerID string, target *WebResearchTarget) bool {
+	return r.webResearchCapable(caller, target.Harness, target.Binding.Provider) &&
+		r.workerProviderGap(target.Harness, target.Binding.Provider) == "" &&
+		r.bindWebResearchSlot(ownerID, target, false) == nil
 }
 
 func webResearchRouteError(tier, harness, provider string) error {
@@ -73,6 +92,10 @@ func webResearchRouteError(tier, harness, provider string) error {
 // ResolveWebResearchTarget respects explicit routing and fails closed on a
 // searchless override. Only an unconfigured role gets deterministic fallback.
 func (r *Runner) ResolveWebResearchTarget(caller AgentCaller, tier string, ref AgentPlaybookRef) (WebResearchTarget, error) {
+	return r.resolveWebResearchTarget(caller, callerOwnerID(caller), tier, ref)
+}
+
+func (r *Runner) resolveWebResearchTarget(caller AgentCaller, ownerID, tier string, ref AgentPlaybookRef) (WebResearchTarget, error) {
 	size := ref.Size
 	if size == "" {
 		_, suffix, ok := strings.Cut(tier, ":")
@@ -123,12 +146,17 @@ func (r *Runner) ResolveWebResearchTarget(caller AgentCaller, tier string, ref A
 		if !r.webResearchCapable(caller, h, binding.Provider) {
 			return WebResearchTarget{}, webResearchRouteError(tier, h, binding.Provider)
 		}
-		h, rank, binding, tierBundle, err := r.resolveTierWithBundle(caller, tier)
-		return WebResearchTarget{Harness: h, Size: rank, Binding: binding, TierBundle: tierBundle.slug, TierBundleTier: tierBundle.slot}, err
 	}
 	h, rank, binding, tierBundle, err := r.resolveTierWithBundle(caller, tier)
-	if err == nil && r.webResearchTargetReady(caller, h, binding) {
-		return WebResearchTarget{Harness: h, Size: rank, Binding: binding, TierBundle: tierBundle.slug, TierBundleTier: tierBundle.slot}, nil
+	target := WebResearchTarget{Harness: h, Size: rank, Binding: binding, TierBundle: tierBundle.slug, TierBundleTier: tierBundle.slot}
+	if explicit {
+		if err == nil {
+			err = r.bindWebResearchSlot(ownerID, &target, true)
+		}
+		return target, err
+	}
+	if err == nil && r.webResearchTargetReady(caller, ownerID, &target) {
+		return target, nil
 	}
 
 	candidate := func(h string) (WebResearchTarget, bool) {
@@ -136,11 +164,12 @@ func (r *Runner) ResolveWebResearchTarget(caller AgentCaller, tier string, ref A
 			return WebResearchTarget{}, false
 		}
 		usable := func(binding wsconfig.AgentTier) (WebResearchTarget, bool) {
-			if binding.Model == "" || !r.webResearchTargetReady(caller, h, binding) {
+			binding.Backend = h
+			target := WebResearchTarget{Harness: h, Size: size, Binding: binding}
+			if binding.Model == "" || !r.webResearchTargetReady(caller, ownerID, &target) {
 				return WebResearchTarget{}, false
 			}
-			binding.Backend = h
-			return WebResearchTarget{Harness: h, Size: size, Binding: binding}, true
+			return target, true
 		}
 		if binding, err := resolver.harnessSlot(h, size); err == nil {
 			if target, ok := usable(binding); ok {

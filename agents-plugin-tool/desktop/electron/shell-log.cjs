@@ -7,6 +7,8 @@
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
 
+const { scrubText } = require('./crash-diagnostics.cjs');
+
 const FILE = 'shell.log';
 const ROTATED = 'shell.log.1';
 const SEGMENT = 256 * 1024;
@@ -81,11 +83,16 @@ function createShellLog({ directory, fs = nodeFs, now = Date.now, stderr = proce
     try {
       file = new Log(directory, fs);
     } catch (error) {
-      try { stderr.write(`Werkschaft: Could not open the shell log: ${error.message || error}\n`); } catch {}
+      try { stderr.write(`Werkschaft: Could not open the shell log: ${scrubText(error.message || error)}\n`); } catch {}
     }
   }
   const log = (...parts) => {
-    const message = parts.map((part) => (part instanceof Error ? part.message : typeof part === 'string' ? part : safeJson(part))).join(' ');
+    let message;
+    try {
+      // Scrub after joining too, since a header and its value may be separate arguments.
+      message = scrubText(parts.map((part) =>
+        part instanceof Error ? part.message : typeof part === 'string' ? part : safeJson(part)).join(' '));
+    } catch { message = '[unprintable]'; }
     try { stderr.write(`Werkschaft: ${message}\n`); } catch {}
     if (file) file.append(`[${timestamp(now())}] ${message}`);
   };

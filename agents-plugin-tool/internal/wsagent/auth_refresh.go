@@ -156,9 +156,8 @@ func (c *conv) authRefreshPending() bool {
 // authRefreshAfterSettingsStop honors a queued refresh once when the turn
 // end's settings change stopped the process (applySettings) and nothing
 // else started one: the refresh promised a live process, so it starts now
-// with the current credentials. A quota failover's continuation, its pooled
-// rotation and pending compaction work keep their own start. It runs in the
-// loop.
+// with the current credentials. Pooled rotation and pending compaction work
+// keep their own start. It runs in the loop.
 func (c *conv) authRefreshAfterSettingsStop(settingsStopped bool) {
 	if !settingsStopped || !c.authRefreshQueued || c.proc != nil || c.closed || c.turn {
 		return

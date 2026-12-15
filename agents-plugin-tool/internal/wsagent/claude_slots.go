@@ -19,7 +19,23 @@ const (
 	claudeSlotHomeUnresolved  = "claude_slot_home_unresolved"
 )
 
-var _ accountSlotContinuity = ClaudeBackend{}
+var (
+	_ accountSlotContinuity  = ClaudeBackend{}
+	_ accountSlotAuthChecker = ClaudeBackend{}
+	_ strictSlotAdmitter     = ClaudeBackend{}
+)
+
+func (ClaudeBackend) strictSlotAdmission() bool { return true }
+
+func (ClaudeBackend) slotTargetAuthPreflight(_ Record, target, configDir string) error {
+	if target != wscred.DefaultAccountSlotID {
+		return claudeSlotAuthPreflight(configDir)
+	}
+	if strings.TrimSpace(configDir) == "" {
+		return errors.New(claudeSlotHomeUnresolved)
+	}
+	return claudeSlotAuthError(wscred.ClaudeDefaultSlotAuthStatus(configDir))
+}
 
 func (ClaudeBackend) slotAuthPreflight(configDir string) error {
 	return claudeSlotAuthPreflight(configDir)
@@ -41,7 +57,11 @@ func claudeSlotAuthPreflight(configDir string) error {
 	if strings.TrimSpace(configDir) == "" {
 		return errors.New(claudeSlotHomeUnresolved)
 	}
-	switch wscred.InspectClaudeSlotCredentials(configDir).Status {
+	return claudeSlotAuthError(wscred.InspectClaudeSlotCredentials(configDir).Status)
+}
+
+func claudeSlotAuthError(status wscred.ClaudeSlotAuthStatus) error {
+	switch status {
 	case wscred.ClaudeSlotAuthReady:
 		return nil
 	case wscred.ClaudeSlotAuthUnreadable:
@@ -126,6 +146,10 @@ func isClaude2aTurnRejection(err error) bool {
 		"401",
 		"403",
 		"authentication_error",
+		"authentication_failed",
+		"failed to authenticate",
+		"oauth session expired",
+		"invalid_grant",
 		"invalid_auth",
 		"not logged in",
 		"please run /login",

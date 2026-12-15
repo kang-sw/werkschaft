@@ -5,7 +5,6 @@ package wsdashboard
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -14,15 +13,17 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // TestSessionSwapLoafBrowser checks real task/frame handoffs and cancellation.
 // Elapsed LoAF/script/layout values are diagnostics, not scheduler-speed gates.
 func TestSessionSwapLoafBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium yield acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	manager := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
 	f := startPageFixture(t, withHolders(manager), func(o *DaemonOptions) {
 		o.Port = 0

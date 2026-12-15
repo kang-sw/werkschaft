@@ -1,81 +1,82 @@
 package wsagent
 
 import (
-	"slices"
-	"time"
+	"errors"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-func (c *conv) holdDurable(res TurnResult) error {
-	hadSteers := false
-	hint := ""
-	if c.compactPending != nil {
-		hint = c.compactPending.hint
+// stageDurableSettlement folds pending steers and a cut handoff into the
+// same checkpoint that retires the durable input.
+func (c *conv) stageDurableSettlement(rec *Record, cut bool) {
+	requeueDurableSteers(rec)
+	rec.DurableTurn = nil
+	if cut {
+		hint := ""
+		if c.compactPending != nil {
+			hint = c.compactPending.hint
+		}
+		rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: wslive.TriggerManual, Hint: hint}
 	}
-	return c.commitDurableRecord(func(rec *Record) {
-		finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
-		rec.HeldTurn, rec.TurnOpen, rec.LastTurn = &res, false, nil
-		if c.compactCutResume {
-			rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: wslive.TriggerManual, Hint: hint}
-		}
-		if rec.DurableTurn != nil {
-			hadSteers = len(rec.DurableSteers) > 0
-			requeueDurableSteers(rec)
-			rec.DurableHeldReportID = rec.DurableTurn.ID
-			rec.DurableTurn = nil
-		}
-	}, func() {
-		if hadSteers {
-			c.parkedReports = 0
-		}
-		c.heldRes, c.holding = &res, true
-	})
 }
 
-// publishDurableRecord reconciles the result with its original turn or held
-// report before any waiter or report callback can observe the settlement.
-func (c *conv) publishDurableRecord(res TurnResult, keepOpen bool, also func(*Record)) (waited bool, err error) {
-	var pendingID string
+func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
+	now := c.r.now()
 	hadSteers := false
-	err = c.commitDurableRecord(func(rec *Record) {
-		id := rec.DurableHeldReportID
-		if !keepOpen && rec.DurableTurn != nil {
-			id = rec.DurableTurn.ID
-		}
-		if id == "" {
-			id = newReportID()
-		}
+	return c.commitDurableRecord(func(rec *Record) {
 		if also != nil {
 			also(rec)
 		}
-		now := c.r.opts.Now()
-		if !keepOpen {
-			hadSteers = len(rec.DurableSteers) > 0
-			requeueDurableSteers(rec)
-			finishActiveTurn(rec, now.UnixMilli())
-			rec.TurnOpen, rec.DurableTurn = false, nil
-		}
-		rec.HeldTurn, rec.DurableHeldReportID = nil, ""
-		res.n = c.settled.n + 1
-		if rec.Parent != nil {
-			if rec.Parent.Kind == ParentConversation {
-				waited = c.parentWaitTakes(res.mark)
-				if !waited {
-					pendingID = id
-					rec.PendingReports = append(slices.Clone(rec.PendingReports), PendingReport{ID: id, Result: res})
-				}
-			}
-			rec.ReportID = id
-			rec.LastActiveAt = now.UTC().Format(time.RFC3339)
-		}
-		rec.LastTurn = &PendingReport{ID: pendingID, Result: res, Mark: res.mark}
+		hadSteers = len(rec.DurableSteers) > 0
+		c.stageDurableSettlement(rec, c.compactCutResume && also == nil)
+		stageTurnSettlement(rec, res, now, false)
 	}, func() {
 		if hadSteers {
 			c.parkedReports = 0
 		}
-		c.settled, c.settledReport = res, pendingID
-		c.heldRes, c.holding = nil, false
+		c.publishTurn(res, false)
 	})
-	return waited, err
+}
+
+// checkpointChildTurn orders against Send and deferred record writes under
+// wmu. Wait reads c.settled directly, so even an unsignalled mutation under
+// mu would expose success before the write. Run I/O and hooks outside mu.
+func (c *conv) checkpointChildTurn(res TurnResult, interim bool) error {
+	now := c.r.now()
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if c.deferRecordPersist {
+		// The harness switch or rotation owns an uncommitted record.
+		return errors.New("child settlement deferred during record transition")
+	}
+	next := c.record()
+	durable := c.r.durableProcess(next.Backend)
+	hadSteers := len(next.DurableSteers) > 0
+	stageTurnSettlement(&next, res, now, interim)
+	if durable {
+		c.stageDurableSettlement(&next, c.compactCutResume)
+		if inject := c.r.opts.beforeDurableWrite; inject != nil {
+			if err := inject(next); err != nil {
+				return err
+			}
+		}
+	}
+	if err := c.writeRecord(next); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.rec.ActiveMs, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.TurnStartedAt, next.TurnOpen
+	c.rec.LastTurn, c.rec.Voided, c.rec.LastActiveAt = next.LastTurn, next.Voided, next.LastActiveAt
+	if durable {
+		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers
+		c.rec.Reports, c.rec.PendingCompaction = next.Reports, next.PendingCompaction
+		if hadSteers {
+			c.parkedReports = 0
+		}
+	}
+	c.recordDirty = false
+	c.publishTurn(res, interim)
+	c.syncStateLocked()
+	c.mu.Unlock()
+	return nil
 }

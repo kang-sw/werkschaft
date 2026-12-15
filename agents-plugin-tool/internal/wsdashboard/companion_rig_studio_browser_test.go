@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestCompanionRigStudioBrowser runs headless Chromium end-to-end verification
@@ -29,9 +30,7 @@ func TestCompanionRigStudioBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_RIG_STUDIO_QA_SHOTS")
 	if shots != "" {
 		if !filepath.IsAbs(shots) {
@@ -213,9 +212,10 @@ func TestCompanionRigStudioBrowser(t *testing.T) {
 // Uses the isolated dashboard fixture and an onCollect-only preload mock;
 // no installed app, authoring session or native capture is started.
 func TestCompanionRigStudioCameraBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium secondary capture")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	if name, _ := previewRegionAsset(); name == "" {
 		t.Fatal("build frontend modules before running secondary capture acceptance")

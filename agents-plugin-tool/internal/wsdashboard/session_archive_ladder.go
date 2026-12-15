@@ -36,7 +36,7 @@ func classifyArchiveTier(f archiveFacts, now time.Time) (int, string) {
 	if f.Support || r.CompanionRole != "" || r.Resident || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.TurnOpen || r.Busy || s.Registration.Live(now) {
 		return 5, "running or protected"
 	}
-	if !ended && (s.HostPID != 0 || s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 || r.UnreadMail > 0 || r.PendingReports > 0) {
+	if !ended && (s.HostPID != 0 || s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 || r.UnreadMail > 0) {
 		return 5, "pending input"
 	}
 	if !f.AdmittedAt.IsZero() && now.Sub(f.AdmittedAt) < 24*time.Hour {
@@ -85,7 +85,7 @@ func classifyArchiveTier(f archiveFacts, now time.Time) (int, string) {
 // above; ring pins are checked at move time by recheckGroup.
 func archiveStaticPinned(f archiveFacts) bool {
 	s, r := f.Session, f.Runtime
-	return s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 || r.UnreadMail > 0 || r.PendingReports > 0
+	return s.OpenAskIDs != "" || s.OpenAckIDs != "" || s.CountPolicy > 0 || s.CountUnheldAcks > 0 || r.UnreadMail > 0
 }
 
 // Only cached activity participates. Never open transcript/ring stores here;
