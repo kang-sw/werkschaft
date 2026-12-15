@@ -393,7 +393,7 @@ func TestPooledSummarySlotPeekAndCacheNoIO(t *testing.T) {
 }
 
 func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
-	for _, mode := range []string{"success", "failure", "repair_success", "interrupt", "threshold_interrupt"} {
+	for _, mode := range []string{"success", "failure", "repair_success", "interrupt", "failed_interrupt", "threshold_interrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			reg, _ := compactionSlotRegistry(t, BackendAgy)
 			// The shared helper writes Codex credentials for non-Claude harnesses.
@@ -453,11 +453,17 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 						t.Error("missing queued worker compaction")
 						return
 					}
-					if mode == "interrupt" {
+					turnErr := ""
+					if mode == "interrupt" || mode == "failed_interrupt" {
 						// Pin the slot so this rotation can abort before retiring its holder.
 						c.compactPending.targetSlotID = "slot-next"
+						if mode == "failed_interrupt" {
+							turnErr = "worker failed"
+						} else {
+							c.reply = "interim work before rotation"
+						}
 					}
-					c.endTurn("", false)
+					c.endTurn(turnErr, false)
 				})
 			}
 			req := awaitSummaryRequest(t, pool)
@@ -471,10 +477,14 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 				if c.rec.TurnOpen || !c.holding {
 					t.Errorf("rotation state unexpected: turnOpen=%v holding=%v", c.rec.TurnOpen, c.holding)
 				}
+				if mode == "interrupt" && (c.rec.LastTurn != nil || c.settled.Status != TurnDone || c.settled.Message != "interim work before rotation") {
+					t.Errorf("expected interim worker success, got stamp=%+v settled=%+v", c.rec.LastTurn, c.settled)
+				}
 			})
-			// Threshold rotation starts after a terminal turn. Queued rotation
-			// instead suppresses interim success until continuation or interruption.
-			if mails := got.list(); len(mails) != map[bool]int{false: 0, true: 1}[mode == "threshold_interrupt"] {
+			// Threshold success and a genuine failure are already terminal.
+			// Only queued success waits for continuation or interruption.
+			terminal := mode == "threshold_interrupt" || mode == "failed_interrupt"
+			if mails := got.list(); len(mails) != map[bool]int{false: 0, true: 1}[terminal] {
 				t.Fatalf("unexpected child mails before rotation=%+v", mails)
 			}
 			starts, _, _ := b.snapshot()
@@ -508,7 +518,9 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 					return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
 				})
 				wantStatus, wantErr := TurnDone, ""
-				if !retired {
+				if mode == "failed_interrupt" {
+					wantStatus, wantErr = TurnFailed, "worker failed"
+				} else if !retired {
 					wantStatus, wantErr = TurnInterrupted, errSummaryInterrupted.Error()
 				}
 				wantContent := childMailBody(TurnResult{Status: wantStatus, Error: wantErr})
@@ -517,7 +529,7 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 				}
 				waitCtx, waitCancel := wstestutil.WaitContext(t)
 				defer waitCancel()
-				if res, err := runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != wantStatus || res.Error != wantErr {
+				if res, err := runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != wantStatus || res.Error != wantErr || res.Message != "" {
 					t.Fatalf("Wait after interrupt = %+v, err=%v (want status=%q err=%q)", res, err, wantStatus, wantErr)
 				}
 				c.do(func() {
@@ -528,6 +540,10 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 						t.Errorf("unexpected durable LastTurn after interrupt: %+v", c.rec.LastTurn)
 					}
 				})
+				rec, ok := runner.readAgentRecordFromStore(worker.ID, BackendAgy)
+				if !ok || rec.LastTurn == nil || rec.LastTurn.Result.Status != wantStatus || rec.LastTurn.Mark != 1 {
+					t.Fatalf("unexpected stored worker stamp after interrupt: %+v (found=%v)", rec.LastTurn, ok)
+				}
 				st, err := runner.Get(worker.ID)
 				if err != nil || st.Compacting || st.Holding {
 					t.Fatalf("unexpected dashboard state after interrupt: %+v err=%v", st, err)
@@ -587,9 +603,13 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 				t.Fatalf("premature child mail after continuation: %+v", mails)
 			}
 			b.latest().events <- Event{TurnEnd: true}
-			wstestutil.Wait(t, "one worker child mail", func() (bool, string) {
+			// Mail admission precedes the checkpoint, and Wait can still
+			// answer with the interim result at the same send mark.
+			wstestutil.Wait(t, "one worker child mail and continuation checkpoint", func() (bool, string) {
 				mails := got.forRecipient(lead.ID)
-				return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+				rec := c.record()
+				return len(mails) == 1 && !rec.TurnOpen && rec.LastTurn != nil,
+					fmt.Sprintf("mails=%+v open=%v last=%+v", mails, rec.TurnOpen, rec.LastTurn)
 			})
 			m := got.forRecipient(lead.ID)[0]
 			if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != childMailBody(TurnResult{Status: TurnDone}) {
