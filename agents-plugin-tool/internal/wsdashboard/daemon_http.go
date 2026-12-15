@@ -130,6 +130,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(globalPanelsRoute, d.handleGlobalPanels)
 	mux.HandleFunc("/rail/usage", d.handlePlanUsage)
 	mux.HandleFunc("/rail/usage/telemetry", d.handlePlanUsageTelemetry)
+	mux.HandleFunc("/rail/usage/heatmap", d.handlePlanUsageHeatmap)
 	mux.HandleFunc(codexResetCreditsRoute, d.handleCodexResets)
 	mux.HandleFunc(codexResetCreditsConsumeRoute, d.handleCodexResetsConsume)
 	mux.HandleFunc("/api/insights/overview", d.handleInsightsOverview)
