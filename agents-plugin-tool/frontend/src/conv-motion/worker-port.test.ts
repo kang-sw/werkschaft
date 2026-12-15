@@ -401,3 +401,49 @@ test("a runtime worker error swaps in a fresh canvas and continues locally with 
   assert.equal(next.mode, "local");
   assert.equal(s.workerHost.workers.length, 1);
 });
+
+
+test("inspect mirrors only current generation impact telemetry across remount and dispose", () => {
+  const s = setup();
+  const first = createConvMotionPort(el(s.newCanvas()), s.host, null);
+  const w = s.workerHost.lastWorker();
+  assert.equal(first.inspect().impacts, 0);
+  w.emit({ gen: 1, msg: { type: "impactCount", count: 2 } });
+  assert.equal(first.inspect().impacts, 2);
+  first.dispose();
+  w.emit({ gen: 1, msg: { type: "impactCount", count: 9 } });
+  assert.equal(first.inspect().impacts, 0);
+  const next = createConvMotionPort(el(s.newCanvas()), s.host, null);
+  assert.equal(s.workerHost.workers.length, 1);
+  w.emit({ gen: 1, msg: { type: "impactCount", count: 9 } });
+  assert.equal(next.inspect().impacts, 0);
+  w.emit({ gen: 2, msg: { type: "impactCount", count: 3 } });
+  assert.equal(next.inspect().impacts, 3);
+  w.emit({ gen: 1, msg: { type: "impactCount", count: 0 } });
+  assert.equal(next.inspect().impacts, 3);
+  w.emit({ gen: 2, msg: { type: "impactCount", count: 0 } });
+  assert.equal(next.inspect().impacts, 0);
+  next.dispose();
+});
+
+test("fallback drops worker impact telemetry and inspect follows real local pulses", () => {
+  const s = setup();
+  const port = createConvMotionPort(el(s.newCanvas()), s.host, null);
+  playState(port);
+  const w = s.workerHost.lastWorker();
+  w.emit({ gen: 1, msg: { type: "impactCount", count: 4 } });
+  assert.equal(port.inspect().impacts, 4);
+  w.fail("runtime failure");
+  assert.equal(port.mode, "local");
+  assert.equal(port.inspect().impacts, 0);
+  w.emit({ gen: 1, msg: { type: "impactCount", count: 8 } });
+  assert.equal(port.inspect().impacts, 0);
+  port.post({ type: "pulse", fail: false });
+  assert.equal(port.inspect().impacts, 1);
+  port.post({ type: "frame", dt: 0.5 });
+  assert.equal(port.inspect().impacts, 0);
+  port.post({ type: "pulse", fail: true });
+  port.post({ type: "clear" });
+  assert.equal(port.inspect().impacts, 0);
+  port.dispose();
+});
