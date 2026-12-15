@@ -1,191 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { readAssetSource: source } = require('./asset-source.cjs');
-const read = name => source('wsdashboard', name);
-
-// virtualIsItemExempt is the board's protection predicate the freeze module
-// reuses; the real function is loaded so the "docked aside" rule is tested
-// against the actual vocabulary.
-function exemptSource() {
-  const match = read('dashboard-board-virtual.js').match(/\n  function virtualIsItemExempt\([\s\S]*?\n  \}\n/);
-  assert.ok(match, 'virtualIsItemExempt');
-  const asks = read('dashboard-board-virtual.js').match(/  var VIRTUAL_ASK_SEL = .*;/);
-  assert.ok(asks);
-  return 'var virtualHydrating = null;' + match[0] + asks[0] + writerSource('dashboard-board-virtual.js', ['virtualHasAskItem']);
-}
-
-function harness(opts = {}) {
-  const listeners = {}, boots = [], resets = [], observers = [], mutations = [], errors = [];
-  const reads = [], writes = [], log = { scroll: [], structure: [], display: [], contains: 0, evaluated: [] };
-  let phase = 'idle', record;
-  class El {
-    constructor(tag, attrs = {}) {
-      this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.nodeType = 1; this.children = []; this._top = 0;
-      const self = this;
-      this.style = new Proxy({
-        setProperty(k, v) { this[k] = v; },
-        removeProperty(k) { delete this[k]; },
-      }, { set(o, k, v) { if (k === 'display') log.display.push([self, v]); o[k] = v; return true; } });
-    }
-    get isConnected() { return this === doc.documentElement || !!this.parentNode?.isConnected; }
-    get scrollTop() { return this._top; }
-    set scrollTop(v) { log.scroll.push({ el: this, value: v, phase }); this._top = v; }
-    get textContent() { return this._text || ''; }
-    set textContent(value) {
-      const removed = this.children.splice(0);
-      for (const child of removed) child.parentNode = null;
-      if (this._text) removed.push({ nodeType: 3, data: this._text });
-      this._text = String(value);
-      if (removed.length || this._text) record?.(this, null, this._text ? [{ nodeType: 3, data: this._text }] : [], removed);
-    }
-    get hidden() { return this.hasAttribute('hidden'); }
-    set hidden(v) { if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
-    setAttribute(k, v) { this.attrs[k] = String(v); record?.(this, k); }
-    getAttribute(k) { return this.attrs[k] ?? null; }
-    hasAttribute(k) {
-      if (phase === 'write' && k === 'data-wb-frozen') log.evaluated.push(this);
-      return Object.hasOwn(this.attrs, k);
-    }
-    removeAttribute(k) { if (Object.hasOwn(this.attrs, k)) { delete this.attrs[k]; record?.(this, k); } }
-    get classList() {
-      const has = c => (this.attrs.class || '').split(' ').includes(c);
-      return {
-        contains: has,
-        toggle: (c, on = !has(c)) => {
-          const list = (this.attrs.class || '').split(' ').filter(x => x && x !== c);
-          this.attrs.class = (on ? list.concat(c) : list).join(' ');
-          return on;
-        },
-      };
-    }
-    // Pseudo-classes (:popover-open, :scope) never match in this fake DOM.
-    matches(sel) {
-      return sel.split(',').some(s => {
-        s = s.trim();
-        if (s.replace(/\[[^\]]*\]/g, '').includes(':')) return false;
-        const tag = s.match(/^\w+/);
-        return (!tag || tag[0].toUpperCase() === this.tagName) && [...s.matchAll(/\.([\w-]+)/g)].every(m => this.classList.contains(m[1])) &&
-          [...s.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(m => this.hasAttribute(m[1]) && (m[2] === undefined || this.getAttribute(m[1]) === m[2]));
-      });
-    }
-    closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }
-    contains(n) {
-      log.contains++;
-      for (; n; n = n.parentNode) if (n === this) return true;
-      return false;
-    }
-    appendChild(n) { return this.insertBefore(n, null); }
-    insertBefore(n, ref) {
-      if (opts.counting) log.structure.push(['append', n]);
-      n.parentNode?.removeChild(n);
-      n.parentNode = this;
-      this.children.splice(ref ? this.children.indexOf(ref) : this.children.length, 0, n);
-      record?.(this, null, [n], []);
-      return n;
-    }
-    removeChild(n) {
-      if (opts.counting) log.structure.push(['remove', n]);
-      assert.equal(n.parentNode, this);
-      this.children.splice(this.children.indexOf(n), 1);
-      n.parentNode = null;
-      record?.(this, null, [], [n]);
-      return n;
-    }
-    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-    querySelectorAll(sel) { return this.children.flatMap(n => [...(n.matches(sel) ? [n] : []), ...n.querySelectorAll(sel)]); }
-  }
-  const el = (parent, tag, attrs) => parent.appendChild(new El(tag, attrs));
-  const doc = {
-    documentElement: new El('html'), activeElement: null, hidden: false,
-    addEventListener: (n, fn) => (listeners[n] ||= []).push(fn),
-    getElementById: id => doc.documentElement.querySelector('[id="' + id + '"]'),
-  };
-  if (opts.compact) doc.documentElement.setAttribute('data-compact', '1');
-  const body = doc.body = el(doc.documentElement, 'body');
-
-  // Real nesting: #bgal > .gal-viewport > .gal-page[data-active] > .gal-pane >
-  // section.topic (> .tophead + .gal-pbody) or .bcard (> .bc-in > .bc-body).
-  const gal = el(body, 'div', { id: 'bgal', class: 'bgal' }), vp = el(gal, 'div', { class: 'gal-viewport' });
-  const page1 = el(vp, 'div', { class: 'gal-page', 'data-page': '0', 'data-active': '' });
-  const page2 = el(vp, 'div', { class: 'gal-page', 'data-page': '1' });
-  function topicPane(page, name) {
-    const pane = el(page, 'div', { class: 'gal-pane', 'data-ref': name });
-    const topic = el(pane, 'section', { class: 'topic', 'data-topic': name });
-    el(topic, 'div', { class: 'tophead' });
-    return { pane, topic, body: el(topic, 'div', { class: 'gal-pbody' }) };
-  }
-  function cardPane(page, name) {
-    const pane = el(page, 'div', { class: 'gal-pane', 'data-ref': name });
-    const card = el(pane, 'div', { class: 'bcard', 'data-docked': '' }), inner = el(card, 'div', { class: 'bc-in' });
-    el(inner, 'div', { class: 'bc-hd' });
-    return { pane, card, body: el(inner, 'div', { class: 'bc-body' }) };
-  }
-  const a = topicPane(page1, 'a'), b = cardPane(page1, 'b'), c3 = topicPane(page2, 'c');
-  const conv = el(body, 'div', { id: 'conv-pages' });
-  const cvPanel = el(conv, 'div', { class: 'conv-page-panel', 'data-cv-tab': 'x', 'data-cv-off': '' });
-  const cv = topicPane(cvPanel, 'cv');
-  const outside = el(body, 'div', { class: 'loose' });
-
-  class IO {
-    constructor(fn, options) { this.fn = fn; this.options = options; this.nodes = new Set(); observers.push(this); }
-    observe(n) { this.nodes.add(n); }
-    unobserve(n) { this.nodes.delete(n); }
-    report(n, visible) { this.fn([{ target: n, isIntersecting: visible }]); }
-  }
-  class MO {
-    constructor(fn) { this.fn = fn; this.targets = []; mutations.push(this); }
-    observe(n, o) { this.targets.push([n, o]); }
-    disconnect() { this.targets.length = 0; }
-    // Deliver one observer batch against the final tree. A same-value set
-    // (including hidden=true) still queues an attribute record.
-    capture(change) {
-      const batch = [];
-      record = (target, attributeName, addedNodes, removedNodes) => {
-        for (const [root, o] of this.targets) {
-          let n = target;
-          while (o.subtree && n && n !== root) n = n.parentNode;
-          if (n !== root) continue;
-          if (!attributeName && o.childList) batch.push({ type: 'childList', target, addedNodes, removedNodes });
-          if (attributeName && o.attributes && o.attributeFilter.includes(attributeName))
-            batch.push({ type: 'attributes', target, attributeName });
-        }
-      };
-      try { change(); } finally { record = null; }
-      if (batch.length) this.fn(batch);
-      flush();
-      return batch;
-    }
-    fire(...targets) { this.fn(targets.map(target => ({ type: 'attributes', target }))); }
-  }
-  const ctx = {
-    console: { error: e => errors.push(e) }, document: doc, IntersectionObserver: IO, MutationObserver: MO,
-    wsReadPhase: (fn, job) => { reads.push([fn, job]); }, wsWritePhase: (fn, job) => { writes.push([fn, job]); },
-    onSessionBoot: fn => boots.push(fn), onSessionReset: fn => resets.push(fn),
-    virtualDescribeFlags: opts.describe || (() => ({ isTopic: true, docked: true })),
-  };
-  ctx.window = ctx;
-  vm.createContext(ctx);
-  vm.runInContext(exemptSource() + read('dashboard-panel-freeze.js'), ctx);
-  function flush() {
-    let left = 50;
-    while (reads.length || writes.length) {
-      assert.ok(left--, 'passes settle');
-      const r = reads.splice(0); phase = 'read'; r.forEach(([fn]) => fn());
-      const w = writes.splice(0); phase = 'write'; w.forEach(([fn]) => fn());
-      phase = 'idle';
-    }
-  }
-  flush();
-  const io = observers[0], mo = mutations[0], api = ctx.WsPanelFreeze;
-  return {
-    ctx, api, doc, El, el, io, mo, flush, topicPane, gal, conv, errors, log, a, b, c3, cv, vp, page1, page2, cvPanel, outside, resets,
-    phase: () => phase,
-    event: (name, e = {}) => (listeners[name] || []).forEach(fn => fn(e)),
-    see(x, visible) { io.report(x.pane, visible); flush(); },
-  };
-}
-const frozenAttr = x => x.pane.hasAttribute('data-wb-frozen');
+const { read, writerSource, harness, writerHarness, frozenAttr, protectedAttr } = require('./panel-freeze-harness.cjs');
 
 test('one shared intersection observer and scoped mutation observer watch every gallery pane', () => {
   const h = harness();
@@ -304,6 +120,59 @@ test('grafting and removing the last open ask changes protection on an off-scree
   assert.ok(!frozenAttr(h.a));
   h.mo.capture(() => h.a.topic.removeAttribute('data-open-asks'));
   assert.ok(h.api.frozen(h.a.body));
+});
+
+test('held frame graft invalidates only the affected host across ask removal and deferred frameReveal', () => {
+  const h = harness({ realVirtual: true });
+  const oldFrame = h.el(h.a.body, 'iframe', { class: 'doc-frame', 'data-doc': 'topic:a', 'data-doc-key': 'topic:a' });
+  h.see(h.a, false);
+  assert.ok(frozenAttr(h.a));
+  assert.ok(!protectedAttr(h.a));
+  assert.equal(h.api.frozen(h.a.body), true);
+
+  let nextFrame;
+  h.log.evaluated.length = 0;
+  h.mo.capture(() => {
+    nextFrame = h.el(h.a.body, 'iframe', { class: 'doc-frame', 'data-doc': 'topic:a', 'data-doc-key': 'topic:a' });
+    h.ctx.frameNext(nextFrame, oldFrame);
+  });
+  assert.equal(h.timers.length, 1, 'frameNext schedules deferred frameReveal via fake clock');
+  assert.equal(h.timers[0].ms, 1500);
+  assert.equal(h.ctx.virtualHasHeldFrame(h.a.topic), true);
+  assert.equal(h.ctx.virtualDescribeFlags(h.a.topic).hasSelection, true);
+  assert.deepEqual([...new Set(h.log.evaluated)].map(n => n.getAttribute('data-ref')), ['a'], 'frame acquisition invalidates only the affected host');
+  assert.ok(h.log.evaluated.every(n => n === h.a.pane));
+  assert.ok(protectedAttr(h.a), 'held frame marks the host protected');
+  assert.ok(!frozenAttr(h.a), 'held frame unfreezes the host');
+  assert.equal(h.api.frozen(h.a.body), false);
+
+  let asks;
+  h.mo.capture(() => { asks = h.el(h.a.body, 'div', { class: 'wb-asks' }); });
+  assert.ok(protectedAttr(h.a) && !frozenAttr(h.a));
+
+  h.log.evaluated.length = 0;
+  h.mo.capture(() => { h.a.body.removeChild(asks); });
+  assert.deepEqual([...new Set(h.log.evaluated)].map(n => n.getAttribute('data-ref')), ['a'], 'ask removal evaluates only the affected host');
+  assert.ok(h.log.evaluated.every(n => n === h.a.pane));
+  assert.equal(h.ctx.virtualHasHeldFrame(h.a.topic), true);
+  assert.ok(protectedAttr(h.a), 'held frame keeps host protected after last ask closes');
+  assert.ok(!frozenAttr(h.a));
+  assert.equal(h.api.frozen(h.a.body), false);
+
+  const revealTimer = h.timers.shift();
+  h.log.evaluated.length = 0;
+  h.mo.capture(() => { revealTimer.fn(); });
+  assert.equal(nextFrame.wbNext, false);
+  assert.equal(oldFrame.parentNode, null, 'deferred frameReveal removes the outgoing frame');
+  assert.equal(h.ctx.virtualHasHeldFrame(h.a.topic), false);
+  assert.equal(h.ctx.virtualDescribeFlags(h.a.topic).hasSelection, false);
+  assert.deepEqual([...new Set(h.log.evaluated)].map(n => n.getAttribute('data-ref')), ['a'], 'frame release invalidates only the affected host');
+  assert.ok(h.log.evaluated.every(n => n === h.a.pane));
+  assert.ok(!protectedAttr(h.a), 'data-wb-protected clears after deferred frameReveal');
+  assert.ok(frozenAttr(h.a), 'inactive pane freezes without focus or intersection');
+  assert.equal(h.api.frozen(h.a.body), true);
+  assert.ok(!protectedAttr(h.b) && !frozenAttr(h.b) && frozenAttr(h.c3) && frozenAttr(h.cv));
+  assert.deepEqual(h.errors, []);
 });
 
 test('a throwing deferred write is isolated from the rest of the flush', () => {
@@ -515,13 +384,37 @@ test('a hidden tab freezes unprotected panes and showing it flushes them', () =>
   assert.equal(h.api.frozen(h.a.body), false);
 });
 
-test('a session reset drops deferred writes', () => {
+test('a session reset drops deferred writes, clears observers, and a fresh boot observes replacement panels', () => {
   const h = harness(), calls = [];
   h.see(h.a, false);
-  h.api.defer(h.a.body, 'k', () => calls.push(1));
+  assert.equal(h.api.defer(h.a.body, 'k', () => calls.push('old')), true);
   h.resets.forEach(fn => fn());
+  assert.equal(h.io.nodes.size, 0, 'reset unobserves all panes');
+  assert.equal(h.mo.targets.length, 0, 'reset disconnects mutation observer');
+  assert.equal(h.api.stats().observed, 0);
+
   h.see(h.a, true);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, [], 'old deferred write never flushes after reset');
+
+  [h.a.pane, h.b.pane].forEach(p => h.page1.removeChild(p));
+  h.page2.removeChild(h.c3.pane);
+  h.cvPanel.removeChild(h.cv.pane);
+  const nextA = h.topicPane(h.page1, 'next-a');
+  const nextB = h.topicPane(h.page2, 'next-b');
+  const nextCv = h.topicPane(h.cvPanel, 'next-cv');
+
+  h.boots.forEach(fn => fn());
+  h.flush();
+
+  assert.deepEqual([...h.io.nodes], [nextA.pane, nextB.pane, nextCv.pane]);
+  assert.deepEqual(h.mo.targets.map(([n]) => n), [h.gal, h.vp, h.conv]);
+  assert.equal(h.api.stats().observed, 3);
+  assert.ok(!frozenAttr(nextA) && frozenAttr(nextB) && frozenAttr(nextCv));
+
+  h.see(nextA, false);
+  assert.equal(h.api.defer(nextA.body, 'k', () => calls.push('new')), true);
+  h.see(nextA, true);
+  assert.deepEqual(calls, ['new'], 'only the new deferred write flushes');
 });
 
 test('scroll position survives a skip/unskip cycle without structural or display writes', () => {
@@ -553,20 +446,6 @@ test('scroll position survives a skip/unskip cycle without structural or display
 // Each writer runs from its own asset against the real controller: while its
 // pane is frozen it writes nothing and marks the pane dirty, and the thaw
 // writes once per key from the state current then.
-function writerSource(file, names) {
-  const src = read(file);
-  return names.map(name => {
-    const m = src.match(new RegExp('\\n  function\\*? ?' + name + '\\([\\s\\S]*?\\n  \\}\\n'));
-    assert.ok(m, file + ': ' + name);
-    return m[0];
-  }).join('');
-}
-function writerHarness() {
-  const h = harness();
-  h.ctx.doc = h.doc;
-  h.ctx.q = (sel, root) => root.querySelectorAll(sel);
-  return h;
-}
 
 test('settling 101 conversation tabs and the gallery only invalidates changed pages', () => {
   const h = writerHarness(), c = h.ctx, noop = () => {};
