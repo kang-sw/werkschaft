@@ -34,6 +34,10 @@ const [base, control, vrmID] = process.argv.slice(2);
 const CALIBRATE = process.env.WS_COMPOSITE_CALIBRATE === '1';
 const INJECT = process.env.WS_COMPOSITE_INJECT || '';
 const IDENTITY = JSON.parse(process.env.WS_COMPOSITE_IDENTITY || '{}');
+// WS_COMPOSITE_INVALIDATIONS=1 is the diagnostics mode: invalidation
+// tracking, rAF requesters, loading-state setters, per-cycle requests and
+// JS-retained detached subtrees. It slows the run; ceilings never come from it.
+const DIAG = process.env.WS_COMPOSITE_INVALIDATIONS === '1';
 // DevTools' JS invocation events: a Layout nested in one was asked for by script.
 const JS = new Set(['FunctionCall', 'EvaluateScript', 'EventDispatch', 'TimerFire', 'FireAnimationFrame', 'FireIdleCallback', 'RunMicrotasks', 'v8.run', 'v8.callFunction', 'V8.Execute', 'v8.evaluateModule', 'XHRReadyStateChange', 'XHRLoad']);
 const LOADING = '.ws-spin-blocks, [data-loading], .wb-residency-load';
@@ -421,6 +425,85 @@ function cosmetic(leaseDocs, exempt) {
   return out;
 }
 
+// diagProbe (diagnostics only) records who sets data-loading while the
+// loading watch is on: the call sites behind a loading state.
+const diagProbe = () => {
+  const cmp = window.__cmp;
+  if (!cmp) return;
+  cmp.loadingBy = {};
+  const set = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    if (cmp.watchLoading && name === 'data-loading') {
+      const st = String(new Error().stack || '').split('\n').slice(2, 6).map(s => s.trim().replace(/^at /, '').replace(/\(?https?:\/\/[^/]+\/[^ )]*\//g, '').replace(/\)$/, '')).join(' < ');
+      const k = String(this.className || this.nodeName) + ' :: ' + st;
+      cmp.loadingBy[k] = (cmp.loadingBy[k] || 0) + 1;
+    }
+    return set.call(this, name, value);
+  };
+};
+
+// detachedRoots (diagnostics only) groups the JS-retained detached nodes of
+// one document by their detached root after a GC: Runtime.queryObjects finds
+// every node wrapper, each wrapped detached node names its root, and each
+// root counts its subtree once.
+function detachedRootsFn() {
+  const roots = new Map();
+  for (const n of this) {
+    // queryObjects also returns the prototypes (Element.prototype, ...),
+    // whose accessors throw.
+    let connected;
+    try { connected = n.isConnected; } catch (e) { continue; }
+    if (connected) continue;
+    let r = n;
+    while (r.parentNode) r = r.parentNode;
+    roots.set(r, (roots.get(r) || 0) + 1);
+  }
+  const desc = r => {
+    if (r.nodeType === 9) return r === document ? 'document' : 'other document';
+    if (r.nodeType === 11) return (r.host ? 'shadow root' : 'fragment') + (r.ownerDocument !== document ? ' (inert doc)' : '') + ' > ' + [...r.childNodes].slice(0, 2).map(c => c.nodeType === 1 ? c.tagName.toLowerCase() + (typeof c.className === 'string' && c.className ? '.' + c.className.trim().split(/\s+/).slice(0, 2).join('.') : '') : '#' + c.nodeType).join(',');
+    if (r.nodeType !== 1) return '#' + r.nodeType + (r.ownerDocument !== document ? ' (inert doc)' : '');
+    return r.tagName.toLowerCase() + (r.id ? '#' + r.id.slice(0, 24) : '') + (typeof r.className === 'string' && r.className ? '.' + r.className.trim().split(/\s+/).slice(0, 3).join('.') : '') + (r.ownerDocument !== document ? ' (inert doc)' : '');
+  };
+  const size = r => { let k = 1; const w = (r.ownerDocument || r).createTreeWalker(r, 0xFFFFFFFF); while (w.nextNode()) k++; return k; };
+  const groups = {};
+  let total = 0;
+  for (const [r, wrapped] of roots) {
+    if (r.nodeType === 9) continue;
+    const k = desc(r), s = size(r);
+    const g = groups[k] = groups[k] || { roots: 0, nodes: 0, wrapped: 0 };
+    g.roots++; g.nodes += s; g.wrapped += wrapped; total += s;
+  }
+  return { total, roots: [...roots.keys()].filter(r => r.nodeType !== 9).length, groups: Object.fromEntries(Object.entries(groups).sort((a, b) => b[1].nodes - a[1].nodes).slice(0, 20)) };
+}
+async function detachedRoots(tab, cdp) {
+  const ctxs = [];
+  const on = e => { if (e.context.auxData && e.context.auxData.isDefault) ctxs.push(e.context); };
+  cdp.on('Runtime.executionContextCreated', on);
+  await cdp.send('Runtime.enable');
+  cdp.off('Runtime.executionContextCreated', on);
+  const tree = await cdp.send('Page.getFrameTree');
+  const frames = [];
+  const walk = n => { frames.push(n.frame); (n.childFrames || []).forEach(walk); };
+  walk(tree.frameTree);
+  const out = {};
+  await cdp.send('HeapProfiler.collectGarbage');
+  for (const f of frames) {
+    const url = String(f.url || '');
+    if (!/\/s\/livesession/.test(url)) continue;
+    const ctx = ctxs.find(c => c.auxData.frameId === f.id);
+    if (!ctx) continue;
+    try {
+      const proto = await cdp.send('Runtime.evaluate', { expression: 'Node.prototype', contextId: ctx.id, objectGroup: 'cmpdiag' });
+      const q = await cdp.send('Runtime.queryObjects', { prototypeObjectId: proto.result.objectId, objectGroup: 'cmpdiag' });
+      const r = await cdp.send('Runtime.callFunctionOn', { objectId: q.objects.objectId, functionDeclaration: detachedRootsFn.toString(), returnByValue: true });
+      out[url.split('/').pop()] = r.exceptionDetails ? String(r.result.description || 'exception').slice(0, 160) : r.result.value;
+    } catch (e) { out[url.split('/').pop()] = String(e.message || e).slice(0, 160); }
+  }
+  await cdp.send('Runtime.releaseObjectGroup', { objectGroup: 'cmpdiag' }).catch(() => {});
+  await cdp.send('Runtime.disable').catch(() => {});
+  return out;
+}
+
 async function trace(cdp, run) {
   const events = [];
   const onData = d => { for (const e of d.value) events.push(e); };
@@ -490,6 +573,16 @@ function analyze(events) {
         if (name === 'FireAnimationFrame') { out.raf++; out.rafMs += ms; out.maxRafMs = Math.max(out.maxRafMs, ms); } else out.timers++;
         out.callbacks[name + ' ' + who] = (out.callbacks[name + ' ' + who] || 0) + 1;
         if (d) (out.callbackFrames = out.callbackFrames || {})[name + ' ' + who] = { url: d.url, lineNumber: d.lineNumber };
+        // Who asked for the frame (diagnostics): the RequestAnimationFrame
+        // event with the same id in this thread, when it fell in the window.
+        if (name === 'FireAnimationFrame') {
+          const id = s[2].args && s[2].args.data && s[2].args.data.id;
+          const req = evs.find(e => e.name === 'RequestAnimationFrame' && e.ts <= s[0] && e.args && e.args.data && e.args.data.id === id);
+          const rst = req && req.args.data.stackTrace;
+          const by = rst && rst.length ? rst.slice(0, 4).map(frameOfStack).join(' < ') : (req ? '(requested natively)' : '(requested before the window)');
+          const rq = out.rafRequesters = out.rafRequesters || {};
+          rq[who + ' <= ' + by] = (rq[who + ' <= ' + by] || 0) + 1;
+        }
         continue;
       }
       if (name !== 'Layout') continue;
@@ -727,6 +820,17 @@ async function runProfile(browser, name) {
   const context = await browser.newContext({ viewport: B.fixture.viewport, reducedMotion: 'no-preference' });
   applyDefaultTimeouts(context);
   await context.addInitScript(probe, INJECT);
+  // Requests per traversal cycle (diagnostics): what a re-traversal fetches.
+  const requests = {};
+  if (DIAG) {
+    await context.addInitScript(diagProbe);
+    context.on('request', r => {
+      const u = new URL(r.url());
+      if (/\.(m?js|css|png|svg|woff2?|vrm|glb|json)$/.test(u.pathname)) return;
+      const k = r.method() + ' ' + u.pathname.replace(/[0-9a-f]{8,}/g, ':id');
+      requests[k] = (requests[k] || 0) + 1;
+    });
+  }
   await context.addInitScript(on => {
     try {
       localStorage.setItem('ws.gallery.scenery.v1', on ? '1' : '0');
@@ -817,7 +921,8 @@ async function runProfile(browser, name) {
     const traversalStart = Date.now();
     for (let c = 0; c < cycles; c++) {
       const cyc = { peak: 0, peakRenderer: 0, steps: 0, loading: 0, placeholders: [], affordance: 0 };
-      await frame.evaluate(c => { window.__cmp.watchLoading = c > 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; }, c);
+      await frame.evaluate(c => { window.__cmp.watchLoading = c > 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; window.__cmp.loadingBy = {}; }, c);
+      for (const k of Object.keys(requests)) delete requests[k];
       const sample = async () => {
         const m = await measure(tab, cdp, true);
         cyc.peak = Math.max(cyc.peak, m.connected); cyc.peakRenderer = Math.max(cyc.peakRenderer, m.renderer);
@@ -840,8 +945,13 @@ async function runProfile(browser, name) {
       cyc.peak = Math.max(cyc.peak, m.connected);
       cacheSample(m);
       cyc.settled = m;
-      const lw = await frame.evaluate(() => ({ loading: window.__cmp.loading, seen: window.__cmp.loadingSeen }));
+      const lw = await frame.evaluate(() => ({ loading: window.__cmp.loading, seen: window.__cmp.loadingSeen, by: window.__cmp.loadingBy }));
       cyc.loading = lw.loading; cyc.loadingSeen = lw.seen;
+      if (DIAG) {
+        cyc.loadingBy = lw.by;
+        cyc.requests = Object.fromEntries(Object.entries(requests).sort((a, b) => b[1] - a[1]).slice(0, 15));
+        cyc.detached = await detachedRoots(tab, cdp);
+      }
       cyc.affordance = await frame.evaluate(() => document.querySelectorAll('.wb-residency-load').length);
       R.cycles.push(cyc);
     }
@@ -961,7 +1071,7 @@ async function runProfile(browser, name) {
     const hiddenEvents = await trace(cdp, async () => { await idleWindow(); });
     hiddenTrace = analyze(hiddenEvents);
     const hiddenLease = cosmetic((await measure(tab, cdp)).leaseDocs);
-    R.hidden = { raf: hiddenTrace.raf, timers: hiddenTrace.timers, callbacks: await callbackSources(tab, hiddenTrace), lease: hiddenLease };
+    R.hidden = { raf: hiddenTrace.raf, timers: hiddenTrace.timers, callbacks: await callbackSources(tab, hiddenTrace), rafRequesters: hiddenTrace.rafRequesters, lease: hiddenLease };
     check(name, 'hidden: rAF callbacks', hiddenTrace.raf === 0, hiddenTrace.raf, 0);
     check(name, 'hidden: cosmetic/scheduler lease rAF+timers', hiddenLease.raf + hiddenLease.timers === 0, hiddenLease.owners, {});
     check(name, 'hidden: timer callbacks', hiddenTrace.timers <= C.hiddenTimers, hiddenTrace.callbacks, C.hiddenTimers);
@@ -986,7 +1096,7 @@ async function runProfile(browser, name) {
     const idle = analyze(idleEvents);
     const idleK = await classify(tab, idle);
     const idleLease = cosmetic((await measure(tab, cdp)).leaseDocs, optedIn ? COMPANION_OWNERS : '');
-    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: summary(idleK), callbacks: await callbackSources(tab, idle), lease: idleLease };
+    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: summary(idleK), callbacks: await callbackSources(tab, idle), rafRequesters: idle.rafRequesters, lease: idleLease };
     check(name, 'visible idle: script-forced layouts', idle.forced.length === 0, summary(idleK), 0);
     if (optedIn) {
       check(name, 'opted-in visible: animation stays alive', idle.raf >= C.optedInMinRaf, idle.raf, C.optedInMinRaf);
