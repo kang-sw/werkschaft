@@ -539,8 +539,8 @@
   }
   function virtualIsNearNode(s, slots) {
     if (!s) return true;
-    var tight = typeof slots === "number", nearDesc = function (n) { return typeof virtualDescribeFlags === "function" ? virtualDescribeFlags(n) : virtualDescribeNode(n); };
-    if (BoardViewport.free()) return BoardViewport.isNear(s, tight ? slots : undefined) || (!tight && virtualIsItemExempt(nearDesc(s)));
+    var tight = typeof slots === "number";
+    if (BoardViewport.free()) return BoardViewport.isNear(s, tight ? slots : undefined) || (!tight && virtualIsItemExempt(virtualDescribeFlags(s)));
     var list = typeof anchorCards === "function" ? anchorCards() : [];
     var idx = anchorCache && anchorCache.indexByNode ? anchorCache.indexByNode.get(s) : list.indexOf(s);
     if (idx === undefined || idx < 0) return true;
@@ -548,7 +548,7 @@
     var ci = cur ? (anchorCache && anchorCache.indexByNode ? anchorCache.indexByNode.get(cur) : list.indexOf(cur)) : 0;
     if (ci === undefined || ci < 0) ci = 0;
     if (Math.abs(idx - ci) <= (tight ? Math.max(0, slots) : virtualNearSlots)) return true;
-    return !tight && !!anchorSized.bounded && virtualIsItemExempt(nearDesc(s));
+    return !tight && !!anchorSized.bounded && virtualIsItemExempt(virtualDescribeFlags(s));
   }
   function virtualStashUpdate(live, inc) {
     if (!inc || typeof inc.outerHTML !== "string") return false;
@@ -685,7 +685,7 @@
       if (rec) virtualEvict(k);
       boardBodyCache.delete(k);
       s.setAttribute("data-wb-stub", "1");
-      if (typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual) });
+      if (typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual), immediate: !!(o && o.immediate) });
       return false;
     }
     var upd = !(o && o.fromReconcile) && !s.hasAttribute("data-overview-live") && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
@@ -760,7 +760,11 @@
       else virtualHydratePost([s], { immediate: imm });
       virtualSyncPendingFrame(s);
       if (rec.scrollTop) s.scrollTop = rec.scrollTop;
-      if (typeof stubState !== "undefined" && stubState) { stubState.want.delete(k); if (stubState.manual) stubState.manual.delete(k); }
+      if (typeof stubState !== "undefined" && stubState) {
+        stubState.want.delete(k);
+        if (stubState.manual) stubState.manual.delete(k);
+        if (stubState.wantImmediate) stubState.wantImmediate.delete(k);
+      }
       if (typeof boardJsonAdopt === "function") boardJsonAdopt(s);
       if (upd) BoardScroll.applyGeometryDelta("hydrate");
       return true;

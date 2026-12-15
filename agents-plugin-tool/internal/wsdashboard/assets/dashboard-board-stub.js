@@ -365,19 +365,7 @@
     var update = BoardScroll.beginUpdate("stub-settle");
     var hydrated = [], immSet = new Set();
     try {
-      mount.forEach(function (sec) {
-        if (typeof stubHydrateMount === "function") {
-          stubHydrateMount(st, sec, hydrated, immSet);
-          return;
-        }
-        var k = typeof topicKey === "function" ? topicKey(sec) : null;
-        var isManual = !!(st.manual && k !== null && st.manual.has(k));
-        if (virtualHydrate(sec, isManual ? { deferPost: true, manual: true, immediate: true } : { deferPost: true })) {
-          hydrated.push(sec);
-          if (isManual) immSet.add(sec);
-        }
-        if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
-      });
+      mount.forEach(function (sec) { stubHydrateMount(st, sec, hydrated, immSet); });
       if (full !== false) virtualReconcile({ full: true });
     } finally {
       if (pending) BoardScroll.commitUpdate(pending);
