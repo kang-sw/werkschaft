@@ -572,15 +572,38 @@ async function aim(tab, frame, sc) {
   if (p.point) {
     const box = await (await frame.$(sc.selector)).boundingBox();
     sc.x = box.x + (p.point.x - p.origin.x); sc.y = box.y + (p.point.y - p.origin.y);
-  }
+    sc.fx = p.point.x; sc.fy = p.point.y;
+  } else { sc.fx = null; sc.fy = null; }
   await tab.mouse.move(sc.x, sc.y);
   return p;
+}
+
+// gateProbe mirrors the inputs the gallery's boundary gate
+// (cards-gallery-nav.js gateWheelInput, home branch) reads for a downward
+// wheel at frame point (x, y), for the page-away diagnostic.
+function gateProbe([selector, x, y]) {
+  const d = el => el ? el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '') : 'none';
+  const sc = document.querySelector(selector), board = document.querySelector('#r-board');
+  let home = null;
+  for (let n = board; n && n !== document.body; n = n.parentNode) if (n.nodeType === 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { home = n; break; }
+  const t = document.elementFromPoint(x, y), panel = t && t.closest('section.topic[data-topic], .bcard[data-card]');
+  const A = window.WsBoardAnchor, list = A && A.cards ? A.cards() : [], last = list.length ? list[list.length - 1] : null;
+  const box = e => { if (!e) return null; const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; };
+  const hs = home || document.scrollingElement;
+  return { target: d(t), panel: d(panel), home: d(home), homeIsScroller: hs === sc, homeRoom: hs ? Math.round(hs.scrollHeight - hs.clientHeight - hs.scrollTop) : null,
+    cards: list.length, last: d(last), lastIsPanel: !!last && last === panel, lastAttrs: last ? [...last.attributes].map(a => a.name).filter(n => n.startsWith('data-wb')).join(',') : '',
+    lastBox: box(last), colBox: box(hs), free: !!(A && A.free && A.free()), bounded: !!(A && A.bounded && A.bounded()) };
 }
 
 const wheelState = (frame, selector) => frame.evaluate(s => {
   const e = document.querySelector(s);
   return { top: e ? e.scrollTop : 0, height: e ? e.scrollHeight : 0, away: document.documentElement.hasAttribute('data-gal-away') };
 }, selector);
+
+async function gateInputs(frame, sc) {
+  if (sc.fx == null) return null;
+  try { return await frame.evaluate(gateProbe, [sc.selector, sc.fx, sc.fy]); } catch (e) { return String(e.message || e).slice(0, 200); }
+}
 
 // wheelTo fails loudly when the wheel stops moving the scroller while it
 // still has room (a widget or the gallery gate took the input) or when the
@@ -597,10 +620,12 @@ async function wheelTo(tab, frame, sc, dir, onStep) {
       if (left < 1) break;
     }
     const before = await wheelState(frame, sc.selector);
+    if (before.away) throw new Error(`the gallery is away from the Main Board before wheel step ${steps} on ${sc.selector}`);
+    const gateIn = steps === 0 || stalls ? await gateInputs(frame, sc) : null;
     await tab.mouse.wheel(0, dir * Math.min(M.wheelDeltaPx, left));
     await frame.evaluate(twoFrames);
     const after = await wheelState(frame, sc.selector);
-    if (after.away) throw new Error(`wheel on ${sc.selector} paged the gallery away from the Main Board (step ${steps}, room ${left})`);
+    if (after.away) throw new Error(`wheel on ${sc.selector} paged the gallery away from the Main Board (step ${steps}, dir ${dir}, room ${left}, gate ${JSON.stringify(gateIn)})`);
     if (after.top === before.top && after.height === before.height) {
       if (++stalls > M.maxWheelStalls) {
         const p = await frame.evaluate(aimProbe, sc.selector);
