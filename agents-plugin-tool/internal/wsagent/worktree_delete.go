@@ -27,7 +27,7 @@ func (r *Runner) SessionExecution(id string) (owned, running bool) {
 // DeleteIdleWorktree reserves against new bindings and holds each resident
 // execution lock across removal. Starts either publish starting first (busy),
 // or see the release fence before acquiring their execution lock. A failed
-// removal leaves every conversation open and unfenced. remove must be a bounded
+// removal lifts only this attempt's fences. remove must be a bounded
 // filesystem operation and must never re-enter runner APIs.
 func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, error) {
 	target := canonicalWorktreePath(path)
@@ -43,9 +43,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 		return true, nil
 	}
 	defer unlockReservation()
-	// Serialize temporary owner fences with explicit close/revive, which use
-	// the same non-counted fences. No conversation lock is held while taking
-	// the hosted store lock: job admission consults conversation state first.
+	// Serialize temporary owner fences with close, expiry and Move. Job
+	// admission consults conversation state first, so take the hosted store
+	// lock outside all conversation locks.
 	r.resumeMu.Lock()
 	defer r.resumeMu.Unlock()
 	convs := r.boundConvs(target)
@@ -57,13 +57,11 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 			ids = append(ids, rec.ReplyID)
 		}
 	}
-	r.fenceExec(ids)
+	fences := r.fenceExec(ids)
 	removed := false
 	defer func() {
 		if !removed {
-			for _, id := range ids {
-				r.unfenceExec(id)
-			}
+			r.rollbackExec(fences, ids...)
 		}
 	}()
 	// Read the source after fencing, rather than trusting the asynchronous
@@ -89,10 +87,6 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 			c.mu.Unlock()
 		}
 	}()
-	fenced := make(map[string]bool)
-	for _, id := range ids {
-		fenced[id] = true
-	}
 	for i := range convs {
 		for retries := 0; ; retries++ {
 			c := convs[i]
@@ -135,10 +129,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				}
 				convs[i] = next
 				// Hosted store locks must be taken outside every c.mu.
-				if !fenced[id] {
-					r.fenceExec([]string{id})
+				if _, ok := fences[id]; !ok {
+					fences[id] = r.fenceExec([]string{id})[id]
 					ids = append(ids, id)
-					fenced[id] = true
 				}
 				if jobs := r.execJobs(); jobs != nil {
 					counts = jobs.RunningOwners()
@@ -175,7 +168,7 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 		if c.parkedOut || owner == parkedOwnerSentinel {
 			return false, fmt.Errorf("worktree owner parked despite deletion pin: %s", c.rec.ReplyID)
 		}
-		if c.quitting || c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != "" || r.execLive(c.rec.ReplyID) > 0 {
+		if c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != "" || r.execLive(c.rec.ReplyID) > 0 {
 			return true, nil
 		}
 	}
