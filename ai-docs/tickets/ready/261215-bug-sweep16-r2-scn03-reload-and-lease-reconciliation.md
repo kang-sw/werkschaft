@@ -109,3 +109,23 @@ Run from `agents-plugin-tool/` (using configured `ws/exec.locked` profiles for G
 The lead must investigate `SUITE-01` separately from the scenery edits. Both attempts exceeded deadlines in `TestFlatDirectory1000Acquisitions` (218 then 841). The first also reported `wsconfig` lock deadlines and a lost write. The second reported a `TestSSESinkDropsAStalledClient` timeout and a `TestHarnessBinaryVersionStatusDoesNotProbeAndRescanReusesIdentity` failure. Neither MCP shard ran. The findings establish no causal link to scenery.
 
 For (4508), supply the cited findings artifact as `Retry` to the targeted repair-diff `review-handler` with `Stamp: return` and the repaired head pinned. Require passing full-suite evidence at that head before clearance. If the suite still fails, keep the sweep uncleared and report the failure to the lead.
+
+### Result (d32875b23b) - 2026-12-15
+
+- SCN-03a (`d04d31eeb7`). If the worker drops a pending Reload, the proxy repeats the original quarantine reason on the fallback for the retained source. This restores the overlay's retry button without compiling until the user retries. Terminal replies settle pending state. The host interface and event shapes are unchanged.
+- SCN-03b (`d04d31eeb7`, `20ea15b9a6`). The older commit still lifts quarantine and clears the overlay before the deferred unload. The manager remembers explicit removal across suspension and pending downloads. A regression at `0aa27739b1` showed that clearing removal when the catalog entry returned produced one lease with null stats. Only delivery of a current source now clears removal.
+- Four integration cases (`0aa27739b1`) exercised the real manager, overlay click, proxy and fallback renderer with a fake worker, counted feed and recording GL. They cover failure before a reply, redelivery, repeated removal, suspension, an unresolved download, fresh loading and visible draws of the re-added revision. Kept existing worker reply tests for both snapshot states.
+- M10 and M11 (`8778008159`). The protocol comment distinguishes throttled looping snapshots from immediate static draws. After cost reset, each of three frames drew with the retained shader program, with one quarantine total and two commits.
+- T0 remains applicable. The new proxy state and manager selection state are local to the mounted page (`scenery-worker-proxy.ts:75–76,225–232`, `dashboard-scenery-manager.js:74,108–141`). Neither version writes new shared data. Reopening starts with fresh state.
+
+Verification at `d32875b23b` from `agents-plugin-tool/`
+
+- `node frontend/build.mjs --install` built 80 bundles. Only tracked `gallery-scenery.mjs` changed. One existing size warning for `remote-chat.mjs`. All other commands had zero warnings.
+- `npm run --prefix frontend verify` passed both typechecks, 4,178 Node tests and the frontend source and JS wait contracts. Zero failures. Three unrelated skips covered alert DOM, delayed SSE and Remote Chat palette. The four SCN-03 cases also passed as a focused group.
+- `python3 scripts/generate-package-assets.py --check` passed. Manager and overlay measured 31,258 and 8,989 bytes. DebtCeiling stayed at 286 with no allowlist or wait baseline changes.
+- `node --test internal/wsdashboard/testdata/scenery-manager*.test.cjs` passed 30/30.
+- `go test -count=1 -run 'TestGeneratedAsset|TestGallerySceneryAsset|TestDashboardAssetSourceAssembly' ./internal/wsdashboard` passed all six top-level tests with the frontend build required.
+- `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil` passed both guards. Go checks used the locked pool.
+- Independent read-only correctness and performance reviews of `ff9959d4cc..d32875b23b` were clean (`08d887d4-01-findings.md` and `42bc8a32-01-findings.md`). No unresolved R2 findings.
+
+No live-source swap or browser suite ran. The deterministic Node cases cover the lifecycle defects with recording GL. M04 and M05 remain deferred, including the stale tracked-bundle guidance in frontend-authoring.md. Under (4508), SUITE-01 remains a Critical sweep blocker for the lead's full-suite run and targeted review at the pinned repaired head using `29235d6a-01-findings.md` as Retry. No merge, push or ledger stamp.
