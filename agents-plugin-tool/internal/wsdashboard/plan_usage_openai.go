@@ -168,7 +168,7 @@ func (s *planUsageStore) refreshWerkOpenAI() {
 // Retained name check: display label for the unified /rail/usage card
 // (TestPlanUsageCodexOpenAIExactWorkspaceMatchUnifiesAndDeduplicatesProbe).
 func (s *planUsageStore) unifiedCodexOpenAIEntryLocked(now int64, id wscred.OpenAIUsageIdentity) planUsageEntry {
-	x := currentUsage(s.gpt, now)
+	x := s.currentCodexUsageLocked(now)
 	x.Harness = codexOpenAIUnifiedHarness
 	x.Label = "Codex / OpenAI"
 	x.AccountLabel = id.MaskedLabel

@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestPlanUsageWindowClassification(t *testing.T) {
@@ -59,27 +61,69 @@ func TestPlanUsageCodexMalformedAndTimeout(t *testing.T) {
 	}
 }
 
-func TestPlanUsageCancelledViewerStoresSuccess(t *testing.T) {
+// Hold the transport until the handler has returned, then join publication
+// before inspecting the store. Release the transport on every failure path.
+func blockedColdUsage(t *testing.T, viewer context.Context) (*Daemon, *httptest.ResponseRecorder, func()) {
+	t.Helper()
 	s := usageTestStore(t)
 	setCodexUsageAuth(t, s, fixtureCodexLogin)
-	finished := make(chan time.Time, 1)
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	var calls atomic.Int32
 	s.client.Transport = usageRoundTrip(func(r *http.Request) (*http.Response, error) {
-		deadline, ok := r.Context().Deadline()
-		if r.Context().Err() != nil || !ok || time.Until(deadline) > 10*time.Second || time.Until(deadline) < 9*time.Second {
-			t.Error("viewer query did not retain detached ten-second budget")
+		if calls.Add(1) == 1 {
+			close(entered)
 		}
-		finished <- time.Now()
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(weeklyUsageBody))}, nil
+		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) > 10*time.Second {
+			t.Error("Codex query missing its ten-second bound")
+		}
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-release:
+			if err := r.Context().Err(); err != nil {
+				return nil, err
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(weeklyUsageBody))}, nil
+		}
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
 	d := &Daemon{planUsage: s}
 	w := httptest.NewRecorder()
-	d.handlePlanUsage(w, httptest.NewRequest("GET", "/rail/usage", nil).WithContext(ctx))
+	returned, completed := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		unblock()
+		wstestutil.WaitSignal(t, "handler and Codex probe joined", completed)
+		s.close(context.Background())
+	})
+	go func() {
+		d.handlePlanUsage(w, httptest.NewRequest(http.MethodGet, "/rail/usage", nil).WithContext(viewer))
+		close(returned)
+		s.probes.Wait()
+		close(completed)
+	}()
+	wstestutil.WaitSignal(t, "Codex transport entered", entered)
+	wstestutil.WaitSignal(t, "cold handler returned while transport blocked", returned)
+	return d, w, func() {
+		unblock()
+		wstestutil.WaitSignal(t, "Codex result published", completed)
+		if calls.Load() != 1 {
+			t.Fatalf("Codex calls = %d, want one", calls.Load())
+		}
+	}
+}
+
+func TestPlanUsageCancelledViewerStoresSuccess(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d, w, complete := blockedColdUsage(t, ctx)
+	cancel()
+	completedAfter := time.Now()
+	complete()
+	s := d.planUsage
 	if w.Code != http.StatusOK || s.gpt.Status != "" || len(s.gpt.Windows) != 1 || s.gpt.Windows[0].Percent != 41 {
 		t.Fatal("cancelled viewer poisoned usage")
 	}
-	if s.lastQuery.Before(<-finished) {
+	if s.lastQuery.Before(completedAfter) {
 		t.Fatal("query cadence starts before completion")
 	}
 	restored := newTestPlanUsageStore(s.dir, s.home, s.getenv)
@@ -242,26 +286,24 @@ func TestPlanUsageStaleCacheAnswersWhileOneProbeRuns(t *testing.T) {
 	}
 }
 
-func TestPlanUsageNoValueBlocksOnProbe(t *testing.T) {
-	s := usageTestStore(t)
-	setCodexUsageAuth(t, s, `{"auth_mode":"chatgpt","tokens":{"access_token":"fake-access"}}`)
-	var calls atomic.Int32
-	s.client.Transport = usageRoundTrip(func(r *http.Request) (*http.Response, error) {
-		calls.Add(1)
-		time.Sleep(50 * time.Millisecond)
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(weeklyUsageBody))}, nil
-	})
-	d := &Daemon{planUsage: s}
-	w := httptest.NewRecorder()
-	d.handlePlanUsage(w, httptest.NewRequest("GET", "/rail/usage", nil))
-	if calls.Load() != 1 || !strings.Contains(w.Body.String(), `"percent":41`) {
-		t.Fatalf("first request without any value did not wait for the probe: %s (calls %d)", w.Body.String(), calls.Load())
+func TestPlanUsageColdProbeReturnsPendingUntilNextPoll(t *testing.T) {
+	d, first, complete := blockedColdUsage(t, context.Background())
+	var body struct{ Entries []planUsageEntry }
+	if first.Code != http.StatusOK || json.Unmarshal(first.Body.Bytes(), &body) != nil || len(body.Entries) != 1 {
+		t.Fatalf("cold usage: %d %s", first.Code, first.Body)
 	}
-	s.mu.Lock()
-	probing := s.probing
-	s.mu.Unlock()
-	if probing {
-		t.Fatal("inline probe left a background marker")
+	if e := body.Entries[0]; e.Harness != "codex" || !e.Pending || e.Status != "" || len(e.Windows) != 0 {
+		t.Fatalf("expected pending Codex before completion: %+v", e)
+	}
+	complete()
+	next := httptest.NewRecorder()
+	d.handlePlanUsage(next, httptest.NewRequest(http.MethodGet, "/rail/usage", nil))
+	var poll struct{ Entries []planUsageEntry }
+	if next.Code != http.StatusOK || json.Unmarshal(next.Body.Bytes(), &poll) != nil || len(poll.Entries) != 1 {
+		t.Fatalf("next poll: %d %s", next.Code, next.Body)
+	}
+	if e := poll.Entries[0]; e.Harness != "codex" || e.Pending || e.Status != "" || len(e.Windows) != 1 || e.Windows[0].Percent != 41 {
+		t.Fatalf("expected completed Codex on next poll: %+v", e)
 	}
 }
 
