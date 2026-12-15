@@ -1051,7 +1051,7 @@ window.WsRecoveryDump = { run: function () {
 			ViewerScript:            wb.ViewerScript,
 			SelectAllScript:         wb.SelectAllScript,
 		}}
-	source := get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl") + get("dashboard-permission.tmpl")
+	source := dashboardTemplateSource(get)
 	if err != nil {
 		return nil, err
 	}
@@ -1077,6 +1077,10 @@ window.WsRecoveryDump = { run: function () {
 	return a, nil
 }
 
+func dashboardTemplateSource(get func(string) string) string {
+	return get("dashboard.tmpl") + get("dashboard-reply.tmpl") + get("dashboard-wbupdate.tmpl") + get("dashboard-permission.tmpl")
+}
+
 // assetID is the content hash of everything a dashboard page inlines: the
 // asset data (every inlined script, stylesheet, and sprite), the template
 // source, and every language's client string table. It is a content hash, not
@@ -1086,17 +1090,24 @@ window.WsRecoveryDump = { run: function () {
 // the files read for the build, so a page and the stream it opens disagree
 // only while a file changed in between, and the reload converges.
 func assetID(data pageAssetsData, source string) string {
-	h := sha256.New()
+	return hashDashboardAssetIDPayload(dashboardAssetIDPayload(data, source))
+}
+
+func dashboardAssetIDPayload(data pageAssetsData, source string) []byte {
 	// InlineScript is derived from Script, and ScriptSourceMap carries the
 	// hash of its exact normalized bytes. Avoid encoding that large copy twice.
 	data.InlineScript = ""
 	raw, _ := json.Marshal(data)
-	h.Write(raw)
-	h.Write([]byte(source))
+	raw = append(raw, source...)
 	for _, l := range wsi18n.Languages() {
-		h.Write([]byte(wsi18n.Script(l.Code)))
+		raw = append(raw, wsi18n.Script(l.Code)...)
 	}
-	return hex.EncodeToString(h.Sum(nil))[:16]
+	return raw
+}
+
+func hashDashboardAssetIDPayload(payload []byte) string {
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:8])
 }
 
 type settingsGear struct{ Scope, Target, Worktree string }
