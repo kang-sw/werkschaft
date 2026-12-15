@@ -561,7 +561,14 @@
       }
     },
     "261215-bug-sweep15-r2-migration-settlement-fence-staging-and-cap": {
-      "registered_at": "2026-12-15T08:41:48Z"
+      "registered_at": "2026-12-15T08:41:48Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T09:09:52Z"
+      }
     },
     "261215-bug-sweep17-r2-virtual-residency-and-freeze-hardening": {
       "registered_at": "2026-12-15T07:24:17Z",
