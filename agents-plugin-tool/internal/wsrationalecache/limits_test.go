@@ -868,8 +868,15 @@ func testCappedRefusal(t *testing.T, block string) {
 	if block != "idle" {
 		// With every window OID present this identical query cannot
 		// rediscover staleness through an inline insertion.
+		generation := m.staleGeneration(trim)
+		if generation == 0 {
+			t.Fatalf("%s attempt lost pending trim", block)
+		}
 		retry := requireLazyQuery(t, ctx, m, root, q, wsrationale.CommitSet{}, func(*lazyGateRunner) {
 			requireChecked(t, m, key, true)
+			if got := m.staleGeneration(trim); got != generation {
+				t.Fatalf("idle retry changed pending generation from %d to %d", generation, got)
+			}
 		})
 		if got := retry.logStdins(); len(got) != 0 {
 			t.Fatalf("idle retry refetched commits: %v", got)
