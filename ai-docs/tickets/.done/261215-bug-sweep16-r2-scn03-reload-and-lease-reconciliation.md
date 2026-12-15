@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ec1ce14a8b23d712
 sage-review-completeness-reviewed: ec1ce14a8b23d712
+completed: 2026-12-15
 ---
 # Fix Sweep 16 R2 SCN-03 Interrupted Reload Recovery and Fallback Feed Lease Reconciliation
 
