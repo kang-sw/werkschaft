@@ -107,3 +107,57 @@ Chrome DevTools traces of the idle Werkschaft dashboard shell document (`3891B4`
    - Local (from `agents-plugin-tool/`): `node frontend/build.mjs --install`, `npm run --prefix frontend typecheck`, `npm test --prefix frontend`, `python3 scripts/generate-package-assets.py --check` (checks `agents-plugin-wsflow/` package parity; dashboard asset parity is verified by `wsdashboard` asset tests).
    - Per-animation compositor check for `(3981)`: in a live-source Chrome trace of the idle shell, every converted indicator runs as a compositor animation with no recurring main-thread style recalculation from it. Record any animation left on a main-thread target in `### Result`.
    - Remote offload profile from `exec.lock_profiles` if one is configured, else local `ws/exec.locked`: `npm run --prefix frontend verify` (it runs `go test`; see `live-ui-workflow.md`), `go test ./internal/frontendcontract`, and targeted `go test ./internal/wsdashboard` unit tests (including `TestCSSInfiniteAnimationBudget`, `TestRailHarnessIcon`, `frontend-idle.test.js`, plus unit tests for conv-motion worker message bridge/fallback, observer dedup, and WS backoff progression).
+
+### Result (f0c4f989cc) - 2026-12-15
+
+Landed on `impl/develop/churn-dress-aging` (`5ead63cac3..f0c4f989cc`):
+
+- `0be502605a`: shared OffscreenCanvas worker helper (`(3998)`): `frontend/src/lib/offscreen-canvas-worker.ts` (Blob-URL worker start, canvas transfer, gen-tagged envelope, teardown with `terminate()` and Blob URL revoke) plus `offscreen-canvas-worker-testing.ts` fakes and unit tests. This ticket lands first, so it owns the helper; `261214-refactor-webgl2-scenery-offscreencanvas-worker` adopts it.
+- `8f4b51fdea`: whole-document MutationObserver hub (`(3982)`), `window.__wsDocMutationHub` v1. `ws-overlay-broker.ts`, `lib/overlay-maximize.ts`, and `wref-hover.ts` now subscribe to it, so there is one shared observer instead of three.
+- `c7b82f2ec8`, WS backoff (`(3985)`): `streamReconnectDelay(attempt, rand)` uses base 1000 ms, doubles each attempt, caps at 30000 ms, and adds ±25% jitter. The attempt counter resets on the first applied frame (`receiveRegion` / mode `onRegion`), `onResumed`, visibility recovery in `syncMainStream`, `retry(...,0)`, and a `recheckGone` `res.ok`. It does not reset on a bare `open`.
+- `c7b82f2ec8`, clock chips (`(3984)`): `time.t[data-f="since"]` and `.activity .act-t` get `inline-size: 8ch`, `block-size: 1.4em`, `overflow: clip`, `contain: size layout style`, tabular-nums, and nowrap. `dur()` fits up to `999h 59m` in all 11 locale tables. The full value goes in `title` via `fmtTime`. The relative formats (`ago`/`rel`/`relago`/`del`) get only `contain: layout style` and tabular-nums. `clock`, `dt`, `user`, and `span.row-time` are unchanged.
+- `acd5519665`: DOM-free conv-motion core (`(3983)`): core, protocol, runner, and local port, bundled as the generated classic bridge `conv-motion-classic.mjs` (global `WsConvMotionCore`). `dashboard-conv-motion.js` keeps the `WsConvMotion` API as a DOM adapter, and the replaced classic sim/render code is retired. With no Node build, the bridge is missing; the adapter then creates no port, the canvas stays static and hidden (`spawnBlockReason() === 'static'`), and `syncSpawns` decoration still runs.
+- `c4472f2a55`: one persistent OffscreenCanvas worker per document, built via `worker-source:`, started from a Blob URL, and reused across remounts. The steady-state loop does no per-frame `getAttribute`/`getBoundingClientRect` reads. Fallback order:
+  - no `OffscreenCanvas` or `Worker`: local main-thread port;
+  - worker constructor throws: local port;
+  - canvas transfer fails: local port on a fresh canvas;
+  - worker runtime error: fresh canvas and local port, replaying theme, size, geometry, runner, and gate state.
+  `conv-motion-classic.mjs` grew from about 60 kB to about 127 kB because the core is bundled twice: once as the fallback and once inside the worker string.
+- `561b4ea0c8`, compositor retarget (`(3981)`): traced on Chromium 1248, most in-scope indicators (`ws-ring-chase`, `ws-step-rot`, `ws-wave8`, cursor blinks including the SVG-rect `.xk-cur`/`.bg-cursor`, and the `.xout.live::after` caret) already ran as compositor animations and are unchanged. Retargeted to compositor `::after` transforms with unchanged `steps()` timing: `ws-scan-sweep` on gitpage `.gp-scan-prog` and account `.acc-pi-prog-bar`, and `ws-shimmer8` on git `.dskel i` and tiers `.skel i` (new `ws-shimmer8-slide`). New test: `testdata/indicator-compositing.browser.cjs` / `TestIndicatorCompositingBrowser`.
+- `f0c4f989cc`, review repairs:
+  - Node test for the no-Node static-canvas path (`conv-extra-motion.test.cjs`).
+  - Go asset test `conv_motion_core_asset_test.go` (`TestConvMotionCoreModuleDevRoot`, `TestConvMotionCoreDashboardScriptOrderAndAssets`).
+  - Hub `reobserveAll` drains `takeRecords`, and its type/filter checks now run before the containment check.
+  - Local port uses `performance.now()`.
+
+Recorded facts:
+
+- **Activity lease (item 3):** the old main-thread conv-motion loop never registered with `wsActivityLease`, so the "otherwise" case applied. New registration: owner `conv-motion`, surface `canvas-loop`, with `setCount('raf', 0|1)` driven by the port's loop-start/stop messages. `onSuspend` sends visibility false to the worker.
+- **Indicators left on main-thread targets:**
+  - `.entry-body[data-lazy][data-loading]::before` `ws-shimmer8` (`page-stream.css`, lazy-load only);
+  - `.tr-card.dragging .dz-ok` `ws-shimmer8` (only while dragging);
+  - `tr-flow` `stroke-dashoffset` on `.tr-card .wire.lit.dash` / `.exc`;
+  - `ws-edge-march` on `.tr-card .rubber-path` and ws-view `.wsv-edge-active`;
+  - `ws-eq8` `background-size` on the recording voice/bpc sites (`dashboard-voice.css`, `page-bpc.css`).
+- **Phase-bucket deviation (item 1, third bullet):** no phase-bucket alignment was added to `dashboard-animation.js` for these leftovers. Any single running main-thread `steps()` animation already restyles on every frame, so aligning phases would not remove ticks; the leftovers also run only while transient (lazy load, drag, live wire, recording). Both reviewers confirmed this reasoning.
+- **CSP:** the dashboard shell CSP (`sessionPageCSP`) sets only `frame-src 'self'; frame-ancestors 'none'`, with no `worker-src`/`script-src`, so the Blob worker needed no CSP change.
+- **Allowlist (`(3988)`):** removed the raf debt rows `WsConvMotion.createEngine` and `.rafFn`. Added debt row `raf frontend/src/conv-motion/local-port.ts createLocalConvMotionPort.requestFrame` and adapter row `raf frontend/src/conv-motion/worker-main.ts installConvMotionWorker.requestFrame`. `DebtCeiling` 287 -> 286. Whichever sibling lands second rebases onto these rows.
+
+Verification:
+
+- Local (`agents-plugin-tool/`): `node frontend/build.mjs --install` and `npm run --prefix frontend typecheck` exit 0. `npm test --prefix frontend` exit 0 (4027 tests: 4024 pass, 0 fail, 3 skipped that were already skipped on base). `python3 scripts/generate-package-assets.py --check` exit 0, after regenerating the gitignored `internal/wspackage/generated`, which had never been generated in this worktree.
+- Remote w5090 (`frontend verify` = typecheck + test + contract; contract part):
+  - `go test -count=1 ./internal/frontendcontract`: ok (`TestFrontendSourceContract`, `TestJSTestwaitRatchet`);
+  - targeted `go test ./internal/wsdashboard -run 'TestConvMotionCore|ConvExtraMotion|FrontendNodeSuites|AssetSource|Embedded'`: ok;
+  - the earlier asset/script/conv/session/CSS/stream/motion/idle selections, including `TestCSSInfiniteAnimationBudget`, `TestRailHarnessIcon`, `TestFrontendStreamReconnectBackoffContracts`, and `TestFrontendClockChipContainmentContracts`: ok;
+  - `go vet -tags browser`: ok;
+  - `-tags browser -run '^TestIndicatorCompositingBrowser$'`: PASS, which is the per-animation compositor check;
+  - `-tags browser -run '^TestConvExtraMotionEmbeddedAndUnitHarness$'`: PASS.
+- Failures that also occur on base `5ead63cac3` (checked against a `git archive` copy of base):
+  - 7 Node failures in `frontend-idle.test.js`, `frontend-settings-account-rework.test.js`, and `testdata/spinner-phase.test.cjs`;
+  - `TestDigitalMotionBrowser` at `digital-motion.browser.cjs:262`. Because it fails on base, this test cannot confirm the retargeted expectations in its file; `TestIndicatorCompositingBrowser` covers the same facts.
+  - `TestRunCacheGCScratchCleanIndexZeroScanFileOps`;
+  - `TestSwitchReadFreshValidation` (flaky; passes alone);
+  - the unfiltered untagged `./internal/wsdashboard` run exceeds the 10m timeout.
+- Not run (`(3807)=a`): broad `-tags browser` sweeps, and a manual real-browser visual check of worker-mode conv-motion in light/dark themes.
+- Review (lite plus performance): no Critical findings. Both Important findings were fixed in `f0c4f989cc`. Minor and unfixed: the `worker-source` plugin does not minify, adding about 87 kB to the inlined HTML; a hud-card `<time data-f="since">` has no `.t` class (negligible effect).
