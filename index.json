@@ -525,7 +525,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T16:04:14Z"
+        "touched_at": "2026-12-15T16:04:58Z",
+        "impl": {
+          "branch": "impl/develop/rehab-snack-jumbo"
+        }
       }
     },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
