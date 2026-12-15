@@ -159,8 +159,8 @@ func TestHostedInstructionsStableAcrossVolatileMutations(t *testing.T) {
 	cycle("body-after")
 	write("ai-docs/manuals/added.md", "---\nsummary: Fresh manual\n---\n")
 	cycle("body-after", "# Manuals", "ai-docs/manuals/added.md")
-	// Advance the ledger's uncovered range beyond the existing line threshold.
-	write("changed.txt", strings.Repeat("changed\n", 5000))
+	// Advance the ledger's uncovered range to the shipped line threshold.
+	write("changed.txt", strings.Repeat("changed\n", wsreview.DefaultLinesThreshold))
 	runGit(t, root, "add", "changed.txt")
 	runGit(t, root, "commit", "-m", "reviewable change")
 	cycle("body-after", "ai-docs/manuals/added.md", "review watermark is")
