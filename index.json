@@ -628,6 +628,9 @@
         }
       }
     },
+    "261215-bug-sweep19-r2-closure-races-and-recovery-scan-bound": {
+      "registered_at": "2026-12-15T07:38:34Z"
+    },
     "261215-bug-ticket-reviewer-design-child-wait-and-handler-supersede": {
       "registered_at": "2026-12-15T03:05:51Z"
     },
