@@ -479,7 +479,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T20:28:43Z"
+        "touched_at": "2026-12-15T20:29:22Z",
+        "impl": {
+          "branch": "impl/develop/wispy-mumps-nappy"
+        }
       }
     },
     "261215-feat-electron-perfetto-trace-capture-toggle": {
