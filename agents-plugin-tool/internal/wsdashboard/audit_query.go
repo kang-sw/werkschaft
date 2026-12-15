@@ -300,9 +300,10 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 		out[k] = auditSummary{
 			ID: ev.ID, Seq: ev.Seq, At: ev.At.UTC().Format(wsaudit.TimestampLayout),
 			Kind: ev.Kind, Subkind: ev.Subkind, CallID: ev.CallID, ParentID: ev.ParentID, AgentID: ev.AgentID,
-			ModelSeen: ev.ModelSeen, Title: auditTitle(ev), InBytes: len(ev.In), OutBytes: len(ev.Out),
+			ModelSeen: ev.ModelSeen, InBytes: len(ev.In), OutBytes: len(ev.Out),
 			Attached: []string{},
 		}
+		out[k].setDisplay(ev)
 		if ev.Kind == wsaudit.KindCompaction {
 			est, _ := ev.Meta[wsaudit.MetaEstimated].(bool)
 			out[k].Estimated = est
