@@ -8,7 +8,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
+
+// Use a fresh daemon for tests that exercise a single reap pass at a time.
+func reapDetachedChildren(ctx context.Context, dir string, remove func(string) error) error {
+	d := &Daemon{dir: dir}
+	d.childGC.remove = remove
+	return d.reapDetachedChildren(ctx, time.Now())
+}
 
 func childReapFixture(t *testing.T, dir string) string {
 	t.Helper()

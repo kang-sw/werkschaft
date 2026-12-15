@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const childReapBudget = 256
@@ -56,7 +57,8 @@ func childReapOwned(name string) bool {
 // passes. Successful deletes expose later entries on subsequent passes. A full
 // budget of permanent failures can stall until resolved. Handles never survive
 // a pass; there are no background workers or retained traversal state.
-func reapDetachedChildren(ctx context.Context, dir string, remove func(string) error) error {
+func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error {
+	dir, remove := d.dir, d.childGC.remove
 	if remove == nil {
 		remove = os.Remove
 	}

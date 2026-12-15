@@ -747,9 +747,10 @@ type Daemon struct {
 	sessionPruneEvery time.Duration
 	// Only the serialized cache GC loop advances this ephemeral hot-catalog cursor.
 	childGC struct {
-		after    int64
-		progress bool
-		retryAt  time.Time
+		after     int64
+		progress  bool
+		retryAt   time.Time
+		reapRetry map[string]time.Time // detached wrapper cooldowns, independent of discovery
 		// A nil result vetoes the batch, including on incomplete import.
 		absent func(context.Context, []string) map[string]bool
 		probe  func(string) func() bool // tests can hold the inbox inspection before lane acquisition

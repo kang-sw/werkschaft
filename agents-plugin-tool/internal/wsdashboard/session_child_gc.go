@@ -17,7 +17,7 @@ import (
 // The cursor is discovery state; all deletion authority is revalidated below.
 func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (removed int, err error) {
 	defer func() {
-		if e := reapDetachedChildren(ctx, d.dir, d.childGC.remove); e != nil && d.log != nil && ctx.Err() == nil {
+		if e := d.reapDetachedChildren(ctx, now); e != nil && d.log != nil && ctx.Err() == nil {
 			fmt.Fprintf(d.log, "dashboard: reap detached child sessions (check .session-reap permissions or open handles): %v\n", e)
 		}
 	}()
