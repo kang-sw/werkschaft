@@ -48,11 +48,11 @@ function extractCssRule(css, selectorPrefix) {
   return css.slice(open + 1, close);
 }
 
-test('duration chips (since / .act-t) use full size+layout+style containment; relative chips use layout+style only', () => {
+test('duration chips keep rail containment while inline activity timers flow naturally', () => {
   const sinceRule = extractCssRule(dashCss, 'time.t[data-f="since"]');
   const actRule = extractCssRule(convCss, '.activity .act-t');
 
-  for (const [label, body] of [['time.t[data-f="since"]', sinceRule], ['.activity .act-t', actRule]]) {
+  for (const [label, body] of [['time.t[data-f="since"]', sinceRule]]) {
     assert.match(body, /display:\s*inline-block\b/, `${label} uses inline-block`);
     assert.match(body, /font-variant-numeric:\s*tabular-nums\b/, `${label} uses tabular-nums`);
     assert.match(body, /inline-size:\s*\d+(?:\.\d+)?ch\b/, `${label} sets fixed inline-size in ch`);
@@ -60,6 +60,14 @@ test('duration chips (since / .act-t) use full size+layout+style containment; re
     assert.match(body, /overflow:\s*clip\b/, `${label} clips overflow without scroll container`);
     assert.match(body, /contain:\s*size layout style\b/, `${label} uses full size layout style containment`);
   }
+
+  assert.match(actRule, /font-variant-numeric:\s*tabular-nums\b/, '.activity .act-t uses tabular-nums');
+  assert.match(actRule, /white-space:\s*nowrap\b/, '.activity .act-t keeps elapsed text on one line');
+  assert.doesNotMatch(actRule, /(?:^|;)\s*(?:inline-size|width):/, '.activity .act-t does not set a fixed width');
+  assert.doesNotMatch(actRule, /contain:[^;]*\bsize\b/, '.activity .act-t does not use size containment');
+
+  const activityRule = extractCssRule(convCss, '.activity');
+  assert.match(activityRule, /contain:\s*layout paint\b/, '.activity retains layout+paint containment');
 
   const relRule = extractCssRule(dashCss, 'time[data-f="ago"],');
   assert.match(relRule, /font-variant-numeric:\s*tabular-nums\b/);
@@ -91,10 +99,7 @@ test('since inline-size in ch covers the longest bounded dur() rendering across 
   ];
 
   const sinceBody = extractCssRule(dashCss, 'time.t[data-f="since"]');
-  const actBody = extractCssRule(convCss, '.activity .act-t');
   const sinceCh = Number(sinceBody.match(/inline-size:\s*(\d+(?:\.\d+)?)ch/)[1]);
-  const actCh = Number(actBody.match(/inline-size:\s*(\d+(?:\.\d+)?)ch/)[1]);
-  assert.equal(sinceCh, actCh, 'time.t[data-f="since"] and .activity .act-t share the same ch width');
 
   const locales = loadLocales();
   assert.ok(locales.length >= 11, 'expected all shipped locale tables');
