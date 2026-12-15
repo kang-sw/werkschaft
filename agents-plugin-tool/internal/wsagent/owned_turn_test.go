@@ -400,3 +400,40 @@ func TestAgentSpawnBatchDoesNotTakeOwnedTurn(t *testing.T) {
 func TestOwnedTurnCloseAfterReportHoldingSurvivesRestart(t *testing.T) {
 	testHoldingWorkerRestart(t, true)
 }
+
+func TestOwnedTurnInlineCheckpointRetry(t *testing.T) {
+	mail := &childMailRecorder{}
+	h, _ := agentHarness(t, func(o *Options) {
+		o.Keys = webResearchKeys{o.Keys.(*fakeKeys)}
+		o.heartbeat = time.Hour
+		o.ChildMail = mail.add
+	})
+	owned := NewOwnedTurn(false)
+	id := spawnOwnedTest(t, h, owned)
+	p := h.backend.waitProc(t, 0)
+	p.nextSent(t)
+	c := h.settledLoop(id)
+	allowWrite := rejectChildCheckpoint(c)
+	p.reply("inline answer")
+	eventually(t, "inline result reserved", func() bool { return owned.state.Load() == ownedInline })
+	requireUnsettledChild(t, h, id, true)
+	if owned.Detach() {
+		t.Fatal("detach stole the inline reservation after a failed checkpoint")
+	}
+	c.do(c.heartbeat)
+	requireUnsettledChild(t, h, id, true)
+	if len(owned.Done()) != 0 || len(mail.list()) != 0 || p.isClosed() {
+		t.Fatalf("premature delivery: inline=%d mail=%+v closed=%v", len(owned.Done()), mail.list(), p.isClosed())
+	}
+	allowWrite()
+	c.do(c.heartbeat)
+	if got := ownedResult(t, owned); got.ID != id || got.Status != TurnDone || got.Message != "inline answer" {
+		t.Fatalf("retried inline result = %+v", got)
+	}
+	eventually(t, "inline child closes after retry", func() bool { return h.state(id).Status == StatusClosed })
+	h.runner.Close()
+	requireChildStamp(t, h.record(id), 1, TurnDone)
+	if len(owned.Done()) != 0 || len(mail.list()) != 0 || !p.isClosed() {
+		t.Fatalf("after inline delivery: extra results=%d mail=%+v closed=%v", len(owned.Done()), mail.list(), p.isClosed())
+	}
+}
