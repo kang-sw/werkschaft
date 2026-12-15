@@ -465,3 +465,137 @@ func TestSessionGCCancellationAndNewerSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionGCReplacementIdentity(t *testing.T) {
+	for _, component := range []string{"root", "project", "db"} {
+		for _, boundary := range []string{"sample", "chunk", "keyed"} {
+			t.Run(component+"/"+boundary, func(t *testing.T) {
+				base := t.TempDir()
+				root := filepath.Join(base, "root")
+				dir := filepath.Join(root, "project")
+				replacement := filepath.Join(base, "replacement")
+				seed := func(path string) {
+					t.Helper()
+					s := openTestStore(t, path, Options{})
+					for i := 0; i < 70; i++ {
+						sessionGCRow(t, s, ScopeLocal, "expired", fmt.Sprintf("k%03d", i), 10)
+					}
+					if err := s.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				seed(dir)
+				replacementDir := replacement
+				if component == "root" {
+					replacementDir = filepath.Join(replacement, "project")
+				}
+				seed(replacementDir)
+				r := sessionGCRegistry(t)
+				page, err := r.LocalSessionPage(testCtx, dir, "", 64)
+				if err != nil || len(page) != 1 {
+					t.Fatalf("sample = %v, %v", page, err)
+				}
+				if boundary == "keyed" {
+					page = []LocalSessionAge{{Key: "expired", UpdatedMS: 10}}
+				}
+				swap := func() {
+					t.Helper()
+					if r.Opening(dir) || r.Existing(dir) != nil {
+						t.Fatal("cold resources retained")
+					}
+					old, fresh := dir, replacementDir
+					if component == "root" {
+						old, fresh = root, replacement
+					}
+					if component == "db" {
+						old, fresh = filepath.Join(dir, DBName), filepath.Join(replacementDir, DBName)
+					}
+					if err := os.Rename(old, old+"-original"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(fresh, old); err != nil {
+						t.Fatal(err)
+					}
+				}
+				chunks := 0
+				var between func()
+				want := int64(0)
+				if boundary == "sample" {
+					swap()
+				} else {
+					want = 32
+					between = func() {
+						chunks++
+						if chunks == 1 {
+							swap()
+						}
+					}
+				}
+				n, err := r.pruneLocalSessions(testCtx, dir, page, between)
+				if err != nil || n != want {
+					t.Fatalf("pruned = %d, %v; want %d", n, err, want)
+				}
+				if boundary != "sample" && chunks != 1 {
+					t.Fatalf("chunks = %d", chunks)
+				}
+				db, err := sql.Open("sqlite", sqliteURI(filepath.Join(dir, DBName))+"?mode=ro")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				var count int
+				var stamp int64
+				if err := db.QueryRow("SELECT COUNT(*), MAX(updated_at) FROM kv_state WHERE scope = 'local' AND scope_id = 'expired'").Scan(&count, &stamp); err != nil || count != 70 || stamp != 10 {
+					t.Fatalf("replacement = %d rows, stamp %d, %v", count, stamp, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSessionGCSymlinkIdentity(t *testing.T) {
+	for _, component := range []string{"root", "project", "db"} {
+		t.Run(component, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "root")
+			dir := filepath.Join(root, "project")
+			s := openTestStore(t, dir, Options{})
+			sessionGCRow(t, s, ScopeLocal, "keep", "a", 10)
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r := sessionGCRegistry(t)
+			page, err := r.LocalSessionPage(testCtx, dir, "", 64)
+			if err != nil || len(page) != 1 {
+				t.Fatalf("sample = %v, %v", page, err)
+			}
+			path := dir
+			if component == "root" {
+				path = root
+			}
+			if component == "db" {
+				path = filepath.Join(dir, DBName)
+			}
+			target := path + "-target"
+			if err := os.Rename(path, target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			sampled, err := r.LocalSessionPage(testCtx, dir, "", 64)
+			if err != nil || len(sampled) != 0 {
+				t.Fatalf("symlink sample = %v, %v", sampled, err)
+			}
+			for _, approved := range [][]LocalSessionAge{page, {{Key: "keep", UpdatedMS: 10}}} {
+				n, err := r.PruneLocalSessions(testCtx, dir, approved)
+				if err != nil || n != 0 {
+					t.Fatalf("symlink prune = %d, %v", n, err)
+				}
+			}
+			if r.Existing(dir) != nil || r.Opening(dir) {
+				t.Fatal("resources retained")
+			}
+		})
+	}
+}

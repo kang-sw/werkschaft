@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // LocalSessionAge is one local scope from a bounded maintenance page.
@@ -15,6 +16,68 @@ import (
 type LocalSessionAge struct {
 	Key       string
 	UpdatedMS int64
+	identity  *localSessionIdentity
+}
+
+// localSessionIdentity is immutable and shared by the ages from one sample.
+// Only these three components are checked: platform temp ancestors may be symlinks.
+type localSessionIdentity struct {
+	paths [3]string
+	files [3]os.FileInfo
+}
+
+func sampleLocalSessionIdentity(projectDir string) *localSessionIdentity {
+	dir, err := canonicalDir(projectDir)
+	if err != nil {
+		return nil
+	}
+	id := &localSessionIdentity{paths: [3]string{filepath.Dir(dir), dir, filepath.Join(dir, DBName)}}
+	for i, p := range id.paths {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if (i < 2 && !info.IsDir()) || (i == 2 && !info.Mode().IsRegular()) {
+			return nil
+		}
+		id.files[i] = info
+		if runtime.GOOS == "windows" {
+			// File.Stat eagerly captures Windows file IDs; Lstat loads them
+			// lazily. Never open/close another DB descriptor on POSIX: closing
+			// any descriptor can release SQLite's process-owned fcntl locks.
+			f, err := os.Open(p)
+			if err != nil {
+				return nil
+			}
+			pinned, statErr := f.Stat()
+			closeErr := f.Close()
+			after, lstatErr := os.Lstat(p)
+			if statErr != nil || closeErr != nil || lstatErr != nil || after.Mode()&os.ModeSymlink != 0 {
+				return nil
+			}
+			if (i < 2 && !pinned.IsDir()) || (i == 2 && !pinned.Mode().IsRegular()) {
+				return nil
+			}
+			id.files[i] = pinned
+		}
+	}
+	return id
+}
+
+func (id *localSessionIdentity) matches(projectDir string) bool {
+	if id == nil {
+		return false
+	}
+	current := sampleLocalSessionIdentity(projectDir)
+	if current == nil || current.paths != id.paths {
+		return false
+	}
+	for i := range id.files {
+		if !os.SameFile(id.files[i], current.files[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // LocalSessionPage samples at most 64 local scopes after the supplied ID in ID order.
@@ -23,12 +86,13 @@ func (r *DoStateStores) LocalSessionPage(ctx context.Context, projectDir, after 
 	if limit <= 0 || limit > 64 {
 		limit = 64
 	}
+	identity := sampleLocalSessionIdentity(projectDir)
 	s, release, err := r.localMaintenanceStore(ctx, projectDir, false)
 	if err != nil || s == nil {
 		return nil, err
 	}
 	defer release()
-	if !s.hasKVState {
+	if !identity.matches(projectDir) || !s.hasKVState {
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT scope_id, MAX(updated_at) FROM kv_state WHERE scope = ? AND scope_id > ? GROUP BY scope_id ORDER BY scope_id LIMIT ?", ScopeLocal, after, limit)
@@ -42,7 +106,11 @@ func (r *DoStateStores) LocalSessionPage(ctx context.Context, projectDir, after 
 		if err := rows.Scan(&age.Key, &age.UpdatedMS); err != nil {
 			return nil, err
 		}
+		age.identity = identity
 		page = append(page, age)
+	}
+	if !identity.matches(projectDir) {
+		return nil, nil
 	}
 	return page, rows.Err()
 }
@@ -55,15 +123,31 @@ func (r *DoStateStores) PruneLocalSessions(ctx context.Context, projectDir strin
 
 // between runs only after all chunk resources have been released.
 func (r *DoStateStores) pruneLocalSessions(ctx context.Context, projectDir string, approved []LocalSessionAge, between func()) (int64, error) {
+	if len(approved) == 0 {
+		return 0, nil
+	}
 	if len(approved) > 64 {
 		approved = approved[:64]
+	}
+	var identity *localSessionIdentity
+	for _, age := range approved {
+		if age.identity != nil {
+			if identity != nil && identity != age.identity {
+				return 0, nil
+			}
+			identity = age.identity
+		}
+	}
+	// Explicit keyed approvals used by internal callers capture once, never per chunk.
+	if identity == nil {
+		identity = sampleLocalSessionIdentity(projectDir)
 	}
 	var removed int64
 	for len(approved) > 0 && removed < 256 {
 		if err := ctx.Err(); err != nil {
 			return removed, err
 		}
-		n, advanced, skipped, err := r.pruneLocalSessionChunk(ctx, projectDir, approved, min(32, int(256-removed)))
+		n, advanced, skipped, err := r.pruneLocalSessionChunk(ctx, projectDir, approved, min(32, int(256-removed)), identity)
 		removed += n
 		if err != nil || skipped {
 			return removed, err
@@ -76,13 +160,17 @@ func (r *DoStateStores) pruneLocalSessions(ctx context.Context, projectDir strin
 	return removed, nil
 }
 
-func (r *DoStateStores) pruneLocalSessionChunk(ctx context.Context, projectDir string, approved []LocalSessionAge, budget int) (removed int64, advanced int, skipped bool, err error) {
+func (r *DoStateStores) pruneLocalSessionChunk(ctx context.Context, projectDir string, approved []LocalSessionAge, budget int, identity *localSessionIdentity) (removed int64, advanced int, skipped bool, err error) {
+	// Keep registry error/cancellation behavior even when identity is unavailable.
+	if identity != nil && !identity.matches(projectDir) {
+		return 0, 0, true, nil
+	}
 	s, release, err := r.localMaintenanceStore(ctx, projectDir, true)
 	if err != nil || s == nil {
 		return 0, 0, true, err
 	}
 	defer release()
-	if !s.hasKVState || !s.writeMu.TryLock() {
+	if !identity.matches(projectDir) || !s.hasKVState || !s.writeMu.TryLock() {
 		return 0, 0, true, nil
 	}
 	defer s.writeMu.Unlock()
@@ -157,6 +245,9 @@ func (r *DoStateStores) pruneLocalSessionChunk(ctx context.Context, projectDir s
 	if err = ctx.Err(); err != nil {
 		return 0, 0, false, err
 	}
+	if !identity.matches(projectDir) {
+		return 0, 0, true, nil
+	}
 	if _, err = conn.ExecContext(context.WithoutCancel(ctx), "COMMIT"); err != nil {
 		return 0, 0, false, err
 	}
@@ -200,9 +291,9 @@ func (r *DoStateStores) localMaintenanceStore(ctx context.Context, projectDir st
 		close(call.done)
 		r.mu.Unlock()
 	}
-	// Inspect only the supplied project and database; platform temp roots may
-	// legitimately contain symlink ancestors.
-	for _, p := range []string{dir, filepath.Join(dir, DBName)} {
+	// Inspect the root, project and database; higher platform temp ancestors
+	// may legitimately be symlinks.
+	for _, p := range []string{filepath.Dir(dir), dir, filepath.Join(dir, DBName)} {
 		info, err := os.Lstat(p)
 		if err != nil {
 			releaseReservation()
@@ -211,7 +302,7 @@ func (r *DoStateStores) localMaintenanceStore(ctx context.Context, projectDir st
 			}
 			return nil, nil, err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || (p != dir && !info.Mode().IsRegular()) {
+		if info.Mode()&os.ModeSymlink != 0 || (p == filepath.Join(dir, DBName) && !info.Mode().IsRegular()) || (p != filepath.Join(dir, DBName) && !info.IsDir()) {
 			releaseReservation()
 			return nil, nil, nil
 		}
