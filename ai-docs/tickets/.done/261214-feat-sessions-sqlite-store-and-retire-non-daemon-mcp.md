@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 864ee0d468112561
 sage-review-completeness-reviewed: 864ee0d468112561
+completed: 2026-12-15
 ---
 
 # Daemon-Exclusive Session Key Store SQLite Migration (sessions.db), Non-Daemon ws-mcp Retirement, and 180-Day Retention Alignment (T3)
@@ -160,3 +161,25 @@ In addition, `agents-plugin-tool/internal/mcp/session_auth.go:155` hardcodes `ke
   - Cascade `pruneDoStateStores` (`session_prune.go:201`) and `pruneMailboxHistory` (`session_prune.go:150-173`) using `dashboard.session_retention_days` (180d default, retiring hardcoded 30d `keyRetentionAge`) while protecting permanently retained leads/protected sessions in `pruneMailboxHistory`.
   - Run threshold- or age-triggered `PRAGMA incremental_vacuum` + `PRAGMA wal_checkpoint(TRUNCATE)` asynchronously inside `cacheGCLoop` per `(4074)`.
 - **Verification:** `go test -race` covering >180d archived lead revival (preserving `Agenda`, `Todos`, `Overrides`, `Note`, `mailbox-history`, and `do-state.db` `kv_state` rows), recently deleted `pending_deletion` lead preservation (`last_touched_at > 180d` but `expiry_basis_at`/`EndedAt < 180d` stays intact per `(4071)`), `durable_agent_records` and `ArchiveSupportIDs` protection, ancestor-chain retention protection, 180d expiration of `(3748)=a` classes (including catalog-absent parentless CLI/previously-pruned keys), keyset cursor progress past `>= batch` retained >180d leads with zero-progress backoff (`(4073)`), `incremental_vacuum` + `wal_checkpoint(TRUNCATE)` dead-space reclamation (`(4074)`), fail-closed skips (`!InitialRefreshDone`, uncertain index, nil meta/archive, incomplete migration), non-blocking `ferrule`, `TestTestwaitRatchet`, and `TestWindowsTestStaticGuards`.
+
+### Result (9cd0963e98) - 2026-12-15
+
+- Completed on `impl/track/0.56/grove-afar-swell` from `19872c1f5ed347452f33635a8b72113a649259b7` for `track/0.56` only, under the approved T3 boundary for `0.56.0`. The final code is `a912acba7f`. The manuals end at `9cd0963e98fc3a49fa54cfa5cfa7754ff67e1dcf`.
+- Moved retention work off `ferrule` into the daemon's serial cache GC loop. Bounded, resumable passes apply `dashboard.session_retention_days` (180 days by default) to session keys, do-state and mailbox history. Deleted hosted leads, ended CLI sessions and closed children expire only when all applicable clocks are old enough. Uncertain startup, import, catalog or ownership evidence vetoes deletion. Live and retained sessions, both ancestry paths, durable records, support owners, companions and retained Pi history stay protected.
+- Added zero-progress backoff, incremental vacuum and WAL checkpoint retries. Closed-child cleanup validates runner generations before atomic detach. The daemon reaps detached trees outside archive locks, skips failed wrappers for 12 hours after zero progress and removes nested directory links without following them.
+
+**Independent lead reviews**
+
+| Reviewed range | Lite | Performance | Disposition |
+| --- | --- | --- | --- |
+| `c9ea0e6aaa..ff0da0b562` | `9b13a57a` | `069dd0da` | Resolved I1–I5 and PERF-01 through PERF-06 in the first repair round. |
+| `ff0da0b562..fdaaaf2de9` | `f7cd836b` | `09ebacc2` | Resolved D1–D3, M1 and PERF-07 through PERF-09 in the second round. |
+| `fdaaaf2de9..b167fde1c2` | `ec039ee9` | `3e78870b` | Lite was clean. The third round resolved PERF-10 and PERF-11. |
+| `b167fde1c2..9c2ee24140` | `d227c362` | `1af079ce` | The fourth round resolved the directory-link Minor and PERF-12. |
+| `9c2ee24140..9cd0963e98` | `678f9e1a` | `cbaaa485` | Both CLEAN with zero Critical, Important or Minor findings. |
+
+**Verification and limits**
+
+- All targeted Phase 3 `go test -race -count=1 -timeout 40m` runs passed. The initial run passed 221 top-level tests, with two expected size warnings from deliberately undersized mailbox fixture segments. The four repair rounds passed 328, 243, 81 and 31 top-level race tests respectively, with zero skips, failures or warnings. Coverage included 181-day lead revival with state and history intact, expiry and protection gates, cursor progress, reclamation, startup and shutdown, concurrent child detach, replacement safety and retry after 252 denied removals.
+- `go build ./...`, affected native vet and `GOOS=windows go vet ./...` passed. The final `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed under race. The ratchet scanned 3,933 test files with 1,425 existing exceptions and zero new baseline rows. Windows verification was static. Both manual updates after the last code commit left tested inputs unchanged. All 74 compatibility row 61 references passed file and line-range checks.
+- Two existing limits remain outside this change. `wsagent.closedSummary.record()` omits `WebResearchOnly`, so cold scratch cleanup can be skipped as in `ForgetClosed`. As documented in `ws-mcp.md`, blocked or cooling wrappers can still consume the 256-name root budget before later siblings are reached. Per-wrapper backoff does not guarantee fairness across arbitrary blocked prefixes.
