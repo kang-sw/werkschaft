@@ -541,7 +541,14 @@
       }
     },
     "261215-feat-claude-worker-midturn-steer-and-held-badges": {
-      "registered_at": "2026-12-15T05:45:44Z"
+      "registered_at": "2026-12-15T05:45:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T13:21:03Z"
+      }
     },
     "261215-feat-compaction-balanced-sequential-folding": {
       "registered_at": "2026-12-15T11:30:02Z",
