@@ -302,6 +302,7 @@
     sec.removeAttribute("data-wb-stub"); sec.removeAttribute("data-wb-virtual"); sec.removeAttribute("data-wb-residency-paused");
     if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(sec);
     vpBindSec(sec);
+    virtualRefreshTopic(sec);
     stubSt().docked.push({ sec: sec, hash: topicSeen(sec) });
   }
   function stubBoard() { return typeof region === "function" ? region("board") : null; }
@@ -323,7 +324,10 @@
     if (isManual || wanted) {
       sec.removeAttribute("data-wb-residency-paused");
       var loadBtn = sec.querySelector && sec.querySelector(".wb-residency-load");
-      if (loadBtn && loadBtn.parentNode) loadBtn.parentNode.removeChild(loadBtn);
+      if (loadBtn && loadBtn.parentNode) {
+        loadBtn.parentNode.removeChild(loadBtn);
+        virtualRefreshTopic(sec);
+      }
     }
     st.filled++;
     var outside = !board || !board.contains(sec);

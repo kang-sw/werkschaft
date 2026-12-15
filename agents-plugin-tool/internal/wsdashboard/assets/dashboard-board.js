@@ -204,7 +204,11 @@
               ins = morphBoard(el, html, boardPrev);
               var incarnation = el.querySelector('template[data-history-images][data-board-incarnation]');
               if (incarnation) root.setAttribute("data-board-incarnation", incarnation.getAttribute("data-board-incarnation"));
-              if (ovLive && ovLive.isConnected) patchOverviewPreview(html, boardPrev);
+              if (ovLive && ovLive.isConnected) {
+                patchOverviewPreview(html, boardPrev);
+                var preview = window.WsOverview.previewNode();
+                if (preview && preview.isConnected && topicKey(preview) !== null) virtualDescribeNode(preview);
+              }
               if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
               ins.forEach(bandBoard);
               if (stageJank) stageMark(null);
@@ -611,7 +615,11 @@
     // Fetched older pages are absent from the capped server snapshot.
     if (ovPh && el.contains(ovPh) && ovPh.closest(".closed-page")) ovSeen = true;
     if (ovTopic !== null && !ovSeen && window.WsOverview && window.WsOverview.onPreviewRemoved) window.WsOverview.onPreviewRemoved();
-    if (typeof virtualPrune === "function") virtualPrune();
+    if (typeof virtualPrune === "function") {
+      // A graft changes the subtree while preserving its section identity.
+      ins.forEach(virtualRefreshTopic);
+      virtualPrune();
+    }
     return ins;
     } finally {
       if (jTok) WsJank.end(jTok, { count: ins.length });
