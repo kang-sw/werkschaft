@@ -66,9 +66,11 @@ type Host struct {
 	argvDigest [32]byte
 	envDigest  [32]byte
 
-	stdinQueue      [][]byte
-	stdinBytes      int
-	stdinWake       chan struct{}
+	stdinQueue [][]byte
+	stdinBytes int
+	stdinWake  chan struct{}
+	// onStdinWait is an optional test hook, captured under mu and called unlocked.
+	onStdinWait     func()
 	stdinSpace      chan struct{}
 	stdinDrainClose bool
 	stdinAbort      bool
@@ -496,8 +498,12 @@ func (h *Host) routeChildLine(p *virtualProcess, line []byte, stdinClosedCh <-ch
 		}
 		space := h.stdinSpace
 		stopping := h.hostStopping
+		onWait := h.onStdinWait
 		h.mu.Unlock()
 
+		if onWait != nil {
+			onWait()
+		}
 		select {
 		case <-space:
 		case <-stdinClosedCh:
