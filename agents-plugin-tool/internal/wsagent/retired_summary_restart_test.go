@@ -206,7 +206,7 @@ func TestRetiredSummaryRestartDefaults(t *testing.T) {
 }
 
 func TestRetiredSummaryRestartPassCap(t *testing.T) {
-	t.Run("normal_rotation_attempts_all_8_passes", func(t *testing.T) {
+	t.Run("normal_rotation_skips_nonfinal_last_pass", func(t *testing.T) {
 		h := longFoldHarness(t)
 		pool := newControlledSummaryPool()
 		pool.err = overflowFixtureError()
@@ -241,7 +241,7 @@ func TestRetiredSummaryRestartPassCap(t *testing.T) {
 			roles[i] = req.Attribution.Role
 		}
 		pool.mu.Unlock()
-		if len(roles) != 8 || slices.ContainsFunc(roles, func(role string) bool { return role != summaryRolePrimary }) {
+		if len(roles) != 7 || slices.ContainsFunc(roles, func(role string) bool { return role != summaryRolePrimary }) {
 			t.Fatalf("normal rotation roles=%v", roles)
 		}
 	})
@@ -288,7 +288,7 @@ func TestRetiredSummaryRestartPassCap(t *testing.T) {
 		}
 		pool2.mu.Unlock()
 		logs := h.log.String()[logOffset:]
-		if !slices.Equal(roles, []string{summaryRolePrimary, summaryRolePrimary, summaryRolePrimary}) || !strings.Contains(logs, "pass3: pass_limit") {
+		if !slices.Equal(roles, []string{summaryRolePrimary, summaryRolePrimary}) || !strings.Contains(logs, "pass3: pass_limit") {
 			t.Fatalf("restart roles=%v logs=%s", roles, logs)
 		}
 	})
@@ -331,10 +331,10 @@ func TestRetiredSummaryRestartWallClockDeadline(t *testing.T) {
 			wantStoppedLog: "compaction summary pass1: stopped:fold_deadline",
 		},
 		{
-			name:           "final_attempt_deadline",
-			failFirst:      2,
+			name:           "last_purchased_attempt_deadline",
+			failFirst:      1,
 			wallClock:      500 * time.Millisecond,
-			wantStoppedLog: "compaction summary pass3: stopped:fold_deadline",
+			wantStoppedLog: "compaction summary pass2: stopped:fold_deadline",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

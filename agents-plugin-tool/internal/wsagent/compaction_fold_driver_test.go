@@ -314,6 +314,7 @@ func TestSummaryFoldDriverReplansAfterMerge(t *testing.T) {
 			return `{"next_step":"finish"}`, nil
 		}
 	})
+	f.MaxPasses = 4
 	result := runSummaryFold(context.Background(), f)
 	if !result.Accepted || result.Pass != 4 || len(prompts) != 4 {
 		t.Fatalf("growth result=%+v calls=%d", result, len(prompts))
@@ -379,8 +380,8 @@ func TestSummaryFoldDriverPassLimitDiscardsAcceptedWindows(t *testing.T) {
 		name            string
 		maxPasses, want int
 	}{
-		{"hard", 99, 8},
-		{"retired", retiredSummaryRestartMaxPasses, 3},
+		{"hard", 99, 7},
+		{"retired", retiredSummaryRestartMaxPasses, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0

@@ -183,7 +183,7 @@ func TestWerkSummaryFlattenedSpanAndCutLink(t *testing.T) {
 				}
 			}
 			if mode == "failed" {
-				if len(prompts) != 8 || err == nil || res.Prose != nil || res.Link.Pass != 0 {
+				if len(prompts) != 7 || err == nil || res.Prose != nil || res.Link.Pass != 0 {
 					t.Fatalf("failed fold=%+v err=%v calls=%d", res, err, len(prompts))
 				}
 			} else {
