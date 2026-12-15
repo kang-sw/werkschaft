@@ -256,18 +256,17 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 	if archiveExists(SessionDir(a.dir, id)) {
 		return nil
 	}
-	// Keep verified closure proof until daemon-owned key GC has consumed it,
-	// even when a longer retention now protects the surviving key.
-	if a.daemon != nil && a.daemon.onSessionGC != nil && r.ExpiryClass == "closed_subagent" && r.ExpiryBasisAt > 0 {
-		if a.daemon.sessionKeyAbsent == nil || !a.daemon.sessionKeyAbsent(ctx, id) {
+	retention := RegistryRetention
+	if a.daemon != nil {
+		retention = a.daemon.sessionRetention()
+	}
+	// Preserve verified hot proof until both retention and key cleanup finish.
+	if a.daemon != nil && a.daemon.onSessionGC != nil && r.Location == wsmeta.ArchiveHot && r.ExpiryClass == "closed_subagent" && r.ExpiryBasisAt > 0 {
+		if !time.UnixMilli(max(r.ExpiryBasisAt, r.PromotedAt)).Add(retention).Before(a.now()) || a.daemon.sessionKeyAbsent == nil || !a.daemon.sessionKeyAbsent(ctx, id) {
 			return nil
 		}
 		a.invalidate(id)
 		return a.meta.CatalogDelete(ctx, []string{id})
-	}
-	retention := RegistryRetention
-	if a.daemon != nil {
-		retention = a.daemon.sessionRetention()
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
 		a.invalidate(id)
