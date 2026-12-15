@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d706146a297e4893
 sage-review-completeness-reviewed: d706146a297e4893
+completed: 2026-12-15
 ---
 
 # Raise shipped review.watermark_lines builtin default from 5000 to 30000
