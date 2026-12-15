@@ -53,6 +53,7 @@ async function run(name, type, { required = false } = {}) {
     for (const theme of ['dark', 'light']) {
       themeFailed = false;
       const context = await browser.newContext({ viewport: { width: 1920, height: 900 }, colorScheme: theme });
+      await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
       await context.addInitScript(() => {
         if (self !== top) return;
         const workers = navigator.serviceWorker;
