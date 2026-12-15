@@ -467,7 +467,10 @@
     if (!el) return;
     var was = el.hasAttribute("data-active");
     if (off) {
-      if (was) el.removeAttribute("data-active");
+      if (was) {
+        if (window.WsPanelFreeze) window.WsPanelFreeze.beforeHide(el);
+        el.removeAttribute("data-active");
+      }
       el.style.setProperty("--gal-off", String(off));
       el.setAttribute("aria-hidden", "true");
       el.inert = true;

@@ -177,6 +177,16 @@
       if (on) el.setAttribute(name, ""); else el.removeAttribute(name);
     }
 
+    // Dropping data-active lets Chromium skip the body and zero scrollTop
+    // before readPass. Keep just the departing page's live scrollers rendered
+    // until that mutation's writePass replaces this mark with the real lease.
+    function beforeHide(page) {
+      var group = byContainer.get(page);
+      if (group) group.forEach(function (host) {
+        if (!hosts.get(host).frozen && bodyOf(host)) mark(host, "data-wb-protected", true);
+      });
+    }
+
     // --- passes ---------------------------------------------------------------
     // schedule queues one read pass then one write pass. A natural trigger
     // (observer, attribute, focus, visibility) starts a new epoch, which ends
@@ -486,7 +496,8 @@
       hosts.forEach(function (rec) { if (rec.frozen || (hiddenTab && rec.dark)) n++; });
       return { observed: hosts.size, frozen: n, deferred: totals.deferred, flushed: totals.flushed, discovers: totals.discovers, passes: totals.passes };
     }
-    win.WsPanelFreeze = { panelOf: panelOf, frozen: frozen, defer: defer, thaw: thaw, onThaw: onThaw, stats: stats };
+    win.WsPanelFreeze = { panelOf: panelOf, frozen: frozen, defer: defer, thaw: thaw, onThaw: onThaw,
+      beforeHide: beforeHide, stats: stats };
     attach();
     schedule(true);
   })(window);
