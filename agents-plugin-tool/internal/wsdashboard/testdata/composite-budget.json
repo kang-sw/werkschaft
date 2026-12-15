@@ -16,10 +16,12 @@
     "optedInCycles": 1,
     "wheelDeltaPx": 700,
     "maxWheelSteps": 120,
+    "maxWheelStalls": 3,
     "settlePollMs": 100,
     "settleStablePolls": 5,
     "quiescenceWindowMs": 1500,
     "traceSteps": 10,
+    "traceDeltaPx": 300,
     "minTraceSteps": 4
   },
   "ceilings": {}

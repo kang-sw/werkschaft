@@ -118,7 +118,7 @@ async function resolveFrame(tab, fr) {
 // board/rail files (decrease-only ratchet), and hard ones (everything else,
 // including the unattributable).
 async function classify(tab, a) {
-  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, deferred: {}, deferredTotal: 0, writers: {} };
+  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, deferred: {}, deferredTotal: 0, writers: {}, hardWriters: {} };
   for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
   const perFlush = new Map();
   for (const f of a.forced) {
@@ -127,9 +127,11 @@ async function classify(tab, a) {
       if (!/^(flush|run)$/.test(fr.functionName || '')) continue;
       if (/layout-phase\.js$/.test(fr.url || '') || /layout-phase\.js$/.test((await resolveFrame(tab, fr)).file)) { sched = true; break; }
     }
+    const labels = [];
     for (const w of f.writers || []) {
       const label = w.k + (w.fr ? ' :: ' + (await resolveFrame(tab, w.fr)).src.slice(0, 110) : '');
       out.writers[label] = (out.writers[label] || 0) + 1;
+      labels.push(label);
     }
     if (sched) {
       out.scheduler.push(f.where);
@@ -139,6 +141,9 @@ async function classify(tab, a) {
     const r = await resolveFrame(tab, f.st[0]);
     if (r.file && DEFERRED_BY_PATH.has(r.file) && !NOT_DEFERRED.includes(r.file)) { out.deferred[DEFERRED_BY_PATH.get(r.file)]++; out.deferredTotal++; continue; }
     out.hard.push(f.where + (r.src ? ' :: ' + r.src.slice(0, 140) : ''));
+    // Per hard site, the writes its forced layouts paid for (diagnostics).
+    const site = f.where.split(' < ')[0], hw = out.hardWriters[site] = out.hardWriters[site] || {};
+    for (const l of labels) hw[l] = (hw[l] || 0) + 1;
   }
   out.schedulerFlushes = perFlush.size;
   out.schedulerMaxPerFlush = Math.max(0, ...perFlush.values());
@@ -167,7 +172,8 @@ async function callbackSources(tab, a) {
 }
 function summary(k) {
   return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred,
-    writers: Object.fromEntries(Object.entries(k.writers).sort((a, b) => b[1] - a[1]).slice(0, 15)) };
+    writers: Object.fromEntries(Object.entries(k.writers).sort((a, b) => b[1] - a[1]).slice(0, 15)),
+    hardWriters: Object.fromEntries(Object.entries(k.hardWriters).map(([s, w]) => [s, Object.fromEntries(Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 8))])) };
 }
 
 // check records a ceiling comparison; the run fails after the report prints.
@@ -467,7 +473,8 @@ function analyze(events) {
         if (e.ts <= prev || e.ts > t0) continue;
         const d = (e.args && e.args.data) || {};
         const st0 = (d.stackTrace && d.stackTrace[0]) || null;
-        const k = (d.reason || e.name.replace('InvalidationTracking', '')) + ' ' + (st0 ? frameOfStack(st0) : '(no stack)');
+        // A native write (no stack) is named by the node it dirtied.
+        const k = (d.reason || e.name.replace('InvalidationTracking', '')) + ' ' + (st0 ? frameOfStack(st0) : '(no stack) ' + String(d.nodeName || '').slice(0, 60));
         if (!out.has(k)) out.set(k, { k, fr: st0 });
       }
       return [...out.values()];
@@ -499,7 +506,7 @@ function analyze(events) {
       // scheduler flush).
       let task = null;
       for (const j of js) if (j[0] <= s[0] && j[1] >= s[1] && (!task || j[0] < task[0])) task = j;
-      out.forced.push({ where, st, task: (task ? task[0] : s[0]) + '@' + key, writers: writersBefore(s[0]).slice(0, 6) });
+      out.forced.push({ where, st, task: (task ? task[0] : s[0]) + '@' + key, writers: writersBefore(s[0]).slice(0, 10) });
     }
   }
   out.layoutMs = Math.round(out.layoutMs * 10) / 10; out.maxLayoutMs = Math.round(out.maxLayoutMs * 10) / 10;
@@ -530,9 +537,58 @@ async function room(frame, selector, dir) {
     return Math.floor(dir < 0 ? e.scrollTop : e.scrollHeight - e.clientHeight - e.scrollTop);
   }, [selector, dir]);
 }
-async function wheelTo(tab, frame, sc, dir, onStep) {
+// aimProbe finds, inside the scroller's visible box, a point whose hit target
+// scrolls that scroller natively: inside it, with no nearer overflowing
+// scroller and no widget that owns its wheel (frames, canvases, media,
+// terminals, maximized sheets). It returns frame coordinates and what the
+// centre hits, for diagnostics.
+function aimProbe(selector) {
+  const sc = document.querySelector(selector);
+  if (!sc) return { point: null, centre: 'missing ' + selector };
+  const r = sc.getBoundingClientRect();
+  const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, innerHeight);
+  const left = Math.max(r.left, 0), right = Math.min(r.left + sc.clientWidth, innerWidth);
+  const OWN = 'iframe, canvas, video, embed, object, .xterm, [data-max], .bc-body, [contenteditable]';
+  const describe = el => el ? el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '') : 'none';
+  const ok = el => {
+    if (!el || !sc.contains(el) || el.closest(OWN)) return false;
+    for (let n = el; n && n !== sc; n = n.parentElement) {
+      if (n.scrollHeight - n.clientHeight > 1 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return false;
+    }
+    return true;
+  };
+  const xs = [0.5, 0.15, 0.85, 0.3, 0.7, 0.03, 0.97].map(f => left + (right - left) * f);
+  const ys = [0.5, 0.3, 0.7, 0.15, 0.85].map(f => top + Math.min((bottom - top) * f, 400 + f * 100));
+  for (const y of ys) for (const x of xs) {
+    if (ok(document.elementFromPoint(x, y))) return { point: { x, y }, origin: { x: r.left, y: r.top } };
+  }
+  return { point: null, centre: describe(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)) };
+}
+
+// aim moves the pointer to a point that scrolls sc natively (aimProbe),
+// translated from frame to page coordinates through the scroller's box.
+async function aim(tab, frame, sc) {
+  const p = await frame.evaluate(aimProbe, sc.selector);
+  if (p.point) {
+    const box = await (await frame.$(sc.selector)).boundingBox();
+    sc.x = box.x + (p.point.x - p.origin.x); sc.y = box.y + (p.point.y - p.origin.y);
+  }
   await tab.mouse.move(sc.x, sc.y);
-  let steps = 0;
+  return p;
+}
+
+const wheelState = (frame, selector) => frame.evaluate(s => {
+  const e = document.querySelector(s);
+  return { top: e ? e.scrollTop : 0, height: e ? e.scrollHeight : 0, away: document.documentElement.hasAttribute('data-gal-away') };
+}, selector);
+
+// wheelTo fails loudly when the wheel stops moving the scroller while it
+// still has room (a widget or the gallery gate took the input) or when the
+// gallery paged away from the Main Board: a traversal that silently stands
+// still would pass every budget without measuring anything.
+async function wheelTo(tab, frame, sc, dir, onStep) {
+  await aim(tab, frame, sc);
+  let steps = 0, stalls = 0;
   for (; steps < M.maxWheelSteps; steps++) {
     let left = await room(frame, sc.selector, dir);
     if (left < 1) {
@@ -540,17 +596,39 @@ async function wheelTo(tab, frame, sc, dir, onStep) {
       left = await room(frame, sc.selector, dir);
       if (left < 1) break;
     }
+    const before = await wheelState(frame, sc.selector);
     await tab.mouse.wheel(0, dir * Math.min(M.wheelDeltaPx, left));
     await frame.evaluate(twoFrames);
+    const after = await wheelState(frame, sc.selector);
+    if (after.away) throw new Error(`wheel on ${sc.selector} paged the gallery away from the Main Board (step ${steps}, room ${left})`);
+    if (after.top === before.top && after.height === before.height) {
+      if (++stalls > M.maxWheelStalls) {
+        const p = await frame.evaluate(aimProbe, sc.selector);
+        throw new Error(`wheel on ${sc.selector} stopped scrolling with ${left}px of room (step ${steps}, top ${after.top}, pointer ${Math.round(sc.x)},${Math.round(sc.y)}, aim ${JSON.stringify(p)})`);
+      }
+      await settle(tab, frame, sc.selector + ' stalled wheel');
+      await aim(tab, frame, sc);
+    } else stalls = 0;
     if (onStep) await onStep(steps);
   }
   return steps;
 }
 
-// wheelBlind scrolls n steps without reading geometry, for trace windows.
-async function wheelBlind(tab, frame, sc, dir, n) {
+// wheelBlind scrolls n steps without reading geometry, for trace windows:
+// it runs no script in the page (aim before the trace), so every forced
+// layout the trace sees is the product's.
+async function wheelBlind(tab, frame, sc, dir, n, delta) {
   await tab.mouse.move(sc.x, sc.y);
-  for (let i = 0; i < n; i++) { await tab.mouse.wheel(0, dir * M.wheelDeltaPx); await frame.evaluate(twoFrames); }
+  for (let i = 0; i < n; i++) { await tab.mouse.wheel(0, dir * (delta || M.wheelDeltaPx)); await frame.evaluate(twoFrames); }
+}
+
+// wheelBy scrolls px downward in wheel steps of at most wheelDeltaPx.
+async function wheelBy(tab, frame, sc, px) {
+  await aim(tab, frame, sc);
+  for (let left = Math.floor(px); left > 0; left -= M.wheelDeltaPx) {
+    await tab.mouse.wheel(0, Math.min(M.wheelDeltaPx, left));
+    await frame.evaluate(twoFrames);
+  }
 }
 
 // overlap reports eviction placeholders (history spacers, conversation
@@ -755,29 +833,29 @@ async function runProfile(browser, name) {
     });
 
     // Pure-scroll trace: 0 script-forced layouts in any document.
-    // The window starts mid-range so its down-then-up steps never reach an
-    // edge (an edge wheel is a gallery pull, not a scroll).
+    // The window keeps a margin at both ends so its down-then-up steps never
+    // reach an edge (an edge wheel is a gallery pull, not a scroll).
     for (const sc of [bcol, convo]) {
-      // Park mid-range: from whichever end leaves the longer run, wheel half
-      // of it, then trace n steps forward and n back without reaching an edge.
-      const pos = {};
-      for (const from of [-1, 1]) {
-        await wheelTo(tab, frame, sc, from);
-        await settle(tab, frame, name + ' pre-trace');
-        const span = await room(frame, sc.selector, -from);
-        await wheelBlind(tab, frame, sc, -from, Math.floor(span / 2 / M.wheelDeltaPx));
-        await settle(tab, frame, name + ' trace start');
-        const up = await room(frame, sc.selector, -1), down = await room(frame, sc.selector, 1);
-        Object.assign(pos, { from, span, up, down });
-        pos.n = Math.min(M.traceSteps, Math.floor(Math.min(up, down) / M.wheelDeltaPx) - 1);
-        if (pos.n >= M.minTraceSteps) break;
-      }
+      // Centre an n-step window of traceDeltaPx wheels in the scroller's
+      // range with at least half a step of margin at both ends, then trace n
+      // steps down and n back up to the start.
+      const D = M.traceDeltaPx;
+      await wheelTo(tab, frame, sc, -1);
+      await settle(tab, frame, name + ' pre-trace');
+      const span = await room(frame, sc.selector, 1);
+      const want = Math.min(M.traceSteps, Math.floor((span - D) / D));
+      await wheelBy(tab, frame, sc, Math.max(D / 2, Math.floor((span - want * D) / 2)));
+      await settle(tab, frame, name + ' trace start');
+      const up = await room(frame, sc.selector, -1), down = await room(frame, sc.selector, 1);
+      const pos = { span, up, down, n: up >= D / 2 ? Math.min(want, Math.floor((down - D / 2) / D)) : -1 };
       const n = pos.n;
       check(name, `pure scroll ${sc.selector}: trace window has room`, n >= M.minTraceSteps, pos, M.minTraceSteps);
       if (n < M.minTraceSteps) continue;
+      await aim(tab, frame, sc);
+      await settle(tab, frame, name + ' trace aimed');
       const ev = await trace(cdp, async () => {
-        await wheelBlind(tab, frame, sc, 1, n);
-        await wheelBlind(tab, frame, sc, -1, n);
+        await wheelBlind(tab, frame, sc, 1, n, D);
+        await wheelBlind(tab, frame, sc, -1, n, D);
       });
       const a = analyze(ev);
       const k = await classify(tab, a);
@@ -804,19 +882,23 @@ async function runProfile(browser, name) {
     check(name, 'IME composition survives traversal', ime.focused && ime.text.includes('한글'), ime, 'focused + composing');
     await cdp.send('Input.insertText', { text: '한글' });
     const selText = await frame.evaluate(() => {
-      // The first visible, selectable board text node inside the viewport.
+      // The first visible, selectable board text node inside the viewport,
+      // preferring live entries; an evictable history entry counts too (its
+      // selection is what residency must protect).
       const sc = document.querySelector('#bcol');
       const v = sc.getBoundingClientRect();
-      const w = document.createTreeWalker(document.querySelector('#r-board') || sc, NodeFilter.SHOW_TEXT);
-      for (let t = w.nextNode(); t; t = w.nextNode()) {
-        if (t.data.trim().length < 12) continue;
-        const el = t.parentElement;
-        if (!el || el.closest('.historical, button, summary, [contenteditable]') || getComputedStyle(el).userSelect === 'none') continue;
-        const r = el.getBoundingClientRect();
-        if (r.height <= 0 || r.bottom < v.top || r.top > v.bottom) continue;
-        const range = document.createRange(); range.setStart(t, 0); range.setEnd(t, t.data.length);
-        const s = getSelection(); s.removeAllRanges(); s.addRange(range);
-        if (s.toString().length) return s.toString();
+      for (const skip of ['.historical, button, summary, [contenteditable]', 'button, summary, [contenteditable]']) {
+        const w = document.createTreeWalker(document.querySelector('#r-board') || sc, NodeFilter.SHOW_TEXT);
+        for (let t = w.nextNode(); t; t = w.nextNode()) {
+          if (t.data.trim().length < 12) continue;
+          const el = t.parentElement;
+          if (!el || el.closest(skip) || getComputedStyle(el).userSelect === 'none') continue;
+          const r = el.getBoundingClientRect();
+          if (r.height <= 0 || r.bottom < v.top || r.top > v.bottom) continue;
+          const range = document.createRange(); range.setStart(t, 0); range.setEnd(t, t.data.length);
+          const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+          if (s.toString().length) return s.toString();
+        }
       }
       return '';
     });
