@@ -311,8 +311,11 @@ that profile. Otherwise omit `profile` and run locally:
 
 ```sh
 WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
-  go test -tags browser -count=1 -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
 ```
+
+A full run outlasts Go's 10-minute default test timeout, so always pass
+`-timeout 25m` (see [testing.md](testing.md)).
 
 `WS_REQUIRE_BROWSER_GATE=1` makes a missing Playwright module, missing
 `node`, or `-short` a failure instead of a skip. On failure, the gate prints the

@@ -587,8 +587,14 @@ that profile. Otherwise omit `profile`. Never pass a hardcoded machine name.
 
 ```sh
 WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
-  go test -tags browser -count=1 -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
 ```
+
+Pass `-timeout 25m`: a full run outlasts Go's 10-minute default, and the
+test clamps its browser subprocess to the test deadline so a partial report
+still prints. The `wsdashboard` `TestMain` scrubs `WS_*` variables that are
+not on its allowlist (`fixture_env_test.go`). A new gate control variable
+must be added to that allowlist; otherwise the gate silently ignores it.
 
 `WS_REQUIRE_BROWSER_GATE=1` turns the usual prerequisite skips (no
 `WS_PLAYWRIGHT_MODULE`, no `node`, `-short`) into failures, so a designated
