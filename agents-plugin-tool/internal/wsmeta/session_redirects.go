@@ -28,7 +28,7 @@ func (s *Store) PutSessionRedirect(ctx context.Context, r SessionRedirect) error
 	return s.putSessionRedirect(ctx, r, nil)
 }
 
-func (s *Store) putSessionRedirect(ctx context.Context, r SessionRedirect, retry *SessionMigrationRetry) error {
+func (s *Store) putSessionRedirect(ctx context.Context, r SessionRedirect, after func(*sql.Tx) error) error {
 	if err := validReplyID(r.SourceReplyID); err != nil {
 		return fmt.Errorf("wsmeta: session redirect source: %w", err)
 	}
@@ -52,10 +52,10 @@ func (s *Store) putSessionRedirect(ctx context.Context, r SessionRedirect, retry
 				retired_at = excluded.retired_at,
 				reason = excluded.reason`,
 			r.SourceReplyID, r.TargetReplyID, r.RetiredAt, r.Reason)
-		if err != nil || retry == nil {
+		if err != nil || after == nil {
 			return err
 		}
-		return retry.insert(ctx, tx)
+		return after(tx)
 	})
 }
 

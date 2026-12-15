@@ -21,6 +21,10 @@ type SessionMigrationRetry struct {
 // BeginSessionMigration commits the tombstone and its replay payload in
 // one transaction. A second attempt cannot replace outstanding claims.
 func (s *Store) BeginSessionMigration(ctx context.Context, retry SessionMigrationRetry) error {
+	return s.beginSessionMigration(ctx, retry, false)
+}
+
+func (s *Store) beginSessionMigration(ctx context.Context, retry SessionMigrationRetry, releaseClaims bool) error {
 	if retry.OpID == "" {
 		return errors.New("wsmeta: missing migration operation ID")
 	}
@@ -29,7 +33,15 @@ func (s *Store) BeginSessionMigration(ctx context.Context, retry SessionMigratio
 		TargetReplyID: retry.TargetReplyID,
 		RetiredAt:     retry.CreatedAt,
 		Reason:        SessionRedirectMove,
-	}, &retry)
+	}, func(tx *sql.Tx) error {
+		if err := retry.insert(ctx, tx); err != nil {
+			return err
+		}
+		if releaseClaims {
+			return retry.swapSourceMail(ctx, tx, retry.ClaimedMail, nil)
+		}
+		return nil
+	})
 }
 
 func (r SessionMigrationRetry) insert(ctx context.Context, tx *sql.Tx) error {
