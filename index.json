@@ -719,6 +719,9 @@
     "261215-feat-claude-worker-midturn-steer-and-held-badges": {
       "registered_at": "2026-12-15T05:45:44Z"
     },
+    "261215-feat-compaction-balanced-sequential-folding": {
+      "registered_at": "2026-12-15T11:30:02Z"
+    },
     "261215-feat-compaction-summary-default-tier-small": {
       "registered_at": "2026-12-15T10:31:41Z",
       "lease": {
