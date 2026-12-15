@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 )
+
+var errLocalGCReparse = errors.New("local GC reparse point")
 
 // LocalSessionAge is one local scope from a bounded maintenance page.
 // Use the newest row for eligibility and recheck it in the delete transaction.
@@ -33,7 +34,7 @@ func sampleLocalSessionIdentity(projectDir string) *localSessionIdentity {
 	}
 	id := &localSessionIdentity{paths: [3]string{filepath.Dir(dir), dir, filepath.Join(dir, DBName)}}
 	for i, p := range id.paths {
-		info, err := os.Lstat(p)
+		info, err := localGCStat(p)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
@@ -41,25 +42,6 @@ func sampleLocalSessionIdentity(projectDir string) *localSessionIdentity {
 			return nil
 		}
 		id.files[i] = info
-		if runtime.GOOS == "windows" {
-			// File.Stat eagerly captures Windows file IDs; Lstat loads them
-			// lazily. Never open/close another DB descriptor on POSIX: closing
-			// any descriptor can release SQLite's process-owned fcntl locks.
-			f, err := os.Open(p)
-			if err != nil {
-				return nil
-			}
-			pinned, statErr := f.Stat()
-			closeErr := f.Close()
-			after, lstatErr := os.Lstat(p)
-			if statErr != nil || closeErr != nil || lstatErr != nil || after.Mode()&os.ModeSymlink != 0 {
-				return nil
-			}
-			if (i < 2 && !pinned.IsDir()) || (i == 2 && !pinned.Mode().IsRegular()) {
-				return nil
-			}
-			id.files[i] = pinned
-		}
 	}
 	return id
 }
@@ -294,10 +276,10 @@ func (r *DoStateStores) localMaintenanceStore(ctx context.Context, projectDir st
 	// Inspect the root, project and database; higher platform temp ancestors
 	// may legitimately be symlinks.
 	for _, p := range []string{filepath.Dir(dir), dir, filepath.Join(dir, DBName)} {
-		info, err := os.Lstat(p)
+		info, err := localGCStat(p)
 		if err != nil {
 			releaseReservation()
-			if errors.Is(err, os.ErrNotExist) {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errLocalGCReparse) {
 				return nil, nil, nil
 			}
 			return nil, nil, err
