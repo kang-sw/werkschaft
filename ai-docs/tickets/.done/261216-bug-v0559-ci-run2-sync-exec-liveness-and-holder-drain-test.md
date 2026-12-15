@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 13bd7f92fc52f9f1
 sage-review-completeness-reviewed: 13bd7f92fc52f9f1
+completed: 2026-12-16
 ---
 
 # Fix synchronous hosted exec liveness publication race and legacy holder drain test sync
@@ -106,3 +107,18 @@ sage-review-completeness-reviewed: 13bd7f92fc52f9f1
    - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`.
    - Verify backport cleanliness against `release/0.55.9` (`82446df5730f`) via `git merge-tree --write-tree -Xno-renames --merge-base=<base> 82446df5730f HEAD` with `<base>` set to the pre-implementation commit (or report the exact cherry-pick command if a dry run is unavailable).
    - Obtain one clean independent `code-review-lite` pass on the complete diff before closing the ticket and reporting `done` + `next: merge`.
+
+### Result (d26eb55449) - 2026-12-16
+
+- The new regression tests in `e1b606e00c` reproduced the stale observer before the fix. With the synchronous save blocked, one completed job still counted as one. Both overlap cases counted two jobs while one async notice awaited admission.
+- `e457bc8e94` refreshes the observer before a successful, terminal, non-notifying synchronous return (`internal/execjob/hosted_launch.go:34–41`). The exit path still owns persistence and lock tracking. A per-job flag keeps an owed first notice counted by owner and origin until admission returns. Release uses the ordinary exit wake or a later notice wake when publication delays admission. Startup and shutdown reuse their existing job passes. HUD rows remain terminal and retries acquire no new hold.
+- T0 holds in both directions. The flag lives on `hostedJob` (`hosted.go:236–239`). Both builds load and save the same `HostedJobRow` shape (`hosted.go:327–345,1207–1222`). Reopening requires no migration. Runner serialization and the no-fallback-mail rule remain unchanged.
+- `5526dd0229` adds in-memory mail progress, a failure-only sanitized settlement summary, and waits for both legacy services to close. `d26eb55449` also covers conversion, deferred admission, user stops and shutdown during ID publication.
+
+Verification on macOS passed with zero compiler or test warnings.
+
+- Formatting and whitespace checks, native and Windows-targeted vet for all three package trees, and both unified wait and Windows static guards passed.
+- The focused execjob race selection passed five times (45 top-level passes, 60 subtest passes). The full `go test -race -count=1 ./internal/execjob` passed in 155.441s. Both runner settlement tests passed under the race detector.
+- The two cmd/ws-mcp race targets passed five times each with zero test skips. Each scripted run delivered one mail. The fixture logged its existing permission and native-tool advisories. No live provider was used.
+- `git merge-tree --write-tree -Xno-renames --merge-base=bd1576d591 82446df5730f d26eb55449` produced clean tree `903cbda619dc`.
+- Independent `code-review-lite` and `code-review-performance:medium` reviews of `bd1576d591..d26eb55449` were clean. No findings remain.
