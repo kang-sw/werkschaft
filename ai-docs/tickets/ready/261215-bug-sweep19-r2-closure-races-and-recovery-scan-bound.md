@@ -111,3 +111,34 @@ Repair all three Important findings and four same-subsystem minor cleanups from 
      - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`
    - Run independent pre-closure review (`code-review-lite` + `code-review-performance:medium`), record `### Result`, and close to `.done/` on `impl/develop/thud-lash-cramp`.
    - Post-repair targeted `review-handler` (`Stamp: return`, `Retry: /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@4798766c/review-paths/04f91b25-01-findings.md`) runs the declared full suite at the repaired head before closing Sweep 19.
+
+### Result (09774e3215) - 2026-12-15
+
+Implemented on `impl/develop/thud-lash-cramp` from `71ac469d91` with no intervening merges.
+
+- `bd056e1b76` and `bac873ddc4` cover S19-I2. Shutdown reads the committed release under the same conversation lock held across removal. The loop consumes the closure once across ordinary, queued and shutdown handling. Tests cover an idle lead blocked past admission, shutdown before notification, durable restart with the checkout still present, and no second batch after three failed writes.
+- `c9a3b89191` and `bac873ddc4` cover S19-I6. Each operation records the fenced incarnation and prior ownership. Rollback preserves prior fences across root, descendant, expiry, Move and failed removal. A separate lock serializes paired fence writes with genuine reopen outside `resumeMu`. Tests hold a queued deletion inside persistence until competing close reaches job shutdown, then check delayed hosted and research admission, ordinary rollback and revival.
+- `44d24e9f1f`, `f024fb6efd` and `09774e3215` cover S19-I7. Each runner admits up to two deletion scans before the conversation write lock and releases capacity before persistence. An older discard stamp can become stale when closure changes the timestamp. The blocking fake counted five distinct native IDs once each, with peak overlap two and independent closure of a sixth child without a native ID.
+- All four minor cleanups landed in `c9a3b89191` and `09774e3215`. The recovery test copies state before asserting, the final compaction checks use passive resident lookups, and comments clarify missing-tool recovery and the rollback exception. Coordination remains in memory under the T0 decision.
+
+#### Verification
+
+Go checks ran from `agents-plugin-tool/` with `WS_MCP_NAMESPACE` unset. Passing commands reported zero warnings.
+
+- `gofmt -l` on all 16 changed Go files and `git diff --check 71ac469d91..09774e3215` were clean. All files met their caps, including `runner_operations.go` at 38,896 bytes and `runner_conv.go` at 44,233 bytes. No baseline rows changed.
+- `go vet ./internal/wsagent`, `go vet ./...`, `GOOS=windows go vet ./...` and `go test -count=1 -v -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil` passed.
+- Focused `go test -count=1 -run '<selector>' ./internal/wsagent` passed for `^(TestDeleteIdleWorktree.*|TestWaitForWorktreeCloseCompletionTimeout)$`, `^Test(ExecClose|ExecStop|ExpiryCascade|DeleteIdleWorktree|ParkRace.*Delete|WebResearch|SessionMigration|Revive)` and `^Test(DeleteIdleWorktree|NativeDiscardLifecycle)`.
+- `go test -race -count=3 -run '<selector>' ./internal/wsagent` passed for `^TestDeleteIdleWorktree(Shutdown|Competing|Fence)` and `^Test(DeleteIdleWorktree.*Discard|ClaudeMCPInitTwoTurnsWithBackgroundTasks|ParkRaceSiblingCompactOwnedChild)$`. The lead fixture uses a real temporary Git repository because the resolver rejected an empty Git directory during setup.
+- `GOMAXPROCS=2 go test -race -count=5 -run '^Test(DeleteIdleWorktree(Shutdown.*|CompetingClose|FenceRollbackAndRevival|BoundedDiscard)|ClaudeMCPInitTwoTurnsWithBackgroundTasks|ParkRaceSiblingCompactOwnedChild)$' ./internal/wsagent` passed.
+
+**The full-package race suite failed on all three runs.** `go test -race -count=1 -timeout 40m ./internal/wsagent/... ./internal/wstestutil/...` exited 1 on three runs at `09774e3215`. Each passed `wstestutil` and failed `wsagent`. No DATA RACE report appeared. Each failure log contained 33 compaction fixture warning lines (99 total).
+
+1. `exec_counting-flounder-sprinkler` had Git child SIGSEGVs in `TestRestartKeepsReleasedChildClosedAfterAdminDirRemoved` and `TestClaudeLeadPromptCarriesTheWorkflowManual`. `TestAgyDefaultLeadPromptsAndBypassToggle` saw a pending replayed approval at `agy_bypass_test.go:178`.
+2. The exact rerun `exec_provable-unshaven-void` panicked in `TestUnparkPostPublicationFanOutDirectBindsSessionlessChild`. A second unpark from Send closed the fixture channel again at `account_slot_regression_test.go:1680`.
+3. With `GOMAXPROCS=2`, `exec_tribesman-retorted-plug` failed only in `TestAgyNativeRowsWaitForWatchdogContinue` on a Git child SIGSEGV during project resolution.
+
+All five tests passed `go test -race -count=2 -run '<selector>' ./internal/wsagent` in isolation with selectors `^Test(RestartKeepsReleasedChildClosedAfterAdminDirRemoved|ClaudeLeadPromptCarriesTheWorkflowManual|AgyDefaultLeadPromptsAndBypassToggle)$`, `^TestUnparkPostPublicationFanOutDirectBindsSessionlessChild$` and `^TestAgyNativeRowsWaitForWatchdogContinue$`. The Git failures match the macOS Go 1.26.2 race-build symptom in `ai-docs/manuals/testing.md:402-421`. Home Main accepted the isolated and stress evidence, directed no further worker retries and retained the declared full suite for the post-repair targeted review. The unrelated fixtures were left unchanged.
+
+#### Independent review
+
+Both read-only reviewers covered `71ac469d91..09774e3215` and reported zero Critical, Important or Minor findings. The `code-review-lite` report is `d257768a-01-findings.md` and the `code-review-performance:medium` report is `18bf1322-01-findings.md` in the original findings directory. Home Main owns the post-repair `review-handler` run and merge decision.
