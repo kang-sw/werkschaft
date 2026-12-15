@@ -238,11 +238,7 @@ function createHarness(opts = {}) {
     el.ownerDocument = doc;
     el._getContextCalls = 0;
     el._rectReads = 0;
-    el.transferControlToOffscreen = () => {
-      if (el._transferred) throw new Error("InvalidStateError");
-      el._transferred = true;
-      return { offscreen: true };
-    };
+    Object.setPrototypeOf(el, win.HTMLCanvasElement.prototype);
     const getContext = el.getContext;
     el.getContext = id => {
       if (el._transferred) throw new Error("InvalidStateError: transferred canvas");
@@ -304,6 +300,13 @@ function createHarness(opts = {}) {
   const phaseQueue = [];
   if (opts.worker) {
     win.OffscreenCanvas = class {};
+    win.HTMLCanvasElement = class {
+      transferControlToOffscreen() {
+        if (this._transferred || this._ctx) throw new Error("InvalidStateError");
+        this._transferred = true;
+        return new win.OffscreenCanvas();
+      }
+    };
     win.Blob = class { constructor(parts, o) { this.parts = parts; this.type = o && o.type; } };
     win.URL = { createObjectURL: () => "blob:fake/conv-motion", revokeObjectURL() {} };
     win.Worker = class {
@@ -313,12 +316,23 @@ function createHarness(opts = {}) {
       emit(data) { if (this.onmessage) this.onmessage({ data }); }
       fail(message) { if (this.onerror) this.onerror({ message, preventDefault() {} }); }
     };
-    win.wsReadPhase = fn => { phaseQueue.push(fn); };
-    win.wsWritePhase = fn => { phaseQueue.push(fn); };
+    function schedule(phase, fn, { owner, key }) {
+      const job = { phase, fn, owner, key };
+      phaseQueue.push(job);
+      return {
+        queued: true,
+        cancel() {
+          const index = phaseQueue.indexOf(job);
+          if (index >= 0) phaseQueue.splice(index, 1);
+        }
+      };
+    }
+    win.wsReadPhase = (fn, job) => schedule("read", fn, job);
+    win.wsWritePhase = (fn, job) => schedule("write", fn, job);
   }
   function flushPhases() {
     let ran = 0;
-    while (phaseQueue.length) { phaseQueue.shift()(); ran++; }
+    while (phaseQueue.length) { phaseQueue.shift().fn(); ran++; }
     return ran;
   }
 
@@ -390,6 +404,10 @@ function createHarness(opts = {}) {
     console
   };
   win.window = win;
+  if (opts.worker) {
+    win.document = doc;
+    vm.runInNewContext(fs.readFileSync(path.join(assetsDir, "../../wswhiteboard/assets/activity-lease.js"), "utf8"), sandbox);
+  }
   // hold-confirm.js installs frame-lifetime window/document listeners at load
   // (never torn down); load it first and baseline them so engine listener
   // accounting below measures only what the motion engine adds and removes.
@@ -472,7 +490,6 @@ function createHarness(opts = {}) {
     setExtraMotion: setExtraMotionMock,
     setLiveDOM,
     entriesEl,
-    convMotionSync: sandbox.convMotionSync,
     // Historical completed-turn footer: lives in #r-entries, never in #r-convlive.
     addHistoricalTurn(top = 14) {
       const sum = makeFakeElement("summary", { classes: ["conv-row", "d-turn-sum"], attrs: { "data-conv-turn": "1" } });
@@ -1241,6 +1258,260 @@ test("worker mode: a runtime worker error continues locally on a fresh canvas", 
   assert.equal(h.engine.getState().canvasHidden, false);
   h.stepRaf(3, 34);
   assert.equal(h.engine.getState().rafActive || h.timers.size > 0, true);
+});
+
+// Keep delivery independent of the scheduler so even a loop reply can be late.
+function workerProbe(t) {
+  const h = createHarness({ worker: true, manualTimers: true });
+  t.after(() => h.WsConvMotion.unmount());
+  assert.equal(h.engine.getState().engine, "worker");
+  const w = h.workers[0];
+  const reply = msg => w.emit({ gen: 1, msg });
+  return {
+    h, reply,
+    loop: active => reply({ type: "loop", active, rate: active ? "slow" : "idle" }),
+    messages: type => workerMessages(w).map(m => m.msg).filter(m => m.type === type),
+    owner: () => h.win.wsActivityLease.snapshot().owners["conv-motion"]
+  };
+}
+
+function pendingGeometry(h, phase) {
+  assert.equal(h.phaseQueue.length, 1);
+  const job = h.phaseQueue[0];
+  assert.equal(job.phase, phase);
+  assert.equal(job.owner, "conv-motion");
+  assert.equal(job.key, phase === "read" ? "geometry" : "geometry-post");
+  return job;
+}
+
+test("worker lease tracks the loop across suspend, resume, idle and unmount", t => {
+  const { h, loop, messages, owner } = workerProbe(t);
+  const lease = h.win.wsActivityLease;
+  assert.equal(owner().leases, 1);
+  assert.equal(owner().raf, 0);
+  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  loop(true);
+  h.flushPhases();
+  assert.equal(owner().raf, 1);
+  assert.equal(h.observedCount(), 1);
+
+  // Suspend just the lease. A visibilitychange would also call setHidden.
+  lease.setDocumentActive(false);
+  assert.equal(owner().activeLeases, 0);
+  assert.equal(owner().raf, 0, "release the frame source before the worker acknowledges");
+  assert.equal(h.observedCount(), 0);
+  assert.equal(h.canvas.hidden, true);
+  assert.equal(messages("visibility").at(-1).visible, false);
+  loop(true);
+  assert.equal(owner().raf, 0);
+  assert.equal(h.phaseQueue.length, 0);
+  assert.equal(h.canvas.hidden, true);
+
+  lease.setDocumentActive(true);
+  assert.equal(owner().activeLeases, 1);
+  assert.equal(owner().raf, 0);
+  assert.equal(messages("visibility").at(-1).visible, true);
+  loop(true);
+  assert.equal(owner().raf, 1);
+  assert.equal(h.canvas.hidden, false);
+  h.flushPhases();
+  h.setLiveDOM({ phase: "idle" });
+  loop(false);
+  assert.equal(owner().raf, 0);
+  assert.equal(h.observedCount(), 0);
+  assert.equal(h.phaseQueue.length, 0);
+  h.WsConvMotion.unmount();
+  assert.equal(owner(), undefined);
+});
+
+for (const boundary of ["suspend", "destroy"]) {
+  for (const phase of ["read", "write"]) {
+    test(`worker geometry cancels on ${boundary} before ${phase}`, t => {
+      const { h, loop, messages, owner } = workerProbe(t);
+      const lease = h.win.wsActivityLease;
+      h.setLiveDOM({ phase: "thinking", hasActivity: true });
+      pendingGeometry(h, "read");
+      assert.equal(h.canvas._rectReads, 0);
+      // Leave the first loop report in transit in the pre-read case.
+      if (phase === "write") {
+        loop(true);
+        h.phaseQueue.shift().fn();
+        assert.equal(h.canvas._rectReads, 1);
+      }
+      const stale = pendingGeometry(h, phase);
+      const reads = h.canvas._rectReads;
+      if (boundary === "destroy") h.WsConvMotion.unmount();
+      else lease.setDocumentActive(false);
+      assert.equal(h.phaseQueue.length, 0, "the scheduler ticket was cancelled");
+      loop(true);
+      assert.equal(h.flushPhases(), 0);
+      assert.equal(h.canvas._rectReads, reads);
+      assert.equal(messages("geometry").length, 0);
+      assert.equal(messages("size").length, 0);
+
+      if (boundary === "destroy") {
+        stale.fn();
+        assert.equal(h.canvas._rectReads, reads);
+        assert.equal(h.phaseQueue.length, 0);
+        assert.equal(messages("geometry").length, 0);
+        assert.equal(owner(), undefined);
+        return;
+      }
+
+      assert.equal(owner().raf, 0);
+      h.canvas._rect.width = 430;
+      h.convlive.querySelector(".spin")._rect.top = 60;
+      lease.setDocumentActive(true);
+      const fresh = pendingGeometry(h, "read");
+      stale.fn(); // Simulate a callback already captured by a draining batch.
+      assert.equal(pendingGeometry(h, "read"), fresh);
+      assert.equal(h.canvas._rectReads, reads);
+      assert.equal(messages("geometry").length, 0);
+      loop(true);
+      h.flushPhases();
+      assert.equal(h.canvas._rectReads, reads + 1);
+      assert.deepEqual(messages("geometry").map(g => g.anchorY), [69]);
+      assert.deepEqual(messages("size").map(s => s.width), [430]);
+    });
+  }
+}
+
+test("worker geometry discards a pending write when a scroll dirties the measurement", t => {
+  const { h, loop, messages } = workerProbe(t);
+  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  loop(true);
+  pendingGeometry(h, "read");
+  h.phaseQueue.shift().fn();
+  const stale = pendingGeometry(h, "write");
+  h.convlive.querySelector(".spin")._rect.top = 90;
+  h.convo.dispatchEvent({ type: "scroll" });
+  pendingGeometry(h, "read");
+  stale.fn();
+  assert.equal(messages("geometry").length, 0);
+  assert.equal(messages("size").length, 0);
+  assert.equal(h.canvas._rectReads, 1);
+  h.flushPhases();
+  assert.equal(h.canvas._rectReads, 2);
+  assert.deepEqual(messages("geometry").map(g => g.anchorY), [99]);
+});
+
+test("worker burst bounds reads and payloads while preserving keyed handoffs and ignoring late replies", t => {
+  const { h, messages, reply } = workerProbe(t);
+  const reads = [];
+  let connectedChecks = 0;
+  function track(el, label) {
+    const rect = el.getBoundingClientRect;
+    el.getBoundingClientRect = () => { reads.push(label); return rect(); };
+    const connected = Object.getOwnPropertyDescriptor(el, "isConnected").get;
+    Object.defineProperty(el, "isConnected", { get() { connectedChecks++; return connected(); } });
+    return el;
+  }
+  function tool(i, label = "call-" + i) {
+    const row = track(makeFakeElement("summary", { classes: ["au-row"], attrs: { "data-call": String(i) } }), "row-" + i);
+    row.appendChild(track(makeFakeElement("span", { classes: ["au-tok"], textContent: label }), label));
+    return h.entriesEl.appendChild(row);
+  }
+
+  // Cross the history pruning threshold with the oldest key still mounted.
+  const rows = Array.from({ length: 640 }, (_, i) => tool(i));
+  h.engine.syncEntries(rows, true);
+  assert.ok(connectedChecks <= rows.length * 8, "history pruning must not scan all mounted rows per insert");
+  const groupNames = Array.from({ length: 10 }, (_, i) => "group-" + i);
+  const groups = groupNames.map(name => h.entriesEl.appendChild(track(makeFakeElement("li"), name)));
+  for (const group of groups) assert.equal(h.engine.spawnFX(group, { count: 2 }), true);
+  const arrivals = messages("arrival"), flocks = messages("spawnFx");
+  assert.equal(arrivals.length, rows.length);
+  assert.equal(flocks.length, groups.length);
+  const byId = m => m.id;
+  const entryIds = arrivals.slice(-12).map(byId);
+  const flockIds = flocks.slice(-6).map(byId);
+  const labels = rows.slice(-12).map(row => row.firstChild.textContent);
+  const groupReads = groupNames.slice(-6);
+
+  function checkPass(count) {
+    assert.deepEqual(reads, [], "no eager layout");
+    pendingGeometry(h, "read");
+    h.phaseQueue.shift().fn();
+    assert.deepEqual(reads, [...labels, ...groupReads], "only the newest 12 badges and 6 groups are measured");
+    assert.equal(messages("geometry").length, count, "no payload before the write");
+    pendingGeometry(h, "write");
+    h.flushPhases();
+    assert.equal(messages("geometry").length, count + 1);
+    const g = messages("geometry").at(-1);
+    assert.deepEqual(Array.from(g.entries, byId), entryIds);
+    assert.deepEqual(Array.from(g.entries, e => e.label), labels);
+    assert.deepEqual(Array.from(g.spawnFx, byId), flockIds);
+    assert.equal(reads.length, 18, "writes never measure again");
+    reads.length = 0;
+  }
+
+  // No loop, retirement or completion reply until after the first bounded pass.
+  checkPass(0);
+  h.entriesEl.removeChild(rows.at(-1));
+  const replacement = tool(rows.length - 1, "replacement");
+  h.engine.syncEntries([tool(0, "history"), replacement, replacement], true);
+  assert.equal(messages("arrival").length, rows.length, "neither history nor an in-flight handoff replays");
+  labels[labels.length - 1] = "replacement";
+  for (const { id } of arrivals.slice(0, -12)) reply({ type: "entryRetired", id });
+  for (const { id } of flocks.slice(0, -6)) reply({ type: "spawnFxDone", id });
+  checkPass(1);
+
+  const id = entryIds.at(-1);
+  reply({ type: "entryLanded", id });
+  assert.equal(replacement.firstChild.classList.contains("d-motion-tok-flash"), true);
+  assert.equal(rows.at(-1).firstChild.classList.contains("d-motion-tok-flash"), false);
+  reply({ type: "entryRetired", id });
+  assert.equal(replacement.firstChild.classList.contains("d-motion-tok-flash"), false);
+});
+
+test("worker eviction clears flashes, reveal animations and both spawn pulses before retirement", t => {
+  const { h, messages, reply } = workerProbe(t);
+  const cancelled = [], started = [];
+  function animate(el, name) {
+    el.animate = () => {
+      started.push(name);
+      return { cancel() { cancelled.push(name); } };
+    };
+    return el;
+  }
+  const { tok } = h.addToolRow("first");
+  const user = animate(makeFakeElement("div", { attrs: { "data-entry": "user", "data-sumi": "user" } }), "reveal");
+  user.matches = sel => sel.includes(".msg.user");
+  h.engine.syncEntries([h.entriesEl.appendChild(user)], true);
+  const badge = animate(makeFakeElement("span"), "badge");
+  const lookup = h.doc.getElementById;
+  h.doc.getElementById = id => id === "sbadge" ? badge : lookup(id);
+  const group = animate(makeFakeElement("li"), "group");
+  assert.equal(h.engine.spawnFX(h.entriesEl.appendChild(group), { count: 1 }), true);
+  h.flushPhases();
+  const [first, second] = messages("arrival");
+  const [flock] = messages("spawnFx");
+  reply({ type: "entryLanded", id: first.id });
+  reply({ type: "spawnFxPlanned", id: flock.id, firstDur: 0.2 });
+  const flashing = () => tok.classList.contains("d-motion-tok-flash");
+  assert.equal(flashing(), true);
+  assert.deepEqual(started, ["reveal", "group", "badge"]);
+
+  for (let i = 0; i < 10; i++) h.addToolRow("extra-" + i);
+  for (let i = 0; i < 5; i++) assert.equal(h.engine.spawnFX(null), true);
+  assert.equal(flashing(), true);
+  assert.deepEqual(cancelled, []);
+  h.addToolRow("evict-flash");
+  assert.equal(flashing(), false);
+  assert.deepEqual(cancelled, [], "the second row still owns its reveal");
+  h.addToolRow("evict-reveal");
+  assert.deepEqual(cancelled, ["reveal"]);
+  assert.equal(h.engine.spawnFX(null), true);
+  assert.deepEqual(cancelled.slice().sort(), ["badge", "group", "reveal"]);
+  assert.equal(h.engine.getState().spawnAnims, 0);
+
+  reply({ type: "entryLanded", id: first.id });
+  reply({ type: "entryRetired", id: second.id });
+  reply({ type: "spawnFxPlanned", id: flock.id, firstDur: 0.2 });
+  reply({ type: "spawnFxDone", id: flock.id });
+  assert.equal(flashing(), false);
+  assert.equal(started.length, 3, "an evicted flock cannot restart its pulse");
+  assert.equal(cancelled.length, 3, "late replies cannot cancel twice");
 });
 
 test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays static/hidden, syncSpawns decorates, and lifecycle methods are safe", () => {
