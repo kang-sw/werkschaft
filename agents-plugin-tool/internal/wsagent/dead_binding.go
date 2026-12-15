@@ -89,6 +89,12 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 }
 
 func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAttempts int) error {
+	return c.closeDeadBindingWithDiscardRelease(refusal, persistAttempts, func() {})
+}
+
+// releaseDiscard is loop-owned and idempotent; release before any record write.
+func (c *conv) closeDeadBindingWithDiscardRelease(refusal *admissionRefusal, persistAttempts int, releaseDiscard func()) error {
+	defer releaseDiscard()
 	c.wmu.Lock()
 	rec := c.record()
 	now := c.r.opts.Now()
@@ -112,6 +118,7 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 		if directEvents == nil {
 			c.r.discardChildNativeSession(&rec, now)
 		}
+		releaseDiscard()
 		// Retry only the prepared record write. Stamping the closure and
 		// discarding the native session must happen once.
 		for attempt := 1; ; attempt++ {
@@ -143,7 +150,7 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 	persisted := !held && rec.HolderID == ""
 	switch {
 	case held:
-		rec, persisted = c.stopDeadHolder(proc, hp, rec)
+		rec, persisted = c.stopDeadHolderWithDiscardRelease(proc, hp, rec, releaseDiscard)
 	case rec.HolderID != "":
 		// A holder the record names with no attached stream: end it through
 		// the manager, then persist the closure. One that cannot be ended
@@ -151,8 +158,10 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 		rec = c.stopUnattachedDeadHolder(rec)
 		if rec.HolderID == "" {
 			c.r.discardChildNativeSession(&rec, c.r.opts.Now())
+			releaseDiscard()
 			c.setStatus(func() { c.rec.NativeDiscardedAt = rec.NativeDiscardedAt })
 		}
+		releaseDiscard()
 		if err := c.r.persistAgentRecord(c.dir, rec); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: close dead binding: %v\n", rec.ReplyID, err)
 		} else {
@@ -163,6 +172,7 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 		// closes its conversation. Let its event producer finish normally.
 		// Start the drain after publishing closed state below.
 	}
+	releaseDiscard()
 	c.r.rememberDeadBinding(rec, c.canonRoot, c.canonCwd, refusal, rec.HolderID != "" || (!held && events != nil))
 	if persisted && rec.HolderID != "" {
 		c.r.markDeadClosurePersisted(rec.ReplyID)
@@ -220,14 +230,20 @@ func (c *conv) persistHolderlessClosure(rec Record) error {
 // is kept. Either way the closure is then persisted. It returns the record
 // as written and whether the write succeeded.
 func (c *conv) stopDeadHolder(proc Process, hp holderProcess, rec Record) (Record, bool) {
+	return c.stopDeadHolderWithDiscardRelease(proc, hp, rec, func() {})
+}
+
+func (c *conv) stopDeadHolderWithDiscardRelease(proc Process, hp holderProcess, rec Record, releaseDiscard func()) (Record, bool) {
 	_ = proc.Close()
 	if err := hp.StopError(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: end released holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 	} else {
 		rec = c.forgetDeadHolder(rec)
 		c.r.discardChildNativeSession(&rec, c.r.opts.Now())
+		releaseDiscard()
 		c.setStatus(func() { c.rec.NativeDiscardedAt = rec.NativeDiscardedAt })
 	}
+	releaseDiscard()
 	if err := c.r.persistAgentRecord(c.dir, rec); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: close dead binding: %v\n", rec.ReplyID, err)
 		return rec, false
