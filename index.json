@@ -518,6 +518,9 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
+    "261216-bug-v0559-ci-run1-dashboard-fixtures-and-windows-tests": {
+      "registered_at": "2026-12-15T15:47:39Z"
+    },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
       "registered_at": "2026-12-15T15:37:04Z"
     },
