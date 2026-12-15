@@ -521,7 +521,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T22:13:28Z",
         "impl": {
           "branch": "impl/develop/salsa-viral-maker"
@@ -577,19 +577,6 @@
         "touched_at": "2026-12-14T22:00:29Z",
         "impl": {
           "branch": "impl/develop/dial-clone-acorn"
-        }
-      }
-    },
-    "261215-fix-lock-monitor-unacquired-timing-and-test-wake-isolation": {
-      "registered_at": "2026-12-14T22:05:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T22:26:18Z",
-        "impl": {
-          "branch": "impl/develop/dust-basis-stir"
         }
       }
     },
