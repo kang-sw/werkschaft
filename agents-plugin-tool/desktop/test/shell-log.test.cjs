@@ -107,13 +107,16 @@ test('file and stderr retain diagnostic JSON and prose alongside masked secrets'
   t.after(() => log.close());
   const prose = 'exit code: 1; state: failed; basic check failed; digest mismatch? #123';
   log(prose);
+  log('failed', ...['sk-', 'ghp_', 'AIza'].map(prefix => prefix + 'z'.repeat(36)));
   log({ event: 'failed', exitCode: 1, reason: 'digest mismatch', token: 'privateValue' });
   log.close();
   for (const output of [fs.readFileSync(log.path, 'utf8'), stderr.lines.join('')]) {
     assert.doesNotMatch(output, /privateValue/);
     const lines = output.trimEnd().split('\n');
     assert.ok(lines[0].endsWith(prose));
-    assert.deepEqual(JSON.parse(lines[1].slice(lines[1].indexOf('{'))), {
+    assert.ok(lines[1].endsWith('failed [redacted] [redacted] [redacted]'));
+    assert.doesNotMatch(output, /z{36}/);
+    assert.deepEqual(JSON.parse(lines[2].slice(lines[2].indexOf('{'))), {
       event: 'failed', exitCode: 1, reason: 'digest mismatch', token: '[REDACTED]',
     });
   }

@@ -4,9 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const { LOCAL_CHANNELS, isConnectUrl } = require('../electron/local-pages.cjs');
-const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = require('./e1-fakes.cjs');
+const { FakeWebContents, senderEvent } = require('./e1-fakes.cjs');
 const { MENU } = require('../electron/tray-menu.cjs');
 const Module = require('node:module');
 const path = require('node:path');
@@ -14,7 +13,7 @@ const policy = require('../electron/main-policy.cjs');
 const nav = require('../electron/navigation.cjs');
 const devToolsShortcut = require('../electron/devtools-shortcut.cjs');
 
-const PIN = 'http://127.0.0.1:39417';
+const { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles } = require('./main-harness.cjs');
 const FILE_BASE = 'file:///opt/werkschaft/ui';
 
 test('web preferences isolate every shell page', () => {
@@ -353,138 +352,6 @@ test('main.cjs: a second instance quits at once and creates nothing', () => {
   for (const name of ['before-quit', 'will-quit', 'activate', 'window-all-closed']) assert.ok(events.includes(name), name);
 });
 
-async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
-  nativeBridges = false, clock = new FakeClock() } = {}) {
-  const { EventEmitter } = require('node:events');
-  const { installNativeBridges } = require('../electron/native-bridges.cjs');
-  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
-  const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
-  const source = fs.readFileSync(file, 'utf8');
-  const windows = [], exits = [], logs = [], startup = [];
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-main-'));
-  ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const mainProcess = Object.assign(new EventEmitter(), {
-    platform, resourcesPath: path.join(root, 'resources'), stderr: { write() {} },
-    versions: { electron: '41.0.1', chrome: '146.0.0' },
-  });
-  const appPaths = new Map();
-  let started, exitOptions, cardOptions, appMenu, bridgeOptions;
-  const loadCalls = [], restoreReasons = [];
-  powerMonitor = powerMonitor || new EventEmitter();
-  const hooks = {};
-  const app = new EventEmitter();
-  Object.assign(app, { setName() {}, requestSingleInstanceLock: () => true,
-    setPath(key, value) { appPaths.set(key, value); }, getPath: key => appPaths.get(key),
-    whenReady() {
-      startup.push('ready');
-      return { then(fn) { started = Promise.resolve().then(fn); return started; } };
-    },
-    isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
-  class Window extends FakeWindow {
-    constructor(options) {
-      const contents = new FakeWebContents(); super(contents); windows.push(this);
-      this.options = options;
-      this.loaded = [];
-      this.reloads = [];
-      contents.id = windows.length;
-      contents.mainFrame.origin = PIN;
-      contents.reloadIgnoringCache = () => this.reloads.push('force');
-      contents.reload = () => this.reloads.push('normal');
-      contents.setZoomFactor = value => { this.zoom = value; };
-      contents.getZoomFactor = () => this.zoom || 1;
-      contents.loadURL = async url => { this.loaded.push(url); contents.navigate(url); };
-      contents.setWindowOpenHandler = handler => { this.openHandler = handler; };
-    }
-    loadURL(url) { return this.webContents.loadURL(url); }
-    isFullScreen() { return false; }
-    hide() { this.calls.push(['hide']); }
-  }
-  class Runtime extends EventEmitter {
-    pin = { url: PIN + '/', origin: PIN };
-    pinned() { return this.pin; }
-    async connect() { return this.pin; }
-    async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
-    startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
-  }
-  class Tray {
-    constructor() { if (!trayPresent) throw new Error('no tray host'); }
-    setToolTip() {} setContextMenu() {} on() {} destroy() {}
-  }
-  const ipcMain = new FakeIpcMain();
-  const views = [];
-  class View {
-    constructor(options) {
-      this.options = options;
-      this.webContents = new FakeWebContents();
-      this.webContents.loadFile = () => {};
-      views.push(this);
-    }
-    setBounds(bounds) { this.bounds = bounds; }
-  }
-  const electron = { app, powerMonitor, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
-    crashReporter: { start(options) {
-      startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
-    } },
-    Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
-    nativeImage: { createEmpty: () => ({}) },
-    session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
-  const identity = requireFromMain('./identity.cjs');
-  const stubs = {
-    electron,
-    './speech-loader.cjs': {
-      loadSpeech(options) { loadCalls.push(['speech', options]); return speech; },
-      loadAudioDuck(options) { loadCalls.push(['audioDuck', options]); return audioDuck; },
-    },
-    './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths(root) },
-    './runtime-manager.cjs': { RuntimeManager: Runtime },
-    './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
-    './close.cjs': { createExitController: options => { exitOptions = options; return {}; } },
-    './browser-cards.cjs': { BrowserCards: class {
-      constructor(options) { cardOptions = options; }
-      setZoom(value) { this.zoom = value; }
-      focusedContents() { return this.focused || null; }
-      closeAll() {}
-    } },
-    './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
-  };
-  if (nativeBridges) stubs['./native-bridges.cjs'] = {
-    installNativeBridges(options) {
-      bridgeOptions = options;
-      const api = installNativeBridges(options);
-      const restore = api.audioDuckRestore;
-      api.audioDuckRestore = reason => { restoreReasons.push(reason); return restore(reason); };
-      return api;
-    },
-  };
-  const core = new Set([
-    './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
-    './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
-    './speech-loader.cjs', './window-chrome.cjs',
-  ]);
-  require('node:vm').runInNewContext(source + `
-Object.assign(hooks, {
-  state, menuAction, recover, waitForConnection, finalize,
-  runtime: () => runtime, pages: () => localPages, setConnect: fn => { connect = fn; },
-});`, {
-    hooks,
-    require(name) {
-      if (Object.hasOwn(stubs, name)) return stubs[name];
-      if (name.startsWith('node:') || core.has(name)) return requireFromMain(name);
-      throw Object.assign(new Error(`Missing ${name}`), { code: 'MODULE_NOT_FOUND' });
-    },
-    __dirname: path.dirname(file), process: mainProcess, Date: class extends Date { static now() { return clock.now(); } },
-    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
-  }, { filename: file });
-  ctx.after(() => hooks.finalize());
-  await started;
-  await hooks.waitForConnection();
-  assert.deepEqual(exits, [], logs.join('\n'));
-  assert.equal(windows.length, 1);
-  return { windows, Window, exits, logs, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
-    bridgeOptions, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
-    runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
-}
-
 test('native main window hosts pages, Retry reloads, recovery preserves drafts, and no-tray close stays reachable', async (ctx) => {
   const { DASHBOARD } = require('../electron/ipc-channels.cjs');
   for (const platform of ['linux', 'win32', 'darwin']) for (const trayPresent of [false, true]) {
@@ -755,27 +622,8 @@ test('capture sender shares the tracked top-frame gate without widening other br
   s.hooks.finalize();
 });
 
-const rendererLoss = { reason: 'crashed', exitCode: -9 };
-function crashWindow(window, details = rendererLoss) {
-  window.webContents.emit('render-process-gone', {}, details);
-}
-
 function incidents(logs, event) {
   return logs.filter(line => line.startsWith('{')).map(line => JSON.parse(line)).filter(row => row.event === event);
-}
-
-function sendBreadcrumb(s, seq, { event = senderEvent(s.contents), message = 'loading', fatal = false } = {}) {
-  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
-  s.ipcMain.deliver(DASHBOARD.FRONTEND_BREADCRUMBS, event, {
-    entries: [{ seq, t: s.clock.now(), kind: 'error', message, session: 'demo', tab: 'terminal' }], fatal,
-  });
-}
-
-function crashFiles(s) {
-  const logs = path.join(s.root, 'logs');
-  if (!fs.existsSync(logs)) return [];
-  return fs.readdirSync(logs).filter(file => /^crash-breadcrumbs-\d+\.json$/.test(file))
-    .map(file => JSON.parse(fs.readFileSync(path.join(logs, file), 'utf8')));
 }
 
 test('breadcrumb IPC accepts only the current pinned main frame and both matching document URLs', async ctx => {
@@ -812,9 +660,9 @@ test('breadcrumb IPC accepts only the current pinned main frame and both matchin
   reject();
   runtime.pin = pin;
   sendBreadcrumb(s, 1, { message: {}, fatal: true });
-  assert.deepEqual(crashFiles(s), []);
+  assert.deepEqual(await crashFiles(s), []);
   sendBreadcrumb(s, 1, { fatal: true, message: 'Bearer privateValue' });
-  const rows = crashFiles(s);
+  const rows = await crashFiles(s);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].event, 'fatal');
   assert.equal(rows[0].entries.length, 1);
@@ -829,12 +677,12 @@ test('only a committed replacement resets breadcrumb history and admits sequence
   s.contents.emit('did-start-navigation', { isMainFrame: true, url });
   s.contents.emit('did-navigate-in-page', {}, url, true);
   sendBreadcrumb(s, 1, { message: 'replay', fatal: true });
-  assert.deepEqual(crashFiles(s), []);
+  assert.deepEqual(await crashFiles(s), []);
   s.main.emit('unresponsive');
-  assert.deepEqual(crashFiles(s)[0].entries.map(e => e.message), ['loading']);
+  assert.deepEqual((await crashFiles(s))[0].entries.map(e => e.message), ['loading']);
   s.contents.emit('did-navigate', {}, url);
   sendBreadcrumb(s, 1, { message: 'replacement', fatal: true });
-  const fatal = crashFiles(s).find(row => row.event === 'fatal');
+  const fatal = (await crashFiles(s)).find(row => row.event === 'fatal');
   assert.deepEqual(fatal.entries.map(e => e.message), ['replacement']);
 });
 
@@ -849,14 +697,14 @@ test('only the owning view saves each incident with the shared session evidence'
   for (const owner of [contents, secondary.webContents, card]) app.emit('render-process-gone', {}, owner, rendererLoss);
   app.emit('child-process-gone', {}, { type: 'GPU', ...rendererLoss });
   main.emit('responsive');
-  assert.deepEqual(crashFiles(s), []);
+  assert.deepEqual(await crashFiles(s), []);
   secondary.emit('unresponsive');
   secondary.emit('responsive');
   crashWindow(secondary);
   s.cardOptions.onRendererIncident(card, { event: 'render-process-gone', view: 'webcard', id: card.id, ...rendererLoss });
   contents.emit('preload-error', {}, '/preload', new Error('Cookie: sid=privateValue'));
   crashWindow(main);
-  const rows = crashFiles(s);
+  const rows = await crashFiles(s);
   assert.deepEqual(rows.map(r => [r.view, r.id, r.event, r.url]).sort(), [
     ['main', contents.id, 'preload-error', PIN + '/'],
     ['main', contents.id, 'render-process-gone', PIN + '/'],
@@ -908,7 +756,7 @@ test('startup configures local Crashpad before ready and logs process boundaries
 });
 
 test('a healthy pin bypasses exhausted daemon recovery and counts only window losses in a sliding minute', async ctx => {
-  const { main, app, runtime, contents, clock, logs, root, pages, ipcMain } = await startApp(ctx);
+  const { main, app, runtime, contents, clock, logs, root, pages, ipcMain, ring } = await startApp(ctx);
   let attempts = 0;
   runtime.recover = async () => { attempts++; throw new Error('recovery budget exhausted'); };
   contents.navigate(PIN + '/s/draft');
@@ -931,6 +779,7 @@ test('a healthy pin bypasses exhausted daemon recovery and counts only window lo
   assert.ok(isConnectUrl(contents.getURL()));
   assert.deepEqual(ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(contents)), { update: null });
   contents.emit('did-finish-load');
+  await ring.whenIdle();
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.RECOVERY).at(-1), {
     kind: 'renderer-crash-loop', reason: 'oom', exitCode: 137, latestDump: 'last.dmp',
     crashDumpsPath: require('../electron/crash-diagnostics.cjs').scrubText(path.join(root, 'Crashpad')),
