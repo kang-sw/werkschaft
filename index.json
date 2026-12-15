@@ -599,7 +599,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T22:26:18Z",
         "impl": {
           "branch": "impl/develop/dust-basis-stir"
@@ -616,19 +616,6 @@
         "touched_at": "2026-12-14T22:15:37Z",
         "impl": {
           "branch": "impl/develop/gas-cleat-saved"
-        }
-      }
-    },
-    "261215-fix-path-generate-wsmeta-ttl-and-per-session-cap": {
-      "registered_at": "2026-12-14T21:49:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T22:15:14Z",
-        "impl": {
-          "branch": "impl/develop/urban-gory-plod"
         }
       }
     },
