@@ -53,6 +53,50 @@ func TestParkRaceSiblingCompact(t *testing.T) {
 	}
 }
 
+func TestParkRaceSiblingCompactOwnedChild(t *testing.T) {
+	var reparks atomic.Int32
+	var firstRehydration *conv
+	h, parent := siblingParkFixture(t, func(point string, c *conv) {
+		if point != "compactUnpark" {
+			return
+		}
+		if reparks.Add(1) != 1 {
+			t.Fatal("child repark boundary reached more than once")
+		}
+		firstRehydration = c
+		waitParkEligible(t, c)
+		if !tryParkOnLoop(t, c) {
+			t.Fatal("rehydrated child did not repark")
+		}
+	})
+	childID, proc := h.agentRunning(h.holderOf(parent.id), AgentSpawnRequest{Prompt: "child work", Tier: "small", Authority: "read-only"})
+	proc.reply("done")
+	wstestutil.Wait(t, "child turn settled", func() (bool, string) {
+		r := h.record(childID)
+		return r.LastTurn != nil && !r.TurnOpen, "child turn open"
+	})
+	h.asleep(childID)
+	child := h.runner.conv(childID)
+	waitParkEligible(t, child)
+	if !tryParkOnLoop(t, child) {
+		t.Fatal("initial child park refused")
+	}
+	out := h.runner.Compact(parent.record().WSKey, AgentAddress(childID), nil)
+	if reparks.Load() != 1 {
+		t.Fatalf("child reparks = %d, want 1", reparks.Load())
+	}
+	if out != (CompactResult{"unsupported", "native compaction lifecycle is unsupported by this harness descriptor"}) {
+		t.Fatalf("compaction result = %+v", out)
+	}
+	secondRehydration := h.runner.conv(childID)
+	if firstRehydration == nil || firstRehydration == child || secondRehydration == nil || secondRehydration == firstRehydration || secondRehydration == child {
+		t.Fatal("child did not rehydrate twice into distinct resident conversations")
+	}
+	if h.runner.conv(parent.id) != parent {
+		t.Fatal("distinct parent did not remain resident")
+	}
+}
+
 func TestParkRaceSiblingSupervisor(t *testing.T) {
 	for _, exhaust := range []bool{false, true} {
 		t.Run(map[bool]string{false: "delivered once", true: "bounded exhaustion"}[exhaust], func(t *testing.T) {
