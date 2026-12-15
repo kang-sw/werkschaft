@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ec8d239f70d24acf
 sage-review-completeness-reviewed: ec8d239f70d24acf
+completed: 2026-12-15
 ---
 # Fix Sweep 17 R2 Filtered Residency Admission, Held-Frame Release, Burst Cap, Docked Prune Rescan, and Rolling Row Recount
 
