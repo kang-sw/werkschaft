@@ -77,10 +77,17 @@ func (db *sessionDB) gcSideAbsent(ctx context.Context, key string) bool {
 }
 
 func (db *sessionDB) gcSideData(ctx context.Context, deleted []string, now, cutoff time.Time, check wsdashboard.SessionGCCheck, stores *wsdostate.DoStateStores) error {
-	// Decisions are shared across projects and mailbox history for this pass.
-	// Each external call is bounded; never repeat an external scan per key.
+	// Permissions belong only to the current local page or history group.
+	// Repeated keys must consult current policy before destructive work.
 	decisions := make(map[string]bool)
-	approve := func(keys []string) error {
+	approve := func(keys []string) (err error) {
+		clear(decisions)
+		defer func() {
+			// A later failed flush invalidates earlier grants in this invocation.
+			if err != nil {
+				clear(decisions)
+			}
+		}()
 		var batch []wsdashboard.SessionGCCandidate
 		var batchKeys []string
 		flush := func() error {

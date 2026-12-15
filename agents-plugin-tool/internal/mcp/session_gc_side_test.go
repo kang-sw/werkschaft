@@ -224,7 +224,10 @@ func TestSessionGCSideMissingVetoAncestorsAndRevalidation(t *testing.T) {
 			if (kind == "parent" || kind == "policy") && calls != 0 {
 				t.Fatal("missing ancestor sent to policy")
 			}
-			if (kind == "veto" || kind == "revalidate") && calls != 1 {
+			if kind == "veto" && calls != 2 {
+				t.Fatalf("local and history policy calls=%d", calls)
+			}
+			if kind == "revalidate" && calls != 1 {
 				t.Fatalf("policy calls=%d", calls)
 			}
 		})
@@ -506,6 +509,87 @@ func TestSessionGCLocalCallbackReplacement(t *testing.T) {
 			if err != nil || !found || value != "2" {
 				t.Fatalf("replacement pruned: %q %v %v", value, found, err)
 			}
+		})
+	}
+}
+
+func TestSessionGCSidePermissionsExpireBetweenBatches(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			db, now := sessionGCFixture(t)
+			ctx := context.Background()
+			key := "batch-000"
+			keys := map[string]bool{}
+			for i := 0; i < 65; i++ {
+				keys[fmt.Sprintf("batch-%03d", i)] = true
+			}
+			stores, store, project, _ := seedDoStatePruneFixture(t, db.dirs.cacheRoot(), now, keys, nil)
+			history := sideHistory(t, db, key, now.Add(-2*time.Hour))
+			repeated, err := stores.GetOrOpen(filepath.Join(filepath.Dir(project), "repeated"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repeated.Set(ctx, "local", key, "k", "1", nil); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := db.gcProjects.startSidePass(filepath.Dir(project), now, false); err != nil || !ok {
+				t.Fatalf("start: %v %v", ok, err)
+			}
+			db.gcProjects.project = filepath.Base(project)
+			policyErr := errors.New("policy uncertain")
+			calls, keyCalls := 0, 0
+			check := func(_ context.Context, cs []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
+				calls++
+				for _, c := range cs {
+					if !c.Missing {
+						t.Fatal("side candidate not Missing")
+					}
+					if c.ReplyID == wsmailbox.ReplyID(key) {
+						keyCalls++
+					}
+				}
+				if calls == 1 {
+					if len(cs) != 64 || keyCalls != 1 {
+						t.Fatalf("first local page: candidates=%d keyCalls=%d", len(cs), keyCalls)
+					}
+					return sessionGCApprove(ctx, cs)
+				}
+				if fail && calls == 2 {
+					return nil, policyErr
+				}
+				return map[string]bool{}, nil
+			}
+			err = db.gcSideData(ctx, nil, now, now.Add(-time.Hour), check, stores)
+			if fail && !errors.Is(err, policyErr) || !fail && err != nil {
+				t.Fatalf("cascade error: %v", err)
+			}
+			sideExists(t, history, true)
+			for _, pair := range []struct {
+				store *wsdostate.Store
+				key   string
+				want  bool
+			}{{store, key, false}, {store, "batch-064", true}, {repeated, key, true}} {
+				_, _, found, err := pair.store.Get(ctx, "local", pair.key, "k")
+				if err != nil || found != pair.want {
+					t.Fatalf("%s: found=%v want=%v err=%v", pair.key, found, pair.want, err)
+				}
+			}
+			if keyCalls < 2 {
+				t.Fatalf("history reused local permission: keyCalls=%d", keyCalls)
+			}
+			// Revisit the same project and key on another pass after policy changed.
+			if _, err := store.Set(ctx, "local", key, "k", "1", nil); err != nil {
+				t.Fatal(err)
+			}
+			before := keyCalls
+			if err := db.gcSideData(ctx, []string{key}, now, now.Add(-time.Hour), check, stores); err != nil {
+				t.Fatal(err)
+			}
+			_, _, found, err := store.Get(ctx, "local", key, "k")
+			if err != nil || !found || keyCalls <= before {
+				t.Fatalf("repeat project: found=%v keyCalls=%d before=%d err=%v", found, keyCalls, before, err)
+			}
+			sideExists(t, history, true)
 		})
 	}
 }
