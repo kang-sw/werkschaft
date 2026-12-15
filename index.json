@@ -683,6 +683,9 @@
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
     },
+    "261215-feat-ephemeral-token-usage-telemetry-and-cache-cell": {
+      "registered_at": "2026-12-15T09:20:07Z"
+    },
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
       "registered_at": "2026-12-15T06:20:35Z"
     },
