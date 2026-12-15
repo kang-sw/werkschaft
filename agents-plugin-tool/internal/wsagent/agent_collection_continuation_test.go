@@ -169,6 +169,8 @@ func TestCollectionNativeHeldAdmission(t *testing.T) {
 				st := h.state(member)
 				return st.Status == StatusIdle && st.Holding, "status=" + st.Status
 			})
+			// Holding is published before the interim commit; join that loop step.
+			h.settledLoop(member)
 			if mails := got.forRecipient(parent); len(mails) != 0 {
 				t.Fatalf("interim mail emitted while holding: %+v", mails)
 			}

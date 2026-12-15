@@ -246,65 +246,93 @@ func TestChildMailPostAttributionStdioWakeAndErrors(t *testing.T) {
 
 func TestChildMailDefault30sDebounceAndImmediateFlush(t *testing.T) {
 	t.Parallel()
-	mail := newPeekingMail()
-	rt := &recordingTimer{}
-	h, got := agentHarness(t, func(o *Options) {
-		o.Mail = mail
-		// Leave o.mailDebounce zero to verify the default 30s debounce window.
-		o.Timer = rt.start
-	})
-	if h.runner.opts.mailDebounce != 30*time.Second {
-		t.Fatalf("default runner mailDebounce = %v, want 30s", h.runner.opts.mailDebounce)
-	}
-	a, ap, b, bp := runningPair(t, h, mail)
-	aKey := h.keyOf(a)
-	bKey := h.keyOf(b)
-	wstestutil.Wait(t, "child mailbox watched", func() (bool, string) {
-		return mail.watched(bKey), "unwatched"
-	})
-	h.settledLoop(b)
-	ap.reply("waiting for child")
-	wstestutil.Wait(t, "parent idle and holding", func() (bool, string) {
-		st := h.state(a)
-		return st.Status == StatusIdle && st.Holding, fmt.Sprintf("status=%s holding=%v", st.Status, st.Holding)
-	})
-	h.settledLoop(a)
+	for _, status := range []string{TurnDone, TurnFailed, TurnInterrupted} {
+		t.Run(status, func(t *testing.T) {
+			mail := newPeekingMail()
+			rt := &recordingTimer{}
+			h, got := agentHarness(t, func(o *Options) {
+				o.Mail = mail
+				// Leave o.mailDebounce zero to verify the default 30s debounce window.
+				o.Timer = rt.start
+			})
+			if h.runner.opts.mailDebounce != 30*time.Second {
+				t.Fatalf("default runner mailDebounce = %v, want 30s", h.runner.opts.mailDebounce)
+			}
+			a, ap, b, bp := runningPair(t, h, mail)
+			aKey := h.keyOf(a)
+			bKey := h.keyOf(b)
+			wstestutil.Wait(t, "child mailbox watched", func() (bool, string) {
+				return mail.watched(bKey), "unwatched"
+			})
+			h.settledLoop(b)
+			ap.reply("waiting for child")
+			wstestutil.Wait(t, "parent idle and holding", func() (bool, string) {
+				st := h.state(a)
+				return st.Status == StatusIdle && st.Holding, fmt.Sprintf("status=%s holding=%v", st.Status, st.Holding)
+			})
+			h.settledLoop(a)
 
-	beforeDrains := mail.drainCount()
-	h.deliverPeeked(mail, a, aKey, b, "mailbox progress")
-	wstestutil.Wait(t, "default 30s debounce armed", func() (bool, string) {
-		started, _, _ := rt.counts()
-		return started == 1, fmt.Sprintf("started=%d", started)
-	})
-	started, stopped, durations := rt.counts()
-	if started != 1 || stopped != 0 || len(durations) != 1 || durations[0] != 30*time.Second {
-		t.Fatalf("timer counts = started=%d stopped=%d durations=%v, want 1/0/[30s]", started, stopped, durations)
-	}
-	if n := mail.drainCount(); n != beforeDrains {
-		t.Fatalf("debounce drained child mail early: %d -> %d", beforeDrains, n)
-	}
+			beforeDrains := mail.drainCount()
+			h.deliverPeeked(mail, a, aKey, b, "mailbox progress")
+			wstestutil.Wait(t, "default 30s debounce armed", func() (bool, string) {
+				started, _, _ := rt.counts()
+				return started == 1, fmt.Sprintf("started=%d", started)
+			})
+			started, stopped, durations := rt.counts()
+			if started != 1 || stopped != 0 || len(durations) != 1 || durations[0] != 30*time.Second {
+				t.Fatalf("timer counts = started=%d stopped=%d durations=%v, want 1/0/[30s]", started, stopped, durations)
+			}
+			if n := mail.drainCount(); n != beforeDrains {
+				t.Fatalf("debounce drained child mail early: %d -> %d", beforeDrains, n)
+			}
 
-	bp.reply("turn complete")
-	turnText := ap.nextSent(t)
-	progressIdx := strings.Index(turnText, "(child) mailbox progress")
-	doneIdx := strings.Index(turnText, "(child) turn complete")
-	if progressIdx < 0 || doneIdx < 0 || progressIdx > doneIdx {
-		t.Fatalf("parent wake = %q, want progress before turn complete", turnText)
-	}
-	c := h.settledLoop(a)
-	_, stopped, _ = rt.counts()
-	if stopped != 1 || c.mailDebounce.armed.Load() {
-		t.Fatalf("immediate flush state: stopped=%d armed=%v", stopped, c.mailDebounce.armed.Load())
-	}
-	if n := mail.drainCount(); n < beforeDrains+1 {
-		t.Fatalf("drain count = %d, want >= %d", n, beforeDrains+1)
-	}
-	if waiting := mail.waiting(aKey); len(waiting) != 0 {
-		t.Fatalf("a's mailbox still has waiting mail after flush: %q", waiting)
-	}
-	childMails := got.forRecipient(a)
-	if len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+b || childMails[0].env.Content != "turn complete" {
-		t.Fatalf("child turn mail = %+v", childMails)
+			want := "turn complete"
+			if status == TurnDone {
+				bp.reply(want)
+			} else {
+				// Outstanding child work must not suppress failure or interruption mail.
+				_, _ = h.agentRunning(h.holderOf(b), AgentSpawnRequest{Prompt: "outstanding", Tier: "small", Authority: "read-only"})
+				c := h.settledLoop(b)
+				var err error
+				c.do(func() { c.reply = "turn complete"; err = c.completeTurn(status, "terminal error", 1) })
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = "turn " + status + ": terminal error"
+				if status == TurnFailed {
+					want += "\n\nturn complete"
+				}
+			}
+			turnText := ap.nextSent(t)
+			progressIdx := strings.Index(turnText, "(child) mailbox progress")
+			doneIdx := strings.Index(turnText, "(child) "+want)
+			if progressIdx < 0 || doneIdx < 0 || progressIdx > doneIdx {
+				t.Fatalf("parent wake = %q, want progress before turn complete", turnText)
+			}
+			c := h.settledLoop(a)
+			_, stopped, _ = rt.counts()
+			if stopped != 1 || c.mailDebounce.armed.Load() {
+				t.Fatalf("immediate flush state: stopped=%d armed=%v", stopped, c.mailDebounce.armed.Load())
+			}
+			if n := mail.drainCount(); n < beforeDrains+1 {
+				t.Fatalf("drain count = %d, want >= %d", n, beforeDrains+1)
+			}
+			if waiting := mail.waiting(aKey); len(waiting) != 0 {
+				t.Fatalf("a's mailbox still has waiting mail after flush: %q", waiting)
+			}
+			h.settledLoop(b)
+			h.settledLoop(a)
+			select {
+			case duplicate := <-ap.sent:
+				t.Fatalf("duplicate parent wake: %q", duplicate)
+			default:
+			}
+			childMails := got.forRecipient(a)
+			if len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+b || childMails[0].env.Content != want {
+				t.Fatalf("child turn mail = %+v", childMails)
+			}
+
+		})
 	}
 }
 
@@ -385,6 +413,7 @@ func TestChildMailHeldCollectionDoesNotFlushUnrelatedDebounceOrWakeStdio(t *test
 		mails := got.forRecipient(parent)
 		return len(mails) == 1, fmt.Sprintf("captured=%d", len(mails))
 	})
+	h.settledLoop(m1)
 	firstMail := got.forRecipient(parent)[0]
 	if firstMail.hold == nil || !firstMail.hold.Captured() || !firstMail.hold.Held() {
 		t.Fatalf("first collection mail was not held: %+v", firstMail)

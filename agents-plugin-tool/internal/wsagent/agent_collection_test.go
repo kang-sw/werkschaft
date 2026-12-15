@@ -39,6 +39,7 @@ func TestCollectionSealsBeforeStartingItsTimeout(t *testing.T) {
 	m := collectionKey(g, "first-key")
 	hold := r.CollectionMail(m.key, leadParent.ReplyID)
 	hold.Enqueued()
+	hold.FinishPost()
 	now = now.Add(2 * time.Second)
 	if wakes.Load() != 0 {
 		t.Fatalf("unexpected mailbox wake before expiry: %d", wakes.Load())
@@ -87,8 +88,10 @@ func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
 	}
 	first := r.CollectionMail(a.key, leadParent.ReplyID)
 	first.Enqueued()
+	first.FinishPost()
 	second := r.CollectionMail(a.key, leadParent.ReplyID)
 	second.Enqueued()
+	second.FinishPost()
 	if wakes.Load() != 0 {
 		t.Fatalf("unexpected mailbox wake: %d", wakes.Load())
 	}
@@ -120,17 +123,22 @@ func TestCollectionSameReleaseWinsOnce(t *testing.T) {
 	m := collectionKey(g, "key")
 	hold := r.CollectionMail(m.key, leadParent.ReplyID)
 	hold.Enqueued()
+	hold.FinishPost()
+	second := collectionKey(g, "pending")
 	receipt := g.seal()
+	if !hold.Held() || wakes.Load() != 0 {
+		t.Fatal("collection released before race")
+	}
 	foreign := AgentCaller{Parent: ParentRef{Kind: ParentLead, ReplyID: "foreign"}}
 	unknown := r.AgentCollectionRelease(foreign, "unknown")
 	if err := r.AgentCollectionRelease(foreign, receipt.ID); err == nil || err.Error() != unknown.Error() {
 		t.Fatalf("foreign release=%v, unknown=%v", err, unknown)
 	}
-	m.terminalTurn()
+	second.terminalTurn()
 	var wg sync.WaitGroup
 	wg.Add(3)
 	start := make(chan struct{})
-	go func() { defer wg.Done(); <-start; m.noReport() }()
+	go func() { defer wg.Done(); <-start; second.noReport() }()
 	go func() {
 		defer wg.Done()
 		<-start
@@ -438,6 +446,7 @@ func TestCollectionPostTerminalMailAndReleaseRace(t *testing.T) {
 			b.noReport()
 		}
 		h.Enqueued()
+		h.FinishPost()
 		if !releaseFirst {
 			if !h.Held() || !h.Captured() || wakes.Load() != 0 {
 				t.Fatal("follow-up leaked")
@@ -616,10 +625,8 @@ func TestCollectionModesTurnDoneAndAnyMail(t *testing.T) {
 }
 
 func TestCollectionTimeoutBothParentKinds(t *testing.T) {
-	t.Parallel()
 	for _, kind := range []string{ParentLead, ParentConversation} {
 		t.Run(kind, func(t *testing.T) {
-			t.Parallel()
 			h, got := agentHarness(t, nil)
 			var caller AgentCaller
 			var parentID string
@@ -667,9 +674,19 @@ func TestCollectionTimeoutBothParentKinds(t *testing.T) {
 
 			sub := wswake.Mailbox.Subscribe()
 			t.Cleanup(sub.Close)
+			var extra atomic.Int64
+			group.wakeMailbox = func() { extra.Add(1) }
 			group.expire()
 
 			wstestutil.WaitSignal(t, "mailbox wake on timeout", sub.Hard())
+			if extra.Load() != 0 {
+				t.Fatal("successful timeout notice injected another wake")
+			}
+			select {
+			case <-sub.Hard():
+				t.Fatal("duplicate timeout wake")
+			default:
+			}
 			if state := h.runner.CollectionRestoreState(parentID); state != "" {
 				t.Fatalf("expired collection stayed active: %s", state)
 			}
@@ -883,6 +900,7 @@ func TestCollectionHeldMailDoesNotFlushUnrelatedParentDebounce(t *testing.T) {
 		state := h.runner.CollectionRestoreState(parent)
 		return strings.Contains(state, "1 held entries") && len(mail.list()) == 1, state
 	})
+	h.settledLoop(out.Collection.Members[0])
 	c.do(func() {})
 	started, stopped := timers.counts()
 	if !c.mailDebounce.armed.Load() || c.mailDebounce.flush.Load() || started != 1 || stopped != 0 {
@@ -904,5 +922,72 @@ func TestCollectionHeldMailDoesNotFlushUnrelatedParentDebounce(t *testing.T) {
 		!strings.Contains(steered[2], "beta completes") ||
 		c.mailDebounce.armed.Load() {
 		t.Fatalf("post-release flush = steered=%v armed=%v", steered, c.mailDebounce.armed.Load())
+	}
+	pm.deliverFrom(parentKey, unrelated, "later progress")
+	wstestutil.Wait(t, "later sibling debounce armed", func() (bool, string) {
+		started, _ := timers.counts()
+		return started == 2, "waiting for second debounce"
+	})
+	h.settledLoop(parent)
+	for _, entry := range mail.list() {
+		if entry.hold != nil && !entry.hold.FinishPost() {
+			t.Fatal("captured late finalization bypassed collection")
+		}
+	}
+	h.settledLoop(parent)
+	_, stopped = timers.counts()
+	if stopped != 1 || !c.mailDebounce.armed.Load() {
+		t.Fatal("repeated finalization flushed later sibling mail")
+	}
+}
+
+// Enqueued runs under the store lock; only its owner may finish the release
+// after that lock is dropped. Repeated finalization must suppress normal wakes.
+func TestCollectionFinishPostOwner(t *testing.T) {
+	r := NewRunner(Options{})
+	t.Cleanup(r.Close)
+	g := r.newSpawnCollection(leadParent, CollectionAnyMail, 0)
+	a, b := collectionKey(g, "a"), collectionKey(g, "b")
+	g.seal()
+	first := r.CollectionMail(a.key, leadParent.ReplyID)
+	owner := r.CollectionMail(b.key, leadParent.ReplyID)
+	late := r.CollectionMail(b.key, leadParent.ReplyID)
+	var store sync.Mutex
+	var wakes atomic.Int64
+	g.wakeMailbox = func() {
+		if !store.TryLock() {
+			t.Error("wake under mailbox lock")
+			return
+		}
+		store.Unlock()
+		wakes.Add(1)
+	}
+	store.Lock()
+	first.Enqueued()
+	store.Unlock()
+	if !first.FinishPost() || wakes.Load() != 0 || !first.Held() {
+		t.Fatal("captured nonowner released collection")
+	}
+	store.Lock()
+	owner.Enqueued()
+	if wakes.Load() != 0 {
+		t.Fatal("enqueue woke under lock")
+	}
+	store.Unlock()
+	if !owner.FinishPost() || wakes.Load() != 1 || owner.Held() {
+		t.Fatal("owner failed to release exactly once")
+	}
+	if !first.FinishPost() || !owner.FinishPost() || wakes.Load() != 1 {
+		t.Fatal("captured finalization bypassed or repeated wake")
+	}
+	store.Lock()
+	late.Enqueued()
+	store.Unlock()
+	if late.FinishPost() || late.Captured() {
+		t.Fatal("uncaptured late enqueue suppressed ordinary wake")
+	}
+	r.Close()
+	if !owner.FinishPost() || wakes.Load() != 1 {
+		t.Fatal("shutdown repeated release")
 	}
 }
