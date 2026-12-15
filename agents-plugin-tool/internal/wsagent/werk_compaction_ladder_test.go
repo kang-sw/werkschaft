@@ -96,8 +96,10 @@ func TestWerkSummaryFoldAttemptBudgetsAndNoSelfTuple(t *testing.T) {
 	if err == nil || res.Prose != nil {
 		t.Fatalf("exhausted fold = %+v %v", res, err)
 	}
-	if len(attempts) != 8*summaryFoldAttemptsPerPass {
-		t.Fatalf("attempts=%d want %d", len(attempts), 8*summaryFoldAttemptsPerPass)
+	// The nonfinal last pass purchases neither inference nor repair.
+	wantAttempts := (summaryFoldMaxPasses - 1) * summaryFoldAttemptsPerPass
+	if len(attempts) != wantAttempts {
+		t.Fatalf("attempts=%d want %d", len(attempts), wantAttempts)
 	}
 	foldEnd := start.Add(werkSummaryFoldBudget())
 	if !foldEnd.Before(start.Add(werkCompactWatchdogTimeout())) {
