@@ -651,3 +651,95 @@ test('the shell shows and hides frames to the relay, and a frame\'s own hide rea
   assert.match(bridge, /function hideFrameNow\(\) \{\n\s+shHidden = true;\n\s+if \(window\.WsWebNative\) window\.WsWebNative\.frameHidden\(true\);/);
   assert.match(bridge, /shHidden = false;\n\s+if \(window\.WsWebNative\) window\.WsWebNative\.frameHidden\(false\);/);
 });
+
+test('each locale has a dedicated crash message distinct from generic errors and eviction', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  for (const locale of ['de', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'pt-BR', 'ru', 'zh-Hans', 'zh-Hant']) {
+    const table = JSON.parse(fs.readFileSync(path.join(__dirname, '../../wsi18n/tables', locale + '.json'), 'utf8'));
+    const message = table['js.web.native.crashed'];
+    assert.ok(message?.trim(), locale);
+    for (const other of ['fail', 'refused', 'evicted']) assert.notEqual(message, table['js.web.native.' + other], locale);
+  }
+});
+
+test('the card keeps its crash notice across retirement and reopens once on the real Reload action', () => {
+  for (const reason of ['idle', 'evicted']) {
+    const t = card(), c = t.api.open({ url: 'https://example.com/' });
+    t.frames();
+    const id = t.calls[0][1], previous = t.host.cb;
+    const last = 'https://example.com/last';
+    previous({ id, event: 'state', url: last, canGoBack: true });
+    previous({ id, event: 'error', code: 'renderer-crashed' });
+    assert.equal(c.w.note.textContent, 'js.web.native.crashed');
+    t.calls.length = 0;
+    previous({ id, event: 'state', url: 'https://example.com/stale' });
+    previous({ id, event: 'blocked', code: 'local_name' });
+    t.ctx.document.hidden = true;
+    t.fireDoc('visibilitychange');
+    previous({ id, event: 'closed', reason });
+    t.ctx.document.hidden = false;
+    t.fireDoc('visibilitychange');
+    t.frames();
+    t.WN.revive();
+    assert.equal(c.w.ext.live(), false);
+    assert.equal(c.w.note.textContent, 'js.web.native.crashed');
+    assert.equal(c.w.note.hidden, false);
+    assert.equal(c.data.url, last);
+    assert.deepEqual(t.calls.filter(([op]) => op !== 'place'), []);
+    t.calls.length = 0;
+    c.acts.find(a => a.icon === 'refresh-cw').run(c);
+    t.frames();
+    const next = t.calls[0][1];
+    assert.notEqual(next, id);
+    assert.deepEqual(t.calls.filter(([op]) => op !== 'place').map(call => call.slice(0, 3)), [['open', next, last]]);
+    assert.equal(c.w.note.hidden, true);
+    previous({ id, event: 'error', code: 'renderer-crashed' });
+    previous({ id, event: 'closed', reason: 'idle' });
+    previous({ id, event: 'state', url: 'https://example.com/stale' });
+    assert.equal(c.w.ext.live(), true);
+    assert.equal(c.w.note.hidden, true);
+    assert.equal(c.data.url, last);
+    t.host.cb({ id: next, event: 'state', url: 'https://example.com/new' });
+    assert.equal(c.data.url, 'https://example.com/new');
+    assert.deepEqual(t.posts, []);
+  }
+});
+
+test('a live crashed card waits for Reload or address bar navigation even before the first state', () => {
+  for (const op of ['reload', 'navigate']) {
+    const t = card(), c = t.api.open({ url: 'https://example.com/' });
+    t.frames();
+    const id = t.calls[0][1];
+    t.calls.length = 0;
+    t.host.cb({ id, event: 'error', code: 'renderer-crashed' });
+    t.frames();
+    assert.equal(c.w.note.textContent, 'js.web.native.crashed');
+    const target = 'https://example.org/new';
+    if (op === 'reload') c.acts.find(a => a.icon === 'refresh-cw').run(c);
+    else {
+      c.w.bar.value = target;
+      c.w.bar.fire('keydown', { key: 'Enter', preventDefault() {} });
+    }
+    t.frames();
+    assert.deepEqual(t.calls.filter(([name]) => name !== 'place'), [op === 'reload' ? [op, id] : [op, id, target]]);
+    assert.equal(c.w.note.hidden, true);
+  }
+});
+
+test('the top relay routes crash codes only to the owning frame and forgets retired ids', () => {
+  const r = relay(), first = r.shell(), second = r.shell();
+  const received = [];
+  for (const win of [first, second]) {
+    r.host.open(win, 'same', 'https://example.com/', BOX, event => received.push([win === first, plain(event)]));
+  }
+  const id = r.calls[0][1];
+  const crash = { event: 'error', code: 'renderer-crashed' };
+  r.emit({ id, ...crash });
+  r.emit({ id, event: 'closed', reason: 'idle' });
+  r.emit({ id, ...crash });
+  assert.deepEqual(received, [
+    [true, { id: 'same', ...crash }],
+    [true, { id: 'same', event: 'closed', reason: 'idle' }],
+  ]);
+  assert.equal(r.host.count(), 1);
+});

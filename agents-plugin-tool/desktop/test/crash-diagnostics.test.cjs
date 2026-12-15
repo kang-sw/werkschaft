@@ -1,0 +1,79 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const identity = require('../electron/identity.cjs');
+const { scrubText, latestDump, crashPayload, installDiagnostics } = require('../electron/crash-diagnostics.cjs');
+
+function temporaryPaths(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-crash-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return identity.paths(root);
+}
+
+test('Crashpad follows the local and portable Windows identity, separate from Chromium session data', () => {
+  for (const portableData of [null, 'Z:\\app\\portable-data']) {
+    const root = identity.userDataDir({ platform: 'win32', env: { LOCALAPPDATA: 'Z:\\local' }, portableData });
+    const paths = identity.paths(root);
+    const expected = portableData ? 'Z:\\app\\portable-data\\userData' : 'Z:\\local\\dev.werkschaft.desktop';
+    assert.equal(paths.crashDumps, expected + '\\Crashpad');
+    assert.notEqual(paths.crashDumps, paths.sessionData);
+  }
+});
+
+test('an unexpected Crashpad path fails closed, keeps startup diagnostics and never starts the reporter', t => {
+  const paths = temporaryPaths(t);
+  const app = Object.assign(new EventEmitter(), {
+    getVersion: () => '1.0.0', setPath() {}, getPath: () => paths.logs,
+  });
+  const proc = Object.assign(new EventEmitter(), { versions: { electron: '41', chrome: '146' } });
+  const log = [], starts = [];
+  const dispose = installDiagnostics({
+    app, process: proc, paths, crashReporter: { start: options => starts.push(options) },
+    log: line => log.push(JSON.parse(line)), fatal: () => assert.fail('unexpected fatal exit'),
+  });
+  t.after(dispose);
+  assert.deepEqual(starts, []);
+  assert.deepEqual(log.map(row => row.event), ['starting', 'Crashpad initialization failed']);
+  app.emit('child-process-gone', {}, { type: 'Utility', name: 'token=privateValue', serviceName: 'Cookie: sid=privateValue' });
+  assert.equal(log.at(-1).processType, 'Utility');
+  assert.doesNotMatch(JSON.stringify(log), /privateValue/);
+});
+
+test('the latest dump is a sanitized filename selected by mtime across Crashpad layouts', t => {
+  const { crashDumps } = temporaryPaths(t);
+  assert.equal(latestDump(crashDumps), null);
+  function write(file, mtime) {
+    const target = path.join(crashDumps, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, 'opaque dump bytes');
+    fs.utimesSync(target, mtime, mtime);
+  }
+  write('reports/metadata.json', 400);
+  write('unrelated/skipped.dmp', 500);
+  assert.equal(latestDump(crashDumps), null);
+  write('old.dmp', 100);
+  assert.equal(latestDump(crashDumps), 'old.dmp');
+  write('reports/new.DMP', 300);
+  write('pending/older.dmp', 200);
+  assert.equal(latestDump(crashDumps), 'new.DMP');
+  write('completed/token=privateValue.dmp', 600);
+  const record = crashPayload({ reason: 'Bearer privateValue', exitCode: 'invalid' }, crashDumps);
+  assert.equal(record.exitCode, null);
+  assert.ok(record.latestDump);
+  assert.doesNotMatch(JSON.stringify(record), /privateValue|opaque dump bytes/);
+});
+
+test('redaction keeps safe reasons and removes embedded credentials, query strings, headers and line breaks', () => {
+  assert.equal(scrubText('oom'), 'oom');
+  for (const value of [
+    'load https://user:privateValue@example.test/session?token=privateValue#privateValue',
+    'at /s/path?login=privateValue', 'user:privateValue@example.test', 'Bearer privateValue',
+    'Cookie: first=privateValue; second=privateValue', 'Set-Cookie: key=privateValue',
+    'Authorization: Basic privateValue', '{"nested":{"session_key":"privateValue"}}',
+    'line\r\nbreak\u2028token=privateValue',
+  ]) assert.doesNotMatch(scrubText(value), /privateValue|[\r\n\u2028]/);
+});

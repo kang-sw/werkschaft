@@ -628,3 +628,15 @@ test('secondary declarations match capture and enabled audio installations', () 
     }
   }
 });
+
+test('dashboard preload rejects a local crash handshake and relays only identified card crashes', () => {
+  assert.deepEqual(keys(load({ route: 'file:///app/ui/index.html', init: { update: null } })), []);
+  const h = load();
+  const states = [];
+  h.exposed.wsDaemonNativeBrowser.onState(state => states.push(state));
+  const crash = { event: 'error', code: 'renderer-crashed' };
+  h.emit(DASHBOARD.BROWSER_STATE, crash);
+  h.emit(DASHBOARD.BROWSER_STATE, { ...crash, id: 'card' });
+  assert.deepEqual(plain(states), [{ ...crash, id: 'card' }]);
+  assert.equal(h.exposed.werkschaftLocal, undefined);
+});
