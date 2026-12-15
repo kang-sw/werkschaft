@@ -1,6 +1,9 @@
 package wsmailbox
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // QueueHold follows a slot in the live mailbox instance. Its callbacks
 // run under the store lock and must not read mail. No hold is serialized.
@@ -48,6 +51,20 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 	slot, queues, err := tx.queue(path, name)
 	if err != nil {
 		return err
+	}
+	if privateMigrationKey(name) {
+		return fmt.Errorf("cannot enqueue to private mailbox storage")
+	}
+	if tx.in.moveHeld(slot, tx.named[slot.path]) {
+		return tx.enqueueMove(slot, *queues, env, hold)
+	}
+	if len((*queues)[migrationPrefix+name]) != 0 {
+		if queueSize(*queues, name) >= MaxQueueLen {
+			return ErrMoveMailCapacity
+		}
+		if err := restorePrefix(*queues, name); err != nil {
+			return err
+		}
 	}
 	queue, holds := (*queues)[name], tx.holds(slot)
 	if hold == nil && len(holds) == 0 {
@@ -121,6 +138,17 @@ func (tx *Tx) ClaimQueue(path, name string, automatic bool) ([]Envelope, error) 
 	if err != nil {
 		return nil, err
 	}
+	if privateMigrationKey(name) || tx.in.moveHeld(slot, tx.named[slot.path]) {
+		return nil, nil
+	}
+	if path == "" {
+		// A pre-redirect crash may leave an admission witness. With no
+		// startup fence, this session still owns its original queues.
+		delete(*queues, migrationAdmission+name)
+	}
+	if err := restorePrefix(*queues, name); err != nil {
+		return nil, err
+	}
 	queue, holds := (*queues)[name], tx.holds(slot)
 	if len(holds) == 0 || !automatic {
 		delete(*queues, name)
@@ -158,6 +186,9 @@ func (tx *Tx) removeHolds(holds []QueueHold) {
 }
 
 func (tx *Tx) commitHolds() {
+	for guard, n := range tx.charges {
+		guard.remaining -= n
+	}
 	for slot, holds := range tx.queueHolds {
 		tagged := slices.ContainsFunc(holds, func(h QueueHold) bool { return h != nil })
 		if !tagged {

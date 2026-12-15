@@ -1031,7 +1031,11 @@ func (s *SessionMigrationStores) ClearMailReceipt(ctx context.Context, opID stri
 	if s.mailbox == nil || s.mailbox.server == nil {
 		return fmt.Errorf("clear mail receipt: mailbox is not configured")
 	}
-	return s.mailbox.server.mailboxPaths().Store().ClearMigrationReceipt(opID)
+	err := s.mailbox.server.mailboxPaths().Store().ClearMigrationReceipt(opID)
+	if err == nil && s.mailbox.wake != nil {
+		s.mailbox.wake.Wake()
+	}
+	return moveMailError(err)
 }
 
 // TransferMail parses the source record outside the store lock and wakes
@@ -1057,7 +1061,7 @@ func (m *LeadMailbox) TransferMail(opID, srcReplyID, dstReplyID string, claimed 
 	store := m.server.mailboxPaths().Store()
 	moved, err := store.TransferMigrationMail(opID, srcReplyID, dstReplyID, parsed)
 	if err != nil {
-		return err
+		return moveMailError(err)
 	}
 	if moved && m.wake != nil {
 		m.wake.Wake()
