@@ -49,8 +49,8 @@ type Hub struct {
 	attachGeneration func(context.Context, core.Record) (*core.Client, error)
 	dialRole         func(context.Context, core.Endpoint) (*core.Client, error)
 	generations      map[string]*generation
-	// drainOnly marks generation record IDs discovered through LegacyCore or
-	// LegacyPTY; protected by mu and dropped with the generation.
+	shardScan        uint64 // completed fallback scans, protected by mu
+	// drainOnly marks legacy namespaces and foreign shards under mu.
 	drainOnly        map[string]bool
 	entries          map[string]*entry
 	rawIDs           map[string]string
@@ -89,6 +89,7 @@ type generation struct {
 	err        error
 	inflight   int // protected by Hub.mu
 	retiring   bool
+	shard      shardRetirement
 	// reclaiming marks a running orphan reclaim loop per role; reclaimWake
 	// (lazily created, capacity 1) restarts its backoff on a new displacement.
 	// Both are protected by Hub.mu.
@@ -163,6 +164,8 @@ type entry struct {
 	exitSeen             bool
 	persistMu            sync.Mutex
 	persistErr           error
+	shardExitClient      *core.Client // exit enqueued on this client, including delivery in progress
+	shardDurable         bool         // OnExit succeeded, Ack may still be pending
 }
 
 func New(o Options) *Hub {
@@ -300,6 +303,7 @@ func (h *Hub) Close() {
 	}
 	var clients []*core.Client
 	for _, g := range h.generations {
+		g.shard.cancelRetry()
 		for _, c := range g.clients {
 			if c != nil {
 				clients = append(clients, c)
@@ -389,6 +393,11 @@ func (h *Hub) adopt(r core.Record, c *core.Client) *generation {
 	return h.adoptRole(g, c, harnessRole)
 }
 func (h *Hub) adoptRole(g *generation, c *core.Client, role connectionRole) *generation {
+	return h.installRole(g, c, role, nil)
+}
+
+// A targeted redial must still own the disconnected slot at publication.
+func (h *Hub) installRole(g *generation, c *core.Client, role connectionRole, replacing *core.Client) *generation {
 	h.mu.Lock()
 	if h.closed || h.generations[g.record.ID] != g {
 		h.mu.Unlock()
@@ -404,7 +413,8 @@ func (h *Hub) adoptRole(g *generation, c *core.Client, role connectionRole) *gen
 	// strict client.eventMu -> h.mu lock order) before exposing g.clients[role].
 	c.SetEventHandler(func(ev core.Event) { h.dispatchEvent(g, c, ev) })
 	h.mu.Lock()
-	if h.closed || h.generations[g.record.ID] != g {
+	if h.closed || h.generations[g.record.ID] != g ||
+		(replacing != nil && (h.stopping || g.retiring || g.clients[role] != replacing)) {
 		h.mu.Unlock()
 		c.Close()
 		return g
@@ -415,6 +425,7 @@ func (h *Hub) adoptRole(g *generation, c *core.Client, role connectionRole) *gen
 	}
 	old := g.clients[role]
 	g.clients[role] = c
+	h.dirtyShardLocked(g)
 	if role == harnessRole {
 		g.err = nil
 	}
@@ -446,6 +457,9 @@ func (h *Hub) newEntryLocked(g *generation, st core.Status) *entry {
 func (h *Hub) retireEntryLocked(e *entry) {
 	if h.entries[e.id] != e {
 		return
+	}
+	if e.status.Acked {
+		h.dirtyShardLocked(e.generation)
 	}
 	delete(h.entries, e.id)
 	delete(h.rawIDs, e.raw)
@@ -513,7 +527,9 @@ func (h *Hub) launchManaged(spec wsholder.LaunchSpec, manager *core.Manager, kin
 		h.mu.Unlock()
 		return "", wsholder.ErrStopping
 	}
-	if shard != nil && (shard.draining || shard.dead) {
+	// Retirement may have won the gap between setup and admission. Never
+	// recreate an empty generation via beginSetup for the retired identity.
+	if shard != nil && (shard.draining || shard.dead || h.generations[g.record.ID] != g) {
 		h.mu.Unlock()
 		return "", &core.ErrHolderDraining{HolderID: shard.instanceID}
 	}
@@ -779,5 +795,8 @@ func (h *Hub) endSetup(g *generation) {
 	g.setupMu.Unlock()
 	h.mu.Lock()
 	g.setupUsers--
+	if g.setupUsers == 0 && g.shard.pending() {
+		h.requestRetirement()
+	}
 	h.mu.Unlock()
 }
