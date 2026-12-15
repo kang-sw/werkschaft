@@ -89,35 +89,41 @@ func BuildTranscript(in TranscriptInput) *Transcript {
 // causal order, removing the oldest selected body bytes
 // against the original total. Skeletons, call arguments and dialog never shed.
 func (t *Transcript) Stream(retainPercent int) string {
+	in := t.foldInput(retainPercent)
+	var out strings.Builder
+	out.WriteString(in.marker)
+	var group foldGroup
+	for _, record := range in.records {
+		group.transition(&out, record.group)
+		out.WriteString(record.text)
+		out.WriteByte('\n')
+		group = record.group
+	}
+	group.transition(&out, foldJSON)
+	return out.String()
+}
+
+// FoldInput captures the selected journal delta with the same parent-result
+// suppression and causal order as Stream(100), before any prompt previews.
+func (t *Transcript) FoldInput() *FoldInput {
+	return t.foldInput(100)
+}
+
+func (t *Transcript) foldInput(retainPercent int) *FoldInput {
 	if t == nil {
-		return ""
+		return &FoldInput{}
 	}
 	retainPercent = max(0, min(100, retainPercent))
 	shed := t.bodyBytes - t.bodyBytes*retainPercent/100
-	var out bytes.Buffer
-	e := json.NewEncoder(&out)
-	e.SetEscapeHTML(false)
-	out.WriteString(t.evidenceMarker())
-	inDialog, inToolRun := false, false
-	closeTools := func() {
-		if inToolRun {
-			out.WriteString(toolGroupCloseTag + "\n")
-			inToolRun = false
-		}
-	}
-	closeDialog := func() {
-		closeTools()
-		if inDialog {
-			out.WriteString(dialogCloseTag + "\n")
-			inDialog = false
-		}
-	}
 	// Retain both candidates through budgeting and shedding. Suppress an inner
 	// only when its exact outer still carries a failed diagnostic in this render.
 	records := append([]transcriptRecord(nil), t.records...)
 	for i := range records {
 		r := &records[i]
-		if n := encodedTextBytes(r.Body); n > 0 && shed > 0 {
+		if shed == 0 {
+			break
+		}
+		if n := encodedTextBytes(r.Body); n > 0 {
 			if shed >= n {
 				r.Body, r.Omitted = "", "shed"
 				shed -= n
@@ -159,26 +165,19 @@ func (t *Transcript) Stream(retainPercent int) string {
 			retainsBody(i)
 		}
 	}
-	for _, r := range records {
-		if r.Type == "dialog" {
-			if !inDialog {
-				out.WriteString(dialogOpenTag + "\n")
-				inDialog = true
-			}
-			if r.toolFamily && !inToolRun {
-				out.WriteString(toolGroupOpenTag + "\n")
-				inToolRun = true
-			} else if !r.toolFamily {
-				closeTools()
-			}
-			out.WriteString(r.Text + "\n")
+	in := &FoldInput{marker: t.evidenceMarker(), records: make([]foldRecord, len(records))}
+	for i, r := range records {
+		if r.Type != "dialog" {
+			in.records[i].text = mustEncodeJSONLine(r)
 			continue
 		}
-		closeDialog()
-		_ = e.Encode(r)
+		group := foldDialog
+		if r.toolFamily {
+			group = foldTools
+		}
+		in.records[i] = foldRecord{text: r.Text, group: group}
 	}
-	closeDialog()
-	return out.String()
+	return in
 }
 
 func (t *Transcript) evidenceMarker() string {

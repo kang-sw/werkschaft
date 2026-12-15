@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
-	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // AcquireMode selects how an EphemeralPool slot manages conversation context
@@ -306,6 +306,7 @@ type EphemeralPool struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	callLog *EphemeralCallLog
+	windows wscompact.WindowCache
 
 	mu         sync.Mutex
 	closed     bool
@@ -935,180 +936,6 @@ func (s *ephemeralSlot) closeProcess() {
 	if s.stateDir != "" {
 		_ = os.RemoveAll(s.stateDir)
 		s.stateDir = ""
-	}
-}
-
-// ephemeralTurnActivity excludes startup/reset metadata and independent status
-// traffic; only turn-scoped activity starts the inference completion budget.
-func ephemeralTurnActivity(ev Event) bool {
-	return ev.TurnStart || ev.ModelContent || ev.Retry != nil ||
-		(ev.Live != nil && ev.Live.Kind != wslive.KindStatus) || ev.TurnEnd || ev.Fatal != nil
-}
-
-// finishTurn records the audit outcome and consumed tokens before slot recovery
-// can take ownership. Build outbound deltas from slot metadata so mapper session
-// and project identity never escape an isolated pool call.
-func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsage map[string]EphemeralCallUsage, spec ephemeralFinishSpec) {
-	p.callLog.finish(callID, spec)
-	if p.onTokenUsage == nil || len(modelUsage) == 0 {
-		return
-	}
-	at := p.now()
-	for model, usage := range modelUsage {
-		p.onTokenUsage(TokenUsageDelta{
-			Harness:    slot.key.harness,
-			AccountKey: storedAccountSlotID(slot.key.accountSlotID),
-			Model:      model,
-			At:         at,
-			Input:      usage.Input,
-			Output:     usage.Output,
-			CacheRead:  usage.CacheRead,
-			CacheWrite: usage.CacheWrite,
-		})
-	}
-}
-
-func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req EphemeralRequest) (string, *EphemeralCallUsage, map[string]EphemeralCallUsage, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return "", nil, nil, false, ephemeralStartError{err}
-	}
-	// Clear any trailing buffered events from a prior turn (including
-	// BoundedRotation turns where Reset did not run) before sending.
-	slot.drainPendingEvents()
-	twoPhase := req.ResponseStartTimeout > 0 || req.InferenceTimeout > 0
-	var phaseTimer ephemeralPhaseTimer
-	var phaseC <-chan time.Time
-	phaseStarted := false
-	armPhase := func(d time.Duration) {
-		if phaseTimer != nil {
-			phaseTimer.Stop()
-		}
-		phaseC = nil
-		if d > 0 {
-			phaseTimer = p.newPhaseTimer(d)
-			phaseC = phaseTimer.C()
-		}
-	}
-	defer func() {
-		if phaseTimer != nil {
-			phaseTimer.Stop()
-		}
-	}()
-	var sent <-chan error
-	if twoPhase {
-		// Count from invocation, including time blocked in the transport. Read
-		// events alongside Send: activity can precede the transport's return.
-		armPhase(req.ResponseStartTimeout)
-		done := make(chan error, 1)
-		proc := slot.proc
-		slot.pendingSend = done
-		sent = done
-		go func() { done <- proc.Send(req.Prompt) }()
-	} else if err := slot.proc.Send(req.Prompt); err != nil {
-		return "", nil, nil, false, err
-	}
-	var finalParts []string
-	var lastPartial string
-	var usage EphemeralCallUsage
-	var modelUsage map[string]EphemeralCallUsage
-	if p.onTokenUsage != nil {
-		modelUsage = make(map[string]EphemeralCallUsage)
-	}
-	var hasUsage bool
-	usagePtr := func() *EphemeralCallUsage {
-		if !hasUsage {
-			return nil
-		}
-		cp := usage
-		return &cp
-	}
-	events := slot.proc.Events()
-	terminal := false
-	var terminalReply string
-	var terminalErr error
-	for {
-		if terminal && sent == nil {
-			return terminalReply, usagePtr(), modelUsage, false, terminalErr
-		}
-		select {
-		case err := <-sent:
-			sent = nil
-			slot.pendingSend = nil
-			if err != nil {
-				return "", usagePtr(), modelUsage, false, err
-			}
-		case <-phaseC:
-			if phaseStarted {
-				return "", usagePtr(), modelUsage, true, ErrInferenceTimeout
-			}
-			return "", usagePtr(), modelUsage, true, ErrResponseStartTimeout
-		case ev, ok := <-events:
-			if !ok {
-				terminal, terminalErr, events = true, io.ErrClosedPipe, nil
-				continue
-			}
-			if twoPhase && !phaseStarted && ephemeralTurnActivity(ev) {
-				phaseStarted = true
-				armPhase(req.InferenceTimeout)
-			}
-			if ev.SessionID != "" {
-				slot.sessionID = ev.SessionID
-			}
-			for _, delta := range ev.TokenUsages {
-				if norm, ok := normalizeTokenUsageDelta(delta); ok {
-					usage.Input += norm.Input
-					usage.Output += norm.Output
-					usage.CacheRead += norm.CacheRead
-					usage.CacheWrite += norm.CacheWrite
-					hasUsage = true
-					if modelUsage != nil {
-						model := norm.Model
-						if model == "" {
-							model = slot.key.model
-						}
-						total := modelUsage[model]
-						total.Input += norm.Input
-						total.Output += norm.Output
-						total.CacheRead += norm.CacheRead
-						total.CacheWrite += norm.CacheWrite
-						modelUsage[model] = total
-					}
-				}
-			}
-			if ev.Live != nil {
-				switch ev.Live.Kind {
-				case wslive.KindReply:
-					if ev.Live.Final {
-						if t := strings.TrimSpace(ev.Live.Text); t != "" {
-							finalParts = append(finalParts, t)
-						}
-					} else if t := strings.TrimSpace(ev.Live.Text); t != "" {
-						lastPartial = t
-					}
-				case wslive.KindStatus:
-					if ev.Live.Context != nil && ev.Live.Context.Tokens != nil {
-						slot.tokens = *ev.Live.Context.Tokens
-					}
-				}
-			}
-			if ev.Fatal != nil {
-				terminal, terminalErr, events = true, ev.Fatal, nil
-				continue
-			}
-			if ev.TurnEnd {
-				terminal, events = true, nil
-				switch {
-				case ev.TurnErrorVal != nil || ev.TurnError != "" || ev.ModelFailure != "":
-					terminalErr = ephemeralTurnError(ev)
-				case len(finalParts) > 0:
-					terminalReply = strings.Join(finalParts, "\n")
-				default:
-					terminalReply = lastPartial
-				}
-			}
-		case <-ctx.Done():
-			return "", usagePtr(), modelUsage, true, ctx.Err()
-		}
 	}
 }
 

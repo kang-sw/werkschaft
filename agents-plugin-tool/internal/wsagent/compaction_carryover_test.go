@@ -197,9 +197,9 @@ func TestCompactionCarryoverZeroDeltaSurvivesColdDiskAuditReload(t *testing.T) {
 	c := h.runner.conv(id)
 	c.do(func() {
 		c.summaryCache = compactionSummaryCache{
-			wired: true,
-			mode:  map[string]bool{BackendClaude: true},
-			large: map[string]AcquireSpec{BackendClaude: {Harness: BackendClaude, Model: "large"}},
+			wired:   true,
+			mode:    map[string]bool{BackendClaude: true},
+			targets: map[summaryTargetKey]AcquireSpec{{BackendClaude, summaryTierCeiling(c.rec.Tier)}: {Harness: BackendClaude, Model: "primary"}},
 		}
 	})
 

@@ -1,0 +1,311 @@
+package wsagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wscompact"
+)
+
+const (
+	summaryRolePrimary         = "compaction"
+	summaryFoldMaxPasses       = 8
+	summaryFoldAttemptsPerPass = 2
+	summaryRepairSuffix        = "\nRepair summary: field=summary rule=nonempty_usable. Return a complete summary with useful content."
+	foldWindowClose            = "</fold-window>"
+)
+
+func foldPassLimit(passes int) int {
+	if passes <= 0 {
+		return summaryFoldMaxPasses
+	}
+	return min(passes, summaryFoldMaxPasses)
+}
+
+// The cold probe shares the overall deadline. Each window can also use one
+// repair with its own response-start and inference budgets.
+func summaryFoldBudget(passes int, responseStart, inference time.Duration) time.Duration {
+	return summaryProbeTimeout + time.Duration(foldPassLimit(passes)*summaryFoldAttemptsPerPass)*(responseStart+inference)
+}
+
+type summarySnapshotFields struct {
+	PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
+	Task         any                        `json:"task"` // External worker task string or werkSummaryTask.
+	State        string                     `json:"state"`
+	HeldMail     *string                    `json:"held_mail,omitempty"`
+}
+
+type summaryFoldInput struct {
+	Snapshot           summarySnapshotFields
+	Delta              *wscompact.FoldInput
+	Seed, Hint, Secret string
+}
+
+// The external task has an additional local frame outside the shared set.
+var workerTaskClose = regexp.MustCompile(`(?i)<(/\s*worker-task\s*)>`)
+
+func escapeSummaryField(text string) string {
+	return workerTaskClose.ReplaceAllString(wscompact.EscapeFramingCloseTags(text), "&lt;$1&gt;")
+}
+
+func summaryField(text, secret string) string {
+	return escapeSummaryField(wscompact.Scrub(text, secret))
+}
+
+func summaryPriorSnapshot(s *wscompact.LeadSummary, secret string) *wscompact.SummarySnapshot {
+	if s == nil {
+		return nil
+	}
+	prose := make([]string, len(s.Prose))
+	for i, text := range s.Prose {
+		prose[i] = escapeSummaryField(text)
+	}
+	return wscompact.SnapshotFromSummary(&wscompact.LeadSummary{Prose: prose}, secret)
+}
+
+func newSummaryFoldInput(span *wscompact.FlatSpan, delta *wscompact.FoldInput, prior *wscompact.LeadSummary, hint, secret string, fields summarySnapshotFields) summaryFoldInput {
+	fields.PriorSummary = summaryPriorSnapshot(prior, secret)
+	in := summaryFoldInput{Snapshot: fields, Delta: delta, Hint: wscompact.HintSection(hint, secret), Secret: secret}
+	if fields.PriorSummary == nil {
+		in.Seed = priorCompactionOutputBlock(span)
+	}
+	return in
+}
+
+type summaryFold struct {
+	Pool           SupervisorPool
+	Request        EphemeralRequest
+	Input          summaryFoldInput
+	MaxPasses      int
+	AttemptTimeout time.Duration // Werk also bounds startup and queueing per attempt.
+	Log            func(step, class string)
+}
+
+type summaryFoldResult struct {
+	Summary        *wscompact.LeadSummary
+	Accepted       bool
+	Err            error
+	Class, Outcome string
+	Attempts       int
+	Pass           int // Completed windows on success. Failed folds publish no progress.
+}
+
+type summaryFoldWindow struct {
+	Prompt                      string
+	End, DeltaBytes, FixedBytes int
+	Final                       bool
+}
+
+func foldWindowOpen(index, total int, final bool) string {
+	mode := "intermediate"
+	if final {
+		mode = "final"
+	}
+	return fmt.Sprintf("<fold-window index=\"%d\" total=\"%d\" mode=\"%s\">\n", index, total, mode)
+}
+
+// next measures the actual encoded snapshot and framing with an empty delta.
+// Next supplies the projected total for this suffix. Replan after a merge
+// because replacing or clearing prior fields changes the available space.
+func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int) (summaryFoldWindow, bool) {
+	index := completed + 1
+	base := overhead + len(summaryRepairSuffix) + len(in.Seed) + len(foldWindowClose)
+	plain := base + len(wscompact.SummaryInput(in.Snapshot, "", ""))
+	finalOpen := foldWindowOpen(index, index, true)
+	intermediate := plain + len(foldWindowOpen(index, index, false))
+	plan := func(fixed int) (wscompact.FoldWindow, bool) {
+		allowance := min(deltaCap, wscompact.FoldBudget(tokens, fixed))
+		if allowance <= 0 {
+			return wscompact.FoldWindow{}, false
+		}
+		return in.Delta.Next(start, allowance)
+	}
+
+	// Measure intermediate windows independently of the hint. Even the
+	// shorter final mode label must not change their preview threshold.
+	allowance := func(fixed int) int {
+		return min(deltaCap, wscompact.FoldBudget(tokens, fixed))
+	}
+	fixed := intermediate
+	var w wscompact.FoldWindow
+	var ok bool
+	if in.Delta.Len()-start > 1 {
+		w, ok = plan(fixed)
+	}
+	if !ok || w.End == in.Delta.Len() {
+		// The final frame may fit by a few bytes even if the intermediate
+		// frame did not. A long hint can instead split the suffix again.
+		fixed = plain + len(finalOpen)
+		if in.Hint != "" {
+			if len(in.Hint) > wscompact.FoldBudget(tokens, plain) {
+				return summaryFoldWindow{}, false
+			}
+			fixed = base + len(finalOpen) + len(wscompact.SummaryInput(in.Snapshot, in.Hint, ""))
+		}
+		w, ok = plan(fixed)
+		if !ok {
+			return summaryFoldWindow{}, false
+		}
+		if w.End < in.Delta.Len() {
+			w, ok = in.Delta.SplitFinal(start, allowance(intermediate), allowance(fixed))
+			if !ok {
+				return summaryFoldWindow{}, false
+			}
+			fixed = intermediate
+		}
+	}
+
+	open, hint := finalOpen, in.Hint
+	if w.End < in.Delta.Len() {
+		hint = ""
+		open = foldWindowOpen(index, completed+w.Windows, false)
+		// Only totals beyond the pass cap can need more than one digit.
+		// Each replan here strictly increases the reserved header length.
+		for plain+len(open) > fixed {
+			fixed = plain + len(open)
+			w, ok = plan(fixed)
+			if !ok || w.End == in.Delta.Len() {
+				return summaryFoldWindow{}, false
+			}
+			open = foldWindowOpen(index, completed+w.Windows, false)
+		}
+		fixed = plain + len(open)
+	}
+	body := wscompact.SummaryInput(in.Snapshot, hint, in.Seed+w.Stream)
+	return summaryFoldWindow{
+		Prompt: open + body + foldWindowClose, End: w.End,
+		DeltaBytes: len(w.Stream), FixedBytes: fixed, Final: w.End == in.Delta.Len(),
+	}, true
+}
+
+func (f summaryFold) attempt(ctx context.Context, prompt string) (string, error) {
+	req := f.Request
+	req.Prompt = prompt
+	req.ResponseSchema = append(json.RawMessage(nil), req.ResponseSchema...)
+	if f.AttemptTimeout <= 0 {
+		return f.Pool.Execute(ctx, req)
+	}
+	attempt, cancel := context.WithTimeout(ctx, f.AttemptTimeout)
+	defer cancel()
+	raw, err := f.Pool.Execute(attempt, req)
+	if ctx.Err() == nil && attempt.Err() != nil && !errors.Is(err, ErrResponseStartTimeout) && !errors.Is(err, ErrInferenceTimeout) {
+		return "", ErrInferenceTimeout
+	}
+	return raw, err
+}
+
+func foldStopReason(ctx context.Context) string {
+	switch {
+	case errors.Is(context.Cause(ctx), errSummarySuperseded):
+		return "superseded"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "fold_deadline"
+	default:
+		return "canceled"
+	}
+}
+
+// runSummaryFold owns a single cursor and one prose chain. Only a complete
+// final window can replace the caller's prepared deterministic fallback.
+func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
+	r := summaryFoldResult{Class: "unavailable", Outcome: "mechanical"}
+	step := "pass1"
+	log := func(class string) {
+		if f.Log != nil {
+			f.Log(step, class)
+		}
+	}
+	stopped := func() bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		r.Err, r.Class = ctx.Err(), "canceled"
+		log("stopped:" + foldStopReason(ctx))
+		return true
+	}
+	if stopped() || f.Pool == nil || f.Request.Acquire.Harness == "" {
+		return r
+	}
+	f.Request.Acquire.summaryConsumer = true
+	f.Request.Attribution.Role = summaryRolePrimary
+	spec := f.Request.Acquire
+	tokens := summaryWindow(ctx, f.Pool, spec)
+	overhead := len(spec.SystemPrompt) + len(f.Request.ResponseSchema)
+	deltaCap := wscompact.FoldBudget(tokens, 0)
+	prior := f.Input.Snapshot.PriorSummary.Summary()
+	start, completed := 0, 0
+	for pass := 1; pass <= foldPassLimit(f.MaxPasses); pass++ {
+		step = fmt.Sprintf("pass%d", pass)
+		if stopped() {
+			return r
+		}
+		w, ok := f.Input.next(start, completed, tokens, overhead, deltaCap)
+		if stopped() {
+			return r
+		}
+		if !ok {
+			r.Class = "insufficient_budget"
+			log(r.Class)
+			return r
+		}
+		var merged *wscompact.LeadSummary
+		var accepted bool
+		prompt := w.Prompt
+		for attempt := 0; attempt < summaryFoldAttemptsPerPass; attempt++ {
+			if attempt > 0 {
+				log("field=summary rule=nonempty_usable")
+				prompt += summaryRepairSuffix
+			}
+			if stopped() {
+				return r
+			}
+			r.Attempts++
+			raw, err := f.attempt(ctx, prompt)
+			r.Err = err
+			merged, accepted, r.Class = classifyPooledSummary(ctx, raw, err, nil, prior)
+			if stopped() {
+				return r
+			}
+			if r.Class != "rejected_summary" && r.Class != "invalid_json" && r.Class != "schema_violation" {
+				break
+			}
+		}
+		log(pooledSummaryFailureDetail(r.Class, r.Err))
+		if stopped() {
+			return r
+		}
+		if r.Class == "context overflow" {
+			// Halve the actual failed delta even for an underfilled window.
+			// Learn a conservative model ceiling from the usable allowance
+			// alone so a long fixed prefix or a tiny tail cannot halve the
+			// reserve. Neither cursor nor prior advances on overflow.
+			deltaCap = w.DeltaBytes / 2
+			tokens -= max(1, wscompact.EstimateTokens(wscompact.FoldBudget(tokens, w.FixedBytes)/2))
+			tightenSummaryWindow(f.Pool, spec, tokens)
+			continue
+		}
+		if !accepted {
+			return r
+		}
+		completed++
+		if w.Final {
+			r.Summary, r.Accepted, r.Pass, r.Outcome = merged, true, completed, "pooled"
+			if strings.HasPrefix(r.Class, "pooled_salvaged") {
+				r.Outcome = r.Class
+			}
+			return r
+		}
+		start = w.End
+		f.Input.Seed = ""
+		f.Input.Snapshot.PriorSummary = summaryPriorSnapshot(merged, f.Input.Secret)
+		prior = f.Input.Snapshot.PriorSummary.Summary()
+	}
+	r.Class = "pass_limit"
+	log(r.Class)
+	return r
+}
