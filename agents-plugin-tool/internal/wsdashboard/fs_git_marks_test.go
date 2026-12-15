@@ -140,13 +140,26 @@ func TestFSGitMarksParity(t *testing.T) {
 func TestFSGitMarksAuthorizationBeforeCache(t *testing.T) {
 	f := startPageFixture(t, lanMode)
 	local, lan := fsViewers(t, f)
-	outside := t.TempDir()
+	outside := wstestutil.CanonicalTempDir(t)
+	// Every lookup samples the cache clock, even on a hit. Age the poisoned
+	// value into the refresh window so a lookup could also start Git.
+	var lookups atomic.Int32
+	var age atomic.Int64
+	f.d.fsGitMarks.now = func() time.Time {
+		lookups.Add(1)
+		return time.Unix(100, age.Load())
+	}
 	key := fsGitMarksKey{filepath.Clean(outside), true, false}
 	poison := []byte(`{"dir":"","gitAllowed":true,"repo":true,"marks":{"secret":{"st":"M"}},"deleted":[],"limit":2000}`)
 	if _, err := f.d.fsGitMarks.get(context.Background(), key, func() ([]byte, bool, error) { return poison, true, nil }); err != nil {
 		t.Fatal(err)
 	}
-	marker := sentinelGit(t)
+	age.Store(int64(time.Second))
+	lookups.Store(0)
+	var marker string
+	if runtime.GOOS != "windows" {
+		marker = sentinelGit(t)
+	}
 	a := gitOverlay(t, f, local, "root="+url.QueryEscape(outside))
 	if a.GitAllowed || a.Repo || len(a.Marks) != 0 || a.Marks == nil || a.Deleted == nil {
 		t.Fatalf("authorization leaked cache: %+v", a)
@@ -155,8 +168,18 @@ func TestFSGitMarksAuthorizationBeforeCache(t *testing.T) {
 	if w.Code != 404 {
 		t.Fatalf("LAN foreign root: %d", w.Code)
 	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("unauthorized git: %v", err)
+	for _, path := range []string{"/s/unknownsession/fs/git-marks", "/s/livesession/fs/git-marks?dir=.."} {
+		if w := serve(f.d, lan, "GET", path, ""); w.Code != http.StatusNotFound {
+			t.Fatalf("%s: status %d", path, w.Code)
+		}
+	}
+	if lookups.Load() != 0 {
+		t.Fatalf("unauthorized requests touched cache clock %d times", lookups.Load())
+	}
+	if marker != "" {
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("unauthorized git: %v", err)
+		}
 	}
 }
 
@@ -188,6 +211,9 @@ func TestFSGitMarksCap(t *testing.T) {
 }
 
 func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
+	if fsGitMarksMaxEntries != 64 || fsGitMarksMaxBytes != 4<<20 {
+		t.Fatalf("cache bounds: %d entries, %d bytes", fsGitMarksMaxEntries, fsGitMarksMaxBytes)
+	}
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	var age atomic.Int64
@@ -227,11 +253,25 @@ func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
 	age.Store(int64(time.Second))
 	getRepo("1")
 	wstestutil.WaitSignal(t, "background refresh entered", entered)
+	c.mu.Lock()
+	refresh := c.flights[key]
+	c.mu.Unlock()
+	defer func() {
+		cancel()
+		wstestutil.WaitSignal(t, "background refresh joined", refresh.done)
+	}()
 	age.Store(int64(3*time.Second - 1))
 	getRepo("1")
 
 	// At exactly three seconds the same flight must supply the answer.
 	age.Store(int64(3 * time.Second))
+	// The losing request discards its directory after joining the flight.
+	// Cancel there while the stale refresh still owns its own directory.
+	waiter, stop := context.WithCancel(ctx)
+	defer stop()
+	if raw, err := c.getWithDiscard(waiter, key, load, stop); err != context.Canceled || raw != nil {
+		t.Fatalf("cancelled hard read: %q %v", raw, err)
+	}
 	done := make(chan struct{})
 	var hard []byte
 	var hardErr error
@@ -247,7 +287,7 @@ func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		f := c.flights[key]
-		return f != nil && f.waiters == 1, fmt.Sprintf("calls=%d", calls.Load())
+		return f == refresh && f.waiters == 2, fmt.Sprintf("calls=%d", calls.Load())
 	})
 	close(release)
 	wstestutil.WaitSignal(t, "hard read received refresh", done)
@@ -297,7 +337,7 @@ func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
 	c.invalidateAll()
 	for i := 0; i < 5; i++ {
 		key := fsGitMarksKey{full: fmt.Sprint(i)}
-		_, err := c.get(context.Background(), key, func() ([]byte, bool, error) { return make([]byte, 1<<20), true, nil })
+		_, err := c.get(ctx, key, func() ([]byte, bool, error) { return make([]byte, 1<<20), true, nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +346,7 @@ func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
 		t.Fatalf("byte bound %d %d", c.bytes, len(c.entries))
 	}
 	c.invalidateAll()
-	_, err := c.get(context.Background(), fsGitMarksKey{}, func() ([]byte, bool, error) { return make([]byte, fsGitMarksMaxBytes+1), true, nil })
+	_, err := c.get(ctx, fsGitMarksKey{}, func() ([]byte, bool, error) { return make([]byte, fsGitMarksMaxBytes+1), true, nil })
 	if err != nil || c.bytes != 0 || len(c.entries) != 0 {
 		t.Fatal("oversized cached")
 	}
@@ -314,31 +354,61 @@ func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
 
 func TestFSGitMarksCacheSingleflight(t *testing.T) {
 	var c fsGitMarksCache
-	var calls atomic.Int32
+	var calls, discarded atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	var wg sync.WaitGroup
-	t.Cleanup(func() { unblock(); wg.Wait() })
-	load := func() ([]byte, bool, error) { calls.Add(1); close(entered); <-release; return []byte("ok"), true, nil }
-	key := fsGitMarksKey{full: "one"}
-	wg.Add(1)
-	go func() { defer wg.Done(); _, _ = c.get(context.Background(), key, load) }()
-	wstestutil.WaitSignal(t, "loader entered", entered)
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = c.get(context.Background(), key, load) }()
+	unblock := sync.OnceFunc(func() { close(release) })
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	owner, stop := context.WithCancel(ctx)
+	defer stop()
+	load := func() ([]byte, bool, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		<-release
+		return []byte("ok"), true, nil
 	}
-	wstestutil.Wait(t, "followers joined", func() (bool, string) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		n := c.flights[key].waiters
+	key := fsGitMarksKey{full: "one"}
+	read := func(ctx context.Context, want string, wantErr error) <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			raw, err := c.getWithDiscard(ctx, key, load, func() { discarded.Add(1) })
+			if string(raw) != want || err != wantErr {
+				t.Errorf("got %q %v, want %q %v", raw, err, want, wantErr)
+			}
+		}()
+		t.Cleanup(func() {
+			unblock()
+			wstestutil.WaitSignal(t, "cold reader joined", done)
+		})
+		return done
+	}
+	first := read(owner, "", context.Canceled)
+	wstestutil.WaitSignal(t, "loader entered", entered)
+	c.mu.Lock()
+	flight := c.flights[key]
+	c.mu.Unlock()
+	defer func() {
+		unblock()
+		wstestutil.WaitSignal(t, "cold loader joined", flight.done)
+	}()
+	var followers []<-chan struct{}
+	for range 8 {
+		followers = append(followers, read(ctx, "ok", nil))
+	}
+	wstestutil.Wait(t, "followers discarded duplicate handles", func() (bool, string) {
+		n := discarded.Load()
 		return n == 8, fmt.Sprint(n)
 	})
+	stop()
+	wstestutil.WaitSignal(t, "initiating waiter cancelled before loader release", first)
 	unblock()
-	wg.Wait()
-	if calls.Load() != 1 {
-		t.Fatal(calls.Load())
+	for _, done := range followers {
+		wstestutil.WaitSignal(t, "follower received shared answer", done)
+	}
+	if calls.Load() != 1 || discarded.Load() != 8 {
+		t.Fatalf("loads=%d discarded=%d", calls.Load(), discarded.Load())
 	}
 }
 

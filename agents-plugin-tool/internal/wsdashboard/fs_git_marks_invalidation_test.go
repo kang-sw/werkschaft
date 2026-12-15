@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -82,5 +83,72 @@ func TestFSGitMarksPreviouslyAllowedCache(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("disallowed request ran Git: %v", err)
+	}
+}
+
+func TestFSGitMarksGitActionFencesStaleRefresh(t *testing.T) {
+	for _, boundary := range []string{"entry", "release"} {
+		t.Run(boundary, func(t *testing.T) {
+			var d Daemon
+			c := &d.fsGitMarks
+			key := fsGitMarksKey{full: "repo"}
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			begin := func() func() {
+				t.Helper()
+				release, ok := d.beginGitAction(key.full)
+				if !ok {
+					t.Fatal("Git action refused")
+				}
+				return release
+			}
+			var finish func()
+			if boundary == "release" {
+				finish = begin()
+			}
+			now := time.Unix(100, 0)
+			c.now = func() time.Time { return now }
+			if _, err := c.get(ctx, key, func() ([]byte, bool, error) { return []byte("before"), true, nil }); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Second)
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			raw, err := c.get(ctx, key, func() ([]byte, bool, error) {
+				close(entered)
+				<-release
+				return []byte("obsolete"), true, nil
+			})
+			wstestutil.WaitSignal(t, "stale refresh running", entered)
+			c.mu.Lock()
+			old := c.flights[key]
+			c.mu.Unlock()
+			defer func() {
+				unblock()
+				wstestutil.WaitSignal(t, "old refresh joined", old.done)
+			}()
+			if err != nil || string(raw) != "before" {
+				t.Fatalf("stale answer: %q %v", raw, err)
+			}
+			if boundary == "entry" {
+				finish = begin()
+				defer finish()
+			} else {
+				finish()
+			}
+			c.mu.Lock()
+			fenced := c.generation != old.generation && c.entries[key] == nil && c.flights[key] == nil && c.bytes == 0
+			c.mu.Unlock()
+			if !fenced {
+				t.Fatal("Git action retained old entry or flight")
+			}
+			unblock()
+			wstestutil.WaitSignal(t, "obsolete refresh finished", old.done)
+			raw, err = c.get(ctx, key, func() ([]byte, bool, error) { return []byte("after"), true, nil })
+			if err != nil || string(raw) != "after" {
+				t.Fatalf("obsolete refresh repopulated cache: %q %v", raw, err)
+			}
+		})
 	}
 }
