@@ -170,12 +170,12 @@ func (db *sessionDB) gcLocalSide(ctx context.Context, now, cutoff time.Time, exp
 	return failures
 }
 
-func (db *sessionDB) gcHistorySide(ctx context.Context, now, cutoff time.Time, bypass bool, approve func([]string) error, recheck func(string) bool) error {
-	return db.gcHistorySideRemove(ctx, now, cutoff, bypass, approve, recheck, os.RemoveAll)
+func (db *sessionDB) gcHistorySide(ctx context.Context, now, cutoff time.Time, bypass bool, approve func([]string) error, permitted func(string) bool) error {
+	return db.gcHistorySideRemove(ctx, now, cutoff, bypass, approve, permitted, os.RemoveAll)
 }
 
 // Pass-local removal seam keeps fault injection independent of other instances.
-func (db *sessionDB) gcHistorySideRemove(ctx context.Context, now, cutoff time.Time, bypass bool, approve func([]string) error, recheck func(string) bool, remove func(string) error) error {
+func (db *sessionDB) gcHistorySideRemove(ctx context.Context, now, cutoff time.Time, bypass bool, approve func([]string) error, permitted func(string) bool, remove func(string) error) error {
 	c := &db.gcHistory
 	root := filepath.Join(db.dirs.cacheRoot(), wsmailbox.HistoryDirName)
 	ready, err := c.startSidePass(root, now, bypass)
@@ -218,13 +218,13 @@ func (db *sessionDB) gcHistorySideRemove(ctx context.Context, now, cutoff time.T
 				c.reset()
 				return errors.Join(failures, err)
 			}
-			// Filter cached permissions and SQL absence before fresh file I/O.
-			if !recheck(key) {
+			// Filter permissions before file I/O, then revalidate SQL just before removal.
+			if !permitted(key) {
 				continue
 			}
 			path := filepath.Join(root, key)
 			info, err := os.Lstat(path)
-			if err == nil && info.IsDir() && info.ModTime().Before(cutoff) && recheck(key) {
+			if err == nil && info.IsDir() && info.ModTime().Before(cutoff) && db.gcSideAbsent(ctx, key) {
 				if err := remove(path); err != nil {
 					failures = errors.Join(failures, err)
 					continue

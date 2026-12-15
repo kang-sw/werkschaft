@@ -143,7 +143,7 @@ func (db *sessionDB) gcSideData(ctx context.Context, deleted []string, now, cuto
 		db.gcHistory.reset()
 		return err
 	}
-	historyErr := db.gcHistorySide(ctx, now, cutoff, len(deleted) != 0, approve, recheck)
+	historyErr := db.gcHistorySide(ctx, now, cutoff, len(deleted) != 0, approve, func(key string) bool { return decisions[key] })
 	if err := ctx.Err(); err != nil {
 		db.gcProjects.reset()
 		db.gcHistory.reset()
