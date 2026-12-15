@@ -291,12 +291,13 @@ and key expiry does not delete active board databases.
   `cmd/ws-mcp/dashboard_archive.go`), starting after `45 s`
   (`cacheGCStartDelay`) and repeating every `6 h` (`cacheGCInterval`, or
   `WS_CACHE_GC_INTERVAL` floored at `1 m`, disabled when `WS_CACHE_GC=off`).
-  When `onSessionGC != nil`, `PruneRegistrationsFor` coalesces startup prune
-  hints (`(0, true)` with no scan) so the first owned `dashboardTouch` triggers
-  no cohort scan (launcher reconnection via `dashboardReconnect` is independent
-  existing behavior), and hourly `pruneSessionsTick` (`pruneRegistrationsInMeta`)
-  skips non-lead hosted workers (`!snap.Lead`) before any registration file
-  reads, leaving child proof checks and directory cleanup to `cacheGCLoop`.
+  When `onSessionGC` is set, `PruneRegistrationsFor` coalesces startup prune
+  hints and returns without scanning so the first owned `dashboardTouch`
+  triggers no cohort scan. Launcher reconnection through `dashboardReconnect`
+  remains independent existing behavior. Hourly `pruneSessionsTick` skips
+  non-lead hosted workers in `pruneRegistrationsInMeta` before reading
+  registration files, leaving child proof checks and directory cleanup to
+  `cacheGCLoop`.
   - **Fail-closed startup, hydration, and uncertainty gates.** Both
     `wsdashboard.runSessionGC` and `mcp.PruneSessions` skip all deletions until
     `d.InitialRefreshDone()` closes, `d.index` is loaded with zero `readErrors`
@@ -344,50 +345,46 @@ and key expiry does not delete active board databases.
     parentless lead keys when all sources are healthy), and `closed_subagent`
     (closed non-lead worker or subagent). Startup `reconcileOne` always
     preserves verified hot `closed_subagent` catalog rows with zero
-    `sessions.db` queries under `a.mu`, deferring expiry checks and proof
-    release to the background `pruneClosedChildren` pass in `runSessionGC`.
-    `pruneClosedChildren` advances an ephemeral `childGC` cursor over `64` hot
-    catalog rows per serialized `cacheGCLoop` pass
-    (`wsmeta.Store.SessionGCChildPage`, `LIMIT 64`), setting a `12 h` backoff
-    (`childGC.retryAt`) only after a complete cycle (`next == 0`) makes zero
-    removals. It applies in-memory vetoes first (`ArchiveFacts`,
-    `ArchiveSupportMembership`, `childGCSession` using raw registration clocks
-    and failing closed on `readErrors` or `pendingHydration`, `recentAdmission`,
-    runtime/clock protection, `Live`), then calls `CatalogGet` and batched
-    `SessionRecordCaches.AbsentSessionKeys` (`<= 64` IDs against
-    `sessions_reply`) outside archive locks. For `childGCExpired` candidates
-    with `runtime[id].Known`, `wsinbox.ProbeHeldEmpty` runs outside `a.mu` and
-    `a.lane`: it requires a directory `ModTime` older than `namesTrustAge`
-    (`3 s`, trusted mtime) and proves no noninterrupt entries within `32`
-    directory entries (`heldEmptyNames`) and `64 KiB` aggregate payload bytes
-    (`heldEmptyBytes`), failing closed (`nil`) on any uncertainty, symlink,
-    non-regular file, unparseable/noninterrupt entry, or budget exhaustion, and
-    returns a `fresh()` revalidation predicate. `wsmeta.Store.SessionGCRecords`
-    runs after slow inbox inspection. Under `a.mu` and `a.lane`,
-    `pruneClosedChildren` handles two paths:
-    1. **Separate proof release after key absence.** When `!r.Known &&
-       !indexed && !agent && len(records[id]) == 0 && absent[id]` and
-       `os.Lstat(SessionDir)` confirms `os.IsNotExist`,
-       `wsmeta.Store.ReleaseChildExpiry` deletes the hot `closed_subagent`
-       catalog row and archive side rows while `agent_records`,
-       `durable_agent_records`, and `session_archive_intents` remain absent.
-    2. **Proof retention and directory removal.** For live-proofed closed
-       workers (`agent && r.Known && !rec.Lead`), `ReadRegistrationFresh` and
-       `childExpiryBasis` verify non-durable status, merged common-record
-       validity (no active/protected fields or malformed non-empty stamps), raw
-       registration/record/runtime clocks `< cutoff`, and `closed_subagent`
-       classification; when `!indexed` (removed project roots), a verified
-       removed project (`reg.Project != "" && projectStatRemoved(reg.Project)`)
-       supplies a `Session{Registration: reg}` fallback while preserving
-       protection checks. After `CanForgetClosed`,
-       `wsmeta.Store.ConfirmChildExpiry` persists the rounded-up maximum clock
-       (`MAX(expiry_basis_at)` while `agent_records` exists and
-       `durable_agent_records` / `session_archive_intents` remain absent),
-       `fresh()` revalidates the inbox, `wslive.DropRing` and
-       `removeSessionDir` remove the directory, and outside `a.mu`/`a.lane`
-       `notifyRegistration`, `ForgetClosed`, `deleteSessionMeta`,
-       `deleteConvIndexSession`, and `scheduleRegistrationRead` clean up
-       metadata.
+    `sessions.db` lookups under `a.mu`, deferring expiry checks and proof
+    release to `pruneClosedChildren` in `runSessionGC`. `pruneClosedChildren`
+    advances an ephemeral `childGC` cursor over `64` hot catalog rows per
+    serialized `cacheGCLoop` pass (`wsmeta.Store.SessionGCChildPage`), setting
+    a `12 h` backoff (`childGC.retryAt`) only after a complete cycle
+    (`next == 0`) with zero removals. It applies in-memory vetoes first
+    (`ArchiveFacts`, `ArchiveSupportMembership`, `childGCSession` using raw
+    registration clocks and failing closed on `readErrors` or
+    `pendingHydration`, `recentAdmission`, runtime and clock protection, and
+    `Live`), then calls `CatalogGet` and batched
+    `SessionRecordCaches.AbsentSessionKeys` (up to `64` IDs against
+    `sessions_reply`) outside archive locks. For expired candidates with a
+    known runtime entry, `wsinbox.ProbeHeldEmpty` checks inbox emptiness
+    outside `a.mu` and `a.lane` before `wsmeta.Store.SessionGCRecords` runs. A
+    verified missing inbox returns a recheck predicate for continued absence
+    and matching revision, while an existing inbox requires a directory
+    `ModTime` older than `namesTrustAge` (`3 s` trusted mtime) and checks at
+    most `32` directory entries (`heldEmptyNames`) and `64 KiB` aggregate
+    payload bytes (`heldEmptyBytes`), failing closed on uncertainty, symlinks,
+    non-regular files, unparseable or noninterrupt entries, or budget
+    exhaustion and returning a `fresh()` predicate. After skipping durable
+    members from the `SessionGCRecords` batch, `pruneClosedChildren` acquires
+    `a.mu` and `a.lane` and runs one of two paths. For gone workers absent
+    from runtime, index, agent records, common records, and `sessions.db` whose
+    session directory is missing on `Lstat`, `ReleaseChildExpiry` deletes the
+    hot `closed_subagent` row and archive side rows while `agent_records`,
+    `durable_agent_records`, and `session_archive_intents` remain absent. For
+    closed workers still backed by agent, runtime, and inbox proof,
+    `ReadRegistrationFresh` and `childExpiryBasis` validate merged common
+    records (rejecting malformed or active records and malformed non-empty
+    stamps), raw registration, record, and runtime clocks before cutoff, and
+    `closed_subagent` status, using a verified removed-project fallback
+    (`projectStatRemoved`) when unindexed. After `CanForgetClosed` passes,
+    `ConfirmChildExpiry` persists the rounded-up maximum clock
+    (`MAX(expiry_basis_at)`) while `agent_records` exists and
+    `durable_agent_records` and `session_archive_intents` remain absent,
+    `fresh()` revalidates the inbox, `wslive.DropRing` and `removeSessionDir`
+    remove the directory, and `notifyRegistration`, `ForgetClosed`,
+    `deleteSessionMeta`, `deleteConvIndexSession`, and
+    `scheduleRegistrationRead` run outside the archive lock.
     When `!Runtime.Known`, hot upkeep (`session_archive_hot.go`) preserves that
     prior hot `closed_subagent` proof only for an inactive, still-indexed
     non-lead agent (`f.Session.Agent`) without index uncertainty, support
@@ -2819,17 +2816,18 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    a 24 h mtime grace within managed `<cache>/dashboard/slots/`, and
    runs deferred background child-proof retention and release (`64` hot catalog
    rows per serialized pass with `12 h` no-progress-cycle backoff, bounded
-   `32`-entry / `64 KiB` inbox checks, and missing-project fallback) alongside
+   `32`-entry and `64 KiB` inbox checks, and removed-project fallback) alongside
    session retention GC across `sessions.db`, `proj/` local `do-state.db`
-   scopes (`32` rows per chunk, re-verifying root/project/database identity
-   across released chunks), and `mailbox-history/` once startup refresh,
+   scopes (`32` rows per chunk, re-verifying root, project, and database
+   identity across released chunks), and `mailbox-history/` once startup refresh,
    current-boot archive reconciliation, and legacy import complete (see Session
-   key store). These steps use the shared `WS_CACHE_GC=off` gate and keep
-   startup registration hints (`PruneRegistrationsFor`) and startup
-   reconciliation free of cohort scans and synchronous `sessions.db` probes:
-   failed native transcript or staged artifact removals retry when rescanned,
-   while bounded local `do-state.db` and `mailbox-history/` cursors continue
-   past failures or contention and retry affected items on wrap.
+   key store). These steps use the shared `WS_CACHE_GC=off` gate, coalesce
+   first owned startup registration hints (`PruneRegistrationsFor`) without
+   scanning, and keep startup archive reconciliation free of `sessions.db`
+   lookups while still walking the catalog. Failed native transcript or staged
+   artifact removals retry when rescanned, while bounded local `do-state.db` and
+   `mailbox-history/` cursors continue past failures or contention and retry
+   affected items on wrap.
    The launcher then waits up to
    `DefaultStartWait` + 5 s (Windows
    + 10 s) for a healthy daemon and applies the replace rule to the one
