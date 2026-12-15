@@ -525,7 +525,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T09:11:51Z"
+        "touched_at": "2026-12-15T09:13:58Z",
+        "impl": {
+          "branch": "impl/develop/salsa-viral-maker"
+        }
       }
     },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
