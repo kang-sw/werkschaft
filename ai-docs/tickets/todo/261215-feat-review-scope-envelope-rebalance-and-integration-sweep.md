@@ -22,7 +22,9 @@ The v0.55.9 release cut separately raises `review.watermark_lines` from `5000` t
 
 - `(4739)=a`: Overhaul the pre-merge and post-merge review workflow in the post-v0.55.9 backlog (kept separate from v0.55.9's `261215-feat-review-watermark-lines-default-30000`).
 - `(4774)=a`: Workers verify Critical and Important findings against the code and stated contract before fixing; decline factually false premises under `unresolved:` with `file:line` evidence (never `[won't fix]`), and pass declined items to Round 2 so it verifies rather than re-opens them.
-- `(4777)=a`: Adopt an always-query worker-to-lead `review-scope` protocol (`skip|lite|full`, compact summary + `<base>..<head>` + `diff --stat` + verification + `proposed` + 1-line reason; the lead decides without asking the user, biasing `full` on risk/contract/ambiguity and `skip` only on verified trivial/doc edits).
+- `(4777)=a` (refined by `(4900)=a`): Adopt the worker-to-lead `review-scope` query (`skip|lite|full`, compact summary + `<base>..<head>` + `diff --stat` + verification + `proposed` + 1-line reason) when `review_phase == "full"` (unless the task pins scope); the lead decides without asking the user, biasing `full` on risk/contract/ambiguity and `skip` only on verified trivial/doc edits. The builtin default `lite` runs fixed one-pass `lite` directly.
+- `(4900)=a` (Owner confirmed 2026-12-15): Downstream default `lite` stays fixed one-pass (zero query/escalation). Keep `review_phase` builtin default at `lite` (`agents-plugin-tool/internal/mcp/server_config.go:39`, `agents-plugin-tool/internal/wsconfig/scope.go:108-115,414-417`, `implement_resolver.go:716-723`, value pins `prompt_override_test.go:1249` and `config_manifest_test.go:505`), and gate the worker->lead `review-scope` query strictly to `review_phase == "full"` (`partitioned:` allocation in `implementReviewInstruction`). Under builtin `lite`, workers execute one-pass `lite` directly without querying or escalating to `full`; under `off`, no reviewer runs.
+  - `Rejected:` (b) querying on `lite` with `lite` bias (adds an extra worker-pause round-trip to every downstream merge); (c) querying with `full` bias on downstream `lite` default (drifts downstream projects into unexpected 4x `:large` reviews).
 - `(4778)=a`: Redesign Phase 2 range sweeps so merges record a lead-approved `Pre-Review:` receipt, and range reviews route code lenses from receipts and clean-forward ancestry (`merge-base M^1 M^2 == M^1`):
   - All units receipted and clean-forward → skip code review (`omitted: clean-forward Pre-Review receipts`).
   - Concurrent receipted merges → run `code-review-integration:large` only (27-line cross-unit merge and semantic-collision reviewer).
@@ -63,6 +65,7 @@ The v0.55.9 release cut separately raises `review.watermark_lines` from `5000` t
 - **Downstream-first & harness-neutral shipped prose (Architecture Rule 4):** All shipped playbook prose (`agents-plugin-wsflow/rsrc/`) and Go-emitted todo strings (`agents-plugin-tool/internal/mcp/session_state.go`) MUST stay strictly downstream-first and harness-neutral (never mention specific harnesses, repository release versions, repository ticket stems, commit hashes, or repo-specific incidents).
 - **Zero new Q&A rules in the lead/root manual:** Add no new Q&A rules to lead/root manuals for `(4781)=a`; Phase 1 softens only the existing autonomous-repair compulsion sentence in `agents-plugin-wsflow/rsrc/review-section.md:36,44`.
 - **Preserved contracts (`(4789)=ok` and `(4790)=ok`):** Preserve `code-review-performance.md:53-55` startup-hydration/historical-residency Out-of-scope exception verbatim, keep `code-review-fit` `tier-parent: critique:*` untouched, and keep `code-review-lite.md` unchanged.
+- **Downstream default stays `lite` (`(4900)=a`):** Neither phase changes the `review_phase` builtin default (`lite` — `agents-plugin-tool/internal/mcp/server_config.go:39`, doc `agents-plugin-tool/internal/wsconfig/scope.go:108-115`), its project-scope registration (`scope.go:414-417`), the unset->`lite` fallback (`implement_resolver.go:716-723`), or the value/scope test pins (`prompt_override_test.go:1249`, `config_manifest_test.go:505`). Phase 1's `review-scope` query fires ONLY when `review_phase` is `full` (`partitioned:` allocation, unless the task pins scope); under builtin `lite`, workers run one-pass `lite` directly without querying or escalating to `full`. Phase 2's `Pre-Review:` trailer is an optional per-merge receipt preserving existing behavior when omitted.
 - **Exact regeneration order after modifying `agents-plugin-wsflow/rsrc/` or rendered lead/manual wording:**
   1. `WS_REGEN_MANIFEST=1 go -C agents-plugin-tool test ./internal/wsrsrc -count=1 -run TestRegenerateShippedManifest` (or `python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest`)
   2. `python3 agents-plugin-tool/scripts/generate-package-assets.py`
@@ -77,7 +80,7 @@ The v0.55.9 release cut separately raises `review.watermark_lines` from `5000` t
 Apply the confirmed Prose v3.1 updates across worker, delegate, review, and lead playbooks plus `session_state.go`, regenerate manifests/assets/goldens in the required order, and replace the 6 brittle verbatim assertions in `implement_todos_test.go`:
 
 1. **Worker, delegate, stop-protocol, and review-handler finding disposition & `review-scope` query (Prose 1 + Prose 2):**
-   - `agents-plugin-wsflow/rsrc/impl-playbook.md` (`## Review`) — add the two Prose 1 bullets and four-line Prose 2 `review-scope` query:
+   - `agents-plugin-wsflow/rsrc/impl-playbook.md` — add a new `## Review` section (the file currently has only `## Verification` and `## Failure Diagnosis & Escalation`) with the two Prose 1 bullets and four-line Prose 2 `review-scope` query:
 
 ````markdown
 - **Verify before fixing:** Check each Critical/Important finding against the code and stated contract first. Fix valid in-envelope findings; leave factually false premises untouched under `unresolved:` with `file:line` evidence, and pass them to Round 2 so it verifies rather than re-opens.
@@ -85,7 +88,7 @@ Apply the confirmed Prose v3.1 updates across worker, delegate, review, and lead
 ````
 
 ````markdown
-- **Review-scope query:** Unless the task pins scope or `review_phase` is `off`, after edits and verification pass, send the lead a compact `review-scope` query (summary, `branch`, `<base>..<head>`, `diff --stat`, verification, `proposed: skip|lite|full` + 1-line reason; never ask the user) and pause for its reply:
+- **Review-scope query:** When `review_phase` is `full` (unless the task pins scope), after edits and verification pass, send the lead a compact `review-scope` query (summary, `branch`, `<base>..<head>`, `diff --stat`, verification, `proposed: skip|lite|full` + 1-line reason; never ask the user) and pause for its reply. Under builtin `lite`, run one-pass `lite` directly without querying; under `off`, skip review:
   - `skip`: no reviewers; log `review skipped by lead (<reason>)` under `omitted:`.
   - `lite`: `code-review-lite` (+ `code-review-performance:medium` on runtime/asset diffs).
   - `full`: `code-review-correctness:large`, `code-review-fit:large`, `code-review-test:large`, `code-review-performance:large` in parallel.
@@ -94,7 +97,7 @@ Apply the confirmed Prose v3.1 updates across worker, delegate, review, and lead
    - `agents-plugin-wsflow/rsrc/delegate-implementer/delegate-implementer.md` (`## Review dispatch`) — replace opening line with Prose 2 query/skip guidance and add Prose 1 `Envelope boundary` bullet:
 
 ````markdown
-Only when the assignment requires review (else skip). If scope isn't pinned, after verification pass send the lead a `review-scope` query (summary, `<base>..<head>`, `diff --stat`, verification, `proposed: skip|lite|full` + reason) and pause for its reply:
+Only when the assignment requires review (else skip). If scope isn't pinned and `review_phase` is `full`, after verification pass send the lead a `review-scope` query (summary, `<base>..<head>`, `diff --stat`, verification, `proposed: skip|lite|full` + reason) and pause for its reply; under builtin `lite`, run one-pass `lite` directly without querying, and under `off`, skip review:
 - **Skip:** no reviewers; record `review skipped by lead (<reason>)` under `omitted:`.
 ````
 
@@ -232,8 +235,10 @@ Calibrate Important against the stated spec or the surrounding codebase's actual
 
 5. **Routing todo clauses (`agents-plugin-tool/internal/mcp/session_state.go:503-505` + `implementReviewInstruction` leading `review-scope` sentence):**
 
+   - The leading `review-scope` query sentence in `implementReviewInstruction` is prepended ONLY on the `"partitioned:"` (`review_phase == "full"`) branch, NOT on the `"lite"` branch; the `"lite"` branch stays direct one-pass `lite` with the updated `Lite:` envelope-boundary / `unresolved:` clause and zero `review-scope` query.
+
 ```text
-Unless the task pins scope, query the lead after verification for `skip | lite | full` (summary, `<base>..<head>`, `diff --stat`, verification, `proposed` + reason): `skip` records reason under `omitted:`; `lite` runs one-pass lite; `full` runs the full allocation.
+When `review_phase` is `full` (unless the task pins scope), query the lead after verification for `skip | lite | full` (summary, `<base>..<head>`, `diff --stat`, verification, `proposed` + reason): `skip` records reason under `omitted:`; `lite` runs one-pass lite; `full` runs the full allocation. Under builtin `lite`, run one-pass `lite` directly without querying or escalating to `full`; under `off`, no reviewer runs.
 ```
 
 ```text
@@ -245,7 +250,7 @@ Lite: One pass, no re-review: fix valid in-envelope Critical/Important findings 
 ```
 
 6. **Retire the 6 brittle verbatim-prose assertions and substring `"fit"` check in `agents-plugin-tool/internal/mcp/implement_todos_test.go:148,166-172,407-410`:**
-   - Replace verbatim prose strings in `implementReviewRoundWants()` and the lite review test with behavioral and structural assertions covering review mode branching (`partitioned:`, `lite`, `single`, `none`), exact unselected/selected reviewer role names (such as `code-review-fit` rather than substring `"fit"`), single-pass vs. two-round policy, and key protocol tokens (`review-scope`, `unresolved:`, `blocked / retry`).
+   - Replace verbatim prose strings in `implementReviewRoundWants()` and the lite review test with behavioral and structural assertions covering review mode branching (`partitioned:`, `lite`, `single`, `none`), exact unselected/selected reviewer role names (such as `code-review-fit` rather than substring `"fit"`), single-pass vs. two-round policy, and key protocol tokens (`review-scope`, `unresolved:`, `blocked / retry`). Explicitly test that `review-scope` is emitted on `"partitioned:"` (`review_phase == "full"`) and absent on `"lite"` and `"none"` (`review_phase == "off"`).
 
 7. **Regeneration and Phase 1 verification:**
    - Regenerate in order:
@@ -296,6 +301,8 @@ Assigned partition: **Integration** (general reviewer contract below; Gates 1 an
 ```markdown
 call `{{.McpNamespace}}/git.merge` with `pre_review: full | lite | skip` from the worker's review decision
 ```
+
+     `Pre-Review: lite` records a direct one-pass `lite` merge and does not change the downstream `review_phase` default.
 
    - Update `agents-plugin-wsflow/rsrc/review-handler/review-handler.md`:
 
