@@ -191,8 +191,12 @@ test('one shared intersection observer and scoped mutation observer watch every 
   const h = harness();
   assert.equal(h.io && h.io.options.rootMargin, '200px 0px');
   assert.deepEqual([...h.io.nodes], [h.a.pane, h.b.pane, h.c3.pane, h.cv.pane]);
-  assert.deepEqual(h.mo.targets.map(([n]) => n.getAttribute('id')), ['bgal', 'conv-pages']);
-  h.mo.targets.forEach(([, o]) => {
+  assert.deepEqual(h.mo.targets.map(([n]) => n), [h.gal, h.vp, h.conv]);
+  const [galObs, vpObs, convObs] = h.mo.targets.map(([, o]) => o);
+  assert.equal(galObs.attributes, true);
+  assert.ok(!galObs.childList && !galObs.subtree);
+  assert.deepEqual([...galObs.attributeFilter], ['hidden']);
+  [vpObs, convObs].forEach(o => {
     assert.equal(o.attributes, true); assert.equal(o.childList, true); assert.equal(o.subtree, true);
     assert.deepEqual([...o.attributeFilter], ['data-active', 'data-cv-off', 'hidden', 'data-max', 'data-has-panel-max',
       'data-open-asks', 'data-overview-live', 'data-treply-open', 'data-no', 'aria-expanded', 'aria-pressed', 'open']);
@@ -600,10 +604,7 @@ test('settling 101 conversation tabs and the gallery only invalidates changed pa
     h.log.contains = 0;
     h.log.evaluated.length = 0;
     const records = h.mo.capture(() => { c.cvPaint(); c.paintGallery(); });
-    for (const r of records) {
-      if (r.type === 'childList') assert.equal(r.target.closest('.gal-rail'), railEl, 'no structural changes to pages');
-    }
-    return records.filter(r => r.type === 'attributes').map(r => r.attributeName);
+    return records.map(r => (r.type === 'attributes' ? r.attributeName : r.type));
   }
   function unchanged() {
     const before = h.api.stats();
@@ -626,7 +627,7 @@ test('settling 101 conversation tabs and the gallery only invalidates changed pa
   assert.ok(frozenAttr(h.a) && !frozenAttr(h.c3));
   unchanged();
   c.lay.rail = false;
-  assert.deepEqual(settle(), ['hidden', 'hidden']);
+  assert.deepEqual(settle(), ['hidden']);
   assert.ok(frozenAttr(h.c3));
   unchanged();
 });

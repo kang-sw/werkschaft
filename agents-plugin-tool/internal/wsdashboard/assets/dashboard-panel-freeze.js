@@ -100,11 +100,18 @@
     // Only initial attachment and session boot need a full discovery.
     function attach() {
       if (!mo || !fdoc.getElementById) return;
-      [fdoc.getElementById("bgal"), fdoc.getElementById("conv-pages")].forEach(function (box) {
+      var gal = fdoc.getElementById("bgal"), conv = fdoc.getElementById("conv-pages");
+      [gal, conv].forEach(function (box) {
         if (!box || boxes.indexOf(box) >= 0) return;
         boxes.push(box);
         needDiscover = true;
-        mo.observe(box, { attributes: true, childList: true, subtree: true, attributeFilter: ATTRS });
+        if (box === gal) {
+          mo.observe(box, { attributes: true, attributeFilter: ["hidden"] });
+          var vp = childWith(box, "gal-viewport");
+          if (vp) mo.observe(vp, { attributes: true, childList: true, subtree: true, attributeFilter: ATTRS });
+        } else {
+          mo.observe(box, { attributes: true, childList: true, subtree: true, attributeFilter: ATTRS });
+        }
       });
     }
     function discover() {
