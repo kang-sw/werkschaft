@@ -1,9 +1,11 @@
 package wsagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -52,7 +54,7 @@ func TestMigrationRecoveryDefersInboxAdmission(t *testing.T) {
 
 // A cold row can first appear via archive promotion. Even an already closed
 // incomplete clone must never reach the closed index, where Reopen can find it.
-func TestMigrationIncompleteCloneArchiveAndCleanupRetry(t *testing.T) {
+func TestMigrationIncompleteCloneArchiveQuarantine(t *testing.T) {
 	t.Parallel()
 	h, stores, store := startMigrationMetaHarness(t)
 	ctx := context.Background()
@@ -75,29 +77,23 @@ func TestMigrationIncompleteCloneArchiveAndCleanupRetry(t *testing.T) {
 		t.Fatalf("Get after refused promotion = %v", err)
 	}
 
-	stores.mu.Lock()
-	stores.discardErr = errors.New("external store unavailable")
-	stores.mu.Unlock()
-	restartMigrationMetaRunner(t, h, store)
-	if !h.runner.migrationRecoveryPending(id) || h.runner.ReviveLead(id) == nil {
-		t.Fatal("failed cleanup permitted revival")
-	}
-	if _, err := h.runner.Reopen(id); err == nil {
-		t.Fatal("failed cleanup permitted reopen")
-	}
-	if _, found, err := store.Record(ctx, id); !found || err != nil {
-		t.Fatalf("missing cleanup marker: found=%t err=%v", found, err)
-	}
-
-	stores.mu.Lock()
-	stores.discardErr = nil
-	stores.mu.Unlock()
-	restartMigrationMetaRunner(t, h, store)
-	if _, found, err := store.Record(ctx, id); found || err != nil {
-		t.Fatalf("cleanup retry left a record: found=%t err=%v", found, err)
-	}
-	if _, err := h.runner.Get(id); !errors.Is(err, errUnknown) {
-		t.Fatalf("Get after cleanup = %v", err)
+	// The absence of any input, even across repeated restarts, cannot
+	// establish that an old runner never used this session.
+	for range 2 {
+		restartMigrationMetaRunner(t, h, store)
+		if !h.runner.migrationRecoveryPending(id) || h.runner.ReviveLead(id) == nil {
+			t.Fatal("quarantined archive permitted revival")
+		}
+		if _, err := h.runner.Reopen(id); err == nil {
+			t.Fatal("quarantined archive permitted reopen")
+		}
+		row, found, err := store.Record(ctx, id)
+		if err != nil || !found || !retentionJSONEqual(row.JSON, raw) || len(stores.discardCalls) != 0 {
+			t.Fatalf("archived clone changed: found=%v err=%v row=%s discards=%v", found, err, row.JSON, stores.discardCalls)
+		}
+		if _, err := h.runner.Get(id); !errors.Is(err, errUnknown) {
+			t.Fatalf("Get after quarantine = %v", err)
+		}
 	}
 }
 
@@ -110,9 +106,11 @@ func TestMigrationIncompleteCloneDurableStartup(t *testing.T) {
 	ctx := context.Background()
 	// The common row can be the only available history, or a private
 	// snapshot can be authoritative over a stale common row.
-	for _, id := range []string{"projectiononly", "privateclone"} {
+	common, private := map[string][]byte{}, map[string][]byte{}
+	for _, id := range []string{"projectiononly", "privateclone", "markedprojection"} {
 		rec := Record{ReplyID: id, Backend: backend, Lead: true, Root: t.TempDir(), WSKey: id + "-key", CloneIncomplete: true}
-		if id == "privateclone" {
+		if id != "projectiononly" {
+			rec.CloneIncomplete = id == "privateclone"
 			raw, err := json.Marshal(rec)
 			if err != nil {
 				t.Fatal(err)
@@ -120,7 +118,8 @@ func TestMigrationIncompleteCloneDurableStartup(t *testing.T) {
 			if err := store.PutDurableAgentRecord(ctx, wsmeta.DurableAgentRecord{ReplyID: id, Backend: backend, JSON: raw}); err != nil {
 				t.Fatal(err)
 			}
-			rec.CloneIncomplete = false
+			private[id] = raw
+			rec.CloneIncomplete = id == "markedprojection"
 		}
 		raw, err := json.Marshal(durableHistoryProjection(rec))
 		if err != nil {
@@ -129,50 +128,73 @@ func TestMigrationIncompleteCloneDurableStartup(t *testing.T) {
 		if err := store.PutRecord(ctx, id, "", raw); err != nil {
 			t.Fatal(err)
 		}
+		common[id] = raw
 	}
 	restartMigrationMetaRunner(t, h, store)
-	for _, id := range []string{"projectiononly", "privateclone"} {
-		if _, found, err := store.DurableAgentRecord(ctx, id); found || err != nil {
-			t.Fatalf("%s private row: found=%t err=%v", id, found, err)
+	for id, want := range common {
+		if row, found, err := store.DurableAgentRecord(ctx, id); err != nil || found != (private[id] != nil) || !bytes.Equal(row.JSON, private[id]) {
+			t.Fatalf("%s private row changed: found=%t err=%v", id, found, err)
 		}
-		if _, found, err := store.Record(ctx, id); found || err != nil {
-			t.Fatalf("%s common row: found=%t err=%v", id, found, err)
+		if row, found, err := store.Record(ctx, id); err != nil || !found || !retentionJSONEqual(row.JSON, want) {
+			t.Fatalf("%s common row changed: found=%t err=%v", id, found, err)
 		}
-		if _, err := h.runner.Get(id); !errors.Is(err, errUnknown) {
-			t.Fatalf("%s admitted at startup: %v", id, err)
+		if _, err := h.runner.Get(id); !errors.Is(err, errUnknown) || !h.runner.migrationRecoveryPending(id) {
+			t.Fatalf("%s not quarantined at startup: %v", id, err)
 		}
 	}
 }
 
 func TestMigrationCloneCompletionWriteFailure(t *testing.T) {
-	t.Parallel()
-	h, stores, store := startMigrationMetaHarness(t)
-	src := h.lead(BackendClaude, LeadOptions{}).ID
-	fail := errors.New("cannot commit clone")
-	var dst string
-	stores.onCopyAttachments = func(_, id string) error {
-		dst = id
-		c := h.runner.resident(id)
-		if c == nil || !h.record(id).CloneIncomplete {
-			return errors.New("destination missing durable incomplete marker")
-		}
-		c.do(func() {
-			c.onPersistRecord = func(next Record) error {
-				if !next.CloneIncomplete {
-					return fail
+	for _, kind := range []string{"common", "durable"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			h, stores, store := startMigrationMetaHarness(t)
+			fail := errors.New("cannot commit clone")
+			reject := func(next Record) error {
+				if next.MigrationNotice == nil {
+					return nil
+				}
+				if next.cloneStaged || next.CloneIncomplete {
+					return errors.New("invalid publication candidate")
+				}
+				return fail
+			}
+			if kind == "durable" {
+				h.runner.Close()
+				reg := h.opts.Backends[BackendClaude]
+				reg.ProcessKind = ProcessDurable
+				h.opts.Backends[BackendClaude] = reg
+				h.opts.beforeDurableWrite = reject
+				restartMigrationMetaRunner(t, h, store)
+			}
+			src := seedCloneCopies(t, h, stores)
+			var dst string
+			stores.onCopyAttachments = func(_, id string) error {
+				dst = id
+				c := h.runner.resident(id)
+				if c == nil || !c.record().cloneStaged {
+					return errors.New("destination missing staged actor")
+				}
+				if kind == "common" {
+					c.do(func() {
+						c.wmu.Lock()
+						defer c.wmu.Unlock()
+						c.onPersistRecord = reject
+					})
 				}
 				return nil
 			}
+			_, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+				Mode: wsdashboard.MigrationClone, SourceReplyID: src, TargetRoot: t.TempDir(),
+			})
+			if !errors.Is(err, fail) || dst == "" || !h.runner.residentConv(src) || h.runner.residentConv(dst) {
+				t.Fatalf("completion failure did not roll back the destination %q: %v", dst, err)
+			}
+			assertCloneUnpublished(t, h, dst)
+			assertNotExist(t, filepath.Join(h.dir, cloneStageRoot, dst))
+			if len(stores.discardCalls) != 0 || len(stores.agendas) != 1 || len(stores.boards) != 1 || len(stores.attachments) != 1 {
+				t.Fatal("failed publication touched final stores")
+			}
 		})
-		return nil
-	}
-	_, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
-		Mode: wsdashboard.MigrationClone, SourceReplyID: src, TargetRoot: t.TempDir(),
-	})
-	if !errors.Is(err, fail) || !h.runner.residentConv(src) || h.runner.residentConv(dst) {
-		t.Fatalf("completion failure did not roll back the destination: %v", err)
-	}
-	if _, found, err := store.Record(context.Background(), dst); found || err != nil {
-		t.Fatalf("rollback left a record: found=%t err=%v", found, err)
 	}
 }

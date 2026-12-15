@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -382,20 +382,82 @@ func TestMigrationHarnessWorkCombinesBlockers(t *testing.T) {
 	}
 }
 
+func pauseStagedClone(t *testing.T, h *leadHarness, stores *fakeMigrationStores, src string, copies int) (*migrationGate, Record) {
+	t.Helper()
+	gate := newMigrationGate(t)
+	switch copies {
+	case 0:
+		stores.onCopyAgenda = func(_, key string) error { return gate.pause(key) }
+	case 1:
+		stores.onCopyWhiteboard = func(_, dst MigrationSessionRef) error { return gate.pause(dst.WSKey) }
+	case 2:
+		stores.onCopyAttachments = func(_, id string) error { return gate.pause(h.runner.resident(id).record().WSKey) }
+	case 3:
+		stores.onCopyAttachments = func(_, id string) error {
+			c := h.runner.resident(id)
+			c.do(func() {
+				c.wmu.Lock()
+				defer c.wmu.Unlock()
+				c.onPersistRecord = func(next Record) error {
+					if next.cloneStaged || next.CloneIncomplete || next.MigrationNotice == nil {
+						return errors.New("invalid publication candidate")
+					}
+					return gate.pause(next.WSKey)
+				}
+			})
+			return nil
+		}
+	}
+	key := gate.start(t, h, src, wsdashboard.MigrationClone)
+	dst := h.runner.residentByWSKey(key)
+	if dst == nil {
+		t.Fatal("missing provisional destination")
+	}
+	rec := dst.record()
+	if !rec.cloneStaged || rec.CloneIncomplete || rec.MigrationNotice == nil || rec.PendingCompaction == nil {
+		t.Fatalf("unexpected staged actor: %+v", rec)
+	}
+	assertCloneUnpublished(t, h, rec.ReplyID)
+	if stores.agendas[key] != "" || stores.boards[dst.id] != "" || len(stores.attachments[dst.id]) != 0 {
+		t.Fatal("copy leaked into a final store before publication")
+	}
+	return gate, rec
+}
+
+// Capture the actual creation journal and files before cancellation runs
+// rollback. Restore only those bytes, so startup sees the abrupt crash cut.
+func interruptStagedClone(t *testing.T, h *leadHarness, stores *fakeMigrationStores, src string, copies int) Record {
+	t.Helper()
+	gate, rec := pauseStagedClone(t, h, stores, src, copies)
+	dir := filepath.Join(h.dir, cloneStageRoot, rec.ReplyID)
+	files := readCloneStage(t, dir)
+	if len(files) != copies+1 || files[cloneCreation] == "" {
+		t.Fatalf("after %d copies: %v", copies, files)
+	}
+	for i, want := range []string{"\"agenda\"\n", "\"board\"\n", "[\"diagram.png\"]\n"}[:copies] {
+		if files[fmt.Sprint(i)] != want {
+			t.Fatalf("blob %d at copy boundary %d: %v", i, copies, files)
+		}
+	}
+	gate.cancel()
+	if _, err := gate.finish(t); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted clone: %v", err)
+	}
+	h.runner.Close()
+	assertNotExist(t, dir)
+	assertCloneUnpublished(t, h, rec.ReplyID)
+	restoreCloneStage(t, dir, files)
+	return rec
+}
+
 func TestMigrationCloneCrashAtCopyBoundaries(t *testing.T) {
-	for stage, name := range []string{"before agenda", "after agenda", "after board", "after attachments"} {
+	for copies, name := range []string{"before agenda", "after agenda", "after board", "after attachments"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h, stores, store := startMigrationMetaHarness(t)
-			ctx := context.Background()
-			src := h.lead(BackendClaude, LeadOptions{}).ID
-			srcKey := h.record(src).WSKey
-			stores.agendas = map[string]string{srcKey: "agenda"}
-			stores.boards = map[string]string{src: "board"}
-			stores.attachments = map[string][]string{src: {"diagram.png"}}
-			// Leave a completed Clone unused. Both rows still carry the
-			// one-time notice at restart, so only the marker distinguishes them.
-			complete, err := h.runner.ExecuteSessionMigration(ctx, wsdashboard.SessionMigrationRequest{
+			src := seedCloneCopies(t, h, stores)
+			// An unused completed Clone still carries its one-time notice.
+			complete, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
 				SourceReplyID: src, Mode: wsdashboard.MigrationClone, TargetRoot: t.TempDir(),
 			})
 			if err != nil {
@@ -405,72 +467,17 @@ func TestMigrationCloneCrashAtCopyBoundaries(t *testing.T) {
 			if ready.CloneIncomplete || ready.MigrationNotice == nil {
 				t.Fatalf("completed unused Clone=%+v", ready)
 			}
-
-			gate := newMigrationGate(t)
-			switch stage {
-			case 0:
-				stores.onCopyAgenda = func(_, key string) error { return gate.pause(key) }
-			case 1:
-				stores.onCopyWhiteboard = func(_, dst MigrationSessionRef) error { return gate.pause(dst.WSKey) }
-			case 2:
-				stores.onCopyAttachments = func(_, id string) error { return gate.pause(h.runner.resident(id).record().WSKey) }
-			case 3:
-				stores.onCopyAttachments = func(_, id string) error {
-					c := h.runner.resident(id)
-					c.do(func() {
-						c.wmu.Lock()
-						defer c.wmu.Unlock()
-						c.onPersistRecord = func(next Record) error {
-							if !next.CloneIncomplete {
-								return gate.pause(next.WSKey)
-							}
-							return nil
-						}
-					})
-					return nil
-				}
-			}
-			key := gate.start(t, h, src, wsdashboard.MigrationClone)
-			dst := h.runner.residentByWSKey(key)
-			if dst == nil {
-				t.Fatal("missing provisional destination")
-			}
-			id := dst.id
-			row, found, err := store.Record(ctx, id)
-			if err != nil || !found {
-				t.Fatalf("destination before commit: found=%v err=%v", found, err)
-			}
-			rec, err := decodeRecord("sqlite", id, row.JSON)
-			if err != nil || !rec.CloneIncomplete || rec.WSKey != key || rec.MigrationNotice == nil {
-				t.Fatalf("missing durable incomplete marker: %+v, %v", rec, err)
-			}
-			stores.mu.Lock()
-			agendas, boards, files := maps.Clone(stores.agendas), maps.Clone(stores.boards), maps.Clone(stores.attachments)
-			stores.mu.Unlock()
-			if (agendas[key] != "") != (stage >= 1) || (boards[id] != "") != (stage >= 2) || (len(files[id]) > 0) != (stage >= 3) {
-				t.Fatalf("wrong copy boundary: agenda=%q board=%q files=%v", agendas[key], boards[id], files[id])
-			}
-
-			// Drain the live runner before reinstating exactly the durable
-			// row and copies observed at the crash point. No synthetic marker.
-			if _, err := gate.finish(t); err != nil {
-				t.Fatal(err)
-			}
-			h.runner.Close()
-			if err := store.PutRecord(ctx, id, row.SessionGen, row.JSON); err != nil {
-				t.Fatal(err)
-			}
-			stores.agendas, stores.boards, stores.attachments = agendas, boards, files
+			assertNotExist(t, filepath.Join(h.dir, cloneStageRoot, ready.ReplyID))
+			partial := interruptStagedClone(t, h, stores, src, copies)
+			id, key := partial.ReplyID, partial.WSKey
 			restartMigrationMetaRunner(t, h, store)
+			assertNotExist(t, filepath.Join(h.dir, cloneStageRoot, id))
+			assertCloneUnpublished(t, h, id)
 			if _, err := h.runner.Get(id); !errors.Is(err, errUnknown) {
 				t.Fatalf("Get(partial) after restart: %v", err)
 			}
-			if _, found, err := store.Record(ctx, id); err != nil || found {
-				t.Fatalf("partial row after restart: found=%t err=%v", found, err)
-			}
-			if len(stores.discardCalls) != 1 || stores.discardCalls[0].ReplyID != id || stores.discardCalls[0].WSKey != key ||
-				stores.agendas[key] != "" || stores.boards[id] != "" || len(stores.attachments[id]) != 0 {
-				t.Fatalf("partial store cleanup: %+v", stores.discardCalls)
+			if len(stores.discardCalls) != 0 || stores.agendas[key] != "" || stores.boards[id] != "" || len(stores.attachments[id]) != 0 {
+				t.Fatalf("unexpected final-store cleanup: %+v", stores.discardCalls)
 			}
 			if !h.runner.residentConv(src) || !h.runner.residentConv(ready.ReplyID) {
 				t.Fatal("source or completed unused Clone was not admitted")
