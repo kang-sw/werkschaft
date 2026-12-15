@@ -82,20 +82,24 @@ func TestCachedShardLaunchReuseAndInvalidation(t *testing.T) {
 
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	checkLaunch := func(wantHash string, wantPrep, wantPins int32) (wsholdergo.ExecutableIdentity, func()) {
+	checkLaunch := func(wantHash string, wantPrep, wantPins int32, wantReleased bool) (wsholdergo.ExecutableIdentity, func()) {
 		t.Helper()
 		id, rel, err := launch(ctx)
 		mustShardTest(t, err)
-		if id.Hash != wantHash || !pubReleased.Load() || prepareCalls.Load() != wantPrep || pinOpens.Load() != wantPins {
+		if id.Hash != wantHash || pubReleased.Load() != wantReleased || prepareCalls.Load() != wantPrep || pinOpens.Load() != wantPins {
 			rel()
 			t.Fatalf("launch(%s): id=%+v released=%v prepare=%d/%d pin=%d/%d", wantHash, id, pubReleased.Load(), prepareCalls.Load(), wantPrep, pinOpens.Load(), wantPins)
 		}
 		return id, rel
 	}
 
-	// Cold miss releases publisher lock before caller's simulated handshake; prior pin stays held during concurrent warm reuse.
-	id1, rel1 := checkLaunch("h1", 1, 1)
+	// Cold publication stays excluded through the handshake; warm readers share after release.
+	id1, rel1 := checkLaunch("h1", 1, 1, false)
 	t.Cleanup(rel1)
+	rel1()
+	if !pubReleased.Load() {
+		t.Fatal("cold release retained publisher")
+	}
 	const workers = 6
 	runConcurrentShardPins(t, ctx, launch, id1, workers, nil)
 	rel1()
@@ -110,14 +114,17 @@ func TestCachedShardLaunchReuseAndInvalidation(t *testing.T) {
 	mustShardTest(t, os.WriteFile(exePath, []byte("v2-in-place-modified"), 0o600))
 	mustShardTest(t, os.Chtimes(exePath, v1Info.ModTime().Add(2*time.Second), v1Info.ModTime().Add(2*time.Second)))
 	curID.Store(&wsholdergo.ExecutableIdentity{Path: exePath, Hash: "h2"})
-	_, rel2 := checkLaunch("h2", 2, 3+workers)
+	_, rel2 := checkLaunch("h2", 2, 3+workers, false)
 	rel2()
-	_, rel2b := checkLaunch("h2", 2, 4+workers)
+	_, rel2b := checkLaunch("h2", 2, 4+workers, true)
 	rel2b()
 
 	// Invalidate on replacement with identical size/mtime but distinct file ID (retired-v2 stays on disk to block inode reuse).
-	v2Info, err := os.Stat(exePath)
+	v2File, err := os.Open(exePath)
 	mustShardTest(t, err)
+	v2Info, err := v2File.Stat()
+	mustShardTest(t, err)
+	mustShardTest(t, v2File.Close())
 	mustShardTest(t, os.Rename(exePath, filepath.Join(dir, "retired-v2.exe")))
 	staging := filepath.Join(dir, "staging-v3.exe")
 	mustShardTest(t, os.WriteFile(staging, []byte("v3-in-place-modified"), 0o600))
@@ -129,7 +136,7 @@ func TestCachedShardLaunchReuseAndInvalidation(t *testing.T) {
 		t.Fatalf("replacement setup invalid: size %d/%d mtime %v/%v same=%v", v3Info.Size(), v2Info.Size(), v3Info.ModTime(), v2Info.ModTime(), os.SameFile(v2Info, v3Info))
 	}
 	curID.Store(&wsholdergo.ExecutableIdentity{Path: exePath, Hash: "h3"})
-	_, rel3 := checkLaunch("h3", 3, 6+workers)
+	_, rel3 := checkLaunch("h3", 3, 6+workers, false)
 	rel3()
 }
 
@@ -208,18 +215,32 @@ func TestCachedShardLaunchFailuresAndCancellation(t *testing.T) {
 		leaderErr = err
 	}()
 	wstestutil.WaitSignal(t, "leader entered prepare", entered)
+	waiterCtx := &shardDoneContext{Context: ctx, observed: make(chan struct{})}
 	go func() {
 		defer close(waiterDone)
 		var r func()
-		waiterID, r, waiterErr = cancelLaunch(ctx)
+		waiterID, r, waiterErr = cancelLaunch(waiterCtx)
 		if r != nil {
 			r()
 		}
 	}()
+	wstestutil.WaitSignal(t, "waiter joined active refresh", waiterCtx.observed)
 	leaderCancel()
 	wstestutil.WaitSignal(t, "leader cancel return", leaderDone)
 	wstestutil.WaitSignal(t, "waiter recovery return", waiterDone)
 	if !errors.Is(leaderErr, context.Canceled) || waiterErr != nil || waiterID.Hash != "after-cancel" {
 		t.Fatalf("cancel recovery: leaderErr=%v waiterID=%+v waiterErr=%v", leaderErr, waiterID, waiterErr)
 	}
+}
+
+// shardDoneContext signals evaluation of a cancellation select.
+type shardDoneContext struct {
+	context.Context
+	observed chan struct{}
+	once     sync.Once
+}
+
+func (c *shardDoneContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.observed) })
+	return c.Context.Done()
 }
