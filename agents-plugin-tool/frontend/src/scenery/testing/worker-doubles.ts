@@ -6,6 +6,8 @@ import type { SceneryWorkerCommand, SceneryWorkerReply, SceneryWorkerSnapshot } 
 export class FakeElement extends EventTarget {
   tagName: string;
   className = '';
+  hidden = false;
+  disabled = false;
   attrs = new Map<string, string>();
   children: FakeElement[] = [];
   parentNode: FakeElement | null = null;
@@ -18,6 +20,11 @@ export class FakeElement extends EventTarget {
   getAttribute(key: string) { return this.attrs.get(key) ?? null; }
   hasAttribute(key: string) { return this.attrs.has(key); }
   appendChild(child: FakeElement) { child.remove(); this.children.push(child); child.parentNode = this; return child; }
+  append(...children: FakeElement[]) { for (const child of children) this.appendChild(child); }
+  replaceChildren(...children: FakeElement[]) {
+    for (const child of [...this.children]) child.remove();
+    this.append(...children);
+  }
   replaceChild(next: FakeElement, previous: FakeElement) {
     const index = this.children.indexOf(previous);
     next.remove(); this.children[index] = next; next.parentNode = this; previous.parentNode = null;

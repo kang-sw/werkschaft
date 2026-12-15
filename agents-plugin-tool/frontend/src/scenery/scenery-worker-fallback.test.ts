@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import test, { type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { galleryPack } from '../shader-pack/testing/gallery-fixture.ts';
@@ -7,7 +8,7 @@ import type { ShaderPackEngineEvent } from '../shader-pack/engine-types.ts';
 import { mount, type HostOptions, type MainHostOptions } from './scenery-host.ts';
 import { mountSceneryWorkerProxy } from './scenery-worker-proxy.ts';
 import { packHostFixture } from './testing/pack-host-fixture.ts';
-import { fakeHost, snapshotOf } from './testing/worker-doubles.ts';
+import { type FakeElement, fakeHost, snapshotOf } from './testing/worker-doubles.ts';
 
 const visible = { visible: true, width: 320, height: 180, paused: false };
 const identity = ({ id, layer, rev }: ShaderPackSource) => ({ id, layer, rev });
@@ -23,7 +24,8 @@ function revision(rev: string) {
 function fixture(t: TestContext, options: Partial<HostOptions> = {}) {
   // Control both frame and watchdog time so CPU contention can't skip a draw.
   t.mock.method(performance, 'now', () => 1000);
-  const { host, win, canvas } = fakeHost({ canvas: true });
+  const host = options.host ? options.host as unknown as FakeElement : fakeHost({ canvas: true }).host;
+  const win = host.ownerDocument.defaultView, canvas = host.querySelector('canvas');
   const gl = packHostFixture();
   const timeline: string[] = [];
   const mounts: MainHostOptions[] = [];
@@ -46,9 +48,12 @@ function fixture(t: TestContext, options: Partial<HostOptions> = {}) {
       });
     },
   });
-  t.after(() => proxy.dispose());
   proxy.onShaderPackEvent(event => events.push(event));
-  proxy.setPresentation(visible);
+  // When the dashboard supplies its background, it owns presentation and disposal.
+  if (!options.host) {
+    t.after(() => proxy.dispose());
+    proxy.setPresentation(visible);
+  }
   const worker = win.worker;
   return {
     win, worker, proxy, gl, timeline, mounts, events, host, original: canvas!,
@@ -220,6 +225,201 @@ for (const replacement of ['newer', 'null']) {
     assert.equal(f.gl.order.includes('ground'), !next);
   });
 }
+
+async function dashboardFixture(t: TestContext) {
+  const require = createRequire(import.meta.url);
+  const { create } = require('../../../internal/wsdashboard/assets/dashboard-scenery-manager.js');
+  const { win, doc, host } = fakeHost();
+  win.WsShaderPackOverlay = require('../../../internal/wsdashboard/assets/dashboard-shader-pack-overlay.js');
+  const source = revision('held'), pack = identity(source);
+  const loads: typeof pack[] = [], deliveries: (ShaderPackSource | null)[] = [];
+  const listeners = new Set<(event: { type: 'catalog' }) => void>();
+  let selected: typeof pack | null = pack, response = Promise.resolve(source);
+  let held = 0, acquired = 0;
+  win.WsShaderPackFeed = {
+    resolve: () => selected,
+    load(entry: typeof pack) { loads.push(entry); return response; },
+    acquire() { acquired++; held++; return () => { held--; }; },
+    subscribe(listener: (event: { type: 'catalog' }) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const manager = create({ window: win, document: doc });
+  t.after(() => {
+    manager.dispose();
+    assert.equal(held, 0);
+    assert.equal(listeners.size, 0);
+  });
+  let f!: ReturnType<typeof fixture>;
+  function mount(options: HostOptions) {
+    f = fixture(t, options);
+    const apply = f.proxy.setShaderPack;
+    t.mock.method(f.proxy, 'setShaderPack', (value: ShaderPackSource | null) => {
+      deliveries.push(value);
+      return apply(value);
+    });
+    return f.proxy;
+  }
+  manager.setPresentation({ rid: 'r', slotId: 'gallery', host, on: true, visible: true,
+    rect: { left: 0, top: 0, width: visible.width, height: visible.height } },
+    { options: { loadScenery: () => ({ mount }) } });
+  assert.ok(await manager.ensureMounted());
+  await setImmediate();
+  const request = f.worker.messages('shader-pack')[0];
+  assert.ok(request?.type === 'shader-pack' && request.source === source);
+  // Establish a real lease before quarantine releases it. No replies follow quarantine.
+  const ready = snapshotOf({ ready: true });
+  f.worker.reply({ type: 'ready', snapshot: ready });
+  const applied = snapshotOf({ ready: true, stats: { pack } });
+  f.worker.reply({ type: 'pack-event', event: { type: 'committed', ...pack }, snapshot: applied });
+  f.worker.reply({ type: 'pack-result', id: request.id, outcome: { ok: true, ...pack }, snapshot: applied });
+  await setImmediate();
+  assert.equal(held, 1);
+  f.worker.reply({ type: 'pack-event', event: { type: 'quarantine', reason: 'slow-frames', ...pack }, snapshot: ready });
+  assert.equal(held, 0);
+  const button = doc.created.find(node => node.className.split(' ').includes('ws-sp-banner-reload'))!;
+  function checkReload(busy: boolean) {
+    assert.equal(button.tagName, 'BUTTON');
+    for (let node = button; node !== host; node = node.parentNode!) {
+      assert.ok(node && !node.hidden, 'Reload must be attached and visible');
+    }
+    assert.equal(button.disabled, busy);
+    assert.equal(button.getAttribute('aria-busy'), String(busy));
+  }
+  function clickReload() {
+    checkReload(false);
+    button.dispatchEvent(new Event('click'));
+  }
+  function catalog(entry: typeof pack | null) {
+    selected = entry;
+    assert.equal(listeners.size, 1);
+    for (const listener of listeners) listener({ type: 'catalog' });
+  }
+  function deferLoad() {
+    let finish!: () => void;
+    response = new Promise(resolve => { finish = () => resolve(source); });
+    t.after(finish);
+    return finish;
+  }
+  async function fallback() {
+    await f.fail();
+    assert.ok(f.proxy.isReady() && manager.getDiagnostics().active);
+    assert.equal(f.proxy.getStats().pack, null);
+    assert.equal(f.packCompiles(), 0);
+    assert.equal(held, 0);
+    assert.deepEqual(loads, [pack]);
+    assert.deepEqual(deliveries, [source]);
+    checkReload(false);
+  }
+  function checkVisiblePack(time: number) {
+    const start = f.gl.r.calls.length;
+    f.gl.frame(time);
+    assert.deepEqual(f.events.at(-1), { type: 'committed', ...pack });
+    assert.equal(f.events.filter(event => event.type === 'committed').length, 1 + f.packCompiles(),
+      'each fallback compile must commit after the original worker commit');
+    assert.deepEqual(f.proxy.getStats().pack, pack);
+    assert.equal(held, 1);
+    // Only count draws with the marked pack shader, excluding sky bakes.
+    let marked = false;
+    assert.ok(f.gl.r.calls.slice(start).some(({ name, args }) => {
+      if (name === 'useProgram') {
+        const program = args[0] as { shaders: { source: string }[] } | null;
+        marked = !!program?.shaders.some(shader => shader.source.includes(marker));
+      }
+      return marked && name === 'drawArrays';
+    }), 'the pack drew a visible frame');
+  }
+  return { f, pack, source, manager, loads, deliveries, listeners, clickReload, checkReload, fallback,
+    catalog, deferLoad, checkVisiblePack, held: () => held, acquired: () => acquired };
+}
+
+test('SCN-03a interrupted worker Reload stays retryable through fallback and feed redelivery', async t => {
+  const d = await dashboardFixture(t);
+  const { f, manager } = d;
+  d.clickReload();
+  d.checkReload(true);
+  assert.equal(f.worker.messages('clear-quarantine').length, 1);
+  await d.fallback(); // No worker reply after the click.
+  manager.setOverlayYield(true);
+  assert.equal(d.listeners.size, 0);
+  manager.setOverlayYield(false);
+  await setImmediate();
+  assert.deepEqual(d.loads, [d.pack, d.pack]);
+  assert.deepEqual(d.deliveries, [d.source, d.source]);
+  f.gl.frame(0);
+  assert.ok(f.gl.order.includes('ground'));
+  assert.equal(f.proxy.getStats().pack, null);
+  assert.equal(f.packCompiles(), 0);
+  assert.equal(d.held(), 0);
+  d.clickReload();
+  assert.equal(f.packCompiles(), 1);
+  d.checkVisiblePack(34);
+});
+
+async function removeDuringReload(t: TestContext) {
+  const d = await dashboardFixture(t);
+  const { f } = d;
+  await d.fallback();
+  f.gl.r.options.parallel = true;
+  d.clickReload();
+  d.checkReload(true);
+  assert.equal(f.packCompiles(), 1);
+  assert.equal(f.proxy.getStats().pack, null);
+  d.catalog(null);
+  assert.deepEqual(d.deliveries, [d.source, null]);
+  assert.equal(d.held(), 0);
+  return d;
+}
+
+function completeRemovedReload(d: Awaited<ReturnType<typeof removeDuringReload>>) {
+  const { f } = d;
+  const before = f.events.length;
+  f.gl.r.parallelComplete = true;
+  f.gl.frame(0);
+  assert.deepEqual(f.events.slice(before), [{ type: 'committed', ...d.pack }]);
+  f.gl.frame(34);
+  assert.ok(f.gl.order.includes('ground'));
+  assert.equal(f.proxy.getStats().pack, null);
+  assert.equal(d.held(), 0, 'the old commit cannot lease a removed pack');
+  assert.equal(d.acquired(), 1, 'only the original worker pack acquired a lease');
+}
+
+for (const suspend of [false, true]) {
+  test(`SCN-03b removal during fallback Reload permits exact re-add after repeated null${suspend ? ' and suspension' : ''}`, async t => {
+    const d = await removeDuringReload(t);
+    if (suspend) {
+      d.manager.setOverlayYield(true);
+      assert.equal(d.f.gl.frames.size, 0);
+      assert.equal(d.listeners.size, 0);
+      d.manager.setOverlayYield(false);
+    }
+    completeRemovedReload(d);
+    d.catalog(null);
+    assert.equal(d.held(), 0);
+    assert.equal(d.f.proxy.getStats().pack, null);
+    assert.deepEqual(d.loads, [d.pack]);
+    d.catalog(d.pack);
+    await setImmediate();
+    assert.deepEqual(d.loads, [d.pack, d.pack]);
+    assert.equal(d.f.packCompiles(), 2);
+    d.checkVisiblePack(68);
+  });
+}
+
+test('SCN-03b unresolved re-add cannot lease the removed pack when the old Reload commits', async t => {
+  const d = await removeDuringReload(t);
+  const finish = d.deferLoad();
+  d.catalog(d.pack);
+  assert.deepEqual(d.loads, [d.pack, d.pack]);
+  assert.deepEqual(d.deliveries, [d.source, null]);
+  completeRemovedReload(d);
+  finish();
+  await setImmediate();
+  assert.deepEqual(d.deliveries, [d.source, null, d.source]);
+  assert.equal(d.f.packCompiles(), 2);
+  d.checkVisiblePack(68);
+});
 
 test('a quarantine raised by the fallback engine keeps its own reload behavior', async t => {
   const source = revision('native');
