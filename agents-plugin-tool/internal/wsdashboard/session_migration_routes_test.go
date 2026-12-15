@@ -253,6 +253,7 @@ func TestSessionMigrationRouteErrors(t *testing.T) {
 	body := migrationBody{ReplyID: "lead", Mode: MigrationMove, TargetRoot: target}
 	for _, refusal := range []*SessionMigrationRefusal{
 		{Blockers: []SessionMigrationBlocker{{Kind: BlockChildren, Count: 1, Items: []string{"kid"}}, {Kind: BlockTurn}}},
+		{Blockers: []SessionMigrationBlocker{{Kind: BlockMailCapacity, Count: 201}}},
 		{Ineligible: MigrationRetired, Blockers: []SessionMigrationBlocker{}},
 	} {
 		f.err = fmt.Errorf("wrapped: %w", refusal)
@@ -286,10 +287,54 @@ func TestSessionMigrationRouteClientKeys(t *testing.T) {
 	for _, lang := range wsi18n.Languages() {
 		client := wsi18n.ClientTable(lang.Code)
 		for _, code := range []string{MigrationUnknown, MigrationNotHosted, MigrationChild, MigrationCompanion, MigrationClosed, MigrationRetired,
-			BlockTurn, BlockCompacting, BlockHolding, BlockTransition, BlockApprovals, BlockMail, BlockChildren, BlockExec, BlockExecUnbound, BlockWorktree, "no_target"} {
+			BlockTurn, BlockCompacting, BlockHolding, BlockTransition, BlockApprovals, BlockMail, BlockMailCapacity, BlockChildren, BlockExec, BlockExecUnbound, BlockWorktree, "no_target"} {
 			if text := client["js.rail.mig."+code]; text == "" || text != migrationReason(lang.Code, code) {
 				t.Errorf("%s missing migration reason %s", lang.Code, code)
 			}
 		}
+		capText := client["js.rail.mig."+BlockMailCapacity]
+		if capText == client["js.rail.mig."+BlockMail] || !strings.Contains(capText, "200") {
+			t.Errorf("%s mail_capacity text %q must carry distinct 200-message drain remedy (mail=%q)", lang.Code, capText, client["js.rail.mig."+BlockMail])
+		}
+	}
+}
+
+func TestSessionMigrationMailCapacityPreviewAndRefusal(t *testing.T) {
+	target := t.TempDir()
+	f := &fakeSessionMigration{
+		ready: SessionMigrationReadiness{
+			SourceRoot:   t.TempDir(),
+			Eligible:     true,
+			CloneReady:   true,
+			MoveReady:    false,
+			MoveBlockers: []SessionMigrationBlocker{{Kind: BlockMailCapacity, Count: 201}},
+		},
+		err: &SessionMigrationRefusal{
+			Blockers: []SessionMigrationBlocker{{Kind: BlockMailCapacity, Count: 201}},
+		},
+	}
+	d := migrationDashboard(t, f, storedWorkspace{Path: target})
+
+	previewRaw := migrationPost(t, d, sessionMigrationPreviewRoute, migrationBody{ReplyID: "lead"}, 200)
+	var gotPreview SessionMigrationReadiness
+	if err := json.Unmarshal([]byte(previewRaw), &gotPreview); err != nil {
+		t.Fatal(err)
+	}
+	if !gotPreview.CloneReady || gotPreview.MoveReady || !reflect.DeepEqual(gotPreview.MoveBlockers, f.ready.MoveBlockers) {
+		t.Fatalf("preview = %+v, want clone_ready=true move_ready=false move_blockers=%+v", gotPreview, f.ready.MoveBlockers)
+	}
+
+	execRaw := migrationPost(t, d, sessionMigrationRoute, migrationBody{ReplyID: "lead", Mode: MigrationMove, TargetRoot: target}, 409)
+	var gotRefusal struct {
+		Error      string                    `json:"error"`
+		Ineligible string                    `json:"ineligible"`
+		Blockers   []SessionMigrationBlocker `json:"blockers"`
+	}
+	if err := json.Unmarshal([]byte(execRaw), &gotRefusal); err != nil {
+		t.Fatal(err)
+	}
+	wantErr := wsi18n.T("ko", "js.rail.mig."+BlockMailCapacity)
+	if gotRefusal.Error != wantErr || gotRefusal.Ineligible != "" || !reflect.DeepEqual(gotRefusal.Blockers, f.ready.MoveBlockers) {
+		t.Fatalf("409 refusal = %+v, want error=%q blockers=%+v", gotRefusal, wantErr, f.ready.MoveBlockers)
 	}
 }

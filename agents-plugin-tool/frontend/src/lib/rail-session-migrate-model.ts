@@ -115,6 +115,7 @@ export const MIGRATION_REASON_KEYS: Readonly<Record<string, string>> = {
   transition: "js.rail.mig.transition",
   approvals: "js.rail.mig.approvals",
   mail: "js.rail.mig.mail",
+  mail_capacity: "js.rail.mig.mail_capacity",
   children: "js.rail.mig.children",
   exec: "js.rail.mig.exec",
   exec_unbound: "js.rail.mig.exec_unbound",

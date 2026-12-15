@@ -349,6 +349,41 @@ test("a 409 re-renders the blockers the daemon answered", async () => {
   assert.equal(mail.textContent, "js.rail.mig.mail (3)");
 });
 
+test("mail_capacity blocks Move in preview and 409 execute refusal while leaving Clone available", async () => {
+  const s = setup();
+  s.dialog.open({ rid: "lead-a", mode: "move", workspace: "/w/beta" });
+  s.net.calls[0]?.answer(200, previewBody({ move_ready: false, move_blockers: [{ kind: "mail_capacity", count: 201 }], clone_ready: true }));
+  await flush();
+  assert.equal(s.move().disabled, true);
+  const previewBlocker = s.el().all((n) => n.getAttribute("data-kind") === "mail_capacity")[0];
+  assert.ok(previewBlocker);
+  assert.equal(previewBlocker.textContent, "js.rail.mig.mail_capacity (201)");
+  s.modeBtn(1).click();
+  assert.equal(s.clone().disabled, false);
+
+  // Also trace a 409 mail_capacity refusal after an initially ready Move preview.
+  const s2 = await openReady({ mode: "move", workspace: "/w/beta" });
+  s2.press();
+  s2.tick(1500);
+  s2.release();
+  const advice = "Drain the mailbox backlog below 200 messages before moving.";
+  s2.net.calls[1]?.answer(409, { error: advice, blockers: [{ kind: "mail_capacity", count: 201 }] });
+  await flush();
+  const snap = s2.dialog.snapshot();
+  assert.equal(snap.error, advice);
+  assert.equal(snap.preview?.moveReady, false);
+  assert.equal(snap.preview?.cloneReady, true);
+  assert.equal(s2.move().disabled, true);
+  const msg = s2.el().byClass("rdmsg")[0];
+  assert.equal(msg?.hidden, false);
+  assert.equal(msg?.textContent, advice);
+  const execBlocker = s2.el().all((n) => n.getAttribute("data-kind") === "mail_capacity")[0];
+  assert.ok(execBlocker);
+  assert.equal(execBlocker.textContent, "js.rail.mig.mail_capacity (201)");
+  s2.modeBtn(1).click();
+  assert.equal(s2.clone().disabled, false);
+});
+
 test("other errors show inline", async () => {
   const s = setup();
   s.dialog.open({ rid: "lead-a", mode: "clone", workspace: "/w/beta" });
@@ -687,6 +722,40 @@ test("a recheck cancels a hold and refuses a worktree whose repo became a plain 
   assert.deepEqual(s.net.calls.map((c) => c.route), [PREVIEW_ROUTE, PREVIEW_ROUTE]);
   assertUnresolved(s, 0);
 });
+
+for (const mode of ["move", "clone"] as const) {
+  test("explicit missing worktree stays refused across recheck when repo becomes plain folder (" + mode + ")", async () => {
+    const s = await openReady({ mode, workspace: "/w/beta", worktree: "/w/gone" });
+    assert.deepEqual(s.dialog.snapshot().selection, { workspace: "/w/beta", worktree: "" });
+    assertUnresolved(s, 1);
+
+    s.modeBtn(mode === "move" ? 0 : 1).click();
+    s.recheckBtn().click();
+    assert.equal(s.net.calls[1]?.route, PREVIEW_ROUTE);
+    s.net.calls[1]?.answer(200, previewBody({ ...ready, targets: [{ workspace: "/w/beta", name: "beta", repo: false, default: "/w/beta" }] }));
+    await flush();
+
+    assert.deepEqual(s.dialog.snapshot().selection, { workspace: "", worktree: "" });
+    const ws = assertUnresolved(s, 0);
+    assert.deepEqual(s.net.calls.map((c) => c.route), [PREVIEW_ROUTE, PREVIEW_ROUTE]);
+
+    ws.value = "/w/beta";
+    ws.dispatch("change");
+    s.modeBtn(mode === "move" ? 0 : 1).click();
+    assert.equal(ws.getAttribute("aria-invalid"), null);
+    assert.equal(s.dialog.snapshot().gate.ok, true);
+    assert.equal(s.dialog.snapshot().root, "/w/beta");
+    if (mode === "move") {
+      s.press();
+      s.tick(1500);
+      s.release();
+    } else {
+      s.clone().click();
+    }
+    assert.deepEqual(s.net.calls.map((c) => c.route), [PREVIEW_ROUTE, PREVIEW_ROUTE, EXECUTE_ROUTE]);
+    assert.deepEqual(s.net.calls[2]?.body, { reply_id: "lead-a", mode, target_root: "/w/beta" });
+  });
+}
 
 test("an unresolved drop still shows the target warning alongside Move blockers", async () => {
   const s = setup();

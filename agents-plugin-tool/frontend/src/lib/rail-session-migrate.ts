@@ -532,7 +532,11 @@ export function createMigrateDialog(opts: MigrateDialogOptions): MigrateDialog {
       const p = r.status === 200 ? parsePreview(r.json) : null;
       if (p) {
         S.preview = p;
-        S.sel = targetRoot(p.targets, S.sel) ? S.sel : selectTarget(p.targets, S.want);
+        S.sel = S.want.workspace || S.want.worktree
+          ? selectTarget(p.targets, S.want)
+          : targetRoot(p.targets, S.sel)
+            ? S.sel
+            : selectTarget(p.targets);
       } else {
         S.failed = true;
         S.error = r.status === 200 ? t("js.rail.mig.blocked") : errText(r);
