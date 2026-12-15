@@ -512,7 +512,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T05:32:53Z"
+        "touched_at": "2026-12-15T05:33:26Z",
+        "impl": {
+          "branch": "impl/develop/pogo-aptly-grub"
+        }
       }
     },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
