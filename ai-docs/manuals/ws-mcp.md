@@ -2952,10 +2952,11 @@ long jobs, and `run_desktop_tests=true` on manual dispatch to force
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
 the default group with `-tags=browser -short`. Bare selectors add
-`-tags=heavy,browser`. The heavy matrix partitions the default group per OS:
-Ubuntu runs `mcp`, `wsagent`, `rest`, and `ws-mcp` as four independent whole jobs
-plus `wsdashboard` 2-way (two shards); Windows runs `mcp` 6-way, `wsdashboard`
-6-way, `wsagent` 4-way, and `ws-mcp` and `rest` 2-way. A joined selector
+`-tags=heavy,browser`. The heavy matrix covers the default group once per OS.
+Ubuntu runs `mcp`, `wsagent`, `rest`, and `ws-mcp` in separate jobs and splits
+`wsdashboard` into two shards. Windows splits `mcp` and `wsdashboard` into six
+shards each, `wsagent` into four, and `ws-mcp` and `rest` into two each.
+A joined selector
 (`A+B...` of the whole selectors `mcp`, `wsdashboard`, `ws-mcp`, `wsagent`,
 `rest`) runs their packages in one `go test` invocation. Run `long` separately
 when requested. `verify` checks full and lite partition coverage.
