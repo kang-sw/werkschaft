@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -807,20 +808,29 @@ func TestSessionGCStartupRecovery(t *testing.T) {
 		called = true
 		return nil
 	}
-	result := make(chan error, 1)
-	go func() { result <- a.start(context.Background()) }()
-	wstestutil.WaitSignal(t, "recovery entered rename", entered)
-	shadowOK(t, f.d.runSessionGC(context.Background(), f.now, nil))
-	close(release)
+	ctx, cancel := context.WithCancel(context.Background())
+	var releaseOnce sync.Once
+	releaseRecovery := func() { releaseOnce.Do(func() { close(release) }) }
+	started := make(chan struct{})
 	var startErr error
-	wstestutil.Wait(t, "startup recovery failed", func() (bool, string) {
-		select {
-		case startErr = <-result:
-			return true, ""
-		default:
-			return false, "waiting for recovery"
+	t.Cleanup(func() {
+		releaseRecovery()
+		cancel()
+		wstestutil.WaitSignal(t, "archive startup returned", started)
+		// Startup publishes workerDone before closing started, including on
+		// unexpected success; join it before the fixture closes its stores.
+		if a.workerDone != nil {
+			wstestutil.WaitSignal(t, "archive worker stopped", a.workerDone)
 		}
 	})
+	go func() {
+		defer close(started)
+		startErr = a.start(ctx)
+	}()
+	wstestutil.WaitSignal(t, "recovery entered rename", entered)
+	shadowOK(t, f.d.runSessionGC(context.Background(), f.now, nil))
+	releaseRecovery()
+	wstestutil.WaitSignal(t, "startup recovery failed", started)
 	if !errors.Is(startErr, failure) {
 		t.Fatalf("start error = %v", startErr)
 	}
@@ -836,14 +846,17 @@ func TestSessionGCStartupSuccess(t *testing.T) {
 	a.rt = f.runtime
 	f.d.archive = a
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(func() {
+		cancel()
+		if a.workerDone != nil {
+			wstestutil.WaitSignal(t, "archive worker stopped", a.workerDone)
+		}
+	})
 	shadowOK(t, a.start(ctx))
 	if !a.reconciled.Load() {
 		t.Fatal("successful startup did not publish readiness")
 	}
 	f.check(t, nil, true)
-	cancel()
-	wstestutil.WaitSignal(t, "archive worker stopped", a.workerDone)
 }
 
 // No candidate selection during cursor backoff may copy the registration census.
