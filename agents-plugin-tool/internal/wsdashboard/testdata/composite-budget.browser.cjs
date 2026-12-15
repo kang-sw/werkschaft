@@ -949,6 +949,14 @@ async function runProfile(browser, name) {
     await setHidden(tab, true);
     settleMode.exempt = '';
     await frame.evaluate(() => new Promise(r => setTimeout(r, 0)));
+    // Headless Chromium keeps running rAF under the emulated hidden state: a
+    // frame callback queued before the hide (a real hidden page defers it to
+    // the reveal) fires once here. Drain one frame boundary so the window
+    // sees only work scheduled while hidden; in the shell and the session
+    // frame only: Chromium throttles rAF in offscreen cross-origin
+    // frames, so a drain there could stall.
+    await tab.evaluate(twoFrames);
+    await frame.evaluate(twoFrames);
     let hiddenTrace;
     const hiddenEvents = await trace(cdp, async () => { await idleWindow(); });
     hiddenTrace = analyze(hiddenEvents);
