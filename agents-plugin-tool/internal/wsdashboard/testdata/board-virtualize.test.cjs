@@ -123,7 +123,8 @@ function makeEl(tag, attrs = {}, children = []) {
       (function walk(node) {
         for (const c of node.children) {
           let hit = false;
-          if (sel === 'details') hit = c.tagName === 'DETAILS';
+          if (sel === 'section.topic[data-topic]') hit = c.matches(sel) && c.hasAttribute('data-topic');
+          else if (sel === 'details') hit = c.tagName === 'DETAILS';
           else if (sel === 'details, div.entry-panel[data-key]') hit = c.tagName === 'DETAILS' || (c.tagName === 'DIV' && c.classList.contains('entry-panel') && c.hasAttribute('data-key'));
           else if (sel === '.wb-asks') hit = c.classList.contains('wb-asks');
           else if (sel === '[data-max]') hit = c.hasAttribute('data-max');
@@ -553,18 +554,42 @@ test('typing inside a focus-ime leased topic skips lease rescans; focus moves st
   assert.ok(synced.length > 0, 'unfocused selection changes rescan exempt topics again');
 });
 
-test('500-topic full reconcile skips countDomNodes for collapsing off-screen topics and retains exempt leases', () => {
-  const nodes = Array.from({ length: 500 }, (_, i) => makeTopic(`t${i}`));
+function retainedTopic(name, stub = false) {
+  const topic = makeTopic(name);
+  const head = topic.firstElementChild;
+  const label = makeEl('span', {}, [{ nodeType: 3, textContent: name }]);
+  head.appendChild(makeEl('button', {}, [label]));
+  const template = makeEl('template');
+  template.content = makeEl('fragment', {}, [makeEl('strong', {}, [{ nodeType: 3, textContent: 'title' }])]);
+  template.content.nodeType = 11;
+  head.appendChild(template);
+  if (stub) {
+    topic.removeChild(topic.children[1]);
+    topic.setAttribute('data-wb-virtual', '1');
+    topic.setAttribute('data-wb-stub', '1');
+  }
+  return topic;
+}
+
+test('500-topic full reconcile counts retained heads and protected bodies with bounded full traversals', () => {
+  const nodes = Array.from({ length: 500 }, (_, i) => retainedTopic(`t${i}`, i === 490 || i === 491));
   nodes[50].setAttribute('data-test-docked', '1');
   nodes[300].setAttribute('data-test-docked', '1');
-  const { ctx } = loadVirtualWorld(nodes, true);
+  const { ctx, board } = loadVirtualWorld(nodes, true);
+  // Keep the fixture's repeated LRU lookups independent of fake DOM traversal cost.
+  const byName = new Map(nodes.map(n => [ctx.topicKey(n), n]));
+  const query = board.querySelector;
+  board.querySelector = sel => {
+    const match = /^section\.topic\[data-topic="([^"]+)"\]$/.exec(sel);
+    return match ? byName.get(match[1]) || null : query(sel);
+  };
   const ledger = ctx.wsResidencyLedger;
   const origCount = ledger.countDomNodes;
   let countCalls = 0;
   ledger.countDomNodes = n => { countCalls++; return origCount(n); };
 
   const nearSet = new Set(nodes.slice(0, 3));
-  ctx.WsBoardVirtual.reconcile({ nearSet, full: true });
+  ctx.WsBoardVirtual.reconcile({ nearSet, full: true, cold: true });
 
   assert.ok(countCalls <= nearSet.size + 2, `countDomNodes bounded during 500-topic reconcile, got ${countCalls}`);
   assert.equal(nodes[0].hasAttribute('data-wb-virtual'), false, 'near topic stays hydrated');
@@ -575,6 +600,18 @@ test('500-topic full reconcile skips countDomNodes for collapsing off-screen top
   assert.equal(ledger.hasLease('topic:t50', 'docked'), true, 'docked off-screen topic holds ledger lease');
   assert.equal(ledger.hasLease('topic:t300', 'docked'), true, 'second docked off-screen topic holds ledger lease');
 
+  assert.equal(origCount(nodes[10]), 8, 'retained text and template children count, the fragment does not');
+  assert.equal(origCount(nodes[50]), 10, 'protected body adds the document and details');
+  for (const n of nodes) {
+    const key = ctx.topicKey(n);
+    assert.equal(ledger.surfaceItemNodes('board', key), origCount(n), key);
+  }
+  for (const i of [490, 491]) assert.equal(nodes[i].hasAttribute('data-wb-stub'), true);
+  const snapshot = ledger.snapshot();
+  assert.equal(snapshot.connectedNodes.board, origCount(nodes));
+  assert.equal(snapshot.protectedResidency.nodes, origCount([nodes[50], nodes[300]]));
+  assert.equal(snapshot.protectedResidency.leases.find(l => l.owner === 'topic:t50').nodes, origCount(nodes[50]));
+
   // Delta reconcile must not unconditionally invalidate memoized counts on hydrated near cards.
   ctx.virtualDescribeNode(nodes[2]);
   const afterNearDescribe = countCalls;
@@ -584,4 +621,147 @@ test('500-topic full reconcile skips countDomNodes for collapsing off-screen top
   ctx.virtualDescribeNode(nodes[2]);
   assert.equal(countCalls, beforeMemoCheck, 'delta reconcile preserves memoized topic count epoch for hydrated near card');
   assert.ok(afterNearDescribe >= 1);
+
+  assert.equal(ledger.canAutoExpand('board'), true);
+  ledger.configure({ connectedNodes: origCount(nodes) - 1 });
+  assert.equal(ledger.canAutoExpand('board'), false, 'retained heads exhaust the connected node budget');
+});
+
+test('prune and reset release server stubs even when no body ever entered the store', () => {
+  const removed = retainedTopic('removed', true), kept = retainedTopic('kept', true);
+  for (const n of [removed, kept]) n.setAttribute('data-open-asks', 'true');
+  const { ctx, board } = loadVirtualWorld([removed, kept], true);
+  const ledger = ctx.wsResidencyLedger;
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(), full: true });
+  assert.equal(ctx.virtualStore.size, 0);
+  assert.equal(ctx.virtualEvictedMeta.size, 0);
+  for (const n of [removed, kept]) {
+    assert.equal(ledger.surfaceItemNodes('board', ctx.topicKey(n)), ledger.countDomNodes(n));
+    assert.equal(ledger.hasLease('topic:' + ctx.topicKey(n), 'open-ask'), true);
+  }
+
+  board.removeChild(removed);
+  removed.isConnected = false;
+  ctx.WsBoardVirtual.prune();
+  assert.equal(ledger.surfaceItemNodes('board', 'removed'), 0);
+  assert.equal(ledger.hasLease('topic:removed', 'open-ask'), false);
+  assert.equal(ledger.snapshot().connectedNodes.board, ledger.countDomNodes(kept));
+  assert.equal(ledger.hasLease('topic:kept', 'open-ask'), true);
+  ctx.virtualReset();
+  assert.equal(ledger.snapshot().connectedNodes.board, 0);
+  assert.equal(ledger.snapshot().protectedResidency.leaseCount, 0);
+});
+
+test('full reconcile counts newly inserted stubs and same-key replacements at the same revision', () => {
+  const original = retainedTopic('one', true);
+  const { ctx, board } = loadVirtualWorld([original], true);
+  const ledger = ctx.wsResidencyLedger;
+  const reconcile = () => ctx.WsBoardVirtual.reconcile({ nearSet: new Set(), full: true });
+  reconcile();
+  assert.equal(ledger.surfaceItemNodes('board', 'one'), ledger.countDomNodes(original));
+  const replacement = retainedTopic('one', true), inserted = retainedTopic('two', true);
+  replacement.firstElementChild.appendChild(makeEl('i'));
+  board.replaceChild(replacement, original);
+  original.isConnected = false;
+  board.appendChild(inserted);
+  reconcile();
+  assert.equal(ledger.surfaceItemNodes('board', 'one'), ledger.countDomNodes(replacement));
+  assert.equal(ledger.surfaceItemNodes('board', 'two'), ledger.countDomNodes(inserted));
+  assert.equal(ledger.snapshot().connectedNodes.board, ledger.countDomNodes([replacement, inserted]));
+});
+
+test('prune keeps a counted topic and its lease after it moves into a docked pane', () => {
+  const topic = retainedTopic('moved');
+  const { ctx, board } = loadVirtualWorld([topic], true);
+  const ledger = ctx.wsResidencyLedger;
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set([topic]), full: true });
+  const nodes = ledger.countDomNodes(topic);
+  assert.equal(ledger.surfaceItemNodes('board', 'moved'), nodes);
+  const pane = ctx.doc.body.appendChild(makeEl('div', { class: 'gal-pane' }));
+  pane.appendChild(topic);
+  assert.equal(board.contains(topic), false);
+  ctx.WsCards.isDocked = n => pane.contains(n);
+  ctx.WsCards.docked = () => pane.children;
+  ctx.virtualDescribeNode(topic);
+  assert.equal(ledger.hasLease('topic:moved', 'docked'), true);
+  ctx.WsBoardVirtual.prune();
+  assert.equal(ledger.surfaceItemNodes('board', 'moved'), nodes);
+  assert.equal(ledger.hasLease('topic:moved', 'docked'), true);
+  assert.equal(ledger.snapshot().protectedResidency.nodes, nodes);
+});
+
+test('stashing and removing a live ask updates counts and leases while the topic stays collapsed', () => {
+  const nodes = Array.from({ length: 20 }, (_, i) => makeTopic('t' + i));
+  const { ctx } = loadVirtualWorld(nodes, true);
+  const ledger = ctx.wsResidencyLedger, topic = nodes[15];
+  const nearSet = new Set(nodes.slice(0, 3));
+  const reconcile = () => ctx.WsBoardVirtual.reconcile({ nearSet, full: true });
+  function check(asked) {
+    assert.equal(topic.hasAttribute('data-wb-virtual'), true);
+    assert.equal(ctx.virtualHasAskItem(topic), asked);
+    assert.equal(ledger.hasLease('topic:t15', 'open-ask'), asked);
+    const count = ledger.countDomNodes(topic);
+    assert.equal(count, asked ? 5 : 2);
+    assert.equal(ledger.surfaceItemNodes('board', 't15'), count);
+    assert.equal(ledger.snapshot().protectedResidency.nodes, asked ? count : 0);
+  }
+  reconcile();
+  check(false);
+  const incoming = makeTopic('t15', { rev: 'v2', withAsk: true });
+  incoming.querySelector('.wb-asks').firstElementChild.appendChild(makeEl('button'));
+  assert.equal(ctx.virtualStashUpdate(topic, incoming), true);
+  check(true);
+  reconcile();
+  check(true);
+  assert.equal(ctx.virtualStashUpdate(topic, makeTopic('t15', { rev: 'v3' })), true);
+  check(false);
+  reconcile();
+  check(false);
+});
+
+test('retained subtree mutations coalesce into one recount and pending writes cannot outlive reset', async () => {
+  const observed = new Map(), writes = [];
+  class MutationObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(node, options) { observed.set(node, { callback: this.callback, options }); }
+    takeRecords() { return []; }
+    disconnect() { observed.clear(); }
+  }
+  const topic = retainedTopic('late', true);
+  const { ctx } = loadVirtualWorld([topic], true, {
+    ctx: { MutationObserver, wsWritePhase: fn => writes.push(fn) },
+  });
+  const ledger = ctx.wsResidencyLedger, retained = ctx.virtualRetainedNodes;
+  let counts = 0;
+  ctx.virtualRetainedNodes = n => {
+    if (n === topic) counts++;
+    return retained(n);
+  };
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(), full: true });
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(), full: true });
+  assert.equal(counts, 1, 'unchanged heads reuse the cached count');
+  const initial = ledger.countDomNodes(topic);
+  const { callback, options } = observed.get(topic);
+  assert.ok(options.subtree && options.childList);
+  const button = topic.firstElementChild.firstElementChild;
+  async function decorate() {
+    const added = button.appendChild(makeEl('i'));
+    await Promise.resolve();
+    callback([{ type: 'childList', target: button, addedNodes: [added], removedNodes: [] }]);
+  }
+  await decorate();
+  await decorate();
+  assert.equal(writes.length, 1);
+  assert.equal(ledger.surfaceItemNodes('board', 'late'), initial, 'observer defers ledger writes');
+  writes.shift()();
+  assert.equal(counts, 2, 'two deliveries require one recount');
+  assert.equal(ledger.surfaceItemNodes('board', 'late'), initial + 2);
+
+  await decorate();
+  assert.equal(writes.length, 1);
+  ctx.virtualReset();
+  assert.equal(observed.has(topic), false);
+  writes.shift()();
+  assert.equal(counts, 2, 'stale write does not traverse the old subtree');
+  assert.equal(ledger.snapshot().connectedNodes.board, 0);
 });
