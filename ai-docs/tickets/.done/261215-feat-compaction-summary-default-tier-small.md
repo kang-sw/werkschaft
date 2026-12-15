@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ca4b132753a7dbae
 sage-review-completeness-reviewed: ca4b132753a7dbae
+completed: 2026-12-15
 ---
 
 # Lower the Packaged Compaction-Summary Default Tier to Small (Stage 1)
