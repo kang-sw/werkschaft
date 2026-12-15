@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 84b2e888d75f11fe
 sage-review-completeness-reviewed: 84b2e888d75f11fe
+completed: 2026-12-16
 ---
 
 # Fix Immediate Sweep 25 chart attribute-only wb:change splice and pooled worktree Git probe filtering
