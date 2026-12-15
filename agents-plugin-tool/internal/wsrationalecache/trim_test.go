@@ -1,14 +1,18 @@
 package wsrationalecache
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsrationale"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // trimRows observes state only after synchronous query/background completion.
@@ -43,6 +47,137 @@ func trimWarm(t *testing.T, m *Manager, r *countingRunner, root string) {
 	t.Helper()
 	if err := m.Warm(context.Background(), r, root); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyTipIsolation(t *testing.T) {
+	for _, maintenance := range []string{"trim", "reset"} {
+		t.Run(maintenance, func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			root := makeRepo(t, 4)
+			want := expectedCommits(t, root)
+			head := want[0].Hash
+			m := newTestManager(t, "", Options{MaxDBBytes: 128 << 10})
+			dir := cloneDir(t, m.opts.State.CacheHome, root)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// Keep a schema-v1 writer open on the original filename throughout
+			// maintenance, paused after its coverage check.
+			path := filepath.Join(dir, "rationale-cache.db")
+			db, err := sql.Open("sqlite", storeDSN(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			legacy := &store{path: path, db: db}
+			if err := legacy.init(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if version, err := readSchemaVersion(ctx, db); err != nil || version != 1 {
+				t.Fatalf("legacy version=%d err=%v", version, err)
+			}
+			if err := legacy.syncShallow(ctx, noShallow); err != nil {
+				t.Fatal(err)
+			}
+			if err := legacy.insert(ctx, noShallow, want); err != nil {
+				t.Fatal(err)
+			}
+			// Even a legacy store larger than v2's entire allowance must
+			// neither consume that allowance nor be reclaimed by v2.
+			other := wsrationale.Commit{Hash: strings.Repeat("a", 40), Body: strings.Repeat("x", 256<<10)}
+			if err := legacy.insert(ctx, noShallow, []wsrationale.Commit{other}); err != nil {
+				t.Fatal(err)
+			}
+			if live, _, err := legacy.pageBytes(ctx); err != nil || live <= m.opts.MaxDBBytes {
+				t.Fatalf("expected legacy size above v2 cap, live=%d err=%v", live, err)
+			}
+			order := hashes(want)
+			if gap, err := legacy.missing(ctx, order, orderIndex(order)); err != nil || len(gap) != 0 {
+				t.Fatalf("legacy gap=%v err=%v", gap, err)
+			}
+			readFile := func(name string) []byte {
+				t.Helper()
+				b, err := os.ReadFile(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			before, wal := readFile(path), readFile(path+"-wal")
+			trimWarm(t, m, &countingRunner{}, root)
+			st, _ := limitStore(t, m, root)
+			if st.path != filepath.Join(dir, "rationale-cache-v2.db") {
+				t.Fatalf("unexpected store path %s", st.path)
+			}
+			checkTip := func(s *store, want bool) {
+				t.Helper()
+				if got, err := s.tipComplete(ctx, head, noShallow); err != nil || got != want {
+					t.Fatalf("%s tip for %s=%v want %v err=%v", s.path, head, got, want, err)
+				}
+			}
+			checkTip(st, true)
+			wantRows := 0
+			if maintenance == "trim" {
+				wantRows = 2
+				capped := newTestManager(t, m.opts.State.CacheHome, Options{MaxHistoryCommits: wantRows, TrimBatch: 1})
+				trimWarm(t, capped, &countingRunner{}, root)
+			} else if err := st.resetCache(ctx, noShallow); err != nil {
+				t.Fatal(err)
+			}
+			if n := trimRows(t, m, root); n != wantRows {
+				t.Fatalf("after %s rows=%d want %d", maintenance, n, wantRows)
+			}
+			checkTip(st, false)
+			if !bytes.Equal(before, readFile(path)) || !bytes.Equal(wal, readFile(path+"-wal")) {
+				t.Fatal("v2 maintenance changed the legacy database or WAL")
+			}
+			checkTip(legacy, false)
+			// The old writer rechecked only the shallow fingerprint.
+			if err := legacy.write(ctx, func(conn *sql.Conn) error {
+				if same, err := checkShallow(ctx, conn, noShallow); err != nil || !same {
+					return err
+				}
+				_, err := conn.ExecContext(ctx, "INSERT OR REPLACE INTO complete_tips(head, shallow, commit_count, verified_at) VALUES(?, ?, ?, ?)", head, noShallow, len(want), m.opts.Now().Unix())
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			checkTip(legacy, true)
+			checkTip(st, false)
+			// Include the oldest deleted commit exactly at the boundary. A
+			// poisoned tip would skip refill and serve a partial filtered set.
+			oldest := want[len(want)-1]
+			q := wsrationale.CommitQuery{Since: oldest.Date, SinceUnix: oldest.CommitterUnix}
+			mustServe(t, m.Source(nil), root, q, want)
+		})
+	}
+}
+
+func TestRecordTipRechecksGapAcrossHandles(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	root := makeRepo(t, 4)
+	m := newTestManager(t, "", Options{})
+	trimWarm(t, m, &countingRunner{}, root)
+	st, dir := limitStore(t, m, root)
+	order := hashes(expectedCommits(t, root))
+	pos := orderIndex(order)
+	if gap, err := st.missing(ctx, order, pos); err != nil || len(gap) != 0 {
+		t.Fatalf("before trim gap=%v err=%v", gap, err)
+	}
+	// Interleave another v2 handle's trim between verification and publication.
+	capped := newTestManager(t, m.opts.State.CacheHome, Options{MaxHistoryCommits: 3, TrimBatch: 1})
+	trimWarm(t, capped, &countingRunner{}, root)
+	if gap, err := st.missing(ctx, order, pos); err != nil || len(gap) != 1 || gap[0] != order[3] {
+		t.Fatalf("after trim gap=%v err=%v", gap, err)
+	}
+	if err := st.recordTip(ctx, order[0], noShallow, pos, m.opts.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := tipCount(t, capped, dir); n != 0 {
+		t.Fatalf("late v2 writer published over gap, tips=%d", n)
 	}
 }
 

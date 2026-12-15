@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsrationale"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func requireRevListMaxCount(t *testing.T, calls [][]string, wantMaxCount int) {
@@ -48,6 +49,106 @@ func assertServedWindow(t *testing.T, src wsrationale.CommitSource, root string,
 	}
 	if !reflect.DeepEqual(got.Commits, want) {
 		t.Fatalf("Commits(%+v) mismatch:\n got  %v\n want %v", q, hashes(got.Commits), hashes(want))
+	}
+}
+
+func requireWindowOIDSearch(t *testing.T, ctx context.Context, st *store, query string, args []any) {
+	t.Helper()
+	rows, err := st.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	indexed := false
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+		if strings.Contains(detail, "SCAN commits") {
+			t.Fatalf("unexpected full scan: %s", detail)
+		}
+		if strings.Contains(detail, "SEARCH commits") && strings.Contains(detail, "(oid=?)") {
+			indexed = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !indexed {
+		t.Fatalf("expected an indexed OID search, plan=%v", plan)
+	}
+}
+
+func TestIndexedWindowBatches(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	st, err := openStore(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	if err := st.syncShallow(ctx, noShallow); err != nil {
+		t.Fatal(err)
+	}
+	// Thousands of unrelated rows qualify by date. A timestamp index
+	// scan would visit all of them for every batch.
+	if _, err := st.db.ExecContext(ctx, `WITH RECURSIVE other(i) AS (
+		VALUES(1) UNION ALL SELECT i+1 FROM other WHERE i < 10000
+	) INSERT INTO commits(oid, author_date, committer_ts, committer_tz, subject, body, path_ids)
+	SELECT printf('%040x', i), '', 200, '', '', '', x'' FROM other`); err != nil {
+		t.Fatal(err)
+	}
+	const since int64 = 100
+	window := make([]wsrationale.Commit, pathBatch+3)
+	for i := range window {
+		// Descending OIDs make the expected order independent of index order.
+		window[i] = wsrationale.Commit{Hash: fmt.Sprintf("%040x", 20000-i), CommitterUnix: since - 1}
+	}
+	window[0].CommitterUnix = since + 1
+	window[pathBatch-1].CommitterUnix = since
+	window[pathBatch+1].CommitterUnix = since
+	if err := st.insert(ctx, noShallow, window); err != nil {
+		t.Fatal(err)
+	}
+	order := hashes(window)
+	state := headState{fp: noShallow, order: order, pos: orderIndex(order), truncatedAt: len(order)}
+	for _, batch := range [][]string{order[:pathBatch], order[pathBatch:]} {
+		args := make([]any, len(batch))
+		for i, oid := range batch {
+			args[i] = oid
+		}
+		requireWindowOIDSearch(t, ctx, st, windowSQL("oid", len(batch), false), args)
+		requireWindowOIDSearch(t, ctx, st, windowSQL(commitColumns, len(batch), false), args)
+		requireWindowOIDSearch(t, ctx, st, windowSQL(commitColumns, len(batch), true), append(args, since))
+	}
+	if gap, err := st.missing(ctx, order, state.pos); err != nil || len(gap) != 0 {
+		t.Fatalf("complete window gap=%v err=%v", gap, err)
+	}
+	for _, filter := range []bool{false, true} {
+		want := window
+		if filter {
+			want = filterSince(window, since)
+		}
+		got, ok, err := st.load(ctx, state, filter, since)
+		if err != nil || !ok || !reflect.DeepEqual(got, want) {
+			t.Fatalf("filter=%v got %d rows, want %d in rev-list order, ok=%v err=%v", filter, len(got), len(want), ok, err)
+		}
+	}
+	// Both missing rows are outside the date filter. The coverage check
+	// must still reject the snapshot, including a gap in the short batch.
+	gaps := []string{order[1], order[pathBatch]}
+	if _, err := st.db.ExecContext(ctx, "DELETE FROM commits WHERE oid IN (?, ?)", gaps[0], gaps[1]); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.missing(ctx, order, state.pos); err != nil || !reflect.DeepEqual(got, gaps) {
+		t.Fatalf("missing=%v want=%v err=%v", got, gaps, err)
+	}
+	if got, ok, err := st.load(ctx, state, true, since); err != nil || ok || got != nil {
+		t.Fatalf("incomplete filtered window rows=%d ok=%v err=%v", len(got), ok, err)
 	}
 }
 

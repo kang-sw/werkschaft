@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -36,6 +38,127 @@ func limitEmpty(t *testing.T, st *store, cap int64) {
 	live, _, err := st.pageBytes(context.Background())
 	if err != nil || live > cap {
 		t.Fatalf("empty live=%d cap=%d err=%v", live, cap, err)
+	}
+}
+
+// An oversized commit body must never travel through argv.
+func commitOversizedBody(t *testing.T, ctx context.Context, root string) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, "git", "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-F", "-")
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader("large commit\n\n" + strings.Repeat("x", 256<<10))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit oversized body: %v\n%s", err, out)
+	}
+}
+
+// Run the competing write after the foreground reader reaches its Git
+// barrier. The reader must then give control back to the Git fallback.
+func requireRefusalAcrossGate(t *testing.T, ctx context.Context, src wsrationale.CommitSource, root string, q wsrationale.CommitQuery, g *gate, write func()) {
+	t.Helper()
+	var set wsrationale.CommitSet
+	var ok bool
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		set, ok, err = src.Commits(ctx, root, q)
+	}()
+	defer g.release()
+	wstestutil.WaitSignal(t, "foreground Git barrier", g.entered)
+	write()
+	g.release()
+	wstestutil.WaitSignal(t, "foreground query returned", done)
+	if err != nil || ok || len(set.Commits) != 0 || set.TruncatedAt != 0 {
+		t.Fatalf("foreground rows=%d truncatedAt=%d ok=%v err=%v", len(set.Commits), set.TruncatedAt, ok, err)
+	}
+}
+
+func TestTerminalResetDuringInlineFetch(t *testing.T) {
+	for _, chunk := range []int{1, 3} {
+		t.Run(fmt.Sprintf("chunk_%d", chunk), func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			root := makeRepo(t, 1)
+			commitOversizedBody(t, ctx, root)
+			// Two missing OIDs exercise either a streamed flush or only
+			// the final partial flush after git log returns.
+			m := newTestManager(t, "", Options{ChunkSize: chunk, MaxDBBytes: 128 << 10})
+			st, dir := limitStore(t, m, root)
+			g := newGate()
+			r := &hookRunner{before: blockFirst(g)}
+			requireRefusalAcrossGate(t, ctx, m.Source(r), root, wsrationale.CommitQuery{}, g, func() {
+				if err := m.Warm(ctx, &countingRunner{}, root); !errors.Is(err, ErrRepoTooLarge) {
+					t.Fatalf("Warm during foreground git log: %v", err)
+				}
+				if !m.wasReset(dir) || !m.oversized(dir) {
+					t.Fatal("Warm returned before publishing terminal cleanup")
+				}
+				limitEmpty(t, st, m.opts.MaxDBBytes)
+			})
+			if oids := fedOIDs(r.logStdins()); len(oids) != 2 {
+				t.Fatalf("foreground git log received %v, want both OIDs", oids)
+			}
+			limitEmpty(t, st, m.opts.MaxDBBytes)
+		})
+	}
+}
+
+type revListGateRunner struct {
+	countingRunner
+	g *gate
+}
+
+func (r *revListGateRunner) StreamGit(ctx context.Context, root string, consume func(io.Reader) error, args ...string) error {
+	if len(args) > 0 && args[0] == "rev-list" {
+		if err := r.g.wait(ctx); err != nil {
+			return err
+		}
+	}
+	return r.countingRunner.StreamGit(ctx, root, consume, args...)
+}
+
+func TestLoadSnapshotLimitAcrossWorktrees(t *testing.T) {
+	for _, filter := range []bool{false, true} {
+		t.Run(fmt.Sprintf("filter_%v", filter), func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			a := makeRepo(t, 3)
+			b := filepath.Join(t.TempDir(), "other")
+			runGit(t, a, nil, "worktree", "add", "--detach", b, "HEAD~1")
+			commitOversizedBody(t, ctx, b)
+			m := newTestManager(t, "", Options{MaxDBBytes: 128 << 10})
+			writer := newTestManager(t, m.opts.State.CacheHome, Options{})
+			st, dir := limitStore(t, m, a)
+			if cloneDir(t, m.opts.State.CacheHome, b) != dir {
+				t.Fatal("worktrees must share one cache")
+			}
+			want := expectedCommits(t, a)
+			q := wsrationale.CommitQuery{}
+			if filter {
+				q = wsrationale.CommitQuery{Since: want[1].Date, SinceUnix: want[1].CommitterUnix}
+				want = filterSince(want, q.SinceUnix)
+			}
+			mustServe(t, m.Source(nil), a, q, want)
+			// A has passed syncHead's page check and needs no insert. B
+			// commits an unrelated body before A opens its load snapshot.
+			g := newGate()
+			r := &revListGateRunner{g: g}
+			requireRefusalAcrossGate(t, ctx, m.Source(r), a, q, g, func() {
+				if err := writer.Warm(ctx, nil, b); err != nil {
+					t.Fatal(err)
+				}
+				if live, _, err := st.pageBytes(ctx); err != nil || live <= m.opts.MaxDBBytes {
+					t.Fatalf("expected over-limit shared snapshot, live=%d err=%v", live, err)
+				}
+			})
+			if len(r.logStdins()) != 0 || m.oversized(dir) || m.wasReset(dir) {
+				t.Fatal("reader refetched commits or performed maintenance")
+			}
+			if complete, err := st.tipComplete(ctx, want[0].Hash, noShallow); err != nil || !complete {
+				t.Fatalf("page pressure invalidated A's complete tip: complete=%v err=%v", complete, err)
+			}
+		})
 	}
 }
 
