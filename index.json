@@ -513,6 +513,9 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
+    "261216-bug-ci-soak-run1-windows-shard-fixtures-and-diagnostics": {
+      "registered_at": "2026-12-15T23:08:39Z"
+    },
     "261216-bug-sweep25-chart-patch-splice-and-worktree-probe-filter": {
       "registered_at": "2026-12-15T21:19:03Z",
       "lease": {
