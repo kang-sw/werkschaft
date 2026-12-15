@@ -503,6 +503,9 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
+    "261216-bug-sweep25-chart-patch-splice-and-worktree-probe-filter": {
+      "registered_at": "2026-12-15T21:19:03Z"
+    },
     "261216-bug-v0559-ci-run6-python-probe-anchor-helper-and-asset-id-tests": {
       "registered_at": "2026-12-15T21:09:41Z"
     },
