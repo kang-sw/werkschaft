@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1f4c87310dc0b12b
 sage-review-completeness-reviewed: 1f4c87310dc0b12b
+completed: 2026-12-16
 ---
 
 # Fix mailbox.recv returning JSON null instead of empty array []
