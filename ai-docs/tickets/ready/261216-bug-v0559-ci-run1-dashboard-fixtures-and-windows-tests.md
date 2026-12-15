@@ -113,6 +113,12 @@ sage-review-completeness-reviewed: 87c73a6b5c24f6fc
    - Remote Windows verification via `exec.locked` on a configured Windows profile if reachable: run the three Windows Go tests (`TestFrontendErrorWarmAppendAndClose`, `TestPackedRefsLock.*`, `TestSessionMigrationLeasedWorktreesUncertain`) and `-tags browser` for `TestRailDragTrackpadRelease|TestChatStreamQuestionCardsUnit|TestBoardFrameBands|TestCompanionChoiceContracts`.
    - Confirm that the Phase 1 implementation diff stays within the seven named files.
 
+### Result (91e7ce27b4) - 2026-12-16
+
+Repaired the four dashboard sandboxes and three Windows assumptions in exactly seven fixture files. Updated the question-card comment to reflect the browser tag. No production paths changed.
+
+All Phase 1 local checks passed with zero warnings or skips. The six Go files were gofmt-clean. Both native and Windows vet passed with and without the browser tag. Verbose runs confirmed both dashboard defaults, all four tagged cases with Node 25.9.0, 45 standalone Node cases, eight packed-refs tests, ten migration subtests and both static guards (1,082 legacy waits). The packed-refs selector also passed with Go 1.23.0. No remote Windows profile was configured, so native Windows results remain for Run 2. Independent review covers the combined change in Phase 3.
+
 ### Phase 2: Control daemon bridge expiry in tests
 
 Independent of Phase 1. Edit `agents-plugin-tool/internal/wsdashboard/daemon_bridge.go`, `daemon_bridge_test.go` in that package and only the two wait baseline files below.
