@@ -709,6 +709,9 @@
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
     },
+    "261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks": {
+      "registered_at": "2026-12-15T10:09:17Z"
+    },
     "261215-feat-ephemeral-token-usage-telemetry-and-cache-cell": {
       "registered_at": "2026-12-15T09:20:07Z"
     },
