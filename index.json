@@ -507,7 +507,14 @@
       "registered_at": "2026-12-15T21:19:03Z"
     },
     "261216-bug-v0559-ci-run6-python-probe-anchor-helper-and-asset-id-tests": {
-      "registered_at": "2026-12-15T21:09:41Z"
+      "registered_at": "2026-12-15T21:09:41Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T21:22:18Z"
+      }
     },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
       "registered_at": "2026-12-15T15:37:04Z"
