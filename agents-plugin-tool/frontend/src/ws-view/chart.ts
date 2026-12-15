@@ -290,7 +290,8 @@ function walkSpec(
     const err = validateBin(v);
     if (err) return err;
   }
-  if (key === "datasets") {
+  const isDatasets = depth === 1 && key === "datasets";
+  if (isDatasets) {
     for (const k of keys) {
       const entry = v[k];
       if (isPlainObject(entry) && own(entry, "url")) return "external datasets URLs are not allowed";
@@ -318,7 +319,7 @@ function walkSpec(
   for (const k of keys) {
     const child = v[k];
     if (k === "mark" && child === "image") return "image marks are not allowed";
-    const nextValues = inValues || (k === "values" && (key === "data" || key === "datasets")) || (key === "datasets" && Array.isArray(child));
+    const nextValues = inValues || (k === "values" && key === "data") || isDatasets;
     const nextPred = !nextValues && ((k === "filter" || k === "test") || (inPredicate && (k === "and" || k === "or" || k === "not")));
     if (!nextValues && k === "tickCount" && (!finiteNumber(child) || child < 0 || child > CHART_MAX_TICK_COUNT)) {
       return "tickCount must be a number from 0 to " + CHART_MAX_TICK_COUNT;

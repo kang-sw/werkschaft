@@ -80,8 +80,12 @@ function boundedTimeOffset(fn: string, orig: AnyFn): AnyFn {
   return function (this: unknown, ...args: unknown[]) {
     const unit = String(args[0]);
     if (Object.hasOwn(TIME_UNIT_MIN_MS, unit)) {
-      const step = effectiveTimeStep(fn, args[2]);
-      if (unit === "quarter") checkQuarterDate(fn, args[1], step);
+      if (unit === "quarter") {
+        const step = effectiveTimeStep(fn, args[2]);
+        checkQuarterDate(fn, args[1], step);
+      } else if (!Number.isFinite(Number(args[2] ?? 1))) {
+        throw new Error(fn + "() step must be finite");
+      }
     }
     return orig.apply(this, args);
   };
@@ -143,7 +147,7 @@ function stringSplit(...args: unknown[]): unknown {
  * wrappers. Idempotent per registrar; call once before any chart view parses.
  * - sequence/timeSequence/utcSequence: finite non-zero step reaching stop, at
  *   most CHART_MAX_ROWS items.
- * - timeOffset/utcOffset: bounded effective step and safe quarter dates.
+ * - timeOffset/utcOffset: finite steps; bounded effective step and safe dates for quarters.
  * - pad: length, pad character and their product at most CHART_MAX_PAD_LENGTH.
  * - regexp and test (whose pattern argument is always compiled): rejected.
  * - replace and split: RegExp-valued arguments (regex literals) rejected.
