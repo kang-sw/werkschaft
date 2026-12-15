@@ -4,7 +4,8 @@ const { mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { roster, total, quotaFixture, tokenFixture } = require('./usage-token-fixture.cjs');
+const { roster, total, quotaFixture, tokenFixture, telemetrySlots } = require('./usage-token-fixture.cjs');
+const { exerciseTelemetry } = require('./usage-telemetry.browser.cjs');
 const [base] = process.argv.slice(2);
 
 async function assertNoHorizontalOverflow(page, mode, width) {
@@ -46,6 +47,7 @@ async function captureReference(browser, mode, width, out) {
     const ctx = await browser.newContext({
       viewport: { width: 1440, height: 1000 },
       locale: 'ko-KR',
+      timezoneId: 'Asia/Seoul',
       colorScheme: 'dark',
       extraHTTPHeaders: { 'Accept-Language': 'ko-KR,ko;q=0.9' },
     });
@@ -56,7 +58,8 @@ async function captureReference(browser, mode, width, out) {
 
     const now = Date.now();
     await page.addInitScript(clock => { Date.now = () => clock; }, now);
-    let payload = { entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
+    let payload = { entries: quotaFixture(now), history: { samples: [] },
+      tokenMatrix: { ...tokenFixture(now), slots: telemetrySlots(now) } };
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
     await page.goto(base + '/s/livesession');
@@ -192,6 +195,11 @@ async function captureReference(browser, mode, width, out) {
     await models.check();
     await assertFitsViewport(pop);
 
+    const out = process.env.WS_USAGE_CAPTURE_DIR;
+    if (out) mkdirSync(out, { recursive: true });
+    await exerciseTelemetry(page, pop, now, out);
+    await assertFitsViewport(pop);
+
     assert.equal(await page.locator('.usage-toggle').evaluate(node => !!node.closest('#shell-bottom')), true, 'geometry suite exercises the production bottom-bar anchor');
     // Frame geometry is invariant across every tab, including viewport clamps.
     for (const [width, height] of [[1440, 900], [1120, 800], [720, 800], [420, 800], [1280, 560]]) {
@@ -222,8 +230,6 @@ async function captureReference(browser, mode, width, out) {
       }
     }
 
-    const out = process.env.WS_USAGE_CAPTURE_DIR;
-    if (out) mkdirSync(out, { recursive: true });
     for (const width of [1000, 720, 420]) {
       await page.setViewportSize({ width: width + 16, height: 1000 });
       for (const mode of modes.slice(2)) {

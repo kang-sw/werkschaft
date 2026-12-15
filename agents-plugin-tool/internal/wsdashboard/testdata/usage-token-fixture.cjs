@@ -78,4 +78,36 @@ function tokenFixture(now, pricingMode = 'known') {
       asOf: pricingMode === 'fallback' ? '2026-12-01' : '2026-12-01T01:00:00Z', url: 'https://models.dev/api.json' } }) };
 }
 
-module.exports = { hour, roster, total, quotaFixture, tokenFixture };
+// Deliberately unrelated to the account labels and model names.
+const slotIDs = {
+  claude: '55b30c', idle: 'd43201', unified: 'cf3298', agy: 'e21552',
+  router: 'a10191', pi: 'b707f6', historical: 'f9cfe3'
+};
+
+function telemetrySlots(now) {
+  return [
+    { id: slotIDs.claude, harness: 'claude', label: 'default', resets: { five_hour: now + hour } },
+    { id: slotIDs.idle, harness: 'claude', label: 'idle' },
+    { id: slotIDs.unified, harness: 'codex', label: 'work', unified: true,
+      resets: { five_hour: now + hour + 73215 } },
+    { id: slotIDs.agy, harness: 'agy', label: 'default',
+      resets: { gemini: now + 2 * hour + 17000, claude_gpt: now + 3 * hour + 41000 } },
+    { id: slotIDs.router, harness: 'werk', label: 'OpenRouter' },
+    { id: slotIDs.pi, harness: 'pi-rpc', label: 'default' },
+    { id: slotIDs.historical, harness: 'werk', label: '#f9cfe3f8', historical: true }
+  ];
+}
+
+// Use models absent from rolling history so a fallback to a preset is visible.
+function telemetryResult(startMs, endMs, models = { codex: 'gpt-5.2', werk: 'openai/gpt-5.2' }) {
+  const harnesses = {};
+  for (const [index, [id, model]] of Object.entries(models).entries()) {
+    const n = index + 1;
+    const totals = { input: 300 * n, output: 400 * n, cacheRead: 200 * n, cacheWrite: 100 * n,
+      turns: n, pricedTokens: 1000 * n, unpricedTokens: 0, pricedUSD: n * 0.25, unmatchedModelRows: 0 };
+    harnesses[id] = { startMs, endMs, totals, models: [{ model, ...totals }] };
+  }
+  return { startMs, endMs, pricing: { source: 'builtin', asOf: '2026-01-01' }, harnesses };
+}
+
+module.exports = { hour, roster, total, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResult };
