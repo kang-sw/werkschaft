@@ -14,8 +14,9 @@
 //     is only an uncapped fast-path hint; capped windows never read or write
 //     it, and background trims clear it.
 //   - Missing OIDs are fetched with `git log --no-walk=sorted --stdin` (OIDs on
-//     stdin, never argv) and written with INSERT OR REPLACE in chunked WAL
-//     transactions.
+//     stdin, never argv) and written with INSERT OR IGNORE in chunked WAL
+//     transactions. Insert batches share admission until reset closes it.
+//     Foreground batches then yield to Git while admitted batches drain.
 //   - A changed shallow boundary invalidates the clone's rows.
 //   - Any SQLite error, lock timeout, or newer schema makes the source report
 //     a failure so the query answers through the bounded git scan.
@@ -105,8 +106,8 @@ const (
 // Handles form a bounded pool keyed by clone project directory: reused while
 // active, closed after IdleClose without use, and capped at MaxHandles with
 // least-recently-used idle eviction. It also retains bounded per-clone
-// open-failure, oversized, reset, and per-worktree protected-count state
-// across calls; no commit rows are retained in memory.
+// open failures, size limits and refusal checks, plus per-worktree protected
+// counts and pending trims. It retains no commit rows in memory.
 type Manager struct {
 	opts Options
 
