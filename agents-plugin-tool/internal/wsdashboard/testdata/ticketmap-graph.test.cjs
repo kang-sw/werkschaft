@@ -53,6 +53,55 @@ test('the layout is deterministic for a seed and differs across seeds', () => {
   assert.deepEqual([r(), r(), r()].map(v => v.toFixed(9)), ['0.601103752', '0.448290559', '0.852465793']);
 });
 
+test('layout steps yield during both force loops and preserve the original seeded coordinates', () => {
+  const nodes = board(3, 2);
+  // Each round visits three center pairs. Only springs and containment
+  // call hypot after those 900 rounds, so we can see both phases pause.
+  const centerPairs = 900 * 3;
+  let calls = 0, centerPauses = 0, nodePauses = 0;
+  const math = Object.create(Math);
+  math.hypot = (x, y) => { calls++; return Math.hypot(x, y); };
+  const sandbox = { ticketMap: {}, Math: math };
+  vm.runInNewContext(src, sandbox);
+  const steps = sandbox.ticketMap.geom.layoutSteps(nodes, 3, 42);
+  let result;
+  while (!(result = steps.next()).done) {
+    assert.equal(result.value, undefined);
+    if (calls > 0 && calls < centerPairs) centerPauses++;
+    if (calls > centerPairs) nodePauses++;
+  }
+  assert.ok(centerPauses > 0 && nodePauses > 0);
+  const { x, y, cx, cy, cr } = result.value;
+  // Sampled from the synchronous layout before introducing the iterator.
+  assert.deepEqual([x[0], y[0], x[5], y[5], cx[0], cy[0], cr[0]], [
+    82.5884432117838, 58.891065293153986, -14.71890232539952, -81.02694532531014,
+    123.90839835739261, 57.84277386092749, 76.42640687119285
+  ]);
+});
+
+test('large layouts resume within a round and match synchronous output across caller budgets', () => {
+  const nodes = board(9, 50);
+  const expected = geo.layout(nodes, 9, 7);
+  // Advance two independent layouts in interleaved bursts.
+  const runs = [1, 37].map(budget => ({ budget, steps: geo.layoutSteps(nodes, 9, 7), pauses: 0 }));
+  while (runs.some(run => !run.done)) {
+    for (const run of runs) {
+      for (let i = 0; !run.done && i < run.budget; i++) {
+        const step = run.steps.next();
+        if (step.done) {
+          assert.deepEqual(step.value, expected);
+          run.done = true;
+        } else {
+          assert.equal(step.value, undefined);
+          run.pauses++;
+        }
+      }
+    }
+  }
+  assert.equal(runs[0].pauses, runs[1].pauses);
+  assert.ok(runs[0].pauses > 2 * geo.iterations(nodes.length), 'large rounds are split');
+});
+
 test('every star settles inside its cluster: within CR - r - 10 of the center', () => {
   for (const [K, m] of [[1, 1], [1, 2], [3, 9], [8, 20]]) {
     const nodes = board(K, m), L = geo.layout(nodes, K, 42);
