@@ -32,20 +32,89 @@
   // A stamp belongs to one live section. A replacement can reuse both the
   // topic key and revision, so compare identity without retaining the element.
   var virtualCountStamp = new Map(), virtualCountDirty = new Set(), virtualPostPending = new WeakSet();
-  // A burst may outlive the first count write. Reserve just the remaining
-  // leaf growth, or block expansion while a larger insertion is unmeasured.
+  // Keep observer work proportional to records. Only changes that outlive
+  // the first count slice need a reservation. A movement has two records,
+  // and an inserted control can acquire more children before delivery.
+  var virtualGrowth = 0, virtualPending = new Set(), virtualReserved = 0;
+  var virtualShrinking = new Set(), virtualHasRemovals = false;
+  function virtualGrowthDelta(st, limit, roots) {
+    var section = st.ref.deref();
+    if (!section || !section.isConnected) return 0;
+    // The first edge tells us where each changed root started. Partition
+    // the final trees at those same roots so nested changes count once.
+    var before = new Map();
+    for (var r of st.changes) {
+      for (var n of r.removedNodes) if (!before.has(n)) before.set(n, r.target);
+      for (var n of r.addedNodes) if (!before.has(n)) before.set(n, null);
+    }
+    var delta = 0, bound = roots ? limit + st.nodes : limit;
+    for (var [root, parent] of before) {
+      while (parent && parent !== section) parent = before.has(parent) ? before.get(parent) : parent.parentNode;
+      var added = section.contains(root);
+      if (added === (parent === section)) continue;
+      var size = virtualChangedSize(root, roots || before, bound);
+      delta += added ? size : -size;
+      if (delta > bound) break;
+    }
+    return delta;
+  }
+  // Stop at a proven excess even for a single very wide insertion. Keep
+  // only the path to the current child, including template payloads.
+  function virtualChangedSize(root, roots, limit) {
+    var stack = [{ list: [root], i: 0 }], total = 0;
+    while (stack.length && total <= limit) {
+      var frame = stack[stack.length - 1];
+      if (frame.i === frame.list.length) { stack.pop(); continue; }
+      var node = frame.list[frame.i++];
+      if (node !== root && roots.has(node)) continue;
+      if (node.nodeType !== 11) total++;
+      if (node.content && node.content !== node) stack.push({ list: [node.content], i: 0 });
+      var children = node.childNodes && node.childNodes.length ? node.childNodes : node.children;
+      if (children && children.length) stack.push({ list: children, i: 0 });
+    }
+    return total;
+  }
+  function virtualMeasureGrowth() {
+    if (!virtualPending.size) { virtualHasRemovals = false; return; }
+    var limit = boardLedger.limits().connectedNodes, roots;
+    // A moved control may have gained descendants at its destination.
+    // Exclude those changes from the source's removal subtotal too.
+    if (virtualHasRemovals) {
+      roots = new Set();
+      for (var k of virtualPending) for (var r of virtualCountStamp.get(k).changes) {
+        for (var n of r.addedNodes) roots.add(n);
+        for (var n of r.removedNodes) roots.add(n);
+      }
+      virtualHasRemovals = false;
+    }
+    for (var k of virtualPending) {
+      // An insertion-only tail cannot reopen an already exhausted gate.
+      // Leave it queued until the next slice frees reservation space.
+      if (!roots && virtualGrowth > limit) break;
+      virtualPending.delete(k);
+      var st = virtualCountStamp.get(k);
+      var delta = virtualGrowthDelta(st, limit, roots);
+      st.changes = null;
+      st.growth += delta;
+      virtualGrowth += delta;
+      if (st.growth < 0) virtualShrinking.add(k);
+      else virtualShrinking.delete(k);
+    }
+  }
   // "other" keeps the reservation out of the user-supplied topic namespace.
-  var virtualGrowth = 0, virtualUnmeasured = new Set(), virtualReserved = 0;
   function virtualReserveGrowth() {
-    var next = virtualUnmeasured.size ? boardLedger.limits().connectedNodes + 1 : virtualGrowth;
+    var next = Math.max(0, virtualGrowth);
     if (next === virtualReserved) return;
     virtualReserved = next;
     boardLedger.setSurfaceItemNodes("other", "board:pending-growth", next);
   }
   function virtualConsumeChanges(k, st) {
     virtualCountDirty.delete(k);
-    virtualUnmeasured.delete(k);
-    if (st) { virtualGrowth -= st.growth; st.growth = 0; st.structural = st.rolling = false; }
+    if (st) {
+      virtualPending.delete(k); virtualShrinking.delete(k);
+      st.changes = null;
+      virtualGrowth -= st.growth; st.growth = 0; st.structural = st.rolling = false;
+    }
   }
   function virtualInvalidateCounts(k) {
     var st = virtualCountStamp.get(k);
@@ -56,8 +125,8 @@
     virtualReleaseHistory(st);
     virtualConsumeChanges(k, st);
     virtualCountStamp.delete(k); virtualSelectionKeys.delete(k);
-    if (virtualReserved) virtualReserveGrowth();
     if (boardLedger) { boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); }
+    if (virtualReserved || virtualGrowth) virtualReserveGrowth();
   }
   function virtualRollingRow(n) { return n.nodeType === 1 && n.matches(".timeline-row, .wb-history-spacer"); }
   // Only direct exchanges in an already tracked list belong to stream.js.
@@ -95,10 +164,10 @@
         if (virtualRollingChange(st, r)) st.rolling = true;
         else {
           st.structural = true;
-          if (r.addedNodes.length) {
-            var a = r.addedNodes[0];
-            if (r.addedNodes.length > 1 || a.content || a.childNodes && a.childNodes.length) virtualUnmeasured.add(k);
-            else if (!r.removedNodes.length) { st.growth++; virtualGrowth++; }
+          if (n !== counted) {
+            if (!st.changes) { st.changes = []; virtualPending.add(k); }
+            if (r.removedNodes.length) virtualHasRemovals = true;
+            st.changes.push(r);
           }
         }
       }
@@ -113,15 +182,21 @@
     var gen = virtualGeneration();
     wsWritePhase(function () {
       if (gen !== virtualGeneration()) return;
+      if (virtualCountObserver) virtualRecordChanges(virtualCountObserver.takeRecords());
       virtualCountQueued = false;
       var budget = 16;
-      for (var k of virtualCountDirty) {
+      // Across topics a move is a debit and a credit. Settle the debits
+      // first so a transfer never needs a negative ledger reservation.
+      if (virtualHasRemovals && virtualCountDirty.size > budget) virtualMeasureGrowth();
+      while (virtualCountDirty.size) {
+        var k = (virtualShrinking.size ? virtualShrinking : virtualCountDirty).values().next().value;
         var st = virtualCountStamp.get(k), n = st && st.ref.deref();
         if (!n || !n.isConnected || topicKey(n) !== k) virtualReleaseCounts(k);
         else if (virtualPostPending.has(n)) virtualConsumeChanges(k, st);
         else virtualDescribeNode(n);
         if (--budget === 0) break;
       }
+      virtualMeasureGrowth();
       virtualReserveGrowth();
       if (virtualCountDirty.size) virtualQueueCounts();
     }, { owner: "board-counts", key: "refresh" });
@@ -310,7 +385,15 @@
     if (!boardLedger || n.isConnected === false || virtualPostPending.has(n)) return;
     if (virtualCountObserver) virtualRecordChanges(virtualCountObserver.takeRecords(), n);
     var reasons = [], k = topicKey(n), ask = virtualHasAskItem(n);
-    var st = virtualTopicCounts(n, k, d, ask);
+    // A history subtotal can publish inside virtualTopicCounts. Transfer
+    // our share before either publication if it moves away from the limit,
+    // otherwise publish the new count first to avoid a false recovery.
+    var st = virtualCountStamp.get(k);
+    if (st && st.growth && (st.growth < 0) === boardLedger.exhaustionState().connected) {
+      virtualGrowth -= st.growth; st.growth = 0;
+      virtualReserveGrowth();
+    }
+    st = virtualTopicCounts(n, k, d, ask);
     virtualConsumeChanges(k, st);
     st.docked = d.docked; st.overviewLive = d.overviewLive; st.landing = virtualLanding(d.key);
     st.open = n.getAttribute("data-open-asks");
@@ -322,11 +405,8 @@
     });
     if (d.hasActiveEdit) virtualEditLeased.add(n); else virtualEditLeased.delete(n);
     boardLedger.syncOwnerLeases("topic:" + k, "board", reasons);
-    // Transfer reserved growth without crossing the ceiling and back during
-    // the handoff. Below it, debit first. Above it, publish the count first.
-    if (virtualReserved && !boardLedger.exhaustionState().connected) virtualReserveGrowth();
     boardLedger.setSurfaceItemNodes("board", k, st.board);
-    if (virtualReserved) virtualReserveGrowth();
+    if (virtualReserved || virtualGrowth) virtualReserveGrowth();
   }
   // Remember just the selection endpoints and the editor losing its caret.
   // selectionchange targets the document, including on release.
@@ -1228,7 +1308,7 @@
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
     virtualEndSearch();
     Array.from(virtualTransitionNodes.keys()).forEach(virtualDrainTransition);
-    virtualComposing = null; virtualSelectionKeys.clear(); virtualLastEditor = null; virtualCountQueued = false;
+    virtualComposing = null; virtualSelectionKeys.clear(); virtualLastEditor = null; virtualCountQueued = virtualHasRemovals = false;
     if (virtualCountObserver) virtualCountObserver.disconnect();
     if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner("board-counts");
     virtualPostPending = new WeakSet(); virtualEditLeased = new WeakSet();
