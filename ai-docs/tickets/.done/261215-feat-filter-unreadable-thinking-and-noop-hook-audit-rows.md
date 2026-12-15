@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9c814f7bda4cb1ef
 sage-review-completeness-reviewed: 9c814f7bda4cb1ef
+completed: 2026-12-15
 ---
 
 # Filter unreadable thinking and no-op hook audit rows
