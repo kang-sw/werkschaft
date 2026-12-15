@@ -4,9 +4,7 @@ package wsdashboard
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -17,9 +15,10 @@ import (
 
 // Isolated pack catalog and clip: no mutations of the shared clip fixtures.
 func TestCompanionRigStudioSelectionBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node is absent")
@@ -34,10 +33,6 @@ func TestCompanionRigStudioSelectionBrowser(t *testing.T) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/companion-rig-studio-selection.browser.cjs", fx.base, fx.vrm1ID).CombinedOutput()
 	t.Log(string(out))
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 77 {
-		t.Skip("Playwright or cached Chromium is absent")
-	}
 	if err != nil {
 		t.Fatalf("selection browser: %v", err)
 	}

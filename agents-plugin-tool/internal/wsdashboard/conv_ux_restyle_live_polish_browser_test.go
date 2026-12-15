@@ -5,12 +5,12 @@ package wsdashboard
 import (
 	"context"
 	"net/http"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type livePolishAgentHost struct{ stubWhiteboardAgentHost }
@@ -45,9 +45,7 @@ func TestConvUXRestyleLivePolishBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	dir := t.TempDir()
 	project := t.TempDir()

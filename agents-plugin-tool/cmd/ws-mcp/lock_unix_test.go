@@ -120,7 +120,7 @@ func startNativeLockWithFlags(t *testing.T, bin, root, profile, lane, mode, sent
 	args = append(args, extraFlags...)
 	args = append(args, "--", os.Args[0], "-test.run=^TestLockPayloadFixture$")
 	p.cmd = exec.Command(bin, args...)
-	p.cmd.Env = append(os.Environ(), "LOCK_TEST_MODE="+mode, "LOCK_TEST_SENTINEL="+sentinel)
+	p.cmd.Env = append(lockTestEnv(t, os.Environ()), "LOCK_TEST_MODE="+mode, "LOCK_TEST_SENTINEL="+sentinel)
 	p.cmd.Env = append(p.cmd.Env, extraEnv...)
 	var err error
 	p.input, err = p.cmd.StdinPipe()
@@ -262,9 +262,11 @@ func waitLockAbsent(t *testing.T, l *wslock.Lock, id string) {
 func TestNativeLockControllers(t *testing.T) {
 	bin := buildDashboardTestBin(t, "")
 	t.Run("no-daemon-stdio-exit-and-stdin", func(t *testing.T) {
+		setupSentinelHomeEndpoint(t)
 		root := t.TempDir()
 		domain := uuid.NewString()
 		cmd := exec.Command(bin, "lock", "--domain", domain, "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "cat; printf error >&2; exit 17")
+		cmd.Env = lockTestEnv(t, os.Environ())
 		cmd.Stdin = strings.NewReader("untouched stdin\n")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -296,6 +298,7 @@ func TestNativeLockControllers(t *testing.T) {
 		}
 		// Signal exit inside the payload is passed through by the supervisor.
 		cmd = exec.Command(bin, "lock", "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "kill -TERM $$")
+		cmd.Env = lockTestEnv(t, os.Environ())
 		if err := cmd.Run(); err == nil || err.(*exec.ExitError).ExitCode() != 143 {
 			t.Fatal(err)
 		}
@@ -432,6 +435,16 @@ func TestNativeLockControllers(t *testing.T) {
 			next.wait(t, 0)
 		})
 	}
+	t.Run("sentinel-home-isolation", func(t *testing.T) {
+		setupSentinelHomeEndpoint(t)
+		root := t.TempDir()
+		// Clear the explicit cache override so discovery must use the fixture's
+		// isolated HOME rather than the ambient sentinel HOME.
+		p := startNativeLock(t, bin, root, filepath.Join(root, "absent"), "default", "hold", "", "WS_CACHE_HOME=")
+		p.line(t, "ENTER ")
+		p.release(t)
+		p.wait(t, 0)
+	})
 	t.Run("wake-transitions-and-unreachable", func(t *testing.T) {
 		var mu sync.Mutex
 		var bodies []wsdashboard.LockWakeBody
@@ -483,7 +496,7 @@ func TestNativeLockControllers(t *testing.T) {
 		// The retained endpoint now names an unreachable daemon.
 		domain := uuid.NewString()
 		cmd := exec.Command(bin, "lock", "--domain", domain, "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "exit 19")
-		cmd.Env = append(os.Environ(), "WS_CACHE_HOME="+cache)
+		cmd.Env = append(lockTestEnv(t, os.Environ()), "WS_CACHE_HOME="+cache)
 		out, err := cmd.CombinedOutput()
 		if err == nil || err.(*exec.ExitError).ExitCode() != 19 || string(out) != wslock.FormatResult(domain, wslock.OutcomeFail, 19, nil) {
 			t.Fatalf("err=%v out=%s", err, out)

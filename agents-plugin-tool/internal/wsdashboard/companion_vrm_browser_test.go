@@ -18,10 +18,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Headless Chromium acceptance test for the lazy-loaded VRM companion runtime.
-// Runs when WS_PLAYWRIGHT_MODULE is set. Stages self-contained synthetic valid
+// Stages self-contained synthetic valid
 // VRM 0.x and VRM 1.0 GLBs by default (or optional local untracked fixtures
 // via WS_VRM0_SAMPLE / WS_VRM1_SAMPLE) into a temporary config home.
 // Optional WS_COMPANION_SHOTS (absolute dir) saves screenshots for inspection.
@@ -30,9 +31,7 @@ func TestCompanionVrmBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_COMPANION_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_SHOTS must be absolute")
@@ -153,9 +152,7 @@ func TestCompanionVrmRailDockBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_COMPANION_RAIL_QA_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_RAIL_QA_SHOTS must be absolute")
@@ -324,9 +321,7 @@ func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_COMPANION_QA_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_QA_SHOTS must be absolute")

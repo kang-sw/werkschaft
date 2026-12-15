@@ -83,9 +83,13 @@ func (a *Lease) elasticGuard(w *elasticWindow, acquiredAt int64) bool {
 		cpu >= a.elastic.MinFreeCPUPct && ram >= a.elastic.MinFreeRAMGB*(1<<30)
 }
 
+// Per (4403)=a, safety holds for arbitrary gate delays; weak-fair progress
+// assumes an eventually stable suffix where each tentative guard completes
+// gate validation within its positive cooldown. Production imposes no gate
+// deadline: repeated expiry can allow contenders to alternate withdrawals.
 func (a *Lease) cooldownConflict(o laneOccupancy) bool {
 	return a.guardPath && a.elastic != nil &&
-		withinCooldown(a.lock.options.Clock(), o.smallerMaxAcquiredAt, a.elastic.Cooldown)
+		withinCooldown(a.lock.options.Clock(), o.maxAcquiredAt, a.elastic.Cooldown)
 }
 
 func keepSamplerWhileHeld(l *Lease) bool {

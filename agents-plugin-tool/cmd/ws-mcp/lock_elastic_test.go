@@ -30,11 +30,11 @@ func TestLockControllerElasticMaxCapacity(t *testing.T) {
 	var slots []int
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	code := runLockControllerCore(ctx, lockControllerOptions{
+	code := runLockControllerCore(ctx, isolatedLockOptions(t, lockControllerOptions{
 		Domain: uuid.NewString(), Lane: "heavy", Priority: wslock.PriorityNormal, Exclusive: true,
 		LockRoot: root, ProfileFile: profile, Executable: self, Env: os.Environ(),
 		Stdin: strings.NewReader(""), Stdout: out, Stderr: diagnostic, Payload: []string{self, "remote-fixture", "hold-env", "0"},
-	}, nil, lockControllerHooks{
+	}), nil, lockControllerHooks{
 		Configured: func(n, b int, _ bool, _ map[string]wslock.DeclaredLane) { configured, configuredBase = n, b },
 		Acquired: func(a *wslock.Lease) {
 			capacity, base = a.Capacity, a.BaseSlots
@@ -67,12 +67,12 @@ func TestLockWakeStaticAcquisition(t *testing.T) {
 	w := &lockWakes{}
 	acquired := false
 	out, diagnostic := newControllerCapture(), newControllerCapture()
-	code := runLockControllerCore(context.Background(), lockControllerOptions{
+	code := runLockControllerCore(context.Background(), isolatedLockOptions(t, lockControllerOptions{
 		Domain: uuid.NewString(), Lane: "heavy", Priority: wslock.PriorityNormal,
 		LockRoot: root, ProfileFile: profile, Executable: self, Env: os.Environ(),
 		Stdin: strings.NewReader(""), Stdout: out, Stderr: diagnostic,
 		Payload: []string{self, "remote-fixture", "hold-env", "0"},
-	}, nil, lockControllerHooks{
+	}), nil, lockControllerHooks{
 		Configured: func(n, b int, _ bool, _ map[string]wslock.DeclaredLane) { w.configure(n, false, "", b) },
 		Acquired: func(a *wslock.Lease) {
 			acquired = true

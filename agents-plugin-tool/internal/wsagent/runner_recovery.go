@@ -139,6 +139,8 @@ func (c *conv) clearProcessMCP() {
 	c.setStatus(func() { c.mcpBroken = nil })
 	c.mcpSeen, c.mcpChecking, c.mcpAgain, c.mcpAgainNames = nil, false, false, nil
 	c.mcpReconnectAttempted, c.mcpAgainRefresh = nil, nil
+	c.mcpInitToolsMissing, c.rejoinMCPCheck = nil, false
+	c.mcpLiveOK = nil
 }
 
 // mcpConnected marks server connected in this process.
@@ -171,7 +173,9 @@ func (c *conv) checkMCP(failed []string, refresh ...string) {
 		c.mcpToolBroken[name] = true
 	}
 	if c.mcpChecking {
-		c.mcpAgain = true
+		if len(failed) == 0 && len(refresh) == 0 {
+			c.mcpAgain = true
+		}
 		for _, name := range refresh {
 			if !slices.Contains(c.mcpAgainRefresh, name) {
 				c.mcpAgainRefresh = append(c.mcpAgainRefresh, name)
@@ -185,6 +189,7 @@ func (c *conv) checkMCP(failed []string, refresh ...string) {
 		return
 	}
 	c.mcpChecking = true
+	c.mcpLiveOK = nil
 	proc := c.proc
 	// Snapshot loop-owned state before the asynchronous status request.
 	var seen []string
@@ -266,15 +271,26 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mcp status: %v\n", c.rec.ReplyID, err)
 	}
 	for _, s := range status {
-		if s.Status == MCPConnected {
+		// Connected transport cannot prove an init-evicted tool table came back.
+		if s.Status == MCPConnected && !c.mcpInitToolsMissing[s.Name] {
 			c.mcpConnected(s.Name)
 		}
 	}
 	for name, ok := range recovered {
-		if ok {
+		switch {
+		case c.mcpLiveOK[name]:
 			continue
+		case ok && c.mcpInitToolsMissing[name]:
+			fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s reconnected without its tools\n", c.rec.ReplyID, name)
+			if c.mcpToolBroken == nil {
+				c.mcpToolBroken = map[string]bool{}
+			}
+			c.mcpToolBroken[name] = true
+		case ok:
+			continue
+		default:
+			fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s did not reconnect\n", c.rec.ReplyID, name)
 		}
-		fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s did not reconnect\n", c.rec.ReplyID, name)
 		if !slices.Contains(c.mcpBroken, name) {
 			c.setStatus(func() {
 				c.mcpBroken = append(slices.Clone(c.mcpBroken), name)
@@ -284,7 +300,8 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 	}
 	c.syncHost(false)
 	c.changed(false)
-	if c.mcpAgain {
+	c.mcpLiveOK = nil
+	if c.mcpAgain || len(c.mcpAgainNames) != 0 || len(c.mcpAgainRefresh) != 0 {
 		names, refresh := c.mcpAgainNames, c.mcpAgainRefresh
 		c.mcpAgain, c.mcpAgainNames, c.mcpAgainRefresh = false, nil, nil
 		c.checkMCP(names, refresh...)

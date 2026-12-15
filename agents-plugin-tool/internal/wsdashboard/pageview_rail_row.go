@@ -175,9 +175,12 @@ type RailRow struct {
 	// that hosts lead sessions: ReviveReopen for a closed hosted session,
 	// ReviveTakeover for a session a terminal harness ran, empty when it
 	// offers neither (a live session, a plain-folder session, a harness the
-	// daemon does not host). ReviveBlocked names why the entry is shown
-	// disabled (ReviveNoSession), empty when it is not.
+	// daemon does not host, or a session retired by Move). ReviveBlocked names
+	// why the entry is shown disabled (ReviveNoSession), empty when it is not.
 	Revive, ReviveBlocked string
+	// Retired marks a hosted lead a session Move permanently retired (from the
+	// authoritative AgentSessionMeta overlay or Registration.RetiredNonRecoverable).
+	Retired bool
 	// Archived marks an open hosted lead the user archived (the dashboard's
 	// visibility sidecar, SessionArchived): it is drawn asleep in the
 	// worktree's archived fold, never live, and offers unarchive instead of
@@ -242,11 +245,28 @@ func hostExit(reg Registration) *HostExit {
 
 // railRevive is how an ended session comes back (RailRow.Revive). Whether
 // a terminal session's harness has exited is asked when the entry is used:
-// the route refuses a takeover while it may run.
+// the route refuses a takeover while it may run. A Move-retired session never
+// revives.
 func railRevive(in railInput) (revive, blocked string) {
+	return railReviveWith(in, railInputRetired(in))
+}
+
+func railInputRetired(in railInput) bool {
+	if in.Retired || in.Session.Registration.RetiredNonRecoverable {
+		return true
+	}
+	if in.AgentMeta != nil {
+		if meta, found := in.AgentMeta.SessionMeta(in.Session.Registration.ReplyID); found && meta.RetiredNonRecoverable {
+			return true
+		}
+	}
+	return false
+}
+
+func railReviveWith(in railInput, retired bool) (revive, blocked string) {
 	reg := in.Session.Registration
 	switch {
-	case !in.CanRevive || reg.Agent:
+	case !in.CanRevive || reg.Agent || retired:
 		return "", ""
 	case reg.Hosted:
 		if reg.EndedAt == "" {
@@ -312,6 +332,8 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	if in.AgentMeta != nil {
 		meta, metaFound = in.AgentMeta.SessionMeta(reg.ReplyID)
 	}
+	retired := in.Retired || reg.RetiredNonRecoverable || (metaFound && meta.RetiredNonRecoverable)
+	in.Retired = retired
 	compacting := sessionCompacting(reg, lifecycle, live, metaFound && meta.Compacting)
 	var exit *HostExit
 	if !compacting {
@@ -325,6 +347,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		Live:               live,
 		Lifecycle:          lifecycle,
 		Archived:           archived,
+		Retired:            retired,
 		CountPolicy:        in.Session.CountPolicy,
 		OpenAskIDs:         strings.TrimSpace(in.Session.OpenAskIDs + " " + in.Session.OpenAckIDs),
 		CountUnheldAcks:    in.Session.CountUnheldAcks,
@@ -347,7 +370,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	}
 	row.Hover.OpenAsks = row.CountRailOpen()
 	if !live {
-		row.Revive, row.ReviveBlocked = railRevive(in)
+		row.Revive, row.ReviveBlocked = railReviveWith(in, retired)
 	}
 	if lifecycle == SessionPendingDeletion && !railRetainsHistory(in) {
 		if in.ExpiryBasisAt > 0 {

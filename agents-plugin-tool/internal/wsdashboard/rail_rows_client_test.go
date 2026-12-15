@@ -63,10 +63,12 @@ check("short 3s reconnect preserves seen without re-baselining",baselines[baseli
 
 // Long outage (> 60s across repeated failed retries, e.g. sleep/wake) silently re-baselines.
 sockets[3].fail();
-for (var k = 0; k < 21; k++) {
-  advance(3000);
-  if (k < 20) sockets[sockets.length - 1].fail();
+var outageStart = now;
+while (now - outageStart <= 60000) {
+  advance(timers[0].at - now);
+  sockets[sockets.length - 1].fail();
 }
+advance(timers[0].at - now);
 sockets[sockets.length - 1].msg("region",{name:"rail",hash:"wake",html:"G"});
 check("long >60s outage silently re-baselines on recovery",baselines[baselines.length-1],true);
 sockets[sockets.length - 1].msg("rail-rows",{hash:"after-wake",valid:true,add:"H"});

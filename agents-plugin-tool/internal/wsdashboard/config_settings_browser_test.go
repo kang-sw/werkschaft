@@ -16,9 +16,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Run with WS_PLAYWRIGHT_MODULE pointing at an installed Playwright module and
+// Requires Playwright and
 // its Chromium downloaded. WS_CONFIG_SETTINGS_CAPTURES optionally keeps the
 // global and repo pairs at 1440×960; the default is a disposable directory.
 func RunSettingsVisualBrowser(t *testing.T, backend *ConfigBackend) {
@@ -26,9 +27,7 @@ func RunSettingsVisualBrowser(t *testing.T, backend *ConfigBackend) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	base, oldRoot := worktreeRepo(t)
 	root := filepath.Join(base, "devenv")
 	if err := os.Rename(oldRoot, root); err != nil {

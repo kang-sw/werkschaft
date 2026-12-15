@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Run the real shell's workspace picker against stubbed host filesystems.
@@ -18,9 +20,7 @@ func TestFilesWorkspacePickerBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for cached Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	f := startPageFixture(t, withWorkspaces(t))
 	shots := os.Getenv("WS_WORKSPACE_PICKER_SHOTS")
 	if shots != "" {

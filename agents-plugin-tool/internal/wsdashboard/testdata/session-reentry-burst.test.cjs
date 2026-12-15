@@ -379,7 +379,8 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
     ResizeObserver: undefined,
   });
 
-  vm.runInContext(src, ctx);
+  // The engine bridge (WsConvMotionCore) loads before the adapter.
+  vm.runInContext(readAsset("generated/conv-motion-classic.mjs") + "\n" + src, ctx);
   const engine = ctx.window.WsConvMotion.createEngine({
     doc,
     convo: convoEl,

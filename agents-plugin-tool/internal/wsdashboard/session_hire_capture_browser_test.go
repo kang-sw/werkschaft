@@ -12,21 +12,24 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestSessionHireCaptureBrowser renders the live hire UI (arrival, queue,
 // modal, root toggle) in headless Chromium for a side-by-side check against
 // the ticket mockups. It never touches a running daemon: a scratch fixture
-// daemon is served in-process. Needs WS_PLAYWRIGHT_MODULE and
+// daemon is served in-process. Requires Playwright and
 // WS_HIRE_CAPTURE_SHOTS (absolute); the captures are written there.
 func TestSessionHireCaptureBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	module, shots := os.Getenv("WS_PLAYWRIGHT_MODULE"), os.Getenv("WS_HIRE_CAPTURE_SHOTS")
-	if module == "" || !filepath.IsAbs(shots) {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and an absolute WS_HIRE_CAPTURE_SHOTS to run the hire capture")
+	shots := os.Getenv("WS_HIRE_CAPTURE_SHOTS")
+	if !filepath.IsAbs(shots) {
+		t.Skip("set an absolute WS_HIRE_CAPTURE_SHOTS to run the hire capture")
 	}
+	wstestutil.RequirePlaywright(t)
 	creator := &hireFake{}
 	f := startPageFixture(t, func(o *DaemonOptions) { creator.dir = o.Dir; o.Agents = creator })
 	f.src.setPage("hiredsession", PageContent{HasBoard: true})
@@ -66,7 +69,6 @@ func TestSessionHireCaptureBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/session-hire-capture.browser.cjs", srv.URL, shots, f.project)
-	cmd.Env = append(os.Environ(), "WS_PLAYWRIGHT_MODULE="+module)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))

@@ -3,6 +3,7 @@ package wslockhistory
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -834,5 +835,111 @@ func TestStoreCallReasonMigrationAndSurvivesBaselineWriter(t *testing.T) {
 	}
 	if got[2].AttemptID != legacyRow.AttemptID || got[2].CallReason != "" {
 		t.Fatalf("legacy entry = %+v", got[2])
+	}
+}
+
+func TestStoreCancelledTimingDurableMerge(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	zero, one := 0, 1
+	for _, outcome := range []string{wslock.OutcomeCancelled, wslock.OutcomeFail, wslock.OutcomePass} {
+		for _, index := range []*int{nil, &zero} {
+			for _, exclusive := range []bool{false, true} {
+				for _, reverse := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/index=%v/exclusive=%v/reverse=%v", outcome, index != nil, exclusive, reverse), func(t *testing.T) {
+						path := filepath.Join(t.TempDir(), StoreName)
+						clock := WithClock(func() time.Time { return now })
+						s, err := Open(path, clock)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer func() { s.Close() }()
+						hosted := entry(now)
+						hosted.Outcome = outcome
+						hosted.ExecID = "hosted"
+						wake := Entry{AttemptID: hosted.AttemptID, HostID: hosted.HostID, Lane: hosted.Lane,
+							Outcome: wslock.OutcomeCancelled, ReleaseTiming: true,
+							EnqueuedAt: now.Add(-time.Minute).UnixMilli(), FinishedAt: now.UnixMilli(),
+							SlotIndex: index, Exclusive: exclusive}
+						first, second := hosted, wake
+						if reverse {
+							first, second = second, first
+						}
+						for _, e := range []Entry{first, second, hosted} {
+							if _, _, err := s.Record(e); err != nil {
+								t.Fatal(err)
+							}
+							if err := s.Close(); err != nil {
+								t.Fatal(err)
+							}
+							s, err = Open(path, clock)
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
+						got := s.Snapshot().Entries[0]
+						if got.StartedAt != 0 || !got.ReleaseTiming || got.Outcome != wslock.OutcomeCancelled ||
+							got.EnqueuedAt != wake.EnqueuedAt || got.FinishedAt != wake.FinishedAt ||
+							got.Exclusive != exclusive || !reflect.DeepEqual(got.SlotIndex, index) || len(got.Slots) != 0 {
+							t.Fatalf("unacquired cancellation lost: %+v", got)
+						}
+					})
+				}
+			}
+		}
+	}
+	// Genuine acquisition evidence must survive a partial cancellation wake,
+	// regardless of arrival order, and a full release must enrich partial timing.
+	for _, tc := range []struct {
+		name  string
+		start bool
+		slots []int
+		index *int
+	}{
+		{"controller_start_slot_zero", true, []int{0}, &zero},
+		{"controller_start_only", true, nil, nil},
+		{"explicit_slot_zero", false, []int{0}, &zero},
+		{"nonzero_index", false, nil, &one},
+	} {
+		for _, reverse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/reverse=%v", tc.name, reverse), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), StoreName)
+				clock := WithClock(func() time.Time { return now })
+				s, err := Open(path, clock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { s.Close() }()
+				full := entry(now)
+				full.ReleaseTiming = true
+				full.Outcome = wslock.OutcomeCancelled
+				full.Slots, full.SlotIndex = tc.slots, tc.index
+				if !tc.start {
+					full.ReleaseTiming = false
+				}
+				partial := Entry{AttemptID: full.AttemptID, HostID: full.HostID, Lane: full.Lane,
+					Outcome: wslock.OutcomeCancelled, ReleaseTiming: true, FinishedAt: full.FinishedAt}
+				first, second := full, partial
+				if reverse {
+					first, second = second, first
+				}
+				for _, e := range []Entry{first, second} {
+					if _, _, err := s.Record(e); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.Close(); err != nil {
+						t.Fatal(err)
+					}
+					s, err = Open(path, clock)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				got := s.Snapshot().Entries[0]
+				if got.StartedAt != full.StartedAt || !reflect.DeepEqual(got.Slots, full.Slots) ||
+					!reflect.DeepEqual(got.SlotIndex, full.SlotIndex) {
+					t.Fatalf("acquisition evidence lost: %+v", got)
+				}
+			})
+		}
 	}
 }

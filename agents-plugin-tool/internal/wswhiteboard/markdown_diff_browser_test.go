@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDiffFenceBrowser(t *testing.T) {
@@ -20,9 +21,7 @@ func TestDiffFenceBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("CODE_BLOCK_PLAYWRIGHT_MODULE") == "" && os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywrightEnv(t, "CODE_BLOCK_PLAYWRIGHT_MODULE")
 	body := "Review the proposed edit:\n\n```diff\ndiff --git a/notes.txt b/notes.txt\nindex 1234567..89abcde 100644\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1,3 +1,4 @@\n Context line\n-Old line\n+New line\n+Another line\n```"
 	st := &State{Seq: 1, EntrySeq: 1, PanelCounter: 1, Topics: []TopicDoc{{Name: "diff preview", Entries: []Entry{{ID: "e1", Kind: EntryPanel, PanelID: "p1", PanelName: "review", Recap: "Proposed edit", Text: body}}}}}
 	view := BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "markdown-diff"})

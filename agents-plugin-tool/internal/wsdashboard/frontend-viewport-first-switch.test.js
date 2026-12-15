@@ -89,7 +89,7 @@ test('the pinned shown:true anchor survives and syncPageVisibility reads no layo
 function framesCtx(opts = {}) {
   const posts = [], bands = [], mounted = [];
   const mkTopic = (name, near) => ({
-    name, wbNear: near,
+    name, wbNear: near, isConnected: true,
     matches: () => false,
     getAttribute: k => (k === 'data-topic' ? name : null),
     hasAttribute: () => false,
@@ -121,7 +121,7 @@ function framesCtx(opts = {}) {
     mkTopic, mkFrame,
   };
   vm.createContext(ctx);
-  const code = ['syncMockupFrames', 'frameNear', 'pauseDocFrames', 'wakeFrames', 'topicBand', 'boardBands'].map(n => extractFunc(framesSrc, n)).join('');
+  const code = ['syncMockupFrames', 'frameNear', 'pauseDocFrames', 'wakeFrames', 'topicProject', 'topicBand', 'boardBands'].map(n => extractFunc(framesSrc, n)).join('');
   vm.runInContext(code, ctx);
   return ctx;
 }

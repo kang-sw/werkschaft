@@ -107,7 +107,8 @@ func (d *Daemon) RecordLockFinished(f execjob.LockFinish) {
 		Outcome: f.Outcome, ExitCode: f.ExitCode, Signal: f.Signal, Command: f.Command, CallReason: f.CallReason, Cwd: f.Cwd,
 		TimeoutSec: f.TimeoutSec, SyncDirs: f.Sync, FetchPaths: f.Fetch, FetchStatus: f.FetchStatus,
 		Exclusive: f.Exclusive, Priority: f.Priority, JobBreakaway: f.JobBreakaway}
-	if !f.StartedAt.IsZero() {
+	// Hosted start is the holder spawn clock, not proof of lock acquisition.
+	if f.Outcome != wslock.OutcomeCancelled && !f.StartedAt.IsZero() {
 		e.StartedAt = f.StartedAt.UnixMilli()
 	}
 	if !f.FinishedAt.IsZero() {

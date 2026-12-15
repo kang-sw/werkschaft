@@ -85,10 +85,11 @@ func (s *Server) handleMailboxSend(id json.RawMessage, args map[string]any) resp
 		"stamp": stampLabel, "stamp_value": stampValue,
 	}
 	addMailboxTransfer(result, d.transfer)
+	addMailboxRedirect(result, d)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, nil)
 	}
-	return toolTextResponse(id, fmt.Sprintf("sent to %s\n%s: %s\nyour_reply_id: %s%s\n", to, stampLabel, stampValue, wsmailbox.ReplyIDPrefix, replyID)+mailboxTransferText(d.transfer), nil)
+	return toolTextResponse(id, fmt.Sprintf("sent to %s\n%s: %s\nyour_reply_id: %s%s\n", to, stampLabel, stampValue, wsmailbox.ReplyIDPrefix, replyID)+mailboxRedirectText(d)+mailboxTransferText(d.transfer), nil)
 }
 
 // mailboxSendIdentity is what a send may claim for its sender: the named
@@ -117,11 +118,15 @@ func (s *Server) mailboxSendIdentity(sessionKey string, entry sessionEntry) mail
 // mailboxDelivery is one enqueued copy: the stamps it carried and the
 // sender's history entry recorded with it.
 type mailboxDelivery struct {
-	transfer      wsremote.AttachSendResult
-	held          bool
-	from, replyTo string
-	history       []mailboxHistoryEntry
-	historyNames  []string
+	transfer       wsremote.AttachSendResult
+	held           bool
+	from, replyTo  string
+	history        []mailboxHistoryEntry
+	historyNames   []string
+	targetReplyID  string
+	redirected     bool
+	redirectSource string
+	redirectTarget string
 }
 
 // stamp is the label and value of the identity the copy carried.
@@ -157,12 +162,28 @@ func (s *Server) deliverMailboxCopy(sessionKey string, entry sessionEntry, sende
 // path already resolved (targetPath, or its resolution error targetErr), so
 // a fan-out enqueues each copy at the path its group route records.
 func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, addr wsmailbox.Address, targetPath string, targetErr error, content, now string) (mailboxDelivery, error) {
+	return s.deliverMailboxCopyWithDedupe(sessionKey, entry, sender, addr, targetPath, targetErr, content, now, nil)
+}
+
+func (s *Server) deliverMailboxCopyWithDedupe(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, addr wsmailbox.Address, targetPath string, targetErr error, content, now string, deliveredTargets map[string]mailboxDelivery) (mailboxDelivery, error) {
 	// Authorize before publishing a return channel, contact or history entry.
 	if addr.Kind == wsmailbox.RemotePeer {
 		if _, err := s.validateRemotePeer(sessionKey, mailboxAddressString(addr)); err != nil {
 			return mailboxDelivery{}, err
 		}
 	}
+	if addr.Kind == wsmailbox.AddressSlug && targetErr != nil {
+		return mailboxDelivery{}, targetErr
+	}
+
+	// Move redirects resolve inside the enqueue transaction below, never
+	// before it: a Move records its redirect before it moves the source's
+	// queue in its own mailbox transaction, so a send serializes with that
+	// move. One committing first lands in the source queue and is moved; one
+	// committing after sees the redirect and goes to the final target.
+	var targetReplyID, redirectSource, redirectTarget string
+	var redirected bool
+
 	var from string
 	if sender.isOwner {
 		switch addr.Kind {
@@ -179,9 +200,6 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	// caller's correspondents. That, the enqueue, and the sender's history
 	// entry are one store transaction: one ring record.
 	counterparty := mailboxAddressString(addr)
-	if addr.Kind == wsmailbox.AddressSlug && targetErr != nil {
-		return mailboxDelivery{}, targetErr
-	}
 	contact := mailboxContactFor(s.mailboxPaths(), counterparty, entry.root)
 
 	replyTo := ""
@@ -202,26 +220,101 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	}
 	var historyNames []string
 	var hold *wsagent.CollectionMailHold
+	var deduped bool
+	if hook := s.mailbox.sendTxHook; hook != nil {
+		hook()
+	}
 	werr := s.mailboxPaths().Store().Update("send", func(tx *wsmailbox.Tx) error {
-		reply := tx.Reply()
-		s.publishReplyEntry(reply, sessionKey, entry.root, sender.ownNamed, contact)
 		switch addr.Kind {
 		case wsmailbox.AddressSlug:
 			store, err := tx.Named(targetPath)
 			if err != nil {
 				return err
 			}
+			ownerReplyID := ""
 			if owner := store.Presence[addr.Name].Owner; owner != "" {
-				hold = s.collectionMail(sessionKey, s.mailboxReplyID(owner))
+				ownerReplyID = s.mailboxReplyID(owner)
 			}
-			if err := tx.Enqueue(targetPath, addr.Name, envelope, mailQueueHold(hold)); err != nil {
-				return err
+			finalReplyID, isRedirected, rerr := s.resolveMailRedirect(ownerReplyID)
+			if rerr != nil {
+				return rerr
+			}
+			if isRedirected {
+				redirected = true
+				redirectSource = ownerReplyID
+				redirectTarget = finalReplyID
+				targetReplyID = finalReplyID
+				if prev, dup := deliveredTargets[finalReplyID]; dup {
+					deduped = true
+					from, replyTo = prev.from, prev.replyTo
+					envelope = wsmailbox.Envelope{From: from, ReplyTo: replyTo, Content: content, SentAt: now}
+					return nil
+				}
+				// Redirected mail leaves the named scope for the target's
+				// reply-id queue, so recompute the sender stamp as a reply-id
+				// route (keeping machine-scope slugs, falling back to id: for
+				// worktree/clone slugs that may not match the new workspace).
+				from = ""
+				if sender.isOwner {
+					from = mailboxFromStamp(sender.identity, "", true)
+				}
+				replyTo = ""
+				if from == "" {
+					replyTo = wsmailbox.ReplyIDPrefix + s.mailboxReplyID(sessionKey)
+				}
+				envelope = wsmailbox.Envelope{From: from, ReplyTo: replyTo, Content: content, SentAt: now}
+				targetAddr := wsmailbox.ReplyIDPrefix + finalReplyID
+				contact = mailboxContact{Address: targetAddr}
+				sent = []mailboxHistoryEntry{{Direction: mailboxHistorySent, Counterparty: targetAddr, Body: envelope.Content}}
+				reply := tx.Reply()
+				s.publishReplyEntry(reply, sessionKey, entry.root, sender.ownNamed, contact)
+				hold = s.collectionMail(sessionKey, finalReplyID)
+				if err := tx.Enqueue("", finalReplyID, envelope, mailQueueHold(hold)); err != nil {
+					return err
+				}
+			} else {
+				reply := tx.Reply()
+				s.publishReplyEntry(reply, sessionKey, entry.root, sender.ownNamed, contact)
+				if ownerReplyID != "" {
+					hold = s.collectionMail(sessionKey, ownerReplyID)
+				}
+				if err := tx.Enqueue(targetPath, addr.Name, envelope, mailQueueHold(hold)); err != nil {
+					return err
+				}
 			}
 		case wsmailbox.AddressReplyID:
-			hold = s.collectionMail(sessionKey, addr.ReplyID)
-			if err := tx.Enqueue("", addr.ReplyID, envelope, mailQueueHold(hold)); err != nil {
+			finalReplyID, isRedirected, rerr := s.resolveMailRedirect(addr.ReplyID)
+			if rerr != nil {
+				return rerr
+			}
+			targetReplyID = finalReplyID
+			if isRedirected {
+				redirected = true
+				redirectSource = addr.ReplyID
+				redirectTarget = finalReplyID
+			}
+			if prev, dup := deliveredTargets[finalReplyID]; dup {
+				// An earlier copy of this fan-out already reached the target:
+				// write nothing, report that copy's stamp.
+				deduped = true
+				from, replyTo = prev.from, prev.replyTo
+				envelope = wsmailbox.Envelope{From: from, ReplyTo: replyTo, Content: content, SentAt: now}
+				return nil
+			}
+			if isRedirected {
+				targetAddr := wsmailbox.ReplyIDPrefix + finalReplyID
+				contact = mailboxContact{Address: targetAddr}
+				sent = []mailboxHistoryEntry{{Direction: mailboxHistorySent, Counterparty: targetAddr, Body: envelope.Content}}
+			}
+			reply := tx.Reply()
+			s.publishReplyEntry(reply, sessionKey, entry.root, sender.ownNamed, contact)
+			hold = s.collectionMail(sessionKey, targetReplyID)
+			if err := tx.Enqueue("", targetReplyID, envelope, mailQueueHold(hold)); err != nil {
 				return err
 			}
+		default:
+			reply := tx.Reply()
+			s.publishReplyEntry(reply, sessionKey, entry.root, sender.ownNamed, contact)
 		}
 		// A failed history stamp is logged, never surfaced: the mail goes.
 		names, herr := appendMailboxHistoryTx(tx, sessionKey, sent)
@@ -239,14 +332,30 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 		s.debugEvent("mailbox.history_write_error", map[string]any{"error": werr.Error(), "remote_accepted": true})
 		historyNames = nil
 	}
-	if addr.Kind == wsmailbox.AddressReplyID {
-		if runner, ok := s.agents.(interface{ DrainDeadBindingMail(string) }); ok {
-			// The close drains after publishing its dead binding. A send that
-			// commits after that drain gets the same notice through this path.
-			runner.DrainDeadBindingMail(addr.ReplyID)
-		}
+	if !deduped && (addr.Kind == wsmailbox.AddressReplyID || redirected) && targetReplyID != "" {
+		// The close drains after publishing its dead binding. A send that
+		// commits after that drain gets the same notice through this path.
+		s.drainDeadBindingMail(targetReplyID)
 	}
-	return mailboxDelivery{transfer: transfer, from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: addr.Kind == wsmailbox.RemotePeer || (hold.Captured() && hold.Held())}, nil
+	if redirected {
+		s.maybePostMailRedirectNudge(sessionKey, entry.root, s.mailboxReplyID(sessionKey), redirectSource, redirectTarget, envelope)
+	}
+	d := mailboxDelivery{
+		transfer:       transfer,
+		from:           from,
+		replyTo:        replyTo,
+		history:        sent[:len(historyNames)],
+		historyNames:   historyNames,
+		held:           addr.Kind == wsmailbox.RemotePeer || deduped || (hold.Captured() && hold.Held()),
+		targetReplyID:  targetReplyID,
+		redirected:     redirected,
+		redirectSource: redirectSource,
+		redirectTarget: redirectTarget,
+	}
+	if !deduped && deliveredTargets != nil && targetReplyID != "" {
+		deliveredTargets[targetReplyID] = d
+	}
+	return d, nil
 }
 
 func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) response {

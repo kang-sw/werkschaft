@@ -306,6 +306,7 @@ type controllerFixture struct {
 
 func newControllerFixture(t *testing.T) *controllerFixture {
 	t.Helper()
+	setLockTestHomes(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -361,6 +362,7 @@ type controllerAttempt struct {
 
 func (f *controllerFixture) start(t *testing.T, opts lockControllerOptions, deps lockRemoteControllerDeps) *controllerAttempt {
 	t.Helper()
+	opts.Runtime = opts.lockRuntime()
 	a := &controllerAttempt{done: make(chan struct{}), opts: opts, out: newControllerCapture(), stderr: newControllerCapture(), result: make(chan int, 1), stop: make(chan os.Signal, 1), ssh: make(chan *exec.Cmd, 8)}
 	opts.Stdout, opts.Stderr = a.out, a.stderr
 	ctx, cancel := wstestutil.WaitContext(t)

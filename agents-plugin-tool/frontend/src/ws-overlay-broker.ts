@@ -1,4 +1,5 @@
 import { inOverlayDraft, changedElements } from "./lib/overlay-mutations.ts";
+import { getDocumentMutationHub } from "./lib/document-mutation-hub.ts";
 import { OverlayRouter, descriptor, routeWindow, type Descriptor, type Hooks } from "./lib/overlay-protocol.ts";
 import { present, expandFrame } from "./lib/overlay-presentation.ts";
 import { openSourceDiagram } from "./lib/overlay-source.ts";
@@ -64,13 +65,17 @@ export function installOverlayBroker(win: Window) {
     win.document.querySelectorAll<HTMLIFrameElement>(selector).forEach(registerFrame);
     for (const frame of frames.keys()) if (!frame.isConnected) unregisterFrame(frame);
   };
-  const observer = new MutationObserver(records => {
-    // Native typing mutates text and inline nodes, never frame ownership.
-    if (records.some(record => record.type === "childList" && !inOverlayDraft(record.target) &&
-      changedElements(record).some(el => !inOverlayDraft(el) &&
-        (el.matches(selector) || !!el.querySelector(selector))))) scan();
+  getDocumentMutationHub(win).subscribe({
+    root: win.document.documentElement,
+    options: { childList: true, subtree: true },
+    callback(records) {
+      // Native typing mutates text and inline nodes, never frame ownership.
+      if (records.some(record => record.type === "childList" && !inOverlayDraft(record.target) &&
+        changedElements(record).some(el => !inOverlayDraft(el) &&
+          (el.matches(selector) || !!el.querySelector(selector))))) scan();
+    },
   });
-  observer.observe(win.document.documentElement, { childList: true, subtree: true }); scan();
+  scan();
   if (win.document.body) installMaximizeAdapter(win, request);
   else win.document.addEventListener("DOMContentLoaded", () => installMaximizeAdapter(win, request), { once: true });
   return { request, registerFrame, unregisterFrame, closeTop, openDiagram(frame: HTMLIFrameElement, message: Parameters<typeof openSourceDiagram>[2]) { return openSourceDiagram(win, frame, message, request); } };

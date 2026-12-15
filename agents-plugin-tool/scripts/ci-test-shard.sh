@@ -36,6 +36,13 @@
 # runner's tools). The restored compile cache still applies.
 set -euo pipefail
 
+# Match wstestutil's CI detection, including on Bash 3.2. Node-only shards
+# may skip unavailable Playwright unless the caller explicitly opts out.
+case "${CI:-}" in
+  ""|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+  *) export WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}" ;;
+esac
+
 cd "$(dirname "$0")/.."
 # Long jobs retain room for their existing 20-minute Go test timeout.
 shard_budget=840
