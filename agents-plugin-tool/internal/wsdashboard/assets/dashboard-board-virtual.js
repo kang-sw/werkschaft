@@ -52,21 +52,32 @@
     if (st) st.structural = true;
   }
   function virtualReleaseCounts(k) {
-    virtualConsumeChanges(k, virtualCountStamp.get(k));
+    var st = virtualCountStamp.get(k);
+    virtualReleaseHistory(st);
+    virtualConsumeChanges(k, st);
     virtualCountStamp.delete(k); virtualSelectionKeys.delete(k);
     if (virtualReserved) virtualReserveGrowth();
     if (boardLedger) { boardLedger.disposeOwner("topic:" + k); boardLedger.deleteSurfaceItemNodes("board", k); }
   }
+  function virtualRollingRow(n) { return n.nodeType === 1 && n.matches(".timeline-row, .wb-history-spacer"); }
   // Only direct exchanges in an already tracked list belong to stream.js.
   // Gaps, controls and changes inside a row are structural, in either order.
   function virtualRollingChange(st, r) {
     if (!st.hosts.length || !r.target.matches || !r.target.matches(".history-live")) return false;
     var host = r.target.closest(".wb-history");
-    if (!host || !host._wbRollingOwner || !st.hosts.some(function (h) {
+    var item = host && host._wbRollingOwner && st.hosts.find(function (h) {
       return h.owner === host._wbRollingOwner && h.live && h.live.deref() === r.target;
-    })) return false;
-    function row(n) { return n.nodeType === 1 && n.matches(".timeline-row, .wb-history-spacer"); }
-    return Array.prototype.every.call(r.addedNodes, row) && Array.prototype.every.call(r.removedNodes, row);
+    });
+    if (!item || !Array.prototype.every.call(r.addedNodes, virtualRollingRow) ||
+        !Array.prototype.every.call(r.removedNodes, virtualRollingRow)) return false;
+    if (!item.added) item.added = new Set();
+    for (var row of r.removedNodes) {
+      item.rows -= item.sizes.get(row) || 0;
+      item.sizes.delete(row);
+      item.added.delete(row);
+    }
+    for (var row of r.addedNodes) item.added.add(row);
+    return true;
   }
   // Decorations and live controls can change after the board write. Merge
   // undelivered records before an explicit sync can reuse a cached subtotal.
@@ -190,26 +201,52 @@
     var hosts = n.querySelectorAll ? n.querySelectorAll(".wb-history") : [];
     return Array.from(hosts, function (h) {
       var live = h.querySelector(".history-live");
-      return { ref: new WeakRef(h), owner: h._wbRollingOwner, live: live && new WeakRef(live) };
+      return { ref: new WeakRef(h), owner: h._wbRollingOwner, live: live && new WeakRef(live), rows: 0, sizes: new WeakMap() };
     });
   }
   function virtualHistoryCurrent(st) {
     return st.hosts.every(function (h) {
       var host = h.ref.deref();
-      return host && host._wbRollingOwner === h.owner;
+      return host && host._wbRollingOwner === h.owner && st.ref.deref().contains(host) &&
+        (!h.rows || st.rolling || boardLedger.surfaceItemNodes("whiteboard", h.owner));
     });
   }
-  function virtualPublishedHistory(st) {
-    var total = 0;
+  function virtualReleaseHistory(st, next) {
+    if (!st || !st.hosts.length) return;
+    var kept = next && new Set(next.map(function (h) { return h.owner; })), sec = st.ref.deref();
+    for (var h of st.hosts) {
+      if (!h.owner || (kept && kept.has(h.owner))) continue;
+      var host = h.ref.deref();
+      // A graft can move this exact host to another connected topic before
+      // the former section is pruned. Its stream key follows the host.
+      if (host && host._wbRollingOwner === h.owner && host.isConnected && host.parentNode &&
+          virtualTopicOf(host) !== sec && doc.body.contains(host)) continue;
+      boardLedger.deleteSurfaceItemNodes("whiteboard", h.owner);
+    }
+  }
+  function virtualCountRow(h, row) {
+    var size = virtualRetainedNodes(row);
+    h.sizes.set(row, size);
+    h.rows += size;
+  }
+  // A filtered stream has a key before it can write. Seed that same key so
+  // a first publication with no DOM changes simply replaces the subtotal.
+  // A positive entry alone cannot tell us that a direct change was published.
+  function virtualSyncHistory(st) {
+    st.nodes = st.board;
     for (var h of st.hosts) {
       if (!h.owner) continue;
-      var nodes = boardLedger.surfaceItemNodes("whiteboard", h.owner);
-      // trackRolling assigns the owner before its first publication, and
-      // dropHost can leave the property in place after deleting its entry.
-      if (!nodes) return null;
-      total += nodes;
+      if (h.added) {
+        var live = h.live.deref();
+        for (var row of h.added) {
+          if (row.parentNode === live) virtualCountRow(h, row);
+        }
+        h.added = null;
+      }
+      st.nodes += h.rows;
+      if (boardLedger.surfaceItemNodes("whiteboard", h.owner) !== h.rows)
+        boardLedger.setSurfaceItemNodes("whiteboard", h.owner, h.rows);
     }
-    return total;
   }
   // Count retained text and template payloads, excluding the fragment itself.
   // For a structural history count, partition the same walk at direct rows.
@@ -217,13 +254,13 @@
   function virtualRetainedNodes(n, history) {
     var stack = [n], total = 0;
     while (stack.length) {
-      var node = stack.pop(), split = history && history.live.has(node);
+      var node = stack.pop(), split = history && history.get(node);
       if (node.nodeType !== 11) total++;
       if (node.content && node.content !== node) stack.push(node.content);
       var list = node.childNodes && node.childNodes.length ? node.childNodes : node.children || [];
       for (var i = 0; i < list.length; i++) {
         var child = list[i];
-        if (split && child.nodeType === 1 && child.matches(".timeline-row, .wb-history-spacer")) history.rows += virtualRetainedNodes(child);
+        if (split && virtualRollingRow(child)) virtualCountRow(split, child);
         else stack.push(child);
       }
     }
@@ -247,10 +284,11 @@
     var same = st && st.ref.deref() === n;
     if (same && !st.structural && st.rev === rev && st.collapsed === collapsed && st.ask === ask &&
         st.docked === d.docked && st.overviewLive === d.overviewLive && virtualHistoryCurrent(st)) {
-      if (!st.rolling) return st;
-      var wb = virtualPublishedHistory(st);
-      if (wb !== null) { st.nodes = st.board + wb; return st; }
+      if (st.rolling) virtualSyncHistory(st);
+      return st;
     }
+    var hosts = virtualHistoryHosts(n);
+    virtualReleaseHistory(st, hosts);
     if (!same) {
       virtualConsumeChanges(k, st);
       virtualCountStamp.set(k, st = { ref: new WeakRef(n), growth: 0 });
@@ -259,12 +297,12 @@
       ] });
     }
     st.rev = rev; st.collapsed = collapsed; st.ask = ask;
-    st.hosts = collapsed ? [] : virtualHistoryHosts(n);
-    if (st.hosts.some(function (h) { return h.owner; })) {
-      var history = { live: new Set(), rows: 0 };
-      st.hosts.forEach(function (h) { if (h.owner && h.live) history.live.add(h.live.deref()); });
+    st.hosts = hosts;
+    if (hosts.some(function (h) { return h.owner; })) {
+      var history = new Map();
+      hosts.forEach(function (h) { if (h.owner && h.live) history.set(h.live.deref(), h); });
       st.board = virtualRetainedNodes(n, history);
-      st.nodes = st.board + history.rows;
+      virtualSyncHistory(st);
     } else st.nodes = st.board = collapsed ? virtualRetainedNodes(n) : boardLedger.countDomNodes(n);
     return st;
   }
@@ -468,7 +506,7 @@
   }
   // Map insertion order is recency: collapse, stream stash and fetched stub install.
   // Protected and in-use bodies have a separate allowance from the idle LRU.
-  var virtualSearchActive = false;
+  var virtualSearchActive = false, VIRTUAL_IDLE_BODIES = 20;
   function virtualBeginSearch() {
     virtualSearchActive = true;
     if (boardLedger && !virtualPaletteLease) virtualPaletteLease = boardLedger.acquireLease({ id: "board:palette", owner: "palette", surface: "board", reason: "palette" });
@@ -486,9 +524,12 @@
     virtualStore.delete(k); virtualStore.set(k, rec);
     virtualReclaim(k);
   }
+  function virtualSearchPending() {
+    return virtualSearchActive || (typeof boardJump === "function" && boardJump.attempt && boardJump.attempt.stubPending);
+  }
   function virtualReclaim(inserted) {
     // Keep demand-loaded bodies searchable through the synchronous jump retry.
-    if (virtualSearchActive || (typeof boardJump === "function" && boardJump.attempt && boardJump.attempt.stubPending) || virtualStore.size <= 20) return;
+    if (virtualStore.size <= VIRTUAL_IDLE_BODIES || virtualSearchPending()) return;
     var eligible = [];
     for (var pair of virtualStore) {
       var key = pair[0], r = pair[1], sec = virtualFindTopic(key);
@@ -499,7 +540,7 @@
           roots.some(function (n) { return virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasHeldFrame(n) || !!n.querySelector(".xterm, .tm-host, [data-max]"))); })) continue;
       eligible.push({ key: key, rec: r, sec: sec });
     }
-    var excess = eligible.length - 20;
+    var excess = eligible.length - VIRTUAL_IDLE_BODIES;
     for (var candidate of eligible) {
       if (excess <= 0) break;
       if (candidate.key === inserted) continue;
@@ -552,28 +593,52 @@
     var snap = o && o.snapshot ? o.snapshot : virtualCaptureForCollapse(s, !!(o && o.cold), o && o.preScrollTop);
     if (typeof doc.createElement !== "function") return false;
     if (typeof unmountFrames === "function") unmountFrames(s);
-    var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], det = 0, kept = 0;
+    // Cold excluded bodies have no recency yet. Beyond the idle allowance
+    // go straight to the demand stub, without serializing, indexing or
+    // scanning the entire cache once per discarded body.
+    var discard = o && o.excluded && virtualStore.size >= VIRTUAL_IDLE_BODIES && !virtualSearchPending();
+    var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], kept = 0;
     for (var i = 0; i < raw.length; i++) {
       var n = raw[i];
       if (n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
+      ch.push(n);
+      if (discard) continue;
       var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") :
         n.nodeType === 8 ? "<!--" + String(n.data || "") + "-->" : n.outerHTML;
       if (typeof html !== "string") return false;
-      ch.push(n); segments.push({ html: html, beforeKeptIndex: kept });
+      segments.push({ html: html, beforeKeptIndex: kept });
     }
-    var rec = virtualScalarMeta(k, ch, snap, s);
+    if (!ch.length) return false;
+    var rec = virtualScalarMeta(k, discard ? [] : ch, snap, s);
+    if (o && o.excluded) rec.excluded = true;
+    // A rolling write may have preceded the first board admission.
+    var hosts = boardLedger && s.querySelectorAll(".wb-history");
     for (var i = 0; i < ch.length; i++) {
-      s.removeChild(ch[i]); det++;
+      s.removeChild(ch[i]);
       if (window.wbHistory && typeof window.wbHistory.releasePending === "function") window.wbHistory.releasePending(ch[i]);
     }
-    if (!det) return false;
+    if (hosts) for (var host of hosts) {
+      if (!host._wbRollingOwner || s.contains(host)) continue;
+      if (o && o.excluded) o.excluded.sweep = true;
+      if (boardLedger.surfaceItemNodes("whiteboard", host._wbRollingOwner))
+        boardLedger.deleteSurfaceItemNodes("whiteboard", host._wbRollingOwner);
+    }
     vpInvVirtual(k);
     virtualHoldHeight(s);
     if (typeof boardJsonForget === "function") boardJsonForget(k);
     s.setAttribute("data-wb-virtual", "1");
     virtualSyncLeases(s, desc);
-    virtualStorePut(k, rec);
-    boardBodyCache.set(k, { segments: segments, isFullSection: false, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
+    if (discard) {
+      virtualStore.delete(k); boardBodyCache.delete(k);
+      rec.hash = rec.revision;
+      virtualEvictedMeta.set(k, rec);
+      s.setAttribute("data-wb-stub", "1");
+      if (Array.isArray(rec.history) && rec.history.some(function (h) { return h.evicted && h.evicted.length; })) virtualForgetHistory(k);
+    } else {
+      virtualEvictedMeta.delete(k);
+      virtualStorePut(k, rec);
+      boardBodyCache.set(k, { segments: segments, isFullSection: false, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
+    }
     s.removeAttribute("data-wb-pending-frame");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
     return true;
@@ -617,8 +682,10 @@
     vpSlice.call(live.attributes || []).forEach(function (a) { if (a.name !== "class" && !VIRTUAL_KEEP_ATTRS[a.name] && !inc.hasAttribute(a.name)) live.removeAttribute(a.name); });
     vpSlice.call(inc.attributes || []).forEach(function (a) { if (a.name !== "class" && !VIRTUAL_KEEP_ATTRS[a.name] && live.getAttribute(a.name) !== a.value) live.setAttribute(a.name, a.value); });
   }
+  function virtualExcluded(s) { return s.hidden || s.hasAttribute("data-state-filtered"); }
   function virtualIsNearNode(s, slots) {
     if (!s) return true;
+    if (virtualExcluded(s)) return false;
     var tight = typeof slots === "number";
     if (BoardViewport.free()) return BoardViewport.isNear(s, tight ? slots : undefined) || (!tight && virtualIsItemExempt(virtualDescribeFlags(s)));
     var list = typeof anchorCards === "function" ? anchorCards() : [];
@@ -754,6 +821,10 @@
     if (typeof s === "string") s = virtualFindTopic(s);
     if (!s || !s.hasAttribute || !s.hasAttribute("data-wb-virtual")) return false;
     var k = topicKey(s);
+    // A filter can change between the viewport plan and a paced mount.
+    // Explicit loads (including navigation and manual recovery) still win.
+    if (o && (o.fromReconcile || o.deferPost) && virtualExcluded(s) && !o.manual &&
+        !(o.deferPost && (o.immediate || (typeof stubState !== "undefined" && stubState && stubState.want.has(k))))) return false;
     if (o && o.fromReconcile && !o.manual && !o.immediate && boardLedger && !boardLedger.canAutoExpand("board") &&
         !s.hasAttribute("data-overview-live") && !virtualIsItemExempt(virtualDescribeFlags(s), s)) {
       boardResidencyPaused(s, true); return false;
@@ -948,7 +1019,24 @@
   }
   function* virtualAdmitExcluded() {
     if (!boardLedger || !anchorCache) return;
-    for (var n of anchorCache.excluded) { yield; virtualAdmit(n); }
+    var pending = typeof stubState !== "undefined" && stubState, mounts = pending && new Set(pending.mount);
+    var batch = { sweep: false };
+    for (var n of anchorCache.excluded) {
+      yield;
+      if (n.isConnected === false || virtualPostPending.has(n) || !virtualExcluded(n)) continue;
+      var k = topicKey(n), st = virtualCountStamp.get(k);
+      if (k === null || virtualCountCurrent(n, k, st)) continue;
+      var d = virtualDescribeFlags(n);
+      // Existing bodies can have an outstanding count or a pending stream
+      // publication. Only collapse a new, unprotected section on admission.
+      if ((!st || st.ref.deref() !== n) && !d.collapsed && !virtualLanding(d.key) && !virtualHasAskItem(n) &&
+          !(pending && (pending.want.has(k) || mounts.has(n))) &&
+          virtualCollapse(n, d, { cold: true, excluded: batch })) continue;
+      virtualSyncLeases(n, d);
+    }
+    // Cancel detached hosts' pending rolling reads together. Otherwise
+    // each disconnected read independently schedules a document sweep.
+    if (batch.sweep && window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
   }
   function virtualPrune(pKeys) { return virtualDrainSteps(virtualPruneSteps(pKeys)); }
   function* virtualPruneSteps(pKeys) {
@@ -1020,6 +1108,22 @@
     }
     return false;
   }
+  // Flow mode has no mounted set to request evicted bodies on unfilter.
+  // Limit new demand to one cache window. Stub settlement resumes this pass.
+  function* virtualAdmitFlow(list, cur, hidden) {
+    var remaining = hidden ? 0 : VIRTUAL_IDLE_BODIES;
+    for (var n of list) {
+      yield;
+      var k = topicKey(n);
+      if (k === null || n.isConnected === false) continue;
+      var meta = virtualEvictedMeta.get(k), pending = typeof stubState !== "undefined" && stubState;
+      if (remaining && meta && meta.excluded && !(pending && pending.want.has(k))) {
+        remaining--;
+        virtualHydrate(n, { immediate: n === cur, fromReconcile: true });
+      }
+      virtualDescribeNode(n);
+    }
+  }
   // Stub settlement resumes a full pass only while its frame budget and
   // generation hold; ordinary callers retain their synchronous path.
   function* virtualFullReconcileSteps(o) {
@@ -1037,7 +1141,7 @@
         var s = virtualFindTopic(k);
         if (s && !excluded.has(s) && (!hid || virtualIsNearNode(s)) && virtualHydrate(s, { immediate: s === cur, fromReconcile: true })) chg = true;
       }
-      if (boardLedger) for (var nd of list) { yield; if (nd.isConnected !== false && topicKey(nd) !== null) virtualDescribeNode(nd); }
+      if (boardLedger) yield* virtualAdmitFlow(list, cur, hid);
       yield* virtualPruneSteps();
       return chg;
     }
@@ -1080,7 +1184,7 @@
       var excluded = new Set(anchorCache && anchorCache.excluded);
       Array.from(virtualStore.keys()).forEach(function (k) { var s = virtualFindTopic(k); if (s && !excluded.has(s) && (!hid || virtualIsNearNode(s)) && virtualHydrate(s, { immediate: s === cur, fromReconcile: true })) chg = true; });
       if (boardLedger && !(o && o.leaving)) {
-        list.forEach(function (n) { if (topicKey(n) !== null) virtualDescribeNode(n); });
+        virtualDrainSteps(virtualAdmitFlow(list, cur, hid));
         virtualExternalTopics().forEach(virtualAdmit);
       }
       return chg;
