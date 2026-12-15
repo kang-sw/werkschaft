@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -190,10 +192,12 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 }
 
 // commitRecords turns one raw commit into its rationale records. The commit's
-// stems (every ticket stem its whole body mentions) attach to each record.
+// stems (every ticket stem its whole body mentions) attach to each record in
+// canonical priority order (see prioritizeStems).
 func commitRecords(c rawCommit) []Record {
 	c.body = stripTrailerBlock(c.body)
-	stems := extractStems(c.body)
+	date := sourceDate(c.date)
+	stems := prioritizeStems(extractStems(c.body), c.body, c.paths)
 	var records []Record
 	for _, sec := range commitSections {
 		for _, block := range collectSections(c.body, exactOrPrefixHeading(sec.heading), sec.prefix) {
@@ -201,7 +205,7 @@ func commitRecords(c rawCommit) []Record {
 				records = append(records, Record{
 					Kind:    "commit",
 					Hash:    c.hash,
-					Date:    c.date,
+					Date:    date,
 					Subject: c.subject,
 					Text:    text,
 					Paths:   c.paths,
@@ -211,4 +215,52 @@ func commitRecords(c rawCommit) []Record {
 		}
 	}
 	return records
+}
+
+// prioritizeStems orders a commit's stems for canonical primary-thread choice:
+// stems whose ticket document the commit touches (a path under
+// ai-docs/tickets/ named <stem>.md, the allPathsOwnTicketDoc test), then stems
+// in first-mention order inside `## Ticket Updates`, then the remaining
+// first-mention order. Touched-ticket-first keeps a related stem cited early
+// in `## AI Context` from capturing the record. stems is returned unchanged
+// (same backing array) when it has fewer than two entries.
+func prioritizeStems(stems []string, body string, paths []string) []string {
+	if len(stems) < 2 {
+		return stems
+	}
+	mentioned := make(map[string]bool, len(stems))
+	for _, stem := range stems {
+		mentioned[stem] = true
+	}
+	placed := make(map[string]bool, len(stems))
+	out := make([]string, 0, len(stems))
+	place := func(stem string) {
+		if mentioned[stem] && !placed[stem] {
+			placed[stem] = true
+			out = append(out, stem)
+		}
+	}
+	touched := map[string]bool{}
+	for _, p := range paths {
+		p = filepath.ToSlash(p)
+		if strings.HasPrefix(p, "ai-docs/tickets/") && strings.HasSuffix(p, ".md") {
+			touched[strings.TrimSuffix(path.Base(p), ".md")] = true
+		}
+	}
+	for _, stem := range stems {
+		if touched[stem] {
+			place(stem)
+		}
+	}
+	if len(out) < len(stems) {
+		for _, sec := range collectSections(body, exactOrPrefixHeading("## Ticket Updates"), "## ") {
+			for _, stem := range extractStems(strings.Join(sec.lines, "\n")) {
+				place(stem)
+			}
+		}
+	}
+	for _, stem := range stems {
+		place(stem)
+	}
+	return out
 }

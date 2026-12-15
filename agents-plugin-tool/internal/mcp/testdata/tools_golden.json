@@ -2034,11 +2034,23 @@
     "name": "git.followups"
   },
   {
-    "description": "Search commit rationale and ticket decisions by text, paths, site or pickaxe; quotes group by ticket thread.",
+    "description": "Search rationale and ticket decisions.",
     "inputSchema": {
       "properties": {
+        "before": {
+          "description": "YYYY-MM-DD or a next_before cursor; older records only.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "full: all records, paths, provenance.",
+          "enum": [
+            "compact",
+            "full"
+          ],
+          "type": "string"
+        },
         "exclude_stem": {
-          "description": "Exclude this stem's records and commits naming only it.",
+          "description": "Exclude stem.",
           "type": "string"
         },
         "format": {
@@ -2053,7 +2065,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Default 30, max 100.",
+          "description": "Default 12, max 100.",
           "type": "integer"
         },
         "occurrence": {
@@ -2076,11 +2088,11 @@
           "type": "array"
         },
         "pickaxe": {
-          "description": "git log -S string; excludes paths and site.",
+          "description": "git log -S string.",
           "type": "string"
         },
         "query": {
-          "description": "BM25 query; combines with addressing.",
+          "description": "BM25 query.",
           "type": "string"
         },
         "session_key": {
@@ -2092,7 +2104,7 @@
           "type": "string"
         },
         "site": {
-          "description": "git log -L: path:/regex/,+N (default +10) or path#Lstart-Lend; excludes paths and pickaxe.",
+          "description": "path:/regex/,+N or path#Lstart-Lend.",
           "type": "string"
         },
         "stems": {
