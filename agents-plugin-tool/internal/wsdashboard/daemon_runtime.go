@@ -408,6 +408,7 @@ func (d *Daemon) Close() {
 		if sh, ok := d.agents.(AgentShutdownHost); ok {
 			sh.BeginShutdown()
 		}
+		d.frontendErrors.close()
 		d.closeClaudeImport()
 		d.tierBadges.close()
 		d.hudTiers.close()
