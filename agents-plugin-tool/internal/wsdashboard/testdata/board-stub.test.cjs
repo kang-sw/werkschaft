@@ -1437,3 +1437,70 @@ test('residency overshoot stays bounded within one settle slice and next slice s
     assert.equal(n.getAttribute('data-wb-residency-paused'), '1', `${c.topicKey(n)} is marked residency-paused`);
   }
 });
+
+test('wanted (non-manual) stub bypasses residency pause when ceiling is exhausted, preserves immediate when requested, and clears st.want', async () => {
+  const w = world(many(8), 2, { raf: true, ledger: true });
+  const c = w.ctx;
+  c.wsWritePhase = fn => fn();
+  c.wsResidencyLedger.configure({ connectedNodes: 5 });
+  c.wsResidencyLedger.setSurfaceItemNodes('board', 't0', 10);
+  assert.equal(c.wsResidencyLedger.canAutoExpand('board'), false, 'ceiling starts exhausted');
+
+  const hydrateOpts = [];
+  const origHydrate = c.virtualHydrate;
+  c.virtualHydrate = (sec, opts) => {
+    hydrateOpts.push({ key: c.topicKey(sec), opts: opts ? { ...opts } : null });
+    return origHydrate(sec, opts);
+  };
+  const immediateMounted = [], pacedMounted = [];
+  c.mountFrames = sec => immediateMounted.push(c.topicKey(sec));
+  c.mountFramesPaced = sec => pacedMounted.push(c.topicKey(sec));
+
+  // Mark t5 as wanted (non-manual) and t6 as wanted with immediate: true.
+  const t5 = w.nodes[5], t6 = w.nodes[6], other = w.nodes[7];
+  c.virtualIsNearNode = sec => sec === w.nodes[0] || sec === t5 || sec === t6;
+  c.boardStubWant(t5);
+  assert.equal(c.stubSt().want.has('t5'), true);
+  assert.equal(c.stubSt().manual.has('t5'), false);
+  await flush();
+  c.boardStubWant(t6, { immediate: true });
+  await flush();
+  while (w.calls.frames.length) w.runFrame();
+
+  for (const [n, k] of [[t5, 't5'], [t6, 't6']]) {
+    assert.equal(stub(n) || collapsed(n), false, `${k} wanted stub settles hydrated`);
+    assert.equal(body(n), true);
+    assert.equal(n.hasAttribute('data-wb-residency-paused'), false, `${k} is not paused`);
+    assert.equal(n.querySelector('.wb-residency-load'), null);
+    assert.equal(c.stubSt().want.has(k), false, `st.want cleared for ${k}`);
+    assert.equal(c.stubSt().wantImmediate.has(k), false, `st.wantImmediate cleared for ${k}`);
+  }
+  const t5Call = hydrateOpts.find(h => h.key === 't5' && h.opts && h.opts.deferPost);
+  const t6Call = hydrateOpts.find(h => h.key === 't6' && h.opts && h.opts.deferPost);
+  assert.deepEqual(t5Call && t5Call.opts, { deferPost: true });
+  assert.deepEqual(t6Call && t6Call.opts, { deferPost: true, immediate: true });
+  assert.ok(pacedMounted.includes('t5'), 'non-immediate wanted stub uses paced mount');
+  assert.ok(immediateMounted.includes('t6'), 'immediate wanted stub uses immediate mount');
+  assert.equal(other.getAttribute('data-wb-residency-paused'), '1', 'non-manual non-wanted stub stays paused');
+  assert.equal(stub(other) && collapsed(other), true);
+});
+
+test('boardStubWait batch preserves wanted bypass when ceiling is exhausted', async () => {
+  const w = world(many(8), 2, { raf: true, ledger: true });
+  const c = w.ctx;
+  c.wsWritePhase = fn => fn();
+  c.wsResidencyLedger.configure({ connectedNodes: 5 });
+  c.wsResidencyLedger.setSurfaceItemNodes('board', 't0', 10);
+
+  const wanted = w.nodes[4];
+  c.virtualIsNearNode = sec => sec === w.nodes[0] || sec === wanted;
+  c.stubSt().want.add('t4');
+  const pending = c.boardStubWait();
+  assert.ok(pending && typeof pending.then === 'function');
+  await flush();
+  const res = await pending;
+  assert.ok(res > 0);
+  assert.equal(stub(wanted) || collapsed(wanted), false, 'wanted target in boardStubWait settles hydrated');
+  assert.equal(wanted.hasAttribute('data-wb-residency-paused'), false);
+  assert.equal(c.stubSt().want.has('t4'), false, 'st.want cleared after boardStubWait');
+});

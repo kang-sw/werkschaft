@@ -4,7 +4,7 @@
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 12, STUB_SLICE_MS = 6;
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
   }
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
   function stubLoadingApply(active, detail) {
@@ -91,17 +91,20 @@
   function stubHydrateMount(st, sec, hydrated, immSet) {
     var k = typeof topicKey === "function" ? topicKey(sec) : null;
     var isManual = !!(st.manual && k !== null && st.manual.has(k));
-    if (!isManual && window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board") &&
+    var isWanted = !!(st.want && k !== null && st.want.has(k));
+    var isImm = isManual || !!(st.wantImmediate && k !== null && st.wantImmediate.has(k));
+    if (!isManual && !isWanted && window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board") &&
         sec && sec.hasAttribute && !sec.hasAttribute("data-overview-live") &&
         (typeof virtualIsItemExempt !== "function" || typeof virtualDescribeFlags !== "function" || !virtualIsItemExempt(virtualDescribeFlags(sec), sec))) {
       if (typeof boardResidencyPaused === "function") boardResidencyPaused(sec, true);
       return;
     }
-    var hydOpts = isManual ? { deferPost: true, manual: true, immediate: true } : { deferPost: true };
+    var hydOpts = isManual ? { deferPost: true, manual: true, immediate: true } : isImm ? { deferPost: true, immediate: true } : { deferPost: true };
     if (virtualHydrate(sec, hydOpts)) {
       hydrated.push(sec);
-      if (isManual) immSet.add(sec);
+      if (isImm) immSet.add(sec);
     }
+    if (k !== null && st.wantImmediate) st.wantImmediate.delete(k);
     if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
   }
   function stubSettleSlice(st, gen) {
@@ -176,6 +179,7 @@
     if (!st.queued.has(k) && st.unavailable.get(k) === sec.getAttribute("data-th")) return;
     var manual = !!(opts && opts.manual);
     if (manual && st.manual) st.manual.add(k);
+    if (opts && opts.immediate && st.wantImmediate) st.wantImmediate.add(k);
     st.want.add(k);
     if (st.queued.has(k)) {
       var gen = BoardViewport.generation();
@@ -236,7 +240,7 @@
     });
     names = stubOrder(names).slice(0, STUB_BATCH);
     if (!names.length || !window.fetch) return Promise.resolve(0);
-    if (!includeEvicted && manual && st.manual) names.forEach(function (k) { if (st.want.has(k) || !st.want.size) st.manual.add(k); });
+    if (manual && st.manual) names.forEach(function (k) { if (st.want.has(k) || (!includeEvicted && !st.want.size)) st.manual.add(k); });
     if (tried) names.forEach(function (k) { tried.add(k); });
     var requested = new Map(names.map(function (k) { var sec = boardStubFind(k); return [k, sec && sec.getAttribute("data-th")]; }));
     var vpGen = BoardViewport.generation();
@@ -316,7 +320,7 @@
     st.unavailable.delete(t.name);
     var wanted = st.want.has(t.name);
     var isManual = !!(st.manual && st.manual.has(t.name));
-    if (isManual) {
+    if (isManual || wanted) {
       sec.removeAttribute("data-wb-residency-paused");
       var loadBtn = sec.querySelector && sec.querySelector(".wb-residency-load");
       if (loadBtn && loadBtn.parentNode) loadBtn.parentNode.removeChild(loadBtn);
@@ -326,7 +330,7 @@
     var willMount = outside || wanted || isManual || (anchorSized.bounded && virtualIsNearNode(sec));
     var installOpts = { generation: BoardViewport.generation(), revision: t.hash, html: t.html, transitionNode: willMount ? node : null };
     if (!board || !board.contains(sec)) {
-      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); st.want.delete(t.name); if (st.manual) st.manual.delete(t.name); return true; }
+      if (!sec.hasAttribute("data-overview-live") && !virtualEvictedMeta.has(t.name)) { boardStubDocked(sec, node); st.want.delete(t.name); if (st.manual) st.manual.delete(t.name); if (st.wantImmediate) st.wantImmediate.delete(t.name); return true; }
       sec.removeAttribute("data-wb-stub");
       virtualInstallStub(t.name, node, installOpts);
       vpInvVirtual(t.name);

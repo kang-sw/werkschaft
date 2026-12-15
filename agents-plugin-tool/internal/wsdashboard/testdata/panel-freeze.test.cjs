@@ -122,7 +122,7 @@ function harness(opts = {}) {
   flush();
   const io = observers[0], mo = mutations[0], api = ctx.WsPanelFreeze;
   return {
-    ctx, api, doc, El, el, io, mo, flush, errors, log, a, b, c3, cv, page1, page2, cvPanel, outside, resets,
+    ctx, api, doc, El, el, io, mo, flush, errors, log, a, b, c3, cv, vp, page1, page2, cvPanel, outside, resets,
     phase: () => phase,
     event: (name, e = {}) => (listeners[name] || []).forEach(fn => fn(e)),
     see(x, visible) { io.report(x.pane, visible); flush(); },
@@ -139,7 +139,7 @@ test('one shared observer and attribute-only mutation observer watch every galle
     assert.equal(o.attributes, true); assert.equal(o.childList, undefined);
     assert.deepEqual([...o.attributeFilter], ['data-active', 'data-cv-off', 'hidden', 'data-max', 'data-has-panel-max']);
   });
-  assert.deepEqual({ ...h.api.stats() }, { observed: 4, frozen: 2, deferred: 0, flushed: 0 });
+  assert.deepEqual({ ...h.api.stats() }, { observed: 4, frozen: 2, deferred: 0, flushed: 0, discovers: 1, passes: 1 });
 });
 
 test('an out-of-view pane freezes, queues the latest write per key in order, and flushes once in a write phase on intersect', () => {
@@ -161,7 +161,7 @@ test('an out-of-view pane freezes, queues the latest write per key in order, and
   assert.deepEqual(calls, [['a2', 'write'], ['b', 'write']]);
   h.see(h.a, true); h.see(h.a, false); h.see(h.a, true);
   assert.equal(calls.length, 2, 'each key flushes once');
-  assert.deepEqual({ ...h.api.stats() }, { observed: 4, frozen: 2, deferred: 3, flushed: 2 });
+  assert.deepEqual({ ...h.api.stats() }, { observed: 4, frozen: 2, deferred: 3, flushed: 2, discovers: 1, passes: 6 });
 });
 
 test('a throwing deferred write is isolated from the rest of the flush', () => {
@@ -185,10 +185,23 @@ test('focus within, a maximized node, an open popover, or a protection lease kee
   max.see(max.a, false);
   assert.ok(!frozenAttr(max.a)); assert.equal(max.api.frozen(max.a.body), false);
 
+  const fold = harness();
+  fold.el(fold.a.topic, 'button', { class: 'topic-state wb-topic-fold', 'aria-expanded': 'true' });
+  fold.el(fold.b.card, 'button', { class: 'bc-fold', 'aria-expanded': 'true' });
+  fold.see(fold.a, false);
+  fold.see(fold.b, false);
+  assert.ok(frozenAttr(fold.a), 'unfolded topic fold toggle does not block freeze');
+  assert.ok(frozenAttr(fold.b), 'unfolded card fold toggle does not block freeze');
+
   const pop = harness();
-  pop.el(pop.a.body, 'button', { 'aria-expanded': 'true' });
+  pop.el(pop.a.body, 'button', { 'aria-haspopup': 'menu', 'aria-expanded': 'true' });
   pop.see(pop.a, false);
-  assert.ok(!frozenAttr(pop.a));
+  assert.ok(!frozenAttr(pop.a), 'open menu/popover trigger keeps pane awake');
+
+  const treply = harness();
+  treply.el(treply.a.topic, 'div', { class: 'wb-treply', 'data-treply-open': '1' });
+  treply.see(treply.a, false);
+  assert.ok(!frozenAttr(treply.a), 'open inline reply keeps pane awake');
 
   const term = harness();
   term.el(term.b.body, 'div', { class: 'xterm' });
@@ -274,6 +287,78 @@ test('an element outside every panel host is never frozen', () => {
   assert.equal(h.api.stats().observed, 4);
 });
 
+test('selectionchange outside tracked hosts triggers zero discover sweeps or writePasses, and attributes skip discover', () => {
+  const h = harness();
+  h.el(h.b.body, 'div', { class: 'xterm' });
+  h.see(h.b, false);
+  assert.ok(!frozenAttr(h.b));
+  assert.ok(h.b.pane.hasAttribute('data-wb-protected'));
+
+  let selState = { isCollapsed: true, anchorNode: h.outside, focusNode: h.outside };
+  h.ctx.getSelection = () => selState;
+  const before = h.api.stats();
+  for (let i = 0; i < 10; i++) {
+    h.event('selectionchange');
+    h.event('compositionend', { target: h.outside });
+  }
+  h.flush();
+  assert.equal(h.api.stats().discovers, before.discovers, 'non-host selectionchange causes 0 discover sweeps');
+  assert.equal(h.api.stats().passes, before.passes, 'non-host selectionchange causes 0 writePasses');
+
+  // Attribute mutation re-evaluates affected hosts without running discover().
+  h.page1.removeAttribute('data-active');
+  h.mo.fire(h.page1);
+  h.flush();
+  assert.equal(h.api.stats().discovers, before.discovers, 'attribute pass skips discover()');
+  assert.equal(h.api.stats().passes, before.passes + 1);
+
+  // A selection inside a tracked host that moves out triggers one re-evaluation, then 0 after.
+  selState = { isCollapsed: false, anchorNode: h.a.body, focusNode: h.a.body };
+  h.event('selectionchange');
+  h.flush();
+  const mid = h.api.stats();
+  assert.equal(mid.discovers, before.discovers);
+  assert.equal(mid.passes, before.passes + 2);
+  selState = { isCollapsed: true, anchorNode: h.outside, focusNode: h.outside };
+  h.event('selectionchange');
+  h.flush();
+  const afterLeave = h.api.stats();
+  assert.equal(afterLeave.passes, mid.passes + 1, 'leaving a tracked host evaluates once');
+  for (let i = 0; i < 5; i++) h.event('selectionchange');
+  h.flush();
+  assert.equal(h.api.stats().passes, afterLeave.passes, 'subsequent non-host selectionchange causes 0 passes');
+});
+
+test('thaw refrozen by natural trigger in the same writePass does not flush or fire onThaw while frozen', () => {
+  const h = harness(), calls = [];
+  h.api.defer(h.c3.body, 'k', () => calls.push('dirty'));
+  h.api.onThaw(h.c3.body, () => calls.push('thaw'));
+  assert.equal(h.api.thaw(h.c3.body, 'reload'), true);
+  // Natural trigger advances epoch before writePass runs.
+  h.mo.fire(h.page2);
+  h.flush();
+  assert.ok(frozenAttr(h.c3), 'pane refreezes in the pass');
+  assert.deepEqual(calls, [], 'neither dirty write nor onThaw runs while frozen');
+  assert.equal(h.api.stats().flushed, 0);
+  h.page2.setAttribute('data-active', '');
+  h.mo.fire(h.page2);
+  h.flush();
+  assert.deepEqual(calls, ['dirty', 'thaw'], 'deferred write survives and flushes on real thaw');
+});
+
+test('hidden tab re-evaluates protection changes instead of serving a stale rec.dark memo', () => {
+  const h = harness();
+  h.doc.hidden = true;
+  h.event('visibilitychange');
+  assert.equal(h.api.frozen(h.b.body), true);
+  // Protection appears while the tab stays hidden.
+  const term = h.el(h.b.body, 'div', { class: 'xterm' });
+  assert.equal(h.api.frozen(h.b.body), false, 'new protection unfreezes while tab stays hidden');
+  // Protection disappears while the tab stays hidden.
+  h.b.body.removeChild(term);
+  assert.equal(h.api.frozen(h.b.body), true, 'removed protection refreezes while tab stays hidden');
+});
+
 test('a hidden tab freezes unprotected panes and showing it flushes them', () => {
   const h = harness(), calls = [];
   h.el(h.b.body, 'div', { class: 'xterm' });
@@ -342,10 +427,11 @@ function writerHarness() {
 }
 
 test('wbupdate chip patches into a frozen pane coalesce per item and flush the latest state once', () => {
-  const h = writerHarness(), store = {}, writes = [];
+  const h = writerHarness(), store = {}, writes = [], metaTargets = [];
   Object.assign(h.ctx, {
     entriesBox: () => h.doc.body, region: () => null, wbUpdateQueryBoard: () => null,
-    wbUpdateNormID: id => String(id || ''), wbUpdateItemID: chip => chip.getAttribute('data-wb-item-id'), wbUpdateChipMeta: () => null,
+    wbUpdateNormID: id => String(id || ''), wbUpdateItemID: chip => chip.getAttribute('data-wb-item-id'),
+    wbUpdateChipMeta: chip => { metaTargets.push(chip); return null; },
     readBoardQuestionState: id => (store[id] ? { v: store[id] } : null),
     hydrateWbUpdateChip: (chip, id, state) => { writes.push([chip, state && state.v, h.phase()]); return !!state; },
   });
@@ -359,6 +445,7 @@ test('wbupdate chip patches into a frozen pane coalesce per item and flush the l
   for (let i = 1; i <= 5; i++) { store['7'] = i; h.ctx.syncWbUpdateItems(['7']); }
   assert.deepEqual(on(docked), [], 'no chip write into a frozen pane');
   assert.deepEqual(on(loose), [1, 2, 3, 4, 5], 'a chip outside every panel writes now');
+  assert.ok(metaTargets.length > 0 && metaTargets.every(t => t === loose), 'wbUpdateChipMeta reads the hydrated target, not a skipped frozen targets[0]');
   assert.equal(h.api.stats().deferred - before, 5, 'each held patch marks the pane dirty');
   h.see(h.a, true);
   assert.deepEqual(writes.filter(w => w[0] === docked), [[docked, 5, 'write']], 'one write per item, the latest state, in a write phase');
@@ -444,7 +531,7 @@ test('topicBand projection and cvRO measurements wait for a frozen docked pane w
   assert.equal(t.wbSize, 420);
 });
 
-test('wpSync into a frozen pane runs once on thaw over the rows as they stand then', () => {
+test('wpSync into a frozen .gal-sys-wppage host runs once on thaw over the rows as they stand then', () => {
   const h = writerHarness(), texts = [];
   let count = '';
   const panel = { tagName: 'DETAILS', open: true, querySelector: () => ({ textContent: count }) };
@@ -456,18 +543,23 @@ test('wpSync into a frozen pane runs once on thaw over the rows as they stand th
   Object.assign(h.ctx, { wpPanel: id => (id === 'todo' ? panel : null), $: () => null });
   h.doc.querySelector = () => null;
   vm.runInContext(writerSource('dashboard-workpanel.js', ['wpSync']), h.ctx);
-  // The Workpanel system page is no panel host today, so wpSync writes now
-  // there; inside a host the same gate holds it.
-  const loose = mkRoot(h.outside), docked = mkRoot(h.c3.body);
+  const wpPage = h.el(h.vp, 'div', { class: 'gal-page gal-sys-page gal-sys-wppage', 'data-page': 'workpanel' });
+  const wpDock = h.el(wpPage, 'div', { id: 'wpdock', class: 'wp-dock' });
+  const loose = mkRoot(h.outside), docked = mkRoot(wpDock);
   const on = r => texts.filter(x => x[0] === r).map(x => x[1]);
+
+  assert.equal(h.api.panelOf(docked), wpPage, '.gal-sys-wppage is the panel host');
+  h.flush();
+  assert.ok(wpPage.hasAttribute('data-wb-frozen'), 'inactive .gal-sys-wppage freezes without card/body');
 
   h.ctx.wproot = loose; count = '1/3'; h.ctx.wpSync();
   assert.deepEqual(on(loose), ['1/3']);
   h.ctx.wproot = docked;
   count = '1/3'; h.ctx.wpSync(); count = '2/3'; h.ctx.wpSync();
-  assert.deepEqual(on(docked), [], 'no write into a frozen pane');
+  assert.deepEqual(on(docked), [], 'no write into frozen .gal-sys-wppage');
   count = '3/3';
-  h.page1.removeAttribute('data-active'); h.page2.setAttribute('data-active', '');
-  h.mo.fire(h.page1, h.page2); h.flush();
+  h.page1.removeAttribute('data-active'); wpPage.setAttribute('data-active', '');
+  h.mo.fire(h.page1, wpPage); h.flush();
+  assert.ok(!wpPage.hasAttribute('data-wb-frozen'));
   assert.deepEqual(texts.filter(x => x[0] === docked).map(x => x.slice(1)), [['3/3', 'write']], 'one sync, reading the rows at thaw');
 });

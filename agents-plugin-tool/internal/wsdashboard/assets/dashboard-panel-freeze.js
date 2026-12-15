@@ -7,8 +7,9 @@
   // the panel's onThaw callbacks run. Residency is untouched: a frozen panel
   // keeps its "docked" lease, its DOM, its frames and its scroll offset.
   //
-  // Hosts: a gallery pane (.gal-pane, which holds each docked topic or card)
-  // and a global page (.gal-global-page). A host is away while one shared
+  // Hosts: a gallery pane (.gal-pane, which holds each docked topic or card),
+  // a global page (.gal-global-page), and the Workpanel system page
+  // (.gal-sys-wppage). A host is away while one shared
   // IntersectionObserver reports it out of view, its gallery page is not
   // active (data-active), its conversation page is off (data-cv-off, outside
   // compact), or an ancestor is [hidden]; a hidden tab freezes too. It stays
@@ -24,12 +25,14 @@
   (function (win) {
     if (win.WsPanelFreeze) return;
     var fdoc = win.document;
-    var HOST = ".gal-pane, .gal-global-page";
+    var HOST = ".gal-pane, .gal-global-page, .gal-sys-wppage";
     var ATTRS = ["data-active", "data-cv-off", "hidden", "data-max", "data-has-panel-max"];
     var OWNER = { name: "panel-freeze" }, READ_JOB = { owner: OWNER, key: "read" }, WRITE_JOB = { owner: OWNER, key: "write" };
     var hosts = new Map(), boxes = [], io = null, mo = null;
+    var dirtyHosts = new Set(), pinnedHosts = new Set(), selHosts = new Set(), compHost = null;
     var epoch = 0, readQueued = false, writeQueued = false, hiddenTab = false, held = 0, scrollFixes = [];
-    var totals = { deferred: 0, flushed: 0 };
+    var needDiscover = true, dirtyAll = false;
+    var totals = { deferred: 0, flushed: 0, discovers: 0, passes: 0 };
 
     function hostOf(el) {
       var n = el && el.nodeType === 1 ? el : el && el.parentNode;
@@ -48,38 +51,46 @@
       if (!card) return null;
       return card.classList.contains("bcard") ? childWith(childWith(card, "bc-in"), "bc-body") : childWith(card, "gal-pbody");
     }
-    function track(host) {
+    function track(host, deferSchedule) {
       var rec = hosts.get(host);
       if (rec) return rec;
-      rec = { seen: null, frozen: false, dark: null, wake: false, pin: -1, forced: false, restore: false, top: null, dirty: new Map(), thaw: [] };
+      rec = { seen: null, frozen: false, dark: null, keep: false, wake: false, pin: -1, forced: false, restore: false, top: null, dirty: new Map(), thaw: [] };
       hosts.set(host, rec);
+      dirtyHosts.add(host);
       if (io) io.observe(host);
       // A newly seen host is evaluated without starting a new epoch, so a
       // forced thaw elsewhere keeps its hold through this pass.
-      schedule(false);
+      if (!deferSchedule) schedule(false);
       return rec;
     }
     function drop(host, rec) {
       if (io) io.unobserve(host);
+      if (rec.keep) { held--; rec.keep = false; }
       hosts.delete(host);
+      dirtyHosts.delete(host);
+      pinnedHosts.delete(host);
+      selHosts.delete(host);
+      if (compHost === host) compHost = null;
       rec.dirty.clear();
       rec.thaw = [];
     }
-    // attach watches the galleries' state attributes once each exists; the
-    // panes themselves are found by a scan whenever a pass runs.
+    // attach watches the galleries' state attributes once each exists;
+    // discover() runs only on initial pass, box attach, boot, or structural changes.
     function attach() {
       if (!mo || !fdoc.getElementById) return;
       [fdoc.getElementById("bgal"), fdoc.getElementById("conv-pages")].forEach(function (box) {
         if (!box || boxes.indexOf(box) >= 0) return;
         boxes.push(box);
+        needDiscover = true;
         mo.observe(box, { attributes: true, subtree: true, attributeFilter: ATTRS });
       });
     }
     function discover() {
+      totals.discovers++;
       boxes.forEach(function (box) {
         if (!box.isConnected) return;
         var list = box.querySelectorAll(HOST);
-        for (var i = 0; i < list.length; i++) if (!hosts.has(list[i])) track(list[i]);
+        for (var i = 0; i < list.length; i++) if (!hosts.has(list[i])) track(list[i], true);
       });
     }
     function relevant(t) {
@@ -88,7 +99,7 @@
       var c = t.classList;
       if (c.contains("gal-page") || c.contains("conv-page-panel") || c.contains("gal-pane") || c.contains("gal-split") || c.contains("gal-viewport")) return true;
       var p = t.parentNode;
-      return !!(p && p.classList && (p.classList.contains("gal-pane") || p.classList.contains("gal-global-page")));
+      return !!(p && p.classList && (p.classList.contains("gal-pane") || p.classList.contains("gal-global-page") || p.classList.contains("gal-sys-wppage")));
     }
 
     // --- state ----------------------------------------------------------------
@@ -108,7 +119,7 @@
       return host.hasAttribute("data-max") || host.hasAttribute("data-has-panel-max") || !!host.querySelector("[data-max], [data-has-panel-max]");
     }
     function popoverOpen(host) {
-      if (host.querySelector('[aria-expanded="true"], [data-treply-open="1"]')) return true;
+      if (host.querySelector('[aria-haspopup][aria-expanded="true"], .wb-treply[data-treply-open="1"], dialog[open], .tpop:not([hidden]), .bpc-pop:not([hidden])')) return true;
       try { return !!host.querySelector(":popover-open"); } catch (e) { return false; }
     }
     // leased reuses the board's protection predicate (virtualIsItemExempt over
@@ -136,8 +147,8 @@
     function frozenRec(host, rec) {
       if (rec.frozen) return true;
       if (!hiddenTab) return false;
-      if (rec.dark === null) rec.dark = !keepAwake(host);
-      return rec.dark;
+      if (rec.dark === false && rec.pin === epoch) return false;
+      return (rec.dark = !keepAwake(host));
     }
     function mark(el, name, on) {
       if (on === el.hasAttribute(name)) return;
@@ -149,7 +160,13 @@
     // (observer, attribute, focus, visibility) starts a new epoch, which ends
     // a forced thaw's hold.
     function schedule(natural) {
-      if (natural) epoch++;
+      if (natural) {
+        epoch++;
+        pinnedHosts.forEach(function (h) {
+          var rec = hosts.get(h);
+          if (!rec || rec.pin !== epoch) { pinnedHosts.delete(h); if (rec) dirtyHosts.add(h); }
+        });
+      }
       if (readQueued) return;
       readQueued = true;
       wsReadPhase(readPass, READ_JOB);
@@ -157,7 +174,11 @@
     function readPass() {
       readQueued = false;
       var fixes = [];
-      hosts.forEach(function (rec, host) {
+      var list = dirtyAll ? hosts : dirtyHosts;
+      list.forEach(function (v, k) {
+        var host = dirtyAll ? k : v;
+        var rec = dirtyAll ? v : hosts.get(host);
+        if (!rec) return;
         var body = host.isConnected ? bodyOf(host) : null;
         if (!body) return;
         if (rec.restore) {
@@ -181,31 +202,46 @@
       rec.thaw.slice().forEach(function (fn) {
         try { fn(host); } catch (e) { if (win.console) win.console.error(e); }
       });
-      if (rec.top > 0) { rec.restore = true; schedule(false); }
+      if (rec.top > 0) { rec.restore = true; dirtyHosts.add(host); schedule(false); }
     }
     function writePass() {
       writeQueued = false;
+      totals.passes++;
       var fixes = scrollFixes;
       scrollFixes = [];
       fixes.forEach(function (f) { if (f.el.isConnected) f.el.scrollTop = f.top; });
       attach();
-      discover();
+      if (needDiscover) { needDiscover = false; discover(); }
+      var list = dirtyAll ? Array.from(hosts.keys()) : Array.from(dirtyHosts);
+      dirtyAll = false;
+      dirtyHosts.clear();
       var thawed = [];
-      held = 0;
-      hosts.forEach(function (rec, host) {
+      var sel = win.getSelection && win.getSelection();
+      var selA = sel && !sel.isCollapsed ? hostOf(sel.anchorNode) : null;
+      var selF = sel && !sel.isCollapsed ? hostOf(sel.focusNode) : null;
+      list.forEach(function (host) {
+        var rec = hosts.get(host);
+        if (!rec) return;
         if (!host.isConnected) { drop(host, rec); return; }
-        if (rec.forced) { rec.forced = false; mark(host, "data-wb-frozen", false); thawed.push([host, rec]); }
+        var wasForced = rec.forced;
+        rec.forced = false;
         var off = away(host, rec), lease = off && leased(host);
         var keep = off && (lease || focusWithin(host) || maximized(host) || popoverOpen(host));
-        if (keep) held++;
+        if (keep !== rec.keep) { held += keep ? 1 : -1; rec.keep = keep; }
+        if (host === selA || host === selF) selHosts.add(host);
+        else selHosts.delete(host);
         var next = off && !keep && rec.pin !== epoch;
+        if (rec.pin !== epoch) pinnedHosts.delete(host);
         mark(host, "data-wb-protected", lease);
         if (next !== rec.frozen) {
           rec.frozen = next;
           mark(host, "data-wb-frozen", next);
           if (!next) thawed.push([host, rec]);
-        } else if (!next && !hiddenTab && (rec.wake || rec.dirty.size) && thawed.every(function (t) { return t[1] !== rec; })) {
+        } else if (!next && (wasForced || (!hiddenTab && (rec.wake || rec.dirty.size)))) {
+          if (wasForced) mark(host, "data-wb-frozen", false);
           thawed.push([host, rec]);
+        } else if (next && wasForced) {
+          mark(host, "data-wb-frozen", true);
         }
         rec.wake = false;
       });
@@ -215,32 +251,89 @@
     // --- triggers -------------------------------------------------------------
     if (win.IntersectionObserver) {
       io = new win.IntersectionObserver(function (entries) {
-        entries.forEach(function (e) { var rec = hosts.get(e.target); if (rec) rec.seen = !!e.isIntersecting; });
-        schedule(true);
+        var hit = false;
+        entries.forEach(function (e) {
+          var rec = hosts.get(e.target);
+          if (rec) { rec.seen = !!e.isIntersecting; dirtyHosts.add(e.target); hit = true; }
+        });
+        if (hit) schedule(true);
       }, { rootMargin: "200px 0px" });
     }
     if (win.MutationObserver) {
       mo = new win.MutationObserver(function (records) {
-        for (var i = 0; i < records.length; i++) if (relevant(records[i].target)) { schedule(true); return; }
+        var hit = false;
+        for (var i = 0; i < records.length; i++) {
+          var r = records[i], t = r.target;
+          if (!relevant(t)) continue;
+          if (r.type === "childList") { needDiscover = true; hit = true; continue; }
+          var h = hostOf(t);
+          if (h) { if (hosts.has(h)) dirtyHosts.add(h); hit = true; continue; }
+          hosts.forEach(function (_, host) {
+            if (t === host || (t.contains && t.contains(host))) dirtyHosts.add(host);
+          });
+          hit = true;
+        }
+        if (hit) schedule(true);
       });
+    }
+    function onSelectionChange() {
+      if (!held && !selHosts.size) return;
+      var sel = win.getSelection && win.getSelection();
+      var aHost = sel ? hostOf(sel.anchorNode) : null;
+      var fHost = sel ? hostOf(sel.focusNode) : null;
+      var act = fdoc.activeElement, actHost = hostOf(act);
+      var hit = false;
+      selHosts.forEach(function (sh) {
+        if ((sh !== aHost && sh !== fHost) || (sel && sel.isCollapsed)) {
+          dirtyHosts.add(sh);
+          selHosts.delete(sh);
+          hit = true;
+        }
+      });
+      [aHost, fHost].forEach(function (h) {
+        if (!h || !hosts.has(h)) return;
+        var rec = hosts.get(h);
+        if (act && (/^(INPUT|TEXTAREA)$/.test(act.tagName) || act.isContentEditable) && actHost === h && rec && !rec.frozen && (!sel || sel.isCollapsed)) return;
+        if (sel && !sel.isCollapsed) selHosts.add(h);
+        dirtyHosts.add(h);
+        hit = true;
+      });
+      if (!sel && actHost && hosts.has(actHost)) {
+        var arec = hosts.get(actHost);
+        if (!(act && (/^(INPUT|TEXTAREA)$/.test(act.tagName) || act.isContentEditable) && arec && !arec.frozen)) {
+          dirtyHosts.add(actHost);
+          hit = true;
+        }
+      }
+      if (hit) schedule(true);
     }
     if (fdoc.addEventListener) {
       fdoc.addEventListener("focusin", function (e) {
         var host = hostOf(e.target), rec = host && hosts.get(host);
         if (rec && frozenRec(host, rec)) thaw(host, "focus");
-        else if (host) schedule(true);
+        else if (host) { dirtyHosts.add(host); schedule(true); }
       });
-      fdoc.addEventListener("focusout", function (e) { if (hostOf(e.target)) schedule(true); });
-      ["selectionchange", "compositionend"].forEach(function (type) {
-        fdoc.addEventListener(type, function () { if (held) schedule(true); });
+      fdoc.addEventListener("focusout", function (e) {
+        var host = hostOf(e.target);
+        if (host) { dirtyHosts.add(host); schedule(true); }
+      });
+      fdoc.addEventListener("selectionchange", onSelectionChange);
+      fdoc.addEventListener("compositionstart", function (e) {
+        var h = hostOf(e && e.target);
+        compHost = h && hosts.has(h) ? h : null;
+      });
+      fdoc.addEventListener("compositionend", function (e) {
+        var h = hostOf(e && e.target) || compHost;
+        compHost = null;
+        if (h && hosts.has(h)) { dirtyHosts.add(h); schedule(true); }
       });
       fdoc.addEventListener("visibilitychange", function () {
         hiddenTab = !!fdoc.hidden;
         hosts.forEach(function (rec) { rec.wake = !hiddenTab && rec.dark === true; rec.dark = null; });
-        if (!hiddenTab) schedule(true);
+        if (!hiddenTab) { dirtyAll = true; schedule(true); }
       });
     }
-    if (typeof onSessionBoot === "function") onSessionBoot(function () { attach(); schedule(true); });
+    if (typeof onSessionBoot === "function") onSessionBoot(function () { attach(); needDiscover = true; dirtyAll = true; schedule(true); });
     // A new session's panels never take the old session's deferred writes.
     if (typeof onSessionReset === "function") onSessionReset(function () { hosts.forEach(function (rec) { rec.dirty.clear(); }); });
 
@@ -275,6 +368,8 @@
       rec.pin = epoch;
       rec.forced = true;
       rec.reason = reason || "";
+      dirtyHosts.add(host);
+      pinnedHosts.add(host);
       schedule(false);
       return was;
     }
@@ -288,7 +383,7 @@
     function stats() {
       var n = 0;
       hosts.forEach(function (rec) { if (rec.frozen || (hiddenTab && rec.dark)) n++; });
-      return { observed: hosts.size, frozen: n, deferred: totals.deferred, flushed: totals.flushed };
+      return { observed: hosts.size, frozen: n, deferred: totals.deferred, flushed: totals.flushed, discovers: totals.discovers, passes: totals.passes };
     }
     win.WsPanelFreeze = { panelOf: panelOf, frozen: frozen, defer: defer, thaw: thaw, onThaw: onThaw, stats: stats };
     attach();

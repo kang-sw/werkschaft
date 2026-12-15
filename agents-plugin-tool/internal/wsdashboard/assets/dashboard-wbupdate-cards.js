@@ -224,7 +224,7 @@
           if (wbUpdateHeld(targets[j], id)) continue;
           if (!read) {
             read = true;
-            var meta = (!hint || !hint.fallbackMeta) ? (typeof wbUpdateChipMeta === "function" ? wbUpdateChipMeta(targets[0]) : null) : hint.fallbackMeta;
+            var meta = (!hint || !hint.fallbackMeta) ? (typeof wbUpdateChipMeta === "function" ? wbUpdateChipMeta(targets[j]) : null) : hint.fallbackMeta;
             var opts = hint ? Object.assign({}, hint, { fallbackMeta: meta }) : null;
             state = readBoardQuestionState(id, opts);
           }
