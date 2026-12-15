@@ -195,6 +195,7 @@ func TestWorkerResumeCompactionSurvivesDaemonRestart(t *testing.T) {
 		if m := got.forRecipient(child.Parent.ReplyID)[0]; m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != wantContent || m.hold != nil {
 			t.Fatalf("unexpected child mail: %+v", m)
 		}
+		h.quiesce(child.ID)
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != wantContent {

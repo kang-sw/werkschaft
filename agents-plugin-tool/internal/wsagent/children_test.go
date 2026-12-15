@@ -398,6 +398,7 @@ func TestChildReportPromptsAnIdleParentThatHeldItsReport(t *testing.T) {
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
 		t.Fatalf("the reported mail = %+v", rep)
 	}
+	h.settledLoop(w.ID)
 	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final" {
 		t.Fatalf("a wait returns the settled turn: %+v, %v", res, err)
 	}
@@ -523,6 +524,7 @@ func TestFailedWorkerTurnIsNotHeld(t *testing.T) {
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "turn failed: boom" {
 		t.Fatalf("the mail = %+v", rep)
 	}
+	h.settledLoop(w.ID)
 	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("failed record = %+v", rec)
 	}
@@ -1244,6 +1246,7 @@ func TestNonCollectionWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w || rep.env.Content != "final" {
 		t.Fatalf("lead mail = %+v, want final TurnDone", rep)
 	}
+	h.settledLoop(w)
 	if rec := h.record(w); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("worker record = %+v", rec)
 	}

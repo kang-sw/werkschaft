@@ -253,6 +253,7 @@ func TestChildReportSupersedesHeldFinalBeforeSuccessor(t *testing.T) {
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "successor ack" {
 		t.Fatalf("parent mail = %+v", rep)
 	}
+	h.settledLoop(parent)
 	if rec := h.record(parent); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("parent record = %+v", rec)
 	}
@@ -316,6 +317,7 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 		if rep := got.list()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "build green" {
 			t.Fatalf("final mail = %+v", rep)
 		}
+		h.settledLoop(a)
 		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 			t.Fatalf("final record = %+v", rec)
 		}

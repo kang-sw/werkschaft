@@ -1165,6 +1165,7 @@ func TestCompactionWorkerSelfResumeDefersParentSettle(t *testing.T) {
 	if len(reps) != 1 || reps[0].recipient != lead.ID || reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || reps[0].env.Content != "resumed final" {
 		t.Fatalf("unexpected parent child mail: %+v", reps)
 	}
+	h.quiesce(child.ID)
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "resumed final" {
@@ -2033,6 +2034,7 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		if rep := got.forRecipient(lead.ID)[0]; rep.recipient != lead.ID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || rep.env.Content != "after grandchild closed" {
 			t.Fatalf("unexpected lead mail after grandchild closed: %+v", rep)
 		}
+		h.quiesce(worker.ID)
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		if res, err := h.runner.Wait(ctx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "after grandchild closed" {
@@ -2476,6 +2478,7 @@ func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
 			mails := got.list()
 			return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
 		})
+		h.settledLoop(worker)
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		if res, err := h.runner.Wait(ctx, worker, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "continuation handled" {
@@ -2538,6 +2541,7 @@ func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
 			mails := got.list()
 			return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
 		})
+		h.settledLoop(worker)
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		if res, err := h.runner.Wait(ctx, worker, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "promoted reply" {

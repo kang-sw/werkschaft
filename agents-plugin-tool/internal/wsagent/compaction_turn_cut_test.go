@@ -265,6 +265,7 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 			if m := reports.list()[0]; m.recipient != parent.ID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != want {
 				t.Fatalf("parent child mail = %+v want %q", m, want)
 			}
+			h.quiesce(child.ID)
 			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t)))
@@ -628,6 +629,7 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	if got := reports.list()[0]; got.env.From != "" || got.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || got.env.Content != "final durable work" {
 		t.Fatalf("durable parent child mail=%+v", got)
 	}
+	h.quiesce(id)
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))

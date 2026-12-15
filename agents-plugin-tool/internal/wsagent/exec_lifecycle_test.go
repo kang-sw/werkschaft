@@ -574,6 +574,7 @@ func TestAgyHeldWorkerKeepsItsReportForALiveExecJobAtAChildReport(t *testing.T) 
 	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != wantBody {
 		t.Fatalf("successor child mail = %+v, want replyTo=%q content=%q", rep, wsmailbox.ReplyIDPrefix+id, wantBody)
 	}
+	h.quiesce(id)
 	if st := h.state(id); st.Holding || st.HoldingShell {
 		t.Fatalf("worker remained holding after Turn 2 settled = %+v", st)
 	}
@@ -1089,6 +1090,7 @@ func TestExecEndFromExitDeliversNoticeBeforeReleaseHeld(t *testing.T) {
 			if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != wantBody {
 				t.Fatalf("published child mail = %+v, want replyTo=%q content=%q", rep, wsmailbox.ReplyIDPrefix+id, wantBody)
 			}
+			h.quiesce(id)
 			waitCtx, waitCancel := wstestutil.WaitContext(t)
 			defer waitCancel()
 			if res, err := h.runner.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "Final report after exec" {
@@ -1202,6 +1204,7 @@ func TestRestartNonDurableHeldWorkerWakesOnInboxExecNotice(t *testing.T) {
 	if rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != wantBody {
 		t.Fatalf("published child mail = %+v, want replyTo=%q content=%q", rep, wsmailbox.ReplyIDPrefix+w.ID, wantBody)
 	}
+	h.settledLoop(w.ID)
 	waitCtx, waitCancel := wstestutil.WaitContext(t)
 	defer waitCancel()
 	if res, err := h.runner.Wait(waitCtx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "Final report after restart" {

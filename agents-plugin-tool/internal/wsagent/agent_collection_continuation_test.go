@@ -226,6 +226,7 @@ func TestCollectionNativeHeldAdmission(t *testing.T) {
 			if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+member || mails[0].env.Content != "terminal" || mails[0].hold == nil || mails[0].hold.Held() {
 				t.Fatalf("parent child mail = %+v", mails)
 			}
+			h.settledLoop(member)
 			if rec := h.record(member); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 				t.Fatalf("terminal record = %+v", rec)
 			}

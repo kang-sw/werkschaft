@@ -877,6 +877,7 @@ func waitAgyWorkerChildMail(t *testing.T, h *leadHarness, got *reports, id strin
 	if m := got.lead()[idx]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != wantContent {
 		t.Fatalf("worker child mail[%d] = %+v", idx, m)
 	}
+	h.quiesce(id)
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != wantStatus || res.Message != wantWaitMsg {

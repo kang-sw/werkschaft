@@ -170,6 +170,7 @@ func TestCodexGrandchildCompletionReachesConversationParentExactlyOnce(t *testin
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "successor ack" {
 		t.Fatalf("parent child mail = %+v, want successor ack", rep)
 	}
+	h.quiesce(parent)
 	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "successor ack" {
 		t.Fatalf("successor Wait = %+v, err=%v", res, err)
 	}
@@ -498,6 +499,7 @@ func TestHeldWorkerApprovalRaisedDuringReplacementAutoAllowsOnce(t *testing.T) {
 				}
 				completeRecoveryWorker(t, h, backend, holder)
 				eventually(t, "one completed report", func() bool { return len(got.list()) == 1 })
+				h.quiesce(id)
 				if h.record(id).TurnOpen || h.holders.opCount("spawn") != 1 {
 					t.Fatal("approval recovery changed process or left the turn open")
 				}
@@ -883,6 +885,7 @@ func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "final" {
 		t.Fatalf("lead child mail = %+v, want \"final\"", rep)
 	}
+	h.quiesce(parent)
 	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final" {
 		t.Fatalf("final Wait = %+v, err=%v", res, err)
 	}

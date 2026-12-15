@@ -180,6 +180,7 @@ func TestFailedWorkerStaysOpen(t *testing.T) {
 	if reps := got.lead(); reps[0].recipient != leadParent.ReplyID || reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || reps[0].env.Content != wantBody {
 		t.Fatalf("the lead's failure mail = %+v, want content %q", reps, wantBody)
 	}
+	h.settledLoop(w.ID)
 	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
 		t.Fatalf("the failed worker's record = %+v", rec)
 	}
@@ -216,6 +217,7 @@ func TestHeldMessageStartsAFinishedWorkersNextTurn(t *testing.T) {
 	if reps := got.lead(); reps[1].recipient != leadParent.ReplyID || reps[1].env.From != "" || reps[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || reps[1].env.Content != "second" {
 		t.Fatalf("the lead's child mail = %+v", reps)
 	}
+	h.settledLoop(w.ID)
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "second" {
@@ -285,6 +287,7 @@ func TestHeldTurnKeepsAWorkerAwakeUntilItsChildReports(t *testing.T) {
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
 		t.Fatalf("the worker's child mail = %+v", rep)
 	}
+	h.settledLoop(w.ID)
 	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final" {
 		t.Fatalf("wait on final turn = %+v, %v", res, err)
 	}
