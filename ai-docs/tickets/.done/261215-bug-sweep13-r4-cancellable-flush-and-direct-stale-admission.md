@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 209644bf5d065d8f
 sage-review-completeness-reviewed: 209644bf5d065d8f
+completed: 2026-12-15
 ---
 
 # Sweep 13 R4: Cancellable Foreground Flush Serialization, Direct Stale-Probe Admission, and Overflow/Drain Hardening
