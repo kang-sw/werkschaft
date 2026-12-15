@@ -596,6 +596,9 @@
         }
       }
     },
+    "261215-bug-sweep17-r3-filtered-admission-subtree-budget-and-pin-guard": {
+      "registered_at": "2026-12-15T09:35:05Z"
+    },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
       "registered_at": "2026-12-15T01:29:12Z",
       "lease": {
