@@ -568,19 +568,6 @@
     "261215-feat-review-scope-envelope-rebalance-and-integration-sweep": {
       "registered_at": "2026-12-15T13:15:32Z"
     },
-    "261215-feat-review-watermark-lines-default-30000": {
-      "registered_at": "2026-12-15T12:23:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T12:39:27Z",
-        "impl": {
-          "branch": "impl/develop/mower-oval-tulip"
-        }
-      }
-    },
     "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
       "registered_at": "2026-12-15T08:07:30Z"
     },
