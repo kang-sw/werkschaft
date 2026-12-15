@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { compile, type TopLevelSpec } from "vega-lite";
+import { splitAccessPath } from "vega-util";
 import { CHART_MAX_TICK_COUNT, validateAndSanitizeChartSpec } from "./chart.ts";
 
 const BAR = {
@@ -461,5 +463,145 @@ test("data-named datasets retain URL and nested prototype rejection", () => {
     const result = sanitize({ mark: "point", data: { values: [{ x: 0, data: { values: { [key]: {} } } }] } });
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.reason, /prototype|forbidden|constructor|__proto__/i);
+  }
+});
+
+test("S20 R2 format validation covers every source before shared-source merging", () => {
+  const rows = [{ x: 1 }, { x: 2 }];
+  const locations = (format: unknown) => [
+    { mark: "point", data: { values: { rows }, format } },
+    { hconcat: [{ mark: "point", data: { values: { rows }, format } }] },
+    { datasets: { d: { rows } }, layer: [
+      { mark: "point", data: { name: "d", format: { type: "json", property: "rows" } } },
+      { mark: "point", data: { name: "d", format } }
+    ] },
+    { mark: "point", data: { values: [] }, transform: [
+      { lookup: "x", from: { data: { values: { rows }, format }, key: "x", fields: ["x"] } }
+    ] }
+  ];
+  for (const format of [
+    [], "json", 1, true, { signal: "inputFormat" },
+    { signal: "inputFormat", property: "rows", type: "json" },
+    { signal: null }, { type: { signal: "inputFormat" } },
+    { property: { signal: "path" } }, { type: 1 }, { property: false }
+  ]) {
+    for (const spec of locations(format)) expectRefusal(spec, /format/);
+  }
+  for (const spec of locations({ type: "json", property: "rows" })) expectRows(spec, 2);
+  for (const format of [null, undefined, {}]) {
+    expectRows({ mark: "point", data: { values: rows, format } }, 2);
+  }
+  expectRefusal({
+    params: [{ name: "inputFormat", value: { type: "json" } }],
+    mark: "point", data: { values: Array(10001).fill({ one: [1] }),
+      format: { signal: "inputFormat", property: "[0].one" } }
+  }, /format/);
+});
+
+test("S20 R2 rejects unsupported names and dataset containers at every source", () => {
+  for (const name of [1, true, {}, [], null]) {
+    const data = { name, values: [1] };
+    for (const spec of [
+      { mark: "point", data }, { vconcat: [{ mark: "point", data }] },
+      { mark: "point", data: { values: [] }, transform: [{ lookup: "x", from: { data, key: "x" } }] }
+    ]) expectRefusal(spec, /data.name/);
+  }
+  expectRefusal({ mark: "point", data: { name: 1, values: Array(10001).fill(0) },
+    datasets: { source_0: [{ x: 0 }] } }, /data.name/);
+  for (const datasets of [[{ rows: Array(10001).fill(0) }], null, 1, true, "d"]) {
+    expectRefusal({ mark: "point", data: { name: "0", values: { rows: [1] },
+      format: { property: "rows" } }, datasets }, /datasets/);
+  }
+  expectRows({ mark: "point", data: { name: "0", format: { property: "rows" } },
+    datasets: { "0": { rows: [1, 2] } } }, 2);
+});
+
+test("S20 R2 repeated generated roots match installed Vega-Lite source names and totals", () => {
+  const generator = { mark: "point", data: { sequence: { start: 0, stop: 1 } } };
+  const cases = [
+    { view: { repeat: ["a", "b"], spec: generator }, roots: 1 },
+    { view: { repeat: { row: ["a", "b"], column: ["c", "d"] }, spec: generator }, roots: 1 },
+    { view: { repeat: { layer: ["a", "b"] }, spec: generator }, roots: 2 },
+    { view: { repeat: { row: ["a", "b"] }, spec:
+      { repeat: { layer: ["c", "d"] }, spec: generator } }, roots: 4 }
+  ];
+  for (const { view, roots } of cases) {
+    const target = "source_" + roots;
+    const small = { rows: [{ x: 1 }, { x: 2 }] };
+    const makeSpec = (values: unknown, datasets: Record<string, unknown>) => ({
+      hconcat: [view, { mark: "point", data: { values, format: { property: "rows" } } }], datasets
+    });
+    for (const count of [2, 10001]) {
+      const payload = { rows: Array(count).fill({ x: 0 }) };
+      const spec = makeSpec(small, { [target]: payload });
+      const data = compile(spec as TopLevelSpec).spec.data!;
+      assert.deepEqual(data.map(d => d.name).sort(),
+        Array.from({ length: roots + 1 }, (_, i) => "source_" + i).sort());
+      const selected = data.find(d => d.name === target)!;
+      assert.ok("values" in selected && "format" in selected);
+      assert.deepEqual(selected.values, payload);
+      assert.deepEqual(selected.format, { property: "rows" });
+      for (let i = 0; i < roots; i++) {
+        assert.deepEqual(data.find(d => d.name === "source_" + i)!.transform,
+          [{ type: "sequence", start: 0, stop: 1 }]);
+      }
+      if (count === 2) expectRows(spec, roots + count);
+      else expectRefusal(spec, /exceed 10000 rows/);
+    }
+    const overflow = makeSpec({ rows: Array(10001).fill({ x: 0 }) }, { ["source_" + (roots - 1)]: [] });
+    const compiled = compile(overflow as TopLevelSpec).spec.data!;
+    const selected = compiled.find(d => d.name === target)!;
+    const overridden = compiled.find(d => d.name === "source_" + (roots - 1))!;
+    assert.ok("values" in selected && "values" in overridden);
+    assert.equal((selected.values as { rows: unknown[] }).rows.length, 10001);
+    assert.deepEqual(overridden.values, []);
+    expectRefusal(overflow, /exceed 10000 rows/);
+  }
+  // Original exploit uses raw inline records rather than a selected wrapper.
+  const spec = { hconcat: [cases[2]!.view,
+    { mark: "point", data: { values: Array(10001).fill({ x: 0 }) } }], datasets: { source_1: [] } };
+  const selected = compile(spec as TopLevelSpec).spec.data!.find(d => d.name === "source_2")!;
+  assert.ok("values" in selected);
+  assert.equal((selected.values as unknown[]).length, 10001);
+  expectRefusal(spec, /exceed 10000 rows/);
+});
+
+test("S20 R2 malformed and oversized repeat products refuse before expansion", () => {
+  const spec = { mark: "point", data: { sequence: { start: 0, stop: 1 } } };
+  for (const repeat of [null, false, "x", 1, [], {}, [1], { layer: [] },
+    { row: "a" }, { column: [null] }, { layer: { signal: "fields" } },
+    { unknown: ["a"] }, { row: ["a"], extra: ["b"] }]) {
+    expectRefusal({ repeat, spec }, /repeat/);
+  }
+  for (const repeat of [Array(10001).fill("a"),
+    { row: Array(101).fill("a"), column: Array(101).fill("b") }]) {
+    expectRefusal({ repeat, spec }, /repeat.*exceed/);
+  }
+  expectRefusal({ repeat: { row: Array(101).fill("a") }, spec:
+    { repeat: { layer: Array(101).fill("b") }, spec } }, /repeat.*exceed/);
+  expectRefusal({ repeat: ["a"] }, /repeat/);
+});
+
+test("S20 R2 literal quotes and escapes match splitAccessPath substring starts", () => {
+  const cases: Array<[string, unknown, string[]]> = [
+    ["data.O'Brien", { data: { "O'Brien": [1, 2] } }, ["data", "O'Brien"]],
+    ['data.a"b', { data: { 'a"b': [1, 2] } }, ["data", 'a"b']],
+    ['data."literal"', { data: { '"literal"': [1, 2] } }, ["data", '"literal"']],
+    [String.raw`data.a\'b`, { data: { "a'b": [1, 2] } }, ["data", "a'b"]],
+    [String.raw`data.a\\b`, { data: { "a\\b": [1, 2] } }, ["data", "a\\b"]],
+    [String.raw`data['a\'b']`, { data: { "a'b": [1, 2] } }, ["data", "a'b"]],
+    [String.raw`data["a\"b"]`, { data: { 'a"b': [1, 2] } }, ["data", 'a"b']],
+    // A backslash moves i past b: the following quote stays literal.
+    [String.raw`\a'b`, { "a'b": [1, 2] }, ["a'b"]],
+    [String.raw`data[\a'b]`, { data: { "a'b": [1, 2] } }, ["data", "a'b"]]
+  ];
+  for (const [property, values, keys] of cases) {
+    assert.deepEqual(splitAccessPath(property), keys, property);
+    expectRows({ mark: "point", data: { values, format: { type: "json", property } } }, 2);
+  }
+  expectRefusal({ mark: "point", data: { values: { data: { "O'Brien": Array(10001).fill(0) } },
+    format: { property: "data.O'Brien" } } }, /exceed 10000 rows/);
+  for (const property of ["a[", 'a["b]', "a[]", "a]", "a\\", "a[datum.x]", 'a["b"junk]', "a['b'junk]"]) {
+    expectRefusal({ mark: "point", data: { values: { a: { b: [1, 2] } }, format: { property } } }, /format.property/);
   }
 });
