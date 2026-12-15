@@ -501,6 +501,11 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.index.hydrationPaced = true
 		d.index.listenRegistrations()
 	}
+	if keys, ok := opts.SessionKeys.(interface {
+		SessionKeyAbsent(context.Context, string) bool
+	}); ok {
+		d.sessionKeyAbsent = keys.SessionKeyAbsent
+	}
 	d.archive = newSessionArchive(d)
 	if d.archive != nil && d.index != nil {
 		d.index.opts.OnListed = d.archive.captureListed
