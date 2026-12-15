@@ -8322,5 +8322,16 @@
   "js.conv.cluster.turns.other": "{0} turnos plegados",
   "js.rail.menu.star": "Añadir a favoritos",
   "js.rail.menu.unstar": "Quitar de favoritos",
-  "js.rail.starred": "Favorito"
+  "js.rail.starred": "Favorito",
+  "js.recovery.banner.aria_label": "Recuperación del panel",
+  "js.recovery.banner.dismiss": "Cerrar",
+  "js.recovery.banner.dump": "Volcar",
+  "js.recovery.banner.dump_busy": "Preparando volcado de diagnóstico…",
+  "js.recovery.banner.dump_denied": "El volcado de diagnóstico solo está disponible en una ventana principal local.",
+  "js.recovery.banner.dump_failed": "Volcado fallido: {0}",
+  "js.recovery.banner.dump_saved": "Guardado en Descargas",
+  "js.recovery.banner.dump_saved_path": "Guardado: {0}",
+  "js.recovery.banner.dump_started": "Descarga iniciada",
+  "js.recovery.banner.reload": "Recargar",
+  "js.recovery.banner.title": "Un error de visualización interrumpió la página."
 }

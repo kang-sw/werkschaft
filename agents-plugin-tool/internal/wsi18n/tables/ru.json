@@ -8322,5 +8322,16 @@
   "js.conv.cluster.turns.other": "свёрнутых ходов: {0}",
   "js.rail.menu.star": "Добавить в избранное",
   "js.rail.menu.unstar": "Удалить из избранного",
-  "js.rail.starred": "Избранное"
+  "js.rail.starred": "Избранное",
+  "js.recovery.banner.aria_label": "Восстановление панели",
+  "js.recovery.banner.dismiss": "Закрыть",
+  "js.recovery.banner.dump": "Выгрузить",
+  "js.recovery.banner.dump_busy": "Подготовка дампа диагностики…",
+  "js.recovery.banner.dump_denied": "Дамп диагностики доступен только в локальном окне верхнего уровня.",
+  "js.recovery.banner.dump_failed": "Сбой выгрузки: {0}",
+  "js.recovery.banner.dump_saved": "Сохранено в «Загрузки»",
+  "js.recovery.banner.dump_saved_path": "Сохранено: {0}",
+  "js.recovery.banner.dump_started": "Загрузка начата",
+  "js.recovery.banner.reload": "Перезагрузить",
+  "js.recovery.banner.title": "Ошибка отображения прервала работу страницы."
 }

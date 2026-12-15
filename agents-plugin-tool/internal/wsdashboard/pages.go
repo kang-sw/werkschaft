@@ -748,6 +748,19 @@ const filesSortGroupModule = "files-sort-group-classic.mjs"
 // classic messenger host fragment.
 const companionLauncherModule = "companion-launcher-classic.mjs"
 
+// recoveryBannerModule exposes the early non-intrusive recovery banner
+// (window.WsFrontendRecoveryBanner) synchronously after dashboard-frontend-capture.js.
+const recoveryBannerModule = "recovery-banner-classic.mjs"
+
+func safeInlineScriptFragment(raw string) string {
+	script := strings.TrimSpace(normalizeInlineScript(raw))
+	if script == "" || strings.Contains(script, "]]>") ||
+		strings.Contains(script, "<!--") || strings.Contains(strings.ToLower(script), "</script") {
+		return ""
+	}
+	return script
+}
+
 // readWithWordNav serves the optional classic frontend bundles from the
 // generated modules and treats a missing build as an empty script, as a
 // checkout without the frontend build ships no other generated module either.
@@ -756,7 +769,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != recoveryBannerModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -931,6 +944,10 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	for i, frag := range wbViewerFrags {
 		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
 	}
+	captureScript := get("dashboard-frontend-capture.js")
+	if bannerScript := safeInlineScriptFragment(optional(recoveryBannerModule)); bannerScript != "" {
+		captureScript += "\n;\n" + bannerScript
+	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
 		generation:     snap.Gen,
@@ -968,7 +985,7 @@ window.WsRecoveryDump = { run: function () {
 			TrackerCSS:              template.CSS(get("tracker.css") + "\n" + get("ext-chat-drawer.css")),
 			TrackerScript:           template.JS(trackerJoined),
 			MentionScript:           template.JS(mentionJoined),
-			CaptureScript:           template.JS(get("dashboard-frontend-capture.js")),
+			CaptureScript:           template.JS(captureScript),
 			ToastScript:             template.JS(get("toast.js")),
 			ConfirmScript:           template.JS(get("confirm.js")),
 			HoldConfirmScript:       template.JS(get("hold-confirm.js")),

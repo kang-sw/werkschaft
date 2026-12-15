@@ -8322,5 +8322,16 @@
   "js.conv.cluster.turns.other": "{0} 个折叠轮次",
   "js.rail.menu.star": "添加到收藏",
   "js.rail.menu.unstar": "取消收藏",
-  "js.rail.starred": "收藏"
+  "js.rail.starred": "收藏",
+  "js.recovery.banner.aria_label": "面板恢复",
+  "js.recovery.banner.dismiss": "关闭",
+  "js.recovery.banner.dump": "转储",
+  "js.recovery.banner.dump_busy": "正在准备诊断转储…",
+  "js.recovery.banner.dump_denied": "仅本地顶层窗口可执行诊断转储。",
+  "js.recovery.banner.dump_failed": "转储失败：{0}",
+  "js.recovery.banner.dump_saved": "已保存到下载文件夹",
+  "js.recovery.banner.dump_saved_path": "已保存：{0}",
+  "js.recovery.banner.dump_started": "已开始下载",
+  "js.recovery.banner.reload": "重新加载",
+  "js.recovery.banner.title": "显示错误中断了页面。"
 }

@@ -8322,5 +8322,16 @@
   "js.conv.cluster.turns.other": "折りたたみターン {0} 件",
   "js.rail.menu.star": "お気に入りに追加",
   "js.rail.menu.unstar": "お気に入りから削除",
-  "js.rail.starred": "お気に入り"
+  "js.rail.starred": "お気に入り",
+  "js.recovery.banner.aria_label": "ダッシュボードの回復",
+  "js.recovery.banner.dismiss": "閉じる",
+  "js.recovery.banner.dump": "ダンプ",
+  "js.recovery.banner.dump_busy": "診断ダンプを準備中…",
+  "js.recovery.banner.dump_denied": "診断ダンプはローカルの最上位ウィンドウでのみ利用できます。",
+  "js.recovery.banner.dump_failed": "ダンプ失敗: {0}",
+  "js.recovery.banner.dump_saved": "ダウンロードに保存しました",
+  "js.recovery.banner.dump_saved_path": "保存しました: {0}",
+  "js.recovery.banner.dump_started": "ダウンロードを開始しました",
+  "js.recovery.banner.reload": "再読み込み",
+  "js.recovery.banner.title": "表示エラーによりページが中断されました。"
 }

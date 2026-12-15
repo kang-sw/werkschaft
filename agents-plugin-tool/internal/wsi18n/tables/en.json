@@ -8322,5 +8322,16 @@
   "js.conv.cluster.turns.other": "{0} folded turns",
   "js.rail.menu.star": "Add to favorites",
   "js.rail.menu.unstar": "Remove from favorites",
-  "js.rail.starred": "Favorite"
+  "js.rail.starred": "Favorite",
+  "js.recovery.banner.aria_label": "Dashboard recovery",
+  "js.recovery.banner.dismiss": "Dismiss",
+  "js.recovery.banner.dump": "Dump",
+  "js.recovery.banner.dump_busy": "Preparing diagnostics dump…",
+  "js.recovery.banner.dump_denied": "Diagnostics dump is only available on a local top-level window.",
+  "js.recovery.banner.dump_failed": "Dump failed: {0}",
+  "js.recovery.banner.dump_saved": "Saved to Downloads",
+  "js.recovery.banner.dump_saved_path": "Saved: {0}",
+  "js.recovery.banner.dump_started": "Download started",
+  "js.recovery.banner.reload": "Reload",
+  "js.recovery.banner.title": "A display error interrupted the page."
 }
