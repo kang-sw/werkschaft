@@ -439,7 +439,8 @@ func (m *claudeMapper) initMCPEvents(init claudeInit, replayInit bool) []Event {
 	case initWSToolsMissing:
 		out = append(out, Event{MCPCheck: true, MCPRefresh: ReservedMCPServer, MCPToolsMissing: ReservedMCPServer})
 	case initWSToolsPresent:
-		out = append(out, Event{MCPInitToolsPresent: ReservedMCPServer})
+		// Clear missing before the connected report can restore server health.
+		out = append([]Event{{MCPInitToolsPresent: ReservedMCPServer}}, out...)
 	}
 	return out
 }

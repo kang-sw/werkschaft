@@ -436,7 +436,19 @@ func (c *conv) stopProcess(reason string) {
 // restore bundle with its input. The check runs here, after finishLine and
 // persistSeq, where the turn state is the loop's own.
 func (c *conv) letGo() {
+	// Removal publishes its obligation under this same lock before notifying
+	// the loop. Shutdown must consume it even if that notification is delayed.
+	c.mu.Lock()
 	c.quitting = true
+	deleted := c.deletionReleased.Load()
+	target := c.releasedCheckout
+	c.mu.Unlock()
+	if deleted {
+		c.closeDeletedWorktree(target)
+		// A successful close is already durable; an exhausted batch must stay
+		// fenced without retrying or flushing the still-open in-memory record.
+		return
+	}
 	// Held child mail stays in the mailbox for the next daemon.
 	c.stopMailDebounce()
 	c.drainCompaction()

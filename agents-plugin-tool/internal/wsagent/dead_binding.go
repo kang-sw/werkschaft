@@ -85,6 +85,14 @@ func (c *conv) closeDeadAfterRefusal(refusal *admissionRefusal) {
 // memory, so a failed write leaves it open, as before. A direct (legacy
 // daemon-child) process is left to finish its event stream normally.
 func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
+	return c.closeDeadBindingWithAttempts(refusal, 1)
+}
+
+func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAttempts int) error {
+	var releaseDiscard func()
+	if c.deletionReleased.Load() {
+		releaseDiscard = c.acquireWorktreeDiscard()
+	}
 	c.wmu.Lock()
 	rec := c.record()
 	now := c.r.opts.Now()
@@ -108,9 +116,20 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 		if directEvents == nil {
 			c.r.discardChildNativeSession(&rec, now)
 		}
-		if err := c.r.persistAgentRecord(c.dir, rec); err != nil {
-			c.wmu.Unlock()
-			return fmt.Errorf("close dead binding: %w", err)
+		if releaseDiscard != nil {
+			releaseDiscard()
+		}
+		// Retry only the prepared record write. Stamping the closure and
+		// discarding the native session must happen once.
+		for attempt := 1; ; attempt++ {
+			err := c.persistHolderlessClosure(rec)
+			if err == nil {
+				break
+			}
+			if attempt >= persistAttempts {
+				c.wmu.Unlock()
+				return fmt.Errorf("close dead binding: %w", err)
+			}
 		}
 	}
 	c.mu.Lock()
@@ -190,6 +209,15 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 		go c.drainClosedProcess(events)
 	}
 	return nil
+}
+
+func (c *conv) persistHolderlessClosure(rec Record) error {
+	if c.onPersistRecord != nil {
+		if err := c.onPersistRecord(rec); err != nil {
+			return err
+		}
+	}
+	return c.r.persistAgentRecord(c.dir, rec)
 }
 
 // stopDeadHolder ends a closed dead binding's held process: the stream's
