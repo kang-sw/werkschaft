@@ -644,10 +644,14 @@ type Runner struct {
 	// channel per node while an expiry cascade is closing its tree, fencing
 	// concurrent spawns against publishing live children under an expiring
 	// ancestor. All under mu.
-	parked    map[string]bool
-	parkStop  map[string]func()
-	unparking map[string]chan struct{}
-	expiring  map[string]chan struct{}
+	// parkedMailFlush retains a transient debounce bypass under mu until resident
+	// registration consumes it or dropParkedLocked discards the parked incarnation.
+	// It is never persisted and survives an in-flight unpark.
+	parkedMailFlush map[string]bool
+	parked          map[string]bool
+	parkStop        map[string]func()
+	unparking       map[string]chan struct{}
+	expiring        map[string]chan struct{}
 	// migrating tracks source reply-ids with an active Clone/Move execution in
 	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
 	migrating map[string]struct{}

@@ -460,6 +460,11 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		}
 	}
 	r.convs[rec.ReplyID] = c
+	if r.parkedMailFlush[rec.ReplyID] {
+		c.mailDebounce.flush.Store(true)
+		c.signalMail()
+		delete(r.parkedMailFlush, rec.ReplyID)
+	}
 	if migrationHold {
 		if r.migrating == nil {
 			r.migrating = make(map[string]struct{})

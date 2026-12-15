@@ -315,6 +315,7 @@ func (r *Runner) discardMigratedLead(id string) error {
 		r.escalations.forgetRoot(id)
 	}
 	r.removeClosedLocked(id)
+	delete(r.parkedMailFlush, id)
 	delete(r.parked, id)
 	delete(r.parkedSlotCursor, id)
 	parkStop := r.parkStop[id]

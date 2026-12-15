@@ -185,6 +185,7 @@ func (r *Runner) watchParked(rec Record, gen uint64) {
 
 // dropParkedLocked forgets id's parked state and stops its mail watch.
 func (r *Runner) dropParkedLocked(id string) {
+	delete(r.parkedMailFlush, id)
 	delete(r.parked, id)
 	delete(r.parkedSlotCursor, id)
 	r.liveOwners.CompareAndDelete(id, parkedOwnerSentinel)

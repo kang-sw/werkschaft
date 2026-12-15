@@ -430,3 +430,111 @@ func TestChildMailHeldCollectionDoesNotFlushUnrelatedDebounceOrWakeStdio(t *test
 		t.Fatalf("m2 holding = true after settle")
 	}
 }
+
+// reports.add requires an explicit delivery adapter for wrapped mailboxes.
+type parkedCompletionMail struct{ *parkedPeekingMail }
+
+func (m *parkedCompletionMail) deliverEnvelope(key, sender, text string, hold *CollectionMailHold) {
+	enqueueFakeMail(m.fakeMail, key, sender, text, hold)
+}
+
+// Parked watchers normally race posting against rehydration. Hold their stop
+// boundary explicitly so both sides of that race are independently reproducible.
+func TestChildMailParkedFlushSurvivesRegistration(t *testing.T) {
+	for _, midUnpark := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mid_unpark=%v", midUnpark), func(t *testing.T) {
+			mail := &parkedCompletionMail{newParkedPeekingMail()}
+			rt := &recordingTimer{}
+			h, _ := agentHarness(t, func(o *Options) {
+				o.Mail = mail
+				o.Timer = rt.start
+				o.ParkIdleChildren = true
+			})
+			parent, child := settledPair(t, h)
+			wstestutil.Wait(t, "parent parked", func() (bool, string) {
+				return h.runner.isParked(parent), "waiting for park"
+			})
+			key := h.keyOf(parent)
+			rec := h.record(child)
+			ref := ParentRef{Kind: ParentConversation, ReplyID: parent}
+			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			t.Cleanup(unblock)
+			if midUnpark {
+				h.runner.mu.Lock()
+				h.runner.parkStop[parent] = func() {
+					close(entered)
+					<-release
+				}
+				h.runner.mu.Unlock()
+				go func() { h.runner.unpark(parent); close(done) }()
+				wstestutil.WaitSignal(t, "unpark stopped before registration", entered)
+			}
+			if err := h.runner.postChildMail(rec, ref, "parked completion"); err != nil {
+				t.Fatal(err)
+			}
+			h.runner.mu.Lock()
+			pending := h.runner.parkedMailFlush[parent]
+			h.runner.mu.Unlock()
+			if !pending {
+				t.Fatal("parked completion lost its flush request")
+			}
+			if midUnpark {
+				unblock()
+				wstestutil.WaitSignal(t, "unpark complete", done)
+			} else {
+				h.runner.unpark(parent)
+			}
+			p := h.backend.waitProc(t, 2)
+			text := p.nextSent(t)
+			if strings.Count(text, "(child) parked completion") != 1 {
+				t.Fatalf("completion delivery = %q", text)
+			}
+			c := h.settledLoop(parent)
+			h.runner.mu.Lock()
+			pending = h.runner.parkedMailFlush[parent]
+			h.runner.mu.Unlock()
+			if pending || c.mailDebounce.flush.Load() || len(mail.waiting(key)) != 0 {
+				t.Fatal("completion flush was not consumed exactly once")
+			}
+			before, _, _ := rt.counts()
+			// Repark, then send ordinary child mail. It must arm the default
+			// debounce again, proving the bypass did not leak to a later park.
+			p.reply("settled again")
+			h.asleep(parent)
+			wstestutil.Wait(t, "parent parked again", func() (bool, string) {
+				return h.runner.isParked(parent), "waiting for second park"
+			})
+			mail.deliverFrom(key, child, "later explicit mail")
+			h.runner.unpark(parent)
+			wstestutil.Wait(t, "later child mail debounced", func() (bool, string) {
+				n, _, durations := rt.counts()
+				return n == before+1 && durations[n-1] == 30*time.Second, fmt.Sprintf("timers=%d", n)
+			})
+			h.settledLoop(parent)
+			if waiting := mail.waiting(key); !slices.Contains(waiting, "later explicit mail") {
+				t.Fatalf("later mail bypassed debounce: %q", waiting)
+			}
+		})
+	}
+}
+
+func TestChildMailDropParkedClearsFlush(t *testing.T) {
+	r := NewRunner(Options{})
+	t.Cleanup(r.Close)
+	r.mu.Lock()
+	r.parked = map[string]bool{"parent": true}
+	r.mu.Unlock()
+	r.flushParentChildMail("parent")
+	r.flushParentChildMail("external")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.parkedMailFlush["parent"] || len(r.parkedMailFlush) != 1 {
+		t.Fatalf("flush flags = %v", r.parkedMailFlush)
+	}
+	r.dropParkedLocked("parent")
+	if len(r.parkedMailFlush) != 0 {
+		t.Fatalf("stale flush flags = %v", r.parkedMailFlush)
+	}
+}
