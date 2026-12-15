@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const test = require('node:test');
+const test = require.main === module ? require('node:test') : () => {};
+const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const base = path.resolve(__dirname, '..');
 const asset = name => fs.readFileSync(path.join(base, 'assets', name), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -27,7 +28,12 @@ class El extends Target {
       toggle: (k, on) => { if (on === undefined) on = !this.classList.contains(k); this.classList[on ? 'add' : 'remove'](k); }
     };
   }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
+  setAttribute(k, v) {
+    this.attrs[k] = String(v);
+    if (k === 'class') this.className = String(v);
+    if (k === 'id') this.id = String(v);
+  }
+  getContext() { return { measureText: t => ({ width: String(t).length * 6 }) }; }
   getAttribute(k) { return this.attrs[k] ?? null; }
   hasAttribute(k) { return k in this.attrs; }
   removeAttribute(k) { delete this.attrs[k]; }
@@ -61,38 +67,112 @@ class El extends Target {
   focus() { this.doc.activeElement = this; }
   select() { this.selected = true; }
   getClientRects() { return this.hidden ? [] : [this.getBoundingClientRect()]; }
-  getBoundingClientRect() { return { left: 10, top: 200, right: 410, bottom: 240, width: 400, height: 40 }; }
+  getBoundingClientRect() {
+    if (this.id === 'tmvp') return { left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700 };
+    return { left: 10, top: 200, right: 410, bottom: 240, width: 400, height: 40 };
+  }
   get clientWidth() { return 1000; }
   get clientHeight() { return 800; }
   get offsetWidth() { return 200; }
   get offsetHeight() { return 80; }
 }
+// Advance a snapshot of the browser frame queue. New jobs belong to the
+// next frame, and cancelled callbacks never run, even within a snapshot.
+function installScheduler(c) {
+  const win = c.window, frames = new Map();
+  let next = 0, now = 0;
+  c.AbortController = AbortController;
+  c.pageHidden = () => !!c.doc.hidden;
+  win.performance = c.performance = { now: () => ++now };
+  win.requestAnimationFrame = c.requestAnimationFrame = f => { frames.set(++next, f); return next; };
+  win.cancelAnimationFrame = c.cancelAnimationFrame = id => frames.delete(id);
+  win.getComputedStyle = c.getComputedStyle;
+  const source = fs.readFileSync(path.join(base, '../wswhiteboard/assets/layout-phase.js'), 'utf8');
+  vm.runInContext(source, c, { filename: 'layout-phase.js' });
+  async function frame() {
+    const stamp = now += 16;
+    for (const [id, f] of [...frames]) if (frames.delete(id)) f(stamp);
+    await flush();
+  }
+  async function drain(done = () => !frames.size) {
+    await flush();
+    await waitUntil('Ticket Map frame boundary', () => {
+      if (done()) return true;
+      assert.ok(frames.size, 'scheduler went idle before the expected state');
+      return false;
+    }, { sleep: frame });
+  }
+  return { frames, drain };
+}
+
 function world() {
-  const doc = new Target(), win = new Target(), frames = new Map(); let next = 0;
+  const doc = new Target(), win = new Target();
+  doc.createElementNS = (ns, tag) => doc.createElement(tag);
   doc.documentElement = new El('html', doc); doc.body = new El('body', doc); doc.documentElement.appendChild(doc.body);
   doc.activeElement = doc.body; doc.createElement = tag => new El(tag, doc); doc.createTextNode = text => { const e = new El('text', doc); e.textContent = text; return e; };
   doc.getElementById = id => doc.documentElement.querySelector('#' + id);
   doc.querySelectorAll = s => doc.documentElement.querySelectorAll(s); doc.querySelector = s => doc.documentElement.querySelector(s);
   const c = vm.createContext({ window: win, document: doc, doc, root: doc.documentElement, rid: 'old', location: { search: '' },
     onSessionReset: undefined, setTimeout, clearTimeout, Promise, console, Blob, Event: class { constructor(type) { this.type = type; } },
-    requestAnimationFrame: f => { frames.set(++next, f); return next; }, cancelAnimationFrame: id => frames.delete(id),
+    getComputedStyle: () => ({ fontFamily: 'sans-serif', getPropertyValue: () => '' }),
     wsT: k => k, wsTn: k => k, load: () => null, save() {}, luIcon: () => doc.createElement('i'), q: s => doc.querySelectorAll(s), lmenu: null,
     navigator: {}, live: false, cardBoard: null, drawer: null, drOpen: false, modelHistoryOpen: false, gw: null, rp: null, rgit: null, rdel: null, rsleep: null
   });
   win.innerWidth = 1000; win.innerHeight = 800;
   vm.runInContext(asset('dashboard-session-scope.js'), c);
-  return { c, doc, win, frames, reset() { vm.runInContext('sessionRun(sessionResetHooks)', c); }, boot() { vm.runInContext('sessionRun(sessionBootHooks)', c); },
+  return { c, doc, win, ...installScheduler(c), reset() { vm.runInContext('sessionRun(sessionResetHooks)', c); }, boot() { vm.runInContext('sessionRun(sessionBootHooks)', c); },
     run(name) { vm.runInContext(asset(name), c); }, el(tag = 'div', id) { const e = doc.createElement(tag); e.id = id; doc.body.appendChild(e); return e; } };
 }
 function click(el) { el.dispatchEvent({ type: 'click', stopPropagation() {}, preventDefault() {} }); }
 
+// Shared by the graph and state suites. Count actual production calls
+// without replacing either iterator or introducing a second scheduler.
+function mapWorld() {
+  const w = world(), { c, win, doc } = w;
+  const gallery = w.el(), dock = w.el('div', 'tmdock'), requests = [];
+  const counts = { derive: 0, layout: 0 };
+  let galleryChanged, intersect;
+  win.WsCards = {
+    gallery: () => gallery, activeSys: () => 'ticketmap',
+    onGalleryChange(fn) { galleryChanged = fn; },
+    showSys(name) { assert.equal(name, 'ticketmap'); galleryChanged(); },
+  };
+  win.IntersectionObserver = class {
+    constructor(fn) { intersect = fn; }
+    observe(el) { assert.equal(el, dock); }
+    disconnect() { intersect = null; }
+  };
+  doc.documentElement.setAttribute('data-test-hooks', '');
+  c.load = key => key === 'ws.ticketmap.view' ? 'C' : null;
+  c.fetch = (url, { signal }) => {
+    const req = deferred();
+    requests.push({ url, signal, reply: payload => req.resolve({ ok: true, json: async () => payload }) });
+    return req.promise;
+  };
+  c.countDerive = () => counts.derive++;
+  const source = asset('dashboard-ticketmap.js').replace(/function tmDerive\([^)]*\)\s*\{/, '$& countDerive();');
+  vm.runInContext(source, c, { filename: 'dashboard-ticketmap.js' });
+  for (const view of ['viewb', 'geom', 'date', 'graph']) w.run('dashboard-ticketmap-' + view + '.js');
+  const tm = c.ticketMap, layout = tm.geom.layoutSteps;
+  tm.geom.layoutSteps = (...args) => { counts.layout++; return layout(...args); };
+  const byId = id => doc.getElementById(id);
+  return { ...w, tm, dock, gallery, requests, counts, byId, click, intersect: () => intersect(),
+    visibility(hidden) { doc.hidden = hidden; doc.dispatchEvent({ type: 'visibilitychange' }); },
+    galleryChanged: () => galleryChanged() };
+}
+
+module.exports = { installScheduler, mapWorld };
+
 // Reuse the voice suite's DOM fixture only, before its test registrations.
-const voiceFixture = { module: { exports: {} }, require, __dirname: base, Blob, TextDecoder, TextEncoder, AbortController,
-  ArrayBuffer, DataView, Float32Array, Uint8Array, console, setTimeout, clearTimeout, setImmediate };
-vm.runInNewContext(fs.readFileSync(path.join(base, 'frontend-voice-shared-inputs.test.js'), 'utf8').split('// ---- WsInput integration')[0]
-  .replace('window: win, document: doc, navigator:', 'onSessionReset: fn => { win.resetHook = fn; }, window: win, document: doc, navigator:')
-  + '\nmodule.exports = { makeEnv };', voiceFixture);
-const makeVoice = voiceFixture.module.exports.makeEnv;
+let makeVoice;
+if (require.main === module) {
+  const voiceFixture = { module: { exports: {} }, require, __dirname: base, Blob, TextDecoder, TextEncoder, AbortController,
+    ArrayBuffer, DataView, Float32Array, Uint8Array, console, setTimeout, clearTimeout, setImmediate };
+  vm.runInNewContext(fs.readFileSync(path.join(base, 'frontend-voice-shared-inputs.test.js'), 'utf8').split('// ---- WsInput integration')[0]
+    .replace('window: win, document: doc, navigator:', 'onSessionReset: fn => { win.resetHook = fn; }, window: win, document: doc, navigator:')
+    + '\nmodule.exports = { makeEnv };', voiceFixture);
+  makeVoice = voiceFixture.module.exports.makeEnv;
+}
 
 test('voice reset cancels recording, transcription and refinement without replacing backend or attachments', async () => {
   for (const phase of ['recording', 'transcribing', 'refining']) {
@@ -153,8 +233,8 @@ test('ticket map reset closes full/modal views, invalidates graph fetch and rebi
   w.run('dashboard-ticketmap.js');
   let mounts = 0, renders = 0;
   w.c.ticketMap.viewB = { mount() { mounts++; }, render() { renders++; }, hide() {}, show() {} };
-  await flush();
-  const tm = w.c.ticketMap; tm.expand(); tm.S.sel = 3; tm.S.hist = [3]; tm.S.q = 'old'; tm.S.collapsed.add(4);
+  await w.drain();
+  const tm = w.c.ticketMap; tm.expand(); await w.drain(); tm.S.sel = 3; tm.S.hist = [3]; tm.S.q = 'old'; tm.S.collapsed.add(4);
   const oldBack = w.doc.getElementById('tmback'); assert.ok(oldBack && !oldBack.hidden);
   const oldRoot = oldBack.querySelector('.d-tm-root');
   oldBack.querySelector('.d-tm-full').hidden = false;
@@ -163,12 +243,12 @@ test('ticket map reset closes full/modal views, invalidates graph fetch and rebi
   assert.equal(tm.data(), null); assert.equal(tm.S.sel, null); assert.equal(tm.S.q, ''); assert.equal(tm.S.collapsed.size, 0);
   assert.equal(w.win.count('keydown'), keyCount - 2); assert.equal(w.doc.count('focusin'), 0);
   assert.equal(dock.count('pointerdown'), 0); assert.ok(renders > 0);
-  dock.remove(); dock = w.el('div', 'tmdock'); w.c.rid = 'new'; w.boot();
+  dock.remove(); dock = w.el('div', 'tmdock'); w.c.rid = 'new'; w.boot(); await w.drain();
   assert.equal(requests.length, 2); assert.equal(dock.firstChild, oldRoot); assert.equal(mounts, 1); assert.equal(changes, 1);
-  w.boot(); assert.equal(dock.count('pointerdown'), 1); assert.equal(w.win.count('keydown'), 1);
-  requests[0].resolve({ ok: true, json: async () => ({ nodes: [{ stem: 'stale' }] }) }); await flush();
+  w.boot(); await w.drain(); assert.equal(dock.count('pointerdown'), 1); assert.equal(w.win.count('keydown'), 1);
+  requests[0].resolve({ ok: true, json: async () => ({ nodes: [{ stem: 'stale' }] }) }); await w.drain();
   assert.equal(tm.data(), null); assert.equal(w.doc.getElementById('tmstate').hidden, false);
-  requests[1].resolve({ ok: true, json: async () => ({ nodes: [] }) }); await flush();
+  requests[1].resolve({ ok: true, json: async () => ({ nodes: [] }) }); await w.drain();
   assert.equal(w.doc.getElementById('tmstate').className, 'd-tm-state d-tm-state-empty');
   w.reset(); w.reset();
 });
@@ -202,11 +282,11 @@ test('ticket map reset empties the real View B retained matrix even when detache
   w.el('div', 'tmdock'); w.el('textarea', 'ctext');
   w.win.WsComposer = { addTicketMention() { throw new Error('stale mention'); } };
   w.c.fetch = () => req.promise;
-  w.run('dashboard-ticketmap.js'); w.run('dashboard-ticketmap-viewb.js'); await flush();
+  w.run('dashboard-ticketmap.js'); w.run('dashboard-ticketmap-viewb.js'); await w.drain();
   req.resolve({ ok: true, json: async () => ({
     nodes: [{ stem: 'old', title: 'Old ticket', status: 'todo', cluster: 0, cat: 'feat', path: 'old.md' }],
     clusters: [{ id: 0, label: 'Old project' }], edges: [], sim: [], meta: {}, clusterKeywords: {}
-  }) }); await flush();
+  }) }); await w.drain();
   const matrix = w.doc.querySelector('.d-tm-mx'); assert.ok(matrix && matrix.children.length);
   assert.ok(matrix.querySelector('.d-tm-mention'));
   matrix.remove(); // View B detaches this same shell when entering focus.

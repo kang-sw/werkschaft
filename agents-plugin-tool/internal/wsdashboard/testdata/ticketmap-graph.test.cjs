@@ -6,6 +6,7 @@
 // candidate offsets, the convex hull and point-in-polygon test on
 // degenerate input, the tooltip clamp, the Ego Ring geometry, the label
 // planner, the similarity-edge pick and the pointer hit resolver.
+// Mounted VM cases also exercise scheduled publication and cancellation.
 // Run: node --test internal/wsdashboard/testdata/ticketmap-*.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -310,6 +311,115 @@ test('the hit resolver lets a star under a soup word win', () => {
   assert.equal(geo.resolveHit(label, [label, node]), label);
   assert.equal(geo.resolveHit(edge, [edge, node]), edge);
   assert.equal(geo.resolveHit(bg, []), bg);
+});
+
+// Drive the real host, including its read/write queue and asynchronous fetch.
+const { mapWorld } = require('./session-swap-voice-ticketmap-overlays.test.cjs');
+
+function constellation(stems) {
+  return {
+    clusters: [{ id: 0, label: 'One' }, { id: 1, label: 'Two' }],
+    nodes: stems.map((stem, i) => ({
+      stem, title: stem, status: stem === 'hidden' ? 'idea' : 'todo', cluster: i % 2, cat: 'feat'
+    })),
+    edges: [], sim: [], meta: {}, clusterKeywords: {}
+  };
+}
+
+async function expectPublication(w) {
+  const { byId, tm } = w, probe = w.win.__tmapc;
+  const cam = plain(tm.S.cam);
+  assert.equal(byId('tmrefresh').disabled, true);
+  await w.drain(() => {
+    if (!byId('tmrefresh').disabled) return true;
+    assert.equal(byId('tmworld'), null);
+    assert.equal(byId('tmlbl'), null);
+    assert.equal(probe.pos().length, 0);
+    assert.equal(probe.base().length, 0);
+    assert.equal(probe.stats().W, 0);
+    assert.deepEqual(plain(tm.S.cam), cam);
+    assert.equal(tm.insp().firstChild, undefined);
+    return false;
+  });
+  const n = tm.data().nodes.length;
+  assert.equal(probe.pos().length, n);
+  assert.equal(probe.base().length, n);
+  assert.ok(probe.stats().W > 0);
+  assert.match(byId('tmworld').getAttribute('transform'), /^matrix\(/);
+  assert.equal(byId('tmworld').querySelectorAll('.d-tm-cnd').length, n);
+  assert.equal(byId('tmlbl').querySelectorAll('.d-tm-lb').length, n);
+  await w.drain();
+}
+
+test('pending search, focus, show, filter and fit use the completed layout before Refresh re-enables', async () => {
+  const w = mapWorld(), { tm, requests, byId, click } = w;
+  await w.drain();
+  const q = byId('tmq');
+  q.value = 'target';
+  q.dispatchEvent({ type: 'input' });
+  w.win.dispatchEvent({ type: 'keydown', key: 'Enter', target: q, preventDefault() {}, stopPropagation() {} });
+  assert.equal(tm.S.sel, null);
+  requests[0].reply(constellation(['other', 'target', 'hidden']));
+  await w.drain(() => w.counts.layout === 1);
+  assert.equal(tm.S.sel, 1, 'pending search selects by the new data');
+  assert.equal(tm.data().settled, undefined, 'force iteration has yielded');
+  tm.graph.show();
+  await expectPublication(w);
+  assert.equal(w.counts.layout, 1, 'show joined the pending layout');
+  const probe = w.win.__tmapc, [x, y] = probe.pos()[1], { W, H } = probe.stats();
+  assert.equal(tm.S.cam.x, W / 2 - x * tm.S.cam.k);
+  assert.equal(tm.S.cam.y, H / 2 - y * tm.S.cam.k);
+  assert.equal(tm.insp().querySelector('.d-tm-stem').textContent, 'target');
+
+  click(byId('tmrefresh'));
+  assert.equal(byId('tmrefresh').disabled, true);
+  requests[1].reply(constellation(['target', 'hidden', 'other', 'new']));
+  await w.drain(() => w.counts.layout === 2);
+  assert.equal(tm.S.sel, 0, 'Refresh follows the stem to its new index');
+  const previous = plain(tm.S.cam);
+  tm.select(3);
+  click(w.doc.querySelector('[data-st="idea"]'));
+  click(byId('tmzfit'));
+  assert.deepEqual(plain(tm.S.cam), previous);
+  await expectPublication(w);
+  const stars = byId('tmworld').querySelectorAll('.d-tm-cnd');
+  assert.deepEqual(stars.map(e => e.classList.contains('d-tm-fx')), [false, true, false, false]);
+  assert.deepEqual(stars.map(e => e.classList.contains('d-tm-sel')), [false, false, false, true]);
+  assert.equal(tm.insp().querySelector('.d-tm-stem').textContent, 'new');
+  const bounds = geo.bounds(probe.base().map(([x, y]) => ({ x, y })), i => i !== 1);
+  assert.deepEqual(plain(tm.S.cam), plain(geo.fitCam(bounds, W, H, 64, 54, 1.6)), 'explicit fit wins over centering');
+});
+
+test('reset cancels a partial layout and an obsolete continuation cannot publish into the next session', async () => {
+  const w = mapWorld(), { c, tm, requests } = w;
+  const write = c.wsWritePhase;
+  let queued;
+  c.wsWritePhase = (fn, job) => {
+    if (job?.key === 'layout') queued = fn;
+    return write(fn, job);
+  };
+  await w.drain();
+  requests[0].reply(constellation(['obsolete', 'old']));
+  await w.drain(() => w.counts.layout === 1);
+  const stale = queued;
+  assert.equal(typeof stale, 'function');
+  tm.select(1);
+  w.reset();
+  assert.equal(w.frames.size, 0);
+  assert.equal(w.win.wsLayoutScheduler.residency().keys, 0);
+  assert.equal(tm.data(), null);
+  c.rid = 'new';
+  w.boot();
+  await w.drain();
+  requests[1].reply(constellation(['fresh', 'current', 'replacement']));
+  await w.drain(() => w.counts.layout === 2);
+  // Simulate delivery after cancellation with a new map already active.
+  // A stale slice must not resume its generator or replace the new slice.
+  write(stale);
+  await expectPublication(w);
+  assert.equal(tm.S.sel, null);
+  assert.equal(tm.data().nodes[0].stem, 'fresh');
+  assert.ok(w.win.__tmapc.pos().every(p => p.every(Number.isFinite)));
 });
 
 // --- date filter (assets/dashboard-ticketmap-date.js) --------------------------

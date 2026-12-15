@@ -1,9 +1,10 @@
 'use strict';
 
-// The ticket map's pure state logic (assets/dashboard-ticketmap.js, the
+// Ticket Map pure state logic (assets/dashboard-ticketmap.js, the
 // block between "tm:pure-begin" and "tm:pure-end"), run under vm with no DOM:
 // prefs parsing, the stored view, the derived relation map and its bucket
 // precedence, search matching, focus history, and the Esc layering.
+// Mounted VM cases below cover activation, refresh and session disposal.
 // Run: node --test internal/wsdashboard/testdata/ticketmap-*.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -243,4 +244,112 @@ test('the preview renderer escapes everything first', () => {
   assert.equal(md('# H1 stays text\n\n'), '<p># H1 stays text</p>');
   assert.equal(md('```\nopen fence'), '<pre>open fence</pre>');
   assert.equal(md(null), '');
+});
+
+// Exercise the mounted host as well as the pure state helpers above.
+const { mapWorld } = require('./session-swap-voice-ticketmap-overlays.test.cjs');
+
+test('default Ticket Map dock activates without a click only when the page and gallery are visible', async () => {
+  const w = mapWorld();
+  w.doc.hidden = true;
+  await w.drain();
+  assert.equal(w.requests.length, 0);
+  w.gallery.hidden = true;
+  w.visibility(false);
+  await w.drain();
+  assert.equal(w.requests.length, 0);
+  assert.equal(w.dock.firstChild, undefined);
+
+  w.gallery.hidden = false;
+  w.galleryChanged();
+  await w.drain();
+  assert.equal(w.requests.length, 1);
+  assert.equal(w.requests[0].url, '/s/old/tickets/graph');
+  assert.ok(w.dock.firstChild.classList.contains('d-tm-root'));
+  assert.equal(w.tm.S.view, 'C');
+  w.visibility(true);
+  assert.equal(w.requests[0].signal.aborted, true);
+  w.visibility(false);
+  await w.drain();
+  assert.equal(w.requests.length, 2);
+  w.requests[0].reply(payload());
+  await w.drain();
+  assert.equal(w.tm.data(), null);
+  assert.deepEqual(w.counts, { derive: 0, layout: 0 });
+  assert.equal(w.byId('tmrefresh').disabled, true);
+  w.requests[1].reply(payload());
+  await w.drain();
+  assert.deepEqual(w.counts, { derive: 1, layout: 1 });
+  assert.equal(w.byId('tmrefresh').disabled, false);
+});
+
+test('Ctrl+B waits for a selected offscreen dock to slide into view and then focuses it', async () => {
+  const w = mapWorld();
+  const visible = w.dock.getBoundingClientRect();
+  w.dock.getBoundingClientRect = () => ({ ...visible, top: 1890, bottom: 1930 });
+  await w.drain();
+  assert.equal(w.requests.length, 0);
+  w.tm.open();
+  await w.drain();
+  assert.equal(w.tm.isOpen(), false, 'a gallery transition must not open a modal');
+  assert.equal(w.requests.length, 0);
+  assert.notEqual(w.doc.activeElement, w.dock);
+  w.dock.getBoundingClientRect = () => visible;
+  w.intersect();
+  await w.drain();
+  assert.equal(w.requests.length, 1);
+  assert.equal(w.tm.isOpen(), false);
+  assert.equal(w.tm.isDocked(), true);
+  assert.equal(w.doc.activeElement, w.dock);
+  w.reset();
+});
+
+test('one derive and layout per current hash, replaced on content change and released on reset', async () => {
+  const w = mapWorld(), { tm, requests, counts, byId } = w;
+  await w.drain();
+  requests[0].reply(payload());
+  await w.drain();
+  const graph = tm.data(), baseline = graph.settled;
+  assert.equal(baseline.length, graph.nodes.length);
+  assert.deepEqual(counts, { derive: 1, layout: 1 });
+  tm.setView('B');
+  await w.drain();
+  tm.setView('C');
+  await w.drain();
+  w.click(byId('tmrefresh'));
+  requests[1].reply(payload()); // New objects, identical content.
+  await w.drain();
+  assert.equal(tm.data(), graph);
+  assert.equal(tm.data().settled, baseline);
+  assert.equal(byId('tmrefresh').disabled, false);
+  assert.deepEqual(counts, { derive: 1, layout: 1 });
+
+  const changed = payload();
+  changed.nodes[0].preview = 'Only the preview changed';
+  w.click(byId('tmrefresh'));
+  requests[2].reply(changed);
+  await w.drain();
+  assert.notEqual(tm.data().hash, graph.hash);
+  assert.notEqual(tm.data().settled, baseline);
+  assert.equal(tm.data().nodes[0].preview, changed.nodes[0].preview);
+  assert.deepEqual(counts, { derive: 2, layout: 2 });
+  w.click(byId('tmrefresh'));
+  requests[3].reply(payload());
+  await w.drain();
+  assert.notEqual(tm.data(), graph, 'returning to the original hash misses the one-entry cache');
+  assert.deepEqual(counts, { derive: 3, layout: 3 });
+
+  const probe = w.win.__tmapc, world = byId('tmworld');
+  w.reset();
+  assert.equal(tm.data(), null);
+  assert.equal(world.parentNode, null);
+  assert.equal(probe.pos().length, 0);
+  assert.equal(probe.base().length, 0);
+  assert.equal(probe.stats().W, 0);
+  assert.equal(w.frames.size, 0);
+  w.boot();
+  await w.drain();
+  requests[4].reply(payload());
+  await w.drain();
+  assert.deepEqual(counts, { derive: 4, layout: 4 });
 });
