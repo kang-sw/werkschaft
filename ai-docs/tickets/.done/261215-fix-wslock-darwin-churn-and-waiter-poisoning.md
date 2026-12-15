@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: de91863e1e14901e
 sage-review-completeness-reviewed: de91863e1e14901e
+completed: 2026-12-15
 ---
 
 # Fix wslock Darwin Process Table Churn Parity and Queued Waiter Poisoning
