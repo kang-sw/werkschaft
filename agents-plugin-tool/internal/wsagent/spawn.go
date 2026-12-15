@@ -451,6 +451,16 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		if !send || mail.target != *rec.Parent {
 			member.noReport()
 		}
+		if mail.admitted {
+			// An admission retry no longer knows whether quota routing skipped
+			// the collecting parent. Its hold marks direct deliveries as mailed;
+			// discharge only an unmailed member after the checkpoint succeeds.
+			member.change(func() {
+				if !member.mailed {
+					member.skipped = true
+				}
+			})
+		}
 		if send && !mail.admitted {
 			mail.afterCommit(c.r, rec, res, member)
 		}

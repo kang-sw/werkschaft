@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,8 +12,126 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func TestCollectionQuotaAdmissionCheckpointRetryReleasesHeldSibling(t *testing.T) {
+	paths := wsmailbox.Paths{Config: wsconfig.Options{ConfigHome: t.TempDir()}, State: wsstate.Options{CacheHome: t.TempDir()}}
+	persistent, err := wsmailbox.OpenPersistent(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := persistent.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	store := paths.Store()
+	env := newHopTestEnv(t, false, nil)
+	h := env.h
+	h.runner.Close()
+	h.config.ChildMailStore = func() wsmailbox.Store { return store }
+	h.config.heartbeat = time.Hour // Retry only at explicit heartbeat barriers.
+	reg := h.config.Backends[BackendClaude]
+	reg.Backend = h.backend
+	reg.ProcessKind = ProcessExternal
+	h.config.Backends[BackendClaude] = reg
+	h.start()
+	parent, pp, _ := env.spawnDirectWorker(t, leadParent, BackendClaude, "parent", "medium")
+	before := h.backend.startCount()
+	out, err := h.runner.AgentSpawnBatch(h.holderOf(parent.ID), AgentBatchRequest{
+		Collect: true, Agents: []AgentBatchItem{collectionItem("sibling"), collectionItem("routed")},
+	}, nil)
+	if err != nil || out.Collection == nil {
+		t.Fatalf("batch = %+v, %v", out, err)
+	}
+	sibling, routed := out.Collection.Members[0], out.Collection.Members[1]
+	for i := 0; i < 2; i++ {
+		h.backend.waitProc(t, before+i).nextSent(t)
+	}
+	sc := h.settledLoop(sibling)
+	sc.do(func() {
+		sc.setStatus(func() { sc.turn = false })
+		sc.reply = "held sibling"
+		if !sc.settleOrRetry(TurnDone, "", sc.sendCount()) {
+			t.Error("sibling settlement failed")
+		}
+	})
+	claim := func(recipient string) []wsmailbox.Envelope {
+		t.Helper()
+		var mails []wsmailbox.Envelope
+		if err := store.Update("collection-claim", func(tx *wsmailbox.Tx) error {
+			var err error
+			mails, err = tx.ClaimQueue("", recipient, true)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return mails
+	}
+	if mails := claim(parent.ID); len(mails) != 0 {
+		t.Fatalf("premature sibling claim: %+v", mails)
+	}
+	resetsAt := env.currentNow().Add(10 * time.Minute).UnixMilli()
+	env.failWithUsageLimit(pp, "parent quota", resetsAt)
+	wstestutil.Wait(t, "parent exhaustion settled", func() (bool, string) {
+		rec := h.runner.conv(parent.ID).record()
+		return rec.LastTurn != nil && !rec.TurnOpen, "waiting for parent exhaustion checkpoint"
+	})
+	c := h.settledLoop(routed)
+	rec := c.record()
+	if rec.DurableTurn != nil {
+		t.Fatal("expected non-durable child")
+	}
+	key := h.runner.childSettlementKey(rec, rec.TurnMark)
+	restore := rejectChildCheckpoint(c)
+	c.do(func() {
+		c.handle(Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "member quota", ResetsAt: resetsAt}})
+		c.reply = "routed result"
+		c.handle(Event{TurnEnd: true, TurnError: "usage limit"})
+		if c.pendingSettlement == nil {
+			t.Error("expected checkpoint retry")
+		}
+		if !errors.Is(c.retryTurnSettlement(TurnFailed, "usage limit", rec.TurnMark), errChildCheckpoint) {
+			t.Error("expected refused checkpoint")
+		}
+	})
+	requireAdmission(t, store, key, true)
+	if mails := claim(parent.ID); len(mails) != 0 {
+		t.Fatalf("released before checkpoint: %+v", mails)
+	}
+	if h.runner.CollectionRestoreState(parent.ID) == "" {
+		t.Fatal("collection released before checkpoint")
+	}
+	restore()
+	c.do(c.heartbeat)
+	requireChildStamp(t, c.record(), rec.TurnMark, TurnFailed)
+	h.runner.collectionMu.Lock()
+	groups, members := len(h.runner.collections), len(h.runner.collectionMembers)
+	h.runner.collectionMu.Unlock()
+	if groups != 0 || members != 0 {
+		t.Fatalf("retained collection indexes: groups=%d members=%d", groups, members)
+	}
+	mails := claim(leadParent.ReplyID)
+	var routedCount int
+	for _, mail := range mails {
+		if mail.ReplyTo == wsmailbox.ReplyIDPrefix+routed {
+			routedCount++
+		}
+	}
+	if routedCount != 1 {
+		t.Fatalf("ancestor routed deliveries=%d: %+v", routedCount, mails)
+	}
+	mails = claim(parent.ID)
+	if len(mails) != 1 || mails[0].ReplyTo != wsmailbox.ReplyIDPrefix+sibling {
+		t.Fatalf("sibling not claimable: %+v", mails)
+	}
+	c.do(c.heartbeat)
+	if mails := claim(leadParent.ReplyID); len(mails) != 0 {
+		t.Fatalf("duplicate ancestor delivery: %+v", mails)
+	}
+}
 
 func TestCollectionQuotaReportRoutesPastExhaustedParent(t *testing.T) {
 	env := newHopTestEnv(t, false, nil)
