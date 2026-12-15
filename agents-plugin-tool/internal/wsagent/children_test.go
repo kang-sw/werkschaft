@@ -665,6 +665,53 @@ func TestReportToAClosedParentStays(t *testing.T) {
 	}
 }
 
+func requireDeadGrandchildNotice(t *testing.T, h *harness, got *reports, parent, child, reason string, p *fakeProc) {
+	t.Helper()
+	if rec := h.record(child); rec.ClosedAt == "" || rec.TurnOpen || rec.DeadBindingClosure == nil {
+		t.Fatalf("grandchild closure = %+v", rec)
+	}
+	notices := got.forRecipient(parent)
+	if len(notices) != 1 {
+		t.Fatalf("expected one notice to worker %s, got %+v", parent, notices)
+	}
+	env := notices[0].env
+	if env.Label != wsmailbox.SystemLabel || env.From != "" || env.ReplyTo != "" || notices[0].hold != nil ||
+		strings.ContainsAny(env.Content, "\r\n") || !strings.Contains(env.Content, AgentAddress(child)) ||
+		!strings.Contains(env.Content, "exited before normal settlement") || !strings.Contains(env.Content, reason) {
+		t.Fatalf("grandchild exit notice = %+v", notices[0])
+	}
+	if turn := p.nextSent(t); strings.Count(turn, env.Content) != 1 {
+		t.Fatalf("worker wake = %q, want one copy of %q", turn, env.Content)
+	}
+	p.reply("handled exit")
+	eventually(t, "worker settled after handling the notice", func() bool {
+		return len(got.lead()) == 1 && h.state(parent).Status == StatusIdle
+	})
+	requireNoProcSend(t, h, parent, p, "duplicate wake after settlement")
+}
+
+func TestDeadBindingRefusalAbnormalExit(t *testing.T) {
+	h, got := childHarness(t)
+	w, wp, _, gc, _ := workerWithChild(t, h)
+	wp.reply("waiting")
+	eventually(t, "worker waiting for grandchild", func() bool {
+		st := h.state(w.ID)
+		return st.Status == StatusIdle && st.Holding
+	})
+	c := h.runner.conv(gc.ID)
+	if !c.do(func() {
+		refusal := &admissionRefusal{reason: "permanent\nbinding refusal"}
+		c.closeDeadAfterRefusal(refusal)
+		c.closeDeadAfterRefusal(refusal)
+	}) {
+		t.Fatal("grandchild loop ended before refusal")
+	}
+	if _, err := h.runner.CloseConversation(gc.ID); err != errClosed {
+		t.Fatalf("normal close after refusal = %v, want already closed", err)
+	}
+	requireDeadGrandchildNotice(t, h, got, w.ID, gc.ID, "permanent binding refusal", wp)
+}
+
 func TestHeldReportIsReleasedWhenTheChildCloses(t *testing.T) {
 	h, got := childHarness(t)
 	w, wp, _, gc, _ := workerWithChild(t, h)

@@ -129,6 +129,120 @@ func noTurnSent(t *testing.T, p *fakeProc, what string) {
 	}
 }
 
+// Only the grandchild uses the linked checkout. Let its worker settle into
+// holding first so a notice must wake a real, otherwise idle parent.
+func grandchildInCheckout(t *testing.T, h *harness, wt string, settled bool) (string, *fakeProc, string) {
+	t.Helper()
+	parent, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "worker", Tier: "medium", Authority: "workdir-write"})
+	child, cp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "grandchild", Tier: "small", Authority: "read-only", Worktree: wt})
+	p.reply("waiting")
+	eventually(t, "worker holding for grandchild", func() bool {
+		st := h.state(parent)
+		return st.Status == StatusIdle && st.Holding
+	})
+	if settled {
+		cp.reply("normal result")
+		if turn := p.nextSent(t); !strings.Contains(turn, "normal result") {
+			t.Fatalf("worker turn = %q", turn)
+		}
+		p.reply("finished")
+		eventually(t, "worker and grandchild settled", func() bool {
+			st := h.state(parent)
+			return st.Status == StatusIdle && !st.Holding && h.state(child).Status == StatusIdle
+		})
+	}
+	return parent, p, child
+}
+
+func TestForcedCheckoutReleasedChildNotice(t *testing.T) {
+	for _, settled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settled=%t", settled), func(t *testing.T) {
+			h, clk, wt, _, got := releaseHarnessWithReports(t)
+			parent, p, child := grandchildInCheckout(t, h, wt, settled)
+			released := h.runner.CheckoutReleased(wt, releaseAfterBindings(t, clk, wt), true)
+			if len(released) != 1 || released[0].Address != AgentAddress(child) ||
+				released[0].State != AgentClosed || released[0].Cancelled != !settled || released[0].Error != "" {
+				t.Fatalf("forced checkout release = %+v", released)
+			}
+			if settled {
+				requireNoProcSend(t, h, parent, p, "release of settled child")
+				if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].env.Content != "normal result" {
+					t.Fatalf("settled grandchild mail = %+v", mails)
+				}
+				return
+			}
+			requireDeadGrandchildNotice(t, h, got, parent, child, "was released", p)
+		})
+	}
+}
+
+func TestStartupDeadGrandchildNotice(t *testing.T) {
+	for _, settled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settled=%t", settled), func(t *testing.T) {
+			h, clk, wt, _, got := releaseHarnessWithReports(t)
+			parent, _, child := grandchildInCheckout(t, h, wt, settled)
+			h.runner.Close()
+			if rec := h.record(child); rec.ClosedAt != "" || rec.TurnOpen != !settled {
+				t.Fatalf("grandchild before restart = %+v", rec)
+			}
+			if err := os.RemoveAll(wt); err != nil {
+				t.Fatal(err)
+			}
+			if !settled {
+				// Without its pending descendant the worker would expire at startup.
+				clk.advance(h.runner.childWaitingExpiry() + time.Hour)
+			}
+			h.config.ParkIdleChildren = true
+			starts := h.backend.startCount()
+			h.start()
+			if !h.runner.OwnsLive(parent) || h.state(child).Status != StatusClosed {
+				t.Fatalf("expected open worker and closed grandchild after restart")
+			}
+			if settled {
+				if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].env.Content != "normal result" || h.backend.startCount() != starts {
+					t.Fatalf("settled grandchild mail = %+v, starts = %d", mails, h.backend.startCount())
+				}
+				return
+			}
+			requireDeadGrandchildNotice(t, h, got, parent, child, "no longer exists", h.backend.waitProc(t, starts))
+			h.runner.Close()
+			h.start()
+			if mails := got.forRecipient(parent); len(mails) != 1 || h.backend.startCount() != starts+1 {
+				t.Fatalf("after second restart mail = %+v, starts = %d", mails, h.backend.startCount())
+			}
+		})
+	}
+}
+
+func TestStartupDeadGrandchildNoticeHeldRetry(t *testing.T) {
+	h, clk, wt, _, got := releaseHarnessWithReports(t)
+	parent, _, child := grandchildInCheckout(t, h, wt, false)
+	h.runner.Close()
+	hosts := newFakeHolders(t)
+	t.Cleanup(hosts.drain)
+	rec := h.record(child)
+	rec.HolderID = hosts.add(holderSession{Kind: holderKindAgentWorker, Backend: rec.Backend, ReplyID: child})
+	rec.HandedOffAt = clk.Now().UTC().Format(time.RFC3339)
+	if err := writeRecord(wsdashboard.SessionDir(h.dir, child), rec); err != nil {
+		t.Fatal(err)
+	}
+	releaseAfterBindings(t, clk, wt)
+	h.config.Holders = hosts
+	hosts.set(func() { hosts.stopErr = errors.New("holder busy") })
+	h.start()
+	wstestutil.WaitSignal(t, "failed holder stop", h.runner.rejoined)
+	if mails := got.forRecipient(parent); len(mails) != 0 || h.record(child).ClosedAt != "" || hosts.opCount("stop "+rec.HolderID) != 1 {
+		t.Fatalf("failed close sent mail or lost the pending holder: mail=%+v ops=%v", mails, hosts.opList())
+	}
+	h.runner.Close()
+	hosts.restart()
+	hosts.set(func() { hosts.stopErr = nil })
+	starts := h.backend.startCount()
+	h.start()
+	wstestutil.WaitSignal(t, "successful holder stop", h.runner.rejoined)
+	requireDeadGrandchildNotice(t, h, got, parent, child, "was released", h.backend.waitProc(t, starts))
+}
+
 // TestCheckoutReleaseEndsEarlierBindings: a release's notice marks every
 // spawned conversation bound before it and, when forced, interrupts each
 // running turn without stopping any process, reporting a failed interrupt.

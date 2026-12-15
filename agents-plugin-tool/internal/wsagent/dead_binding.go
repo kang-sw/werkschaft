@@ -52,18 +52,17 @@ func (c *conv) closeDeadAfterRefusal(refusal *admissionRefusal) {
 	if c.closed || c.crossHarnessRejoin && c.rec.HolderID != "" {
 		return
 	}
-	reason := "dead binding"
-	if refusal != nil && refusal.reason != "" {
-		reason = refusal.reason
-	}
-	notify := c.prepareAbnormalExit(reason)
 	if err := c.closeDeadBinding(refusal); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
-		return
 	}
-	if notify != nil {
-		notify()
+}
+
+func (c *conv) prepareDeadBindingNotice(refusal *admissionRefusal) func() {
+	reason := refusal.reason
+	if reason == "" {
+		reason = "dead binding"
 	}
+	return c.prepareAbnormalExit(reason)
 }
 
 // closeDeadBinding closes the record in the loop and ends a process held
@@ -90,6 +89,8 @@ func (c *conv) closeDeadAfterRefusal(refusal *admissionRefusal) {
 // daemon-child) process is left to finish its event stream normally.
 func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.wmu.Lock()
+	// Include every send admitted before the close, while TurnOpen is intact.
+	notify := c.prepareDeadBindingNotice(refusal)
 	rec := c.record()
 	now := c.r.opts.Now()
 	closeDeadRecord(&rec, now, refusal)
@@ -192,6 +193,9 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.lifecycle("closed")
 	if !held && rec.HolderID == "" && events != nil {
 		go c.drainClosedProcess(events)
+	}
+	if persisted && notify != nil {
+		notify()
 	}
 	return nil
 }
@@ -441,7 +445,16 @@ func (r *Runner) discardDeadClaims(inbox string, rec Record) {
 	}
 }
 
-func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding resolvedAgentBinding) {
+// closeDeadAtStart returns a notice for delivery after the parent is loaded
+// and the closure is persisted (at the holder scan for a retained holder).
+func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding resolvedAgentBinding) func() {
+	// Reconstruct only the pre-close state used by prepareAbnormalExit. No
+	// loop or inline waiter survives the restart for this dead binding.
+	snapshot := &conv{
+		r: r, id: rec.ReplyID, rec: rec, sends: rec.Sends, voided: rec.Voided,
+		settled: TurnResult{mark: lastTurnMark(rec)},
+	}
+	notify := snapshot.prepareDeadBindingNotice(refusal)
 	now := r.opts.Now()
 	closeDeadRecord(&rec, now, refusal)
 	r.rememberDeadBinding(rec, binding.root, binding.cwd, refusal, false)
@@ -473,6 +486,15 @@ func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding
 		fmt.Fprintf(r.opts.Log, "agent %s: registration write: %v\n", rec.ReplyID, err)
 	}
 	r.notify(rec.ReplyID, rec.Root)
+	if persistErr != nil || notify == nil {
+		return nil
+	}
+	parentID := rec.Parent.ReplyID
+	return func() {
+		if r.OwnsLive(parentID) {
+			notify()
+		}
+	}
 }
 
 // persistRetainedReleaseClosures makes a holder-backed release durable

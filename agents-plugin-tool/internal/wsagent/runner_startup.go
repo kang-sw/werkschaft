@@ -282,6 +282,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	for _, id := range drainedParents {
 		protected[id] = true
 	}
+	// Keep dead children in the expiry tree until it has protected their
+	// ancestors. Their exit notices need an open parent after registration.
 	open = r.expireBeforeServingProtected(open, dead, protected)
 	orphans := r.orphansAtStart(open)
 	startup := make([]*conv, 0, len(open))
@@ -290,6 +292,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		binding resolvedAgentBinding
 	}
 	toStart := make([]startupTarget, 0, len(open))
+	var deadNotices []func()
+	heldNotices := make(map[string]func())
 	cold := r.coldParkable(open, dead, orphans)
 	// Publish immutable lineage before loadParked can unpark an early record
 	// or any toStart loop can classify mail from a later startup child.
@@ -311,7 +315,13 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// A cross-harness worker must finish the existing rejoin and
 		// retirement path, including settlement of a cut-off turn.
 		if refusal != nil && r.admitWorkerRecord(rec) == nil {
-			r.closeDeadAtStart(rec, refusal, binding)
+			if send := r.closeDeadAtStart(rec, refusal, binding); send != nil && dead[rec.Parent.ReplyID] == nil {
+				if rec.HolderID == "" {
+					deadNotices = append(deadNotices, send)
+				} else {
+					heldNotices[rec.ReplyID] = send
+				}
+			}
 			continue
 		}
 		if refusal == nil && orphans[rec.ReplyID] && r.closeAtStart(rec) {
@@ -335,6 +345,11 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		recordsPhase.Count("resident", 1)
 	}
 	recordsPhase.Log(r.opts.Log, "agents", "startWithServing_records")
+	// Parent loops and their mailbox watches now exist, regardless of record
+	// order. Queue mail before the heartbeat may expire a waiting parent.
+	for _, send := range deadNotices {
+		send()
+	}
 	close(startupLoaded)
 	for _, c := range startup {
 		c.do(func() {
@@ -386,6 +401,16 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		scanPhase.Log(r.opts.Log, "agents", "Holders.Scan")
 		r.markScanned()
 		stillRecovering := r.holdersScanned(retiredPiHolders)
+		// An incomplete scan or failed stop/write leaves the dead binding
+		// pending. Let the next startup retry it without a duplicate notice.
+		for id, send := range heldNotices {
+			r.mu.Lock()
+			binding, pending := r.deadBindings[id]
+			r.mu.Unlock()
+			if !pending || binding.closurePersisted {
+				send()
+			}
+		}
 		r.finishMCPRejoinWithActive(stillRecovering)
 	}()
 }
