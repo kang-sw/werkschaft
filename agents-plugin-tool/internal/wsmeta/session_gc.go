@@ -2,6 +2,7 @@ package wsmeta
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -106,4 +107,97 @@ func (s *Store) SessionGCRecords(ctx context.Context, ids []string) (map[string]
 		out[id] = raw
 	}
 	return out, durableIDs, nil
+}
+
+// SessionGCChildPage uses an ephemeral discovery cursor, never expiry authority.
+func (s *Store) SessionGCChildPage(ctx context.Context, after int64) (ids []string, next int64, err error) {
+	err = s.archiveRead(ctx, func(q querier) error {
+		ids, next = nil, 0
+		rows, err := q.QueryContext(driverCtx(ctx), "SELECT rowid,reply_id,expiry_class FROM session_archive_catalog INDEXED BY session_archive_catalog_location WHERE location='hot' AND rowid>? ORDER BY rowid LIMIT 64", after)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		count := 0
+		var last int64
+		for rows.Next() {
+			var id, class string
+			if err := rows.Scan(&last, &id, &class); err != nil {
+				return err
+			}
+			count++
+			if class == "closed_subagent" {
+				ids = append(ids, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if count == 64 {
+			next = last
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return ids, next, nil
+}
+
+// Recheck mutable Type 2 metadata inside the destructive transaction.
+const childExpiryProof = `reply_id=? AND location='hot' AND expiry_class='closed_subagent'
+ AND expiry_basis_at>0 AND expiry_basis_at<=? AND promoted_at<=?
+ AND unread_mail=0 AND open_asks=0 AND open_acks=0
+ AND NOT EXISTS (SELECT 1 FROM durable_agent_records d WHERE d.reply_id=session_archive_catalog.reply_id)
+ AND NOT EXISTS (SELECT 1 FROM session_archive_intents i WHERE i.reply_id=session_archive_catalog.reply_id)`
+
+// ConfirmChildExpiry retains the verified maximum while SQL protections hold
+// and the common record remains present. It never inserts a proof.
+func (s *Store) ConfirmChildExpiry(ctx context.Context, id string, basis int64) (bool, error) {
+	return s.childExpiry(ctx, id, basis, false)
+}
+
+// ReleaseChildExpiry deletes proof and archive metadata for an expired gone
+// worker while its common record remains absent.
+func (s *Store) ReleaseChildExpiry(ctx context.Context, id string, basis int64) (bool, error) {
+	return s.childExpiry(ctx, id, basis, true)
+}
+
+func (s *Store) childExpiry(ctx context.Context, id string, basis int64, release bool) (bool, error) {
+	if err := validReplyID(id); err != nil {
+		return false, err
+	}
+	if basis <= 0 {
+		return false, fmt.Errorf("wsmeta: child expiry basis must be positive")
+	}
+	affected := false
+	err := s.archiveWrite(ctx, relaxed, func(tx *sql.Tx) error {
+		affected = false
+		query := "UPDATE session_archive_catalog SET expiry_basis_at=MAX(expiry_basis_at,?) WHERE " + childExpiryProof + " AND EXISTS (SELECT 1 FROM agent_records r WHERE r.reply_id=session_archive_catalog.reply_id)"
+		args := []any{basis, id, basis, basis}
+		if release {
+			query = "DELETE FROM session_archive_catalog WHERE " + childExpiryProof + " AND NOT EXISTS (SELECT 1 FROM agent_records r WHERE r.reply_id=session_archive_catalog.reply_id)"
+			args = []any{id, basis, basis}
+		}
+		result, err := tx.ExecContext(driverCtx(ctx), query, args...)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		affected = n > 0
+		if !affected {
+			return errArchiveUnchanged
+		}
+		if release {
+			return deleteArchiveIDsTx(ctx, tx, []string{id}, "session_layout_shadow", "session_archive_intents", "session_index_acks", "session_index", "session_archive_hot_due")
+		}
+		return nil
+	})
+	return affected && err == nil, err
 }
