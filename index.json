@@ -505,6 +505,9 @@
     "261215-bug-remove-quota-slot-auto-failover-and-windows-preflight": {
       "registered_at": "2026-12-15T01:57:03Z"
     },
+    "261215-bug-sweep12-chart-datasets-style-lint-and-lock-budget": {
+      "registered_at": "2026-12-15T02:16:18Z"
+    },
     "261215-bug-sweep12-chart-expression-tickcount-and-test-hardening": {
       "registered_at": "2026-12-14T20:30:24Z",
       "lease": {
