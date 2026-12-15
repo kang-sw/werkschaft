@@ -448,11 +448,26 @@
   // toggles never reach hydrate, aria, or rail listeners. A width change
   // (window resize, or a history's live column resizing) bumps foldEpoch, so
   // heights cached at another width, even on rows back in a gap, re-measure.
-  var MEASURE_BUDGET = 64, measureSpent = 0;
-  function measureGrant(want, force) {
-    var granted = force ? want : Math.min(want, Math.max(0, MEASURE_BUDGET - measureSpent));
-    measureSpent += granted;
-    return granted;
+
+  // Only a live owner request can drain without frames. A restored operation
+  // carries loaded membership for refolding, but no longer owns that request.
+  function ownerLoad(op) { return op.drainWhilePaused || op.explicit; }
+  var MEASURE_BUDGET = 64, MEASURE_MS = 4, measureSpent = 0, measureStart = null, measureFrame = null;
+  function measureNow() { return window.performance ? window.performance.now() : Date.now(); }
+  function measureAvailable() {
+    return !pagePaused() && measureSpent < MEASURE_BUDGET &&
+      (measureStart === null || measureNow() - measureStart < MEASURE_MS);
+  }
+  // Charge actual row reads, including closed lower bounds and pending rows.
+  // Speculative insertion and disclosure never guarantee a later read.
+  function beginMeasure() {
+    if (!measureAvailable()) return false;
+    if (measureStart === null) {
+      measureStart = measureNow();
+      measureFrame = document.timeline && document.timeline.currentTime;
+    }
+    measureSpent++;
+    return true;
   }
   var foldEpoch = 0;
   function foldFresh(c, k) { return !!c && c.k === k && c.e === foldEpoch; }
@@ -461,14 +476,14 @@
     row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { k += f.getAttribute('data-key') + '/' + f.childElementCount + f.className + ';'; });
     return k;
   }
-  function foldOpen(rows) {
-    var opened = [];
-    rows.forEach(function (row) {
+  function foldOpen(rows, opened, owner) {
+    for (var i = 0; i < rows.length; i++) {
+      if (!owner && !measureAvailable()) break;
+      var row = rows[i];
       var k = row._wbFoldKey = foldKey(row);
-      if (!k || foldFresh(row._wbFullH, k)) return;
+      if (!k || foldFresh(row._wbFullH, k)) continue;
       row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasure = true; f.open = true; opened.push(f); });
-    });
-    return opened;
+    }
   }
   function foldShut(opened) { opened.forEach(function (f) { f.open = false; }); }
   function fullHeight(row) {
@@ -507,7 +522,7 @@
     resumeFrame = true;
     resumeEpoch = historyEpoch;
     var epoch = resumeEpoch;
-    resumeRafId = window.requestAnimationFrame(function () {
+    resumeRafId = window.requestAnimationFrame(function (frame) {
       if (epoch !== historyEpoch) return;
       resumeRafId = 0;
       resumeFrame = false;
@@ -515,9 +530,11 @@
         if (resumeActions.some(function (item) { return item.force; })) forceResume();
         return;
       }
-      // Only the shared resume frame renews automatic measurement capacity.
-      // Later slices retain this spend and requeue here when it is exhausted.
-      measureSpent = 0;
+      // A restore in an earlier callback of this same frame may already
+      // have spent part of the budget. Idle slices share it until renewal.
+      if (frame == null || frame !== measureFrame) {
+        measureSpent = 0; measureStart = null;
+      }
       var list = Array.from(resumeHistories).filter(function (h) {
         if (h.isConnected !== false) return true;
         releasePending(h); return false;
@@ -557,7 +574,9 @@
       if (!item || !item.h || !item.op || seen.has(item.op)) return false;
       seen.add(item.op);
       if (item.h.isConnected === false) { releasePending(item.h); return false; }
-      return historyOpLive(item.h, item.op) && !item.op.busy;
+      if (!historyOpLive(item.h, item.op) || item.op.busy) return false;
+      if (!ownerLoad(item.op) && !measureAvailable()) { resume(item.h); return false; }
+      return true;
     });
     if (!items.length) return;
     var needsSnap = items.some(function (item) { return !item.op.loaded; });
@@ -593,37 +612,37 @@
       while (active.length) {
         rounds++;
         active = active.filter(function (item) { return historyOpLive(item.h, item.op); });
+        var slots = MEASURE_BUDGET - measureSpent, measured = [];
         active.forEach(function (item) {
-          var op = item.op, rows = item.rows = [], pending = op.row;
-          var pendingKey = pending && foldKey(pending);
-          var pendingCost = pendingKey && !foldFresh(pending._wbFullH, pendingKey) ? 1 : 0;
-          var grant = measureGrant(32 - (pending ? 1 : 0) + pendingCost, op.explicit || op.loaded);
-          item.deferred = !grant && (!pending || pendingCost);
-          if (item.deferred) { resume(item.h); return; }
-          if (pending) rows.push(pending);
-          var limit = grant - pendingCost + rows.length;
-          while (rows.length < limit && op.height < WINDOW_PX && (op.explicit || op.loaded || autoHistory())) {
+          var op = item.op, rows = item.rows = [], owner = ownerLoad(op);
+          item.pending = op.row;
+          var limit = owner ? 32 : Math.min(32, slots);
+          if (op.row && limit) rows.push(op.row);
+          while (rows.length < limit && op.height < WINDOW_PX && (owner || op.loaded || autoHistory())) {
+            if (!owner && !measureAvailable()) break;
             var row = take(op.gap, op.direction);
             if (!row) break;
             rows.push(row); item.touched.add(op.gap);
           }
-          measureSpent -= grant - (rows.length - (pending ? 1 : 0) + pendingCost);
-          item.pending = pending;
+          if (!owner) slots -= rows.length;
+          item.deferred = !limit || (!owner && !measureAvailable());
         });
-        // One read phase for the entire revealed batch: at most one layout per round.
-        var measured = foldOpen([].concat.apply([], active.map(function (item) { return item.rows; })));
+        // Keep one read phase per round. A slow layout may leave only a
+        // prefix measured, even after we have opened the entire batch.
         try {
+          active.forEach(function (item) { foldOpen(item.rows, measured, ownerLoad(item.op)); });
           active.forEach(function (item) {
-            item.heights = item.rows.map(function (row) {
-              var height = fullHeight(row);
-              return height === null && item.op.explicit ? row.getBoundingClientRect().height || 0 : height;
-            });
+            item.heights = [];
+            for (var i = 0; i < item.rows.length; i++) {
+              if (!ownerLoad(item.op) && !beginMeasure()) { item.deferred = true; break; }
+              var row = item.rows[i], height = fullHeight(row);
+              item.heights.push(height === null && item.op.explicit ? row.getBoundingClientRect().height || 0 : height);
+            }
           });
         } finally { foldShut(measured); }
         active = active.filter(function (item) {
-          if (item.deferred) return false;
           var op = item.op, used = 0, waiting = false;
-          while (used < item.rows.length && op.height < WINDOW_PX) {
+          while (used < item.heights.length && op.height < WINDOW_PX) {
             var row = item.rows[used], height = item.heights[used++];
             if (row !== item.pending) { item.changed = true; if (op.loaded) loadedRows.add(row); }
             op.row = height === null ? row : null;
@@ -631,13 +650,15 @@
             op.height += height;
             item.addedHeight += height;
           }
-          // Undo speculative admission in reverse take order.
+          // Undo only this round's speculative takes, never the pending
+          // row that was already live when the budget ran out.
           var held = op.gap && payload(op.gap);
-          for (var i = item.rows.length - 1; i >= used; i--) {
+          for (var i = item.rows.length - 1; i >= used && item.rows[i] !== item.pending; i--) {
             if (op.direction === 'up') held.appendChild(item.rows[i]);
             else held.insertBefore(item.rows[i], held.children[0] || null);
           }
           if (waiting) return false;
+          if (item.deferred && op.height < WINDOW_PX) { resume(item.h); return false; }
           var hasMore = !!(held && held.children.length);
           if (op.height < WINDOW_PX && hasMore) {
             if (op.loaded && rounds < 2) return true;

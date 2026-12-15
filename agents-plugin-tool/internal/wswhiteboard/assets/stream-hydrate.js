@@ -12,52 +12,76 @@
     return false;
   }
   function continueHistoryFill(items) {
-    var epoch = historyEpoch, pending = items;
+    // An owner watchdog must never pull automatic work into a hidden task.
+    var automatic = items.filter(function (item) { return !ownerLoad(item.op); });
+    if (automatic.length) scheduleSlice(function () { progressBatch(automatic); }, { label: 'wb-history:fill-loaded' });
+    var epoch = historyEpoch, pending = items.filter(function (item) { return ownerLoad(item.op); });
+    if (!pending.length) return;
     function run() {
       if (!pending || epoch !== historyEpoch) return;
       var list = pending; pending = null;
       progressBatch(list);
     }
-    if (items.some(function (item) { return item.op.drainWhilePaused; })) {
-      // Race the visible slice against the existing owner-input watchdog.
-      // Only one wins; a parked frame cannot strand an explicit navigation.
-      if (pagePaused()) { Promise.resolve().then(run); return; }
-      var handle = scheduleSlice(run, { label: 'wb-history:fill-loaded' });
-      window.setTimeout(function () { if (pending) { cancelSlice(handle); run(); } }, 0);
-    } else scheduleSlice(run, { label: 'wb-history:fill-loaded' });
+    // Race the visible slice against the existing owner-input watchdog.
+    // Only one wins; a parked frame cannot strand an explicit navigation.
+    if (pagePaused()) { Promise.resolve().then(run); return; }
+    var handle = scheduleSlice(run, { label: 'wb-history:fill-loaded' });
+    window.setTimeout(function () { if (pending) { cancelSlice(handle); run(); } }, 0);
   }
   function fillBatch(list) {
-    var plans = [], rows = [], items = [];
+    var plans = [], rows = [], items = [], resumeFolds = false;
     // Closed heights are lower bounds: the expanded cut cannot lie above
     // the last row discovered here. Cache hits need no disclosure writes.
     (list || []).forEach(function (h) {
+      if (h._wbHistoryPending.length || !autoHistory()) return;
+      if (!measureAvailable()) { h._wbHistoryFilling = true; resume(h); return; }
       var live = h.querySelector('.history-live');
-      if (!live || h._wbHistoryPending.length) return;
-      if (!autoHistory()) return;
+      if (!live) return;
       if (!topicVisible(h, initialSnap)) {
         h._wbHistoryFilling = true;
         fillLater(h);
         return;
       }
       var kids = Array.from(live.children), heights = new Map(), lower = 0;
+      // A slow closed probe can consume a whole frame. Keep just this fill's
+      // lower bounds across yields so even a long plain tail makes progress.
+      var bounds = h._wbFillBounds || new WeakMap();
+      h._wbFillBounds = null;
       for (var j = kids.length - 1; j >= 0 && lower < WINDOW_PX; j--) {
         var row = kids[j];
         if (row.matches('.history-gap')) break;
         if (!row.matches('.timeline-row')) continue;
         var k = row._wbFoldKey = foldKey(row), c = row._wbFullH;
         var exact = !k || foldFresh(c, k);
-        var height = k && exact ? c.h : readyHeight(row);
+        var height, prior = bounds.get(row);
+        if (k && exact) height = c.h;
+        else if (foldFresh(prior, k)) {
+          height = prior.h;
+          if (k) resumeFolds = true;
+        } else {
+          // Finish interrupted disclosures before probing another closed
+          // tail. Otherwise a slow discovery pass can starve expansion.
+          if (resumeFolds || !beginMeasure()) break;
+          height = readyHeight(row);
+          if (height !== null) bounds.set(row, { k: k, e: foldEpoch, h: height });
+        }
         if (exact || height === null) heights.set(row, height);
-        else rows.push({ row: row, heights: heights });
+        else {
+          if (rows.length >= MEASURE_BUDGET) break;
+          rows.push({ row: row, heights: heights });
+        }
         if (height === null) break;
         lower += height;
       }
-      plans.push({ h: h, kids: kids, heights: heights });
+      plans.push({ h: h, kids: kids, heights: heights, bounds: bounds });
     });
-    var grant = measureGrant(rows.length, false), chosen = rows.slice(0, grant);
-    var measured = foldOpen(chosen.map(function (item) { return item.row; }));
+    var measured = [];
     try {
-      chosen.forEach(function (item) { item.heights.set(item.row, fullHeight(item.row)); });
+      foldOpen(rows.map(function (item) { return item.row; }), measured, false);
+      for (var i = 0; i < rows.length && beginMeasure(); i++) {
+        var item = rows[i];
+        item.heights.set(item.row, fullHeight(item.row));
+      }
     } finally { foldShut(measured); }
     plans.forEach(function (plan) {
       var h = plan.h, kids = plan.kids, heights = plan.heights, acc = 0;
@@ -75,6 +99,7 @@
         }
         if (n.matches('.timeline-row')) {
           if (!heights.has(n)) {
+            h._wbFillBounds = plan.bounds;
             h._wbHistoryFilling = true;
             resume(h);
             return;
