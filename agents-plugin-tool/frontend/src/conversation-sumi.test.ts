@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import * as convMotionCore from "./conv-motion/classic.ts";
+import * as convMotionCore from "./conv-motion/classic-api.ts";
 
 function asset(file: string) {
   return readFileSync(new URL("../../internal/wsdashboard/assets/dashboard" + file, import.meta.url), "utf8");

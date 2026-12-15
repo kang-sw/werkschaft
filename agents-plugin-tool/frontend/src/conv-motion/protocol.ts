@@ -119,6 +119,22 @@ export type ConvMotionOutbound =
 export type ConvMotionInboundType = ConvMotionInbound["type"];
 export type ConvMotionOutboundType = ConvMotionOutbound["type"];
 
+/**
+ * Main thread -> worker envelope. gen is the mount generation: each remount
+ * transfers a new canvas under a higher gen, and the worker ignores messages
+ * of older generations.
+ */
+export interface ConvMotionWorkerInbound {
+  gen: number;
+  msg: ConvMotionInbound;
+}
+
+/** Worker -> main thread envelope; replies carry the generation that produced them. */
+export interface ConvMotionWorkerOutbound {
+  gen: number;
+  msg: ConvMotionOutbound;
+}
+
 /** The message port every engine host implements (local main thread or worker). */
 export interface ConvMotionPort {
   post(msg: ConvMotionInbound): void;

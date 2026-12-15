@@ -77,6 +77,14 @@ function makeFakeElement(tag, opts = {}) {
       child.parentNode = null;
       return child;
     },
+    get attributes() { return Object.keys(attrs).map(name => ({ name, value: attrs[name] })); },
+    replaceWith(next) {
+      const parent = el.parentNode;
+      if (!parent) return;
+      parent.children[parent.children.indexOf(el)] = next;
+      next.parentNode = parent;
+      el.parentNode = null;
+    },
     addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
     removeEventListener(ev, fn) {
       if (!listeners[ev]) return;
@@ -159,7 +167,9 @@ function createHarness(opts = {}) {
     documentElement: root,
     body: makeFakeElement("body"),
     createElement(tag) {
-      return makeFakeElement(tag, tag === "canvas" ? { rect: { left: 0, top: 0, width: 520, height: 320 } } : {});
+      const el = makeFakeElement(tag, tag === "canvas" ? { rect: { left: 0, top: 0, width: 520, height: 320 } } : {});
+      if (tag === "canvas" && opts.worker) workerCanvas(el);
+      return el;
     },
     getElementById(id) {
       if (id === "convo") return convo;
@@ -185,6 +195,27 @@ function createHarness(opts = {}) {
   root._connRoot = true;
   grid._connRoot = true;
   doc.body._connRoot = true;
+
+  // Worker mode: a canvas that transfers like a browser canvas (and refuses
+  // a main-thread context afterwards) and counts its context and rect reads.
+  function workerCanvas(el) {
+    el.ownerDocument = doc;
+    el._getContextCalls = 0;
+    el._rectReads = 0;
+    el.transferControlToOffscreen = () => {
+      if (el._transferred) throw new Error("InvalidStateError");
+      el._transferred = true;
+      return { offscreen: true };
+    };
+    const getContext = el.getContext;
+    el.getContext = id => {
+      if (el._transferred) throw new Error("InvalidStateError: transferred canvas");
+      el._getContextCalls++;
+      return getContext(id);
+    };
+    const rect = el.getBoundingClientRect;
+    el.getBoundingClientRect = () => { el._rectReads++; return rect(); };
+  }
 
   let reducedMatches = !!opts.reducedMotion;
   const mqlListeners = [];
@@ -231,6 +262,29 @@ function createHarness(opts = {}) {
       (winListeners[ev.type] || []).slice().forEach(fn => fn(ev));
     }
   };
+
+  // Worker mode: blob: workers and the document scheduler's read/write phases.
+  const workers = [];
+  const phaseQueue = [];
+  if (opts.worker) {
+    win.OffscreenCanvas = class {};
+    win.Blob = class { constructor(parts, o) { this.parts = parts; this.type = o && o.type; } };
+    win.URL = { createObjectURL: () => "blob:fake/conv-motion", revokeObjectURL() {} };
+    win.Worker = class {
+      constructor(url, o) { this.url = url; this.options = o; this.posted = []; this.onmessage = null; this.onerror = null; this.terminated = false; workers.push(this); }
+      postMessage(message, transfer) { this.posted.push({ message, transfer: transfer || [] }); }
+      terminate() { this.terminated = true; }
+      emit(data) { if (this.onmessage) this.onmessage({ data }); }
+      fail(message) { if (this.onerror) this.onerror({ message, preventDefault() {} }); }
+    };
+    win.wsReadPhase = fn => { phaseQueue.push(fn); };
+    win.wsWritePhase = fn => { phaseQueue.push(fn); };
+  }
+  function flushPhases() {
+    let ran = 0;
+    while (phaseQueue.length) { phaseQueue.shift()(); ran++; }
+    return ran;
+  }
 
   class CustomEventPolyfill {
     constructor(type, init) { this.type = type; this.detail = init && init.detail; }
@@ -406,6 +460,9 @@ function createHarness(opts = {}) {
     },
     convMotionSync: sandbox.convMotionSync,
     timerStats,
+    workers,
+    phaseQueue,
+    flushPhases,
     stepRaf,
     now: () => nowMs,
     advanceNow(ms) { nowMs += ms; }
@@ -1043,4 +1100,108 @@ test("teardown cancels a queued initial animation frame", () => {
   h.WsConvMotion.unmount();
   assert.equal(h.rafQueue.size, 0);
   assert.equal(h.timers.size, 0);
+});
+
+// Worker mode: the engine runs in the document's persistent blob: worker on
+// the transferred canvas; the adapter keeps no main-thread frame loop.
+function workerMessages(w) { return w.posted.map(p => p.message); }
+function motionCanvas(h) {
+  const overlay = h.grid.children.find(c => c.className === "d-conv-motion-overlay");
+  return overlay && overlay.children.find(c => c.tagName === "CANVAS");
+}
+
+test("worker mode: thinking and sway schedule no main-thread frames and read geometry only in the read phase", t => {
+  const h = createHarness({ worker: true, manualTimers: true });
+  t.after(() => h.WsConvMotion.unmount());
+  assert.equal(h.engine.getState().engine, "worker");
+  assert.equal(h.workers.length, 1);
+  const w = h.workers[0];
+  assert.equal(w.options.name, "conv-motion");
+  const first = w.posted[0];
+  assert.equal(first.message.msg.type, "canvas");
+  assert.equal(first.transfer.length, 1);
+  assert.equal(first.transfer[0], first.message.msg.canvas, "the canvas rides the transfer list");
+  assert.equal(h.canvas._transferred, true);
+
+  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  const types = workerMessages(w).map(m => m.msg.type);
+  assert.ok(types.includes("runner") && types.includes("wake"), "runner and wake go to the worker");
+  assert.equal(h.rafStats.requests, 0, "no main-thread frame for thinking");
+  // The dirty geometry read waits for the read phase, then is posted.
+  assert.ok(h.phaseQueue.length > 0, "geometry queued on the read phase");
+  assert.ok(h.flushPhases() > 0);
+  const geometry = workerMessages(w).filter(m => m.msg.type === "geometry");
+  assert.ok(geometry.length > 0, "measured geometry is posted to the worker");
+  assert.ok(workerMessages(w).some(m => m.msg.type === "size" && m.msg.width === 520), "canvas size posted");
+
+  // The worker's loop report drives the overlay (and the activity lease).
+  w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "slow" } });
+  assert.equal(h.engine.getState().canvasHidden, false);
+  assert.equal(h.engine.getState().rafActive, true);
+  h.flushPhases();
+  // Steady state: frames pass with no main-thread frames and no DOM reads.
+  const reads = h.canvas._rectReads, posted = w.posted.length, arms = h.timerStats.arms;
+  h.stepRaf(60, 16);
+  assert.equal(h.rafStats.requests, 0);
+  assert.equal(h.canvas._rectReads, reads, "0 per-frame geometry reads");
+  assert.equal(h.phaseQueue.length, 0, "no per-frame read-phase jobs");
+  assert.equal(w.posted.length, posted, "no per-frame messages");
+  assert.equal(h.timerStats.arms, arms, "no main-thread frame timers");
+
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", hasActivity: true });
+  assert.equal(h.engine.getState().runnerMode, "sway");
+  h.flushPhases();
+  w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "slow" } });
+  const swayReads = h.canvas._rectReads;
+  h.stepRaf(60, 16);
+  assert.equal(h.rafStats.requests, 0, "no main-thread frame for sway");
+  assert.equal(h.canvas._rectReads, swayReads);
+  assert.equal(h.canvas._getContextCalls, 0, "the main thread never takes the canvas context");
+
+  // Unmount ends this generation's engine; the document worker stays.
+  h.WsConvMotion.unmount();
+  assert.equal(JSON.stringify(workerMessages(w).at(-1)), JSON.stringify({ gen: 1, msg: { type: "dispose" } }));
+  assert.equal(w.terminated, false);
+});
+
+test("worker mode: a remount transfers its new canvas to the same worker", t => {
+  const h = createHarness({ worker: true, manualTimers: true });
+  t.after(() => h.WsConvMotion.unmount());
+  const w = h.workers[0];
+  h.WsConvMotion.unmount();
+  h.WsConvMotion.mount({});
+  assert.equal(h.workers.length, 1, "one persistent worker per document");
+  const canvases = w.posted.filter(p => p.message.msg.type === "canvas" && p.message.msg.canvas);
+  assert.deepEqual(canvases.map(p => p.message.gen), [1, 2]);
+  assert.equal(canvases[1].transfer.length, 1);
+  assert.equal(h.engine.getState().engine, "worker");
+  // Replies of the old generation no longer reach the adapter.
+  w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "fast" } });
+  assert.equal(h.engine.getState().rafActive, false);
+  w.emit({ gen: 2, msg: { type: "loop", active: true, rate: "fast" } });
+  assert.equal(h.engine.getState().rafActive, true);
+});
+
+test("worker mode: a runtime worker error continues locally on a fresh canvas", t => {
+  const h = createHarness({ worker: true, manualTimers: true });
+  t.after(() => h.WsConvMotion.unmount());
+  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.flushPhases();
+  const w = h.workers[0];
+  w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "slow" } });
+  assert.equal(h.rafStats.requests, 0);
+
+  w.fail("boom");
+  assert.equal(w.terminated, true);
+  assert.equal(h.engine.getState().engine, "local");
+  const fresh = motionCanvas(h);
+  assert.ok(fresh && fresh !== h.canvas, "a fresh element replaced the stranded canvas");
+  assert.equal(fresh.getAttribute("aria-hidden"), "true", "the fresh element carries the canvas attributes");
+  assert.equal(h.canvas._getContextCalls, 0);
+  assert.equal(fresh._getContextCalls, 1, "the local engine draws into the fresh canvas");
+  assert.equal(h.engine.getState().runnerMode, "thinking", "the runner state was replayed");
+  assert.equal(h.rafQueue.size, 1, "the local loop continues on the main thread");
+  assert.equal(h.engine.getState().canvasHidden, false);
+  h.stepRaf(3, 34);
+  assert.equal(h.engine.getState().rafActive || h.timers.size > 0, true);
 });

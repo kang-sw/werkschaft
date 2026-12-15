@@ -5,9 +5,12 @@
   // behind a message port. This adapter owns every DOM read (geometry on
   // dirty events only, theme and pane visibility on attribute events) and
   // every DOM write (classList, WAAPI, overlay visibility), and never touches
-  // the canvas 2D context: the port resolves it, so a worker host can take the
-  // canvas over instead. Without the bridge (no-Node build) the canvas stays
-  // static, like reduced motion, while spawn decoration still runs.
+  // the canvas 2D context: the port resolves it. With the bridge's createPort
+  // the engine runs in the document's persistent worker on the transferred
+  // canvas (no main-thread frames; geometry is measured on dirty events
+  // through wsReadPhase), else on this thread. Without the bridge (no-Node
+  // build) the canvas stays static, like reduced motion, while spawn
+  // decoration still runs.
   // Counter-only snapshots retain a single restrained in-place pulse at the
   // live spinner when no individual calls were published.
   var WsConvMotion = (function () {
@@ -131,6 +134,21 @@
         return !!port && enabled && !reducedMotion && !hidden && !stale && convoShown;
       }
 
+      // The engine runs in the worker: no main-thread frame hook measures
+      // dirty geometry, so dirty events queue the read-phase pass directly.
+      function offThread() {
+        return !!port && port.mode === "worker";
+      }
+
+      function hasReadPhase() {
+        return !!win && typeof win.wsReadPhase === "function" && typeof win.wsWritePhase === "function";
+      }
+
+      // Something will animate once the (asynchronous) worker loop starts.
+      function expectsMotion() {
+        return canAnimate() && (runnerMode !== "idle" || entries.size > 0 || spawns.size > 0);
+      }
+
       // Theme and pane visibility are re-read on events (mount, live syncs,
       // relayout, observed attribute changes), never per frame.
       function refreshDocState() {
@@ -185,11 +203,13 @@
 
       // Geometry is measured once per dirty event: through the shared
       // scheduler read phase when it exists, else at the start of the next
-      // engine frame (beforeFrame).
+      // engine frame (beforeFrame, local mode only). The worker port is used
+      // only when the read phase exists, and its loop starts asynchronously,
+      // so off-thread a dirty event also queues the read while motion is due.
       var geomRead = null;
       function markGeomDirty() {
         geomDirty = true;
-        if (!loopActive || geomQueued || !win || typeof win.wsReadPhase !== "function" || typeof win.wsWritePhase !== "function") return;
+        if (!(loopActive || (offThread() && expectsMotion())) || geomQueued || !hasReadPhase()) return;
         geomQueued = true;
         win.wsReadPhase(function () {
           geomRead = readGeometry();
@@ -302,7 +322,7 @@
         if (!port) return;
         postGates();
         port.post({ type: "wake", urgent: !!urgent });
-        if (loopActive) markGeomDirty();
+        if (loopActive || (offThread() && expectsMotion())) markGeomDirty();
       }
 
       // Revisions move keyed calls between live and completed turns. Seed on
@@ -877,13 +897,20 @@
       }
       if (mql && mql.addEventListener) mql.addEventListener("change", handleReducedMotionChange);
 
-      // The engine port. Local mode runs the DOM-free core on this thread's
-      // frames and is the only code that resolves the canvas 2D context; a
-      // worker port (one persistent worker per document, receiving each
-      // remounted canvas) exposes the same post()/dispose() API.
-      var port = Core ? Core.createLocalPort(canvas, {
+      // The engine port. createPort hands the canvas to the document's
+      // persistent worker (one per document, receiving each remounted canvas)
+      // when it can, else runs the DOM-free core on this thread's frames; the
+      // port then is the only code that resolves the canvas 2D context. The
+      // worker needs the read phase for dirty geometry, and injected frame
+      // functions (tests) keep the engine local. A worker failure swaps the
+      // stranded canvas for a fresh element (onCanvasReplaced) and continues
+      // locally.
+      var makePort = Core ? (typeof Core.createPort === "function" ? Core.createPort : Core.createLocalPort) : null;
+      var port = makePort ? makePort(canvas, {
         frames: opts,
         win: win,
+        workerHost: hasReadPhase() && typeof opts.requestAnimationFrame !== "function" ? win : null,
+        onCanvasReplaced: function (fresh) { canvas = fresh; },
         now: perfNow,
         setTimeout: function (cb, ms) { return setTimeout(cb, ms); },
         clearTimeout: function (id) { clearTimeout(id); },
@@ -966,7 +993,7 @@
             hidden: hidden,
             reducedMotion: reducedMotion,
             stale: stale,
-            engine: port ? "local" : "static",
+            engine: port ? (port.mode || "local") : "static",
             rafActive: s ? s.rafActive : false,
             rafId: s ? s.rafId : 0,
             loopRate: s ? s.loopRate : "idle",
