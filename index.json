@@ -726,6 +726,9 @@
     "261215-refactor-board-rail-scroll-scheduler-migration": {
       "registered_at": "2026-12-14T21:53:20Z"
     },
+    "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
+      "registered_at": "2026-12-15T13:15:42Z"
+    },
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     }
