@@ -667,7 +667,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T12:36:01Z"
+        "touched_at": "2026-12-15T12:39:26Z",
+        "impl": {
+          "branch": "impl/develop/fancy-ship-wages"
+        }
       }
     },
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
