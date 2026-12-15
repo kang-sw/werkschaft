@@ -135,6 +135,9 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 		s.settledInterruptError = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
 	}
 	r.closedIndex[rec.ReplyID] = s
+	// Bump childGCRev on every closed-index write (covering open->closed/parked
+	// transitions, including storeHydratedClosedLocked).
+	r.childGCRev++
 	// Cold summaries are the effective tree label once the resident record
 	// cools. A replacement may alter every descendant path without an edge
 	// change; wake the exec projection independently of descendantRev.
@@ -316,6 +319,11 @@ func (r *Runner) mergeHydratedClosedLocked(id string, current closedSummary, hyd
 }
 
 // removeClosedLocked is a lifecycle removal; cache eviction keeps both indexes.
+// Bumping childGCRev unconditionally here (alongside indexClosedLocked,
+// pendingSpawns acquire/release, and edge-only descendantRev) catches
+// parked->open, new live publication, and reopening with an unchanged edge
+// identity because startConvWithCursor calls removeClosedLocked unconditionally;
+// unparking itself is already protected via r.parked or r.convs.
 func (r *Runner) removeClosedLocked(id string) {
 	if rec, ok := r.closedRecordLocked(id); ok {
 		r.unindexChildLocked(rec)
@@ -326,6 +334,7 @@ func (r *Runner) removeClosedLocked(id string) {
 	delete(r.closedIndex, id)
 	r.removeClosedLRULocked(id)
 	r.queueClosedBasePruneLocked(id)
+	r.childGCRev++
 }
 
 // loadClosedRecord performs recovery only for an explicit single-record read.

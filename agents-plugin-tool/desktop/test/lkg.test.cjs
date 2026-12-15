@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const lkg = require('../electron/lkg.cjs');
+const { fallBack, START_FAILED } = require('../electron/daemon-connect.cjs');
+const { createDiagnostics, LkgState } = require('../electron/diagnostics.cjs');
 const { tmp } = require('./runtime-harness.cjs');
 
 const shaOf = c => c.repeat(64);
@@ -141,4 +143,78 @@ test('doomed is the pure collection decision', () => {
   assert.deepEqual(lkg.doomed(stages, [], {}), ['daemon-a', 'daemon-b']);
   assert.deepEqual(lkg.doomed(stages, [entry('daemon-b', '1.0.0', 1)], { runningVersion: '0.50.0-dev' }), []);
   assert.deepEqual(lkg.doomed(stages, [entry('daemon-b', '1.0.0', 1)], { runningVersion: '0.50.3' }), ['daemon-a'], 'the whole core must match');
+});
+
+test('0.56 daemon-minor-floor admits 0.56.0-dev and locks out 0.55.x in eligible and LKG fallback', async (t) => {
+  const root = tmp(t, 'werkschaft-floor-056-');
+  const dashboard = path.join(root, 'dashboard');
+  const stages = path.join(root, 'daemon-stages');
+  fs.mkdirSync(dashboard, { recursive: true });
+  fs.writeFileSync(path.join(dashboard, 'daemon-minor-floor'), '0.56\n');
+
+  const floor = lkg.Floor.read(dashboard);
+  assert.deepEqual(floor, lkg.Floor.at(0, 56));
+  assert.equal(lkg.Floor.label(floor), '0.56');
+  assert.equal(lkg.Floor.admits(floor, '0.56.0-dev'), true);
+  assert.equal(lkg.Floor.admits(floor, '0.56.0'), true);
+  assert.equal(lkg.Floor.admits(floor, '0.55.8-dev'), false);
+  assert.equal(lkg.Floor.admits(floor, '0.55.7'), false);
+  assert.equal(lkg.Floor.admits(floor, '0.55.0'), false);
+
+  let nowMs = 1_700_000_000_000;
+  const store = new lkg.LkgStore(stages, { now: () => nowMs });
+  store.record({ stage: 'daemon-557', version: '0.55.7', binary_sha256: shaOf('1') });
+  nowMs += 1000;
+  store.record({ stage: 'daemon-558', version: '0.55.8-dev', binary_sha256: shaOf('2') });
+  assert.deepEqual(lkg.eligible(store.entries(), floor), []);
+
+  const logs = [];
+  await assert.rejects(
+    fallBack({
+      log: (msg) => logs.push(msg),
+      floor: () => lkg.Floor.read(dashboard),
+      recorded: () => store.entries(),
+      reopen: () => { throw new Error('unexpected reopen of 0.55.x stage'); },
+      launchKept: () => { throw new Error('unexpected launch of 0.55.x stage'); },
+      settle: () => null,
+      collect: async () => [],
+    }, START_FAILED, createDiagnostics(START_FAILED), null, 'launch-failed'),
+    (error) => {
+      assert.equal(error.diagnostics.lkg, LkgState.BLOCKED);
+      assert.equal(error.diagnostics.floorBlocked, true);
+      assert.equal(error.diagnostics.minorFloor, '0.56');
+      assert.equal(error.diagnostics.lkgVersion, '0.55.8-dev');
+      return true;
+    },
+  );
+  assert.ok(logs.some((msg) => msg.includes('v0.55.8-dev is blocked by daemon-minor-floor (0.56)')));
+
+  nowMs += 1000;
+  store.record({ stage: 'daemon-560', version: '0.56.0-dev', binary_sha256: shaOf('3') });
+  assert.deepEqual(lkg.eligible(store.entries(), floor).map((e) => e.stage), ['daemon-560']);
+
+  const reopened = [];
+  const launched = [];
+  const res = await fallBack({
+    log: () => {},
+    floor: () => lkg.Floor.read(dashboard),
+    recorded: () => store.entries(),
+    reopen: async (item) => {
+      reopened.push(item.stage);
+      return { stage: item.stage };
+    },
+    launchKept: async (pkg) => {
+      launched.push(pkg.stage);
+      return { exitCode: 0 };
+    },
+    settle: async () => ({ version: '0.56.0-dev' }),
+    collect: async () => [],
+  }, START_FAILED, createDiagnostics(START_FAILED), 'daemon-new', 'launch-failed');
+
+  assert.deepEqual(reopened, ['daemon-560']);
+  assert.deepEqual(launched, ['daemon-560']);
+  assert.equal(res.lkgEntry.stage, 'daemon-560');
+  assert.equal(res.daemon.version, '0.56.0-dev');
+  assert.equal(res.fallback.lkg, LkgState.RUNNING);
+  assert.equal(res.fallback.minorFloor, '0.56');
 });

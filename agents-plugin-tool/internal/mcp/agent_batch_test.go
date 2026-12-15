@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -41,13 +41,16 @@ func (b *batchTestBackend) Start(ctx context.Context, spec wsagent.StartSpec) (w
 
 func (b *batchTestBackend) next(t *testing.T) batchTestProcess {
 	t.Helper()
-	select {
-	case p := <-b.procs:
-		return p
-	case <-time.After(5 * time.Second):
-		t.Fatal("no process started")
-		return batchTestProcess{}
-	}
+	var p batchTestProcess
+	wstestutil.Wait(t, "batch process start", func() (bool, string) {
+		select {
+		case p = <-b.procs:
+			return true, ""
+		default:
+			return false, "no process started"
+		}
+	})
+	return p
 }
 
 func (b *batchTestBackend) finish(p *lifecycleProcess, text string) {
@@ -224,7 +227,10 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	second := backend.next(t)
 	backend.finish(first.proc, "completion one")
 	wstestutil.WaitSignal(t, "first report callback completed", reported)
-	lifecycleEventually(t, "one queued report", func() bool { return strings.Contains(runner.CollectionRestoreState(parentID), "1 held entries") })
+	wstestutil.Wait(t, "one queued report", func() (bool, string) {
+		state := runner.CollectionRestoreState(parentID)
+		return strings.Contains(state, "1 held entries"), state
+	})
 	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 0 {
 		t.Fatalf("completion leaked before the second member: %v %v", got, err)
 	}
@@ -234,14 +240,14 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	}
 	// Send admits asynchronously; wait until the fixture receives the turn
 	// before emitting its completion events.
-	lifecycleEventually(t, "follow-up sent to process", func() bool {
+	wstestutil.Wait(t, "follow-up sent to process", func() (bool, string) {
 		_, sends := backend.counts()
 		for _, text := range sends {
 			if strings.Contains(text, "follow up") {
-				return true
+				return true, ""
 			}
 		}
-		return false
+		return false, fmt.Sprintf("sends=%d", len(sends))
 	})
 	backend.finish(first.proc, "follow-up completion")
 	wstestutil.WaitSignal(t, "follow-up report callback completed", reported)
@@ -250,7 +256,10 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 		t.Fatal("follow-up completion woke early")
 	default:
 	}
-	lifecycleEventually(t, "follow-up held report", func() bool { return strings.Contains(runner.CollectionRestoreState(parentID), "2 held entries") })
+	wstestutil.Wait(t, "follow-up held report", func() (bool, string) {
+		state := runner.CollectionRestoreState(parentID)
+		return strings.Contains(state, "2 held entries"), state
+	})
 	mustSend(t, worker, 48, plain.WSKey, "id:"+parentID, "after manual release")
 	// This sender's original collection was manually released above.
 	select {
@@ -267,11 +276,7 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 	default:
 	}
 	backend.finish(second.proc, "completion two")
-	select {
-	case <-sub.Hard():
-	case <-time.After(5 * time.Second):
-		t.Fatal("collected reports did not wake the parent")
-	}
+	wstestutil.WaitSignal(t, "collected reports wake parent", sub.Hard())
 	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 3 {
 		t.Fatalf("duplicate callback or missing report: %v %v", got, err)
 	}

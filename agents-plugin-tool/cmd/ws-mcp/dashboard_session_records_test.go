@@ -1,18 +1,30 @@
 package main
 
 import (
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
+	"io/fs"
+	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wssqlite"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	_ "modernc.org/sqlite"
 )
 
 // Observe pointer identity without adding a production accessor for a private
@@ -24,19 +36,57 @@ func sessionRecordsPointer(v reflect.Value) uintptr {
 	return v.FieldByName("records").Pointer()
 }
 
+func sessionRecordCacheState(records *mcp.SessionRecordCaches) (bound, closed, hasDB bool, boundRoot string) {
+	v := reflect.ValueOf(records).Elem()
+	return v.FieldByName("sessionBound").Bool(),
+		v.FieldByName("sessionClosed").Bool(),
+		!v.FieldByName("sessionDB").IsNil(),
+		v.FieldByName("boundRoot").String()
+}
+
 func serverSessionRecords(server *mcp.Server) uintptr {
 	return sessionRecordsPointer(reflect.ValueOf(server).Elem().FieldByName("sessions"))
 }
 
+type observedSessionNudges struct {
+	inner     *mcp.WhiteboardNudges
+	refreshed chan struct{}
+	once      sync.Once
+}
+
+func (o *observedSessionNudges) Start() { o.inner.Start() }
+func (o *observedSessionNudges) Close() { o.inner.Close() }
+func (o *observedSessionNudges) RefreshSessions() {
+	o.inner.RefreshSessions()
+	o.once.Do(func() { close(o.refreshed) })
+}
+
 func TestDaemonSessionRecordsEndpointWiring(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	records, src := newDaemonSessionRecords(nil)
+	cacheRoot := wstestutil.CanonicalTempDir(t)
+	t.Setenv("WS_CACHE_HOME", cacheRoot)
+	t.Setenv("WS_CONFIG_HOME", wstestutil.CanonicalTempDir(t))
+	dir := filepath.Join(cacheRoot, "dashboard")
+
+	nilRecords, nilSrc := newDaemonSessionRecords(nil)
+	nilWant := reflect.ValueOf(nilRecords).Pointer()
+	if got := sessionRecordsPointer(reflect.ValueOf(nilSrc).Elem().FieldByName("store")); got != nilWant {
+		t.Fatalf("nil-boards source cache = %x, want %x", got, nilWant)
+	}
+	_ = nilRecords.Close()
+
+	boards := mcp.NewWhiteboardStores(dir, io.Discard)
+	records, src := newDaemonSessionRecords(boards)
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		return errors.Join(boards.Close(), records.Close())
+	})
 	want := reflect.ValueOf(records).Pointer()
+	if got := sessionRecordsPointer(reflect.ValueOf(boards)); got != want {
+		t.Fatalf("boards cache = %x, want %x", got, want)
+	}
 	if got := sessionRecordsPointer(reflect.ValueOf(src).Elem().FieldByName("store")); got != want {
 		t.Fatalf("source cache = %x, want %x", got, want)
 	}
-	host := &proxyHost{sessionRecords: records, logw: io.Discard}
+	host := &proxyHost{sessionRecords: records, boards: boards, logw: io.Discard}
 	session, err := host.Accept(wsdashboard.ProxyHello{Mode: wsdashboard.ProxyModeMCP, Cwd: t.TempDir(), Env: map[string]string{"WS_CACHE_HOME": os.Getenv("WS_CACHE_HOME"), "WS_CONFIG_HOME": os.Getenv("WS_CONFIG_HOME")}})
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +118,7 @@ func TestDaemonSessionRecordsEndpointWiring(t *testing.T) {
 		t.Fatalf("mini cache = %x", got)
 	}
 
-	runner := newAgentRunnerWithHooks(t.TempDir(), io.Discard, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, companionRunnerHooks{sessionRecords: records, endpoint: host.endpoint}, nil, nil, nil, nil, nil, nil, nil)
+	runner := newAgentRunnerWithHooks(dir, io.Discard, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, companionRunnerHooks{sessionRecords: records, endpoint: host.endpoint}, nil, boards, nil, nil, nil, nil, nil)
 	t.Cleanup(runner.Close)
 	opts := reflect.ValueOf(runner).Elem().FieldByName("opts")
 	if got := sessionRecordsPointer(opts.FieldByName("LeadKeys").Elem().Elem().FieldByName("store")); got != want {
@@ -82,19 +132,19 @@ func TestDaemonSessionRecordsEndpointWiring(t *testing.T) {
 		t.Fatalf("lead mail cache = %x", got)
 	}
 
-	nudges := mcp.NewWhiteboardNudges(t.TempDir(), nil, io.Discard)
+	nudges := mcp.NewWhiteboardNudges(dir, nil, io.Discard, boards)
 	nudges.ShareSessionRecords(records)
 	t.Cleanup(nudges.Close)
 	if got := sessionRecordsPointer(reflect.ValueOf(nudges)); got != want {
 		t.Fatalf("nudge cache = %x", got)
 	}
-	standalone := mcp.NewServerWithOptions(mcp.ServerOptions{DirectStdio: true, Env: []string{}})
-	t.Cleanup(standalone.Close)
-	if !reflect.ValueOf(standalone).Elem().FieldByName("endpoint").IsNil() {
-		t.Fatal("standalone received daemon endpoint")
+	unshared := mcp.NewServerWithOptions(mcp.ServerOptions{Env: []string{}})
+	t.Cleanup(unshared.Close)
+	if !reflect.ValueOf(unshared).Elem().FieldByName("endpoint").IsNil() {
+		t.Fatal("unshared server received daemon endpoint")
 	}
-	if got := serverSessionRecords(standalone); got != 0 {
-		t.Fatalf("standalone unexpectedly shared: %x", got)
+	if got := serverSessionRecords(unshared); got != 0 {
+		t.Fatalf("unshared server unexpectedly shared: %x", got)
 	}
 }
 
@@ -138,30 +188,244 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "NewServerWithOptions" {
+		if !ok {
 			return true
 		}
-		found = true
-		options, ok := call.Args[0].(*ast.CompositeLit)
-		if !ok {
-			t.Fatal("standalone options are no longer directly inspectable")
-		}
-		for _, elt := range options.Elts {
-			kv := elt.(*ast.KeyValueExpr)
-			if kv.Key.(*ast.Ident).Name == "SessionRecords" {
-				t.Error("standalone received shared cache")
-			}
+		if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "mcp" && (sel.Sel.Name == "NewServerWithOptions" || sel.Sel.Name == "NewServer") {
+			t.Errorf("main.go unexpectedly constructs %s outside daemon host", sel.Sel.Name)
 		}
 		return true
 	})
-	if !found {
-		t.Fatal("standalone construction not found")
+}
+
+func TestDaemonSessionRecordsLazyConstructorsAndBindAfterLock(t *testing.T) {
+	cacheRoot := wstestutil.CanonicalTempDir(t)
+	configRoot := wstestutil.CanonicalTempDir(t)
+	home := wstestutil.CanonicalTempDir(t)
+	projectRoot := wstestutil.CanonicalTempDir(t)
+	t.Setenv("WS_CACHE_HOME", cacheRoot)
+	t.Setenv("WS_CONFIG_HOME", configRoot)
+	t.Setenv("HOME", home)
+
+	dir := filepath.Join(cacheRoot, "dashboard")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyKey := "legacy-lead-01"
+	legacyKeyDir := filepath.Join(cacheRoot, "sessions", legacyKey)
+	if err := os.MkdirAll(legacyKeyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawKey, err := json.Marshal(struct {
+		SchemaVersion int    `json:"schema_version"`
+		Root          string `json:"root"`
+		Scope         string `json:"scope"`
+	}{
+		SchemaVersion: 1,
+		Root:          projectRoot,
+		Scope:         "lead",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyKeyDir, "key.json"), rawKey, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	boards := mcp.NewWhiteboardStores(dir, io.Discard)
+	records, sessions, readers := newDaemonReaders(boards)
+	nudges := mcp.NewWhiteboardNudges(dir, nil, io.Discard, boards)
+	readers.bindNudges(nudges, records, dir)
+	runner := newAgentRunnerWithHooks(dir, io.Discard, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, readers.runnerHooks(records, companionRunnerHooks{}), nil, boards, nil, nil, nil, nil, sessions.Notes)
+	host := &proxyHost{sessionRecords: records, boards: boards, dir: dir, agents: runner, logw: io.Discard}
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		runner.Close()
+		nudges.Close()
+		return errors.Join(boards.Close(), records.Close())
+	})
+
+	want := reflect.ValueOf(records).Pointer()
+	if got := sessionRecordsPointer(reflect.ValueOf(boards)); got != want {
+		t.Fatalf("boards records = %x, want %x", got, want)
+	}
+	if got := sessionRecordsPointer(reflect.ValueOf(sessions).Elem().FieldByName("store")); got != want {
+		t.Fatalf("sessions records = %x, want %x", got, want)
+	}
+	if got := sessionRecordsPointer(reflect.ValueOf(nudges)); got != want {
+		t.Fatalf("nudges records = %x, want %x", got, want)
+	}
+	if got := sessionRecordsPointer(reflect.ValueOf(runner).Elem().FieldByName("opts").FieldByName("LeadKeys").Elem().Elem().FieldByName("store")); got != want {
+		t.Fatalf("runner LeadKeys records = %x, want %x", got, want)
+	}
+	if got := reflect.ValueOf(host).Elem().FieldByName("sessionRecords").Pointer(); got != want {
+		t.Fatalf("proxyHost sessionRecords = %x, want %x", got, want)
+	}
+
+	dbPath := filepath.Join(cacheRoot, "sessions.db")
+	if _, statErr := os.Stat(dbPath); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("lazy constructors created sessions.db before lock: err=%v", statErr)
+	}
+	if bound, closed, hasDB, _ := sessionRecordCacheState(records); bound || closed || hasDB {
+		t.Fatalf("records bound eagerly before lock: bound=%v closed=%v hasDB=%v", bound, closed, hasDB)
+	}
+
+	lockPath := filepath.Join(dir, "dashboard.lock")
+	holder := flock.New(lockPath)
+	locked, err := holder.TryLock()
+	if err != nil || !locked {
+		t.Fatalf("acquire dashboard.lock: locked=%v err=%v", locked, err)
+	}
+	_, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir:         dir,
+		Home:        home,
+		Port:        0,
+		Version:     version,
+		Sessions:    sessions,
+		SessionKeys: records,
+		Worktrees:   sessions,
+		LeadNudges:  nudges,
+		LockWait:    20 * time.Millisecond,
+	})
+	_ = holder.Unlock()
+	if !errors.Is(err, wsdashboard.ErrLocked) {
+		t.Fatalf("StartDaemon while lock held = %v, want ErrLocked", err)
+	}
+	if _, statErr := os.Stat(dbPath); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("sessions.db created despite ErrLocked: err=%v", statErr)
+	}
+	if bound, closed, hasDB, _ := sessionRecordCacheState(records); bound || closed || hasDB {
+		t.Fatalf("records bound despite ErrLocked: bound=%v closed=%v hasDB=%v", bound, closed, hasDB)
+	}
+
+	obs := &observedSessionNudges{inner: nudges, refreshed: make(chan struct{})}
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir:         dir,
+		Home:        home,
+		Port:        0,
+		Version:     version,
+		Sessions:    sessions,
+		SessionKeys: records,
+		Worktrees:   sessions,
+		LeadNudges:  obs,
+	})
+	if err != nil {
+		t.Fatalf("StartDaemon: %v", err)
+	}
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		d.Close()
+		wstestutil.WaitSignal(t, "daemon stopped in cleanup", d.Done())
+		return nil
+	})
+
+	if _, statErr := os.Stat(dbPath); statErr != nil {
+		t.Fatalf("sessions.db missing after StartDaemon under lock: %v", statErr)
+	}
+	if bound, closed, hasDB, boundRoot := sessionRecordCacheState(records); !bound || closed || !hasDB || boundRoot != cacheRoot {
+		t.Fatalf("unexpected bound state after StartDaemon: bound=%v closed=%v hasDB=%v root=%q (want %q)", bound, closed, hasDB, boundRoot, cacheRoot)
+	}
+
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	info, err := wsdashboard.Health(ctx, client, d.Endpoint())
+	if err != nil {
+		t.Fatalf("/health failed after binding SessionKeys: %v", err)
+	}
+	if info.PID != os.Getpid() {
+		t.Fatalf("/health pid = %d, want %d", info.PID, os.Getpid())
+	}
+
+	wstestutil.WaitSignal(t, "post-Serve legacy import refreshed nudges", obs.refreshed)
+
+	d.Close()
+	wstestutil.WaitSignal(t, "daemon closed and unlocked", d.Done())
+	if bound, closed, hasDB, _ := sessionRecordCacheState(records); !bound || !closed || hasDB {
+		t.Fatalf("unexpected state after Daemon.Close: bound=%v closed=%v hasDB=%v", bound, closed, hasDB)
+	}
+	probe := flock.New(lockPath)
+	ok, err := probe.TryLock()
+	if err != nil || !ok {
+		t.Fatalf("dashboard.lock not released after Close: ok=%v err=%v", ok, err)
+	}
+	_ = probe.Unlock()
+
+	db, err := sql.Open("sqlite", wssqlite.FileURI(dbPath))
+	if err != nil {
+		t.Fatalf("open sessions.db after close: %v", err)
+	}
+	defer db.Close()
+
+	var complete string
+	if err := db.QueryRow(`SELECT value FROM session_meta WHERE key = 'import_complete'`).Scan(&complete); err != nil {
+		t.Fatalf("read import_complete: %v", err)
+	}
+	if complete != "1" {
+		t.Fatalf("import_complete = %q, want 1", complete)
+	}
+	var scope, root string
+	if err := db.QueryRow(`SELECT scope, root FROM sessions WHERE key = ?`, legacyKey).Scan(&scope, &root); err != nil {
+		t.Fatalf("query imported legacy key: %v", err)
+	}
+	if scope != "lead" || root != projectRoot {
+		t.Fatalf("imported key = (%q, %q), want (lead, %q)", scope, root, projectRoot)
+	}
+}
+
+func TestDaemonSessionRecordsBindFailureSurfaces(t *testing.T) {
+	cacheRoot := wstestutil.CanonicalTempDir(t)
+	configRoot := wstestutil.CanonicalTempDir(t)
+	home := wstestutil.CanonicalTempDir(t)
+	t.Setenv("WS_CACHE_HOME", cacheRoot)
+	t.Setenv("WS_CONFIG_HOME", configRoot)
+	t.Setenv("HOME", home)
+
+	dir := filepath.Join(cacheRoot, "dashboard")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-create sessions.db as a directory so BindSessions fails under lock.
+	if err := os.MkdirAll(filepath.Join(cacheRoot, "sessions.db"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	boards := mcp.NewWhiteboardStores(dir, io.Discard)
+	records, sessions, readers := newDaemonReaders(boards)
+	nudges := mcp.NewWhiteboardNudges(dir, nil, io.Discard, boards)
+	readers.bindNudges(nudges, records, dir)
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		nudges.Close()
+		return errors.Join(boards.Close(), records.Close())
+	})
+
+	_, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir:         dir,
+		Home:        home,
+		Port:        0,
+		Version:     version,
+		Sessions:    sessions,
+		SessionKeys: records,
+		Worktrees:   sessions,
+		LeadNudges:  nudges,
+	})
+	if err == nil || !strings.Contains(err.Error(), "bind session store") {
+		t.Fatalf("StartDaemon err = %v, want bind session store error", err)
+	}
+	if bound, closed, hasDB, _ := sessionRecordCacheState(records); bound || closed || hasDB {
+		t.Fatalf("records mutated after bind failure: bound=%v closed=%v hasDB=%v", bound, closed, hasDB)
+	}
+	probe := flock.New(filepath.Join(dir, "dashboard.lock"))
+	ok, err := probe.TryLock()
+	if err != nil || !ok {
+		t.Fatalf("dashboard.lock not released after bind failure: ok=%v err=%v", ok, err)
+	}
+	_ = probe.Unlock()
+	if err := records.Close(); err != nil {
+		t.Fatalf("records.Close after bind failure: %v", err)
 	}
 }

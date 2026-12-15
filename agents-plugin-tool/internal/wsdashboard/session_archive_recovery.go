@@ -185,6 +185,8 @@ func (a *sessionArchive) start(ctx context.Context) error {
 	if err := a.reconcile(ctx, a.snapshotListed()); err != nil {
 		return err
 	}
+	// A completed migration can predate this boot and its outstanding intents.
+	a.reconciled.Store(true)
 	a.workerDone = make(chan struct{})
 	go func() { defer close(a.workerDone); a.runWorker(ctx) }()
 	return nil
@@ -257,6 +259,11 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 	retention := RegistryRetention
 	if a.daemon != nil {
 		retention = a.daemon.sessionRetention()
+	}
+	// The background child pass checks retention and key absence in batches.
+	// Startup cannot wait for the importer or query sessions.db under a.mu.
+	if a.daemon != nil && a.daemon.onSessionGC != nil && r.Location == wsmeta.ArchiveHot && r.ExpiryClass == "closed_subagent" && r.ExpiryBasisAt > 0 {
+		return nil
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
 		a.invalidate(id)

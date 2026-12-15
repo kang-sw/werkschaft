@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,15 +155,44 @@ func TestHostedServersReadOnlyTheirOwnEnvironment(t *testing.T) {
 		t.Fatalf("beta exec.spawn = %s", betaExec)
 	}
 
-	// Session key store: under alpha's cache home, not the process's.
+	// Session key store: stored in alpha's sessions.db, isolated from beta and
+	// the process cache home, with zero legacy session files written.
 	key, _ := parseLoginResponse(t, callLogin(t, alpha.server, 5, root, nil))
-	if _, err := os.Stat(filepath.Join(alpha.cacheHome, sessionsDirName, key)); err != nil {
-		t.Fatalf("alpha's session key not stored under its cache home: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(procCache, sessionsDirName, key)); err == nil {
-		t.Fatal("alpha's session key landed under the process cache home")
-	}
 	betaKey, _ := parseLoginResponse(t, callLogin(t, beta.server, 8, root, nil))
+	for _, c := range []struct {
+		name, cacheHome, wantKey, missingKey string
+	}{
+		{name: "alpha", cacheHome: alpha.cacheHome, wantKey: key, missingKey: betaKey},
+		{name: "beta", cacheHome: beta.cacheHome, wantKey: betaKey, missingKey: key},
+	} {
+		for _, legacy := range []string{sessionsDirName, legacyKeysDirName} {
+			if _, err := os.Stat(filepath.Join(c.cacheHome, legacy)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("%s wrote legacy session directory %s (err=%v)", c.name, legacy, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(c.cacheHome, sessionDBName)); err != nil {
+			t.Fatalf("%s missing %s under its cache home: %v", c.name, sessionDBName, err)
+		}
+		d := sessionDirs{
+			sessions: filepath.Join(c.cacheHome, sessionsDirName),
+			legacy:   filepath.Join(c.cacheHome, legacyKeysDirName),
+		}
+		if err := (*SessionRecordCaches)(nil).withSessionDB(d, func(db *sessionDB) error {
+			row := readSessionDBRow(t, db.db, c.wantKey)
+			if row.key != c.wantKey {
+				t.Fatalf("%s key mismatch: got %q want %q", c.name, row.key, c.wantKey)
+			}
+			assertSessionRowMissing(t, db.db, c.missingKey)
+			return nil
+		}); err != nil {
+			t.Fatalf("%s verify sessions.db: %v", c.name, err)
+		}
+	}
+	for _, procEntry := range []string{sessionDBName, sessionsDirName, legacyKeysDirName} {
+		if _, err := os.Stat(filepath.Join(procCache, procEntry)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("hosted server touched process cache home %s (err=%v)", procEntry, err)
+		}
+	}
 
 	// Debug ring and log: a precheck refusal (keyed, so the precheck runs)
 	// lands in its own server only.

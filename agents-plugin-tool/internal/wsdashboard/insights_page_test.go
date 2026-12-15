@@ -162,6 +162,7 @@ func TestInsightsModuleAssetRoute(t *testing.T) {
 func TestInsightsPageTouchesNoFiles(t *testing.T) {
 	wsdevassets.Revert()
 	f := startPageFixture(t)
+	settleHUDMeasurement(t, f.d)
 	serve := func(target string) int {
 		r := authRequest(http.MethodGet, target, "")
 		r.AddCookie(authCookie(t, f.d))

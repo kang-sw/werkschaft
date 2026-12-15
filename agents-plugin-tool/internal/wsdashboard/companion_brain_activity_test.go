@@ -406,6 +406,7 @@ func TestCompanionBrainActivityTracksMessengerLevelWithoutPuppeteer(t *testing.T
 	}
 	var llm atomic.Int32
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 		o.CompanionPool = fakeCompanionPool{
 			exec: func(_ context.Context, _ CompanionEphemeralRequest) (string, error) {
 				llm.Add(1)
@@ -413,7 +414,6 @@ func TestCompanionBrainActivityTracksMessengerLevelWithoutPuppeteer(t *testing.T
 			},
 		}
 	})
-	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, CompanionConfig{
 		Level:                CompanionLevelMessenger,
 		Enabled:              true,

@@ -19,12 +19,14 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -91,9 +93,11 @@ func startCutoverDaemon(t *testing.T, bin string, env []string, dir, wantVersion
 			}
 			done := make(chan error, 1)
 			go func() { done <- d.cmd.Wait() }()
+			timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+			defer timer.Stop()
 			select {
 			case <-done:
-			case <-time.After(time.Until(wstestutil.Deadline(t, 5*time.Second))):
+			case <-timer.C:
 				_ = d.cmd.Process.Kill()
 				<-done
 			}
@@ -104,7 +108,7 @@ func startCutoverDaemon(t *testing.T, bin string, env []string, dir, wantVersion
 			t.Logf("daemon output (%s):\n%s", wantVersion, out.String())
 		}
 	})
-	d.ep = waitForEndpoint(t, dir, wantVersion, 15*time.Second)
+	d.ep = waitForEndpoint(t, dir, wantVersion, 0)
 	if d.ep.PID != cmd.Process.Pid {
 		t.Fatalf("started daemon pid=%d, endpoint pid=%d (log:\n%s)", cmd.Process.Pid, d.ep.PID, out.String())
 	}
@@ -116,7 +120,7 @@ func (d *cutoverDaemon) stop(t *testing.T) {
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, d.ep, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatalf("shutdown %s: %v\nlog:\n%s", d.ep.Version, err, d.out.String())
 	}
-	if err := waitExit(t, d.cmd, 15*time.Second); err != nil {
+	if err := waitExit(t, d.cmd, 0); err != nil {
 		t.Fatalf("daemon exit (%s): %v\nlog:\n%s", d.ep.Version, err, d.out.String())
 	}
 }
@@ -181,20 +185,71 @@ func daemonJSON(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, meth
 
 func runWSMCP(t *testing.T, bin string, env []string, cwd string, args ...string) (string, string, error) {
 	t.Helper()
+	return runWSMCPWithStdin(t, bin, env, cwd, "", args...)
+}
+
+func runWSMCPWithStdin(t *testing.T, bin string, env []string, cwd, stdin string, args ...string) (string, string, error) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = env
 	cmd.Dir = cwd
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
+}
+
+func cutoverProxyHello(env []string, root, version, mode string, argv ...string) wsdashboard.ProxyHello {
+	envMap := make(map[string]string, len(env))
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			envMap[k] = v
+		}
+	}
+	return wsdashboard.ProxyHello{
+		Protocol:    wsdashboard.ProxyProtocol,
+		Mode:        mode,
+		Argv:        argv,
+		Cwd:         root,
+		ProjectRoot: root,
+		Env:         envMap,
+		OwnerPID:    os.Getpid(),
+		Version:     version,
+	}
+}
+
+func runHostedCLICall(t *testing.T, ep wsdashboard.Endpoint, env []string, cwd string, args ...string) (string, string, int) {
+	t.Helper()
+	conn := connectHosted(t, ep, cutoverProxyHello(env, cwd, ep.Version, wsdashboard.ProxyModeCLI, args...))
+	defer conn.conn.Close()
+	var stderr bytes.Buffer
+	for {
+		frame, ok := conn.readLine(0)
+		if !ok {
+			t.Fatalf("hosted CLI %v ended without final frame (stderr=%q)", args, stderr.String())
+		}
+		if stream, _ := frame["stream"].(string); stream == "stderr" {
+			if data, _ := frame["data"].(string); data != "" {
+				stderr.WriteString(data)
+			}
+			continue
+		}
+		if final, _ := frame["final"].(bool); final {
+			data, _ := frame["data"].(string)
+			exitCode, _ := frame["exit_code"].(float64)
+			return data, stderr.String(), int(exitCode)
+		}
+	}
 }
 
 func initCutoverGitRepo(t *testing.T, dir string) string {
@@ -306,10 +361,59 @@ for line in iter(lines.get, None):
 	return out
 }
 
+var (
+	cutoverHolderPythonOnce sync.Once
+	cutoverHolderPythonPath string
+)
+
+func cutoverHolderPython(env []string) string {
+	for _, entry := range env {
+		if strings.HasPrefix(entry, wsholder.PythonEnv+"=") {
+			if p := strings.TrimPrefix(entry, wsholder.PythonEnv+"="); p != "" {
+				return p
+			}
+		}
+	}
+	cutoverHolderPythonOnce.Do(func() {
+		pathEnv := ""
+		for _, entry := range env {
+			if strings.HasPrefix(entry, "PATH=") {
+				pathEnv = strings.TrimPrefix(entry, "PATH=")
+				break
+			}
+		}
+		names := []string{"python3", "python"}
+		if runtime.GOOS == "windows" {
+			names = []string{"python3.exe", "python.exe", "python3", "python"}
+		}
+		for _, dir := range filepath.SplitList(pathEnv) {
+			if dir == "" {
+				continue
+			}
+			for _, name := range names {
+				cand := filepath.Join(dir, name)
+				info, err := os.Stat(cand)
+				if err != nil || info.IsDir() {
+					continue
+				}
+				out, err := exec.Command(cand, "-c", "import sys; print(sys.version_info >= (3, 10))").Output()
+				if err == nil && strings.TrimSpace(string(out)) == "True" {
+					cutoverHolderPythonPath = cand
+					return
+				}
+			}
+		}
+	})
+	return cutoverHolderPythonPath
+}
+
 func envWithManifest(t *testing.T, dashboardEnabled bool) ([]string, string) {
 	t.Helper()
 	env, dir := dashboardTestEnv(t)
 	env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, dashboardEnabled))
+	if py := cutoverHolderPython(env); py != "" {
+		env = setEnvKey(env, wsholder.PythonEnv, py)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -335,37 +439,80 @@ func setEnvKey(env []string, key, value string) []string {
 	return out
 }
 
+// mintKeyWithEnv seeds a legacy split-layout key fixture (<cache>/sessions/<key>/key.json)
+// directly without opening sessions.db, so pinned pre-cutover binaries and pre-cutover
+// import fixtures work without touching daemon-exclusive SQLite.
 func mintKeyWithEnv(t *testing.T, env []string, root string, lead bool) string {
 	t.Helper()
 	cacheHome := envValue(t, env, "WS_CACHE_HOME")
-	configHome := envValue(t, env, "WS_CONFIG_HOME")
-	t.Setenv("WS_CACHE_HOME", cacheHome)
-	t.Setenv("WS_CONFIG_HOME", configHome)
-	ks := mcp.NewAgentKeyStore()
+	scope := "delegate"
+	canonical := root
 	if lead {
-		key, err := ks.MintLead(root)
+		scope = "lead"
+		cmd := exec.Command("git", "-C", root, "rev-parse", "--show-toplevel")
+		if out, err := cmd.Output(); err == nil {
+			if top := strings.TrimSpace(string(out)); top != "" {
+				canonical = top
+			}
+		}
+		if evaluated, err := filepath.EvalSymlinks(canonical); err == nil {
+			canonical = evaluated
+		}
+		canonical = filepath.Clean(canonical)
+	}
+	sessionsDir := filepath.Join(cacheHome, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+		t.Fatalf("create sessions dir %s: %v", sessionsDir, err)
+	}
+	payload, err := json.Marshal(struct {
+		SchemaVersion int    `json:"schema_version"`
+		Root          string `json:"root"`
+		Scope         string `json:"scope"`
+	}{
+		SchemaVersion: 2,
+		Root:          canonical,
+		Scope:         scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maxAttempts = 64
+	for i := 0; i < maxAttempts; i++ {
+		key, err := wskey.Generate()
 		if err != nil {
-			t.Fatalf("MintLead(%s): %v", root, err)
+			t.Fatalf("wskey.Generate: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(cacheHome, "keys", key+".json")); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		keyDir := filepath.Join(sessionsDir, key)
+		if err := os.Mkdir(keyDir, 0o755); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			t.Fatalf("create key dir %s: %v", keyDir, err)
+		}
+		if err := os.WriteFile(filepath.Join(keyDir, "key.json"), payload, 0o644); err != nil {
+			t.Fatalf("write key.json for %s: %v", key, err)
 		}
 		return key
 	}
-	key, err := ks.Mint(root)
-	if err != nil {
-		t.Fatalf("Mint(%s): %v", root, err)
-	}
-	return key
+	t.Fatalf("could not mint unique legacy split key fixture under %s", sessionsDir)
+	return ""
 }
 
-func triggerOldPrune(t *testing.T, oldBin string, env []string, repo string) {
+func triggerOldPrune(t *testing.T, oldBin string, env []string, repo, leadKey string) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	// Mint a fresh top-level lead key and invoke todo.list through the pinned
-	// b118102ab binary. On first dashboard registration, b118102ab's dashboardTouch
+	// Invoke todo.list through the pinned b118102ab binary with a fresh unregistered
+	// lead key. On first dashboard registration, b118102ab's dashboardTouch
 	// invokes wsdashboard.PruneRegistrations(dir, now, RegistryRetention).
-	leadKey := mintKeyWithEnv(t, env, repo, true)
+	if leadKey == "" {
+		leadKey = mintKeyWithEnv(t, env, repo, true)
+	}
 	argsJSON, _ := json.Marshal(map[string]any{"session_key": leadKey})
 	// Direct call in b118102ab calls dashboardTouch when dashboard is enabled in config.
 	stdout, stderr, err := runWSMCP(t, oldBin, env, repo, "call", "todo.list", string(argsJSON))
@@ -397,28 +544,25 @@ func waitHeldTurnDone(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie
 	})
 }
 
-func waitAgentState(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, replyID string, deadline time.Duration, pred func(wsagent.State) bool) wsagent.State {
+func waitAgentState(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, replyID string, _ time.Duration, pred func(wsagent.State) bool) wsagent.State {
 	t.Helper()
-	end := wstestutil.Deadline(t, deadline)
-	var last wsagent.State
-	var lastBody []byte
-	var lastStatus int
-	for time.Now().Before(end) {
+	var matched wsagent.State
+	wstestutil.Wait(t, "agent "+replyID+" state", func() (bool, string) {
 		st, body := daemonJSON(t, ep, cookie, http.MethodGet, "/agents/"+replyID, nil)
-		lastStatus, lastBody = st, body
-		if st == http.StatusOK {
-			var cur wsagent.State
-			if json.Unmarshal(body, &cur) == nil {
-				last = cur
-				if pred(cur) {
-					return cur
-				}
-			}
+		if st != http.StatusOK {
+			return false, fmt.Sprintf("status=%d body=%s", st, body)
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for agent %s state (status=%d body=%s parsed=%+v)", replyID, lastStatus, lastBody, last)
-	return wsagent.State{}
+		var cur wsagent.State
+		if err := json.Unmarshal(body, &cur); err != nil {
+			return false, fmt.Sprintf("status=%d decode=%v body=%s", st, err, body)
+		}
+		if !pred(cur) {
+			return false, fmt.Sprintf("status=%d parsed=%+v", st, cur)
+		}
+		matched = cur
+		return true, ""
+	})
+	return matched
 }
 
 func writeConfigJSON(t *testing.T, env []string, doc map[string]any) {
@@ -575,7 +719,7 @@ func TestMetaCutoverInterruptedWithPinnedOldDaemonIntervening(t *testing.T) {
 		if err != nil || !strings.Contains(string(permOnDisk), `"read-only"`) {
 			t.Fatalf("old daemon did not persist lowered permission.json: %q (%v)", permOnDisk, err)
 		}
-		triggerOldPrune(t, oldBin, env, repo)
+		triggerOldPrune(t, oldBin, env, repo, "")
 		if _, err := os.Stat(wsdashboard.SessionDir(dir, expiredID)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("pinned old binary did not prune expired session %s: %v", expiredID, err)
 		}
@@ -881,22 +1025,24 @@ func relocateRegisteredStoreDir(t *testing.T, env []string, storeID, destDir str
 	}
 }
 
-func waitForFileContains(t *testing.T, path, substr string, deadline time.Duration) {
+func waitForFileContains(t *testing.T, path, substr string, _ time.Duration) {
 	t.Helper()
-	end := wstestutil.Deadline(t, deadline)
-	for time.Now().Before(end) {
-		if raw, err := os.ReadFile(path); err == nil && strings.Contains(string(raw), substr) {
-			return
+	wstestutil.Wait(t, fmt.Sprintf("%s to contain %q", path, substr), func() (bool, string) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false, err.Error()
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	raw, _ := os.ReadFile(path)
-	t.Fatalf("timed out waiting for %s to contain %q; current content:\n%s", path, substr, raw)
+		if strings.Contains(string(raw), substr) {
+			return true, ""
+		}
+		return false, fmt.Sprintf("current content:\n%s", raw)
+	})
 }
 
 // TestMetaCutoverDirectCallsStdioBarrierAndRecovery verifies:
-//   - (1986)/(2121) authenticated direct ws-mcp call & serve --stdio with daemon
-//     available and unavailable;
+//   - direct ws-mcp call and serve --stdio are refused both without and with a
+//     running daemon, while hosted MCP (serve --stdio) and CLI (call) succeed
+//     through the daemon /mcp proxy;
 //   - (2122) prestarted successor (including Support) reads metadata only after
 //     acquiring dashboard.lock while predecessor drains and closes SQLite before unlock;
 //   - (1985) schema/error protection (newer schema_version refused) and the
@@ -910,55 +1056,64 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	env, dir := envWithManifest(t, true)
 	env = writeFakeClaudeOnPath(t, env)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
-	topLeadKey := mintKeyWithEnv(t, env, repo, true)
 
-	// Register tracker store "me" and seed a support conversation.
-	regArgs, _ := json.Marshal(map[string]any{"session_key": topLeadKey, "commands": `<tk:register store="me" member="ada" given="Ada"/>`})
-	if out, errOut, err := runWSMCP(t, newBin, env, repo, "call", "tracker.update", string(regArgs)); err != nil {
-		t.Fatalf("register store me: %v\n%s\n%s", err, out, errOut)
-	}
-	meDir := findTrackerStoreDir(t, env, "me")
-	supportKey := mintKeyWithEnv(t, env, meDir, false)
-	supportID := wsmailbox.ReplyID(supportKey)
-	nowStr := time.Now().UTC().Format(time.RFC3339)
-	writeLegacyAgentRecord(t, dir, wsagent.Record{
-		ReplyID: supportID, Profile: wsagent.SupportProfileClaude, Backend: wsagent.BackendClaude,
-		Root: meDir, WSKey: supportKey, CreatedAt: nowStr,
-	})
-
-	// 1. Direct ws-mcp call WITHOUT a running daemon MUST fail naming daemon-start (2121).
-	qArgs, _ := json.Marshal(map[string]any{"session_key": supportKey})
-	out, errOut, err := runWSMCP(t, newBin, env, repo, "call", "tracker.query", string(qArgs))
-	if err == nil {
-		t.Fatalf("direct ws-mcp call with support key should fail without daemon, got: %s", out)
-	}
-	if !strings.Contains(out+errOut, "ws-mcp daemon-start") {
-		t.Fatalf("direct call without daemon did not name ws-mcp daemon-start:\nstdout=%s\nstderr=%s", out, errOut)
+	assertDirectRefused := func(label string, runEnv []string, args []string, stdin string) {
+		t.Helper()
+		out, errOut, err := runWSMCPWithStdin(t, newBin, runEnv, repo, stdin, args...)
+		if err == nil {
+			t.Fatalf("%s unexpectedly succeeded: stdout=%q stderr=%q", label, out, errOut)
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("%s err = %v, want exit code 1 (stderr=%q)", label, err, errOut)
+		}
+		if out != "" {
+			t.Fatalf("%s wrote to stdout on refusal: %q", label, out)
+		}
+		for _, want := range []string{
+			"direct execution without the dashboard daemon is no longer supported",
+			"bin/ws-mcp-launcher.py",
+		} {
+			if !strings.Contains(errOut, want) {
+				t.Fatalf("%s stderr %q missing %q", label, errOut, want)
+			}
+		}
 	}
 
-	// 2. Direct serve --stdio with dashboard disabled MUST return a recoverable
-	// unavailable error (never fall back to reading legacy agent.json).
+	// 1. Direct ws-mcp call and serve --stdio WITHOUT a running daemon MUST fail cleanly.
+	dummyQArgs, _ := json.Marshal(map[string]any{"session_key": "amber-tide-fox"})
+	assertDirectRefused("direct call without daemon", env, []string{"call", "tracker.query", string(dummyQArgs)}, "")
+
 	offEnv := setEnvKey(env, "WS_MCP_CONFIG_MANIFESTS", writeProxyTestManifest(t, false))
-	stdioIn := fmt.Sprintf(
-		"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"tracker.query\",\"arguments\":{\"session_key\":%q}}}\n",
-		supportKey,
-	)
-	stdioCmd := exec.Command(newBin, "serve", "--stdio", "--root", repo)
-	stdioCmd.Env = offEnv
-	stdioCmd.Stdin = strings.NewReader(stdioIn)
-	stdioOut, stdioErr := stdioCmd.CombinedOutput()
-	if stdioErr != nil {
-		t.Fatalf("serve --stdio exited with %v:\n%s", stdioErr, stdioOut)
-	}
-	if !strings.Contains(string(stdioOut), `"error"`) || !strings.Contains(string(stdioOut), "recoverable") || !strings.Contains(string(stdioOut), "ws-mcp daemon-start") {
-		t.Fatalf("serve --stdio without daemon should return recoverable error, got:\n%s", stdioOut)
-	}
+	stdioIn := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"tracker.query\",\"arguments\":{\"session_key\":\"amber-tide-fox\"}}}\n"
+	assertDirectRefused("direct serve --stdio without daemon", offEnv, []string{"serve", "--stdio", "--root", repo}, stdioIn)
 
-	// 3. Start new daemon -> authenticated direct ws-mcp call succeeds via /meta/agent-record!
+	// 2. Start new daemon -> direct raw calls STILL refuse, while hosted MCP & CLI
+	// calls succeed through the real /mcp proxy!
 	d1 := startCutoverDaemon(t, newBin, env, dir, postCutoverVersion)
-	out, errOut, err = runWSMCP(t, newBin, env, repo, "call", "tracker.query", string(qArgs))
-	if err != nil || !strings.Contains(out, "me") {
-		t.Fatalf("authenticated direct call with daemon running failed: err=%v stdout=%s stderr=%s", err, out, errOut)
+	assertDirectRefused("direct call with daemon running", env, []string{"call", "tracker.query", string(dummyQArgs)}, "")
+	assertDirectRefused("direct serve --stdio with daemon running", env, []string{"serve", "--stdio", "--root", repo}, stdioIn)
+
+	mcpConn := connectHosted(t, d1.ep, cutoverProxyHello(env, repo, d1.ep.Version, wsdashboard.ProxyModeMCP, "serve", "--stdio"))
+	topLeadKey := mcpConn.login(repo)
+	leadID := wsmailbox.ReplyID(topLeadKey)
+	regResp := mcpConn.tool("tracker.update", map[string]any{
+		"session_key": topLeadKey,
+		"commands":    `<tk:register store="me" member="ada" given="Ada"/>`,
+	})
+	if res, _ := regResp["result"].(map[string]any); res["isError"] == true {
+		t.Fatalf("hosted MCP tracker.update failed: %s", toolText(t, regResp))
+	}
+	qResp := mcpConn.tool("tracker.query", map[string]any{"session_key": topLeadKey})
+	if res, _ := qResp["result"].(map[string]any); res["isError"] == true || !strings.Contains(toolText(t, qResp), "me") {
+		t.Fatalf("hosted MCP tracker.query failed: %v", qResp)
+	}
+	_ = mcpConn.conn.Close()
+
+	qArgs, _ := json.Marshal(map[string]any{"session_key": topLeadKey})
+	cliOut, cliErr, cliCode := runHostedCLICall(t, d1.ep, env, repo, "call", "tracker.query", string(qArgs))
+	if cliCode != 0 || !strings.Contains(cliOut, "me") {
+		t.Fatalf("hosted CLI call tracker.query failed: code=%d stdout=%q stderr=%q", cliCode, cliOut, cliErr)
 	}
 
 	// 4. Prestarted successor (including Support) blocks on dashboard.lock until
@@ -986,6 +1141,7 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	})
 	// Give successor time to block on dashboard.lock, then update Support once more
 	// right before shutting down predecessor so successor MUST observe the final write!
+	// testwait:allow-negative external successor process emits no signal before flock blocks on dashboard.lock
 	time.Sleep(150 * time.Millisecond)
 	if code, body := daemonJSON(t, d1.ep, cookie1, http.MethodPost, "/support/stores/me/select", map[string]any{
 		"harness": wsagent.BackendClaude, "model": "opus", "effort": "high",
@@ -995,18 +1151,20 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	d1.stop(t)
 	// Successor must now acquire the lock cleanly without SQLITE_BUSY and see model="opus"!
 	var succEP wsdashboard.Endpoint
-	for end := wstestutil.Deadline(t, 10*time.Second); time.Now().Before(end); {
-		if ep, err := wsdashboard.ReadEndpoint(dir); err == nil && ep.PID == succCmd.Process.Pid {
-			if _, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err == nil {
-				succEP = ep
-				break
-			}
+	wstestutil.Wait(t, "prestarted successor endpoint", func() (bool, string) {
+		ep, err := wsdashboard.ReadEndpoint(dir)
+		if err != nil {
+			return false, err.Error()
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if succEP.PID != succCmd.Process.Pid {
-		t.Fatalf("prestarted successor failed to take over after lock release:\n%s", succOut.String())
-	}
+		if ep.PID != succCmd.Process.Pid {
+			return false, fmt.Sprintf("endpoint pid=%d want %d", ep.PID, succCmd.Process.Pid)
+		}
+		if _, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err != nil {
+			return false, err.Error()
+		}
+		succEP = ep
+		return true, ""
+	})
 	succCookie := daemonCookie(t, succEP)
 	code, body := daemonJSON(t, succEP, succCookie, http.MethodGet, "/support/stores/me", nil)
 	if code != http.StatusOK || !strings.Contains(string(body), `"opus"`) {
@@ -1015,7 +1173,7 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, succEP, wsdashboard.ShutdownMetadata{CallerVersion: "0.0.0", Intent: wsdashboard.ShutdownIntentManual}); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitExit(t, succCmd, 10*time.Second); err != nil {
+	if err := waitExit(t, succCmd, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1056,7 +1214,7 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 		rawDB.Close()
 		t.Fatal(err)
 	}
-	if _, err := rawDB.Exec(`INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?) ON CONFLICT(reply_id) DO UPDATE SET label = excluded.label, body_json = excluded.body_json`, supportID, "Recovered Offline", `{"label":"Recovered Offline"}`); err != nil {
+	if _, err := rawDB.Exec(`INSERT INTO labels(reply_id, label, body_json) VALUES(?, ?, ?) ON CONFLICT(reply_id) DO UPDATE SET label = excluded.label, body_json = excluded.body_json`, leadID, "Recovered Offline", `{"label":"Recovered Offline"}`); err != nil {
 		rawDB.Close()
 		t.Fatal(err)
 	}
@@ -1073,8 +1231,8 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Labels[supportID] != "Recovered Offline" {
-		t.Fatalf("offline recovery label = %q, want Recovered Offline", snap.Labels[supportID])
+	if snap.Labels[leadID] != "Recovered Offline" {
+		t.Fatalf("offline recovery label = %q, want Recovered Offline", snap.Labels[leadID])
 	}
 }
 
@@ -1092,6 +1250,7 @@ func TestMetaCutoverMixedVersionPruneReproduction(t *testing.T) {
 	env, dir := envWithManifest(t, true)
 	repo := initCutoverGitRepo(t, filepath.Join(t.TempDir(), "repo"))
 	revivedKey := mintKeyWithEnv(t, env, repo, true)
+	pruneKey := mintKeyWithEnv(t, env, repo, true)
 	revivedID := wsmailbox.ReplyID(revivedKey)
 	oldStamp := time.Now().Add(-wsdashboard.RegistryRetention - 48*time.Hour).UTC().Format(time.RFC3339)
 
@@ -1137,7 +1296,7 @@ func TestMetaCutoverMixedVersionPruneReproduction(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Run pinned oldBin -> its PruneRegistrations reads stale agent.json and deletes the directory!
-	triggerOldPrune(t, oldBin, env, repo)
+	triggerOldPrune(t, oldBin, env, repo, pruneKey)
 	if _, err := os.Stat(wsdashboard.SessionDir(dir, revivedID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected mixed-version old prune to delete %s based on stale agent.json, stat err=%v", revivedID, err)
 	}

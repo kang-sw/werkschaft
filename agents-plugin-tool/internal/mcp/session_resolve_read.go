@@ -3,16 +3,20 @@ package mcp
 import "errors"
 
 // inspectAndTouch serializes the identity read and its activity touch with
-// mutations. A writer cannot change key.json between identity validation and
-// the read that owns the touch, even when the touch guard is already warm.
+// mutations and compaction publishes via the per-key lock. A writer cannot
+// change identity between validation and the read that owns the touch, even
+// when the touch guard is already warm.
 func (s *sessionStore) inspectAndTouch(key string) (sessionEntry, bool, bool) {
+	if !sessionKeyFilenamePattern.MatchString(key) {
+		return sessionEntry{}, false, false
+	}
 	d, err := s.dirs()
 	if err != nil {
 		return sessionEntry{}, false, true
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	record, _, err := loadRecordWithBoard(d, key, partKey, nil, s.readOnlyReader(d), s.openWhiteboard)
+	unlock := s.lockSessionKey(d, key)
+	defer unlock()
+	record, err := s.loadRecordWithBoard(d, key, partKey, nil, nil)
 	if err != nil {
 		return sessionEntry{}, false, errors.Is(err, errSessionUnreadable)
 	}

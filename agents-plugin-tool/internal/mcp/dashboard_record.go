@@ -42,8 +42,14 @@ func (src *DashboardSessionSource) lookupRecordMode(reg wsdashboard.Registration
 		for _, key := range keys {
 			// Validate identity before reading board/content: an old page
 			// must not survive a genuine mismatch behind a busy board lock.
-			identity, _, identityErr := loadRecordWith(d, key, partKey, nil, src.readRecordFile)
-			if identityErr == nil && (identity.Root != reg.Project || identity.Scope != string(roleLead) || identity.Parent != "") {
+			identity, identityErr := src.store.loadRecordWithBoard(d, key, partKey, nil, nil)
+			if identityErr != nil {
+				if errors.Is(identityErr, errSessionUnreadable) || !errors.Is(identityErr, errSessionNotFound) {
+					readErr = identityErr
+				}
+				continue
+			}
+			if identity.Root != reg.Project || identity.Scope != string(roleLead) || identity.Parent != "" {
 				return "", nil, sessionRecord{}, false, nil
 			}
 			var buf bytes.Buffer
@@ -51,7 +57,7 @@ func (src *DashboardSessionSource) lookupRecordMode(reg wsdashboard.Registration
 			if withRaw {
 				sink = &buf
 			}
-			record, _, err := loadRecordWithBoard(d, key, partAll, sink, src.readRecordFile, func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
+			record, err := src.store.loadRecordWithBoard(d, key, partAll, sink, func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
 				return src.store.readWhiteboardMode(rec, key, raw, legacy, activity, mode)
 			})
 			if err != nil {

@@ -80,7 +80,7 @@ func (src *DashboardSessionSource) historyBoardRecord(reg wsdashboard.Registrati
 			continue
 		}
 		for _, candidate := range keys {
-			identity, _, err := loadRecordWith(d, candidate, partKey, nil, src.readRecordFile)
+			identity, err := src.store.loadRecordWithBoard(d, candidate, partKey, nil, nil)
 			if err != nil {
 				continue
 			}
@@ -96,7 +96,7 @@ func (src *DashboardSessionSource) historyBoardRecord(reg wsdashboard.Registrati
 			if src.store.boards.peekHeld(identity.Root, candidate, capture) {
 				return candidate, record, board, true
 			}
-			_, _, err = loadRecordWithBoard(d, candidate, partKey|partWhiteboard, nil, src.readRecordFile, func(_ *sessionRecord, _ string, _ io.Writer, legacy legacyBoardReader) error {
+			_, err = src.store.loadRecordWithBoard(d, candidate, partKey|partWhiteboard, nil, func(_ *sessionRecord, _ string, _ io.Writer, legacy legacyBoardReader) error {
 				return src.store.boards.useLegacy(identity.Root, candidate, legacy, true, func(slot *whiteboardSlot) error {
 					if slot.board != nil {
 						capture(slot.board)

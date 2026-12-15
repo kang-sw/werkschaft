@@ -1,100 +1,111 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func sessionRecordSiteDelta(before map[string]int64, op string) int64 {
-	after := wsstate.FileIOCounters()
-	var n int64
-	for site, count := range after {
-		if stringsContainsRecordSite(site, op) {
-			n += count - before[site]
-		}
-	}
-	return n
-}
-
-func stringsContainsRecordSite(site, op string) bool {
-	return strings.Contains(site, "session_record_cache.go:") && strings.HasSuffix(site, ":"+op)
-}
-
-func sharedRecordSweepFixture(t *testing.T) (*SessionRecordCaches, *DashboardSessionSource, *wsdashboard.Index, []wsdashboard.Registration, *time.Time) {
+func boundRecordSweepFixture(t *testing.T) (*SessionRecordCaches, *DashboardSessionSource, *wsdashboard.Index, []wsdashboard.Registration, []string, *time.Time) {
 	t.Helper()
-	caches, store, d, now := sharedRecordFixture(t)
+	cacheRoot := wstestutil.CanonicalTempDir(t)
+	configRoot := wstestutil.CanonicalTempDir(t)
+	stateDir := wstestutil.CanonicalTempDir(t)
+	root := wstestutil.CanonicalTempDir(t)
+	t.Setenv("WS_CACHE_HOME", cacheRoot)
+	t.Setenv("WS_CONFIG_HOME", configRoot)
 	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
-	store.records = nil
-	stateDir := t.TempDir()
-	root := t.TempDir()
-	src := NewDashboardSessionSource()
-	src.ShareSessionRecords(caches)
-	src.now = caches.now
-	src.stateDir = func() (string, error) { return stateDir, nil }
+
+	now := time.Now().Truncate(time.Second)
+	external := newSessionStore()
+	external.cacheHome = cacheRoot
+	external.now = func() time.Time { return now }
+
+	var keys []string
 	var regs []wsdashboard.Registration
 	for i := 0; i < 5; i++ {
-		key, err := store.mint(root, roleLead, "")
+		key, err := external.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, part := range []recordPart{partAgenda, partTodos, partWhiteboard} {
-			payload := []byte("null")
-			if part == partTodos {
-				payload = []byte("[]")
-			}
-			if part == partAgenda {
-				payload = []byte(fmt.Sprintf("{\"agenda\":{\"sample\":%d}}", i))
-			}
-			if err := os.WriteFile(d.partPath(key, part), payload, 0600); err != nil {
-				t.Fatal(err)
-			}
+		agenda := json.RawMessage(fmt.Sprintf(`{"sample":%d}`, i))
+		if err := external.mutateRecordParts(key, partAgenda|partTodos, partAgenda|partTodos, func(r *sessionRecord) error {
+			r.Agenda = map[string]json.RawMessage{"agenda": agenda}
+			r.Todos = []todoItem{{Key: "step", Title: fmt.Sprintf("step-%d", i), Status: todoPending}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
-		for _, part := range recordParts {
-			old := now.Add(-time.Minute)
-			if err := os.Chtimes(d.partPath(key, part), old, old); err != nil {
-				t.Fatal(err)
-			}
+		sessionTestSetTouched(t, external, key, now.Add(-time.Minute))
+		keys = append(keys, key)
+
+		reg := wsdashboard.Registration{
+			ReplyID:      wsmailbox.ReplyID(key),
+			Project:      root,
+			Harness:      "claude",
+			RegisteredAt: now.Format(time.RFC3339),
+			HeartbeatAt:  now.Format(time.RFC3339),
 		}
-		reg := wsdashboard.Registration{ReplyID: wsmailbox.ReplyID(key), Project: root, Harness: "claude", RegisteredAt: now.Format(time.RFC3339), HeartbeatAt: now.Format(time.RFC3339)}
 		regs = append(regs, reg)
 		if err := wsdashboard.WriteRegistration(stateDir, reg); err != nil {
 			t.Fatal(err)
 		}
 	}
+
+	caches := NewSessionRecordCaches()
+	caches.now = func() time.Time { return now }
+	wstestutil.CloseBeforeTempDir(t, caches.Close)
+	if err := caches.BindSessions(cacheRoot); err != nil {
+		t.Fatalf("BindSessions: %v", err)
+	}
+
+	src := NewDashboardSessionSource()
+	src.ShareSessionRecords(caches)
+	src.now = caches.now
+	src.stateDir = func() (string, error) { return stateDir, nil }
+
 	idx := wsdashboard.NewIndex(wsdashboard.IndexOptions{Dir: stateDir, Source: src, Now: caches.now})
 	idx.Refresh()
-	return caches, src, idx, regs, now
+	return caches, src, idx, regs, keys, &now
 }
 
 func TestSessionRecordCacheSweepMeasurement(t *testing.T) {
-	caches, src, idx, _, now := sharedRecordSweepFixture(t)
-	d, err := src.store.dirs()
-	if err != nil {
-		t.Fatal(err)
+	caches, _, idx, regs, _, now := boundRecordSweepFixture(t)
+	warm := map[string]int64{}
+	caches.identityCounters(warm)
+	wantSessions := int64(len(regs))
+	if warm["record_cache_entries"] != wantSessions || warm["record_cache_misses"] != wantSessions || warm["record_cache_hits"] != wantSessions {
+		t.Fatalf("warm identity counters = %+v, want entries=%d misses=%d hits=%d", warm, wantSessions, wantSessions, wantSessions)
 	}
-	c := caches.cache(d)
-	c.mu.Lock()
-	resident := len(c.entries)
-	c.mu.Unlock()
-	// Metadata-only sweeps use SQLite board metadata, leaving the legacy
-	// whiteboard.json rollback copy cold: key, agenda and todos are resident.
-	if resident != 15 {
-		t.Fatalf("resident paths=%d, want 15", resident)
-	}
+
 	*now = now.Add(6 * time.Second)
-	before := wsstate.FileIOCounters()
+	beforeIO := wsstate.FileIOCounters()
+	before := map[string]int64{}
+	caches.identityCounters(before)
 	idx.Refresh()
-	stats, reads := sessionRecordSiteDelta(before, "stat"), sessionRecordSiteDelta(before, "read_file")
-	t.Logf("safety sweep: sessions=5 resident_paths=%d stat=%d read_file=%d", resident, stats, reads)
-	// Baseline before revalidation: 0 stats, 15 read_file operations.
-	if stats != int64(resident) || reads != 0 {
-		t.Fatalf("sweep stat=%d read_file=%d, want %d/0", stats, reads, resident)
+	after := map[string]int64{}
+	caches.identityCounters(after)
+
+	hits := after["record_cache_hits"] - before["record_cache_hits"]
+	misses := after["record_cache_misses"] - before["record_cache_misses"]
+	evictions := after["record_cache_evictions"] - before["record_cache_evictions"]
+	invalidations := after["record_cache_invalidations"] - before["record_cache_invalidations"]
+	legacyIO := legacySessionIODelta(beforeIO)
+	t.Logf("safety sweep: sessions=%d resident_identities=%d identity_hits=%d identity_misses=%d legacy_io=%d",
+		len(regs), after["record_cache_entries"], hits, misses, legacyIO)
+
+	// Each session's safety sweep validates identity once on lookup and once on
+	// full-part assembly, hitting the bound identity cache with zero misses and
+	// zero legacy session file I/O.
+	wantHits := 2 * wantSessions
+	if after["record_cache_entries"] != wantSessions || hits != wantHits || misses != 0 || evictions != 0 || invalidations != 0 || legacyIO != 0 {
+		t.Fatalf("sweep counters=%+v deltas=(hits=%d misses=%d evictions=%d invalidations=%d legacyIO=%d), want entries=%d hits=%d zeros otherwise",
+			after, hits, misses, evictions, invalidations, legacyIO, wantSessions, wantHits)
 	}
 }

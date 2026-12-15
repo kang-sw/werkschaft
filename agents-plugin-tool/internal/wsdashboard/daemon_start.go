@@ -63,12 +63,16 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		endLog = opts.LogUnderLock()
 	}
 	var (
-		metaStore *wsmeta.Store
-		metaSnap  *wsmeta.Snapshot
+		metaStore   *wsmeta.Store
+		metaSnap    *wsmeta.Snapshot
+		sessionKeys *sessionKeyLifecycle
 	)
 	started := false
 	defer func() {
 		if !started {
+			if sessionKeys != nil {
+				sessionKeys.closeKeys()
+			}
 			if metaStore != nil {
 				_ = metaStore.Close()
 			}
@@ -88,6 +92,19 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: minor floor refused start: %v\n", err)
 		return nil, err
+	}
+	var nudgeAdapter *sessionNudgeAdapter
+	var leadNudges leadNudgesLifecycle = opts.LeadNudges
+	if opts.SessionKeys != nil {
+		bindPhase := wsstate.BeginStartupPhase()
+		bindErr := opts.SessionKeys.BindSessions(filepath.Dir(filepath.Clean(opts.Dir)))
+		bindPhase.Log(logw, "dashboard", "SessionKeys.BindSessions")
+		if bindErr != nil {
+			fmt.Fprintf(logw, "dashboard: bind session store: %v\n", bindErr)
+			return nil, fmt.Errorf("bind session store: %w", bindErr)
+		}
+		leadNudges, nudgeAdapter = wrapSessionNudgeAdapter(opts.LeadNudges)
+		sessionKeys = newSessionKeyLifecycle(opts.SessionKeys, logw, nudgeAdapter)
 	}
 
 	// Open the single daemon-owned SQLite metadata store under dashboard.lock
@@ -173,6 +190,17 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	// Under the lock, before the store's first use: a credential file a
 	// pre-release build left beside this directory moves into it.
 	migrateCredentials(credentials, logw)
+	beforeUnlock := opts.BeforeUnlock
+	if sessionKeys != nil {
+		origBeforeUnlock := opts.BeforeUnlock
+		beforeUnlock = func() {
+			sessionKeys.joinImport()
+			if origBeforeUnlock != nil {
+				origBeforeUnlock()
+			}
+			sessionKeys.closeKeys()
+		}
+	}
 	stats := &streamStats{}
 	d := &Daemon{
 		bootID:             newDaemonBootID(),
@@ -209,8 +237,8 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		hostedAgentExecJobs:        opts.HostedAgentExecJobs,
 		hostedUserExecJobs:         opts.HostedUserExecJobs,
 		forgotten:                  opts.SessionForgotten,
-		leadNudges:                 opts.LeadNudges,
-		beforeUnlock:               opts.BeforeUnlock,
+		leadNudges:                 leadNudges,
+		beforeUnlock:               beforeUnlock,
 		mailWake:                   opts.MailWake,
 		commitProvenance:           opts.CommitProvenance,
 		tracker:                    opts.Tracker,
@@ -227,6 +255,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		contentHash:                opts.ContentHash,
 		executable:                 opts.Executable,
 		onCacheGC:                  opts.OnCacheGC,
+		onSessionGC:                opts.OnSessionGC,
 		sessionPruneEvery:          opts.sessionPruneEvery,
 		proxy:                      opts.Proxy,
 		openSystem:                 opts.openSystem,
@@ -472,6 +501,11 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.index.hydrationPaced = true
 		d.index.listenRegistrations()
 	}
+	if keys, ok := opts.SessionKeys.(interface {
+		AbsentSessionKeys(context.Context, []string) map[string]bool
+	}); ok {
+		d.childGC.absent = keys.AbsentSessionKeys
+	}
 	d.archive = newSessionArchive(d)
 	if d.archive != nil && d.index != nil {
 		d.index.opts.OnListed = d.archive.captureListed
@@ -566,6 +600,13 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	// could not notify, and this serialized read still observes its value.
 	d.reloadAgentGlobalConfig()
 	if d.leadNudges != nil {
+		if d.index != nil {
+			if roster, ok := opts.LeadNudges.(interface {
+				SetSessionRoster(<-chan struct{}, func() []string)
+			}); ok {
+				roster.SetSessionRoster(d.InitialRefreshDone(), d.index.memberIDs)
+			}
+		}
 		d.leadNudges.Start()
 	}
 	// Read them once more as Serve starts accepting: a writer's notification
@@ -574,6 +615,9 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	serving := &servingListener{Listener: listener, first: func() {
 		close(accepting)
 		go d.reloadAgentGlobalConfig()
+		if sessionKeys != nil {
+			sessionKeys.startImport(d.stop)
+		}
 	}}
 	// Decide the cache GC loop and create its done channel before Serve
 	// starts: a Serve failure calls Close from its own goroutine, and Close

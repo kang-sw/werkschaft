@@ -1,97 +1,83 @@
 package mcp
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // nudgeSiteOps counts wsstate-counted operations whose call site is in
-// whiteboard_nudges.go, between two FileIOCounters snapshots.
+// whiteboard_nudges.go or whiteboard_nudges_records.go between snapshots.
 func nudgeSiteOps(before, after map[string]int64, op string) int64 {
 	var total int64
 	for k, v := range after {
-		if strings.Contains(k, "mcp/whiteboard_nudges.go:") && strings.HasSuffix(k, ":"+op) {
+		if (strings.Contains(k, "mcp/whiteboard_nudges.go:") || strings.Contains(k, "mcp/whiteboard_nudges_records.go:")) && strings.HasSuffix(k, ":"+op) {
 			total += v - before[k]
 		}
 	}
 	return total
 }
 
-func ageNudgeKeyDir(t *testing.T, n *WhiteboardNudges, key string) {
-	t.Helper()
-	old := time.Now().Add(-time.Hour)
-	for _, p := range []string{n.dirs().partPath(key, partKey), n.dirs().keyDir(key)} {
-		if err := os.Chtimes(p, old, old); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// A warm recovery pass over unchanged split keys touches no key file: before,
-// one stat per split key per pass (the profile's metadata-stat cost); now the
-// listing's directory stamp decides and only the two directory listings remain.
 func TestWhiteboardNudgeWarmSplitPassZeroStatsZeroReads(t *testing.T) {
-	n, target, path := nudgeCacheFixture(t)
+	n, caches, store, target := sharedNudgeDBFixture(t)
 	const extra = 60
 	for i := 0; i < extra; i++ {
 		key := fmt.Sprintf("split-nudge-%03d", i)
-		nudgeWriteJSON(t, n.dirs().partPath(key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleDelegate), Root: target.root})
-		ageNudgeKeyDir(t, n, key)
+		mustClaimSessionDBKey(t, caches.sessionDB, key, sessionKeyRecord{
+			Scope: string(roleDelegate),
+			Root:  target.root,
+		}, "", nudgeNow)
 	}
-	ageNudgeKeyDir(t, n, target.key)
-	var readHook int
-	n.read = func(p string, value func() any) ([]byte, any, error) { readHook++; return readRecordFile(p, value) }
+
 	want := map[nudgeTarget]time.Time{target: {}}
+	before := wsstate.FileIOCounters()
 	if got := n.discover(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("cold: got %v, want %v", got, want)
 	}
-	if readHook != extra+1 || len(n.identities) != extra+1 {
-		t.Fatalf("cold: reads=%d cached=%d, want %d", readHook, len(n.identities), extra+1)
-	}
-	readHook = 0
-	before := wsstate.FileIOCounters()
-	got := n.discover()
-	after := wsstate.FileIOCounters()
-	if !reflect.DeepEqual(got, want) {
+	if got := n.discover(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("warm: got %v, want %v", got, want)
 	}
-	stats, reads, dirs := nudgeSiteOps(before, after, "stat"), nudgeSiteOps(before, after, "read_file"), nudgeSiteOps(before, after, "read_dir")
-	t.Logf("warm pass over %d split keys: stat=%d (before %d) read_file=%d hook_reads=%d read_dir=%d", extra+1, stats, extra+1, reads, readHook, dirs)
-	if stats != 0 || reads != 0 || readHook != 0 {
-		t.Fatalf("warm pass: stat=%d read_file=%d reads=%d, want all 0", stats, reads, readHook)
-	}
-	if dirs != 2 {
-		t.Fatalf("warm pass listed %d directories, want the two roots", dirs)
+	after := wsstate.FileIOCounters()
+	stats := nudgeSiteOps(before, after, "stat") + nudgeSiteOps(before, after, "lstat")
+	reads := nudgeSiteOps(before, after, "read_file")
+	dirs := nudgeSiteOps(before, after, "read_dir")
+	if stats != 0 || reads != 0 || dirs != 0 || recordIODelta(before, "") != 0 {
+		t.Fatalf("SQLite pass touched filesystem: stat=%d read_file=%d read_dir=%d total=%d", stats, reads, dirs, recordIODelta(before, ""))
 	}
 
-	// Atomic replacement moves the directory stamp: the new identity is read.
-	tmp := path + ".new"
-	nudgeWriteJSON(t, tmp, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleDelegate), Root: target.root})
-	if err := os.Rename(tmp, path); err != nil {
-		t.Fatal(err)
+	// SQLite demotion drops target immediately without stale caching.
+	if err := store.mutateRecord(target.key, partKey, func(r *sessionRecord) error {
+		r.Scope = string(roleDelegate)
+		return nil
+	}); err != nil {
+		t.Fatalf("mutateRecord: %v", err)
 	}
 	if got := n.discover(); len(got) != 0 {
-		t.Fatalf("replaced lead still discovered: %v", got)
+		t.Fatalf("demoted lead still discovered: %v", got)
 	}
-	if n.known[target.key].Scope != string(roleDelegate) {
-		t.Fatalf("replacement not read: %+v", n.known[target.key])
+	if n.discoverTarget(target) || n.known[target.key].Scope != string(roleDelegate) {
+		t.Fatalf("demotion not reflected in discoverTarget: known=%+v", n.known[target.key])
 	}
 
-	// A new split key is read; a removed one is dropped.
+	// New key claimed in SQLite is discovered; deleted key is dropped cleanly.
 	fresh := nudgeTarget{"split-nudge-fresh", target.root}
-	nudgeWriteJSON(t, n.dirs().partPath(fresh.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
+	mustClaimSessionDBKey(t, caches.sessionDB, fresh.key, sessionKeyRecord{
+		Scope: string(roleLead),
+		Root:  target.root,
+	}, "", nudgeNow)
 	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{fresh: {}}) {
 		t.Fatalf("new key: got %v", got)
 	}
-	if err := os.RemoveAll(n.dirs().keyDir(fresh.key)); err != nil {
-		t.Fatal(err)
-	}
+	sessionTestDelete(t, store, fresh.key)
 	if got := n.discover(); len(got) != 0 {
 		t.Fatalf("removed key still discovered: %v", got)
 	}
@@ -100,64 +86,137 @@ func TestWhiteboardNudgeWarmSplitPassZeroStatsZeroReads(t *testing.T) {
 	}
 }
 
-// editNudgeKeyInPlace changes the lead record's scope without changing its
-// size or the key directory's stamp, as only a foreign in-place writer would.
-func editNudgeKeyInPlace(t *testing.T, n *WhiteboardNudges, key, path string) {
-	t.Helper()
-	dirInfo, err := os.Stat(n.dirs().keyDir(key))
-	if err != nil {
-		t.Fatal(err)
+// SQL writes invalidate cached identity immediately (no stamp trust window),
+// while post-import in-place edits on legacy disk are ignored with zero I/O.
+func TestWhiteboardNudgeListedStampBoundedInPlaceEdit(t *testing.T) {
+	cacheRoot := wstestutil.CanonicalTempDir(t)
+	projectRoot := wstestutil.CanonicalTempDir(t)
+	n := NewWhiteboardNudges(filepath.Join(cacheRoot, "dashboard"), nil, io.Discard)
+	caches := NewSessionRecordCaches()
+	wstestutil.CloseBeforeTempDir(t, func() error {
+		n.Close()
+		return caches.Close()
+	})
+
+	target := nudgeTarget{"imported-nudge-lead", projectRoot}
+	path := n.dirs().partPath(target.key, partKey)
+	nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Scope: string(roleLead), Root: projectRoot})
+
+	if err := caches.BindSessions(n.cache); err != nil {
+		t.Fatalf("BindSessions: %v", err)
 	}
+	n.ShareSessionRecords(caches)
+	nudgeImportSessions(t, n)
+
+	want := map[nudgeTarget]time.Time{target: {}}
+	if got := n.discover(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("imported discover: %v", got)
+	}
+	if !n.discoverTarget(target) {
+		t.Fatal("imported target rejected")
+	}
+
+	// Post-import legacy file edit on disk is ignored with zero file touches.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	edited := strings.Replace(string(raw), `"lead"`, `"xxxx"`, 1)
-	if len(edited) != len(raw) {
-		t.Fatal("fixture edit changed size")
-	}
 	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-30 * time.Minute)
-	if err := os.Chtimes(path, old, old); err != nil {
+	before := wsstate.FileIOCounters()
+	if got := n.discover(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("post-import disk edit altered SQLite authority: %v", got)
+	}
+	if !n.discoverTarget(target) {
+		t.Fatal("post-import disk edit altered discoverTarget")
+	}
+	if delta := recordIODelta(before, ""); delta != 0 {
+		t.Fatalf("post-import check touched filesystem: all-site I/O=%d", delta)
+	}
+
+	// SQLite update is immediately visible to discover, discoverTarget, and identity.
+	store := &sessionStore{cacheHome: n.cache, records: caches}
+	mutatedID, err := json.Marshal(sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Scope: "xxxx", Root: projectRoot})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(n.dirs().keyDir(key), dirInfo.ModTime(), dirInfo.ModTime()); err != nil {
-		t.Fatal(err)
+	sessionTestExec(t, store, target.key, `UPDATE sessions SET scope = 'xxxx', identity = ? WHERE key = ?`, mutatedID, target.key)
+	before = wsstate.FileIOCounters()
+	if got := n.discover(); len(got) != 0 {
+		t.Fatalf("SQL update retained stale lead in discover: %v", got)
+	}
+	if n.discoverTarget(target) || n.known[target.key].Scope != "xxxx" {
+		t.Fatalf("SQL update retained stale identity: known=%+v", n.known[target.key])
+	}
+	if _, ok := n.identity(target); ok {
+		t.Fatal("SQL update retained stale delivery identity")
+	}
+	if delta := recordIODelta(before, ""); delta != 0 {
+		t.Fatalf("SQL update check touched filesystem: all-site I/O=%d", delta)
 	}
 }
 
-// The listing stamp cannot see an in-place edit that leaves the directory
-// alone (no in-tree writer does this): a pass re-checks it once the bound lapses.
-func TestWhiteboardNudgeListedStampBoundedInPlaceEdit(t *testing.T) {
-	n, target, path := nudgeCacheFixture(t)
-	ageNudgeKeyDir(t, n, target.key)
-	want := map[nudgeTarget]time.Time{target: {}}
-	n.discover()
-	if got := n.discover(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("warm: %v", got)
-	}
-	editNudgeKeyInPlace(t, n, target.key, path)
-	if got := n.discover(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("within the bound the listing stamp is trusted: %v", got)
-	}
-	id := n.identities[target.key]
-	id.verified = time.Now().Add(-2 * nudgeFullValidateInterval)
-	n.identities[target.key] = id
-	if got := n.discover(); len(got) != 0 || n.known[target.key].Scope != "xxxx" {
-		t.Fatalf("lapsed bound: got %v known=%+v, want the edit seen", got, n.known[target.key])
-	}
-}
-
-// A poke always stats the key file, so it sees an in-place edit at once.
+// Poke (discoverTarget) reflects SQL mutations and deletions at once with zero
+// legacy file touches and never resurrects a deleted session from legacy disk.
 func TestWhiteboardNudgePokeStatsPastListedStamp(t *testing.T) {
-	n, target, path := nudgeCacheFixture(t)
-	ageNudgeKeyDir(t, n, target.key)
-	n.discover()
-	n.discover()
-	editNudgeKeyInPlace(t, n, target.key, path)
+	n, _, store, target := sharedNudgeDBFixture(t)
+	if got := n.discover(); len(got) != 1 {
+		t.Fatalf("initial discover = %v", got)
+	}
+	if !n.discoverTarget(target) {
+		t.Fatal("initial discoverTarget failed")
+	}
+
+	before := wsstate.FileIOCounters()
+	if err := store.mutateRecord(target.key, partKey, func(r *sessionRecord) error {
+		r.Scope = "xxxx"
+		return nil
+	}); err != nil {
+		t.Fatalf("mutateRecord(xxxx): %v", err)
+	}
 	if n.discoverTarget(target) {
-		t.Fatal("poked in-place edit still discovered as lead")
+		t.Fatal("poked SQL edit still discovered as lead")
+	}
+
+	d, err := store.dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.writeParts(d, target.key, &sessionRecord{
+		sessionKeyRecord: sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Scope: string(roleLead), Root: target.root},
+	}, partKey); err != nil {
+		t.Fatalf("writeParts(restore): %v", err)
+	}
+	if !n.discoverTarget(target) {
+		t.Fatal("poked restored lead rejected")
+	}
+
+	parentID, err := json.Marshal(sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Scope: string(roleLead), Parent: "parent-lead", Root: target.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionTestExec(t, store, target.key, `UPDATE sessions SET parent = 'parent-lead', identity = ? WHERE key = ?`, parentID, target.key)
+	if n.discoverTarget(target) {
+		t.Fatal("poked parented session still discovered as root lead")
+	}
+
+	sessionTestDelete(t, store, target.key)
+	if n.discoverTarget(target) {
+		t.Fatal("poked deleted session still discovered")
+	}
+	if delta := recordIODelta(before, ""); delta != 0 {
+		t.Fatalf("poke checks touched filesystem: all-site I/O=%d, want 0", delta)
+	}
+
+	// Post-import legacy file on disk does not resurrect the deleted session.
+	nudgeWriteJSON(t, n.dirs().partPath(target.key, partKey), sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Scope: string(roleLead), Root: target.root})
+	before = wsstate.FileIOCounters()
+	if n.discoverTarget(target) {
+		t.Fatal("poked deleted session resurrected from legacy disk")
+	}
+	if delta := recordIODelta(before, ""); delta != 0 {
+		t.Fatalf("post-delete legacy poke touched filesystem: all-site I/O=%d, want 0", delta)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -38,10 +37,9 @@ import (
 )
 
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
-// The launcher's `daemon-start` (and a direct `ws-mcp serve`) starts it
-// detached through wsdashboard.Ensure; running it by hand is for diagnosis
-// and, with WS_MCP_DASHBOARD_DEV_SOURCE set, for editing the page assets
-// live.
+// The launcher's `daemon-start` starts it detached through wsdashboard.Ensure;
+// running it by hand is for diagnosis and, with WS_MCP_DASHBOARD_DEV_SOURCE
+// set, for editing the page assets live.
 func dashboardCommand(args []string) {
 	if code := dashboardServeCommand(args, nil); code != 0 {
 		os.Exit(code)
@@ -53,7 +51,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	totalPhase := wsstate.BeginStartupPhase()
 	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
 	port := fs.Int("port", wsdashboard.DefaultPort, "preferred loopback port; 0 lets the OS choose, and a taken port falls back to an OS-chosen one")
-	lan := fs.Bool("lan", false, "listen on every network interface and admit a request from another device only with the LAN access token; the starter (daemon-start, or ws-mcp serve) passes it when the global dashboard.lan_enabled value is on")
+	lan := fs.Bool("lan", false, "listen on every network interface and admit a request from another device only with the LAN access token; the starter (daemon-start) passes it when the global dashboard.lan_enabled value is on")
 	buildTime := fs.Int64("build-time", 0, "the ws-mcp build time in Unix milliseconds to report in /health; the starter passes the time of the executable it measured, and 0 reads this executable's")
 	lockWait := fs.Duration("lock-wait", wsdashboard.DefaultLockWait, "how long to wait for another daemon to release the single-instance lock")
 	preflight := fs.Bool("desktop-preflight", false, "report pre-lock readiness and wait for the starter's admission")
@@ -122,10 +120,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 	doStates, closeDoStates := newDaemonDoStates(logw)
 	defer closeDoStates()
 	boards := mcp.NewWhiteboardStores(dir, logw)
+	// Keep records unbound pre-lock; StartDaemon owns BindSessions, background
+	// legacy import, and Close under dashboard.lock via DaemonOptions.SessionKeys.
 	records, sessions, readers := newDaemonReaders(boards)
-	// Close the shared lineage index handles (flushing queued index writes)
-	// at shutdown.
-	defer records.Close()
 	enableDaemonProcessCaches()
 	// StartDaemon starts the runner before it returns the daemon, so the
 	// runner's daemon callbacks are bound once the daemon exists.
@@ -362,6 +359,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)
 	}
 	if (admission != nil && !admission()) || (*preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout)) {
+		_ = records.Close()
 		closePool()
 		closeTracker()
 		return 0
@@ -387,6 +385,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
 		Sessions:       sessions,
+		SessionKeys:    records,
 		Config:         settings,
 		Worktrees:      sessions,
 		MailWake:       wswake.Mailbox,
@@ -450,6 +449,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
+		OnSessionGC: func(ctx context.Context, now time.Time, retention time.Duration, check wsdashboard.SessionGCCheck) error {
+			return records.PruneSessions(ctx, now, retention, check, doStates)
+		},
 		OnCacheGC: func(ctx context.Context) {
 			agents.SweepClosedNativeDiscards(ctx)
 			agents.SweepOrphanNativeSessions(ctx)
@@ -527,6 +529,7 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		_ = remoteMail.close()
 	}
 	if errors.Is(err, wsdashboard.ErrLocked) {
+		_ = records.Close()
 		closePool()
 		closeTracker()
 		fmt.Fprintln(os.Stderr, "ws-mcp dashboard: another dashboard daemon is running (it holds the lock); exiting")
@@ -1052,12 +1055,11 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 	return spawn, prepare
 }
 
-// startDashboard is the serve-startup hook: with the dashboard key on, it
-// makes sure a daemon at least as new as this ws-mcp runs, in the LAN mode
-// the global dashboard.lan_enabled value asks for (a same-version daemon in the
-// other mode, or from an older build time, is replaced). It never fails or
-// delays serve: the caller runs it on its own goroutine, and every error is
-// a stderr line.
+// startDashboard ensures a daemon at least as new as this ws-mcp runs, in the
+// LAN mode the global dashboard.lan_enabled value asks for (a same-version
+// daemon in the other mode, or from an older build time, is replaced), when
+// the dashboard key is on. Retained for Ensure option-wiring tests; errors and
+// unavailable outcomes are logged to logw.
 func startDashboard(ctx context.Context, settings mcp.DashboardSettings, dir string, buildTime int64, contentHash string, spawn dashboardSpawner, prepare dashboardPreparer, logw io.Writer) wsdashboard.Outcome {
 	if !settings.Enabled {
 		return ""
@@ -1081,47 +1083,4 @@ func startDashboard(ctx context.Context, settings mcp.DashboardSettings, dir str
 		fmt.Fprintln(logw, "ws-mcp: dashboard unavailable: no daemon answered after starting one (another may hold the lock without answering)")
 	}
 	return outcome
-}
-
-// serveDashboard runs startDashboard for a stdio serve with the real daemon
-// directory and a detached spawner of this binary.
-func serveDashboard(server *mcp.Server) {
-	defer func() { _ = recover() }()
-	settings := server.DashboardSettings()
-	if !settings.Enabled {
-		return
-	}
-	dir, err := wsdashboard.Dir("")
-	if err == nil {
-		err = os.MkdirAll(dir, 0o755)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "ws-mcp: dashboard unavailable: %v\n", err)
-		return
-	}
-	// The build time comes from the original executable, before
-	// DaemonExecutable may stage a copy whose mtime is the copy time; the
-	// content hash is the same for both.
-	var buildTime int64
-	var contentHash string
-	if exe, err := os.Executable(); err == nil {
-		buildTime = wsdashboard.ExecutableBuildTime(exe)
-		contentHash, _ = hashExecutableWithStableInfo(exe)
-	}
-	ctx := context.Background()
-	candidate := func() (string, error) {
-		exe, err := os.Executable()
-		if err != nil {
-			return "", err
-		}
-		if runtime.GOOS != "windows" {
-			exe, err = wsdashboard.DaemonExecutable(exe, dir)
-			if err != nil {
-				return "", err
-			}
-		}
-		return wsdashboard.LaunchCandidate(exe, dir)
-	}
-	spawn, prepare := dashboardStarters(ctx, dir, candidate, false)
-	startDashboard(ctx, settings, dir, buildTime, contentHash, spawn, prepare, os.Stderr)
 }
