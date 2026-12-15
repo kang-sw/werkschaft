@@ -5,7 +5,7 @@ related:
   261215-bug-sweep16-scenery-worker-fallback-and-quiescence: parallel Sweep 16 Track 3 repair (file-disjoint boundary around shared lib/offscreen-worker.ts)
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: 02aa9d4efa8c073d
+sage-review-design-reviewed: 3b24f99aa60a5114
 sage-review-completeness-reviewed: 02aa9d4efa8c073d
 ---
 
@@ -15,7 +15,7 @@ sage-review-completeness-reviewed: 02aa9d4efa8c073d
 
 Review Sweep 18 (`ac86229252ae..1c9bb73a624d`, findings artifact `23e7a8d3-01-findings.md`, with declared-suite run at pinned sweep head `1c9bb73a624dac202fc4fedf1183ca5a08d0f35c` and static ticket-draft inspection on `origin/develop` `a2f8e88395e4`) identified one Critical finding (`S18-01`) and ten Important findings (`S18-02`..`S18-11`) scoped to Frontend Performance Track 1 (`261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker`), all under `agents-plugin-tool/`:
 
-- **Critical (`S18-01`):** `TestBoardJSONGoldenParity` (`internal/wsdashboard/board_json_golden_test.go:64-312,370-400`) failed on both the initial non-MCP lite shard and its single unchanged rerun at pinned sweep head `1c9bb73a624dac202fc4fedf1183ca5a08d0f35c` (`23e7a8d3-01-findings.md`), and static inspection on draft base `origin/develop` `a2f8e88395e4` confirms the mismatch persists: `561b4ea0c8` changed `internal/wswhiteboard/assets/page.css:472-503` (replacing `@keyframes ws-scan-sweep` and adding `@keyframes ws-shimmer8-slide`, shifting `page.css` SHA-256 `b9cd8348b46a` -> `8385c6e7a3fe` and `a.frameCSSFile.name` from `wb-frame-bec2c2643832.css` to `wb-frame-262d677e9af6.css` per `internal/wswhiteboard/render_assets.go:31-42,338` and `internal/wswhiteboard/render.go:381,394-396`), while `frontend/src/board-json/testdata/golden-steps.json` (last updated at `fc99c75b64a3`, also replayed by `frontend/src/board-json/board-json.test.ts:685-748`) still embeds three obsolete `wb-frame-bec2c2643832.css` links.
+- **Critical (`S18-01`, hotfixed):** `TestBoardJSONGoldenParity` (`internal/wsdashboard/board_json_golden_test.go:370-400`) failed on the initial non-MCP lite shard and its unchanged rerun at `1c9bb73a624d`. The mismatch was still present at draft base `a2f8e88395e4`. Commit `561b4ea0c8` changed `internal/wswhiteboard/assets/page.css` (SHA-256 prefix `b9cd8348b46a` → `8385c6e7a3fe`), changing the embedded frame stylesheet name (`internal/wswhiteboard/render_assets.go:338`). Commit `08df10b786` refreshed all three links in `frontend/src/board-json/testdata/golden-steps.json` from `wb-frame-bec2c2643832.css` to `wb-frame-262d677e9af6.css` and updated the dependent hashes. Verify parity and the full suite at the repair head.
 - **Important (`S18-02`..`S18-11`):**
   - `S18-02`: Closing a maximized card can leave the shell `inert` when `data-max` is cleared and the element is detached in the same task batch (`document-mutation-hub.ts:122`, `overlay-maximize.ts:30-43`, `overlay-presentation.ts:165-204`).
   - `S18-03`: Worker startup bypasses main-thread fallback on two transfer/context failures (`worker-main.ts:131-135`, `worker-port.ts:205-207,321-324`, `core.ts:1292-1294`, `dashboard-conv-motion.js:648-652`).
@@ -26,7 +26,7 @@ Review Sweep 18 (`ac86229252ae..1c9bb73a624d`, findings artifact `23e7a8d3-01-fi
   - `S18-08`: Existing Chromium paint and pulse checks (`conv-extra-motion.browser.cjs:20-32,101,177`, `compact-thinking-spinner.browser.cjs:36-50`) call `getContext('2d')` on transferred canvases and read hardcoded `0` impacts (`worker-port.ts:298`).
   - `S18-09`: `conv-extra-motion.test.cjs:465-507,1174` lacks a real `wsActivityLease` harness check (and contains duplicate `convMotionSync: sandbox.convMotionSync` at `:475` and `:498`).
   - `S18-10`: `indicator-compositing.browser.cjs:173-189` can pass without running animation evidence (`playState === 'running'`, non-empty `r.trace`, and a main-thread restyle control).
-  - `S18-11`: Clock chip layout locality (`(3984)`) is verified only by CSS/string length inspection in `clock-chip-containment.test.cjs:76-112` without real Chromium rendered verification or layout-trace proof.
+  - `S18-11`: `4919cd201b45` (merged in `02d574c871fb`) updated `internal/wsdashboard/testdata/clock-chip-containment.test.cjs` for the rail and inline timer split under `(4458)=a`. The Node checks still need real Chromium measurements of rendered widths and traces of layout during ticks.
 
 ## Context
 
@@ -46,9 +46,9 @@ This repair carries forward the contracts from `261214-refactor-dashboard-idle-g
 - **`(3981)` (Compositor conversion and running evidence):** Every converted infinite stepped indicator must run as a compositor `transform`/`opacity` animation on a compositable HTML element or pseudo-element with `steps()`/`step-end` timing intact, and browser verification must prove live running animations and layout/restyle quiescence alongside a positive main-thread control.
 - **`(3982)` (Shared document `MutationObserver` hub):** One version-tagged shared hub (`window.__wsDocMutationHub`) serves all whole-document subscribers, routing each mutation record only to subscribers active when it occurred whose root and filter match.
 - **`(3983)` (Single-source conv-motion core, fallback recovery, and activity lease):** Worker creation/transfer/context failures recover cleanly onto a fresh replacement canvas and local main-thread port, `wsActivityLease` tracks owner `conv-motion` `raf: 0|1` accurately across start, idle, suspend, resume, and teardown, and DOM adapter geometry/burst bounds remain capped without per-frame steady-state DOM reads.
-- **`(3984)` (Clock chip containment):** Duration chips (`time.t[data-f="since"]` in `dashboard.css:17` and `.activity .act-t` in `dashboard-conversation.css:214`) use `display: inline-block`, `font-variant-numeric: tabular-nums`, fixed `inline-size` in `ch` (currently `8ch`), fixed `block-size` (`1.4em`), `overflow: clip`, and `contain: size layout style` with full clipped value in `title`, and ticks spare ancestor layout in real Chromium across shipped locales.
+- **`(3984)` as amended by `(4458)=a` (Clock containment):** Preserve `4919cd201b45` / `02d574c871fb`. The rail `time.t[data-f="since"]` (`dashboard.css:17`) keeps `display: inline-block`, `font-variant-numeric: tabular-nums`, `inline-size: 8ch` subject to (4340), `block-size: 1.4em`, `overflow: clip`, `contain: size layout style`, and the full duration in `title`. The inline conversation timer `.activity .act-t` (`dashboard-conversation.css:214`) flows at its natural width with `font-variant-numeric: tabular-nums` and `white-space: nowrap`. Keep it free of fixed width, `inline-size`, `block-size`, `overflow: clip`, and size containment. Its `.activity` container retains `contain: layout paint` (`:211`).
 - **`(3998)` (Single shared `OffscreenCanvas` worker helper):** Adopt `frontend/src/lib/offscreen-worker.ts` as the sole shared primitive (preserving `try { worker.terminate(); } finally { revokeObjectURL(...); }`), extend it additively for `conv-motion` (`replaceWithFreshCanvas`, with generation and replay inside `conv-motion/worker-port.ts` and the shared double in a test-only sibling), and delete `offscreen-canvas-worker.ts`, `offscreen-canvas-worker.test.ts`, and `offscreen-canvas-worker-testing.ts`.
-- **(4340) announced — Clock width.** Under (3984), fit every bounded sample in both chips. The current 8ch is a starting value. If Chromium shows clipping, widen both equally in ch and retain the full sample set.
+- **(4340) announced — Rail width.** Under (3984) as amended by (4458)=a, widen only `time.t[data-f="since"]` in `dashboard.css` if Chromium shows clipping for a bounded sample. Keep `.act-t` at natural width to avoid a trailing gap after short durations.
 - **(4341) technical — Owner removal.** Reconcile removed owners in the maximize adapter while a handle is live. Rejected: relaxing the hub's containment filter, since a detached node cannot identify its former root at delivery.
 - **(4342) technical — Shared worker double.** Put the reusable double in a test-only sibling of the shared helper. Rejected: exporting test scaffolding from the runtime module imported by both renderers.
 - **(4343) technical — Impact reporting.** Report active impact counts on change, including retirement to zero. Rejected: per-frame messages, which would restore steady main-thread work under (3983).
@@ -75,7 +75,7 @@ This repair carries forward the contracts from `261214-refactor-dashboard-idle-g
     - `frontend/src/conv-motion/core.ts` (`61,038 B`)
     - `internal/wsdashboard/assets/dashboard.css` (`59,588 B`)
   - Under `40,960 B` — must remain strictly `< 40,960 B`:
-    - `internal/wsdashboard/assets/dashboard-conversation.css` (`37,291 B`)
+    - `internal/wsdashboard/assets/dashboard-conversation.css` (`37,145 B`)
     - `internal/wsdashboard/testdata/indicator-compositing.browser.cjs` (`20,379 B`)
     - `frontend/src/lib/document-mutation-hub.test.ts` (`15,599 B`)
     - `frontend/src/conv-motion/worker-port.test.ts` (`15,241 B`)
@@ -84,7 +84,7 @@ This repair carries forward the contracts from `261214-refactor-dashboard-idle-g
     - `frontend/src/lib/document-mutation-hub.ts` (`10,197 B`)
     - `frontend/src/conv-motion/worker-main.ts` (`8,466 B`)
     - `frontend/src/conv-motion/worker-main.test.ts` (`7,064 B`)
-    - `internal/wsdashboard/testdata/clock-chip-containment.test.cjs` (`6,507 B`)
+    - `internal/wsdashboard/testdata/clock-chip-containment.test.cjs` (`6,802 B`)
     - `frontend/src/lib/offscreen-worker.test.ts` (`5,480 B`)
     - `frontend/src/lib/overlay-mutations.test.ts` (`5,129 B`)
     - `internal/wsdashboard/testdata/compact-thinking-spinner.browser.cjs` (`4,133 B`)
@@ -99,7 +99,8 @@ This repair carries forward the contracts from `261214-refactor-dashboard-idle-g
 - 261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker (2026-12-15, Decisions): (3981): Retarget every infinite stepped indicator in scope onto a compositable HTML element or pseudo-element animating transform/opacity with steps()/step-end timing preserved. — bearing: constrains
 - 261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker (2026-12-15, Decisions): (3982): Consolidate whole-document MutationObserver consumers behind one version-tagged shared hub (window.__wsDocMutationHub) where late subscribers scan once instead of receiving pre-join history. — bearing: constrains
 - 261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker (2026-12-15, Decisions): (3983): Single-source DOM-free conv-motion core + Blob worker + main-thread fallback on fresh canvas, steady-state loop free of per-frame DOM reads, and worker loop registered with wsActivityLease. — bearing: constrains
-- 261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker (2026-12-15, Decisions): (3984): Duration chips (time.t[data-f="since"], .activity .act-t) use inline-block, tabular-nums, fixed inline-size in ch, fixed block-size, overflow: clip, and contain: size layout style. — bearing: constrains
+- 261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker (2026-12-15, Decisions) — (3984) still governs the fixed, fully contained rail timer and its full-value `title`. — bearing: constrains
+- `4919cd201b45` merged in `02d574c871fb` (2026-12-15) — (4458)=a supersedes the inline sizing part of (3984). Preserve natural-width `.activity .act-t` and layout/paint containment on `.activity`. — bearing: constrains
 - 261214-refactor-dashboard-idle-gpu-compositing-and-motion-worker (2026-12-15, Decisions): (3998): One shared OffscreenCanvas worker helper in frontend/src/lib/ owns Blob URL creation, transferControlToOffscreen(), fresh-canvas fallback, terminate() + Blob URL revoke, and Node test double. — bearing: constrains
 - d6af11105d4a (2026-12-15, commit): "unify browser Playwright resolution helper and fail-loud guard" — bearing: constrains
 - (3807)=a (2026-12-13, clone note): Fast-verification-first for frontend changes; targeted -tags browser -run <specific> only instead of unfiltered broad -tags browser sweeps. — bearing: constrains
@@ -109,7 +110,7 @@ This repair carries forward the contracts from `261214-refactor-dashboard-idle-g
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | agents-plugin-tool/frontend/src/lib/{offscreen-worker.ts,document-mutation-hub.ts,overlay-maximize.ts}, frontend/src/conv-motion/{worker-main.ts,worker-port.ts}, frontend/src/board-json/testdata/golden-steps.json, internal/wsdashboard/assets/dashboard-conv-motion.js, and test suites |
+| scope.span | multi-file | agents-plugin-tool/frontend/src/lib/{offscreen-worker.ts,document-mutation-hub.ts,overlay-maximize.ts}, frontend/src/conv-motion/{worker-main.ts,worker-port.ts}, internal/wsdashboard/assets/dashboard-conv-motion.js, test suites, and conditional changes to dashboard.css (bounded rail clipping) or frontend/src/board-json/testdata/golden-steps.json (changed frame CSS digest) |
 | scope.surface | cross-module | Coordinates shared lib/offscreen-worker.ts and lib/document-mutation-hub.ts across conv-motion, overlay-maximize, dashboard-conv-motion.js, and board-json golden parity while keeping scenery-worker-proxy.ts and scenery-mount.ts untouched |
 | scope.new_public_symbol | yes | Adds replaceWithFreshCanvas to frontend/src/lib/offscreen-worker.ts and reusable test exports to lib/offscreen-worker-testing.ts while preserving startBlobWorker, supportsOffscreenTransfer, transferCanvas, and deletes offscreen-canvas-worker*.ts |
 | scope.new_type_contract | yes | Phase 3 adds change-only impact count reporting to the internal worker-to-port contract (frontend/src/conv-motion/protocol.ts, ConvMotionOutbound) for inspect() |
@@ -118,7 +119,7 @@ This repair carries forward the contracts from `261214-refactor-dashboard-idle-g
 | complexity.side_effect_risk | moderate | Modifies canvas fallback replacement, MutationObserver hub dispatch, wsReadPhase/wsWritePhase job cancellation, synchronous DOM burst eviction, and deletes offscreen-canvas-worker*.ts |
 | risk.correctness | high | Multi-state races across same-task card detach + data-max clear, worker transfer DataCloneError / null 2D context fallback, phase-job cancellation across suspend/teardown, and late worker reply handling |
 | risk.fit | moderate | Must keep offscreen-worker.ts exports backward-compatible for Sweep 16 Track 3, leave scenery-worker-proxy.ts/scenery-mount.ts/gallery-scenery.mjs untouched, stay within git_merge_size.go caps, and preserve DebtCeiling/testwait invariants |
-| risk.test | high | Replaces invalid transferred-canvas getContext('2d') probes with worker-safe pixel/telemetry checks, adds Chrome trace layout-locality proof for S18-11, and refreshes board JSON golden-steps.json |
+| risk.test | high | Replaces invalid transferred-canvas getContext('2d') probes with worker-safe pixel/telemetry checks, adds Chrome trace layout-locality proof for S18-11, and verifies board JSON golden parity after the hotfix |
 | risk.security_or_contract | moderate | T0 frontend/testdata-only scope preserving CSP Blob-worker model, SceneryHostHandle/offscreen-worker signatures, and all MCP/store/manifest contracts while changing cross-module internal worker-port and hub lifecycle behavior |
 
 ## Phases
@@ -173,10 +174,12 @@ Builds on Phase 1–2 worker/adapter fixes and rebuilt bundles.
 2. **`S18-10` — Require running animation and main-thread restyle control in compositor probe:**
    - Update `internal/wsdashboard/testdata/indicator-compositing.browser.cjs:173-189` (`indicator_compositing_browser_test.go:14-21`) to require `playState === 'running'` matched to non-empty trace evidence (`r.trace.length > 0`) for every converted target under `(3981)`, plus a positive main-thread animated control confirming the trace detects layout/restyle activity.
 3. **`S18-11` — Add real-Chromium clock-chip containment and layout-locality browser verification:**
-   - Preserve the existing fast Node contract test (including `title` check for unbounded `since` durations) in `internal/wsdashboard/testdata/clock-chip-containment.test.cjs:76-112` (`TestFrontendClockChipContainmentContracts` at `frontend_node_suites_test.go:147-148`).
-   - Add a `//go:build browser` Go test in `internal/wsdashboard/` (using `wstestutil.RequirePlaywright(t)` and `ensurePlaywrightBrowsersPath(t)`) and matching `.browser.cjs` fixture that renders both duration selectors (`time.t[data-f="since"]` in `dashboard.css:17` and `.activity .act-t` in `dashboard-conversation.css:214`) with actual shipped CSS and bounded samples across shipped locales, updates time text, verifies zero unexpected clipping across bounded durations, and captures a Chrome trace proving ticks spare ancestor layout under `(3984)`. Include `999h 59m`. If a bounded sample clips, increase `inline-size` equally in `dashboard.css` and `dashboard-conversation.css` and rerun the full sample set and layout check.
-4. **`S18-01` — Regenerate `golden-steps.json` and run full verification:**
-   - Ensure bundles are built (`node frontend/build.mjs --install`), regenerate `frontend/src/board-json/testdata/golden-steps.json` using `WS_UPDATE_BOARD_JSON_GOLDEN=1 go test -count=1 -run '^TestBoardJSONGoldenParity$' ./internal/wsdashboard`, and verify `TestBoardJSONGoldenParity` passes cleanly **without** `WS_UPDATE_BOARD_JSON_GOLDEN=1` alongside `frontend/src/board-json/board-json.test.ts`.
+   - Preserve the fast Node checks in `internal/wsdashboard/testdata/clock-chip-containment.test.cjs` (`TestFrontendClockChipContainmentContracts`), including natural inline sizing, `.activity` containment, bounded rail samples, and the full `title` for unbounded `since` durations.
+   - Add a `//go:build browser` Go test in `internal/wsdashboard/` using `wstestutil.RequirePlaywright(t)` and `ensurePlaywrightBrowsersPath(t)`, with a matching `.browser.cjs` fixture. Render both timers with shipped CSS and representative markup. Tick through the Node test's bounded samples including `999h 59m` across all shipped locales. Measure rendered text and capture Chrome layout traces for each case.
+   - **Rail** — Assert that every bounded sample fits inside `time.t[data-f="since"]` without clipping and that ticks spare ancestor layout. If any sample clips, increase only this selector's `inline-size` in `ch` in `dashboard.css` and repeat the full sample and trace checks.
+   - **Conversation** — Use the inline `.act-t` followed by `.act-turn` as in `dashboard.tmpl` (`r-convlive`). Check that the timer width tracks the text width and short durations leave only the authored space before the next label. Verify that `.activity` retains `contain: layout paint` and ticks cause no ancestor layout outside `.activity`. Allow local reflow inside it. Do not restore fixed sizing from before `4919cd201b45` / `02d574c871fb`.
+4. **`S18-01` — Verify board JSON golden parity and run full verification:**
+   - Rebuild bundles with `node frontend/build.mjs --install`. Keep the fixture from `08df10b786` unless Phase 1–3 edits change the embedded frame CSS digest. Follow Verification item 3 for Go parity and TypeScript replay, then complete all remaining verification including full-suite parity at the repair head.
    - Document all Phase 1–3 changes and the `S18-05` reversed landing-order correction (`83de9aa521fb` before `1c9bb73a624d`) cleanly in `### Result`.
 
 ## Verification
@@ -190,9 +193,10 @@ Run from `agents-plugin-tool/` via `ws/exec.locked` for heavy work, including `n
 2. **Frontend typecheck, unit suites & static contracts:**
    - `npm run --prefix frontend verify` (must cover `scenery-worker-proxy.test.ts`, `offscreen-worker.test.ts`, `conv-motion/worker-port.test.ts`, `worker-main.test.ts`, `document-mutation-hub.test.ts`, `overlay-mutations.test.ts`, and `board-json/board-json.test.ts`)
    - `node --test internal/wsdashboard/testdata/conv-extra-motion.test.cjs internal/wsdashboard/testdata/clock-chip-containment.test.cjs` (plus any added sibling `.test.cjs` suites)
-3. **Board JSON golden regeneration & parity (`S18-01`):**
-   - Regenerate once: `WS_UPDATE_BOARD_JSON_GOLDEN=1 go test -count=1 -run '^TestBoardJSONGoldenParity$' ./internal/wsdashboard`
-   - Inspect the generated changes against the frame CSS digest. Investigate any unrelated drift before accepting the fixture. With the update variable unset, rerun `go test -count=1 -run '^TestBoardJSONGoldenParity$' ./internal/wsdashboard` and `npm run --prefix frontend verify` against the updated golden.
+3. **Board JSON golden parity (`S18-01`):**
+   - With `WS_UPDATE_BOARD_JSON_GOLDEN` unset, run `go test -count=1 -run '^TestBoardJSONGoldenParity$' ./internal/wsdashboard`. Leave `frontend/src/board-json/testdata/golden-steps.json` unchanged on a pass. Investigate any mismatch before writing the fixture.
+   - Only if Phase 1–3 edits changed the embedded frame CSS digest and made the fixture stale, run `WS_UPDATE_BOARD_JSON_GOLDEN=1 go test -count=1 -run '^TestBoardJSONGoldenParity$' ./internal/wsdashboard` once. Check that the diff contains only the expected frame CSS links and dependent hashes, then repeat the Go parity check with the variable unset.
+   - Require `npm run --prefix frontend verify` to pass against the final fixture, including `frontend/src/board-json/board-json.test.ts`. Repeat item 2’s frontend verification if the fixture changed. Item 6 remains mandatory in either case.
 4. **Static wait/OS/Playwright guards (`testing.md`):**
    - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards|TestPlaywrightResolutionGuard)$' ./internal/wstestutil`
    - `go test -count=1 ./internal/frontendcontract`
