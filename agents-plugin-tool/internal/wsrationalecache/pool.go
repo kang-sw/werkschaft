@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -342,8 +343,10 @@ func (m *Manager) markStale(key staleKey) {
 			oldest := m.staleFIFO.Remove(m.staleFIFO.Front()).(staleKey)
 			delete(m.pendingStale, oldest)
 			// The evicted target may have checked refusals for many dates.
-			// Let them retry without scanning the memo under the pool lock.
-			m.checkedRefusals = fifoMap[refusalKey, struct{}]{}
+			// Invalidate only that window in one bounded FIFO pass.
+			m.checkedRefusals.removeIf(func(k refusalKey) bool {
+				return k.dir == oldest.dir && k.head == oldest.head
+			})
 		}
 		p.slot = m.staleFIFO.PushBack(key)
 	}
@@ -423,6 +426,29 @@ func (f *fifoMap[K, V]) set(k K, v V) {
 		f.ring = append(f.ring, k)
 	}
 	f.entries[k] = v
+}
+
+// removeIf compacts both representations in FIFO order in one bounded pass.
+func (f *fifoMap[K, V]) removeIf(match func(K) bool) {
+	// A full ring may wrap. Rotate its oldest entry to index zero before
+	// filtering so subsequent appends and evictions preserve logical order.
+	if f.head != 0 {
+		slices.Reverse(f.ring[:f.head])
+		slices.Reverse(f.ring[f.head:])
+		slices.Reverse(f.ring)
+	}
+	f.head = 0
+	n := 0
+	for _, k := range f.ring {
+		if match(k) {
+			delete(f.entries, k)
+		} else {
+			f.ring[n] = k
+			n++
+		}
+	}
+	clear(f.ring[n:])
+	f.ring = f.ring[:n]
 }
 
 func normalizeWorktreeRoot(root string) string {

@@ -78,7 +78,7 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 			m.onIncomplete(root, runner)
 		} else {
 			key := m.refusalKey(st.dir, st.head, q.Since)
-			m.startLazy(root, runner, &key, st.trimKey)
+			m.startLazy(root, runner, &key, st.trimKey, st.stale)
 		}
 		return wsrationale.CommitSet{}, false, nil
 	}
@@ -95,7 +95,7 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 		return wsrationale.CommitSet{}, false, nil
 	}
 	if st.trimKey != nil {
-		m.startLazy(root, runner, nil, st.trimKey)
+		m.startLazy(root, runner, nil, st.trimKey, st.stale)
 	}
 	if !st.complete && st.truncatedAt == 0 {
 		// load verified every rev-list OID in its snapshot; the tip is only a

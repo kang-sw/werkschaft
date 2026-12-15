@@ -106,12 +106,12 @@ func (m *Manager) backfillRunning() bool {
 // Manager's lifetime; a trigger while one runs is dropped (a later query
 // re-triggers). It never blocks the query.
 func (m *Manager) onIncomplete(root string, runner wsgit.StdinStreamRunner) {
-	m.startLazy(root, runner, nil, nil)
+	m.startLazy(root, runner, nil, nil, false)
 }
 
 // Check both keys while claiming the slot so a finishing fill cannot
 // publish between lookup and admission. Gaps and page pressure pass neither.
-func (m *Manager) startLazy(root string, runner wsgit.StdinStreamRunner, refusal *refusalKey, trim *staleKey) {
+func (m *Manager) startLazy(root string, runner wsgit.StdinStreamRunner, refusal *refusalKey, trim *staleKey, staleNow bool) {
 	if !m.lazy.Load() {
 		return
 	}
@@ -121,8 +121,8 @@ func (m *Manager) startLazy(root string, runner wsgit.StdinStreamRunner, refusal
 		return
 	}
 	if trim != nil {
-		if _, pending := m.pendingStale[*trim]; pending {
-			// A pending trim is independent of decoded refusal suppression.
+		if _, pending := m.pendingStale[*trim]; staleNow || pending {
+			// A fresh probe or pending trim overrides decoded refusal suppression.
 			refusal = nil
 		} else if refusal == nil {
 			// Served capped read with no work outstanding.
