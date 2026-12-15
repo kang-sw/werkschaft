@@ -879,60 +879,58 @@ func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal
 	return r.expiredAtStartProtected(open, dead, nil)
 }
 
-func (r *Runner) expiredAtStartProtected(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []string {
-	if protected == nil {
-		protected = map[string]bool{}
-	}
-	candidates := r.expiredAtStartTree(open, dead, protected)
-	if r.opts.Mail == nil || len(candidates) == 0 {
-		return candidates
-	}
-	byID := make(map[string]Record, len(open))
-	for _, rec := range open {
-		byID[rec.ReplyID] = rec
-	}
-	// Inspect only proposed retirements, outside the runner lock.
-	// An unreadable inbox protects the subtree.
-	peeker, canPeek := r.opts.Mail.(MailPeeker)
-	for _, id := range candidates {
-		rec := byID[id]
-		if !canPeek {
-			continue
-		}
-		senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
-		if err != nil || len(senders) > 0 {
-			protected[id] = true
-		}
-	}
-	return r.expiredAtStartTree(open, dead, protected)
+// The first len(open) nodes index open directly. Append only closed bridges
+// reached from an open record, so unrelated history costs no startup work.
+type startupExpiryNode struct {
+	parent       int
+	children     []int
+	blocked, due bool
+	expiryRoot   int // nearest independently expired ancestor, including self
 }
 
-func (r *Runner) expiredAtStartTree(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []string {
-	now := r.opts.Now()
-	expiry := r.childWaitingExpiry()
-	byID := map[string]Record{}
-	kids := map[ParentRef][]string{}
-	var closed []Record
-	closedIDs := map[string]bool{}
-	add := func(rec Record) {
-		byID[rec.ReplyID] = rec
-		if rec.Parent != nil {
-			kids[*rec.Parent] = append(kids[*rec.Parent], rec.ReplyID)
+func (r *Runner) startupExpiryTree(open []Record) ([]startupExpiryNode, map[ParentRef]int) {
+	nodes := make([]startupExpiryNode, len(open))
+	byRef := make(map[ParentRef]int, len(open))
+	for i := range open {
+		nodes[i].parent = -1
+		byRef[safeStopParent(open[i].ReplyID, open[i].Lead)] = i
+	}
+
+	r.mu.Lock()
+	for i := range open {
+		child := i
+		for ref := open[i].Parent; ref != nil; {
+			if parent, ok := byRef[*ref]; ok {
+				nodes[child].parent = parent
+				break
+			}
+			summary, ok := r.closedIndex[ref.ReplyID]
+			if !ok || *ref != safeStopParent(ref.ReplyID, summary.state.Lead) {
+				break
+			}
+			// Index before following the next link, including on cycles.
+			parent := len(nodes)
+			byRef[*ref] = parent
+			nodes[child].parent = parent
+			nodes = append(nodes, startupExpiryNode{parent: -1})
+			child, ref = parent, summary.state.Parent
 		}
 	}
-	for _, rec := range open {
-		add(rec)
-	}
-	r.mu.Lock()
-	for id, summary := range r.closedIndex {
-		rec := summary.record()
-		closedIDs[id] = true
-		closed = append(closed, rec)
-		add(rec)
-	}
 	r.mu.Unlock()
-	children := func(parent ParentRef) iter.Seq[string] { return slices.Values(kids[parent]) }
-	quiet := func(rec Record) bool {
+
+	for i := range nodes {
+		if parent := nodes[i].parent; parent >= 0 {
+			nodes[parent].children = append(nodes[parent].children, i)
+		}
+	}
+	return nodes, byRef
+}
+
+func (r *Runner) expiredAtStartProtected(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []string {
+	now := r.opts.Now()
+	expiry := r.childWaitingExpiry()
+	nodes, byRef := r.startupExpiryTree(open)
+	quiet := func(rec *Record) bool {
 		mark := rec.Voided
 		if rec.LastTurn != nil {
 			mark = max(mark, rec.LastTurn.Mark)
@@ -943,45 +941,74 @@ func (r *Runner) expiredAtStartTree(open []Record, dead map[string]*admissionRef
 			!hasLegacyChildMailKeys(rec.unknown) && dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&
 			rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered) == 0
 	}
-	lookup := func(id string) expiryNode {
-		rec := byID[id]
-		return expiryNode{parent: safeStopParent(id, rec.Lead), closed: closedIDs[id], quiet: quiet(rec)}
-	}
-	seen := map[string]bool{}
-	var out []string
-	var visit func(id string)
-	visit = func(id string) {
-		seen[id] = true
-		rec := byID[id]
-		parent := safeStopParent(id, rec.Lead)
-		if at := lastActive(rec); !closedIDs[id] && quiet(rec) && !at.IsZero() && now.Sub(at) >= expiry {
-			if desc, ok := expiryDescendants(parent, children, lookup); ok {
-				out = append(out, desc...)
-				out = append(out, id)
-				return
-			}
-		}
-		for k := range children(parent) {
-			if !seen[k] {
-				visit(k)
-			}
+	// Each link propagates protection at most once. Every closed node in
+	// this tree has an open descendant, so it always breaks a cascade.
+	protect := func(i int) {
+		for i >= 0 && !nodes[i].blocked {
+			nodes[i].blocked = true
+			i = nodes[i].parent
 		}
 	}
-	visitRoot := func(rec Record) {
-		if rec.Parent != nil {
-			if parent, ok := byID[rec.Parent.ReplyID]; ok && *rec.Parent == safeStopParent(parent.ReplyID, parent.Lead) {
-				return
-			}
+	for i := range nodes {
+		if i >= len(open) || !quiet(&open[i]) {
+			protect(i)
+		} else if at := lastActive(open[i]); !at.IsZero() && now.Sub(at) >= expiry {
+			nodes[i].due = true
 		}
-		visit(rec.ReplyID)
 	}
-	for _, rec := range open {
-		visitRoot(rec)
+
+	// Only rooted components are safe to expire. Remember which expiry
+	// lets each young child retire, even under another expired ancestor.
+	var candidates []string
+	var visit func(int, int)
+	visit = func(i, root int) {
+		n := &nodes[i]
+		if n.blocked {
+			root = -1
+		} else if n.due {
+			root = i
+		}
+		n.expiryRoot = root
+		for _, child := range n.children {
+			visit(child, root)
+		}
+		if root >= 0 {
+			candidates = append(candidates, open[i].ReplyID)
+		}
 	}
-	for _, rec := range closed {
-		visitRoot(rec)
+	for i := range nodes {
+		if nodes[i].parent < 0 {
+			visit(i, -1)
+		}
 	}
-	return out
+
+	peeker, ok := r.opts.Mail.(MailPeeker)
+	if !ok || len(candidates) == 0 {
+		return candidates
+	}
+	// Peek only the proposed retirements, outside the runner lock.
+	changed := false
+	for _, id := range candidates {
+		i := byRef[safeStopParent(id, false)]
+		rec := &open[i]
+		senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
+		if err != nil || len(senders) > 0 {
+			if protected != nil {
+				protected[id] = true
+			}
+			protect(i)
+			changed = true
+		}
+	}
+	if !changed {
+		return candidates
+	}
+	// When mail blocks an ancestor, young siblings lose its cascade.
+	// Independently expired branches still qualify with their young.
+	return slices.DeleteFunc(candidates, func(id string) bool {
+		i := byRef[safeStopParent(id, false)]
+		return nodes[nodes[i].expiryRoot].blocked
+	})
 }
 
 // agentTokenRequest is the token route's body for the agent.* ops.

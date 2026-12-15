@@ -637,6 +637,75 @@ func TestExpiredAtStartPicksQuietExpiredSubtrees(t *testing.T) {
 	}
 }
 
+func TestExpiredAtStartPeeksOnlyCandidatesAcrossClosedBridges(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0).UTC()
+	old, young := now.Add(-3*day).Format(time.RFC3339), now.Add(-day).Format(time.RFC3339)
+	child := func(id, parent, at string) Record {
+		return Record{ReplyID: id, WSKey: "key-" + id, Root: "root", CreatedAt: at,
+			Parent: &ParentRef{Kind: ParentConversation, ReplyID: parent}}
+	}
+	open := []Record{
+		child("ancestor", "missing", old),
+		child("almost-due", "ancestor", now.Add(-2*day+time.Second).Format(time.RFC3339)),
+		child("branch", "bridge2", old),
+		child("sibling", "branch", young),
+		child("inbox", "branch", young),
+		child("independent", "branch", old),
+		child("leaf", "independent", young),
+		child("cycle", "loop", old),
+	}
+	closed := func(id, parent string) closedSummary {
+		return closedSummary{state: State{ID: id, Parent: &ParentRef{Kind: ParentConversation, ReplyID: parent}}}
+	}
+	wantPeeks := []string{"key-sibling", "key-inbox", "key-leaf", "key-independent", "key-branch"}
+	for _, tc := range []struct {
+		name   string
+		unread bool
+		want   []string
+	}{
+		{"empty", false, []string{"sibling", "inbox", "leaf", "independent", "branch"}},
+		{"unread", true, []string{"leaf", "independent"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mail := newGuardedPeekMail()
+			clk := &testClock{now: now}
+			r := NewRunner(Options{Dir: t.TempDir(), Now: clk.Now, ChildWaitingDays: 2, Mail: mail})
+			r.closedIndex = map[string]closedSummary{
+				"bridge1": closed("bridge1", "ancestor"),
+				"bridge2": closed("bridge2", "bridge1"),
+				"loop":    closed("loop", "cycle"),
+			}
+			var peeks []string
+			mail.peekHook = func(root, key string) (bool, []string, error) {
+				if !r.mu.TryLock() {
+					t.Fatal("peek held the runner lock")
+				}
+				r.mu.Unlock()
+				if root != "root" {
+					t.Fatalf("peek root = %q, want root", root)
+				}
+				// Crossing the deadline during peeks must not add an unpeeked retirement.
+				if len(peeks) == 0 {
+					clk.advance(time.Second)
+				}
+				peeks = append(peeks, key)
+				if tc.unread && key == "key-inbox" {
+					return true, []string{"sender"}, nil
+				}
+				return true, nil, nil
+			}
+			got := r.expiredAtStart(open, nil)
+			if !slices.Equal(peeks, wantPeeks) {
+				t.Errorf("peeks = %v, want %v", peeks, wantPeeks)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("expired = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestChildWaitingExpiryReadsItsConfig(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
