@@ -486,7 +486,14 @@
       "registered_at": "2026-12-15T11:42:53Z"
     },
     "261215-feat-review-scope-envelope-rebalance-and-integration-sweep": {
-      "registered_at": "2026-12-15T13:15:32Z"
+      "registered_at": "2026-12-15T13:15:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T22:58:18Z"
+      }
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
