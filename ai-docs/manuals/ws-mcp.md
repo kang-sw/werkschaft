@@ -2954,7 +2954,7 @@ From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
 the default group with `-tags=browser -short`. Bare selectors add
 `-tags=heavy,browser`. The heavy matrix covers the default group once per OS.
 Ubuntu runs `mcp`, `wsagent`, `rest`, and `ws-mcp` in separate jobs and splits
-`wsdashboard` into two shards. Windows splits `mcp` and `wsdashboard` into six
+`wsdashboard` into three shards. Windows splits `mcp` and `wsdashboard` into six
 shards each, `wsagent` into four, and `ws-mcp` and `rest` into two each.
 A joined selector
 (`A+B...` of the whole selectors `mcp`, `wsdashboard`, `ws-mcp`, `wsagent`,
