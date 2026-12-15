@@ -78,4 +78,118 @@ function tokenFixture(now, pricingMode = 'known') {
       asOf: pricingMode === 'fallback' ? '2026-12-01' : '2026-12-01T01:00:00Z', url: 'https://models.dev/api.json' } }) };
 }
 
-module.exports = { hour, roster, total, quotaFixture, tokenFixture };
+// Deliberately unrelated to the account labels and model names.
+const slotIDs = {
+  claude: '55b30c', idle: 'd43201', unified: 'cf3298', agy: 'e21552',
+  router: 'a10191', pi: 'b707f6', historical: 'f9cfe3'
+};
+
+function telemetrySlots(now) {
+  return [
+    { id: slotIDs.claude, harness: 'claude', label: 'default', resets: { five_hour: now + hour } },
+    { id: slotIDs.idle, harness: 'claude', label: 'idle' },
+    { id: slotIDs.unified, harness: 'codex', label: 'work', unified: true,
+      resets: { five_hour: now + hour + 73215 } },
+    { id: slotIDs.agy, harness: 'agy', label: 'default',
+      resets: { gemini: now + 2 * hour + 17000, claude_gpt: now + 3 * hour + 41000 } },
+    { id: slotIDs.router, harness: 'werk', label: 'OpenRouter' },
+    { id: slotIDs.pi, harness: 'pi-rpc', label: 'default' },
+    { id: slotIDs.historical, harness: 'werk', label: '#f9cfe3f8', historical: true }
+  ];
+}
+
+// Use models absent from rolling history so a fallback to a preset is visible.
+function telemetryResult(startMs, endMs, models = { codex: 'gpt-5.2', werk: 'openai/gpt-5.2' }) {
+  const harnesses = {};
+  for (const [index, [id, model]] of Object.entries(models).entries()) {
+    const n = index + 1;
+    const totals = { input: 300 * n, output: 400 * n, cacheRead: 200 * n, cacheWrite: 100 * n,
+      turns: n, pricedTokens: 1000 * n, unpricedTokens: 0, pricedUSD: n * 0.25, unmatchedModelRows: 0 };
+    harnesses[id] = { startMs, endMs, totals, models: [{ model, ...totals }] };
+  }
+  return { startMs, endMs, pricing: { source: 'builtin', asOf: '2026-01-01' }, harnesses };
+}
+
+// Default unfiltered response for the original matrix and timezone fixtures.
+// Their six-field history tuples stay intact even when the view requests USD.
+function pricedHistory({ hourlyStart, bucketMs, hourlyCount, pricing, harnesses }) {
+  const result = { hourlyStart, bucketMs, hourlyCount, pricing, harnesses: {} };
+  for (const [id, usage] of Object.entries(harnesses)) {
+    const hourly = usage.hourly.map(([offset, input, output, cacheRead, cacheWrite, turns]) => {
+      const pricedTokens = input + output + cacheRead + cacheWrite;
+      return { offset, input, output, cacheRead, cacheWrite, turns, pricedTokens,
+        pricedUSD: pricedTokens * 0.000003, unpricedTokens: 0, unmatchedModelRows: 0 };
+    });
+    result.harnesses[id] = { hourly, rolling: { '3h': usage.rolling['3h'], '7d': usage.rolling['7d'] } };
+  }
+  return result;
+}
+
+// Test clocks place offset 839 at local noon. The shared model occurs in two
+// harnesses, while a model seen only before the last week is still selectable.
+const sharedModel = 'Lab/Alpha+5 & Pro';
+function heatmapFixture(now) {
+  const { hourlyStart, bucketMs, hourlyCount, pricing } = tokenFixture(now);
+  const endMs = hourlyStart + hourlyCount * hour;
+  const rows = [
+    ['claude', sharedModel, 839, 100, 1.25],
+    ['claude', sharedModel, 815, 200, 2.5],
+    ['claude', 'Alpha-5-mini', 838, 40, 0.4],
+    ['codex', sharedModel, 839, 100, 1.25],
+    ['codex', '(unknown)', 839, 50, null],
+    ['codex', '(unknown)', 837, 50, null],
+    ['agy', 'gemini', 839, 80, null],
+    ['agy', 'gemini', 815, 160, null],
+    ['werk', 'openai/Alpha-5', 838, 60, 0.6],
+    ['werk', 'openai/Alpha-5', 815, 70, 0.7],
+    ['pi-rpc', 'local', 839, 20, 0.2],
+    ['pi-rpc', 'archive', 400, 10, 0.01]
+  ];
+  // Give the older calendar columns some variation without changing 7D.
+  for (let i = 2; i < 672; i += 7) rows.push(['claude', 'Alpha-5-mini', i, 10 * (i % 23 + 1), (i % 23 + 1) / 10]);
+
+  function sum(group) {
+    const totals = { ...blank(), pricedTokens: 0, unpricedTokens: 0, pricedUSD: 0 };
+    const unmatched = new Set();
+    for (const [, model, , tokens, price] of group) {
+      totals.input += tokens * 0.4;
+      totals.output += tokens * 0.2;
+      totals.cacheRead += tokens * 0.3;
+      totals.cacheWrite += tokens * 0.1;
+      totals.turns++;
+      if (price === null) {
+        totals.unpricedTokens += tokens;
+        unmatched.add(model);
+      } else {
+        totals.pricedTokens += tokens;
+        totals.pricedUSD += price;
+      }
+    }
+    return { ...totals, unmatchedModelRows: unmatched.size };
+  }
+  function project(model = '', history = false) {
+    const harnesses = {};
+    for (const id of roster) {
+      const selected = rows.filter(([h, name]) => h === id && (!model || model === name));
+      if (!selected.length) continue;
+      const offsets = [...new Set(selected.map(row => row[2]))].sort((a, b) => a - b);
+      const hourly = offsets.map(offset => {
+        const totals = sum(selected.filter(row => row[2] === offset));
+        return history ? [offset, ...fields.map(key => totals[key])] : { offset, ...totals };
+      });
+      const rolling = {};
+      for (const [key, width] of Object.entries(history ? { '3h': 3, '24h': 24, '7d': 168, '35d': 840 } : { '3h': 3, '7d': 168 })) {
+        const group = selected.filter(row => row[2] >= hourlyCount - width);
+        const models = [...new Set(group.map(row => row[1]))].map(model =>
+          ({ model, ...sum(group.filter(row => row[1] === model)) }));
+        rolling[key] = { startMs: endMs - width * hour, endMs, totals: sum(group), models };
+      }
+      harnesses[id] = { hourly, rolling };
+    }
+    return { hourlyStart, bucketMs, hourlyCount, pricing, harnesses };
+  }
+  return { history: project('', true), project };
+}
+
+module.exports = { hour, roster, total, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResult,
+  pricedHistory, heatmapFixture, sharedModel };

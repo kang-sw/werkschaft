@@ -425,6 +425,16 @@ func (c *Client) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResul
 	return v, err
 }
 
+// Drain transitions a shard holder into reattach-only draining without stopping
+// active virtual children. Non-shard or pre-drain endpoints are refused locally
+// with unsupported_feature.
+func (c *Client) Drain(ctx context.Context) error {
+	if !holderKind(c.endpoint.Kind).isShard() || !c.Supports("drain") {
+		return refusal("unsupported_feature", "holder does not support shard drain")
+	}
+	return c.call(ctx, request{Op: "drain"}, nil, true)
+}
+
 func (c *Client) requirePTY(feature string) error {
 	if !holderKind(c.endpoint.Kind).isPTY() || !c.Supports(feature) {
 		return refusal("unsupported_feature", "holder does not support PTY "+feature)

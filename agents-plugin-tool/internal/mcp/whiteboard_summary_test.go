@@ -19,7 +19,8 @@ func whiteboardSummaryLines(text string) []string {
 }
 
 func TestWhiteboardUpdateSummariesPreservePrefixLinesAndEffectiveState(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	text := f.update(t, `<wb:topic name="rollout"><wb:add class="check"><wb:title>Verify</wb:title></wb:add></wb:topic>`)
 	full := resultLine(t, text, "full: ")
 	lines := "ids: (01)\nfull: " + full + "\n"
@@ -47,7 +48,8 @@ func TestWhiteboardUpdateSummariesPreservePrefixLinesAndEffectiveState(t *testin
 }
 
 func TestWhiteboardUpdateSummariesNetMixedTopicsAnswersAndLifecycle(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="a" label="A"><wb:add class="check"><wb:title>One</wb:title></wb:add><wb:add class="check"><wb:title>Two</wb:title></wb:add><wb:body>Original</wb:body></wb:topic><wb:topic name="b"><wb:add class="check"><wb:title>Three</wb:title></wb:add></wb:topic>`)
 	for _, tc := range []struct {
 		commands string
@@ -71,7 +73,8 @@ func TestWhiteboardUpdateSummariesNetMixedTopicsAnswersAndLifecycle(t *testing.T
 }
 
 func TestWhiteboardUpdateSummaryWaitingOnNetDeclarations(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="dep"><wb:log>Blocker</wb:log></wb:topic><wb:topic name="other"><wb:log>Other blocker</wb:log></wb:topic>`)
 	text := f.update(t, `<wb:topic name="wait"><wb:log>Waiting</wb:log><wb:state value="waiting" on="topic:dep"/></wb:topic>`)
 	if got := whiteboardSummaryLines(text); !reflect.DeepEqual(got, []string{"topic added: wait (state: waiting, explicit)"}) {
@@ -101,7 +104,8 @@ func TestWhiteboardUpdateSummaryWaitingOnNetDeclarations(t *testing.T) {
 }
 
 func TestWhiteboardUpdateSummaryClosedAdoptionKeepsNetLifecycle(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="Old"><wb:log>History</wb:log><wb:close result="Done"/></wb:topic>`)
 	text := f.update(t, `<wb:topic name="new"><wb:body/></wb:topic><wb:topic name="Old"><wb:body/></wb:topic><wb:topic name="new" label="Old"/>`)
 	if got := whiteboardSummaryLines(text); !reflect.DeepEqual(got, []string{"topic updated: new (renamed from Old)"}) {
@@ -110,7 +114,8 @@ func TestWhiteboardUpdateSummaryClosedAdoptionKeepsNetLifecycle(t *testing.T) {
 }
 
 func TestWhiteboardUpdateSummaryContainsAcceptedDefaultOnly(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, "")
 	before, err := f.s.sessions.readWhiteboard(f.key)
 	if err != nil {

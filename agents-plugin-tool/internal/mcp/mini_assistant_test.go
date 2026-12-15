@@ -25,7 +25,8 @@ import (
 )
 
 func TestMiniAssistantToolPolicy(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	allowed := strings.Fields(`doc do call workflow_manual workflow_state runtime.read config.get config.list config.resolve_agent playbook.read infra.read convention.read api.list project_tree rationale.query review.marker note.query compact git.status git.diff git.log git.merge_base git.merge_plan git.followups tickets.query tickets.template tickets.verify conv.board conv.history conv.read conv.workspace mailbox.send fs.read fs.list fs.grep fs.glob`)
 	want := map[string]bool{}
 	for _, name := range allowed {
@@ -120,7 +121,7 @@ func TestMiniAssistantMailboxGuard(t *testing.T) {
 		t.Fatal("rejected mail woke mailbox")
 	default:
 	}
-	reader := newCallTestServer(s.root)
+	reader := newCallTestServerWithEnv(s.root, s.environ())
 	defer reader.Close()
 	received := callToolWithKey(t, reader, 99, owner, "mailbox.recv", nil)
 	if strings.Contains(received, "digest") {
@@ -184,7 +185,8 @@ func TestMiniAssistantConvGuest(t *testing.T) {
 }
 
 func TestMiniTierCatalogResidentResolution(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	calls := 0
 	c := s.NewMiniTierCatalog(func(string) string { calls++; return "offline" })
 	c.Refresh(key, "claude")
@@ -476,7 +478,8 @@ func TestMiniAssistantStateBuiltinsFailClosedBeforeAllocation(t *testing.T) {
 }
 
 func TestMiniAssistantStateRestrictionPreservesOrdinaryAndWork(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, tc := range []struct {
 		role string
 		want wsdo.StateAuthority

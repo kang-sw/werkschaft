@@ -10,6 +10,8 @@ import (
 )
 
 func TestWorktreeAcquirePreservesIneligibleCandidates(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, parent := worktreeListServer(t)
 	pool := acquireTempDir(t)
 	full, docs := builtinProfile(t, worktreeProfileFull), builtinProfile(t, worktreeProfileHousekeeping)
@@ -72,6 +74,8 @@ func TestWorktreeAcquirePreservesIneligibleCandidates(t *testing.T) {
 
 // This hook is the test executable, not a shell or an external dependency.
 func TestWorktreeAcquireGateHook(t *testing.T) {
+	t.Parallel()
+
 	gate := os.Getenv("WS_TEST_ACQUIRE_HOOK_GATE")
 	if gate == "" {
 		return

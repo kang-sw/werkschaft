@@ -117,6 +117,8 @@ func TestPrecheckLeavesValidCallsAndExemptionsAlone(t *testing.T) {
 }
 
 func TestSchemaClosedRule(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		schema map[string]any
 		want   bool
@@ -136,6 +138,8 @@ func TestSchemaClosedRule(t *testing.T) {
 // TestHandlerOwnedArgumentsStayUndeclared keeps the exemption list honest: an
 // exempt name that a schema later declares should leave the list.
 func TestHandlerOwnedArgumentsStayUndeclared(t *testing.T) {
+	t.Parallel()
+
 	for tool, names := range handlerOwnedArguments {
 		schema := toolInputSchema(tool)
 		if schema == nil {
@@ -190,6 +194,8 @@ func TestPrecheckRefusalEmitsDebugEvent(t *testing.T) {
 // TestPrecheckDefersHandlerGuidedRequired pins that a missing
 // handler-guided required property skips the precheck refusal.
 func TestPrecheckDefersHandlerGuidedRequired(t *testing.T) {
+	t.Parallel()
+
 	server := NewServer(t.TempDir(), "test")
 	if _, ok := server.precheckToolArguments("worktree.acquire", map[string]any{"session_key": "k", "base": "develop"}); !ok {
 		t.Fatal("worktree.acquire without profile was refused by the precheck; the handler owns that answer")

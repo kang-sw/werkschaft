@@ -159,7 +159,17 @@ func (s *State) reopenWithEvent(topic string, now time.Time) {
 
 var panelIDPattern = regexp.MustCompile(`^p[1-9][0-9]*$`)
 
-func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topicOf topicResolver, mark int, now time.Time, env Env, pending *[]MockupBundle) {
+// panelChartReplay lives only for applyWork's planning and defaults passes.
+// Index preserves command ordering; body equality protects patch inputs that differ
+// between passes. Keep only expansions (including refusals), never ordinary panels.
+type panelChartReplay map[int]panelChartExpansion
+
+type panelChartExpansion struct {
+	body, expanded string
+	err            error
+}
+
+func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topicOf topicResolver, mark int, now time.Time, env Env, pending *[]MockupBundle, replay *panelChartReplay, commandIndex int) {
 	before := len(p.List)
 	topic, topicOK := topicOf(cmd)
 	patch := len(cmd.Children) > 0
@@ -231,9 +241,18 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 	}
 	sourceRoot := env.SourceRoot
 	body := cmd.Body
+	var inert, prior []int
+	if !patch {
+		var err error
+		inert, err = panelChartEntities(cmd)
+		if err != nil {
+			p.Add("%s: %v", cmd.Label(), err)
+			return
+		}
+	}
 	src, hasSrc := cmd.Attr("src")
 	if !patch && !hasSrc && commandMarkdownBlockForm(cmd) {
-		body, _ = dedentXMLMarkdown(body, nil)
+		body, inert = dedentXMLMarkdown(body, inert)
 	}
 	sourced := false
 	if hasSrc {
@@ -272,6 +291,7 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 			p.Add("%s: patches take only change wrappers, not text or a full payload outside them", cmd.Label())
 		}
 		body = latest.Text
+		prior = panelChartOpenings(body)
 		if latest.Mockup == nil {
 			for _, change := range cmd.Children {
 				old, hasOld := change.Single(p, "wb:old")
@@ -298,9 +318,46 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 				case strings.Contains(body[match+1:], old):
 					p.Add("%s: <wb:old> matches multiple places in panel %s; widen it to one", change.Label(), id)
 				default:
+					var added []int
+					for _, field := range change.Fields {
+						if field.Tag == "wb:new" {
+							var err error
+							added, err = panelChartEntities(command{Source: field.Source, Body: field.Body, Tag: field.Tag})
+							if err != nil {
+								p.Add("%s: %v", change.Label(), err)
+								return
+							}
+						}
+					}
+					inert = panelChartSplice(inert, match, len(old), len(repl), added)
+					prior = panelChartSplice(prior, match, len(old), len(repl), nil)
 					body = body[:match] + repl + body[match+len(old):]
 				}
 			}
+		}
+	}
+	if len(p.List) == before && len(body) <= MaxPanelBytes && chartHasOpening(body) && !fullDocument(body) {
+		var expanded string
+		var err error
+		cached, found := panelChartExpansion{}, false
+		if replay != nil {
+			cached, found = (*replay)[commandIndex]
+		}
+		if found && cached.body == body {
+			expanded, err = cached.expanded, cached.err
+		} else {
+			expanded, err = expandChartSources(env, body, inert, prior)
+			if replay != nil && (err != nil || expanded != body) {
+				if *replay == nil {
+					*replay = make(panelChartReplay)
+				}
+				(*replay)[commandIndex] = panelChartExpansion{body: body, expanded: expanded, err: err}
+			}
+		}
+		if err != nil {
+			p.Add("%s: %v", cmd.Label(), err)
+		} else {
+			body = expanded
 		}
 	}
 	if !utf8.ValidString(body) {

@@ -13,6 +13,8 @@ import (
 // intentional skips. New registry/catalog/manifest keys fail until reviewed even
 // if a runtime credential guard would already exclude them.
 func TestTransferPortabilityInventoryAudit(t *testing.T) {
+	t.Parallel()
+
 	expected := map[string]string{
 		"exec.lock_sync_excludes":         "/excluded",
 		"exec.lock_profiles":              "/excluded",
@@ -112,6 +114,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agy.http2_frame_trace":                       "adapters/portable",
 		"agy.prefer_native_subagent":                  "adapters/portable",
 		"agy.avoid_agy_subagent":                      "adapters/portable",
+		"agy.acp_multiplexer":                         "adapters/portable",
 		"dashboard.enabled":                           "adapters/skip",
 		"dashboard.port":                              "/excluded",
 		"dashboard.lan_enabled":                       "/excluded",

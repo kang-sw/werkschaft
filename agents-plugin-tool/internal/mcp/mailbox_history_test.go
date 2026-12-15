@@ -64,9 +64,11 @@ func newHistoryFixture(t *testing.T, at time.Time) historyFixture {
 	initGit(t, root)
 	t.Setenv(envMailbox, "alice@worktree")
 	serverA := NewServer(root, "test")
+	t.Cleanup(serverA.Close)
 	keyA := mailboxLogin(t, serverA, 1, root)
 	t.Setenv(envMailbox, "")
 	serverB := NewServer(root, "test")
+	t.Cleanup(serverB.Close)
 	keyB := mailboxLogin(t, serverB, 1, root)
 	return historyFixture{root: root, serverA: serverA, serverB: serverB, keyA: keyA, keyB: keyB}
 }
@@ -283,6 +285,8 @@ func TestMailboxHistoryMissingDirectoryReadsEmpty(t *testing.T) {
 // TestMailboxHistoryTitle pins the one title rule: first line, a leading
 // peer-lead note line skipped, empty body empty, cut at 120 runes.
 func TestMailboxHistoryTitle(t *testing.T) {
+	t.Parallel()
+
 	long := strings.Repeat("가", 130)
 	cases := []struct{ name, body, want string }{
 		{"first line", "subject\nrest", "subject"},
@@ -646,6 +650,8 @@ func TestMailboxHistoryAndReadResolveViewerLabelsWithoutChangingStoredHandles(t 
 }
 
 func TestMailboxHistoryPeerAliases(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, counterparty, peer string
 		want                     bool

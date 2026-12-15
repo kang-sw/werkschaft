@@ -13,111 +13,142 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
-var mailBatchHead = regexp.MustCompile(`^\[(?:ws|wsflow) mailbox\] 1 message\(s\) arrived for session_key ([^\s.]+)\. They were already received through mailbox\.recv; do not call it again for these\.$`)
+var mailBatchHead = regexp.MustCompile(`^\[(?:ws|wsflow) mailbox\] ([1-9][0-9]*) message\(s\) arrived for session_key ([^\s.]+)\. They were already received through mailbox\.recv; do not call it again for these\.$`)
 
-// relationLines mirror mcp.relationLines: delivered wake envelopes open the
-// body with one of these lines, while stored ring mails keep the raw body.
-var relationLines = []string{"[relation: parent]\n", "[relation: child]\n", "[relation: peer]\n"}
-
-func trimRelationLine(body string) string {
-	for _, line := range relationLines {
-		if rest, ok := strings.CutPrefix(body, line); ok {
-			return rest
-		}
+func isMailLegend(line string) bool {
+	senders, ok := strings.CutPrefix(line, "[senders: ")
+	if !ok || strings.ContainsAny(senders, "\r\n") {
+		return false
 	}
-	return body
+	senders, ok = strings.CutSuffix(senders, "]")
+	return ok && strings.TrimSpace(senders) != ""
 }
 
-// headLine is the first line of a wake's head region: the batch head
-// formatMailBatch writes. A delivery may add the sender legend as the
-// region's second line, so every batch-head match reads the first line
-// only.
-func headLine(head string) string {
-	line, _, _ := strings.Cut(head, "\n")
-	return line
-}
-
-// trimMailLegend mirrors mcp.trimMailLegend: a wake text whose submission
-// had no batch head may open with the sender legend as its own one-line
-// paragraph ahead of its "mail from" head; this is the text without it.
+// trimMailLegend mirrors mcp.trimMailLegend for a standalone legend ahead
+// of a headless envelope.
 func trimMailLegend(text string) string {
 	if !strings.HasPrefix(text, "[senders: ") {
 		return text
 	}
 	line, rest, ok := strings.Cut(text, "\n\n")
-	if !ok || strings.Contains(line, "\n") || !strings.HasSuffix(line, "]") || !strings.HasPrefix(rest, "mail from ") {
+	if !ok || !isMailLegend(line) || !strings.HasPrefix(rest, "mail from ") {
 		return text
 	}
 	return rest
 }
 
-// Present an unambiguous single-message wake as its stored mail. This is a
-// display association, not delivery identity: keep both keys and raw wake
-// diagnostics, but suppress the mail row at its original position. History
-// lacks the envelope's sent time, so never use claim time or proximity to
-// select between repeated/reclaimed records.
+// Only the first envelope carries the recipient and count. Leave malformed
+// heads in place so they cannot pass as bare envelopes or batch members.
+func splitMailWake(text string) (envelope, recipient string, count int) {
+	if !strings.HasPrefix(text, "[ws") {
+		return trimMailLegend(text), "", 0
+	}
+	head, rest, ok := strings.Cut(text, "\n\n")
+	if !ok {
+		return text, "", 0
+	}
+	line, legend, hasLegend := strings.Cut(head, "\n")
+	batch := mailBatchHead.FindStringSubmatch(line)
+	if batch == nil || (hasLegend && !isMailLegend(legend)) {
+		return text, "", 0
+	}
+	count, err := strconv.Atoi(batch[1])
+	if err != nil {
+		return text, "", 0
+	}
+	return rest, batch[2], count
+}
+
+// Parse only the first line. The body may itself quote entire envelopes.
+func mailWakeSenderBody(envelope string) (peer, body string) {
+	line, body, ok := strings.Cut(envelope, "\n")
+	if !ok || !strings.HasSuffix(line, ":") {
+		return "", ""
+	}
+	peer, ok = strings.CutPrefix(strings.TrimSuffix(line, ":"), "mail from ")
+	if !ok {
+		return "", ""
+	}
+	if open := strings.LastIndex(peer, " ("); open >= 0 {
+		stamp, closed := strings.CutSuffix(peer[open+2:], ")")
+		if !closed {
+			return "", ""
+		}
+		if _, err := time.Parse(time.RFC3339Nano, stamp); err != nil {
+			return "", ""
+		}
+		peer = peer[:open]
+	}
+	return peer, wsmailbox.StripMailAmbient(body)
+}
+
+// Index the original page before projecting any matches. Steer confirmations
+// may be interleaved, and neither claim time nor proximity disambiguates
+// repeated deliveries or reclaimed history.
 func linkMailWakes(entries []ConvEntry, self string) {
-	matches := make(map[int]int)
-	uses := make(map[int]int)
-	for i, wake := range entries {
+	if self == "" {
+		return
+	}
+	type key struct{ peer, body string }
+	type claim struct{ mail, wake, count, uses int }
+	claims := make(map[key]claim)
+	for i := range entries {
+		mail := &entries[i]
+		if mail.Kind != wslive.RingMail || mail.Direction != wslive.MailRecv || !mail.HasBody || mail.Peer == "" {
+			continue
+		}
+		k := key{mail.Peer, mail.Body}
+		c := claims[k]
+		c.mail, c.count = i, c.count+1
+		claims[k] = c
+	}
+	if len(claims) == 0 {
+		return
+	}
+	for i := range entries {
+		wake := &entries[i]
 		if !wake.MailWake() || wake.Truncated {
 			continue
 		}
-		head, envelope, ok := strings.Cut(wake.Text, "\n\n")
-		if !ok {
-			continue
-		}
-		batch := mailBatchHead.FindStringSubmatch(headLine(head))
-		if len(batch) != 2 || self == "" {
-			continue
-		}
-		// Live-state scrubbing replaces the real session key in the header
-		// with id:<reply-id> before the dashboard ever sees the wake.
-		recipient := strings.TrimPrefix(batch[1], wsmailbox.ReplyIDPrefix)
-		if !strings.HasPrefix(batch[1], wsmailbox.ReplyIDPrefix) {
-			recipient = wsmailbox.ReplyID(batch[1])
-		}
-		if recipient != self {
-			continue
-		}
-		from, body, ok := strings.Cut(envelope, ":\n")
-		if !ok || !strings.HasPrefix(from, "mail from ") {
-			continue
-		}
-		body = trimRelationLine(body)
-		peer := strings.TrimPrefix(from, "mail from ")
-		if open := strings.LastIndex(peer, " ("); open >= 0 && strings.HasSuffix(peer, ")") {
-			if _, err := time.Parse(time.RFC3339, peer[open+2:len(peer)-1]); err != nil {
+		envelope, recipient, count := splitMailWake(wake.Text)
+		if count > 0 {
+			// Live-state scrubbing can replace the session key with id:<reply-id>.
+			id, scrubbed := strings.CutPrefix(recipient, wsmailbox.ReplyIDPrefix)
+			if !scrubbed {
+				id = wsmailbox.ReplyID(recipient)
+			}
+			if id != self {
 				continue
 			}
-			peer = peer[:open]
 		}
-		match, count := -1, 0
-		for j, mail := range entries {
-			if mail.Kind == wslive.RingMail && mail.Direction == wslive.MailRecv && mail.HasBody && mail.Peer == peer && mail.Body == body {
-				match, count = j, count+1
-			}
-		}
-		if count == 1 {
-			matches[i] = match
-			uses[match]++
+		peer, body := mailWakeSenderBody(envelope)
+		k := key{peer, wsmailbox.TrimRelationLine(body)}
+		c := claims[k]
+		if c.count == 1 {
+			c.wake, c.uses = i, c.uses+1
+			claims[k] = c
 		}
 	}
-	for i, j := range matches {
-		if uses[j] != 1 {
+	for _, c := range claims {
+		if c.count != 1 || c.uses != 1 {
 			continue
 		}
-		wake, mail := entries[i], entries[j]
+		wake, mail := entries[c.wake], entries[c.mail]
+		// Retained system history must not turn a nudge into a peer card.
+		// Legacy "unknown" nudges have no system identity to claim.
+		if mail.Peer == wsmailbox.SystemLabel || mail.Peer == "unknown" {
+			if _, topics := wake.boardNudge(); len(topics) > 0 {
+				entries[c.mail].MailWakeSuppressed = mail.Peer == wsmailbox.SystemLabel
+				continue
+			}
+		}
 		mail.Key, mail.At = wake.Key, wake.At
 		mail.Cause, mail.Source, mail.Caption, mail.Text = wake.Cause, wake.Source, wake.Caption, wake.Text
 		mail.BodyBytes = max(mail.BodyBytes, wake.BodyBytes)
-		entries[i] = mail
-		entries[j].MailWakeSuppressed = true
+		entries[c.wake] = mail
+		entries[c.mail].MailWakeSuppressed = true
 	}
 }
-
-// Peer pairing deliberately retains mailBatchHead's single-message contract.
-var nudgeBatchHead = regexp.MustCompile(`^\[(?:ws|wsflow) mailbox\] ([1-9][0-9]*) message\(s\) arrived for session_key ([^\s.]+)\. They were already received through mailbox\.recv; do not call it again for these\.$`)
 
 // formatMailBatch puts the header on only the first mail; runner emits one
 // wake per mail. The count bounds membership, including peer/malformed mails.
@@ -126,17 +157,15 @@ func collapseBoardNudges(entries []ConvEntry) {
 	remaining, run, source := 0, -1, ""
 	for i := range entries {
 		e := &entries[i]
-		if !e.MailWake() {
+		if !e.MailWake() && !e.MatchedMailWake() {
 			remaining, run = 0, -1
 			continue
 		}
-		head, _, _ := strings.Cut(e.Text, "\n\n")
-		if count := nudgeBatchSize(headLine(head)); count > 0 {
+		envelope, _, count := splitMailWake(e.Text)
+		if count > 0 {
 			remaining = count
 			run, source = -1, e.Source
-		} else if e.Source != source || strings.HasPrefix(trimMailLegend(e.Text), "[") {
-			// A member's own sender legend (its steer had no batch head)
-			// is no new head.
+		} else if e.Source != source || strings.HasPrefix(envelope, "[") {
 			remaining = 0
 		}
 		if remaining <= 0 {
@@ -144,6 +173,11 @@ func collapseBoardNudges(entries []ConvEntry) {
 			continue
 		}
 		remaining--
+		if e.MatchedMailWake() {
+			// A peer consumes one slot but only ends the adjacent nudge run.
+			run = -1
+			continue
+		}
 		if _, topics := e.boardNudge(); len(topics) == 0 {
 			run = -1
 			continue
@@ -163,9 +197,8 @@ func collapseBoardNudges(entries []ConvEntry) {
 	}
 }
 
-// Board nudges have no peer or retained ring mail. Each text is one envelope,
-// optionally preceded by the batch header (with a sender legend as its second
-// line) or by a legend line alone; unfamiliar diagnostics stay raw.
+// Recognize system and legacy senderless nudges from the raw wake text,
+// independently of whether the mailbox history still holds their bodies.
 func (e ConvEntry) boardNudge() (reasons, topics []string) {
 	if !e.MailWake() || e.Truncated || e.Peer != "" {
 		return nil, nil
@@ -205,42 +238,11 @@ func (e ConvEntry) WakeText() string {
 	return e.Text
 }
 
-func nudgeBatchSize(head string) int {
-	batch := nudgeBatchHead.FindStringSubmatch(head)
-	if batch == nil {
-		return 0
-	}
-	count, err := strconv.Atoi(batch[1])
-	if err != nil {
-		return 0
-	}
-	return count
-}
-
 func boardNudgeMail(text string) (reasons, topics []string) {
-	envelope := trimMailLegend(text)
-	if head, rest, ok := strings.Cut(text, "\n\n"); ok && nudgeBatchSize(headLine(head)) > 0 {
-		envelope = rest
-	}
-	from, body, ok := strings.Cut(envelope, ":\n")
-	if !ok {
-		return nil, nil
-	}
-	from, ok = strings.CutPrefix(from, "mail from ")
-	if !ok {
-		return nil, nil
-	}
+	envelope, _, _ := splitMailWake(text)
+	from, body := mailWakeSenderBody(envelope)
 	if from != "unknown" && from != wsmailbox.SystemLabel {
-		stamp, ok := strings.CutPrefix(from, "unknown (")
-		if !ok {
-			stamp, ok = strings.CutPrefix(from, wsmailbox.SystemLabel+" (")
-		}
-		if !ok || !strings.HasSuffix(stamp, ")") {
-			return nil, nil
-		}
-		if _, err := time.Parse(time.RFC3339, strings.TrimSuffix(stamp, ")")); err != nil {
-			return nil, nil
-		}
+		return nil, nil
 	}
 	line, rest, ok := strings.Cut(body, "\n")
 	reasonText, prefix := strings.CutPrefix(line, "Whiteboard lead nudge (")

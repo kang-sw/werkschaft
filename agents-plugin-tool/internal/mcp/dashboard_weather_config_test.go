@@ -10,6 +10,8 @@ import (
 )
 
 func TestWeatherGlobalOnlyValidationAndTransfer(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("wsflow")
 	if err != nil {
 		t.Fatal(err)

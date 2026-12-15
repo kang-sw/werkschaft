@@ -50,6 +50,23 @@ func (e ExecutableIdentity) Generation(kind ...string) string {
 func (e ExecutableIdentity) generation(kind holderType) string {
 	return string(kind) + "-v1-" + e.Hash
 }
+func instanceGeneration(e ExecutableIdentity, kind, instance string) (string, error) {
+	k := holderKind(kind)
+	if !validKind(string(k)) {
+		return "", bad("unsupported holder kind")
+	}
+	gen := e.generation(k)
+	if k.isShard() {
+		if !validHex(instance, 32) {
+			return "", bad("shard holder requires 32-hex instance id")
+		}
+		return gen + "-" + instance, nil
+	}
+	if instance != "" {
+		return "", bad("instance id is only supported for shard holders")
+	}
+	return gen, nil
+}
 func HashExecutable(path string, observe Observer) (ExecutableIdentity, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -115,7 +132,11 @@ func (r Record) String() string {
 	return fmt.Sprintf("holder %s pid=%d generation=%s", r.ID, r.PID, r.Generation())
 }
 func (r Record) Generation() string {
-	return fmt.Sprintf("%s-v%d-%s", r.Kind, r.ProtocolVersion, r.BinaryHash)
+	base := fmt.Sprintf("%s-v%d-%s", r.Kind, r.ProtocolVersion, r.BinaryHash)
+	if holderType(r.Kind).isShard() {
+		return base + "-" + r.ID
+	}
+	return base
 }
 func (r Record) Validate(filename string) error {
 	if r.Schema != 1 || !validKind(r.Kind) || r.ProtocolVersion != ProtocolVersion {
@@ -184,6 +205,8 @@ func discoveryDirForKind(root string, k holderType) (string, error) {
 	dir := filepath.Join(filepath.Clean(root), "holders-go")
 	if k.isPTY() {
 		dir = filepath.Join(dir, "pty")
+	} else if k.isShard() {
+		dir = filepath.Join(dir, "shards")
 	}
 	return dir, nil
 }

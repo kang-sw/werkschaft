@@ -16,6 +16,8 @@ import (
 // system prompt, the fenced block the reply schema, and only Stage 2 may
 // answer INTERVENE.
 func TestSupervisorStagesLoadFromShippedResources(t *testing.T) {
+	t.Parallel()
+
 	verdicts := func(t *testing.T, schema json.RawMessage) []string {
 		t.Helper()
 		var s struct {

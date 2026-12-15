@@ -10,6 +10,8 @@ import (
 )
 
 func TestDevBuildVersions(t *testing.T) {
+	t.Parallel()
+
 	for _, v := range []string{"", "dev", "0.55.4-dev", "0.55.5-dev"} {
 		if !isDevBuild(v) {
 			t.Errorf("%q must be dev", v)
@@ -30,7 +32,6 @@ func TestDevOnlyDiscovery(t *testing.T) {
 	for _, version := range []string{"dev", "0.55.4-dev", "0.55.4", "test"} {
 		t.Run(version, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
-			defer s.Close()
 			ordinaryToolInventory(t, s)
 			s.version = version
 			s.execCutover = wsagent.BackendAgy
@@ -69,6 +70,8 @@ func TestDevOnlyDiscovery(t *testing.T) {
 }
 
 func TestDevOnlyCoreCatalog(t *testing.T) {
+	t.Parallel()
+
 	for _, tier := range []ToolTier{ToolTierDirect, ToolTierCore, ToolTierOnDemand} {
 		for _, version := range []string{"0.55.4-dev", "0.55.4"} {
 			// This filter is shared by inventory and the brief catalog renderer.

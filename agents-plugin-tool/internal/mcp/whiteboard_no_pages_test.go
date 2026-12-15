@@ -14,7 +14,8 @@ import (
 )
 
 func TestWhiteboardUpdatesCommitWithoutDerivedFiles(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	if _, err := os.Stat(f.dir()); !os.IsNotExist(err) {
 		t.Fatal("created board before use")
 	}

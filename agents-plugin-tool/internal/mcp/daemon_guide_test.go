@@ -58,7 +58,6 @@ func newFakeGuideHost() *fakeGuideHost {
 func bodyGuideConnection(t *testing.T, backend string) (*Server, string, sessionEntry, *fakeGuideHost) {
 	t.Helper()
 	s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
-	t.Cleanup(s.Close)
 	bodyKey, err := s.sessions.mintWithCompanionRole(f.root, roleLead, "", "", CompanionRoleBody)
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +223,6 @@ func TestDaemonGuidePhonePostureLocksBody(t *testing.T) {
 
 func TestDaemonGuideWorkersAndUnoptedLeadsNeverSeeGuideTools(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	defer s.Close()
 	s.daemonControl = newFakeGuideHost()
 	// An unopted regular lead sees none of the daemon tools.
 	listed := daemonTestListedToolNames(t, s)
@@ -310,7 +308,6 @@ func TestDaemonGuideArgsFormatAndHostFallback(t *testing.T) {
 
 func TestDaemonGuideCompanionWorkNoConfirmation(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	defer s.Close()
 	workKey, err := s.sessions.mintWithCompanionRole(f.root, roleLead, "", "", CompanionRoleWork)
 	if err != nil {
 		t.Fatal(err)

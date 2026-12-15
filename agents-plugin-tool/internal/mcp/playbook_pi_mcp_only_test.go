@@ -27,6 +27,8 @@ const (
 )
 
 func TestPlaybookTerminologyPiMCPOnlyRow(t *testing.T) {
+	t.Parallel()
+
 	want := map[string]string{
 		"ExploreAgent":  piMCPOnlyExplore,
 		"SpawnIdiom":    piMCPOnlySpawn,

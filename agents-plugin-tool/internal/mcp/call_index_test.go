@@ -31,7 +31,6 @@ func TestCallIndexMatchesConnectionDiscovery(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	ordinaryToolInventory(t, s)
 	s.version = "dev"
-	defer s.Close()
 	bindUserCommandsLead(s)
 	reg := descriptorRegistrations()[wsagent.BackendAgy]
 	render := HostedRender{Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands, ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools}
@@ -114,7 +113,6 @@ func TestCallIndexMarksCutoverExecToolsDirect(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	ordinaryToolInventory(t, s)
 	s.version = "dev"
-	defer s.Close()
 	bindUserCommandsLead(s)
 	hosted := &execjob.Hosted{}
 	s.execCutover = wsagent.BackendAgy
@@ -218,7 +216,6 @@ func TestCallIndexMarksCompactDirectOnAgyLead(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendAgy, regs)
 			ordinaryToolInventory(t, s)
 			s.version = "dev"
-			defer s.Close()
 			s.agentBackendSource = s.agents.(AgentBackendRegistry)
 			s.agents = &compactSchemaRunner{
 				AgentHost: s.agents,

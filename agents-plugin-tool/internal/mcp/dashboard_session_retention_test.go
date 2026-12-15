@@ -9,6 +9,8 @@ import (
 )
 
 func TestSessionRetentionSetting(t *testing.T) {
+	t.Parallel()
+
 	for _, pkg := range dashboardPackages {
 		declared := loadDeclaredConfig(pkg.own + ";" + pkg.dashboard)
 		key, ok := declared.lookup("dashboard.session_retention_days")

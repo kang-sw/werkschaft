@@ -128,7 +128,6 @@ var briefDescDuplicationAllowlist = map[string]bool{
 	"note.erase":                      true,
 	"path.generate":                   true,
 	"project_tree":                    true,
-	"rationale.query":                 true,
 	"runtime.debug_events":            true,
 	"runtime.read":                    true,
 	"session.unregister_user_command": true,
@@ -187,6 +186,8 @@ func evaluateShrinkingCeilingRatchet(measured map[string]ratchetMeasurement, all
 }
 
 func TestToolBriefByteCapRatchet(t *testing.T) {
+	t.Parallel()
+
 	entries := AllToolCatalogMetadata()
 	measured := make(map[string]ratchetMeasurement, len(entries))
 	var violations []string
@@ -255,6 +256,8 @@ func evaluateBriefDescNonDuplicationRatchet(entries []ToolCatalogEntry, wireDesc
 }
 
 func TestToolBriefDescriptionNonDuplicationRatchet(t *testing.T) {
+	t.Parallel()
+
 	wireDescByName := make(map[string]string)
 	for _, tool := range tools() {
 		name, _ := tool["name"].(string)
@@ -269,6 +272,8 @@ func TestToolBriefDescriptionNonDuplicationRatchet(t *testing.T) {
 }
 
 func TestShrinkingRatchetEvaluator(t *testing.T) {
+	t.Parallel()
+
 	measured := map[string]ratchetMeasurement{
 		"ok.tool":       {actual: 70, targetCap: 80, surface: "T1"},
 		"new.offender":  {actual: 90, targetCap: 80, surface: "T1"},

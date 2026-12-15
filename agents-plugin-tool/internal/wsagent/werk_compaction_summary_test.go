@@ -45,7 +45,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			var calls atomic.Int32
 			var first, request EphemeralRequest
 			// The session model answers only the turn: compaction never falls
-			// back to the session's own tuple (D3).
+			// back to the session's own tuple.
 			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 				werkMessage("original answer"),
 			}}
@@ -98,7 +98,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 				})
 			}
 			id := spawnWerk(t, h, "read-only")
-			result, err := h.runner.Wait(context.Background(), id, werkCompactionWait)
+			result, err := h.runner.Wait(context.Background(), id, time.Until(wstestutil.WaitDeadline(t)))
 			if err != nil || result.Status != TurnDone {
 				t.Fatalf("first turn=%+v %v", result, err)
 			}
@@ -113,16 +113,11 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			})
 			h.runner.Close()
 			expected := int32(1)
-			// Failures walk all five ladder passes (primary capped at the worker's
-			// small tier, then the uncapped large tier); rejected output adds
-			// exactly one same-tuple repair per pass.
 			switch mode {
-			case "error":
-				expected = 5
 			case "invalid-json", "schema", "empty":
-				expected = 10
+				expected = 2
 			}
-			// An already-expired whole-ladder deadline stops before pool invocation.
+			// An expired fold deadline stops before pool invocation.
 			// Deprecated compaction.summary_mode=self now routes through the pooled path.
 			if mode == "unwired" || mode == "slow" {
 				expected = 0
@@ -130,7 +125,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			if calls.Load() != expected {
 				t.Fatalf("pool calls=%d want %d", calls.Load(), expected)
 			}
-			// Unwired and failed ladders land on the deterministic fallback.
+			// Unwired and failed folds land on the deterministic fallback.
 			if model.requestCount() != 1 {
 				t.Fatalf("primary model calls=%d want 1", model.requestCount())
 			}
@@ -144,11 +139,8 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					t.Fatal("wrong werk budgets")
 				}
 			}
-			if expected >= 5 && (request.Attribution.Role != summaryRoleLarge || request.Acquire.Model != "expensive-summary" || !strings.Contains(request.Prompt, "loaded agenda")) {
-				t.Fatalf("final pass did not reach the uncapped large tier: %+v", request)
-			}
-			if mode == "empty" && !strings.Contains(request.Prompt, "field=summary rule=nonempty_usable") {
-				t.Fatal("empty summary repair omitted its safe diagnostic")
+			if expected == 2 && (request.Acquire != first.Acquire || request.Attribution != first.Attribution || request.Prompt != first.Prompt+summaryRepairSuffix) {
+				t.Fatal("repair changed primary tuple or window")
 			}
 			if mode == "raw-json" && !strings.Contains(h.log.String(), "pooled_salvaged reason=raw_text") {
 				t.Fatal("raw JSON summary was not classified as salvaged")
@@ -204,7 +196,7 @@ func TestWerkPooledSummarySnapshotRefresh(t *testing.T) {
 	installWerkSummary(t, h.runner, pool)
 	setTierRouting(t, h.runner.opts.Config, `{"nodes":{"compaction-summary":{"*":"werk.small"}}}`)
 	id := spawnWerk(t, h, "read-only")
-	if _, err := h.runner.Wait(context.Background(), id, werkCompactionWait); err != nil {
+	if _, err := h.runner.Wait(context.Background(), id, time.Until(wstestutil.WaitDeadline(t))); err != nil {
 		t.Fatal(err)
 	}
 	c := h.runner.conv(id)
@@ -262,15 +254,14 @@ func TestWerkCompactionSummaryClaudeSlots(t *testing.T) {
 	var attempts []EphemeralRequest
 	r.SetCompactionSummary(CompactionSummaryWiring{Pool: werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
 		attempts = append(attempts, req)
-		if req.Attribution.Role == summaryRolePrimary {
-			return "", ErrEphemeralStartFailed
+		if len(attempts) == 1 {
+			return "", ErrSchemaViolation
 		}
 		return `{"current_work":"ready"}`, nil
 	}}})
 	c := &conv{r: r, rec: Record{Backend: BackendWerk, Tier: "small", ReplyID: "fixture"}}
 	c.summarySnapshot.Store(&compactionSummaryCache{wired: true, mode: map[string]bool{BackendWerk: true},
 		targets: map[summaryTargetKey]AcquireSpec{{BackendWerk, "small"}: {Harness: BackendClaude, Model: "small"}},
-		large:   map[string]AcquireSpec{BackendWerk: {Harness: BackendClaude, Model: "large"}},
 	})
 	summarize := c.werkCompactionSummarizer()
 	req := werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("dialog")}
@@ -279,7 +270,7 @@ func TestWerkCompactionSummaryClaudeSlots(t *testing.T) {
 	}
 	checkPinnedClaudeSummaryDefaults(t, r, attempts)
 
-	// A fresh ladder inherits the newly active named slot on both passes.
+	// A fresh fold inherits the newly active named slot through repair.
 	attempts = nil
 	if _, err := summarize(context.Background(), req, nil); err != nil {
 		t.Fatal(err)

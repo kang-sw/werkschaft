@@ -170,6 +170,8 @@ func copyTestTreeEntries(src, dst string, entries []os.DirEntry) error {
 }
 
 func TestCopyTestTree(t *testing.T) {
+	t.Parallel()
+
 	src, dst := t.TempDir(), t.TempDir()
 	missing := filepath.Join(src, "missing")
 	if err := copyTestTreeErr(missing, dst); !errors.Is(err, fs.ErrNotExist) {

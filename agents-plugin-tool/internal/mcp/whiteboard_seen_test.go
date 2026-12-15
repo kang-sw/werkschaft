@@ -70,9 +70,10 @@ func TestWhiteboardStaleAsksCompactionEpoch(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksExternalColdAndQuery(t *testing.T) {
+	t.Parallel()
 	for _, query := range []string{"none", "item", "topics", "discovery", "invalid"} {
 		t.Run(query, func(t *testing.T) {
-			f := newWhiteboardFixture(t)
+			f := newParallelWhiteboardFixture(t)
 			f.update(t, staleAskSeed)
 			// Simulate a cold process seeing a board populated by an earlier daemon.
 			f.s.whiteboardSeen = NewWhiteboardSeen(nil)
@@ -109,11 +110,12 @@ func TestWhiteboardStaleAsksExternalColdAndQuery(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksTouchedItemsSeen(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{
 		`<wb:patch id="1" status="open"/>`,
 		`<wb:answer id="1" value="yes">yes</wb:answer><wb:patch id="1" status="open"/>`,
 	} {
-		f := newWhiteboardFixture(t)
+		f := newParallelWhiteboardFixture(t)
 		f.update(t, staleAskSeed)
 		epoch := &whiteboardCompactionCounter{}
 		epoch.count.Store(1)
@@ -130,7 +132,8 @@ func TestWhiteboardStaleAsksTouchedItemsSeen(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksRefusedAndPartialBatches(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, staleAskSeed)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
 	for _, command := range []string{`<wb:patch id="1" status="invalid"/>`, staleAskPanel + `<wb:patch id="1" status="invalid"/>`, staleAskPanel + `<wb:topic`} {
@@ -146,7 +149,8 @@ func TestWhiteboardStaleAsksRefusedAndPartialBatches(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksTitleFormattingAndOrder(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	title := "  漢\t字\n" + strings.Repeat("猫", 65)
 	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>`+title+`</wb:title></wb:add><wb:state value="implementing" owner="w" eta_minutes="30"/></wb:topic>`)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
@@ -208,7 +212,8 @@ func TestWhiteboardSeenBoundsEpochConcurrencyZeroIO(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksSubleadQueryIsolation(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	epoch := &whiteboardCompactionCounter{}
 	f.s.whiteboardSeen = NewWhiteboardSeen(epoch)
 	f.update(t, staleAskSeed)
@@ -229,7 +234,8 @@ func TestWhiteboardStaleAsksSubleadQueryIsolation(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksLoadResetsVisibility(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
 	f.update(t, staleAskSeed)
 	other, err := f.s.sessions.mint(f.root, roleLead, "")
@@ -255,6 +261,8 @@ func TestWhiteboardStaleAsksLoadResetsVisibility(t *testing.T) {
 }
 
 func TestWhiteboardStaleAsksPlainTitle(t *testing.T) {
+	t.Parallel()
+
 	tracker := NewWhiteboardSeen(nil)
 	asks := []wswhiteboard.TopicOpenAsks{{Topic: "topic-stem", Items: []wswhiteboard.OpenAsk{{ID: 1, Title: "<b>First</b><br> ask"}}}}
 	text := tracker.remind("plain-title", asks)
@@ -264,7 +272,8 @@ func TestWhiteboardStaleAsksPlainTitle(t *testing.T) {
 }
 
 func TestWhiteboardQueryByteCapOnlyMarksPrintedTitlesSeen(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, staleAskSeed)
 	f.update(t, `<wb:patch id="1"><wb:title>`+strings.Repeat("Large first ask ", 200)+`</wb:title></wb:patch>`)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
@@ -281,7 +290,8 @@ func TestWhiteboardQueryByteCapOnlyMarksPrintedTitlesSeen(t *testing.T) {
 }
 
 func TestWhiteboardQueryPageOnlyMarksPrintedItemsSeen(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, staleAskSeed)
 	f.s.whiteboardSeen = NewWhiteboardSeen(nil)
 	response := f.call(t, "whiteboard.query", map[string]any{"topic": "t", "offset": 1, "limit": 1, "max_bytes": 1024})

@@ -284,6 +284,8 @@ func TestConfigResolveAgentRoutesSpawnTiers(t *testing.T) {
 }
 
 func TestPackagedTierRolesFromAResourceTree(t *testing.T) {
+	t.Parallel()
+
 	root := buildTestRsrcTree(t, map[string]string{
 		"role-pb/role-pb.md":   rolePlaybookContent,
 		"plain-pb/plain-pb.md": "---\nkind: render\ntier: small\n---\nbody\n",
@@ -298,6 +300,8 @@ func TestPackagedTierRolesFromAResourceTree(t *testing.T) {
 }
 
 func TestFormatAgentTiersRoutingSection(t *testing.T) {
+	t.Parallel()
+
 	base := wsagent.AgentTiers{Harness: "claude"}
 	if strings.Contains(formatAgentTiers(base), "routing") {
 		t.Fatal("a listing without a graph printed a routing section")

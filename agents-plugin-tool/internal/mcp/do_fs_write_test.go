@@ -27,7 +27,7 @@ return results;`
 
 func doFileServer(t *testing.T) (*Server, string, *FileWriteSession) {
 	t.Helper()
-	s, key := doTestServer(t)
+	s, key := newParallelDoTestServer(t)
 	s.conversation, s.execCutover = "bound", wsagent.BackendWerk
 	binding := &FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
 	s.fileWrites = binding
@@ -62,6 +62,7 @@ func assertBatchFiles(t *testing.T, s *Server, applied bool) {
 }
 
 func TestDoFileWriteApprovalAndIdentity(t *testing.T) {
+	t.Parallel()
 	for _, refused := range []bool{false, true} {
 		t.Run(fmt.Sprintf("refused=%v", refused), func(t *testing.T) {
 			s, key, binding := doFileServer(t)
@@ -125,6 +126,7 @@ func TestDoFileWriteApprovalAndIdentity(t *testing.T) {
 }
 
 func TestDoFileWriteRecorderRequiresOuterModelIdentity(t *testing.T) {
+	t.Parallel()
 	s, key, binding := doFileServer(t)
 	binding.Record = func(context.Context, FileWriteCall) error {
 		t.Fatal("unidentified inner mutation was recorded")
@@ -146,6 +148,7 @@ func TestDoFileWriteRecorderRequiresOuterModelIdentity(t *testing.T) {
 }
 
 func TestDoFileWriteExternalAudit(t *testing.T) {
+	t.Parallel()
 	for _, callID := range []string{"", "call_external"} {
 		t.Run("outer="+callID, func(t *testing.T) {
 			s, key, binding := doFileServer(t)
@@ -186,6 +189,7 @@ func TestDoFileWriteExternalAudit(t *testing.T) {
 }
 
 func TestFileWriteDirectApprovalRemainsPerCall(t *testing.T) {
+	t.Parallel()
 	s, _, binding := doFileServer(t)
 	var approvals, records int
 	binding.Approve = func(_ context.Context, call FileWriteCall) error {
@@ -214,6 +218,7 @@ func TestFileWriteDirectApprovalRemainsPerCall(t *testing.T) {
 }
 
 func TestDoFileWriteLoweringWithHeldApproval(t *testing.T) {
+	t.Parallel()
 	for _, approve := range []bool{false, true} {
 		t.Run(fmt.Sprintf("approve=%v", approve), func(t *testing.T) {
 			s, key, binding := doFileServer(t)
@@ -260,6 +265,8 @@ func TestDoFileWriteLoweringWithHeldApproval(t *testing.T) {
 }
 
 func TestDoFileWriteApprovalTimerAndReacquire(t *testing.T) {
+	t.Parallel()
+
 	for _, outcome := range []string{"approved", "refused", "lowered"} {
 		t.Run(outcome, func(t *testing.T) {
 			var pauses, resumes, approvals, held int

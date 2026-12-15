@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
@@ -87,7 +87,7 @@ func newHostedExecFixtureWithHolders(t *testing.T, window time.Duration, wrap fu
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
+	python, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
 	if err != nil {
 		t.Fatalf("the hosted exec tests need python3 for the session holder: %v", err)
 	}
@@ -723,6 +723,8 @@ func TestHostedExecTailEvictedHistory(t *testing.T) {
 }
 
 func TestHostedReadHintsHeadTail(t *testing.T) {
+	t.Parallel()
+
 	r := execjob.NewOutputRings(execjob.RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1})
 	j := r.NewJob("hints")
 	r.Append(j, execjob.StreamStdout, []byte("a\nb\nc\nd\ne\nf\ng\nh\n"))
@@ -748,6 +750,8 @@ func TestHostedReadHintsHeadTail(t *testing.T) {
 }
 
 func TestHostedSearchContinuesAtHeadRunEnd(t *testing.T) {
+	t.Parallel()
+
 	r := execjob.NewOutputRings(execjob.RingOptions{ChunkBytes: 4, HeadChunks: 1, TailChunks: 2, RAMBytes: -1, IdleTTL: -1})
 	j := r.NewJob("search")
 	r.Append(j, execjob.StreamStdout, []byte("a\nb\nc\nd\ne\nf\ng\nh\n"))
@@ -774,6 +778,8 @@ func (emptyMultiUnwrapError) Error() string   { return "empty multi unwrap" }
 func (emptyMultiUnwrapError) Unwrap() []error { return nil }
 
 func TestStopCleanupPendingOnly(t *testing.T) {
+	t.Parallel()
+
 	cleanupErr := &wsholdergo.Error{Code: "cleanup_pending", Message: "owned child has not completed cleanup"}
 	wrapped := fmt.Errorf("stop exec job exec_a: %w", cleanupErr)
 	var typedNil *wsholdergo.Error
@@ -802,6 +808,8 @@ func TestStopCleanupPendingOnly(t *testing.T) {
 }
 
 func TestFormatHostedStopPendingView(t *testing.T) {
+	t.Parallel()
+
 	running := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_run", State: execjob.HostedRunning}}
 	got := formatHostedViewWithStatus(running, execjob.Slice{}, stopPendingHeader, "stopping")
 	if !strings.Contains(got, stopPendingHeader) || !strings.Contains(got, "status: stopping\n") || strings.Contains(got, "status: running\n") {

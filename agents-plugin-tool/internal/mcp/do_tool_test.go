@@ -29,9 +29,22 @@ func doTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
+	return doTestServerWithEnv(t, nil)
+}
+
+// newParallelDoTestServer is doTestServer for t.Parallel tests: its state
+// roots live in the server's connection environment (parallelMailboxEnv), so
+// any further server of the test must be built from s.environ().
+func newParallelDoTestServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	return doTestServerWithEnv(t, parallelMailboxEnv(t))
+}
+
+func doTestServerWithEnv(t *testing.T, env []string) (*Server, string) {
+	t.Helper()
 	root := t.TempDir()
 	initGit(t, root)
-	s := newCallTestServer(root)
+	s := newCallTestServerWithEnv(root, env)
 	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
@@ -63,6 +76,8 @@ func doValue(t *testing.T, resp response) any {
 }
 
 func TestDoAutoInjectJSONFormatParity(t *testing.T) {
+	t.Parallel()
+
 	count := 0
 	for _, meta := range AllToolCatalogMetadata() {
 		if meta.Tier == ToolTierCore && meta.HasFormatParam {
@@ -311,6 +326,8 @@ func TestDoStaticFailureHasZeroSideEffects(t *testing.T) {
 }
 
 func TestDoDeclarationSchemaSize(t *testing.T) {
+	t.Parallel()
+
 	for _, namespace := range []string{"ws", "wsflow"} {
 		for _, tool := range tools() {
 			if tool["name"] != "do" {
@@ -326,7 +343,8 @@ func TestDoDeclarationSchemaSize(t *testing.T) {
 }
 
 func TestDoStrictDynamicArguments(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, tc := range []struct{ tool, args, want string }{
 		{"todo.add", `{}`, "missing required"},
 		{"doc", `{unknown:true}`, "unknown argument"},
@@ -351,7 +369,8 @@ func TestDoStrictDynamicArguments(t *testing.T) {
 }
 
 func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	cases := []struct {
 		name, outerKey, code, want string
 		wantGuidance               bool
@@ -403,6 +422,8 @@ func TestDoMissingOuterSessionKeyGuidance(t *testing.T) {
 }
 
 func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
+	t.Parallel()
+
 	const guidance = "Pass caller session_key on the outer ws/do call."
 	cases := []struct {
 		name, text string
@@ -453,7 +474,8 @@ func TestDoOuterSessionKeyGuidanceBoundaries(t *testing.T) {
 }
 
 func TestDoStrictSchemaTypesAndExceptions(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	_ = s
 	for _, tc := range []struct {
 		name string
@@ -519,7 +541,6 @@ func TestDoReadOnlyChildSafeBoundary(t *testing.T) {
 func TestDoHostedKeysAndDescendantRoot(t *testing.T) {
 	f := newHostedKeyFixture(t)
 	s := f.connect(t)
-	t.Cleanup(s.Close)
 	if got := doValue(t, runDo(t, s, "", `return typeof ws.git.status();`)); got != "object" {
 		t.Fatal(got)
 	}
@@ -551,7 +572,8 @@ func TestDoHostedKeysAndDescendantRoot(t *testing.T) {
 }
 
 func TestDoRoleParityAndPreflightHooks(t *testing.T) {
-	s, lead := doTestServer(t)
+	t.Parallel()
+	s, lead := newParallelDoTestServer(t)
 	for _, tc := range []struct {
 		role toolRole
 		tool string
@@ -581,7 +603,8 @@ func TestDoRoleParityAndPreflightHooks(t *testing.T) {
 }
 
 func TestDoCompanionSecurityParity(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	host := &testCompanionHost{}
 	s.companion = host
 	body := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
@@ -702,7 +725,8 @@ func TestDoObservabilityInMemory(t *testing.T) {
 }
 
 func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	var records []wsaudit.Envelope
 	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { records = append(records, ev); return nil })
 	paths := []string{"doc"}
@@ -719,7 +743,8 @@ func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
 }
 
 func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	key := mintCompanionTestKey(t, s, s.root, CompanionRoleWork)
 	var elapsed atomic.Int64
 	var waiting atomic.Bool
@@ -757,7 +782,8 @@ func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
 }
 
 func TestDoCompanionBurstAndPhonePiggyback(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	host := &testCompanionHost{}
 	s.companion = host
 	key := mintCompanionTestKey(t, s, s.root, CompanionRoleBody)
@@ -789,7 +815,6 @@ func TestDoCompanionBurstAndPhonePiggyback(t *testing.T) {
 func TestDoStaticRetiredPayloadAndCallerPolicies(t *testing.T) {
 	s, key := doTestServer(t)
 	owner := newTestBoardOwner(t, s.root, "test")
-	t.Cleanup(owner.Close)
 	resp := runDo(t, owner, key, `ws.agenda.set({key:"sentinel",value:{x:1}});
 
 ws.whiteboard.update({payload:{}});`)
@@ -824,7 +849,8 @@ ws.agenda.set({key:"denied",value:{}});`)
 }
 
 func TestDoAliasesAndThreeSegmentTools(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	names := make([]string, 0, len(toolCatalog))
 	for _, meta := range toolCatalog {
 		names = append(names, meta.Name)
@@ -901,6 +927,8 @@ return [found.entries[0].path, typeof st];`)
 }
 
 func TestUnderscoreToolAliasGuards(t *testing.T) {
+	t.Parallel()
+
 	admitted := map[string]bool{"project_tree": true, "git_status": true, "a_b_c": true}
 	aliases := underscoreToolAliases([]string{
 		"fs.glob",      // unambiguous: admitted
@@ -920,6 +948,8 @@ func TestUnderscoreToolAliasGuards(t *testing.T) {
 }
 
 func TestUnderscoreToolAliasParitySweep(t *testing.T) {
+	t.Parallel()
+
 	paths, underscore := doStaticPaths(connectionDescriptor{})
 	admitted := make(map[string]bool, len(paths))
 	for _, path := range paths {
@@ -977,7 +1007,8 @@ func TestDoAuditSinkServerOptions(t *testing.T) {
 }
 
 func TestDoRejectedUnreadableValuesReturnToolError(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	scripts := []string{
 		`ws.doc({tool:"doc"});
 throw Object.create(null);`,
@@ -1004,7 +1035,6 @@ func TestDoTier2PathGenerateInjectsOuterSessionKey(t *testing.T) {
 	for _, backend := range []string{wsagent.BackendAgy, wsagent.BackendClaude} {
 		t.Run("hosted/"+backend, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, backend, descriptorRegistrations())
-			t.Cleanup(s.Close)
 			for _, outerKey := range []string{"", f.hosted, f.child} {
 				name := "omitted-outer"
 				if outerKey == f.hosted {

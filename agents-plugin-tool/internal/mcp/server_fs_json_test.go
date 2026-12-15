@@ -31,7 +31,8 @@ func readFSJSON(t *testing.T, fx *fsFixture, args map[string]any) fsReadJSONResu
 }
 
 func TestFSReadJSONLosslessContinuation(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	for _, tc := range []struct {
 		name, content string
 		budget        int
@@ -148,7 +149,8 @@ func TestFSReadJSONLimitsAndBounds(t *testing.T) {
 }
 
 func TestFSReadJSONRefusalsAndTextParity(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "a.txt", "a界\r\nb\n")
 	for _, tc := range []struct {
 		args map[string]any
@@ -207,7 +209,8 @@ func TestFSReadJSONRefusalsAndTextParity(t *testing.T) {
 }
 
 func TestDoFSReadDefaultBudgetKeepsJSONMetadata(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	enableCatalogMode(t, fx.s, fx.key)
 	// A quote-heavy template line is deliberately larger than the ws/do-safe
 	// budget. Its repeated HTML attributes exercise JSON escaping without
@@ -343,7 +346,8 @@ func TestFSListJSONShapeGlobAndBounds(t *testing.T) {
 }
 
 func TestFSJSONDocumentationAndDoParity(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "a.txt", "needle\n")
 	for _, tool := range []string{"fs.read", "fs.grep", "fs.glob", "fs.list"} {
 		found := false

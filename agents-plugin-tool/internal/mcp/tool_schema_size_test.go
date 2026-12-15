@@ -281,6 +281,8 @@ func maxToolSchemaDefinitionSize(tool map[string]any) (int, string, error) {
 // against toolSchemaByteCap, using a strictly shrinking allowlist for existing
 // offenders.
 func TestAllToolSchemasFitByteCapRatchet(t *testing.T) {
+	t.Parallel()
+
 	defs := tools()
 	measured := make(map[string]ratchetMeasurement, len(defs))
 	var violations []string

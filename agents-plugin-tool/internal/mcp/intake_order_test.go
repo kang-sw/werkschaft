@@ -22,6 +22,8 @@ func orderRequest(kind string, v1 bool) request {
 }
 
 func TestSummaryIngressTracksAbandonedLegacyAndActualDeferredWrite(t *testing.T) {
+	t.Parallel()
+
 	o := &intakeOrder{}
 	s := &Server{}
 	writeDone := make(chan struct{})
@@ -83,6 +85,8 @@ func TestSummaryIngressFailsClosedWithinAdmissionBudget(t *testing.T) {
 }
 
 func TestSummaryIngressFIFOAndUnrelatedToolsRemainIndependent(t *testing.T) {
+	t.Parallel()
+
 	o := &intakeOrder{}
 	s := &Server{}
 	first := o.ingress(orderRequest("agent", true))

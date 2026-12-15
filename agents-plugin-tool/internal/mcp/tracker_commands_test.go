@@ -53,22 +53,32 @@ func (w *trackerWalk) boSync(t *testing.T) {
 	}
 }
 
-// byBo writes one event as bo after fetching ada's, publishes it, and ada
-// fetches it; name records its id.
-func (w *trackerWalk) byBo(t *testing.T, name, typ string, payload map[string]any) {
+// byBo fetches ada's changes once, then publishes bo's consecutive
+// writes together. Dispatch each separately so later events can use the
+// stored IDs of earlier ones before either machine syncs again.
+func (w *trackerWalk) byBo(t *testing.T, events ...trackerWantEvent) {
 	t.Helper()
 	w.adaSync(t)
-	w.boSync(t)
-	raw, err := json.Marshal(w.resolve(payload))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := w.bo.Check(context.Background(), "team"); err != nil {
+		t.Fatalf("bo fetches ada's changes: %v", err)
 	}
-	ids, err := w.bo.Dispatch(context.Background(), "team", []wsledger.NewEvent{{Type: typ, Payload: raw}})
-	if err != nil {
-		t.Fatalf("bo writes %s: %v", typ, err)
-	}
-	if name != "" {
-		w.ids[name] = ids[0].String()
+	w.publishBo(t, events...)
+}
+
+func (w *trackerWalk) publishBo(t *testing.T, events ...trackerWantEvent) {
+	t.Helper()
+	for _, ev := range events {
+		raw, err := json.Marshal(w.resolve(ev.payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := w.bo.Dispatch(context.Background(), "team", []wsledger.NewEvent{{Type: ev.typ, Payload: raw}})
+		if err != nil {
+			t.Fatalf("bo writes %s: %v", ev.typ, err)
+		}
+		if ev.name != "" {
+			w.ids[ev.name] = ids[0].String()
+		}
 	}
 	w.boSync(t)
 	w.adaSync(t)
@@ -192,6 +202,10 @@ func trackerSpareKey() string {
 // names, null against absent, list splitting, numbers) and the folded view
 // it produces.
 func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exhaustive two-member multi-commit command walk; covered in -short by TestTrackerUpdateWritesStructureAttributes")
+	}
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
 	w.adaSync(t) // ada learns bo's join
 	covered := map[string]bool{}
@@ -282,7 +296,7 @@ func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
 		t.Fatalf("bo's T1 assignment after assign: %v", got)
 	}
 
-	w.byBo(t, "", wstracker.TypeItemAccept, map[string]any{"item": "{t1}"})
+	w.byBo(t, trackerWantEvent{typ: wstracker.TypeItemAccept, payload: map[string]any{"item": "{t1}"}})
 	step(trackerWriteStep{`<tk:store name="team"><tk:roles.set_lead member="bo" leads="ada"/></tk:store>`, []trackerWantEvent{
 		{typ: wstracker.TypeSetLead, payload: map[string]any{"member": "bo", "leads": []any{"ada"}}},
 	}})
@@ -290,14 +304,14 @@ func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
 		t.Fatalf("bo's leads: %v", leads)
 	}
 
-	w.byBo(t, "", wstracker.TypeItemClose, map[string]any{"item": "{t1}"})
+	w.byBo(t, trackerWantEvent{typ: wstracker.TypeItemClose, payload: map[string]any{"item": "{t1}"}})
 	step(trackerWriteStep{`<tk:store name="team"><tk:item.reject item="{t1}" assignee="bo">not yet</tk:item.reject></tk:store>`, []trackerWantEvent{
 		{typ: wstracker.TypeItemReject, payload: map[string]any{"item": "{t1}", "assignee": "bo", "note": "not yet"}},
 	}})
 	if got := recStates(w.view(t).Assignments, w.ids["t1"], "bo"); len(got) != 1 || strings.HasSuffix(got[0], "/in-review") {
 		t.Fatalf("a rejected close must leave the assignment open again: %v", got)
 	}
-	w.byBo(t, "", wstracker.TypeItemClose, map[string]any{"item": "{t1}"})
+	w.byBo(t, trackerWantEvent{typ: wstracker.TypeItemClose, payload: map[string]any{"item": "{t1}"}})
 	step(trackerWriteStep{`<tk:store name="team"><tk:item.confirm item="{t1}" assignee="bo">good</tk:item.confirm></tk:store>`, []trackerWantEvent{
 		{typ: wstracker.TypeItemConfirm, payload: map[string]any{"item": "{t1}", "assignee": "bo", "note": "good"}},
 	}})
@@ -341,8 +355,10 @@ func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
 	}
 
 	// bo, who is below ada, assigns ada: pending, and ada declines.
-	w.byBo(t, "t3", wstracker.TypeItemCreate, map[string]any{"kind": "task", "title": "T3"})
-	w.byBo(t, "", wstracker.TypeItemAssign, map[string]any{"item": "{t3}", "mode": "chosen", "people": []any{"ada"}})
+	w.byBo(t,
+		trackerWantEvent{typ: wstracker.TypeItemCreate, name: "t3", payload: map[string]any{"kind": "task", "title": "T3"}},
+		trackerWantEvent{typ: wstracker.TypeItemAssign, payload: map[string]any{"item": "{t3}", "mode": "chosen", "people": []any{"ada"}}},
+	)
 	step(trackerWriteStep{`<tk:store name="team"><tk:item.decline item="{t3}">no time</tk:item.decline></tk:store>`, []trackerWantEvent{
 		{typ: wstracker.TypeItemDecline, payload: map[string]any{"item": "{t3}", "note": "no time"}},
 	}})
@@ -433,8 +449,10 @@ func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
 		t.Fatalf("the fallback holder's claim must be flagged:\n%s", text)
 	}
 	// bo opens T8 to the store: claimable for ada, who claims it.
-	w.byBo(t, "t8", wstracker.TypeItemCreate, map[string]any{"kind": "task", "title": "T8"})
-	w.byBo(t, "", wstracker.TypeItemOpen, map[string]any{"item": "{t8}", "scope": "store"})
+	w.byBo(t,
+		trackerWantEvent{typ: wstracker.TypeItemCreate, name: "t8", payload: map[string]any{"kind": "task", "title": "T8"}},
+		trackerWantEvent{typ: wstracker.TypeItemOpen, payload: map[string]any{"item": "{t8}", "scope": "store"}},
+	)
 	claimable := w.trackerQuery(t, map[string]any{"store": "team", "scope": "all", "q": "is:claimable"})
 	if !strings.Contains(claimable, trackerAlias(w.ids["t8"])+" [task todo] P") || !strings.Contains(claimable, "open to store, claimable by me") || strings.Contains(claimable, trackerAlias(w.ids["t7"])+" [") {
 		t.Fatalf("is:claimable lists T8 and not T7:\n%s", claimable)
@@ -447,7 +465,7 @@ func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
 	}
 	// bo claims T7; ada files take requests for it: one withdrawn, one
 	// denied ($N names a request of the batch), one approved by its ID.
-	w.byBo(t, "", wstracker.TypeItemClaim, map[string]any{"item": "{t7}"})
+	w.byBo(t, trackerWantEvent{typ: wstracker.TypeItemClaim, payload: map[string]any{"item": "{t7}"}})
 	step(trackerWriteStep{`<tk:store name="team">
 <tk:item.request item="{t7}" assignee="bo">let me</tk:item.request>
 <tk:item.unrequest item="{t7}" request="$1"/>
@@ -480,9 +498,11 @@ func TestTrackerUpdateWritesEveryEventCommand(t *testing.T) {
 	// CC: bo's T9 is none of ada's; ada CCs herself and bo, then removes bo.
 	// bo's comment on his T10 mentions ada. The related scope lists T9 under
 	// CC and T10 under mentions, and the item view names the CC list.
-	w.byBo(t, "t9", wstracker.TypeItemCreate, map[string]any{"kind": "task", "title": "T9"})
-	w.byBo(t, "t10", wstracker.TypeItemCreate, map[string]any{"kind": "task", "title": "T10"})
-	w.byBo(t, "", wstracker.TypeCommentAdd, map[string]any{"item": "{t10}", "body": "@ada look", "mentions": []any{"ada"}})
+	w.byBo(t,
+		trackerWantEvent{typ: wstracker.TypeItemCreate, name: "t9", payload: map[string]any{"kind": "task", "title": "T9"}},
+		trackerWantEvent{typ: wstracker.TypeItemCreate, name: "t10", payload: map[string]any{"kind": "task", "title": "T10"}},
+		trackerWantEvent{typ: wstracker.TypeCommentAdd, payload: map[string]any{"item": "{t10}", "body": "@ada look", "mentions": []any{"ada"}}},
+	)
 	step(trackerWriteStep{`<tk:store name="team">
 <tk:item.cc item="{t9}" member="ada"/>
 <tk:item.cc item="{t9}" member="bo"/>
@@ -553,6 +573,7 @@ func trackerRoots(v *wstrackerhost.StoreView) []string {
 // the list), rules beside people, and unassign root through tracker.update,
 // and checks the exact payloads, the folded view, and the item query text.
 func TestTrackerUpdateWritesStructureAttributes(t *testing.T) {
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
 	w.adaSync(t) // ada learns bo's join
 
@@ -611,7 +632,7 @@ func TestTrackerUpdateWritesStructureAttributes(t *testing.T) {
 	if r := w.trackerQuery(t, map[string]any{"store": "team", "item": w.ids["r"]}); !strings.Contains(r, "bo pending (by ada, rule request bo+:* "+trackerAlias(rid)+", assigner closes)") || !strings.Contains(r, "ada todo (by ada, assigner closes)") {
 		t.Fatalf("the item view prints the rule request and the person:\n%s", r)
 	}
-	w.byBo(t, "", wstracker.TypeItemAccept, map[string]any{"item": "{r}"})
+	w.byBo(t, trackerWantEvent{typ: wstracker.TypeItemAccept, payload: map[string]any{"item": "{r}"}})
 	v = w.view(t)
 	if v.Rules[rid].State != "live" || v.Assignments[rid+">bo"].State != "live" {
 		t.Fatalf("after bo accepts: rule %+v, bo's record %+v", v.Rules[rid], v.Assignments[rid+">bo"])
@@ -684,6 +705,7 @@ func TestTrackerUpdateWritesStructureAttributes(t *testing.T) {
 // and the writer, as that member's org superior, sets done on their
 // assignment with assignee=, final with no review step.
 func TestTrackerUpdateCompletionDefaultAndSuperiorWrapUp(t *testing.T) {
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
 	w.adaSync(t) // ada learns bo's join
 
@@ -733,10 +755,13 @@ func TestTrackerUpdateCompletionDefaultAndSuperiorWrapUp(t *testing.T) {
 // item view prints: an edit the creator made since merges in instead of
 // being replaced.
 func TestTrackerUpdateAssigneeEditsBodyWithBase(t *testing.T) {
+	t.Parallel()
 	w := &trackerWalk{trackerSessionFixture: newTrackerSessionFixture(t), ids: map[string]string{}}
-	w.adaSync(t) // ada learns bo's join
-	w.byBo(t, "it", wstracker.TypeItemCreate, map[string]any{"kind": "task", "title": "Shared", "body": "a\nb\nc"})
-	w.byBo(t, "", wstracker.TypeItemAssign, map[string]any{"item": "{it}", "mode": "chosen", "people": []any{"ada"}})
+	// Bo just joined and Ada has no writes to publish yet.
+	w.publishBo(t,
+		trackerWantEvent{typ: wstracker.TypeItemCreate, name: "it", payload: map[string]any{"kind": "task", "title": "Shared", "body": "a\nb\nc"}},
+		trackerWantEvent{typ: wstracker.TypeItemAssign, payload: map[string]any{"item": "{it}", "mode": "chosen", "people": []any{"ada"}}},
+	)
 	w.ada(t, trackerWriteStep{`<tk:store name="team"><tk:item.accept item="{it}"/></tk:store>`, []trackerWantEvent{
 		{typ: wstracker.TypeItemAccept, payload: map[string]any{"item": "{it}"}},
 	}})
@@ -745,7 +770,7 @@ func TestTrackerUpdateAssigneeEditsBodyWithBase(t *testing.T) {
 		t.Fatalf("the item view must print the body revision before the body:\n%s", got)
 	}
 	// bo changes the first line; ada, from the revision she saw, the last.
-	w.byBo(t, "", wstracker.TypeItemEdit, map[string]any{"item": "{it}", "body": "A\nb\nc"})
+	w.byBo(t, trackerWantEvent{typ: wstracker.TypeItemEdit, payload: map[string]any{"item": "{it}", "body": "A\nb\nc"}})
 	w.ada(t, trackerWriteStep{`<tk:store name="team"><tk:item.edit item="{it}" base="` + seen + `">a
 b
 C</tk:item.edit></tk:store>`, []trackerWantEvent{
@@ -762,6 +787,8 @@ C</tk:item.edit></tk:store>`, []trackerWantEvent{
 // base takes the body revision's event IDs in either form, written as the
 // stored ids, and only beside a body; it changes nothing alone.
 func TestTrackerUpdateItemEditBase(t *testing.T) {
+	t.Parallel()
+
 	b := trackerPlan(t, `<tk:item.edit item="ada.pc-1" base="maya.pc#5 ada.pc-3">new</tk:item.edit>`+
 		`<tk:item.edit item="ada.pc-1" clear="body" base="ada.pc-3"/>`)
 	if got := b.events[0].payload["base"]; !reflect.DeepEqual(got, []string{"maya.pc#5", "ada.pc#3"}) {

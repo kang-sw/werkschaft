@@ -10,9 +10,10 @@ import (
 )
 
 func TestChildConfigReads(t *testing.T) {
+	t.Parallel()
 	for _, role := range []toolRole{roleLeaf, roleDelegate} {
 		t.Run(string(role), func(t *testing.T) {
-			s, parent := doTestServer(t)
+			s, parent := newParallelDoTestServer(t)
 			enableCatalogMode(t, s, parent)
 			key, err := s.sessions.mint(s.root, role, parent)
 			if err != nil {
@@ -56,6 +57,8 @@ func TestChildConfigReads(t *testing.T) {
 // These reads expose resolved values to child keys. A future credential-shaped
 // key must receive an explicit redaction decision before joining that surface.
 func TestChildConfigCredentialKeyAudit(t *testing.T) {
+	t.Parallel()
+
 	keys := builtinConfigKeySet()
 	for key := range builtinConfigAndPromptDefaults() {
 		keys[key] = struct{}{}

@@ -34,6 +34,8 @@ func seedReferencedState(t *testing.T, f *whiteboardFixture, state *wswhiteboard
 }
 
 func TestWhiteboardReferencedStringLeavesAndBoundaries(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	// Includes nested answer/reply fields, close results, panel metadata and links.
 	raw := `{"topics":[{"name":"topic.txt","body":"body.txt","recap":"recap.txt","entries":[{"id":"e1","kind":"agent","text":"log.txt","replies":[{"text":"reply.txt"}]},{"id":"e2","kind":"panel","text":"panel.txt","recap":"panel-recap.txt"}]}],"items":[{"id":1,"topic":"topic.txt","title":"title.txt","options":["option.txt"],"answer":"answer.txt","answer_quote":"quote.txt","links":["link.txt"]}],"close_results":{"topic.txt":"closed.txt"}}`
@@ -63,7 +65,6 @@ func TestWhiteboardReferencedStringLeavesAndBoundaries(t *testing.T) {
 
 func TestWhiteboardReferencedTicketsAndMockupSiblings(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	state := &wswhiteboard.State{}
 	for i, status := range []string{"todo", "ready", ".done", ".dropped"} {
@@ -103,7 +104,6 @@ func TestWhiteboardReferencedTicketsAndMockupSiblings(t *testing.T) {
 
 func TestWhiteboardReferencedConfinementSecretsAndImages(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	var citations []string
 	secrets := []string{".env", ".env.local", ".envrc", ".environment", ".EnVrC", "app.env", "aws-credentials.json", "id_rsa", "server.key", ".ssh/config", ".aws/config", ".git/config"}
@@ -204,7 +204,6 @@ func TestWhiteboardReferencedConfinementSecretsAndImages(t *testing.T) {
 
 func TestWhiteboardReferencedScratchpadConfinement(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	inbox, err := f.s.sessionInboxDir(f.key)
 	if err != nil {
@@ -243,6 +242,8 @@ func TestWhiteboardReferencedScratchpadConfinement(t *testing.T) {
 }
 
 func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
+	t.Parallel()
+
 	for _, test := range []struct {
 		name, text              string
 		cap, offset, byteOffset int
@@ -316,7 +317,6 @@ func TestWhiteboardReferencedTextCapsAndCursors(t *testing.T) {
 
 func TestWhiteboardReferencedTextHandlerFormatsAndLimits(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	text := strings.Repeat("한abc", 12000) + "\n"
 	mustWrite(t, f.root, "long.txt", text)
@@ -360,6 +360,8 @@ func TestWhiteboardReferencedTextHandlerFormatsAndLimits(t *testing.T) {
 }
 
 func TestWhiteboardReferencedCanonicalRootsAndSecretAliases(t *testing.T) {
+	t.Parallel()
+
 	root := wstestutil.CanonicalTempDir(t)
 	mustWrite(t, root, "source.txt", "safe")
 	outside := wstestutil.CanonicalTempDir(t)
@@ -398,7 +400,6 @@ func TestWhiteboardReferencedCanonicalRootsAndSecretAliases(t *testing.T) {
 
 func TestWhiteboardReferencedImageProviderCap(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	f.s.sessionHarness = "claude"
 	path := filepath.Join(f.root, "provider.png")
@@ -421,7 +422,6 @@ func TestWhiteboardReferencedImageProviderCap(t *testing.T) {
 
 func TestWhiteboardReadReferencedDotPrefix(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	mustWrite(t, f.root, "docs/design.md", "design content")
 	seedReferencedState(t, f, &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Body: "`./docs/design.md:12`"}}})

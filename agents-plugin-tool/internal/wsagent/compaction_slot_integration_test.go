@@ -327,6 +327,20 @@ func TestCompactionSlotPinnedRequestOverridesSummaryCompactor(t *testing.T) {
 	}
 }
 
+func waitSlotRotation(t *testing.T, done <-chan error) {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("slot rotation did not complete")
+	}
+}
+
 func TestPooledSummarySlotNowWaitsOutsideLoop(t *testing.T) {
 	reg, _ := compactionSlotRegistry(t, BackendCodex)
 	backend := &slotTestBackend{}
@@ -343,23 +357,14 @@ func TestPooledSummarySlotNowWaitsOutsideLoop(t *testing.T) {
 	c := r.conv(id)
 	responsive := make(chan struct{})
 	go func() { c.do(func() {}); close(responsive) }()
-	wstestutil.WaitSignal(t, "slot API did not block conv loop", responsive)
+	wstestutil.WaitSignal(t, "conv loop remains responsive", responsive)
 	select {
 	case err := <-done:
 		t.Fatalf("slot API returned before rotation: %v", err)
 	default:
 	}
 	close(pool.release)
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-timer.C:
-		t.Fatal("slot API did not complete")
-	}
+	waitSlotRotation(t, done)
 	if got := c.record().AccountSlotID; got != "slot-next" {
 		t.Fatal(got)
 	}
@@ -580,20 +585,16 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 			pool.mu.Lock()
 			calls := append([]EphemeralRequest(nil), pool.requests...)
 			pool.mu.Unlock()
-			// Success stops at pass 1; a rejected summary gets exactly one repair
-			// inside pass 1; per-pass timeouts walk every resolved pass (3 primary
-			// + 2 large when the large tier resolves). The session's own tuple is
-			// never used.
-			wantCalls := map[string][]int{"success": {1}, "repair_success": {2}, "failure": {3, 5}}[mode]
-			if !slices.Contains(wantCalls, len(calls)) {
-				t.Fatalf("worker attempts=%d want one of %v", len(calls), wantCalls)
+			wantCalls := 1
+			if mode == "repair_success" {
+				wantCalls++
+			}
+			if len(calls) != wantCalls {
+				t.Fatalf("worker attempts=%d want %d", len(calls), wantCalls)
 			}
 			for i, call := range calls {
-				if role := call.Attribution.Role; role != summaryRolePrimary && role != summaryRoleLarge {
-					t.Fatalf("attempt %d role=%q", i, role)
-				}
-				if i < 3 && call.Attribution.Role != summaryRolePrimary {
-					t.Fatalf("attempt %d left the primary tier early: %q", i, call.Attribution.Role)
+				if call.Attribution.Role != summaryRolePrimary || call.Acquire != calls[0].Acquire {
+					t.Fatalf("attempt %d switched role or slot: %+v", i, call.Acquire)
 				}
 			}
 			if mode == "repair_success" && !strings.Contains(calls[1].Prompt, "field=summary rule=nonempty_usable") {
@@ -671,16 +672,7 @@ func TestPooledSummaryProcesslessPendingSlot(t *testing.T) {
 			})
 			close(pool.release)
 			if restart {
-				timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-				defer timer.Stop()
-				select {
-				case err := <-done:
-					if err != nil {
-						t.Fatal(err)
-					}
-				case <-timer.C:
-					t.Fatal("restart blocked")
-				}
+				waitSlotRotation(t, done)
 				if _, err := r.Send(st.ID, "after stopped-slot rotation"); err != nil {
 					t.Fatal(err)
 				}

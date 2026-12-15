@@ -13,7 +13,6 @@ import (
 func TestPlaybookMarkerRenderAndResolution(t *testing.T) {
 	root := buildTestRsrcTree(t, map[string]string{"worker-pb/worker-pb.md": workerPlaybookContent, "sublead-pb/sublead-pb.md": subleadPlaybookContent})
 	s := newTestServerWithHarness(t, "claude")
-	defer s.Close()
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	parent, err := s.sessions.mint("/work/tree-a", roleLead, "")
 	if err != nil {
@@ -68,6 +67,8 @@ func TestPlaybookMarkerRenderAndResolution(t *testing.T) {
 }
 
 func TestAgentRecordSnapshotProvenance(t *testing.T) {
+	t.Parallel()
+
 	rec := recordFromSnapshot(wsdashboard.AgentRecordSnapshot{Provider: "provider", Playbook: "book", Role: "worker"}, "key")
 	if rec.Provider != "provider" || rec.Playbook != "book" || rec.Role != "worker" {
 		t.Fatalf("record=%+v", rec)

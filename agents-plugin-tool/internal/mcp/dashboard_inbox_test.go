@@ -49,7 +49,8 @@ func drainedBody(t *testing.T, text string) string {
 }
 
 func TestDashboardInboxDrainThreeUserEnvelopesInOrder(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	offset := 540
 	for i, text := range []string{"one", "two", "three"} {
 		_, _, err := wsinbox.Send(f.inboxDir(f.replyA), wsinbox.Entry{Parts: []string{text}, UTCOffsetMinutes: &offset}, time.Date(2026, 11, 15, 2, 40+i, 59, 0, time.UTC))
@@ -78,6 +79,8 @@ func TestDashboardInboxDrainThreeUserEnvelopesInOrder(t *testing.T) {
 }
 
 func TestDashboardInboxDrainDescriptionIsAdapterOnly(t *testing.T) {
+	t.Parallel()
+
 	var desc string
 	for _, tool := range tools() {
 		if tool["name"] == dashboardInboxDrainTool {
@@ -98,6 +101,8 @@ func TestDashboardInboxDrainDescriptionIsAdapterOnly(t *testing.T) {
 // wsflow rendering rewrites "ws:" to "wsflow:", but the serializer writes the
 // same <ws:cron> tag for both, so the description must not spell the tag.
 func TestDashboardInboxDrainDescriptionNamesTheCronEnvelopeInBothProducts(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range tools() {
 		if tool["name"] != dashboardInboxDrainTool {
 			continue
@@ -119,7 +124,8 @@ func TestDashboardInboxDrainDescriptionNamesTheCronEnvelopeInBothProducts(t *tes
 }
 
 func TestDashboardInboxDrainTextAndJSONOutput(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 
 	if out := callToolWithKey(t, f.server, 3, f.keyA, dashboardInboxDrainTool, nil); out != "inbox empty\n" {
@@ -188,7 +194,8 @@ func TestDashboardInboxDrainTextAndJSONOutput(t *testing.T) {
 // carries the pick and console elements after the mentions and before the
 // typed text, and its JSON carries them as picks and consoles.
 func TestDashboardInboxDrainCarriesPicksAndConsoles(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 	entry := wsinbox.Entry{
 		Parts:    []string{"look at this"},
@@ -223,7 +230,8 @@ func TestDashboardInboxDrainCarriesPicksAndConsoles(t *testing.T) {
 }
 
 func TestDashboardInboxDrainSteerOnlyTakesOnlySteeredMessages(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 	sendBoard(t, dir, "promoted")
 	names, _ := wsinbox.Names(dir)
@@ -260,7 +268,8 @@ func TestDashboardInboxDrainSteerOnlyTakesOnlySteeredMessages(t *testing.T) {
 }
 
 func TestDashboardInboxDrainIsPerSessionAndRefusesUnknown(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	sendBoard(t, f.inboxDir(f.replyB), "for B")
 
 	if out := callToolWithKey(t, f.server, 3, f.keyA, dashboardInboxDrainTool, nil); out != "inbox empty\n" {
@@ -275,7 +284,8 @@ func TestDashboardInboxDrainIsPerSessionAndRefusesUnknown(t *testing.T) {
 }
 
 func TestDashboardInboxDrainWorksWithTheDashboardKeyOff(t *testing.T) {
-	f := newLiveFixture(t, false)
+	t.Parallel()
+	f := newParallelLiveFixture(t, false)
 	sendBoard(t, f.inboxDir(f.replyA), "queued")
 	out := callToolWithKey(t, f.server, 3, f.keyA, dashboardInboxDrainTool, nil)
 	if !strings.HasPrefix(out, "drained 1\n") || !strings.Contains(out, "queued") {
@@ -287,7 +297,8 @@ func TestDashboardInboxDrainWorksWithTheDashboardKeyOff(t *testing.T) {
 // concurrent drains of one inbox get disjoint sets that together hold every
 // entry, and a drained entry is never returned again.
 func TestDashboardInboxDrainClaimsEachEntryOnce(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 	const entries = 12
 	// Send merges into a held entry, so distinct held entries are written
@@ -355,7 +366,8 @@ func TestDashboardInboxDrainClaimsEachEntryOnce(t *testing.T) {
 // that claimed an entry nudges the daemon with the session's reply-id so the
 // held bubble clears; an empty drain sends none.
 func TestDashboardInboxDrainNudgesOnlyAfterClaiming(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	fake := startFakeDaemon(t, f.stateDir, http.StatusNoContent, false)
 	count := func() int {
 		n := 0
@@ -432,7 +444,8 @@ func TestDashboardSessionFingerprintTracksTheInbox(t *testing.T) {
 }
 
 func TestDashboardInboxDrainInterruptOnlyTakesOnlyInterruptEntries(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 	sendBoard(t, dir, "taken back")
 	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
@@ -486,7 +499,8 @@ func TestDashboardInboxDrainInterruptOnlyTakesOnlyInterruptEntries(t *testing.T)
 }
 
 func TestDashboardInboxDrainFullDrainNeverReturnsAnInterruptEntry(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 	if _, _, err := wsinbox.Interrupt(dir, time.Now()); err != nil {
 		t.Fatal(err)
@@ -503,7 +517,8 @@ func TestDashboardInboxDrainFullDrainNeverReturnsAnInterruptEntry(t *testing.T) 
 }
 
 func TestDashboardInboxDrainRefusesSteerOnlyWithInterruptOnly(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 	if _, _, err := wsinbox.Interrupt(dir, time.Now()); err != nil {
 		t.Fatal(err)
@@ -522,7 +537,8 @@ func TestDashboardInboxDrainRefusesSteerOnlyWithInterruptOnly(t *testing.T) {
 // typed line, its JSON record carries {name, args}, a text message carries
 // no command field, and the text output heads its block "command".
 func TestDashboardInboxDrainCarriesACommandInOrder(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	dir := f.inboxDir(f.replyA)
 	sendBoard(t, dir, "A")
 	if _, _, err := wsinbox.Send(dir, wsinbox.Entry{Command: &wsinbox.Command{Name: "compact", Args: "keep the plan"}}, time.Now()); err != nil {

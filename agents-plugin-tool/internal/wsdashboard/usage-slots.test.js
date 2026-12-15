@@ -609,6 +609,9 @@ test('session placement defaults follow Werk until user choice persists across r
 
 test('S1/S2 group previews select cached AgY groups and toggle record layers without I/O or rebuilds', () => {
   const charts = fs.readFileSync(path.join(__dirname, 'assets/usage-charts.js'), 'utf8');
+  const defForHarnessFn = USAGE_SOURCE.match(/\n    function defForHarness\([\s\S]*?\n    \}/)[0];
+  const slotsOfFn = USAGE_SOURCE.match(/\n    function slotsOf\([\s\S]*?\n    \}/)[0];
+  const slotLabelFn = USAGE_SOURCE.match(/\n    function slotDisplayLabel\([\s\S]*?\n    \}/)[0];
   const node = () => ({ classes: new Set(), hidden: true });
   const panels = [{}, {}];
   const items = ['agyg', 'agyc', 'claude'].map(k => ({ k, el: node() }));
@@ -636,7 +639,7 @@ test('S1/S2 group previews select cached AgY groups and toggle record layers wit
     el() { throw Error('unexpected DOM rebuild'); }
   };
   vm.createContext(ctx);
-  vm.runInContext(charts, ctx);
+  vm.runInContext(defForHarnessFn + '\n' + slotsOfFn + '\n' + slotLabelFn + '\n' + charts, ctx);
   ctx.buildSeriesFromWindow = (def, entry, w) => ({ def, entry, w });
   assert.equal(ctx.previewRecord('agy', 'work', 'gemini'), gemini);
   assert.equal(ctx.previewRecord('agy', 'work', 'claude_gpt'), claude);

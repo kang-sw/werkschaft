@@ -21,9 +21,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -33,6 +33,8 @@ import (
 )
 
 func TestExecLockedSchemaLiteralParameters(t *testing.T) {
+	t.Parallel()
+
 	var tool map[string]any
 	for _, candidate := range tools() {
 		if candidate["name"] == "exec.locked" {
@@ -76,6 +78,8 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 }
 
 func TestExecLockedValidation(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		args map[string]any
@@ -135,7 +139,7 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	if testing.Short() {
 		t.Skip("real controller and holder")
 	}
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
+	python, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,6 +328,8 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 }
 
 func TestExecLockedFormattingPreservesUnlockedBytes(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_one-two-three", State: execjob.HostedRunning, Argv: []string{"echo", "payload"}, Cwd: "/work"}}
 	want := "exec_id: exec_one-two-three\nstatus: running\ncommand: echo payload\ncwd: /work\noutput_bytes: 0 (stdout 0, stderr 0)\nno output yet.\n"
 	if got := formatHostedView(v, execjob.Slice{}, ""); got != want {
@@ -359,6 +365,8 @@ func TestExecLockedTimeoutValidationBeforeCreation(t *testing.T) {
 }
 
 func TestExecLockedTimeoutSpec(t *testing.T) {
+	t.Parallel()
+
 	for _, value := range []any{-1, 604801, 1.5, "1", nil, true} {
 		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "timeout_sec": value}); err == nil {
 			t.Fatalf("accepted invalid timeout %v", value)
@@ -377,6 +385,8 @@ func TestExecLockedTimeoutSpec(t *testing.T) {
 }
 
 func TestExecLockedEndedOutcomeFormatting(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_test", State: execjob.HostedExited, EndedAt: 1}, LockState: "done",
 		FetchStatus: &wslock.FetchStatus{State: wslock.FetchPartial, Fetched: []string{"out/log"}, Missing: []string{"out/bin"}}}
 	v.LockDomain, v.LockLane, v.LockTimeoutSec, v.LockOutcome = "domain", "build", 7, wslock.OutcomeTimeout
@@ -480,6 +490,8 @@ func TestExecLockedLegacyLaneTolerance(t *testing.T) {
 }
 
 func TestExecLockedFetchErrorFormatting(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{EndedAt: 1, LockDomain: "domain", LockNotice: "stored notice", LockOutcome: wslock.OutcomeFail}, FetchStatus: &wslock.FetchStatus{State: wslock.FetchFailed, Error: "transport broke"}}
 	for _, failure := range []string{"transport broke", ""} {
 		v.FetchStatus.Error = failure

@@ -18,6 +18,8 @@ import (
 // test binary as the hook command (portable where no POSIX shell exists).
 // It acts only when WS_TEST_HOOK_HELPER=1.
 func TestWorktreeHookHelperProcess(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}

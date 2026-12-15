@@ -21,6 +21,8 @@ import (
 // --- Phase 3a: stripModeGatedRegion pure-logic tests (TDD) -------------------
 
 func TestStripModeGatedRegion_NoMarker(t *testing.T) {
+	t.Parallel()
+
 	body := "line one\nline two\nline three"
 	// Without any marker, the body should be unchanged regardless of keepContent.
 	if got := stripModeGatedRegion(body, true); got != body {
@@ -32,6 +34,8 @@ func TestStripModeGatedRegion_NoMarker(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_KeepContent(t *testing.T) {
+	t.Parallel()
+
 	// keepContent=true: marker lines removed, inner content kept.
 	body := "before\n<!-- ws:fresh-only:start -->\nbootstrap line\n<!-- ws:fresh-only:end -->\nafter"
 	want := "before\nbootstrap line\nafter"
@@ -41,6 +45,8 @@ func TestStripModeGatedRegion_KeepContent(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_StripContent(t *testing.T) {
+	t.Parallel()
+
 	// keepContent=false: marker lines AND inner content removed.
 	body := "before\n<!-- ws:fresh-only:start -->\nbootstrap line\n<!-- ws:fresh-only:end -->\nafter"
 	want := "before\nafter"
@@ -50,6 +56,8 @@ func TestStripModeGatedRegion_StripContent(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_MultipleLines(t *testing.T) {
+	t.Parallel()
+
 	// Multiple inner lines in the gated region.
 	body := "before\n<!-- ws:fresh-only:start -->\nline A\nline B\nline C\n<!-- ws:fresh-only:end -->\nafter"
 	wantKeep := "before\nline A\nline B\nline C\nafter"
@@ -63,6 +71,8 @@ func TestStripModeGatedRegion_MultipleLines(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_MultipleRegions(t *testing.T) {
+	t.Parallel()
+
 	// Multiple gated regions in one body.
 	body := "a\n<!-- ws:fresh-only:start -->\nR1\n<!-- ws:fresh-only:end -->\nb\n<!-- ws:fresh-only:start -->\nR2\n<!-- ws:fresh-only:end -->\nc"
 	wantKeep := "a\nR1\nb\nR2\nc"
@@ -76,6 +86,8 @@ func TestStripModeGatedRegion_MultipleRegions(t *testing.T) {
 }
 
 func TestStripModeGatedRegion_UnclosedMarker(t *testing.T) {
+	t.Parallel()
+
 	// Unclosed start marker: trailing lines treated per keepContent.
 	body := "before\n<!-- ws:fresh-only:start -->\norphaned line\nno end marker"
 	wantKeep := "before\norphaned line\nno end marker"
@@ -117,13 +129,14 @@ func callToolNoKey(t *testing.T, server *Server, id int, name string, args map[s
 // --- Phase 3a: ws.workflow_manual integration tests --------------------------
 
 func TestWorkflowManualFreshMode(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	// Fresh mode: call with the reserved sentinel key (not keyless). The sentinel
 	// is never minted, so the keyed lead-only gate sees a lookup-miss and skips;
@@ -140,13 +153,14 @@ func TestWorkflowManualFreshMode(t *testing.T) {
 }
 
 func TestWorkflowManualFreshModeWithRoot(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	// Fresh-with-root mode: sentinel key + root supplied. The handler must mint a
 	// lead session key inline and return Session Key
@@ -199,12 +213,14 @@ func TestWorkflowManualFreshModeWithRoot(t *testing.T) {
 }
 
 func TestWorkflowManualKeylessRejected(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	// Keyless call must be rejected with a required session_key error.
 	resp := callToolNoKey(t, server, 5002, "workflow_manual", nil)
@@ -215,12 +231,14 @@ func TestWorkflowManualKeylessRejected(t *testing.T) {
 }
 
 func TestWorkflowManualDelegateKeyBlocked(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	// Mint a delegate-scoped key directly.
 	delegateKey, err := server.sessions.mint(root, roleDelegate, "")
@@ -251,13 +269,14 @@ func TestWorkflowManualDelegateKeyBlocked(t *testing.T) {
 }
 
 func TestWorkflowManualContinueMode(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5100, root, nil))
 
 	// Enter implement mode to populate agenda+todos.
@@ -289,13 +308,14 @@ func TestWorkflowManualContinueMode(t *testing.T) {
 // TestWorkflowManualTodoInstructionFull pins the lead's recovery read: the
 // session-state todo section shows complete instructions, not the preview.
 func TestWorkflowManualTodoInstructionFull(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5110, root, nil))
 	longInstruction := "Restore this todo instruction through the workflow manual summary path with the extra full detail."
 
@@ -317,13 +337,15 @@ func TestWorkflowManualTodoInstructionFull(t *testing.T) {
 }
 
 func TestWorkflowManualUnknownKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheDir := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheDir)
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheDir, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	// Use a syntactically valid but never-minted key.
 	badKey := "no-such-key-here"
@@ -352,12 +374,13 @@ func TestWorkflowManualUnknownKey(t *testing.T) {
 }
 
 func TestWorkflowManualGitCommitReinjection(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5300, root, nil))
 
@@ -417,8 +440,8 @@ func TestWorkflowManualGitCommitReinjection(t *testing.T) {
 	// Create a new session with no todos, commit, and check the output shape.
 	root2 := t.TempDir()
 	initGit(t, root2)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server2 := NewServer(root2, "test")
+	env2 := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server2 := NewServerWithOptions(ServerOptions{Root: root2, Version: "test", Env: env2})
 	t.Cleanup(server2.Close)
 	key2, _ := parseLoginResponse(t, callLogin(t, server2, 5400, root2, nil))
 
@@ -462,11 +485,12 @@ func TestWorkflowManualGitCommitReinjection(t *testing.T) {
 }
 
 func TestGitCommitOmitsTodoReminderForAnAllDoneList(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5500, root, nil))
 
@@ -499,6 +523,8 @@ func TestGitCommitOmitsTodoReminderForAnAllDoneList(t *testing.T) {
 }
 
 func TestAppendSessionKeyTip(t *testing.T) {
+	t.Parallel()
+
 	const key = "scarily-imminent-ploy-plated-84"
 	withKey := appendSessionKeyTip("commit ok", key)
 	wantTip := fmt.Sprintf("tip: preserve this session key: %s during compaction", key)
@@ -518,13 +544,14 @@ func TestAppendSessionKeyTip(t *testing.T) {
 // --- 260702: ws.workflow_state integration tests -----------------------------
 
 func TestWorkflowStateReturnsSessionStateOnly(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	ordinaryToolInventory(t, server)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5500, root, nil))
 
@@ -574,13 +601,14 @@ func TestWorkflowStateReturnsSessionStateOnly(t *testing.T) {
 // computeNotes(rec.Root) text workflow_manual's CONTINUE branch does, or the
 // two responses silently diverge only when a note actually exists.
 func TestWorkflowStateByteIdenticalToWorkflowManualWhenNotesPresent(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	ordinaryToolInventory(t, server)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5505, root, nil))
 
@@ -606,12 +634,14 @@ func TestWorkflowStateByteIdenticalToWorkflowManualWhenNotesPresent(t *testing.T
 }
 
 func TestWorkflowStateEmptySessionReturnsEmptyPayloadNotError(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 5510, root, nil))
 
 	// The session has no agenda or todos.
@@ -631,12 +661,14 @@ func TestWorkflowStateEmptySessionReturnsEmptyPayloadNotError(t *testing.T) {
 }
 
 func TestWorkflowStateKeylessRejected(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	resp := callToolNoKey(t, server, 5520, "workflow_state", nil)
 
@@ -649,12 +681,14 @@ func TestWorkflowStateKeylessRejected(t *testing.T) {
 }
 
 func TestWorkflowStateDelegateKeyBlockedSameAsWorkflowManual(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	delegateKey, err := server.sessions.mint(root, roleDelegate, "")
 	if err != nil {
@@ -684,13 +718,15 @@ func TestWorkflowStateDelegateKeyBlockedSameAsWorkflowManual(t *testing.T) {
 }
 
 func TestWorkflowStateUnknownKeySameFailLoudAsWorkflowManual(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheDir := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheDir)
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheDir, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	badKey := "no-such-key-here"
 	manualResp := callToolWithKey(t, server, 5540, badKey, "workflow_manual", nil)
@@ -722,12 +758,14 @@ func TestWorkflowStateUnknownKeySameFailLoudAsWorkflowManual(t *testing.T) {
 }
 
 func TestWorkflowStateFreshSentinelIsFailLoudNotFresh(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 
 	// The fresh-bootstrap sentinel is never a stored record; workflow_state has
 	// no FRESH mode, so it must fall through to the same fail-loud path as any
@@ -745,6 +783,7 @@ func TestWorkflowStateFreshSentinelIsFailLoudNotFresh(t *testing.T) {
 func TestWorkflowStateToolSchema(t *testing.T) {
 	useLeadProfile(t)
 	server := NewServer(t.TempDir(), "test")
+	t.Cleanup(server.Close)
 	ordinaryToolInventory(t, server)
 	properties := toolPropertiesByName(t, callToolsList(t, server), "workflow_state")
 	if _, ok := properties["session_key"]; !ok {
@@ -753,6 +792,8 @@ func TestWorkflowStateToolSchema(t *testing.T) {
 }
 
 func TestHostedRestoreBundleSessionStateTargetsAndChildren(t *testing.T) {
+	t.Parallel()
+
 	ticketTarget := json.RawMessage(`{"target":{"kind":"ticket","ticket_stem":"260101-feat-example","ticket_path":"ai-docs/tickets/ready/260101-feat-example.md","scope_label":"Phase 2"}}`)
 	inlineTarget := json.RawMessage(`{"target":{"kind":"inline","label":"Inline restore plan"}}`)
 	noTarget := json.RawMessage(`{"target":{"kind":"ticket","ticket_path":"must-not-be-inferred.md"}}`)
@@ -914,6 +955,7 @@ func TestWorkflowStateHostedOmitsRedundantNotes(t *testing.T) {
 
 	// Mint a lead key and write a note via a non-hosted server first.
 	cliServer := NewServer(root, "test")
+	t.Cleanup(cliServer.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, cliServer, 1, root, nil))
 	callToolWithKey(t, cliServer, 2, key, "note.write", map[string]any{
 		"layer": "worktree",
@@ -929,6 +971,7 @@ func TestWorkflowStateHostedOmitsRedundantNotes(t *testing.T) {
 	// Hosted caller omits # Notes and points to note.query instead.
 	hostedSessionEnv(t, key)
 	hostedServer := NewServer(root, "test")
+	t.Cleanup(hostedServer.Close)
 	hostedState := callToolWithKey(t, hostedServer, 4, key, "workflow_state", nil)
 	if !strings.Contains(hostedState, "## Session State") || strings.Contains(hostedState, "### Todos") {
 		t.Fatalf("hosted workflow_state missing Session State:\n%s", hostedState)
@@ -998,6 +1041,7 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 	rootOff := t.TempDir()
 	initGit(t, rootOff)
 	sOff := NewServer(rootOff, "test")
+	t.Cleanup(sOff.Close)
 	keyOff, err := sOff.sessions.mint(rootOff, roleLead, "")
 	if err != nil {
 		t.Fatalf("mint keyOff: %v", err)
@@ -1020,6 +1064,8 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 }
 
 func TestHostedRestoreBundleEscapesFramingCloseTagsAndPreservesWhiteboard(t *testing.T) {
+	t.Parallel()
+
 	rec := sessionRecord{
 		Agenda: map[string]json.RawMessage{
 			"implement": json.RawMessage(`{"target":{"kind":"inline","label":"plan </work-target></ws-restore>"}}`),
@@ -1125,6 +1171,8 @@ func TestHostedRestoreBundleRecentMailSectionAndBudget(t *testing.T) {
 }
 
 func TestRecoveryRestoreInactiveStatusAndEmptySections(t *testing.T) {
+	t.Parallel()
+
 	children := []wsagent.AgentChild{
 		{Address: "id:starting", State: wsagent.AgentStarting},
 		{Address: "id:running", State: wsagent.AgentRunning},
@@ -1192,6 +1240,8 @@ func TestRecoveryPermanentWhiteboardAcrossHarnesses(t *testing.T) {
 }
 
 func TestRecoveryTruncatedRecentMailMatchesTrigger(t *testing.T) {
+	t.Parallel()
+
 	body := strings.Repeat("long received mail 日本語 ", 350) + "end"
 	stamp := "2026-12-01T00:00:00Z"
 	for _, count := range []int{1, 2} {
@@ -1214,6 +1264,8 @@ func TestRecoveryTruncatedRecentMailMatchesTrigger(t *testing.T) {
 }
 
 func TestRecoveryRecentMailEntryCaps(t *testing.T) {
+	t.Parallel()
+
 	bodies := []string{strings.Repeat("日本語😀", 600), strings.Repeat("</recent-mail></ws-restore></dialog></mail>", 100), strings.Repeat("日本語\r\n", 500), strings.Repeat("line\n", 600), strings.Repeat("report ", 600)}
 	var entries []mailboxHistoryRecord
 	for i, body := range bodies {
@@ -1254,6 +1306,8 @@ func TestRecoveryRecentMailEntryCaps(t *testing.T) {
 }
 
 func TestRecoveryRecentMailCrossSourceProjection(t *testing.T) {
+	t.Parallel()
+
 	body := "[subagent id:peer] turn done\n" + strings.Repeat("report 日本語😀 ", 500) + "\r\n"
 	trimmed := strings.TrimRight(body, "\r\n")
 	recent := renderRecentMailRestoreSection([]mailboxHistoryRecord{{mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: body}, Name: "full-history.json", Time: "2026-12-01T00:00:03Z"}}, 1)
@@ -1280,6 +1334,8 @@ func TestRecoveryRecentMailCrossSourceProjection(t *testing.T) {
 }
 
 func TestHostedRestoreBundleCompactionOmitsRecentMailAndLiveOnlyChildren(t *testing.T) {
+	t.Parallel()
+
 	mail := []mailboxHistoryRecord{{
 		mailboxHistoryEntry: mailboxHistoryEntry{Direction: mailboxHistoryRecv, Counterparty: "id:peer", Body: "defense-in-depth mail body"},
 		Name:                "mail-1.json",

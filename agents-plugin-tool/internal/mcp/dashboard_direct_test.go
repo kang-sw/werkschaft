@@ -24,6 +24,8 @@ func (h *directNudgeHost) NotifySessionChange(dir string, body wsdashboard.Nudge
 }
 
 func TestDashboardDirectTransportAndFallback(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"direct", "foreign", "unsupported"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()

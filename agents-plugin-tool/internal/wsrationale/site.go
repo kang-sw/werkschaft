@@ -137,8 +137,8 @@ func scanSiteChain(ctx context.Context, runner wsgit.Runner, root string, site p
 	if err != nil {
 		return nil, false, err
 	}
-	// -L does not carry --name-only; the tracked file is the one touched path
-	// every chain commit shares.
+	// -L has no --name-only output. Keep the tracked path for display and
+	// filtering. assembleProjected resolves ticket ownership independently.
 	for i := range commits {
 		commits[i].paths = []string{site.path}
 	}

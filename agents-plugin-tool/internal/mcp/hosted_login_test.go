@@ -273,6 +273,8 @@ func TestReloginToAHostedSessionWithNoProcessTakesItsRow(t *testing.T) {
 }
 
 func TestParseMailTextReadsBackWhatTheBatchFormatWrote(t *testing.T) {
+	t.Parallel()
+
 	mail := []wsmailbox.Envelope{
 		{From: "peer@clone", Content: "first: line\n\nmail from nobody (never):\nstill the body", SentAt: "2026-01-02T03:04:05Z"},
 		{ReplyTo: wsmailbox.ReplyIDPrefix + "abcdef", Content: "second", SentAt: "2026-01-02T03:04:06Z"},

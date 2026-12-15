@@ -91,6 +91,7 @@ var transferPortableKeys = map[string]string{
 	"agy.http2_frame_trace":                       "adapters",
 	"agy.prefer_native_subagent":                  "adapters",
 	"agy.avoid_agy_subagent":                      "adapters",
+	"agy.acp_multiplexer":                         "adapters",
 	"dashboard.audit_session_cap_mib":             "adapters",
 	"dashboard.audit_total_cap_mib":               "adapters",
 	"dashboard.audit_raw_cap_mib":                 "adapters",

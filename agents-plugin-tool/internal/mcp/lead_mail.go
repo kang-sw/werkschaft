@@ -545,7 +545,7 @@ func splitMailText(text string) (handle, stamp, content string, ok bool) {
 	if handle == "" || strings.ContainsAny(handle, "\n") {
 		return "", "", "", false
 	}
-	return handle, stamp, trimRelationLine(content), true
+	return handle, stamp, wsmailbox.TrimRelationLine(content), true
 }
 
 // parseMailText reads one of formatMailBatch's texts back into the envelope
@@ -574,21 +574,6 @@ func parseMailText(text string) wsmailbox.Envelope {
 		}
 	}
 	return m
-}
-
-// relationLines are the lines formatMailEnvelope opens a body with, one per
-// relation the daemon's delivery computes.
-var relationLines = []string{"[relation: parent]\n", "[relation: child]\n", "[relation: peer]\n", "[relation: remote]\n", "[relation: remote-owner]\n", "[relation: remote-room]\n"}
-
-// trimRelationLine is content without the relation line a delivery opened
-// it with.
-func trimRelationLine(content string) string {
-	for _, line := range relationLines {
-		if rest, ok := strings.CutPrefix(content, line); ok {
-			return rest
-		}
-	}
-	return content
 }
 
 // formatMailEnvelope is one message as a session reads it: a "mail from

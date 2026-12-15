@@ -27,6 +27,23 @@ func setupMailboxTestEnv(t *testing.T) {
 	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 }
 
+// parallelMailboxEnv is setupMailboxTestEnv for t.Parallel tests: it returns
+// a Server connection environment (ServerOptions.Env) with per-test
+// WS_CACHE_HOME/WS_CONFIG_HOME and the same WS_RSRC_ROOT, leaving the process
+// environment untouched. TestMain already scrubs WS_MAILBOX and
+// WS_MAILBOX_AUTO. Every server of the test must use this list (or an
+// existing server's environ()); test-side readers must resolve mailbox and
+// cache paths from the server (mailboxPaths, stateOptions), never from
+// process-environment defaults such as wsmailbox.MachinePath().
+func parallelMailboxEnv(t *testing.T) []string {
+	t.Helper()
+	useLeadProfile(t)
+	return parallelTestEnv(t,
+		"WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"),
+		"WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"),
+		"WS_RSRC_ROOT="+filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
+}
+
 // mailboxLogin binds a lead session_key to an existing root via ws.ferrule,
 // unlike mintRootKey (which always mints its own fresh root): mailbox scope
 // tests need several servers/keys to share ONE root so their worktree/clone
@@ -45,10 +62,12 @@ type deadBindingMailboxHost struct {
 func (h deadBindingMailboxHost) DrainDeadBindingMail(id string) { h.drain(id) }
 
 func TestMailboxSendChecksDeadBindingAfterEnqueue(t *testing.T) {
-	setupMailboxTestEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
 	key := mailboxLogin(t, s, 1, root)
 	replyID := wsmailbox.ReplyID(mailboxLogin(t, s, 2, root))
 	var calls int

@@ -91,7 +91,8 @@ func newSummaryIntakeFixtureWithHost(t *testing.T, host func(*summaryIntakeSlot)
 }
 
 func TestSummaryIntakeNegotiatesOnlyOwnedDaemonReceiver(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	r := summaryIntake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})
 	if strings.Contains(summaryIntakeText(t, r), wslive.ReasoningSummaryCapability) {
 		t.Fatal("file-only receiver advertised incomplete support")

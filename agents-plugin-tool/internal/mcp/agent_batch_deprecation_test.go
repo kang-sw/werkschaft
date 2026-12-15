@@ -166,6 +166,8 @@ func TestDeprecatedBatchToolsHiddenFromDiscoveryButStillCallable(t *testing.T) {
 }
 
 func TestDeprecatedBatchToolsRetainRuntimeContractParity(t *testing.T) {
+	t.Parallel()
+
 	for _, env := range [][]string{nil, {"WS_MCP_NO_AGENT=1", "WS_MCP_NAMESPACE=wsflow", "WS_MCP_SETUP_TOOL=setup"}} {
 		names := LeadToolNamesFromEnv(env, "test")
 		for _, name := range []string{spawnBatchTool, collectionReleaseTool} {

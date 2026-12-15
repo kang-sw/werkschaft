@@ -14,7 +14,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsaudit"
-	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -72,106 +71,58 @@ func assertHintInTail(t *testing.T, label, prompt, hint, key string) {
 	}
 }
 
-// D5 (f2)/(2870): an External pass prompt renders the hint outside the
-// flattened delta, whole in trimmed passes, without changing the delta share.
-func TestExternalSummaryPromptHintOutsideDeltaShare(t *testing.T) {
+func TestExternalSummaryPromptHintOutsideDelta(t *testing.T) {
 	t.Parallel()
 	const key = "wskey-hint-fixture-0123456789"
 	hint := hintFixture(key) + strings.Repeat("z", 70*1024)
-	c := &conv{r: NewRunner(Options{}), rec: Record{Backend: BackendWerk, WSKey: key}}
 	base := externalRotationInput{rec: Record{WSKey: key}, span: hintDeltaSpan(""), summaryState: "fixed state"}
 	hinted := base
 	hinted.hint = hint
-	for _, share := range []int{1, 2, 4} {
-		plain, plainOmitted := c.summaryPrompt(base, share)
-		withHint, hintOmitted := c.summaryPrompt(hinted, share)
-		label := fmt.Sprintf("share=%d", share)
-		assertHintSection(t, label, withHint, hint, key)
-		if strings.Contains(plain, "<hint>") || strings.Contains(plain, "The <hint> block") {
-			t.Fatalf("%s: hint-less prompt renders <hint>", label)
-		}
-		plainSnapshot, plainStream := summaryPromptParts(t, plain)
-		snapshot, hintStream := summaryPromptParts(t, withHint)
-		if plainStream != hintStream || fmt.Sprint(plainOmitted) != fmt.Sprint(hintOmitted) {
-			t.Fatalf("%s: the hint changed the delta share", label)
-		}
-		if snapshot != plainSnapshot {
-			t.Fatalf("%s: the hint changed the JSON snapshot", label)
-		}
-		assertHintInTail(t, label, withHint, hint, key)
-		if plainTail := summaryPromptTail(t, plain); !strings.HasPrefix(plainTail, "Closing reminder: ") {
-			t.Fatalf("%s: hint-less tail missing closing anchor: %s", label, plainTail)
-		}
-		if share > 1 && (hintOmitted == nil || strings.Contains(hintStream, strings.Repeat("A", 10))) {
-			t.Fatalf("%s: fixture pass was not trimmed: %+v", label, hintOmitted)
-		}
+	plain := singleFoldPrompt(t, externalFoldInput(base))
+	withHint := singleFoldPrompt(t, externalFoldInput(hinted))
+	assertHintSection(t, "external", withHint, hint, key)
+	assertHintInTail(t, "external", withHint, hint, key)
+	plainSnapshot, plainStream, plainTail := splitSummaryPrompt(t, plain)
+	snapshot, stream := summaryPromptParts(t, withHint)
+	if plainSnapshot != snapshot || plainStream != stream || strings.Contains(plain, "<hint>") || !strings.HasPrefix(plainTail, "Closing reminder: ") {
+		t.Fatal("hint changed fixed fields or leaked into unhinted prompt")
 	}
 }
 
-// D5 (f2)/(2870): the Werk pass prompt renders the hint outside the delta the
-// same way, whole in trimmed passes.
-func TestWerkSummaryPromptHintOutsideDeltaShare(t *testing.T) {
-	t.Parallel()
-	const key = "wskey-werk-hint-0123456789"
-	hint := hintFixture(key)
-	span := hintDeltaSpan("")
-	for _, share := range []int{1, 2, 4} {
-		plain, plainOmitted := werkSummaryPrompt(werk.CompactionSummaryRequest{Transcript: ladderTranscript()}, span, "fixed state", key, share)
-		withHint, hintOmitted := werkSummaryPrompt(werk.CompactionSummaryRequest{Transcript: ladderTranscript(), Hint: hint}, span, "fixed state", key, share)
-		label := fmt.Sprintf("share=%d", share)
-		assertHintSection(t, label, withHint, hint, key)
-		if strings.Contains(plain, "<hint>") {
-			t.Fatalf("%s: hint-less prompt renders <hint>", label)
-		}
-		_, plainStream := summaryPromptParts(t, plain)
-		_, hintStream := summaryPromptParts(t, withHint)
-		if plainStream != hintStream || fmt.Sprint(plainOmitted) != fmt.Sprint(hintOmitted) {
-			t.Fatalf("%s: the hint changed the delta share", label)
-		}
-		assertHintInTail(t, label, withHint, hint, key)
-	}
-}
-
-// D5 (f2): every attempt of an exhausted Werk ladder (Passes 1-3 primary,
-// Passes 4-5 large) carries the whole scrubbed/escaped hint.
-func TestWerkSummaryLadderHintInEveryPass(t *testing.T) {
+func TestWerkSummaryHintOnlyOnFinalWindowAndRepair(t *testing.T) {
 	t.Parallel()
 	var prompts []string
 	pool := werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
 		prompts = append(prompts, req.Prompt)
-		return "{}", ErrSchemaViolation
+		if len(prompts)%2 == 1 {
+			return "", ErrSchemaViolation
+		}
+		return `{"current_work":"merged"}`, nil
 	}}
-	c := werkLadderAuditFixture(t, "small", pool, wsauditstore.CompactionWindow{})
-	const key = "wskey-werk-ladder-0123456789"
+	c := werkFoldAuditFixture(t, "small", pool, foldAuditFixture(180))
+	const key = "wskey-werk-fold-0123456789"
 	c.rec.WSKey = key
 	hint := hintFixture(key)
-	res, err := c.werkCompactionSummarizer()(context.Background(), werk.CompactionSummaryRequest{Transcript: ladderTranscript(), Hint: hint}, nil)
-	if err == nil || res.Prose != nil {
-		t.Fatalf("exhausted ladder = %+v %v", res, err)
+	res, err := c.werkCompactionSummarizer()(context.Background(), werk.CompactionSummaryRequest{Hint: hint}, nil)
+	if err != nil || res.Link.Pass < 2 || len(prompts) != 2*res.Link.Pass {
+		t.Fatalf("link=%+v attempts=%d err=%v", res.Link, len(prompts), err)
 	}
-	if len(prompts) != 5*summaryLadderAttemptsPerPass {
-		t.Fatalf("attempts=%d want %d", len(prompts), 5*summaryLadderAttemptsPerPass)
-	}
-	sawRepair := false
 	for i, prompt := range prompts {
-		label := fmt.Sprintf("werk ladder attempt %d", i+1)
+		label := fmt.Sprintf("request %d", i+1)
+		if i%2 == 1 && prompt != prompts[i-1]+summaryRepairSuffix || i%2 == 0 && !strings.HasSuffix(prompt, "</fold-window>") {
+			t.Fatalf("%s: misplaced repair", label)
+		}
+		if i < len(prompts)-2 {
+			if !strings.Contains(prompt, `mode="intermediate"`) || strings.Contains(prompt, "<hint>") || strings.Contains(prompt, "END-OF-HINT") {
+				t.Fatalf("%s: hint in intermediate prompt", label)
+			}
+			continue
+		}
+		if !strings.Contains(prompt, `mode="final"`) {
+			t.Fatalf("%s: missing final mode", label)
+		}
 		assertHintSection(t, label, prompt, hint, key)
 		assertHintInTail(t, label, prompt, hint, key)
-		tail := summaryPromptTail(t, prompt)
-		if i%summaryLadderAttemptsPerPass == 1 {
-			sawRepair = true
-			hintCloseAt := strings.Index(tail, "</hint>\n")
-			anchorAt := strings.Index(tail, "Closing reminder: ")
-			repairAt := strings.Index(tail, "Repair summary:")
-			if hintCloseAt < 0 || anchorAt <= hintCloseAt || repairAt <= anchorAt {
-				t.Fatalf("%s: repair tail out of order (hintClose=%d anchor=%d repair=%d):\n%s", label, hintCloseAt, anchorAt, repairAt, tail)
-			}
-		} else if strings.Contains(tail, "Repair summary:") {
-			t.Fatalf("%s: primary attempt carries repair suffix:\n%s", label, tail)
-		}
-	}
-	if !sawRepair {
-		t.Fatal("expected at least one repair attempt in exhausted ladder")
 	}
 }
 
@@ -187,9 +138,8 @@ func TestPriorCompactionOutputCarriesEscapedHint(t *testing.T) {
 		t.Fatalf("fixture checkpoint lacks the hint section:\n%s", checkpoint)
 	}
 	span := hintDeltaSpan(checkpoint)
-	c := &conv{r: NewRunner(Options{}), rec: Record{Backend: BackendWerk, WSKey: key}}
-	external, _ := c.summaryPrompt(externalRotationInput{rec: Record{WSKey: key}, span: span}, 1)
-	werkPrompt, _ := werkSummaryPrompt(werk.CompactionSummaryRequest{Transcript: ladderTranscript()}, span, "state", key, 1)
+	external := singleFoldPrompt(t, externalFoldInput(externalRotationInput{rec: Record{WSKey: key}, span: span}))
+	werkPrompt := singleFoldPrompt(t, werkFoldInput(werk.CompactionSummaryRequest{}, span, "state", key))
 	for label, prompt := range map[string]string{"external": external, "werk": werkPrompt} {
 		snapshot, stream := summaryPromptParts(t, prompt)
 		tail := summaryPromptTail(t, prompt)
@@ -209,17 +159,23 @@ func TestPriorCompactionOutputCarriesEscapedHint(t *testing.T) {
 	}
 }
 
-// D5 (f2)/(f3)/(f4)/(f5): an in-process ws/compact hint reaches every External
-// ladder pass and the recorded checkpoint, for accepted and mechanical
-// (all-pass failure) outcomes; a hint-less compaction renders no <hint>.
+// Preserve the whole external hint on the final window and in the cut,
+// including deterministic fallback after a failed repair.
 func TestPooledCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 	for _, mode := range []string{"accepted", "fallback", "no-hint"} {
 		t.Run(mode, func(t *testing.T) {
 			pool := newControlledSummaryPool()
 			if mode == "fallback" {
-				pool.err = overflowFixtureError()
+				pool.err = ErrSchemaViolation
 			}
-			r, b, _, c := pooledTestRunner(t, pool)
+			var configure func(*Options)
+			if mode == "accepted" {
+				// The delta fits by itself. Reserving the final hint forces
+				// a second window. Reject both initial responses once.
+				configure = func(o *Options) { o.AuditWindow = &evidenceWindowFixture{window: foldAuditFixture(155)} }
+				pool.results = []summaryPoolResult{{err: ErrSchemaViolation}, {raw: `{"current_work":"first window"}`}, {err: ErrInvalidJSONResponse}}
+			}
+			r, b, _, c := pooledTestRunnerWith(t, pool, configure, nil)
 			key := c.record().WSKey
 			hint := ""
 			if mode != "no-hint" {
@@ -241,11 +197,24 @@ func TestPooledCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 			pool.mu.Lock()
 			requests := append([]EphemeralRequest(nil), pool.requests...)
 			pool.mu.Unlock()
-			if mode == "fallback" && len(requests) < 3 {
-				t.Fatalf("fallback walked %d passes", len(requests))
+			want := map[string]int{"accepted": 4, "fallback": 2, "no-hint": 1}[mode]
+			if len(requests) != want {
+				t.Fatalf("requests=%d want=%d", len(requests), want)
 			}
 			for i, req := range requests {
 				label := fmt.Sprintf("pass request %d", i+1)
+				if i%2 == 1 && req.Prompt != requests[i-1].Prompt+summaryRepairSuffix {
+					t.Fatalf("%s: wrong repair prompt", label)
+				}
+				if i < len(requests)-2 {
+					if !strings.Contains(req.Prompt, `mode="intermediate"`) || strings.Contains(req.Prompt, "<hint>") || strings.Contains(req.Prompt, "END-OF-HINT") {
+						t.Fatalf("%s: expected unhinted intermediate window", label)
+					}
+					continue
+				}
+				if !strings.Contains(req.Prompt, `mode="final"`) {
+					t.Fatalf("%s: missing final mode", label)
+				}
 				if hint == "" {
 					if strings.Contains(req.Prompt, "<hint>") {
 						t.Fatalf("%s: hint-less prompt renders <hint>", label)
@@ -253,6 +222,7 @@ func TestPooledCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 					continue
 				}
 				assertHintSection(t, label, req.Prompt, hint, key)
+				assertHintInTail(t, label, req.Prompt, hint, key)
 			}
 			_, audits := b.latest().audits()
 			if len(audits) != 1 {
@@ -344,7 +314,7 @@ func TestCompactTokenRouteCarriesHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, RoutePrefix+"/by-token/compact", bytes.NewReader(raw))
 	if err != nil {
@@ -369,9 +339,7 @@ func TestCompactTokenRouteCarriesHint(t *testing.T) {
 	}
 }
 
-// D5 (f2)/(f3): a Werk ws/compact hint reaches every ladder pass prompt and
-// the committed checkpoint, for the pooled summary and the deterministic
-// fallback after all five passes fail.
+// Preserve the Werk hint in the committed checkpoint on success and failure.
 func TestWerkCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"pooled", "fallback"} {
@@ -393,7 +361,7 @@ func TestWerkCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 			fleet.start(h)
 			installWerkSummary(t, h.runner, pool)
 			id := spawnWerk(t, h, "read-only")
-			if result, err := h.runner.Wait(context.Background(), id, werkCompactionWait); err != nil || result.Status != TurnDone {
+			if result, err := h.runner.Wait(context.Background(), id, time.Until(wstestutil.WaitDeadline(t))); err != nil || result.Status != TurnDone {
 				t.Fatalf("first turn=%+v %v", result, err)
 			}
 			key := werkRecord(t, h, id).WSKey
@@ -413,9 +381,7 @@ func TestWerkCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 				n++
 				assertHintSection(t, fmt.Sprintf("werk pass request %d", n), req.Prompt, hint, key)
 			}
-			// Without a resolved large tier the failed ladder walks the three
-			// primary passes; each must carry the hint.
-			if (mode == "pooled" && n != 1) || (mode == "fallback" && n < 3) {
+			if n != 1 {
 				t.Fatalf("mode=%s pool calls=%d", mode, n)
 			}
 			ctx := context.Background()

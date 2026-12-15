@@ -208,6 +208,8 @@ func TestGitSearchRegistrationsAndKnobRoots(t *testing.T) {
 // resolves as its own lead-only scalar key while agent.profile.<name> keeps
 // its structured family.
 func TestGitSearchRootsKnobIsItsOwnKey(t *testing.T) {
+	t.Parallel()
+
 	entry, ok := resolveConfigEntryForKey(wsconfig.ItemAgentGitSearchRoots)
 	if !ok || entry.Key != wsconfig.ItemAgentGitSearchRoots || entry.Structured || !entry.RequiresLeadAuthority || !entry.GlobalOnly() {
 		t.Fatalf("agent.git_search_roots entry = %+v, %v", entry, ok)

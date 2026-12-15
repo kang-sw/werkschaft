@@ -114,6 +114,8 @@ func shellArg(s string) string {
 }
 
 func TestExecVerdictMapping(t *testing.T) {
+	t.Parallel()
+
 	cache := filepath.Join(t.TempDir(), "cache")
 	state := filepath.Join(t.TempDir(), "daemon-state")
 	g := &fsCacheGuard{

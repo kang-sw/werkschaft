@@ -82,6 +82,8 @@ func TestInlinePlaybookRoleKeyMatrix(t *testing.T) {
 }
 
 func TestInlinePlaybookParser(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"", ".", "../probe", "a/b", "a b", "a:", ":small", "a::large", "a:claude.small", "a:Large", "a:opus"} {
 		if _, err := parseAgentPlaybookSpawn(map[string]any{"playbook": name, "prompt": "x"}, false); err == nil {
 			t.Errorf("accepted %q", name)
@@ -409,6 +411,8 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 }
 
 func TestHiddenPlaybookContextLeavesStrictPrecheck(t *testing.T) {
+	t.Parallel()
+
 	s := NewServer(t.TempDir(), "test")
 	t.Cleanup(s.Close)
 	for _, tool := range []string{"playbook.read", "playbook.render"} {

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -105,9 +106,11 @@ func (a *codexAudit) mapOwn(line []byte, at time.Time) (bool, []auditEvent) {
 	var p struct {
 		Item codexAuditItem `json:"item"`
 		Run  struct {
-			ID        string `json:"id"`
-			EventName string `json:"eventName"`
-			Status    string `json:"status"`
+			ID            string          `json:"id"`
+			EventName     string          `json:"eventName"`
+			Status        string          `json:"status"`
+			StatusMessage json.RawMessage `json:"statusMessage"`
+			Entries       json.RawMessage `json:"entries"`
 		} `json:"run"`
 	}
 	_ = json.Unmarshal(msg.Params, &p)
@@ -124,6 +127,15 @@ func (a *codexAudit) mapOwn(line []byte, at time.Time) (bool, []auditEvent) {
 		setMeta(&ev, "hook_id", p.Run.ID)
 		if p.Run.Status != "" {
 			setMeta(&ev, "status", p.Run.Status)
+		}
+		// Keep free text in Out, where the store redacts it. A missing or
+		// ill-typed field is unknown. An explicit null statusMessage is quiet.
+		var message string
+		if json.Unmarshal(p.Run.StatusMessage, &message) == nil {
+			setMeta(&ev, "has_status_message", strings.TrimSpace(message) != "")
+		}
+		if raw := p.Run.Entries; len(raw) >= 2 && raw[0] == '[' {
+			setMeta(&ev, "has_entries", len(bytes.TrimSpace(raw[1:len(raw)-1])) != 0)
 		}
 		ev.Out = compactJSON(msg.Params)
 		return true, slotted([]wsaudit.Envelope{ev})

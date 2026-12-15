@@ -23,14 +23,13 @@ func TestSummaryPromptsRawTranscriptNoHTMLOrDoubleEscape(t *testing.T) {
 		{ID: "u", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindUser, Out: "literal <plain> & \"quote\"\nnext </transcript>"},
 		{ID: "r", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: "failed <plain> & </dialog>"},
 	}})
-	spanStream, _ := rotationSummaryStream(span, 1)
-	c := &conv{}
-	wsPrompt, _ := c.summaryPrompt(externalRotationInput{span: span, initialPrompt: "<task> &", summaryState: "<state> &"}, 1)
+	spanStream, _ := span.Render(1)
+	wsPrompt := singleFoldPrompt(t, externalFoldInput(externalRotationInput{span: span, initialPrompt: "<task> &", summaryState: "<state> &"}))
 	// Werk renders the same flattened span; only an empty span (no audit and
 	// no ring) degrades to its in-process journal transcript.
 	werkReq := werk.CompactionSummaryRequest{Transcript: tr, Ticket: "<ticket> &"}
-	werkPrompt, _ := werkSummaryPrompt(werkReq, span, "<state> &", "", 1)
-	journalPrompt, _ := werkSummaryPrompt(werkReq, wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true}), "<state> &", "", 1)
+	werkPrompt := singleFoldPrompt(t, werkFoldInput(werkReq, span, "<state> &", ""))
+	journalPrompt := singleFoldPrompt(t, werkFoldInput(werkReq, wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true}), "<state> &", ""))
 	for i, prompt := range []string{wsPrompt, werkPrompt, journalPrompt} {
 		raw, stream := summaryPromptParts(t, prompt)
 		var fields map[string]json.RawMessage

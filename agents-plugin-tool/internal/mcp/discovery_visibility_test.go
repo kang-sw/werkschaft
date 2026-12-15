@@ -271,6 +271,8 @@ func TestDeprecatedCompanionAliasesHiddenFromDiscoveryButStillCallable(t *testin
 }
 
 func TestDeprecatedCompanionAliasesRetainRuntimeContractParity(t *testing.T) {
+	t.Parallel()
+
 	allAliases := []string{
 		companionPhonePickupTool,
 		companionPhoneReadTool,

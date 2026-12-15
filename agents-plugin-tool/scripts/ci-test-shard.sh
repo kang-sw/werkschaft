@@ -44,7 +44,8 @@ case "${CI:-}" in
 esac
 
 cd "$(dirname "$0")/.."
-# Long jobs retain room for their existing 20-minute Go test timeout.
+# Long jobs retain room for the default 20-minute Go test timeout;
+# WS_SHARD_DEADLINE_SEC overrides both the watchdog budget and Go -timeout.
 shard_budget=840
 if [[ "${1:-}" == long || ( "${1:-}" == lite && "${2:-}" == long ) ]]; then
   shard_budget=1320
@@ -206,6 +207,24 @@ select_whole_pkg_list() {
   done
 }
 
+# Default 20m keeps the standard whole-package Go test timeout when unset/empty.
+# When WS_SHARD_DEADLINE_SEC is set, derive from remaining shard_deadline minus
+# 60s (accounting for discovery/compile time already spent) and clamp >= 60s:
+# Go treats -timeout <= 0 as no timeout, and Go should panic with stack traces
+# before the outer supervise watchdog kills the process.
+pkg_go_timeout() {
+  if [[ -z "${WS_SHARD_DEADLINE_SEC:-}" ]]; then
+    printf '20m\n'
+    return 0
+  fi
+  local remaining=$(( shard_deadline - $(date +%s) ))
+  local t=$(( remaining - 60 ))
+  if (( t < 60 )); then
+    t=60
+  fi
+  printf '%ss\n' "$t"
+}
+
 # All whole-package selectors share the same execution flags and argv handling.
 run_packages() {
   local selected="$1" pkg pkgs=()
@@ -214,7 +233,7 @@ run_packages() {
     [[ -z "$pkg" ]] && continue
     pkgs+=("$pkg")
   done <<< "$selected"
-  run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+  run_go_phase go test -count=1 -timeout "$(pkg_go_timeout)" ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
 }
 
 # Print top-level test names for `<pkg> I N` (one per line).
@@ -876,7 +895,7 @@ run_pkg_shard() {
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
-      run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
+      run_go_phase go test -count=1 -timeout "$(pkg_go_timeout)" ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
     run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 8m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?

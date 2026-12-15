@@ -16,7 +16,8 @@ import (
 // A raw multi-line Korean markdown body goes in unescaped and comes back
 // byte for byte; $N names what earlier commands of the batch create.
 func TestTrackerUpdateWritesRawBodiesAndBatchReferences(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	body := "## 배경\n\n파서가 `<a href=\"x\">` 태그와 \"따옴표\", 'quote', & 기호를 그대로 둔다.\n- 첫째\n- 둘째"
 	out := f.trackerUpdate(t, `<tk:store name="me">
@@ -109,7 +110,8 @@ func TestTrackerUpdateWritesRawBodiesAndBatchReferences(t *testing.T) {
 // Every problem the batch has is listed at once, before any write, with a
 // pointer to the playbook.
 func TestTrackerUpdateListsEveryProblem(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	text := f.trackerRefused(t, "tracker.update", map[string]any{"commands": `<tk:register store="x" member="a"/>
 <tk:store name="me">
@@ -172,6 +174,8 @@ func TestTrackerUpdateListsEveryProblem(t *testing.T) {
 // project, an item body, a note, and a comment; CDATA and a <tk:raw>
 // segment stay literal.
 func TestTrackerUpdateDecodesEscapedText(t *testing.T) {
+	t.Parallel()
+
 	var problems wsxmlcmd.Problems
 	b := planTrackerBatch(&problems, `<tk:store name="team"><tk:item.create kind="task" title="Parse &lt;key&gt; &amp; value" project="a&#38;b">body &lt;b&gt;</tk:item.create>`+
 		`<tk:item.edit item="$1" title="&quot;t&quot;">new &lt;b&gt;</tk:item.edit>`+
@@ -205,6 +209,8 @@ func TestTrackerUpdateDecodesEscapedText(t *testing.T) {
 // stage is retired: the writer refuses it on a create or an edit and as a
 // clear field, and item.status takes idea.
 func TestTrackerUpdateRefusesStage(t *testing.T) {
+	t.Parallel()
+
 	b := trackerPlan(t, `<tk:item.create kind="task" title="t"/><tk:item.status item="$1" status="idea"/>`)
 	if got := b.events[1].payload["status"]; got != "idea" {
 		t.Fatalf("item.status idea = %v", got)

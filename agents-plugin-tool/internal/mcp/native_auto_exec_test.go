@@ -24,7 +24,6 @@ func TestNativeAutoAllowedToolsMatchAuthorizedInventory(t *testing.T) {
 				reg.CallFallback = fallback
 				regs[wsagent.BackendClaude] = reg
 				s, f := hostedBackendConnection(t, wsagent.BackendClaude, regs)
-				t.Cleanup(s.Close)
 				resolver := s.sessionResolver("", builtinConfigDefaults())
 				if err := resolver.Set(wsconfig.ItemMCPCodeMode+".all", map[bool]string{false: "off", true: "on"}[codeMode], wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 					t.Fatal(err)
@@ -91,7 +90,8 @@ func TestNativeAutoAllowedToolsMatchAuthorizedInventory(t *testing.T) {
 	}
 }
 func TestNativeAutoIndirectExecRefusedBeforeExecution(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	s.approvalStrategy = func() string { return "native_auto" }
 	for _, canonical := range []string{"exec.shell", "exec.run", "exec.locked", "exec.write", "exec.spawn"} {
 		for _, spelling := range []string{canonical, strings.ReplaceAll(canonical, ".", "_"), "ws/" + canonical, "mcp__ws__" + strings.ReplaceAll(canonical, ".", "_")} {

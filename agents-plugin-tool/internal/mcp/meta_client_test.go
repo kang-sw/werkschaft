@@ -344,6 +344,8 @@ func TestServerMetaHTTPClientReusesTransportAndClosesIdle(t *testing.T) {
 // An external starter cannot invalidate this process's cached missing endpoint.
 // Ensure's retry must observe the newly published endpoint on every platform.
 func TestMetaEnsureRetryRefreshesCachedEndpoint(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	ensures, reads := 0, 0
 	s := &Server{directStdio: true, ensureDaemon: func() {

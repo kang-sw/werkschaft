@@ -80,6 +80,8 @@ func staticLookup(m map[string]string) overrideLookupFn {
 // ---------------------------------------------------------------------------
 
 func TestOverrideNoOverrideSeedRenders(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildOverrideTestTree(t)
 	s := newTestServerWithHarness(t, "claude")
 
@@ -120,6 +122,8 @@ func TestOverrideNoOverrideSeedRenders(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOverridePerHarnessReplacement(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildOverrideTestTree(t)
 
 	lookup := staticLookup(map[string]string{
@@ -165,6 +169,8 @@ func TestOverridePerHarnessReplacement(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOverrideAllBucketFallback(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildOverrideTestTree(t)
 
 	lookup := staticLookup(map[string]string{
@@ -216,6 +222,8 @@ func TestOverrideAllBucketFallback(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOverrideEmptySeedSlot(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildOverrideTestTree(t)
 	s := newTestServerWithHarness(t, "claude")
 
@@ -262,6 +270,8 @@ func assertNoMarkerSyntax(t *testing.T, label, s string) {
 // with no space before `-->` must still close the block and be stripped, not
 // swept into the seed and re-emitted.
 func TestApplyOverrideMarkersCloseSpacingLeniency(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body string
@@ -293,6 +303,8 @@ func TestApplyOverrideMarkersCloseSpacingLeniency(t *testing.T) {
 // TestApplyOverrideMarkersNesting verifies a nested override block inside a seed
 // is processed recursively so no inner marker line survives in the output.
 func TestApplyOverrideMarkersNesting(t *testing.T) {
+	t.Parallel()
+
 	body := strings.Join([]string{
 		"<!-- ws:override:Outer -->",
 		"outer-pre",
@@ -342,6 +354,8 @@ func TestApplyOverrideMarkersNesting(t *testing.T) {
 // and all following content are emitted unchanged, even when an override is
 // stored for that pointId (no silent consumption or truncation).
 func TestApplyOverrideMarkersUnclosedMarkerPreservesContent(t *testing.T) {
+	t.Parallel()
+
 	body := strings.Join([]string{
 		"before",
 		"<!-- ws:override:Dangling -->",
@@ -499,6 +513,8 @@ func TestOverridePrintProductionPath(t *testing.T) {
 // TestShippedWorkflowManualOmitsDelegationSection verifies that the shipped
 // workflow manual no longer carries the legacy posture override marker or seed.
 func TestShippedWorkflowManualOmitsDelegationSection(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
@@ -515,6 +531,8 @@ func TestShippedWorkflowManualOmitsDelegationSection(t *testing.T) {
 // default-preferences seed text (260702); an all-harness override appends
 // preference guidance without replacing delegation posture.
 func TestShippedUserPreferenceSectionEmptySlotAndOverride(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "codex")
 
@@ -545,6 +563,8 @@ func TestShippedUserPreferenceSectionEmptySlotAndOverride(t *testing.T) {
 }
 
 func TestResolveWorkflowLangVarWhitespace(t *testing.T) {
+	t.Parallel()
+
 	if got := resolveWorkflowLangVar(" \t\n"); got != "" {
 		t.Fatalf("blank language produced an instruction: %q", got)
 	}
@@ -558,6 +578,8 @@ func TestResolveWorkflowLangVarWhitespace(t *testing.T) {
 // workflowLang generates a language-binding instruction in the ### User preferences
 // seed, and that an empty workflowLang leaves the section empty.
 func TestWorkflowLangInjectionIntoUserPreferenceSection(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
@@ -593,6 +615,8 @@ func TestWorkflowLangInjectionIntoUserPreferenceSection(t *testing.T) {
 // limits another call to an independent track, while User preferences remains
 // non-empty in the default render.
 func TestShippedManualSessionSetupAndUserPreferenceSectionsAreNotThin(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "claude")
 
@@ -872,15 +896,16 @@ func TestConfigPromptUnsetSessionScope(t *testing.T) {
 // (claude, codex, pi, *) rather than the old hard-coded
 // "claude, codex, or *".
 func TestConfigPromptSetRejectsUnresolvedEmptyHarness(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	// No s.observeHarness call: the session harness stays "" throughout.
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 920099, root, nil))
 
 	resp := callToolOnce(t, s, 1, "config.tune", map[string]any{
@@ -901,14 +926,15 @@ func TestConfigPromptSetRejectsUnresolvedEmptyHarness(t *testing.T) {
 // guards and the omitted-scope path (DefaultScope → project), which the happy-path
 // end-to-end test does not exercise.
 func TestConfigPromptSetValidationAndDefaultScope(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	s.observeHarness("test", "claude")
 	key, _ := parseLoginResponse(t, callLogin(t, s, 920100, root, nil))
 
@@ -1274,15 +1300,15 @@ func TestConfigTuningCatalogProjectsPromptAndSchemaKnobs(t *testing.T) {
 }
 
 func TestConfigTuneSageReviewScopesAndValidation(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900450, root, nil))
 
 	for i, tc := range []struct {
@@ -1552,6 +1578,8 @@ func mustMarshalJSON(t *testing.T, value any) string {
 // TestParseOverrideOpenMarkerDesc unit-tests the desc-aware open-marker parser
 // across desc-present, desc-absent, and non-marker lines.
 func TestParseOverrideOpenMarkerDesc(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name        string
 		line        string
@@ -1582,6 +1610,8 @@ func TestParseOverrideOpenMarkerDesc(t *testing.T) {
 // desc present, desc absent, dedup across files (first non-empty desc wins), and
 // stable sort by PointId.
 func TestScanOverridePoints(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	// File A declares Alpha (with desc) and Gamma (no desc).
 	mustWrite(t, root, "a/a.md", `# A

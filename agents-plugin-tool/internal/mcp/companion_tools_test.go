@@ -679,6 +679,8 @@ func TestCompanionHiddenFromMailboxCorrespondents(t *testing.T) {
 }
 
 func TestCompanionApprovalSummaryRuneClampAndRedaction(t *testing.T) {
+	t.Parallel()
+
 	// Non-secret config.tune value appears in the banner summary.
 	got := companionApprovalSummary("config.tune", map[string]any{
 		"key":   "workflow.lang",
