@@ -131,6 +131,12 @@ Independent of Phase 1. Edit `agents-plugin-tool/internal/wsdashboard/daemon_bri
 3. Replace `waitForDaemonTabs` polling and `waitForWSEvent` timer with `wstestutil.Wait` and `WaitContext` respectively. Preserve event filtering and closed-stream failure. Delete only the four obsolete rows in `agents-plugin-tool/internal/wstestutil/testdata/testwait-baseline/` for the migrated calls (`internal-wsdashboard-01.tsv:68`, `internal-wsdashboard-2612-01.tsv:103-105`). The ratchet rejects unused entries. Add none.
 4. Verify from `agents-plugin-tool/` with gofmt, native and Windows vet as in Phase 1, `go test -race -count=3 -run '^TestDaemonBridge(NoActiveTabTimeoutAndDisconnect|RequestRoundTrip|CompanionPauseEchoAndDeniedMapping)$' ./internal/wsdashboard`, `go test -count=1 -run '^(TestDaemonBridge|TestDaemonCurlImmediateReadsAndGatedWrites)' ./internal/wsdashboard`, and both Phase 1 static guards. Repeat the three affected bridge tests on Windows when available. Report any missing platform evidence.
 
+### Result (005a975664) - 2026-12-16
+
+The private timer factory in 6c447a9804 uses real timers and deferred Stop by default. Each tested request now waits for its WebSocket event and timer registration before inspection or explicit expiry. Completion establishes the no-tab check. Buffered results and cleanup cancel and join outstanding operations on failure.
+
+The three cases passed with Go 1.23.0 and in three race-enabled repetitions on macOS. The broader bridge and gated curl selector, both static guards, gofmt and all four native and Windows vet variants passed with zero warnings. Exactly four obsolete wait exceptions were removed, taking the count from 1,082 to 1,078. The Windows runtime check remains unavailable without a configured remote profile. Independent review covers the complete change in Phase 3.
+
 ### Phase 3: Give Ubuntu package groups independent CI budgets
 
 Independent of Phases 1 and 2. Keep the existing selector interface.
