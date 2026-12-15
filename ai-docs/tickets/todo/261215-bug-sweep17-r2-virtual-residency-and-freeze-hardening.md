@@ -1,0 +1,88 @@
+---
+title: "화이트보드 가상화 스윕 17 R2 — 필터링 집계·프레임 보호 해제·버스트·도킹 재스캔·롤링 재계산 수선"
+related:
+  261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze: Sweep 17 R1 cumulative repair branch (impl/develop/rule-sauna-clean @ 5e1e3c01debe) targeted by this R2 follow-up
+  261214-refactor-whiteboard-500-topic-switch-and-pinned-freeze: originating FE Perf Track 2 refactor
+---
+# Fix Sweep 17 R2 Filtered Residency Admission, Held-Frame Release, Burst Cap, Docked Prune Rescan, and Rolling Row Recount
+
+## Background
+
+Targeted re-review of Immediate Sweep 17 (`e5ed88f9be54..ac86229252ae`) R1 repair commits (`e4501e603abf..5e1e3c01debe` on unmerged cumulative branch `impl/develop/rule-sauna-clean`, findings artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f5a06e21/review-paths/9340a580-01-findings.md`) confirmed `S17-02`, `S17-03`, `S17-05`, `S17-06`, and `S17-07` resolved, but returned `outcome: fix` for five independently reproduced Important findings (`S17-01`, `S17-04`, `S17-08`, `S17-09`, `S17-10`), two local Minor items (`dashboard-board-virtual.js:35`, `panel-freeze.test.cjs:518`), and one Critical suite failure (`S17-11`, non-MCP lite shard failed twice with different tests under parallel contention).
+
+Per the Immediate Sweep repair rule, bounded repairs enforcing already-settled contracts (`(3993)`, `(3995)`, `(4131)`, `(4132)`, `frontend-authoring.md` §§4–5) are owned autonomously on the cumulative repair branch `impl/develop/rule-sauna-clean` before re-running targeted `review-handler` (`Stamp: return`) with full-suite verification to clear `S17-11` and close Sweep 17.
+
+## Decisions
+
+Inherited settled contracts from `261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze` and `261214-refactor-whiteboard-500-topic-switch-and-pinned-freeze`:
+
+- **`(3993)` (Batched settle and one-slice residency lag bound):** Residency accounting stays accurate within the bounded one-slice allowance without undercounting retained or protected DOM so optional auto-expansion respects `connectedNodes`.
+- **`(3995)` (Projection-only freeze and live protection transitions):** Freeze gates DOM projection only; off-screen panels must release protection and freeze promptly when their last protection source ends.
+- **`(4131)` & `(4132)` (Complete retained-head counting and creation-to-removal lifecycle):** Count every connected topic's retained subtree (including server-rendered stubs and stream-inserted/replaced topics) without loosening `countCalls <= nearSet.size + 2` for full-body traversals, and remove counts/leases on reset and removal while retaining them for docked panes.
+- **`frontend-authoring.md` §§4–5 (Bounded residency, bounded updates, zero-work off-screen/unchanged paths):** Unrelated stream updates must not rescan every docked topic body (`O(topics * drafts)`), and single-row rolling exchanges must not trigger full-topic plus per-row recounts when the rolling owner already publishes its total.
+- **`(3807)=a`, `(3909)=a`:** Fast-verification-first frontend checks and host-neutral execution.
+- **Compatibility tier:** `T0 transparent`. Only embedded dashboard/whiteboard classic JS assets and test suites change; no MCP tool, `/mcp` hello, shared store shape, tracker event, or manifest surface changes.
+- **Scope boundary & `S17-11` posture:**
+  - Fixes `S17-01`, `S17-04`, `S17-08`, `S17-09`, `S17-10`, and the two local Minor follow-ups (`dashboard-board-virtual.js:35`, `panel-freeze.test.cjs:518`) cumulatively on `impl/develop/rule-sauna-clean` (mandatory R1 dependency at pinned base `5e1e3c01debe982d402557bea992d9f0c8d1a3da` synced with `develop`).
+  - `S17-11` (declared full suite failed twice on `5e1e3c01debe`) is NOT waived or deferred; it remains Critical until the post-repair targeted `review-handler` obtains a clean passing full suite over the repaired snapshot.
+
+## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- **Layout & rendering invariants:** Preserve `.wb-treply` containment in `dashboard-board.css:93` (`contain: layout style` without `paint`), `board_frame_bands_test.go`, and `ws:view` / `ws:wref` rendering.
+- **Unified test wait criteria (`ai-docs/manuals/testing.md`, `ai-docs/manuals/frontend-authoring.md`):** Zero new fixed sleeps (`setTimeout` / `waitForTimeout`), zero per-test timeout literals, and zero new `jstestwait-baseline.tsv` rows.
+- **Static contract & debt guard:** Keep `internal/frontendcontract` `DebtCeiling` unchanged; add zero allowlist debt rows.
+- **Asset size discipline (`git_merge_size.go` 40,960 B soft limit):** Keep `dashboard-board-virtual.js`, `dashboard-panel-freeze.js`, `dashboard-board.js`, `dashboard-board-staging.js`, `cards-gallery.js`, `terminal.js`, and `dashboard-gallery.css` strictly below 40,960 bytes.
+- **Disjoint scope:** Do not modify Sweep 16 scenery/shader-pack files (`frontend/src/scenery/*`, `frontend/src/shader-pack/*`, `dashboard-scenery-manager.js`) or Sweep 18 files (`frontend/src/conv-motion/*`, `dashboard-conv-motion.js`, `dashboard.css`, `dashboard-conversation.css`).
+- **Cumulative repair branch target:** Applies on top of `impl/develop/rule-sauna-clean` (`5e1e3c01debe982d402557bea992d9f0c8d1a3da`, synced with `develop`) without editing immutable `.done/` tickets.
+
+## Phases
+
+### Phase 1: Fix Sweep 17 R2 Findings (S17-01, S17-04, S17-08, S17-09, S17-10) and Local Minors
+
+Repair all five Important findings and two local Minor items from `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f5a06e21/review-paths/9340a580-01-findings.md` on `impl/develop/rule-sauna-clean`.
+
+#### 1. `S17-01` — Filtered connected topics skip initial residency registration
+- **Defect (at `5e1e3c01debe`):** `internal/wsdashboard/assets/dashboard-board-virtual.js:869-875,930-963` uses `anchorCards(true)` (`dashboard-board-anchor.js:214`), which excludes `data-state-filtered` sections (restored on cold load/swap by `cards-toolbar.js:249-250,504,524,816` and `cards-mount.js:384,439` before virtualization starts). Prune seeds only external sections, and the observer attaches only after a count, leaving filtered connected stubs and hydrated open-ask sections uncounted and unleased (probe counted 0/14 nodes, no open-ask lease, expansion allowed at ceiling 10).
+- **Required behavior:** Seed missing connected sections on admission independently of `anchorCards` eligibility, even when there are zero navigation targets. Reuse keyed counts, avoid forced hydration, and preserve the 500-topic traversal bound (`countCalls <= nearSet.size + 2`).
+- **Regression test:** Extend `internal/wsdashboard/testdata/board-virtualize.test.cjs` using separate stub and hydrated open-ask sections under a saved Cards filter (`filtered`/`topicHidden`): test filtered cold boot, remount, unfiltering, removal, and reset alongside the 500-topic traversal bound.
+
+#### 2. `S17-04` — Ending a frame graft leaves an off-screen pane protected
+- **Defect (at `5e1e3c01debe`):** `internal/wsdashboard/assets/dashboard-panel-freeze.js:31-32,310-315,334-339`. When the last ask in an inactive docked topic closes during a frame graft (`dashboard-board.js:605-609`, `dashboard-board-staging.js:170-228`), `virtualHasHeldFrame` (`dashboard-board-virtual.js:286-292`) holds protection during the ask mutation; when `frameReveal` clears `wbNext`/`wbOut` and removes the old iframe, the property change is invisible to the observer and `iframe.doc-frame` is missing from the protection selector, leaving `data-wb-protected` stuck and `frozen === false` until a future intersection event.
+- **Required behavior:** Invalidate only the affected host on held-frame acquisition and release (including `iframe.doc-frame` insertion and removal) so removing the last ask plus deferred `frameReveal` clears `data-wb-protected` and transitions the inactive pane to `frozen` without requiring another focus or intersection event.
+- **Regression test:** Extend `internal/wsdashboard/testdata/panel-freeze.test.cjs` exercising combined ask removal and deferred `frameReveal` using real `virtualDescribeFlags`, `virtualHasHeldFrame`, `frameNext`, and `frameReveal` without any subsequent focus or intersection report.
+
+#### 3. `S17-08` — Burst of retained-header changes bypasses expansion limit across multiple slices
+- **Defect (at `5e1e3c01debe`):** `internal/wsdashboard/assets/dashboard-board-virtual.js:47-73,187-202` publishes at most 16 dirty keys per write without reserving pending growth, and `layout-phase.js:169-192` defers writes queued inside a write to a later flush. A >16-topic burst (e.g., 49 stub heads in one observer batch) lets `canAutoExpand` stay `true` past `connectedNodes` across multiple flushes (violating `(3993)`'s one-slice allowance).
+- **Required behavior:** Publish retained deltas within the allowed slice or reserve pending increases before the next optional expansion so `canAutoExpand` reflects the residency ceiling after the first write while preserving exact final totals and bounded per-slice work.
+- **Regression test:** Extend `internal/wsdashboard/testdata/board-virtualize.test.cjs` with a multi-key burst (>16 counted stub heads updated in one observer batch) using the real layout scheduler and residency ledger; assert `canAutoExpand("board") === false` after the first write, exact final totals, and bounded work.
+
+#### 4. `S17-09` — Unrelated stream updates rescan every docked body
+- **Defect (at `5e1e3c01debe`):** `internal/wsdashboard/assets/dashboard-board-virtual.js:872-875,963,982,1017` and `dashboard-board.js:618-622` call `virtualDescribeNode` -> `virtualDescribeFlags` -> `virtualHasActiveEdit` (`:278-284`, `board-popup-composer.js:299-307`) on every docked topic during synchronous prune on any unrelated board change (measured 100 descriptions and 10,000 `data-id` queries for 100 docked topics × 100 unrelated drafts).
+- **Required behavior:** Separate live-key membership tracking from lease/description refresh; seed only new or moved owners and refresh only owners whose protection or content changed, avoiding `O(topics * drafts)` scans on repeated prune or unrelated updates.
+- **Regression test:** Extend `internal/wsdashboard/testdata/board-virtualize.test.cjs` with 100 docked topics and 100 unrelated drafts; assert description and descendant `data-id` query counts remain bounded (near zero for unchanged docked topics) on repeated prune and single-topic updates.
+
+#### 5. `S17-10` — Changing one rolling row recounts the entire topic and every mounted row
+- **Defect (at `5e1e3c01debe`):** `internal/wsdashboard/assets/dashboard-board-virtual.js:54-69,144-165,187-202`. When scrolling across a spacer exchanges one row, `../wswhiteboard/assets/stream.js:114-144,247-277` already maintains row counts and publishes the rolling owner's total, yet the observer invalidates the entire section and triggers a full topic subtree walk plus per-row recount of every mounted row and spacer (measured 1 full topic walk + 80 individual row counts for a single row replacement).
+- **Required behavior:** Distinguish rolling row-only mutations from board structural changes and reuse the rolling owner's published total for lease accounting without re-walking the entire topic and all mounted rows, keeping composite totals exact across eviction and restoration.
+- **Regression test:** Extend `internal/wsdashboard/testdata/board-virtualize.test.cjs` with a tracked history owner and 80 mounted rows performing row eviction and restoration; assert traversal counters avoid full-topic and per-row recounts while composite residency totals stay exact.
+
+#### 6. Local Minor follow-ups
+- `internal/wsdashboard/assets/dashboard-board-virtual.js:35`: Remove the fixture-only global invalidation branch, pass the memo key in `internal/wsdashboard/testdata/board-scalar-residency.test.cjs:137`, and update stale epoch fixture wording.
+- `internal/wsdashboard/testdata/panel-freeze.test.cjs:518`: Assert `reset` empties observations and a fresh boot observes replacement panels and flushes only the new deferred write.
+
+#### Verification
+Run from `agents-plugin-tool/` (using configured `ws/exec.locked` profiles for Go tests):
+1. `npm run --prefix frontend verify` (TypeScript typecheck + Node tests + `TestFrontendSourceContract|TestJSTestwaitRatchet`)
+2. `python3 scripts/generate-package-assets.py --check`
+3. `node --test internal/wsdashboard/testdata/board-virtualize.test.cjs internal/wsdashboard/testdata/board-stub.test.cjs internal/wsdashboard/testdata/board-scalar-residency.test.cjs internal/wsdashboard/testdata/panel-freeze.test.cjs internal/wsdashboard/testdata/loaf-hotfix.test.cjs internal/wsdashboard/frontend-viewport-first-switch.test.js`
+4. `go test -count=1 -run 'TestGalleryFreezeContainmentCSS|TestBoardTopicSkipKeepsHeadsAndSheets|TestBoardAsksNeverSkippedOrContained|TestDashboardAssetSourceAssembly' ./internal/wsdashboard`
+5. `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`
+6. Targeted browser check (`-tags browser`, with `WS_PLAYWRIGHT_MODULE` + `node`, per `(3807)=a`):
+   `go test -tags browser -count=1 -run '^(TestPanelFreezeContracts|TestPanelFreezeBrowser|TestBoardVirtualizeContracts|TestBoardStubContracts|TestFrontendViewportFirstSwitchContracts|TestBoardPanelFrameReuseBrowser)$' ./internal/wsdashboard`
