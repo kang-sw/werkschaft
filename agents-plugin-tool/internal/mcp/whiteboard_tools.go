@@ -202,7 +202,8 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		commands = str
 	}
 	var sourceResolver, chartResolver func(string) (string, string, func(), error)
-	if boardSourceMention.MatchString(commands) {
+	mayIntroduceChartSource := strings.Contains(strings.ToLower(commands), "<wb:change")
+	if boardSourceMention.MatchString(commands) || mayIntroduceChartSource {
 		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
 			sourceKey := key
 			if sublead != nil {
@@ -212,7 +213,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			if s.boardSourcesNeedPool(commands, rec.Root, panels) {
 				sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
 				chartResolver = sourceResolver
-			} else if len(panels) > 0 {
+			} else if len(panels) > 0 || mayIntroduceChartSource {
 				chartResolver = s.lazyPanelSourceResolver(sourceKey, rec.Root)
 			}
 		}
