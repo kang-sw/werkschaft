@@ -910,3 +910,113 @@ func TestDashboardSlashCompactRotatesLeadDirectly(t *testing.T) {
 		t.Fatalf("dashboard /compact sent a prompt or native /compact to the old lead: sends=%q cmds=%+v", sends, cmds)
 	}
 }
+
+func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
+	for _, kind := range []string{"success", "malformed", "failure", "timeout"} {
+		t.Run(kind, func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			switch kind {
+			case "malformed":
+				pool.raw = "{"
+			case "failure":
+				pool.err = errors.New("acquisition failed")
+			case "timeout":
+				pool.err = context.DeadlineExceeded
+			}
+			r, b, id, c := pooledTestRunner(t, pool)
+			before := b.latest()
+			result := r.Compact(c.record().WSKey, "", nil)
+			if result.Status != "queued" {
+				t.Fatalf("%+v", result)
+			}
+			req := awaitSummaryRequest(t, pool)
+			if req.Acquire.Mode != PureOneShot || !strings.Contains(req.Prompt, "loaded agenda") || !strings.Contains(req.Prompt, "loaded todo") {
+				t.Fatalf("request=%+v", req)
+			}
+			if _, cmds := before.sent(); len(cmds) != 0 {
+				t.Fatalf("native compact before rotation: %+v", cmds)
+			}
+			done := make(chan struct{})
+			go func() { c.do(func() {}); close(done) }()
+			wstestutil.WaitSignal(t, "summary does not block conv loop", done)
+			if _, err := r.Send(id, "queued during summary"); err != nil {
+				t.Fatal(err)
+			}
+			var pending, hold bool
+			c.do(func() { pending = c.summaryPending != nil; hold = c.compactHoldsReport() })
+			if !pending || !hold {
+				t.Fatalf("pending=%v reportHold=%v", pending, hold)
+			}
+			starts, _, _ := b.snapshot()
+			sends, _ := before.sent()
+			if len(starts) != 1 || len(sends) != 1 {
+				t.Fatalf("old holder received input: starts=%d sends=%d", len(starts), len(sends))
+			}
+			// Retire-first: the old holder closed before the summarizer ran, so no
+			// late event from it can lift the pooled hold.
+			before.mu.Lock()
+			retired := before.closed
+			before.mu.Unlock()
+			if !retired {
+				t.Fatal("old holder still running during the pooled summary")
+			}
+			close(pool.release)
+			waitWSCompact(t, "one replacement", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
+			replacement := b.latest()
+			waitWSCompact(t, "replacement continuation", func() bool { s, _ := replacement.sent(); return len(s) > 0 })
+			_, audits := replacement.audits()
+			if len(audits) != 1 {
+				t.Fatalf("audits=%d", len(audits))
+			}
+			has := strings.Contains(audits[0].Out, "pooled unique checkpoint")
+			if has != (kind == "success") {
+				t.Fatalf("kind=%s pooled prose=%v", kind, has)
+			}
+			pool.mu.Lock()
+			calls := len(pool.requests)
+			pool.mu.Unlock()
+			want := 1
+			if kind == "malformed" {
+				want++
+			}
+			if calls != want {
+				t.Fatalf("kind=%s summary calls=%d want %d", kind, calls, want)
+			}
+			replacement.events <- Event{TurnEnd: true}
+			waitWSCompact(t, "queued input reconciled", func() bool {
+				s, _ := replacement.sent()
+				return strings.Contains(strings.Join(s, "\n"), "queued during summary")
+			})
+		})
+	}
+}
+
+func TestPooledSummaryNoResumeHoldsNewInput(t *testing.T) {
+	pool := newControlledSummaryPool()
+	r, b, id, c := pooledTestRunner(t, pool)
+	resume := false
+	if res := r.Compact(c.record().WSKey, "", &resume); res.Status != "queued" {
+		t.Fatal(res)
+	}
+	awaitSummaryRequest(t, pool)
+	if _, err := r.Send(id, "fresh after no-resume cut"); err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() {
+		if !c.compactHoldsReport() {
+			t.Error("resume=false lifted hold")
+		}
+	})
+	if sent, _ := b.latest().sent(); len(sent) != 1 {
+		t.Fatal(sent)
+	}
+	close(pool.release)
+	waitWSCompact(t, "fresh input on replacement", func() bool {
+		starts, _, _ := b.snapshot()
+		if len(starts) != 2 {
+			return false
+		}
+		sent, _ := b.latest().sent()
+		return strings.Contains(strings.Join(sent, "\n"), "fresh after no-resume cut")
+	})
+}
