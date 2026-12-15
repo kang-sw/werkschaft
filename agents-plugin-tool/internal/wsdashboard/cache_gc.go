@@ -585,10 +585,13 @@ func (d *Daemon) cacheGCLoop(cfg CacheGCConfig) {
 	}
 }
 
-// pruneSessionsTick is the hourly registration prune of a long-running daemon,
-// the same one a ws-mcp startup requests. PruneRegistrationsFor refuses while
-// the daemon drains.
+// pruneSessionsTick keeps hourly CLI and lead registration retention separate
+// from coalesced startup hints. Child cleanup belongs to background session GC.
+// The metadata gate prevents pruning while the daemon drains.
 func (d *Daemon) pruneSessionsTick(now time.Time) int {
-	pruned, _ := d.PruneRegistrationsFor(d.dir, now, d.sessionRetention())
-	return pruned
+	if !d.enterMeta() {
+		return 0
+	}
+	defer d.leaveMeta()
+	return d.pruneRegistrationsInMeta(now, d.sessionRetention())
 }

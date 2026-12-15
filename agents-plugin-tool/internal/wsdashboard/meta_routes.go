@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -12,9 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
-	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -244,12 +241,15 @@ func (d *Daemon) handleMetaPrune(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metaPruneResponse{Pruned: pruned})
 }
 
-// PruneRegistrationsFor prunes expired session directories for stateDir when
-// this daemon owns it, consulting daemon-owned in-memory agent metadata instead
-// of reading agent.json from disk.
+// PruneRegistrationsFor handles startup prune hints for an owned stateDir.
+// With session GC enabled, scheduled maintenance coalesces these hints without
+// scanning on the caller. Legacy daemons prune using in-memory agent metadata.
 func (d *Daemon) PruneRegistrationsFor(stateDir string, now time.Time, retention time.Duration) (int, bool) {
 	if d == nil || filepath.Clean(stateDir) != filepath.Clean(d.dir) {
 		return 0, false
+	}
+	if d.onSessionGC != nil {
+		return 0, true
 	}
 	if !d.enterMeta() {
 		// Daemon is draining; treat as handled so callers do not fall back to
@@ -267,6 +267,11 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 		snap, ok := d.agentRecord(replyID)
 		if !ok {
 			return agentRecordEnd{}, false
+		}
+		if d.onSessionGC != nil && !snap.Lead {
+			// Background child GC owns proof checks and removal. An unretired
+			// sentinel skips this child before any registration file reads.
+			return agentRecordEnd{}, true
 		}
 		end := agentRecordEnd{
 			Lead:        snap.Lead,
@@ -291,9 +296,6 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 		if !d.closeMiniBeforePrune(replyID) {
 			return false
 		}
-		if !d.retainPrunedChildExpiry(replyID, now, retention) {
-			return false
-		}
 		if checker != nil {
 			return checker.CanForgetClosed(replyID)
 		}
@@ -314,138 +316,6 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 			d.index.scheduleRegistrationRead(replyID)
 		}
 	})
-}
-
-// retainPrunedChildExpiry runs before ForgetClosed erases the runner proof.
-// If hot maintenance has not classified the child yet, defer directory pruning.
-func (d *Daemon) retainPrunedChildExpiry(id string, now time.Time, retention time.Duration) bool {
-	if d.onSessionGC == nil {
-		return true
-	}
-	// Leads do not need child closure proof or archive serialization.
-	rec, ok := d.agentRecord(id)
-	if !ok {
-		return false
-	}
-	if rec.Lead {
-		return true
-	}
-	a := d.archive
-	if !a.Enabled() {
-		return false
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	release := a.lane([]string{id})
-	defer release()
-	rec, ok = d.agentRecord(id)
-	if !ok || rec.Lead {
-		return false
-	}
-	if rec.ClosedAt == "" && rec.HandedOffAt == "" {
-		return false
-	}
-	if rec.Alive || rec.Holding || rec.HostPID != 0 || rec.HolderID != "" || rec.UnreadMail > 0 || rec.PendingReports > 0 || rec.CompanionRole != "" || rec.MiniOwnerReplyID != "" || !d.sessionGCHarness(rec.Backend) {
-		return false
-	}
-	ctx := context.Background()
-	if !a.reconciled.Load() {
-		return false
-	}
-	migration, err := a.meta.ArchiveMigrationState(ctx)
-	if err != nil || !migration.Complete {
-		return false
-	}
-	rows, err := a.meta.CatalogGet(ctx, []string{id})
-	if err != nil {
-		return false
-	}
-	row, ok := rows[id]
-	if !ok || row.Location != wsmeta.ArchiveHot || row.ExpiryClass != "closed_subagent" || row.ExpiryBasisAt <= 0 || row.UnreadMail > 0 || row.OpenAsks > 0 || row.OpenAcks > 0 {
-		return false
-	}
-	if a.idx == nil || !a.idx.Loaded() || a.rt == nil {
-		return false
-	}
-	a.idx.mu.Lock()
-	uncertain := len(a.idx.readErrors) != 0
-	entry := a.idx.sessions[id]
-	uncertain = uncertain || entry == nil || entry.pendingHydration
-	var session Session
-	if entry != nil {
-		session = entry.session
-	}
-	a.idx.mu.Unlock()
-	if uncertain {
-		return false
-	}
-	owner, known := d.support.(interface {
-		ArchiveSupportMembership([]string) (map[string]bool, bool)
-	})
-	if !known {
-		return false
-	}
-	support, known := owner.ArchiveSupportMembership([]string{id})
-	if !known {
-		return false
-	}
-	f := archiveFacts{Session: session, Runtime: a.rt.ArchiveFacts([]string{id})[id], Catalog: row, Support: support[id]}
-	r := f.Runtime
-	class, _ := archiveExpiry(f, now)
-	if class != "closed_subagent" || !r.Known || r.Lead || (!r.Closed && !r.Retired) || r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.MiniOwnerReplyID != "" || r.MiniReplyID != "" || archiveStaticPinned(f) || f.Session.Live || d.regLive(f.Session.Registration, now) {
-		return false
-	}
-	reg, err := ReadRegistrationFresh(d.dir, id)
-	if err != nil || reg.ReplyID != id || !reg.Agent || !d.sessionGCHarness(reg.Harness) || d.regLive(reg, now) {
-		return false
-	}
-	// Retain every verified clock before removing its source, so increased
-	// retention uses the same maximum after restart.
-	latest := time.UnixMilli(max(row.ExpiryBasisAt, row.PromotedAt))
-	for _, t := range []time.Time{rec.CreatedAt, rec.LastActiveAt, r.CreatedAt, r.LastActiveAt, r.EndedAt, reg.LastSeen(), f.Session.LastSeen()} {
-		if t.After(latest) {
-			latest = t
-		}
-	}
-	stamps := []string{rec.ClosedAt, rec.HandedOffAt}
-	for _, registration := range []Registration{reg, f.Session.Registration} {
-		stamps = append(stamps, registration.RegisteredAt, registration.HeartbeatAt, registration.EndedAt, registration.LastCallAt, registration.HostStoppedAt)
-	}
-	for _, stamp := range stamps {
-		if stamp == "" {
-			continue
-		}
-		t, err := time.Parse(time.RFC3339Nano, stamp)
-		if err != nil || t.IsZero() {
-			return false
-		}
-		if t.After(latest) {
-			latest = t
-		}
-	}
-	if !latest.Add(retention).Before(now) {
-		return false
-	}
-	// The runner defers authoritative held-inbox verification to cold paths.
-	// Check only survivors, preserving its completeness/error veto.
-	if r.CronUnverified {
-		held, complete, err := wsinbox.HeldComplete(wsinbox.Dir(SessionDir(d.dir, id)))
-		if err != nil || !complete || len(held) != 0 {
-			return false
-		}
-	}
-	// Round upward so persisted millisecond precision cannot expire proof early.
-	basis := latest.UnixMilli()
-	if time.UnixMilli(basis).Before(latest) {
-		basis++
-	}
-	if basis != row.ExpiryBasisAt {
-		row.ExpiryBasisAt = basis
-		if err := a.meta.CatalogPutHot(ctx, []wsmeta.CatalogRow{row}, nil, nil, nil); err != nil {
-			return false
-		}
-	}
-	return true
 }
 
 // endedAt is the later of the record's close and handoff stamps; zero when
