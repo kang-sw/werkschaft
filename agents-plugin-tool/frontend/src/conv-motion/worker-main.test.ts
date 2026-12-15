@@ -47,6 +47,27 @@ test("a transferred canvas gets its 2D context inside the worker and is sized th
   assert.equal(canvas.width, 440);
 });
 
+test("a null 2D context throws before mount and queued work cannot start a loop", () => {
+  const { sched, worker, send, posted } = fakeScope();
+  const requests: string[] = [];
+  const canvas = {
+    width: 300, height: 150,
+    getContext(id: string) { requests.push(id); return null; },
+  };
+  assert.throws(() => send(1, { type: "canvas", canvas, width: 0, height: 0, dpr: 1 }), /2D context/);
+  assert.deepEqual(requests, ["2d"]);
+  assert.equal(worker.state().mounted, false);
+  assert.equal(worker.state().runner, null);
+
+  // The adapter can already have posted these when the error reaches the main thread.
+  send(1, { type: "canvas", canvas: null, width: 200, height: 100, dpr: 1 });
+  send(1, { type: "pulse", fail: false });
+  send(1, { type: "wake", urgent: true });
+  assert.equal(worker.state().mounted, false);
+  assert.equal(sched.frames.size + sched.timers.size, 0);
+  assert.deepEqual(posted, []);
+});
+
 test("wake runs the loop on the worker's own frames and replies with its generation", () => {
   const { sched, worker, send, ofGen } = fakeScope();
   const { rec, canvas } = offscreen();

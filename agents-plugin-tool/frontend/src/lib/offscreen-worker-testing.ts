@@ -45,6 +45,8 @@ export interface FakeWorkerHostOptions {
   readonly noOffscreen?: boolean;
   /** Make the Worker constructor throw (e.g. CSP refusal). */
   readonly workerThrows?: boolean;
+  /** Reject a transfer list after the sender has already transferred its canvas. */
+  readonly transferPostThrows?: boolean;
   readonly terminateThrows?: boolean;
 }
 
@@ -85,6 +87,9 @@ export function createFakeWorkerHost(options: FakeWorkerHostOptions = {}): FakeW
       workers.push(this);
     }
     postMessage(message: unknown, transfer?: Transferable[]): void {
+      if (options.transferPostThrows && transfer?.length) {
+        throw new DOMException("Transfer list rejected", "DataCloneError");
+      }
       this.posted.push({ message, transfer: transfer ?? [] });
     }
     terminate(): void {

@@ -296,6 +296,56 @@ test("a canvas that cannot transfer falls back locally, on a fresh element when 
   assert.equal(reused.getContextCalls, 0);
 });
 
+for (const transferPostThrows of [true, false]) {
+  const failure = transferPostThrows ? "transfer post DataCloneError" : "worker context error";
+  test(`${failure} at startup disposes the worker and paints locally on a fresh canvas`, () => {
+    const s = setup({ workerHost: { transferPostThrows } });
+    const canvas = s.newCanvas();
+    canvas.setAttribute("aria-hidden", "true");
+    const port = createConvMotionPort(el(canvas), s.host, null);
+    const worker = s.workerHost.lastWorker();
+    assert.equal(canvas.transferred, true);
+    assert.equal(port.mode, transferPostThrows ? "local" : "worker");
+
+    playState(port);
+    port.post({ type: "wake", urgent: false });
+    if (transferPostThrows) {
+      assert.deepEqual(worker.posted, [], "the rejected transfer never reached the worker");
+    } else {
+      // A context failure can surface after the adapter sent state but before any worker reply.
+      assert.equal(worker.posted[0]?.transfer.length, 1);
+      assert.equal(messages(worker.posted).at(-1)?.msg.type, "wake");
+      assert.equal(s.sched.frames.size, 0);
+      worker.fail("Could not acquire a 2D context");
+    }
+
+    assert.equal(worker.terminateCalls, 1);
+    assert.deepEqual(s.workerHost.revoked, [worker.url]);
+    assert.equal(shutdownConvMotionWorker(s.workerHost), false, "the failed session is gone");
+    assert.equal(port.mode, "local");
+    const fresh = canvas.replacedBy;
+    assert.ok(fresh);
+    assert.notEqual(fresh, canvas);
+    assert.equal(s.doc.created.length, 1);
+    assert.equal(port.canvas, el(fresh));
+    assert.equal(s.replaced.length, 1);
+    assert.equal(s.replaced[0], fresh);
+    assert.deepEqual(fresh.attributes, canvas.attributes);
+    assert.equal(canvas.getContextCalls, 0);
+    assert.equal(fresh.getContextCalls, 1);
+    assert.equal(fresh.width, 400);
+    const before = s.rec.calls.length;
+    assert.equal(s.sched.flushFrames(), 1);
+    assert.ok(s.rec.calls.slice(before).includes("fill"), "the first local frame paints the thinking cloud");
+    assert.equal(port.inspect().draws, 1);
+
+    port.dispose();
+    assert.equal(s.sched.frames.size + s.sched.timers.size, 0);
+    assert.equal(worker.terminateCalls, 1);
+    assert.deepEqual(s.workerHost.revoked, [worker.url]);
+  });
+}
+
 test("a runtime worker error swaps in a fresh canvas and continues locally with the latest state", () => {
   const s = setup();
   const canvas = s.newCanvas();
