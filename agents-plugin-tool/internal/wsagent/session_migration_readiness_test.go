@@ -17,6 +17,10 @@ import (
 type fakeMailReceipt struct {
 	src, dst string
 	position int
+	// The batch is private until receipt publication. A reverse sweep
+	// returns it to the source while preserving the replay guard.
+	batch    []string
+	reversed bool
 }
 
 type fakeTransferCall struct {
@@ -237,10 +241,14 @@ func (f *fakeMigrationStores) ReserveMoveMail(ctx context.Context, op, src, dst 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, replay := f.mailReceipts[op]; replay {
+	receipt, replay := f.mailReceipts[op]
+	if replay {
+		if receipt.src != src || receipt.dst != dst {
+			return errors.New("mail receipt mismatch")
+		}
 		claimed = 0
 	}
-	if claimed+len(f.mailQueues[src])+len(f.mailQueues[dst]) > 200 {
+	if claimed+len(receipt.batch)+len(f.mailQueues[src])+len(f.mailQueues[dst]) > 200 {
 		return ErrMoveMailCapacity
 	}
 	f.fenceMoveLocked(op, dst)
@@ -315,30 +323,50 @@ func (f *fakeMigrationStores) TransferMail(ctx context.Context, opID, srcReplyID
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	dst := f.mailQueues[dstReplyID]
-	pos := 0
-	if receipt, ok := f.mailReceipts[opID]; ok {
+	if f.mailQueues == nil {
+		f.mailQueues = map[string][]string{}
+	}
+	if opID == "" {
+		op := migrationOperationID(dstReplyID, srcReplyID)
+		receipt, ok := f.mailReceipts[op]
+		if ok {
+			if receipt.src != dstReplyID || receipt.dst != srcReplyID {
+				return errors.New("rollback receipt mismatch")
+			}
+			claimed = receipt.batch
+			receipt.batch, receipt.position, receipt.reversed = nil, 0, true
+			f.mailReceipts[op] = receipt
+		}
+		back := slices.Concat(claimed, f.mailQueues[srcReplyID])
+		f.mailQueues[dstReplyID] = slices.Concat(back, f.mailQueues[dstReplyID])
+		delete(f.mailQueues, srcReplyID)
+		return nil
+	}
+	receipt, replay := f.mailReceipts[opID]
+	if replay {
 		if receipt.src != srcReplyID || receipt.dst != dstReplyID {
 			return errors.New("mail receipt mismatch")
 		}
 		claimed = nil
-		pos = min(receipt.position, len(dst))
 	}
-	moved := append(slices.Clone(claimed), f.mailQueues[srcReplyID]...)
-	if len(moved) == 0 {
+	dst := slices.Concat(receipt.batch, f.mailQueues[dstReplyID])
+	moved := slices.Concat(claimed, f.mailQueues[srcReplyID])
+	if len(dst)+len(moved) > 200 {
+		return ErrMoveMailCapacity
+	}
+	if len(dst)+len(moved) == 0 && !replay && !f.moveFences[[2]string{opID, dstReplyID}] {
 		return nil
 	}
-	if f.mailQueues == nil {
-		f.mailQueues = map[string][]string{}
+	pos := min(receipt.position, len(dst))
+	if f.mailReceipts == nil {
+		f.mailReceipts = make(map[string]fakeMailReceipt)
 	}
-	f.mailQueues[dstReplyID] = slices.Insert(dst, pos, moved...)
+	f.mailReceipts[opID] = fakeMailReceipt{
+		src: srcReplyID, dst: dstReplyID, position: pos + len(moved),
+		batch: slices.Insert(dst, pos, moved...),
+	}
 	delete(f.mailQueues, srcReplyID)
-	if opID != "" {
-		if f.mailReceipts == nil {
-			f.mailReceipts = make(map[string]fakeMailReceipt)
-		}
-		f.mailReceipts[opID] = fakeMailReceipt{srcReplyID, dstReplyID, pos + len(moved)}
-	}
+	delete(f.mailQueues, dstReplyID)
 	return nil
 }
 
@@ -366,6 +394,12 @@ func (f *fakeMigrationStores) ClearMailReceipt(ctx context.Context, opID string)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if receipt, ok := f.mailReceipts[opID]; ok && !receipt.reversed {
+		dst := slices.Concat(receipt.batch, f.mailQueues[receipt.dst])
+		pos := min(receipt.position, len(dst))
+		f.mailQueues[receipt.dst] = slices.Insert(dst, pos, f.mailQueues[receipt.src]...)
+		delete(f.mailQueues, receipt.src)
+	}
 	delete(f.mailReceipts, opID)
 	return nil
 }

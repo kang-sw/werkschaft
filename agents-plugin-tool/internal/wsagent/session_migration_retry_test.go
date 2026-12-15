@@ -24,12 +24,13 @@ func assertMigrationSettled(t *testing.T, store *wsmeta.Store, stores *fakeMigra
 
 func TestSessionMigrationRetryCrashAndRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name                                       string
-		legacy, committed, reverse, purge, archive bool
+		name                                               string
+		legacy, committed, public, reverse, purge, archive bool
 	}{
 		{name: "legacy interrupted transfer", legacy: true},
 		{name: "before mailbox commit"},
 		{name: "after mailbox commit", committed: true},
+		{name: "R1 public prefix", committed: true, public: true},
 		{name: "after reverse before rollback", committed: true, reverse: true},
 		{name: "closed then purged", purge: true},
 		{name: "committed then purged", committed: true, purge: true},
@@ -63,6 +64,15 @@ func TestSessionMigrationRetryCrashAndRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.public {
+				// R1 stored a cursor over the public destination queue.
+				// Preserve that fixture alongside the new private batch.
+				stores.mu.Lock()
+				receipt := stores.mailReceipts[op]
+				stores.mailQueues[dst], receipt.batch = receipt.batch, nil
+				stores.mailReceipts[op] = receipt
+				stores.mu.Unlock()
+			}
 			if tc.reverse {
 				if err := stores.TransferMail(ctx, "", dst, src, nil); err != nil {
 					t.Fatal(err)
@@ -73,23 +83,40 @@ func TestSessionMigrationRetryCrashAndRestart(t *testing.T) {
 			stores.transferMailErr = errors.New("startup mailbox unavailable")
 			stores.mu.Unlock()
 			restartMigrationMetaRunner(t, h, store)
+			assertMoveRecipientHeld(t, h, stores, op, dst)
 			h.runner.Close()
 			before := h.record(src)
+			wantMail := claimed
+			if tc.legacy {
+				// A tombstone without a retry is upgraded atomically.
+				// Only the new retry owns these claims, even on failure.
+				wantMail = nil
+			}
 			if before.ClosedAt == "" || !before.RetiredNonRecoverable || before.RedirectTo != dst ||
-				!slices.Equal(before.Mail, claimed) || h.runner.residentConv(src) {
+				!slices.Equal(before.Mail, wantMail) || h.runner.residentConv(src) {
 				t.Fatalf("failed recovery left source closed=%q retired=%t redirect=%q mail=%v", before.ClosedAt, before.RetiredNonRecoverable, before.RedirectTo, before.Mail)
 			}
 			if rows, err := store.SessionMigrationRetries(ctx); err != nil || len(rows) != 1 ||
 				rows[0].OpID != op || !slices.Equal(rows[0].ClaimedMail, claimed) {
 				t.Fatalf("lost retry rows=%+v err=%v", rows, err)
 			}
-			if ids, err := stores.MailReceiptIDs(ctx); err != nil || (len(ids) == 1) != tc.committed {
+			var wantIDs []string
+			if tc.committed {
+				wantIDs = []string{op}
+			}
+			if ids, err := stores.MailReceiptIDs(ctx); err != nil || !slices.Equal(ids, wantIDs) {
 				t.Fatalf("receipt after failed startup = %v, committed=%v err=%v", ids, tc.committed, err)
 			}
 			if tc.purge {
 				if err := store.DeleteSession(ctx, src); err != nil {
 					t.Fatal(err)
 				}
+				// Remove even the notice. Only the retry now identifies
+				// the incoming obligation on this surviving recipient.
+				mutateMetaRecord(t, store, dst, func(rec *Record) { rec.MigrationNotice = nil })
+				restartMigrationMetaRunner(t, h, store)
+				assertMoveRecipientHeld(t, h, stores, op, dst)
+				h.runner.Close()
 			}
 			if tc.archive {
 				if err := store.CatalogPutBatch(ctx, []wsmeta.CatalogRow{{
@@ -99,8 +126,12 @@ func TestSessionMigrationRetryCrashAndRestart(t *testing.T) {
 				}
 			}
 			stores.mu.Lock()
+			stores.mailQueues[dst] = append(stores.mailQueues[dst], "newer")
 			stores.transferMailErr = nil
 			stores.onClearMailReceipt = func(id string) error {
+				if !stores.moveFenced(op, dst) || !h.runner.provisionalMigrationDestination(dst) {
+					t.Error("recipient released before receipt publication")
+				}
 				if rows, err := store.SessionMigrationRetries(ctx); err != nil || len(rows) != 0 || id != op {
 					t.Errorf("receipt removed before retry %s settled: rows=%+v err=%v", id, rows, err)
 				}
@@ -116,7 +147,8 @@ func TestSessionMigrationRetryCrashAndRestart(t *testing.T) {
 				if h.runner.residentConv(src) || !h.runner.RetiredByMove(src) || !h.runner.residentConv(dst) {
 					t.Fatal("healthy restart did not preserve sole destination admission")
 				}
-				if got := stores.queueOf(dst); !slices.Equal(got, []string{"same", "same", "same", "late"}) || len(stores.queueOf(src)) != 0 {
+				assertMoveRecipientReady(t, h, stores, op, dst)
+				if got := stores.queueOf(dst); !slices.Equal(got, []string{"same", "same", "same", "late", "newer"}) || len(stores.queueOf(src)) != 0 {
 					t.Fatalf("delivery after restart = %q", got)
 				}
 				assertMigrationSettled(t, store, stores)
@@ -143,7 +175,7 @@ func TestSessionMigrationRetrySettlementWriteFailures(t *testing.T) {
 			h.runner.Close()
 			ctx := context.Background()
 			op := migrationOperationID(src, dst)
-			claimed := []string{"once"}
+			claimed := []string{"once", "same", "same"}
 			mutateMetaRecord(t, store, src, func(rec *Record) { rec.Mail = claimed })
 			if err := store.BeginSessionMigration(ctx, wsmeta.SessionMigrationRetry{
 				OpID: op, SourceReplyID: src, TargetReplyID: dst, ClaimedMail: claimed,
@@ -172,25 +204,33 @@ func TestSessionMigrationRetrySettlementWriteFailures(t *testing.T) {
 			})
 			stores.mu.Lock()
 			stores.onTransferMail = func(string, string, []string) error {
+				rec, err := h.runner.storedMigrationRecord(src)
+				if err != nil || rec == nil || rec.ClosedAt == "" || !slices.Equal(rec.Mail, claimed) {
+					t.Errorf("R1 claim owner not closed before transfer: %+v err=%v", rec, err)
+				}
 				armed.Store(true)
 				return nil
 			}
 			stores.mu.Unlock()
 			restartMigrationMetaRunner(t, h, store)
-			if rows, err := store.SessionMigrationRetries(ctx); err != nil || len(rows) != 1 || rows[0].OpID != op {
+			stores.mu.Lock()
+			stores.onTransferMail = nil
+			stores.mu.Unlock()
+			if rows, err := store.SessionMigrationRetries(ctx); err != nil || len(rows) != 1 || rows[0].OpID != op || !slices.Equal(rows[0].ClaimedMail, claimed) {
 				t.Fatalf("pending after failed %s write=%+v err=%v", tc.name, rows, err)
 			}
 			if ids, err := stores.MailReceiptIDs(ctx); err != nil || !slices.Equal(ids, []string{op}) {
 				t.Fatalf("unprotected transfer after failed %s write: %v err=%v", tc.name, ids, err)
 			}
-			if rec := h.record(src); (len(rec.Mail) != 0) != (tc.failAt == 1) {
+			wantStored := claimed
+			if tc.failAt == 2 {
+				wantStored = nil
+			}
+			if rec := h.record(src); rec.ClosedAt == "" || !slices.Equal(rec.Mail, wantStored) {
 				t.Fatalf("unexpected stored claims after failed %s write: %q", tc.name, rec.Mail)
 			}
-			restartMigrationMetaRunner(t, h, store)
-			if got := stores.queueOf(dst); !slices.Equal(got, claimed) {
-				t.Fatalf("replayed delivery after failed %s write: %q", tc.name, got)
-			}
-			assertMigrationSettled(t, store, stores)
+			assertMoveRecipientHeld(t, h, stores, op, dst)
+			assertMigrationDeliveryOnce(t, h, stores, store, src, dst, claimed, nil)
 		})
 	}
 }
@@ -297,7 +337,18 @@ func TestSessionMigrationRetryLiveMoveBoundaries(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want = append(want, "late")
+				op := migrationOperationID(src, dst)
+				assertMoveRecipientHeld(t, h, stores, op, dst)
+				if ids, err := stores.MailReceiptIDs(ctx); err != nil || !slices.Equal(ids, []string{op}) {
+					t.Fatalf("failed sweep lost receipt=%v err=%v", ids, err)
+				}
+				if rows, err := store.SessionMigrationRetries(ctx); err != nil || len(rows) != 1 || rows[0].OpID != op || !slices.Equal(rows[0].ClaimedMail, []string{"claimed"}) {
+					t.Fatalf("failed sweep lost retry=%+v err=%v", rows, err)
+				}
+				stores.mu.Lock()
+				stores.mailQueues[dst] = append(stores.mailQueues[dst], "newer")
+				stores.mu.Unlock()
+				want = append(want, "late", "newer")
 			} else if err == nil || !h.runner.migrationRecoveryPending(src) || !h.runner.migrationRecoveryPending(dst) ||
 				!h.runner.residentConv(dst) || !c.migrationHold.Load() {
 				t.Fatalf("failed rollback did not preserve both sessions: %v", err)

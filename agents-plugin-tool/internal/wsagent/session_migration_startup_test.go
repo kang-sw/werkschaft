@@ -70,13 +70,24 @@ func TestSessionMigrationStartupRedirectBatchError(t *testing.T) {
 // stores.
 func startMigrationMetaHarness(t *testing.T) (*leadHarness, *fakeMigrationStores, *wsmeta.Store) {
 	t.Helper()
+	return startMigrationMetaWithServing(t, nil)
+}
+
+// Keep serving pending when testing source ownership after refusal.
+// Releasing a Move hold normally kicks a turn that consumes Record.Mail.
+func startMigrationMetaWithServing(t *testing.T, serving <-chan struct{}) (*leadHarness, *fakeMigrationStores, *wsmeta.Store) {
+	t.Helper()
 	stores := &fakeMigrationStores{}
 	h := newLeadHarness(t)
 	h.opts.SessionMigration = stores
 	store, snap := openCutoverTestMeta(t, h.dir)
 	r := NewRunner(h.opts)
 	r.SetMeta(store, snap)
-	r.Start(nil)
+	if serving == nil {
+		r.Start(nil)
+	} else {
+		r.StartForPublication(nil, serving)
+	}
 	t.Cleanup(r.Close)
 	h.runner = r
 	t.Cleanup(h.holders.drain)
@@ -89,15 +100,21 @@ func restartMigrationMetaRunner(t *testing.T, h *leadHarness, store *wsmeta.Stor
 	t.Helper()
 	h.runner.Close()
 	h.holders.restart()
+	// Receipts and private batches survive a crash. Delivery fences do not.
+	if stores, ok := h.opts.SessionMigration.(*fakeMigrationStores); ok {
+		stores.mu.Lock()
+		clear(stores.moveFences)
+		stores.mu.Unlock()
+	}
 	snap, err := store.Load(context.Background())
 	if err != nil {
 		t.Fatalf("wsmeta.Load: %v", err)
 	}
 	r := NewRunner(h.opts)
 	r.SetMeta(store, snap)
+	h.runner = r // startup transfer hooks inspect this runner's store
 	r.Start(nil)
 	t.Cleanup(r.Close)
-	h.runner = r
 }
 
 // mutateMetaRecord rewrites id's stored record through fn while no runner
