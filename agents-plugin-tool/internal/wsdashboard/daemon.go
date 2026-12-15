@@ -746,6 +746,15 @@ type Daemon struct {
 	onSessionGC       SessionGC
 	sessionKeyAbsent  func(context.Context, string) bool // only confirmed absence releases worker expiry evidence
 	sessionPruneEvery time.Duration
+	// Only the serialized cache GC loop advances this ephemeral hot-catalog cursor.
+	childGC struct {
+		after    int64
+		progress bool
+		retryAt  time.Time
+		// A nil result vetoes the batch, including on incomplete import.
+		absent func(context.Context, []string) map[string]bool
+		probe  func(string) func() bool // tests can hold the inbox inspection before lane acquisition
+	}
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on
