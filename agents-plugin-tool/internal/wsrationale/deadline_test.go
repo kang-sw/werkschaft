@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -273,6 +274,104 @@ func TestBM25TieParity(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, expected) {
 				t.Fatalf("order = %v, want %v", got, expected)
+			}
+		})
+	}
+}
+
+// phaseDeadlineContext counts only checks made directly by the selected phase.
+// Ancestor frames must not count: newBM25 runs beneath assemble and performs
+// its own checks. No source lines or elapsed-time budgets identify checkpoints.
+type phaseDeadlineContext struct {
+	context.Context
+	phase   string
+	checks  int
+	expired bool
+}
+
+func (c *phaseDeadlineContext) Err() error {
+	if c.expired {
+		return context.DeadlineExceeded
+	}
+	var pcs [1]uintptr
+	runtime.Callers(2, pcs[:])
+	frame, _ := runtime.CallersFrames(pcs[:]).Next()
+	if frame.Function == c.phase {
+		c.checks++
+		// Entry, i=0, i=stride, then i=2*stride. With three strides
+		// of input, this expires strictly inside the loop.
+		if c.checks == 4 {
+			c.expired = true
+			return context.DeadlineExceeded
+		}
+	}
+	return c.Context.Err()
+}
+
+func TestPostLoadQueryPeriodicDeadline(t *testing.T) {
+	// Keep the injected context visible to Query's post-load phases. These
+	// tests are serial, as are the other scanTimeout overrides in this package.
+	previous := scanTimeout
+	scanTimeout = 0
+	t.Cleanup(func() { scanTimeout = previous })
+
+	commits := make([]Commit, 3*ctxCheckStride+1)
+	for i := range commits {
+		commits[i] = Commit{
+			Hash: fmt.Sprintf("%040x", i+1), Date: "2026-01-01",
+			Subject: "signal", Body: "## AI Context\n- signal choice\n",
+		}
+	}
+	for _, phase := range []string{"buildRecords", "assemble"} {
+		t.Run(phase, func(t *testing.T) {
+			root := t.TempDir()
+			acquisitions := 0
+			source := postLoadCancelingSource{commits: commits, cancel: func() { acquisitions++ }}
+			opts := Options{CommitSource: source, Query: "signal", Order: "relevance"}
+			base, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+
+			// Prove acquisition and ranking succeed for this same corpus, and
+			// every input produces a matching record before injecting expiry.
+			control, err := Query(base, &blockingMockRunner{}, root, opts)
+			if err != nil || control.ScannedCommits != len(commits) {
+				t.Fatalf("control query: result=%+v err=%v", control, err)
+			}
+			raw := make([]rawCommit, len(commits))
+			for i, c := range commits {
+				raw[i] = rawCommit{hash: c.Hash, date: c.Date, subject: c.Subject, body: c.Body}
+			}
+			records, err := buildRecords(base, raw, nil)
+			if err != nil || len(records) != len(commits) {
+				t.Fatalf("control records: count=%d err=%v", len(records), err)
+			}
+			stats, err := newBM25(base, records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, rec := range records {
+				if stats.score(tokenize(opts.Query), rec) <= 0 {
+					t.Fatalf("record %d does not match ranking query", i)
+				}
+			}
+			ctx := &phaseDeadlineContext{Context: base, phase: "github.com/kang-sw/devenv/internal/wsrationale." + phase}
+			got, err := Query(ctx, &blockingMockRunner{}, root, opts)
+			if acquisitions != 2 {
+				t.Fatalf("successful acquisitions = %d, want control + injected query", acquisitions)
+			}
+			if !ctx.expired || ctx.checks != 4 {
+				t.Fatalf("%s checkpoints=%d expired=%v; periodic check did not fire", phase, ctx.checks, ctx.expired)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Query error = %v, want deadline exceeded", err)
+			}
+			for _, text := range []string{"exceeded deadline", "since", "paths"} {
+				if !strings.Contains(err.Error(), text) {
+					t.Fatalf("deadline classification %q missing %q", err, text)
+				}
+			}
+			if !reflect.DeepEqual(got, Result{}) {
+				t.Fatalf("deadline returned partial result: %+v", got)
 			}
 		})
 	}
