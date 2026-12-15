@@ -139,6 +139,13 @@ func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
+	for _, name := range []string{"before", "detail"} {
+		if value, present := args[name]; present {
+			if _, ok := value.(string); !ok {
+				return toolTextResponse(id, "", fmt.Errorf("%s must be a string; got %s", name, jsonValueTypeName(value)))
+			}
+		}
+	}
 	for _, name := range []string{"paths", "kinds"} {
 		value, present := args[name]
 		if err := typedArrayRejection(name, value, present); err != nil {
@@ -214,9 +221,11 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		// Inside ws/do: no 32 KiB record budget and no 4096-byte record
 		// text cut; the whole result fits the ceiling or fails closed. The
 		// record limit default and the scan caps stay.
-		text := wsrationale.FormatText(result)
+		var text string
 		if wantsJSON(args) {
 			text = wsrationale.FormatJSON(result) + "\n"
+		} else {
+			text = wsrationale.FormatText(result)
 		}
 		if !budget.Fits(len(text)) {
 			return toolTextResponse(id, "", budget.Exceeded("rationale.query", len(text), "limit, paths, or a narrower query"))

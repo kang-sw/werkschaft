@@ -129,6 +129,8 @@ declare namespace ws {
   namespace rationale {
     /**
      * Search commit rationale and ticket decisions by text, paths, site or pickaxe; quotes group by ticket thread.
+     * paths, site, and pickaxe are mutually exclusive; query combines with any one.
+     * site defaults to +10 lines. next_before is emitted only for order time.
      * @returnsGo wsrationale.jsonResult
      * @wireDesc Search rationale and ticket decisions.
      * @tier 2
