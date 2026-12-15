@@ -711,16 +711,18 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 				return
 			default:
 			}
-			var srcLen, dstLen int
+			var srcLen, dstLen, batchLen, receipts int
 			if err := mbStore.WithReplyLock(func(rs *wsmailbox.ReplyStore) error {
 				srcLen = len(rs.Queues[srcReplyID])
 				dstLen = len(rs.Queues[dstReplyID])
+				batchLen = len(rs.Queues["_ws_migration_batch:"+srcReplyID+":"+dstReplyID])
+				receipts = len(rs.Queues["_ws_migration_receipt:"+srcReplyID+":"+dstReplyID])
 				return nil
 			}); err != nil {
 				continue
 			}
-			beforeState := srcLen == 2 && dstLen == 0
-			afterState := srcLen == 0 && dstLen == 4
+			beforeState := srcLen == 2 && dstLen == 0 && batchLen == 0 && receipts == 0
+			afterState := srcLen == 0 && dstLen == 0 && batchLen == 4 && receipts == 1
 			if !beforeState && !afterState {
 				partialObserved = errors.New("observed non-atomic intermediate queue lengths")
 				return
@@ -750,6 +752,12 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 		t.Fatalf("TransferMail State revision delta = %d, want 1 (single tx)", revAfter.State-revBefore.State)
 	}
 
+	// A standalone transfer installs its own fence until publication.
+	assertMoveFenced(t, mbStore, "", dstReplyID)
+	if err := stores.ClearMailReceipt(ctx, srcReplyID+":"+dstReplyID); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "mailbox wake after publication", sub.Hard())
 	// Verify source queue is empty and destination queue has claimed FIRST,
 	// then queued envelopes, preserving each group's order.
 	var srcRemaining, dstQueue []wsmailbox.Envelope
@@ -983,6 +991,26 @@ func TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead(t *testing.T) {
 		t.Fatalf("TransferMail: %v", err)
 	}
 
+	// The post-close sweep repeats the transfer: nothing is left to move.
+	revBefore, err := mbStore.Revisions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, nil); err != nil {
+		t.Fatalf("sweep TransferMail: %v", err)
+	}
+	revAfter, err := mbStore.Revisions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revAfter.State != revBefore.State {
+		t.Fatalf("empty sweep advanced store revision: %+v -> %+v", revBefore, revAfter)
+	}
+	assertMoveFenced(t, mbStore, "", dstReplyID)
+	if err := stores.ClearMailReceipt(ctx, srcReplyID+":"+dstReplyID); err != nil {
+		t.Fatal(err)
+	}
+
 	readQueues := func() (dst, src []wsmailbox.Envelope, named wsmailbox.StoreFile) {
 		t.Helper()
 		if err := mbStore.WithReplyLock(func(rs *wsmailbox.ReplyStore) error {
@@ -1019,22 +1047,6 @@ func TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead(t *testing.T) {
 	}
 	if dst[2].From != "id:peertwo" || dst[3].SentAt != named2.SentAt {
 		t.Fatalf("named envelope metadata mismatch: %+v %+v", dst[2], dst[3])
-	}
-
-	// The post-close sweep repeats the transfer: nothing is left to move.
-	revBefore, err := mbStore.Revisions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, nil); err != nil {
-		t.Fatalf("sweep TransferMail: %v", err)
-	}
-	revAfter, err := mbStore.Revisions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if revAfter.State != revBefore.State {
-		t.Fatalf("empty sweep advanced store revision: %+v -> %+v", revBefore, revAfter)
 	}
 }
 

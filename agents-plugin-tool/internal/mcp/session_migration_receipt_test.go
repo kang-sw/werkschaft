@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func migrationTestMailbox(t *testing.T) (*SessionMigrationStores, wsmailbox.Paths, func()) {
@@ -122,14 +124,9 @@ func TestSessionMigrationReceiptReplayFIFO(t *testing.T) {
 	if len(reply.Queues[src]) != 0 || len(named.Queues["owned"]) != 0 {
 		t.Fatal("source queues were not drained")
 	}
-	var got []string
-	for _, env := range reply.Queues[dst] {
-		got = append(got, env.Content)
-	}
-	want := []string{"claimed", "same", "same", "same", "first named", "same", "late named", "existing destination", "post commit"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("destination = %q, want %q", got, want)
-	}
+	assertMoveFenced(t, store, "", dst)
+	assertMoveFenced(t, store, "", key)
+	assertMoveFenced(t, store, "", "_ws_migration_batch:"+opID)
 	if len(reply.Queues[key]) != 1 {
 		t.Fatalf("receipt = %+v", reply.Queues[key])
 	}
@@ -148,8 +145,23 @@ func TestSessionMigrationReceiptReplayFIFO(t *testing.T) {
 	if ids, err := stores.MailReceiptIDs(ctx); err != nil || !slices.Equal(ids, []string{opID}) {
 		t.Fatalf("private receipt IDs = %v, err %v", ids, err)
 	}
+	sub := stores.mailbox.wake.Subscribe()
+	defer sub.Close()
 	if err := stores.ClearMailReceipt(ctx, opID); err != nil {
 		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "standalone receipt published", sub.Hard())
+	reply, err = store.LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, env := range reply.Queues[dst] {
+		got = append(got, env.Content)
+	}
+	want := []string{"claimed", "same", "same", "same", "first named", "same", "late named", "existing destination", "post commit"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("destination = %q, want %q", got, want)
 	}
 	reopen()
 	cleared, err := store.LoadReply()
@@ -176,19 +188,31 @@ func TestSessionMigrationReceiptPrivateAfterDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	transfer()
-	if err := store.Update("consume", func(tx *wsmailbox.Tx) error {
-		_, err := tx.ClaimQueue("", "dst", true)
-		return err
+	// R1 published directly alongside a surviving receipt. Recreate that
+	// on-disk state, then actually consume it before recovery.
+	if err := store.WithReplyLock(func(rs *wsmailbox.ReplyStore) error {
+		rs.Queues["dst"] = []wsmailbox.Envelope{{Content: "claimed"}}
+		rs.Queues["_ws_migration_receipt:src:dst"] = []wsmailbox.Envelope{{
+			Label: "1", UndeliveredNotified: true,
+			Content: `{"op_id":"src:dst","src_reply_id":"src","dst_reply_id":"dst","transferred_at":"2026-12-14T12:00:00Z"}`,
+		}}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
+	assertMoveClaim(t, store, "", "dst", true, "claimed")
 	reopen()
 	transfer()
 	reply, err := store.LoadReply()
 	if err != nil || len(reply.Queues) != 1 || len(reply.Queues["_ws_migration_receipt:src:dst"]) != 1 {
 		t.Fatalf("expected only the private receipt after replay: %+v, err %v", reply.Queues, err)
 	}
+	// Exercise the scanner and peer listing with a live private batch
+	// alongside the consumed R1 receipt.
+	if err := stores.TransferMail(ctx, "newsrc:newdst", "newsrc", "newdst", []string{"pending"}); err != nil {
+		t.Fatal(err)
+	}
+	assertMoveFenced(t, store, "", "newdst")
 	peers := lookupPeersJSON(t, s, 2, user, "machine")
 	if len(peers.Peers) != 0 || len(peers.Correspondents) != 0 {
 		t.Fatalf("receipt exposed via peers: %+v", peers)
@@ -228,10 +252,20 @@ func TestSessionMigrationTransferHoldsAndRollback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	assertMoveFenced(t, store, "", "dst")
+	if err := stores.ClearMailReceipt(ctx, "src:dst"); err != nil {
+		t.Fatal(err)
+	}
 	visible, err := store.ReplyQueueAutomatic("dst")
 	if err != nil || len(visible) != 2 || visible[0].Content != "first" || visible[1].Content != "second" {
 		t.Fatalf("automatic queue = %+v, err %v", visible, err)
 	}
+	// Stage the same three entries again. A reversal while a forward
+	// receipt exists must retain that receipt through rollback.
+	if err := stores.TransferMail(ctx, "src:dst", "src", "dst", nil); err != nil {
+		t.Fatal(err)
+	}
+	assertMoveFenced(t, store, "", "dst")
 	if err := stores.TransferMail(ctx, "", "dst", "src", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -243,13 +277,18 @@ func TestSessionMigrationTransferHoldsAndRollback(t *testing.T) {
 		len(reply.Queues) != 2 || len(reply.Queues["_ws_migration_receipt:src:dst"]) != 1 {
 		t.Fatalf("rollback changed receipt or lost mail: %+v", reply.Queues)
 	}
+	if err := stores.ClearMailReceipt(ctx, "src:dst"); err != nil {
+		t.Fatal(err)
+	}
+	assertMoveClaim(t, store, "", "src", true, "first", "second", "held")
+	assertMoveClaim(t, store, "", "dst", false)
 }
 
 func TestSessionMigrationReceiptPreservesFullQueueOnReopen(t *testing.T) {
 	stores, paths, reopen := migrationTestMailbox(t)
 	store := paths.Store()
 	if err := store.Update("seed", func(tx *wsmailbox.Tx) error {
-		for range wsmailbox.MaxQueueLen {
+		for range 200 {
 			if err := tx.Enqueue("", "src", wsmailbox.Envelope{Content: "queued"}, nil); err != nil {
 				return err
 			}
@@ -258,21 +297,40 @@ func TestSessionMigrationReceiptPreservesFullQueueOnReopen(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	transfer := func() {
-		t.Helper()
-		if err := stores.TransferMail(context.Background(), "src:dst", "src", "dst", []string{"claimed"}); err != nil {
-			t.Fatal(err)
+	before, err := store.LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := stores.TransferMail(context.Background(), "src:dst", "src", "dst", []string{"claimed"}); !errors.Is(err, wsagent.ErrMoveMailCapacity) {
+			t.Fatalf("202-envelope transfer = %v, want capacity refusal", err)
+		}
+		reopen()
+		after, err := store.LoadReply()
+		if err != nil || len(after.Queues) != 2 || !slices.Equal(after.Queues["src"], before.Queues["src"]) ||
+			!slices.Equal(after.Queues["dst"], before.Queues["dst"]) {
+			t.Fatalf("refusal or reopen changed queues: %+v, err %v", after.Queues, err)
 		}
 	}
-	transfer()
-	before, err := store.ReplyQueue("dst")
-	if err != nil || len(before) != wsmailbox.MaxQueueLen+2 || before[0].Content != "claimed" || before[len(before)-1].Content != "tail" {
-		t.Fatalf("transfer produced %d messages, err %v", len(before), err)
+}
+
+func TestSessionMigrationUnchangedOversizeExport(t *testing.T) {
+	_, paths, reopen := migrationTestMailbox(t)
+	store := paths.Store()
+	// Simulate a queue already accepted by R1, independent of Move admission.
+	mail := []wsmailbox.Envelope{{Content: "claimed"}}
+	for range 200 {
+		mail = append(mail, wsmailbox.Envelope{Content: "queued"})
+	}
+	mail = append(mail, wsmailbox.Envelope{Content: "tail"})
+	if err := store.Update("restore", func(tx *wsmailbox.Tx) error {
+		tx.PrependReply("dst", mail)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	reopen()
-	transfer()
-	after, err := store.ReplyQueue("dst")
-	if err != nil || !slices.Equal(before, after) {
-		t.Fatalf("reopen and replay changed accepted mail (before %d, after %d), err %v", len(before), len(after), err)
+	if got, err := store.ReplyQueue("dst"); err != nil || !slices.Equal(got, mail) {
+		t.Fatalf("unchanged export restored %d of %d messages, err %v", len(got), len(mail), err)
 	}
 }

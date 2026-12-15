@@ -65,6 +65,22 @@ type pausedRoutingStores struct {
 	clone   bool
 	sweep   int
 	pauseAt int
+	steps   []string
+}
+
+func (s *pausedRoutingStores) ReserveMoveMail(ctx context.Context, op, src, dst string, claimed int) error {
+	s.steps = append(s.steps, "reserve")
+	return s.SessionMigrationStores.ReserveMoveMail(ctx, op, src, dst, claimed)
+}
+
+func (s *pausedRoutingStores) ClearMailReceipt(ctx context.Context, op string) error {
+	s.steps = append(s.steps, "clear")
+	return s.SessionMigrationStores.ClearMailReceipt(ctx, op)
+}
+
+func (s *pausedRoutingStores) ReleaseMoveMail(op, dst string) error {
+	s.steps = append(s.steps, "release")
+	return s.SessionMigrationStores.ReleaseMoveMail(op, dst)
 }
 
 func (s *pausedRoutingStores) CopyAgenda(ctx context.Context, src, dst string) error {
@@ -75,6 +91,7 @@ func (s *pausedRoutingStores) CopyAgenda(ctx context.Context, src, dst string) e
 }
 
 func (s *pausedRoutingStores) TransferMail(ctx context.Context, op, src, dst string, claimed []string) error {
+	s.steps = append(s.steps, "transfer")
 	s.sweep++
 	if s.sweep == s.pauseAt {
 		s.pause(dst)
@@ -168,6 +185,15 @@ func TestSessionMigrationRoutingDuringRealSend(t *testing.T) {
 			wstestutil.WaitSignal(t, "migration settlement", moved)
 			if tc.cancel && !errors.Is(moveErr, context.Canceled) || !tc.cancel && moveErr != nil {
 				t.Fatalf("migration result: %v", moveErr)
+			}
+			wantSteps := "reserve transfer transfer clear release"
+			if paused.clone {
+				wantSteps = ""
+			} else if tc.cancel {
+				wantSteps = "reserve transfer release"
+			}
+			if got := strings.Join(paused.steps, " "); got != wantSteps {
+				t.Fatalf("mailbox operation order = %q, want %q", got, wantSteps)
 			}
 			if tc.cancel {
 				dropped := startRoutingCall(t, release, func() response { return send("id:" + dst) })()
@@ -278,4 +304,79 @@ func TestMailboxRedirectColdLookupAllowsUnrelatedRecv(t *testing.T) {
 	if raw := sent(); writeErr != nil || toolIsError(t, raw) || !strings.Contains(raw, "id:coldtarget") {
 		t.Fatalf("send after %v: %s", writeErr, raw)
 	}
+}
+
+// Inject an arrival at the last boundary before the real reservation.
+// Observe durable state inside the call so a later rollback cannot conceal
+// premature retirement.
+type racingMoveReservation struct {
+	*SessionMigrationStores
+	meta *wsmeta.Store
+	dst  string
+}
+
+func (s *racingMoveReservation) ReserveMoveMail(ctx context.Context, op, src, dst string, claimed int) error {
+	if _, found, err := s.meta.SessionRedirect(ctx, src); err != nil || found {
+		return errors.New("source already retired before admission")
+	}
+	if retries, err := s.meta.SessionMigrationRetries(ctx); err != nil || len(retries) != 0 {
+		return errors.New("retry already published before admission")
+	}
+	s.dst = dst
+	if err := s.mailbox.server.mailboxPaths().Store().Update("racing send", func(tx *wsmailbox.Tx) error {
+		return tx.Enqueue("", dst, wsmailbox.Envelope{Content: "racing"}, nil)
+	}); err != nil {
+		return err
+	}
+	return s.SessionMigrationStores.ReserveMoveMail(ctx, op, src, dst, claimed)
+}
+
+func TestSessionMigrationRacingSendBeforeAdmission(t *testing.T) {
+	stores, paths, reopen := migrationTestMailbox(t)
+	root, target := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
+	initGit(t, root)
+	initGit(t, target)
+	stores.boards = NewWhiteboardStores(stores.dashboardDir, io.Discard)
+	wstestutil.CloseBeforeTempDir(t, stores.boards.Close)
+	meta := moveTestMeta(t, stores.dashboardDir, wsmeta.Options{})
+	ctx := context.Background()
+	snap, err := meta.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	racing := &racingMoveReservation{SessionMigrationStores: stores, meta: meta}
+	keys := NewAgentKeyStore()
+	backend := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
+	backend.Backend = &lifecycleBackend{}
+	r := wsagent.NewRunner(wsagent.Options{Dir: stores.dashboardDir, Keys: keys, LeadKeys: keys, Holders: lifecycleHolders{}, SessionMigration: racing,
+		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: backend}})
+	r.SetMeta(meta, snap)
+	r.Start(nil)
+	t.Cleanup(r.Close)
+	src, err := r.CreateLead(wsagent.BackendClaude, root, wsagent.LeadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := moveMessages(200)
+	sendMoveMail(t, paths.Store(), "", src.ID, texts...)
+	if ready, err := r.SessionMigrationReadiness(ctx, src.ID); err != nil || !ready.MoveReady || !ready.CloneReady {
+		t.Fatalf("preview at 200 = %+v, err %v", ready, err)
+	}
+	result, err := r.ExecuteSessionMigration(ctx, wsdashboard.SessionMigrationRequest{Mode: wsdashboard.MigrationMove, SourceReplyID: src.ID, TargetRoot: target})
+	var refusal *wsdashboard.SessionMigrationRefusal
+	if !errors.As(err, &refusal) || len(refusal.Blockers) != 1 || refusal.Blockers[0].Kind != wsdashboard.BlockMailCapacity || result.SourceRetired || racing.dst == "" {
+		t.Fatalf("admission after arrival: result=%+v, err=%+v, refused=%+v", result, err, refusal)
+	}
+	if _, found, err := meta.SessionRedirect(ctx, src.ID); err != nil || found {
+		t.Fatalf("source retired: found=%v err=%v", found, err)
+	}
+	if rows, err := meta.SessionMigrationRetries(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("unexpected retries=%v err=%v", rows, err)
+	}
+	if ready, err := r.SessionMigrationReadiness(ctx, src.ID); err != nil || !ready.MoveReady || !ready.CloneReady {
+		t.Fatalf("source after refusal = %+v, err %v", ready, err)
+	}
+	reopen()
+	assertMoveClaim(t, paths.Store(), "", src.ID, false, texts...)
+	assertMoveClaim(t, paths.Store(), "", racing.dst, false, "racing")
 }
