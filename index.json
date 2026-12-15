@@ -588,19 +588,6 @@
         }
       }
     },
-    "261215-fix-claude-http-mcp-empty-tools-and-recovery": {
-      "registered_at": "2026-12-14T21:47:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T22:00:29Z",
-        "impl": {
-          "branch": "impl/develop/dial-clone-acorn"
-        }
-      }
-    },
     "261215-fix-parked-child-maybepark-worktree-release-race": {
       "registered_at": "2026-12-14T21:48:45Z",
       "lease": {
