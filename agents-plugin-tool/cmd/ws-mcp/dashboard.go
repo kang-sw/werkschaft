@@ -449,6 +449,9 @@ func dashboardServeCommand(args []string, admission func() bool) int {
 		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
 		AgentRecordValidator: wsagent.ValidateLegacyRecord,
+		OnSessionGC: func(ctx context.Context, now time.Time, retention time.Duration, check wsdashboard.SessionGCCheck) error {
+			return records.PruneSessions(ctx, now, retention, check, doStates)
+		},
 		OnCacheGC: func(ctx context.Context) {
 			agents.SweepClosedNativeDiscards(ctx)
 			agents.SweepOrphanNativeSessions(ctx)
