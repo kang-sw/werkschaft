@@ -483,19 +483,6 @@
         }
       }
     },
-    "261214-refactor-retire-turn-done-report-contract-and-unify-mail": {
-      "registered_at": "2026-12-14T12:33:41Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T13:58:22Z",
-        "impl": {
-          "branch": "impl/develop/poser-swab-suds"
-        }
-      }
-    },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
@@ -547,7 +534,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T13:21:03Z"
+        "touched_at": "2026-12-15T13:21:47Z",
+        "impl": {
+          "branch": "impl/develop/polar-steed-fable"
+        }
       }
     },
     "261215-feat-compaction-balanced-sequential-folding": {
