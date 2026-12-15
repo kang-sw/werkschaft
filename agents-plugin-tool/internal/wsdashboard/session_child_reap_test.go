@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -221,21 +222,48 @@ func TestSessionGCChildReapWrapperCooldown(t *testing.T) {
 	d := &Daemon{dir: dir}
 	denied := errors.New("denied")
 	calls := 0
+	denyBlocked := true
 	d.childGC.remove = func(p string) error {
-		calls++
-		return denied
+		rel, err := filepath.Rel(blocked, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && denyBlocked {
+			calls++
+			return denied
+		}
+		return os.Remove(p)
 	}
 	now := time.Unix(1700000000, 0)
+	// This unseen prior deadline must survive the full-budget first pass.
+	unseen := "child-99999999999999999999"
+	d.childGC.reapRetry = map[string]time.Time{unseen: now.Add(12 * time.Hour)}
 	if err := d.reapDetachedChildren(context.Background(), now); !errors.Is(err, denied) {
 		t.Fatalf("lost denial: %v", err)
 	}
 	deadline := now.Add(12 * time.Hour)
-	if calls != 252 || len(d.childGC.reapRetry) != 1 || !d.childGC.reapRetry[names[0]].Equal(deadline) {
+	if calls != 252 || len(d.childGC.reapRetry) != 2 || !d.childGC.reapRetry[names[0]].Equal(deadline) {
 		t.Fatalf("full-budget failure: calls=%d retry=%v", calls, d.childGC.reapRetry)
 	}
-	d.childGC.remove = os.Remove
+	if !d.childGC.reapRetry[unseen].Equal(deadline) {
+		t.Fatalf("unseen cooldown lost on truncated scan: %v", d.childGC.reapRetry)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := d.reapDetachedChildren(ctx, now.Add(time.Hour)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled pass: %v", err)
+	}
+	if len(d.childGC.reapRetry) != 2 || !d.childGC.reapRetry[names[0]].Equal(deadline) || !d.childGC.reapRetry[unseen].Equal(deadline) {
+		t.Fatalf("cancelled scan lost cooldowns: %v", d.childGC.reapRetry)
+	}
 	if err := d.reapDetachedChildren(context.Background(), now.Add(6*time.Hour)); err != nil {
 		t.Fatal(err)
+	}
+	if calls != 252 {
+		t.Fatalf("cooling subtree retried: %d removal attempts", calls)
+	}
+	if _, retained := d.childGC.reapRetry[unseen]; retained {
+		t.Fatalf("complete listing retained vanished cooldown: %v", d.childGC.reapRetry)
 	}
 	if _, err := os.Lstat(healthy); !os.IsNotExist(err) {
 		t.Fatalf("healthy sibling stalled: %v", err)
@@ -246,6 +274,7 @@ func TestSessionGCChildReapWrapperCooldown(t *testing.T) {
 	if !d.childGC.reapRetry[names[0]].Equal(deadline) {
 		t.Fatalf("skip extended deadline: %v", d.childGC.reapRetry)
 	}
+	denyBlocked = false
 	// The entry budget permits the files, but leaves directory cleanup for
 	// another pass; successful progress must not install another cooldown.
 	if err := d.reapDetachedChildren(context.Background(), deadline); err != nil {

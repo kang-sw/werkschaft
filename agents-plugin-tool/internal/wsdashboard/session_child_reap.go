@@ -67,7 +67,22 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 	var problems []error
 	successes := 0
 	nextRetry := make(map[string]time.Time)
-	defer func() { d.childGC.reapRetry = nextRetry }()
+	rootListed := false
+	defer func() {
+		// An incomplete listing cannot prove unseen wrappers disappeared.
+		// Encountered cooldowns and failures take priority within the cap.
+		if !rootListed {
+			for name, deadline := range d.childGC.reapRetry {
+				if len(nextRetry) >= childReapBudget {
+					break
+				}
+				if _, seen := nextRetry[name]; !seen && now.Before(deadline) {
+					nextRetry[name] = deadline
+				}
+			}
+		}
+		d.childGC.reapRetry = nextRetry
+	}()
 	var walk func(string, int, bool) bool
 	walk = func(path string, depth int, root bool) bool {
 		if ctx.Err() != nil || removals <= 0 {
@@ -75,6 +90,9 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 		}
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
+			if root {
+				rootListed = true
+			}
 			return true
 		}
 		if err != nil {
@@ -114,16 +132,16 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 					if root && !childReapOwned(name) {
 						continue
 					}
+					if root {
+						if deadline := d.childGC.reapRetry[name]; now.Before(deadline) {
+							nextRetry[name] = deadline
+							continue
+						}
+					}
 					child := filepath.Join(path, name)
 					if root {
 						owned, statErr := os.Lstat(child)
 						if statErr != nil || !owned.IsDir() || owned.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-							continue
-						}
-					}
-					if root {
-						if deadline := d.childGC.reapRetry[name]; now.Before(deadline) {
-							nextRetry[name] = deadline
 							continue
 						}
 					}
@@ -151,6 +169,9 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 			if err := f.Close(); err != nil {
 				problems = append(problems, err)
 				return false
+			}
+			if root {
+				rootListed = complete
 			}
 			if !complete || !childrenGone {
 				return false
