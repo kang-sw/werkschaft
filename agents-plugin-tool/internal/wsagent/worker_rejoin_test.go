@@ -1116,3 +1116,109 @@ func TestDowngradeRetirementReconcilesCoveredSendsOnly(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkerHoldingSurvivesRestart(t *testing.T) {
+	testHoldingWorkerRestart(t, false)
+}
+
+// Both cases use live holder ownership and a later parent settlement, so the
+// pre-upgrade timestamp heuristic would retire this genuine open grandchild
+// if the holding parent retained a terminal stamp.
+func testHoldingWorkerRestart(t *testing.T, ephemeral bool) {
+	t.Helper()
+	h, reports := configureHeldWorkerHarness(t)
+	h.opts.Keys = webResearchKeys{h.opts.Keys.(*fakeKeys)}
+	var seconds atomic.Int64
+	base := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	h.opts.Now = func() time.Time { return base.Add(time.Duration(seconds.Load()) * time.Second) }
+	h.start()
+	var parentID, parentHolder string
+	if ephemeral {
+		res, err := h.runner.AgentSpawnPlaybook(
+			LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config),
+			AgentPlaybookSpawnRequest{Playbook: "probe", Prompt: "delegate then wait", Authority: "workdir-write", Owned: NewOwnedTurn(true)},
+			func(_ AgentCaller, _ AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
+				_, err := resolve("medium")
+				return AgentPlaybook{Role: "worker", Bind: func(string) string { return "Delegate work and wait for its result." }}, err
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parentID = agentID(res.Address)
+		parentHolder = h.holder(parentID)
+		h.holders.out(parentHolder, stateLine(HarnessRunning), initLine("parent-s1", "dontAsk"))
+		eventually(t, "parent stream persisted", func() bool { return h.record(parentID).HolderSeq > 0 })
+	} else {
+		parent, holder := spawnRecoveryWorker(t, h)
+		parentID, parentHolder = parent.ID, holder
+	}
+	res, err := h.runner.AgentSpawn(h.runner.holderCaller(h.record(parentID)),
+		AgentSpawnRequest{Prompt: "grandchild work", Tier: "claude.small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childID := agentID(res.Address)
+	childHolder := h.holder(childID)
+	h.holders.out(childHolder, stateLine(HarnessRunning), initLine("grandchild-s1", "dontAsk"))
+	eventually(t, "grandchild stream persisted", func() bool { return h.record(childID).HolderSeq > 0 })
+	seconds.Store(5)
+	h.holders.out(parentHolder, recoveryWorkerReply("waiting for grandchild")...)
+	eventually(t, "parent holding after successful turn", func() bool {
+		rec, st := h.record(parentID), h.state(parentID)
+		return !rec.TurnOpen && st.Status == StatusIdle && st.Holding
+	})
+	h.runner.conv(parentID).do(func() {})
+	assertWaiting := func() {
+		t.Helper()
+		parent, err := readRecord(wsdashboard.SessionDir(h.dir, parentID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := h.record(childID)
+		if parent.LastTurn != nil || parent.CloseAfterReport != ephemeral {
+			t.Fatalf("waiting parent persisted terminal/close state: %+v", parent)
+		}
+		settled, err := time.Parse(time.RFC3339, parent.LastActiveAt)
+		if err != nil || !time.UnixMilli(child.TurnStartedAt).Before(settled) {
+			t.Fatalf("fixture lacks distinct ordered timestamps: child=%d parent=%q", child.TurnStartedAt, parent.LastActiveAt)
+		}
+		if downgradeSettledChild(child, parent) {
+			t.Fatal("waiting parent retired genuine grandchild")
+		}
+		// This is the old reader's decisive predicate as well.
+		oldWouldRetire := child.heldWorker() && child.TurnOpen && child.TurnStartedAt != 0 &&
+			!parent.TurnOpen && parent.LastTurn != nil && parent.Sends <= parent.LastTurn.Mark &&
+			len(parent.Mail) == 0 && len(parent.Queued) == 0
+		if oldWouldRetire {
+			t.Fatal("old reader sees waiting parent as settled")
+		}
+		if !child.TurnOpen || child.HolderID != childHolder {
+			t.Fatalf("grandchild lost live holder: %+v", child)
+		}
+	}
+	assertWaiting()
+	detachFinishedAtShutdown(h)
+	h.runner.Close()
+	h.holders.restart()
+	h.start()
+	wait(t, "restart holder scan", h.runner.rejoined)
+	h.runner.conv(parentID).do(func() {})
+	h.runner.conv(childID).do(func() {})
+	assertWaiting()
+	if h.state(parentID).Status == StatusClosed || h.holders.opCount("stop "+childHolder) != 0 {
+		t.Fatal("restart closed waiting parent or stopped genuine grandchild")
+	}
+	if len(reports.lead()) != 0 {
+		t.Fatal("holding parent reported before child completion")
+	}
+	h.holders.out(childHolder, recoveryWorkerReply("grandchild complete")...)
+	eventually(t, "grandchild terminal", func() bool { return !h.record(childID).TurnOpen })
+	eventually(t, "parent wakes for child result", func() bool { return h.record(parentID).TurnOpen })
+	seconds.Store(10)
+	h.holders.out(parentHolder, recoveryWorkerReply("actual final")...)
+	if ephemeral {
+		eventually(t, "ephemeral closes after actual terminal", func() bool { return h.state(parentID).Status == StatusClosed })
+	} else {
+		eventually(t, "parent terminal", func() bool { return h.record(parentID).LastTurn != nil })
+	}
+}

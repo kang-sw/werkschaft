@@ -396,3 +396,7 @@ func TestAgentSpawnBatchDoesNotTakeOwnedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOwnedTurnCloseAfterReportHoldingSurvivesRestart(t *testing.T) {
+	testHoldingWorkerRestart(t, true)
+}
