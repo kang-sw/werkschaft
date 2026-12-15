@@ -685,6 +685,9 @@
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
       "registered_at": "2026-12-15T06:20:35Z"
     },
+    "261215-feat-review-scope-envelope-rebalance-and-integration-sweep": {
+      "registered_at": "2026-12-15T13:15:32Z"
+    },
     "261215-feat-review-watermark-lines-default-30000": {
       "registered_at": "2026-12-15T12:23:46Z",
       "lease": {
