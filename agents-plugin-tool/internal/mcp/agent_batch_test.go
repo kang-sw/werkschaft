@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -443,10 +444,11 @@ func TestAgentBatchCollectionModesPostChildMail(t *testing.T) {
 			wstestutil.WaitSignal(t, "collection release woke parent", sub.Hard())
 			wstestutil.Wait(t, "beta settled and collection cleared", func() (bool, string) {
 				st, err := bf.runner.Get(betaID)
-				return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && bf.runner.CollectionRestoreState(parentID) == "", ""
+				rec, ok := bf.runner.RecordByReplyID(betaID)
+				return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && bf.runner.CollectionRestoreState(parentID) == "" && ok && !rec.TurnOpen && rec.LastTurn != nil, fmt.Sprintf("status=%s holding=%v record_exists=%v turn_open=%v last_turn_present=%v", st.Status, st.Holding, ok, rec.TurnOpen, rec.LastTurn != nil)
 			})
 			if rec, ok := bf.runner.RecordByReplyID(betaID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != tc.wantStatus {
-				t.Fatalf("beta record = %+v (ok=%v), want status %s", rec, ok, tc.wantStatus)
+				t.Fatalf("beta record: exists=%v turn_open=%v last_turn_present=%v, want status %s", ok, rec.TurnOpen, rec.LastTurn != nil, tc.wantStatus)
 			}
 			got, err := mail.Drain(bf.root, bf.key, nil)
 			if err != nil || len(got) != 2 {
@@ -458,7 +460,7 @@ func TestAgentBatchCollectionModesPostChildMail(t *testing.T) {
 			if tc.workerMail {
 				st, err := bf.runner.Get(alphaID)
 				if rec, ok := bf.runner.RecordByReplyID(alphaID); err != nil || st.Status != wsagent.StatusRunning || st.Holding || !ok || !rec.TurnOpen || rec.LastTurn != nil {
-					t.Fatalf("sender settled before collection drain: %+v (ok=%v)", rec, ok)
+					t.Fatalf("sender settled before collection drain: status=%s holding=%v record_exists=%v turn_open=%v last_turn_present=%v", st.Status, st.Holding, ok, rec.TurnOpen, rec.LastTurn != nil)
 				}
 			}
 		})

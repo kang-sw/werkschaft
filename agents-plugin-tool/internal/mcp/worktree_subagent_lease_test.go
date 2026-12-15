@@ -423,10 +423,11 @@ func TestRunnerChildMailAppendsTheWorktreeNudge(t *testing.T) {
 		wstestutil.WaitSignal(t, "child mail woke mailbox", sub.Hard())
 		wstestutil.Wait(t, "child settled after turn", func() (bool, string) {
 			st, err := runner.Get(childID)
-			return err == nil && st.Status == wsagent.StatusIdle && !st.Holding, fmt.Sprintf("%+v %v", st, err)
+			rec, ok := runner.RecordByReplyID(childID)
+			return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && ok && !rec.TurnOpen && rec.LastTurn != nil, fmt.Sprintf("status=%s holding=%v record_exists=%v turn_open=%v last_turn_present=%v", st.Status, st.Holding, ok, rec.TurnOpen, rec.LastTurn != nil)
 		})
 		if rec, ok := runner.RecordByReplyID(childID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnDone {
-			t.Fatalf("child record = %+v (ok=%v)", rec, ok)
+			t.Fatalf("child record: exists=%v turn_open=%v last_turn_present=%v", ok, rec.TurnOpen, rec.LastTurn != nil)
 		}
 		out := callToolWithKey(t, s, 5, leadKey, "mailbox.recv", nil)
 		if !strings.Contains(out, wsmailbox.ReplyIDPrefix+childID+": "+tc.wantBody) || strings.Contains(out, "[subagent") || strings.Contains(out, "pi.send") {

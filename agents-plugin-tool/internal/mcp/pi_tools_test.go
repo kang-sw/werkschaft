@@ -320,10 +320,11 @@ func TestRunnerChildMailWakesAndDeliversToParentMailbox(t *testing.T) {
 	wstestutil.WaitSignal(t, "turn done child mail woke mailbox", sub.Hard())
 	wstestutil.Wait(t, "child settled after TurnDone", func() (bool, string) {
 		st, err := bf.runner.Get(childID)
-		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding, fmt.Sprintf("%+v %v", st, err)
+		rec, ok := bf.runner.RecordByReplyID(childID)
+		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && ok && !rec.TurnOpen && rec.LastTurn != nil, fmt.Sprintf("status=%s holding=%v record_exists=%v turn_open=%v last_turn_present=%v", st.Status, st.Holding, ok, rec.TurnOpen, rec.LastTurn != nil)
 	})
 	if rec, ok := bf.runner.RecordByReplyID(childID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnDone {
-		t.Fatalf("child record after TurnDone = %+v (ok=%v)", rec, ok)
+		t.Fatalf("child record after TurnDone: exists=%v turn_open=%v last_turn_present=%v", ok, rec.TurnOpen, rec.LastTurn != nil)
 	}
 
 	if _, err := bf.runner.Send(childID, "retry"); err != nil {
@@ -346,10 +347,11 @@ func TestRunnerChildMailWakesAndDeliversToParentMailbox(t *testing.T) {
 	wstestutil.WaitSignal(t, "turn failed child mail woke mailbox", sub.Hard())
 	wstestutil.Wait(t, "child settled after TurnFailed", func() (bool, string) {
 		st, err := bf.runner.Get(childID)
-		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding, fmt.Sprintf("%+v %v", st, err)
+		rec, ok := bf.runner.RecordByReplyID(childID)
+		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding && ok && !rec.TurnOpen && rec.LastTurn != nil, fmt.Sprintf("status=%s holding=%v record_exists=%v turn_open=%v last_turn_present=%v", st.Status, st.Holding, ok, rec.TurnOpen, rec.LastTurn != nil)
 	})
 	if rec, ok := bf.runner.RecordByReplyID(childID); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnFailed {
-		t.Fatalf("child record after TurnFailed = %+v (ok=%v)", rec, ok)
+		t.Fatalf("child record after TurnFailed: exists=%v turn_open=%v last_turn_present=%v", ok, rec.TurnOpen, rec.LastTurn != nil)
 	}
 
 	out := callToolWithKey(t, bf.server, 3, bf.key, "mailbox.recv", nil)
