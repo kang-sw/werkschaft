@@ -257,6 +257,156 @@ for (const entry of ['anchorInit', 'cold full reconcile']) {
   });
 }
 
+// Keep the production loader, layout queue and residency listener. Only the
+// server controls when a batch can cross a filter or ceiling change.
+function flowBoard() {
+  const topics = Array.from({ length: 72 }, (_, i) => makeTopic('t' + i));
+  const { ctx, board, ledger, virtual, drain, calls } = observedBoard(topics);
+  const select = savedCardsFilter(board);
+  const byName = new Map(topics.map(n => [ctx.topicKey(n), n]));
+  const query = board.querySelector, create = ctx.doc.createElement;
+  board.querySelector = sel => {
+    const match = /^section\.topic\[data-topic="([^"]+)"\]$/.exec(sel);
+    return match ? byName.get(match[1]) || null : query(sel);
+  };
+  ctx.doc.querySelectorAll = sel => sel === 'section.topic[data-wb-stub]'
+    ? topics.filter(n => n.hasAttribute('data-wb-stub')) : board.querySelectorAll(sel);
+  ctx.doc.createElement = tag => {
+    const el = create(tag);
+    if (tag === 'button') el.addEventListener = (type, fn) => { el[type] = fn; };
+    return el;
+  };
+  const timers = [], requests = [];
+  let pending;
+  Object.assign(ctx, {
+    rid: 'test', boardRendered: null, boardLatest: null, performance: { now: () => 0 },
+    setTimeout(fn) { return timers.push(fn); },
+    fetch(url) {
+      const keys = new URL(url, 'http://test').searchParams.getAll('name');
+      assert.ok(keys.length && keys.length <= 12);
+      assert.ok(!pending, 'only one stub batch in flight');
+      requests.push(keys);
+      return new Promise(resolve => { pending = { keys, resolve }; });
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-board-stub.js'), 'utf8'), ctx);
+  function settle() {
+    drain();
+    let turns = 0;
+    while (timers.length) {
+      assert.ok(++turns <= topics.length, 'idle work converges between responses');
+      timers.shift()();
+      drain();
+    }
+  }
+  async function respond() {
+    assert.ok(pending, 'expected a pending stub request');
+    const load = ctx.stubState.load;
+    const batch = pending;
+    pending = null;
+    const rows = batch.keys.map(name => ({ name, hash: 'v1', html: makeTopic(name).outerHTML }));
+    batch.resolve({ ok: true, json: async () => ({ topics: rows }) });
+    await load;
+    settle();
+  }
+  function checkDemand(phase) {
+    const st = ctx.stubState;
+    // A key can be wanted, fetching and queued at different stages of one load.
+    const keys = new Set([...(pending?.keys || []), ...st.want, ...st.queued.keys(), ...st.mount.map(ctx.topicKey)]);
+    assert.ok(keys.size <= 20, `${phase}: ${keys.size} automatic keys pending (${st.want.size} in want), limit 20`);
+  }
+  function hydrated() {
+    return topics.filter(n => n.querySelector('.tdoc')).map(ctx.topicKey);
+  }
+  async function finish() {
+    while (pending) {
+      assert.ok(requests.length <= topics.length, 'loading converges');
+      checkDemand('before batch ' + requests.length);
+      await respond();
+    }
+    assert.deepEqual(hydrated(), topics.map(ctx.topicKey), 'all visible bodies restored');
+    assert.ok(topics.every(n => !n.hasAttribute('data-wb-virtual') && !n.hasAttribute('data-wb-stub')));
+    assert.equal(ledger.snapshot().connectedNodes.total, ledger.countDomNodes(topics));
+  }
+  ctx.anchorSized.bounded = false;
+  assert.equal(ctx.BoardViewport.bounded(), false);
+  virtual.reconcile({ full: true, cold: true, nearSet: new Set() });
+  ctx.boardStubSchedule(0);
+  settle();
+  assert.ok(topics.every(n => n.hasAttribute('data-state-filtered')));
+  assert.ok(ctx.boardStubs().length > 3 * 12);
+  assert.deepEqual(hydrated(), []);
+  assert.equal(requests.length, 0, 'idle loading skips the saved filter');
+  select('all');
+  virtual.reconcile({ full: true });
+  settle();
+  assert.ok(pending, 'unfilter starts loading evicted bodies');
+  assert.ok(topics.every(n => !n.hasAttribute('data-state-filtered')));
+  return { ctx, ledger, virtual, calls, select, settle, respond, requests, checkDemand, hydrated, finish };
+}
+
+test('flow unfilter bounds automatic demand across repeated reconciles and stub batches', async () => {
+  const { virtual, settle, checkDemand, finish } = flowBoard();
+  checkDemand('unfilter');
+  for (const full of [true, false, true]) {
+    virtual.reconcile({ full });
+    settle();
+    checkDemand('repeat reconcile before response');
+  }
+  await finish();
+});
+
+test('flow unfilter pauses outstanding background work, honors explicit loads and resumes on recovery', async () => {
+  const { ctx, ledger, virtual, calls, settle, respond, requests, hydrated, finish } = flowBoard();
+  const ceiling = ledger.limits().connectedNodes;
+  const before = hydrated();
+  ledger.configure({ connectedNodes: ledger.snapshot().connectedNodes.total - 1 });
+  assert.equal(ledger.canAutoExpand('board'), false);
+  await respond();
+  assert.deepEqual(hydrated(), before, 'pending response cannot mount past the ceiling');
+  assert.equal(requests.length, 1, 'automatic fetching stops while paused');
+
+  // Exercise navigation and the manual Load topic action on distinct stubs.
+  const [jump, manual] = ctx.boardStubs().filter(n => !requests[0].includes(ctx.topicKey(n))).slice(-2);
+  virtual.hydrateForTarget(jump.id);
+  settle();
+  assert.deepEqual(requests.at(-1), [ctx.topicKey(jump)]);
+  await respond();
+  const button = manual.querySelector('.wb-residency-load');
+  assert.ok(button, 'paused topic exposes a manual load');
+  button.click();
+  settle();
+  assert.deepEqual(requests.at(-1), [ctx.topicKey(manual)]);
+  await respond();
+  assert.equal(requests.length, 3);
+  assert.equal(ledger.canAutoExpand('board'), false);
+  assert.deepEqual(new Set(hydrated()), new Set([...before, ctx.topicKey(jump), ctx.topicKey(manual)]));
+  for (const topic of [jump, manual]) {
+    assert.ok(calls.mountedFrames.some(m => m.topic === ctx.topicKey(topic) && m.immediate));
+  }
+
+  ledger.configure({ connectedNodes: ceiling });
+  settle();
+  await finish();
+});
+
+test('flow refilter while a response is pending prevents hidden mounts and follow-up fetches', async () => {
+  const { ctx, virtual, calls, select, settle, respond, requests, hydrated, finish } = flowBoard();
+  const mounts = calls.mountedFrames.length;
+  select('cards');
+  virtual.reconcile({ full: true });
+  settle();
+  assert.equal(ctx.anchorCards(true).length, 0);
+  await respond();
+  assert.equal(calls.mountedFrames.length, mounts, 'no hidden mounts');
+  assert.ok(!hydrated().some(key => requests[0].includes(key)), 'hidden response stays collapsed');
+  assert.equal(requests.length, 1, 'no new request while filtered');
+  select('all');
+  virtual.reconcile({ full: true });
+  settle();
+  await finish();
+});
+
 for (const crossing of [false, true]) {
   test('49 nested controls in 500 stub heads settle in bounded slices ' + (crossing ? 'across the ceiling' : 'below the ceiling'), () => {
     const topics = Array.from({ length: 500 }, (_, i) => retainedTopic('stub' + i, true));
