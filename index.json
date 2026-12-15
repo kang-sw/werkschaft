@@ -556,6 +556,9 @@
     "261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity": {
       "registered_at": "2026-12-15T02:05:40Z"
     },
+    "261215-bug-sweep19-claude-mcp-recovery-and-worktree-close-hardening": {
+      "registered_at": "2026-12-15T02:47:04Z"
+    },
     "261215-bug-worker-hosted-prompt-mailbox-codemode-hint": {
       "registered_at": "2026-12-14T21:53:14Z",
       "lease": {
