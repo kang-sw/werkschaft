@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1451,7 +1452,8 @@ postCompact:
 		if c.r.durableProcess(c.rec.Backend) {
 			return c.compactDurableContinue()
 		}
-		note := c.compactionContinuationNote()
+		mail := slices.Clone(c.record().Mail)
+		note := c.compactionContinuationNote(mail)
 		text := strings.TrimSpace(note) + "\n\nContinue the work that was pending."
 		if !c.rec.Lead {
 			text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
@@ -1470,8 +1472,8 @@ postCompact:
 			c.setStatus(func() { c.lastErr = err.Error() })
 			return false
 		}
-		c.submittedRemoteMail(c.rec.Mail...)
-		c.update(func(rec *Record) { rec.Mail = nil })
+		c.submittedRemoteMail(mail...)
+		c.update(func(rec *Record) { consumeCompactionMail(rec, mail) })
 		c.clearPendingNote()
 		// Post-compaction continuations open normal steerable turns for both leads and workers.
 		c.compactInternalTurn, c.compactResumeInternal = false, false
@@ -2272,9 +2274,9 @@ func (c *conv) queueRestore(cause RestoreCause) {
 
 // Continuations deliver all held mail, rather than the bounded evidence preview.
 // Callers consume Mail only after send acceptance or durable input commit.
-func (c *conv) compactionContinuationNote() string {
+func (c *conv) compactionContinuationNote(mails []string) string {
 	note := c.renderPendingNote(c.compactNote)
-	if mails := c.record().Mail; len(mails) > 0 {
+	if len(mails) > 0 {
 		held := "<held-mail>\n" + wscompact.EscapeFramingCloseTags(strings.Join(c.mailLegend(mails, nil), "\n\n")) + "\n</held-mail>"
 		note = insertBeforeRestoreClose(note, held)
 	}

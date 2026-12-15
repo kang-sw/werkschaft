@@ -62,6 +62,15 @@ type durableTurnProcess interface {
 // under admitInput, which orders the commit and submit against release.
 func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, startedAt int64, mail, reports, settleHeld, interactive bool) (bool, error) {
 	_ = settleHeld
+	var mails []string
+	if mail {
+		mails = slices.Clone(c.record().Mail)
+	}
+	return c.admitDurableTurnWithMail(text, rest, mark, startedAt, mails, reports, interactive)
+}
+
+// admitDurableTurnWithMail journals exactly the mail rendered in this input.
+func (c *conv) admitDurableTurnWithMail(text string, rest []QueuedInput, mark uint64, startedAt int64, mails []string, reports, interactive bool) (bool, error) {
 	release, err := c.r.admitDurableTransition()
 	if err != nil {
 		return false, err
@@ -70,9 +79,7 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 	input := &durableTurnInput{ID: newReportID(), Text: text, Operator: interactive}
 	if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
 		var texts []string
-		if mail {
-			texts = append(texts, c.rec.Mail...)
-		}
+		texts = append(texts, mails...)
 		if reports {
 			texts = append(texts, c.rec.Reports...)
 		}
@@ -85,9 +92,7 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 		rec.Queued = rest
 		rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 		c.setPromptBoundary(rec, startedAt, true)
-		if mail {
-			rec.Mail = nil
-		}
+		consumeCompactionMail(rec, mails)
 		if reports {
 			rec.Reports = nil
 		}
@@ -118,7 +123,8 @@ func (c *conv) compactDurableContinue() bool {
 		c.durableTurnError("acknowledge queued input", err)
 		return c.retryDurableCutContinuation()
 	}
-	text := strings.TrimSpace(c.compactionContinuationNote()) + "\n\nContinue the work that was pending."
+	mail := slices.Clone(c.record().Mail)
+	text := strings.TrimSpace(c.compactionContinuationNote(mail)) + "\n\nContinue the work that was pending."
 	if !c.rec.Lead {
 		text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
 	}
@@ -135,7 +141,7 @@ func (c *conv) compactDurableContinue() bool {
 	}()
 	err := c.sendStandalonePrompt(true, func() error {
 		var err error
-		committed, err = c.admitDurableTurn(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), len(c.rec.Mail) > 0, false, false, false)
+		committed, err = c.admitDurableTurnWithMail(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), mail, false, false)
 		return err
 	})
 	if checkout, ok := releasedInput(err); ok {
