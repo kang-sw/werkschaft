@@ -483,7 +483,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T19:18:58Z"
+        "touched_at": "2026-12-15T19:19:35Z",
+        "impl": {
+          "branch": "impl/develop/shore-exert-sash"
+        }
       }
     },
     "261215-bug-whiteboard-morphboard-selection-loss-and-hold-flag": {
