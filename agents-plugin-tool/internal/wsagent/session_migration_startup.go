@@ -16,6 +16,16 @@ const migrationStartupTimeout = 30 * time.Second
 // reconcileSessionMigrationsAtStart runs before any record is admitted.
 // Retry rows outlive session purge, so even an empty snapshot needs recovery.
 func (r *Runner) reconcileSessionMigrationsAtStart(all []Record) []Record {
+	// Clone completion is independent of Move tombstones. Remove every
+	// incomplete destination before indexing, including closed records
+	// that could otherwise be reopened and rows with a consumed notice.
+	all = slices.DeleteFunc(all, func(rec Record) bool {
+		if !rec.CloneIncomplete {
+			return false
+		}
+		r.discardIncompleteClone(rec)
+		return true
+	})
 	index := make(map[string]*Record, len(all))
 	for i := range all {
 		index[all[i].ReplyID] = &all[i]
@@ -134,6 +144,27 @@ func (r *Runner) reconcileSessionMigrationsAtStart(all []Record) []Record {
 		r.deferMigrationRecovery(id)
 	}
 	return slices.DeleteFunc(all, func(rec Record) bool { return unknown[rec.ReplyID] })
+}
+
+// Keep the marker for another startup if external cleanup fails. Never
+// admit the partial clone while cleanup or record deletion is outstanding.
+func (r *Runner) discardIncompleteClone(rec Record) {
+	id := rec.ReplyID
+	r.fenceMigrationDestination(id)
+	defer r.finishMigrationRouting("", id, false)
+	err := errSessionMigrationDisabled
+	if stores := r.opts.SessionMigration; stores != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
+		err = stores.DiscardDestination(ctx, MigrationSessionRef{ReplyID: id, WSKey: rec.WSKey, Root: rec.Root})
+		cancel()
+	}
+	if err == nil {
+		err = r.discardMigratedLead(id)
+	}
+	if err != nil {
+		r.deferMigrationRecovery(id)
+		fmt.Fprintf(r.opts.Log, "agent %s: startup: discard incomplete clone: %v\n", id, err)
+	}
 }
 
 // prepareLegacyMove promotes old interrupted retirements to a durable

@@ -108,7 +108,8 @@ func durableHistoryProjection(rec Record) Record {
 		SessionID: rec.SessionID, Model: rec.Model, Effort: rec.Effort,
 		CreatedAt: rec.CreatedAt, CreatedUnixNano: rec.CreatedUnixNano, ClosedAt: rec.ClosedAt, NativeDiscardedAt: rec.NativeDiscardedAt,
 		WSKey: rec.WSKey, Lead: rec.Lead, Listed: rec.Listed,
-		CompanionRole: rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
+		CloneIncomplete: rec.CloneIncomplete,
+		CompanionRole:   rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
 		Parent: rec.Parent, Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), SpawnerBackend: rec.SpawnerBackend,
 		LastTurn: rec.LastTurn, LastReportedTurn: rec.LastReportedTurn, ActiveMs: rec.ActiveMs,
 	}

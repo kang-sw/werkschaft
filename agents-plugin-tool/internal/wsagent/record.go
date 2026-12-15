@@ -351,6 +351,9 @@ type Record struct {
 	// Additive top-level members: an older writer keeps them as unknown (T0).
 	RetiredNonRecoverable bool   `json:"retired_non_recoverable,omitempty"`
 	RedirectTo            string `json:"redirect_to,omitempty"`
+	// CloneIncomplete is set until every external store has been copied.
+	// Older writers preserve the optional top-level marker as unknown (T0).
+	CloneIncomplete bool `json:"clone_incomplete,omitempty"`
 	// MigrationNotice is the one-time clone/move identity notice a migrated
 	// destination lead renders in its next <ws-ambient> block; it is cleared
 	// once a turn carrying it is accepted (compactionAmbientSettled(true)),

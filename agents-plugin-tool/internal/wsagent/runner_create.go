@@ -618,6 +618,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		notice := seed.notice
 		notice.TargetRoot = rec.Root
 		rec.MigrationNotice = &notice
+		rec.CloneIncomplete = seed.holdDuringMigration && notice.Mode == string(wsdashboard.MigrationClone)
 	}
 	if err := r.persistAgentRecord(dir, rec); err != nil {
 		if assignedLabel != "" && !imported && !migrated {

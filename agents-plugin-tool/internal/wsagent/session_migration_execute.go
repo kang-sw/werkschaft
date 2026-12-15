@@ -218,6 +218,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
 			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
 		}
+		if err := r.commitCloneDestination(dstConv, dstRef); err != nil {
+			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		}
 		committed = true
 		dstConv.releaseMigrationHold()
 		return wsdashboard.SessionMigrationResult{
@@ -253,6 +256,11 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		refusal := r.revalidateMoveInActor(srcConv, turnSnap)
 		if refusal != nil {
 			stepErr = refusal
+			return
+		}
+
+		if err := r.checkMigrationDestination(dstConv, dstRef); err != nil {
+			stepErr = err
 			return
 		}
 
@@ -312,6 +320,11 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			return
 		}
 		mailTransferred = true
+		if err := r.checkMigrationDestination(dstConv, dstRef); err != nil {
+			stepErr = err
+			rollbackOnActor()
+			return
+		}
 		if err := srcConv.update(func(rec *Record) {
 			rec.Mail = nil
 			rec.RetiredNonRecoverable = true
@@ -415,6 +428,51 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		Root:          dstRec.Root,
 		SourceRetired: true,
 	}, nil
+}
+
+// The provisional fence excludes lifecycle changes while the source actor
+// commits. Verify the exact published owner again after off-actor work,
+// without holding the runner lock over a conversation lock or store I/O.
+func (r *Runner) checkMigrationDestination(c *conv, dst MigrationSessionRef) error {
+	id := dst.ReplyID
+	r.mu.Lock()
+	_, reserved := r.migrating[id]
+	live := reserved && !r.closing && r.convs[id] == c && r.expiring[id] == nil
+	r.mu.Unlock()
+	c.mu.Lock()
+	owner, _ := r.liveOwners.Load(id)
+	live = live && owner == c && c.migrationHold.Load() && !c.closed && !c.parkedOut && !c.isForeign() &&
+		c.rec.ReplyID == id && c.rec.WSKey == dst.WSKey && c.rec.Root == dst.Root &&
+		c.rec.Lead && c.rec.ClosedAt == "" && !c.rec.handedOff() && !c.rec.RetiredNonRecoverable
+	c.mu.Unlock()
+	if !live || r.stopping.Load() || !r.provisionalMigrationDestination(id) || r.migrationRecoveryPending(id) {
+		return &wsdashboard.SessionMigrationRefusal{Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}}}
+	}
+	return nil
+}
+
+// Publish completion only after the write succeeds. In particular, a failed
+// write must leave the marker set for subsequent close or shutdown writes.
+func (r *Runner) commitCloneDestination(c *conv, dst MigrationSessionRef) error {
+	var err error
+	if !c.do(func() {
+		c.wmu.Lock()
+		defer c.wmu.Unlock()
+		if err = r.checkMigrationDestination(c, dst); err != nil {
+			return
+		}
+		next := c.record()
+		next.CloneIncomplete = false
+		if err = c.writeRecord(next); err != nil {
+			return
+		}
+		c.mu.Lock()
+		c.rec.CloneIncomplete = false
+		c.mu.Unlock()
+	}) {
+		return errClosed
+	}
+	return err
 }
 
 // moveLeaseRefusal re-queries pooled worktree leases held by the Move source
