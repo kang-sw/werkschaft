@@ -2,8 +2,7 @@ package mcp
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	"errors"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -21,9 +20,6 @@ func (r *SessionRecordCaches) PruneSessions(ctx context.Context, now time.Time, 
 		ctx = context.Background()
 	}
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		r.mu.Lock()
 		if r.sessionClosed {
 			r.mu.Unlock()
@@ -45,12 +41,21 @@ func (r *SessionRecordCaches) PruneSessions(ctx context.Context, now time.Time, 
 		}
 		r.activeDBOps.Add(1)
 		r.mu.Unlock()
-		defer r.activeDBOps.Done()
+		defer func() {
+			if ctx.Err() != nil {
+				db.gcProjects.reset()
+				db.gcHistory.reset()
+			}
+			r.activeDBOps.Done()
+		}()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		deleted, err := db.pruneSessionRows(ctx, r, now, retention, check)
 		if err != nil {
 			return err
 		}
-		return db.gcSideData(ctx, deleted, now.Add(-retention), check, stores)
+		return db.gcSideData(ctx, deleted, now, now.Add(-retention), check, stores)
 	}
 }
 
@@ -71,7 +76,7 @@ func (db *sessionDB) gcSideAbsent(ctx context.Context, key string) bool {
 	return err == nil && !present
 }
 
-func (db *sessionDB) gcSideData(ctx context.Context, deleted []string, cutoff time.Time, check wsdashboard.SessionGCCheck, stores *wsdostate.DoStateStores) error {
+func (db *sessionDB) gcSideData(ctx context.Context, deleted []string, now, cutoff time.Time, check wsdashboard.SessionGCCheck, stores *wsdostate.DoStateStores) error {
 	// Decisions are shared across projects and mailbox history for this pass.
 	// Each external call is bounded; never repeat an external scan per key.
 	decisions := make(map[string]bool)
@@ -113,97 +118,29 @@ func (db *sessionDB) gcSideData(ctx context.Context, deleted []string, cutoff ti
 		}
 		return flush()
 	}
-	live := func(key string) bool { return !decisions[key] || !db.gcSideAbsent(ctx, key) }
-	root := db.dirs.cacheRoot()
-	// Never traverse a symlink in place of a side-store root.
-	readDir := func(path string) []os.DirEntry {
-		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() {
-			return nil
-		}
-		entries, _ := os.ReadDir(path)
-		return entries
+
+	explicit := make(map[string]bool, len(deleted))
+	for _, key := range deleted {
+		explicit[key] = true
 	}
-	entries := readDir(filepath.Join(root, "proj"))
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !entry.IsDir() {
-			continue
-		}
-		dir := filepath.Join(root, "proj", entry.Name())
-		info, err := os.Lstat(filepath.Join(dir, wsdostate.DBName))
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		var store *wsdostate.Store
-		if stores != nil {
-			store = stores.Existing(dir)
-		}
-		owned := store == nil
-		if owned {
-			store, err = wsdostate.Open(dir, wsdostate.Options{})
-			if err != nil {
-				continue
-			}
-		}
-		// A discovery-only pass closes its SQL rows before invoking this callback.
-		keys := append([]string(nil), deleted...)
-		_, err = store.PruneSessions(ctx, nil, cutoff, func(key string) bool { keys = append(keys, key); return true })
-		if err == nil {
-			err = approve(keys)
-		}
-		if err == nil {
-			// Revalidate after external approval, before entering the side-store
-			// API. Its callback holds a store lock and must only consult memory.
-			absent := make(map[string]bool, len(keys))
-			for _, key := range keys {
-				if _, seen := absent[key]; !seen {
-					absent[key] = !live(key)
-				}
-			}
-			var explicit []string
-			for _, key := range deleted {
-				if absent[key] {
-					explicit = append(explicit, key)
-				}
-			}
-			_, err = store.PruneSessions(ctx, explicit, cutoff, func(key string) bool { return !absent[key] })
-		}
-		if owned {
-			_ = store.Close()
-		}
-		if err != nil {
-			return err
-		}
+	if stores == nil {
+		stores = wsdostate.NewDoStateStores(wsdostate.Options{})
+		defer stores.Close()
 	}
-	entries = readDir(filepath.Join(root, wsmailbox.HistoryDirName))
-	var keys []string
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !entry.IsDir() || !sessionKeyFilenamePattern.MatchString(entry.Name()) {
-			continue
-		}
-		info, err := entry.Info()
-		if err == nil && info.ModTime().Before(cutoff) {
-			keys = append(keys, entry.Name())
-		}
-	}
-	if err := approve(keys); err != nil {
+	recheck := func(key string) bool { return decisions[key] && db.gcSideAbsent(ctx, key) }
+	// Each tree owns its cursor; failure in one must not discard the other's
+	// position. Cancellation is the exception: shutdown releases both handles.
+	projectErr := db.gcLocalSide(ctx, now, cutoff, explicit, stores, approve, recheck)
+	if err := ctx.Err(); err != nil {
+		db.gcProjects.reset()
+		db.gcHistory.reset()
 		return err
 	}
-	for _, key := range keys {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		path := filepath.Join(root, wsmailbox.HistoryDirName, key)
-		info, err := os.Lstat(path)
-		if err == nil && info.IsDir() && info.ModTime().Before(cutoff) && !live(key) {
-			_ = os.RemoveAll(path)
-		}
+	historyErr := db.gcHistorySide(ctx, now, cutoff, len(deleted) != 0, approve, recheck)
+	if err := ctx.Err(); err != nil {
+		db.gcProjects.reset()
+		db.gcHistory.reset()
+		return err
 	}
-	return ctx.Err()
+	return errors.Join(projectErr, historyErr)
 }
