@@ -99,6 +99,7 @@ function harness(opts = {}) {
   class MO {
     constructor(fn) { this.fn = fn; this.targets = []; mutations.push(this); }
     observe(n, o) { this.targets.push([n, o]); }
+    disconnect() { this.targets.length = 0; }
     fire(...targets) { this.fn(targets.map(target => ({ type: 'attributes', target }))); }
   }
   const ctx = {
@@ -130,14 +131,15 @@ function harness(opts = {}) {
 }
 const frozenAttr = x => x.pane.hasAttribute('data-wb-frozen');
 
-test('one shared observer and attribute-only mutation observer watch every gallery pane', () => {
+test('one shared intersection observer and scoped mutation observer watch every gallery pane', () => {
   const h = harness();
   assert.equal(h.io && h.io.options.rootMargin, '200px 0px');
   assert.deepEqual([...h.io.nodes], [h.a.pane, h.b.pane, h.c3.pane, h.cv.pane]);
   assert.deepEqual(h.mo.targets.map(([n]) => n.getAttribute('id')), ['bgal', 'conv-pages']);
   h.mo.targets.forEach(([, o]) => {
-    assert.equal(o.attributes, true); assert.equal(o.childList, undefined);
-    assert.deepEqual([...o.attributeFilter], ['data-active', 'data-cv-off', 'hidden', 'data-max', 'data-has-panel-max']);
+    assert.equal(o.attributes, true); assert.equal(o.childList, true); assert.equal(o.subtree, true);
+    assert.deepEqual([...o.attributeFilter], ['data-active', 'data-cv-off', 'hidden', 'data-max', 'data-has-panel-max',
+      'data-open-asks', 'data-overview-live', 'data-treply-open', 'data-no', 'aria-expanded', 'aria-pressed', 'open']);
   });
   assert.deepEqual({ ...h.api.stats() }, { observed: 4, frozen: 2, deferred: 0, flushed: 0, discovers: 1, passes: 1 });
 });
