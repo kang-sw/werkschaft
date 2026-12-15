@@ -651,6 +651,9 @@
         }
       }
     },
+    "261215-bug-sweep20-slot-preflight-chart-selector-and-state-path": {
+      "registered_at": "2026-12-15T08:41:55Z"
+    },
     "261215-bug-ticket-reviewer-design-child-wait-and-handler-supersede": {
       "registered_at": "2026-12-15T03:05:51Z"
     },
