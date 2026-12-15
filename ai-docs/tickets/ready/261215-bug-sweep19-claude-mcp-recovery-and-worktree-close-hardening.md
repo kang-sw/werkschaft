@@ -5,6 +5,10 @@ related:
   261215-fix-parked-child-maybepark-worktree-release-race: source ticket for S19-I2 and S19-I3 (92f44ec98edf)
   261215-refactor-browser-playwright-helper-and-fail-loud: source ticket for S19-I4 and S19-I5 (d6af11105d4a)
   261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity: owns S19-C1 (S18-01 TestBoardJSONGoldenParity stale golden)
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 17a4f81d8bb444c9
+sage-review-completeness-reviewed: 17a4f81d8bb444c9
 ---
 
 # Sweep 19: Claude MCP Recovery, Worktree-Delete Closure, Compaction Test, and Local Verification Hardening
@@ -14,7 +18,7 @@ related:
 Immediate Review Sweep 19 (`1c9bb73a624dac202fc4fedf1183ca5a08d0f35c..92f44ec98edf36720aa5acb81852c068ed02f7a6`, artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/c14a1770-01-findings.md`) returned `outcome: fix` with one Critical suite failure and five Important findings:
 
 1. **`S19-C1` (Critical — reproducible suite failure, owned by Sweep 18 T1):** `TestBoardJSONGoldenParity` failed twice with the same stale golden drift already scoped as `S18-01` in `261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity` (must not be duplicated here; Sweep 19 full-suite re-review runs once `S18-01` lands on `develop`).
-2. **`S19-I1` (Important — Correctness):** In `agents-plugin-tool/internal/wsagent/claude_events.go:431-444,469-472` and `runner_recovery.go:118-123,147-155,273-300,328-338`, when `ws` connects with an explicitly empty `tools` array (`mcpInitToolsMissing = true`) and marks `ws` broken after reconnect, a background task can defer restart through a second turn on the same holder (`lead_recovery_test.go:121-139`). A subsequent connected `init` omitting `tools` forwards connected to `mcpReported` -> `mcpConnected`, clearing `ws` from `mcpBroken` even though `mcpInitToolsMissing` remains `true`, losing the required idle restart when tasks drain.
+2. **`S19-I1` (Important — Correctness):** In `agents-plugin-tool/internal/wsagent/claude_events.go:431-444,469-472` and `runner_recovery.go:118-123,147-155,273-300,328-338`, when `ws` connects with an explicitly empty `tools` array (`mcpInitToolsMissing["ws"] = true` via `runner_conv.go:538` and `runner_events.go:483`) and marks `ws` broken after reconnect, a background task can defer restart through a second turn on the same holder (`lead_recovery_test.go:121-139`). A subsequent connected `init` omitting `tools` forwards connected to `mcpReported` -> `mcpConnected`, clearing `ws` from `mcpBroken` even though `mcpInitToolsMissing["ws"]` remains `true`, losing the required idle restart when tasks drain.
 3. **`S19-I2` (Important — Performance / Lifecycle):** In `agents-plugin-tool/internal/wsagent/runner_park.go:394,413` and `worktree_delete.go:192-219,240-257`, worktree removal marks every candidate released before admitting close requests. A 5-second timeout admitting the first close leaves it and all subsequent siblings without close requests, while the new unconditional release checks prevent otherwise quiet survivors from parking after recovery—stranding their loop, watch, and 30-second heartbeat (~2,880 wakes/day each) until another close or default 15-day expiry (`agent_tools.go:40`, `agent_delivery.go:188-208`, `runner_conv.go:991-1000`).
 4. **`S19-I3` (Important — Test Coverage):** In `agents-plugin-tool/internal/wsagent/sibling_park_race_test.go:41-50` and `compaction.go:420-479`, the new compaction parking-retry regression test uses the same child as both caller and target, so reparking at `compactUnpark` triggers the caller retry (`lines 462-466`) and masks removal of the separate target retry (`lines 467-471`).
 5. **`S19-I4` (Important — Fit / Landing Lens):** In `ai-docs/manuals/ws-mcp.md:3271,3314` and `agents-plugin-tool/scripts/ci-test-shard.sh:39-44,983-984`, the fail-loud Playwright change (`d6af11105d4a`) causes bare local `lite all` (with `CI` unset) to fail at `internal/wsdashboard/convo_width_browser_test.go:15` -> `internal/wstestutil/playwright.go:33` on Node-only hosts where Playwright is absent; local Level 1 verification docs do not yet document `WS_ALLOW_PLAYWRIGHT_SKIP=1` or `NODE_PATH` discovery.
@@ -26,8 +30,10 @@ This ticket resolves `S19-I1` through `S19-I4` via a single `ticket-worker-eleva
 
 - **Compatibility Tier — T0 transparent:** Changes are confined to internal `wsagent` MCP recovery and worktree-deletion close state machines, Go unit/race tests, and `ai-docs/manuals/ws-mcp.md` local verification instructions. Zero MCP wire, on-disk, or protocol schema changes.
 - **S19-C1 ownership boundary:** `TestBoardJSONGoldenParity` is already scoped under `261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity` (`S18-01`). Do not modify board JSON golden fixtures or `wswhiteboard`/`wsdashboard` golden producers in this ticket.
-- **S19-I1 settled contract (`261215-fix-claude-http-mcp-empty-tools-and-recovery`, `c14a1770-01-findings.md:17-23`):** Guard connected `ws` reports while `mcpInitToolsMissing` is `true` so an omitted-`tools` init cannot clear `mcpBroken` and cancel the deferred idle restart. Preserve normal server recovery when `mcpInitToolsMissing` is `false`, genuine tool-presence recovery ordering, and the live successful-call recovery path (`runner_events.go:451-476`).
-- **S19-I2 settled contract (`261215-fix-parked-child-maybepark-worktree-release-race`, `c14a1770-01-findings.md:25-32`):** Keep the checkout-release fence (`CheckoutReleased` / release guard against parking) and bounded close admission timeout, while arranging for outstanding closures after a close-admission timeout to finish when loops resume, with bounded retries and safe persistence-failure handling so quiet survivors never strand their loop/watch/30s heartbeat in memory.
+- **S19-I1 settled contract (`261215-fix-claude-http-mcp-empty-tools-and-recovery`, `c14a1770-01-findings.md:17-23`):** Guard connected `ws` reports while `mcpInitToolsMissing["ws"]` is `true` so an omitted-`tools` init cannot clear `mcpBroken` and cancel the deferred idle restart. Preserve normal server recovery when `mcpInitToolsMissing["ws"]` is `false`, genuine tool-presence recovery ordering, and the live successful-call recovery path (`runner_events.go:451-476`).
+- **S19-I2 settled contract (`261215-fix-parked-child-maybepark-worktree-release-race`, `c14a1770-01-findings.md:25-32`):** Keep the checkout-release and exec fences and the bounded synchronous close request. Finish outstanding closures as loops resume, including siblings skipped after a timeout. Release each loop, watch and heartbeat on closure.
+  - **(4500)=A — Owner-confirmed persistence exception.** Only a holderless session whose disk closure write still fails after bounded retries may remain temporarily resident. A timeout alone never qualifies. Keep both fences, surface the write failure and stop automatic retries. Allow cleanup through a later explicit close, recovery or shutdown/restart. This preserves persist-before-close (`dead_binding.go:84-85,107-115`) and T0 compatibility.
+  - Rejected: a new in-memory terminal state requiring reconciliation with an open disk record on later access or restart.
 - **S19-I3 settled contract (`c14a1770-01-findings.md:33-39`):** Test a distinct resident parent compacting a processless owned child that reparks once at `compactUnpark`, asserting the hook fires, second rehydration occurs, and the exact unsupported-harness result returns.
 - **S19-I4 settled contract (`c14a1770-01-findings.md:41-45`):** Update local Level 1 verification instructions in `ai-docs/manuals/ws-mcp.md` to show `WS_ALLOW_PLAYWRIGHT_SKIP=1` when Playwright is unavailable on Node-only hosts and explain `NODE_PATH` discovery even when `WS_PLAYWRIGHT_MODULE` is unset. Keep fail-loud default behavior unchanged.
 - **S19-I5 verified elevated-worker provenance record (`c14a1770-01-findings.md:47-51`, supplied by Home Sub `id:cardiacboundlessdiametergoldmine`; no history rewrite):**
@@ -53,18 +59,45 @@ This ticket resolves `S19-I1` through `S19-I4` via a single `ticket-worker-eleva
   - `agents-plugin-tool/internal/wstestutil/playwright_guard_test.go:77` (share test-source enumeration with `testwait_scan_test.go`)
   - `agents-plugin-tool/frontend/src/lock-pool.ts:75` (share queue-only predicate with `dashboard-locks-view.js`)
   - `agents-plugin-tool/internal/wsdashboard/lock_wake_route_test.go:227` (canceled wake with omitted outcome)
-  - `TestViewedPerformanceBrowser` pre-existing baseline budget exceedance (`261215-refactor-browser-playwright-helper-and-fail-loud.md:181`)
+  - `TestViewedPerformanceBrowser` pre-existing baseline budget exceedance (`261215-refactor-browser-playwright-helper-and-fail-loud`, line 181)
   - `S19-C1` (`TestBoardJSONGoldenParity`), owned by `261215-bug-sweep18-dashboard-compositing-motion-worker-and-golden-parity` (`S18-01`).
+
+## Prior Decisions
+
+- 261215-fix-claude-http-mcp-empty-tools-and-recovery (2026-12-15, commit): "Review repairs for 261215-fix-claude-http-mcp-empty-tools-and-recovery stay in the loop's transient state (T0). Keep the stale-route gate first." — bearing: constrains
+- 261215-fix-parked-child-maybepark-worktree-release-race (2026-12-15, commit): "Keep OwnsLive and isAwake on the combined mirror while exposing closed-only state for deletion without blocking on publication." — bearing: constrains
+- 261215-refactor-browser-playwright-helper-and-fail-loud (2026-12-15, commit): "Resolve custom overrides before WS_PLAYWRIGHT_MODULE and platform NODE_PATH. Explicit bad paths must always fail, even for Node-only CI." — bearing: constrains
+- f65275218d5a (2026-12-10, commit): "Independent re-review identified that connected transport in a replacement process cleared the ordinary recovery bound despite tools remaining evicted." — bearing: constrains
+- 23faded75f87 (2026-12-10, commit): "Owner (3282)=a directive after daemon restarts evicted mcp__ws__* tools on warm hosted Claude workers while lead-only recovery left workers broken." — bearing: constrains
+- 343e03236d45 (2026-12-09, commit): "Skip already closed incarnations because their loop may still be publishing registration; retain release and exec fences after successful removal, including closure timeout." — bearing: constrains
+- c4ed98e006 (2026-11-11, commit): "now such a server restarts it once, and only a repeat failure in the new process, with no connection in between, stops the automatic restarts for that server until it connects again." — bearing: constrains
+- 8b1a67b42655 (2026-11-11, commit): "A derived check replaces the sticky flag rather than clearing the flag in mcpConnected: one source of truth (the broken list plus the per-server seen/restarted sets) cannot drift." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/internal/wsagent/{claude_events.go,runner_recovery.go,worktree_delete.go,runner_park.go,lead_recovery_test.go,worker_mcp_recovery_test.go,worktree_delete_test.go,sibling_park_race_test.go}, ai-docs/manuals/ws-mcp.md |
+| scope.surface | internal | Unexported wsagent recovery, worktree-delete closure, and parking state transitions plus local verification docs; zero exported symbol, MCP wire, or on-disk schema changes |
+| scope.new_public_symbol | no | None; edits stay inside existing unexported wsagent recovery and closure methods, tests, and ws-mcp.md |
+| scope.new_type_contract | no | None; preserves existing Event, Options, CompactResult, and Runner method signatures |
+| scope.test_surface | existing | Extends existing wsagent test files including lead_recovery_test.go, worker_mcp_recovery_test.go, worktree_delete_test.go, and sibling_park_race_test.go |
+| complexity.reuse_points | confirmed | Reuses checkMCP, mcpChecked, mcpConnected, mcpRestartDue, restartIfDue, waitForWorktreeClose, retryUnpark, parkEligibleLocked, and compaction.go compactSession |
+| complexity.side_effect_risk | moderate | Modifies live Claude MCP recovery clearing, timed-out worktree-delete candidate closure retries, and sibling compaction tests without editing compaction.go or board goldens |
+| risk.correctness | moderate | Coordinates mcpInitToolsMissing guards with 2-strike and live-call recovery and preserves release and exec fences through timeout recovery and the narrow (4500)=A exception for exhausted closure writes |
+| risk.fit | moderate | Preserves T0 compatibility, S19-C1 ownership boundary, and ws-mcp.md fail-loud Playwright defaults while documenting WS_ALLOW_PLAYWRIGHT_SKIP=1 and NODE_PATH discovery |
+| risk.test | moderate | Requires deterministic -race tests using wstestutil waits for omitted-tools second init, live-call intervention, blocked worktree-delete sibling closure, bounded write retry exhaustion and later cleanup, and distinct parent-child compaction retry |
+| risk.security_or_contract | moderate | Preserves fatal checkClaudeInit authority gates, checkout-release parking fences, and default fail-loud Playwright checks |
 
 ## Phases
 
 ### Phase 1: Harden Claude MCP recovery, worktree-delete closure, compaction test, and local verification docs (`S19-I1..I5`)
 
-1. **Guard connected Claude `init` while `mcpInitToolsMissing` is true (`S19-I1`):**
-   - Sites: `agents-plugin-tool/internal/wsagent/claude_events.go:431-444,469-472`, `agents-plugin-tool/internal/wsagent/runner_recovery.go:118-123,147-155,273-300,328-338`, and Claude recovery tests (e.g. `lead_recovery_test.go` / `claude_mcp_recovery_test.go`).
-   - Prevent a connected `ws` report without positive tool-presence evidence from clearing `mcpBroken["ws"]` (or cancelling deferred idle restart) while `mcpInitToolsMissing` remains `true`.
+1. **Guard connected Claude `init` while `mcpInitToolsMissing["ws"]` is true (`S19-I1`):**
+   - Sites: `agents-plugin-tool/internal/wsagent/claude_events.go:431-444,469-472`, `agents-plugin-tool/internal/wsagent/runner_recovery.go:118-123,147-155,273-300,328-338`, and Claude recovery tests (e.g. `lead_recovery_test.go` / `worker_mcp_recovery_test.go`).
+   - Prevent a connected `ws` report without positive tool-presence evidence from removing `"ws"` from `mcpBroken` (`[]string` at `runner_conv.go:193`) or cancelling deferred idle restart while `mcpInitToolsMissing["ws"]` remains `true`.
    - Preserve:
-     - Ordinary server recovery when `mcpInitToolsMissing` is `false`.
+     - Ordinary server recovery when `mcpInitToolsMissing["ws"]` is `false`.
      - Genuine tool-presence recovery ordering (when a subsequent `init` reports non-empty `ws` tools).
      - Live successful-call recovery at `runner_events.go:451-476`.
    - Add deterministic tests covering: (a) empty-tools `init` + background task deferring restart across a second turn + second connected `init` omitting `tools` -> still triggers one bounded restart once tasks drain; (b) same sequence interrupted by a live successful `ws` tool call -> clears missing-tools state with no restart.
@@ -72,8 +105,10 @@ This ticket resolves `S19-I1` through `S19-I4` via a single `ticket-worker-eleva
 2. **Ensure timed-out worktree-delete closures complete on loop resume (`S19-I2`):**
    - Sites: `agents-plugin-tool/internal/wsagent/worktree_delete.go:192-219,240-257`, `agents-plugin-tool/internal/wsagent/runner_park.go:394,413`, and worktree-delete / sibling-park tests.
    - Keep the checkout-release fence preventing released children from parking and keep the bounded admission timeout on the synchronous deletion loop so callers still return boundedly.
-   - Ensure any candidate marked released whose initial close admission timed out (including subsequent siblings skipped after the first timeout) is driven to closure once its loop resumes / becomes responsive, with bounded retries and safe handling of persistence failures—leaving zero quiet survivors holding loops, watches, or 30s heartbeats in memory.
+   - Drive every outstanding released candidate to closure when its loop becomes responsive, including siblings skipped after a timeout. Keep retries bounded and release the loop, watch and 30s heartbeat on success.
+   - Apply (4500)=A only when a holderless session exhausts bounded disk write retries in the persist-before-close path (`dead_binding.go:107-115`). Keep the session open with its checkout-release and exec fences intact. Continue to refuse parking. Report the failed write, stop automatic retries and preserve later cleanup through explicit close, recovery or shutdown/restart. Continue closing unaffected siblings.
    - Add a deterministic test with a blocked first admission and a quiet sibling, unblock after timeout, and assert both loops close and release their resources without further user action (using `wstestutil` condition waits, no sleeps).
+   - Add a deterministic exhaustion test. Inject persistent closure-write failures for one holderless candidate, observe the retry limit and use a causal barrier to verify automatic retries stop. Assert that the error is surfaced, the session remains open with both fences intact, and a healthy sibling closes. Restore writes and verify a later explicit close persists closure and releases the remaining loop, watch and heartbeat.
 
 3. **Cover distinct resident parent + reparked owned child in compaction test (`S19-I3`):**
    - Sites: `agents-plugin-tool/internal/wsagent/sibling_park_race_test.go:41-50` and `compaction.go:420-479` (read-only verification of target retry at lines 467-471).
