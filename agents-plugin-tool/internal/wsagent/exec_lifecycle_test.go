@@ -249,6 +249,11 @@ func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
 	if _, err := h.runner.Send(worker.ID, "fail while job runs"); err != nil {
 		t.Fatal(err)
 	}
+	// Send enqueues input; wait for holder delivery before simulating its result.
+	wstestutil.Wait(t, "holder received second user input", func() (bool, string) {
+		inputs := h.userInputs(holder)
+		return len(inputs) == 2 && strings.Contains(inputs[1], "fail while job runs"), fmt.Sprintf("inputs=%q", inputs)
+	})
 	h.holders.out(holder, stateLine(HarnessRunning), `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"build failed"}`, stateLine(HarnessIdle))
 	wstestutil.Wait(t, "terminal failure mail while holding for live exec", func() (bool, string) {
 		mails := got.lead()
