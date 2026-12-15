@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createFakeWorkerHost, type FakeWorkerHost, type FakeWorkerHostOptions } from "../lib/offscreen-canvas-worker-testing.ts";
+import { createFakeWorkerHost, type FakeWorkerHost, type FakeWorkerHostOptions } from "../lib/offscreen-worker-testing.ts";
 import type { ConvMotionInbound, ConvMotionWorkerInbound } from "./protocol.ts";
 import { manualScheduler, outbox, recordingContext, type RecordingContext } from "./test-fakes.ts";
 import { createConvMotionPort, createWorkerConvMotionPort, shutdownConvMotionWorker, type ConvMotionPortHost } from "./worker-port.ts";

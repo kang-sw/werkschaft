@@ -28,12 +28,12 @@
 // The adapter learns about a replaced canvas element through
 // host.onCanvasReplaced (and the port's canvas getter).
 import {
-  canTransferToOffscreen, replaceWithFreshCanvas, startBlobWorker, transferCanvas,
-  type BlobWorkerHandle, type WorkerHost,
-} from "../lib/offscreen-canvas-worker.ts";
+  replaceWithFreshCanvas, startBlobWorker, supportsOffscreenTransfer, transferCanvas,
+  type BlobWorkerHandle, type OffscreenWorkerHost,
+} from "../lib/offscreen-worker.ts";
 import { createLocalConvMotionPort, type ConvMotionLocalCanvas, type ConvMotionLocalHost, type ConvMotionLocalPort, type ConvMotionLocalSnapshot } from "./local-port.ts";
 import type {
-  ConvMotionInbound, ConvMotionInboundType, ConvMotionLoopRate, ConvMotionOutbound, ConvMotionPort, ConvMotionSurface,
+  ConvMotionInbound, ConvMotionInboundType, ConvMotionLoopRate, ConvMotionOutbound, ConvMotionPort,
   ConvMotionWorkerInbound, ConvMotionWorkerOutbound,
 } from "./protocol.ts";
 
@@ -44,7 +44,7 @@ export type ConvMotionPortMode = "worker" | "local";
 
 export interface ConvMotionPortHost extends ConvMotionLocalHost {
   /** Globals that start the worker; defaults to win (normally window). */
-  workerHost?: WorkerHost | null;
+  workerHost?: OffscreenWorkerHost | null;
   /** Bundled worker-main.ts text (classic.ts supplies it); without it the port stays local. */
   workerSource?: string | null;
   /** The port swapped the canvas element for a fresh one (a transferred canvas was stranded). */
@@ -65,7 +65,8 @@ export interface ConvMotionHostPort extends ConvMotionPort {
 }
 
 interface Session {
-  handle: BlobWorkerHandle<ConvMotionWorkerInbound>;
+  host: OffscreenWorkerHost;
+  handle: BlobWorkerHandle;
   /** Generation of the most recent mount. */
   gen: number;
   /** The current generation's port: reply sink and runtime-failure hook. */
@@ -84,9 +85,9 @@ const REPLAY_ORDER: readonly ConvMotionInboundType[] = [
   "visibility", "reducedMotion", "enabled", "stale", "convo", "theme", "runner", "geometry", "size",
 ];
 
-function workerHostOf(h: ConvMotionPortHost): WorkerHost | null {
+function workerHostOf(h: ConvMotionPortHost): OffscreenWorkerHost | null {
   if (h.workerHost !== undefined) return h.workerHost || null;
-  return (h.win as unknown as WorkerHost | null | undefined) || null;
+  return (h.win as unknown as OffscreenWorkerHost | null | undefined) || null;
 }
 
 function workerSourceOf(h: ConvMotionPortHost): string {
@@ -121,56 +122,69 @@ function createLocalModePort(canvas: HTMLCanvasElement | null, h: ConvMotionPort
   };
 }
 
-function sessionFor(host: WorkerHost, source: string): Session | null {
+function endSession(session: Session, failed: boolean): void {
+  const { host, handle } = session;
+  if (sessions.get(host) !== session) return;
+  sessions.delete(host);
+  if (failed) brokenHosts.add(host);
+  const failover = session.onFail;
+  session.receiver = null;
+  session.onFail = null;
+  handle.worker.onmessage = null;
+  handle.worker.onerror = null;
+  try { handle.terminate(); } catch { /* The helper still revokes the URL. Allow local recovery. */ }
+  if (failed) failover?.();
+}
+
+function sessionFor(host: OffscreenWorkerHost, source: string): Session | null {
   const existing = sessions.get(host);
-  if (existing && !existing.handle.isDisposed()) return existing;
-  let session: Session | null = null;
-  const handle = startBlobWorker<ConvMotionWorkerInbound, ConvMotionWorkerOutbound>(host, source, {
-    name: CONV_MOTION_WORKER_NAME,
-    onMessage(data) {
-      const s = session;
-      if (!s || !data || typeof data !== "object" || data.gen !== s.gen || !s.receiver || !data.msg) return;
-      s.receiver(data.msg);
-    },
-    onError() {
-      const s = session;
-      brokenHosts.add(host);
-      if (!s) return;
-      if (sessions.get(host) === s) sessions.delete(host);
-      const fail = s.onFail;
-      s.receiver = null;
-      s.onFail = null;
-      if (fail) fail();
-    },
-  });
+  if (existing) return existing;
+  const handle = startBlobWorker(host, source, CONV_MOTION_WORKER_NAME);
   if (!handle) {
     brokenHosts.add(host);
     return null;
   }
-  session = { handle, gen: 0, receiver: null, onFail: null };
+  const session: Session = { host, handle, gen: 0, receiver: null, onFail: null };
+  handle.worker.onmessage = (event: MessageEvent<ConvMotionWorkerOutbound>) => {
+    const data = event.data;
+    if (!data || data.gen !== session.gen || !data.msg) return;
+    session.receiver?.(data.msg);
+  };
+  handle.worker.onerror = event => {
+    event.preventDefault();
+    endSession(session, true);
+  };
   sessions.set(host, session);
   return session;
+}
+
+function postToWorker(session: Session, data: ConvMotionWorkerInbound, transfer?: Transferable[]): void {
+  const { handle } = session;
+  if (handle.terminated) return;
+  try {
+    if (transfer) handle.worker.postMessage(data, transfer);
+    else handle.worker.postMessage(data);
+  } catch {
+    // A failed transfer post already stranded the DOM canvas.
+    endSession(session, true);
+  }
 }
 
 /**
  * Terminates the document's conversation-motion worker (document teardown).
  * A port still mounted on it goes inert. Returns whether a worker was running.
  */
-export function shutdownConvMotionWorker(host: WorkerHost | null | undefined): boolean {
-  if (!host) return false;
-  const session = sessions.get(host);
+export function shutdownConvMotionWorker(host: OffscreenWorkerHost | null | undefined): boolean {
+  const session = host && sessions.get(host);
   if (!session) return false;
-  sessions.delete(host);
-  session.receiver = null;
-  session.onFail = null;
-  const live = !session.handle.isDisposed();
-  session.handle.dispose();
-  return live;
+  endSession(session, false);
+  return true;
 }
 
 function canUseWorker(canvas: HTMLCanvasElement | null, h: ConvMotionPortHost): canvas is HTMLCanvasElement {
   const host = workerHostOf(h);
-  return !!canvas && !!workerSourceOf(h) && !!host && !brokenHosts.has(host) && canTransferToOffscreen(canvas, host);
+  return !!canvas && !!workerSourceOf(h) && !!host && !brokenHosts.has(host) &&
+    supportsOffscreenTransfer(host) && typeof canvas.transferControlToOffscreen === "function";
 }
 
 /**
@@ -203,7 +217,11 @@ export function createWorkerConvMotionPort(
   if (!started) return createLocalModePort(canvas, h, deliver);
   const session: Session = started;
   const offscreen = transferCanvas(canvas);
-  if (!offscreen) return createLocalModePort(canvas, h, deliver);
+  if (!offscreen) {
+    // The canvas may already have a context. Keep the host eligible for a later mount.
+    if (session.gen === 0) endSession(session, false);
+    return createLocalModePort(canvas, h, deliver);
+  }
   transferredCanvases.add(canvas);
 
   let current: HTMLCanvasElement = canvas;
@@ -269,10 +287,11 @@ export function createWorkerConvMotionPort(
     if (disposed || !msg) return;
     if (msg.type === "dispose") { dispose(); return; }
     if (local) { local.post(msg); return; }
+    if (session.handle.terminated) return;
     remember(msg);
     // The worker substitutes its transferred surface for the adapter's canvas.
     const out: ConvMotionInbound = msg.type === "canvas" ? { type: "canvas", canvas: null, width: msg.width, height: msg.height, dpr: msg.dpr } : msg;
-    session.handle.post({ gen, msg: out });
+    postToWorker(session, { gen, msg: out });
   }
 
   function dispose(): void {
@@ -284,7 +303,7 @@ export function createWorkerConvMotionPort(
       session.onFail = null;
     }
     // Tears down this generation's engine and loop; the worker stays alive.
-    session.handle.post({ gen, msg: { type: "dispose" } });
+    postToWorker(session, { gen, msg: { type: "dispose" } });
   }
 
   function inspect(): ConvMotionLocalSnapshot {
@@ -318,9 +337,9 @@ export function createWorkerConvMotionPort(
 
   session.receiver = receive;
   session.onFail = failover;
-  session.handle.post(
-    { gen, msg: { type: "canvas", canvas: offscreen as unknown as ConvMotionSurface, width: 0, height: 0, dpr: 1 } },
-    [offscreen as unknown as Transferable],
+  postToWorker(session,
+    { gen, msg: { type: "canvas", canvas: offscreen, width: 0, height: 0, dpr: 1 } },
+    [offscreen],
   );
 
   return {
