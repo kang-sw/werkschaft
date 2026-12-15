@@ -2,6 +2,10 @@
 title: "스윕 15 세션 레일 워크스페이스 간 이동·복제 내구성·락·호환성 하드닝"
 related:
   261211-feat-session-rail-cross-workspace-move: authority feature whose Sweep 15 findings (1C/17I) this ticket remediates
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 96ffcbfd32ffbb61
+sage-review-completeness-reviewed: 96ffcbfd32ffbb61
 ---
 
 # Sweep 15: Cross-Workspace Session Move/Clone Durability, Locking, and Test Hardening
@@ -27,6 +31,7 @@ This single `xlarge` hardening ticket remediates all 18 blocking findings in one
   - *Rejected:* (i) a new `ReplyStore` struct field (dropped by `v0.55.8` typed snapshot rotation at `internal/wsmailbox/ring.go:251-265,332-334`), (ii) a reserved `State.Named` key (triggers filesystem path/file-lock export semantics at `internal/wsmailbox/legacy.go:130-159,478-490` and `QueuePaths` discovery at `memstore.go:417-420`), or (iii) a SQLite-only receipt (not atomic with `Store.Update`).
 - **(4294)=ok (Owner confirmed via Office `(4144)=ok`, technical):** C03 durable interrupted-Move startup retry obligation storage uses an additive schema-1 SQLite table `session_migration_retry` in `wsmeta` (excluded from `keyedTables` and `DeleteSession`, matching `session_redirects` at `internal/wsmeta/store.go:813,837` and `internal/wsmeta/live.go:611`) retaining `(op_id, src_reply_id, dst_reply_id, claimed_mail_json, created_at)` until receipt-backed transfer completion without reopening the retired source.
   - *Rejected:* Storing retry state only in a top-level `Record` field (which session purge can remove before a later restart completes retry).
+- **(4297) (auto-confirmed, announced):** Enumerate `session_migration_retry` independently of decoded source records at startup. Under (4294) the obligation survives purge, while `wsmeta.Store.DeleteSession` removes the source records (`internal/wsmeta/live.go:611-615`) and the current reconciliation loop skips closed sources (`internal/wsagent/session_migration_startup.go:35-61`).
 - **(4295)=ok (Owner confirmed via Office `(4145)=ok`, technical):** C09 incomplete Clone persistence marker uses an additive top-level optional `Record` JSON field (`CloneIncomplete bool`, `omitempty`; preserved by `v0.55.8` `internal/wsagent/record.go:351,388` and `develop` `:367,:404`) persisted before destination publication and cleared only after all external copies (agenda, board, attachments) commit, with startup reconciliation (`internal/wsagent/session_migration_startup.go`) closing/discarding any Clone destination still marked incomplete before admission.
   - *Rejected:* Relying on one-time `MigrationNotice` (bypassed for Clone at `session_migration_startup.go:65-68`) or enforcing a T3 boundary to block older daemons from ignoring the marker.
 - **(4296)=ok (Owner confirmed via Office `(4146)=ok`, technical):** T02 cross-sweep mail delivery ordering contract is chronological FIFO across Move sweeps (`[first-sweep claimed -> first-sweep source/named queues -> second-sweep late source/named queues -> post-commit destination mail]`), enforced by fencing tentative routing through transfer, source shutdown, second sweep, and commit so sweep 2 appends after sweep 1 (and any pre-existing destination mail during recovery remains after transferred source mail).
@@ -34,15 +39,15 @@ This single `xlarge` hardening ticket remediates all 18 blocking findings in one
 
 ## Constraints
 
-- **Required manuals (read before editing matching paths per `AGENTS.md` `### Implementation Conventions`):**
-  - `ai-docs/manuals/shipped-surface-boundary.md`
-  - `ai-docs/manuals/ws-mcp.md`
-  - `ai-docs/manuals/release-compatibility.md`
-  - `ai-docs/manuals/performance.md`
-  - `ai-docs/manuals/testing.md` (`rule.unified-test-wait-criteria`: `wstestutil.Wait*`, no raw `time.Sleep`/`time.After`/positive `WaitFor`, OS/CI parity, Go `1.23.0` module compatibility — no Go 1.24+ APIs such as `t.Context()`)
-  - `ai-docs/manuals/dashboard-style.md` (`:176-189` destructive hold-confirm specification)
-  - `ai-docs/manuals/frontend-authoring.md`
-  - `ai-docs/manuals/live-ui-workflow.md`
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Read the applicable manuals before editing each path. Follow the unified test wait rules (`wstestutil.Wait*`, no raw `time.Sleep` / `time.After` / positive `WaitFor`), OS/CI parity, and Go 1.23.0 module compatibility (no Go 1.24+ APIs such as `t.Context()`). For the destructive hold, see `dashboard-style.md:176-189`.
 - **Performance & locking invariants:**
   - `SessionMeta(replyID)` (`agents-plugin-tool/internal/wsagent/runner_operations.go:568`) MUST stay strictly memory-only per `agents-plugin-tool/internal/wsdashboard/agent_sessions.go:243-246` (zero per-row cold SQLite reads across repeated passes exceeding cache capacity).
   - `wsmailbox.Store.Update` (`agents-plugin-tool/internal/wsmailbox/memstore.go:282-322`) MUST NOT perform cold SQLite / `wsmeta` lookups while holding the shared mailbox mutex.
@@ -50,6 +55,31 @@ This single `xlarge` hardening ticket remediates all 18 blocking findings in one
   - Keep `wsmeta` at `SchemaVersion = 1`; do not introduce any T3 boundary or unknown fields in `wsdashboard/registry.go`.
   - Do not add `exec.Command("node")` in untagged Go test files (`//go:build browser` required).
   - Out of scope: Sweep 15 deferred minor/baseline follow-ups (`M01..M11`, `B01`, `B02` in `bcf24630-01-findings.md`) and `dashboard-rail-interactions.js` file split (deferred to `post_v0558_backlog` per `(4287)=b`).
+
+## Prior Decisions
+
+- 261211-feat-session-rail-cross-workspace-move (2026-12-15, commit): "an explicitly wanted worktree missing from admitted targets stays unselected (no_target) instead of silently selecting the workspace default." — bearing: supports
+- 11207464f1e5 (2026-12-14, commit): "BlockMail treats Record.Mail as transferable and blocks Move only on untransferable in-flight state" — bearing: constrains
+- 261212-feat-session-index-hot-archive-buckets-and-lazy-load (2026-12-15, Resolution): "Phase 1 (archive storage) and Phase 2 (rail Load More + gradual retention expiry) landed on impl/develop/step-badly-envy." — bearing: constrains
+- 260913-feat-cross-session-mailbox-core (2026-09-13, Decisions): "The anchor is caller_session_key (not a host-process id) specifically so the contract is identical on Windows/macOS/Linux with zero OS-specific code." — bearing: constrains
+- 1f7fbca7aac0 (2026-12-15, commit): "Kept the existing session_archive_catalog_seq index alongside the additive session_archive_catalog_seq_key index so schema version 1 and existing schema checks remain patch-compatible" — bearing: supports
+- d310f8e7b83c (2026-12-15, commit): "Resolving before the tx (the old behavior) let a stale 'no redirect' enqueue into a retired, already-swept queue." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | `agents-plugin-tool/internal/{wsagent,wsmeta,wsmailbox,mcp,wsdashboard}/` and `agents-plugin-tool/frontend/src/lib/` named in Phase 1 Seams A-D |
+| scope.surface | cross-module | `wsagent`, `wsmeta.Store`, `wsmailbox.Store`, `mcp.SessionMigrationStores`, `wsdashboard.SessionMigrationBridge`, and frontend `WsHoldConfirm` / `rail-session-migrate` |
+| scope.new_public_symbol | yes | additive `Record.CloneIncomplete` (`internal/wsagent/record.go`), `wsmeta` `session_migration_retry` methods, `TransferMail` `opID` / `MailRedirect` state propagation |
+| scope.new_type_contract | yes | additive `session_migration_retry` SQLite table, `Record.CloneIncomplete` JSON field, `_ws_migration_receipt:<opID>` queue payload, `TransferMail` / `MailRedirect` contracts |
+| scope.test_surface | existing | `session_migration_{execute,readiness,seed}_test.go`, `session_redirect_rail_test.go`, `rail-session-migrate.test.ts`, plus JS handler tests in `T05` |
+| complexity.reuse_points | confirmed | `WsHoldConfirm.attach` (`hold-confirm.js:231`, `dashboard-settings-tiers-bundle-modal.js:1023`), `wsmeta` schema-1 table pattern (`store.go:816`), `wsmailbox.Store.Update` (`memstore.go:316`), `Runner.SessionMeta` (`runner_operations.go:567`), `wstestutil.Wait*` |
+| complexity.side_effect_risk | high | cross-store Move/Clone durability, permanent retirement tombstones, `wsmailbox.Store.Update` locking/fencing, startup retry/discard reconciliation, and T0 schema-1 compatibility |
+| risk.correctness | high | concurrent Move cancel vs `mailbox.send` (`C01`), crash recovery idempotency (`C02`/`C03`/`C09`), turn/compaction snapshot race (`C07`), and cross-sweep FIFO ordering (`T02`) |
+| risk.fit | moderate | `wsdashboard`-`wsagent` bridge boundary, `WsHoldConfirm` modal lifecycle (`F01`), and preserving existing rail DnD/menu behavior (`C10`/`T05`) |
+| risk.test | high | concurrency and crash-boundary `-race` coverage (`C01..C09`, `P01`, `P02`), Windows JSON path parity (`T01`), deadlock-safe hooks (`T04`), and real JS handler tests (`T05`) |
+| risk.security_or_contract | high | T0/T2 `v0.55.8` storage compatibility (`wsmeta` schema 1, `Record.unknown`, reserved `ReplyStore.Queues` key), fail-closed lease/redirect errors (`C06`/`C08`), and destructive Move confirmation guard (`F01`) |
 
 ## Phases
 
@@ -92,7 +122,8 @@ Remediate all 18 Sweep 15 findings across four cohesive verification seams, pres
 1. **`C03` (Important — failed startup transfer leaves retired source with no retry):**
    - Sites: `agents-plugin-tool/internal/wsagent/session_migration_startup.go:56,121-160`.
    - Persist a durable retry obligation (per settled `(4294)`) before or alongside Move retirement/recovery so that if an interrupted Move's startup mail transfer fails, the source stays retired (`ClosedAt` remains set) while subsequent restarts retry transfer using the durable obligation and C02 receipt until delivery succeeds.
-   - Verify one failed startup recovery followed by a healthy restart resulting in eventual single delivery without reopening the retired source.
+   - At startup, read pending operations independently of the decoded record list per (4297), including when the retired source is closed or has been purged.
+   - Test a failed startup transfer followed by a healthy restart twice, once with the closed source retained and once with the source purged between restarts. In each case assert exactly one delivery, no source revival, and cleanup of both the retry row and the C02 receipt in the order required by (4293).
 2. **`C04` (Important — provisional destination accepts close and input before commit):**
    - Sites: `agents-plugin-tool/internal/wsagent/session_migration_execute.go:159-220`, `agents-plugin-tool/internal/wsagent/runner_conversation.go:469-482`, `agents-plugin-tool/internal/wsagent/runner_operations.go:706-739`.
    - Keep the provisional destination private or fence lifecycle (`closeConversation`) and user/mail input admission until commit completes, and revalidate destination live identity under lock before committing Move or returning Clone (preventing permanent redirect to a closed destination or discarding admitted input on rollback).
