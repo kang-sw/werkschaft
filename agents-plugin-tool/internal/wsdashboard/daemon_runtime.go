@@ -408,6 +408,7 @@ func (d *Daemon) Close() {
 		if sh, ok := d.agents.(AgentShutdownHost); ok {
 			sh.BeginShutdown()
 		}
+		marksDrained := d.fsGitMarks.beginClose()
 		d.frontendErrors.close()
 		d.closeClaudeImport()
 		d.tierBadges.close()
@@ -467,6 +468,10 @@ func (d *Daemon) Close() {
 		}()
 		d.drainProxy()
 		<-shutdownDone
+		select {
+		case <-marksDrained:
+		case <-ctx.Done():
+		}
 		if d.planUsage != nil {
 			d.planUsage.waitClose(ctx)
 		}
