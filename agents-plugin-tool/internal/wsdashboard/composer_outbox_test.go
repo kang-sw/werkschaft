@@ -26,3 +26,22 @@ func TestComposerHeldActsTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestComposerHeldActsSteerCapability(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		f := startPageFixture(t, func(o *DaemonOptions) {
+			o.Agents = bootstrapMetaHost{AgentHost: stubAgentHost{}, meta: AgentSessionMeta{CanSteer: &allowed}, found: true}
+		})
+		code, page := get(t, f.base+"/s/livesession?frame=1")
+		if code != http.StatusOK {
+			t.Fatalf("page = %d", code)
+		}
+		m := regexp.MustCompile(`<template id="heldacts">(.*?)</template>`).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatal("missing heldacts")
+		}
+		if strings.Contains(m[1], `data-steer=`) != allowed || !strings.Contains(m[1], `data-cancel=`) {
+			t.Fatalf("allowed=%v heldacts=%s", allowed, m[1])
+		}
+	}
+}

@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bytes"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	stdhtml "html"
 	"reflect"
@@ -222,6 +223,61 @@ func TestFlatDoRowsAndSumi(t *testing.T) {
 	for name, want := range map[string]string{"mcp__ws__whiteboard.update": "wb", " wb:topic ": "wb", "wsflow/mailbox.recv": "recv", "ws/mail.read": "recv", "ws/mailbox.send": "send", "spawn_agent": "spawn", "ws/agent.spawn_playbook": "spawn", "ws/do": "wsdo", "Read": "tool"} {
 		if got := callSumi(name); got != want {
 			t.Errorf("%s=%s want %s", name, got, want)
+		}
+	}
+}
+
+func TestHeldSteerCapabilityProjection(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		for _, steered := range []bool{false, true} {
+			for _, system := range []bool{false, true} {
+				records := []wsinbox.Record{{Name: "held.json", Entry: wsinbox.Entry{Parts: []string{"payload"}, Steer: steered, SystemNotice: system}}}
+				views := heldViewsWithSteer(records, "", "", allowed)
+				v := views[0]
+				if v.CanSteer != allowed || v.Steer != steered || v.SystemNotice != system {
+					t.Fatalf("projection = %#v", v)
+				}
+				a, err := loadDashboardAssets()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var b bytes.Buffer
+				if err := a.templateFor("en").ExecuteTemplate(&b, "held", v); err != nil {
+					t.Fatal(err)
+				}
+				raw := b.String()
+				if strings.Contains(raw, `class="heldtag steertag"`) != (allowed && steered) || strings.Contains(raw, `data-steer=`) != (allowed && !steered) || !strings.Contains(raw, `data-cancel=`) {
+					t.Fatalf("controls: %s", raw)
+				}
+				origin := `class="src wb">whiteboard`
+				if system {
+					origin = `class="src">system`
+				}
+				if !strings.Contains(raw, origin) {
+					t.Fatalf("origin: %s", raw)
+				}
+			}
+		}
+	}
+}
+
+func TestHeldExecSteerCapabilityProjection(t *testing.T) {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, allowed := range []bool{false, true} {
+		v := heldViewsWithSteer([]wsinbox.Record{{Name: "exec.json", Entry: wsinbox.Entry{EventID: "exec:job:exit", Parts: []string{"completed"}, Steer: true, SystemNotice: true}}}, "", "", allowed)[0]
+		if v.ExecNotice == nil || !v.Steer || v.CanSteer != allowed {
+			t.Fatalf("projection=%#v", v)
+		}
+		var b bytes.Buffer
+		if err := a.templateFor("en").ExecuteTemplate(&b, "held", v); err != nil {
+			t.Fatal(err)
+		}
+		raw := b.String()
+		if !strings.Contains(raw, `class="exec-notice held-exec`) || strings.Contains(raw, `class="src`) || strings.Contains(raw, "steer") != allowed {
+			t.Fatalf("allowed=%v exec=%s", allowed, raw)
 		}
 	}
 }
