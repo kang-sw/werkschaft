@@ -506,7 +506,14 @@
       "registered_at": "2026-12-15T01:57:03Z"
     },
     "261215-bug-sweep12-chart-datasets-style-lint-and-lock-budget": {
-      "registered_at": "2026-12-15T02:16:18Z"
+      "registered_at": "2026-12-15T02:16:18Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T02:29:25Z"
+      }
     },
     "261215-bug-sweep12-chart-expression-tickcount-and-test-hardening": {
       "registered_at": "2026-12-14T20:30:24Z",
