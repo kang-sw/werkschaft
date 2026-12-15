@@ -128,3 +128,24 @@ Run from `agents-plugin-tool/` (using `ws/exec.locked` without `lane` for heavy 
 6. Targeted browser check (`-tags browser`, with `NODE_PATH` / `WS_PLAYWRIGHT_MODULE` / `PLAYWRIGHT_BROWSERS_PATH` / `WS_REQUIRE_FRONTEND_BUILD=1`):
    `go test -tags browser -count=1 -run '^(TestPanelFreezeContracts|TestPanelFreezeBrowser|TestBoardVirtualizeContracts|TestBoardStubContracts|TestFrontendViewportFirstSwitchContracts|TestBoardPanelFrameReuseBrowser)$' ./internal/wsdashboard`
 7. Run independent pre-closure reviews (`code-review-lite` + `code-review-performance:medium`), record `### Result`, and close to `.done/` on `impl/develop/rule-sauna-clean`.
+
+### Result (39411b4650) - 2026-12-15
+
+- `e442a1962d` added the sibling R3 suite, shared the virtualizer harness and wired both suites into `TestBoardVirtualizeContracts`. Six of 32 tests failed on the original implementation as expected. The rolling guard now measures both full-walk paths, with a structural gap as the positive control. A separate test moves selection across two owners and clears it.
+- `aebc8f2c55` seeded connected direct rows and spacers under the stream's existing rolling key. Publication replaces the seed even without a mutation. The shared predicate and per-row counts keep exchanges incremental. Cold filtered admission collapses ordinary excluded bodies before measuring, keeps protected bodies and limits idle retention to 20. Overflow uses demand stubs. A 500-topic simulated loader probe made zero hidden requests, restored three near bodies in bounded mode and restored all 500 in flow mode.
+- `1fc342dd92` reserved measured subtree changes during the scheduled write, settling shrinking owners first. The burst of 49 controls over 500 topics stayed within 16 owner refreshes per slice through quiescence and blocked expansion on the first write when crossing the real limit. Guarding unchanged panel pin writes eliminated redundant invalidations while preserving genuine option changes.
+- `a15b3002bc` supplied the new exclusion dependency and attribute lookup in the isolated viewport fixture. Existing assertions are unchanged. T0 remains transparent. No changes to stream APIs, release gates, wait baselines or debt allowances.
+- `660c111dd2` reproduced three flow-mode failures. `39411b4650` switched automatic reloads to the existing loader, one batch of at most 12 after settlement. Navigation and manual loads keep priority. A paused or refiltered board leaves outstanding automatic responses collapsed. In a 500-topic probe, five consecutive reconciles issued one request and queued zero automatic entries in `want`, down from 100. Lowering the limit from 24,000 to 1,039 held the board at 20 live bodies. The 480 manual load buttons brought the measured total to 1,520, equal to the DOM. Recovery restored all 500 bodies and 2,000 connected nodes.
+
+#### Verification evidence
+
+1. Frontend build passed (80 bundles, one existing `remote-chat.mjs` size warning). Post-repair frontend verify passed both TypeScript checks, 4,147/4,147 tests with Playwright, and the source and JS wait guards.
+2. Package asset check passed.
+3. Seven named Node files passed 147/147.
+4. Four dashboard containment and assembly tests passed.
+5. Both Go wait and Windows static guards passed.
+6. All six browser-tagged checks passed with Playwright and zero skips. Checks 1–6 emitted no other warnings.
+7. Fresh read-only reviews on `54f7358ac7..a15b3002bc` completed. Performance (`1cc7d033-01-findings.md`) raised one Important about automatic requests bypassing the pause. The two follow-up commits above resolved it and covered the flow-mode Minor from code review (`b8dcc5ca-01-findings.md`). The remaining Minor concerns a permanent regression for cross-topic subtree moves. Separate VM probes exercised moves and nested edits, while the committed burst regression exercises additions. Lite calls for one review pass.
+8. `git diff --check` passed. `dashboard-board-virtual.js` measured 74,861 bytes and all other touched files at most 35,263 bytes. R1 and R2 closures stayed intact.
+
+The lead retains the separate S17-11 Critical gate until the targeted post-repair review passes the full suite with the test-only fixes. Neither unrelated test file changed here.
