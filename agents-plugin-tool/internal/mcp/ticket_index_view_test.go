@@ -461,11 +461,9 @@ func TestOfflineView(t *testing.T) {
 func TestAcquireMatrixToolLevel(t *testing.T) {
 	t.Parallel()
 
-	e := newIxEnv(t)
-	x := e.clone("x", "a@example.com")
+	e, x := newInitializedIxEnv(t)
 	y := e.clone("y", "b@example.com")
 	x2 := e.clone("x2", "a@example.com")
-	x.init()
 
 	out := x.acquire(stemAlpha)
 	if !strings.Contains(out, "status: acquired") || !strings.Contains(out, "owner: a@example.com (track develop") {

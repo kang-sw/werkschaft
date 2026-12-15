@@ -71,9 +71,13 @@ func TestLinearDocsRefusals(t *testing.T) {
 	t.Parallel()
 
 	cases := []string{"outside", "prefix", "revert", "rename", "symlink", "gitlink", "merge_commit", "empty", "conflict", "stale_source", "stale_target", "release", "index", "unknown", "held", "outside_delete", "outside_mode"}
+	template, source := linearDocsFixture(t)
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
-			root, branch := linearDocsFixture(t)
+			t.Parallel()
+			root, branch := t.TempDir(), source
+			copyTestTree(t, template, root)
+			refreshCopiedGitIndex(t, root)
 			ack := implMergeAcknowledgement{Strategy: "linear_docs"}
 			switch name {
 			case "outside":

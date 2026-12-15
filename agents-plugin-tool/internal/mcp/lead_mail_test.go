@@ -139,6 +139,8 @@ func TestLeadMailboxRetriesFailedClaim(t *testing.T) {
 	defer mail.server.Close()
 	// No external wake may rescue the failed claim: only its retry does.
 	mail.wake = &wswake.Hub{}
+	clock := &fakePauseClock{now: time.Now(), armed: make(chan time.Duration, 4)}
+	mail.pauseNow, mail.pauseTimer = clock.Now, clock.Timer
 	if err := mail.server.mailboxPaths().Store().WithReplyLock(func(store *wsmailbox.ReplyStore) error {
 		store.Queues = wsmailbox.AppendQueue(store.Queues, wsmailbox.ReplyID(key), wsmailbox.Envelope{Content: "retry me"})
 		return nil
@@ -176,21 +178,18 @@ func TestLeadMailboxRetriesFailedClaim(t *testing.T) {
 		claims <- claim{texts, err}
 	})
 	defer stop()
-	select {
-	case first := <-claims:
-		if first.err == nil || len(first.texts) != 0 {
-			t.Fatalf("first claim = %+v, want a failed drain", first)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("initial mail not signalled")
+	first := recvPaced(t, "initial mail", claims)
+	if first.err == nil || len(first.texts) != 0 {
+		t.Fatalf("first claim = %+v, want a failed drain", first)
 	}
-	select {
-	case retry := <-claims:
-		if retry.err != nil || len(retry.texts) != 1 || !strings.HasSuffix(retry.texts[0], "\nretry me") {
-			t.Fatalf("retry = %+v, want the queued mail", retry)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("failed claim did not retry on a short backoff")
+	backoff := recvPaced(t, "retry after failed claim", clock.armed)
+	if backoff != leadMailRetryBackoff || backoff > 15*time.Second {
+		t.Fatalf("failed claim armed %v, want a short retry backoff", backoff)
+	}
+	clock.Advance(backoff)
+	retry := recvPaced(t, "retried claim", claims)
+	if retry.err != nil || len(retry.texts) != 1 || !strings.HasSuffix(retry.texts[0], "\nretry me") {
+		t.Fatalf("retry = %+v, want the queued mail", retry)
 	}
 }
 

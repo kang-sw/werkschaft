@@ -219,43 +219,62 @@ func TestGitMergePlanSerialIntegrationAndBatches(t *testing.T) {
 		t.Fatalf("delegate must report the moved target: %+v", check)
 	}
 	f.git("merge", "-q", "--no-ff", "b-right")
+	// Each batch branch adds one independent file to the same base.
+	// Import them together without checking out and committing each tree.
 	var branches []string
+	var stream strings.Builder
 	for i := 0; i < 33; i++ {
 		name := fmt.Sprintf("batch-%02d", i)
-		f.branch(name, map[string]string{name: "change\n"})
 		branches = append(branches, name)
+		fmt.Fprintf(&stream, "commit refs/heads/%s\ncommitter Fixture <fixture@example.test> 1700000000 +0000\n", name)
+		fmt.Fprintf(&stream, "data 8\nfixture\nfrom %s\nM 100644 inline %s\ndata 7\nchange\n\n", f.base, name)
 	}
-	f.git("switch", "-q", "develop")
-	var firstBatch mergePlanResult
+	cmd := exec.Command("git", "-C", f.root, "fast-import", "--quiet")
+	cmd.Stdin = strings.NewReader(stream.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("import batch branches: %v: %s", err, out)
+	}
 	for _, n := range []int{10, 32} {
-		before := f.snapshot()
-		plan := f.plan(mergePlanRequest{branches: branches[:n], overlaps: true})
-		if after := f.snapshot(); !reflect.DeepEqual(before, after) {
-			t.Fatalf("%d branches: planner changed repository files", n)
-		}
-		wantCalls := n*(n-1)/2 + 2*n - 1
-		lines := strings.Count(formatMergePlan(plan), "\n") + 1
-		if !slices.Equal(plan.Plan.CleanWave, branches[:n]) || plan.Diagnostics.MergeTreeCalls != wantCalls || lines >= 40 {
-			t.Fatalf("%d branches: %+v (%d lines)", n, plan, lines)
-		}
-		t.Logf("%d branches: %d merge-tree calls, %d ms, %d text lines, 0 changed repository files", n, plan.Diagnostics.MergeTreeCalls, plan.Diagnostics.ElapsedMS, lines)
-		if n == 32 {
-			firstBatch = plan
-		}
-	}
-	for _, branch := range firstBatch.Plan.CleanWave {
-		f.git("-c", "merge.directoryRenames=false", "merge", "-q", "--no-ff", branch)
-	}
-	last := f.plan(mergePlanRequest{branches: branches[32:]})
-	if last.TargetOID == firstBatch.TargetOID || last.TargetOID != f.git("rev-parse", "HEAD") ||
-		!slices.Equal(last.Plan.CleanWave, branches[32:]) {
-		t.Fatalf("last branch planned against wrong target: %+v", last)
+		t.Run(fmt.Sprintf("batch-%d", n), func(t *testing.T) {
+			if n == 32 && testing.Short() {
+				t.Skip("exhaustive pairwise planning and 32 consecutive merges; covered in -short by TestGitMergePlanSerialIntegrationAndBatches/batch-10")
+			}
+			f := mergePlanFixture{t: t, root: f.root, base: f.base}
+			before := f.snapshot()
+			plan := f.plan(mergePlanRequest{branches: branches[:n], overlaps: true})
+			if after := f.snapshot(); !reflect.DeepEqual(before, after) {
+				t.Fatalf("%d branches: planner changed repository files", n)
+			}
+			wantCalls := n*(n-1)/2 + 2*n - 1
+			lines := strings.Count(formatMergePlan(plan), "\n") + 1
+			if !slices.Equal(plan.Plan.CleanWave, branches[:n]) || plan.Diagnostics.MergeTreeCalls != wantCalls || lines >= 40 {
+				t.Fatalf("%d branches: %+v (%d lines)", n, plan, lines)
+			}
+			t.Logf("%d branches: %d merge-tree calls, %d ms, %d text lines, 0 changed repository files", n, plan.Diagnostics.MergeTreeCalls, plan.Diagnostics.ElapsedMS, lines)
+			if n != 32 {
+				return
+			}
+			for _, branch := range plan.Plan.CleanWave {
+				f.git("-c", "merge.directoryRenames=false", "merge", "-q", "--no-ff", branch)
+			}
+			last := f.plan(mergePlanRequest{branches: branches[n:]})
+			if last.TargetOID == plan.TargetOID || last.TargetOID != f.git("rev-parse", "HEAD") ||
+				!slices.Equal(last.Plan.CleanWave, branches[n:]) {
+				t.Fatalf("last branch planned against wrong target: %+v", last)
+			}
+		})
 	}
 }
 
 func TestGitMergePlanAttributeSafety(t *testing.T) {
 	t.Parallel()
 
+	template := newMergePlanFixture(t, map[string]string{".gitattributes": "", "file": "base\n"})
+	template.branch("b", map[string]string{"file": "B\n"})
+	// Caller attributes must not mask target config or introduce a driver.
+	template.branch("caller", map[string]string{".gitattributes": "file -merge\n"})
+	template.branch("a", map[string]string{"file": "A\n"})
+	template.git("switch", "-q", "develop")
 	for _, tc := range []struct {
 		name, attr, key, want   string
 		renormalize, introduced bool
@@ -268,18 +287,14 @@ func TestGitMergePlanAttributeSafety(t *testing.T) {
 		{name: "post-wave", attr: "file merge=custom\n", key: "merge.custom.driver", want: "cumulative", introduced: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newMergePlanFixture(t, map[string]string{".gitattributes": "", "file": "base\n"})
+			t.Parallel()
+			f := mergePlanFixture{t: t, root: t.TempDir(), base: template.base}
+			copyTestTree(t, template.root, f.root)
+			refreshCopiedGitIndex(t, f.root)
 			if tc.introduced {
+				f.git("branch", "-D", "a")
 				f.branch("a", map[string]string{".gitattributes": tc.attr})
 			} else {
-				f.branch("a", map[string]string{"file": "A\n"})
-			}
-			f.branch("b", map[string]string{"file": "B\n"})
-			// Different attributes in the caller's checkout must not hide
-			// target-side config or introduce a driver into target probes.
-			f.branch("caller", map[string]string{".gitattributes": "file -merge\n"})
-			f.git("switch", "-q", "develop")
-			if !tc.introduced {
 				f.commit(map[string]string{".gitattributes": tc.attr})
 			}
 			f.git("switch", "-q", "caller")

@@ -139,6 +139,53 @@ func newIxEnv(t *testing.T) *ixEnv {
 	return &ixEnv{t: t, dir: dir, origin: origin, clock: clock}
 }
 
+// newInitializedIxEnv gives each scenario a private origin and a checkout
+// with a fresh index cache. Only the Git files and the clock epoch are
+// shared as a template. Servers, sessions and clocks belong to each case.
+func newInitializedIxEnv(t *testing.T) (*ixEnv, *ixCheckout) {
+	t.Helper()
+	build := func(t *testing.T) (*ixEnv, *ixCheckout) {
+		e := newIxEnv(t)
+		x := e.clone("x", "a@example.com")
+		x.init()
+		return e, x
+	}
+	key, ok := testGitEnvKey("ixInitialized")
+	if !ok {
+		return build(t)
+	}
+	type seed struct {
+		dir string
+		now time.Time
+		tpl *ixEnvTemplate
+	}
+	base := cachedTestFixture(t, key, func(t *testing.T) seed {
+		e, x := build(t)
+		dir := newTestTemplateDir(t, "ws-mcp-ix-initialized-")
+		copyTestTree(t, e.origin, filepath.Join(dir, "origin.git"))
+		copyTestTree(t, x.root, filepath.Join(dir, "x"))
+		// Init adds only the private index ref. An ordinary second clone
+		// still starts with the same branches and no local index cache.
+		snap, err := snapshotGitRefs(e.origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seed{dir, e.clock.Now(), &ixEnvTemplate{cloneDir: e.tpl.cloneDir, originSnap: snap}}
+	})
+	return copyInitializedIxEnv(t, base.dir, base.now, base.tpl)
+}
+
+func copyInitializedIxEnv(t *testing.T, src string, now time.Time, tpl *ixEnvTemplate) (*ixEnv, *ixCheckout) {
+	t.Helper()
+	dir := t.TempDir()
+	copyTestTree(t, src, dir)
+	e := &ixEnv{t: t, dir: dir, origin: filepath.Join(dir, "origin.git"), clock: &ixClock{now: now}, tpl: tpl}
+	root := filepath.Join(dir, "x")
+	runGit(t, root, "remote", "set-url", "origin", e.origin)
+	refreshCopiedGitIndex(t, root)
+	return e, e.login(root)
+}
+
 // ixCheckout is one checkout (a clone or a worktree of one) with its own
 // server and lead session.
 type ixCheckout struct {
@@ -1403,41 +1450,44 @@ func TestIndexInitReportsDiscard(t *testing.T) {
 	t.Parallel()
 
 	const report = "ticket-index: 1 offline entries were discarded"
+	base, seed := newInitializedIxEnv(t)
+	seed.offline()
+	seed.acquire(stemBeta) // one pending entry
+	runGit(t, base.origin, "update-ref", "-d", wsindex.RemoteRef)
+	// Each copy reconnects the pending checkout to its own origin
+	// after the index deletion.
 	for _, mode := range []string{"create", "adopt", "check", "create json", "check json"} {
-		e := newIxEnv(t)
-		x := e.clone("x", "a@example.com")
-		x.init()
-		x.offline()
-		x.acquire(stemBeta) // one pending entry
-		x.online()
-		runGit(t, e.origin, "update-ref", "-d", wsindex.RemoteRef)
-		if mode != "create" && mode != "create json" {
-			e.clone("y", "b@example.com").init() // a new index: x's pending log no longer continues it
-		}
-		args := map[string]any{}
-		if strings.HasPrefix(mode, "check") {
-			args["check"] = true
-		}
-		if strings.HasSuffix(mode, "json") {
-			args["format"] = "json"
-		}
-		out := x.mustCall("tickets.index_init", args)
-		if mode == "adopt" && !strings.Contains(out, "status: adopted") {
-			t.Fatalf("%s: init output = %s", mode, out)
-		}
-		if strings.HasSuffix(mode, "json") {
-			var value struct {
-				Reports []string `json:"reports"`
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			e, x := copyInitializedIxEnv(t, base.dir, base.clock.Now(), base.tpl)
+			if mode != "create" && mode != "create json" {
+				e.clone("y", "b@example.com").init() // a new index: x's pending log no longer continues it
 			}
-			if err := json.Unmarshal([]byte(out), &value); err != nil || len(value.Reports) != 1 || !strings.HasPrefix(value.Reports[0], report) {
-				t.Fatalf("%s: json = %s (%v)", mode, out, err)
+			args := map[string]any{}
+			if strings.HasPrefix(mode, "check") {
+				args["check"] = true
 			}
-		} else if strings.Count(out, report) != 1 {
-			t.Fatalf("%s: init output = %s", mode, out)
-		}
-		if x.pendingCount() != 0 {
-			t.Fatalf("%s: pending log not discarded", mode)
-		}
+			if strings.HasSuffix(mode, "json") {
+				args["format"] = "json"
+			}
+			out := x.mustCall("tickets.index_init", args)
+			if mode == "adopt" && !strings.Contains(out, "status: adopted") {
+				t.Fatalf("%s: init output = %s", mode, out)
+			}
+			if strings.HasSuffix(mode, "json") {
+				var value struct {
+					Reports []string `json:"reports"`
+				}
+				if err := json.Unmarshal([]byte(out), &value); err != nil || len(value.Reports) != 1 || !strings.HasPrefix(value.Reports[0], report) {
+					t.Fatalf("%s: json = %s (%v)", mode, out, err)
+				}
+			} else if strings.Count(out, report) != 1 {
+				t.Fatalf("%s: init output = %s", mode, out)
+			}
+			if x.pendingCount() != 0 {
+				t.Fatalf("%s: pending log not discarded", mode)
+			}
+		})
 	}
 }
 
@@ -1641,11 +1691,9 @@ func TestTicketsAcquirePropagatesSymbolicRefError(t *testing.T) {
 func TestMoveCloseGuard(t *testing.T) {
 	t.Parallel()
 
-	e := newIxEnv(t)
-	x := e.clone("x", "a@example.com")
+	e, x := newInitializedIxEnv(t)
 	x2 := e.clone("x2", "a@example.com")
 	y := e.clone("y", "b@example.com")
-	x.init()
 	x.acquire(stemAlpha)
 	x.acquire(stemBeta)
 	x.acquire(stemGamma)
@@ -1688,13 +1736,20 @@ func TestMoveCloseGuard(t *testing.T) {
 
 	x2.mustCall("tickets.move", map[string]any{"stem": stemBeta, "to": "todo", "dangerously_override_lease_status": true, "reason": "clone move"})
 	x2.mustCall("tickets.close", map[string]any{"stem": stemAlpha, "status": "done", "dangerously_override_lease_status": true, "reason": "clone close"})
+	registrations := e.index().Registrations
+	for _, stem := range []string{stemAlpha, stemBeta, stemGamma} {
+		if reg := registrations[stem]; reg == nil || reg.Lease == nil {
+			t.Fatalf("missing lease for %s after override", stem)
+		}
+	}
 	for _, stem := range []string{stemAlpha, stemBeta} {
-		if l := e.lease(stem); l.CloneID != e.lease(stemGamma).CloneID {
+		if registrations[stem].Lease.CloneID != registrations[stemGamma].Lease.CloneID {
 			t.Fatal("override transferred lease")
 		}
 	}
+	history = e.history()
 	for _, reason := range []string{"clone move", "clone close"} {
-		if !strings.Contains(e.history(), reason) {
+		if !strings.Contains(history, reason) {
 			t.Fatal("missing override audit")
 		}
 	}

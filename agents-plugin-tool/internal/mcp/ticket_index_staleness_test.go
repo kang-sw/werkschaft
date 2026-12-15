@@ -74,9 +74,8 @@ func TestQueryImplBranchStaleness(t *testing.T) {
 
 	for _, mode := range []string{"missing", "local", "tracking", "remote"} {
 		t.Run(mode, func(t *testing.T) {
-			e := newIxEnv(t)
-			c := e.clone("caller", "a@example.com")
-			c.init()
+			t.Parallel()
+			e, c := newInitializedIxEnv(t)
 			holder := c
 			if mode == "remote" {
 				holder = e.clone("holder", "b@example.com")
@@ -102,7 +101,9 @@ func TestQueryImplBranchStaleness(t *testing.T) {
 				raw := c.mustCall("tickets.query", args)
 				var ticket wsdoc.TicketInfo
 				if point {
-					ticket = c.resolve(stemAlpha)
+					if err := json.Unmarshal([]byte(raw), &ticket); err != nil {
+						t.Fatalf("resolve json: %v\n%s", err, raw)
+					}
 				} else {
 					ticket = c.queryJSON()[stemAlpha]
 				}
