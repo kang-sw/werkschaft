@@ -608,8 +608,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			},
 		})
 		cancelLadder()
+		source := in.rec
 		if restart && ctx.Err() == nil && !r.stopping.Load() {
-			req.restartProbe = r.probePendingRestart(ctx, in.rec, req.targetSlotID)
+			req.restartProbe = r.probePendingRestart(ctx, source, req.targetSlotID)
 		}
 		summary, accepted, outcome := result.Summary, result.Accepted, result.Outcome
 		if !c.do(func() {
@@ -645,7 +646,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			// resume the retired session: they land on the deterministic fallback
 			// prepared before the ladder and respawn. Only close or quit aborts.
 			superseded := ctx.Err() != nil || c.proc != proc || c.summaryTurnEpoch != turnEpoch
-			if restart && (c.restartCanceled(ctx) || c.restartSourceChanged(in.rec)) {
+			if restart && (c.restartCanceled(ctx) || c.restartSourceChanged(source)) {
 				superseded = true
 			}
 			if c.closed || c.quitting || superseded && !p.retired {
