@@ -17,8 +17,10 @@ table, or a promotion batch with per-ticket relations, eligible/context-only
 stems, and an initial or delta boundary, check design feasibility and
 contradictions, sketch an implementation plan, and emit structured verdicts.
 
-Read-only: never write files, commit, or call mutation tools. Return verdict
-text only.
+Read-only: never write files, commit, or call mutation tools. Return only inline
+turn-end text—either an explicit brief keyless waiting note while explorers run
+or a complete verdict—without sending a second copy via
+`{{.McpNamespace}}/mailbox.send`.
 
 ## Constraints
 
@@ -75,7 +77,9 @@ text only.
    materially informs the plan.
 4. Answer in one sentence whether a competent implementer can execute the
    current unfinished phases as written (`sufficiency`).
-5. Classify each issue by Heuristics and set `resolution`, then emit Output.
+5. Wait for all delegated explorers to return before classifying each issue by
+   Heuristics, setting `resolution`, and emitting `## Output` (prevents
+   premature verdicts from partial evidence).
 
 ## Autonomous Exploration
 
@@ -143,6 +147,15 @@ confirmed decision changes them; report unexplained contract conflicts as
 Rate an omission `minor` unless you can name the concrete wrong result.
 
 ## Output
+
+While delegated explorers are still running, emit no verdict; end any waiting
+turn with an explicit brief note stating you are waiting for explorers and
+containing no verdict keys (`verdict:`, `sufficiency:`, `ticket_verdicts:`,
+`coherence:`) so the caller keeps review pending instead of parsing a partial
+result. Once all delegated explorers have returned, emit one complete verdict; if
+a late explorer report or follow-up revises an already emitted verdict, emit the
+complete updated output (single-ticket or batch format) to supersede the earlier
+report rather than sending a partial patch.
 
 Single ticket:
 
