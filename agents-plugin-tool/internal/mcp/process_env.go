@@ -65,6 +65,9 @@ type ServerOptions struct {
 	RegistrationLookup func(dir, replyID string) (wsdashboard.Registration, bool)
 	// DoStates is daemon-owned; servers only close their own fallback registry.
 	DoStates *wsdostate.DoStateStores
+	// GeneratedPathTokens borrows the daemon's metadata store. A nil option
+	// selects the process-wide fallback for standalone and legacy servers.
+	GeneratedPathTokens generatedPathTokenStore
 	// RationaleCache is the daemon's rationale.query commit cache, owned and
 	// closed by the daemon. nil on a daemon-hosted server (Live set) means no
 	// cache; a standalone server creates and owns one on its first query.
@@ -320,6 +323,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
+	s.generatedPathTokens = opts.GeneratedPathTokens
 	s.sessions.doStates = s.existingDoStateStores
 	s.rationaleCache = opts.RationaleCache
 	s.rationaleCacheHosted = opts.Live != nil

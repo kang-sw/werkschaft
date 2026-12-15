@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 03f046f667f2aa0c
 sage-review-completeness-reviewed: 03f046f667f2aa0c
+completed: 2026-12-15
 ---
 
 # Persist ws/path.generate Tokens in wsmeta SQLite with Short TTL, File-Identity Re-verification, and Per-Session Caps
@@ -156,3 +157,27 @@ sage-review-completeness-reviewed: 03f046f667f2aa0c
      - the in-memory fallback store (no injected `wsmeta.Store`) enforcing the same per-session cap, tombstone-first eviction, TTL, and single-use semantics (`(4370)`).
    - All new/modified tests comply with `rule.unified-test-wait-criteria` (`ai-docs/manuals/testing.md`).
    - Run targeted tests: `go test -race -count=1 ./internal/wsmeta/...` and `go test -race -count=1 ./internal/mcp/... -run 'TestPathWrite|TestPathGenerate|TestOpenGeneratedPath|TestExtendedLengthPath|TestGeneratedPath|TestDoStateLeavesMetadataUntouched'`, plus Windows cross-compile verification `GOOS=windows go vet ./internal/mcp/... ./internal/wsmeta/... ./internal/wsdashboard/... ./cmd/ws-mcp/...` and `GOOS=windows go test -c ./internal/mcp` / `GOOS=windows go build ./...`.
+
+### Result (03b89d2ebe) - 2026-12-15
+
+Landed on `impl/develop/urban-gory-plod` (`a3adf2a114..03b89d2ebe`):
+
+- **wsmeta store (`internal/wsmeta/generated_path_store.go`):** additive `generated_path_grants` table with `SchemaVersion = 1` and outside `keyedTables`. It has the `(session_key, consumed, created_at, path)` and `(expires_at, session_key, path)` indexes. One grant transaction upserts the batch, evicts only that session's excess rows (consumed tombstones first, oldest first) and prunes expired rows. Expired cap victims and the TTL prune share a single 128-row expiry budget. Consume is an atomic conditional `UPDATE` that tells missing/expired apart from already consumed. File identity round-trips as bit-cast `int64(uint64)`.
+- **In-memory fallback (`internal/mcp/generated_path_memory.go`):** the process-wide `generatedPathTokenStore` used when no wsmeta store is injected. It keeps the same per-session cap, tombstone-first eviction, TTL, single-use semantics and shared 128-entry expiry budget, all under one mutex.
+- **File identity (`generated_path_open_{other,windows}.go`):** POSIX takes `(dev, ino)` from `Stat_t`. Windows takes `(volume serial, file index)` from `GetFileInformationByHandle` through a validator that is tested on its own. A zero index is refused and a zero volume is accepted. `path.generate` validates every target before it commits or evicts anything.
+- **path.write binding (`generated_path_write.go`, I-1):** the immediate parent is pinned with a no-follow directory handle (`openGeneratedPathParent`), which must be `SameFile` with the validated lstat. Leaf lookup and reopen go only through that handle (`generatedPathMatchesAt` / `openGeneratedPathAt`). Just before truncating, write re-checks that the parent pathname is still exactly the pinned directory (`Mode().Type() == ModeDir`, so Windows junctions are also refused) and that the leaf still matches the grant's identity. This holds in both held-FD and reopened modes.
+- **FD cache and wiring:** the POSIX held-FD cache is a separate bounded cache (64 entries) that is dropped on eviction, prune, re-grant or consume. The daemon, `proxyHost` and `hostedCLI` share the daemon's `wsmeta.Store`. The global `maxGeneratedPathGrants` scan was removed.
+
+Verification (at `03b89d2ebe`):
+- `go test -race -count=1 ./internal/mcp/... -run 'TestPathWrite|TestPathGenerate|TestOpenGeneratedPath|TestExtendedLengthPath|TestGeneratedPath|TestDoStateLeavesMetadataUntouched'`: ok
+- `TestGeneratedPathDurableSwapAfterParentPinRefused` (parent symlink and leaf replace × held/restart, using the `afterParentPinned` barrier): 4/4 PASS with no skips on darwin
+- `go test -race -count=1 ./internal/wsmeta/`: ok (88s)
+- `TestTestwaitRatchet`, `TestWindowsTestStaticGuards` (`./internal/wstestutil`): PASS
+- `GOOS=windows go vet ./internal/mcp/... ./internal/wsmeta/... ./internal/wsdashboard/... ./cmd/ws-mcp/...`: ok. `GOOS=windows go test -c ./internal/mcp`: ok. `GOOS=windows go build ./...`: ok
+- native `go vet ./internal/mcp/ ./internal/wsmeta/` and `go build ./...`: ok
+- Lead delta reviews: performance `b51888c3` CLEAN. Lite `67a9be71` left only I-1 open; it is now fixed, and the second delta lite review `e4d66f88` at `03b89d2ebe` is CLEAN.
+
+Decisions:
+- Write re-checks the parent binding before mutating rather than refusing at leaf access, because a swap after pinning still leaves the authorized inode reachable through the handle. That re-check is the barrier tests' refusal point.
+- `generatedPathFileID` on write receives the descriptor's own `fileInfo` for both arguments, because the leaf name is already bound to `grant.ID` through the pinned parent.
+- Residual: a window between the final re-check and `Truncate` is inherent. Intermediate ancestors above the immediate parent are resolved by pathname, which matches the ticket's immediate-parent scope.
