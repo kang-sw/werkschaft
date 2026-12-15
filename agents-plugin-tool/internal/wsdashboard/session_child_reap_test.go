@@ -161,6 +161,17 @@ func TestSessionGCChildReapUnrelatedAndLinks(t *testing.T) {
 	if err := reapDetachedChildren(context.Background(), dir, nil); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Lstat(filepath.Dir(dest)); !os.IsNotExist(err) {
+		t.Fatalf("linked subtree wrapper not removed: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if _, err := os.Lstat(filepath.Join(dest, "link")); !os.IsNotExist(err) {
+			t.Fatalf("inner directory link not removed: %v", err)
+		}
+		if info, err := os.Lstat(filepath.Join(root, "child-123")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("linked wrapper not preserved: %v", err)
+		}
+	}
 	for _, p := range []string{unrelated, marker} {
 		if _, err := os.Stat(p); err != nil {
 			t.Fatal(err)
@@ -177,5 +188,84 @@ func TestSessionGCChildReapUnrelatedAndLinks(t *testing.T) {
 		if err := reapDetachedChildren(context.Background(), bad, nil); err == nil {
 			t.Fatal("traversed symlink root")
 		}
+	}
+}
+
+// Exercise stable filesystem order without assuming lexical Readdirnames order.
+func TestSessionGCChildReapWrapperCooldown(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 2; i++ {
+		childReapFixture(t, dir)
+	}
+	root := filepath.Join(dir, ".session-reap")
+	f, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, readErr := f.Readdirnames(2)
+	closeErr := f.Close()
+	if readErr != nil || closeErr != nil || len(names) != 2 {
+		t.Fatalf("read wrappers: %v %v %v", names, readErr, closeErr)
+	}
+	blocked := filepath.Join(root, names[0])
+	healthy := filepath.Join(root, names[1])
+	attachments := filepath.Join(blocked, "session", "inbox", "attachments")
+	if err := os.MkdirAll(attachments, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 252; i++ {
+		if err := os.WriteFile(filepath.Join(attachments, fmt.Sprint(i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &Daemon{dir: dir}
+	denied := errors.New("denied")
+	calls := 0
+	d.childGC.remove = func(p string) error {
+		calls++
+		return denied
+	}
+	now := time.Unix(1700000000, 0)
+	if err := d.reapDetachedChildren(context.Background(), now); !errors.Is(err, denied) {
+		t.Fatalf("lost denial: %v", err)
+	}
+	deadline := now.Add(12 * time.Hour)
+	if calls != 252 || len(d.childGC.reapRetry) != 1 || !d.childGC.reapRetry[names[0]].Equal(deadline) {
+		t.Fatalf("full-budget failure: calls=%d retry=%v", calls, d.childGC.reapRetry)
+	}
+	d.childGC.remove = os.Remove
+	if err := d.reapDetachedChildren(context.Background(), now.Add(6*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(healthy); !os.IsNotExist(err) {
+		t.Fatalf("healthy sibling stalled: %v", err)
+	}
+	if _, err := os.Lstat(blocked); err != nil {
+		t.Fatalf("cooling wrapper removed: %v", err)
+	}
+	if !d.childGC.reapRetry[names[0]].Equal(deadline) {
+		t.Fatalf("skip extended deadline: %v", d.childGC.reapRetry)
+	}
+	// The entry budget permits the files, but leaves directory cleanup for
+	// another pass; successful progress must not install another cooldown.
+	if err := d.reapDetachedChildren(context.Background(), deadline); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.childGC.reapRetry) != 0 {
+		t.Fatalf("partial progress penalized: %v", d.childGC.reapRetry)
+	}
+	if err := d.reapDetachedChildren(context.Background(), deadline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(blocked); !os.IsNotExist(err) {
+		t.Fatalf("retry did not finish: %v", err)
+	}
+	// Disappearing wrappers must evict even an unexpired retry row.
+	d.childGC.reapRetry[names[0]] = deadline.Add(12 * time.Hour)
+	if err := d.reapDetachedChildren(context.Background(), deadline); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.childGC.reapRetry) != 0 {
+		t.Fatalf("vanished wrapper retained: %v", d.childGC.reapRetry)
 	}
 }

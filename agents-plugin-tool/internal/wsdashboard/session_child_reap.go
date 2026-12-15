@@ -13,6 +13,7 @@ import (
 
 const childReapBudget = 256
 const childReapDepth = 64
+const childReapRetryCooldown = 12 * time.Hour
 
 // prepareChildDetach reserves a private destination outside sessions. The
 // caller may remove the empty wrapper when its atomic rename fails.
@@ -25,7 +26,7 @@ func prepareChildDetach(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 		return "", fmt.Errorf("invalid session reap root: %s", root)
 	}
 	if info.Mode().Perm() != 0700 {
@@ -55,7 +56,7 @@ func childReapOwned(name string) bool {
 
 // reapDetachedChildren removes opaque blobs (storage type 5) in bounded serial
 // passes. Successful deletes expose later entries on subsequent passes. A full
-// budget of permanent failures can stall until resolved. Handles never survive
+// budget of permanent failures cools down per wrapper. Handles never survive
 // a pass; there are no background workers or retained traversal state.
 func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error {
 	dir, remove := d.dir, d.childGC.remove
@@ -64,6 +65,9 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 	}
 	entries, removals := childReapBudget, childReapBudget
 	var problems []error
+	successes := 0
+	nextRetry := make(map[string]time.Time)
+	defer func() { d.childGC.reapRetry = nextRetry }()
 	var walk func(string, int, bool) bool
 	walk = func(path string, depth int, root bool) bool {
 		if ctx.Err() != nil || removals <= 0 {
@@ -77,11 +81,11 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 			problems = append(problems, err)
 			return false
 		}
-		if root && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+		if root && (!info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0) {
 			problems = append(problems, fmt.Errorf("invalid session reap root: %s", path))
 			return false
 		}
-		if info.IsDir() {
+		if info.IsDir() && info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
 			if depth >= childReapDepth {
 				problems = append(problems, fmt.Errorf("session reap depth exceeded: %s", path))
 				return false
@@ -113,12 +117,24 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 					child := filepath.Join(path, name)
 					if root {
 						owned, statErr := os.Lstat(child)
-						if statErr != nil || !owned.IsDir() || owned.Mode()&os.ModeSymlink != 0 {
+						if statErr != nil || !owned.IsDir() || owned.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 							continue
 						}
 					}
+					if root {
+						if deadline := d.childGC.reapRetry[name]; now.Before(deadline) {
+							nextRetry[name] = deadline
+							continue
+						}
+					}
+					beforeSuccess, beforeProblems := successes, len(problems)
 					if !walk(child, depth+1, false) {
 						childrenGone = false
+					}
+					// Only actual failures with no successful removal cool down.
+					// Budget exhaustion and cancellation alone must remain eligible.
+					if root && successes == beforeSuccess && len(problems) > beforeProblems && ctx.Err() == nil {
+						nextRetry[name] = now.Add(childReapRetryCooldown)
 					}
 				}
 				if readErr != nil {
@@ -155,9 +171,13 @@ func (d *Daemon) reapDetachedChildren(ctx context.Context, now time.Time) error 
 			return false
 		}
 		removals--
-		if err := remove(path); err != nil && !os.IsNotExist(err) {
-			problems = append(problems, err)
-			return false
+		if err := remove(path); err != nil {
+			if !os.IsNotExist(err) {
+				problems = append(problems, err)
+				return false
+			}
+		} else {
+			successes++
 		}
 		return true
 	}
