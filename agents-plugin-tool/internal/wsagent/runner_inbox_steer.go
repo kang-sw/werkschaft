@@ -81,19 +81,21 @@ func (c *conv) steer() {
 }
 
 func (c *conv) hasGenuineSteerOrMail() bool {
-	if !c.rec.Lead && len(c.rec.Mail) > 0 {
-		return true
+	c.mu.Lock()
+	uninitialized := c.heldKinds == nil
+	c.mu.Unlock()
+	if uninitialized {
+		c.refreshHeld()
 	}
 	c.mu.Lock()
-	held, err := wsinbox.Held(c.inbox)
+	genuine := !c.rec.Lead && len(c.rec.Mail) > 0
+	for _, kind := range c.heldKinds {
+		genuine = genuine || kind.genuineSteer
+	}
 	claims := c.rec.DurableInboxClaims
 	c.mu.Unlock()
-	if err == nil {
-		for _, rec := range held {
-			if rec.Entry.Steer && rec.Entry.Command == nil && rec.Entry.EventID == "" && rec.Entry.Cron == nil && !rec.Entry.SystemNotice {
-				return true
-			}
-		}
+	if genuine {
+		return true
 	}
 	if len(claims) > 0 && c.r.durableProcess(c.rec.Backend) {
 		if pending, claimErr := wsinbox.PendingClaims(c.inbox, claims); claimErr == nil {

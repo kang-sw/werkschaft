@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -501,4 +502,73 @@ func TestAdvisorySteerPendingRecMailFIFOBeforeInbox(t *testing.T) {
 			t.Fatalf("promoted state internal=%v rec=%+v", internalAfter, rec)
 		}
 	})
+}
+
+// No loop runs in this fixture: each refresh/consume is a causal boundary.
+func TestAdvisorySteerCachedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry wsinbox.Entry
+		want  bool
+	}{
+		{"genuine", wsinbox.Entry{Steer: true}, true},
+		{"ordinary", wsinbox.Entry{}, false},
+		{"notice", wsinbox.Entry{Steer: true, SystemNotice: true}, false},
+		{"event", wsinbox.Entry{Steer: true, EventID: "exec:1:exit"}, false},
+		{"alarm", wsinbox.Entry{Steer: true, Cron: &wsinbox.Cron{ID: "alarm", Name: "alarm", At: "2026-12-15T00:00:00Z"}}, false},
+		{"command", wsinbox.Entry{Command: &wsinbox.Command{Name: "compact"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			reads := 0
+			c := &conv{r: &Runner{opts: Options{stateInboxRead: func(string) { reads++ }}}, inbox: dir}
+			entry := tc.entry
+			if entry.Command == nil {
+				entry.Parts = []string{"input"}
+			}
+			name, _, err := wsinbox.Send(dir, entry, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// An uninitialized caller must initialize the snapshot.
+			if got := c.hasGenuineSteerOrMail(); got != tc.want {
+				t.Fatalf("initial = %v, want %v", got, tc.want)
+			}
+			if reads != 1 {
+				t.Fatalf("initial reads = %d", reads)
+			}
+			// Deliberately corrupt the immutable file: warm predicates and refresh
+			// must retain its classification rather than reopening its body.
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("invalid"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.hasGenuineSteerOrMail(); got != tc.want {
+				t.Fatalf("warm = %v", got)
+			}
+			if reads != 1 {
+				t.Fatalf("warm predicate refreshed: %d", reads)
+			}
+			c.refreshHeld()
+			if got := c.hasGenuineSteerOrMail(); got != tc.want {
+				t.Fatalf("immutable name = %v", got)
+			}
+			c.mu.Lock()
+			c.consumeHeldRecordsLocked([]wsinbox.Record{{Name: name, Entry: entry}})
+			c.mu.Unlock()
+			if c.hasGenuineSteerOrMail() {
+				t.Fatal("consumed input still genuine")
+			}
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+			replacement := wsinbox.Entry{Parts: []string{"replacement"}, Steer: true, SystemNotice: tc.want}
+			if _, _, err := wsinbox.Send(dir, replacement, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			c.refreshHeld()
+			if got := c.hasGenuineSteerOrMail(); got == tc.want {
+				t.Fatalf("replacement = %v", got)
+			}
+		})
+	}
 }

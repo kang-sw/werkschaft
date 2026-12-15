@@ -857,7 +857,8 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if compactionFirst {
 		c.restartIfDue()
 	}
-	if c.refreshHolding() {
+	// A newly admitted turn already cleared holding in beginTurn.
+	if !c.turn && c.refreshHolding() {
 		c.watched()
 	}
 	c.flushRecord()

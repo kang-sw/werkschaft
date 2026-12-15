@@ -1175,9 +1175,12 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 // compactIdle precedes inbox reads. Crossing and request-only flags stay in
 // memory; queued/retired/completed handoffs mirror PendingCompaction until dispatched or dropped.
 func (c *conv) compactIdle() bool {
+	// Ordinary kick probes do not change pending work. Retain refreshes on
+	// compaction failures and completions that never start a turn.
+	refresh := c.summaryPending != nil || c.compacting || c.compactCommand || c.accountSlotBoundaryPending || c.compactPending != nil || c.compactResume || c.compactUsageFresh
 	defer func() {
 		c.publishCompaction(false)
-		if c.refreshHolding() {
+		if refresh && c.refreshHolding() {
 			c.watched()
 		}
 		if c.turnDaemonInternal && !c.turn && !c.compacting && !c.compactCommand {
