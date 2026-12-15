@@ -173,7 +173,10 @@ func TestPermissionHTTPFilesZeroWritesIgnoresOnlyLockSidecars(t *testing.T) {
 
 func TestPermissionHTTPRegistryAbsentAndLegacy(t *testing.T) {
 	t.Parallel()
-	h := newLeadHarness(t).start()
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	h.start()
+	wait(t, "the initial holder scan", h.runner.rejoined)
 	before := permissionHTTPFiles(t, h.dir)
 	res := h.route(localBrowser, http.MethodPost, "/agents/leads/permission", map[string]any{"root": h.root, "harness": BackendClaude, "permission_level": "read-only"})
 	if res.status != 400 || len(h.runner.List()) != 0 || !reflect.DeepEqual(before, permissionHTTPFiles(t, h.dir)) {
@@ -184,6 +187,7 @@ func TestPermissionHTTPRegistryAbsentAndLegacy(t *testing.T) {
 		t.Fatalf("legacy create: %d %s", res.status, res.body)
 	}
 	st := decodeState(t, res)
+	h.mailSettled(st.ID)
 	before = permissionHTTPFiles(t, h.dir)
 	unsupported := h.route(localBrowser, http.MethodPost, "/agents/"+st.ID+"/settings/permission", map[string]any{"permission_level": "read-only", "model": "opus"})
 	if unsupported.status != 400 || !reflect.DeepEqual(before, permissionHTTPFiles(t, h.dir)) {

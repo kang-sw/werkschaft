@@ -182,6 +182,16 @@ func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClai
 				c.holdPendingProcessStart(err)
 				return false
 			}
+			if c.r.stopping.Load() {
+				// The daemon is shutting down: the drained input is no longer in
+				// the inbox, so only the record carries it to the next daemon,
+				// whose start submits it. The turn never began; nothing settles.
+				c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
+				if len(orphanClaims) > 0 {
+					c.checkedOrphanClaims = true
+				}
+				return false
+			}
 			if errors.Is(err, errExecNotBound) {
 				// BindExecJobs signals the inbox and the kick retries. Retain
 				// the queue in memory without adding a recovery write here.
@@ -203,7 +213,7 @@ func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClai
 			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			return false
 		}
 		c.setStatus(func() { c.wakeRefused = false })

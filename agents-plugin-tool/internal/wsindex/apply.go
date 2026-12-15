@@ -69,7 +69,12 @@ type RefusalError struct {
 	Soft bool
 }
 
-func (e *RefusalError) Error() string { return e.Message }
+func (e *RefusalError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	return e.Message
+}
 
 // Outcome is the effect of one live operation.
 type Outcome struct {

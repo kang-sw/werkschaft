@@ -54,13 +54,11 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 			LeadStdioFallback: true,
 			RestoreUsage:      true,
 			// A Claude worker delivers fire-and-forget mid-turn compaction
-			// nudges via claudeProcess.steerCompaction (while keeping ItemSteer
-			// at GradeUnsupported for user/mail steering), reports session
-			// state, and its exec cutover is opt-in.
+			// nudges via claudeProcess.steerCompaction and user/mail steers
+			// via unconfirmed stdin, reports session state, and its exec
+			// cutover is opt-in.
 			WorkerSessionState: true,
-			// The default CLI owns authentication, including the unsuffixed macOS Keychain item.
-			DefaultSlotUsesKeychain: true,
-			ExecOptIn:               ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
+			ExecOptIn:          ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
 		},
 		// --disallowedTools claudeNativeProcessTools, verified on 2.1.330
 		// (testdata/claude-2.1.330-native-process-tools.jsonl).

@@ -126,7 +126,7 @@ declare namespace ws {
   namespace agent {
     /**
      * List active direct children, up to 10 recent inactive names, and counts for the rest. Send follow-ups with mailbox.send to the child's address.
-     * @returnShape ({ address: string; label?: string; tier: string; authority?: string; state: string; last_report?: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; active_exec_jobs?: number; })[] | { active: ({ address: string; label?: string; tier: string; authority?: string; state: string; last_report?: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; active_exec_jobs?: number; })[]; recent_inactive: { address: string; label?: string }[]; omitted_by_state?: Record<string, number>; unknown_activity?: number; hint?: string }
+     * @returnShape ({ address: string; label?: string; tier: string; authority?: string; state: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; active_exec_jobs?: number; })[] | { active: ({ address: string; label?: string; tier: string; authority?: string; state: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; active_exec_jobs?: number; })[]; recent_inactive: { address: string; label?: string }[]; omitted_by_state?: Record<string, number>; unknown_activity?: number; hint?: string }
      * @tier 1
      * @brief List active direct children, up to 10 recent inactive names, and counts for the rest.
      */
@@ -171,10 +171,10 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * [Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.
+     * [Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to hold and deliver the group's mail together (use timeout_sec for interactive children); mode "turn_done" is a deprecated alias for "any_mail".
      * @returnsGo wsagent.AgentBatchResult
      * @tier 2
-     * @brief [Deprecated] Use agent.spawn / agent.spawn_playbook instead. Launch an ordered batch; collect holds reports.
+     * @brief [Deprecated] Use agent.spawn / agent.spawn_playbook instead. Launch an ordered batch; collect waits on mail.
      */
     function spawn_batch(args: {
       /**
@@ -191,7 +191,7 @@ declare namespace ws {
        */
       collect?: boolean;
       /**
-       * Wait for each turn and its notice (default), or for one mail or notice per member.
+       * Wait for one mail or exit notice per member; "turn_done" (default) is a deprecated alias for "any_mail".
        */
       mode?: "turn_done" | "any_mail";
       /**

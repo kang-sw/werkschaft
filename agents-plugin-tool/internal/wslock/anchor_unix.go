@@ -41,11 +41,12 @@ exit 125
 
 type unixAnchor struct {
 	Domain
-	spec    AnchorSpec
-	mu      sync.Mutex
-	pipe    *os.File
-	done    chan struct{}
-	waitErr error
+	spec     AnchorSpec
+	mu       sync.Mutex
+	pipe     *os.File
+	admitted bool
+	done     chan struct{}
+	waitErr  error
 }
 
 func startAnchor(id string, spec AnchorSpec, opts StartDomainOptions) (Anchor, string, error) {
@@ -192,7 +193,25 @@ func (a *unixAnchor) Admit(p StartGatePayload) error {
 	_, err = a.pipe.WriteString(message.String())
 	err = errors.Join(err, a.pipe.Close())
 	a.pipe = nil
+	if err == nil {
+		a.admitted = true
+	}
 	return err
+}
+
+// PayloadPID returns the admitted payload PID after the final gate write+close
+// succeeds, or 0 before admission or on Abort/pre-admission failure.
+// Note: once "G\n" is written and closed without error, this returns the
+// immutable identity PID even if the gate's subsequent exec "$@" fails at
+// runtime (exit 126) after passing the pre-exec format check.
+func (a *unixAnchor) PayloadPID() int {
+	a.mu.Lock()
+	admitted := a.admitted
+	a.mu.Unlock()
+	if !admitted {
+		return 0
+	}
+	return a.Identity().PID
 }
 
 func (a *unixAnchor) Abort() error {

@@ -507,7 +507,7 @@ fi
 
 	var wantMatrix []matrixEntry
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
-		shards := []string{"mcp+wsagent+rest", "ws-mcp", "wsdashboard 0 2", "wsdashboard 1 2"}
+		shards := []string{"mcp", "wsagent", "rest", "ws-mcp", "wsdashboard 0 3", "wsdashboard 1 3", "wsdashboard 2 3"}
 		if runner == "windows-latest" {
 			shards = []string{"mcp 0 6", "mcp 1 6", "mcp 2 6", "mcp 3 6", "mcp 4 6", "mcp 5 6", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 4", "wsagent 1 4", "wsagent 2 4", "wsagent 3 4", "wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6", "rest 0 2", "rest 1 2"}
 		}
@@ -781,6 +781,27 @@ func TestCIPrepWiring(t *testing.T) {
 	sort.Strings(consumers)
 	if want := []string{"lite", "long-ubuntu", "long-windows", "test"}; !reflect.DeepEqual(consumers, want) {
 		t.Fatalf("prep consumers = %v, want %v", consumers, want)
+	}
+}
+
+func TestCIPlaywrightSkipWiring(t *testing.T) {
+	jobs := ciWorkflowJobs(t, ciReadWorkflow(t, "ws-mcp-ci.yml"))
+	for _, id := range []string{"test", "lite", "long-ubuntu", "long-windows"} {
+		job, ok := jobs[id]
+		if !ok {
+			t.Fatalf("ws-mcp-ci.yml missing job %q", id)
+		}
+		if !strings.Contains(job, `WS_ALLOW_PLAYWRIGHT_SKIP: "1"`) {
+			t.Errorf("%s job missing WS_ALLOW_PLAYWRIGHT_SKIP: \"1\"", id)
+		}
+	}
+
+	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-test-shard.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), `WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"`) {
+		t.Error(`ci-test-shard.sh missing WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"`)
 	}
 }
 

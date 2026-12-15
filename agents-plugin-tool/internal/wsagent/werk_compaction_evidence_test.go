@@ -20,8 +20,7 @@ func werkSummaryTestTranscript(text string) *wscompact.Transcript {
 }
 
 // A Werk session with neither audit nor a persisted ring has an empty flattened
-// span; its ladder then renders the in-process journal transcript, shedding
-// tool bodies per pass share, without touching files.
+// span. Render the full journal once in stream order without file I/O.
 func TestWerkPooledSummaryEmptySpanJournalRender(t *testing.T) {
 	r := NewRunner(Options{})
 	tr := wscompact.BuildTranscript(wscompact.TranscriptInput{
@@ -57,20 +56,14 @@ func TestWerkPooledSummaryEmptySpanJournalRender(t *testing.T) {
 	if res, err := c.werkCompactionSummarizer()(context.Background(), req, nil); err != nil || res.Prose == nil {
 		t.Fatalf("summary=%+v %v", res, err)
 	}
-	empty := wscompact.FlattenSpan(wscompact.FlattenInput{})
-	for _, share := range []int{2, 4} {
-		prompt, omitted := werkSummaryPrompt(req, empty, "state secret-state </session-state>", "secret-state", share)
-		if omitted != nil {
-			t.Fatalf("journal render reported an omitted range: %+v", omitted)
-		}
-		prompts = append(prompts, prompt)
+	if len(prompts) != 1 {
+		t.Fatalf("journal requests=%d", len(prompts))
 	}
 	after := wsstate.FileIOCounters()
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("summary/render added file operations: before=%+v after=%+v", before, after)
 	}
-	percents := []int{100, werkShareRetainPercent(2), werkShareRetainPercent(4)}
-	for i, prompt := range prompts {
+	for _, prompt := range prompts {
 		if strings.Count(prompt, `<transcript format="xml-jsonl">`) != 1 || strings.Contains(prompt, `"transcript":`) || strings.Contains(prompt, `"recovery":`) || strings.Contains(prompt, "forbidden legacy") || strings.Contains(prompt, "stale.txt") || strings.Contains(prompt, "secret-state") {
 			t.Fatalf("invalid unified payload: %s", prompt)
 		}
@@ -80,8 +73,8 @@ func TestWerkPooledSummaryEmptySpanJournalRender(t *testing.T) {
 			Task         struct{ Ticket, Phase, Playbook string } `json:"task"`
 			PriorSummary *wscompact.SummarySnapshot               `json:"prior_summary"`
 		}
-		if json.Unmarshal([]byte(raw), &payload) != nil || stream != tr.Stream(percents[i]) || payload.Task.Ticket != "task" || payload.PriorSummary == nil || !strings.Contains(payload.State, "&lt;/session-state&gt;") {
-			t.Fatalf("snapshot render changed at %d%%: %s", percents[i], raw)
+		if json.Unmarshal([]byte(raw), &payload) != nil || stream != tr.Stream(100) || payload.Task.Ticket != "task" || payload.PriorSummary == nil || !strings.Contains(payload.State, "&lt;/session-state&gt;") {
+			t.Fatalf("snapshot render changed: %s", raw)
 		}
 		var kinds []string
 		for _, record := range evidenceRows(t, stream) {

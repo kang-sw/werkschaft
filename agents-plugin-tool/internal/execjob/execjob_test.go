@@ -52,6 +52,27 @@ func sameDirectory(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
+// waitLaunchTerminal returns res once it has reached a terminal state.
+// Store.Launch intentionally returns stateRunning with ResultReady=false if a
+// command takes longer than ForegroundWindow (5s) under load; polling Result
+// until ResultReady avoids spurious failures on slow runners.
+func waitLaunchTerminal(t *testing.T, root string, res Response) Response {
+	t.Helper()
+	if res.ResultReady {
+		return res
+	}
+	got := res
+	eventuallyExec(t, "execjob launch terminal "+res.ExecKey, func() bool {
+		var err error
+		got, err = Result(root, res.ExecKey)
+		if err != nil {
+			t.Fatalf("Result(%q): %v", res.ExecKey, err)
+		}
+		return got.ResultReady
+	})
+	return got
+}
+
 func TestLaunchResultRawReadersAndWorkingDir(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	root := gitRoot(t)
@@ -62,6 +83,7 @@ func TestLaunchResultRawReadersAndWorkingDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	res = waitLaunchTerminal(t, root, res)
 	// The job runs in the resolver's spelling of the directory, which can
 	// differ from the one the test built (a Windows temp path comes back from
 	// the resolver in its long form, not 8.3 short; macOS through /private),
@@ -108,6 +130,7 @@ func TestLaunchEnvironOverridesTheProcessEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	res = waitLaunchTerminal(t, root, res)
 	if res.Status != stateSucceeded || strings.TrimSpace(res.Stdout) != "hello/arg" {
 		t.Fatalf("launch response = %#v, want stdout hello/arg", res)
 	}
@@ -115,6 +138,7 @@ func TestLaunchEnvironOverridesTheProcessEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	res = waitLaunchTerminal(t, root, res)
 	if strings.TrimSpace(res.Stdout) != "process/arg" {
 		t.Fatalf("without Environ the process environment is the base: %#v", res)
 	}
@@ -170,6 +194,7 @@ func TestLongLargeAndAbort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	large = waitLaunchTerminal(t, root, large)
 	if large.Stdout != "" || large.CombinedBytes <= InlineBudget || !strings.Contains(large.Guidance, "exec.raw.*") {
 		t.Fatalf("large launch = %#v", large)
 	}
@@ -253,6 +278,7 @@ func TestSQLiteMetadataSurvivesRestartAndNoStateJSONAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	res = waitLaunchTerminal(t, root, res)
 	if res.Status != stateSucceeded || !strings.Contains(res.Stdout, "execjob-sqlite") {
 		t.Fatalf("launch = %#v", res)
 	}
@@ -289,6 +315,7 @@ func TestShellLaunchUsesSQLiteMetadataAndNoStateJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	res = waitLaunchTerminal(t, root, res)
 	if res.Status != stateSucceeded || !strings.Contains(res.Stdout, "shell-sqlite") {
 		t.Fatalf("shell launch = %#v", res)
 	}
@@ -411,6 +438,7 @@ func TestMissingPayloadReportedAsRecoverableConsistencyState(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			res = waitLaunchTerminal(t, root, res)
 			p, _, err := (Store{}).streamPathFromStore(root, res.ExecKey, tc.stream)
 			if err != nil {
 				t.Fatal(err)
@@ -488,6 +516,7 @@ func TestLaunchResolvesABareCommandOnTheEnvironPATH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	res = waitLaunchTerminal(t, root, res)
 	if res.Status != stateSucceeded || strings.TrimSpace(res.Stdout) != "from-environ-path" {
 		t.Fatalf("launch on the environ PATH = %#v", res)
 	}
@@ -514,11 +543,20 @@ func TestActiveRootsAndObserverFollowAJobsLifetime(t *testing.T) {
 		t.Fatalf("before launch: ActiveRoots()[root] = %d, want 0", got)
 	}
 	res, err := Launch(LaunchOptions{Root: root, Cmd: os.Args[0], Args: []string{"-test.run=TestHelperProcess", "--", "ok"}, Env: map[string]string{"GO_WANT_HELPER_PROCESS": "1"}})
-	if err != nil || res.Status != stateSucceeded {
-		t.Fatalf("launch: %+v %v", res, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A job finished within the foreground window returns after its worker
-	// left the active set and the observer ran.
+	res = waitLaunchTerminal(t, root, res)
+	if res.Status != stateSucceeded {
+		t.Fatalf("launch: %+v", res)
+	}
+	// If Launch exceeded ForegroundWindow, waitLaunchTerminal may observe
+	// ResultReady right before finalize's trailing notifyActive() runs.
+	eventuallyExec(t, "active observer leave", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(seen) >= 2
+	})
 	mu.Lock()
 	got := append([]map[string]int(nil), seen...)
 	mu.Unlock()
@@ -536,9 +574,11 @@ func TestActiveRootsAndObserverFollowAJobsLifetime(t *testing.T) {
 	}
 	// A cleared observer is not called.
 	SetActiveObserver(nil)
-	if _, err := Launch(LaunchOptions{Root: root, Cmd: os.Args[0], Args: []string{"-test.run=TestHelperProcess", "--", "ok"}, Env: map[string]string{"GO_WANT_HELPER_PROCESS": "1"}}); err != nil {
+	res2, err := Launch(LaunchOptions{Root: root, Cmd: os.Args[0], Args: []string{"-test.run=TestHelperProcess", "--", "ok"}, Env: map[string]string{"GO_WANT_HELPER_PROCESS": "1"}})
+	if err != nil {
 		t.Fatal(err)
 	}
+	waitLaunchTerminal(t, root, res2)
 	mu.Lock()
 	defer mu.Unlock()
 	if len(seen) != 2 {
@@ -586,5 +626,26 @@ func TestResultWithContextEndsAWaitWhenTheContextEnds(t *testing.T) {
 	waitExecSignal(t, "cancelled result returned", done)
 	if resultErr != nil || terminal(out.Status) {
 		t.Fatalf("cancelled result = %+v, %v; want running", out, resultErr)
+	}
+}
+
+func TestWaitLaunchTerminalPollsNonReadyResponse(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	root := gitRoot(t)
+	res, err := Launch(LaunchOptions{
+		Root: root,
+		Cmd:  os.Args[0],
+		Args: []string{"-test.run=TestHelperProcess", "--", "waited-ok"},
+		Env:  map[string]string{"GO_WANT_HELPER_PROCESS": "1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate Launch returning at ForegroundWindow expiry with ResultReady=false
+	// so waitLaunchTerminal deterministically exercises its eventuallyExec poll path.
+	nonReady := Response{ExecKey: res.ExecKey, Status: stateRunning, ResultReady: false}
+	got := waitLaunchTerminal(t, root, nonReady)
+	if !got.ResultReady || got.Status != stateSucceeded || strings.TrimSpace(got.Stdout) != "waited-ok" {
+		t.Fatalf("waitLaunchTerminal = %#v, want succeeded with waited-ok", got)
 	}
 }

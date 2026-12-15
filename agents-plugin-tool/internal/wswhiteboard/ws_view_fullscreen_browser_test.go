@@ -11,12 +11,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestWSViewFullscreenBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	const source = "```mermaid\nflowchart LR\nMarkdown-->Lightbox\n```\n\n" + `<ws:view state="tab=first">
 <v:tabs state="tab"><v:tab value="first" label="First"/><v:tab value="second" label="Second"/></v:tabs>
 <v:article title="Surrounding prose"><v:beat title="Before">Prose outside the diagram.

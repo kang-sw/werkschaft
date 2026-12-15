@@ -159,8 +159,10 @@ func TestWorkerInstructionsLosslessAcrossRecordCheckpointAndEvidence(t *testing.
 		t.Fatalf("checkpoint cut worker task (%d bytes)", len(checkpoint))
 	}
 	in := externalRotationInput{rec: rec, initialPrompt: rec.InitialPrompt, latestInstruction: rec.LatestInstruction, summary: emptyWorkerSummary()}
-	task, _, _, _, _ := summaryPromptFields(in, 1)
-	if task != "<worker-task>\n"+wscompact.EscapeFramingCloseTags(original+"\n"+latest)+"\n</worker-task>" {
+	task, _, _ := summaryPromptFields(in)
+	// The worker task adds a local frame outside the shared checkpoint tags.
+	wantBody := strings.ReplaceAll(escaped, "</worker-task>", "&lt;/worker-task&gt;") + "\n" + latest
+	if task != "<worker-task>\n"+wantBody+"\n</worker-task>" {
 		t.Fatalf("summarizer evidence cut worker task: %d bytes", len(task))
 	}
 }
@@ -185,7 +187,7 @@ func TestSummarizerStateJSONStaysIntact(t *testing.T) {
 	if in.summaryState != source {
 		t.Fatalf("captured state cut: %d/%d bytes", len(in.summaryState), len(source))
 	}
-	prompt, _ := c.summaryPrompt(in, 1)
+	prompt := singleFoldPrompt(t, externalFoldInput(in))
 	raw, _ := summaryPromptParts(t, prompt)
 	var payload struct {
 		State string `json:"state"`
@@ -228,11 +230,9 @@ func TestWerkSummarizerStateJSONStaysIntact(t *testing.T) {
 	assertSameJSON(t, "werk", payload.State, source)
 }
 
-// The 5-pass overflow ladder halves only the flattened post-cut delta by byte
-// mass (wscompact.FlatSpan.Render(share)); prior compaction output, prior
-// summary prose, worker task, state JSON, and held mail stay whole and
-// byte-identical across every share.
-func TestOverflowLadderShedsOnlyFlattenedDelta(t *testing.T) {
+// Retry the same cursor under tighter budgets. The only lossy projection
+// allowed here is a two-sided preview of an oversized delta event.
+func TestOverflowFoldPreservesAuthoredInput(t *testing.T) {
 	t.Parallel()
 	at := time.Unix(100, 0)
 	priorOut := losslessProse("prior-cut-output", 20<<10)
@@ -255,8 +255,6 @@ func TestOverflowLadderShedsOnlyFlattenedDelta(t *testing.T) {
 	state := losslessStateJSON(t, 20<<10)
 	original := losslessProse("original", 20<<10)
 	held := losslessProse("held-mail", 20<<10)
-	r := NewRunner(Options{})
-	c := &conv{r: r}
 	in := externalRotationInput{
 		span:          span,
 		summaryState:  state,
@@ -277,84 +275,39 @@ func TestOverflowLadderShedsOnlyFlattenedDelta(t *testing.T) {
 		State        string                     `json:"state"`
 		HeldMail     string                     `json:"held_mail"`
 	}
-	render := map[string]func(int) (string, *wscompact.OmittedRange){
-		"external": func(share int) (string, *wscompact.OmittedRange) { return c.summaryPrompt(in, share) },
-		"werk": func(share int) (string, *wscompact.OmittedRange) {
-			return werkSummaryPrompt(req, span, state, "", share)
-		},
-	}
-	priorBlock := "<prior-compaction-output id=\"cut-prev\">\n" + priorOut + "\n</prior-compaction-output>\n"
-	for name, fn := range render {
-		fullPrompt, fullOmitted := fn(1)
-		if fullOmitted != nil {
-			t.Fatalf("%s: share=1 omitted %+v, want nil", name, fullOmitted)
-		}
-		fullRaw, fullStream := summaryPromptParts(t, fullPrompt)
-		var full snapshot
-		if err := json.Unmarshal([]byte(fullRaw), &full); err != nil {
-			t.Fatal(err)
-		}
-		if full.PriorSummary == nil || full.PriorSummary.Summary().Prose[4] != prior.Prose[4] ||
-			!strings.HasPrefix(fullStream, priorBlock) ||
-			!strings.Contains(fullStream, oldTool) || !strings.Contains(fullStream, midUser) || !strings.Contains(fullStream, newestReply) ||
-			strings.Contains(fullStream, "<omitted-range>") {
-			t.Fatalf("%s: share=1 render lost prose, prior output, or delta evidence", name)
-		}
-		if name == "external" && full.HeldMail != held {
-			t.Fatalf("%s: share=1 lost held_mail (%d vs %d bytes)", name, len(full.HeldMail), len(held))
-		}
-		prevLen := len(fullStream)
-		for _, tc := range []struct {
-			share       int
-			wantCount   int
-			wantLastID  string
-			wantPresent []string
-			wantAbsent  []string
-		}{
-			{
-				share:       2,
-				wantCount:   1,
-				wantLastID:  "old-tool",
-				wantPresent: []string{midUser, newestReply},
-				wantAbsent:  []string{"OLD-TOOL-END"},
-			},
-			{
-				share:       4,
-				wantCount:   2,
-				wantLastID:  "mid-user",
-				wantPresent: []string{newestReply},
-				wantAbsent:  []string{"OLD-TOOL-END", "MID-USER-END"},
-			},
-		} {
-			prompt, omitted := fn(tc.share)
-			raw, stream := summaryPromptParts(t, prompt)
-			if raw != fullRaw {
-				t.Fatalf("%s: share=1/%d changed authored prior/task/state/held_mail snapshot", name, tc.share)
+	for name, input := range map[string]summaryFoldInput{
+		"external": externalFoldInput(in),
+		"werk":     werkFoldInput(req, span, state, ""),
+	} {
+		var fixed string
+		for _, capBytes := range []int{120 << 10, 60 << 10, 30 << 10} {
+			window, ok := input.next(0, 0, 200_000, 0, capBytes)
+			if !ok {
+				t.Fatalf("%s: cannot plan %d bytes", name, capBytes)
 			}
-			if !strings.HasPrefix(stream, priorBlock) {
-				t.Fatalf("%s: share=1/%d altered or clipped prior compaction output", name, tc.share)
+			raw, stream := summaryPromptParts(t, window.Prompt)
+			var fields snapshot
+			if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+				t.Fatal(err)
 			}
-			if omitted == nil || omitted.FirstID != "old-tool" || omitted.LastID != tc.wantLastID || omitted.Count != tc.wantCount {
-				t.Fatalf("%s: share=1/%d omitted=%+v, want FirstID=old-tool LastID=%s Count=%d", name, tc.share, omitted, tc.wantLastID, tc.wantCount)
+			if fixed != "" && fixed != raw {
+				t.Fatalf("%s: retry changed authored fields", name)
 			}
-			wantNotice := "<omitted-range>\n" + wscompact.OmittedNotice(omitted) + "\n</omitted-range>"
-			if !strings.Contains(stream, wantNotice) {
-				t.Fatalf("%s: share=1/%d missing omitted-range notice", name, tc.share)
+			fixed = raw
+			if fields.PriorSummary == nil || !reflect.DeepEqual(fields.PriorSummary.Summary().Prose, prior.Prose) || !strings.Contains(string(fields.Task), original) || !strings.Contains(fields.State, state) || name == "external" && fields.HeldMail != held {
+				t.Fatalf("%s: authored fields were clipped", name)
 			}
-			for _, s := range tc.wantPresent {
-				if !strings.Contains(stream, s) {
-					t.Fatalf("%s: share=1/%d dropped kept event %.40q", name, tc.share, s)
+			for _, want := range []string{"raw tool output", "OLD-TOOL-END", "MID-USER-END", newestReply} {
+				if !strings.Contains(stream, want) {
+					t.Fatalf("%s: missing %q in %d bytes", name, want, capBytes)
 				}
 			}
-			for _, s := range tc.wantAbsent {
-				if strings.Contains(stream, s) {
-					t.Fatalf("%s: share=1/%d kept trimmed event marker %q", name, tc.share, s)
-				}
+			if strings.Contains(stream, "<prior-compaction-output") || strings.Contains(stream, "prior-cut-output") || strings.Contains(stream, "<omitted-range>") || !strings.Contains(stream, "omitted_bytes") || len(stream) > capBytes {
+				t.Fatalf("%s: duplicate prior, unbounded delta or missing preview", name)
 			}
-			if len(stream) >= prevLen {
-				t.Fatalf("%s: share=1/%d stream did not shrink (%d >= %d)", name, tc.share, len(stream), prevLen)
-			}
-			prevLen = len(stream)
+		}
+		if _, ok := input.next(0, 0, 128_000, 0, wscompact.FoldBudget(128_000, 0)); name == "external" && ok {
+			t.Fatal("oversized fixed input was silently shortened")
 		}
 	}
 }

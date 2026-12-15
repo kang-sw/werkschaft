@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // releaseTell is one refusal notice the runner sent a message's sender.
@@ -49,9 +52,15 @@ func (r *releaseTells) snapshot() []releaseTell {
 // a clock the test advances, and the runner's refusal notices captured.
 func releaseHarness(t *testing.T) (h *harness, clk *testClock, wt string, tells *releaseTells) {
 	t.Helper()
+	h, clk, wt, tells, _ = releaseHarnessWithReports(t)
+	return h, clk, wt, tells
+}
+
+func releaseHarnessWithReports(t *testing.T) (h *harness, clk *testClock, wt string, tells *releaseTells, got *reports) {
+	t.Helper()
 	clk = newTestClock()
 	tells = &releaseTells{}
-	h, _ = agentHarness(t, func(o *Options) {
+	h, got = agentHarness(t, func(o *Options) {
 		o.Now = clk.Now
 		o.CheckoutReleased = func(from, id, checkout, reason string) {
 			tells.add(releaseTell{from: from, id: id, checkout: checkout, reason: reason, released: true})
@@ -78,7 +87,7 @@ func releaseHarness(t *testing.T) (h *harness, clk *testClock, wt string, tells 
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git worktree add: %v\n%s", err, out)
 	}
-	return h, clk, wt, tells
+	return h, clk, wt, tells, got
 }
 
 // releaseAfterBindings records wt's completed release marker a whole second
@@ -118,6 +127,120 @@ func noTurnSent(t *testing.T, p *fakeProc, what string) {
 		t.Fatalf("%s: a turn was sent: %q", what, s)
 	case <-time.After(300 * time.Millisecond):
 	}
+}
+
+// Only the grandchild uses the linked checkout. Let its worker settle into
+// holding first so a notice must wake a real, otherwise idle parent.
+func grandchildInCheckout(t *testing.T, h *harness, wt string, settled bool) (string, *fakeProc, string) {
+	t.Helper()
+	parent, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "worker", Tier: "medium", Authority: "workdir-write"})
+	child, cp := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "grandchild", Tier: "small", Authority: "read-only", Worktree: wt})
+	p.reply("waiting")
+	eventually(t, "worker holding for grandchild", func() bool {
+		st := h.state(parent)
+		return st.Status == StatusIdle && st.Holding
+	})
+	if settled {
+		cp.reply("normal result")
+		if turn := p.nextSent(t); !strings.Contains(turn, "normal result") {
+			t.Fatalf("worker turn = %q", turn)
+		}
+		p.reply("finished")
+		eventually(t, "worker and grandchild settled", func() bool {
+			st := h.state(parent)
+			return st.Status == StatusIdle && !st.Holding && h.state(child).Status == StatusIdle
+		})
+	}
+	return parent, p, child
+}
+
+func TestForcedCheckoutReleasedChildNotice(t *testing.T) {
+	for _, settled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settled=%t", settled), func(t *testing.T) {
+			h, clk, wt, _, got := releaseHarnessWithReports(t)
+			parent, p, child := grandchildInCheckout(t, h, wt, settled)
+			released := h.runner.CheckoutReleased(wt, releaseAfterBindings(t, clk, wt), true)
+			if len(released) != 1 || released[0].Address != AgentAddress(child) ||
+				released[0].State != AgentClosed || released[0].Cancelled != !settled || released[0].Error != "" {
+				t.Fatalf("forced checkout release = %+v", released)
+			}
+			if settled {
+				requireNoProcSend(t, h, parent, p, "release of settled child")
+				if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].env.Content != "normal result" {
+					t.Fatalf("settled grandchild mail = %+v", mails)
+				}
+				return
+			}
+			requireDeadGrandchildNotice(t, h, got, parent, child, "was released", p)
+		})
+	}
+}
+
+func TestStartupDeadGrandchildNotice(t *testing.T) {
+	for _, settled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settled=%t", settled), func(t *testing.T) {
+			h, clk, wt, _, got := releaseHarnessWithReports(t)
+			parent, _, child := grandchildInCheckout(t, h, wt, settled)
+			h.runner.Close()
+			if rec := h.record(child); rec.ClosedAt != "" || rec.TurnOpen != !settled {
+				t.Fatalf("grandchild before restart = %+v", rec)
+			}
+			if err := os.RemoveAll(wt); err != nil {
+				t.Fatal(err)
+			}
+			if !settled {
+				// Without its pending descendant the worker would expire at startup.
+				clk.advance(h.runner.childWaitingExpiry() + time.Hour)
+			}
+			h.config.ParkIdleChildren = true
+			starts := h.backend.startCount()
+			h.start()
+			if !h.runner.OwnsLive(parent) || h.state(child).Status != StatusClosed {
+				t.Fatalf("expected open worker and closed grandchild after restart")
+			}
+			if settled {
+				if mails := got.forRecipient(parent); len(mails) != 1 || mails[0].env.Content != "normal result" || h.backend.startCount() != starts {
+					t.Fatalf("settled grandchild mail = %+v, starts = %d", mails, h.backend.startCount())
+				}
+				return
+			}
+			requireDeadGrandchildNotice(t, h, got, parent, child, "no longer exists", h.backend.waitProc(t, starts))
+			h.runner.Close()
+			h.start()
+			if mails := got.forRecipient(parent); len(mails) != 1 || h.backend.startCount() != starts+1 {
+				t.Fatalf("after second restart mail = %+v, starts = %d", mails, h.backend.startCount())
+			}
+		})
+	}
+}
+
+func TestStartupDeadGrandchildNoticeHeldRetry(t *testing.T) {
+	h, clk, wt, _, got := releaseHarnessWithReports(t)
+	parent, _, child := grandchildInCheckout(t, h, wt, false)
+	h.runner.Close()
+	hosts := newFakeHolders(t)
+	t.Cleanup(hosts.drain)
+	rec := h.record(child)
+	rec.HolderID = hosts.add(holderSession{Kind: holderKindAgentWorker, Backend: rec.Backend, ReplyID: child})
+	rec.HandedOffAt = clk.Now().UTC().Format(time.RFC3339)
+	if err := writeRecord(wsdashboard.SessionDir(h.dir, child), rec); err != nil {
+		t.Fatal(err)
+	}
+	releaseAfterBindings(t, clk, wt)
+	h.config.Holders = hosts
+	hosts.set(func() { hosts.stopErr = errors.New("holder busy") })
+	h.start()
+	wstestutil.WaitSignal(t, "failed holder stop", h.runner.rejoined)
+	if mails := got.forRecipient(parent); len(mails) != 0 || h.record(child).ClosedAt != "" || hosts.opCount("stop "+rec.HolderID) != 1 {
+		t.Fatalf("failed close sent mail or lost the pending holder: mail=%+v ops=%v", mails, hosts.opList())
+	}
+	h.runner.Close()
+	hosts.restart()
+	hosts.set(func() { hosts.stopErr = nil })
+	starts := h.backend.startCount()
+	h.start()
+	wstestutil.WaitSignal(t, "successful holder stop", h.runner.rejoined)
+	requireDeadGrandchildNotice(t, h, got, parent, child, "was released", h.backend.waitProc(t, starts))
 }
 
 // TestCheckoutReleaseEndsEarlierBindings: a release's notice marks every
@@ -320,7 +443,7 @@ func TestCheckoutReleaseDirectDeliveryNoticesSkipCancelledInboxEntry(t *testing.
 // whose binding still admits a wake.
 func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
 	t.Parallel()
-	h, clk, wt, _ := releaseHarness(t)
+	h, clk, wt, _, got := releaseHarnessWithReports(t)
 	sub := filepath.Join(wt, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -329,10 +452,39 @@ func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
 	byRoot, rootProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "root", Tier: "medium", Authority: "workdir-write", Worktree: wt})
 	byCwd, cwdProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "cwd", Tier: "medium", Authority: "workdir-write", Cwd: sub})
 	wakeable, wakeableProc := h.agentRunning(lead, AgentSpawnRequest{Prompt: "unreleased", Tier: "medium", Authority: "workdir-write"})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	for id, p := range map[string]*fakeProc{byRoot: rootProc, byCwd: cwdProc, wakeable: wakeableProc} {
 		p.reply("retained reply")
-		eventually(t, id+" settled", func() bool { return h.state(id).Status == StatusIdle })
+		wstestutil.Wait(t, id+" settled", func() (bool, string) {
+			st := h.state(id)
+			rec := h.record(id)
+			return st.Status == StatusIdle && !st.Holding && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone,
+				fmt.Sprintf("status=%s holding=%v turnOpen=%v lastTurn=%+v", st.Status, st.Holding, rec.TurnOpen, rec.LastTurn)
+		})
+		if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "retained reply" {
+			t.Fatalf("%s live wait = %+v, err=%v", id, res, err)
+		}
 		h.asleep(id)
+	}
+	wstestutil.Wait(t, "initial child mail delivered", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 3, fmt.Sprintf("mails=%d", len(mails))
+	})
+	for _, id := range []string{byRoot, byCwd, wakeable} {
+		replyTo := wsmailbox.ReplyIDPrefix + id
+		matched := 0
+		for _, m := range got.lead() {
+			if m.env.ReplyTo == replyTo {
+				matched++
+				if m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.Content != "retained reply" || m.hold != nil {
+					t.Fatalf("child mail for %s = %+v", id, m)
+				}
+			}
+		}
+		if matched != 1 {
+			t.Fatalf("child mail count for %s = %d, want 1", id, matched)
+		}
 	}
 	releaseAfterBindings(t, clk, wt)
 	h.runner.Close()
@@ -342,8 +494,11 @@ func TestCheckoutReleaseClosesByRootOrCwdAtStartup(t *testing.T) {
 		if st := h.state(id); st.Status != StatusClosed || st.Process {
 			t.Fatalf("released child = %+v", st)
 		}
-		if rec := h.record(id); rec.ClosedAt == "" || rec.LastTurn == nil || rec.LastTurn.Result.Message != "retained reply" {
+		if rec := h.record(id); rec.ClosedAt == "" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 			t.Fatalf("closed history = %+v", rec)
+		}
+		if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone {
+			t.Fatalf("closed %s wait = %+v, err=%v", id, res, err)
 		}
 	}
 	if _, err := h.runner.Deliver(wakeable, Delivery{Text: "wake up"}); err != nil {
@@ -996,5 +1151,138 @@ func TestCheckoutReleaseReachesALegacyRecordWithoutCwd(t *testing.T) {
 	}
 	if n := h.backend.startCount(); n != starts {
 		t.Fatalf("a refused wake started %d processes", n-starts)
+	}
+}
+
+// The fixture deliberately has only a stdin steer, matching Claude workers.
+type checkoutSteerProcess struct {
+	Process
+	write        func(string) error
+	controlsHook func()
+}
+
+func (p *checkoutSteerProcess) Steer(s string) error { return p.write(s) }
+func (p *checkoutSteerProcess) processControls() processControls {
+	if p.controlsHook != nil {
+		p.controlsHook()
+	}
+	return processControls{Process: p.Process, steer: p}
+}
+
+func TestCheckoutReleaseWorkerSteerAdmission(t *testing.T) {
+	for _, mail := range []bool{false, true} {
+		for _, releaseFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mail=%v/release-first=%v", mail, releaseFirst), func(t *testing.T) {
+				h, _, wt, tells := releaseHarness(t)
+				id, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write", Worktree: wt})
+				c := h.runner.conv(id)
+				mailbox := newFakeMail()
+				if mail {
+					c.do(func() { h.runner.opts.Mail = mailbox })
+				}
+				entered, finish, done, released := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				unblock := func() { once.Do(func() { close(finish) }) }
+				t.Cleanup(unblock)
+				writes := 0
+				c.do(func() {
+					wrapper := &checkoutSteerProcess{Process: proc, write: func(string) error {
+						writes++
+						if c.inputMu.TryLock() {
+							c.inputMu.Unlock()
+							t.Error("stdin write lacks admission lock")
+						}
+						close(entered)
+						wstestutil.WaitSignal(t, "release gated stdin", finish)
+						select {
+						case <-released:
+							t.Error("release returned before stdin completed")
+						default:
+						}
+						return nil
+					}}
+					if releaseFirst && !mail {
+						calls := 0
+						wrapper.controlsHook = func() {
+							calls++
+							if calls == 2 {
+								c.noteReleased(wt)
+							}
+						}
+					}
+					c.proc = wrapper
+				})
+				if releaseFirst && mail {
+					h.runner.opts.MailLegend = func(_ string, texts, _ []string) []string { c.noteReleased(wt); return texts }
+				}
+				if !mail {
+					sendSteerEntry(t, h.dir, id, wsinbox.Entry{Parts: []string{"inbox"}}, time.Now())
+				}
+				if releaseFirst {
+					unblock()
+				}
+				go func() {
+					c.do(func() {
+						if mail {
+							mailbox.deliverFrom(h.keyOf(id), leadParent.ReplyID, "mail")
+							c.mailChanged()
+						} else {
+							c.steerWorker()
+						}
+					})
+					close(done)
+				}()
+				t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "input fixture joined", done) })
+				if !releaseFirst {
+					wstestutil.WaitSignal(t, "stdin admitted", entered)
+					go func() { c.noteReleased(wt); close(released) }()
+					unblock()
+				}
+				wstestutil.WaitSignal(t, "input finished", done)
+				if !releaseFirst {
+					wstestutil.WaitSignal(t, "release serialized", released)
+				}
+				want := 1
+				if releaseFirst {
+					want = 0
+				}
+				if writes != want {
+					t.Fatalf("writes=%d want=%d", writes, want)
+				}
+				c.do(func() {
+					c.steerMail(ClaimedMail{Text: "later mail"})
+					c.takeSteerLiveWith("later inbox", 0, userEvents("later inbox"), true)
+				})
+				if writes != want {
+					t.Fatalf("write crossed release: %d", writes)
+				}
+				if releaseFirst {
+					if mail {
+						if rec := h.record(id); len(rec.Mail) != 1 {
+							t.Fatalf("refused mail accounting=%q", rec.Mail)
+						}
+						if notices := tells.snapshot(); len(notices) != 1 || !notices[0].released {
+							t.Fatalf("refusal notices=%+v", notices)
+						}
+					} else {
+						if rec := h.record(id); len(rec.Reports) == 0 {
+							t.Fatal("refused inbox input lost")
+						}
+					}
+					for _, event := range readConvRing(t, h.dir, id) {
+						raw, _ := json.Marshal(event)
+						if strings.Contains(string(raw), "inbox") || strings.Contains(string(raw), "mail") {
+							t.Fatal("refused steer published success")
+						}
+					}
+				}
+				if proc.isClosed() {
+					t.Fatal("release stopped process")
+				}
+				if rec := h.record(id); len(rec.Steered) != 0 {
+					t.Fatal("unconfirmed write journaled")
+				}
+			})
+		}
 	}
 }

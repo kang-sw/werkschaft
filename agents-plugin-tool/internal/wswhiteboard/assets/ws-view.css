@@ -1422,6 +1422,73 @@
 .wsv-mmd-err-title { font-weight: 700; color: var(--wsv-red); margin-bottom: 6px; }
 .wsv-mmd-err pre { margin: 0; padding: 8px; border-radius: 6px; background: var(--wsv-surface-recessed); font: 11.5px/1.45 var(--wb-mono); overflow-x: auto; }
 
+/* <v:chart>: borderless tonal card; Vega draws a transparent SVG inside the stage. */
+.wsv-chart-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px 14px 10px;
+  border-radius: var(--wb-radius, 12px);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  color: var(--wb-fg);
+  font-variant-numeric: tabular-nums;
+}
+.wsv-chart-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.wsv-chart-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--wb-fg);
+}
+.wsv-chart-stage {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.wsv-chart-stage[hidden] { display: none; }
+.wsv-chart-stage > svg, .wsv-chart-stage .marks { display: block; max-width: none; }
+.wsv-chart-tip {
+  position: fixed;
+  z-index: 60;
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi, var(--wb-shadow)), inset 0 0 0 1px var(--wb-line, color-mix(in srgb, var(--wb-fg) 16%, transparent));
+  color: var(--wb-fg);
+  font: 11.5px/1.4 var(--wb-sans);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.wsv-chart-tip[hidden] { display: none; }
+.wsv-chart-tip-title { font-weight: 700; margin-bottom: 2px; }
+.wsv-chart-tip-row { display: flex; gap: 8px; justify-content: space-between; }
+.wsv-chart-tip-k { color: var(--wb-muted-fg); }
+.wsv-chart-tip-v { font-weight: 600; text-align: right; }
+.wsv-chart-err {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--wsv-red) 10%, var(--wsv-surface));
+  font-size: 12px;
+  color: var(--wb-fg);
+}
+.wsv-chart-err-title { font-weight: 700; color: var(--wsv-red); margin-bottom: 4px; }
+.wsv-chart-err-reason { color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.wsv-chart-err details { margin-top: 6px; }
+.wsv-chart-err summary { cursor: pointer; color: var(--wb-muted-fg); font-size: 11.5px; }
+.wsv-chart-err pre { margin: 6px 0 0; padding: 8px; max-height: 240px; border-radius: 6px; background: var(--wsv-surface-recessed); font: 11.5px/1.45 var(--wb-mono); overflow: auto; }
+
 .wsv-zoom-overlay {
   user-select: none;
   -webkit-user-select: none;
@@ -2341,6 +2408,8 @@
     margin-left: 4px;
     padding-left: 9px;
   }
+  .wsv-chart-shell { padding: 9px 8px 8px; gap: 4px; }
+  .wsv-chart-title { font-size: 12.5px; }
 }
 
 
@@ -2450,7 +2519,7 @@
 }
 
 /* Panel diff compare-mode & hover tonal washes for <ws:view> components (light + dark). */
-.wsv-view :is(.wsv-card, .wsv-callout, .wsv-metric, .wsv-figure, .wsv-kv, .wsv-deep-rail, .wsv-canvas-shell, .wsv-tabs).pdg-b::before,
+.wsv-view :is(.wsv-card, .wsv-callout, .wsv-metric, .wsv-figure, .wsv-kv, .wsv-deep-rail, .wsv-canvas-shell, .wsv-chart-shell, .wsv-tabs).pdg-b::before,
 .wsv-view pre.pdg-gone::before {
   content: none;
 }
@@ -2482,6 +2551,10 @@
 }
 :is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-deep-rail.pdg-b, .wsv-deep-rail.pdg-b.pdg-hot) .wsv-deep-body {
   background: color-mix(in srgb, var(--pdg-c) 10%, var(--wsv-surface-recessed));
+}
+:is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-chart-shell.pdg-b, .wsv-chart-shell.pdg-b.pdg-hot) {
+  background: color-mix(in srgb, var(--pdg-c) 8%, var(--wb-card));
+  box-shadow: var(--wb-shadow), inset 0 0 0 1.5px color-mix(in srgb, var(--pdg-c) 55%, transparent);
 }
 :is(:root, :root[data-theme="dark"], :root:not([data-theme="light"])) :is(.pdg-diffview .wsv-canvas-shell.pdg-b, .wsv-canvas-shell.pdg-b.pdg-hot) {
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--pdg-c) 55%, transparent);

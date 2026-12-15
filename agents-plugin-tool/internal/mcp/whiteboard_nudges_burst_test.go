@@ -1,11 +1,13 @@
 package mcp
 
 import (
-	"os"
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -13,29 +15,30 @@ func TestWhiteboardNudgeBurstTargetsOnlyPokedBoards(t *testing.T) {
 	f := newNudgeFixture(t)
 	unrelated := f.n.dirs().partPath("unrelated-burst-key", partKey)
 	nudgeWriteJSON(t, unrelated, f.record)
-	var unrelatedStats atomic.Int64
-	f.n.stat = func(path string) (os.FileInfo, error) {
+	var unrelatedReads atomic.Int64
+	f.n.read = func(path string, newValue func() any) ([]byte, any, error) {
 		if path == unrelated {
-			unrelatedStats.Add(1)
+			unrelatedReads.Add(1)
 		}
-		return os.Stat(path)
+		return readRecordFile(path, newValue)
 	}
-	processed := make(chan string, 512)
-	f.n.tickets = func(root string) wswhiteboard.TicketResolver { processed <- root; return nil }
-	wait := func() string {
-		t.Helper()
-		select {
-		case root := <-processed:
-			return root
-		case <-time.After(5 * time.Second):
-			t.Fatal("pending board was not processed")
-			return ""
-		}
+	var mu sync.Mutex
+	counts := map[string]int{}
+	f.n.tickets = func(root string) wswhiteboard.TicketResolver {
+		mu.Lock()
+		counts[root]++
+		mu.Unlock()
+		return nil
 	}
 	f.n.Start()
 	defer f.n.Close()
-	wait() // startup recovery scans all keys once
-	before := unrelatedStats.Load()
+	wstestutil.Wait(t, "startup discovery processed boards", func() (bool, string) {
+		mu.Lock()
+		n := counts[f.target.root]
+		mu.Unlock()
+		return n >= 2, fmt.Sprintf("startup target root count=%d want>=2", n)
+	})
+	before := unrelatedReads.Load()
 	if before == 0 {
 		t.Fatal("startup did not discover unrelated key")
 	}
@@ -48,11 +51,13 @@ func TestWhiteboardNudgeBurstTargetsOnlyPokedBoards(t *testing.T) {
 		f.n.Poke(f.n.cache, f.target.root, f.target.key)
 	}
 	f.n.Poke(f.n.cache, added.root, added.key)
-	seen := map[string]bool{}
-	for !seen[added.root] || !seen[f.target.root] {
-		seen[wait()] = true
-	}
-	if got := unrelatedStats.Load(); got != before {
+	wstestutil.Wait(t, "poked boards processed", func() (bool, string) {
+		mu.Lock()
+		addedCount, targetCount := counts[added.root], counts[f.target.root]
+		mu.Unlock()
+		return addedCount >= 1 && targetCount >= 3, fmt.Sprintf("added=%d target=%d", addedCount, targetCount)
+	})
+	if got := unrelatedReads.Load(); got != before {
 		t.Fatalf("pokes revisited unrelated identity: %d -> %d", before, got)
 	}
 }
@@ -62,15 +67,21 @@ func TestWhiteboardNudgePokeDuringDiscoveryRetainsNewBoard(t *testing.T) {
 	identity := f.n.dirs().partPath(f.target.key, partKey)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var blocked atomic.Bool
-	f.n.stat = func(path string) (os.FileInfo, error) {
+	f.n.read = func(path string, newValue func() any) ([]byte, any, error) {
 		if path == identity && blocked.CompareAndSwap(false, true) {
 			close(entered) // startup key enumeration has already finished
 			<-release
 		}
-		return os.Stat(path)
+		return readRecordFile(path, newValue)
 	}
-	processed := make(chan string, 8)
-	f.n.tickets = func(root string) wswhiteboard.TicketResolver { processed <- root; return nil }
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	f.n.tickets = func(root string) wswhiteboard.TicketResolver {
+		mu.Lock()
+		seen[root] = true
+		mu.Unlock()
+		return nil
+	}
 	f.n.Start()
 	defer f.n.Close()
 	defer func() {
@@ -80,11 +91,7 @@ func TestWhiteboardNudgePokeDuringDiscoveryRetainsNewBoard(t *testing.T) {
 			close(release)
 		}
 	}()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("discovery did not reach its barrier")
-	}
+	wstestutil.WaitSignal(t, "discovery reached its barrier", entered)
 	added := nudgeTarget{"during-discovery-lead", t.TempDir()}
 	nudgeWriteJSON(t, f.n.dirs().partPath(added.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: added.root})
 	if _, err := whiteboardFolder(added.root, added.key).Open(&wswhiteboard.State{}); err != nil {
@@ -93,71 +100,68 @@ func TestWhiteboardNudgePokeDuringDiscoveryRetainsNewBoard(t *testing.T) {
 	}
 	f.n.Poke(f.n.cache, added.root, added.key)
 	close(release)
-	timeout := time.After(5 * time.Second)
-	for {
-		select {
-		case root := <-processed:
-			if root == added.root {
-				return
-			}
-		case <-timeout:
-			t.Fatal("a poke arriving during enumeration was lost")
-		}
-	}
+	wstestutil.Wait(t, "poke arriving during enumeration processed", func() (bool, string) {
+		mu.Lock()
+		ok := seen[added.root]
+		mu.Unlock()
+		return ok, fmt.Sprintf("added root %q not yet processed", added.root)
+	})
 }
 
 func TestWhiteboardNudgeRecoveryIsIndependentOfPokes(t *testing.T) {
 	t.Parallel()
 	f := newParallelNudgeFixture(t)
+	caches := NewSessionRecordCaches()
+	t.Cleanup(func() { _ = caches.Close() })
+	f.n.ShareSessionRecords(caches)
+	cache := caches.cache(f.n.dirs())
 	start := time.Now()
-	var clock atomic.Int64
+	var clock, calls atomic.Int64
 	clock.Store(start.UnixNano())
-	var calls atomic.Int64
-	clockCalls := make(chan int64, 64)
 	f.n.now = func() time.Time {
-		clockCalls <- calls.Add(1)
+		calls.Add(1)
 		return time.Unix(0, clock.Load())
 	}
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/></wb:topic>`, start)
 	identity := f.n.dirs().partPath(f.target.key, partKey)
-	var scans atomic.Int64
-	f.n.stat = func(path string) (os.FileInfo, error) {
+	var reads atomic.Int64
+	f.n.read = func(path string, newValue func() any) ([]byte, any, error) {
 		if path == identity {
-			scans.Add(1)
+			reads.Add(1)
 		}
-		return os.Stat(path)
+		return readRecordFile(path, newValue)
 	}
 	processed := make(chan struct{}, 8)
 	f.n.tickets = func(string) wswhiteboard.TicketResolver { processed <- struct{}{}; return nil }
-	waitProcessed := func() {
-		t.Helper()
-		select {
-		case <-processed:
-		case <-time.After(5 * time.Second):
-			t.Fatal("recovery did not process the board")
-		}
-	}
 	waitCalls := func(want int64) {
 		t.Helper()
-		for {
-			select {
-			case got := <-clockCalls:
-				if got >= want {
-					return
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("scheduler turn did not finish")
-			}
-		}
+		wstestutil.Wait(t, fmt.Sprintf("scheduler turn calls >= %d", want), func() (bool, string) {
+			got := calls.Load()
+			return got >= want, fmt.Sprintf("calls=%d want=%d", got, want)
+		})
 	}
 	f.n.Start()
 	defer f.n.Close()
-	waitProcessed()
+	wstestutil.WaitSignal(t, "startup discovery processed board", processed)
 	waitCalls(3)
+	startupReads := reads.Load()
+	if startupReads == 0 {
+		t.Fatal("startup did not read identity")
+	}
+	startupValidations := cache.lineageIndex().stats().validations
+	if startupValidations == 0 {
+		t.Fatal("startup did not validate lineage index")
+	}
 	clock.Store(start.Add(whiteboardNudgeRecoveryInterval - 100*time.Millisecond).UnixNano())
 	f.n.Poke(f.n.cache, f.target.root, f.target.key)
-	waitProcessed()
+	wstestutil.WaitSignal(t, "targeted poke processed board", processed)
 	waitCalls(5)
+	if got := cache.lineageIndex().stats().validations; got != startupValidations {
+		t.Fatalf("targeted poke triggered lineage validation: %d -> %d", startupValidations, got)
+	}
+	if got := reads.Load(); got != startupReads {
+		t.Fatalf("targeted poke reread identity via discovery reader: %d -> %d", startupReads, got)
+	}
 	clock.Store(start.Add(whiteboardNudgeRecoveryInterval).UnixNano())
 	f.n.changed <- struct{}{}
 	waitCalls(7)
@@ -166,7 +170,7 @@ func TestWhiteboardNudgeRecoveryIsIndependentOfPokes(t *testing.T) {
 		t.Fatal("recovery discarded an unchanged board's future deadline")
 	default:
 	}
-	if got := scans.Load(); got < 3 {
-		t.Fatalf("startup + targeted poke + full recovery = %d identity probes, want at least 3", got)
+	if got := cache.lineageIndex().stats().validations; got <= startupValidations {
+		t.Fatalf("five-minute recovery scan did not validate lineage independently of poke: %d -> %d", startupValidations, got)
 	}
 }

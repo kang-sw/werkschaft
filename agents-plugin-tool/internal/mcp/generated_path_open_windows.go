@@ -3,9 +3,13 @@
 package mcp
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"golang.org/x/sys/windows"
 )
 
 // holdGeneratedPathGrant is false on Windows: NTFS refuses a rename-replace
@@ -47,6 +51,27 @@ func openGeneratedPathGrant(path string) (*os.File, error) {
 // grant opens, so a path that needs the prefix compares like for like.
 func lstatGeneratedPath(path string) (os.FileInfo, error) {
 	return os.Lstat(extendedLengthPath(path))
+}
+
+// generatedPathFileID extracts the Windows (volume serial, file index) identity
+// from the open handle via GetFileInformationByHandle, ignoring pathInfo and
+// fileInfo because Go's Lstat may leave file-ID fields unpopulated.
+func generatedPathFileID(file *os.File, _, _ os.FileInfo) (wsstate.FileID, error) {
+	if file == nil {
+		return wsstate.FileID{}, fmt.Errorf("missing Windows file handle")
+	}
+	stamp, err := wsstate.StatHandle(file)
+	if err != nil {
+		return wsstate.FileID{}, err
+	}
+	return validateWindowsGeneratedPathFileID(stamp.ID)
+}
+
+func validateWindowsGeneratedPathFileID(id wsstate.FileID) (wsstate.FileID, error) {
+	if id.Index == 0 {
+		return wsstate.FileID{}, fmt.Errorf("Windows file identity has zero file index")
+	}
+	return id, nil
 }
 
 // extendedLengthPath is path in the extended-length (\\?\ or \\?\UNC\) form
@@ -96,4 +121,29 @@ func extendedLengthPath(path string) string {
 		return `\\?\UNC\` + full[2:]
 	}
 	return `\\?\` + full
+}
+
+// openGeneratedPathParent pins the immediate parent without following a reparse point.
+func openGeneratedPathParent(path string) (*os.File, error) {
+	return studioOpenDirAt(nil, extendedLengthPath(path))
+}
+
+// openGeneratedPathAt reopens an existing basename relative to its pinned parent.
+func openGeneratedPathAt(parent *os.File, name string) (*os.File, error) {
+	return studioOpenAt(parent, name, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_NON_DIRECTORY_FILE, windows.FILE_OPEN)
+}
+
+// generatedPathMatchesAt checks the named leaf immediately before mutation.
+func generatedPathMatchesAt(parent *os.File, name string, id wsstate.FileID) bool {
+	file, err := studioOpenAt(parent, name, windows.FILE_READ_ATTRIBUTES, windows.FILE_NON_DIRECTORY_FILE, windows.FILE_OPEN)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	current, err := generatedPathFileID(file, nil, nil)
+	return err == nil && current == id
 }

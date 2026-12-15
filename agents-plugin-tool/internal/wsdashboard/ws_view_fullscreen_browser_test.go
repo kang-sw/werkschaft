@@ -18,9 +18,10 @@ import (
 
 // Exercise the shared fullscreen host through real board and conversation frames.
 func TestWSViewMermaidFullscreenBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)

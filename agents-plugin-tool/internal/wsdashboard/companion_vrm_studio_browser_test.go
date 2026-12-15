@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // companionVrmBrowserFixture is a live dashboard with five idle alpha sessions and
@@ -29,14 +30,12 @@ type companionVrmBrowserFixture struct {
 	page *pageFixture
 }
 
-// startCompanionVrmBrowserFixture skips unless WS_PLAYWRIGHT_MODULE is set and
+// startCompanionVrmBrowserFixture requires Playwright and
 // stages the shared Co-Lead browser fixture under temporary homes; configure
 // adjusts the daemon's companion config before it starts.
 func startCompanionVrmBrowserFixture(t *testing.T, prefix string, configure ...func(*CompanionConfig)) companionVrmBrowserFixture {
 	t.Helper()
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			t.Setenv("PLAYWRIGHT_BROWSERS_PATH", filepath.Join(home, "Library", "Caches", "ms-playwright"))

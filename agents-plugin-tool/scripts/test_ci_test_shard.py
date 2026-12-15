@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).with_name("ci-test-shard.sh").resolve()
 
 
 class ShardBoundaryTest(unittest.TestCase):
-    def run_case(self, body, timeout="1s", expected=0, extra_env=None, go_prefix="", selector=None):
+    def run_case(self, body, timeout="1s", expected=0, extra_env=None, go_prefix="", selector=None, unset_env=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "internal/wsagent").mkdir(parents=True)
@@ -34,6 +34,8 @@ exit 2
                        CI_TEST_SHARD_PREPARED_ASSETS="",
                        CI_TEST_SHARD_MAX_RUN_BYTES="10")
             env.update(WS_SHARD_BATCH_TIMEOUT_SEC="4", WS_SHARD_LOG_DIR=str(root / "logs"))
+            for key in unset_env or ():
+                env.pop(key, None)
             env.update(extra_env or {})
             try:
                 out = subprocess.run(
@@ -423,6 +425,137 @@ esac
         self.assertNotIn("secondary helper step 4\n", summary)
         self.assertIn("werk_exec_replacement_test.go:358: the model continued before a job started: {}", summary)
         self.assertIn("werk_exec_replacement_test.go:35: shutdown 12", summary)
+
+    def run_raw(self, args, go_script, extra_env=None, unset_log_dir=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            target = root / "scripts/ci-test-shard.sh"
+            target.write_bytes(SCRIPT.read_bytes())
+            go = root / "go"
+            go.write_text("#!/bin/bash\n" + go_script)
+            go.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                       FIXTURE_ROOT=tmp, PYTHON_BIN="/usr/bin/true",
+                       CI_TEST_SHARD_PREPARED_ASSETS="")
+            if unset_log_dir:
+                env.pop("WS_SHARD_LOG_DIR", None)
+            else:
+                env["WS_SHARD_LOG_DIR"] = str(root / "logs")
+            env.update(extra_env or {})
+            return subprocess.run(
+                ["/bin/bash", str(target)] + args,
+                env=env, capture_output=True, text=True, timeout=75,
+            )
+
+    def test_run_go_phase_failure_emits_summary_and_trailing_fails_after_log_and_logs_dir(self):
+        go_script = '''case "$*" in
+list*) echo example.org/mod/internal/pkg; exit 0 ;;
+test*)
+  echo "=== RUN   TestEarlyPackageFail"
+  echo "    pkg_test.go:17: early assertion failed"
+  echo "--- FAIL: TestEarlyPackageFail (0.01s)"
+  printf 'FAIL\\texample.org/mod/internal/pkg\\t0.02s\\n'
+  i=1
+  while [ "$i" -le 460 ]; do
+    printf 'ok  \\texample.org/mod/internal/pass%d\\t0.01s\\n' "$i"
+    i=$((i + 1))
+  done
+  exit 3
+  ;;
+esac
+exit 2
+'''
+        out = self.run_raw(["all"], go_script)
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("log_dir=", out.stderr)
+        self.assertIn("(WS_SHARD_LOG_DIR)", out.stderr)
+        self.assertNotIn("log_dir=", out.stdout)
+
+        last_pass_pos = out.stdout.index("example.org/mod/internal/pass460")
+        summary_pos = out.stdout.index("[ci-test-shard] failure summary")
+        self.assertGreater(summary_pos, last_pass_pos)
+
+        tail_400 = "\n".join(out.stdout.splitlines()[-400:])
+        self.assertIn("pkg_test.go:17: early assertion failed", tail_400)
+        self.assertIn("--- FAIL: TestEarlyPackageFail (0.01s)", tail_400)
+        self.assertIn("FAIL\texample.org/mod/internal/pkg\t0.02s", tail_400)
+
+    def test_ephemeral_log_dir_hint_when_unset(self):
+        go_script = '''case "$*" in
+list*) echo example.org/mod/internal/pkg; exit 0 ;;
+test*) echo "ok example.org/mod/internal/pkg"; exit 0 ;;
+esac
+exit 2
+'''
+        out = self.run_raw(["all"], go_script, unset_log_dir=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("log_dir=", out.stderr)
+        self.assertIn("set WS_SHARD_LOG_DIR to retain", out.stderr)
+        self.assertNotIn("log_dir=", out.stdout)
+
+    def test_list_and_verify_stdout_stays_clean(self):
+        go_script = '''case "$*" in
+list*)
+  printf '%s\\n' \\
+    example/cmd/ws-mcp \\
+    example/internal/mcp \\
+    example/internal/wsagent \\
+    example/internal/wsdashboard \\
+    example/internal/wsledger \\
+    example/internal/wstrackerhost \\
+    example/internal/wsdoc \\
+    example/internal/wsfuture
+  exit 0
+  ;;
+*"-list ."*)
+  printf 'Test1\\nTest2\\nTest3\\nTest4\\nTest5\\nTest6\\n'
+  exit 0
+  ;;
+test*)
+  printf 'TestListedOnly\\n'
+  exit 0
+  ;;
+esac
+exit 2
+'''
+        verify_out = self.run_raw(["verify"], go_script)
+        self.assertEqual(verify_out.returncode, 0, verify_out.stdout + verify_out.stderr)
+        self.assertNotIn("log_dir=", verify_out.stdout)
+        self.assertNotIn("log_dir=", verify_out.stderr)
+        self.assertNotIn("[ci-test-shard]", verify_out.stdout)
+        verify_lines = verify_out.stdout.strip().splitlines()
+        self.assertEqual(len(verify_lines), 2)
+        self.assertTrue(verify_lines[0].startswith("OK: full:"))
+        self.assertTrue(verify_lines[1].startswith("OK: lite:"))
+
+        list_out = self.run_raw(["all", "-list", "."], go_script)
+        self.assertEqual(list_out.returncode, 0, list_out.stdout + list_out.stderr)
+        self.assertEqual(list_out.stdout.strip(), "Test1\nTest2\nTest3\nTest4\nTest5\nTest6")
+        self.assertNotIn("log_dir=", list_out.stdout)
+        self.assertNotIn("[ci-test-shard]", list_out.stdout)
+
+    def test_playwright_skip_ci_opt_in(self):
+        body = (
+            'echo captured-output\n'
+            'echo "playwright_skip=${WS_ALLOW_PLAYWRIGHT_SKIP-<unset>}"\n'
+        )
+        cases = [
+            ("ci_unset", {}, "playwright_skip=<unset>"),
+            ("ci_empty", {"CI": ""}, "playwright_skip=<unset>"),
+            ("ci_zero", {"CI": "0"}, "playwright_skip=<unset>"),
+            ("ci_false_mixed_case", {"CI": "FaLsE"}, "playwright_skip=<unset>"),
+            ("ci_true", {"CI": "true"}, "playwright_skip=1"),
+            ("ci_true_explicit_override", {"CI": "true", "WS_ALLOW_PLAYWRIGHT_SKIP": "0"}, "playwright_skip=0"),
+        ]
+        for label, extra_env, expected_line in cases:
+            with self.subTest(label):
+                out = self.run_case(
+                    body,
+                    extra_env=extra_env,
+                    unset_env=("CI", "WS_ALLOW_PLAYWRIGHT_SKIP"),
+                )
+                self.assertIn(expected_line, out.splitlines())
 
 
 if __name__ == "__main__":

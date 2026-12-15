@@ -89,8 +89,7 @@ func query(t *testing.T, root string, opts Options) Result {
 	return res
 }
 
-// allRecords flattens every thread's records, deduped by pointer, so a
-// duplicated cross-thread commit record is counted once.
+// allRecordTexts flattens every thread's record texts into a set.
 func allRecordTexts(res Result) map[string]bool {
 	out := map[string]bool{}
 	for _, th := range res.Threads {
@@ -340,13 +339,14 @@ func TestStemLinkage(t *testing.T) {
 		"solo\n\n## AI Context\n- an unlinked decision\n")
 
 	res := query(t, root, Options{})
+	// A multi-stem commit lands once, under its first-mentioned stem, with
+	// the sibling stem in OtherStems rather than a cloned beta thread.
 	alpha, ok := threadByStem(res, "260101-feat-alpha")
-	if !ok || len(alpha.Records) != 1 {
+	if !ok || len(alpha.Records) != 1 || !reflect.DeepEqual(alpha.Records[0].OtherStems, []string{"260102-feat-beta"}) {
 		t.Fatalf("alpha thread wrong: %+v", res.Threads)
 	}
-	beta, ok := threadByStem(res, "260102-feat-beta")
-	if !ok || len(beta.Records) != 1 {
-		t.Fatalf("beta thread wrong: %+v", res.Threads)
+	if _, ok := threadByStem(res, "260102-feat-beta"); ok {
+		t.Fatalf("multi-stem record cloned into a beta thread: %+v", res.Threads)
 	}
 	none, ok := threadByStem(res, "")
 	if !ok || len(none.Records) != 1 {
@@ -614,15 +614,17 @@ func TestLimitCap(t *testing.T) {
 		}
 		return b.String()
 	}
-	commitFixture(t, root, "2026-01-01", map[string]string{"a.txt": "1"}, body("a", 40))
-	commitFixture(t, root, "2026-01-02", map[string]string{"b.txt": "2"}, body("b", 40))
-	commitFixture(t, root, "2026-01-03", map[string]string{"c.txt": "3"}, body("c", 40))
+	// 50 bullets per commit: the 100-record cap lands exactly on a commit
+	// boundary, so no (date, pointer) group extends the page past it.
+	commitFixture(t, root, "2026-01-01", map[string]string{"a.txt": "1"}, body("a", 50))
+	commitFixture(t, root, "2026-01-02", map[string]string{"b.txt": "2"}, body("b", 50))
+	commitFixture(t, root, "2026-01-03", map[string]string{"c.txt": "3"}, body("c", 50))
 
 	res := query(t, root, Options{Limit: 500})
 	if got := totalRecords(res); got != 100 {
 		t.Fatalf("limit cap should return 100 records, got %d", got)
 	}
-	if !containsOmit(res.Omitted, "20 records past limit") {
+	if !containsOmit(res.Omitted, "50 records past limit") {
 		t.Fatalf("expected exact records-past-limit note, got %v", res.Omitted)
 	}
 	if res.ScannedCommits != 3 {
@@ -728,66 +730,79 @@ func TestBoundedFormats(t *testing.T) {
 	if FormatTextBounded(small, 32768) != FormatText(small) || FormatJSONBounded(small, 32768) != string(raw) {
 		t.Fatal("small response changed")
 	}
+	huge := strings.Repeat("界\"\n", 5000)
 	large := Result{}
 	for i := 0; i < 120; i++ {
-		large.Threads = append(large.Threads, Thread{Stem: "duplicate", Records: []Record{{Kind: "commit", Hash: "abcdef012345", Text: strings.Repeat("界\"\n", 5000)}}})
+		// Distinct pointers: each record is its own (date, pointer) unit.
+		large.Threads = append(large.Threads, Thread{Stem: "duplicate", Records: []Record{{Kind: "commit", Hash: fmt.Sprintf("%012d", i), Text: huge}}})
 	}
-	text := FormatTextBounded(large, 32768)
-	if len(text) > 32768 || !utf8.ValidString(text) {
-		t.Fatal("text budget/UTF-8")
-	}
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	kept := strings.Count(text, "thread:")
-	if kept == 0 || !strings.Contains(text, "abcdef01") {
-		t.Fatalf("text budget kept %d of 120 records; want at least one retained record with content", kept)
-	}
-	if 120-kept == 0 {
-		t.Fatal("text budget omitted nothing; want trimming to actually drop records")
-	}
-	if !strings.HasPrefix(lines[len(lines)-1], "omitted:") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d record entries omitted", 120-kept)) {
-		t.Fatalf("footer: %s", lines[len(lines)-1])
-	}
-	data := FormatJSONBounded(large, 32768)
-	var got jsonResult
-	if len(data) > 32768 || !utf8.ValidString(data) || json.Unmarshal([]byte(data), &got) != nil || !got.Truncated {
-		t.Fatal("JSON budget/shape")
-	}
-	count := 0
-	clipped := 0
-	for _, th := range got.Threads {
-		for _, rec := range th.Records {
-			count++
-			if len(rec.Text) > 4096 {
-				t.Fatal("record ceiling")
+	for _, detail := range []string{DetailCompact, DetailFull} {
+		t.Run(detail, func(t *testing.T) {
+			large.detail = detail
+			text := FormatTextBounded(large, 32768)
+			if len(text) > 32768 || !utf8.ValidString(text) {
+				t.Fatal("text budget/UTF-8")
 			}
-			if strings.HasSuffix(rec.Text, "…") {
-				clipped++
+			lines := strings.Split(strings.TrimSpace(text), "\n")
+			kept := strings.Count(text, "thread:")
+			if kept == 0 || !strings.Contains(text, "00000000") {
+				t.Fatalf("text budget kept %d of 120 records; want at least one retained record with content", kept)
 			}
-		}
-	}
-	if count == 0 {
-		t.Fatal("JSON budget kept no records")
-	}
-	if 120-count == 0 {
-		t.Fatal("JSON budget omitted nothing; want trimming to actually drop records")
-	}
-	if clipped == 0 {
-		t.Fatal("JSON budget kept no clipped record; want the oversized fixture text clipped to the 4096-byte cap with the ellipsis marker")
-	}
-	if !strings.Contains(strings.Join(got.Omitted, ";"), fmt.Sprintf("%d record entries omitted", 120-count)) {
-		t.Fatalf("omission count: %v", got.Omitted)
-	}
-	if large.Threads[0].Records[0].Text != strings.Repeat("界\"\n", 5000) {
-		t.Fatal("input mutated")
-	}
-	for _, budget := range []int{1, 2, 4, 12, 128} {
-		data := FormatJSONBounded(large, budget)
-		if len(data) > budget || !json.Valid([]byte(data)) {
-			t.Fatalf("tiny JSON %d: %q", budget, data)
-		}
-		if len(FormatTextBounded(large, budget)) > budget {
-			t.Fatal("tiny text budget")
-		}
+			if 120-kept == 0 {
+				t.Fatal("text budget omitted nothing; want trimming to actually drop records")
+			}
+			if !strings.HasPrefix(lines[len(lines)-1], "omitted:") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d records omitted by byte budget", 120-kept)) {
+				t.Fatalf("footer: %s", lines[len(lines)-1])
+			}
+			if want := fmt.Sprintf("next_before: |%012d\n", kept-1); !strings.Contains(text, want) {
+				t.Fatalf("text cursor: want %q", want)
+			}
+			data := FormatJSONBounded(large, 32768)
+			var got jsonResult
+			if len(data) > 32768 || !utf8.ValidString(data) || json.Unmarshal([]byte(data), &got) != nil || !got.Truncated {
+				t.Fatal("JSON budget/shape")
+			}
+			count := 0
+			clipped := 0
+			for _, th := range got.Threads {
+				for _, rec := range th.Records {
+					count++
+					if len(rec.Text) > fullJSONTextCap {
+						t.Fatal("record ceiling")
+					}
+					if strings.HasSuffix(rec.Text, "…") {
+						clipped++
+					}
+				}
+			}
+			if count == 0 {
+				t.Fatal("JSON budget kept no records")
+			}
+			if 120-count == 0 {
+				t.Fatal("JSON budget omitted nothing; want trimming to actually drop records")
+			}
+			if detail == DetailFull && clipped == 0 {
+				t.Fatal("JSON budget kept no clipped record; want the oversized fixture text clipped to the 4096-byte cap with the ellipsis marker")
+			}
+			if !strings.Contains(strings.Join(got.Omitted, ";"), fmt.Sprintf("%d records omitted by byte budget", 120-count)) {
+				t.Fatalf("omission count: %v", got.Omitted)
+			}
+			if got.NextBefore != fmt.Sprintf("|%012d", count-1) {
+				t.Fatalf("JSON cursor: %q", got.NextBefore)
+			}
+			if large.Threads[0].Records[0].Text != huge {
+				t.Fatal("input mutated")
+			}
+			for _, budget := range []int{1, 2, 4, 12, 128} {
+				data := FormatJSONBounded(large, budget)
+				if len(data) > budget || !json.Valid([]byte(data)) {
+					t.Fatalf("tiny JSON %d: %q", budget, data)
+				}
+				if len(FormatTextBounded(large, budget)) > budget {
+					t.Fatal("tiny text budget")
+				}
+			}
+		})
 	}
 }
 

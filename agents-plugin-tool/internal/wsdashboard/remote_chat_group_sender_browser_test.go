@@ -9,14 +9,17 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestRemoteChatGroupSenderGeometryBrowser renders the real timeline and stylesheet in
 // Chromium and checks that sender headers, bubbles and receipts never overlap.
 func TestRemoteChatGroupSenderGeometryBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium group sender geometry")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if _, err := os.Stat(filepath.Join("..", "..", "frontend", "node_modules", "esbuild")); err != nil {
 		t.Skip("frontend toolchain not installed (npm ci)")
 	}

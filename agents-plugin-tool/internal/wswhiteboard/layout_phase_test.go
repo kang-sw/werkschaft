@@ -10,7 +10,8 @@ import (
 )
 
 func TestLayoutPhaseStandaloneInstallOrder(t *testing.T) {
-	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, func() ([]byte, error) { return nil, os.ErrNotExist })
+	absent := func() ([]byte, error) { return nil, os.ErrNotExist }
+	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{view: absent, chart: absent})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,8 @@ func TestLayoutPhaseLiveSnapshot(t *testing.T) {
 }
 
 func TestActivityLeaseStandaloneInstallOrder(t *testing.T) {
-	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, func() ([]byte, error) { return nil, os.ErrNotExist })
+	absent := func() ([]byte, error) { return nil, os.ErrNotExist }
+	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, generatedScripts{view: absent, chart: absent})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,12 +7,31 @@ import (
 	"time"
 )
 
-// deliver admits j's pending completion notice, once.
+// releaseNoticeHoldLocked reports whether the observer needs a refresh.
+// Even a deferred or failed first attempt ends the hold.
+func (h *Hosted) releaseNoticeHoldLocked(j *hostedJob) bool {
+	if !j.noticeHold {
+		return false
+	}
+	j.noticeHold = false
+	h.adjustOwnerLivenessLocked(j.row.Owner, j.origin, -1)
+	return true
+}
+
+// deliver runs outside the exit path, whose wake may already have fired.
 func (h *Hosted) deliver(j *hostedJob) {
+	if h.deliverCompletion(j) {
+		h.hudChanged()
+	}
+}
+
+// deliverCompletion admits a pending completion and reports a released
+// notice hold. Exit callers already publish runningChanged after saving.
+func (h *Hosted) deliverCompletion(j *hostedJob) bool {
 	h.mu.Lock()
 	if !h.started || h.closed || j.row.Notice != NoticePending || j.delivering || j.publishing {
 		h.mu.Unlock()
-		return
+		return false
 	}
 	j.delivering = true
 	row := h.rowLocked(j)
@@ -21,6 +40,7 @@ func (h *Hosted) deliver(j *hostedJob) {
 	out, err := h.opts.Sessions.Notify(row.Owner, row.Gen, "exec:"+row.ID+":exit", text)
 	h.mu.Lock()
 	j.delivering = false
+	released := h.releaseNoticeHoldLocked(j)
 	switch {
 	case err != nil || out == NoticeDeferred:
 		if err != nil {
@@ -28,7 +48,7 @@ func (h *Hosted) deliver(j *hostedJob) {
 		}
 		h.scheduleRetryLocked()
 		h.mu.Unlock()
-		return
+		return released
 	case out == NoticeDropped:
 		j.row.Notice = NoticeSuppressed
 	default:
@@ -37,6 +57,7 @@ func (h *Hosted) deliver(j *hostedJob) {
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
 	h.save(j, row, rev)
+	return released
 }
 
 // deliverPending tries every pending notice.

@@ -434,3 +434,23 @@ func TestRelatedAgentLabelsAcrossAllLocales(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldSystemOriginLocaleParity(t *testing.T) {
+	paths, err := filepath.Glob("tables/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 11 {
+		t.Fatalf("locale count = %d", len(paths))
+	}
+	for _, path := range paths {
+		lang := strings.TrimSuffix(filepath.Base(path), ".json")
+		value := Table(lang)["origin.system"]
+		if strings.TrimSpace(value) == "" {
+			t.Errorf("%s lacks origin.system", lang)
+		}
+		if lang == "en" && value != "system" || lang == "ko" && value != "시스템" {
+			t.Errorf("%s origin.system = %q", lang, value)
+		}
+	}
+}

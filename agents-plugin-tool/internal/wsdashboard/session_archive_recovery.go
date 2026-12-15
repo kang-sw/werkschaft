@@ -22,8 +22,14 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 	defer a.mu.Unlock()
 	release := a.lane([]string{id})
 	defer release()
+	defer a.invalidate(id)
 	if err := a.recoverID(ctx, id); err != nil {
 		return false, err
+	}
+	if marked, err := a.meta.ExpiryMarked(ctx, []string{id}); err != nil {
+		return false, err
+	} else if len(marked) > 0 {
+		return false, ErrArchiveMissing
 	}
 	r, err := a.row(ctx, id)
 	if err != nil {
@@ -75,11 +81,17 @@ func (a *sessionArchive) Promote(ctx context.Context, id string) (bool, error) {
 	return true, a.adopt(id)
 }
 func (a *sessionArchive) commitPromotion(ctx context.Context, id string) error {
-	err := a.layout.commitPromotion(ctx, id, func(p *wsmeta.RailLayoutPatch) error { return a.meta.PromoteCommit(ctx, id, a.now().UnixMilli(), p) })
+	var seq int64
+	err := a.layout.commitPromotion(ctx, id, func(p *wsmeta.RailLayoutPatch) error {
+		var err error
+		seq, err = a.meta.PromoteCommit(ctx, id, a.now().UnixMilli(), p)
+		return err
+	})
 	a.coldReads.forget(id)
 	a.invalidate(id)
 	if err == nil {
 		a.admissions.Store(id, a.now())
+		a.raiseSeqHigh(seq)
 	}
 	return err
 }
@@ -108,6 +120,14 @@ func (a *sessionArchive) recoverIntent(ctx context.Context, in wsmeta.ArchiveInt
 		return ErrArchiveMissing
 	}
 	id := in.ReplyID
+	defer a.invalidate(id)
+	if marked, err := a.meta.ExpiryMarked(ctx, []string{id}); err != nil {
+		return err
+	} else if len(marked) > 0 {
+		// An expiry-marked session is past the point of no return: never revive
+		// it or mark it missing; clear the stale move intent so ExpireCommit can finish.
+		return a.meta.ClearIntent(ctx, id, true)
+	}
 	hot, cold := SessionDir(a.dir, id), ArchivedSessionDir(a.dir, in.BucketDate, id)
 	h, c := archiveExists(hot), archiveExists(cold)
 	rows, err := a.meta.CatalogGet(ctx, []string{id})
@@ -185,8 +205,27 @@ func (a *sessionArchive) start(ctx context.Context) error {
 	if err := a.reconcile(ctx, a.snapshotListed()); err != nil {
 		return err
 	}
+	a.initArchiveState(ctx)
+	if a.expiryReady == nil {
+		a.expiryReady = make(chan struct{})
+	}
+	if a.daemon != nil && a.daemon.noArchiveWorker {
+		a.signalExpiryReady()
+		return nil
+	}
 	a.workerDone = make(chan struct{})
-	go func() { defer close(a.workerDone); a.runWorker(ctx) }()
+	expiryDone := make(chan struct{})
+	go func() {
+		defer close(expiryDone)
+		a.runExpiryLoop(ctx)
+	}()
+	go func() {
+		defer func() {
+			<-expiryDone
+			close(a.workerDone)
+		}()
+		a.runWorker(ctx)
+	}()
 	return nil
 }
 
@@ -196,11 +235,18 @@ func (a *sessionArchive) reconcile(ctx context.Context, names []string) error {
 	if !a.Enabled() {
 		return nil
 	}
+	markedListed, err := a.meta.ExpiryMarked(ctx, names)
+	if err != nil {
+		return err
+	}
 	seen := make(map[string]bool, len(names))
 	for _, id := range names {
 		seen[id] = true
 	}
 	for _, id := range names {
+		if _, expiring := markedListed[id]; expiring {
+			continue
+		}
 		if err := a.reconcileOne(ctx, id, true); err != nil {
 			return err
 		}
@@ -215,9 +261,21 @@ func (a *sessionArchive) reconcile(ctx context.Context, names []string) error {
 			if len(rows) == 0 {
 				break
 			}
+			ids := make([]string, len(rows))
+			for i, r := range rows {
+				ids[i] = r.ReplyID
+			}
+			markedPage, err := a.meta.ExpiryMarked(ctx, ids)
+			if err != nil {
+				return err
+			}
+			a.setHotExpiryExcluding(rows, markedPage)
 			for _, r := range rows {
 				after = r.ReplyID
 				if seen[r.ReplyID] {
+					continue
+				}
+				if _, expiring := markedPage[r.ReplyID]; expiring {
 					continue
 				}
 				if err := a.reconcileOne(ctx, r.ReplyID, false); err != nil {
@@ -259,8 +317,9 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 		retention = a.daemon.sessionRetention()
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
+		err := a.meta.CatalogDelete(ctx, []string{id})
 		a.invalidate(id)
-		return a.meta.CatalogDelete(ctx, []string{id})
+		return err
 	}
 	r.Location = wsmeta.ArchiveMissing
 	return a.put(ctx, r)
@@ -286,7 +345,15 @@ func restoreArchiveLayout(ctx context.Context, layout *railLayoutStore, meta *ws
 		if err != nil {
 			return nil, err
 		}
+		marked, err := meta.ExpiryMarked(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
 		for _, id := range ids {
+			if _, expiring := marked[id]; expiring {
+				delete(archived, id)
+				continue
+			}
 			if pending[id] {
 				archived[id] = railInput{}
 			}

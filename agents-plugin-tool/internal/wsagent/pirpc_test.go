@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,7 +21,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const (
@@ -1291,7 +1294,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h := newLeadHarness(t)
 	h.opts.PiRuntime = sharedMgr
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = h.recordChildMail(got)
 	piReg := BuiltinBackendRegistrations()[BackendPiRPC]
 	piReg.Backend = PiRPCBackend{Runtime: sharedMgr, Command: fakeHarness("pi")}
 	piReg.WorkerCapable = true
@@ -1394,13 +1397,14 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h.holders.trim(leadHolder, recsBefore-1)
 	h.restart()
 
-	eventually(t, "reattached lead restores bgTasks=-1 and /compact command", func() bool {
+	wstestutil.Wait(t, "reattached lead restores bgTasks=-1 and /compact command", func() (bool, string) {
 		st := h.state(leadSt.ID)
 		if !st.Process || st.Status != StatusIdle || st.BackgroundTasks != -1 {
-			return false
+			return false, fmt.Sprintf("process=%v status=%s bg=%d", st.Process, st.Status, st.BackgroundTasks)
 		}
 		snap := h.snapshot(leadSt.ID)
-		return slices.ContainsFunc(snap.Commands, func(c wslive.SlashCommand) bool { return c.Name == "compact" })
+		hasCompact := slices.ContainsFunc(snap.Commands, func(c wslive.SlashCommand) bool { return c.Name == "compact" })
+		return hasCompact, fmt.Sprintf("commands=%d", len(snap.Commands))
 	})
 
 	// Send another turn after wrapped reattach and verify ring gets a distinct non-colliding Source.
@@ -1410,14 +1414,14 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h.send(leadSt.ID, "second lead turn")
 	h.idle(leadSt.ID)
 	var replySources []string
-	eventually(t, "2 distinct reply Sources across wrapped reattach", func() bool {
+	wstestutil.Wait(t, "2 distinct reply Sources across wrapped reattach", func() (bool, string) {
 		replySources = replySources[:0]
 		for _, r := range h.ring(leadSt.ID) {
 			if r.Kind == wslive.RingReply {
 				replySources = append(replySources, r.Source)
 			}
 		}
-		return len(replySources) >= 2 && replySources[0] != replySources[1]
+		return len(replySources) >= 2 && replySources[0] != replySources[1], fmt.Sprintf("sources=%v", replySources)
 	})
 
 	// 3. End-to-end worker wrapped-ring reattach with TurnOpen recovers saved reply via get_messages.
@@ -1428,9 +1432,9 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	}
 	workerID := agentID(spawnRes.Address)
 	workerHolder := h.holder(workerID)
-	eventually(t, "pi-rpc worker has open turn", func() bool {
+	wstestutil.Wait(t, "pi-rpc worker has open turn", func() (bool, string) {
 		rec := h.record(workerID)
-		return rec.TurnOpen && rec.HolderSeq > 0
+		return rec.TurnOpen && rec.HolderSeq > 0, fmt.Sprintf("open=%v seq=%d", rec.TurnOpen, rec.HolderSeq)
 	})
 	startedAt := h.record(workerID).TurnStartedAt
 	if startedAt == 0 {
@@ -1448,18 +1452,21 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h.holders.trim(workerHolder, h.holders.records(workerHolder)-1)
 	h.restart()
 
-	eventually(t, "pi-rpc worker recovers final answer after wrapped-ring reattach", func() bool {
-		for _, r := range got.list() {
-			if r.Child.ID == workerID {
-				return r.Result.Status == TurnDone && r.Result.Message == "recovered pi-rpc answer"
-			}
-		}
-		return false
+	wstestutil.Wait(t, "pi-rpc worker recovers final answer after wrapped-ring reattach", func() (bool, string) {
+		mails := got.lead()
+		rec := h.record(workerID)
+		return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%+v open=%v", mails, rec.TurnOpen)
 	})
-	for _, r := range got.list() {
-		if r.Child.ID == workerID && strings.Contains(r.Result.Error, "cannot reconcile RPC messages") {
-			t.Fatalf("unexpected recovery failure: %+v", r)
-		}
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+workerID || m.env.Content != "recovered pi-rpc answer" || m.hold != nil {
+		t.Fatalf("pi-rpc recovered child mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, workerID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "recovered pi-rpc answer" || strings.Contains(res.Error, "cannot reconcile RPC messages") {
+		t.Fatalf("pi-rpc recovered Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(workerID), h.state(workerID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("pi-rpc recovered state: rec=%+v st=%+v", rec, st)
 	}
 
 	// 4. Direct unit checks: TurnRunning() aligns with m.inTurn (ignores standalone isCompacting)

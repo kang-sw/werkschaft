@@ -302,15 +302,8 @@ func boundedCommitProvenance(t *testing.T, release func(), fn func() response) r
 		wstestutil.WaitSignal(t, "provenance handler joined", done)
 	})
 	// A lock held until completion distinguishes a bounded single attempt
-	// from retries that wait for release. Include CI-scaled Git/scheduler slack.
-	wstestutil.WaitFor(t, commitProvenanceDeadline+2*time.Second, "commit succeeds with provenance writer locked", func() (bool, string) {
-		select {
-		case <-done:
-			return true, "completed with lock held"
-		default:
-			return false, "writer lock remains held"
-		}
-	})
+	// from retries that wait for release.
+	wstestutil.WaitSignal(t, "commit succeeds with provenance writer locked", done)
 	return result
 }
 

@@ -165,6 +165,16 @@ type daemonBridge struct {
 	// (SetCompanionLiveChanged), called after the lock on a tab's
 	// navigation, focus, or visibility change; never on a plain heartbeat.
 	liveHook atomic.Pointer[func()]
+	// Tests may set newTimer before starting any requests on this daemon.
+	newTimer func(time.Duration) (<-chan time.Time, func())
+}
+
+func (b *daemonBridge) startTimer(timeout time.Duration) (<-chan time.Time, func()) {
+	if b.newTimer != nil {
+		return b.newTimer(timeout)
+	}
+	timer := time.NewTimer(timeout)
+	return timer.C, func() { timer.Stop() }
 }
 
 type daemonRefInfo struct {
@@ -682,8 +692,8 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 		}
 	}
 
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	expired, stop := b.startTimer(timeout)
+	defer stop()
 
 	select {
 	case out := <-ch:
@@ -703,7 +713,7 @@ func (d *Daemon) RequestDaemonConfirmation(ctx context.Context, req DaemonConfir
 			return DaemonConfirmResult{Approved: false, Code: "denied", Reason: "dismissed", TabID: tabID, RequestID: requestID}
 		}
 		return DaemonConfirmResult{Approved: false, Code: "denied", Reason: "denied", TabID: tabID, RequestID: requestID}
-	case <-timer.C:
+	case <-expired:
 		clearPending()
 		return DaemonConfirmResult{Approved: false, Code: "timeout", Reason: "timeout", TabID: tabID, RequestID: requestID}
 	case <-ctx.Done():
@@ -783,8 +793,8 @@ func (d *Daemon) sendDaemonBridgeRequest(ctx context.Context, explicitTabID, op 
 		delete(b.pending, requestID)
 		b.mu.Unlock()
 	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	expired, stop := b.startTimer(timeout)
+	defer stop()
 
 	select {
 	case out := <-ch:
@@ -792,7 +802,7 @@ func (d *Daemon) sendDaemonBridgeRequest(ctx context.Context, explicitTabID, op 
 			return bridgeReplyOutcome{}, tabID, &DaemonControlError{Code: out.Err, Message: out.Err}
 		}
 		return out, tabID, nil
-	case <-timer.C:
+	case <-expired:
 		cleanup()
 		return bridgeReplyOutcome{}, tabID, &DaemonControlError{Code: "timeout", Message: "bridge request timed out"}
 	case <-ctx.Done():

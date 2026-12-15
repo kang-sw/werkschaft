@@ -412,6 +412,91 @@ func TestModelCheckSlots_StarvationFreedom_RecurringNormal(t *testing.T) {
 	})
 }
 
+// Only normal contenders recur. Publishing again behind either type of
+// barrier must never let them cross it, even with distinct owner weights.
+func TestModelCheckSlots_StarvationFreedom_DRROwners(t *testing.T) {
+	for _, barrier := range []smcRole{smcRoleExclusive, smcRoleLegacy} {
+		t.Run(barrier.String(), func(t *testing.T) {
+			cfg := smcConfig{
+				capacity: 3, numContenders: 3, arrivalSymmetry: true,
+				roles:           [smcMaxContenders]smcRole{smcRoleNormal, barrier, smcRoleNormal},
+				schedulers:      [smcMaxContenders]smcScheduler{{owner: 'A', drr: true}, {}, {owner: 'B', drr: true}},
+				reacquireNormal: true, trackEverCritical: true, checkTargetStarve: true, starvationTarget: 1,
+				checkLiveness: true, maxStates: 100000,
+			}
+			if barrier.isExclusive() {
+				cfg.schedulers[1] = smcScheduler{owner: 'A', drr: true}
+			}
+			checkBarrier := func(run smcConfig, from smcState, act smcAction) {
+				p := from.contenders
+				if act.kind == smcActWaitToGate && p[1].pc == smcPCWait && p[act.actor].ticket > p[1].ticket {
+					t.Fatalf("%s crossed %s: %s", act, barrier, smcFormatState(from, run))
+				}
+			}
+			start := smcInitialState(cfg)
+			var first uint8
+			var reacquired, between bool
+			cfg.observe = func(from smcState, act smcAction, to smcState) {
+				if act.kind == smcActPublishWaiting && from == start {
+					first |= 1 << act.actor
+				}
+				if act.kind == smcActReacquireNormal && from.contenders[1].pc == smcPCWait {
+					reacquired = true
+				}
+				if from.contenders[1].pc != smcPCWait {
+					return
+				}
+				p := from.contenders
+				if p[0].pc == smcPCWait && p[2].pc == smcPCWait && p[0].ticket < p[1].ticket && p[1].ticket < p[2].ticket {
+					between = true
+				}
+				checkBarrier(cfg, from, act)
+			}
+			stats := smcRunModelCheck(cfg)
+			smcAssertPositive(t, barrier.String(), stats)
+			if first != 0b111 || !reacquired || !between || stats.exclusiveCriticalEntries+stats.legacyCriticalEntries == 0 {
+				t.Fatalf("first=%b reacquired=%v between=%v %s", first, reacquired, between, stats.summary())
+			}
+			// Seed a busy A and two waiters before the barrier. Only B
+			// may take the remaining slot initially. All three normals
+			// may requeue behind the barrier until it gets through.
+			busy := cfg
+			busy.numContenders = 4
+			busy.capacity = 2
+			busy.schedulers[3] = busy.schedulers[0]
+			busy.initial = [smcMaxContenders]smcInitialContender{
+				{mode: smcInitWaiting, ticket: smcNormalBase + 1},
+				{mode: smcInitWaiting, ticket: smcNormalBase + 3},
+				{mode: smcInitWaiting, ticket: smcNormalBase + 2},
+				{mode: smcInitCritical, ticket: smcNormalBase, slotMask: 1},
+			}
+			initial := smcInitialState(busy)
+			jumped := false
+			busy.observe = func(from smcState, act smcAction, to smcState) {
+				checkBarrier(busy, from, act)
+				if act.kind == smcActWaitToGate && from == initial {
+					if act.actor != 2 {
+						t.Fatalf("expected fresh B before busy A: %s", act)
+					}
+					jumped = true
+				}
+			}
+			smcAssertPositive(t, "busy A before "+barrier.String(), smcRunModelCheck(busy))
+			if !jumped {
+				t.Fatal("fresh owner never used the remaining slot")
+			}
+
+			// Undercharge this same barrier and require a fair starvation
+			// cycle, independently of the general termination check.
+			cfg.observe = nil
+			cfg.checkLiveness = false
+			cfg.omitLegacyWaiterDemand = barrier.isLegacy()
+			cfg.omitExclusiveWaiterDemand = barrier.isExclusive()
+			smcOwnerNegative(t, cfg, "STARVATION_FAIR_CYCLE")
+		})
+	}
+}
+
 // TestModelCheckSlots_PinnedHolder_WithdrawRuleComparison contrasts ticket
 // Phase 1 §3 conflicting-lower withdrawal against conservative any-smaller-held
 // withdrawal when cap=3 and P0 holds slot 0 long-running (pinned).

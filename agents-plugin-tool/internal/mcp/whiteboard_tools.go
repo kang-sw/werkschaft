@@ -201,53 +201,50 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		commands = str
 	}
-	var sourceResolver func(string) (string, string, func(), error)
-	if strings.Contains(commands, "src") {
+	var sourceResolver, chartResolver func(string) (string, string, func(), error)
+	if boardSourceMention.MatchString(commands) {
 		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
-			for _, src := range wswhiteboard.PanelSources(commands) {
-				if !filepath.IsAbs(src) || pathUnder(rec.Root, filepath.Clean(src)) {
-					continue
-				}
-				sourceKey := key
-				if sublead != nil {
-					sourceKey = sublead.callerKey
-				}
+			sourceKey := key
+			if sublead != nil {
+				sourceKey = sublead.callerKey
+			}
+			panels := wswhiteboard.PanelSources(commands)
+			if s.boardSourcesNeedPool(commands, rec.Root, panels) {
 				sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
-				break
+				chartResolver = sourceResolver
+			} else if len(panels) > 0 {
+				chartResolver = s.lazyPanelSourceResolver(sourceKey, rec.Root)
 			}
 		}
 	}
-	var (
-		problems []string
-		outcome  wswhiteboard.Outcome
-		observed boardMutationObservation
-	)
-	err = s.sessions.mutateRecordPartsObserved(key, partWhiteboard, partWhiteboard, func(rec *sessionRecord) error {
-		if rec.Whiteboard == nil {
-			rec.Whiteboard = &wswhiteboard.State{}
+	batch := whiteboardBatch{
+		commands: commands,
+		env: func(rec *sessionRecord) wswhiteboard.Env {
+			env := wswhiteboard.Env{
+				Now:            time.Now(),
+				RelatableAgent: s.relatableAgent(key),
+				// wb:panel src reads inside the session's project root, the root
+				// board images resolve against.
+				SourceRoot:         rec.Root,
+				ResolvePanelSource: sourceResolver,
+				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
+			}
+			if sublead != nil {
+				env.StatusAuthor = sublead.author
+			}
+			return env
+		},
+	}
+	if sublead == nil {
+		// A sub-lead write stamps no user inputs; the lead's own next entry answers them.
+		batch.stamp = func(ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) error {
+			s.stampFreshBoardInputs(key, ctx, fresh)
+			return nil
 		}
-		env := wswhiteboard.Env{
-			Now:            time.Now(),
-			RelatableAgent: s.relatableAgent(key),
-			// wb:panel src reads inside the session's project root, the root
-			// board images resolve against.
-			SourceRoot:         rec.Root,
-			ResolvePanelSource: sourceResolver,
-		}
-		if sublead != nil {
-			env.StatusAuthor = sublead.author
-		}
-		beforeEntry := rec.Whiteboard.EntrySeq
-		outcome, problems = wswhiteboard.Apply(rec.Whiteboard, commands, env)
-		if len(problems) > 0 && (outcome.Accepted == 0 || outcome.Unpartitioned) {
-			return errWhiteboardRefused
-		}
-		rec.pendingMockupBundles = outcome.MockupBundles
-		if sublead == nil {
-			s.stampBoardInputs(key, rec.Whiteboard, beforeEntry)
-		}
-		return nil
-	}, &observed)
+		batch.stampInitial = func(st *wswhiteboard.State, before int) { s.stampBoardInputs(key, st, before) }
+	}
+	var observed boardMutationObservation
+	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.
 	if observed.Committed {

@@ -187,7 +187,7 @@ type Record struct {
 	Queued []QueuedInput `json:"queued,omitempty"`
 
 	// Parent is the session that spawned the conversation (Runner.Spawn),
-	// to which each of its settled turns is reported (Options.Report); nil
+	// to which each of its settled turns is mailed; nil
 	// for one opened from the dashboard or the REST routes. Label is the
 	// one-line name its spawner gave it.
 	Parent *ParentRef `json:"parent,omitempty"`
@@ -221,7 +221,6 @@ type Record struct {
 	// Only the private scheduler record carries this recovery disposition.
 	DurableClosedTurnID string   `json:"durable_closed_turn_id,omitempty"`
 	DurableInboxClaims  []string `json:"durable_inbox_claims,omitempty"`
-	DurableHeldReportID string   `json:"durable_held_report_id,omitempty"`
 	// Tier is the capability tier its spawner chose (small, medium, large,
 	// or xlarge); a conversation it spawns may ask for no higher one.
 	// Empty for a conversation spawned without one, which spawns none.
@@ -260,24 +259,11 @@ type Record struct {
 	// settled turn: the start of its child-agent-waiting expiry
 	// (agent_tools.go). Empty is CreatedAt.
 	LastActiveAt string `json:"last_active_at,omitempty"`
-	// PendingReports are the reported turns of a conversation whose parent
-	// is a conversation (ParentConversation) that the runner has not handed
-	// to that parent yet, oldest first: a report's absence is its
-	// "delivered" mark. A report whose parent is closed stays here.
-	PendingReports []PendingReport `json:"pending_reports,omitempty"`
-	// Reports are child reports and steered user messages no turn took,
-	// oldest first: they go with its next turn, as a lead's claimed Mail
-	// does. A refused or untaken steer is cleared from Pi before requeue.
+	// Reports holds unconsumed local steers and parked quota notices.
 	Reports []string `json:"reports,omitempty"`
-	// LastTurn is the last reported turn of a conversation with a Parent,
-	// with the id of the pending report it made (empty when its parent's
-	// wait took it instead): the next daemon answers a wait with it at
-	// once, since the settles a wait reads are not persisted. Nil before
-	// the first report and while a done turn is held for the children.
-	LastTurn *PendingReport `json:"last_turn,omitempty"`
-	// Worker recovery fields are additive; old writers fall back to interruption.
-	ReportID         string `json:"report_id,omitempty"`
-	LastReportedTurn string `json:"last_reported_turn,omitempty"`
+	// LastTurn keeps the send coverage and status read by older daemons
+	// when parking, expiring and rejoining workers.
+	LastTurn *lastTurn `json:"last_turn,omitempty"`
 	// CloseAfterReport retains an owned spawn's ephemeral lifecycle across
 	// restart, when the in-process waiter no longer exists. Additive (T0).
 	CloseAfterReport bool   `json:"close_after_report,omitempty"`
@@ -334,7 +320,6 @@ type Record struct {
 	ActiveMs     int64           `json:"active_ms,omitempty"`
 	TurnStartSeq uint64          `json:"turn_start_seq,omitempty"`
 	Voided       uint64          `json:"voided,omitempty"`
-	HeldTurn     *TurnResult     `json:"held_turn,omitempty"`
 	Steered      []steeredReport `json:"steered_reports,omitempty"`
 	// SteerMarks holds Send coverage by steer sequence. Keep this optional
 	// metadata top-level so an older Record writer preserves it as unknown.
@@ -342,6 +327,25 @@ type Record struct {
 	SteerSeq       int            `json:"steer_seq,omitempty"`
 	SteerAnswers   int            `json:"steer_answers,omitempty"`
 	SteerAnswerSeq uint64         `json:"steer_answer_seq,omitempty"`
+
+	// RetiredNonRecoverable marks a hosted lead a session Move retired for
+	// good: every revival path (Reopen, ReopenHidden, TakeOver, the rail's
+	// revive entry) refuses it. RedirectTo is the destination reply-id its
+	// mailbox redirects to. The authoritative post-purge tombstone is the
+	// wsmeta session_redirects row; these members are the record-local copy.
+	// Additive top-level members: an older writer keeps them as unknown (T0).
+	RetiredNonRecoverable bool   `json:"retired_non_recoverable,omitempty"`
+	RedirectTo            string `json:"redirect_to,omitempty"`
+	// CloneIncomplete identifies a historical destination an older runner
+	// may have used. Preserve its stores and exclude it from admission.
+	CloneIncomplete bool `json:"clone_incomplete,omitempty"`
+	// New clones use a memory-only fence until their first record write.
+	cloneStaged bool
+	// MigrationNotice is the one-time clone/move identity notice a migrated
+	// destination lead renders in its next <ws-ambient> block; it is cleared
+	// once a turn carrying it is accepted (compactionAmbientSettled(true)),
+	// so it survives a daemon restart before that first turn. Additive (T0).
+	MigrationNotice *MigrationNotice `json:"migration_notice,omitempty"`
 
 	// unknown holds newer writers' top-level members across read-modify-write.
 	// It is immutable after decoding, so value copies of Record can share it.
@@ -359,6 +363,15 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(data, &members); err != nil {
 		return err
+	}
+	// Older ParentLead writers persisted the result before invoking the callback.
+	// Keep that body only until the outstanding report is migrated.
+	var legacyLast json.RawMessage
+	var reportID, reportedID string
+	json.Unmarshal(members[legacyKeyReportID], &reportID)
+	json.Unmarshal(members[legacyKeyLastReportedTurn], &reportedID)
+	if decoded.Parent != nil && decoded.Parent.Kind == ParentLead && reportID != "" && reportID != reportedID {
+		legacyLast = append(json.RawMessage(nil), members["last_turn"]...)
 	}
 	fields := reflect.TypeOf(decoded)
 	for i := 0; i < fields.NumField(); i++ {
@@ -380,6 +393,9 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+	if len(legacyLast) > 0 {
+		members["last_turn"] = legacyLast
+	}
 	*rec = Record(decoded)
 	rec.unknown = members
 	return nil
@@ -398,7 +414,9 @@ func (rec Record) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	for key, value := range rec.unknown {
-		if _, known := members[key]; !known {
+		// A failed startup migration must not replace the retained body with
+		// the current status-only stamp on the next write.
+		if _, known := members[key]; !known || key == "last_turn" {
 			members[key] = value
 		}
 	}
@@ -413,13 +431,17 @@ type AccountSlotStamp struct {
 	Pending string `json:"pending,omitempty"`
 }
 
-// PendingReport is a settled turn's report waiting for its conversation
-// parent (Record.PendingReports). ID tells one report from another, so
-// the wait that answers with a turn takes that turn's report alone.
-type PendingReport struct {
-	ID     string     `json:"id"`
-	Result TurnResult `json:"result"`
-	Mark   uint64     `json:"mark,omitempty"`
+type lastTurn struct {
+	Mark   uint64     `json:"mark"`
+	Result turnStatus `json:"result"`
+}
+
+type turnStatus struct {
+	Status string `json:"status"`
+}
+
+func turnStamp(mark uint64, status string) *lastTurn {
+	return &lastTurn{Mark: mark, Result: turnStatus{Status: status}}
 }
 
 // Parent kinds a ParentRef names.
@@ -427,9 +449,7 @@ const (
 	// ParentLead is a lead session, reached through its mailbox reply-id:
 	// its child's turn reports arrive as mail.
 	ParentLead = "lead"
-	// ParentConversation is a conversation of this runner (a spawned Pi
-	// worker), reached by its id: the runner delivers its child's turn
-	// reports into it itself (children.go).
+	// ParentConversation is a spawned worker reached through its mailbox.
 	ParentConversation = "conversation"
 )
 
@@ -503,6 +523,9 @@ func ValidateLegacyRecord(_, replyID string, raw []byte) error {
 }
 
 func writeRecord(sessionDir string, rec Record) error {
+	if rec.cloneStaged {
+		return nil
+	}
 	if rec.SchemaVersion == 0 {
 		rec.SchemaVersion = recordSchemaVersion
 	}
@@ -842,6 +865,12 @@ func (w *liveWriter) applyMode(ev wslive.Event, coalesceTurnEnd bool) bool {
 		w.retrySummaries()
 	}
 	return changed
+}
+
+func (w *liveWriter) clearReplayedCompaction() {
+	if w.st.ClearReplayedCompaction(w.now().UnixMilli()) {
+		w.stateRev++
+	}
 }
 
 // applyQuiet applies a replayed event to the state alone: its ring entries

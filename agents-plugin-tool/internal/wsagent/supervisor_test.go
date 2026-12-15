@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -359,7 +360,7 @@ func TestSupervisorWatchThenOK(t *testing.T) {
 }
 
 // INTERVENE for an external lead's worker goes through the alert route
-// alone: no turn report, no report barrier, nothing to the worker.
+// alone: no child mail, no turn settlement change, nothing to the worker.
 func TestSupervisorInterveneExternalLead(t *testing.T) {
 	env := newSupervisorEnv(t, supEnabled, nil)
 	env.pool.script("claude-small", supervisorPoolReply{text: supTriageWatch})
@@ -392,12 +393,12 @@ func TestSupervisorInterveneExternalLead(t *testing.T) {
 		t.Fatalf("alert does not end with the footer:\n%s", text)
 	}
 	if n := len(env.got.list()); n != reportsBefore {
-		t.Fatalf("reports %d -> %d: the alert went as a turn report", reportsBefore, n)
+		t.Fatalf("reports %d -> %d: the alert went as child mail", reportsBefore, n)
 	}
 	after := env.record(t, w.ID)
-	if !reflect.DeepEqual(after.PendingReports, before.PendingReports) || after.ReportID != before.ReportID || after.LastReportedTurn != before.LastReportedTurn {
-		t.Fatalf("report barriers moved: before %+v/%q/%q after %+v/%q/%q",
-			before.PendingReports, before.ReportID, before.LastReportedTurn, after.PendingReports, after.ReportID, after.LastReportedTurn)
+	if after.TurnOpen != before.TurnOpen || after.TurnMark != before.TurnMark || !reflect.DeepEqual(after.LastTurn, before.LastTurn) {
+		t.Fatalf("turn settlement state moved: before open=%v/mark=%d/last=%+v after open=%v/mark=%d/last=%+v",
+			before.TurnOpen, before.TurnMark, before.LastTurn, after.TurnOpen, after.TurnMark, after.LastTurn)
 	}
 	if steers, _ := fp.steered(); len(steers) != 0 {
 		t.Fatalf("the worker was steered %q", steers)
@@ -420,16 +421,17 @@ func TestSupervisorInterveneHostedParent(t *testing.T) {
 	env.endTurn(parentProc)
 	c := env.h.runner.conv(child.ID)
 	var started int64
-	eventually(t, "child turn running", func() bool {
+	wstestutil.Wait(t, "child turn running", func() (bool, string) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		started = c.rec.TurnStartedAt
-		return c.turn && started != 0
+		return c.turn && started != 0, fmt.Sprintf("turn=%v started=%d", c.turn, started)
 	})
 	if p := env.record(t, child.ID).Parent; p == nil || p.Kind != ParentConversation {
 		t.Fatalf("child parent = %+v, want a conversation parent", p)
 	}
 	before := env.record(t, child.ID)
+	reportsBefore := len(env.got.list())
 	steersBefore, _ := childProc.steered()
 
 	env.tick(t, time.UnixMilli(started).Add(11*time.Minute))
@@ -440,11 +442,14 @@ func TestSupervisorInterveneHostedParent(t *testing.T) {
 	if a := env.alerts.texts(); len(a) != 0 {
 		t.Fatalf("external route used for a hosted parent: %q", a)
 	}
-	// The steer route leaves the worker and its report barriers alone.
+	// The steer route leaves the worker and its turn settlement state alone.
+	if n := len(env.got.list()); n != reportsBefore {
+		t.Fatalf("reports %d -> %d: the alert went as child mail", reportsBefore, n)
+	}
 	after := env.record(t, child.ID)
-	if !reflect.DeepEqual(after.PendingReports, before.PendingReports) || after.ReportID != before.ReportID || after.LastReportedTurn != before.LastReportedTurn {
-		t.Fatalf("report barriers moved: before %+v/%q/%q after %+v/%q/%q",
-			before.PendingReports, before.ReportID, before.LastReportedTurn, after.PendingReports, after.ReportID, after.LastReportedTurn)
+	if after.TurnOpen != before.TurnOpen || after.TurnMark != before.TurnMark || !reflect.DeepEqual(after.LastTurn, before.LastTurn) {
+		t.Fatalf("turn settlement state moved: before open=%v/mark=%d/last=%+v after open=%v/mark=%d/last=%+v",
+			before.TurnOpen, before.TurnMark, before.LastTurn, after.TurnOpen, after.TurnMark, after.LastTurn)
 	}
 	if steers, _ := childProc.steered(); len(steers) != len(steersBefore) {
 		t.Fatalf("the worker was steered %q", steers[len(steersBefore):])

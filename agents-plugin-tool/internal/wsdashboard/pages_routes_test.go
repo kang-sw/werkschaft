@@ -11,9 +11,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -438,10 +440,66 @@ func TestWSViewAssetsArePublicExactNames(t *testing.T) {
 	}
 }
 
+// Chart assets follow the same public, exact-name immutable serving contract.
+func TestWSViewChartAssetIsPublicExactName(t *testing.T) {
+	state := &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Name: "view", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntryPanel, PanelID: "p1", Text: `<ws:view><v:chart>{"mark":"bar","data":{"values":[{"x":"a","y":1}]}}</v:chart></ws:view>`}}}}}
+	regions, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unescaped := html.UnescapeString(string(regions.Board) + string(regions.Panels))
+	names := regexp.MustCompile(`wb-vega-lite-[0-9a-f]{12}\.js`).FindAllString(unescaped, -1)
+	if len(names) == 0 {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("ws-view-vega-lite-classic.mjs not built; frontend build has not run")
+		}
+		t.Skip("ws-view-vega-lite-classic.mjs not built; frontend build has not run")
+	}
+	if len(names) != 1 || strings.HasPrefix(names[0], "wb-frame-") {
+		t.Fatalf("chart assets=%v", names)
+	}
+	name := names[0]
+	data, ct, ok := wswhiteboard.FrameAsset(name)
+	if !ok {
+		t.Fatalf("FrameAsset(%q) missing", name)
+	}
+	lan := startPageFixture(t, lanMode)
+	stranger := viewer{name: "opaque view chart frame", peer: "192.168.7.30:50000", host: "192.168.7.20:" + strconv.Itoa(lan.d.Endpoint().Port)}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := serve(lan.d, stranger, method, "/s/"+name, "")
+		if rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+			t.Fatalf("%s %s=%d", method, name, rec.Code)
+		}
+		if rec.Header().Get("Content-Type") != ct || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("headers for %s: %v", name, rec.Header())
+		}
+		if method == http.MethodGet && rec.Body.String() != string(data) {
+			t.Fatal("chart asset bytes changed", name)
+		}
+	}
+	for _, target := range []struct{ method, path string }{{http.MethodPost, "/s/" + name}, {http.MethodGet, "/s/" + name + "x"}, {http.MethodGet, "/s/livesession/" + name}} {
+		if rec := serve(lan.d, stranger, target.method, target.path, ""); !refusedByGuard(rec) {
+			t.Errorf("%s %s bypassed auth: %d", target.method, target.path, rec.Code)
+		}
+	}
+}
+
 func TestCompactMessengerThemeFirstPaint(t *testing.T) {
-	f := startPageFixture(t)
+	// One immutable backend injected before start: the first-accept
+	// reloadAgentGlobalConfig goroutine reads d.config unsynchronized, so the
+	// theme varies through an atomic the LoadCompanion callback reads instead.
+	var theme atomic.Value
+	theme.Store("")
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = &ConfigBackend{
+			Options: wsconfig.Options{ConfigHome: t.TempDir()},
+			LoadCompanion: func() (CompanionConfig, error) {
+				return CompanionConfig{MessengerTheme: theme.Load().(string)}, nil
+			},
+		}
+	})
 	for _, value := range []string{"mint", "future", ""} {
-		f.d.config = &ConfigBackend{LoadCompanion: func() (CompanionConfig, error) { return CompanionConfig{MessengerTheme: value}, nil }}
+		theme.Store(value)
 		if err := f.d.refreshCompanion(); err != nil {
 			t.Fatal(err)
 		}

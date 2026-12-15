@@ -13,16 +13,13 @@ import (
 // ancestors.
 //
 //   - Exhaustion. A spawned conversation's turn that fails after a usage-limit
-//     alert (NoticeUsageLimit) is reported by an exhaustion report in place of
-//     the generic one (ReportText): which turn this was is in-memory only
-//     (conv.exhausted, conv.exhaustReport), so a report still pending across a
-//     daemon restart goes out generic.
+//     alert (NoticeUsageLimit) is noted by noteExhaustion and routed by
+//     routeExhaustion (spawn.go) in place of childMailBody.
 //   - Walk. The report goes to the nearest ancestor that is not exhausted
 //     itself (exhaustionRoute): Record.Parent upward, a cycle stopping the
 //     walk, each hosted ancestor read under its own mu (quotaView). An
-//     exhausted ancestor is skipped and never woken; the child's pending
-//     report leaves its record, so its parent's hold on it ends. An external
-//     lead (a ParentLead no hosted conversation answers) ends the walk.
+//     exhausted ancestor is skipped and never woken. An external lead (a
+//     ParentLead no hosted conversation answers) ends the walk.
 //   - All exhausted. With no healthy ancestor the report goes to the
 //     outermost one under the ALL ANCESTORS header. A hosted lead whose quota
 //     continuation is scheduled for later keeps it in Record.Reports without a
@@ -232,7 +229,7 @@ func (r *Runner) alternateTiers(child Record, route exhaustRoute) []string {
 
 // noteExhaustion marks the turn res settles as a usage-limit failure when
 // it is one: a failed turn of a spawned conversation whose turn ended after
-// a usage-limit alert. It runs in the loop, in publish.
+// a usage-limit alert. It runs in the loop, in completeTurn.
 func (c *conv) noteExhaustion(res TurnResult) *wslive.Notice {
 	limited := c.usageLimitSettled
 	c.usageLimitSettled = false
@@ -246,113 +243,6 @@ func (c *conv) noteExhaustion(res TurnResult) *wslive.Notice {
 	}
 	n := *c.failure
 	return &n
-}
-
-// keepExhaustion keeps the notice for the reports publish just recorded:
-// the pending report a conversation parent takes (deliver) and the report
-// Options.Report gets (reportLast). It runs in the loop.
-func (c *conv) keepExhaustion(n *wslive.Notice) {
-	if n == nil {
-		return
-	}
-	if c.settledReport != "" {
-		if c.exhausted == nil {
-			c.exhausted = map[string]wslive.Notice{}
-		}
-		c.exhausted[c.settledReport] = *n
-	}
-	c.exhaustReport, c.exhaustNotice = c.rec.ReportID, *n
-}
-
-// routeExhausted hands each pending exhaustion report whose route leads
-// past the conversation parent to its recipient, and returns the texts of
-// those that still go to that parent. It runs in the child's loop.
-func (c *conv) routeExhausted(parent *conv) map[string]string {
-	if len(c.exhausted) == 0 {
-		return nil
-	}
-	texts := map[string]string{}
-	for _, p := range slices.Clone(c.rec.PendingReports) {
-		note, ok := c.exhausted[p.ID]
-		if !ok {
-			continue
-		}
-		delete(c.exhausted, p.ID)
-		for range 8 {
-			rec := c.record()
-			route := c.r.exhaustionRoute(rec)
-			if !route.ok {
-				break
-			}
-			text := c.r.exhaustionText(rec, p.Result, note, route)
-			if route.conv == parent && route.ref.Kind == ParentConversation && (!route.all || c.queueCollectionReport(p, text)) {
-				texts[p.ID] = text
-				break
-			}
-			rep := TurnReport{Child: c.state(), Result: p.Result}
-			if c.handOffExhaustion(route, text, rep, p.ID) {
-				p.Result.collectionMember.noReport()
-				break
-			}
-		}
-	}
-	return texts
-}
-
-// handOffExhaustion delivers an exhaustion report along route, dropping
-// pendingID (when set) from the child's pending reports in the same step:
-// parked on an all-exhausted hosted lead whose continuation is scheduled,
-// taken by a hosted conversation parent's loop, else mailed to the lead
-// route.ref names (Options.Report). False is a hosted recipient that closed
-// meanwhile. It runs in the child's loop.
-func (c *conv) handOffExhaustion(route exhaustRoute, text string, rep TurnReport, pendingID string) bool {
-	drop := func() {
-		if pendingID == "" {
-			return
-		}
-		c.update(func(rec *Record) {
-			rec.PendingReports = slices.DeleteFunc(slices.Clone(rec.PendingReports), func(p PendingReport) bool { return p.ID == pendingID })
-		})
-	}
-	defer func() {
-		// Its parent no longer waits on the report: a done turn held for it
-		// may go now (releaseHeld).
-		if pendingID != "" && c.rec.Parent != nil && c.rec.Parent.Kind == ParentConversation && (route.conv == nil || route.view.rec.ReplyID != c.rec.Parent.ReplyID) {
-			c.r.releaseLater(c.rec.Parent.ReplyID)
-		}
-	}()
-	if t := route.conv; t != nil {
-		delivered, gone := false, true
-		t.do(func() {
-			if t.closed {
-				return
-			}
-			gone = false
-			if route.all && t.parkable() {
-				drop()
-				t.parkReport(text)
-				rep.Result.collectionMember.noReport()
-				delivered = true
-				return
-			}
-			if route.ref.Kind == ParentConversation {
-				drop()
-				t.takeReport(text)
-				delivered = true
-			}
-		})
-		if delivered {
-			return true
-		}
-		if gone && route.ref.Kind == ParentConversation {
-			pendingID = ""
-			return false
-		}
-	}
-	drop()
-	rep.Parent, rep.Text = route.ref, text
-	c.collectionLeadReport(rep, c.rec.ReportID)
-	return true
 }
 
 // parkable reports whether a hosted lead keeps an exhaustion report for its

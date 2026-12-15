@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestConvExtraMotionEmbeddedAndUnitHarness(t *testing.T) {
@@ -42,9 +42,8 @@ func TestConvExtraMotionBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
+	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	dir := t.TempDir()
 	project := t.TempDir()
@@ -94,9 +93,9 @@ func TestConvExtraMotionBrowser(t *testing.T) {
 		},
 	})
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) { o.noGitBadge = true })
-	waitFor(t, "livesession indexed", func() bool {
+	wstestutil.Wait(t, "livesession indexed", func() (bool, string) {
 		_, ok := d.Index().Session("livesession")
-		return d.Index().Loaded() && ok
+		return d.Index().Loaded() && ok, "waiting for indexed live session"
 	})
 	base := endpointURL(d.Endpoint(), "")
 	mockupPath, _ := filepath.Abs(filepath.Join("..", "..", "..", "ai-docs", "assets", "mockups", "261125", "whiteboard-chat-view", "mockup.html"))

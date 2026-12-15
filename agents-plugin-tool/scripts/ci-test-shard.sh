@@ -19,8 +19,8 @@
 #
 # Bare selectors use -tags=heavy,browser. Lite uses -tags=browser and -short.
 #
-# Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
-# `wsdashboard 0..1 2`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
+# Linux partitions `all` as separate `mcp`, `wsagent`, `rest`, `ws-mcp`, and
+# `wsdashboard 0..2 3`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
 # `wsagent 0..3 4`, `wsdashboard 0..5 6`, and `rest 0..1 2`.
 # Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
 # covers the entire module. Extra arguments after the selector are passed to
@@ -35,6 +35,13 @@
 # would skip tests whose inputs go test cannot see (git subprocesses, the
 # runner's tools). The restored compile cache still applies.
 set -euo pipefail
+
+# Match wstestutil's CI detection, including on Bash 3.2. Node-only shards
+# may skip unavailable Playwright unless the caller explicitly opts out.
+case "${CI:-}" in
+  ""|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+  *) export WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}" ;;
+esac
 
 cd "$(dirname "$0")/.."
 # Long jobs retain room for the default 20-minute Go test timeout;
@@ -275,6 +282,14 @@ shard_log() {
   echo "$marker" >&2
   if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
     echo "$marker" >>"$log_dir/shard.log"
+  fi
+}
+
+log_shard_dir() {
+  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
+    shard_log "log_dir=$log_dir (WS_SHARD_LOG_DIR)"
+  else
+    shard_log "log_dir=$log_dir (ephemeral phase_tmp; set WS_SHARD_LOG_DIR to retain)"
   fi
 }
 
@@ -729,8 +744,16 @@ list_pkg_tests() {
 
 run_go_phase() {
   local rc=0
+  log_shard_dir
   supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
   cat "$log_dir/packages.log"
+  if (( rc != 0 )); then
+    print_failure_summary "$log_dir/packages.log"
+    if [[ -s "$log_dir/packages.log" ]] && grep -qE '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log"; then
+      echo "[ci-test-shard] failing tests/packages (last 40):"
+      grep -E '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log" | tail -n 40 || true
+    fi
+  fi
   exit "$rc"
 }
 
@@ -764,6 +787,7 @@ run_binary() { cd "$1" && shift && exec "$@"; }
 run_test_batches() {
   local pkg="$1"
   shift
+  log_shard_dir
   local names=()
   while (( $# > 0 )) && [[ "$1" != -- ]]; do
     names+=("$1")
@@ -909,7 +933,7 @@ verify_shards() {
   fi
 
   # Resolve the same whole-selector union the runner uses to full module paths.
-  local whole_pkgs rest_whole rest0 rest1 joined_pkgs matrix_pkgs module_prefix
+  local whole_pkgs rest_whole rest0 rest1 linux_pkgs matrix_pkgs module_prefix
   # Normalize relative names without go list, which would hide duplicates.
   module_prefix="$(printf '%s\n' "$all_pkgs" | sed -n 's|/internal/mcp$||p')"
   whole_pkgs="$(select_whole_pkg_list mcp+wsdashboard+ws-mcp+wsagent+rest)"
@@ -918,14 +942,17 @@ verify_shards() {
   rest0="$(select_pkg_list rest 0 2)"
   rest1="$(select_pkg_list rest 1 2)"
   local partition expected label
-  joined_pkgs="$(select_whole_pkg_list mcp+wsagent+rest)"
-  joined_pkgs+=$'\n'"$(select_whole_pkg_list ws-mcp+wsdashboard)"
-  joined_pkgs="$(printf '%s\n' "$joined_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
+  # Check Linux's separate whole selectors; dashboard test partitions follow below.
+  linux_pkgs=""
+  for label in mcp wsagent rest ws-mcp wsdashboard; do
+    linux_pkgs+="$(select_whole_pkg_list "$label")"$'\n'
+  done
+  linux_pkgs="$(printf '%s' "$linux_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
   for label in whole rest linux; do
     case "$label" in
       whole) partition="$matrix_pkgs"; expected="$default_pkgs" ;;
       rest) partition="$(printf '%s\n%s\n' "$rest0" "$rest1" | LC_ALL=C sort)"; expected="$rest_whole" ;;
-      linux) partition="$joined_pkgs"; expected="$default_pkgs" ;;
+      linux) partition="$linux_pkgs"; expected="$default_pkgs" ;;
     esac
     dupes="$(printf '%s\n' "$partition" | uniq -d)"
     if [[ -n "$dupes" || "$partition" != "$expected" ]]; then
@@ -937,7 +964,7 @@ verify_shards() {
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
-  for spec in "./internal/mcp:6" "./internal/wsdashboard:2" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
+  for spec in "./internal/mcp:6" "./internal/wsdashboard:3" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(list_pkg_tests "$pkg")"
@@ -963,7 +990,7 @@ verify_shards() {
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/2+6, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/3+6, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy,browser"

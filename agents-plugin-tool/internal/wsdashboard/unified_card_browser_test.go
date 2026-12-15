@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestUnifiedCardPageZeroBrowser is the unified card dashboard's
@@ -38,9 +39,10 @@ import (
 // WS_L5_SHOTS=<dir> also writes the live and mockup captures for the visual
 // comparison (1600x900 and 900x900, both themes).
 func TestUnifiedCardPageZeroBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium Page 0 acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

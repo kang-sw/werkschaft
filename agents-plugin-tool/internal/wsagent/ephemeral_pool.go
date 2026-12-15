@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
-	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // AcquireMode selects how an EphemeralPool slot manages conversation context
@@ -78,6 +78,8 @@ func (e ephemeralStartError) Is(target error) bool { return target == ErrEphemer
 type AcquireSpec struct {
 	// summaryConsumer delegates output normalization to the compaction consumer only.
 	summaryConsumer bool
+	// A summary may already have pinned the inherited default before acquisition.
+	implicitDefault bool
 	AccountSlotID   string
 	Harness         string
 	Model           string
@@ -128,10 +130,14 @@ type EphemeralPoolOptions struct {
 	// backends with credentials or Command overrides, or fakes in tests).
 	// Missing harnesses fall back to builtinRegistration(harness).Backend.
 	Backends map[string]Backend
+	// OnTokenUsage receives one nonzero aggregate per model at turn completion,
+	// including partial usage on failure. Calls have no session or project
+	// identity. The callback must be fast and safe across concurrent slots.
+	OnTokenUsage func(TokenUsageDelta)
 	// ActiveAccountSlotID supplies the default slot for slot-less requests.
 	ActiveAccountSlotID func(harness string) string
 	// ResolveAccountSlot authenticates a resolved slot at process startup.
-	// Empty slots preserve the backend's existing default environment.
+	// An empty slot denotes an implicit default on strict backends.
 	ResolveAccountSlot func(harness, slot string) (configDir string, err error)
 	// ScratchRoot is the parent directory for pool-owned empty scratch cwds
 	// and isolated ephemeral state trees. Empty uses os.TempDir().
@@ -156,13 +162,14 @@ type EphemeralPoolOptions struct {
 }
 
 type ephemeralSlotKey struct {
-	accountSlotID string
-	harness       string
-	model         string
-	effort        string
-	provider      string
-	mode          AcquireMode
-	systemPrompt  string
+	implicitDefault bool
+	accountSlotID   string
+	harness         string
+	model           string
+	effort          string
+	provider        string
+	mode            AcquireMode
+	systemPrompt    string
 }
 
 func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
@@ -171,13 +178,14 @@ func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
 		slot = wscred.NormalizeAccountSlotID(slot)
 	}
 	return ephemeralSlotKey{
-		accountSlotID: slot,
-		harness:       strings.TrimSpace(spec.Harness),
-		model:         strings.TrimSpace(spec.Model),
-		effort:        strings.TrimSpace(spec.Effort),
-		provider:      strings.TrimSpace(spec.Provider),
-		mode:          spec.Mode,
-		systemPrompt:  strings.TrimSpace(spec.SystemPrompt),
+		implicitDefault: spec.implicitDefault && slot == wscred.DefaultAccountSlotID,
+		accountSlotID:   slot,
+		harness:         strings.TrimSpace(spec.Harness),
+		model:           strings.TrimSpace(spec.Model),
+		effort:          strings.TrimSpace(spec.Effort),
+		provider:        strings.TrimSpace(spec.Provider),
+		mode:            spec.Mode,
+		systemPrompt:    strings.TrimSpace(spec.SystemPrompt),
 	}
 }
 
@@ -281,6 +289,7 @@ type ephemeralSlot struct {
 // FIFO per-slot serialization, bounded rotation or per-call reset, idle TTL
 // eviction, and bounded cleanup of isolated harness state directories.
 type EphemeralPool struct {
+	onTokenUsage        func(TokenUsageDelta)
 	activeAccountSlotID func(harness string) string
 	resolveAccountSlot  func(harness, slot string) (string, error)
 	backends            map[string]Backend
@@ -297,6 +306,7 @@ type EphemeralPool struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	callLog *EphemeralCallLog
+	windows wscompact.WindowCache
 
 	mu         sync.Mutex
 	closed     bool
@@ -339,6 +349,7 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &EphemeralPool{
+		onTokenUsage:        opts.OnTokenUsage,
 		activeAccountSlotID: opts.ActiveAccountSlotID,
 		resolveAccountSlot:  opts.ResolveAccountSlot,
 		backends:            backends,
@@ -621,12 +632,12 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 	callCtx, cancelTurn := p.deriveTurnContext(ctx, req)
 	defer cancelTurn()
 	p.callLog.setStatus(callID, EphemeralStatusRunning)
-	reply, usage, timedOut, err := p.runTurn(callCtx, slot, req)
+	reply, usage, modelUsage, timedOut, err := p.runTurn(callCtx, slot, req)
 	if timedOut {
 		// Record terminal state immediately when caller returns, before the
 		// async cleanup goroutine runs.
 		st, code := classifyContextOutcome(callCtx, err)
-		p.callLog.finish(callID, ephemeralFinishSpec{
+		p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
 			status:    st,
 			errorCode: code,
 			errText:   err.Error(),
@@ -654,7 +665,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		if isContextError(err) {
 			st, code = classifyContextOutcome(callCtx, err)
 		}
-		p.callLog.finish(callID, ephemeralFinishSpec{
+		p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
 			status:    st,
 			errorCode: code,
 			errText:   err.Error(),
@@ -675,7 +686,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			if errors.Is(err, ErrInvalidJSONResponse) {
 				code = EphemeralErrInvalidJSON
 			}
-			p.callLog.finish(callID, ephemeralFinishSpec{
+			p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
 				status:    EphemeralStatusFailed,
 				errorCode: code,
 				output:    reply,
@@ -686,14 +697,14 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			})
 			return "", err
 		}
-		p.callLog.finish(callID, ephemeralFinishSpec{
+		p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
 			status: EphemeralStatusSucceeded,
 			output: cleaned,
 			usage:  usage,
 		})
 		return cleaned, nil
 	}
-	p.callLog.finish(callID, ephemeralFinishSpec{
+	p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
 		status: EphemeralStatusSucceeded,
 		output: reply,
 		usage:  usage,
@@ -925,141 +936,6 @@ func (s *ephemeralSlot) closeProcess() {
 	if s.stateDir != "" {
 		_ = os.RemoveAll(s.stateDir)
 		s.stateDir = ""
-	}
-}
-
-// ephemeralTurnActivity excludes startup/reset metadata and independent status
-// traffic; only turn-scoped activity starts the inference completion budget.
-func ephemeralTurnActivity(ev Event) bool {
-	return ev.TurnStart || ev.ModelContent || ev.Retry != nil ||
-		(ev.Live != nil && ev.Live.Kind != wslive.KindStatus) || ev.TurnEnd || ev.Fatal != nil
-}
-
-func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req EphemeralRequest) (string, *EphemeralCallUsage, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return "", nil, false, ephemeralStartError{err}
-	}
-	// Clear any trailing buffered events from a prior turn (including
-	// BoundedRotation turns where Reset did not run) before sending.
-	slot.drainPendingEvents()
-	twoPhase := req.ResponseStartTimeout > 0 || req.InferenceTimeout > 0
-	var phaseTimer ephemeralPhaseTimer
-	var phaseC <-chan time.Time
-	phaseStarted := false
-	armPhase := func(d time.Duration) {
-		if phaseTimer != nil {
-			phaseTimer.Stop()
-		}
-		phaseC = nil
-		if d > 0 {
-			phaseTimer = p.newPhaseTimer(d)
-			phaseC = phaseTimer.C()
-		}
-	}
-	defer func() {
-		if phaseTimer != nil {
-			phaseTimer.Stop()
-		}
-	}()
-	var sent <-chan error
-	if twoPhase {
-		// Count from invocation, including time blocked in the transport. Read
-		// events alongside Send: activity can precede the transport's return.
-		armPhase(req.ResponseStartTimeout)
-		done := make(chan error, 1)
-		proc := slot.proc
-		slot.pendingSend = done
-		sent = done
-		go func() { done <- proc.Send(req.Prompt) }()
-	} else if err := slot.proc.Send(req.Prompt); err != nil {
-		return "", nil, false, err
-	}
-	var finalParts []string
-	var lastPartial string
-	var usage EphemeralCallUsage
-	var hasUsage bool
-	usagePtr := func() *EphemeralCallUsage {
-		if !hasUsage {
-			return nil
-		}
-		cp := usage
-		return &cp
-	}
-	events := slot.proc.Events()
-	terminal := false
-	var terminalReply string
-	var terminalErr error
-	for {
-		if terminal && sent == nil {
-			return terminalReply, usagePtr(), false, terminalErr
-		}
-		select {
-		case err := <-sent:
-			sent = nil
-			slot.pendingSend = nil
-			if err != nil {
-				return "", usagePtr(), false, err
-			}
-		case <-phaseC:
-			if phaseStarted {
-				return "", usagePtr(), true, ErrInferenceTimeout
-			}
-			return "", usagePtr(), true, ErrResponseStartTimeout
-		case ev, ok := <-events:
-			if !ok {
-				terminal, terminalErr, events = true, io.ErrClosedPipe, nil
-				continue
-			}
-			if twoPhase && !phaseStarted && ephemeralTurnActivity(ev) {
-				phaseStarted = true
-				armPhase(req.InferenceTimeout)
-			}
-			if ev.SessionID != "" {
-				slot.sessionID = ev.SessionID
-			}
-			for _, delta := range ev.TokenUsages {
-				if norm, ok := normalizeTokenUsageDelta(delta); ok {
-					usage.Input += norm.Input
-					usage.Output += norm.Output
-					usage.CacheRead += norm.CacheRead
-					usage.CacheWrite += norm.CacheWrite
-					hasUsage = true
-				}
-			}
-			if ev.Live != nil {
-				switch ev.Live.Kind {
-				case wslive.KindReply:
-					if ev.Live.Final {
-						if t := strings.TrimSpace(ev.Live.Text); t != "" {
-							finalParts = append(finalParts, t)
-						}
-					} else if t := strings.TrimSpace(ev.Live.Text); t != "" {
-						lastPartial = t
-					}
-				case wslive.KindStatus:
-					if ev.Live.Context != nil && ev.Live.Context.Tokens != nil {
-						slot.tokens = *ev.Live.Context.Tokens
-					}
-				}
-			}
-			if ev.Fatal != nil {
-				terminal, terminalErr, events = true, ev.Fatal, nil
-				continue
-			}
-			if ev.TurnEnd {
-				terminal, events = true, nil
-				switch {
-				case ev.TurnErrorVal != nil || ev.TurnError != "" || ev.ModelFailure != "":
-					terminalErr = ephemeralTurnError(ev)
-				case len(finalParts) > 0:
-					terminalReply = strings.Join(finalParts, "\n")
-				default:
-					terminalReply = lastPartial
-				}
-			}
-		case <-ctx.Done():
-			return "", usagePtr(), true, ctx.Err()
-		}
 	}
 }
 

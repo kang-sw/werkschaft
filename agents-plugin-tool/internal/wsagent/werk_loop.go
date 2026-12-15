@@ -454,7 +454,7 @@ func (p *werkLoop) emit(line werk.Line) {
 			p.audit.line(raw, 0, false)
 		}
 	}
-	if line.T == werk.LineUsage && p.onUsage != nil && line.Model != "" {
+	if line.T == werk.LineUsage && !p.ephemeral && p.onUsage != nil && line.Model != "" {
 		var cacheWrite int64
 		if line.CacheWriteTokens != nil {
 			cacheWrite = *line.CacheWriteTokens

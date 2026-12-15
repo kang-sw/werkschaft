@@ -44,18 +44,19 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	for _, tc := range []struct {
-		backend   string
-		lifecycle LifecyclePolicy
-		terminal  bool
-		admitter  bool
-		live      bool
-		modes     map[PermissionLevel]string
-		legacy    map[string]PermissionLevel
-		fallback  PermissionLevel
+		backend    string
+		lifecycle  LifecyclePolicy
+		terminal   bool
+		strictSlot bool
+		admitter   bool
+		live       bool
+		modes      map[PermissionLevel]string
+		legacy     map[string]PermissionLevel
+		fallback   PermissionLevel
 	}{
-		{backend: BackendClaude, terminal: true,
+		{backend: BackendClaude, terminal: true, strictSlot: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, LeadStdioFallback: true, RestoreUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true,
-				WorkerSessionState: true, DefaultSlotUsesKeychain: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
+				WorkerSessionState: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
 			modes: map[PermissionLevel]string{PermissionReadOnly: "plan", PermissionWorkdirWrite: "acceptEdits", PermissionFull: "bypassPermissions"},
 			legacy: map[string]PermissionLevel{"plan": PermissionReadOnly, "bypassPermissions": PermissionFull, "": PermissionWorkdirWrite,
 				"auto": PermissionWorkdirWrite, "default": PermissionWorkdirWrite, "acceptEdits": PermissionWorkdirWrite, "dontAsk": PermissionWorkdirWrite}},
@@ -77,6 +78,9 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			if reg.Lifecycle != tc.lifecycle {
 				t.Errorf("lifecycle = %+v, want %+v", reg.Lifecycle, tc.lifecycle)
 			}
+			if got := policyRunner(regs).strictSlotAdmission(tc.backend); got != tc.strictSlot {
+				t.Errorf("strictSlotAdmission = %v, want %v", got, tc.strictSlot)
+			}
 			p := reg.Permission
 			if !reflect.DeepEqual(p.NativeModes, tc.modes) || !reflect.DeepEqual(p.LegacyModes, tc.legacy) || p.LegacyDefault != tc.fallback || p.LiveModeProjection != tc.live {
 				t.Errorf("permission = %+v, want modes %v legacy %v default %q live %v", p, tc.modes, tc.legacy, tc.fallback, tc.live)
@@ -88,6 +92,19 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 				t.Errorf("nativeModeAdmitter = %v, want %v", got, tc.admitter)
 			}
 		})
+	}
+}
+
+func TestClaudeSlotAdmissionFollowsRegisteredBackend(t *testing.T) {
+	r := policyRunner(map[string]BackendRegistration{
+		"substitute":  {Backend: &claudeSlotTestBackend{}},
+		BackendClaude: {Backend: &pirpcSlotTestBackend{}},
+	})
+	if !r.strictSlotAdmission("substitute") || r.slotAuthChecker("substitute") == nil {
+		t.Fatal("substituted Claude backend lost strict admission or credential checker")
+	}
+	if r.slotAuthChecker(BackendClaude) == nil || r.strictSlotAdmission(BackendClaude) {
+		t.Fatal("Pi RPC checker inherited strict admission from the registration name")
 	}
 }
 

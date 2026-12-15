@@ -63,6 +63,12 @@ type RailView struct {
 	// render from before it.
 	LayoutEmpty bool
 	LayoutGen   uint64
+	// ArchiveSeq is the in-memory archive high-water sequence rendered into
+	// the separate rhseq region (#r-rhseq) outside the r-rail shell.
+	ArchiveSeq int64
+	// HistoryEnabled reports whether the daemon serves archived rail history
+	// (/rail/history), toggling the header button in r-rail.
+	HistoryEnabled bool
 }
 
 // RailWorkspace is one repository or plain folder.

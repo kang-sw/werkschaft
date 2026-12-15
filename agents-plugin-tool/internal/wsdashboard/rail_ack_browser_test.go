@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -20,9 +20,7 @@ func TestRailAckRollupBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Chromium acceptance")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	base, root := worktreeRepo(t)
 	linked := filepath.Join(base, "ack-work")
 	gitRun(t, root, "worktree", "add", "-q", "-b", "ack-work", linked)

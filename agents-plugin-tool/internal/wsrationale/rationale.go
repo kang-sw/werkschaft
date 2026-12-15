@@ -3,7 +3,9 @@
 // `## Ticket Updates` bullets and ticket decision sections — addressed by path
 // globs, a code site (git log -L), a pickaxe string (git log -S), or a text
 // query. It writes nothing: every source it reads (commit bodies, ticket files)
-// is ground truth that does not rot, so v1 has no cache.
+// is ground truth that does not rot. An optional CommitSource (implemented by
+// the SQLite-backed internal/wsrationalecache; this package stays SQLite-free)
+// may serve pathless scans from immutable per-commit records.
 package wsrationale
 
 import (
@@ -21,9 +23,28 @@ import (
 )
 
 const (
-	defaultLimit = 30
+	// defaultLimit applies in both detail modes; detail "full" restores
+	// fields and byte budgets, never the implicit limit.
+	defaultLimit = 12
 	maxLimit     = 100
 	noTicket     = "(no ticket)"
+
+	// maxQuotesPerThread caps the records a compact thread renders; hidden
+	// records still count as visited by their page (see jsonThread.TotalRecords).
+	maxQuotesPerThread = 3
+
+	// highFanoutPaths: a commit touching more paths than this (integration
+	// merges, mechanical sweeps) donates none of them to stemCommitPaths.
+	highFanoutPaths = 50
+
+	// CompactByteCeiling bounds compact text and compact JSON output in both
+	// direct MCP calls and ws/do inner calls.
+	CompactByteCeiling = 4096
+
+	// DetailCompact and DetailFull are the accepted Options.Detail values;
+	// empty means compact.
+	DetailCompact = "compact"
+	DetailFull    = "full"
 )
 
 // Options is the parsed rationale.query input. All fields are optional unless a
@@ -41,6 +62,19 @@ type Options struct {
 	Kinds       []string
 	Order       string
 	Limit       int
+
+	// Before is a backward-pagination cursor: `YYYY-MM-DD` (records strictly
+	// older than the date) or `<YYYY-MM-DD>|<pointer>` (records strictly after
+	// the cursor in (Date desc, Pointer asc) order). Applied as a candidate
+	// filter before ranking in both orders.
+	Before string
+	// Detail is "" / DetailCompact (default) or DetailFull.
+	Detail string
+
+	// CommitSource serves pathless scans and reports a history window via
+	// CommitSet.TruncatedAt. On failure queryScan falls back to the
+	// bounded git scan. Pickaxe, site, and literal-pathspec scans ignore it.
+	CommitSource CommitSource
 }
 
 // Record is one bullet or paragraph of rationale with a pointer back to its
@@ -57,8 +91,19 @@ type Record struct {
 	Subject    string                   `json:"subject,omitempty"`
 	Text       string                   `json:"text"`
 	Paths      []string                 `json:"paths,omitempty"`
-	Stems      []string                 `json:"stems,omitempty"`
-	Score      float64                  `json:"score"`
+	// Stems is in canonical priority order for commit records (touched
+	// ticket documents, then `## Ticket Updates` mentions, then first
+	// mention; see prioritizeStems); the primary thread is the first stem
+	// allowed by the active stems / exclude_stem filters.
+	Stems []string `json:"stems,omitempty"`
+	// OtherStems lists the record's stems other than the canonical primary
+	// thread it is grouped under. Shared read-only by a commit's bullets.
+	OtherStems []string `json:"other_stems,omitempty"`
+	Score      float64  `json:"score"`
+
+	// seq is the record's position in the page's global active sort order
+	// (sortRecords), set by assemble; byte bounds trim the highest seq first.
+	seq int
 }
 
 // Pointer returns the record's addressable pointer: the full hash for a commit,
@@ -76,8 +121,9 @@ func (r Record) docTokens() []string {
 	return tokenize(r.Text + " " + r.Subject)
 }
 
-// threadKeys returns the thread stems a record belongs to. A commit with no
-// stem belongs to the (no ticket) thread.
+// threadKeys returns every thread stem a record matches for the stems filter.
+// A commit with no stem matches the (no ticket) thread. Grouping uses only one
+// of them (primaryKey).
 func (r Record) threadKeys() []string {
 	if r.Kind == "ticket" {
 		return []string{r.Stem}
@@ -94,6 +140,9 @@ type Thread struct {
 	Status  string   `json:"status"`
 	Title   string   `json:"title"`
 	Records []Record `json:"records"`
+	// Paths is the distinct union of the thread's record paths, paths that
+	// match the query's paths filter first. Compact and JSON views sample them.
+	Paths []string `json:"paths,omitempty"`
 }
 
 // SiteSummary is the git log -L chain summary returned in site mode.
@@ -117,9 +166,17 @@ type Result struct {
 	ScannedCommits int          `json:"scanned_commits"`
 	Truncated      bool         `json:"truncated"`
 	Omitted        []string     `json:"omitted"`
+	// NextBefore is the `<date>|<pointer>` cursor of the last retained record
+	// when an older page remains (order "time" only).
+	NextBefore string `json:"next_before,omitempty"`
 
 	// isSite drives the compact `site:` line and is not serialized.
 	isSite bool
+	// detail and order carry the effective Options.Detail / order to the
+	// formatters; pathFilter carries Options.Paths for thread path samples.
+	detail     string
+	order      string
+	pathFilter []string
 }
 
 // Query executes a rationale search over root. runner defaults to real git.
@@ -136,6 +193,9 @@ func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) 
 
 	since, until, err := parseDateBounds(opts.Since, opts.Until)
 	if err != nil {
+		return Result{}, err
+	}
+	if _, err := parseBefore(opts.Before); err != nil {
 		return Result{}, err
 	}
 
@@ -212,7 +272,20 @@ func validateOptions(opts Options) error {
 	if opts.Pickaxe != "" && strings.TrimSpace(opts.Pickaxe) == "" {
 		return fmt.Errorf("pickaxe may not be blank")
 	}
+	switch opts.Detail {
+	case "", DetailCompact, DetailFull:
+	default:
+		return fmt.Errorf("detail must be %q or %q: %q", DetailCompact, DetailFull, opts.Detail)
+	}
 	return nil
+}
+
+// effectiveDetail normalizes Options.Detail; "" means compact.
+func effectiveDetail(detail string) string {
+	if detail == DetailFull {
+		return DetailFull
+	}
+	return DetailCompact
 }
 
 // scanSince preserves historical inputs that can affect surviving records:
@@ -225,26 +298,58 @@ func scanSince(opts Options, since string, tickets bool) string {
 	return since
 }
 
+const ctxCheckStride = 256
+
 // queryScan handles default, path, and text-query modes: scan all of HEAD plus
 // every ticket, filter, rank, and group.
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
-	commits, truncated, err := scanCommits(ctx, runner, root, "", scanSince(opts, since, true), scanPathspecs(opts))
-	if err != nil {
-		return Result{}, err
+	scanFrom := scanSince(opts, since, true)
+	pathspecs := scanPathspecs(opts)
+	var (
+		commits     []rawCommit
+		truncatedAt int
+		served      bool
+	)
+	if opts.CommitSource != nil && len(pathspecs) == 0 {
+		commits, truncatedAt, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
+	}
+	if !served {
+		// A source that failed because ctx ended must not start the git
+		// fallback on a done context; Query classifies ctx's error.
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		var err error
+		var truncated bool
+		commits, truncated, err = scanCommits(ctx, runner, root, "", scanFrom, pathspecs)
+		if truncated {
+			truncatedAt = scanCap
+		}
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	tickets, err := scanTickets(root)
+	tickets, err := scanTickets(ctx, root)
 	if err != nil {
 		return Result{}, err
 	}
-	records := buildRecords(commits, tickets)
-	res := assemble(records, opts, since, until)
+	records, err := buildRecords(ctx, commits, tickets)
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := assemble(ctx, records, opts, since, until)
+	if err != nil {
+		return Result{}, err
+	}
 	res.ScannedCommits = len(commits)
-	res.Truncated = truncated
-	if truncated {
-		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", scanCap))
+	// Truncated ORs the scan window with assemble's limit cut; NextBefore never
+	// derives from either flag.
+	res.Truncated = res.Truncated || truncatedAt > 0
+	if truncatedAt > 0 {
+		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", truncatedAt))
 	}
 	return res, nil
 }
@@ -255,10 +360,12 @@ func queryPickaxe(ctx context.Context, runner wsgit.Runner, root string, opts Op
 	if err != nil {
 		return Result{}, err
 	}
-	records := buildRecords(commits, nil)
-	res := assemble(records, opts, since, until)
+	res, err := assembleProjected(ctx, runner, root, commits, opts, since, until)
+	if err != nil {
+		return Result{}, err
+	}
 	res.ScannedCommits = len(commits)
-	res.Truncated = truncated
+	res.Truncated = res.Truncated || truncated
 	if truncated {
 		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", scanCap))
 	}
@@ -276,10 +383,13 @@ func querySite(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	if err != nil {
 		return Result{}, err
 	}
-	records := buildRecords(commits, nil)
-	res := assemble(records, opts, since, until)
+	res, err := assembleProjected(ctx, runner, root, commits, opts, since, until)
+	if err != nil {
+		return Result{}, err
+	}
 	res.ScannedCommits = len(commits)
 	res.isSite = true
+	res.Truncated = res.Truncated || chainTruncated
 
 	summary := &SiteSummary{Changes: len(commits), Truncated: chainTruncated}
 	if len(commits) > 0 {
@@ -302,16 +412,39 @@ func querySite(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	return res, nil
 }
 
+// Site and pickaxe paths are projections. Stem order affects thread ownership
+// but never filter membership or rank, so only the selected page needs Git.
+func assembleProjected(ctx context.Context, runner wsgit.Runner, root string, commits []rawCommit, opts Options, since, until string) (Result, error) {
+	records, err := buildRecords(ctx, commits, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	return assemblePage(ctx, records, opts, since, until, func(page []Record) (map[string][]string, error) {
+		return projectedStemOrder(ctx, runner, root, commits, page)
+	})
+}
+
 // buildRecords turns raw commits and tickets into the flat record list, wiring
 // per-stem commit-path unions into ticket records so a ticket record matches a
 // path filter through a commit in its thread. It also copies the ticket title
 // into Record.Subject so the ranking document is uniform.
-func buildRecords(commits []rawCommit, tickets []rawTicket) []Record {
+func buildRecords(ctx context.Context, commits []rawCommit, tickets []rawTicket) ([]Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var commitRecs []Record
 	stemCommitPaths := map[string]map[string]bool{}
-	for _, c := range commits {
+	for i, c := range commits {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		recs := commitRecords(c)
 		commitRecs = append(commitRecs, recs...)
+		if len(c.paths) > highFanoutPaths {
+			continue
+		}
 		for _, stem := range extractStems(c.body) {
 			if stemCommitPaths[stem] == nil {
 				stemCommitPaths[stem] = map[string]bool{}
@@ -323,23 +456,31 @@ func buildRecords(commits []rawCommit, tickets []rawTicket) []Record {
 	}
 
 	var ticketRecs []Record
-	for _, t := range tickets {
+	for i, t := range tickets {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		recs := ticketRecords(t)
 		extra := stemCommitPaths[t.stem]
 		var merged []string
 		if len(extra) > 0 && len(recs) > 0 {
 			merged = mergePaths(t.paths, extra)
 		}
-		for i := range recs {
-			recs[i].Subject = t.title // ranking document carries the title
+		for j := range recs {
+			recs[j].Subject = t.title // ranking document carries the title
 			if merged != nil {
-				recs[i].Paths = merged
+				recs[j].Paths = merged
 			}
 		}
 		ticketRecs = append(ticketRecs, recs...)
 	}
 
-	return append(commitRecs, ticketRecs...)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return append(commitRecs, ticketRecs...), nil
 }
 
 func mergePaths(existing []string, extra map[string]bool) []string {
@@ -358,38 +499,71 @@ func mergePaths(existing []string, extra map[string]bool) []string {
 	return append(out, keys...)
 }
 
-// assemble applies every post-scan filter, ranks, caps at limit, and groups the
-// surviving records into ordered threads. It sets Omitted's records-past-limit
-// note and leaves scan-count/truncation to the caller.
-func assemble(records []Record, opts Options, since, until string) Result {
+// assemble applies every post-scan filter (including the before cursor), ranks,
+// pages at limit, and groups the surviving records into ordered threads. It
+// reports limit cuts independently of scan truncation.
+func assemble(ctx context.Context, records []Record, opts Options, since, until string) (Result, error) {
+	return assemblePage(ctx, records, opts, since, until, nil)
+}
+
+func assemblePage(ctx context.Context, records []Record, opts Options, since, until string, resolveStems func([]Record) (map[string][]string, error)) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	order := effectiveOrder(opts.Order, opts.Query)
+	detail := effectiveDetail(opts.Detail)
 	hasQuery := strings.TrimSpace(opts.Query) != ""
 	var queryTokens []string
 	var stats bm25
 	if hasQuery {
 		queryTokens = tokenize(opts.Query)
 		if len(queryTokens) == 0 {
-			return Result{Threads: []Thread{}}
+			return Result{Threads: []Thread{}, detail: detail, order: order, pathFilter: opts.Paths}, nil
 		}
-		stats = newBM25(records)
+		var err error
+		stats, err = newBM25(ctx, records)
+		if err != nil {
+			return Result{}, err
+		}
 	}
+	// Query validated Before; direct in-package callers pass valid cursors.
+	before, _ := parseBefore(opts.Before)
 
 	kinds := kindSet(opts.Kinds)
 	stemFilter := stringSet(opts.Stems)
 	compiledPaths := compileGlobs(opts.Paths)
 
-	// Filter.
+	// Filter. The before cursor is a candidate filter in both orders, so it
+	// applies before ranking and limit never counts records it discards.
+	// A commit shares one ordered stem list across its bullets. Cache even
+	// failed selections, but defer allocating siblings until after paging.
+	primaries := map[string]string{}
 	candidates := records[:0:0]
-	for _, rec := range records {
+	for i, rec := range records {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return Result{}, err
+			}
+		}
 		if !kinds[rec.Kind] {
 			continue
 		}
 		if !dateInBounds(rec.Date, since, until) {
 			continue
 		}
-		if len(stemFilter) > 0 && !recordInStems(rec, stemFilter) {
+		if !before.keeps(rec) {
 			continue
 		}
-		if opts.ExcludeStem != "" && recordExcluded(rec, opts.ExcludeStem) {
+		if rec.Kind == "commit" {
+			key, ok := primaries[rec.Hash]
+			if !ok {
+				key = primaryKey(rec, stemFilter, opts.ExcludeStem)
+				primaries[rec.Hash] = key
+			}
+			if key == "" {
+				continue
+			}
+		} else if primaryKey(rec, stemFilter, opts.ExcludeStem) == "" {
 			continue
 		}
 		if len(compiledPaths) > 0 && !matchAnyCompiled(compiledPaths, rec.Paths) {
@@ -403,21 +577,102 @@ func assemble(records []Record, opts Options, since, until string) Result {
 		}
 		candidates = append(candidates, rec)
 	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 
-	order := effectiveOrder(opts.Order, opts.Query)
 	sortRecords(candidates, order)
 
-	limit := effectiveLimit(opts.Limit)
-	matched := len(candidates)
-	if matched > limit {
-		candidates = candidates[:limit]
+	if order == "relevance" {
+		groupRanked(candidates, func(r Record) Record { return r })
+	}
+	n := pageLen(candidates, effectiveLimit(opts.Limit))
+	page := candidates[:n]
+	var resolved map[string][]string
+	if resolveStems != nil {
+		var err error
+		resolved, err = resolveStems(page)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	for i := range page {
+		if stems := resolved[page[i].Hash]; stems != nil {
+			page[i].Stems = stems
+			if i == 0 || page[i-1].Hash != page[i].Hash {
+				primaries[page[i].Hash] = primaryKey(page[i], stemFilter, opts.ExcludeStem)
+			}
+		}
+		page[i].seq = i
 	}
 
-	res := Result{Threads: groupThreads(candidates, order)}
-	if matched > limit {
-		res.Omitted = append(res.Omitted, fmt.Sprintf("%d records past limit", matched-limit))
+	res := Result{
+		Threads:    groupThreads(page, order, primaries, compiledPaths),
+		detail:     detail,
+		order:      order,
+		pathFilter: opts.Paths,
 	}
-	return res
+	if rest := len(candidates) - n; rest > 0 {
+		res.Truncated = true
+		res.Omitted = append(res.Omitted, fmt.Sprintf("%d records past limit", rest))
+		if order == "time" {
+			res.NextBefore = cursorOf(page[n-1])
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	return res, nil
+}
+
+// groupRanked moves each group to its best record's position, preserving
+// rank within a group. The same stable grouping applies to hand-built
+// Results whose page order must be derived by the byte bounder.
+func groupRanked[T any](items []T, record func(T) Record) {
+	type group struct{ date, pointer string }
+	indices := make(map[group]int)
+	var offsets []int
+	groups := make([]int, len(items))
+	for i, item := range items {
+		r := record(item)
+		key := group{r.Date, r.Pointer()}
+		id, ok := indices[key]
+		if !ok {
+			id = len(offsets)
+			indices[key] = id
+			offsets = append(offsets, 0)
+		}
+		groups[i] = id
+		offsets[id]++
+	}
+	if len(offsets) == len(items) {
+		return
+	}
+	start := 0
+	for i, count := range offsets {
+		offsets[i] = start
+		start += count
+	}
+	out := make([]T, len(items))
+	for i, id := range groups {
+		out[offsets[id]] = items[i]
+		offsets[id]++
+	}
+	copy(items, out)
+}
+
+// pageLen finishes the last (date, pointer) group in either order.
+func pageLen(sorted []Record, limit int) int {
+	n := min(limit, len(sorted))
+	for n < len(sorted) && sameGroup(sorted[n], sorted[n-1]) {
+		n++
+	}
+	return n
+}
+
+// sameGroup reports whether two records share the (Date, Pointer) cursor key.
+func sameGroup(a, b Record) bool {
+	return a.Date == b.Date && a.Pointer() == b.Pointer()
 }
 
 func effectiveOrder(order, query string) string {
@@ -457,35 +712,45 @@ func sortRecords(records []Record, order string) {
 	})
 }
 
-// groupThreads assembles the capped record list into threads. A record appears
-// under each of its thread keys but was counted once against the limit. Threads
-// are ordered by their best record; records within a thread are date descending.
-func groupThreads(records []Record, order string) []Thread {
+// groupThreads assembles the page into threads. Each record lands in exactly
+// one thread, its primaryKey; sibling stems go to OtherStems instead of
+// cloning the record into every mentioned thread. Threads are ordered by their
+// best record; records within a thread are date descending (sorting moves
+// whole records, so seq survives). Thread.Paths is the distinct union of the
+// thread's record paths, paths matching the query's paths filter first.
+func groupThreads(records []Record, order string, primaries map[string]string, pathGlobs []compiledGlob) []Thread {
 	index := map[string]*Thread{}
 	var keysInOrder []string
 	best := map[string]Record{}
-	for _, rec := range records {
-		for _, key := range rec.threadKeys() {
-			th, ok := index[key]
-			if !ok {
-				th = &Thread{}
-				if key != noTicket {
-					th.Stem = key
-				}
-				index[key] = th
-				keysInOrder = append(keysInOrder, key)
-				best[key] = rec
+	var siblings []string
+	for i, rec := range records {
+		key := rec.Stem
+		if rec.Kind == "commit" {
+			key = primaries[rec.Hash]
+			if i == 0 || records[i-1].Hash != rec.Hash {
+				siblings = otherStems(rec.Stems, key)
 			}
-			th.Records = append(th.Records, rec)
-			if recordRanksBefore(rec, best[key], order) {
-				best[key] = rec
+			rec.OtherStems = siblings
+		}
+		th, ok := index[key]
+		if !ok {
+			th = &Thread{}
+			if key != noTicket {
+				th.Stem = key
 			}
-			// A ticket record carries the authoritative status/title for its
-			// thread.
-			if rec.Kind == "ticket" && key == rec.Stem {
-				th.Status = rec.Status
-				th.Title = rec.Subject
-			}
+			index[key] = th
+			keysInOrder = append(keysInOrder, key)
+			best[key] = rec
+		}
+		th.Records = append(th.Records, rec)
+		if recordRanksBefore(rec, best[key], order) {
+			best[key] = rec
+		}
+		// A ticket record carries the authoritative status/title for its
+		// thread.
+		if rec.Kind == "ticket" && key == rec.Stem {
+			th.Status = rec.Status
+			th.Title = rec.Subject
 		}
 	}
 
@@ -493,12 +758,91 @@ func groupThreads(records []Record, order string) []Thread {
 	for _, key := range keysInOrder {
 		th := index[key]
 		sortRecords(th.Records, "time") // within a thread, always date descending
+		th.Paths = unionPaths(th.Records, pathGlobs)
 		threads = append(threads, *th)
 	}
 	sort.SliceStable(threads, func(i, j int) bool {
 		return recordRanksBefore(best[threadKey(threads[i])], best[threadKey(threads[j])], order)
 	})
 	return threads
+}
+
+// primaryKey returns the first permitted thread, or "" to drop
+// the commit. Ticket-only drafting and move commits remain excluded even
+// when their messages cite related stems.
+func primaryKey(rec Record, stemFilter map[string]bool, exclude string) string {
+	if rec.Kind == "commit" && exclude != "" && len(rec.Paths) > 0 && allPathsOwnTicketDoc(rec.Paths, exclude) {
+		return ""
+	}
+	for _, key := range rec.threadKeys() {
+		if key != exclude && (len(stemFilter) == 0 || stemFilter[key]) {
+			return key
+		}
+	}
+	return ""
+}
+
+// otherStems returns stems minus primary in priority order, nil when empty.
+func otherStems(stems []string, primary string) []string {
+	var out []string
+	for _, stem := range stems {
+		if stem != primary {
+			out = append(out, stem)
+		}
+	}
+	return out
+}
+
+func matchesAnyGlob(globs []compiledGlob, p string) bool {
+	for _, g := range globs {
+		if g.match(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// stringSlice identifies a shared immutable list without comparing its contents.
+type stringSlice struct {
+	first  *string
+	length int
+}
+
+func sliceID(s []string) stringSlice {
+	if len(s) == 0 {
+		return stringSlice{}
+	}
+	return stringSlice{&s[0], len(s)}
+}
+
+// unionPaths is the distinct union of the records' paths: paths matching
+// pathGlobs first, then the rest, each partition in first-seen order.
+func unionPaths(records []Record, pathGlobs []compiledGlob) []string {
+	seen := map[string]bool{}
+	sources := map[stringSlice]bool{}
+	var matched, rest []string
+	for _, rec := range records {
+		id := sliceID(rec.Paths)
+		if sources[id] {
+			continue
+		}
+		sources[id] = true
+		for _, p := range rec.Paths {
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			if matchesAnyGlob(pathGlobs, p) {
+				matched = append(matched, p)
+			} else {
+				rest = append(rest, p)
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return rest
+	}
+	return append(matched, rest...)
 }
 
 func threadKey(t Thread) string {
@@ -517,29 +861,6 @@ func recordRanksBefore(a, b Record, order string) bool {
 		return a.Date > b.Date
 	}
 	return a.Pointer() < b.Pointer()
-}
-
-func recordInStems(rec Record, stems map[string]bool) bool {
-	for _, key := range rec.threadKeys() {
-		if stems[key] {
-			return true
-		}
-	}
-	return false
-}
-
-// recordExcluded drops the excluded ticket's own records, commits naming only
-// that stem, and commits touching only that ticket's document.
-func recordExcluded(rec Record, exclude string) bool {
-	if rec.Kind == "ticket" {
-		return rec.Stem == exclude
-	}
-	if len(rec.Stems) == 1 && rec.Stems[0] == exclude {
-		return true
-	}
-	// Drafting and move commits belong to their own ticket even when their
-	// messages cite related stems. Mixed ticket-and-code paths remain eligible.
-	return len(rec.Paths) > 0 && allPathsOwnTicketDoc(rec.Paths, exclude)
 }
 
 // allPathsOwnTicketDoc reports whether every path is a ticket document under

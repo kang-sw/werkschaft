@@ -128,11 +128,16 @@ func TestShippedClaudeWatchdogInterval(t *testing.T) {
 	}
 }
 
-// TestShippedAgyStallCutoffConfig pins the log-confirmed cutoff on and HTTP/2
-// frame trace off. Both are booleans, and a non-boolean tune is refused.
+// TestShippedAgyStallCutoffConfig pins the log-confirmed cutoff on, HTTP/2
+// frame trace off, and ACP multiplexer off. All are booleans, and a
+// non-boolean tune is refused.
 func TestShippedAgyStallCutoffConfig(t *testing.T) {
 	t.Parallel()
-	defaults := map[string]bool{"agy.stall_log_check": true, "agy.http2_frame_trace": false}
+	defaults := map[string]bool{
+		"agy.stall_log_check":   true,
+		"agy.http2_frame_trace": false,
+		"agy.acp_multiplexer":   false,
+	}
 	for _, pkg := range []struct {
 		name string
 		path string

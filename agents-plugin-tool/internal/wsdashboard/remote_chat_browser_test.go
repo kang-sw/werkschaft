@@ -4,19 +4,18 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestRemoteChatShellBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a dashboard daemon and Chromium")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	if name, _ := remoteChatAsset(); name == "" {
 		t.Skip("frontend build has not run")
 	}

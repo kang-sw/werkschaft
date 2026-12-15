@@ -68,33 +68,15 @@ func workspaceDropGitDir(dir string) bool {
 	return false
 }
 
-// A linked worktree's .git points to its admin directory. Reading HEAD here
-// avoids a git process for every admitted worktree, including detached ones.
+// workspaceDropBranch reads the worktree's <admin>/HEAD (main .git directory or
+// linked gitdir: pointer) without a git process. Detached, non-branch, and
+// unknown HEADs all report "".
 func workspaceDropBranch(worktree string) string {
-	raw, err := os.ReadFile(filepath.Join(worktree, ".git"))
-	if err != nil {
+	branch, kind := worktreeHead(worktree)
+	if kind != worktreeHeadBranch {
 		return ""
 	}
-	line, _, _ := strings.Cut(string(raw), "\n")
-	admin, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
-	if !ok {
-		return ""
-	}
-	admin = strings.TrimSpace(admin)
-	if admin == "" {
-		return ""
-	}
-	if !filepath.IsAbs(admin) {
-		admin = filepath.Join(worktree, admin)
-	}
-	head, err := os.ReadFile(filepath.Join(admin, "HEAD"))
-	if err != nil {
-		return ""
-	}
-	if branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: refs/heads/"); ok {
-		return branch
-	}
-	return ""
+	return branch
 }
 
 func (d *Daemon) handleWorkspaceDrop(w http.ResponseWriter, r *http.Request) {

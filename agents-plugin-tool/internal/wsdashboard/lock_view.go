@@ -486,7 +486,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		a := lockTimelineItem{AttemptID: e.AttemptID, HostID: h.ID, Slot: e.Lane, Lane: e.Lane, State: e.Outcome,
 			RequestedLane: e.RequestedLane, LaneFallback: e.LaneFallback,
 			SlotIndex: slotIdx, Slots: slots, Tier: e.Tier, Capacity: e.Capacity, Exclusive: e.Exclusive, Priority: e.Priority, JobBreakaway: e.JobBreakaway,
-			External: e.External, PID: e.PID, ShortLabel: e.ShortLabel, Command: e.Command, Cwd: e.Cwd, ExecID: e.ExecID, Owner: e.Owner, Profile: profile,
+			External: e.External, PID: e.PID, ShortLabel: e.ShortLabel, Command: e.Command, CallReason: e.CallReason, Cwd: e.Cwd, ExecID: e.ExecID, Owner: e.Owner, Profile: profile,
 			LockHistoryFields: &LockHistoryFields{Outcome: e.Outcome, ExitCode: e.ExitCode, Signal: e.Signal, FinishedAt: e.FinishedAt, FetchStatus: e.FetchStatus, Reason: e.Reason}, StartedAt: e.StartedAt, EnqueuedAt: e.EnqueuedAt,
 			SeenAt: e.FinishedAt, TimeoutSec: e.TimeoutSec,
 			SyncDirs: append([]string{}, e.SyncDirs...), FetchPaths: append([]string{}, e.FetchPaths...)}
@@ -508,6 +508,16 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		h := &v.History[i]
 		cap := max(1, laneCap[h.HostID][h.Lane])
 		h.Capacity = cap
+		// Older writers stored a synthetic zero for cancelled waiters. Hide
+		// that assignment and queue-only terminal attempts in the view without
+		// changing the retained record.
+		if h.StartedAt == 0 && len(h.Slots) == 0 &&
+			(h.EnqueuedAt > 0 && h.SlotIndex == nil ||
+				h.Outcome == wslock.OutcomeCancelled && (h.SlotIndex == nil || *h.SlotIndex == 0)) {
+			h.Slot = h.Lane
+			h.SlotIndex = nil
+			continue
+		}
 		rec := -1
 		if h.SlotIndex != nil && *h.SlotIndex >= 0 {
 			rec = *h.SlotIndex
@@ -529,6 +539,10 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 			continue
 		}
 		if cap <= 1 {
+			// Keep recorded acquisition evidence when the single-slot index is hidden.
+			if h.EnqueuedAt > 0 && h.StartedAt == 0 && h.SlotIndex != nil && len(h.Slots) == 0 {
+				h.Slots = []int{*h.SlotIndex}
+			}
 			h.Slot = h.Lane
 			h.SlotIndex = nil
 			continue

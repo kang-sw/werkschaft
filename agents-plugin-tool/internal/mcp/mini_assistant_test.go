@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -222,8 +221,8 @@ func TestMiniTierCatalogResidentResolution(t *testing.T) {
 	}
 }
 
-// A real hosted mini turn settles with AgentTurnReporter installed. Joining
-// the runner establishes that no deferred report can post after assertions.
+// A real hosted mini turn settles with PostChildMail installed. Joining
+// the runner establishes that no deferred child mail can post after assertions.
 func TestMiniAssistantPureLookupHasNoOwnerMailOrHolds(t *testing.T) {
 	s, _ := doTestServer(t)
 	dir, err := wsdashboard.Dir("")
@@ -233,9 +232,19 @@ func TestMiniAssistantPureLookupHasNoOwnerMailOrHolds(t *testing.T) {
 	backend := &batchTestBackend{procs: make(chan batchTestProcess, 4)}
 	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
 	reg.Backend = backend
-	var reports atomic.Int32
-	report := AgentTurnReporter(io.Discard)
-	r := wsagent.NewRunner(wsagent.Options{Dir: dir, Keys: NewAgentKeyStore(), LeadKeys: NewAgentKeyStore(), Holders: lifecycleHolders{}, Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg}, WSMCP: func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil }, Report: func(rep wsagent.TurnReport) { reports.Add(1); report(rep) }})
+	var childMails atomic.Int32
+	r := wsagent.NewRunner(wsagent.Options{
+		Dir:      dir,
+		Keys:     NewAgentKeyStore(),
+		LeadKeys: NewAgentKeyStore(),
+		Holders:  lifecycleHolders{},
+		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
+		WSMCP:    func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
+		ChildMail: func(recipient string, env wsmailbox.Envelope, hold *wsagent.CollectionMailHold) error {
+			childMails.Add(1)
+			return PostChildMail(recipient, env, hold)
+		},
+	})
 	r.Start(nil)
 	t.Cleanup(r.Close)
 	ownerState, err := r.CreateLead(wsagent.BackendClaude, s.root, wsagent.LeadOptions{Model: "fixture-small"})
@@ -259,18 +268,18 @@ func TestMiniAssistantPureLookupHasNoOwnerMailOrHolds(t *testing.T) {
 	backend.finish(proc.proc, "The branch is ready for review.")
 	wstestutil.Wait(t, "mini lookup settles", func() (bool, string) {
 		state, err := r.Get(st.ID)
-		return err == nil && state.Status == wsagent.StatusIdle, fmt.Sprintf("%+v %v", state, err)
+		return err == nil && state.Status == wsagent.StatusIdle && !state.Holding, fmt.Sprintf("%+v %v", state, err)
 	})
 	rec, ok := r.RecordByReplyID(st.ID)
-	if !ok || rec.Parent != nil || len(rec.PendingReports) != 0 {
+	if !ok || rec.Parent != nil || rec.TurnOpen || rec.LastTurn != nil || len(rec.Reports) != 0 {
 		t.Fatalf("mini entered report/quota path: %+v", rec)
 	}
 	if held := r.CollectionRestoreState(owner); held != "" {
 		t.Fatalf("owner collection holds: %s", held)
 	}
 	r.Close()
-	if reports.Load() != 0 {
-		t.Fatalf("mini reported %d times", reports.Load())
+	if childMails.Load() != 0 {
+		t.Fatalf("mini posted %d child mails", childMails.Load())
 	}
 	// Read the raw store, including held messages, rather than matching report
 	// wording or consuming a filtered mailbox view. No source may post anything.
@@ -279,7 +288,7 @@ func TestMiniAssistantPureLookupHasNoOwnerMailOrHolds(t *testing.T) {
 		t.Fatalf("lookup posted owner mail: %+v %v", after.Queues[owner], err)
 	}
 	ownerRecord, ok := r.RecordByReplyID(owner)
-	if !ok || len(ownerRecord.PendingReports) != 0 || r.CollectionRestoreState(owner) != "" {
+	if !ok || ownerRecord.TurnOpen || ownerRecord.LastTurn != nil || len(ownerRecord.Reports) != 0 || r.CollectionRestoreState(owner) != "" {
 		t.Fatalf("lookup left owning lead quota/collection holds: %+v", ownerRecord)
 	}
 }

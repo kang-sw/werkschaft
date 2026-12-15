@@ -1,6 +1,12 @@
 package wswhiteboard
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+)
 
 // Tail-bound display projection: the contract shared by the live dashboard
 // read path, the board DB, and the /topic history route.
@@ -67,6 +73,161 @@ func ClampDisplayLimit(n int) int {
 	return min(max(n, 1), RangeLimitMax)
 }
 
+// maxCachedTimelineLocs bounds the number of distinct *time.Location entries
+// retained in a published projection's per-topic timeline cache.
+const maxCachedTimelineLocs = 4
+
+// Hard per-board budgets across a projection's inherited timelineCache plus
+// its warm snapshot. Closed idle topics (closed, nothing waiting) retire
+// first, oldest admission first; then active topics, oldest first.
+const (
+	maxCachedTimelineEntries       = 128
+	maxCachedClosedTimelineEntries = ClosedCap
+	maxCachedTimelineBytes         = 4 << 20
+)
+
+// timelineAdmitSeq orders cache admissions; projectionEpochSeq orders
+// published projections. Both are process-wide and monotonic.
+var timelineAdmitSeq, projectionEpochSeq atomic.Uint64
+
+type topicRevision struct {
+	entryRev uint64
+	itemsRev uint64
+}
+
+type timelineTopicLocKey struct {
+	topic string
+	loc   *time.Location
+}
+
+// cachedTimelineView is immutable once admitted except lastUse. parts and
+// asks are private deep clones; readers always receive a fresh deep clone.
+type cachedTimelineView struct {
+	entryRev   uint64
+	itemsRev   uint64
+	holdRev    uint64
+	parts      []timelinePart
+	asks       []askGroup
+	estBytes   int
+	closedIdle bool
+	admitSeq   uint64
+	// lastUse is the newest projection epoch that admitted or hit the entry.
+	lastUse atomic.Uint64
+}
+
+func (v *cachedTimelineView) touch(epoch uint64) {
+	for {
+		cur := v.lastUse.Load()
+		if cur >= epoch || v.lastUse.CompareAndSwap(cur, epoch) {
+			return
+		}
+	}
+}
+
+func (v *cachedTimelineView) withClosedIdle(idle bool) *cachedTimelineView {
+	cp := &cachedTimelineView{
+		entryRev: v.entryRev, itemsRev: v.itemsRev, holdRev: v.holdRev,
+		parts: v.parts, asks: v.asks, estBytes: v.estBytes,
+		closedIdle: idle, admitSeq: v.admitSeq,
+	}
+	cp.lastUse.Store(v.lastUse.Load())
+	return cp
+}
+
+type timelineCacheUsage struct{ entries, closed, bytes int }
+
+func (u *timelineCacheUsage) add(v *cachedTimelineView, sign int) {
+	u.entries += sign
+	if v.closedIdle {
+		u.closed += sign
+	}
+	u.bytes += sign * v.estBytes
+}
+
+func (u timelineCacheUsage) over() bool {
+	return u.entries > maxCachedTimelineEntries || u.closed > maxCachedClosedTimelineEntries || u.bytes > maxCachedTimelineBytes
+}
+
+func timelineUsageOf(m map[timelineTopicLocKey]*cachedTimelineView) timelineCacheUsage {
+	var u timelineCacheUsage
+	for _, v := range m {
+		u.add(v, 1)
+	}
+	return u
+}
+
+// enforceTimelineBudget evicts from the caller-owned m until base plus m fits
+// every budget: closed idle entries oldest admission first, then active ones.
+// Entries counted in base are never evicted.
+func enforceTimelineBudget(m map[timelineTopicLocKey]*cachedTimelineView, base timelineCacheUsage) {
+	u := base
+	for _, v := range m {
+		u.add(v, 1)
+	}
+	if !u.over() {
+		return
+	}
+	keys := make([]timelineTopicLocKey, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b timelineTopicLocKey) int {
+		va, vb := m[a], m[b]
+		if va.closedIdle != vb.closedIdle {
+			if va.closedIdle {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(va.admitSeq, vb.admitSeq)
+	})
+	for _, k := range keys {
+		if !u.over() {
+			break
+		}
+		v := m[k]
+		if !v.closedIdle && u.entries <= maxCachedTimelineEntries && u.bytes <= maxCachedTimelineBytes {
+			// Only the closed cap is exceeded; active entries do not count.
+			continue
+		}
+		delete(m, k)
+		u.add(v, -1)
+	}
+}
+
+// closedIdleTopics mirrors TopicView's Closed && !waiting(): closed topics
+// with no open item. It only orders eviction, never decides validity.
+func closedIdleTopics(meta *State) map[string]bool {
+	if meta == nil || len(meta.ClosedTopics) == 0 {
+		return nil
+	}
+	idle := make(map[string]bool, len(meta.ClosedTopics))
+	for _, name := range meta.ClosedTopics {
+		idle[name] = true
+	}
+	for _, item := range meta.Items {
+		if item.Status == StatusOpen {
+			delete(idle, item.Topic)
+		}
+	}
+	return idle
+}
+
+type timelineWarmSnapshot struct {
+	entries map[timelineTopicLocKey]*cachedTimelineView
+	locs    []*time.Location
+}
+
+// timelineWarmCache holds the leaf mutex and atomic warm snapshot pointer on
+// the heap so BoardDisplayProjection stays safely shallow-copyable (e.g.
+// entry_body.go and range_rows.go copy *BoardDisplayProjection by value).
+type timelineWarmCache struct {
+	warmMu   sync.Mutex // leaf lock; never acquires BoardDB.mu
+	warmSnap atomic.Pointer[timelineWarmSnapshot]
+	// rendered records a default-window (in.Closed == nil) view build.
+	rendered atomic.Bool
+}
+
 // BoardDisplayProjection owns board metadata and a bounded entry selection for
 // one generation. Its fields are private: constructors publish it once and
 // callers may build views concurrently. Entry payloads are immutable values;
@@ -80,6 +241,14 @@ type BoardDisplayProjection struct {
 	tail       int
 	imagePaths []string
 	history    *historyContext
+
+	topicRevs         map[string]topicRevision
+	holdRev           uint64
+	epoch             uint64
+	timelineCache     map[timelineTopicLocKey]*cachedTimelineView
+	timelineLocs      []*time.Location
+	warm              *timelineWarmCache
+	onTimelineCompute func()
 }
 
 type displayTopic struct {
@@ -214,6 +383,210 @@ func newDisplayProjection(metadata State, topics []displayTopic, references Refe
 	return &BoardDisplayProjection{board: metadata, topics: topics, references: references, lookup: lookup, held: held, tail: tail, imagePaths: imagePaths}
 }
 
+// harvestTimelineCache carries prev's still-valid timeline entries into the
+// next projection under the per-board budgets. closedIdle is re-evaluated
+// from nextMeta. When prev rendered a default window, closed idle entries it
+// neither hit nor admitted have rotated out of that window and retire.
+func harvestTimelineCache(prev *BoardDisplayProjection, nextMeta *State, topicRevs map[string]topicRevision, holdRev uint64) (map[timelineTopicLocKey]*cachedTimelineView, []*time.Location) {
+	if prev == nil || prev.holdRev != holdRev {
+		return nil, nil
+	}
+	idleTopics := closedIdleTopics(nextMeta)
+	rendered := prev.warm != nil && prev.warm.rendered.Load()
+	var out map[timelineTopicLocKey]*cachedTimelineView
+	var locs []*time.Location
+	add := func(src map[timelineTopicLocKey]*cachedTimelineView) {
+		for k, v := range src {
+			if v == nil || v.holdRev != holdRev {
+				continue
+			}
+			rev, ok := topicRevs[k.topic]
+			if !ok || v.entryRev != rev.entryRev || v.itemsRev != rev.itemsRev {
+				continue
+			}
+			idle := idleTopics[k.topic]
+			if idle && rendered && v.lastUse.Load() < prev.epoch {
+				continue
+			}
+			if idle != v.closedIdle {
+				v = v.withClosedIdle(idle)
+			}
+			if !slices.Contains(locs, k.loc) {
+				if len(locs) >= maxCachedTimelineLocs {
+					continue
+				}
+				locs = append(locs, k.loc)
+			}
+			if out == nil {
+				out = make(map[timelineTopicLocKey]*cachedTimelineView, len(src))
+			}
+			out[k] = v
+		}
+	}
+	add(prev.timelineCache)
+	if prev.warm != nil {
+		if warm := prev.warm.warmSnap.Load(); warm != nil {
+			add(warm.entries)
+		}
+	}
+	enforceTimelineBudget(out, timelineCacheUsage{})
+	return out, locs
+}
+
+func (p *BoardDisplayProjection) filterTopics(names []string) *BoardDisplayProjection {
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		wanted[name] = true
+	}
+	var topics []displayTopic
+	for _, t := range p.topics {
+		if wanted[t.Metadata.Name] {
+			topics = append(topics, t)
+		}
+	}
+	var filteredRevs map[string]topicRevision
+	if p.topicRevs != nil {
+		filteredRevs = make(map[string]topicRevision, len(topics))
+		for _, t := range topics {
+			if rev, ok := p.topicRevs[t.Metadata.Name]; ok {
+				filteredRevs[t.Metadata.Name] = rev
+			}
+		}
+	}
+	var tlCache map[timelineTopicLocKey]*cachedTimelineView
+	var tlLocs []*time.Location
+	copyWanted := func(src map[timelineTopicLocKey]*cachedTimelineView) {
+		for k, v := range src {
+			if !wanted[k.topic] || v == nil {
+				continue
+			}
+			if !slices.Contains(tlLocs, k.loc) {
+				if len(tlLocs) >= maxCachedTimelineLocs {
+					continue
+				}
+				tlLocs = append(tlLocs, k.loc)
+			}
+			if tlCache == nil {
+				tlCache = make(map[timelineTopicLocKey]*cachedTimelineView, len(topics))
+			}
+			tlCache[k] = v
+		}
+	}
+	copyWanted(p.timelineCache)
+	if p.warm != nil {
+		if warm := p.warm.warmSnap.Load(); warm != nil {
+			copyWanted(warm.entries)
+		}
+	}
+	enforceTimelineBudget(tlCache, timelineCacheUsage{})
+	return &BoardDisplayProjection{
+		board:             p.board,
+		topics:            topics,
+		references:        p.references,
+		lookup:            p.lookup,
+		held:              p.held,
+		tail:              p.tail,
+		imagePaths:        p.imagePaths,
+		topicRevs:         filteredRevs,
+		holdRev:           p.holdRev,
+		epoch:             projectionEpochSeq.Add(1),
+		timelineCache:     tlCache,
+		timelineLocs:      tlLocs,
+		warm:              &timelineWarmCache{},
+		onTimelineCompute: p.onTimelineCompute,
+	}
+}
+
+func (p *BoardDisplayProjection) loadWarmSnapshot() *timelineWarmSnapshot {
+	if p == nil || p.warm == nil {
+		return nil
+	}
+	return p.warm.warmSnap.Load()
+}
+
+func (p *BoardDisplayProjection) lookupTimelineCached(warm *timelineWarmSnapshot, topic string, loc *time.Location, rev topicRevision) (*cachedTimelineView, bool) {
+	key := timelineTopicLocKey{topic: topic, loc: loc}
+	if v := p.timelineCache[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
+		return v, true
+	}
+	if warm != nil {
+		if v := warm.entries[key]; v != nil && v.entryRev == rev.entryRev && v.itemsRev == rev.itemsRev && v.holdRev == p.holdRev {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed map[string]*cachedTimelineView) {
+	if len(missed) == 0 || p.warm == nil {
+		return
+	}
+	p.warm.warmMu.Lock()
+	defer p.warm.warmMu.Unlock()
+
+	old := p.warm.warmSnap.Load()
+	var locs []*time.Location
+	if old != nil {
+		locs = old.locs
+	} else {
+		locs = p.timelineLocs
+	}
+
+	locPresent := slices.Contains(locs, loc)
+	if !locPresent && len(locs) >= maxCachedTimelineLocs {
+		return
+	}
+
+	allPresent := true
+	for name := range missed {
+		key := timelineTopicLocKey{topic: name, loc: loc}
+		if p.timelineCache[key] != nil {
+			continue
+		}
+		if old != nil && old.entries[key] != nil {
+			continue
+		}
+		allPresent = false
+		break
+	}
+	if allPresent {
+		return
+	}
+
+	nextLocs := locs
+	if !locPresent {
+		nextLocs = make([]*time.Location, len(locs)+1)
+		copy(nextLocs, locs)
+		nextLocs[len(locs)] = loc
+	}
+
+	oldLen := 0
+	if old != nil {
+		oldLen = len(old.entries)
+	}
+	nextEntries := make(map[timelineTopicLocKey]*cachedTimelineView, oldLen+len(missed))
+	if old != nil {
+		for k, v := range old.entries {
+			nextEntries[k] = v
+		}
+	}
+	added := false
+	for name, v := range missed {
+		key := timelineTopicLocKey{topic: name, loc: loc}
+		if p.timelineCache[key] == nil && v.estBytes <= maxCachedTimelineBytes {
+			nextEntries[key] = v
+			added = true
+		}
+	}
+	if !added {
+		return
+	}
+	// The published base map is immutable; only warm entries are evicted so
+	// the combined residency stays within every budget.
+	enforceTimelineBudget(nextEntries, timelineUsageOf(p.timelineCache))
+	p.warm.warmSnap.Store(&timelineWarmSnapshot{entries: nextEntries, locs: nextLocs})
+}
+
 // BuildProjectedView uses the same fact-consuming builder as BuildView.
 // The selection only carries lazy history; full-topic/range constructors must
 // supply their requested entries explicitly rather than treating this as State.
@@ -241,8 +614,12 @@ func BuildProjectedView(p *BoardDisplayProjection, in ViewInput) View {
 		}
 		facts[doc.Name] = t.Facts
 	}
+	var tlCache *BoardDisplayProjection
+	if p.topicRevs != nil && (in.Held == nil || slices.Equal(in.Held, p.held)) {
+		tlCache = p
+	}
 	if in.Held == nil {
 		in.Held = p.held
 	}
-	return buildViewFacts(&board, in, facts, p.projectedReferences(board, in))
+	return buildViewFactsWithTimelineCache(&board, in, facts, p.projectedReferences(board, in), tlCache)
 }

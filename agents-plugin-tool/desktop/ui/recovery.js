@@ -8,9 +8,11 @@
   const notices = Array.from(document.querySelectorAll('[data-notice]'));
 
   const text = (key, value) => {
-    if (el[key].textContent !== value) el[key].textContent = value;
+    if (el[key] && el[key].textContent !== value) el[key].textContent = value;
   };
-  const show = (key, visible) => { el[key].hidden = !visible; };
+  const show = (key, visible) => {
+    if (el[key]) el[key].hidden = !visible;
+  };
   const str = (value) => (typeof value === 'string' && value.trim() ? value : null);
   const ver = (value) => {
     const v = str(value);
@@ -42,9 +44,53 @@
     }
   };
 
-  // ---- Failure payload ----------------------------------------------------
+  // ---- Failure payload & startup progress ---------------------------------
 
   let payload = null;
+  let startupProgress = null;
+
+  const STAGE_LABELS = {
+    lock: 'Acquiring daemon lock',
+    metadata: 'Loading workspace metadata',
+    subsystems: 'Initializing subsystems',
+    agents: 'Reattaching sessions',
+    server: 'Starting dashboard server',
+    index: 'Refreshing session index',
+    ready: 'Ready',
+  };
+  const stageLabel = (stage) => STAGE_LABELS[stage] || 'Starting dashboard…';
+
+  const renderStartupProgress = () => {
+    const stage = !payload && startupProgress ? str(startupProgress.stage) : null;
+    if (stage) {
+      text('idleTitle', 'Starting your dashboard');
+      show('idleCopy', false);
+      show('startupProgress', true);
+      text('startupLabel', stageLabel(stage.trim()));
+      const seq = startupProgress.seq;
+      const total = startupProgress.total;
+      if (Number.isInteger(seq) && Number.isInteger(total) && seq > 0 && total > 0) {
+        const clamped = Math.min(seq, total);
+        text('startupStep', 'Step ' + clamped + ' of ' + total);
+        show('startupStep', true);
+        el.startupFill.className = 'progress-fill startup-fill';
+        el.startupFill.style.width = Math.round((clamped / total) * 100) + '%';
+      } else {
+        text('startupStep', '');
+        show('startupStep', false);
+        el.startupFill.className = 'progress-fill startup-fill is-indeterminate';
+        el.startupFill.style.width = '';
+      }
+      return;
+    }
+    text('idleTitle', 'Connect to your dashboard');
+    show('idleCopy', true);
+    show('startupProgress', false);
+    text('startupLabel', '');
+    text('startupStep', '');
+    el.startupFill.className = 'progress-fill startup-fill';
+    el.startupFill.style.width = '0%';
+  };
 
   const lkgLabel = (p) => {
     const v = ver(p.lkgVersion);
@@ -164,29 +210,87 @@
     text('dTail', str(p.stderrTail) || 'No daemon-start output was captured.');
   };
 
+  const isCrashLoop = (p) => !!(p && p.kind === 'renderer-crash-loop');
+
+  const clearCrash = () => {
+    text('cTag', '');
+    show('cExitPill', false);
+    text('cExitPill', '');
+    text('cTitle', '');
+    text('cCopy', '');
+    text('cReason', '');
+    show('cExitRow', false);
+    text('cExit', '');
+    show('cDumpsRow', false);
+    text('cDumpsPath', '');
+    show('cDumpRow', false);
+    text('cLatestDump', '');
+    if (el.cLatestDump) el.cLatestDump.className = '';
+  };
+
+  const renderCrash = (p) => {
+    const reason = str(p.reason) || 'unknown';
+    const exit = Number.isInteger(p.exitCode) ? String(p.exitCode) : null;
+    const dumpsPath = str(p.crashDumpsPath);
+    const latestDump = str(p.latestDump);
+
+    text('cTag', 'Renderer Crash Loop');
+    show('cExitPill', exit !== null);
+    text('cExitPill', exit !== null ? 'Exit code ' + exit : '');
+    text('cTitle', 'Dashboard renderer stopped repeatedly');
+    text('cCopy', 'The dashboard closed unexpectedly several times within 60 seconds. Choose Retry to reload the dashboard, or copy diagnostics and open logs to inspect crash dumps.');
+    text('cReason', reason);
+    show('cExitRow', true);
+    text('cExit', exit !== null ? exit : 'Unavailable');
+    show('cDumpsRow', !!dumpsPath);
+    text('cDumpsPath', dumpsPath || '');
+    show('cDumpRow', true);
+    text('cLatestDump', latestDump || 'None captured');
+    if (el.cLatestDump) el.cLatestDump.className = latestDump ? 'code' : '';
+  };
+
   const renderMain = () => {
     const p = payload;
-    const blocked = !!(p && p.floorBlocked);
+    const crashLoop = isCrashLoop(p);
+    const blocked = !crashLoop && !!(p && p.floorBlocked);
     show('idle', !p);
-    show('failure', !!p && !blocked);
+    show('crash', crashLoop);
+    show('failure', !!p && !crashLoop && !blocked);
     show('blocked', blocked);
-    show('diag', !!p);
-    if (p) {
-      if (blocked) renderBlocked(p); else renderFailure(p);
-      renderDiagnostics(p);
+    show('diag', !!p && !crashLoop);
+    renderStartupProgress();
+    if (crashLoop) {
+      renderCrash(p);
+    } else {
+      clearCrash();
+      if (p) {
+        if (blocked) renderBlocked(p); else renderFailure(p);
+        renderDiagnostics(p);
+      }
     }
     // One update card: inside the blocked card, else below the main card.
-    if (blocked && el.update.parentNode !== el.blocked) {
+    if (blocked && el.update && el.blocked && el.update.parentNode !== el.blocked) {
       el.blocked.insertBefore(el.update, el.bActions);
-    } else if (!blocked && el.update.nextElementSibling !== el.diag) {
+    } else if (!blocked && el.update && el.diag && el.update.nextElementSibling !== el.diag) {
       el.diag.parentNode.insertBefore(el.update, el.diag);
     }
   };
 
   window.__werkschaftRecovery = (next) => {
     payload = next && typeof next === 'object' ? next : null;
+    if (payload) startupProgress = null;
     renderMain();
     renderUpdate();
+  };
+
+  window.__werkschaftStartupProgress = (next) => {
+    if (isCrashLoop(payload)) {
+      startupProgress = null;
+      renderStartupProgress();
+      return;
+    }
+    startupProgress = next && typeof next === 'object' && str(next.stage) ? next : null;
+    renderStartupProgress();
   };
 
   // ---- Self-update card ---------------------------------------------------
@@ -260,6 +364,10 @@
   const TONE = { ok: 'pill pill-ok', fail: 'pill pill-fail', primary: 'pill pill-primary', '': 'pill' };
 
   function renderUpdate() {
+    if (isCrashLoop(payload)) {
+      show('update', false);
+      return;
+    }
     // Until the bridge shows up the card stays out, so a release build never
     // flashes the development notice.
     const known = bound || waited;
@@ -321,5 +429,6 @@
   if (api) {
     if (typeof api.onNotice === 'function') api.onNotice(window.__werkschaftRecoveryNotice);
     if (typeof api.onRecovery === 'function') api.onRecovery(window.__werkschaftRecovery);
+    if (typeof api.onStartupProgress === 'function') api.onStartupProgress(window.__werkschaftStartupProgress);
   }
 })();

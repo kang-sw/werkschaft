@@ -441,21 +441,43 @@ func (r *Runner) CheckoutReleased(worktree string, releasedAt time.Time, cancelT
 		if closed || rec.handedOff() || !releaseBound(rec) || !wsgit.BoundBeforeRelease(rec.CreatedAt, rec.CreatedUnixNano, releasedAt) {
 			continue
 		}
+		r.atParkBoundary("checkout", c)
 		c.noteReleased(target)
 		entry := ReleasedConversation{Address: AgentAddress(rec.ReplyID)}
 		var cancelErr, closeErr error
-		ran := c.do(func() {
-			if c.closed || c.crossHarnessRejoin && c.rec.HolderID != "" {
-				return
-			}
-			if cancelTurns {
-				entry.Cancelled, cancelErr = c.cancelTurn()
-				if cancelErr != nil {
-					entry.Cancelled = false
+		var ran bool
+		for retries := 0; ; retries++ {
+			if c.isParkedOut() {
+				next := r.retryUnpark(rec.ReplyID, retries)
+				if next == nil {
+					break
 				}
+				c = next
+				c.noteReleased(target)
+				continue
 			}
-			closeErr = c.closeDeadBinding(checkoutReleasedRefusal(target))
-		})
+			ran = c.do(func() {
+				if c.closed || c.quitting || c.crossHarnessRejoin && c.rec.HolderID != "" {
+					return
+				}
+				if cancelTurns {
+					entry.Cancelled, cancelErr = c.cancelTurn()
+					if cancelErr != nil {
+						entry.Cancelled = false
+					}
+				}
+				closeErr = c.closeDeadBinding(checkoutReleasedRefusal(target))
+			})
+			if ran || !c.isParkedOut() {
+				break
+			}
+			next := r.retryUnpark(rec.ReplyID, retries)
+			if next == nil {
+				break
+			}
+			c = next
+			c.noteReleased(target)
+		}
 		if cancelErr != nil {
 			entry.Error = cancelErr.Error()
 		}
@@ -481,6 +503,9 @@ func (r *Runner) boundConvs(target string) []*conv {
 	for _, c := range r.convs {
 		convs = append(convs, c)
 	}
+	// Snapshot both populations atomically: a park or unpark must not
+	// omit a child or include the same child twice.
+	parked := r.parkedBindingsLocked()
 	r.mu.Unlock()
 	var out []*conv
 	for _, c := range convs {
@@ -492,7 +517,7 @@ func (r *Runner) boundConvs(target string) []*conv {
 	}
 	// A parked child is open: it is rehydrated so the release (or the
 	// reservation) meets it as it meets a resident one.
-	return append(out, r.boundParkedConvs(target)...)
+	return append(out, r.boundParkedSnapshot(target, parked)...)
 }
 
 // tellRefused tells from that conversation id's start was refused: by

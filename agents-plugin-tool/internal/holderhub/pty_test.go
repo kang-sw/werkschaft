@@ -123,7 +123,7 @@ func installGenerationWithOptions(t *testing.T, h *Hub, cache, digit, kind strin
 		h.opts.Core = manager
 	}
 	h.scanMu.Unlock()
-	ctx, stop := callContext()
+	ctx, stop := callContext(t)
 	g, err := h.ensureManager(ctx, manager, kind)
 	stop()
 	if err != nil {

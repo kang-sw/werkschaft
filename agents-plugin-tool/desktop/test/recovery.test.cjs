@@ -23,6 +23,7 @@ class FakeElement {
     this.hidden = hidden;
     this.textContent = '';
     this.className = '';
+    this.style = {};
     this.href = undefined;
     this.parentNode = null;
     this.children = [];
@@ -95,9 +96,26 @@ function buildDom() {
   const main = node('main');
 
   const idle = node('section', { k: 'idle' });
+  idle.appendChild(node('h1', { k: 'idleTitle' }));
+  idle.appendChild(node('p', { k: 'idleCopy' }));
+  const startupProgress = node('div', { k: 'startupProgress', hidden: true });
+  startupProgress.appendChild(node('span', { k: 'startupLabel' }));
+  startupProgress.appendChild(node('span', { k: 'startupStep' }));
+  startupProgress.appendChild(node('div', { k: 'startupFill' }));
+  idle.appendChild(startupProgress);
   idle.appendChild(node('button', { act: 'retry' }));
   idle.appendChild(node('p', { notice: true, hidden: true }));
   main.appendChild(idle);
+
+  const crash = node('section', { k: 'crash', hidden: true });
+  for (const k of [
+    'cTag', 'cExitPill', 'cTitle', 'cCopy', 'cReason', 'cExitRow', 'cExit',
+    'cDumpsRow', 'cDumpsPath', 'cDumpRow', 'cLatestDump',
+  ]) crash.appendChild(node('span', { k }));
+  const crashHtml = indexHtml.match(/<section [^>]*data-k="crash"[^>]*>([\s\S]*?)<\/section>/)[1];
+  for (const [, act] of crashHtml.matchAll(/data-act="([^"]+)"/g)) crash.appendChild(node('button', { act }));
+  crash.appendChild(node('p', { notice: true, hidden: true }));
+  main.appendChild(crash);
 
   const failure = node('section', { k: 'failure', hidden: true });
   for (const k of [
@@ -171,6 +189,7 @@ function createHarness({
       posted.push(act);
     },
     onRecovery(cb) { subscribed.recovery = cb; if ('recovery' in early) cb(early.recovery); },
+    onStartupProgress(cb) { subscribed.startupProgress = cb; if ('startupProgress' in early) cb(early.startupProgress); },
     onNotice(cb) { subscribed.notice = cb; if ('notice' in early) cb(early.notice); },
   };
 
@@ -407,7 +426,7 @@ test('__werkschaftRecovery renders readable and unreadable floor-blocked states 
 
 test('__werkschaftRecoveryNotice updates and hides all notice elements', () => {
   const h = createHarness();
-  assert.equal(h.notices.length, 3);
+  assert.equal(h.notices.length, 4);
   for (const n of h.notices) assert.equal(n.hidden, true);
 
   h.ctx.__werkschaftRecoveryNotice('Diagnostics copied to clipboard.');
@@ -596,4 +615,99 @@ test('the shell\'s pushes reach the page, including ones sent before it loaded',
   // Registration happens after the first render, so idle is right without a push.
   const quiet = createHarness();
   assert.equal(quiet.el.idle.hidden, false);
+});
+
+test('__werkschaftStartupProgress renders live stages, indeterminate fallback, early replay, and clears on null or failure', () => {
+  const h = createHarness({
+    early: { startupProgress: { stage: 'lock', seq: 1, total: 7 } },
+  });
+  assert.equal(h.subscribed.startupProgress, h.ctx.__werkschaftStartupProgress);
+  assert.equal(h.el.idleTitle.textContent, 'Starting your dashboard');
+  assert.equal(h.el.idleCopy.hidden, true);
+  assert.equal(h.el.startupProgress.hidden, false);
+  assert.equal(h.el.startupLabel.textContent, 'Acquiring daemon lock');
+  assert.equal(h.el.startupStep.hidden, false);
+  assert.equal(h.el.startupStep.textContent, 'Step 1 of 7');
+  assert.equal(h.el.startupFill.className, 'progress-fill startup-fill');
+  assert.equal(h.el.startupFill.style.width, '14%');
+
+  const cases = [
+    [{ stage: 'metadata', seq: 2, total: 7 }, 'Loading workspace metadata', 'Step 2 of 7', '29%'],
+    [{ stage: 'subsystems', seq: 3, total: 7 }, 'Initializing subsystems', 'Step 3 of 7', '43%'],
+    [{ stage: 'agents', seq: 4, total: 7 }, 'Reattaching sessions', 'Step 4 of 7', '57%'],
+    [{ stage: 'server', seq: 5, total: 7 }, 'Starting dashboard server', 'Step 5 of 7', '71%'],
+    [{ stage: 'index', seq: 6, total: 7 }, 'Refreshing session index', 'Step 6 of 7', '86%'],
+    [{ stage: 'ready', seq: 9, total: 7 }, 'Ready', 'Step 7 of 7', '100%'],
+  ];
+  for (const [ev, label, step, width] of cases) {
+    h.ctx.__werkschaftStartupProgress(ev);
+    assert.equal(h.el.startupLabel.textContent, label);
+    assert.equal(h.el.startupStep.textContent, step);
+    assert.equal(h.el.startupFill.style.width, width);
+  }
+
+  // Indeterminate fallback when seq/total are omitted or invalid, and unknown stage fallback.
+  h.ctx.__werkschaftStartupProgress({ stage: 'custom-stage', seq: null, total: null });
+  assert.equal(h.el.startupProgress.hidden, false);
+  assert.equal(h.el.startupLabel.textContent, 'Starting dashboard…');
+  assert.equal(h.el.startupStep.hidden, true);
+  assert.equal(h.el.startupStep.textContent, '');
+  assert.equal(h.el.startupFill.className, 'progress-fill startup-fill is-indeterminate');
+  assert.equal(h.el.startupFill.style.width, '');
+
+  // Clearing with null restores the static idle copy (older-daemon fallback).
+  h.ctx.__werkschaftStartupProgress(null);
+  assert.equal(h.el.idleTitle.textContent, 'Connect to your dashboard');
+  assert.equal(h.el.idleCopy.hidden, false);
+  assert.equal(h.el.startupProgress.hidden, true);
+  assert.equal(h.el.startupLabel.textContent, '');
+  assert.equal(h.el.startupStep.textContent, '');
+  assert.equal(h.el.startupFill.className, 'progress-fill startup-fill');
+  assert.equal(h.el.startupFill.style.width, '0%');
+
+  // Failure clears any active startupProgress and stays clear when returning to idle.
+  h.ctx.__werkschaftStartupProgress({ stage: 'agents', seq: 4, total: 7 });
+  h.ctx.__werkschaftRecovery({ reason: 'start failed', lkg: 'none' });
+  assert.equal(h.el.idle.hidden, true);
+  assert.equal(h.el.startupProgress.hidden, true);
+  h.ctx.__werkschaftRecovery(null);
+  assert.equal(h.el.idle.hidden, false);
+  assert.equal(h.el.idleTitle.textContent, 'Connect to your dashboard');
+  assert.equal(h.el.idleCopy.hidden, false);
+  assert.equal(h.el.startupProgress.hidden, true);
+});
+
+test('renderer crash recovery replaces daemon diagnostics and hides stale progress and updates', () => {
+  const recovery = {
+    kind: 'renderer-crash-loop', reason: 'oom', exitCode: -9,
+    crashDumpsPath: '~/Crashpad', latestDump: 'last.dmp',
+  };
+  const h = createHarness({ early: { recovery } });
+  const { el } = h;
+  h.subscribed.startupProgress({ stage: 'metadata', seq: 2, total: 7 });
+  h.timers[0].fn();
+  h.attachUpdateBridge();
+  h.emitUpdateStatus({ state: 'phase', phase: { phase: 'available', version: '2.0.0' } });
+  for (const key of ['idle', 'failure', 'blocked', 'diag', 'update', 'startupProgress']) assert.ok(el[key].hidden, key);
+  for (const key of ['crash', 'cExitPill', 'cExitRow', 'cDumpsRow', 'cDumpRow']) assert.equal(el[key].hidden, false, key);
+  assert.match(el.cTitle.textContent, /renderer/i);
+  assert.equal(el.cReason.textContent, 'oom');
+  assert.equal(el.cExit.textContent, '-9');
+  assert.equal(el.cDumpsPath.textContent, '~/Crashpad');
+  assert.equal(el.cLatestDump.textContent, 'last.dmp');
+  for (const button of h.actions.filter(a => a.parentNode === el.crash)) h.dispatchDocClick(button);
+  assert.deepEqual(h.posted.sort(), ['copy-diagnostics', 'open-logs', 'retry']);
+  h.subscribed.recovery({ ...recovery, exitCode: null, latestDump: null });
+  assert.ok(el.cExitPill.hidden);
+  assert.equal(el.cExit.textContent, 'Unavailable');
+  assert.equal(el.cLatestDump.textContent, 'None captured');
+  h.subscribed.recovery(null);
+  assert.equal(el.idle.hidden, false);
+  assert.ok(el.crash.hidden);
+  assert.ok(el.startupProgress.hidden);
+  assert.equal(el.cReason.textContent, '');
+  h.subscribed.recovery({ reason: 'daemon failed', lkg: 'none' });
+  assert.equal(el.failure.hidden, false);
+  assert.equal(el.diag.hidden, false);
+  assert.ok(el.crash.hidden);
 });

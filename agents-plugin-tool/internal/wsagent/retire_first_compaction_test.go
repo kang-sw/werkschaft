@@ -1,12 +1,16 @@
 package wsagent
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -106,7 +110,10 @@ func TestRetireFirstLeadRetiresBeforeSummary(t *testing.T) {
 // tool batch carrying its self ws/compact, then retires before the
 // summarizer starts instead of waiting for the harness to end its turn.
 func TestRetireFirstNoInterruptWorkerStopsAtToolBoundary(t *testing.T) {
-	r, b, c := rotationWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	got := &reports{}
+	r, b, c := rotationWorkerWith(t, BackendCodex, wsconfig.CompactionModeWS, func(o *Options) {
+		o.ChildMail = got.add
+	})
 	pool := newControlledSummaryPool()
 	installPooledSummary(t, r, pool)
 	release := releaseSummaryOnce(pool)
@@ -127,25 +134,39 @@ func TestRetireFirstNoInterruptWorkerStopsAtToolBoundary(t *testing.T) {
 		}
 	})
 	awaitSummaryRequest(t, pool)
-	id := c.record().ReplyID
+	rec := c.record()
+	id := rec.ReplyID
+	parentID := rec.Parent.ReplyID
 	startsBefore, _, _ := b.snapshot()
 	if !retiredHolderClosed(old) {
 		t.Fatal("old holder still running while the summarizer runs")
 	}
 	c.doT(t, func(failf func(string, ...any)) {
-		if c.proc != nil || !c.compactCommand || !c.cmpActive || c.summaryPending == nil || !c.summaryPending.retired || !c.compactHoldsReport() {
-			failf("retired worker window lost its rotation state")
+		if c.proc != nil || !c.compactCommand || !c.cmpActive || c.summaryPending == nil || !c.summaryPending.retired || !c.holding || c.rec.TurnOpen {
+			failf("retired worker window lost its rotation state: proc=%v compactCommand=%v cmpActive=%v summaryPending=%+v holding=%v turnOpen=%v", c.proc != nil, c.compactCommand, c.cmpActive, c.summaryPending, c.holding, c.rec.TurnOpen)
 		}
 		if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired || !pc.Resume {
 			failf("retired worker handoff: %+v", pc)
 		}
+		if c.rec.LastTurn != nil || c.rec.TurnMark == 0 || c.rec.Voided != c.rec.TurnMark || c.settled.Status != TurnDone {
+			failf("retired worker interim settlement: record=%+v settled=%+v", c.rec, c.settled)
+		}
 	})
+	if st, err := r.Get(id); err != nil || !st.Holding || !st.Compacting {
+		t.Fatalf("status during retired worker summary: %+v err=%v", st, err)
+	}
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("premature child mail while holding for retired summary: %+v", mails)
+	}
 	if _, err := r.Send(id, "held during summary"); err != nil {
 		t.Fatal(err)
 	}
 	c.do(func() {})
 	if starts, _, _ := b.snapshot(); len(starts) != len(startsBefore) {
 		t.Fatal("held input started a holder during the summary")
+	}
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("held input triggered premature child mail during summary: %+v", mails)
 	}
 	release()
 	first := assertRotationLaunch(t, b, c, old, true)
@@ -154,6 +175,44 @@ func TestRetireFirstNoInterruptWorkerStopsAtToolBoundary(t *testing.T) {
 	}
 	if _, commands := old.sent(); len(commands) != 0 {
 		t.Fatalf("no-interrupt stop used native commands: %+v", commands)
+	}
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("continuation launch sent premature child mail: %+v", mails)
+	}
+	replacement := b.latest()
+	replacement.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "continuation reply"}}
+	replacement.events <- Event{TurnEnd: true}
+	wstestutil.Wait(t, "held input delivered after continuation", func() (bool, string) {
+		sends, _ := replacement.sent()
+		return len(sends) == 2 && strings.Contains(sends[1], "held during summary"), fmt.Sprintf("sends=%q", sends)
+	})
+	c.do(func() {})
+	replacement.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "held input reply"}}
+	replacement.events <- Event{TurnEnd: true}
+	wstestutil.Wait(t, "continuation and held input child mail", func() (bool, string) {
+		mails := got.forRecipient(parentID)
+		return len(mails) == 2, fmt.Sprintf("mails=%+v", mails)
+	})
+	mails := got.forRecipient(parentID)
+	wantContents := []string{
+		childMailBody(TurnResult{Status: TurnDone, Message: "continuation reply"}),
+		childMailBody(TurnResult{Status: TurnDone, Message: "held input reply"}),
+	}
+	for i, want := range wantContents {
+		if mails[i].env.From != "" || mails[i].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mails[i].env.Content != want {
+			t.Fatalf("child mail[%d] = %+v, want replyTo=%q content=%q", i, mails[i], wsmailbox.ReplyIDPrefix+id, want)
+		}
+	}
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	if res, err := r.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "held input reply" {
+		t.Fatalf("Wait after held input = %+v, err=%v", res, err)
+	}
+	if finalRec := c.record(); finalRec.TurnOpen || finalRec.LastTurn == nil || finalRec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("unexpected final worker record: %+v", finalRec)
+	}
+	if st, err := r.Get(id); err != nil || st.Holding {
+		t.Fatalf("unexpected final worker holding state: %+v err=%v", st, err)
 	}
 }
 
@@ -247,7 +306,7 @@ func TestRetireFirstRestartCompletesFromPendingCompaction(t *testing.T) {
 	startsBefore, _, _ := b.snapshot()
 
 	next := NewRunner(opts)
-	pool2 := newControlledSummaryPool()
+	pool2 := newRestartSummaryPool()
 	installPooledSummary(t, next, pool2)
 	release2 := releaseSummaryOnce(pool2)
 	t.Cleanup(release2)

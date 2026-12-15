@@ -15,10 +15,11 @@ import (
 // railInput is one listed session with what the rail shows of it.
 type railInput struct {
 	// Badges is the immutable Global map snapshotted once for this render.
-	Badges     tierBadgeMap
-	AskContext railAskContext
-	Session    Session
-	Retention  time.Duration
+	Badges        tierBadgeMap
+	AskContext    railAskContext
+	Session       Session
+	Retention     time.Duration
+	ExpiryBasisAt int64
 	// Snapshot is the session's snapshot file, stale or not; nil when it has
 	// none.
 	Snapshot *wslive.Snapshot
@@ -32,6 +33,9 @@ type railInput struct {
 	// CanRevive reports a daemon that hosts lead sessions: an ended row
 	// then carries how it comes back (railRevive).
 	CanRevive bool
+	// Retired marks a Move-retired session whose revive entry must stay hidden
+	// (set from the authoritative AgentSessionMeta overlay or Registration).
+	Retired bool
 	// AgentMeta identifies retained runner records after terminal handoff.
 	AgentMeta AgentSessionMetaHost
 	// Harnesses declares which harnesses' ended terminal sessions can be

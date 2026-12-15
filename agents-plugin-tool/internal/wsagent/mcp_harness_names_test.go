@@ -17,6 +17,7 @@ func mcpHarnessNameSites(compactKeys, detect string) []nameSite {
 		site("internal/mcp/dashboard_settings_config.go", "agy.http2_frame_trace", 1, classPersisted, "persisted config keys the settings page routes by group", "TestDashboardAdapterReadLimitsKeepHarnessKeyScopes"),
 		site("internal/mcp/dashboard_settings_config.go", "agy.prefer_native_subagent", 1, classPersisted, "persisted config keys the settings page routes by group", "TestDashboardAdapterReadLimitsKeepHarnessKeyScopes"),
 		site("internal/mcp/dashboard_settings_config.go", "agy.avoid_agy_subagent", 1, classPersisted, "persisted config keys the settings page routes by group", "TestDashboardAdapterReadLimitsKeepHarnessKeyScopes"),
+		site("internal/mcp/dashboard_settings_config.go", "agy.acp_multiplexer", 1, classPersisted, "persisted config keys the settings page routes by group", "TestDashboardAdapterReadLimitsKeepHarnessKeyScopes"),
 		site("internal/mcp/dashboard_settings_config.go", "claude.", 1, classPersisted, "the harness-bucketed config key prefix the settings page groups by", "TestDashboardAdapterReadLimitsKeepHarnessKeyScopes"),
 		site("internal/mcp/server_dispatch.go", "pi.list", 1, classExternal, "hidden legacy Pi history read tool name", "TestRetiredPiListUsesCallerOwnership"),
 		site("internal/mcp/server_dispatch.go", "pi.transcript", 1, classExternal, "hidden legacy Pi history read tool name", "TestRetiredPiTranscriptUsesCallerOwnership"),

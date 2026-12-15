@@ -177,7 +177,7 @@ func testLocalExecTimeoutAsync(t *testing.T, stdin bool) {
 	}
 	id := lineValue(t, execIDLine, out)
 	status := fmt.Sprintf("timed out after %ds", sec)
-	wstestutil.WaitFor(t, 15*time.Second, "terminal timeout and notice", func() (bool, string) {
+	wstestutil.Wait(t, "terminal timeout and notice", func() (bool, string) {
 		v, err := fx.hosted.Get("lead", id)
 		ns := fx.sessions.list()
 		return err == nil && v.State == execjob.HostedTimedOut && v.Notice == execjob.NoticeDelivered && len(ns) > 0, fmt.Sprintf("%+v notices %q error %v", v, ns, err)

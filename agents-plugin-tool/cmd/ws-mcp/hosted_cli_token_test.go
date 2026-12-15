@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type cliTokenBackend struct{ starts chan wsagent.StartSpec }
@@ -75,13 +76,15 @@ func TestHostedCLIWorkerTokenRouting(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+		defer timer.Stop()
 		select {
 		case spec := <-backend.starts:
 			if spec.WSMCP == nil || spec.WSMCP.Env[wsagent.EnvPiToken] == "" {
 				t.Fatal("worker has no capability token")
 			}
 			return spec.WSMCP.Env[wsagent.EnvPiToken]
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 			t.Fatal("worker did not start")
 			return ""
 		}

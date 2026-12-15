@@ -22,7 +22,14 @@ function setup(t, overrides = {}) {
   const ipcMain = new FakeIpcMain();
   const contents = new FakeWebContents(CONNECT);
   const window = new FakeWindow(contents);
-  const runtime = { pin: null, pinned() { return this.pin; }, connects: [], async connect(intent) { this.connects.push(intent); } };
+  const runtime = Object.assign(new EventEmitter(), {
+    pin: null,
+    progress: null,
+    pinned() { return this.pin; },
+    startupProgress() { return this.progress; },
+    connects: [],
+    async connect(intent) { this.connects.push(intent); },
+  });
   const updater = Object.assign(new EventEmitter(), {
     current: { state: 'phase', phase: { phase: 'none' } },
     commands: [],
@@ -154,7 +161,35 @@ test('dispose removes every listener', (t) => {
   s.pages.dispose();
   for (const channel of [LOCAL_CHANNELS.INIT, LOCAL_CHANNELS.ACTION, LOCAL_CHANNELS.UPDATE]) assert.equal(s.ipcMain.listenerCount(channel), 0);
   assert.equal(s.updater.listenerCount('status'), 0);
+  assert.equal(s.runtime.listenerCount('startup-progress'), 0);
   assert.equal(s.contents.listenerCount('did-finish-load'), 0);
+});
+
+test('startup progress forwards runtime events, replays active state on reload, and suppresses when pinned', (t) => {
+  assert.equal(LOCAL_CHANNELS.STARTUP_PROGRESS, 'ws:local:startup-progress');
+  const s = setup(t);
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [], 'idle reload does not push null progress');
+
+  const step1 = { stage: 'lock', seq: 1, total: 7 };
+  s.runtime.emit('startup-progress', step1);
+  assert.deepEqual(s.pages.startupProgress(), step1);
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [step1, step1]);
+
+  s.runtime.pin = { url: 'http://127.0.0.1:39417/', origin: 'http://127.0.0.1:39417' };
+  s.runtime.emit('startup-progress', { stage: 'metadata', seq: 2, total: 7 });
+  assert.equal(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS).length, 2, 'nothing is pushed when pinned');
+
+  s.runtime.pin = null;
+  const normalized = s.pages.showStartupProgress({ stage: '  agents ', seq: 'bad', total: 7 });
+  assert.deepEqual(normalized, { stage: 'agents', seq: null, total: 7 });
+  s.runtime.emit('startup-progress', null);
+  assert.equal(s.pages.startupProgress(), null);
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS).slice(-2), [
+    { stage: 'agents', seq: null, total: 7 },
+    null,
+  ]);
 });
 
 // --- preload ---------------------------------------------------------------
@@ -206,14 +241,25 @@ test('werkschaftLocal sends actions on a live activation and replays pushes', (t
   local.action('retry');
   assert.equal(p.sent.length, 1, 'no activation, no action');
   p.push(LOCAL_CHANNELS.RECOVERY, { reason: 'early' });
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, { stage: 'metadata', seq: 2, total: 7 });
   const got = [];
   local.onRecovery((value) => got.push(value));
+  local.onStartupProgress((value) => got.push(['progress', value]));
   p.push(LOCAL_CHANNELS.RECOVERY, null);
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, null);
   local.onNotice((value) => got.push(['notice', value]));
   p.push(LOCAL_CHANNELS.NOTICE, 'copied');
-  assert.deepEqual(got, [{ reason: 'early' }, null, ['notice', 'copied']]);
+  assert.deepEqual(got, [
+    { reason: 'early' },
+    ['progress', { stage: 'metadata', seq: 2, total: 7 }],
+    null,
+    ['progress', null],
+    ['notice', 'copied'],
+  ]);
   local.onRecovery(() => { throw new Error('page bug'); });
   p.push(LOCAL_CHANNELS.RECOVERY, {});
+  local.onStartupProgress(() => { throw new Error('progress bug'); });
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, { stage: 'lock', seq: 1, total: 7 });
 });
 
 test('the update API appears with an offer and sends the fixed commands', (t) => {
@@ -311,4 +357,205 @@ test('local preload exposes activation-gated Linux titlebar commands after unifi
     [LOCAL_CHANNELS.TITLEBAR_COMMAND, 'toggle-maximize'],
     [LOCAL_CHANNELS.TITLEBAR_COMMAND, 'close'],
   ]);
+});
+
+const crashRecord = {
+  kind: 'renderer-crash-loop', reason: 'oom', exitCode: 0, crashDumpsPath: '~/Crashpad', latestDump: 'last.dmp',
+};
+
+test('the pinned exception admits only crash actions on the exact live main frame and ends on Retry', async t => {
+  let latched = true;
+  const retries = [];
+  const s = setup(t, {
+    isCrashRecovery: contents => latched && contents === s.contents,
+    onRetry(intent) { latched = false; retries.push(intent); s.pages.showRecovery(null); },
+  });
+  s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
+  const { INIT, ACTION, UPDATE, RECOVERY, NOTICE } = LOCAL_CHANNELS;
+  const denied = event => {
+    assert.equal(s.ipcMain.sendSync(INIT, event), null);
+    for (const action of ACTIONS) s.ipcMain.deliver(ACTION, event, action);
+  };
+  denied(senderEvent(new FakeWebContents(CONNECT)));
+  denied(senderEvent(s.contents, { url: CONNECT }));
+  denied(senderEvent(s.contents, { url: CONNECT, parent: s.contents.mainFrame }));
+  for (const target of [s.contents, s.contents.mainFrame]) {
+    for (const suffix of ['?x', '#other', '.bak']) {
+      target.url = CONNECT + suffix;
+      denied(senderEvent(s.contents));
+      s.pages.showRecovery(crashRecord);
+      s.pages.notice('denied');
+      target.url = CONNECT;
+    }
+  }
+  assert.deepEqual([s.contents.sent, s.opened, s.clipboard.texts, retries], [[], [], [], []]);
+  assert.deepEqual(s.ipcMain.sendSync(INIT, s.event), { update: null });
+  s.pages.showRecovery({ ...crashRecord, crashDumpsPath: '/Users/someone/Crashpad', stderrTail: 'privateValue' });
+  assert.deepEqual(s.contents.sent, [[RECOVERY, crashRecord]]);
+  s.ipcMain.deliver(ACTION, s.event, 'copy-diagnostics');
+  s.ipcMain.deliver(ACTION, s.event, 'open-logs');
+  s.ipcMain.deliver(UPDATE, s.event, 'restart');
+  s.updater.emit('status', s.updater.current);
+  s.runtime.emit('startup-progress', { stage: 'metadata' });
+  await tick();
+  assert.deepEqual(s.updater.commands, []);
+  assert.deepEqual(s.opened, [s.logs]);
+  assert.deepEqual(JSON.parse(s.clipboard.texts[0]), crashRecord);
+  assert.deepEqual(s.contents.sent, [[RECOVERY, crashRecord], [NOTICE, NOTICES.COPIED]]);
+  s.ipcMain.deliver(ACTION, s.event, 'retry');
+  denied(senderEvent(s.contents));
+  s.pages.showRecovery(crashRecord);
+  s.pages.notice('stale');
+  assert.deepEqual(retries, ['connect']);
+  assert.equal(s.opened.length, 1);
+  assert.equal(s.clipboard.texts.length, 1);
+  assert.equal(s.contents.sent.length, 2, 'a stored payload alone cannot grant the exception');
+});
+
+test('a crash card retains only recovery pushes and actions after daemon pin loss', async t => {
+  const s = setup(t, { isCrashRecovery: () => true });
+  s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
+  s.pages.showRecovery(crashRecord);
+  s.runtime.pin = null;
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, s.event), { update: null });
+  s.ipcMain.deliver(LOCAL_CHANNELS.UPDATE, s.event, 'download');
+  s.updater.emit('status', s.updater.current);
+  s.runtime.emit('startup-progress', { stage: 'metadata' });
+  s.contents.emit('did-finish-load');
+  s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, s.event, 'copy-diagnostics');
+  await tick();
+  assert.deepEqual(s.updater.commands, []);
+  assert.deepEqual(s.contents.sent, [
+    [LOCAL_CHANNELS.RECOVERY, crashRecord], [LOCAL_CHANNELS.RECOVERY, crashRecord], [LOCAL_CHANNELS.NOTICE, NOTICES.COPIED],
+  ]);
+});
+
+test('crash reports redact direct and serialized input and drop unexpected fields', () => {
+  const record = { ...crashRecord, reason: 'Bearer privateValue', exitCode: 'privateValue',
+    crashDumpsPath: 'https://user:privateValue@example.test/?token=privateValue',
+    latestDump: 'token=privateValue.dmp', stderrTail: 'privateValue' };
+  for (const input of [record, JSON.stringify(record), { diagnostics: record }]) {
+    const payload = recoveryPayload(input);
+    assert.deepEqual(Object.keys(payload).sort(), Object.keys(crashRecord).sort());
+    assert.equal(payload.exitCode, null);
+    assert.doesNotMatch(JSON.stringify(payload), /privateValue/);
+  }
+});
+
+test('local preload replays a crash without progress or updater and requires activation for the fixed actions', t => {
+  const p = preload({ init: { update: null }, t });
+  assert.equal(p.listeners.has(LOCAL_CHANNELS.UPDATE_STATUS), false);
+  const local = p.exposed.werkschaftLocal;
+  const progress = [], reports = [];
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, { stage: 'early' });
+  p.push(LOCAL_CHANNELS.RECOVERY, crashRecord);
+  local.onStartupProgress(value => progress.push(value));
+  local.onRecovery(value => reports.push(value));
+  p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, { stage: 'late' });
+  assert.deepEqual(progress, []);
+  assert.deepEqual(reports, [crashRecord]);
+  local.action('restart');
+  local.action({ toString: () => 'retry' });
+  for (const action of ACTIONS) local.action(action);
+  p.navigator.userActivation.isActive = false;
+  for (const action of ACTIONS) local.action(action);
+  assert.deepEqual(p.sent, ACTIONS.map(action => [LOCAL_CHANNELS.ACTION, action]));
+});
+
+test('crash pushes and commands cannot follow replaced, destroyed or stale main contents', t => {
+  const replacement = new FakeWindow(new FakeWebContents(CONNECT));
+  let active = null;
+  const s = setup(t, { getMainWindow: () => active, isCrashRecovery: contents => contents === s.contents });
+  active = s.window;
+  s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
+  s.pages.showRecovery(crashRecord);
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.RECOVERY), [crashRecord]);
+  s.contents.sent.length = 0;
+  for (const stale of [s.contents, s.window]) {
+    stale.destroyed = true;
+    assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, s.event), null);
+    s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, s.event, 'copy-diagnostics');
+    s.pages.notice('stale');
+    stale.destroyed = false;
+  }
+  active = replacement;
+  s.contents.emit('did-finish-load');
+  s.pages.showRecovery(crashRecord);
+  replacement.webContents.emit('did-finish-load');
+  for (const sender of [s.contents, replacement.webContents]) {
+    assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(sender)), null);
+    s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, senderEvent(sender), 'copy-diagnostics');
+  }
+  assert.deepEqual([s.contents.sent, replacement.webContents.sent, s.clipboard.texts], [[], [], []]);
+});
+
+test('disposed mainFrame getter fails closed, keeps failure and watcher, and replays on exact connect load', t => {
+  let latched = true;
+  const s = setup(t, { isCrashRecovery: contents => latched && contents === s.contents });
+  s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
+  const disposedError = new Error('Render frame was disposed before WebFrameMain could be accessed');
+  let frameState = 'disposed';
+  let liveFrame = { url: CONNECT };
+  Object.defineProperty(s.contents, 'mainFrame', {
+    configurable: true,
+    get() {
+      if (frameState === 'disposed') throw disposedError;
+      return liveFrame;
+    },
+  });
+
+  const recorded = s.pages.showRecovery(crashRecord);
+  assert.deepEqual(recorded, crashRecord);
+  assert.deepEqual(s.pages.failure(), crashRecord);
+  assert.equal(s.pages.notice('during-loss'), false);
+  assert.deepEqual(s.contents.sent, []);
+  assert.equal(s.contents.listenerCount('did-finish-load'), 1);
+
+  // Wrong URL or query suffix after frame replacement still stays gated.
+  frameState = 'restored';
+  liveFrame = { url: CONNECT + '?stale=1' };
+  s.contents.url = CONNECT + '?stale=1';
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, []);
+
+  // Pinned without crash recovery latch stays gated even on the exact connect page.
+  latched = false;
+  liveFrame = { url: CONNECT };
+  s.contents.url = CONNECT;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, []);
+
+  // Real fresh exact bundled connect frame with active crash latch replays the stored failure.
+  latched = true;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, [[LOCAL_CHANNELS.RECOVERY, crashRecord]]);
+});
+
+test('disposed mainFrame.url getter fails closed, keeps failure and watcher, and replays on exact connect load', t => {
+  let latched = true;
+  const s = setup(t, { isCrashRecovery: contents => latched && contents === s.contents });
+  s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
+  const disposedError = new Error('Render frame was disposed before WebFrameMain could be accessed');
+  s.contents.mainFrame = {
+    get url() { throw disposedError; },
+  };
+
+  const recorded = s.pages.showRecovery(crashRecord);
+  assert.deepEqual(recorded, crashRecord);
+  assert.deepEqual(s.pages.failure(), crashRecord);
+  assert.equal(s.pages.notice('during-loss'), false);
+  assert.deepEqual(s.contents.sent, []);
+  assert.equal(s.contents.listenerCount('did-finish-load'), 1);
+
+  // Gated when pin is active without crash recovery latch.
+  latched = false;
+  s.contents.mainFrame = { url: CONNECT };
+  s.contents.url = CONNECT;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, []);
+
+  // Real fresh exact bundled connect frame replays once crash latch is active.
+  latched = true;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, [[LOCAL_CHANNELS.RECOVERY, crashRecord]]);
 });

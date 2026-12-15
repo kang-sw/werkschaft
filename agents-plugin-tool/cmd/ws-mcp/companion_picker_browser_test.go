@@ -3,28 +3,20 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestMain scrubs hosted WS_* values. Capture only this opt-in test hint
-// before TestMain and restore it only for the Node fixture, after sanitization.
-var pickerPlaywrightModule = os.Getenv("WS_PLAYWRIGHT_MODULE")
-
 func runPickerMounted(t *testing.T, p *pickerLifecycleFixture, id, mode string, before, want wsconfig.CompanionModelChoice) {
 	t.Helper()
-	if pickerPlaywrightModule == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	playwrightModule := wstestutil.RequirePlaywright(t)
 	args := struct {
 		Base, ID, CookieName, CookieValue, Mode string
 		Before, Want                            wsconfig.CompanionModelChoice
@@ -37,10 +29,10 @@ func runPickerMounted(t *testing.T, p *pickerLifecycleFixture, id, mode string, 
 	if err := os.WriteFile(input, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/companion-picker.browser.cjs", input)
-	cmd.Env = append(os.Environ(), "WS_PLAYWRIGHT_MODULE="+pickerPlaywrightModule)
+	cmd.Env = append(os.Environ(), "WS_PLAYWRIGHT_MODULE="+playwrightModule)
 	out, err := cmd.CombinedOutput()
 	log := strings.NewReplacer(id, "<brain>", p.authCookie.Value, "<cookie>", p.base(), "<loopback>").Replace(string(out))
 	t.Log(log)

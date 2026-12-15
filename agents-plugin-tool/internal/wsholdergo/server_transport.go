@@ -15,6 +15,7 @@ type subscription struct {
 	child                *child
 	epoch, cursor, fence uint64
 	replayDone, ready    bool
+	payloadPIDPending    bool
 }
 type outbound struct {
 	data  []byte
@@ -30,6 +31,8 @@ type serverConn struct {
 	s              *Service
 	conn           net.Conn
 	closed         bool // guarded by Service.mu
+	hasWriter      bool // guarded by Service.mu
+	flushHold      bool // guarded by Service.mu; shard writer flush closeHold
 	control        []outbound
 	controlBytes   int
 	writingBytes   int
@@ -50,7 +53,31 @@ type serverConn struct {
 func newServerConn(s *Service, c net.Conn) *serverConn {
 	return &serverConn{s: s, conn: c, subs: make(map[string]*subscription), inflight: make(map[uint64]bool), wake: make(chan struct{}, 1), done: make(chan struct{}), stop: make(chan struct{}), slots: make(chan struct{}, s.opts.Limits.PendingCalls)}
 }
+func (c *serverConn) holdFlushLocked() {
+	if c.flushHold || c.closed || !c.hasWriter || !c.s.isShard() {
+		return
+	}
+	c.flushHold = true
+	c.s.closeHolds++
+}
+func (c *serverConn) releaseFlushHoldLocked() {
+	if !c.flushHold {
+		return
+	}
+	c.flushHold = false
+	c.s.closeHolds--
+	c.s.closeRetiredLocked()
+}
+func (c *serverConn) hasUnreadySubLocked() bool {
+	for _, sub := range c.subs {
+		if !sub.ready {
+			return true
+		}
+	}
+	return false
+}
 func (c *serverConn) notifyLocked() {
+	c.holdFlushLocked()
 	select {
 	case c.wake <- struct{}{}:
 	default:
@@ -65,11 +92,16 @@ func (c *serverConn) close() {
 	c.closeOnce.Do(func() {
 		c.s.mu.Lock()
 		c.closed = true
+		c.hasWriter = false
 		var callbacks []func()
 		for _, v := range c.control {
 			if v.after != nil {
 				callbacks = append(callbacks, v.after)
 			}
+		}
+		if c.flushHold {
+			c.flushHold = false
+			callbacks = append(callbacks, c.s.releaseCloseHold)
 		}
 		c.control = nil
 		c.controlBytes = 0
@@ -270,6 +302,10 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 			continue
 		}
 		ch := sub.child
+		if sub.payloadPIDPending {
+			sub.payloadPIDPending = false
+			return outbound{value: Event{Op: "payload_pid", ChildID: ch.id, AttachmentEpoch: sub.epoch, PayloadPID: ch.payloadPID}}, true
+		}
 		if len(ch.audit) > 0 {
 			event := ch.audit[0]
 			ch.audit[0] = Event{}
@@ -309,6 +345,11 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 }
 func (c *serverConn) writer() {
 	defer c.close()
+	c.s.mu.Lock()
+	if !c.closed {
+		c.hasWriter = true
+	}
+	c.s.mu.Unlock()
 	for {
 		c.s.mu.Lock()
 		if c.closed {
@@ -316,6 +357,11 @@ func (c *serverConn) writer() {
 			return
 		}
 		v, ok := c.nextLocked()
+		if ok {
+			c.holdFlushLocked()
+		} else if c.flushHold && !c.hasUnreadySubLocked() {
+			c.releaseFlushHoldLocked()
+		}
 		c.s.mu.Unlock()
 		if !ok {
 			select {
@@ -372,6 +418,8 @@ func (c *serverConn) run() {
 	features := []string{"ring_skip", "ring_pulse", "http2_capture", "coalesce", "capture_note", "request_stop", "started_at", "stopped_at", "audit", FeatureAttachOrphanOnly}
 	if holderKind(e.Kind).isPTY() {
 		features = []string{"pty_spawn", "resize", "request_stop", "started_at", "stopped_at", FeatureAttachOrphanOnly}
+	} else if holderKind(e.Kind).isShard() {
+		features = append(features, "drain")
 	}
 	b, _ := encodeFrame(hello{Features: features, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: e.Kind, ID: e.ID, BinaryHash: e.BinaryHash})
 	if writeFull(c.conn, b) != nil {
@@ -393,6 +441,9 @@ func (c *serverConn) run() {
 	}
 	c.conn.SetReadDeadline(time.Time{})
 	writerDone := make(chan struct{})
+	c.s.mu.Lock()
+	c.hasWriter = true
+	c.s.mu.Unlock()
 	go func() { c.writer(); close(writerDone) }()
 	defer func() { c.close(); <-writerDone }()
 	for {
@@ -572,6 +623,16 @@ func (c *serverConn) dispatch(r request) {
 	case "ack":
 		err := s.ack(r.ChildID)
 		c.send(r.RequestID, struct{}{}, err, nil)
+	case "drain":
+		if !s.isShard() {
+			c.send(r.RequestID, nil, refusal("unsupported_operation", "holder does not support drain"), nil)
+			return
+		}
+		s.mu.Lock()
+		s.closeHolds++
+		s.mu.Unlock()
+		s.EnterDrain()
+		c.send(r.RequestID, struct{}{}, nil, s.releaseCloseHold)
 	case "shutdown":
 		v, err := s.Shutdown(context.Background(), r.ShutdownOptions)
 		c.send(r.RequestID, v, err, s.releaseCloseHold)

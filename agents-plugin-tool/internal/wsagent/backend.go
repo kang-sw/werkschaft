@@ -353,6 +353,17 @@ type processControls struct {
 	confirmSteer bool
 }
 
+// steerTransport selects the write handle and whether to journal a steer
+// until the harness acknowledges it. Workers prefer their report handle.
+// A plain stdin write has no acceptance event and must never be replayed
+// after it succeeds.
+func (c processControls) steerTransport(lead bool) (st steerer, confirmed bool) {
+	if !lead && c.reports != nil {
+		return c.reports, true
+	}
+	return c.steer, lead && c.confirmSteer
+}
+
 // turnReplacingSteerer is the optional-interface form of
 // processControls.replacesTurn, for a Process with no control provider.
 type turnReplacingSteerer interface {
@@ -484,10 +495,10 @@ type Event struct {
 	// synthetic lines, local commands, or TurnStart/ModelContent), clearing
 	// a stale NoticeLogin failure once the session resumes real work.
 	GenuineActivity bool
-	boundary     compactBoundaryStamp
-	boundaryGate *compactBoundaryGate
-	toolStarted  bool
-	turnEnding   bool
+	boundary        compactBoundaryStamp
+	boundaryGate    *compactBoundaryGate
+	toolStarted     bool
+	turnEnding      bool
 	// Seq is the holder record sequence of the line the event came from;
 	// 0 for the daemon's own child. Replay marks a line the runner already
 	// applied under an earlier daemon: it rebuilds state and writes
@@ -576,6 +587,15 @@ type Event struct {
 	// MCPToolsAvailable reports a successful tool invocation, independently
 	// of transport status, to release the tool-table restart bound.
 	MCPToolsAvailable string
+	// MCPToolsMissing names a server whose expected tools a live (non-replay)
+	// init omitted while the same init reported it connected; it rides on an
+	// MCPCheck event. Internal stream intent only.
+	MCPToolsMissing string
+	// MCPInitToolsPresent names a server whose tools a live init listed. It
+	// clears only init-evicted tracking; unlike MCPToolsAvailable it never
+	// releases the tool-table restart bound, since a listed tool can still
+	// answer "No such tool available".
+	MCPInitToolsPresent string
 
 	// Live is a content event for the conversation's wslive state: a reply,
 	// the lead's tool batches, or usage figures. The runner applies turn

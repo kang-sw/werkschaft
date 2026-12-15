@@ -4,10 +4,10 @@ export { initSharedMermaid, enqueueMermaid, VIEW_I18N, viewT, resolvePalette, bu
 export { safeURL, validAct, isChipEvent, normalizeTone } from "./ws-view/sanitize.ts";
 export { diagramType, declaredFlowIds, prepareMermaidSource } from "./ws-view/mermaid-helpers.ts";
 export type {
-  CanvasBuildDeps, DiagramController, DiffItem, DiffPayload, DiffWord, LocatorEntry,
+  CanvasBuildDeps, ChartBlockSpec, ChartController, DiagramController, DiffItem, DiffPayload, DiffWord, LocatorEntry,
   MermaidApi, MermaidBlockSpec, MermaidConfig, Palette, PopoverEntry, PreprocessResult,
   RenderedTermData, ResolvedDiffItem, Rgb, SharedMermaidState, TermChipElement, TermController,
   TermControllerDeps, TermData, TermState, ViewBeatSpec, ViewFocusSnapshot, ViewInstance,
-  ViewNodeSpec, ViewSceneSpec, ViewState, ViewTone, WsViewApi, WsViewGlobal
+  VegaLiteBridge, ViewNodeSpec, ViewSceneSpec, ViewState, ViewTone, WsViewApi, WsViewGlobal
 } from "./ws-view/types.ts";
 export type { MountTargetWithDiff } from "./ws-view/compiler.ts";

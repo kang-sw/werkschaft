@@ -147,6 +147,13 @@ func assertChildKeys(t *testing.T, got []sessionChild, want ...string) {
 	}
 }
 
+func lineageEdge(l *sessionLineage, key string) (lineageRow, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	row, ok := l.edges[key]
+	return row, ok
+}
+
 func fileIODelta(before, after map[string]int64, key string) int64 {
 	return after[key] - before[key]
 }
@@ -596,7 +603,7 @@ func TestLineageNewerSchemaIndexUntouchedAndChildrenCorrect(t *testing.T) {
 
 	path := lineageDBPath(d)
 	raw := rawLineageDB(t, path)
-	rawExec(t, raw, `UPDATE meta SET value = '2' WHERE key = 'schema_version'`)
+	rawExec(t, raw, `UPDATE meta SET value = '3' WHERE key = 'schema_version'`)
 	if err := raw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -672,6 +679,23 @@ func TestLineageDamagedIndexRebuilt(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"older-v1", func(t *testing.T, path string) {
+			if err := discardLineageDB(path, nil); err != nil {
+				t.Fatal(err)
+			}
+			raw := rawLineageDB(t, path)
+			rawExec(t, raw,
+				`PRAGMA auto_vacuum=INCREMENTAL`,
+				`PRAGMA journal_mode=WAL`,
+				`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+				`CREATE TABLE edges (key TEXT PRIMARY KEY, parent TEXT NOT NULL, legacy INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+				`INSERT INTO meta VALUES ('schema_version', '1'), ('last_compact', '0')`,
+				`INSERT INTO edges VALUES ('sub-a-00', 'noise-00000', 0)`,
+			)
+			if err := raw.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cache := parallelLineageCacheHome(t)
@@ -696,10 +720,129 @@ func TestLineageDamagedIndexRebuilt(t *testing.T) {
 			if got := lineagePragmaInt(t, raw, "auto_vacuum"); got != 2 {
 				t.Fatalf("rebuilt auto_vacuum = %d, want 2", got)
 			}
-			if got := lineageMeta(t, raw, "schema_version"); got != "1" {
+			if got := lineageMeta(t, raw, "schema_version"); got != "2" {
 				t.Fatalf("rebuilt schema_version = %q", got)
 			}
+			for _, want := range []lineageRow{
+				{key: sub.lead, parent: "", scope: string(roleLead), root: root},
+				{key: "sub-a-00", parent: sub.lead, scope: string(roleDelegate), root: root},
+			} {
+				var got lineageRow
+				if err := raw.QueryRow(`SELECT key, parent, scope, root FROM edges WHERE key = ?`, want.key).
+					Scan(&got.key, &got.parent, &got.scope, &got.root); err != nil {
+					t.Fatalf("rebuilt row %s: %v", want.key, err)
+				}
+				if got != want {
+					t.Fatalf("rebuilt row %s = %+v, want %+v", want.key, got, want)
+				}
+			}
 		})
+	}
+}
+
+// Persisted v2 rows with an empty scope are ignored on merge so the listing
+// diff refetches their key.json and rewrites full identity to the index.
+func TestLineageEmptyScopeRowRefetchedFromKeyJSON(t *testing.T) {
+	lineageCacheHome(t)
+	builder, d, _ := lineageStore(t, nil, time.Hour)
+	root := t.TempDir()
+	const noiseCount = 8
+	writeLineageNoise(t, builder, noiseCount, root)
+	sub := writeLineageSubtree(t, builder, root)
+	assertChildKeys(t, mustChildren(t, builder, sub.lead, 0), sub.members...)
+
+	raw := rawLineageDB(t, lineageDBPath(d))
+	rawExec(t, raw,
+		fmt.Sprintf(`UPDATE edges SET scope = '', root = '' WHERE key IN ('%s', 'sub-a-00')`, sub.lead),
+	)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, _, l := lineageStore(t, nil, time.Hour)
+	assertChildKeys(t, mustChildren(t, s, sub.lead, 0), sub.members...)
+	st := l.stats()
+	wantRows := int64(noiseCount + 1 + len(sub.members))
+	if st.dbLoads != 1 || st.dbRowsRead != wantRows || st.listings != 1 || st.discoverReads != 2 || st.dbWrites != 1 {
+		t.Fatalf("refetch stats = %+v; want dbLoads=1 dbRowsRead=%d listings=1 discoverReads=2 dbWrites=1", st, wantRows)
+	}
+	for _, want := range []lineageRow{
+		{key: sub.lead, parent: "", scope: string(roleLead), root: root},
+		{key: "sub-a-00", parent: sub.lead, scope: string(roleDelegate), root: root},
+	} {
+		got, ok := lineageEdge(l, want.key)
+		if !ok || got != want {
+			t.Fatalf("refetched edge %s = %+v (ok=%v), want %+v", want.key, got, ok, want)
+		}
+	}
+
+	fresh, _, fl := lineageStore(t, nil, time.Hour)
+	assertChildKeys(t, mustChildren(t, fresh, sub.lead, 0), sub.members...)
+	if fst := fl.stats(); fst.discoverReads != 0 || fst.dbRowsRead != wantRows {
+		t.Fatalf("fresh store after empty-scope repair = %+v; want discoverReads=0 dbRowsRead=%d", fst, wantRows)
+	}
+	if got, ok := lineageEdge(fl, sub.lead); !ok || got.scope != string(roleLead) || got.root != root {
+		t.Fatalf("fresh lead edge = %+v (ok=%v)", got, ok)
+	}
+}
+
+// In-process claims via mint / claimKeyWithPolicyParent write parent, scope,
+// and root straight through to RAM and persist them without re-reading key.json.
+func TestLineageClaimWriteThroughCarriesIdentity(t *testing.T) {
+	lineageCacheHome(t)
+	s, d, l := lineageStore(t, nil, time.Hour)
+	root := t.TempDir()
+	lead, err := s.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatalf("mint lead: %v", err)
+	}
+	kid, err := s.mint(root, roleDelegate, lead)
+	if err != nil {
+		t.Fatalf("mint child: %v", err)
+	}
+	leafPayload, err := json.Marshal(sessionKeyRecord{
+		SchemaVersion: sessionRecordSchemaVersion,
+		Root:          root,
+		Scope:         string(roleLeaf),
+		Parent:        kid,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const leaf = "claim-leaf-00"
+	claimed, err := s.claimKeyWithPolicyParent(d, leaf, leafPayload, kid)
+	if err != nil || !claimed {
+		t.Fatalf("claimKeyWithPolicyParent = %v, %v", claimed, err)
+	}
+	if _, err := os.Stat(lineageDBPath(d)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("claim created index prematurely (stat err %v)", err)
+	}
+
+	wantEdges := []lineageRow{
+		{key: lead, parent: "", scope: string(roleLead), root: root},
+		{key: kid, parent: lead, scope: string(roleDelegate), root: root},
+		{key: leaf, parent: kid, scope: string(roleLeaf), root: root},
+	}
+	for _, want := range wantEdges {
+		if got, ok := lineageEdge(l, want.key); !ok || got != want {
+			t.Fatalf("RAM edge after claim %s = %+v (ok=%v), want %+v", want.key, got, ok, want)
+		}
+	}
+
+	assertChildKeys(t, mustChildren(t, s, lead, 0), kid, leaf)
+	if st := l.stats(); st.discoverReads != 0 || st.dbWrites != 1 {
+		t.Fatalf("children after claim = %+v; want discoverReads=0 dbWrites=1", st)
+	}
+
+	fresh, _, fl := lineageStore(t, nil, time.Hour)
+	assertChildKeys(t, mustChildren(t, fresh, lead, 0), kid, leaf)
+	if fst := fl.stats(); fst.discoverReads != 0 || fst.dbRowsRead != 3 {
+		t.Fatalf("fresh store after claim = %+v; want discoverReads=0 dbRowsRead=3", fst)
+	}
+	for _, want := range wantEdges {
+		if got, ok := lineageEdge(fl, want.key); !ok || got != want {
+			t.Fatalf("persisted edge %s = %+v (ok=%v), want %+v", want.key, got, ok, want)
+		}
 	}
 }
 
@@ -1205,7 +1348,11 @@ func TestLineageParentMismatchSkipsAndRepairsEdge(t *testing.T) {
 	assertChildKeys(t, mustChildren(t, s, "mis-lead-00", 0), "mis-own-00")
 
 	// A stale edge: the index claims mis-stray-00 under mis-lead-00.
-	l.repairEdge("mis-stray-00", "mis-lead-00")
+	// Empty scope/root on repairEdge retain previously known identity.
+	l.repairEdge("mis-stray-00", "mis-lead-00", "", "")
+	if got, ok := lineageEdge(l, "mis-stray-00"); !ok || got != (lineageRow{key: "mis-stray-00", parent: "mis-lead-00", scope: string(roleDelegate), root: root}) {
+		t.Fatalf("repairEdge with empty scope/root dropped identity: %+v (ok=%v)", got, ok)
+	}
 	if kids := l.childrenOf("mis-lead-00"); !reflect.DeepEqual(kids, []string{"mis-own-00", "mis-stray-00"}) {
 		t.Fatalf("fixture edge not planted: %v", kids)
 	}
@@ -1221,6 +1368,33 @@ func TestLineageParentMismatchSkipsAndRepairsEdge(t *testing.T) {
 		t.Fatalf("edge not repaired to the record's parent: %v", kids)
 	}
 	assertChildKeys(t, mustChildren(t, s, "mis-other-00", 0), "mis-stray-00")
+	if got, ok := lineageEdge(l, "mis-stray-00"); !ok || got != (lineageRow{key: "mis-stray-00", parent: "mis-other-00", scope: string(roleDelegate), root: root}) {
+		t.Fatalf("repaired edge identity = %+v (ok=%v)", got, ok)
+	}
+
+	// Non-empty scope/root update identity, partial updates retain the omitted
+	// field, and a children walk repairs back to the record's identity.
+	otherRoot := t.TempDir()
+	l.repairEdge("mis-stray-00", "mis-lead-00", string(roleLeaf), otherRoot)
+	if got, ok := lineageEdge(l, "mis-stray-00"); !ok || got != (lineageRow{key: "mis-stray-00", parent: "mis-lead-00", scope: string(roleLeaf), root: otherRoot}) {
+		t.Fatalf("repairEdge full identity update = %+v (ok=%v)", got, ok)
+	}
+	l.repairEdge("mis-stray-00", "mis-lead-00", string(roleLead), "")
+	if got, ok := lineageEdge(l, "mis-stray-00"); !ok || got != (lineageRow{key: "mis-stray-00", parent: "mis-lead-00", scope: string(roleLead), root: otherRoot}) {
+		t.Fatalf("repairEdge partial identity update = %+v (ok=%v)", got, ok)
+	}
+	assertChildKeys(t, mustChildren(t, s, "mis-lead-00", 0), "mis-own-00")
+	l.invalidate()
+	assertChildKeys(t, mustChildren(t, s, "mis-other-00", 0), "mis-stray-00")
+
+	fresh, _, fl := lineageStoreAt(t, cache, nil, time.Hour)
+	assertChildKeys(t, mustChildren(t, fresh, "mis-other-00", 0), "mis-stray-00")
+	if fst := fl.stats(); fst.discoverReads != 0 {
+		t.Fatalf("fresh store after repair re-read %d keys", fst.discoverReads)
+	}
+	if got, ok := lineageEdge(fl, "mis-stray-00"); !ok || got != (lineageRow{key: "mis-stray-00", parent: "mis-other-00", scope: string(roleDelegate), root: root}) {
+		t.Fatalf("persisted repaired edge = %+v (ok=%v)", got, ok)
+	}
 }
 
 // session.children's scope, include_dead and unnoted_only filters hold over

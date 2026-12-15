@@ -104,10 +104,11 @@ func (d *Daemon) recordLockHistoryLocked(e wslockhistory.Entry) error {
 // Controller wakes may enrich this row later, or may already have inserted it.
 func (d *Daemon) RecordLockFinished(f execjob.LockFinish) {
 	e := wslockhistory.Entry{AttemptID: f.Domain, HostID: f.Profile, Lane: f.Lane, ExecID: f.ExecID, Owner: f.Owner,
-		Outcome: f.Outcome, ExitCode: f.ExitCode, Signal: f.Signal, Command: f.Command, Cwd: f.Cwd,
+		Outcome: f.Outcome, ExitCode: f.ExitCode, Signal: f.Signal, Command: f.Command, CallReason: f.CallReason, Cwd: f.Cwd,
 		TimeoutSec: f.TimeoutSec, SyncDirs: f.Sync, FetchPaths: f.Fetch, FetchStatus: f.FetchStatus,
 		Exclusive: f.Exclusive, Priority: f.Priority, JobBreakaway: f.JobBreakaway}
-	if !f.StartedAt.IsZero() {
+	// Hosted start is the holder spawn clock, not proof of lock acquisition.
+	if f.Outcome != wslock.OutcomeCancelled && !f.StartedAt.IsZero() {
 		e.StartedAt = f.StartedAt.UnixMilli()
 	}
 	if !f.FinishedAt.IsZero() {

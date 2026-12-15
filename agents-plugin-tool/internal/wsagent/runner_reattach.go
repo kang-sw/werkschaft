@@ -19,11 +19,15 @@ import (
 // assuming a live worker is dead on transient incomplete scans.
 var workerRejoinIncompleteWait = 30 * time.Second
 
-// coreHolderGeneration extracts the Core holder generation prefix from a
-// holderhub Core child ID ("gc-<gen>-<digits>"). Returns ("", false) for
-// legacy per-process holder IDs or generation placeholder records.
-func coreHolderGeneration(id string) (string, bool) {
+// holderGeneration extracts the holder generation prefix from a holderhub Core
+// ("gc-<gen>-<digits>") or shard ("gs-<gen>-<digits>") child ID. Returns
+// ("", false) for PTY ("gp-"), legacy per-process holder IDs, or generation
+// placeholder records.
+func holderGeneration(id string) (string, bool) {
 	rest, ok := strings.CutPrefix(id, "gc-")
+	if !ok {
+		rest, ok = strings.CutPrefix(id, "gs-")
+	}
 	if !ok {
 		return "", false
 	}
@@ -39,25 +43,29 @@ func coreHolderGeneration(id string) (string, bool) {
 	return rest[:sep], true
 }
 
-// isFailedCoreGeneration reports whether info is a holderhub placeholder entry
-// representing a Core generation that failed to attach during List().
-func isFailedCoreGeneration(info wsholder.Info) bool {
+// isFailedHolderGeneration reports whether info is a holderhub placeholder entry
+// representing a Core or shard generation that failed to attach during List().
+// Child IDs ("gc-", "gs-", and PTY "gp-") are excluded.
+func isFailedHolderGeneration(info wsholder.Info) bool {
 	return !info.Attached && info.Child == nil && len(info.Session) == 0 &&
-		info.ID != "" && !strings.HasPrefix(info.ID, "gc-")
+		info.ID != "" &&
+		!strings.HasPrefix(info.ID, "gc-") &&
+		!strings.HasPrefix(info.ID, "gs-") &&
+		!strings.HasPrefix(info.ID, "gp-")
 }
 
-// matchingFailedCorePIDAlive reports whether a failed Core generation
-// placeholder matching holder id reports a still-running Core process PID.
-func matchingFailedCorePIDAlive(id string, inventory wsholder.Listing, alive func(int) bool) bool {
+// matchingFailedGenerationPIDAlive reports whether a failed Core or shard
+// generation placeholder matching holder id reports a still-running holder PID.
+func matchingFailedGenerationPIDAlive(id string, inventory wsholder.Listing, alive func(int) bool) bool {
 	if alive == nil {
 		return false
 	}
-	gen, isCore := coreHolderGeneration(id)
-	if !isCore {
+	gen, ok := holderGeneration(id)
+	if !ok {
 		return false
 	}
 	for _, info := range inventory.Holders {
-		if !isFailedCoreGeneration(info) {
+		if !isFailedHolderGeneration(info) {
 			continue
 		}
 		if info.ID == gen || strings.ReplaceAll(info.ID, ":", "-") == gen {
@@ -74,31 +82,31 @@ func matchingFailedCorePIDAlive(id string, inventory wsholder.Listing, alive fun
 // sibling in the same generation cannot prove completeness (holderhub clears
 // g.err before starting a paginated rescan, and a global discovery error can
 // coexist with unrelated failed placeholders). Absence is only treated as
-// proven during an incomplete census when unrelated/dead Core failure records
-// are present and the worker's own process (and any matching failed Core
-// generation PID) is provably dead.
+// proven during an incomplete census when unrelated/dead Core or shard failure
+// records are present and the worker's own process (and any matching failed
+// holder generation PID) is provably dead.
 func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Listing, alive func(int) bool) bool {
 	if !inventory.Incomplete {
 		return false
 	}
-	var failedCoreGens []wsholder.Info
+	var failedGens []wsholder.Info
 	for _, info := range inventory.Holders {
-		if isFailedCoreGeneration(info) {
-			failedCoreGens = append(failedCoreGens, info)
+		if isFailedHolderGeneration(info) {
+			failedGens = append(failedGens, info)
 		}
 	}
 	// No failed-generation placeholders at all means incompleteness came from
-	// a global discovery error, a first-time Core attach error, or a legacy
-	// incomplete scan that could hide any holder.
-	if len(failedCoreGens) == 0 {
+	// a global discovery error, a first-time Core/shard attach error, or a
+	// legacy incomplete scan that could hide any holder.
+	if len(failedGens) == 0 {
 		return true
 	}
-	if gen, isCore := coreHolderGeneration(id); isCore {
+	if gen, ok := holderGeneration(id); ok {
 		// Check own-generation failure placeholders first: mid-pagination
 		// failures leave earlier siblings attached while still emitting a
 		// failed placeholder for gen. Only settle immediately when both the
-		// failed Core generation PID and the recorded worker PID are provably dead.
-		for _, fg := range failedCoreGens {
+		// failed holder generation PID and the recorded worker PID are provably dead.
+		for _, fg := range failedGens {
 			if fg.ID == gen || strings.ReplaceAll(fg.ID, ":", "-") == gen {
 				if fg.PID > 0 && alive != nil && !alive(fg.PID) && (hostPID <= 0 || !alive(hostPID)) {
 					return false
@@ -186,6 +194,7 @@ func (c *conv) reattach() {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
+			c.dropFailedRejoinLeadQueuedCompaction(true)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
@@ -325,7 +334,7 @@ func (c *conv) checkReattach() {
 			}
 			provablyDead := c.rec.HostPID > 0 && c.r.opts.Alive != nil &&
 				!c.r.opts.Alive(c.rec.HostPID) &&
-				!matchingFailedCorePIDAlive(id, inventory, c.r.opts.Alive)
+				!matchingFailedGenerationPIDAlive(id, inventory, c.r.opts.Alive)
 			if !provablyDead {
 				if !c.rejoinIncompleteTimeoutLogged {
 					c.rejoinIncompleteTimeoutLogged = true
@@ -382,13 +391,12 @@ func (c *conv) replayDone(lost bool) {
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
-	if !c.rec.Lead {
-		c.reconcileWorkerCompactionReplay()
-	}
+	c.reconcileCompactionReplay()
 	if !c.rec.Lead && c.rec.Parent != nil {
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
+			c.refreshHolding()
 			c.probeWorkerRecovery()
 			return
 		}
@@ -411,11 +419,13 @@ func (c *conv) replayDone(lost bool) {
 				if c.replayTurnError != "" {
 					status = TurnFailed
 				}
-				c.settleTurn(status, c.replayTurnError, c.turnMark)
+				c.settleOrRetry(status, c.replayTurnError, c.turnMark)
 			}
 		}
 		c.unsteer(true)
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 	}
 	if lost {
 		if boundary {
@@ -461,12 +471,24 @@ func (c *conv) replayDone(lost bool) {
 	if (c.mcpStale || c.cutoverStoreGone()) && c.restartIfDue() {
 		return
 	}
+	// A missed startup request may have evicted the ws tools. Reconnect
+	// even on a connected transport, but use the failed-server path so a
+	// reconnect during replay doesn't turn this probe into a second strike.
+	if c.rejoinMCPCheck && c.proc != nil {
+		c.rejoinMCPCheck = false
+		c.checkMCP([]string{ReservedMCPServer})
+	}
 	if !c.turn {
 		c.unsteer(true)
 		c.settleQuotaInFlightAfterReplay()
 		c.applySettings()
 		c.kick()
 		if !c.turn {
+			// Held input goes first on a current route. If none started a
+			// turn, replay itself may have left an idle restart due.
+			if c.restartIfDue() {
+				return
+			}
 			c.armIdle()
 		}
 	}
@@ -478,7 +500,7 @@ func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
 	if c.rec.TurnOpen {
-		c.settleTurn(TurnFailed, text, c.turnMark)
+		c.settleOrRetry(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil
 	c.stopProcess("")
@@ -590,7 +612,7 @@ func (c *conv) lineEnd(seq uint64) {
 }
 
 func (c *conv) persistSeq() {
-	if !c.seqDirty {
+	if !c.seqDirty || c.pendingSettlement != nil {
 		return
 	}
 	c.seqDirty, c.live.ringDirty = false, false

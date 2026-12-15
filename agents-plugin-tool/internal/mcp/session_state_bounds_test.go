@@ -52,7 +52,6 @@ func TestRestoreActiveBounds(t *testing.T) {
 		t.Fatalf("inactive cap changed: %s", got)
 	}
 	small := childListFixture(1, 1)
-	small[0].LastReport = ""
 	if got := renderRestoreChildren(small); got != "- id:child-000 (worker 000): running; tier=pi.small; authority=read-only\n" {
 		t.Fatalf("under-cap changed: %q", got)
 	}

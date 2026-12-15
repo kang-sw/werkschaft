@@ -181,6 +181,8 @@
     clearTimeout(s.fitTimer);
     s.fitTimer = 0;
     if (!s.term || s.gone || !shows(c)) return;
+    // A frozen panel's size is not measured; the thaw refits it once.
+    if (window.WsPanelFreeze && window.WsPanelFreeze.defer(c.el, "term-fit", function () { fit(c); })) return;
     var jank = typeof window !== "undefined" ? window.WsJank : null;
     var jTok = jank && jank.begin ? jank.begin("term", "term.fit") : null;
     try {

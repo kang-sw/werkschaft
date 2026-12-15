@@ -77,7 +77,7 @@ func reviewNudgeSeedStaleMarker(t *testing.T, root string, aheadCommits int) {
 		t.Fatalf("seed review ledger: %v", err)
 	}
 	var b strings.Builder
-	lines := 5000
+	lines := wsreview.DefaultLinesThreshold
 	if aheadCommits > 0 && aheadCommits > lines {
 		lines = aheadCommits
 	}

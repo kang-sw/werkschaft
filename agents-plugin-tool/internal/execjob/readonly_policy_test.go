@@ -388,10 +388,17 @@ func TestWindowsWordRefusal(t *testing.T) {
 	if err == nil {
 		t.Fatal(`a"b passed`)
 	}
-	for _, want := range []string{"literal double quote", "MSYS runtime", "argument boundary", `\" escape cannot carry the quote through`} {
+	for _, want := range []string{"literal double quote", "MSYS runtime", "argument boundary", `\" escape cannot carry the quote through`, "use ws/fs.grep for literal text/code searches"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("double-quote refusal %q missing %q", err, want)
 		}
+	}
+	atErr := windowsWordRefusal([]string{"echo", "@rsp"})
+	if atErr == nil {
+		t.Fatal("@rsp passed")
+	}
+	if !strings.Contains(atErr.Error(), "use ws/fs.grep for literal text/code searches") {
+		t.Errorf("leading-at refusal %q missing ws/fs.grep remedy hint", atErr)
 	}
 	if goruntime.GOOS != "windows" {
 		return

@@ -26,6 +26,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -158,12 +159,18 @@ func werkReplacementResponse(item map[string]any) (*http.Response, error) {
 		Body: io.NopCloser(strings.NewReader("event: response.completed\ndata: " + string(event) + "\n\n"))}, nil
 }
 
+type werkChildMail struct {
+	recipient string
+	env       wsmailbox.Envelope
+	hold      *wsagent.CollectionMailHold
+}
+
 type werkDaemonFixture struct {
 	t                 *testing.T
 	state, home, root string
 	coreExecutable    wsholdergo.ExecutableIdentity
 	config            wsconfig.Options
-	reports           chan wsagent.TurnReport
+	mails             chan werkChildMail
 	credential        wscred.Source
 	configured        func(string) (bool, error)
 	log               io.Writer
@@ -175,10 +182,12 @@ func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 		t.Skip("coordinates a real Git fixture and hosted daemon replacement")
 	}
 	f := &werkDaemonFixture{t: t, state: t.TempDir(), home: t.TempDir(),
-		reports: make(chan wsagent.TurnReport, 8), log: replacementTestLog{t},
+		mails: make(chan werkChildMail, 8), log: replacementTestLog{t},
 		credential: fixtureWerkCredential{}, configured: func(string) (bool, error) { return true, nil }}
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", f.home)
+	t.Setenv("WS_MAILBOX", "")
+	t.Setenv("WS_MAILBOX_AUTO", "")
 	var err error
 	f.coreExecutable, err = wsholdergo.HashExecutable(buildDashboardTestBin(t, ""), nil)
 	if err != nil {
@@ -232,7 +241,7 @@ func (f *werkDaemonFixture) cleanupHolders() {
 					t.Errorf("close fixture owner lock: %v", err)
 				}
 			}()
-			wstestutil.WaitFor(t, 30*time.Second, "fixture Core owner release", func() (bool, string) {
+			wstestutil.Wait(t, "fixture Core owner release", func() (bool, string) {
 				ok, err := lock.TryLock()
 				if err != nil {
 					t.Fatalf("acquire fixture owner lock: %v", err)
@@ -277,7 +286,13 @@ func (f *werkDaemonFixture) open(record func(context.Context, wsfs.FileCall, fun
 	r := wsagent.NewRunner(wsagent.Options{
 		Dir: f.state, Config: f.config, Keys: keys, LeadKeys: keys, Log: f.log, Backends: backends, DaemonMCP: agentDaemonMCP,
 		Holders: holders,
-		Report:  func(rep wsagent.TurnReport) { f.reports <- rep },
+		ChildMail: func(recipient string, env wsmailbox.Envelope, hold *wsagent.CollectionMailHold) error {
+			if err := mcp.PostChildMail(recipient, env, hold); err != nil {
+				return err
+			}
+			f.mails <- werkChildMail{recipient: recipient, env: env, hold: hold}
+			return nil
+		},
 	})
 	r.ExpectExecJobs()
 	host := runnerProxyHost(t, r)
@@ -328,7 +343,7 @@ func installWerkFixtureTransport(t *testing.T, transport func(http.RoundTripper)
 
 func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	fixture := newWerkDaemonFixture(t)
-	state, root, reports := fixture.state, fixture.root, fixture.reports
+	state, root, mails := fixture.state, fixture.root, fixture.mails
 	transport := &werkReplacementTransport{continuation: make(chan []json.RawMessage, 1), failure: make(chan string, 1)}
 	installWerkFixtureTransport(t, func(wrapped http.RoundTripper) http.RoundTripper {
 		transport.wrapped = wrapped
@@ -424,9 +439,9 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	case <-contTimer.C:
 		t.Fatal("no model continuation after replacement")
 	}
-	wait("the original turn's report hold", func() bool {
-		st, _ := next.runner.Get(id)
-		return st.Holding
+	wait("the original turn's derived exec hold", func() bool {
+		st, err := next.runner.Get(id)
+		return err == nil && st.Status == wsagent.StatusIdle && st.Holding && st.HoldingShell
 	})
 	if rows, _ := next.jobs.List(id); len(rows) != 1 || rows[0].ID != job.ID || rows[0].HolderID != job.HolderID {
 		t.Fatal("the successor did not retain the same job and holder")
@@ -435,25 +450,30 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 		t.Fatal("the worktree was releasable while the original job ran")
 	}
 	select {
-	case <-reports:
-		t.Fatal("the original turn reported before its job ended")
+	case <-mails:
+		t.Fatal("the original turn mailed before its job ended")
 	default:
 	}
+	fixture.assertStoredQueue("boundworkertestparent", nil)
 	if _, err := next.jobs.Write(id, job.ID, []byte("continue\n"), true); err != nil {
 		t.Fatal(err)
 	}
 	reportTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer reportTimer.Stop()
+	var mail werkChildMail
 	select {
-	case rep := <-reports:
-		if rep.Result.ID != id || rep.Result.Message != "the exec job completed after recovery" {
-			t.Fatalf("settled the wrong result: %+v", rep.Result)
-		}
+	case mail = <-mails:
+		fixture.assertChildMail(mail, id, "the exec job completed after recovery")
 	case failure := <-transport.failure:
 		t.Fatal(failure)
 	case <-reportTimer.C:
-		t.Fatal("the continuation report did not settle after the job ended")
+		t.Fatal("the continuation child mail did not arrive after the job ended")
 	}
+	fixture.assertStoredQueue("boundworkertestparent", []wsmailbox.Envelope{mail.env})
+	wait("the continuation turn to settle without holding", func() bool {
+		st, err := next.runner.Get(id)
+		return err == nil && st.Status == wsagent.StatusIdle && !st.Holding
+	})
 
 	unfence, err := next.jobs.FenceRoot(root)
 	if err != nil {
@@ -462,11 +482,18 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 	unfence()
 	next.daemon.Close()
 	history, err = fixture.readRecord(nil, id)
-	if err != nil || history.ReportID == "" || history.LastReportedTurn != history.ReportID || history.LastReportedTurn == turnID {
-		t.Fatalf("expected continuation turn to settle and report: err=%v report=%q last_reported=%q original=%q", err, history.ReportID, history.LastReportedTurn, turnID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if transport.execCalls.Load() != 1 || transport.modelCalls.Load() != 3 || len(reports) != 0 {
-		t.Fatalf("unexpected calls or duplicate report: exec=%d model=%d reports=%d", transport.execCalls.Load(), transport.modelCalls.Load(), len(reports))
+	lt := readWerkLastTurn(t, history)
+	_, settledTurnID := fixture.activeLog(nil, id)
+	if history.TurnOpen || history.DurableTurn != nil || lt == nil || lt.Mark < history.Sends ||
+		lt.Result.Status != wsagent.TurnDone || settledTurnID == "" || settledTurnID == turnID {
+		t.Fatalf("expected continuation turn to settle once: open=%v durable=%v last_turn=%+v sends=%d settled=%q original=%q",
+			history.TurnOpen, history.DurableTurn, lt, history.Sends, settledTurnID, turnID)
+	}
+	if transport.execCalls.Load() != 1 || transport.modelCalls.Load() != 3 || len(mails) != 0 {
+		t.Fatalf("unexpected calls or duplicate mail: exec=%d model=%d mails=%d", transport.execCalls.Load(), transport.modelCalls.Load(), len(mails))
 	}
 }
 
@@ -477,9 +504,13 @@ func TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement(t *testing.T) {
 func (f *werkDaemonFixture) run0511(binary, id string, job execjob.HostedView) {
 	t := f.t
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+time.Until(wstestutil.Deadline(t, 15*time.Second)).String())
+	// The release binary's own -test.timeout ends inside this context so it
+	// reports its timeout before the context kills it.
+	deadline, _ := ctx.Deadline()
+	childTimeout := (time.Until(deadline) * 3 / 4).Round(time.Millisecond)
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+childTimeout.String())
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "WS_WERK_0511_") {
 			cmd.Env = append(cmd.Env, entry)

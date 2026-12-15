@@ -13,8 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const agyWorkerTestEnv = "WSAGENT_AGY_WORKER_LOG"
@@ -175,15 +178,23 @@ func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
 	h.endpoint = server.URL
 	h.start()
 	id := h.agentSpawn(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only", SystemPrompt: "WORKER-SPINE"})
-	eventually(t, "the agy worker's report", func() bool { return len(got.list()) == 1 })
-	if report := got.list()[0]; report.Result.Status != TurnDone || report.Result.Message != "worker complete" {
-		t.Fatalf("report: %+v", report)
+	wstestutil.Wait(t, "the agy worker's child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if mail := got.lead()[0]; mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mail.env.Content != "worker complete" || mail.hold != nil {
+		t.Fatalf("worker child mail = %+v", mail)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "worker complete" {
+		t.Fatalf("worker Wait = %+v, err=%v", res, err)
 	}
 	rec := h.record(id)
-	if rec.Lead || rec.HolderID != "" || rec.MCPToken != "" || rec.Capability != "" || rec.Model != "gemini-4-hydrogen" || rec.Effort != "medium" || rec.SessionID != "agy-worker-session" {
+	if rec.Lead || rec.HolderID != "" || rec.MCPToken != "" || rec.Capability != "" || rec.Model != "gemini-4-hydrogen" || rec.Effort != "medium" || rec.SessionID != "agy-worker-session" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("worker record: %+v", rec)
 	}
-	if st := h.state(id); len(st.Approvals) != 0 || st.Error != "" || st.Capabilities == nil || st.Capabilities.Grade(ItemSteer) != GradeNative {
+	if st := h.state(id); st.Holding || len(st.Approvals) != 0 || st.Error != "" || st.Capabilities == nil || st.Capabilities.Grade(ItemSteer) != GradeNative {
 		t.Fatalf("worker state: %+v", st)
 	}
 	mu.Lock()
@@ -238,7 +249,22 @@ func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
 	if _, err := h.runner.Deliver(id, Delivery{Text: "resume"}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the resumed report", func() bool { return len(got.list()) == 2 })
+	wstestutil.Wait(t, "the resumed child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 2, fmt.Sprintf("mails=%+v", mails)
+	})
+	if mail := got.lead()[1]; mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || mail.env.Content != "worker complete" || mail.hold != nil {
+		t.Fatalf("resumed worker child mail = %+v", mail)
+	}
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "worker complete" {
+		t.Fatalf("resumed worker Wait = %+v, err=%v", res, err)
+	}
+	if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("resumed worker record: %+v", rec)
+	}
+	if st := h.state(id); st.Holding {
+		t.Fatalf("resumed worker still holding: %+v", st)
+	}
 	mu.Lock()
 	fresh := tokens[len(tokens)-1]
 	mu.Unlock()

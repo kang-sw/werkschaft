@@ -1,7 +1,7 @@
 // exec_lifecycle.go joins the daemon's hosted exec jobs to the session
 // lifecycle: a conversation's live jobs keep it awake (the one sleep
-// predicate, awakeLocked and idleNow), hold a worker's done report until
-// they end, and end with an explicit close, deepest descendant first.
+// predicate, awakeLocked and idleNow), keep an idle non-lead worker holding
+// until they end, and end with an explicit close, deepest descendant first.
 package wsagent
 
 import (
@@ -83,9 +83,9 @@ func userExecCounts(src ExecJobs) map[string]int {
 // execState is the runner's view of the hosted exec jobs: the source once
 // the daemon binds it, and the running-job counts by owner its last change
 // signal read. Until BindExecJobs runs on a runner that expects jobs
-// (ExpectExecJobs), every conversation counts as owning a live job: a held
-// report is not released, and no session sleeps, before the jobs a
-// predecessor left are known.
+// (ExpectExecJobs), every conversation counts as owning a live job: derived
+// holding stays active for non-lead children, and no session sleeps, before
+// the jobs a predecessor left are known.
 type execState struct {
 	// mu orders each read of the counts with its store, so a slower
 	// reader never stores an older snapshot over a newer one; the source's
@@ -101,6 +101,11 @@ type execState struct {
 	// close that arrives before waits on it (awaitExecBound).
 	boundMu sync.Mutex
 	boundC  chan struct{}
+
+	// fenceMu serializes paired fence writes with reopen, which runs outside
+	// resumeMu. Take it after resumeMu when held, independently of exec.mu,
+	// and release webResearch.mu before calling the hosted store.
+	fenceMu sync.Mutex
 }
 
 // execBindWait bounds how long an explicit close waits for the hosted exec
@@ -259,7 +264,7 @@ func (r *Runner) execJobs() ExecJobs {
 
 // ExecJobsChanged rereads the running-job counts after a job started or
 // ended, and has every conversation whose count changed reconsider its
-// held report, its sleep, and its ancestors' live bg exec badge counts.
+// holding state, its sleep, and its ancestors' live bg exec badge counts.
 // It never waits on a conversation's loop.
 func (r *Runner) ExecJobsChanged() {
 	r.exec.mu.Lock()
@@ -305,21 +310,17 @@ func (r *Runner) ExecJobsChanged() {
 	r.execReconsider(changed)
 }
 
-// execReconsider wakes affected conversations to reconsider held reports,
+// execReconsider wakes affected conversations to refresh holding state,
 // sleep and watchdog guards, and wakes their spawn parents.
 func (r *Runner) execReconsider(ids map[string]bool) {
 	for id := range ids {
 		c := r.resident(id)
 		var parent *ParentRef
 		if c != nil {
-			r.releaseLater(id)
 			// Exec start and finish can share one wake. Invalidate the old
 			// deadline even if the loop next sees zero running jobs.
 			c.modelWaitExecChanged.Store(true)
-			select {
-			case c.spawnC <- struct{}{}:
-			default:
-			}
+			c.signalSpawn()
 			c.mu.Lock()
 			parent = c.rec.Parent
 			c.mu.Unlock()
@@ -653,19 +654,47 @@ func (c *conv) ownsLiveExec() bool {
 	return c.r.execLive(id) > 0
 }
 
-// fenceExec refuses c's new exec jobs, ahead of an explicit close.
-func (r *Runner) fenceExec(ids []string) {
-	r.fenceWebResearch(ids, true)
+// execFence belongs to one operation under resumeMu. Keep the incarnation
+// here only: a queued deletion can retire it before the operation rolls back.
+type execFence struct {
+	incarnation *conv
+	acquired    bool
+}
+
+// fenceExec blocks new jobs and records which paired fences this operation
+// installed. A prior fence survives even if its owner already left liveOwners.
+func (r *Runner) fenceExec(ids []string) map[string]execFence {
+	r.exec.fenceMu.Lock()
+	defer r.exec.fenceMu.Unlock()
+	fences := r.fenceWebResearch(ids)
 	if src := r.execJobs(); src != nil {
 		for _, id := range ids {
 			src.FenceOwner(id)
 		}
 	}
+	return fences
 }
 
-// unfenceExec lets conversation id own exec jobs again (a revival).
+// rollbackExec runs before releasing resumeMu. Parking can replace a loop
+// without changing ownership of the temporary fence. Committed deletion
+// permanently pins its incarnation and both fences until a genuine reopen.
+func (r *Runner) rollbackExec(fences map[string]execFence, ids ...string) {
+	for _, id := range ids {
+		f := fences[id]
+		if f.acquired && (f.incarnation == nil || !f.incarnation.deletionReleased.Load()) {
+			r.unfenceExec(id)
+		}
+	}
+}
+
+// unfenceExec unconditionally lifts both fences for a genuine reopen or
+// after rollbackExec has verified ownership.
 func (r *Runner) unfenceExec(id string) {
-	r.fenceWebResearch([]string{id}, false)
+	r.exec.fenceMu.Lock()
+	defer r.exec.fenceMu.Unlock()
+	r.webResearch.mu.Lock()
+	delete(r.webResearch.fenced, id)
+	r.webResearch.mu.Unlock()
 	if src := r.execJobs(); src != nil {
 		src.UnfenceOwner(id)
 	}

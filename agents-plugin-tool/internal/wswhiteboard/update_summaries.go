@@ -184,7 +184,7 @@ func (u *topicUpdates) summaries(before, after *State) []string {
 	}
 	// Align adopted identities in the comparison copy only. Otherwise every
 	// moved item/body/panel looks newly added and the old topic looks removed.
-	base := before.clone()
+	base := before.cloneCoW()
 	for _, t := range ordered {
 		if t.base != "" && t.base != t.key {
 			base.renameTopic(t.base, t.key)

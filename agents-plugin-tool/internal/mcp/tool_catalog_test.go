@@ -292,11 +292,13 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			max     int
 		}{
 			{"standard lead", lead, nil, 28000},
-			// On-demand grant tools and the command-card listing add full-catalog signatures;
-			// core catalog budgets stay unchanged.
-			{"full lead", fullLead, nil, 30000},
-			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 12000},
-			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 7000},
+			// Owner decision (4211) (amending (74)) raises full lead / Tier 1 lead / worker
+			// Tier 1 working caps to fund all 29 Tier 1 @catalogReturn projections cleanly
+			// without readability-harming compression across parallel Batches 2-6; Batch 7
+			// locks final post-diet caps (261214-chore-mcp-schema-diet-companion-conv-final-lock).
+			{"full lead", fullLead, nil, 32500},
+			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 14000},
+			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 8500},
 		} {
 			catalog := f.server.renderBriefCatalogForTools(tc.visible, tc.tiers...)
 			count := strings.Count(catalog, "function ")

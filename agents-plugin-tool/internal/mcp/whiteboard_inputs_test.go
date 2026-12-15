@@ -3,8 +3,10 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -292,5 +294,99 @@ func TestWhiteboardInputsFiltersExecAndCronSystemEntries(t *testing.T) {
 	wantID := (wsinbox.Record{Name: userName}).ID()
 	if len(inputs) != 1 || inputs[0].InboxID != wantID || inputs[0].Excerpt != quotedText {
 		t.Fatalf("quoted user message inputs = %+v, want single input id=%q excerpt=%q", inputs, wantID, quotedText)
+	}
+}
+
+func TestStampBoardInputsCoWIsolation(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	dir, err := f.s.sessionInboxDir(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.update(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>pick</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add><wb:log>init-a</wb:log></wb:topic><wb:topic name="beta"><wb:log>init-b</wb:log></wb:topic>`)
+
+	if _, _, err := wsinbox.Send(dir, wsinbox.Entry{
+		Parts: []string{"owner choice"},
+		Chips: []wsinbox.Chip{{ID: "1", Answer: "a", SentAt: 5000}},
+	}, time.UnixMilli(5000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wsinbox.Drain(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, err := f.s.sessions.readWhiteboard(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := rec.Whiteboard
+	before := snap.EntrySeq
+	if out, ps := wswhiteboard.Apply(snap, `<wb:topic name="alpha"><wb:log>fresh-one</wb:log></wb:topic><wb:answer id="1" value="a">owner chose A</wb:answer>`, wswhiteboard.Env{Now: time.UnixMilli(6000)}); len(ps) > 0 || out.Accepted == 0 {
+		t.Fatalf("apply failed: %v", ps)
+	}
+
+	// Model a CoW-cloned State where every topic's Entries slice shares snap's
+	// capacity-clipped backing slice immediately before stampBoardInputs runs.
+	cow := *snap
+	cow.Topics = slices.Clone(snap.Topics)
+	for i := range cow.Topics {
+		n := len(cow.Topics[i].Entries)
+		cow.Topics[i].Entries = cow.Topics[i].Entries[:n:n]
+	}
+
+	origAlphaPtr := unsafe.SliceData(snap.Topics[0].Entries)
+	origBetaPtr := unsafe.SliceData(snap.Topics[1].Entries)
+
+	f.s.stampBoardInputs(f.key, &cow, before)
+
+	if unsafe.SliceData(cow.Topics[0].Entries) == origAlphaPtr {
+		t.Fatal("stampBoardInputs mutated CoW-shared Entries slice in place on alpha")
+	}
+	if unsafe.SliceData(cow.Topics[1].Entries) != origBetaPtr {
+		t.Fatal("stampBoardInputs allocated a new Entries slice on untouched topic beta")
+	}
+
+	alpha := cow.Topics[0].Entries
+	firstFresh := alpha[len(alpha)-2]
+	secondFresh := alpha[len(alpha)-1]
+	if firstFresh.Seq != cow.Seq || secondFresh.Seq != cow.Seq {
+		t.Fatalf("fresh Seq mismatch: first=%d second=%d want=%d", firstFresh.Seq, secondFresh.Seq, cow.Seq)
+	}
+	if len(stampList(t, firstFresh)) != 1 || stampList(t, firstFresh)[0].Excerpt != "owner choice" {
+		t.Fatalf("first fresh entry lost Inputs stamp after second fresh entry: %+v", firstFresh)
+	}
+	if secondFresh.AnswerSentAt != 5000 {
+		t.Fatalf("second fresh entry AnswerSentAt = %d, want 5000", secondFresh.AnswerSentAt)
+	}
+
+	origAlpha := snap.Topics[0].Entries
+	if origAlpha[len(origAlpha)-2].Seq != 0 || origAlpha[len(origAlpha)-2].Inputs != nil || origAlpha[len(origAlpha)-1].AnswerSentAt != 0 {
+		t.Fatalf("source snapshot was mutated through CoW sharing: %+v", origAlpha[len(origAlpha)-2:])
+	}
+
+	// Also verify end-to-end whiteboard.update stamps multiple fresh entries in one topic while keeping beta untouched.
+	f.update(t, `<wb:patch id="1" status="open"/>`)
+	if _, _, err := wsinbox.Send(dir, wsinbox.Entry{
+		Parts: []string{"owner choice b"},
+		Chips: []wsinbox.Chip{{ID: "1", Answer: "b", SentAt: 7000}},
+	}, time.UnixMilli(7000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wsinbox.Drain(dir); err != nil {
+		t.Fatal(err)
+	}
+	f.update(t, `<wb:topic name="alpha"><wb:log>e2e-fresh</wb:log></wb:topic><wb:answer id="1" value="b">owner chose B</wb:answer>`)
+	recAfter, err := f.s.sessions.readWhiteboard(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2eAlpha := recAfter.Whiteboard.Topics[0].Entries
+	e2eFirst := e2eAlpha[len(e2eAlpha)-2]
+	e2eSecond := e2eAlpha[len(e2eAlpha)-1]
+	e2eInputs := stampList(t, e2eFirst)
+	if e2eFirst.Seq == 0 || e2eFirst.Seq != e2eSecond.Seq || len(e2eInputs) != 2 ||
+		e2eInputs[0].Excerpt != "owner choice" || e2eInputs[1].Excerpt != "owner choice b" ||
+		e2eSecond.AnswerSentAt != 7000 {
+		t.Fatalf("e2e multi-entry stamps mismatch: %+v %+v", e2eFirst, e2eSecond)
 	}
 }

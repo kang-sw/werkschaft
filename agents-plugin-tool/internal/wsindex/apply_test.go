@@ -2,6 +2,7 @@ package wsindex
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -396,5 +397,23 @@ func TestOverrideMoveAuditCarriesEntryID(t *testing.T) {
 	audit, _ := (&Applier{Now: t0}).Replay(idx, e)
 	if len(audit) != 1 || !strings.Contains(audit[0], "(pending entry 0123abcd)") {
 		t.Fatalf("audit = %v", audit)
+	}
+}
+
+func TestRefusalErrorNil(t *testing.T) {
+	var nilError *RefusalError
+	// Call directly: fmt recovers nil-receiver panics and hides the fault.
+	if got := nilError.Error(); got != "<nil>" {
+		t.Fatalf("nil Error() = %q", got)
+	}
+	for _, message := range []string{"", "operation unavailable"} {
+		if got := (&RefusalError{Message: message}).Error(); got != message {
+			t.Fatalf("Error() = %q, want %q", got, message)
+		}
+	}
+	for _, got := range []string{fmt.Sprint(Outcome{}), fmt.Sprintf("%+v", Outcome{})} {
+		if !strings.Contains(got, "<nil>") || strings.Contains(got, "PANIC") {
+			t.Fatalf("zero-value parent formatting = %q", got)
+		}
 	}
 }

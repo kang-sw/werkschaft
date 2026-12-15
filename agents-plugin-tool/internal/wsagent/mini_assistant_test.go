@@ -97,6 +97,8 @@ func TestMiniSystemPromptWsViewPreference(t *testing.T) {
 		"<v:callout>",
 		"<v:compare>",
 		"<v:mermaid>",
+		"<v:chart>",
+		"data.values",
 		"<v:deep>",
 		"Ctrl+Space",
 		"brief 1–2 line answers plain text",
@@ -307,7 +309,7 @@ func TestMiniHarnessPrecedenceSwitchHistoryAndStop(t *testing.T) {
 	p = f.send(t, a, "cancel me", f.claude)
 	wstestutil.Wait(t, "mini active", func() (bool, string) {
 		st, err := f.manager.State(ctx, a)
-		return err == nil && st.Active, fmt.Sprintf("%+v %v", st, err)
+		return err == nil && st.Active, fmt.Sprintf("active=%t err=%v", st.Active, err)
 	})
 	if err := f.manager.Stop(ctx, a); err != nil {
 		t.Fatal(err)
@@ -612,5 +614,23 @@ func TestMiniPreservesOwnerCwdAtCanonicalKeyRoot(t *testing.T) {
 	rec := miniRecord(t, f.r, mini.MiniReplyID)
 	if rec.Root != f.h.root || rec.Cwd != cwd || rec.workDir() != cwd {
 		t.Fatalf("lost owning lead context: %+v", rec)
+	}
+}
+
+func TestMiniUnavailableNilError(t *testing.T) {
+	var nilError *MiniUnavailableError
+	// Call directly: fmt recovers nil-receiver panics and hides the fault.
+	if got := nilError.Error(); got != "<nil>" {
+		t.Fatalf("nil Error() = %q", got)
+	}
+	for _, message := range []string{"", "operation unavailable"} {
+		if got := (&MiniUnavailableError{Message: message}).Error(); got != message {
+			t.Fatalf("Error() = %q, want %q", got, message)
+		}
+	}
+	for _, got := range []string{fmt.Sprint(MiniState{}), fmt.Sprintf("%+v", MiniState{})} {
+		if !strings.Contains(got, "<nil>") || strings.Contains(got, "PANIC") {
+			t.Fatalf("zero-value parent formatting = %q", got)
+		}
 	}
 }

@@ -756,7 +756,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Light: exec.shell/run. cmd=Bash/any OS XOR exe+args. profile=config key exec.lock_profiles (ws/config.get). sync_*,fetch_*,hold: profile; fetch_dest: fetch_paths. hold=remote slot, local run; no sync_*,fetch_*,job_breakaway. Paths root-relative. eta=Go duration. timeout_sec 0..604800 (0 off). max_bytes 4096 (max 65536). exclusive=all slots (benchmarks/OOM only); priority=user first; job_breakaway=Windows.",
+    "description": "Light:exec.shell/run. cmd=Bash(any OS) XOR exe+args. profile=exec.lock_profiles(ws/config.get); req:sync_*,fetch_*,hold(remote slot,local run;no sync/fetch/job_breakaway). fetch_dest:fetch_paths. Root-rel paths. eta=Go dur. timeout_sec:0..604800(0 off); max_bytes:4096(max 65536). exclusive=all slots(bench/OOM); priority=user first; job_breakaway=Win.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -823,6 +823,10 @@
             "string",
             "null"
           ]
+        },
+        "reason": {
+          "description": "Why this lock is needed; always pass.",
+          "type": "string"
         },
         "session_key": {
           "description": "Your ws session key.",
@@ -1014,20 +1018,22 @@
     "name": "fs.read"
   },
   {
-    "description": "Search text (RE2), skipping binaries and .git directories. Legacy: path:line:text, max 100 matches/4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25 seconds. With respect_gitignore, uses scoped .gitignore and repository info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed.",
+    "description": "Search text (RE2), skipping binaries and .git dirs. Legacy: path:line:text, max 100 matches/4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed.",
     "inputSchema": {
       "properties": {
         "after": {
-          "description": "Content lines; clamped 0..20.",
           "type": "integer"
         },
         "before": {
-          "description": "Content lines; clamped 0..20.",
           "type": "integer"
         },
         "case_insensitive": {
           "description": "Default false.",
           "type": "boolean"
+        },
+        "context_lines": {
+          "description": "Lines per side, clamped 0..20; before/after override their side.",
+          "type": "integer"
         },
         "format": {
           "description": "Default text (4 KiB). JSON: { root: string, mode: \"content\" | \"files\" | \"count\", matches?: { path: string, line: number, text: string, before?: { line: number, text: string }[], after?: { line: number, text: string }[] }[], files?: { path: string, count?: number }[], truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. root=session root; paths relative beneath it, absolute otherwise. next_offset only when more records exist; scan caps may truncate without continuation. scan_* only on scan stops; frontier is slash-relative to search path; counters include ignore reads. Line text cut at 4096 bytes on UTF-8 boundary, noted. Direct MCP: JSON text; ws/do: object.",
@@ -2028,11 +2034,23 @@
     "name": "git.followups"
   },
   {
-    "description": "Search commit rationale and ticket decisions by text, paths, site or pickaxe; quotes group by ticket thread.",
+    "description": "Search rationale and ticket decisions.",
     "inputSchema": {
       "properties": {
+        "before": {
+          "description": "YYYY-MM-DD or a next_before cursor; older records only.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "full: all records, paths, provenance.",
+          "enum": [
+            "compact",
+            "full"
+          ],
+          "type": "string"
+        },
         "exclude_stem": {
-          "description": "Exclude this stem's records and commits naming only it.",
+          "description": "Exclude stem.",
           "type": "string"
         },
         "format": {
@@ -2047,7 +2065,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Default 30, max 100.",
+          "description": "Default 12, max 100.",
           "type": "integer"
         },
         "occurrence": {
@@ -2070,11 +2088,11 @@
           "type": "array"
         },
         "pickaxe": {
-          "description": "git log -S string; excludes paths and site.",
+          "description": "git log -S string.",
           "type": "string"
         },
         "query": {
-          "description": "BM25 query; combines with addressing.",
+          "description": "BM25 query.",
           "type": "string"
         },
         "session_key": {
@@ -2086,7 +2104,7 @@
           "type": "string"
         },
         "site": {
-          "description": "git log -L: path:/regex/,+N (default +10) or path#Lstart-Lend; excludes paths and pickaxe.",
+          "description": "path:/regex/,+N or path#Lstart-Lend.",
           "type": "string"
         },
         "stems": {
@@ -6274,7 +6292,7 @@
     "name": "agent.tiers"
   },
   {
-    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.",
+    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to hold and deliver the group's mail together (use timeout_sec for interactive children); mode \"turn_done\" is a deprecated alias for \"any_mail\".",
     "inputSchema": {
       "properties": {
         "agents": {
@@ -6290,7 +6308,7 @@
           "type": "boolean"
         },
         "mode": {
-          "description": "Wait for each turn and its notice (default), or for one mail or notice per member.",
+          "description": "Wait for one mail or exit notice per member; \"turn_done\" (default) is a deprecated alias for \"any_mail\".",
           "enum": [
             "turn_done",
             "any_mail"

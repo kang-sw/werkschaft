@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -240,7 +239,7 @@ func TestLockRemoteControllerRetainedTerminalBeforeWriteError(t *testing.T) {
 	opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=retained-accepted")
 	events := make(chan wsdashboard.LockWakeBody, 128)
 	released := make(chan struct{})
-	writerLimit, cancelWriter := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	writerLimit, cancelWriter := wstestutil.WaitContext(t)
 	defer cancelWriter()
 	deps := lockRemoteControllerDeps{Wakes: func(o lockControllerOptions) *lockWakes {
 		return newLockWakesSender(o, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {

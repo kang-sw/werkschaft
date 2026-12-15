@@ -121,7 +121,8 @@ test("preprocessing retains the complete node, scene, beat and Mermaid attribute
     '    <v:beat />',
     '  </v:mermaid><v:badge/><v:term label="x">definition</v:term></ws:view>'
   ].join("\n"));
-  assert.deepEqual(Object.keys(prep).sort(), ["html", "mmdBlocks", "termBodies"]);
+  assert.deepEqual(Object.keys(prep).sort(), ["chartBlocks", "html", "mmdBlocks", "termBodies"]);
+  assert.deepEqual(prep.chartBlocks, []);
   const block = prep.mmdBlocks[0]!;
   assert.deepEqual(block.attrs, { title: "A & B", height: "480" });
   assert.equal(block.source, "graph TD\n  A-->B");
@@ -137,6 +138,76 @@ test("preprocessing retains the complete node, scene, beat and Mermaid attribute
   assert.deepEqual(prep.termBodies, ["definition"]);
   assert.match(prep.html, /data-wsv-mmd-idx="0"/);
   assert.match(prep.html, /<v:badge><\/v:badge>/);
+});
+
+test("chart bodies are lifted verbatim before Mermaid, term and HTML passes", () => {
+  const json = '{"title":"a <v:node for=\\"x\\"> \'q\' </v:mermaid> </v:term>","data":{"values":[{"k":"</v:","v":"<b>*$x$*</b>"}]},"mark":"bar"}';
+  const prep = f.preprocessDsl('<ws:view><p>pre</p><v:chart title="T > 1" height="360" data-wsv-chart-idx="9">\n' + json + '\n</v:chart><v:mermaid>flowchart LR; A-->B</v:mermaid><v:term label="t">def</v:term></ws:view>');
+  assert.equal(prep.chartBlocks.length, 1);
+  assert.deepEqual(prep.chartBlocks[0]!.attrs, { title: "T > 1", height: "360" });
+  assert.equal(prep.chartBlocks[0]!.source, "\n" + json + "\n");
+  assert.match(prep.html, /<v:chart title="T > 1" height="360" data-wsv-chart-idx="0"><\/v:chart><v:mermaid data-wsv-mmd-idx="0">/);
+  assert.doesNotMatch(prep.html, /data-wsv-chart-idx="9"|<v:node|<\/v:"/);
+  assert.equal(prep.mmdBlocks.length, 1);
+  assert.deepEqual(prep.termBodies, ["def"]);
+});
+
+test("chart extraction handles self-closing, multiple and unclosed charts linearly", () => {
+  const blocks: Array<{ attrs: Record<string, string>; source: string }> = [];
+  const out = f.extractChartBodies('<v:chart title="a"/> mid <v:chart>{"mark":"line"}</v:chart > tail <v:charts>x</v:charts>', blocks);
+  assert.equal(out, '<v:chart title="a" data-wsv-chart-idx="0"></v:chart> mid <v:chart data-wsv-chart-idx="1"></v:chart> tail <v:charts>x</v:charts>');
+  assert.deepEqual(blocks, [{ attrs: { title: "a" }, source: "" }, { attrs: {}, source: '{"mark":"line"}' }]);
+
+  const unclosed: typeof blocks = [];
+  assert.equal(f.extractChartBodies('<p>x</p><v:chart data-wsv-chart-idx="3" title="open">{"mark":"bar"} tail <v:chart/>', unclosed),
+    '<p>x</p><v:chart title="open">{"mark":"bar"} tail <v:chart/>');
+  assert.deepEqual(unclosed, []);
+  assert.equal(f.extractChartBodies("<p>no charts</p>", unclosed), "<p>no charts</p>");
+});
+
+test("chart extraction mirrors Go literal, comment and Mermaid-source contexts", () => {
+  type Blocks = Array<{ attrs: Record<string, string>; source: string }>;
+  const none: Blocks = [];
+  // code/pre/script/style/textarea and raw Mermaid source keep <v:chart> literal (Go stackHasLiteral/stackDiagramSource).
+  for (const literal of [
+    '<pre><v:chart>{"mark":"bar"}</v:chart></pre>',
+    '<p><code class="x">a <v:chart title="t">{"mark":"bar"}</v:chart></code></p>',
+    '<pre><b><v:chart/></b></pre>',
+    '<TEXTAREA><v:chart>{}</v:chart></TEXTAREA>',
+    '<v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid>',
+    '<!-- <v:chart>{"mark":"bar"}</v:chart> -->'
+  ]) {
+    assert.equal(f.extractChartBodies(literal, none), literal, literal);
+  }
+  assert.deepEqual(none, []);
+  // Literal charts keep their bytes but never a forged index.
+  assert.equal(f.extractChartBodies('<pre><v:chart data-wsv-chart-idx="0" title="t">{}</v:chart></pre>', none),
+    '<pre><v:chart title="t">{}</v:chart></pre>');
+  assert.deepEqual(none, []);
+  const mmd = f.preprocessDsl('<v:mermaid>flowchart LR; A-->B %% <v:chart>{"mark":"bar"}</v:chart></v:mermaid>');
+  assert.deepEqual(mmd.chartBlocks, []);
+  assert.doesNotMatch(mmd.html, /data-wsv-chart-idx/);
+
+  // Closed literal contexts re-enable extraction; v:node bodies inside Mermaid are HTML, not source;
+  // an end tag pops through unclosed literal children as in the Go stack.
+  const blocks: Blocks = [];
+  const out = f.extractChartBodies(
+    '<pre>x</pre><v:chart>{"a":1}</v:chart><v:mermaid>flowchart LR; A<v:node for="A"><v:chart>{"b":2}</v:chart></v:node></v:mermaid>' +
+    '<div><pre></div><v:chart>{"c":3}</v:chart><p>a<b it\'s fine</p><V:CHART>{"d":4}</V:CHART >', blocks);
+  assert.equal(out,
+    '<pre>x</pre><v:chart data-wsv-chart-idx="0"></v:chart><v:mermaid>flowchart LR; A<v:node for="A"><v:chart data-wsv-chart-idx="1"></v:chart></v:node></v:mermaid>' +
+    '<div><pre></div><v:chart data-wsv-chart-idx="2"></v:chart><p>a<b it\'s fine</p><v:chart data-wsv-chart-idx="3"></v:chart>');
+  assert.deepEqual(blocks.map(b => b.source), ['{"a":1}', '{"b":2}', '{"c":3}', '{"d":4}']);
+});
+
+test("chart bodies close only on </v:chart> without attributes or a slash", () => {
+  const blocks: Array<{ attrs: Record<string, string>; source: string }> = [];
+  const json = '{"title":"</v:chart foo> and </v:chart/> and </v:chartx>","mark":"bar"}';
+  assert.equal(f.extractChartBodies('<v:chart>' + json + '</v:chart\n>after', blocks), '<v:chart data-wsv-chart-idx="0"></v:chart>after');
+  assert.deepEqual(blocks, [{ attrs: {}, source: json }]);
+  const unclosed: typeof blocks = [];
+  assert.equal(f.extractChartBodies('<v:chart>{}</v:chart foo>', unclosed), '<v:chart>{}</v:chart foo>');
+  assert.deepEqual(unclosed, []);
 });
 
 test("term extraction strips forged indices for self-closing and unclosed tags", () => {

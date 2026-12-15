@@ -31,6 +31,7 @@ func TestRationaleQueryListedAndSessionKeyed(t *testing.T) {
 	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	ordinaryToolInventory(t, server)
 	listResp := callToolsList(t, server)
 	if !toolNameListed(t, listResp, "rationale.query") {
@@ -60,6 +61,7 @@ func TestRationaleQueryDispatchMapsArguments(t *testing.T) {
 		"seed\n\n## AI Context\n- wired the widget for 260701-feat-widget\n")
 
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatalf("mint key: %v", err)
@@ -130,6 +132,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 			map[string]string{"dup.go": "// foo one\n// foo two\n"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -172,6 +175,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 			map[string]string{"other.go": "package other\n"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -204,6 +208,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-10", "new\n\n## AI Context\n- new decision recorded\n", map[string]string{"c.txt": "3"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -239,6 +244,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-02", "other\n\n## AI Context\n- unrelated work for 260702-feat-beta\n", map[string]string{"b.txt": "2"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -265,6 +271,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- recorded a commit decision\n", map[string]string{"a.txt": "1"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -294,6 +301,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-05", "mid\n\n## AI Context\n- beta term appears once for 260702-feat-beta\n", map[string]string{"b.txt": "2"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -326,6 +334,7 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		commitDated(t, root, "2026-01-03", "last\n\n## AI Context\n- decision C\n", map[string]string{"c.txt": "3"})
 
 		server := NewServer(root, "test")
+		t.Cleanup(server.Close)
 		key, err := server.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatalf("mint key: %v", err)
@@ -350,17 +359,18 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/todo/260701-feat-budget-%02d.md", i), "---\ntitle: Budget\n---\n# Budget\n\n## Decisions\n- "+strings.Repeat("界\" budget ", 3000)+"\n")
 	}
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, format := range []string{"text", "json"} {
 		text := toolText(t, callToolOnce(t, server, 2, "rationale.query", map[string]any{"session_key": key, "format": format, "limit": 200}))
-		if len(text) > 32768 || !utf8.ValidString(text) {
+		if len(text) > 4096 || !utf8.ValidString(text) {
 			t.Fatalf("%s budget: %d", format, len(text))
 		}
 		if format == "json" {
-			if !json.Valid([]byte(text)) || !strings.Contains(text, `"truncated":true`) || !strings.Contains(text, "record entries omitted") {
+			if !json.Valid([]byte(text)) || !strings.Contains(text, `"truncated":true`) || !strings.Contains(text, "records omitted by byte budget") {
 				t.Fatalf("JSON shape: %s", text)
 			}
 			var got struct {
@@ -381,7 +391,7 @@ func TestRationaleQueryByteBudget(t *testing.T) {
 				t.Fatal("JSON budget retained no rationale records; want at least one record beyond the footer")
 			}
 		} else {
-			if !strings.Contains(text, "record entries omitted") || !strings.HasSuffix(text, "duplicates)\n") {
+			if !strings.Contains(text, "records omitted by byte budget") || !strings.Contains(text, "next_before:") {
 				t.Fatalf("text footer: %s", text)
 			}
 			if !strings.Contains(text, "thread: 260701-feat-budget-") {
@@ -406,6 +416,7 @@ func TestRationaleQueryStrictArraysAndBraces(t *testing.T) {
 	commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- included decision\n", map[string]string{"rail.js": "rail", "stream.js": "stream"})
 	commitDated(t, root, "2026-01-02", "other\n\n## AI Context\n- excluded decision\n", map[string]string{"other.js": "other"})
 	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -597,5 +608,103 @@ func TestRationaleQueryFastRepoThroughDoAndDirect(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "wired real gitbatch streaming widget") {
 		t.Fatalf("ws/do rationale.query missing record: %s", raw)
+	}
+}
+
+func TestRationaleQueryBeforeAndDetail(t *testing.T) {
+	s, key := doTestServer(t)
+	commitDated(t, s.root, "2026-01-01", "old\n\n## AI Context\n- older decision\n", map[string]string{"seed": "old"})
+	commitDated(t, s.root, "2026-01-02", "new\n\n## AI Context\n- newer decision\n", map[string]string{"seed": "new"})
+	resp := callToolOnce(t, s, 2, "rationale.query", map[string]any{"session_key": key, "before": "2026-01-02", "detail": "full"})
+	text := toolText(t, resp)
+	if toolIsError(t, resp) || !strings.Contains(text, "older decision") || strings.Contains(text, "newer decision") {
+		t.Fatal(text)
+	}
+	invalid := s.handleRationaleQuery(context.Background(), json.RawMessage("1"), map[string]any{"session_key": key, "detail": "invalid"}, nil)
+	if !responseIsError(invalid) || !strings.Contains(doResponseText(invalid), "detail must be") {
+		t.Fatalf("invalid detail: %+v", invalid)
+	}
+}
+
+func TestRationaleQueryRejectsWrongStringTypes(t *testing.T) {
+	s := NewServer(t.TempDir(), "test")
+	t.Cleanup(s.Close)
+	for _, name := range []string{"before", "detail"} {
+		for _, value := range []any{true, float64(42), []any{}, map[string]any{}, nil} {
+			t.Run(name+"/"+jsonValueTypeName(value), func(t *testing.T) {
+				resp := s.handleRationaleQuery(context.Background(), json.RawMessage("1"), map[string]any{name: value}, nil)
+				raw, err := json.Marshal(resp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text := toolText(t, string(raw))
+				if !strings.Contains(text, name+" must be a string") || !strings.Contains(text, "got "+jsonValueTypeName(value)) {
+					t.Fatalf("wrong-type rejection: %s", text)
+				}
+			})
+		}
+	}
+}
+
+func TestRationaleQueryRawArrayPresence(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	commitDated(t, root, "2026-07-02", "seed\n\n## AI Context\n- stemless rationale\n", map[string]string{"source.go": "package source\n"})
+	mustWrite(t, root, "ai-docs/tickets/todo/260701-feat-pathless.md", "---\ntitle: Pathless\n---\n# Pathless\n\n## Decisions\n- pathless rationale\n")
+	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"full", "compact"} {
+		for _, transport := range []string{"direct", "do"} {
+			t.Run(mode+"/"+transport, func(t *testing.T) {
+				var raw string
+				if transport == "direct" {
+					raw = toolText(t, callToolOnce(t, s, 2, "rationale.query", map[string]any{"session_key": key, "detail": mode, "format": "json"}))
+				} else {
+					value := doValue(t, runDo(t, s, key, fmt.Sprintf("return JSON.stringify(ws.rationale.query({detail:%q}));", mode)))
+					var ok bool
+					raw, ok = value.(string)
+					if !ok {
+						t.Fatalf("JSON string: %v", value)
+					}
+				}
+				var result struct {
+					Threads []struct{ Records []map[string]json.RawMessage }
+				}
+				if err := json.Unmarshal([]byte(raw), &result); err != nil {
+					t.Fatal(err)
+				}
+				seen := map[string]bool{}
+				for _, thread := range result.Threads {
+					for _, record := range thread.Records {
+						var kind string
+						if err := json.Unmarshal(record["kind"], &kind); err != nil {
+							t.Fatal(err)
+						}
+						seen[kind] = true
+						for _, field := range []string{"paths", "stems"} {
+							value, present := record[field]
+							if mode == "compact" && present {
+								t.Fatalf("compact %s present: %s", field, raw)
+							}
+							if mode == "full" && !present {
+								t.Fatalf("full %s absent: %s", field, raw)
+							}
+							if mode == "full" && ((kind == "commit" && field == "stems") || (kind == "ticket" && field == "paths")) && string(value) != "[]" {
+								t.Fatalf("%s %s=%s, want []", kind, field, value)
+							}
+						}
+					}
+				}
+				if !seen["commit"] || !seen["ticket"] {
+					t.Fatalf("missing fixtures: %s", raw)
+				}
+			})
+		}
 	}
 }

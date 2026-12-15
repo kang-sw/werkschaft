@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -34,12 +35,13 @@ func nudgeCacheFixture(t *testing.T) (*WhiteboardNudges, nudgeTarget, string) {
 }
 
 func TestWhiteboardNudgeCacheMetadataAndAuthority(t *testing.T) {
-	t.Parallel()
-
 	n, target, path := nudgeCacheFixture(t)
-	var reads, stats int
+	t.Cleanup(n.Close)
+	ageNudgeKeyDir(t, n, target.key)
+	ageNudgeRoots(t, n)
+
+	var reads int
 	n.read = func(p string, value func() any) ([]byte, any, error) { reads++; return readRecordFile(p, value) }
-	n.stat = func(p string) (os.FileInfo, error) { stats++; return os.Stat(p) }
 	want := map[nudgeTarget]time.Time{target: {}}
 	check := func(label string, expected map[nudgeTarget]time.Time) {
 		t.Helper()
@@ -47,15 +49,22 @@ func TestWhiteboardNudgeCacheMetadataAndAuthority(t *testing.T) {
 			t.Fatalf("%s: got %v, want %v", label, got, expected)
 		}
 	}
+
 	check("cold", want)
-	if reads != 1 || len(n.identities) != 1 {
-		t.Fatalf("cold: reads=%d cache=%d", reads, len(n.identities))
+	if reads != 1 || len(n.known) != 1 {
+		t.Fatalf("cold: reads=%d known=%d", reads, len(n.known))
 	}
+
+	before := wsstate.FileIOCounters()
 	check("warm", want)
-	if reads != 1 || stats < 2 {
-		t.Fatalf("warm: reads=%d metadata-stats=%d", reads, stats)
+	after := wsstate.FileIOCounters()
+	if reads != 1 || after["file_io_stat"]-before["file_io_stat"] != 2 || after["file_io_read_dir"]-before["file_io_read_dir"] != 0 || after["file_io_read_file"]-before["file_io_read_file"] != 0 {
+		t.Fatalf("warm: reads=%d stat=%d read_dir=%d read_file=%d", reads, after["file_io_stat"]-before["file_io_stat"], after["file_io_read_dir"]-before["file_io_read_dir"], after["file_io_read_file"]-before["file_io_read_file"])
 	}
-	// Change the same file without changing its length. Directory mtime is not a stamp.
+
+	// Same-size in-place edit leaves sessions/ root stamp unchanged: discovery
+	// ignores it without re-reading, while standalone poke and final authority
+	// read key.json afresh and reject it at once.
 	original, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -71,29 +80,49 @@ func TestWhiteboardNudgeCacheMetadataAndAuthority(t *testing.T) {
 	if err := os.WriteFile(path, changed, 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Both stamps are quiet but distinct: the mtime check (not the recent
-	// metadata guard) must detect this same-inode, same-size edit.
 	if err := os.Chtimes(path, oldInfo.ModTime().Add(time.Second), oldInfo.ModTime().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	beforeReads := reads
-	check("stable same-size in-place change", nilMap())
-	if reads != beforeReads+1 || n.identities[target.key].key.Scope != "xxxx" {
-		t.Fatal("same-size write retained stale identity")
+	before = wsstate.FileIOCounters()
+	check("warm ignores in-place edit", want)
+	after = wsstate.FileIOCounters()
+	if reads != beforeReads || after["file_io_read_dir"]-before["file_io_read_dir"] != 0 || after["file_io_read_file"]-before["file_io_read_file"] != 0 {
+		t.Fatalf("warm in-place edit triggered reads=%d read_dir=%d read_file=%d", reads-beforeReads, after["file_io_read_dir"]-before["file_io_read_dir"], after["file_io_read_file"]-before["file_io_read_file"])
 	}
-	// Restore lead with an old timestamp, then replace by rename with the same size
-	// and mtime. File identity, not just size/mtime, must invalidate the hit.
+	if n.discoverTarget(target) {
+		t.Fatal("standalone poke accepted in-place edited non-lead")
+	}
+	if reads != beforeReads {
+		t.Fatalf("standalone poke invoked bulk lineage n.read: %d -> %d", beforeReads, reads)
+	}
+	if _, ok := n.identity(target); ok {
+		t.Fatal("final authority accepted in-place edited non-lead")
+	}
+
+	// Restore lead and replace by equal-size, equal-mtime rename inside
+	// sessions/<key>/. Because sessions/ root stamp is unchanged, warm
+	// discovery on a fresh instance reading the restored file skips per-key
+	// reads, while standalone poke and final authority catch the replacement.
 	nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
-	check("recent restoration", want)
-	if len(n.identities) != 0 {
-		t.Fatal("recent metadata cached")
-	}
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
+	ageNudgeKeyDir(t, n, target.key)
+	ageNudgeRoots(t, n)
+
+	n2 := NewWhiteboardNudges(n.dir, nil, io.Discard)
+	t.Cleanup(n2.Close)
+	var reads2 int
+	n2.read = func(p string, value func() any) ([]byte, any, error) { reads2++; return readRecordFile(p, value) }
+	// Discard stale lineage DB from the first instance so n2 reads the restored key.json.
+	if err := discardLineageDB(lineageDBPath(n2.dirs()), nil); err != nil {
 		t.Fatal(err)
 	}
-	check("restored", want)
-	before, _ := os.Stat(path)
+	if got := n2.discover(); !reflect.DeepEqual(got, want) || reads2 != 1 {
+		t.Fatalf("restored cold: got=%v reads=%d", got, reads2)
+	}
+	beforeStat, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -102,30 +131,33 @@ func TestWhiteboardNudgeCacheMetadataAndAuthority(t *testing.T) {
 	if err := os.WriteFile(tmp, []byte(strings.Replace(string(data), `"lead"`, `"xxxx"`, 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(tmp, before.ModTime(), before.ModTime()); err != nil {
+	if err := os.Chtimes(tmp, beforeStat.ModTime(), beforeStat.ModTime()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
-	beforeReads = reads
-	check("equal-size replacement", nilMap())
-	if reads != beforeReads+1 || n.identities[target.key].key.Scope != "xxxx" {
-		t.Fatal("replacement retained old authority or skipped content reread")
+	if got := n2.discover(); !reflect.DeepEqual(got, want) || reads2 != 1 {
+		t.Fatalf("warm rename inside key dir: got=%v reads=%d", got, reads2)
 	}
-	// Even a cached hit may never validate an enqueue; the delivery identity
-	// reader is independent of the injected discovery reader.
-	if _, ok := n.identity(target); ok {
-		t.Fatal("delivery accepted replaced non-lead")
+	if n2.discoverTarget(target) {
+		t.Fatal("standalone poke accepted equal-size rename replacement")
+	}
+	if reads2 != 1 {
+		t.Fatalf("standalone poke invoked bulk lineage n.read: reads=%d", reads2)
+	}
+	if _, ok := n2.identity(target); ok {
+		t.Fatal("final authority accepted equal-size rename replacement")
 	}
 }
 
 func nilMap() map[nudgeTarget]time.Time { return map[nudgeTarget]time.Time{} }
 
 func TestWhiteboardNudgeCacheFallbackErrorsAndRaces(t *testing.T) {
-	t.Parallel()
-
 	n, target, path := nudgeCacheFixture(t)
+	t.Cleanup(n.Close)
+	ageNudgeRoots(t, n)
+
 	want := map[nudgeTarget]time.Time{target: {}}
 	check := func(label string, expected map[nudgeTarget]time.Time) {
 		t.Helper()
@@ -133,75 +165,99 @@ func TestWhiteboardNudgeCacheFallbackErrorsAndRaces(t *testing.T) {
 			t.Fatalf("%s: got %v, want %v", label, got, expected)
 		}
 	}
-	check("cold", want)
-	n.stat = func(p string) (os.FileInfo, error) {
-		if p == path {
-			return nil, errors.New("transient stat")
-		}
-		return os.Stat(p)
+
+	// Transient read failure marks the key pending; restoring n.read recovers
+	// without requiring a root stamp move or directory re-listing.
+	n.read = func(string, func() any) ([]byte, any, error) { return nil, nil, errors.New("transient read") }
+	check("transient read error", nilMap())
+	if len(n.known) != 0 {
+		t.Fatalf("transient error left known=%v", n.known)
 	}
-	check("stat error", nilMap())
-	n.stat = nil
-	check("stat recovery", want)
-	// Force a metadata miss; failed reads must not leave a valid cached entry.
-	if err := os.Chtimes(path, time.Now(), time.Now()); err != nil {
+	n.read = nil
+	before := wsstate.FileIOCounters()
+	check("transient read recovery", want)
+	after := wsstate.FileIOCounters()
+	if after["file_io_read_dir"]-before["file_io_read_dir"] != 0 {
+		t.Fatalf("pending retry re-listed directories: read_dir=%d", after["file_io_read_dir"]-before["file_io_read_dir"])
+	}
+
+	// Pending key directory (claim in progress, key.json absent yet) is picked
+	// up once key.json lands, without moving sessions/ root stamp.
+	pendingTarget := nudgeTarget{"pending-claim-lead", target.root}
+	if err := os.MkdirAll(n.dirs().keyDir(pendingTarget.key), 0700); err != nil {
 		t.Fatal(err)
 	}
-	n.read = func(string, func() any) ([]byte, any, error) { return nil, nil, errors.New("transient read") }
-	check("read error", nilMap())
-	n.read = nil
-	check("read recovery", want)
-	if len(n.identities) != 0 {
-		t.Fatal("recent identity cached")
+	// Backdate with a distinct age so root stamp moves cleanly and stays non-racy.
+	backdateMtime(t, n.dirs().sessions, 30*time.Minute)
+	check("pending empty key dir", want)
+	nudgeWriteJSON(t, n.dirs().partPath(pendingTarget.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
+	before = wsstate.FileIOCounters()
+	check("pending claim landed", map[nudgeTarget]time.Time{target: {}, pendingTarget: {}})
+	after = wsstate.FileIOCounters()
+	if after["file_io_read_dir"]-before["file_io_read_dir"] != 0 {
+		t.Fatalf("landed pending key triggered re-listing: read_dir=%d", after["file_io_read_dir"]-before["file_io_read_dir"])
 	}
-	// A replacement during read cannot be stamped with the old metadata.
-	nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root, Parent: "x"})
-	n.read = func(p string, value func() any) ([]byte, any, error) {
-		data, v, err := readRecordFile(p, value)
-		if err == nil {
-			nudgeWriteJSON(t, p, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
-			future := time.Now().Add(time.Hour)
-			if err := os.Chtimes(p, future, future); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return data, v, err
+	if err := os.RemoveAll(n.dirs().keyDir(pendingTarget.key)); err != nil {
+		t.Fatal(err)
 	}
-	check("during-read write", nilMap())
-	n.read = nil
-	check("after-race", want)
-	if err := os.Remove(path); err != nil {
+	check("pending claim removed", want)
+
+	// Corrupt split key.json is treated as pending/ineligible and recovers when repaired.
+	corruptTarget := nudgeTarget{"corrupt-nudge-lead", target.root}
+	corruptPath := n.dirs().partPath(corruptTarget.key, partKey)
+	if err := os.MkdirAll(filepath.Dir(corruptPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(corruptPath, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backdateMtime(t, n.dirs().sessions, 20*time.Minute)
+	check("corrupt split key", want)
+	if _, ok := n.known[corruptTarget.key]; ok {
+		t.Fatalf("corrupt split key entered known: %v", n.known)
+	}
+	nudgeWriteJSON(t, corruptPath, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
+	check("repaired corrupt split key", map[nudgeTarget]time.Time{target: {}, corruptTarget: {}})
+	if err := os.RemoveAll(n.dirs().keyDir(corruptTarget.key)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Layout transitions: split removal -> legacy fallback; unsupported split
+	// shadows legacy; split removal with legacy retained -> legacy restored.
+	if err := os.RemoveAll(n.dirs().keyDir(target.key)); err != nil {
 		t.Fatal(err)
 	}
 	legacy := n.dirs().legacyPath(target.key)
-	nudgeWriteJSON(t, legacy, sessionRecord{sessionKeyRecord: sessionKeyRecord{Scope: string(roleLead), Root: target.root}, Whiteboard: &wswhiteboard.State{}})
+	nudgeWriteJSON(t, legacy, sessionRecord{sessionKeyRecord: sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root}, Whiteboard: &wswhiteboard.State{}})
 	check("legacy fallback", want)
-	if len(n.identities) != 0 {
-		t.Fatal("recent legacy board cached")
-	}
-	if err := os.Chtimes(legacy, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	check("stable legacy", want)
-	if len(n.identities) != 1 {
-		t.Fatal("stable legacy not cached")
-	}
+
 	nudgeWriteJSON(t, path, sessionKeyRecord{SchemaVersion: 999, Scope: string(roleLead), Root: target.root})
 	check("unsupported split shadows legacy", nilMap())
-	if err := os.Remove(path); err != nil {
+
+	if err := os.RemoveAll(n.dirs().keyDir(target.key)); err != nil {
 		t.Fatal(err)
 	}
-	check("migration back to legacy", want)
-	if err := os.WriteFile(legacy, []byte("{"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	check("corrupt legacy", nilMap())
+	check("split removal with legacy retained", want)
+
 	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
-	check("deleted", nilMap())
-	if len(n.identities) != 0 {
-		t.Fatal("deleted key retained")
+	check("deleted legacy", nilMap())
+	if len(n.known) != 0 {
+		t.Fatalf("deleted key retained in known: %v", n.known)
+	}
+
+	// Corrupt legacy file stays ineligible and out of n.known.
+	corruptLegacy := n.dirs().legacyPath("corrupt-legacy-lead")
+	if err := os.MkdirAll(filepath.Dir(corruptLegacy), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(corruptLegacy, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("corrupt legacy", nilMap())
+	if len(n.known) != 0 {
+		t.Fatalf("corrupt legacy entered known: %v", n.known)
 	}
 }
 
@@ -219,43 +275,168 @@ func TestWhiteboardNudgeCacheCollisionIntroducedAndRemoved(t *testing.T) {
 			t.Fatalf("association count %d: %v", count, out)
 		}
 	}
+
+	synthReply := func(k string) string {
+		if strings.HasPrefix(k, "collide-") {
+			return "shared-reply"
+		}
+		return k
+	}
+	known := map[string]nudgeKeyIdentity{
+		"collide-a":        {Root: target.root, Scope: string(roleLead)},
+		"collide-delegate": {Root: target.root, Scope: string(roleDelegate)},
+		"collide-child":    {Root: target.root, Scope: string(roleLead), Parent: "collide-a"},
+	}
+	if !nudgeIdentityUnique("collide-a", known, synthReply) {
+		t.Fatal("non-lead or child key falsely collided with parentless lead")
+	}
+	if counts := nudgeAssociationCounts(known, synthReply); counts["shared-reply"] != 1 {
+		t.Fatalf("counts=%v, want shared-reply=1", counts)
+	}
+	known["collide-b"] = nudgeKeyIdentity{Root: target.root, Scope: string(roleLead)}
+	if nudgeIdentityUnique("collide-a", known, synthReply) {
+		t.Fatal("colliding parentless lead not detected")
+	}
+	if counts := nudgeAssociationCounts(known, synthReply); counts["shared-reply"] != 2 {
+		t.Fatalf("counts=%v, want shared-reply=2", counts)
+	}
+	delete(known, "collide-b")
+	if !nudgeIdentityUnique("collide-a", known, synthReply) {
+		t.Fatal("lead uniqueness not restored after removing colliding sibling")
+	}
 }
 
 func TestWhiteboardNudgeCacheScopeRootAndParentChanges(t *testing.T) {
 	t.Parallel()
 
 	n, target, path := nudgeCacheFixture(t)
+	t.Cleanup(n.Close)
+	ageNudgeRoots(t, n)
+
 	want := map[nudgeTarget]time.Time{target: {}}
-	if got := n.discover(); !reflect.DeepEqual(got, want) {
-		t.Fatal(got)
+	if got := n.discover(); !reflect.DeepEqual(got, want) || len(n.known) != 1 {
+		t.Fatalf("cold: got=%v known=%v", got, n.known)
 	}
-	for _, record := range []sessionKeyRecord{
+
+	// Non-eligible top-level/invalid identities are excluded from both discover() and n.known.
+	invalidKeys := map[string]sessionKeyRecord{
+		"invalid-delegate": {SchemaVersion: 2, Scope: string(roleDelegate), Root: target.root},
+		"invalid-parented": {SchemaVersion: 2, Scope: string(roleLead), Root: target.root, Parent: "other"},
+		"invalid-relroot":  {SchemaVersion: 2, Scope: string(roleLead), Root: "relative"},
+		"invalid-version":  {SchemaVersion: 999, Scope: string(roleLead), Root: target.root},
+	}
+	for key, rec := range invalidKeys {
+		nudgeWriteJSON(t, n.dirs().partPath(key, partKey), rec)
+	}
+	if got := n.discover(); !reflect.DeepEqual(got, want) || len(n.known) != 1 {
+		t.Fatalf("invalid identities leaked: got=%v known=%v", got, n.known)
+	}
+
+	// In-place Scope/Parent/Root mutations without a root stamp change are
+	// ignored by warm discovery, but caught by standalone poke and final authority.
+	ageNudgeRoots(t, n)
+	if got := n.discover(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("warm settle: got=%v", got)
+	}
+	for _, rec := range []sessionKeyRecord{
 		{SchemaVersion: 2, Scope: string(roleDelegate), Root: target.root},
 		{SchemaVersion: 2, Scope: string(roleLead), Root: target.root, Parent: "other"},
 		{SchemaVersion: 2, Scope: string(roleLead), Root: "relative"},
 	} {
-		nudgeWriteJSON(t, path, record)
-		got := n.discover()
-		if len(got) != 0 {
-			t.Fatalf("changed identity: %v", got)
+		nudgeWriteJSON(t, path, rec)
+		if got := n.discover(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("warm discovery re-read in-place mutation %+v: got=%v", rec, got)
+		}
+		if n.discoverTarget(target) {
+			t.Fatalf("standalone poke accepted mutated identity %+v", rec)
+		}
+		if _, ok := n.identity(target); ok {
+			t.Fatalf("final authority accepted mutated identity %+v", rec)
 		}
 	}
-	if err := os.Remove(path); err != nil {
+
+	if err := os.RemoveAll(n.dirs().keyDir(target.key)); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.discover(); len(got) != 0 || len(n.identities) != 0 {
-		t.Fatal("removed identity", got)
+	if got := n.discover(); len(got) != 0 || len(n.known) != 0 {
+		t.Fatalf("removed identity retained: got=%v known=%v", got, n.known)
+	}
+}
+
+func TestWhiteboardNudgeDiscoveryMissingRootsAndCacheRootNoDB(t *testing.T) {
+	// Absent cache root: neither cache dir, key roots, nor session-lineage.db created.
+	absentCache := NewWhiteboardNudges(filepath.Join(t.TempDir(), "absent-cache", "dashboard"), nil, io.Discard)
+	t.Cleanup(absentCache.Close)
+	if got := absentCache.discover(); len(got) != 0 || len(absentCache.known) != 0 {
+		t.Fatalf("absent cache discovery: got=%v known=%v", got, absentCache.known)
+	}
+	if _, err := os.Stat(absentCache.cache); !os.IsNotExist(err) {
+		t.Fatalf("discovery created absent cache root: %v", err)
+	}
+	if _, err := os.Stat(lineageDBPath(absentCache.dirs())); !os.IsNotExist(err) {
+		t.Fatalf("discovery created lineage DB under absent cache: %v", err)
+	}
+
+	// Present cache root with both sessions/ and keys/ absent: no directories or
+	// session-lineage.db created across repeated passes.
+	presentCache := filepath.Join(t.TempDir(), "present-cache")
+	if err := os.MkdirAll(filepath.Join(presentCache, "dashboard"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	n := NewWhiteboardNudges(filepath.Join(presentCache, "dashboard"), nil, io.Discard)
+	t.Cleanup(n.Close)
+	for pass := range 2 {
+		if got := n.discover(); len(got) != 0 || len(n.known) != 0 {
+			t.Fatalf("pass %d both-roots-absent: got=%v known=%v", pass, got, n.known)
+		}
+	}
+	for _, p := range []string{n.dirs().sessions, n.dirs().legacy, lineageDBPath(n.dirs())} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("discovery created %s when both roots absent: %v", p, err)
+		}
+	}
+
+	// Legacy-only with missing sessions/: discovers eligible legacy leads without
+	// creating sessions/, and warm passes run with 2 root stats and 0 listings/reads.
+	root := t.TempDir()
+	lead := nudgeTarget{"legacy-only-lead", root}
+	nudgeWriteJSON(t, n.dirs().legacyPath(lead.key), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: root})
+	nudgeWriteJSON(t, n.dirs().legacyPath("legacy-only-delegate"), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleDelegate), Root: root})
+	ageNudgeRoots(t, n)
+
+	want := map[nudgeTarget]time.Time{lead: {}}
+	if got := n.discover(); !reflect.DeepEqual(got, want) || len(n.known) != 1 {
+		t.Fatalf("legacy-only cold: got=%v known=%v", got, n.known)
+	}
+	if _, err := os.Stat(n.dirs().sessions); !os.IsNotExist(err) {
+		t.Fatalf("legacy-only discovery created sessions/: %v", err)
+	}
+	before := wsstate.FileIOCounters()
+	if got := n.discover(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("legacy-only warm: got=%v", got)
+	}
+	after := wsstate.FileIOCounters()
+	if after["file_io_stat"]-before["file_io_stat"] != 2 || after["file_io_read_dir"]-before["file_io_read_dir"] != 0 || after["file_io_read_file"]-before["file_io_read_file"] != 0 {
+		t.Fatalf("legacy-only warm I/O: stat=%d read_dir=%d read_file=%d", after["file_io_stat"]-before["file_io_stat"], after["file_io_read_dir"]-before["file_io_read_dir"], after["file_io_read_file"]-before["file_io_read_file"])
+	}
+
+	// Removing the legacy root clears n.known and returns empty.
+	if err := os.RemoveAll(n.dirs().legacy); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.discover(); len(got) != 0 || len(n.known) != 0 {
+		t.Fatalf("after removing legacy root: got=%v known=%v", got, n.known)
 	}
 }
 
 // Mirror the pre-cache discover loop in the benchmark, including listings,
-// board existence, and association suppression. Only the identity reads differ.
+// board existence, and association suppression.
 func oldNudgeDiscoveryForBenchmark(b *testing.B, n *WhiteboardNudges) map[nudgeTarget]time.Time {
 	b.Helper()
 	d := n.dirs()
 	keys := map[string]bool{}
 	for i, dir := range []string{d.sessions, d.legacy} {
-		entries, err := os.ReadDir(dir)
+		entries, err := wsstate.ReadDir(dir)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -276,17 +457,21 @@ func oldNudgeDiscoveryForBenchmark(b *testing.B, n *WhiteboardNudges) map[nudgeT
 			}
 		}
 	}
+	read := n.read
+	if read == nil {
+		read = readRecordFile
+	}
 	out := map[nudgeTarget]time.Time{}
 	associations := map[string]int{}
 	for key := range keys {
-		r, _, err := loadRecordWith(d, key, partKey, nil, n.read)
+		r, _, err := loadRecordWith(d, key, partKey, nil, read)
 		if err != nil || r.Scope != string(roleLead) || r.Parent != "" || !filepath.IsAbs(r.Root) {
 			continue
 		}
 		associations[wsmailbox.ReplyID(key)]++
 		target := nudgeTarget{key, r.Root}
 		for _, name := range []string{"meta.json", "pending.json", "committed.json"} {
-			if _, err := n.stat(filepath.Join(whiteboardFolder(target.root, target.key).Dir, name)); err == nil {
+			if _, err := wsstate.Stat(filepath.Join(whiteboardFolder(target.root, target.key).Dir, name)); err == nil {
 				out[target] = time.Time{}
 				break
 			}
@@ -296,11 +481,12 @@ func oldNudgeDiscoveryForBenchmark(b *testing.B, n *WhiteboardNudges) map[nudgeT
 	return out
 }
 
-// These are source-level content/stat counters, not physical disk-I/O or
-// process CPU measurements. Stats include identity and board metadata.
+// These are source-level wsstate operation counters, not physical disk-I/O or
+// process CPU measurements.
 func BenchmarkWhiteboardNudgeDiscovery3500(b *testing.B) {
 	cache, root := b.TempDir(), b.TempDir()
 	n := NewWhiteboardNudges(filepath.Join(cache, "dashboard"), nil, io.Discard)
+	b.Cleanup(n.Close)
 	d := n.dirs()
 	if err := os.MkdirAll(d.sessions, 0700); err != nil {
 		b.Fatal(err)
@@ -335,70 +521,74 @@ func BenchmarkWhiteboardNudgeDiscovery3500(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	var reads, stats int
-	n.read = func(p string, value func() any) ([]byte, any, error) {
-		data, v, err := readRecordFile(p, value)
-		if err == nil {
-			reads++
+	for _, dir := range []string{d.sessions, d.legacy} {
+		if err := os.Chtimes(dir, old, old); err != nil {
+			b.Fatal(err)
 		}
-		return data, v, err
 	}
-	n.stat = func(p string) (os.FileInfo, error) { stats++; return os.Stat(p) }
 	n.discover() // warm; exclude fixture population and first read
-	reads, stats = 0, 0
+	before := wsstate.FileIOCounters()
 	n.discover()
-	if reads > 350 {
-		b.Fatalf("warm content reads %d/3500 exceed 10%%", reads)
+	after := wsstate.FileIOCounters()
+	if reads := after["file_io_read_file"] - before["file_io_read_file"]; reads > 0 {
+		b.Fatalf("warm content reads %d/3500, want 0", reads)
 	}
 	b.Run("cached-warm", func(b *testing.B) {
 		b.ReportAllocs()
-		reads, stats = 0, 0
+		before := wsstate.FileIOCounters()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			n.discover()
 		}
 		b.StopTimer()
-		b.ReportMetric(float64(reads)/float64(b.N), "content-reads/op")
-		b.ReportMetric(float64(stats)/float64(b.N), "metadata-stats/op")
+		after := wsstate.FileIOCounters()
+		b.ReportMetric(float64(after["file_io_read_file"]-before["file_io_read_file"])/float64(b.N), "content-reads/op")
+		b.ReportMetric(float64(after["file_io_stat"]-before["file_io_stat"])/float64(b.N), "metadata-stats/op")
+		b.ReportMetric(float64(after["file_io_read_dir"]-before["file_io_read_dir"])/float64(b.N), "dir-listings/op")
 	})
 	b.Run("old-full-reread", func(b *testing.B) {
 		b.ReportAllocs()
-		reads, stats = 0, 0
+		before := wsstate.FileIOCounters()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			oldNudgeDiscoveryForBenchmark(b, n)
 		}
 		b.StopTimer()
-		b.ReportMetric(float64(reads)/float64(b.N), "content-reads/op")
-		b.ReportMetric(float64(stats)/float64(b.N), "metadata-stats/op")
+		after := wsstate.FileIOCounters()
+		b.ReportMetric(float64(after["file_io_read_file"]-before["file_io_read_file"])/float64(b.N), "content-reads/op")
+		b.ReportMetric(float64(after["file_io_stat"]-before["file_io_stat"])/float64(b.N), "metadata-stats/op")
+		b.ReportMetric(float64(after["file_io_read_dir"]-before["file_io_read_dir"])/float64(b.N), "dir-listings/op")
 	})
 }
 
 func TestWhiteboardNudgeCacheSmallWarmReads(t *testing.T) {
-	t.Parallel()
-
 	// The benchmark enforces the representative 3500-key reduction; this
 	// smaller fixture pins the per-key hit without OS file-cache assumptions.
 	n, target, _ := nudgeCacheFixture(t)
+	t.Cleanup(n.Close)
+	ageNudgeRoots(t, n)
+
 	var reads int
 	n.read = func(p string, value func() any) ([]byte, any, error) { reads++; return readRecordFile(p, value) }
 	n.discover()
+	before := wsstate.FileIOCounters()
 	n.discover()
-	if reads != 1 || len(n.identities) != 1 || target.root == "" {
-		t.Fatalf("warm content reads=%d", reads)
+	after := wsstate.FileIOCounters()
+	if reads != 1 || len(n.known) != 1 || target.root == "" {
+		t.Fatalf("warm content reads=%d known=%d", reads, len(n.known))
+	}
+	if after["file_io_stat"]-before["file_io_stat"] != 2 || after["file_io_read_dir"]-before["file_io_read_dir"] != 0 || after["file_io_read_file"]-before["file_io_read_file"] != 0 {
+		t.Fatalf("warm I/O: stat=%d read_dir=%d read_file=%d", after["file_io_stat"]-before["file_io_stat"], after["file_io_read_dir"]-before["file_io_read_dir"], after["file_io_read_file"]-before["file_io_read_file"])
 	}
 }
 
-// TestWhiteboardNudgeDiscoveryListedLegacyIdentity: a legacy-only key's
-// identity comes from discovery's listing. Before, a warm recovery pass made
-// two key stats per legacy-only key (failed split, legacy) and a cold one four
-// plus a failed split read; a capture's 5-minute pass over ~4,070 keys made
-// 6,670 key stats. Now a warm pass makes none for such keys, and a cold one
-// only the after-read check's two and one read.
+// TestWhiteboardNudgeDiscoveryListedLegacyIdentity: a warm recovery pass over
+// legacy-only and split keys runs 2 root stats and 0 listings/reads; incremental
+// legacy additions, split shadows, and split removals with legacy retained read
+// only the changed keys, while n.known tracks only eligible leads.
 func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
-	t.Parallel()
-
-	n, target, splitPath := nudgeCacheFixture(t)
+	n, target, _ := nudgeCacheFixture(t)
+	t.Cleanup(n.Close)
 	d := n.dirs()
 	const legacyKeys = 10
 	old := time.Now().Add(-time.Hour)
@@ -409,20 +599,14 @@ func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var legacyStats, splitStats, legacyReads, splitReads int
-	n.stat = func(p string) (os.FileInfo, error) {
-		switch {
-		case strings.HasPrefix(filepath.Base(filepath.Dir(p)), "legacy-nudge-") || strings.HasPrefix(filepath.Base(p), "legacy-nudge-"):
-			legacyStats++
-		case p == splitPath:
-			splitStats++
-		}
-		return os.Stat(p)
-	}
+	ageNudgeKeyDir(t, n, target.key)
+	ageNudgeRoots(t, n)
+
+	var legacyReads, splitReads int
 	n.read = func(p string, value func() any) ([]byte, any, error) {
-		if strings.Contains(p, "legacy-nudge-") {
+		if strings.Contains(p, "legacy-nudge-") && filepath.Dir(p) == d.legacy {
 			legacyReads++
-		} else if p == splitPath {
+		} else {
 			splitReads++
 		}
 		return readRecordFile(p, value)
@@ -431,41 +615,78 @@ func TestWhiteboardNudgeDiscoveryListedLegacyIdentity(t *testing.T) {
 	if got := n.discover(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("cold: got %v, want %v", got, want)
 	}
-	if len(n.known) != legacyKeys+1 || len(n.identities) != legacyKeys+1 {
-		t.Fatalf("cold: known=%d cached=%d, want %d", len(n.known), len(n.identities), legacyKeys+1)
+	if len(n.known) != 1 {
+		t.Fatalf("cold: known=%d, want 1 eligible lead", len(n.known))
 	}
-	if legacyStats != 2*legacyKeys || legacyReads != legacyKeys {
-		t.Fatalf("cold: legacy stats=%d reads=%d, want %d and %d (was %d and %d)", legacyStats, legacyReads, 2*legacyKeys, legacyKeys, 4*legacyKeys, 2*legacyKeys)
+	if legacyReads != legacyKeys || splitReads != legacyKeys+1 {
+		t.Fatalf("cold: legacyReads=%d splitReads=%d, want %d and %d", legacyReads, splitReads, legacyKeys, legacyKeys+1)
 	}
-	if splitStats != 2 || splitReads != 1 {
-		t.Fatalf("cold: split stats=%d reads=%d, want 2 and 1", splitStats, splitReads)
-	}
-	legacyStats, splitStats, legacyReads, splitReads = 0, 0, 0, 0
+
+	legacyReads, splitReads = 0, 0
+	before := wsstate.FileIOCounters()
 	if got := n.discover(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("warm: got %v, want %v", got, want)
 	}
-	if legacyStats != 0 || legacyReads != 0 || splitStats != 1 || splitReads != 0 {
-		t.Fatalf("warm: legacy stats=%d reads=%d split stats=%d reads=%d, want 0, 0, 1, 0 (legacy stats were %d)", legacyStats, legacyReads, splitStats, splitReads, 2*legacyKeys)
+	after := wsstate.FileIOCounters()
+	if legacyReads != 0 || splitReads != 0 || after["file_io_stat"]-before["file_io_stat"] != 2 || after["file_io_read_dir"]-before["file_io_read_dir"] != 0 || after["file_io_read_file"]-before["file_io_read_file"] != 0 {
+		t.Fatalf("warm: legacyReads=%d splitReads=%d stat=%d read_dir=%d read_file=%d", legacyReads, splitReads, after["file_io_stat"]-before["file_io_stat"], after["file_io_read_dir"]-before["file_io_read_dir"], after["file_io_read_file"]-before["file_io_read_file"])
 	}
-	// A listed legacy change is still seen: an edit moves its listed stamp.
-	path := d.legacyPath("legacy-nudge-00")
-	nudgeWriteJSON(t, path, sessionRecord{sessionKeyRecord: sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root, Parent: "x"}})
-	if err := os.Chtimes(path, old.Add(time.Minute), old.Add(time.Minute)); err != nil {
+
+	// Incremental legacy add tries split first, then falls back to legacy.
+	addedLegacy := nudgeTarget{"legacy-nudge-new", target.root}
+	nudgeWriteJSON(t, d.legacyPath(addedLegacy.key), sessionRecord{sessionKeyRecord: sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root}})
+	legacyReads, splitReads = 0, 0
+	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, addedLegacy: {}}) {
+		t.Fatalf("added legacy: got=%v", got)
+	}
+	if legacyReads != 1 || splitReads != 1 || len(n.known) != 2 {
+		t.Fatalf("added legacy counts: legacyReads=%d splitReads=%d known=%d", legacyReads, splitReads, len(n.known))
+	}
+
+	// Split file created for a listed legacy key shadows legacy.
+	splitShadow := nudgeTarget{"legacy-nudge-01", target.root}
+	nudgeWriteJSON(t, d.partPath(splitShadow.key, partKey), sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root})
+	legacyReads, splitReads = 0, 0
+	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, addedLegacy: {}, splitShadow: {}}) {
+		t.Fatalf("split shadow: got=%v", got)
+	}
+	if legacyReads != 0 || splitReads != 1 || len(n.known) != 3 {
+		t.Fatalf("split shadow counts: legacyReads=%d splitReads=%d known=%d", legacyReads, splitReads, len(n.known))
+	}
+
+	// Split removal with legacy retained tries split first, then falls back to the legacy delegate record.
+	if err := os.RemoveAll(d.keyDir(splitShadow.key)); err != nil {
 		t.Fatal(err)
 	}
-	n.discover()
-	if n.known["legacy-nudge-00"].Parent != "x" || legacyReads != 1 {
-		t.Fatalf("listed legacy edit missed: reads=%d identity=%+v", legacyReads, n.known["legacy-nudge-00"])
+	legacyReads, splitReads = 0, 0
+	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, addedLegacy: {}}) {
+		t.Fatalf("split removal with legacy retained: got=%v", got)
 	}
-	// A split file created for a listed legacy key still takes precedence:
-	// its directory is listed, so the identity takes the stat path.
-	split := d.partPath("legacy-nudge-01", partKey)
-	nudgeWriteJSON(t, split, sessionKeyRecord{SchemaVersion: 2, Scope: string(roleLead), Root: target.root, Parent: "split"})
-	if err := os.Chtimes(split, old, old); err != nil {
-		t.Fatal(err)
+	if legacyReads != 1 || splitReads != 1 || len(n.known) != 2 {
+		t.Fatalf("split removal counts: legacyReads=%d splitReads=%d known=%d", legacyReads, splitReads, len(n.known))
 	}
-	n.discover()
-	if n.known["legacy-nudge-01"].Parent != "split" || n.identities["legacy-nudge-01"].path != split {
-		t.Fatalf("split did not shadow listed legacy: identity=%+v", n.identities["legacy-nudge-01"])
+	if _, ok := n.known[splitShadow.key]; ok {
+		t.Fatalf("legacy delegate remained in known: %v", n.known)
+	}
+
+	// In-place legacy edit with aged roots is ignored by warm discovery,
+	// but caught immediately by standalone poke and final delivery authority.
+	ageNudgeRoots(t, n)
+	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, addedLegacy: {}}) {
+		t.Fatalf("warm settle before in-place edit: got=%v", got)
+	}
+	nudgeWriteJSON(t, d.legacyPath(addedLegacy.key), sessionRecord{sessionKeyRecord: sessionKeyRecord{SchemaVersion: 2, Scope: string(roleDelegate), Root: target.root}})
+	legacyReads, splitReads = 0, 0
+	if got := n.discover(); !reflect.DeepEqual(got, map[nudgeTarget]time.Time{target: {}, addedLegacy: {}}) || legacyReads != 0 || splitReads != 0 {
+		t.Fatalf("warm discovery re-read in-place legacy edit: got=%v legacyReads=%d splitReads=%d", got, legacyReads, splitReads)
+	}
+	if n.discoverTarget(addedLegacy) {
+		t.Fatal("standalone poke accepted in-place edited legacy non-lead")
+	}
+	if legacyReads != 0 || splitReads != 0 {
+		t.Fatalf("standalone poke invoked bulk lineage n.read: legacyReads=%d splitReads=%d", legacyReads, splitReads)
+	}
+	if _, ok := n.identity(addedLegacy); ok {
+		t.Fatal("final authority accepted in-place edited legacy non-lead")
 	}
 }

@@ -25,14 +25,7 @@ func TestDigitalMotionBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy Chromium motion acceptance")
 	}
-	module := os.Getenv("WS_PLAYWRIGHT_MODULE")
-	if module == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium motion acceptance")
-	}
-	module, err := filepath.Abs(module)
-	if err != nil {
-		t.Fatal(err)
-	}
+	module := wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_PLAYWRIGHT_MODULE", module)
 	// Resolve Chromium before isolating HOME. Never let a temp HOME change the
 	// caller's explicitly selected browser cache.
@@ -116,8 +109,7 @@ func TestDigitalMotionBrowser(t *testing.T) {
 	}
 	ref := httptest.NewServer(http.FileServer(http.Dir(mockup)))
 	defer ref.Close()
-	// Real elapsed measurement is opt-in via WS_PLAYWRIGHT_MODULE, as with the
-	// existing browser acceptance suites. The child bounds its two 10s traces.
+	// The child bounds its two 10s traces.
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/digital-motion.browser.cjs")

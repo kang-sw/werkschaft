@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -35,7 +34,7 @@ func TestLockRemoteInspectionSnapshotFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	inspectFixtureEnv(t, f)
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	controllerPut(t, filepath.Join(f.work, "tree", "source"), "contents")
 	f.opts.Remote.Sync = []string{"tree"}

@@ -57,7 +57,6 @@ func TestArchiveTierLadder(t *testing.T) {
 		{"policy", func(f *archiveFacts) { f.Session.CountPolicy = 1 }, 5},
 		{"unheld ack", func(f *archiveFacts) { f.Session.CountUnheldAcks = 1 }, 5},
 		{"mail", func(f *archiveFacts) { f.Runtime.UnreadMail = 1 }, 5},
-		{"reports", func(f *archiveFacts) { f.Runtime.PendingReports = 1 }, 5},
 		{"pid", func(f *archiveFacts) { f.Session.HostPID = 1 }, 5},
 		{"recent", func(f *archiveFacts) { f.Runtime.LastActiveAt = now.Add(-time.Hour); f.Session.RegisteredAt = "" }, 5},
 		{"cooldown", func(f *archiveFacts) { f.Catalog.PromotedAt = now.Add(-23 * time.Hour).UnixMilli() }, 5},
@@ -152,6 +151,7 @@ func archiveMigrationFixture(t *testing.T, n int) (*sessionArchive, *wsmeta.Snap
 	idx.HydrateFromSnapshot(snapshot)
 	return a, snapshot
 }
+
 // archiveCatalogHotForTest drives the one-shot hot-catalog backfill to
 // completion so eviction can select indexed candidates.
 func archiveCatalogHotForTest(t *testing.T, a *sessionArchive) {

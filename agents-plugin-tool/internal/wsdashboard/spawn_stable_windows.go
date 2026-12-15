@@ -21,6 +21,16 @@ const publisherLockName = "ws-mcp-dashboard.publish.lock"
 // CreateFileW and Node's UV_FS_O_EXLOCK use the same exclusion domain. Never
 // unlink it. Handle close (including process death) releases ownership.
 func AcquirePublisher(ctx context.Context, binDir string) (func(), error) {
+	return acquirePublisherLock(ctx, binDir, windows.GENERIC_READ|windows.GENERIC_WRITE, 0)
+}
+
+// AcquirePublisherReader excludes publishers while allowing simultaneous readers.
+// It uses the publisher's persistent lock file, creating it if absent.
+func AcquirePublisherReader(ctx context.Context, binDir string) (func(), error) {
+	return acquirePublisherLock(ctx, binDir, windows.GENERIC_READ, windows.FILE_SHARE_READ)
+}
+
+func acquirePublisherLock(ctx context.Context, binDir string, access, share uint32) (func(), error) {
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		return nil, err
 	}
@@ -32,7 +42,7 @@ func AcquirePublisher(ctx context.Context, binDir string) (func(), error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		h, err := windows.CreateFile(p, access, share, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
 		if err == nil {
 			return sync.OnceFunc(func() { windows.CloseHandle(h) }), nil
 		}

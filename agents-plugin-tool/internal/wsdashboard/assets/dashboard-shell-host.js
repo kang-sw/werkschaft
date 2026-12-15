@@ -4,6 +4,13 @@
   var shTop = doc.querySelector(".dwrap > .top"), shBody = doc.querySelector(".dwrap > .dbody");
   var shCaptionInset = 0, shTitlebarMaximized = null;
   if (shell) {
+    if (window.WsFrontendLog) {
+      window.WsFrontendLog.sessionFor = function (win) {
+        var ent = shEnt(win);
+        if (!ent || !ent.el.isConnected || ent.el.ownerDocument !== doc || ent.el.parentNode !== $("frames")) return "";
+        return ent.f.rid && ent.f.path === "/s/" + ent.f.rid ? ent.f.rid : "";
+      };
+    }
     var desktopHome = $("desktop-home"), desktopMenu = $("desktop-menu"), desktopCaps = $("desktop-caps");
     var desktopMaxBtn = desktopCaps && desktopCaps.querySelector ? desktopCaps.querySelector(".desktop-cap.max") : null;
     var desktopCapsLayer = window.WsDesktopTitlebarInset.bindModalCaps(root, window.document || null, desktopCaps);
@@ -434,6 +441,8 @@
       }
     });
     shFrames.push(ent);
+    // The initial document can finish its head before the shell registers it.
+    try { el.contentWindow?.WsFrontendLog?.resumeRelay?.(); } catch (x) { /* navigating */ }
     return ent;
   }
   // shOpen shows the page href names (a page the shell frames; any other

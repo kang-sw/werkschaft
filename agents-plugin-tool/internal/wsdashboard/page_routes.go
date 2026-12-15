@@ -320,6 +320,18 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "rail-session-migrate-") {
+		if name, data := railSessionMigrateAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "rail-history-") {
+		if name, data := railHistoryAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "claude-import-picker-") {
 		if name, data := claudeImportPickerAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
@@ -579,13 +591,17 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		page.Title += " - Werkschaft (alpha)"
 	}
 	a, err := loadDashboardAssetsFor(snap)
-	var rail renderedRegion
+	var rail, rhseq renderedRegion
 	if err == nil {
 		page.resolvedAssets = a
-		rail, err = renderRailRegionWithAssets(a, d.railView(d.pagesIn(lang)), lang)
+		railView := d.railView(d.pagesIn(lang))
+		rail, err = renderRailRegionWithAssets(a, railView, lang)
+		if err == nil {
+			rhseq, err = renderRailSeqRegionWithAssets(a, railView, lang)
+		}
 	}
 	if err == nil {
-		page.regions = regionSet{regionRail: rail}
+		page.regions = regionSet{regionRail: rail, railHistorySeqRegion: rhseq}
 		var html string
 		if html, err = renderShellPageFor(snap, page, view, requestScriptOrigin(r)); err == nil {
 			w.Header().Set("Content-Security-Policy", sessionPageCSP(false))

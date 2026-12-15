@@ -2,7 +2,7 @@
 
 // One line protocol, compatible with old starters that emit JSON and exit.
 // Identity ownership ends before Ensure work; readiness ends caller pipe use.
-function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = () => {},
+function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = () => {}, onProgress = null,
   timeoutMs, expectedHash, releasePublisher = () => {}, emptyLaunch, tailCollector, drainMs }) {
   return new Promise(resolve => {
     let child;
@@ -70,13 +70,19 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
           releasePublisher();
           continue;
         }
-        let outcome;
-        try { outcome = JSON.parse(line); } catch { continue; }
-        if (!outcome || !['running', 'started', 'replaced', 'unavailable'].includes(outcome.outcome)) continue;
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (msg && typeof msg === 'object' && msg.startup_progress && typeof msg.startup_progress === 'object' && !('outcome' in msg)) {
+          if (typeof onProgress === 'function') {
+            try { onProgress(msg.startup_progress); } catch {}
+          }
+          continue;
+        }
+        if (!msg || !['running', 'started', 'replaced', 'unavailable'].includes(msg.outcome)) continue;
         // Legacy binaries ignore expected-hash/serve env and emit no identity.
         // Their outcome is a safe terminal boundary for publisher ownership.
         const code = exited ? exitCode : (typeof child.exitCode === 'number' ? child.exitCode : null);
-        finish(outcome.outcome !== 'unavailable' && (code === null || code === 0), code);
+        finish(msg.outcome !== 'unavailable' && (code === null || code === 0), code);
         return;
       }
       if (pending.length > 64 * 1024) fail('Daemon starter stdout line too long');

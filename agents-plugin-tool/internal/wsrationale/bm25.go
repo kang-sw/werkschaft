@@ -1,6 +1,7 @@
 package wsrationale
 
 import (
+	"context"
 	"math"
 	"unicode"
 )
@@ -41,15 +42,28 @@ type bm25 struct {
 
 // newBM25 builds corpus statistics over every record's document (its text plus
 // its commit subject or ticket title).
-func newBM25(records []Record) bm25 {
+func newBM25(ctx context.Context, records []Record) (bm25, error) {
+	if err := ctx.Err(); err != nil {
+		return bm25{}, err
+	}
 	n := len(records)
 	df := map[string]int{}
 	total := 0
 	for i := range records {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return bm25{}, err
+			}
+		}
 		toks := records[i].docTokens()
 		total += len(toks)
 		seen := map[string]bool{}
-		for _, t := range toks {
+		for j, t := range toks {
+			if j%ctxCheckStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return bm25{}, err
+				}
+			}
 			if !seen[t] {
 				seen[t] = true
 				df[t]++
@@ -57,14 +71,21 @@ func newBM25(records []Record) bm25 {
 		}
 	}
 	idf := make(map[string]float64, len(df))
+	termIdx := 0
 	for term, d := range df {
+		if termIdx%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return bm25{}, err
+			}
+		}
+		termIdx++
 		idf[term] = math.Log(1 + (float64(n)-float64(d)+0.5)/(float64(d)+0.5))
 	}
 	avgdl := 0.0
 	if n > 0 {
 		avgdl = float64(total) / float64(n)
 	}
-	return bm25{idf: idf, avgdl: avgdl}
+	return bm25{idf: idf, avgdl: avgdl}, nil
 }
 
 // score returns the BM25 score of one record's document against the query

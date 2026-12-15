@@ -128,7 +128,6 @@ var briefDescDuplicationAllowlist = map[string]bool{
 	"note.erase":                      true,
 	"path.generate":                   true,
 	"project_tree":                    true,
-	"rationale.query":                 true,
 	"runtime.debug_events":            true,
 	"runtime.read":                    true,
 	"session.unregister_user_command": true,

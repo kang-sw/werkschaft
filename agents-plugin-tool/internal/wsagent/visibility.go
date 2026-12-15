@@ -11,10 +11,20 @@ import (
 // its held input remain intact. Restoring visibility alone launches nothing;
 // queued input or mail uses the ordinary lazy wake path.
 func (r *Runner) SetHidden(id string, hidden bool) (State, error) {
+	if !hidden {
+		if err := r.retiredByMoveError(id, nil); err != nil {
+			return State{}, err
+		}
+	}
 	return r.act(id, func(c *conv) error { return c.setHidden(hidden) })
 }
 
 func (c *conv) setHidden(hidden bool) error {
+	if !hidden {
+		if err := c.r.retiredByMoveError(c.rec.ReplyID, &c.rec); err != nil {
+			return err
+		}
+	}
 	if !c.rec.Lead {
 		return badRequest("archive applies to a hosted lead session only")
 	}
@@ -69,6 +79,12 @@ func (c *conv) setHidden(hidden bool) error {
 // message restores a hidden session asynchronously; generic InboxChanged
 // signals and Runner.Send remain passive.
 func (r *Runner) PageInput(id string, write func() bool) error {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return err
+	}
+	if err := r.retiredByMoveError(id, nil); err != nil {
+		return err
+	}
 	for {
 		c := r.convKnown(id)
 		if c == nil {
@@ -80,6 +96,9 @@ func (r *Runner) PageInput(id string, write func() bool) error {
 		committed, hidden, parked, err := func() (bool, bool, bool, error) {
 			c.wmu.Lock()
 			defer c.wmu.Unlock()
+			if err := r.migrationAdmissionError(id); err != nil {
+				return false, false, false, err
+			}
 			c.mu.Lock()
 			if c.parkedOut {
 				c.mu.Unlock()

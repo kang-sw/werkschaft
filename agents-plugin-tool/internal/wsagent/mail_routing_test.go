@@ -75,7 +75,7 @@ func TestMailIsSteeredIntoARunningTurnWithItsRelation(t *testing.T) {
 }
 
 // Mail waits for the next turn where the running turn cannot take it: the
-// harness's catalog profile grades steer unsupported (a Claude worker), or
+// test-specific capability grades steer unsupported, or
 // the process has no steer handle.
 func TestMailWaitsForTheNextTurnWithoutSteer(t *testing.T) {
 	t.Parallel()
@@ -84,6 +84,7 @@ func TestMailWaitsForTheNextTurnWithoutSteer(t *testing.T) {
 	c := h.runner.conv(a)
 	c.setStatus(func() {
 		caps := ClaudeCatalog().Resolve(RoleWorker, "")
+		caps.Items[ItemSteer] = Capability{Grade: GradeUnsupported}
 		c.caps = &caps
 	})
 	mail.deliverFrom(h.keyOf(a), leadParent.ReplyID, "after this turn")
@@ -230,6 +231,34 @@ func TestMailResetsTheChildWaitingClock(t *testing.T) {
 	eventually(t, "the child expired with its mail", func() bool { return retainedExpired(h, b) })
 	if gone(h, a) || h.state(a).Status == StatusClosed {
 		t.Fatal("the parent expired with its child")
+	}
+}
+
+// Startup indexes direct children before their conversations are loaded. Mail
+// relation must use those edges without requiring a conversation or storage.
+func TestMailRelationUsesStartupChildIndex(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{ParentLead, ParentConversation} {
+		t.Run(kind, func(t *testing.T) {
+			r := &Runner{}
+			parent := Record{ReplyID: "parent", Lead: kind == ParentLead}
+			child := Record{ReplyID: "child", Parent: &ParentRef{Kind: kind, ReplyID: parent.ReplyID}}
+			r.mu.Lock()
+			r.indexChildLocked(child)
+			r.mu.Unlock()
+			if got := r.mailRelation(parent, child.ReplyID); got != "child" {
+				t.Fatalf("indexed startup child relation = %q, want child", got)
+			}
+			if got := r.mailRelation(parent, "unrelated"); got != "peer" {
+				t.Fatalf("unrelated sender relation = %q, want peer", got)
+			}
+			r.mu.Lock()
+			r.unindexChildLocked(child)
+			r.mu.Unlock()
+			if got := r.mailRelation(parent, child.ReplyID); got != "peer" {
+				t.Fatalf("removed startup child relation = %q, want peer", got)
+			}
+		})
 	}
 }
 

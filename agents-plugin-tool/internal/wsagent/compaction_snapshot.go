@@ -31,9 +31,7 @@ func (r *Runner) compactionState(owner string) func(since time.Time) compactionS
 			}
 			state := AgentStatus(child)
 			running := state == AgentRunning || state == AgentBackground || state == AgentStarting
-			summary, closed := r.closedActivity(child.ID)
-			pending := len(rec.PendingReports) > 0 || closed && summary.hasPendingReports
-			if running || child.Holding || rec.TurnOpen || pending {
+			if running || child.Holding || (state != AgentClosed && rec.TurnOpen) {
 				out.ChildrenInFlight = append(out.ChildrenInFlight, fmt.Sprintf("%s · %s · %s", AgentAddress(child.ID), rec.Label, state))
 			}
 		}

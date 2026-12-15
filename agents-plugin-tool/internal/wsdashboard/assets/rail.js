@@ -457,7 +457,9 @@
       hasBg: !!(grip && attr(grip, "data-bg") === "1"),
       revive: grip ? (attr(grip, "data-revive") || "") : "",
       reviveBlocked: grip ? (attr(grip, "data-revive-blocked") || "") : "",
-      storedChild: !!(grip && attr(grip, "data-stored-child") === "1")
+      storedChild: !!(grip && attr(grip, "data-stored-child") === "1"),
+      retired: !!(grip && attr(grip, "data-retired") === "1"),
+      wt: attr(up(row, "rwt"), "data-g") || ""
     };
   }
   function rowRisks(dm) {

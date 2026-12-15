@@ -4,7 +4,6 @@ package wsdashboard
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,9 +17,10 @@ import (
 // Complements selection, layout and onion suites with integrated view/navigation
 // acceptance. Optional WS_RIG_STUDIO_QA_SHOTS saves matching mockup/production PNGs.
 func TestCompanionRigStudioWave2Browser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if shots := os.Getenv("WS_RIG_STUDIO_QA_SHOTS"); shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_RIG_STUDIO_QA_SHOTS must be absolute")
 	}
@@ -43,10 +43,6 @@ func TestCompanionRigStudioWave2Browser(t *testing.T) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/companion-rig-studio-wave2.browser.cjs", fx.base, fx.vrm1ID).CombinedOutput()
 	t.Log(string(out))
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 77 {
-		t.Skip("Playwright or cached Chromium is absent")
-	}
 	if err != nil {
 		t.Fatalf("Wave 2 browser: %v", err)
 	}
