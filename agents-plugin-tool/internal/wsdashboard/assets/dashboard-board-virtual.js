@@ -643,6 +643,10 @@
     rec.hasStashed = true;
     virtualStorePut(k, rec);
     boardBodyCache.set(k, { html: html, isFullSection: true, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
+    // An oversized body may be evicted by its own insertion. Leave it
+    // demand-only so flow settlement cannot fetch the same revision forever.
+    var dropped = virtualEvictedMeta.get(k);
+    if (dropped && dropped.excluded) dropped.oversized = rec.revision;
     if (opts && opts.transitionNode && boardBodyCache.has(k)) {
       var transitionNode = opts.transitionNode;
       virtualTransitionNodes.set(k, transitionNode);
@@ -905,18 +909,21 @@
     // Explicit loads (including navigation and manual recovery) still win.
     if (o && (o.fromReconcile || o.deferPost) && virtualExcluded(s) && !o.manual &&
         !(o.deferPost && (o.immediate || (typeof stubState !== "undefined" && stubState && stubState.want.has(k))))) return false;
-    if (o && o.fromReconcile && !o.manual && !o.immediate && boardLedger && !boardLedger.canAutoExpand("board") &&
+    var rec = k !== null ? virtualStore.get(k) : null;
+    // In flow mode even the first visible card can be automatic on unfilter.
+    var flow = o && o.fromReconcile && !o.manual && rec && rec.excluded && !BoardViewport.bounded();
+    if (o && o.fromReconcile && !o.manual && (flow || !o.immediate) && boardLedger && !boardLedger.canAutoExpand("board") &&
         !s.hasAttribute("data-overview-live") && !virtualIsItemExempt(virtualDescribeFlags(s), s)) {
       boardResidencyPaused(s, true); return false;
     }
-    var rec = k !== null ? virtualStore.get(k) : null, cached = boardBodyCache.get(k);
+    var cached = boardBodyCache.get(k);
     var stale = rec && rec.generation !== undefined && rec.generation !== virtualGeneration() ||
       cached && cached.revision && s.getAttribute("data-th") && cached.revision !== s.getAttribute("data-th");
     if (stale || !cached && !(rec && (rec.children || rec.stashed))) {
       if (rec) virtualEvict(k);
       boardBodyCache.delete(k);
       s.setAttribute("data-wb-stub", "1");
-      if (typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual), immediate: !!(o && o.immediate) });
+      if (!flow && typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual), immediate: !!(o && o.immediate) });
       return false;
     }
     var upd = !(o && o.fromReconcile) && !s.hasAttribute("data-overview-live") && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
@@ -1154,6 +1161,9 @@
       yield;
       var n = nodes[i];
       if (n.isConnected === false) continue;
+      // A manual load can be the only fill while paused. Let it publish
+      // before a bounded reconcile can collapse its off-window body again.
+      if (virtualPostPending.has(n) && boardLedger && !boardLedger.canAutoExpand("board")) continue;
       var d = virtualDescribeFlags(n);
       if (!d.isTopic) { virtualExemptSet.delete(n); continue; }
       if (virtualIsItemExempt(d, n)) {
@@ -1188,21 +1198,22 @@
     }
     return false;
   }
-  // Flow mode has no mounted set to request evicted bodies on unfilter.
-  // Limit new demand to one cache window. Stub settlement resumes this pass.
-  function* virtualAdmitFlow(list, cur, hidden) {
-    var remaining = hidden ? 0 : VIRTUAL_IDLE_BODIES;
+  // Flow has no mounted set. Ask the loader once after accounting for
+  // visible topics. Settlement returns here after each automatic batch.
+  function* virtualAdmitFlow(list, hidden) {
+    var load = false;
     for (var n of list) {
       yield;
       var k = topicKey(n);
       if (k === null || n.isConnected === false) continue;
-      var meta = virtualEvictedMeta.get(k), pending = typeof stubState !== "undefined" && stubState;
-      if (remaining && meta && meta.excluded && !(pending && pending.want.has(k))) {
-        remaining--;
-        virtualHydrate(n, { immediate: n === cur, fromReconcile: true });
+      var meta = virtualEvictedMeta.get(k);
+      if (!hidden && meta && meta.excluded && !virtualExcluded(n)) {
+        if (boardLedger.canAutoExpand("board")) load = true;
+        else if (!n.hasAttribute("data-wb-residency-paused")) boardResidencyPaused(n, true);
       }
       virtualDescribeNode(n);
     }
+    if (load && typeof boardStubFlow === "function") boardStubFlow();
   }
   // Stub settlement resumes a full pass only while its frame budget and
   // generation hold; ordinary callers retain their synchronous path.
@@ -1221,7 +1232,7 @@
         var s = virtualFindTopic(k);
         if (s && !excluded.has(s) && (!hid || virtualIsNearNode(s)) && virtualHydrate(s, { immediate: s === cur, fromReconcile: true })) chg = true;
       }
-      if (boardLedger) yield* virtualAdmitFlow(list, cur, hid);
+      if (boardLedger) yield* virtualAdmitFlow(list, hid);
       yield* virtualPruneSteps();
       return chg;
     }
@@ -1264,7 +1275,7 @@
       var excluded = new Set(anchorCache && anchorCache.excluded);
       Array.from(virtualStore.keys()).forEach(function (k) { var s = virtualFindTopic(k); if (s && !excluded.has(s) && (!hid || virtualIsNearNode(s)) && virtualHydrate(s, { immediate: s === cur, fromReconcile: true })) chg = true; });
       if (boardLedger && !(o && o.leaving)) {
-        virtualDrainSteps(virtualAdmitFlow(list, cur, hid));
+        virtualDrainSteps(virtualAdmitFlow(list, hid));
         virtualExternalTopics().forEach(virtualAdmit);
       }
       return chg;

@@ -4,7 +4,7 @@
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 12, STUB_SLICE_MS = 6;
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, tail: null, update: null, dockQueued: false });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, flow: false, tail: null, update: null, dockQueued: false });
   }
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
   function stubLoadingApply(active, detail) {
@@ -143,7 +143,10 @@
       if (!stubCurrent(st, gen)) return;
       var next = st.tail.next();
       count++;
-      if (next.done) { st.tail = null; st.reconcile = false; st.filled = 0; }
+      if (next.done) {
+        st.tail = null; st.reconcile = false; st.filled = 0;
+        if (st.flow) { st.flow = false; boardStubLoadAll(); }
+      }
     }
   }
   function stubDockSchedule() {
@@ -185,7 +188,7 @@
       var gen = BoardViewport.generation();
       Promise.resolve().then(function () { if (stubCurrent(st, gen)) stubFlush(k); });
     }
-    else boardStubLoadAll(false, null, manual);
+    else boardStubLoadAll();
   }
   // stubOrder prioritizes wanted stubs, then BoardViewport visible/mounted
   // membership, then outward distance from the viewport reading index (never
@@ -216,12 +219,20 @@
       else run();
     }, delay || 0);
   }
-  // boardStubLoadAll fetches every stub's body in one request and resolves
+  // A resumable reconcile still has prune and update steps to run.
+  // Starting a fetch inside it would stall that tail until the response.
+  function boardStubFlow() {
+    var st = stubSession();
+    if (st.tail || st.load || st.queue.length || st.mount.length || st.settle) st.flow = true;
+    else boardStubLoadAll();
+  }
+  // boardStubLoadAll fetches one batch of stub bodies and resolves
   // to the count filled; a request in flight is shared. After STUB_FAILS
   // failures in a row (an older daemon without the route answers 404) it
   // stops until the stream opens again (boardStubStreamOpen). A stub whose
   // body already waits in the paced queue is not fetched again.
-  // Evicted bodies are demand-only; idle prefetch would churn the LRU forever.
+  // Only visible cold overflow in flow mode can automatically reload
+  // evicted bodies. Ordinary LRU entries stay demand-only.
   function boardStubLoadAll(includeEvicted, tried, manual) {
     var st = stubSession();
     if (st.load) return st.load;
@@ -229,16 +240,31 @@
       if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
       return Promise.resolve(0);
     }
-    var names = [];
+    var candidates = new Set(), overflow = [];
+    var flow = !includeEvicted && virtualEvictedMeta.size && !BoardViewport.bounded() &&
+      !(typeof boardRevealHidden === "function" && boardRevealHidden());
+    var settling = flow && (st.queue.length || st.mount.length || st.settle || st.tail);
+    var paused = window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board");
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
-      var isManual = !!(manual || (st.manual && st.manual.has(k)));
-      if (!includeEvicted && !isManual && !st.want.has(k) && window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board")) {
-        boardResidencyPaused(s, true); return;
+      var automatic = !includeEvicted && !st.want.has(k) && !st.manual.has(k);
+      if (automatic && paused) {
+        if (!s.hasAttribute("data-wb-residency-paused")) boardResidencyPaused(s, true);
+        return;
       }
-      if (k !== null && st.unavailable.get(k) !== s.getAttribute("data-th") && (!tried || !tried.has(k)) && (includeEvicted || !virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k) && names.indexOf(k) < 0) names.push(k);
+      if (k === null || st.unavailable.get(k) === s.getAttribute("data-th") || (tried && tried.has(k)) || st.queued.has(k)) return;
+      // Defer background work as a unit, including ordinary page stubs
+      // sharing the batch. Navigation and manual requests can go first.
+      if (automatic && settling) { st.flow = true; return; }
+      var meta = virtualEvictedMeta.get(k);
+      if (automatic && meta) {
+        if (flow && overflow.length < STUB_BATCH && meta.excluded && !virtualExcluded(s) &&
+            meta.oversized !== s.getAttribute("data-th")) overflow.push(k);
+        return;
+      }
+      candidates.add(k);
     });
-    names = stubOrder(names).slice(0, STUB_BATCH);
+    var names = candidates.size ? stubOrder(Array.from(candidates)).concat(overflow).slice(0, STUB_BATCH) : overflow;
     if (!names.length || !window.fetch) return Promise.resolve(0);
     if (manual && st.manual) names.forEach(function (k) { if (st.want.has(k) || (!includeEvicted && !st.want.size)) st.manual.add(k); });
     if (tried) names.forEach(function (k) { tried.add(k); });
@@ -255,6 +281,8 @@
       // HTML. Retry that revision only after a stream reconnect/change.
       requested.forEach(function (hash, k) { st.unavailable.set(k, hash); });
       var n = boardStubInstall(ans && ans.topics || []);
+      // A wholly missing or stale batch has no install to resume the flow.
+      if ((flow || st.flow) && !st.queue.length && !st.settle) stubSettleSchedule([]);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
       if (boardStubs().some(function (s) { var k = topicKey(s); return st.unavailable.get(k) !== s.getAttribute("data-th") && (!virtualEvictedMeta.has(k) || st.want.has(k)) && names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
       return n;
