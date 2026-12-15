@@ -460,6 +460,7 @@ func (c *conv) maybePark() bool {
 		r.parkedSlotCursor = map[string]slotCursor{}
 	}
 	r.parkedSlotCursor[rec.ReplyID] = c.harnessSlotCursor
+	c.parkedGen = gen
 	c.parkedOut = true
 	c.syncStateLocked()
 	delete(r.convs, rec.ReplyID)

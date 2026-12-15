@@ -97,7 +97,8 @@ type conv struct {
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
-	noPark        int // under mu, pins this incarnation across worktree deletion retries
+	parkedGen     uint64 // under mu, the exact parked generation this loop handed off
+	noPark        int    // under mu, pins this incarnation across worktree deletion retries
 	contextTokens *float64
 	// contextWindow and contextCompaction are the context scale of the
 	// latest status that knew its window, kept while a later one does not
