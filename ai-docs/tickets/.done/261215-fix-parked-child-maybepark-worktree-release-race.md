@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5112b2d762c13c2d
 sage-review-completeness-reviewed: 5112b2d762c13c2d
+completed: 2026-12-15
 ---
 
 # Fix Concurrency Races Between Child Parking (`maybePark`) and Worktree Release, Idle Deletion, and Sibling Callers
