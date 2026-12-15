@@ -4,11 +4,16 @@
 // stays exactly ui/index.html), answers the page's three fixed recovery
 // actions and the update card's commands. Every command is admitted only
 // from the main window's connect view, main frame, while no dashboard is
-// pinned; the preload (local-preload.cjs) adds the user-activation gate.
+// pinned—except when isCrashRecovery(contents) is true, which admits only
+// restricted crash recovery actions and recovery/notice pushes while keeping
+// updates, status, and startup progress fenced; the preload (local-preload.cjs)
+// adds the user-activation gate.
 //
 // installLocalPages({ ipcMain, getMainWindow, runtime, updater, clipboard,
-//   shell, paths, log, onRetry?, isLocalSender?, fs?, redact?, env?, platform? })
-//   -> { showRecovery(failure), notice(text), failure(), dispose() }
+//   shell, paths, log, onRetry?, isLocalSender?, isCrashRecovery?, fs?,
+//   redact?, env?, platform? })
+//   -> { showRecovery(failure), showStartupProgress(progress), notice(text),
+//        failure(), startupProgress(), watch(), dispose() }
 
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
@@ -167,8 +172,15 @@ function installLocalPages({
   // active even after subsequent pin loss), updates and startup progress stay fenced.
   const push = (channel, value) => {
     const contents = mainContents();
-    if (!contents || !contents.mainFrame) return false;
-    const frameUrl = typeof contents.mainFrame.url === 'string' ? contents.mainFrame.url : '';
+    if (!contents) return false;
+    let frameUrl = '';
+    try {
+      const frame = contents.mainFrame;
+      if (!frame) return false;
+      frameUrl = typeof frame.url === 'string' ? frame.url : '';
+    } catch {
+      return false;
+    }
     if (!isConnectUrl(frameUrl) || !isConnectUrl(currentUrl(contents))) return false;
     if (pinned()) {
       if (!crashLatched(contents) || !RECOVERY_CHANNELS.has(channel)) return false;

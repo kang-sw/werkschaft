@@ -488,3 +488,74 @@ test('crash pushes and commands cannot follow replaced, destroyed or stale main 
   }
   assert.deepEqual([s.contents.sent, replacement.webContents.sent, s.clipboard.texts], [[], [], []]);
 });
+
+test('disposed mainFrame getter fails closed, keeps failure and watcher, and replays on exact connect load', t => {
+  let latched = true;
+  const s = setup(t, { isCrashRecovery: contents => latched && contents === s.contents });
+  s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
+  const disposedError = new Error('Render frame was disposed before WebFrameMain could be accessed');
+  let frameState = 'disposed';
+  let liveFrame = { url: CONNECT };
+  Object.defineProperty(s.contents, 'mainFrame', {
+    configurable: true,
+    get() {
+      if (frameState === 'disposed') throw disposedError;
+      return liveFrame;
+    },
+  });
+
+  const recorded = s.pages.showRecovery(crashRecord);
+  assert.deepEqual(recorded, crashRecord);
+  assert.deepEqual(s.pages.failure(), crashRecord);
+  assert.equal(s.pages.notice('during-loss'), false);
+  assert.deepEqual(s.contents.sent, []);
+  assert.equal(s.contents.listenerCount('did-finish-load'), 1);
+
+  // Wrong URL or query suffix after frame replacement still stays gated.
+  frameState = 'restored';
+  liveFrame = { url: CONNECT + '?stale=1' };
+  s.contents.url = CONNECT + '?stale=1';
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, []);
+
+  // Pinned without crash recovery latch stays gated even on the exact connect page.
+  latched = false;
+  liveFrame = { url: CONNECT };
+  s.contents.url = CONNECT;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, []);
+
+  // Real fresh exact bundled connect frame with active crash latch replays the stored failure.
+  latched = true;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, [[LOCAL_CHANNELS.RECOVERY, crashRecord]]);
+});
+
+test('disposed mainFrame.url getter fails closed, keeps failure and watcher, and replays on exact connect load', t => {
+  let latched = true;
+  const s = setup(t, { isCrashRecovery: contents => latched && contents === s.contents });
+  s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
+  const disposedError = new Error('Render frame was disposed before WebFrameMain could be accessed');
+  s.contents.mainFrame = {
+    get url() { throw disposedError; },
+  };
+
+  const recorded = s.pages.showRecovery(crashRecord);
+  assert.deepEqual(recorded, crashRecord);
+  assert.deepEqual(s.pages.failure(), crashRecord);
+  assert.equal(s.pages.notice('during-loss'), false);
+  assert.deepEqual(s.contents.sent, []);
+  assert.equal(s.contents.listenerCount('did-finish-load'), 1);
+
+  // Gated when pin is active without crash recovery latch.
+  latched = false;
+  s.contents.mainFrame = { url: CONNECT };
+  s.contents.url = CONNECT;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, []);
+
+  // Real fresh exact bundled connect frame replays once crash latch is active.
+  latched = true;
+  s.contents.emit('did-finish-load');
+  assert.deepEqual(s.contents.sent, [[LOCAL_CHANNELS.RECOVERY, crashRecord]]);
+});
