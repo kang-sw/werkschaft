@@ -392,7 +392,7 @@ func (c *conv) isParkedOut() bool {
 // It runs in the loop with c.mu held.
 func (c *conv) parkEligibleLocked() bool {
 	rec := &c.rec
-	if c.closed || c.parkedOut || c.noPark > 0 || c.releasedCheckout != "" || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
+	if c.pendingSettlement != nil || c.closed || c.parkedOut || c.noPark > 0 || c.releasedCheckout != "" || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
 		c.replaying || c.holding || c.compacting || c.compactCommand || c.compactInternalTurn || c.cmpActive ||
 		c.bgTasks != 0 || c.held != 0 || len(c.approvals) != 0 || len(c.steered) != 0 || c.isForeign() {
 		return false

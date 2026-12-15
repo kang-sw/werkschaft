@@ -659,8 +659,7 @@ type conv struct {
 	// prompt's send is in flight.
 	awakeMember  bool
 	awakeSending bool
-	// loopBusy mirrors loop-owned safe-stop blockers (replaying, bgGraceTimer,
-	// compacting, compactCommand) for lock-free reads off the loop.
+	// loopBusy mirrors loop-owned safe-stop blockers for lock-free reads off the loop.
 	loopBusy atomic.Bool
 
 	// Turn settles (spawn.go). sends counts Runner.Send's messages and
@@ -685,6 +684,8 @@ type conv struct {
 	reply        string
 	quitting     bool
 	kickDeferred atomic.Bool
+
+	pendingSettlement *settlementRetry // loop-owned, never persisted
 
 	// wmu orders the record writes of update.
 	wmu sync.Mutex
@@ -732,7 +733,7 @@ func (c *conv) do(fn func()) bool {
 }
 
 func (c *conv) syncLoopBusy() {
-	c.loopBusy.Store(c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
+	c.loopBusy.Store(c.pendingSettlement != nil || c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
 }
 
 // safeStopSelfLocked reports whether this conversation's own process is safe to
@@ -877,18 +878,24 @@ func (c *conv) loop() {
 		if c.live != nil {
 			streamC = c.live.streamTimerC()
 		}
+		// Keep successor input queued, including harness-initiated turns.
+		// Requests, cancellation, mail and the retry heartbeat stay live.
+		inboxC, events := c.inboxC, c.events
+		if c.pendingSettlement != nil {
+			inboxC, events = nil, nil
+		}
 		select {
 		case fn := <-c.reqs:
 			// An inbox change signaled before the request is handled
 			// first, so a request sees what a send that returned before
 			// it was made did, as when sends ran in the loop.
 			select {
-			case <-c.inboxC:
+			case <-inboxC:
 				c.inboxChanged()
 			default:
 			}
 			fn()
-		case <-c.inboxC:
+		case <-inboxC:
 			c.inboxChanged()
 		case <-c.mailC:
 			c.mailChanged()
@@ -920,7 +927,7 @@ func (c *conv) loop() {
 			if c.live.currentSlot() == nil {
 				c.changed(false)
 			}
-		case ev, ok := <-c.events:
+		case ev, ok := <-events:
 			if !ok {
 				c.processExited()
 			} else {
@@ -985,12 +992,29 @@ func (c *conv) loop() {
 // registration.json: that file is written only when its content changes.
 func (c *conv) heartbeat() {
 	c.live.heartbeatSnapshot()
+	if pending := c.pendingSettlement; pending != nil {
+		wasOpen := c.rec.TurnOpen
+		if !c.trySettlement(*pending) || (c.rec.CloseAfterReport && c.rec.LastTurn != nil) {
+			return
+		}
+		// Process loss can leave queued work without another kick. A
+		// failed launch or send, however, waits for a fresh input signal.
+		if wasOpen && c.hasPendingKick() {
+			c.signalInbox()
+		}
+		if c.proc != nil && !c.turn && !c.restartIfDue() {
+			c.armIdle()
+		}
+	}
 	c.persistSeq()
 	if c.replaying {
 		// A holder that attached late (a rescan) is found here.
 		c.checkReattach()
 	}
 	c.checkRow()
+	if c.pendingSettlement != nil {
+		return // checkReattach can itself have failed to settle a lost turn
+	}
 	c.expireIfDue()
 	c.maybePark()
 }

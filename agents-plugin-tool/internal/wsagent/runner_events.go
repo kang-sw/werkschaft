@@ -601,7 +601,7 @@ func (c *conv) stopBgGrace() {
 // beginTurn projects a harness-initiated turn or a standalone prompt after
 // its send succeeds. Ordinary input turns publish their start in kickInput.
 func (c *conv) beginTurn(quiet bool) {
-	if c.turn {
+	if c.turn || c.pendingSettlement != nil {
 		return
 	}
 	c.prepareTurnGen()
@@ -811,13 +811,11 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 		if turnErr != "" {
 			status = TurnFailed
 		}
-		if err := c.completeTurn(status, turnErr, c.turnMark); err != nil {
-			c.setStatus(func() { c.lastErr = "save turn settlement: " + err.Error() })
-			c.live.writeSnapshot()
-			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.retryDurableTurn()
-			return
+		if !c.settleOrRetry(status, turnErr, c.turnMark) && c.pendingSettlement == nil {
+			return // durable journal recovery owns the next step
 		}
+		// A non-durable failure still needs the turn's cleanup below.
+		// Its kick stays queued behind the outstanding checkpoint.
 		if !wasCompacting && !wasAlarmCheckOnly {
 			c.stageWhiteboardNudge(turnErr, turnReply)
 		}

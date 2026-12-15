@@ -58,7 +58,7 @@ func (c *conv) processExitedWithoutRecovery() {
 			if c.replayTurnError != "" {
 				status = TurnFailed
 			}
-			c.completeTurn(status, c.replayTurnError, c.turnMark)
+			c.settleOrRetry(status, c.replayTurnError, c.turnMark)
 		} else {
 			c.interrupted()
 		}
@@ -167,10 +167,12 @@ func (c *conv) processEnded() {
 	// A process loss after retry exhaustion must publish the same visible
 	// diagnostic as TurnEnd before disarming the watchdog. Earlier losses still
 	// restore the failed attempt's saved reply when no final reply followed.
-	if c.modelWaitFailErr != "" && c.modelWaitRetries >= c.modelWaitMaxRetries {
-		c.publishModelWaitExhaustedDiagnostic()
-	} else {
-		c.restoreModelWaitDiagnostic()
+	if c.pendingSettlement == nil {
+		if c.modelWaitFailErr != "" && c.modelWaitRetries >= c.modelWaitMaxRetries {
+			c.publishModelWaitExhaustedDiagnostic()
+		} else {
+			c.restoreModelWaitDiagnostic()
+		}
 	}
 	c.disarmModelWait()
 	c.stopIdle()
@@ -195,9 +197,9 @@ func (c *conv) processEnded() {
 		// parent ended it), and the daemon's exit leaves it to the next
 		// daemon (interrupted).
 		if !c.closed && !c.quitting && !internal && c.rec.DurableTurn == nil && (c.rec.Parent == nil || c.rec.TurnOpen) {
-			c.completeTurn(TurnFailed, c.lastError(), c.turnMark)
+			c.settleOrRetry(TurnFailed, c.lastError(), c.turnMark)
 		}
-		if internal {
+		if internal && c.pendingSettlement == nil {
 			c.reply = ""
 			c.watched()
 		}
@@ -435,9 +437,11 @@ func (c *conv) letGo() {
 	c.quitting = true
 	// Held child mail stays in the mailbox for the next daemon.
 	c.stopMailDebounce()
-	c.drainCompaction()
-	c.finishLine()
-	c.persistSeq()
+	if c.pendingSettlement == nil {
+		c.drainCompaction()
+		c.finishLine()
+		c.persistSeq()
+	}
 	if hp, ok := c.proc.(holderProcess); ok {
 		if _, _, held := hp.HolderInfo(); held && !c.r.opts.detachFinishedAtShutdown && c.finishedIdleChild() && c.sleepAtShutdown(hp) {
 			c.flushRecord()
@@ -536,7 +540,7 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 // events are already on their way; a stream that stalls is not waited for.
 func (c *conv) finishLine() {
 	wait := time.After(time.Second)
-	for c.lineOpen != 0 && c.events != nil {
+	for c.lineOpen != 0 && c.events != nil && c.pendingSettlement == nil {
 		select {
 		case ev, ok := <-c.events:
 			if !ok {
@@ -552,7 +556,7 @@ func (c *conv) finishLine() {
 // idleNow reports whether the idle timer may stop the process. Read child
 // state here too: a spawn notification may still be queued when the timer fires.
 func (c *conv) idleNow() bool {
-	if c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() {
+	if c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() {
 		return false
 	}
 	kind := ParentConversation

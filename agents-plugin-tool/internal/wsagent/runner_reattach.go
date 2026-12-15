@@ -411,7 +411,7 @@ func (c *conv) replayDone(lost bool) {
 				if c.replayTurnError != "" {
 					status = TurnFailed
 				}
-				c.completeTurn(status, c.replayTurnError, c.turnMark)
+				c.settleOrRetry(status, c.replayTurnError, c.turnMark)
 			}
 		}
 		c.unsteer(true)
@@ -492,7 +492,7 @@ func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
 	if c.rec.TurnOpen {
-		c.completeTurn(TurnFailed, text, c.turnMark)
+		c.settleOrRetry(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil
 	c.stopProcess("")
@@ -604,7 +604,7 @@ func (c *conv) lineEnd(seq uint64) {
 }
 
 func (c *conv) persistSeq() {
-	if !c.seqDirty {
+	if !c.seqDirty || c.pendingSettlement != nil {
 		return
 	}
 	c.seqDirty, c.live.ringDirty = false, false

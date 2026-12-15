@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -271,33 +272,104 @@ type terminalSettlementError struct{ error }
 
 func (e *terminalSettlementError) Unwrap() error { return e.error }
 
+// A failed child checkpoint can belong to an already suppressed interim
+// turn. Its retry must never convert it into a terminal delivery.
+type interimSettlementError struct{ error }
+
+func (e *interimSettlementError) Unwrap() error { return e.error }
+
+type settlementDecision uint8
+
+const (
+	settlementUndecided settlementDecision = iota
+	settlementTerminal
+	settlementInterim
+)
+
+// Loop-owned only until the current boundary commits. The sole pending
+// reply remains in c.reply, and a confirmed interim needs no reply at all.
+type settlementRetry struct {
+	status, errText string
+	mark            uint64
+	decision        settlementDecision
+}
+
+// settleOrRetry is the loop's entry point for every turn ending, including
+// failed launches with no open turn. Cleanup may continue after an error,
+// but only the heartbeat can retry this boundary.
+func (c *conv) settleOrRetry(status, errText string, mark uint64) bool {
+	if c.pendingSettlement != nil {
+		return false
+	}
+	return c.trySettlement(settlementRetry{status: status, errText: errText, mark: mark})
+}
+
+func (c *conv) trySettlement(s settlementRetry) bool {
+	var err error
+	switch s.decision {
+	case settlementTerminal:
+		err = c.retryTurnSettlement(s.status, s.errText, s.mark)
+	case settlementInterim:
+		err = c.finishTurnSettlement(s.status, s.errText, s.mark, settlementInterim)
+	default:
+		// A failed admission lookup left the reporting decision open.
+		err = c.completeTurn(s.status, s.errText, s.mark)
+	}
+	if err == nil {
+		c.pendingSettlement = nil
+		return true
+	}
+	if c.rec.Parent == nil || c.rec.DurableTurn != nil {
+		c.durableTurnError("save turn settlement", err)
+		c.retryDurableTurn()
+		return false
+	}
+	var terminal *terminalSettlementError
+	var interim *interimSettlementError
+	switch {
+	case errors.As(err, &terminal):
+		s.decision = settlementTerminal
+	case errors.As(err, &interim):
+		s.decision = settlementInterim
+		c.reply = ""
+	}
+	if c.pendingSettlement == nil {
+		if c.r.opts.Log != nil {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: retry turn settlement on heartbeat: %v\n", c.rec.ReplyID, err)
+		}
+		c.pendingSettlement = new(settlementRetry)
+	}
+	*c.pendingSettlement = s
+	return false
+}
+
 // completeTurn runs on the conversation loop. Holding suppresses only interim
 // success. Failures and interruptions still belong to the parent or inline owner.
 func (c *conv) completeTurn(status, errText string, mark uint64) error {
-	return c.finishTurnSettlement(status, errText, mark, false)
+	return c.finishTurnSettlement(status, errText, mark, settlementUndecided)
 }
 
 // retryTurnSettlement retries a terminalSettlementError with the same open
 // boundary and reply. It must run before a successor can replace either one.
 func (c *conv) retryTurnSettlement(status, errText string, mark uint64) error {
-	return c.finishTurnSettlement(status, errText, mark, true)
+	return c.finishTurnSettlement(status, errText, mark, settlementTerminal)
 }
 
-func (c *conv) finishTurnSettlement(status, errText string, mark uint64, retry bool) error {
+func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decision settlementDecision) error {
 	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark}
 	if status == TurnDone || status == TurnFailed {
 		res.Message = c.reply
 	}
 	c.refreshHolding()
 	c.mu.Lock()
-	interim := !retry && status == TurnDone && c.holding && c.rec.Parent != nil
+	interim := decision == settlementInterim || (decision == settlementUndecided && status == TurnDone && c.holding && c.rec.Parent != nil)
 	c.mu.Unlock()
 
 	rec := c.record()
 	var key string
 	if rec.Parent != nil {
 		key = childSettlementKey(rec, mark)
-		if store := c.r.opts.ChildMailStore; interim && store != nil {
+		if store := c.r.opts.ChildMailStore; decision == settlementUndecided && interim && store != nil {
 			// After a crash the parent may already have answered this result.
 			// Its new mail cannot turn an admitted completion into an interim.
 			admitted, err := store().HasAdmission(key)
@@ -332,6 +404,9 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, retry b
 	if err := c.commitTurnHolding(res, nil, interim); err != nil {
 		if terminal {
 			return &terminalSettlementError{err}
+		}
+		if interim {
+			return &interimSettlementError{err}
 		}
 		return err
 	}
@@ -671,7 +746,7 @@ func (c *conv) interrupted() {
 	c.events = nil
 	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary, c.wrapHold = false, false, false, false, false
 	c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
-	_ = c.completeTurn(status, reason, c.turnMark)
+	c.settleOrRetry(status, reason, c.turnMark)
 }
 
 // signalSettled wakes every Wait.

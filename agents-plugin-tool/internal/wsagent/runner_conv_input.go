@@ -386,6 +386,9 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
+	if c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+		return false
+	}
 	if c.proc == nil && !c.r.publicationReady() {
 		return false
 	}
@@ -443,6 +446,11 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
+	if c.pendingSettlement != nil {
+		// The loop leaves this coalesced signal queued until commit.
+		c.signalInbox()
+		return
+	}
 	if err := c.applyGrantLaunch(); err != nil {
 		c.refuseStart(&admissionRefusal{reason: err.Error()})
 		return
@@ -498,6 +506,12 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 }
 
 func (c *conv) kickInput() {
+	// compactIdle itself can fail to settle an abandoned continuation
+	// after canKick has already admitted this pass.
+	if c.pendingSettlement != nil {
+		c.signalInbox()
+		return
+	}
 	// Checked before anything is sent: a released binding gets no
 	// compaction nudge, and no new turn or start below.
 	released := c.released()
@@ -612,7 +626,7 @@ func (c *conv) kickInput() {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.completeTurn(TurnFailed, err.Error(), c.sendCount())
+			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			return
 		}
 		c.setStatus(func() { c.wakeRefused = false })
@@ -976,7 +990,7 @@ func (c *conv) kickInput() {
 			c.sendRetried = true
 			c.signalInbox()
 		} else {
-			c.completeTurn(TurnFailed, c.lastError(), mark)
+			c.settleOrRetry(TurnFailed, c.lastError(), mark)
 		}
 		return
 	}
@@ -1161,7 +1175,7 @@ func (c *conv) holdPendingProcessStart(err error) bool {
 				c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), false })
 				c.live.writeSnapshot()
 				c.r.notify(c.rec.ReplyID, c.rec.Root)
-				c.completeTurn(TurnFailed, err.Error(), c.sendCount())
+				c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			}
 		}
 		return err
