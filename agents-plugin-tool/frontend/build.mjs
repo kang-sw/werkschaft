@@ -111,6 +111,7 @@ function pruneStale(entries) {
   keep.add("auth-refresh-classic.mjs");
   keep.add("conv-motion-classic.mjs");
   keep.add("recovery-banner-classic.mjs");
+  keep.add("frontend-recovery-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -218,7 +219,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -435,6 +436,13 @@ const recoveryBannerOptions = {
   format: "iife",
 };
 
+const frontendRecoveryOptions = {
+  ...options,
+  entryPoints: { "frontend-recovery-classic": path.join(srcDir, "frontend-recovery", "classic.ts") },
+  format: "iife",
+  minify: true,
+};
+
 function warnMissingOnDiskBundles(expectedFiles) {
   const missing = expectedFiles.filter((name) => !fs.existsSync(path.join(outDir, name)));
   if (missing.length === 0) return;
@@ -487,6 +495,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(authRefreshOptions)).watch();
     await (await esbuild.context(convMotionCoreOptions)).watch();
     await (await esbuild.context(recoveryBannerOptions)).watch();
+    await (await esbuild.context(frontendRecoveryOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -519,6 +528,7 @@ if (args.has("--watch")) {
     authRefreshOptions,
     convMotionCoreOptions,
     recoveryBannerOptions,
+    frontendRecoveryOptions,
   ];
   try {
     await esbuild.build(options);

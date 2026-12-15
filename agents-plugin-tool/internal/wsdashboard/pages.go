@@ -524,7 +524,7 @@ type pageAssetsData struct {
 	FrameTermFile       string
 	FrameWebFile        string
 	FrameSelectFile     string
-	// CaptureScript is the early console/error ring (dashboard-frontend-capture.js), inlined
+	// CaptureScript installs the console/error ring before recovery controls and reporting, inlined
 	// first in shell and index heads; FrameCaptureFile is its immutable copy for session frames.
 	CaptureScript           template.JS
 	RecoveryDumpFile        string
@@ -751,6 +751,7 @@ const companionLauncherModule = "companion-launcher-classic.mjs"
 // recoveryBannerModule exposes the early non-intrusive recovery banner
 // (window.WsFrontendRecoveryBanner) synchronously after dashboard-frontend-capture.js.
 const recoveryBannerModule = "recovery-banner-classic.mjs"
+const frontendRecoveryModule = "frontend-recovery-classic.mjs"
 
 func safeInlineScriptFragment(raw string) string {
 	script := strings.TrimSpace(normalizeInlineScript(raw))
@@ -769,7 +770,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != recoveryBannerModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -945,8 +946,10 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
 	}
 	captureScript := get("dashboard-frontend-capture.js")
-	if bannerScript := safeInlineScriptFragment(optional(recoveryBannerModule)); bannerScript != "" {
-		captureScript += "\n;\n" + bannerScript
+	for _, name := range []string{recoveryBannerModule, frontendRecoveryModule} {
+		if part := safeInlineScriptFragment(optional(name)); part != "" {
+			captureScript += "\n;\n" + part
+		}
 	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
