@@ -553,6 +553,9 @@
         }
       }
     },
+    "261215-feat-composer-binary-file-drop-and-local-path-attach": {
+      "registered_at": "2026-12-15T02:04:11Z"
+    },
     "261215-feat-exec-locked-per-owner-fair-queue": {
       "registered_at": "2026-12-14T22:42:13Z",
       "lease": {
