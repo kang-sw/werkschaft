@@ -162,8 +162,8 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 			if e != nil || !reg.Agent {
 				return false, false, nil
 			}
-			reg = d.index.effective(reg, now)
-			if d.regLive(reg, now) {
+			// Keep raw clocks for expiry; closure projection is only liveness evidence.
+			if d.regLive(d.index.effective(reg, now), now) {
 				return false, false, nil
 			}
 			if !indexed {
@@ -171,11 +171,10 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 					return false, false, nil
 				}
 				// Agent source reads have no board projection. The zero-count
-				// catalog and effective fresh registration supply this fallback.
+				// catalog and raw fresh registration supply this fallback.
 				s = Session{Registration: reg}
 			} else {
-				s.Registration = d.index.effective(s.Registration, now)
-				s.Live = d.regLive(s.Registration, now)
+				s.Live = d.regLive(d.index.effective(s.Registration, now), now)
 			}
 			basis, ok := d.childExpiryBasis(now, row, reg, s, rec, r, records[id])
 			if !ok || !checker.CanForgetClosed(id) {
@@ -184,6 +183,12 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 			ok, e = d.meta.ConfirmChildExpiry(ctx, id, basis)
 			if e != nil || !ok {
 				return false, false, e
+			}
+			if e = ctx.Err(); e != nil {
+				return false, false, e
+			}
+			if !probes[id]() {
+				return false, false, nil
 			}
 			wslive.DropRing(wslive.RingDir(SessionDir(d.dir, id)))
 			if e = removeSessionDir(SessionDir(d.dir, id)); e != nil {
@@ -227,7 +232,10 @@ func (d *Daemon) childGCSession(id string) (s Session, found, certain bool) {
 	if e == nil {
 		return s, false, true
 	}
-	return e.session, true, !e.pendingHydration
+	// The displayed registration already projects runner closure; expiry needs raw clocks.
+	s = e.session
+	s.Registration = e.raw
+	return s, true, !e.pendingHydration
 }
 
 func childGCRuntimeProtected(r ArchiveRuntimeFacts) bool {

@@ -228,7 +228,7 @@ func TestSessionGCChildPageRemovalVetoes(t *testing.T) {
 }
 
 func TestSessionGCChildPageWorkerVetoes(t *testing.T) {
-	for _, mode := range []string{"probe-unknown", "probe-stale", "raw-change", "durable", "identity", "removed-project", "existing-project"} {
+	for _, mode := range []string{"probe-unknown", "probe-stale", "raw-change", "durable", "identity", "removed-project", "existing-project", "empty-project"} {
 		t.Run(mode, func(t *testing.T) {
 			f, host, reg := closedGCChild(t)
 			id := reg.ReplyID
@@ -261,6 +261,10 @@ func TestSessionGCChildPageWorkerVetoes(t *testing.T) {
 				r := f.runtime[id]
 				r.Parent = "different-parent"
 				f.runtime[id] = r
+			case "empty-project":
+				reg.Project = ""
+				shadowOK(t, WriteRegistration(f.d.dir, reg))
+				delete(f.d.index.sessions, id)
 			case "removed-project", "existing-project":
 				reg.Project = filepath.Join(t.TempDir(), "removed")
 				if mode == "existing-project" {
@@ -310,5 +314,125 @@ func TestSessionGCChildPageNonmatches(t *testing.T) {
 	}
 	if f.d.childGC.after != 0 || !f.d.childGC.retryAt.Equal(f.now.Add(12*time.Hour)) {
 		t.Fatal("nonmatch cycle did not back off")
+	}
+}
+
+func TestSessionGCChildPageRegistrationClock(t *testing.T) {
+	for _, source := range []string{"fresh", "indexed", "removed-project"} {
+		for _, clock := range []string{"recent", "malformed", "eligible"} {
+			t.Run(source+"/"+clock, func(t *testing.T) {
+				f, _, reg := closedGCChild(t)
+				id := reg.ReplyID
+				f.d.index.opts.ClosedAt = func(string) string { return f.old.Format(time.RFC3339Nano) }
+				f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+				f.d.childGC.probe = func(string) func() bool { return func() bool { return true } }
+				latest := f.old.Add(24 * time.Hour)
+				stamp := latest.Format(time.RFC3339Nano)
+				switch clock {
+				case "recent":
+					stamp = f.now.Format(time.RFC3339Nano)
+				case "malformed":
+					stamp = "malformed"
+				}
+				if source == "indexed" {
+					indexedReg := reg
+					indexedReg.Project = t.TempDir()
+					indexedReg.EndedAt = stamp
+					if _, ok := f.d.index.applyReadMemory(id, &indexedReg, true, AllLiveStores, nil, 0); !ok {
+						t.Fatal("indexed registration not applied")
+					}
+					entry := f.d.index.sessions[id]
+					if entry.raw.EndedAt != stamp || entry.session.EndedAt != f.old.Format(time.RFC3339Nano) {
+						t.Fatal("index did not preserve raw and projected clocks")
+					}
+				} else {
+					reg.EndedAt = stamp
+					if source == "removed-project" {
+						reg.Project = filepath.Join(t.TempDir(), "removed")
+						delete(f.d.index.sessions, id)
+					}
+					shadowOK(t, WriteRegistration(f.d.dir, reg))
+				}
+				projected := f.d.index.effective(Registration{ReplyID: id, EndedAt: stamp}, f.now)
+				if projected.EndedAt != f.old.Format(time.RFC3339Nano) {
+					t.Fatal("runner closure override not exercised")
+				}
+				n, err := f.d.pruneClosedChildren(context.Background(), f.now)
+				shadowOK(t, err)
+				if clock != "eligible" {
+					if n != 0 {
+						t.Fatal("raw registration clock lost its veto")
+					}
+					if _, err := os.Stat(SessionDir(f.d.dir, id)); err != nil {
+						t.Fatalf("protected directory lost: %v", err)
+					}
+					return
+				}
+				if n != 1 {
+					t.Fatalf("removed=%d", n)
+				}
+				rows, err := f.d.meta.CatalogGet(context.Background(), []string{id})
+				shadowOK(t, err)
+				if rows[id].ExpiryBasisAt != latest.UnixMilli() {
+					t.Fatalf("basis=%d want raw maximum %d", rows[id].ExpiryBasisAt, latest.UnixMilli())
+				}
+			})
+		}
+	}
+}
+
+func TestSessionGCChildPageFinalProbe(t *testing.T) {
+	for _, mode := range []string{"stale", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			f, host, reg := closedGCChild(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if mode == "cancelled" {
+				shadowOK(t, f.d.meta.Close())
+				committed := false
+				meta, err := wsmeta.Open(f.d.dir, wsmeta.Options{Observe: func(stage string) {
+					if stage == "before-commit" {
+						committed = true
+						cancel()
+					}
+				}})
+				shadowOK(t, err)
+				t.Cleanup(func() { shadowOK(t, meta.Close()) })
+				f.d.meta, f.d.archive.meta, host.meta = meta, meta, meta
+				defer func() {
+					if !committed {
+						t.Error("confirmation never reached commit")
+					}
+				}()
+			}
+			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+			checks := 0
+			f.d.childGC.probe = func(string) func() bool {
+				return func() bool {
+					checks++
+					if checks == 1 {
+						return true
+					}
+					return false
+				}
+			}
+			n, err := f.d.pruneClosedChildren(ctx, f.now)
+			if mode == "cancelled" {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("error=%v", err)
+				}
+			} else {
+				shadowOK(t, err)
+				if checks != 2 {
+					t.Fatalf("freshness checks=%d", checks)
+				}
+			}
+			if n != 0 {
+				t.Fatal("final veto allowed removal")
+			}
+			if _, err := os.Stat(SessionDir(f.d.dir, reg.ReplyID)); err != nil {
+				t.Fatalf("protected directory lost: %v", err)
+			}
+		})
 	}
 }
