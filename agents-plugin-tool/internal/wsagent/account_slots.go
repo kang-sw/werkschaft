@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -26,7 +27,7 @@ func storedAccountSlotID(slotID string) string {
 
 // clearPendingAccountSlotIfApplied clears rec.PendingAccountSlotID only when
 // it is non-empty and matches appliedSlotID, so an unrelated newer user-queued
-// slot choice is never silently discarded by an automatic failover or start.
+// slot choice is never silently discarded when starting a process.
 func clearPendingAccountSlotIfApplied(rec *Record, appliedSlotID string) {
 	if rec == nil || strings.TrimSpace(rec.PendingAccountSlotID) == "" {
 		return
@@ -187,7 +188,7 @@ func (r *Runner) slotAuthPreflight(backend, configDir string, sc accountSlotCont
 
 // slotTargetAuthPreflight verifies that targetSlotID exists and holds valid
 // credentials for rec's harness (and Pi RPC provider when set) before any
-// automatic slot switch, compaction commit, or failover. Never acquires r.mu
+// automatic slot switch or compaction commit. Never acquires r.mu
 // or c.mu.
 func (r *Runner) slotTargetAuthPreflight(rec Record, targetSlotID string) error {
 	backend := rec.Backend
@@ -1179,5 +1180,40 @@ func SlotAuthPreflight(harness, configDir string) error {
 	if !wscred.SlotAuthReady(harness, configDir) {
 		return errors.New("slot_unauthenticated")
 	}
+	return nil
+}
+
+func (c *conv) sendRestoredSlotContinuation(prompt string, internal, idleContinuation bool) error {
+	if c.proc == nil {
+		return errors.New("restored session process not running")
+	}
+	if err := c.sendStandalonePrompt(!internal, func() error {
+		if c.compactNote != "" {
+			note := c.renderPendingNote(c.compactNote)
+			if held := formatHeldMailRestore(c.record().Mail); held != "" {
+				note = insertBeforeRestoreClose(note, held)
+			}
+			note = new(wscompact.MailProjection).Project(note)
+			c.measurePendingCompactionNote(c.compactNote, note)
+			prompt = strings.TrimSpace(note) + "\n\n" + prompt
+		}
+		if c.rec.Lead {
+			prompt = c.appendAmbient(prompt, c.rec.WhiteboardOnly)
+		}
+		return c.sendNativePrompt(prompt)
+	}); err != nil {
+		return err
+	}
+	c.clearPendingNote()
+	if c.rec.PendingCompaction != nil {
+		c.update(func(r *Record) { r.PendingCompaction = nil })
+	}
+	if internal {
+		c.compactInternalTurn = true
+	}
+	if internal || idleContinuation {
+		c.markIdleCompactionContinuationTurn()
+	}
+	c.beginTurn(false)
 	return nil
 }
