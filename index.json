@@ -454,7 +454,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T20:57:14Z"
+        "touched_at": "2026-12-15T20:57:53Z",
+        "impl": {
+          "branch": "impl/develop/could-pony-primp"
+        }
       }
     },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
