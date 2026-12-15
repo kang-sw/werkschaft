@@ -32,25 +32,28 @@ func panelChartEntities(cmd command) ([]int, error) {
 // Remember only sourced chart openings. Unsourced charts remain eligible when
 // a patch adds a source, including by renaming another attribute.
 func panelChartOpenings(body string) []int {
+	// Scan prefixes independently of surrounding Markdown/HTML. In particular,
+	// an unmatched quote or comment in code must not hide later stored examples.
+	const opening = "<v:chart"
+	var candidates []int
+	for i := 0; i+len(opening) <= len(body); i++ {
+		if body[i] == '<' && chartHasOpening(body[i:i+len(opening)]) {
+			candidates = append(candidates, i)
+		}
+	}
 	var offsets []int
-	for i := 0; i < len(body); {
-		if body[i] != '<' || !startsTagLike(body, i, len(body)) {
-			i++
-			continue
+	for n, i := range candidates {
+		end := len(body)
+		if n+1 < len(candidates) {
+			end = candidates[n+1]
 		}
-		if strings.HasPrefix(body[i:], "<!--") {
-			n := strings.Index(body[i+4:], "-->")
-			if n < 0 {
-				break
-			}
-			i += n + 7
-			continue
-		}
-		// Consume each quoted tag once so attribute text stays opaque and
-		// malformed openings cannot trigger repeated suffix scans.
-		stop := chartTagEnd(body, i, len(body))
+		// Disjoint bounds keep repeated malformed prefixes linear. If a tag
+		// cannot be delimited before the next candidate, preserve it rather
+		// than risk activating an ambiguous stored source on a later patch.
+		stop := chartTagEnd(body, i, end)
 		if stop == 0 {
-			break
+			offsets = append(offsets, i)
+			continue
 		}
 		z := xhtml.NewTokenizer(strings.NewReader(body[i:stop]))
 		tt := z.Next()
@@ -65,7 +68,6 @@ func panelChartOpenings(body string) []int {
 				}
 			}
 		}
-		i = stop
 	}
 	return offsets
 }

@@ -374,25 +374,46 @@ func TestChartPanelAttributeOnlyDataSourceChange(t *testing.T) {
 }
 
 func TestChartPanelStoredEscapedDataSourceTitleChangeNoRead(t *testing.T) {
-	b := newSrcBoard(t)
-	var calls []string
-	env := chartPanelSpy(b, &calls)
-	st := &State{}
-	chartPanelApply(t, st, env, chartPanelXML(`<ws:view>&lt;v:chart title="Sales" data-src="absent.json"&gt;{"mark":"bar"}&lt;/v:chart&gt;</ws:view>`))
-	if len(calls) != 0 {
-		t.Fatalf("escaped seed read sources: %v", calls)
+	for _, prefix := range []string{"", "`<!--`\n\n", "`<span title=\"`\n\n", "`<v:chart title=\"`\n\n", "`<v:chartbogus title=\"`\n\n"} {
+		t.Run(prefix, func(t *testing.T) {
+			b := newSrcBoard(t)
+			var calls []string
+			env := chartPanelSpy(b, &calls)
+			st := &State{}
+			chartPanelApply(t, st, env, chartPanelXML("`<!--`\n\n"+`<ws:view>&lt;v:chart title="Sales" data-src="absent.json"&gt;{"mark":"bar"}&lt;/v:chart&gt;</ws:view>`))
+			if len(calls) != 0 {
+				t.Fatalf("escaped seed read sources: %v", calls)
+			}
+			chartPanelApply(t, st, env, chartPanelXML(chartPanelChange(`title="Sales"`, `title="Revenue"`)))
+			if len(calls) != 0 {
+				t.Fatalf("unrelated title edit read sources: %v", calls)
+			}
+			var body string
+			for _, e := range entries(t, st, "t") {
+				if e.Kind == EntryPanel {
+					body = e.Text
+				}
+			}
+			if body != "`<!--`\n\n"+`<ws:view><v:chart title="Revenue" data-src="absent.json">{"mark":"bar"}</v:chart></ws:view>` {
+				t.Fatalf("escaped example changed unexpectedly: %s", body)
+			}
+		})
 	}
-	chartPanelApply(t, st, env, chartPanelXML(chartPanelChange(`title="Sales"`, `title="Revenue"`)))
-	if len(calls) != 0 {
-		t.Fatalf("unrelated title edit read sources: %v", calls)
-	}
-	var body string
-	for _, e := range entries(t, st, "t") {
-		if e.Kind == EntryPanel {
-			body = e.Text
+}
+
+func TestChartPanelOpeningsAttributes(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`<v:chart title="data-src='fake.json'">`, 0},
+		{`<V:CHART DATA-SRC="rows.json">`, 1},
+		{`<v:chart title=">" src="rows.json">`, 1},
+		{`<v:chartbogus src="rows.json">`, 0},
+		{strings.Repeat(`<v:chart title="`, 10000) + `<v:chart data-src="absent.json">`, 10001},
+	} {
+		if got := panelChartOpenings(tc.body); len(got) != tc.want {
+			t.Fatalf("openings count = %d, want %d", len(got), tc.want)
 		}
-	}
-	if body != `<ws:view><v:chart title="Revenue" data-src="absent.json">{"mark":"bar"}</v:chart></ws:view>` {
-		t.Fatalf("escaped example changed unexpectedly: %s", body)
 	}
 }
