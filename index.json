@@ -632,7 +632,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T07:57:06Z"
+        "touched_at": "2026-12-15T07:59:18Z",
+        "impl": {
+          "branch": "impl/develop/thud-lash-cramp"
+        }
       }
     },
     "261215-bug-ticket-reviewer-design-child-wait-and-handler-supersede": {
