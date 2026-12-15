@@ -460,11 +460,12 @@ func (c *conv) replayDone(lost bool) {
 	if (c.mcpStale || c.cutoverStoreGone()) && c.restartIfDue() {
 		return
 	}
-	// A ws-mcp request the process sent before its route was restored
-	// (rejoinMCPCheck) may have evicted its ws tools: refresh them once.
+	// A missed startup request may have evicted the ws tools. Reconnect
+	// even on a connected transport, but use the failed-server path so a
+	// reconnect during replay doesn't turn this probe into a second strike.
 	if c.rejoinMCPCheck && c.proc != nil {
 		c.rejoinMCPCheck = false
-		c.checkMCP(nil, ReservedMCPServer)
+		c.checkMCP([]string{ReservedMCPServer})
 	}
 	if !c.turn {
 		c.unsteer(true)
@@ -472,6 +473,11 @@ func (c *conv) replayDone(lost bool) {
 		c.applySettings()
 		c.kick()
 		if !c.turn {
+			// Held input goes first on a current route. If none started a
+			// turn, replay itself may have left an idle restart due.
+			if c.restartIfDue() {
+				return
+			}
 			c.armIdle()
 		}
 	}

@@ -453,10 +453,19 @@ func (c *conv) handle(ev Event) {
 		if quiet {
 			break
 		}
-		delete(c.mcpToolBroken, ev.MCPToolsAvailable)
-		delete(c.mcpToolRestarted, ev.MCPToolsAvailable)
-		delete(c.mcpInitToolsMissing, ev.MCPToolsAvailable)
-		c.mcpConnected(ev.MCPToolsAvailable)
+		name := ev.MCPToolsAvailable
+		delete(c.mcpToolBroken, name)
+		delete(c.mcpToolRestarted, name)
+		delete(c.mcpInitToolsMissing, name)
+		if c.mcpChecking {
+			if c.mcpLiveOK == nil {
+				c.mcpLiveOK = map[string]bool{}
+			}
+			c.mcpLiveOK[name] = true
+			c.mcpAgainRefresh = slices.DeleteFunc(c.mcpAgainRefresh, func(s string) bool { return s == name })
+			c.mcpAgainNames = slices.DeleteFunc(c.mcpAgainNames, func(s string) bool { return s == name })
+		}
+		c.mcpConnected(name)
 		c.syncHost(quiet)
 	case ev.MCPInitToolsPresent != "":
 		// A listed tool table is not a working one: only a successful call

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -152,13 +153,17 @@ func startMCPToolsTurn(t *testing.T, role string) (*leadHarness, string, string)
 }
 
 func wsToolsInit(role string, tools []string) string {
+	return wsServerInit(role, MCPConnected, tools)
+}
+
+func wsServerInit(role, status string, tools []string) string {
 	mode := "dontAsk"
 	if role == "lead" {
 		mode = "auto"
 	}
 	return jsonLine(map[string]any{
 		"type": "system", "subtype": "init", "session_id": "claude-s1", "permissionMode": mode,
-		"tools": tools, "mcp_servers": []MCPServer{{Name: "ws", Status: MCPConnected}},
+		"tools": tools, "mcp_servers": []MCPServer{{Name: "ws", Status: status}},
 	})
 }
 
@@ -172,15 +177,25 @@ func wsToolCall(h *leadHarness, holder, call string, fail bool) {
 
 func waitForWSRefresh(t *testing.T, c *conv, h *leadHarness, holder string) {
 	t.Helper()
+	waitForWSCheck(t, c)
+	assertOneWSRefresh(t, h, holder)
+}
+
+func waitForWSCheck(t *testing.T, c *conv) {
+	t.Helper()
 	eventually(t, "ws reconnect and status check completed", func() bool {
 		var done bool
 		c.do(func() { done = c.mcpReconnectAttempted["ws"] && !c.mcpChecking && !c.replaying })
 		return done
 	})
-	assertOneWSRefresh(t, h, holder)
 }
 
 func assertOneWSRefresh(t *testing.T, h *leadHarness, holder string) {
+	t.Helper()
+	assertWSControls(t, h, holder, []string{"reconnect ws", "status"})
+}
+
+func assertWSControls(t *testing.T, h *leadHarness, holder string, want []string) {
 	t.Helper()
 	var got []string
 	for _, v := range h.controls(holder) {
@@ -192,8 +207,8 @@ func assertOneWSRefresh(t *testing.T, h *leadHarness, holder string) {
 			got = append(got, "status")
 		}
 	}
-	if !slices.Equal(got, []string{"reconnect ws", "status"}) {
-		t.Fatalf("MCP controls = %v", got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("MCP controls = %v, want %v", got, want)
 	}
 }
 
@@ -292,19 +307,146 @@ func TestClaudeMCPInitToolsRecovery(t *testing.T) {
 	}
 }
 
+// Gate the request before the fake holder queues its answer. Blocking the
+// output stream itself would also block the intervening live tool results.
+type mcpStatusInputGate struct {
+	HolderHost
+	entered chan struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (g *mcpStatusInputGate) Input(id string, data []byte, eof bool) error {
+	var line struct{ Request struct{ Subtype string } }
+	if json.Unmarshal(data, &line) == nil && line.Request.Subtype == "mcp_status" {
+		g.once.Do(func() {
+			close(g.entered)
+			<-g.release
+		})
+	}
+	return g.HolderHost.Input(id, data, eof)
+}
+
+func TestClaudeMCPInitLiveSuccessDuringCheck(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                              string
+		statusError, before, after, probe bool
+	}{
+		{name: "late status error", statusError: true},
+		{name: "late connected"},
+		{name: "queued failures superseded", before: true},
+		{name: "later failure still counts", statusError: true, before: true, after: true},
+		{name: "untargeted probe preserved", before: true, probe: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newLeadHarness(t)
+			entered, gate := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			h.opts.Holders = &mcpStatusInputGate{HolderHost: h.holders, entered: entered, release: gate}
+			h.startAt(initToolsEndpoint)
+			id, holder := h.runLead("one")
+			c := h.runner.conv(id)
+			h.holders.setControl("mcp_reconnect", "", "")
+			if tc.statusError {
+				h.holders.setControl("mcp_status", "status unavailable", "")
+			} else {
+				h.holders.setControl("mcp_status", "", `{"mcpServers":[{"name":"ws","status":"connected"}]}`)
+			}
+			h.holders.out(holder, stateLine(HarnessRunning), wsToolsInit("lead", []string{}))
+			wait(t, "status pending after reconnect", entered)
+			if tc.before {
+				wsToolCall(h, holder, "before", true)
+				h.holders.out(holder, wsServerInit("lead", MCPFailed, []string{}))
+				eventually(t, "both kinds of ws failure queued", func() bool {
+					var queued bool
+					c.do(func() { queued = slices.Contains(c.mcpAgainRefresh, "ws") && slices.Contains(c.mcpAgainNames, "ws") })
+					return queued
+				})
+			}
+			wsToolCall(h, holder, "restored", false)
+			eventually(t, "working tool while status is pending", func() bool {
+				var seen bool
+				c.do(func() { seen = c.mcpChecking && c.mcpSeen["ws"] && !c.mcpInitToolsMissing["ws"] })
+				return seen
+			})
+			if tc.probe {
+				workerMCPFailure(h, holder)
+				eventually(t, "untargeted check queued", func() bool {
+					var queued bool
+					c.do(func() { queued = c.mcpAgain })
+					return queued
+				})
+			}
+			if tc.after {
+				wsToolCall(h, holder, "after", true)
+				eventually(t, "new failure queued after success", func() bool {
+					var queued bool
+					c.do(func() { queued = c.mcpToolBroken["ws"] && slices.Contains(c.mcpAgainRefresh, "ws") })
+					return queued
+				})
+			}
+			release()
+			waitForWSCheck(t, c)
+			if tc.probe {
+				assertWSControls(t, h, holder, []string{"reconnect ws", "status", "status"})
+			} else {
+				assertOneWSRefresh(t, h, holder)
+			}
+			if tc.after {
+				waitForWSBroken(t, c)
+				finishForWSRestart(t, h, id, holder)
+				return
+			}
+			if strings.Contains(h.log.String(), "mcp server ws did not reconnect") {
+				t.Fatal("reported failure after a successful live call")
+			}
+			finishHealthyWSTurn(t, h, id, holder)
+		})
+	}
+}
+
+func finishHealthyWSTurn(t *testing.T, h *leadHarness, id, holder string) {
+	t.Helper()
+	completeRecoveryWorker(t, h, BackendClaude, holder)
+	h.idle(id)
+	h.quiesce(id)
+	c := h.runner.conv(id)
+	var healthy bool
+	c.do(func() {
+		healthy = !c.mcpChecking && len(c.mcpBroken) == 0 && !c.mcpToolBroken["ws"] && !c.mcpInitToolsMissing["ws"]
+	})
+	if !healthy || h.holders.opCount("launch") != 1 || h.holders.opCount("stop") != 0 {
+		t.Fatalf("expected healthy holder at idle, healthy=%v ops=%v", healthy, h.holders.opList())
+	}
+}
+
 func TestClaudeMCPRejoinWaitMissRefresh(t *testing.T) {
 	t.Parallel()
-	for _, role := range []string{"worker", "lead"} {
-		t.Run(role, func(t *testing.T) {
-			h, id, holder := startMCPToolsTurn(t, role)
+	for _, tc := range []struct {
+		role       string
+		failedInit bool
+	}{
+		{"worker", false}, {"lead", false},
+		{"worker", true}, {"lead", true},
+	} {
+		t.Run(fmt.Sprintf("%s/failed-init=%t", tc.role, tc.failedInit), func(t *testing.T) {
+			h, id, holder := startMCPToolsTurn(t, tc.role)
 			token := h.record(id).MCPToken
 			if token == "" {
 				t.Fatal("no saved bearer")
 			}
 			h.runner.Close()
 			h.holders.restart()
-			entered, release := h.gateScan()
+			if tc.failedInit {
+				// Appended after Close, so this init is above the saved cursor.
+				h.holders.out(holder, wsServerInit(tc.role, MCPFailed, []string{}))
+			}
+			entered, gate := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
 			defer release()
+			h.opts.Holders = &replayStatusGate{HolderHost: h.holders, entered: entered, release: gate}
 			// Lead attachment precedes the first scan. Seed the timeout outcome
 			// before Start so both paths see the same miss without a global timer.
 			h.runner = NewRunner(h.opts)
@@ -315,16 +457,35 @@ func TestClaudeMCPRejoinWaitMissRefresh(t *testing.T) {
 			h.runner.Start(func(string, string) { h.notes.Add(1) })
 			t.Cleanup(h.runner.Close)
 			t.Cleanup(h.holders.drain)
-			wait(t, "startup scan held before replay", entered)
-			if slices.Contains(h.controlSubtypes(holder), "mcp_reconnect") {
-				t.Fatal("refreshed before replay")
+			wait(t, "holder status held after route restoration", entered)
+			c := h.runner.conv(id)
+			if tc.failedInit {
+				eventually(t, "replayed failed init recovered before ReplayDone", func() bool {
+					var done bool
+					c.do(func() { done = c.mcpReconnectAttempted["ws"] && !c.mcpChecking && c.mcpSeen["ws"] })
+					return done
+				})
+				assertOneWSRefresh(t, h, holder)
+			}
+			var pending bool
+			c.do(func() {
+				pending = c.replaying && c.rejoinMCPCheck && !c.mcpChecking && c.mcpReconnectAttempted["ws"] == tc.failedInit
+			})
+			if !pending || !tc.failedInit && slices.Contains(h.controlSubtypes(holder), "mcp_reconnect") {
+				t.Fatal("wait-miss probe did not wait for ReplayDone")
 			}
 			release()
 			wait(t, "rejoined", h.runner.rejoined)
-			c := h.runner.conv(id)
-			waitForWSRefresh(t, c, h, holder)
+			waitForWSCheck(t, c)
+			want := []string{"reconnect ws", "status"}
+			if tc.failedInit {
+				want = append(want, "reconnect ws", "status")
+			}
+			assertWSControls(t, h, holder, want)
 			var healthy bool
-			c.do(func() { healthy = !c.rejoinMCPCheck && c.turn && c.mcpSeen["ws"] && len(c.mcpBroken) == 0 })
+			c.do(func() {
+				healthy = !c.rejoinMCPCheck && c.turn && c.mcpSeen["ws"] && !c.mcpToolBroken["ws"] && len(c.mcpBroken) == 0
+			})
 			if !healthy || h.holders.opCount("launch") != 1 || h.holders.opCount("stop") != 0 {
 				t.Fatalf("healthy rejoin did not keep the open turn: %v", h.holders.opList())
 			}
@@ -332,6 +493,10 @@ func TestClaudeMCPRejoinWaitMissRefresh(t *testing.T) {
 				t.Fatal("missing or unsafe wait-miss diagnostic")
 			}
 
+			if tc.failedInit {
+				finishHealthyWSTurn(t, h, id, holder)
+				return
+			}
 			// The replay refresh used this process's first reconnect attempt.
 			wsToolCall(h, holder, "after-rejoin", true)
 			waitForWSBroken(t, c)
