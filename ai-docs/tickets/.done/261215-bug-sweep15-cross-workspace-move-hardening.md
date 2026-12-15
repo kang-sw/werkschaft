@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 96ffcbfd32ffbb61
 sage-review-completeness-reviewed: 96ffcbfd32ffbb61
+completed: 2026-12-15
 ---
 
 # Sweep 15: Cross-Workspace Session Move/Clone Durability, Locking, and Test Hardening
