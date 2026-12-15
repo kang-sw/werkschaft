@@ -4,34 +4,31 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/net/websocket"
 )
 
 func waitForDaemonTabs(t *testing.T, d *Daemon, check func([]DaemonTabInfo) bool) []DaemonTabInfo {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		tabs := d.DaemonTabs()
-		if check(tabs) {
-			return tabs
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	tabs := d.DaemonTabs()
-	t.Fatalf("timed out waiting for daemon tabs condition; last=%+v", tabs)
-	return nil
+	var tabs []DaemonTabInfo
+	wstestutil.Wait(t, "daemon tabs", func() (bool, string) {
+		tabs = d.DaemonTabs()
+		return check(tabs), fmt.Sprintf("tabs=%+v", tabs)
+	})
+	return tabs
 }
 
 func waitForWSEvent(t *testing.T, events <-chan sseEvent, name string) sseEvent {
 	t.Helper()
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	for {
 		select {
 		case ev, ok := <-events:
@@ -41,9 +38,63 @@ func waitForWSEvent(t *testing.T, events <-chan sseEvent, name string) sseEvent 
 			if ev.name == name {
 				return ev
 			}
-		case <-timer.C:
-			t.Fatalf("timed out waiting for WS event %q", name)
+		case <-ctx.Done():
+			t.Fatalf("waiting for WS event %q: %v", name, ctx.Err())
 		}
+	}
+}
+
+// These fixtures run one request at a time. Registration publishes its
+// expiry channel before the test inspects the request or starts another.
+type bridgeTestTimers struct {
+	registered chan struct{}
+	expiry     chan time.Time
+}
+
+func installBridgeTestTimers(t *testing.T, d *Daemon) *bridgeTestTimers {
+	t.Helper()
+	timers := &bridgeTestTimers{registered: make(chan struct{}, 1)}
+	d.daemonBridge.newTimer = func(time.Duration) (<-chan time.Time, func()) {
+		expiry := make(chan time.Time)
+		timers.expiry = expiry
+		select {
+		case timers.registered <- struct{}{}:
+		default:
+			t.Error("unexpected extra bridge timer registration")
+		}
+		return expiry, func() {}
+	}
+	return timers
+}
+
+func (timers *bridgeTestTimers) wait(t *testing.T) chan<- time.Time {
+	t.Helper()
+	wstestutil.WaitSignal(t, "bridge timer registration", timers.registered)
+	return timers.expiry
+}
+
+func startBridgeOperation[T any](t *testing.T, run func(context.Context) T) func() T {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	result := make(chan T, 1)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		wstestutil.WaitSignal(t, "bridge operation joined", done)
+	})
+	go func() {
+		defer close(done)
+		result <- run(ctx)
+	}()
+	return func() (value T) {
+		t.Helper()
+		defer cancel()
+		select {
+		case value = <-result:
+		case <-ctx.Done():
+			t.Fatalf("waiting for bridge result: %v", ctx.Err())
+		}
+		return value
 	}
 }
 
@@ -230,37 +281,38 @@ func TestDaemonBridgeMultiTabTargetingAndHeartbeats(t *testing.T) {
 
 func TestDaemonBridgeNoActiveTabTimeoutAndDisconnect(t *testing.T) {
 	f := startPageFixture(t)
+	timers := installBridgeTestTimers(t, f.d)
+	confirm := func(ctx context.Context) DaemonConfirmResult {
+		return f.d.RequestDaemonConfirmation(ctx, DaemonConfirmRequest{
+			Tool: "daemon.curl", Method: "POST", Path: "/rail/memos", Summary: "POST /rail/memos",
+		})
+	}
 
-	// No connected tabs -> immediate no_active_tab (never waits 120s).
-	start := time.Now()
-	res := f.d.RequestDaemonConfirmation(context.Background(), DaemonConfirmRequest{
-		Tool: "daemon.curl", Method: "POST", Path: "/rail/memos", Summary: "POST /rail/memos",
-	})
-	if time.Since(start) > time.Second {
-		t.Fatalf("no_active_tab took %v, expected immediate return", time.Since(start))
+	// With no tab the request must return before starting a timer.
+	noTab := startBridgeOperation(t, confirm)
+	res := noTab()
+	if len(timers.registered) != 0 {
+		t.Fatal("no-tab confirmation registered a timer")
 	}
 	if res.Approved || res.Code != "no_active_tab" {
 		t.Fatalf("no tab result = %+v, want no_active_tab", res)
 	}
 
 	// Timeout pushes daemon-confirm-clear and rejects late reply as stale.
-	f.d.daemonConfirmTimeout = 80 * time.Millisecond
 	tab := openWS(t, f.base, "/rail/events?bridge=1&tab_id=tab-timeout&display=1", f.base, true)
 	waitForDaemonTabs(t, f.d, func(tabs []DaemonTabInfo) bool { return len(tabs) == 1 })
 
-	resCh := make(chan DaemonConfirmResult, 1)
-	go func() {
-		resCh <- f.d.RequestDaemonConfirmation(context.Background(), DaemonConfirmRequest{
-			Tool: "daemon.curl", Method: "POST", Path: "/rail/memos", Summary: "POST /rail/memos",
-		})
-	}()
+	timeout := startBridgeOperation(t, confirm)
 	ev := waitForWSEvent(t, tab.events, DaemonConfirmRequestEvent)
+	expiry := timers.wait(t)
 	var pushed confirmPushPayload
-	_ = json.Unmarshal([]byte(ev.data), &pushed)
-
-	res = <-resCh
-	if res.Approved || res.Code != "timeout" {
-		t.Fatalf("timeout result = %+v, want timeout", res)
+	if err := json.Unmarshal([]byte(ev.data), &pushed); err != nil {
+		t.Fatal(err)
+	}
+	close(expiry)
+	res = timeout()
+	if res.Approved || res.Code != "timeout" || res.RequestID != pushed.RequestID {
+		t.Fatalf("timeout result = %+v, want timeout for request %s", res, pushed.RequestID)
 	}
 	clearEv := waitForWSEvent(t, tab.events, DaemonConfirmClearEvent)
 	if !strings.Contains(clearEv.data, pushed.RequestID) {
@@ -276,24 +328,13 @@ func TestDaemonBridgeNoActiveTabTimeoutAndDisconnect(t *testing.T) {
 		t.Fatalf("late reply status = %d, want 409 stale_request", lateResp.StatusCode)
 	}
 
-	// Tab disconnect mid-wait resolves tab_gone immediately.
-	f.d.daemonConfirmTimeout = 10 * time.Second
-	resCh2 := make(chan DaemonConfirmResult, 1)
-	go func() {
-		resCh2 <- f.d.RequestDaemonConfirmation(context.Background(), DaemonConfirmRequest{
-			Tool: "daemon.curl", Method: "POST", Path: "/rail/memos", Summary: "POST /rail/memos",
-		})
-	}()
-	_ = waitForWSEvent(t, tab.events, DaemonConfirmRequestEvent)
+	// Disconnect while the timer is held.
+	disconnect := startBridgeOperation(t, confirm)
+	waitForWSEvent(t, tab.events, DaemonConfirmRequestEvent)
+	timers.wait(t)
 	_ = tab.conn.Close()
-
-	select {
-	case res2 := <-resCh2:
-		if res2.Approved || res2.Code != "tab_gone" {
-			t.Fatalf("disconnect result = %+v, want tab_gone", res2)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for tab_gone after tab disconnect")
+	if res := disconnect(); res.Approved || res.Code != "tab_gone" {
+		t.Fatalf("disconnect result = %+v, want tab_gone", res)
 	}
 	waitForDaemonTabs(t, f.d, func(tabs []DaemonTabInfo) bool { return len(tabs) == 0 })
 }
@@ -394,6 +435,7 @@ func TestDaemonBridgeExcludesLANStreamsAndEnforcesWSFrameCap(t *testing.T) {
 
 func TestDaemonBridgeRequestRoundTrip(t *testing.T) {
 	f := startPageFixture(t)
+	timers := installBridgeTestTimers(t, f.d)
 	tab := openWS(t, f.base, "/rail/events?bridge=1&tab_id=tab-rt&display=1", f.base, true)
 	waitForDaemonTabs(t, f.d, func(tabs []DaemonTabInfo) bool { return len(tabs) == 1 })
 
@@ -402,13 +444,13 @@ func TestDaemonBridgeRequestRoundTrip(t *testing.T) {
 		tabID   string
 		err     error
 	}
-	resCh := make(chan result, 1)
-	go func() {
-		payload, tabID, err := f.d.SendDaemonBridgeRequest(context.Background(), "", "dom", map[string]any{"max_nodes": 10}, 5*time.Second)
-		resCh <- result{payload, tabID, err}
-	}()
+	roundTrip := startBridgeOperation(t, func(ctx context.Context) result {
+		payload, tabID, err := f.d.SendDaemonBridgeRequest(ctx, "", "dom", map[string]any{"max_nodes": 10}, 0)
+		return result{payload, tabID, err}
+	})
 
 	ev := waitForWSEvent(t, tab.events, DaemonBridgeRequestEvent)
+	timers.wait(t)
 	var reqMsg struct {
 		RequestID string `json:"request_id"`
 		Nonce     string `json:"nonce"`
@@ -431,7 +473,7 @@ func TestDaemonBridgeRequestRoundTrip(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("bridge reply status = %d, want 200", resp.StatusCode)
 	}
-	got := <-resCh
+	got := roundTrip()
 	if got.err != nil || got.tabID != "tab-rt" || !strings.Contains(string(got.payload), `"nodes":3`) {
 		t.Fatalf("bridge roundtrip = (%s, %q, %v), want nodes=3 on tab-rt", string(got.payload), got.tabID, got.err)
 	}
@@ -439,24 +481,21 @@ func TestDaemonBridgeRequestRoundTrip(t *testing.T) {
 
 func TestDaemonBridgeCompanionPauseEchoAndDeniedMapping(t *testing.T) {
 	f := startPageFixture(t)
+	timers := installBridgeTestTimers(t, f.d)
 	tab := openWS(t, f.base, "/rail/events?bridge=1&tab_id=tab-pause&display=1", f.base, true)
 	waitForDaemonTabs(t, f.d, func(tabs []DaemonTabInfo) bool { return len(tabs) == 1 })
 
-	// 1. CompanionPause=true on DaemonCurl sets PendingApproval while awaiting
-	// confirmation, broadcasts companion-phone SSE, maps timeout to code="denied"
-	// (reason="timeout"), and clears PendingApproval automatically on expiry.
-	f.d.daemonConfirmTimeout = 500 * time.Millisecond
-	errCh := make(chan error, 1)
-	go func() {
-		_, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{
+	// Inspect the companion pause before expiring the confirmation.
+	companion := startBridgeOperation(t, func(ctx context.Context) error {
+		_, err := f.d.DaemonCurl(ctx, DaemonCurlRequest{
 			Method:         "POST",
 			Path:           "/health",
 			CompanionPause: true,
 		})
-		errCh <- err
-	}()
-
+		return err
+	})
 	ev := waitForWSEvent(t, tab.events, DaemonConfirmRequestEvent)
+	expiry := timers.wait(t)
 	var pushed confirmPushPayload
 	if err := json.Unmarshal([]byte(ev.data), &pushed); err != nil {
 		t.Fatal(err)
@@ -466,7 +505,8 @@ func TestDaemonBridgeCompanionPauseEchoAndDeniedMapping(t *testing.T) {
 		t.Fatalf("expected PendingApproval while companion-work curl paused, got %+v", pa)
 	}
 
-	err := <-errCh
+	close(expiry)
+	err := companion()
 	dce, ok := IsDaemonControlError(err)
 	if !ok || dce.Code != "denied" || dce.Reason != "timeout" {
 		t.Fatalf("companion-work curl timeout err = (%v, dce=%+v), want code=denied reason=timeout", err, dce)
@@ -475,48 +515,48 @@ func TestDaemonBridgeCompanionPauseEchoAndDeniedMapping(t *testing.T) {
 		t.Fatalf("PendingApproval did not clear after timeout: %+v", paAfter)
 	}
 
-	// 2. Regular lead (CompanionPause=false) still preserves code="timeout" and
-	// does NOT set PendingApproval.
-	errChLead := make(chan error, 1)
-	go func() {
-		_, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{
+	// A regular lead sees timeout without a companion pause.
+	lead := startBridgeOperation(t, func(ctx context.Context) error {
+		_, err := f.d.DaemonCurl(ctx, DaemonCurlRequest{
 			Method:         "POST",
 			Path:           "/health",
 			CompanionPause: false,
 		})
-		errChLead <- err
-	}()
-	_ = waitForWSEvent(t, tab.events, DaemonConfirmRequestEvent)
+		return err
+	})
+	waitForWSEvent(t, tab.events, DaemonConfirmRequestEvent)
+	leadExpiry := timers.wait(t)
 	if paLead := f.d.CompanionPhone().Snapshot().PendingApproval; paLead != nil {
 		t.Fatalf("regular lead confirm must not set companion PendingApproval: %+v", paLead)
 	}
-	errLead := <-errChLead
+	close(leadExpiry)
+	errLead := lead()
 	dceLead, ok := IsDaemonControlError(errLead)
 	if !ok || dceLead.Code != "timeout" {
 		t.Fatalf("regular lead curl timeout err = (%v, dce=%+v), want code=timeout", errLead, dceLead)
 	}
 
-	// 3. CompanionPause=true on RequestDaemonConfirmation clears PendingApproval on
-	// both approve and tab disconnect (tab_gone).
-	f.d.daemonConfirmTimeout = 5 * time.Second
-	resCh := make(chan DaemonConfirmResult, 1)
-	go func() {
-		resCh <- f.d.RequestDaemonConfirmation(context.Background(), DaemonConfirmRequest{
+	// Hold expiry through disconnect so tab_gone clears the config pause.
+	config := startBridgeOperation(t, func(ctx context.Context) DaemonConfirmResult {
+		return f.d.RequestDaemonConfirmation(ctx, DaemonConfirmRequest{
 			Tool:           "config.tune",
 			Summary:        "config.tune (key=workflow.lang, scope=global)",
 			CompanionPause: true,
 		})
-	}()
+	})
 	ev2 := waitForWSEvent(t, tab.events, DaemonConfirmRequestEvent)
+	timers.wait(t)
 	var pushed2 confirmPushPayload
-	_ = json.Unmarshal([]byte(ev2.data), &pushed2)
+	if err := json.Unmarshal([]byte(ev2.data), &pushed2); err != nil {
+		t.Fatal(err)
+	}
 	if pa2 := f.d.CompanionPhone().Snapshot().PendingApproval; pa2 == nil || pa2.RequestID != pushed2.RequestID || pa2.Tool != "config.tune" {
 		t.Fatalf("PendingApproval during config.tune = %+v, want request %s", pa2, pushed2.RequestID)
 	}
 	_ = tab.conn.Close()
-	res2 := <-resCh
-	if res2.Approved || res2.Code != "tab_gone" {
-		t.Fatalf("tab disconnect result = %+v, want tab_gone", res2)
+	res2 := config()
+	if res2.Approved || res2.Code != "tab_gone" || res2.RequestID != pushed2.RequestID {
+		t.Fatalf("tab disconnect result = %+v, want tab_gone for request %s", res2, pushed2.RequestID)
 	}
 	if paGone := f.d.CompanionPhone().Snapshot().PendingApproval; paGone != nil {
 		t.Fatalf("PendingApproval did not clear on tab disconnect: %+v", paGone)
