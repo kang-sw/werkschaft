@@ -15,6 +15,161 @@ function sanitize(spec: unknown) {
   return validateAndSanitizeChartSpec(typeof spec === "string" ? spec : JSON.stringify(spec));
 }
 
+function expectRows(spec: unknown, rows: number) {
+  const result = sanitize(spec);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.equal(result.rows, rows);
+}
+
+function expectRefusal(spec: unknown, reason: RegExp) {
+  const result = sanitize(spec);
+  assert.equal(result.ok, false, "expected refusal");
+  if (!result.ok) assert.match(result.reason, reason);
+}
+
+test("S20-I2 selected inline and named JSON sources enforce the exact row boundary", () => {
+  for (const count of [10000, 10001]) {
+    for (const encoded of [false, true]) {
+      for (const type of [undefined, "json"]) {
+        const payload = { rows: Array(count).fill(1), metadata: Array(12000).fill(0) };
+        const values = encoded ? JSON.stringify(payload) : payload;
+        for (const named of [false, true]) {
+          const format = { property: "rows", ...(type ? { type } : {}) };
+          const spec = named
+            ? { mark: "point", data: { name: "d", format }, datasets: { d: values } }
+            : { mark: "point", data: { values, format } };
+          if (count === 10000) expectRows(spec, count);
+          else expectRefusal(spec, /exceed 10000 rows/);
+        }
+      }
+    }
+  }
+});
+
+test("S20-I2 shared named selectors merge in either reference order and count once", () => {
+  for (const count of [10000, 10001]) {
+    for (const reverse of [false, true]) {
+      const layer = [
+        { data: { name: "d" }, mark: "point" },
+        { data: { name: "d", format: { property: "rows", type: "json" } }, mark: "bar" }
+      ];
+      if (reverse) layer.reverse();
+      const spec = { layer, datasets: { d: { rows: Array(count).fill(1) } } };
+      if (count === 10000) expectRows(spec, count);
+      else expectRefusal(spec, /exceed 10000 rows/);
+    }
+  }
+});
+
+test("S20-I2 dataset overrides replace inline values including generated source names", () => {
+  for (const count of [10000, 10001]) {
+    for (const name of ["d", "source_0"]) {
+      const spec = {
+        mark: "point",
+        data: { ...(name === "d" ? { name } : {}), values: { rows: [1] }, format: { property: "rows" } },
+        datasets: { [name]: { rows: Array(count).fill(1) } }
+      };
+      if (count === 10000) expectRows(spec, count);
+      else expectRefusal(spec, /exceed 10000 rows/);
+    }
+  }
+  // compile emits source_0 for the inherited empty data, then source_1.
+  expectRefusal({
+    data: null,
+    layer: [{ mark: "point" }, { data: { values: { rows: [1] }, format: { property: "rows" } }, mark: "bar" }],
+    datasets: { source_1: { rows: Array(10001).fill(1) } }
+  }, /exceed 10000 rows/);
+});
+
+test("S20-I2 totals include unused datasets, raw objects, sequences and impute keys", () => {
+  const data = { values: { rows: Array(6000).fill(1) }, format: { property: "rows" } };
+  expectRows({ mark: "point", data, datasets: { unused: Array(4000).fill(0) } }, 10000);
+  expectRefusal({ mark: "point", data, datasets: { unused: Array(4001).fill(0) } }, /exceed 10000 rows/);
+  expectRefusal({ mark: "point", data: { values: Array(6000).fill(1) }, datasets: { unused: Array(4001).fill(0) } }, /exceed 10000 rows/);
+  expectRows({ mark: "point", data, datasets: { unused: { rows: Array(10001).fill(0) } } }, 6001);
+  expectRows({ mark: "point", data: { values: { rows: Array(10001).fill(1) } } }, 1);
+  for (const count of [4000, 4001]) {
+    const sequence = { start: 0, stop: count };
+    for (const spec of [
+      { layer: [{ mark: "point", data }, { mark: "point", data: { sequence } }] },
+      { mark: "point", data, transform: [{ impute: "x", key: "k", keyvals: sequence }] }
+    ]) {
+      if (count === 4000) expectRows(spec, 10000);
+      else expectRefusal(spec, /exceed 10000 rows/);
+    }
+  }
+});
+
+test("S20-I2 selected sources are discovered in lookup and nested compositions", () => {
+  for (const count of [10000, 10001]) {
+    const data = { values: { rows: Array(count).fill(1) }, format: { property: "rows" } };
+    const leaf = { mark: "point", data };
+    const specs = [
+      ...["layer", "hconcat", "vconcat", "concat"].map(key => ({ [key]: [{ layer: [leaf] }] })),
+      { facet: { field: "x" }, data, spec: { mark: "point" } },
+      { repeat: ["x"], spec: leaf },
+      { repeat: { layer: ["x"] }, spec: leaf },
+      { mark: "point", data: { values: [] }, transform: [{ lookup: "x", from: { data, key: "x", fields: ["y"] } }] },
+      { mark: "point", data: { values: [] }, datasets: { d: data.values },
+        transform: [{ lookup: "x", from: { data: { name: "d", format: data.format }, key: "x" } }] }
+    ];
+    for (const spec of specs) {
+      if (count === 10000) expectRows(spec, count);
+      else expectRefusal(spec, /exceed 10000 rows/);
+    }
+  }
+});
+
+test("S20-I2 static property paths and selected Unicode strings have exact totals", () => {
+  for (const [property, values] of [
+    ["a.b", { a: { b: [1, 2] } }],
+    ["a\\.b", { "a.b": [1, 2] }],
+    ["a[0]", { a: [[1, 2]] }],
+    ['a["b.c"]', { a: { "b.c": [1, 2] } }],
+    ["a['b.c']", { a: { "b.c": [1, 2] } }],
+    ['["a.b"]', { "a.b": [1, 2] }]
+  ] as const) expectRows({ mark: "point", data: { values, format: { property } } }, 2);
+  for (const selected of [[], {}, "", "é", "😀", "e\u0301", "😀\n😀"]) {
+    const count = typeof selected === "string" ? [...selected].length : Array.isArray(selected) ? 0 : 1;
+    expectRows({ mark: "point", data: { values: { rows: selected }, format: { property: "rows" } } }, count);
+  }
+  for (const count of [10000, 10001]) {
+    const spec = { mark: "point", data: { values: { rows: "😀".repeat(count) }, format: { property: "rows" } } };
+    if (count === 10000) expectRows(spec, count);
+    else expectRefusal(spec, /exceed 10000 rows/);
+  }
+});
+
+test("S20-I2 invalid JSON, paths and unsupported selections refuse safely", () => {
+  for (const property of ["missing", "a..b", "a[", 'a["b]', "a[]", "a]", "a\\", "a[datum.x]"]) {
+    expectRefusal({ mark: "point", data: { values: { a: { b: [] } }, format: { property } } }, /format.property/);
+  }
+  for (const rows of [null, 1, true]) {
+    expectRefusal({ mark: "point", data: { values: { rows }, format: { property: "rows" } } }, /format.property/);
+  }
+  for (const data of [
+    { values: '{"rows":', format: { property: "rows" } },
+    { values: { rows: [] }, format: { property: { signal: "path" } } },
+    { values: { rows: [] }, format: { property: "rows", type: "csv" } },
+    { values: { signal: "source" }, format: { property: "rows" } }
+  ]) expectRefusal({ mark: "point", data }, /JSON|format.property/);
+});
+
+test("S20-I2 unselected metadata retains URL and forbidden-key safety checks", () => {
+  for (const named of [false, true]) {
+    for (const metadata of [
+      { data: { url: "https://example.com/data.json" } },
+      ...["__proto__", "constructor", "prototype"].map(key => ({ nested: { [key]: {} } }))
+    ]) {
+      const values = { rows: [1], metadata };
+      const spec = named
+        ? { mark: "point", data: { name: "d", format: { property: "rows" } }, datasets: { d: values } }
+        : { mark: "point", data: { values, format: { property: "rows" } } };
+      expectRefusal(spec, /url|forbidden|prototype|constructor|__proto__/i);
+    }
+  }
+});
+
 test("S12-I1 expression-generator guard rejects escaped, case-variant, and event-filter vectors", () => {
   const cases: ReadonlyArray<{ name: string; spec: unknown; pattern: RegExp }> = [
     {
