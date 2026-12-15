@@ -66,13 +66,14 @@ export function createReports(w: Window, journal: Journal) {
   }
 
   return {
-    report(entry: Breadcrumb, stack?: string) {
+    report(entry: Breadcrumb, stack: string | undefined, urgent: boolean) {
       if (disposed || !post) return;
       const { kind } = entry;
       if (kind === "console.error" || kind === "console.warn" || kind === "lifecycle") return;
-      const urgent = kind === "boot" || kind === "error" || kind === "unhandledrejection";
-      // At most one pending incident per known kind, even if both fetches stall.
-      pending.set(kind, { entry, urgent, stack: stack ? sanitize(stack, 4096) : undefined });
+      // Keep one incident per kind. Later noise must not replace a queued fatal or its stack.
+      if (urgent || !pending.get(kind)?.urgent) {
+        pending.set(kind, { entry, urgent, stack: stack ? sanitize(stack, 4096) : undefined });
+      }
       drain();
     },
     pause() { paused = true; },

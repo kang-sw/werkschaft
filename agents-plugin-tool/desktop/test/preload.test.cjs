@@ -243,6 +243,13 @@ test('preload drops malformed batches atomically and rejects replays before IPC'
   assert.deepEqual(mirrored(h), [{ entries: [crumb(1)] }]);
 });
 
+test('direct mirror calls mask standalone non-hex credentials before IPC', () => {
+  const h = load();
+  const entries = ['sk-', 'ghp_', 'AIza'].map((prefix, i) => crumb(i + 1, 'failed ' + prefix + 'z'.repeat(36)));
+  h.exposed.werkschaftFrontendLog.mirror({ entries });
+  assert.deepEqual(mirrored(h), [{ entries: entries.map(e => crumb(e.seq, 'failed [redacted]')) }]);
+});
+
 test('preload masks embedded secrets in every text field before asynchronous IPC', () => {
   const h = load();
   const messages = [

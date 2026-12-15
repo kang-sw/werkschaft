@@ -106,7 +106,9 @@
       if (!feed) return;
       ensureOverlay();
       if (!packUnsubscribe) packUnsubscribe = handle.onShaderPackEvent(function (event) {
-        if (event.type === "committed" || event.type === "error" || event.type === "quarantine") {
+        if (event.type === "reload-no-source") {
+          appliedPack = null;
+        } else if (event.type === "committed" || event.type === "error" || event.type === "quarantine") {
           appliedPack = explicitNull ? null : keyOf(handle.getStats().pack);
         }
         if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();

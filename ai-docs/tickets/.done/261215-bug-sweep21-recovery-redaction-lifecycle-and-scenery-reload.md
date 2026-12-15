@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 52cf02aeadf18bba
 sage-review-completeness-reviewed: 52cf02aeadf18bba
+completed: 2026-12-15
 ---
 
 # Sweep 21 R1: Electron Credential Scrubbing, Recovery Banner/Postmortem/Hidden-HTTP/Async-Dump Lifecycle, Scenery Null-Reload Settlement, and Retired Web Card Quiescence
@@ -154,3 +155,26 @@ Run from `agents-plugin-tool/` (using `ws/exec.locked` without `lane` or `exclus
 10. `WS_ELECTRON_ACCEPTANCE=1 go test -tags browser -count=1 ./internal/wsdashboard -run '^TestFrontendRecoveryElectronAcceptance$'`
 11. `wc -c` check confirming `main.cjs < 40,960 B`, `preload.test.cjs < 40,960 B`, `webcard-native.test.cjs < 40,960 B`, `main.test.cjs < 81,920 B`, `dashboard-stream.js` untouched, and all other modified handwritten files `< 40,960 B`; `git diff --check` clean.
 12. Independent `code-review-lite` and `code-review-performance` before recording `### Result` and closing this ticket to `.done/` on the feature branch. Post-repair targeted `review-handler` with the full declared suite (required before clearing `S21-01`..`S21-08`) is owned by Home Main.
+
+### Result (12e031e297) - 2026-12-15
+
+Implemented S21-02 through S21-08 on `impl/develop/blip-doing-canon`. S21-01 was already on the base. The compatibility tier remains T0. No IPC, HTTP, worker message, or persistent schema changed.
+
+- Electron masks standalone credentials independently in preload and main. Each incident freezes its scrubbed snapshot synchronously. A single asynchronous Crashpad scan feeds both the Type 5 file and the live recovery card. Escalation went from two scans to one with at most four concurrent stats per lookup and no discovery before recovery. Writes are ordered by logs directory across window replacements. A delayed result can refresh only its original card. The acceptance fixture now waits for persistence before reading the file.
+- An occupied dashboard banner keeps its controls and spacing. The browser marker stays armed until pagehide, including when Settings vetoes Reload. Hidden nonfatal reports defer and cannot replace a pending fatal report. Retired crashed Web Cards disconnect observation and stop placement until explicit restart.
+- The scenery proxy emits one local `reload-no-source` when the selection disappears, including quarantine first raised after fallback. It clears the overlay and releases the lease without claiming a visible commit. Native replacements still belong to the engine.
+
+#### Verification
+
+- `npm --prefix desktop test` passed 778 tests with five Windows-only skips on rerun. The unchanged AppImage rollback case at `update-appimage.test.cjs:101` failed intermittently on the initial suite and once alone, then passed in isolation and in the full rerun.
+- `node frontend/build.mjs --install` rebuilt 82 bundles. Only the tracked `gallery-scenery.mjs` changed. Both classic recovery bundles remain ignored. Package generation and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` passed. The frontend manual's placeholder-only description is stale for this checkout.
+- `npm run --prefix frontend verify` passed typechecks, 4,217 tests and source contracts. The five Node suites for Web Cards, visibility, scenery management, pack handling and overlay passed 90 tests. Go 1.23.0 frontendcontract, TestTestwaitRatchet and TestWindowsTestStaticGuards passed.
+- The untagged dashboard suite exceeded Go's default 10-minute package deadline, with three late failures and a wait budget clamped to 76 ms. The unchanged suite passed in 792.691 s with `go test -count=1 -timeout 40m ./internal/wsdashboard`.
+- Chromium `TestFrontendRecoveryBrowser` passed. Ordinary navigation and both Reload paths each showed a real Stay dialog, retained the marker and produced exactly one inferred incident and intercepted POST after simulated document loss. Clean departures passed. Inspected `/private/tmp/s21-blip-doing-canon/shots/recovery-both-{light,dark}.png` and the single-banner captures from the isolated live-source fixture. The notices do not overlap and all controls are reachable.
+- `TestFrontendRecoveryElectronAcceptance` passed with Electron 45.3.2. Three real renderer crashes created distinct snapshots and dumps, with two automatic reloads and the local card on the third crash. The first and third captures were 1,413 ms apart. No Windows scanner latency measurement was available on this Mac.
+- `git diff --check` and all size caps passed. `main.cjs` was 38,559 B, `preload.test.cjs` 38,637 B, `webcard-native.test.cjs` 40,951 B and `main.test.cjs` 52,805 B. `dashboard-stream.js` is unchanged. One pre-existing size advisory for `remote-chat.mjs` was the only build or test warning.
+- Independent `code-review-lite:medium` (`8ad098f0-01-findings.md`) and `code-review-performance:medium` (`e9a8d0aa-01-findings.md`) both found no issues in `b82ab29c6d..12e031e297`.
+
+#### Scope and handoff
+
+Per lead confirmation, worker-ineligible direct main mounts at `scenery-mount.ts:76` bypass both covered proxy paths. That path may also lack a Reload outcome after removal and remains untested for the post-v0.55.9 backlog. Home Main owns the targeted review-handler and full declared sweep suite. No broad browser sweep or shared daemon swap was run.

@@ -40,8 +40,8 @@ export function installPostmortem(w: RecoveryWindow, log: Capture) {
     }
   } catch { /* sessionStorage may be unavailable */ }
   arm();
-  log.beforeReload = clear;
-  w.addEventListener("beforeunload", clear);
+  // Settings can veto even a controlled reload. Only pagehide confirms departure.
+  log.beforeReload = () => {};
 
   let observer: Observer | undefined;
   let buffered = true;
@@ -75,7 +75,6 @@ export function installPostmortem(w: RecoveryWindow, log: Capture) {
     suspend, resume, arm, clear,
     dispose() {
       suspend();
-      w.removeEventListener("beforeunload", clear);
       delete log.beforeReload;
     },
   };

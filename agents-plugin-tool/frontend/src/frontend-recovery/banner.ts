@@ -59,6 +59,7 @@ interface RecoveryI18nHost {
     ':where(#dash-banner[data-ws-recovery="1"][hidden]){display:none}',
     '#dash-banner[data-ws-recovery="1"]{background:transparent;color:inherit;box-shadow:none;padding:0;border-radius:0;font-weight:400;text-align:start}',
     ".ws-rb-host{position:fixed;top:10px;left:12px;right:12px;z-index:2147483647;display:flex;justify-content:center;pointer-events:none}",
+    ":root[data-dash-banner] .ws-rb-host{top:calc(var(--toph,36px) + var(--topgap,0px) + var(--account-banner-space,0px) + var(--daemon-confirm-space,0px) + var(--dash-banner-height,36px) + 10px)}",
     ".ws-rb-host[hidden]{display:none}",
     ".ws-rb{--ws-rb-bg:var(--wb-card,#1e2024);--ws-rb-fg:var(--wb-fg,#e7e7e4);--ws-rb-muted:var(--wb-muted,#2b2d32);--ws-rb-muted-fg:var(--wb-muted-fg,#a2a6ad);--ws-rb-primary:var(--wb-primary,#7aa2ff);--ws-rb-primary-fg:var(--wb-primary-fg,#0c1424);--ws-rb-fail:var(--wb-fail,#f0797e);--ws-rb-ok:var(--wb-ok,#6cc39a);--ws-rb-shadow:var(--wb-shadow-hi,0 2px 4px rgb(0 0 0 / .55),0 8px 22px rgb(0 0 0 / .4));--ws-rb-sans:var(--wb-sans,system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif);box-sizing:border-box;pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;max-width:min(100%,760px);padding:8px 12px 8px 14px;border-radius:var(--wb-radius,12px);background:color-mix(in srgb,var(--ws-rb-fail) 10%,var(--ws-rb-bg));color:var(--ws-rb-fg);box-shadow:inset 3px 0 0 var(--ws-rb-fail),var(--ws-rb-shadow);font:500 13px/1.35 var(--ws-rb-sans);text-align:start}",
     ':root[data-theme="light"] .ws-rb{--ws-rb-bg:var(--wb-card,#ffffff);--ws-rb-fg:var(--wb-fg,#1b1d21);--ws-rb-muted:var(--wb-muted,#e9e8e3);--ws-rb-muted-fg:var(--wb-muted-fg,#5f646b);--ws-rb-primary:var(--wb-primary,#2b62d9);--ws-rb-primary-fg:var(--wb-primary-fg,#ffffff);--ws-rb-fail:var(--wb-fail,#c0262d);--ws-rb-ok:var(--wb-ok,#1d7348);--ws-rb-shadow:var(--wb-shadow-hi,0 2px 4px rgb(0 0 0 / .16),0 6px 18px rgb(0 0 0 / .10))}',
@@ -306,28 +307,32 @@ interface RecoveryI18nHost {
     }
   }
 
-  function releaseDashBannerOwnership(hideEl: boolean): void {
+  // The stream can take over synchronously, before the mutation observer runs.
+  function ownsDashBanner(dash: HTMLElement, card: HTMLElement): boolean {
+    return mountedDashBanner === dash && bannerCard === card &&
+      doc.getElementById(DASH_BANNER_ID) === dash && dash.getAttribute("data-ws-recovery") === "1" &&
+      dash.firstChild === card && dash.lastChild === card;
+  }
+
+  function releaseDashBannerOwnership(): void {
     clearDashObservers();
     const dash = mountedDashBanner;
+    if (!dash) return;
+    const owned = bannerCard && ownsDashBanner(dash, bannerCard);
     mountedDashBanner = null;
-    if (dash) {
-      dash.removeAttribute("data-ws-recovery");
-      if (hideEl) {
-        dash.hidden = true;
-        dash.textContent = "";
-      }
-    }
+    if (dash.getAttribute("data-ws-recovery") === "1") dash.removeAttribute("data-ws-recovery");
+    if (bannerCard?.parentNode === dash) bannerCard.remove();
+    if (!owned) return;
+    dash.hidden = true;
     const root = doc.documentElement;
-    if (root && hideEl) {
-      root.removeAttribute("data-dash-banner");
-      root.style?.removeProperty("--dash-banner-height");
-    }
+    root?.removeAttribute("data-dash-banner");
+    root?.style?.removeProperty("--dash-banner-height");
   }
 
   function dismiss(): void {
     pendingShow = false;
     visible = false;
-    releaseDashBannerOwnership(true);
+    releaseDashBannerOwnership();
     if (mountedFallbackHost) {
       mountedFallbackHost.hidden = true;
       mountedFallbackHost.remove();
@@ -411,7 +416,7 @@ interface RecoveryI18nHost {
     if (typeof ResizeObserver === "function" && root?.style) {
       resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
-        if (!entry || dash.hidden) return;
+        if (!entry || dash.hidden || !ownsDashBanner(dash, card)) return;
         const blockSize = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
         if (blockSize > 0) {
           root.style.setProperty("--dash-banner-height", Math.ceil(blockSize) + "px");
@@ -421,14 +426,8 @@ interface RecoveryI18nHost {
     }
     if (typeof MutationObserver === "function") {
       dashMutationObserver = new MutationObserver(() => {
-        if (!dash.contains(card)) {
-          // Another dashboard notice replaced #dash-banner; relinquish recovery ownership.
-          visible = false;
-          bannerCard = null;
-          dumpButton = null;
-          statusNode = null;
-          releaseDashBannerOwnership(false);
-        }
+        if (mountedDashBanner !== dash || bannerCard !== card) return;
+        if (!ownsDashBanner(dash, card)) dismiss();
       });
       dashMutationObserver.observe(dash, { childList: true });
     }
@@ -441,18 +440,18 @@ interface RecoveryI18nHost {
     }
     if (typeof doc.createElement !== "function") return;
     ensureStyle();
+    releaseDashBannerOwnership();
 
     const card = buildCard();
     bannerCard = card;
 
     const dash = doc.getElementById(DASH_BANNER_ID);
-    if (dash) {
+    if (dash && !dash.firstChild) {
       if (mountedFallbackHost) {
         mountedFallbackHost.remove();
         mountedFallbackHost = null;
       }
       dash.setAttribute("data-ws-recovery", "1");
-      dash.textContent = "";
       dash.appendChild(card);
       dash.hidden = false;
       mountedDashBanner = dash;
@@ -461,7 +460,6 @@ interface RecoveryI18nHost {
       return;
     }
 
-    releaseDashBannerOwnership(false);
     let host = doc.getElementById(HOST_ID);
     if (!host) {
       host = doc.createElement("div");
