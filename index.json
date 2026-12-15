@@ -558,7 +558,14 @@
       }
     },
     "261215-bug-sweep16-r2-scn03-reload-and-lease-reconciliation": {
-      "registered_at": "2026-12-15T07:15:20Z"
+      "registered_at": "2026-12-15T07:15:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T07:31:41Z"
+      }
     },
     "261215-bug-sweep16-scenery-worker-fallback-and-quiescence": {
       "registered_at": "2026-12-15T01:30:33Z",
