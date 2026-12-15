@@ -93,6 +93,9 @@ func TestRemoteAdmissionWitnessSurvivesClaimEvictionRotationAndReopen(t *testing
 	f.kill(p)
 	p = f.open()
 	before = p.in.ring.size
+	if found, err := store.HasAdmission(key); err != nil || !found {
+		t.Fatalf("reopened witness after claim = %v, %v", found, err)
+	}
 	if fresh, err := store.AdmitRemote(key, target, env); err != nil || fresh {
 		t.Fatalf("reopened replay = %v, %v", fresh, err)
 	}
@@ -152,6 +155,9 @@ func TestRemoteAdmissionValidationAtomicFailureAndExactFinalize(t *testing.T) {
 		if fresh, err := store.AdmitRemote(key, "local", env); err == nil || fresh {
 			t.Fatalf("accepted key %q", key)
 		}
+		if found, err := store.HasAdmission(key); err == nil || found {
+			t.Fatalf("witness lookup accepted key %q", key)
+		}
 		if err := store.FinalizeRemote(key); err == nil {
 			t.Fatalf("finalize accepted key %q", key)
 		}
@@ -198,6 +204,9 @@ func TestRemoteAdmissionValidationAtomicFailureAndExactFinalize(t *testing.T) {
 	default:
 	}
 	reply, _ = store.LoadReply()
+	if found, err := store.HasAdmission("key"); err != nil || found {
+		t.Fatalf("finalized witness = %v, %v", found, err)
+	}
 	if _, ok := reply.Queues[remoteAdmissionPrefix+"key"]; ok {
 		t.Fatal("finalize kept witness")
 	}
@@ -215,6 +224,9 @@ func TestRemoteAdmissionValidationAtomicFailureAndExactFinalize(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply, _ = store.LoadReply()
+	if found, err := store.HasAdmission("key"); err != nil || found {
+		t.Fatalf("non-witness mail = %v, %v", found, err)
+	}
 	if len(reply.Queues[remoteAdmissionPrefix+"key"]) != 1 {
 		t.Fatal("removed non-witness mail")
 	}

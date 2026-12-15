@@ -53,6 +53,22 @@ func (s Store) AdmitOnce(key, target string, envelope Envelope, hold QueueHold) 
 	return fresh && err == nil, err
 }
 
+// HasAdmission checks for an unfinalized AdmitOnce witness, even after the
+// recipient claimed the envelope. It never claims mail or observes queue holds.
+func (s Store) HasAdmission(key string) (bool, error) {
+	marker, err := remoteAdmissionMarker(key)
+	if err != nil {
+		return false, err
+	}
+	var found bool
+	err = s.read(func(in *instance) error {
+		witness := in.st.Reply.Queues[marker]
+		found = len(witness) == 1 && witness[0] == (Envelope{Content: key})
+		return nil
+	})
+	return found, err
+}
+
 // FinalizeRemote removes exactly this admission's senderless witness after
 // the sidecar commits delivered + receipt. It is idempotent and never wakes.
 func (s Store) FinalizeRemote(key string) error {
