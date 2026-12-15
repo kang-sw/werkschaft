@@ -303,7 +303,6 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
-	s.sessions.doStates = s.existingDoStateStores
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
 		s.leadDelegationGate = fallbackLeadDelegationGate
