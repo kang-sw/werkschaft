@@ -731,19 +731,6 @@
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
       "registered_at": "2026-12-15T06:20:35Z"
     },
-    "261215-feat-frontend-whitescreen-crash-detection-and-recovery": {
-      "registered_at": "2026-12-15T05:32:09Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T06:37:07Z",
-        "impl": {
-          "branch": "impl/develop/veto-snare-cocoa"
-        }
-      }
-    },
     "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
       "registered_at": "2026-12-15T08:07:30Z"
     },
