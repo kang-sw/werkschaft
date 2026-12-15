@@ -111,7 +111,11 @@ async function run(name, type, { required = false } = {}) {
       await page.waitForTimeout(400);
       const ov = await pixel(page, px, py);
       const lum = c => c[0] + c[1] + c[2];
-      check(lum(ov) < lum(calm.rail) * 0.6, `${tag}: rail is darker in the overview (${ov} vs ${calm.rail} at rest)`);
+      // dashboard-overview.css: the translucent scrim preserves the rail beneath it.
+      const scrim = theme === 'light' ? [18, 22, 30, 0.36] : [8, 10, 14, 0.62];
+      const expected = calm.rail.map((v, i) => Math.round(v * (1 - scrim[3]) + scrim[i] * scrim[3]));
+      check(same(ov, expected), `${tag}: overview preserves the scrim-composited rail (${ov} vs expected ${expected})`);
+      check(lum(ov) < lum(calm.rail), `${tag}: rail is darker in the overview (${ov} vs ${calm.rail} at rest)`);
       check(!same(ov, await pixel(page, wx, py)) || lum(calm.rail) < 60, `${tag}: rail stays distinct from the stage well in the overview`);
       await shot(page, `${name}-${theme}-overview`);
       await context.close();
