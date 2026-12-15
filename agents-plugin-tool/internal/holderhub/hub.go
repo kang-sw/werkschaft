@@ -650,7 +650,7 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 	if st.Kind == "terminal" || st.Kind == "pi-login" {
 		mode = "pty"
 	}
-	v := wsholder.ChildStatus{State: state, PID: st.PID, Mode: mode, InputClosed: &st.InputClosed}
+	v := wsholder.ChildStatus{State: state, PID: st.PID, PayloadPID: st.PayloadPID, Mode: mode, InputClosed: &st.InputClosed}
 	if st.Exit != nil {
 		v.PID = 0
 		v.ExitCode = &st.Exit.Code

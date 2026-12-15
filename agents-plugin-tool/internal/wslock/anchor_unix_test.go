@@ -336,3 +336,142 @@ func TestAnchorExecutableFormat(t *testing.T) {
 		anchorCode(t, a, 0)
 	})
 }
+
+func TestAnchorPayloadPIDLifecycle(t *testing.T) {
+	t.Run("success_and_retain_after_exit", func(t *testing.T) {
+		s := anchorTestSpec(t, "/bin/sh", "-c", "printf '%s\n' \"$$\"")
+		outFile, err := os.Create(filepath.Join(s.Dir, "stdout"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer outFile.Close()
+		s.Stdout = outFile
+
+		a := newTestAnchor(t, s)
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("pre-admission PayloadPID = %d, want 0", got)
+		}
+		identityPID := a.Identity().PID
+		if identityPID <= 0 {
+			t.Fatalf("Identity().PID = %d, want > 0", identityPID)
+		}
+
+		if err := a.Admit(StartGatePayload{}); err != nil {
+			t.Fatalf("Admit: %v", err)
+		}
+		admittedPID := a.PayloadPID()
+		if admittedPID != identityPID {
+			t.Fatalf("post-admission PayloadPID = %d, want Identity().PID %d", admittedPID, identityPID)
+		}
+
+		anchorCode(t, a, 0)
+		if afterExit := a.PayloadPID(); afterExit != admittedPID {
+			t.Fatalf("post-exit PayloadPID = %d, want retained %d", afterExit, admittedPID)
+		}
+
+		data, err := os.ReadFile(outFile.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		childPID, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil || childPID != admittedPID {
+			t.Fatalf("child stdout PID = %q (err=%v), want %d", string(data), err, admittedPID)
+		}
+	})
+
+	t.Run("abort", func(t *testing.T) {
+		s := anchorTestSpec(t, "/bin/sh", "-c", "exit 0")
+		a := newTestAnchor(t, s)
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("pre-abort PayloadPID = %d, want 0", got)
+		}
+		if err := a.Abort(); err != nil {
+			t.Fatalf("Abort: %v", err)
+		}
+		anchorCode(t, a, 125)
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("post-abort PayloadPID = %d, want 0", got)
+		}
+		if err := a.Admit(StartGatePayload{}); err == nil {
+			t.Fatal("Admit after Abort succeeded, want error")
+		}
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after failed post-abort Admit = %d, want 0", got)
+		}
+	})
+
+	t.Run("lookup_failure_127", func(t *testing.T) {
+		s := anchorTestSpec(t, "wslock-anchor-does-not-exist")
+		a := newTestAnchor(t, s)
+		if err := a.Admit(StartGatePayload{}); err == nil {
+			t.Fatal("Admit lookup succeeded, want error")
+		}
+		anchorCode(t, a, 127)
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after lookup failure = %d, want 0", got)
+		}
+	})
+
+	t.Run("pre_exec_format_failure_126", func(t *testing.T) {
+		s := anchorTestSpec(t, "unused")
+		path := filepath.Join(s.Dir, "not-executable-format")
+		if err := os.WriteFile(path, []byte("exit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		s.Argv = []string{path}
+		a := newTestAnchor(t, s)
+		err := a.Admit(StartGatePayload{})
+		var startErr *PayloadStartError
+		if !errors.As(err, &startErr) {
+			t.Fatalf("Admit = %v, want *PayloadStartError", err)
+		}
+		anchorCode(t, a, 126)
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after pre-exec format failure = %d, want 0", got)
+		}
+	})
+
+	t.Run("invalid_env_overlay", func(t *testing.T) {
+		s := anchorTestSpec(t, "/bin/true")
+		a := newTestAnchor(t, s)
+		if err := a.Admit(StartGatePayload{Env: map[string]string{"BAD-KEY": "x"}}); err == nil {
+			t.Fatal("Admit accepted invalid env key")
+		}
+		anchorCode(t, a, 125)
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("PayloadPID after invalid env = %d, want 0", got)
+		}
+	})
+
+	// Decision (4390): a script with a valid "#!" header passes anchorExecutableFormat
+	// so Admit writes "G\n" and returns nil with PayloadPID == Identity().PID, even if
+	// the kernel's exec later fails at runtime because the interpreter does not exist
+	// (exits non-zero: e.g. 1 on macOS /bin/sh, 126/127 on dash/Linux).
+	t.Run("late_exec_failure_retains_gate_pid", func(t *testing.T) {
+		s := anchorTestSpec(t, "unused")
+		missingInterp := filepath.Join(s.Dir, "nonexistent-wslock-interpreter")
+		scriptPath := filepath.Join(s.Dir, "bad-shebang")
+		if err := os.WriteFile(scriptPath, []byte("#!"+missingInterp+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		s.Argv = []string{scriptPath}
+		a := newTestAnchor(t, s)
+		if got := a.PayloadPID(); got != 0 {
+			t.Fatalf("pre-admission PayloadPID = %d, want 0", got)
+		}
+		if err := a.Admit(StartGatePayload{}); err != nil {
+			t.Fatalf("Admit = %v, want nil (pre-check passes on #!)", err)
+		}
+		admittedPID := a.PayloadPID()
+		if admittedPID != a.Identity().PID || admittedPID <= 0 {
+			t.Fatalf("post-admission PayloadPID = %d, want Identity().PID %d", admittedPID, a.Identity().PID)
+		}
+		code, ok := AnchorExitCode(a.Wait())
+		if !ok || code == 0 {
+			t.Fatalf("late exec failure exit = %d,%v, want non-zero", code, ok)
+		}
+		if afterExit := a.PayloadPID(); afterExit != admittedPID {
+			t.Fatalf("post-exit PayloadPID = %d, want retained %d", afterExit, admittedPID)
+		}
+	})
+}

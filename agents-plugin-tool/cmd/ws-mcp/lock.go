@@ -310,7 +310,10 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	if opts.Remote.Profile != "" {
 		return runLockRemoteController(parent, opts, stops)
 	}
-	return runLockControllerCore(parent, opts, stops, lockControllerHooks{RetainResult: true})
+	return runLockControllerCore(parent, opts, stops, lockControllerHooks{
+		OnPayloadPID: rt.OnPayloadPID,
+		RetainResult: true,
+	})
 }
 
 // Called during resolved remote preparation before SSH or any acquisition.
@@ -326,6 +329,7 @@ func checkLockHoldNesting(opts lockControllerOptions, p wslockremote.Profile) er
 // Hooks bracket the gated critical section. They may wait for protocol work,
 // but must honor ctx; cleanup always remains in the core, even on hook failure.
 type lockControllerHooks struct {
+	OnPayloadPID func(int)
 	// Hold retains the gated supervisor domain without ever spawning a payload.
 	Hold func(context.Context) (int, string)
 
@@ -654,6 +658,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			hooks.StartPayload(&startPayload)
 		}
 		err = d.Admit(startPayload)
+		if err == nil && hooks.Hold == nil && hooks.OnPayloadPID != nil {
+			if pid := d.PayloadPID(); pid > 0 {
+				hooks.OnPayloadPID(pid)
+			}
+		}
 		if hooks.Admitted != nil {
 			hooks.Admitted()
 		}

@@ -311,6 +311,11 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 				v.LockState, v.QueuePosition = state, position
 			}
 		}
+		// A restored remote hold can precede its first worker wake. Durable
+		// admission proves it has left the queue, even if projection is absent.
+		if v.LockProfile != "" && v.LockMode == wslockremote.ModeHold && v.PayloadPID > 0 && v.LockState == "queued" {
+			v.LockState, v.QueuePosition = "running", 0
+		}
 	case v.State == HostedTimedOut:
 		v.LockState = "timed_out"
 	case v.State == HostedStopped || v.State == HostedLost || v.Signal != nil:
