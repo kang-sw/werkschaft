@@ -501,7 +501,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T19:36:47Z"
+        "touched_at": "2026-12-15T19:37:30Z",
+        "impl": {
+          "branch": "impl/develop/polka-carol-haste"
+        }
       }
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
