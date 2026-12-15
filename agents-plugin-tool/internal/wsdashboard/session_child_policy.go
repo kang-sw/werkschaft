@@ -10,7 +10,7 @@ import (
 // childExpiryBasis evaluates supplied proof only. The caller must establish
 // non-support membership, index certainty (or verified removed-project fallback),
 // an empty inbox, no durable membership, and fresh registration under the lane,
-// then require CanForgetClosed before removing any proof source.
+// then commit the runner's family proof before removing any proof source.
 // CronUnverified is allowed only because that caller verifies the inbox.
 func (d *Daemon) childExpiryBasis(now time.Time, row wsmeta.CatalogRow, reg Registration, session Session, rec AgentRecordSnapshot, runtime ArchiveRuntimeFacts, raw json.RawMessage) (int64, bool) {
 	id := row.ReplyID

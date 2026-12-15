@@ -563,6 +563,7 @@ type Runner struct {
 	nativeDiscardStartup []Record          // mu; protects not-yet-loaded startup references
 	closedIndex          map[string]closedSummary
 	closedRev            uint64
+	childGCRev           uint64 // mu; liveness and spawn reservations complement edge-only descendantRev
 	closedCold           list.List
 	closedLRU            map[string]*list.Element
 	closedBasePrune      map[string]bool

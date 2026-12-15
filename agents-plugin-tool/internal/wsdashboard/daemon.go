@@ -753,6 +753,7 @@ type Daemon struct {
 		// A nil result vetoes the batch, including on incomplete import.
 		absent func(context.Context, []string) map[string]bool
 		probe  func(string) func() bool // tests can hold the inbox inspection before lane acquisition
+		remove func(string) error       // tests can pause detached cleanup outside archive locks
 	}
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error

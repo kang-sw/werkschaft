@@ -162,6 +162,20 @@ type AgentForgetChecker interface {
 	CanForgetClosed(replyID string) bool
 }
 
+// ChildGCPlanner checks a closed worker's entire family in bounded steps
+// outside the archive lock and lane. Missing support or a nil plan vetoes GC.
+type ChildGCPlanner interface {
+	PrepareChildGC(ctx context.Context, id string) ChildGCCommit
+}
+
+// ChildGCCommit is a one-use proof bound to the worker and runner generation.
+// With the archive lock and lane held, commit checks the generation under
+// the runner lock and atomically detaches and forgets the worker in memory.
+// detach must only attempt the directory rename. On veto or rename failure,
+// commit returns nil and preserves the worker. On success the caller runs
+// the returned cleanup once after dropping both archive locks.
+type ChildGCCommit func(detach func() bool) (finish func())
+
 // AgentHistoryPurger prepares archive deletion before Git removes the
 // worktree and completes it after the corresponding history is removed.
 type AgentHistoryPurger interface {
