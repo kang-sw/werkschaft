@@ -241,3 +241,35 @@ func TestSessionMigrationTransferHoldsAndRollback(t *testing.T) {
 		t.Fatalf("rollback changed receipt or lost mail: %+v", reply.Queues)
 	}
 }
+
+func TestSessionMigrationReceiptPreservesFullQueueOnReopen(t *testing.T) {
+	stores, paths, reopen := migrationTestMailbox(t)
+	store := paths.Store()
+	if err := store.Update("seed", func(tx *wsmailbox.Tx) error {
+		for range wsmailbox.MaxQueueLen {
+			if err := tx.Enqueue("", "src", wsmailbox.Envelope{Content: "queued"}, nil); err != nil {
+				return err
+			}
+		}
+		return tx.Enqueue("", "dst", wsmailbox.Envelope{Content: "tail"}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	transfer := func() {
+		t.Helper()
+		if err := stores.TransferMail(context.Background(), "src:dst", "src", "dst", []string{"claimed"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	transfer()
+	before, err := store.ReplyQueue("dst")
+	if err != nil || len(before) != wsmailbox.MaxQueueLen+2 || before[0].Content != "claimed" || before[len(before)-1].Content != "tail" {
+		t.Fatalf("transfer produced %d messages, err %v", len(before), err)
+	}
+	reopen()
+	transfer()
+	after, err := store.ReplyQueue("dst")
+	if err != nil || !slices.Equal(before, after) {
+		t.Fatalf("reopen and replay changed accepted mail (before %d, after %d), err %v", len(before), len(after), err)
+	}
+}
