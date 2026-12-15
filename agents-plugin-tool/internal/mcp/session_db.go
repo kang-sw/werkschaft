@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,8 @@ type sessionDB struct {
 	gcRetryAt       time.Time
 	gcMaintenanceAt time.Time
 	gcDeleted       int
+	gcProjects      sessionSideCursor
+	gcHistory       sessionSideCursor
 
 	// Serialize cache fills with write commits and invalidation. Never call
 	// into a whiteboard or a session mutation callback while holding mu.
@@ -36,6 +39,23 @@ type sessionDB struct {
 	identityMisses        int64
 	identityEvictions     int64
 	identityInvalidations int64
+}
+
+// Each side store keeps at most one directory stream between bounded passes.
+// The daemon joins the GC loop before closing the session database.
+type sessionSideCursor struct {
+	dir      *os.File
+	project  string
+	after    string
+	progress bool
+	retryAt  time.Time
+}
+
+func (c *sessionSideCursor) reset() {
+	if c.dir != nil {
+		_ = c.dir.Close()
+	}
+	*c = sessionSideCursor{}
 }
 
 func (d sessionDirs) cacheRoot() string { return filepath.Dir(d.sessions) }

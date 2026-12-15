@@ -166,6 +166,8 @@ func (db *sessionDB) close() error {
 	if db == nil || db.db == nil {
 		return nil
 	}
+	db.gcProjects.reset()
+	db.gcHistory.reset()
 	return db.db.Close()
 }
 
