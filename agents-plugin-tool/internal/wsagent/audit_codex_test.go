@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -247,5 +248,41 @@ func TestCodexRingCallIDMatchesTheAuditCallID(t *testing.T) {
 		if !slices.Equal(keyed[id], []wsaudit.Kind{wsaudit.KindToolCall, wsaudit.KindToolResult}) {
 			t.Fatalf("history row id %q opens %v, want its call and its result", id, keyed[id])
 		}
+	}
+}
+
+func TestAuditDisplayCodexHookCapture(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, phase, status, fields string
+		message, entries            any // nil means absent, distinct from false
+	}{
+		{"start", "started", "running", "", nil, nil},
+		{"missing", "completed", "completed", "", nil, nil},
+		{"quiet", "completed", "completed", `,"statusMessage":null,"entries":[]`, false, false},
+		{"message", "completed", "completed", `,"statusMessage":"sk-abcdefghijklmnopqrstuvwxyz012345","entries":[]`, true, false},
+		{"entry", "completed", "blocked", `,"statusMessage":" \t","entries":[{"message":"private warning"}]`, false, true},
+		{"unknown types", "completed", "completed", `,"statusMessage":{},"entries":null`, nil, nil},
+		{"entry only", "completed", "completed", `,"entries":[null]`, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params := fmt.Sprintf(`{"threadId":%q,"run":{"id":"h","eventName":"preToolUse","status":%q%s}}`, strings.Repeat("a", 180), tc.status, tc.fields)
+			line := fmt.Sprintf(`{"method":"hook/%s","params":%s}`, tc.phase, params)
+			_, carried, mapped := newCodexAudit("s1").mapLine([]byte(line), time.Unix(1, 0))
+			evs := envelopesOf(carried, mapped)
+			if len(evs) != 1 || evs[0].Kind != wsaudit.KindHook || evs[0].Subkind != "preToolUse" || evs[0].Out != params {
+				t.Fatalf("expected a single hook retaining the full params, got %+v", evs)
+			}
+			want := map[string]any{"phase": tc.phase, "hook_id": "h", "status": tc.status}
+			if tc.message != nil {
+				want["has_status_message"] = tc.message
+			}
+			if tc.entries != nil {
+				want["has_entries"] = tc.entries
+			}
+			if !maps.Equal(evs[0].Meta, want) {
+				t.Errorf("meta = %v, want %v (free text belongs only in Out)", evs[0].Meta, want)
+			}
+		})
 	}
 }
