@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -13,22 +14,51 @@ import (
 // SessionKeyAbsent reports only confirmed absence from the daemon's fully
 // imported store. Unavailable or uncertain stores preserve catalog evidence.
 func (r *SessionRecordCaches) SessionKeyAbsent(ctx context.Context, replyID string) bool {
-	if r == nil || ctx == nil || ctx.Err() != nil || !wsmailbox.IsValidReplyID(replyID) {
-		return false
+	return r.AbsentSessionKeys(ctx, []string{replyID})[replyID]
+}
+
+// AbsentSessionKeys confirms absence for a bounded page using the reply ID index.
+// Any uncertainty invalidates the entire page; callers must preserve evidence.
+func (r *SessionRecordCaches) AbsentSessionKeys(ctx context.Context, ids []string) map[string]bool {
+	if r == nil || ctx == nil || ctx.Err() != nil || len(ids) == 0 || len(ids) > 64 {
+		return nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		if !wsmailbox.IsValidReplyID(id) {
+			return nil
+		}
+		args[i] = id
 	}
 	r.mu.Lock()
 	db := r.sessionDB
 	if r.sessionClosed || r.bindCh != nil || !r.sessionBound || db == nil || db.db == nil || !db.complete.Load() {
 		r.mu.Unlock()
-		return false
+		return nil
 	}
 	r.activeDBOps.Add(1)
 	r.mu.Unlock()
 	defer r.activeDBOps.Done()
-
-	var present bool
-	err := db.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE reply_id = ?)", replyID).Scan(&present)
-	return err == nil && ctx.Err() == nil && !present
+	rows, err := db.db.QueryContext(ctx, "WITH wanted(id) AS (VALUES "+strings.Repeat("(?),", len(ids)-1)+"(?)) SELECT id FROM wanted WHERE NOT EXISTS (SELECT 1 FROM sessions INDEXED BY sessions_reply WHERE reply_id = wanted.id)", args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	absent := make(map[string]bool, len(ids))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil
+		}
+		absent[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil
+	}
+	if err := rows.Close(); err != nil || ctx.Err() != nil {
+		return nil
+	}
+	return absent
 }
 
 // PruneSessions runs on the serialized daemon maintenance loop. Pin the bound

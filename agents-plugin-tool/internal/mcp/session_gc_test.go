@@ -270,6 +270,39 @@ func TestSessionGCSessionKeyAbsentFailClosed(t *testing.T) {
 			if records.SessionKeyAbsent(ctx, id) {
 				t.Fatal("uncertain store confirmed absence")
 			}
+			if got := records.AbsentSessionKeys(ctx, []string{id}); got != nil {
+				t.Fatalf("uncertain store confirmed batch absence: %v", got)
+			}
 		})
+	}
+}
+
+func TestSessionGCAbsentSessionKeys(t *testing.T) {
+	_, records, _, _, now := boundSessionFixture(t)
+	ctx := context.Background()
+	sessionGCSeed(t, records.sessionDB, "batch-present", "", "", *now)
+	sessionGCExec(t, records.sessionDB, "UPDATE sessions SET reply_id = ? WHERE key = ?", "batchalias", "batch-present")
+	ids := []string{"batchalias", wsmailbox.ReplyID("batch-present"), "missing", "missing"}
+	want := map[string]bool{wsmailbox.ReplyID("batch-present"): true, "missing": true}
+	if got := records.AbsentSessionKeys(ctx, ids); !reflect.DeepEqual(got, want) {
+		t.Fatalf("mixed membership = %v, want %v", got, want)
+	}
+	page := make([]string, 64)
+	for i := range page {
+		page[i] = "missing"
+	}
+	if got := records.AbsentSessionKeys(ctx, page); !reflect.DeepEqual(got, map[string]bool{"missing": true}) {
+		t.Fatalf("64-entry page = %v", got)
+	}
+	for _, invalid := range [][]string{nil, {}, append(page, "missing"), {"missing", "id:invalid"}} {
+		if got := records.AbsentSessionKeys(ctx, invalid); got != nil {
+			t.Fatalf("invalid page confirmed absence: %v", got)
+		}
+	}
+	if err := records.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := records.AbsentSessionKeys(ctx, ids); got != nil {
+		t.Fatalf("closed store = %v", got)
 	}
 }
