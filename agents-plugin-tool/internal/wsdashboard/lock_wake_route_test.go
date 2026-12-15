@@ -205,7 +205,9 @@ func TestLockWakeLaneFallbackLenientMetadata(t *testing.T) {
 // Hosted's spawn clock must never become an acquisition clock for a waiter.
 func TestLockWakeCancelledTiming(t *testing.T) {
 	for _, tc := range []struct {
-		name, hostedOutcome               string
+		name, hostedOutcome, wakeOutcome  string
+		partial                           bool
+		capacity                          int
 		hosted, wake, acquired, exclusive bool
 	}{
 		{name: "hosted only", hosted: true, hostedOutcome: "cancelled"},
@@ -214,7 +216,22 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 		{name: "holder fail queued cancellation", hosted: true, wake: true, hostedOutcome: "fail"},
 		{name: "acquired slot zero", hosted: true, wake: true, acquired: true, hostedOutcome: "cancelled"},
 		{name: "exclusive waiter", hosted: true, wake: true, exclusive: true, hostedOutcome: "cancelled"},
+		{name: "wake fail", wake: true, wakeOutcome: "fail"},
+		{name: "both fail", hosted: true, wake: true, hostedOutcome: "fail", wakeOutcome: "fail"},
+		{name: "acquired fail", hosted: true, wake: true, acquired: true, hostedOutcome: "fail", wakeOutcome: "fail"},
+		{name: "wake fail exclusive", wake: true, wakeOutcome: "fail", exclusive: true},
+		{name: "both fail exclusive", hosted: true, wake: true, hostedOutcome: "fail", wakeOutcome: "fail", exclusive: true},
+		{name: "acquired fail exclusive", hosted: true, wake: true, acquired: true, hostedOutcome: "fail", wakeOutcome: "fail", exclusive: true},
+		{name: "partial release capacity one", wake: true, partial: true, capacity: 1, wakeOutcome: "fail"},
 	} {
+		wakeOutcome := tc.wakeOutcome
+		if wakeOutcome == "" {
+			wakeOutcome = "cancelled"
+		}
+		capacity := tc.capacity
+		if capacity == 0 {
+			capacity = 3
+		}
 		orders := []string{"hosted first"}
 		if tc.hosted && tc.wake {
 			orders = append(orders, "wake first")
@@ -228,8 +245,10 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 					finish := time.Now().UnixMilli()
 					enqueued, spawned, acquired := finish-3000, finish-3008, int64(0)
 					event := "canceled"
-					if tc.acquired {
+					if tc.acquired || tc.partial {
 						event = "released"
+					}
+					if tc.acquired {
 						acquired = finish - 1000
 					}
 					hosted := func() {
@@ -241,9 +260,9 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 					}
 					wake := func() {
 						raw, err := json.Marshal(LockWakeBody{
-							Domain: id, Lane: "multi", Event: event, Outcome: "cancelled",
+							Domain: id, Lane: "multi", Event: event, Outcome: wakeOutcome,
 							EnqueuedAt: enqueued, StartedAt: acquired, FinishedAt: finish,
-							Capacity: 3, Slot: 0, Exclusive: tc.exclusive,
+							Capacity: capacity, Slot: 0, Exclusive: tc.exclusive,
 						})
 						if err != nil {
 							t.Fatal(err)
@@ -286,8 +305,12 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 					if tc.wake {
 						wantEnqueued = enqueued
 					}
-					if e.StartedAt != acquired || e.EnqueuedAt != wantEnqueued || e.FinishedAt != finish || e.Outcome != "cancelled" {
-						t.Fatalf("terminal clocks/outcome=%+v", e)
+					wantOutcome := tc.hostedOutcome
+					if tc.wake {
+						wantOutcome = wakeOutcome
+					}
+					if e.StartedAt != acquired || e.EnqueuedAt != wantEnqueued || e.FinishedAt != finish || e.Outcome != wantOutcome {
+						t.Errorf("terminal clocks/outcome=%+v", e)
 					}
 					state, err := p.State()
 					if err != nil {
@@ -298,12 +321,16 @@ func TestLockWakeCancelledTiming(t *testing.T) {
 						t.Fatalf("history=%+v", history)
 					}
 					item := history[0]
-					if item.StartedAt != acquired || item.EnqueuedAt != wantEnqueued || item.FinishedAt != finish || item.Exclusive != tc.exclusive {
-						t.Fatalf("projected clocks=%+v", item)
+					if item.StartedAt != acquired || item.EnqueuedAt != wantEnqueued || item.FinishedAt != finish || item.Exclusive != tc.exclusive || item.Outcome != wantOutcome {
+						t.Errorf("projected clocks=%+v", item)
 					}
 					if tc.acquired {
 						if e.SlotIndex == nil || *e.SlotIndex != 0 || item.SlotIndex == nil || *item.SlotIndex != 0 || item.Slot != "multi#0" || item.DurationMS != 1000 {
 							t.Fatalf("lost acquisition: entry=%+v item=%+v", e, item)
+						}
+					} else if tc.partial {
+						if e.SlotIndex == nil || *e.SlotIndex != 0 || len(e.Slots) != 0 || item.SlotIndex != nil || item.Slot != "multi" || len(item.Slots) != 1 || item.Slots[0] != 0 || item.DurationMS != 0 {
+							t.Fatalf("lost partial release: entry=%+v item=%+v", e, item)
 						}
 					} else if e.SlotIndex != nil || len(e.Slots) != 0 || item.SlotIndex != nil || len(item.Slots) != 0 || item.Slot != "multi" || item.DurationMS != 0 {
 						t.Fatalf("fabricated acquisition: entry=%+v item=%+v", e, item)

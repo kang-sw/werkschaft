@@ -125,7 +125,9 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 				idx = body.Slots[0]
 			}
 			slotIdx = &idx
-		} else if body.Slot > 0 || body.Capacity > 1 && !unacquiredCancellation {
+		} else if body.Slot > 0 || !unacquiredCancellation && (body.Capacity > 1 || body.EnqueuedAt > 0 && body.StartedAt <= 0) {
+			// A partial release retains slot zero even at capacity one; unlike a
+			// queued cancellation, it must remain distinguishable after reopen.
 			idx := body.Slot
 			slotIdx = &idx
 		}
