@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -31,76 +30,7 @@ func (r *Runner) reconcileSessionMigrationsAtStart(all []Record) []Record {
 		index[all[i].ReplyID] = &all[i]
 	}
 
-	var retries []wsmeta.SessionMigrationRetry
-	var retryErr error
-	if r.meta != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
-		retries, retryErr = r.meta.SessionMigrationRetries(ctx)
-		cancel()
-		if retryErr != nil {
-			fmt.Fprintf(r.opts.Log, "agent: startup: read migration retries: %v\n", retryErr)
-		}
-	}
-
-	tombs, unknown := r.startupSessionRedirects(all, retries)
-	for id, t := range tombs {
-		if rec := index[id]; rec != nil {
-			rec.RetiredNonRecoverable = true
-			rec.RedirectTo = t.TargetReplyID
-		}
-	}
-
-	// Keep this set through receipt cleanup, including any operations
-	// whose transfer, record write or durable retry deletion failed.
-	pending := make(map[string]bool, len(retries))
-	for _, retry := range retries {
-		id, dst := retry.SourceReplyID, retry.TargetReplyID
-		pending[id] = true
-		if unknown[id] || unknown[dst] || tombs[id].TargetReplyID != dst || retry.OpID != migrationOperationID(id, dst) {
-			fmt.Fprintf(r.opts.Log, "agent %s: startup: unverified move to %s, deferring recovery\n", id, dst)
-			unknown[id], unknown[dst] = true, true
-			continue
-		}
-		rec := index[id]
-		if rec == nil || rec.handedOff() {
-			// An archived or undecodable row is not proof of purge.
-			var err error
-			rec, err = r.storedMigrationRecord(id)
-			if err != nil {
-				fmt.Fprintf(r.opts.Log, "agent %s: startup: read move source: %v\n", id, err)
-				unknown[id] = true
-				continue
-			}
-		}
-		r.recoverMoveTransfer(rec, retry)
-	}
-
-	// Legacy interrupted Moves have a tombstone or record flag but no
-	// retry row. Some older recovery attempts already closed the source
-	// with undelivered claims. Promote either case before transferring.
-	for i := range all {
-		rec := &all[i]
-		id, dst := rec.ReplyID, rec.RedirectTo
-		if pending[id] || unknown[id] || rec.handedOff() || !rec.RetiredNonRecoverable ||
-			(rec.ClosedAt != "" && len(rec.Mail) == 0) {
-			continue
-		}
-		if retryErr != nil || unknown[dst] {
-			unknown[id] = true
-			continue
-		}
-		retry, err := r.prepareLegacyMove(rec, index[dst], tombs[id])
-		if err != nil {
-			fmt.Fprintf(r.opts.Log, "agent %s: startup: prepare interrupted move: %v\n", id, err)
-			unknown[id] = true
-			continue
-		}
-		if retry.OpID == "" {
-			continue // abandoned legacy Move with no destination
-		}
-		pending[id] = true
-		r.recoverMoveTransfer(rec, retry)
-	}
+	tombs, unknown := r.settleStartupMoves(all, index)
 
 	for i := range all {
 		rec := &all[i]
@@ -123,9 +53,6 @@ func (r *Runner) reconcileSessionMigrationsAtStart(all []Record) []Record {
 			continue
 		}
 		fmt.Fprintf(r.opts.Log, "agent %s: startup: closed abandoned move destination (source %s never retired)\n", rec.ReplyID, n.SourceReplyID)
-	}
-	if retryErr == nil && len(unknown) == 0 && r.meta != nil && r.opts.SessionMigration != nil {
-		r.clearOrphanMoveReceipts(pending)
 	}
 	if len(unknown) == 0 {
 		return all
@@ -167,42 +94,14 @@ func (r *Runner) discardIncompleteClone(rec Record) {
 	}
 }
 
-// prepareLegacyMove promotes old interrupted retirements to a durable
-// retry. Only an open legacy source with a verified missing destination
-// can roll back. A pending retry always commits forward, even after purge.
-func (r *Runner) prepareLegacyMove(rec, target *Record, tomb wsmeta.SessionRedirect) (wsmeta.SessionMigrationRetry, error) {
-	id, dst := rec.ReplyID, rec.RedirectTo
-	if rec.ClosedAt == "" && target == nil && dst != "" && dst != id && r.meta != nil {
-		var err error
-		target, err = r.storedMigrationRecord(dst)
-		if err != nil {
-			return wsmeta.SessionMigrationRetry{}, err
-		}
-	}
-	if rec.ClosedAt == "" && (target == nil || dst == id) {
-		if tomb.SourceReplyID != "" {
-			if err := r.forgetSessionRedirect(id); err != nil {
-				return wsmeta.SessionMigrationRetry{}, err
-			}
-		}
-		rec.RetiredNonRecoverable, rec.RedirectTo = false, ""
-		return wsmeta.SessionMigrationRetry{}, r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, id), *rec)
-	}
-	at := tomb.RetiredAt
-	if tomb.SourceReplyID == "" {
-		at = r.opts.Now().UnixMilli()
-	}
-	return r.beginMoveTransfer(id, dst, rec.Mail, at)
-}
-
 // A failed batch says nothing about absence. Resolve individual keys on
 // that exceptional path and defer only the identities still in doubt.
-func (r *Runner) startupSessionRedirects(all []Record, retries []wsmeta.SessionMigrationRetry) (map[string]wsmeta.SessionRedirect, map[string]bool) {
+func (r *Runner) startupSessionRedirects(all []Record, moves []startupMove) (map[string]wsmeta.SessionRedirect, map[string]bool) {
 	unknown := map[string]bool{}
 	if r.meta == nil {
 		return nil, unknown
 	}
-	ids := make([]string, 0, len(all)+len(retries))
+	ids := make([]string, 0, len(all)+2*len(moves))
 	for i := range all {
 		rec := &all[i]
 		if rec.Lead && rec.Parent == nil {
@@ -212,8 +111,8 @@ func (r *Runner) startupSessionRedirects(all []Record, retries []wsmeta.SessionM
 			ids = append(ids, n.SourceReplyID)
 		}
 	}
-	for _, retry := range retries {
-		ids = append(ids, retry.SourceReplyID)
+	for _, move := range moves {
+		ids = append(ids, move.SourceReplyID, move.TargetReplyID)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
 	defer cancel()
@@ -259,90 +158,163 @@ func (r *Runner) storedMigrationRecord(id string) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if found != r.durableProcess(rec.Backend) {
+	if found != r.durableProcess(rec.Backend) || found && private.Backend != rec.Backend {
 		return nil, fmt.Errorf("unresolved migration record authority for %s", id)
 	}
 	return &rec, nil
 }
 
-func (r *Runner) recoverMoveTransfer(rec *Record, retry wsmeta.SessionMigrationRetry) {
+func (r *Runner) settleStartupMove(move startupMove, tomb wsmeta.SessionRedirect, index map[string]*Record, unknown map[string]bool) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
 	defer cancel()
-	id, dst := retry.SourceReplyID, retry.TargetReplyID
-	err := errSessionMigrationDisabled
-	if m := r.opts.SessionMigration; m != nil {
-		err = m.TransferMail(ctx, retry.OpID, id, dst, retry.ClaimedMail)
+	src, dst := move.SourceReplyID, move.TargetReplyID
+	fail := func(err error) bool {
+		fmt.Fprintf(r.opts.Log, "agent %s: startup: settle move to %s: %v\n", src, dst, err)
+		unknown[src] = true
+		return false
 	}
-	if err != nil {
-		fmt.Fprintf(r.opts.Log, "agent %s: startup: transfer mail to %s: %v\n", id, dst, err)
-	}
-	if rec != nil {
-		dirty := !rec.RetiredNonRecoverable || rec.RedirectTo != dst
-		rec.RetiredNonRecoverable, rec.RedirectTo = true, dst
-		if err == nil && len(rec.Mail) != 0 {
-			rec.Mail = nil
-			dirty = true
+	rec := index[src]
+	if r.meta != nil {
+		// Check private authority even when a common projection survived.
+		// A skipped, unreadable private row is not evidence of purge.
+		stored, err := r.storedMigrationRecord(src)
+		if err != nil {
+			return fail(err)
 		}
+		if rec == nil {
+			rec = stored
+		} else if stored == nil || rec.Backend != stored.Backend || rec.WSKey != stored.WSKey ||
+			rec.ClosedAt != stored.ClosedAt || !slices.Equal(rec.Mail, stored.Mail) {
+			return fail(fmt.Errorf("migration source changed since startup snapshot"))
+		} else if move.orphan {
+			rec = stored // inspect original flags before the tombstone overlay
+		}
+	}
+	if rec != nil && (rec.handedOff() || rec.RetiredNonRecoverable && rec.RedirectTo != dst ||
+		len(rec.Mail) != 0 && !slices.Equal(rec.Mail, move.ClaimedMail)) {
+		return fail(fmt.Errorf("unverified source ownership"))
+	}
+	m := r.opts.SessionMigration
+	if m == nil {
+		return fail(errSessionMigrationDisabled)
+	}
+	if move.orphan {
+		// A committed reversal has no tombstone. ClearMailReceipt knows
+		// the direction and will leave returned mail at the source. Never
+		// perform a forward transfer merely because a receipt survived.
+		reversed := tomb.SourceReplyID == ""
+		if rec != nil && (reversed && rec.RetiredNonRecoverable || !reversed && rec.ClosedAt == "") {
+			return fail(fmt.Errorf("unverified orphan receipt"))
+		}
+		// Validate the receipt endpoints and protect late arrivals before
+		// publication. The receipt already accounts for any claims.
+		if err := m.ReserveMoveMail(ctx, move.OpID, src, dst, 0); err != nil {
+			return fail(err)
+		}
+		if !r.publishMoveMail(ctx, move.OpID, dst) {
+			if reversed {
+				unknown[src] = true
+			}
+			return false
+		}
+		return true
+	}
+	if move.legacy && rec.ClosedAt == "" && index[dst] == nil {
+		// Only a legacy Move with a verified missing destination may
+		// roll back. A durable retry must roll forward even after purge.
+		var target *Record
+		var err error
+		if r.meta != nil {
+			target, err = r.storedMigrationRecord(dst)
+			if err != nil {
+				return fail(err)
+			}
+		}
+		if target == nil {
+			if tomb.SourceReplyID != "" {
+				if err := r.forgetSessionRedirect(src); err != nil {
+					return fail(err)
+				}
+			}
+			rec.RetiredNonRecoverable, rec.RedirectTo = false, ""
+			if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, src), *rec); err != nil {
+				return fail(err)
+			}
+			if err := m.ReleaseMoveMail(move.OpID, dst); err != nil {
+				return fail(err)
+			}
+			return true
+		}
+	}
+
+	// A receipt suppresses duplicate claims inside the mailbox. Always
+	// provide the full count so an interrupted first sweep is protected.
+	if err := m.ReserveMoveMail(ctx, move.OpID, src, dst, len(move.ClaimedMail)); err != nil {
+		return fail(err)
+	}
+	if move.legacy {
+		at := tomb.RetiredAt
+		if tomb.SourceReplyID == "" {
+			at = r.opts.Now().UnixMilli()
+		}
+		retry, err := r.beginMoveTransfer(src, dst, move.ClaimedMail, at)
+		if err != nil {
+			return fail(err)
+		}
+		rec.Mail = nil
+		move.SessionMigrationRetry = retry
+	}
+	return r.recoverMoveTransfer(ctx, rec, move.SessionMigrationRetry)
+}
+
+// Older retries could leave two copies of a claim. Before handing it to
+// the mailbox, make the source non-runnable even for a reader unaware of
+// redirects. Keep its closed copy until the mailbox confirms transfer.
+func (r *Runner) recoverMoveTransfer(ctx context.Context, rec *Record, retry wsmeta.SessionMigrationRetry) bool {
+	id, dst := retry.SourceReplyID, retry.TargetReplyID
+	if rec != nil {
+		rec.RetiredNonRecoverable, rec.RedirectTo = true, dst
 		if rec.ClosedAt == "" {
 			rec.PendingCompaction, rec.QuotaContinuation = nil, nil
-			if !r.persistClosedAtStart(rec) {
-				return
-			}
-		} else if dirty {
-			if writeErr := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, id), *rec); writeErr != nil {
-				fmt.Fprintf(r.opts.Log, "agent %s: startup: settle retired record: %v\n", id, writeErr)
-				return
+			if len(rec.Mail) != 0 {
+				if !r.closeLegacyClaimOwner(rec) {
+					return false
+				}
+			} else if !r.persistClosedAtStart(rec) {
+				return false
 			}
 		}
 	}
-	if err == nil {
-		r.completeMoveTransfer(ctx, retry.OpID)
+	if err := r.opts.SessionMigration.TransferMail(ctx, retry.OpID, id, dst, retry.ClaimedMail); err != nil {
+		fmt.Fprintf(r.opts.Log, "agent %s: startup: transfer mail to %s: %v\n", id, dst, err)
+		return false
 	}
+	if rec != nil && len(rec.Mail) != 0 {
+		next := *rec
+		next.Mail = nil
+		if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, id), next); err != nil {
+			fmt.Fprintf(r.opts.Log, "agent %s: startup: settle retired record: %v\n", id, err)
+			return false
+		}
+		*rec = next
+	}
+	return r.completeMoveTransfer(ctx, retry.OpID, dst)
 }
 
-// completeMoveTransfer is called only after the last sweep and durable
-// removal of claimed mail (or verified purge). Release the receipt last.
-func (r *Runner) completeMoveTransfer(ctx context.Context, opID string) {
-	if r.meta != nil {
-		if err := r.meta.CompleteSessionMigration(ctx, opID); err != nil {
-			fmt.Fprintf(r.opts.Log, "agent: settle migration %s: %v\n", opID, err)
-			return
-		}
+// An ordinary common record patch is a relaxed write. Here a mailbox
+// commit depends on the close surviving a crash, so commit the runnable
+// record and its private/common projection with the durable write class.
+func (r *Runner) closeLegacyClaimOwner(rec *Record) bool {
+	now := r.opts.Now()
+	stampClosed(rec, now)
+	id := rec.ReplyID
+	if err := r.transferAgentRecord(wsdashboard.SessionDir(r.opts.Dir, id), *rec); err != nil {
+		fmt.Fprintf(r.opts.Log, "agent %s: startup: close migration claim owner: %v\n", id, err)
+		return false
 	}
-	if err := r.opts.SessionMigration.ClearMailReceipt(ctx, opID); err != nil {
-		fmt.Fprintf(r.opts.Log, "agent: clear migration receipt %s: %v\n", opID, err)
+	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(*rec, now)); err != nil {
+		fmt.Fprintf(r.opts.Log, "agent %s: registration write: %v\n", id, err)
 	}
-}
-
-// A crash after durable completion but before receipt deletion leaves
-// only a mailbox key. Verify the source independently of the hot snapshot.
-func (r *Runner) clearOrphanMoveReceipts(pending map[string]bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
-	defer cancel()
-	m := r.opts.SessionMigration
-	ids, err := m.MailReceiptIDs(ctx)
-	if err != nil {
-		fmt.Fprintf(r.opts.Log, "agent: startup: list migration receipts: %v\n", err)
-		return
-	}
-	for _, opID := range ids {
-		src, dst, ok := strings.Cut(opID, ":")
-		if !ok || pending[src] || !wsdashboard.ValidReplyID(src) || !wsdashboard.ValidReplyID(dst) || src == dst {
-			continue
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		rec, err := r.storedMigrationRecord(src)
-		if err != nil {
-			fmt.Fprintf(r.opts.Log, "agent %s: startup: verify orphan receipt: %v\n", src, err)
-			continue
-		}
-		if rec != nil && len(rec.Mail) > 0 {
-			continue
-		}
-		if err := m.ClearMailReceipt(ctx, opID); err != nil {
-			fmt.Fprintf(r.opts.Log, "agent: startup: clear migration receipt %s: %v\n", opID, err)
-		}
-	}
+	r.notify(id, rec.Root)
+	return true
 }

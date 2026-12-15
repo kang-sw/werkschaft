@@ -3,6 +3,8 @@ package wsagent
 import (
 	"context"
 	"errors"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 // ErrMoveMailCapacity is distinct from untransferable turn input.
@@ -24,4 +26,13 @@ type MoveMailSettlement interface {
 	// ReleaseMoveMail removes the matching live hold and reservation only
 	// after abort or durable settlement, including receipt publication.
 	ReleaseMoveMail(opID, recipient string) error
+}
+
+func moveMailRefusal(err error) error {
+	if errors.Is(err, ErrMoveMailCapacity) {
+		return &wsdashboard.SessionMigrationRefusal{
+			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockMailCapacity}},
+		}
+	}
+	return err
 }

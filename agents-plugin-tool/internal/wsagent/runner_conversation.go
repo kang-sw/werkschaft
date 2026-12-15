@@ -235,7 +235,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		done:         make(chan struct{}),
 		settleC:      make(chan struct{}),
 	}
-	if migrationHold {
+	// Startup rebuilds settlement fences before constructing any actors.
+	// A restored recipient must also hold its first kick and watcher.
+	if migrationHold || r.provisionalMigrationDestination(rec.ReplyID) {
 		c.migrationHold.Store(true)
 	}
 	if rec.Parent != nil {

@@ -30,6 +30,8 @@ type MigrationSessionRef struct {
 // Clone alike with an error). Every method is safe to call off the
 // conversation actor and must not call back into the Runner.
 type SessionMigrationStores interface {
+	MoveMailSettlement
+
 	// LeasedWorktrees answers the pooled worktrees of root (the source's
 	// bound root) leased to any of keys (session keys of the source and its
 	// descendants), merging the in-memory child lease registry with an
@@ -50,7 +52,7 @@ type SessionMigrationStores interface {
 	// TransferMail atomically inserts claimed Record.Mail once per opID,
 	// followed by each sweep's reply and owned named queues in order, ahead
 	// of destination mail. Use the same opID on restart. A blank opID is
-	// a rollback prepend without a receipt. Empty sweeps are no-ops.
+	// a rollback prepend without a receipt. A reserved Move records even an empty sweep.
 	TransferMail(ctx context.Context, opID, srcReplyID, dstReplyID string, claimed []string) error
 	// MailReceiptIDs lists only private migration operation IDs for
 	// startup cleanup after an interrupted receipt deletion.

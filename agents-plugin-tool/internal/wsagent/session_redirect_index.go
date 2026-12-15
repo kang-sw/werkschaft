@@ -30,10 +30,11 @@ type sessionRedirectCache struct {
 	cap          int // 0 means sessionRedirectCacheCap
 	gen          uint64
 	entries      map[string]*list.Element
-	sources      map[string]chan struct{} // tentative Move, closed after settlement
-	destinations map[string]bool          // unpublished Move and Clone destinations
-	recovery     map[string]bool          // failed rollbacks fenced until restart
-	lru          list.List                // front = most recently used; values are *sessionRedirectEntry
+	sources      map[string]chan struct{}   // tentative Move, closed after settlement
+	destinations map[string]bool            // unpublished Move and Clone destinations
+	settling     map[string]map[string]bool // incoming operations by recipient, independent of routing
+	recovery     map[string]bool            // failed rollbacks fenced until restart
+	lru          list.List                  // front = most recently used; values are *sessionRedirectEntry
 }
 
 // migrationRecoveryPending reports a failed rollback or an unresolved
@@ -248,7 +249,14 @@ func (r *Runner) beginMoveTransfer(src, dst string, claimed []string, at int64) 
 	}
 	r.sessionRedirectMu.Lock()
 	defer r.sessionRedirectMu.Unlock()
-	if r.meta != nil {
+	if len(claimed) != 0 {
+		if r.meta == nil {
+			return retry, fmt.Errorf("cannot transfer claimed mail without durable migration storage")
+		}
+		if err := r.changeMoveClaims(retry, r.meta.BeginSessionMigrationWithClaims); err != nil {
+			return retry, err
+		}
+	} else if r.meta != nil {
 		if err := r.meta.BeginSessionMigration(context.Background(), retry); err != nil {
 			return retry, err
 		}

@@ -237,8 +237,7 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 		})
 	}
 
-	// Untransferable mail/input in flight. Record.Mail alone is transferable
-	// via TransferMail and intentionally does not block Move.
+	// Claimed mail transfers with the Move. Turn input cannot transfer.
 	untransferableMail := len(rec.Queued) +
 		len(rec.DurableInboxClaims) +
 		len(rec.DurableSteers) +
@@ -255,6 +254,13 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 			Kind:  wsdashboard.BlockMail,
 			Count: untransferableMail,
 		})
+	}
+
+	if err := r.opts.SessionMigration.CheckMoveMail(ctx, id, len(rec.Mail)); err != nil {
+		if !errors.Is(err, ErrMoveMailCapacity) {
+			return wsdashboard.SessionMigrationReadiness{}, err
+		}
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockMailCapacity})
 	}
 
 	descendants := r.DescendantIDs(id)

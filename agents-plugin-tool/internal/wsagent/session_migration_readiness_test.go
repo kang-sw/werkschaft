@@ -39,6 +39,11 @@ type fakeMigrationStores struct {
 	mailQueues         map[string][]string
 	transferCalls      []fakeTransferCall
 	mailReceipts       map[string]fakeMailReceipt
+	moveFences         map[[2]string]bool
+	onCheckMoveMail    func(src string, claimed int) error
+	onReserveMoveMail  func(op, src, dst string, claimed int) error
+	onFenceMoveMail    func(op, recipient string) error
+	onReleaseMoveMail  func(op, recipient string) error
 	copyAgendaErr      error
 	copyWhiteboardErr  error
 	copyAttachmentsErr error
@@ -157,6 +162,87 @@ func (f *fakeMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey str
 		}
 	}
 	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeMigrationStores) CheckMoveMail(ctx context.Context, src string, claimed int) error {
+	f.mu.Lock()
+	hook := f.onCheckMoveMail
+	n := claimed + len(f.mailQueues[src])
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(src, claimed)
+	}
+	if n > 200 {
+		return ErrMoveMailCapacity
+	}
+	return ctx.Err()
+}
+
+func (f *fakeMigrationStores) ReserveMoveMail(ctx context.Context, op, src, dst string, claimed int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	hook := f.onReserveMoveMail
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(op, src, dst, claimed); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, replay := f.mailReceipts[op]; replay {
+		claimed = 0
+	}
+	if claimed+len(f.mailQueues[src])+len(f.mailQueues[dst]) > 200 {
+		return ErrMoveMailCapacity
+	}
+	f.fenceMoveLocked(op, dst)
+	return nil
+}
+
+func (f *fakeMigrationStores) fenceMoveLocked(op, recipient string) {
+	if f.moveFences == nil {
+		f.moveFences = make(map[[2]string]bool)
+	}
+	f.moveFences[[2]string{op, recipient}] = true
+}
+
+func (f *fakeMigrationStores) moveFenced(op, recipient string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.moveFences[[2]string{op, recipient}]
+}
+
+func (f *fakeMigrationStores) FenceMoveMail(op, recipient string) error {
+	f.mu.Lock()
+	hook := f.onFenceMoveMail
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(op, recipient); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fenceMoveLocked(op, recipient)
+	return nil
+}
+
+func (f *fakeMigrationStores) ReleaseMoveMail(op, recipient string) error {
+	f.mu.Lock()
+	hook := f.onReleaseMoveMail
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(op, recipient); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.moveFences, [2]string{op, recipient})
 	return nil
 }
 

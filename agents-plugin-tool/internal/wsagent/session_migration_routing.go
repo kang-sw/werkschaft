@@ -44,7 +44,9 @@ func (r *Runner) provisionalMigrationDestination(id string) bool {
 	c := &r.sessionRedirectCache
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.destinations[id]
+	// After commit, safe mail may queue at a settling recipient but
+	// lifecycle changes must still wait for its last incoming operation.
+	return c.destinations[id] || len(c.settling[id]) != 0
 }
 
 func (r *Runner) fenceMigrationDestination(id string) {
