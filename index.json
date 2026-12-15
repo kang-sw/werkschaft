@@ -547,6 +547,9 @@
         }
       }
     },
+    "261215-bug-sweep13-rationale-cache-v2-isolation-and-r2-hardening": {
+      "registered_at": "2026-12-15T03:45:39Z"
+    },
     "261215-bug-sweep15-cross-workspace-move-hardening": {
       "registered_at": "2026-12-15T01:35:32Z"
     },
