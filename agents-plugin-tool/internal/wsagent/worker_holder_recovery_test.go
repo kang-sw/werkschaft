@@ -928,9 +928,10 @@ func TestDurableWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 		st := h.state(parent)
 		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
 				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
-			fmt.Sprintf("rec=%+v st=%+v", rec, st)
+			fmt.Sprintf("open=%v last=%+v sends=%d voided=%d status=%s holding=%v shell=%v",
+				rec.TurnOpen, rec.LastTurn, rec.Sends, rec.Voided, st.Status, st.Holding, st.HoldingShell)
 	})
-	h.runner.conv(parent).do(func() {})
+	h.quiesce(parent)
 	if reps := got.lead(); len(reps) != 0 {
 		t.Fatalf("Turn 1 mailed while child open: %+v", reps)
 	}
@@ -945,15 +946,16 @@ func TestDurableWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
 		return n == 2, fmt.Sprintf("starts=%d", n)
 	})
-	h.runner.conv(parent).do(func() {})
+	h.quiesce(parent)
 	if reps := got.lead(); len(reps) != 0 {
 		t.Fatalf("Turn 1 interim leaked when child opened Turn 2: %+v", reps)
 	}
 	if childMails := got.forRecipient(parent); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child || childMails[0].env.Content != "child complete" {
 		t.Fatalf("child mail to parent = %+v", childMails)
 	}
-	if rec := h.record(parent); !rec.TurnOpen || h.state(parent).Holding {
-		t.Fatalf("parent state after Turn 2 admitted: rec=%+v st=%+v", rec, h.state(parent))
+	h.quiesce(child)
+	if rec, st := h.record(parent), h.state(parent); !rec.TurnOpen || st.Holding {
+		t.Fatalf("parent after Turn 2 admitted: open=%v holding=%v", rec.TurnOpen, st.Holding)
 	}
 
 	h.holders.out(parentHolder, codexSyntheticEnd("t3", "final after child", "completed"))
@@ -964,10 +966,12 @@ func TestDurableWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "final after child" {
 		t.Fatalf("lead child mail = %+v, want final after child", rep)
 	}
+	// Mail admission can precede publication of the result that supersedes Turn 1.
+	h.quiesce(parent)
 	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final after child" {
 		t.Fatalf("final Wait = %+v, err=%v", res, err)
 	}
 	if rec, st := h.record(parent), h.state(parent); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
-		t.Fatalf("parent settled state: rec=%+v st=%+v", rec, st)
+		t.Fatalf("parent checkpoint: open=%v last=%+v holding=%v", rec.TurnOpen, rec.LastTurn, st.Holding)
 	}
 }

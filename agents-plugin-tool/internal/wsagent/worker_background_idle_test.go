@@ -65,9 +65,7 @@ func TestClaudeWorkerBackgroundTaskKeepsItAlive(t *testing.T) {
 	if res, err := h.runner.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "started" {
 		t.Fatalf("settled Wait while background task runs = %+v, err=%v", res, err)
 	}
-	if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
-		t.Fatalf("settled record while background task runs = %+v", rec)
-	}
+	requireInterimCheckpoint(t, h.record(id))
 
 	// The task ends; no wake-up turn follows. Idle-only grace expires, holding
 	// clears without fallback mail synthesis, and the idle timer stops the process.
@@ -83,9 +81,7 @@ func TestClaudeWorkerBackgroundTaskKeepsItAlive(t *testing.T) {
 	if n := len(got.list()); n != 0 {
 		t.Fatalf("unexpected fallback mail synthesized = %+v", got.list())
 	}
-	if rec := h.record(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
-		t.Fatalf("final record = %+v", rec)
-	}
+	requireInterimCheckpoint(t, h.record(id))
 }
 
 // TestClaudeWorkerBackgroundWakeTurnReportsOnce: the turn a finished task

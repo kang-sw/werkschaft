@@ -1273,8 +1273,10 @@ func TestCompactionStopProcessWithLiveProcessReleasesHeldReport(t *testing.T) {
 	if reps := got.list(); len(reps) != 0 {
 		t.Fatalf("unexpected fallback parent mail after stopProcess: %+v", reps)
 	}
-	if rec := h.record(child.ID); rec.PendingCompaction != nil || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(child.ID).Holding {
-		t.Fatalf("unexpected worker state after stopProcess: rec=%+v holding=%v", rec, h.state(child.ID).Holding)
+	rec := h.record(child.ID)
+	requireInterimCheckpoint(t, rec)
+	if holding := h.state(child.ID).Holding; rec.PendingCompaction != nil || holding {
+		t.Fatalf("worker after stopProcess: pendingCompaction=%v holding=%v", rec.PendingCompaction != nil, holding)
 	}
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()

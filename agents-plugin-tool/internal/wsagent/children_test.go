@@ -194,6 +194,14 @@ func (h *harness) record(id string) Record {
 	return readEventually(h.t, "the record", func() (Record, error) { return readRecord(wsdashboard.SessionDir(h.dir, id)) })
 }
 
+func requireInterimCheckpoint(t *testing.T, rec Record) {
+	t.Helper()
+	if rec.TurnOpen || rec.DurableTurn != nil || rec.LastTurn != nil || rec.Sends == 0 || rec.Voided != rec.Sends {
+		t.Fatalf("interim checkpoint: open=%v durable=%v last=%+v sends=%d voided=%d",
+			rec.TurnOpen, rec.DurableTurn != nil, rec.LastTurn, rec.Sends, rec.Voided)
+	}
+}
+
 // workerWithChild is a running worker (process 0, its first turn sent)
 // with a running child it spawned (process 1).
 func workerWithChild(t *testing.T, h *harness) (w State, wp *fakeProc, token string, gc State, gp *fakeProc) {
@@ -286,14 +294,18 @@ func TestChildReportIsSteeredIntoTheRunningParentTurn(t *testing.T) {
 	if childMails := got.forRecipient(w.ID); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || childMails[0].env.Content != "child result" {
 		t.Fatalf("child mail = %+v", childMails)
 	}
+	// The parent can steer admitted mail before the child checkpoints its turn.
+	h.settledLoop(gc.ID)
 	if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
-		t.Fatalf("child record = %+v", rec)
+		t.Fatalf("child checkpoint: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
 	}
-	if waiting := h.config.Mail.(*heldFakeMail).waiting(h.record(w.ID).WSKey); len(waiting) != 0 {
+	h.settledLoop(w.ID)
+	parent := h.record(w.ID)
+	if waiting := h.config.Mail.(*heldFakeMail).waiting(parent.WSKey); len(waiting) != 0 {
 		t.Fatalf("steered mail stayed in mailbox: %q", waiting)
 	}
-	if rec := h.record(w.ID); len(rec.Mail) != 0 {
-		t.Fatalf("steered mail stayed on parent record: %q", rec.Mail)
+	if len(parent.Mail) != 0 {
+		t.Fatalf("steered mail stayed on parent record: %q", parent.Mail)
 	}
 	wp.events <- Event{SteerAnswer: &SteerAnswer{}}
 	wp.events <- Event{UserTaken: steered[0]}

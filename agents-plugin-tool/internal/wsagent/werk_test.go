@@ -988,7 +988,11 @@ func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
 			h.runner.Close()
 			var attempts atomic.Int32
 			h.opts.beforeDurableWrite = func(rec Record) error {
-				if tc.beforeCommit && rec.DurableTurn == nil && !rec.TurnOpen && rec.LastTurn != nil {
+				consumed := rec.LastTurn != nil
+				if tc.held {
+					consumed = rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends
+				}
+				if tc.beforeCommit && rec.DurableTurn == nil && !rec.TurnOpen && consumed {
 					attempts.Add(1)
 					return errors.New("fixture lost before turn settlement")
 				}
@@ -1025,6 +1029,7 @@ func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
 						fmt.Sprintf("turnOpen=%v durable=%v holding=%v shell=%v", rec.TurnOpen, rec.DurableTurn != nil, st.Holding, st.HoldingShell)
 				})
 				settled = werkRecord(t, h, id)
+				requireInterimCheckpoint(t, settled)
 				if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != answer {
 					t.Fatalf("held wait = %+v, err=%v", res, err)
 				}
@@ -1094,11 +1099,20 @@ func TestWerkReconcilesSettlementAcrossDaemonReplacement(t *testing.T) {
 				}
 			}
 			restored := werkRecord(t, h, id)
-			if restored.TurnOpen || restored.DurableTurn != nil || restored.LastTurn == nil ||
+			if tc.held {
+				requireInterimCheckpoint(t, restored)
+				if restored.Voided != original.TurnMark {
+					t.Fatalf("replacement voided=%d, want original mark %d", restored.Voided, original.TurnMark)
+				}
+				if !tc.beforeCommit && restored.Voided != settled.Voided {
+					t.Fatalf("replacement changed committed coverage from %d to %d", settled.Voided, restored.Voided)
+				}
+			} else if restored.TurnOpen || restored.DurableTurn != nil || restored.LastTurn == nil ||
 				restored.LastTurn.Mark != original.TurnMark || restored.LastTurn.Result.Status != TurnDone {
-				t.Fatalf("replacement changed the settlement stamp: %+v", restored)
+				t.Fatalf("replacement checkpoint: open=%v durable=%v last=%+v, want done at mark %d",
+					restored.TurnOpen, restored.DurableTurn != nil, restored.LastTurn, original.TurnMark)
 			}
-			if settled.LastTurn != nil {
+			if !tc.held && !tc.beforeCommit {
 				// Compare the persisted fields, excluding the loop's local turn counters.
 				before, err := json.Marshal(settled.LastTurn)
 				if err != nil {

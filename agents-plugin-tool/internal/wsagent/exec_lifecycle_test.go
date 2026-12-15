@@ -305,9 +305,7 @@ func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
 	if mails := got.list(); len(mails) != 0 {
 		t.Fatalf("binding synthesized unexpected fallback mail: %+v", mails)
 	}
-	if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
-		t.Fatalf("settled record after bind = %+v", rec)
-	}
+	requireInterimCheckpoint(t, h.record(worker.ID))
 }
 
 // An explicit close refuses new exec jobs of the whole tree first, then
