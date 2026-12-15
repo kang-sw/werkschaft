@@ -1,10 +1,12 @@
 package wsrationalecache
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -180,31 +182,33 @@ func TestLoadLimitsBoundaryScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, _ := limitStore(t, m, root)
-	order := hashes(expectedCommits(t, root)[:3])
-	state := headState{store: st, fp: noShallow, order: order, pos: orderIndex(order), truncatedAt: 3, olderLimit: 2, maxDBBytes: 128 << 10}
+	// Pick a middle window so newer and older rows share its snapshot.
+	window := expectedCommits(t, root)[4:7]
+	order := hashes(window)
+	state := headState{store: st, fp: noShallow, order: order, pos: orderIndex(order), truncatedAt: len(order), maxDBBytes: 128 << 10}
+	// Fractional timestamps preserve relative age but fail an int64 Scan.
+	// Reading and discarding unrelated payloads would fail this test.
+	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET committer_ts = committer_ts + 0.5 WHERE oid NOT IN (?, ?, ?)", order[0], order[1], order[2]); err != nil {
+		t.Fatal(err)
+	}
+	since := window[1].CommitterUnix
 	for _, filter := range []bool{false, true} {
-		if _, ok, err := st.load(ctx, state, filter, 0); err != nil || ok {
-			t.Fatalf("old full history filter=%v ok=%v err=%v", filter, ok, err)
+		want := window
+		if filter {
+			want = filterSince(window, since)
+		}
+		out, ok, err := st.load(ctx, state, filter, since)
+		if err != nil || !ok || !reflect.DeepEqual(out, want) {
+			t.Fatalf("filter=%v got=%v want=%v ok=%v err=%v", filter, hashes(out), hashes(want), ok, err)
 		}
 	}
-	// The back-off P permits exactly the known older protected tail.
-	state.olderLimit = 9
-	if _, ok, err := st.load(ctx, state, false, 0); err != nil || !ok {
-		t.Fatalf("exact older budget ok=%v err=%v", ok, err)
-	}
-	state.olderLimit = 8
-	if _, ok, err := st.load(ctx, state, false, 0); err != nil || ok {
-		t.Fatalf("one past older budget ok=%v err=%v", ok, err)
-	}
-	state.olderLimit = 2
-	// Model many branch rows newer than the boundary; they consume no older-row budget.
-	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET committer_ts = committer_ts + 100000000 WHERE oid NOT IN (?, ?, ?)", order[0], order[1], order[2]); err != nil {
+	// A missing OID invalidates coverage even when the date excludes it.
+	if _, err := st.db.ExecContext(ctx, "DELETE FROM commits WHERE oid = ?", order[2]); err != nil {
 		t.Fatal(err)
 	}
 	for _, filter := range []bool{false, true} {
-		out, ok, err := st.load(ctx, state, filter, 0)
-		if err != nil || !ok || len(out) != 3 {
-			t.Fatalf("newer branches filter=%v rows=%d ok=%v err=%v", filter, len(out), ok, err)
+		if out, ok, err := st.load(ctx, state, filter, since); err != nil || ok || out != nil {
+			t.Fatalf("gap filter=%v rows=%d ok=%v err=%v", filter, len(out), ok, err)
 		}
 	}
 }
@@ -219,19 +223,36 @@ func TestLoadLimitsPayloadBytes(t *testing.T) {
 	}
 	st, dir := limitStore(t, m, root)
 	order := hashes(expectedCommits(t, root))
-	state := headState{store: st, fp: noShallow, order: order, pos: orderIndex(order), maxDBBytes: 128 << 10}
-	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET body = ?", strings.Repeat("p", 40<<10)); err != nil {
+	state := headState{store: st, fp: noShallow, order: order, pos: orderIndex(order)}
+	// Repeated references fit compactly on disk but cost eight bytes each
+	// when decoded. Use the fixture's actual path ID.
+	const references = 16 << 10
+	var ids []byte
+	if err := st.db.QueryRowContext(ctx, "SELECT path_ids FROM commits WHERE oid = ?", order[0]).Scan(&ids); err != nil {
 		t.Fatal(err)
 	}
-	for _, capped := range []bool{false, true} {
-		state.truncatedAt = 0
-		state.olderLimit = 2
-		if capped {
-			state.truncatedAt = 4
-		}
-		for _, filter := range []bool{false, true} {
-			if _, ok, err := st.load(ctx, state, filter, 0); err != nil || ok {
-				t.Fatalf("payload capped=%v filter=%v ok=%v err=%v", capped, filter, ok, err)
+	if _, err := st.db.ExecContext(ctx, "UPDATE commits SET path_ids = ?", bytes.Repeat(ids, references)); err != nil {
+		t.Fatal(err)
+	}
+	live, _, err := st.pageBytes(ctx)
+	if err != nil || len(ids) == 0 || live <= 1 || live >= int64(len(order))*references*8 {
+		t.Fatalf("expected live pages below decoded path bytes, live=%d err=%v", live, err)
+	}
+	for _, limit := range []struct {
+		maxBytes int64
+		want     error
+	}{
+		{live, errLoadBound},
+		{live - 1, errPageBound},
+	} {
+		state.maxDBBytes = limit.maxBytes
+		for _, truncatedAt := range []int{0, len(order)} {
+			state.truncatedAt = truncatedAt
+			for _, filter := range []bool{false, true} {
+				out, ok, err := st.load(ctx, state, filter, 0)
+				if !errors.Is(err, limit.want) || ok || out != nil {
+					t.Fatalf("truncatedAt=%d filter=%v rows=%d ok=%v err=%v want=%v", state.truncatedAt, filter, len(out), ok, err, limit.want)
+				}
 			}
 		}
 	}

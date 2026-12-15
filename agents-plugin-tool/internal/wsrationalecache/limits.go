@@ -10,21 +10,26 @@ import (
 // freelist byte counts from one consistent WAL read snapshot.
 func (s *store) pageBytes(ctx context.Context) (live, free int64, err error) {
 	err = s.read(ctx, func(conn *sql.Conn) error {
-		var pageCount, freelistCount, pageSize int64
-		if err := conn.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pageCount); err != nil {
-			return err
-		}
-		if err := conn.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&freelistCount); err != nil {
-			return err
-		}
-		if err := conn.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
-			return err
-		}
-		live = (pageCount - freelistCount) * pageSize
-		free = freelistCount * pageSize
-		return nil
+		live, free, err = snapshotPageBytes(ctx, conn)
+		return err
 	})
 	return live, free, err
+}
+
+// snapshotPageBytes uses the caller's read transaction so the page check
+// covers the same WAL snapshot as the rows it protects.
+func snapshotPageBytes(ctx context.Context, conn *sql.Conn) (live, free int64, err error) {
+	var pageCount, freelistCount, pageSize int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pageCount); err != nil {
+		return 0, 0, err
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&freelistCount); err != nil {
+		return 0, 0, err
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
+		return 0, 0, err
+	}
+	return (pageCount - freelistCount) * pageSize, freelistCount * pageSize, nil
 }
 
 // resetCache clears commits, paths, and complete_tips atomically after

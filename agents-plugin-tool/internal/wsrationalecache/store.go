@@ -1,7 +1,6 @@
 package wsrationalecache
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -49,7 +48,7 @@ const (
 	maxOpenConns = 4
 	maxIdleConns = 2
 
-	// pathBatch bounds one "id IN (...)" lookup below SQLite's legacy
+	// pathBatch bounds one path ID or commit OID lookup below SQLite's legacy
 	// 999-variable limit.
 	pathBatch = 500
 )
@@ -350,10 +349,8 @@ func tipExists(ctx context.Context, conn *sql.Conn, head, fp string) (bool, erro
 func (s *store) missing(ctx context.Context, order []string, pos map[string]int) ([]string, error) {
 	found := make([]bool, len(order))
 	err := s.read(ctx, func(conn *sql.Conn) error {
-		return scanOIDs(ctx, conn, func(oid []byte) {
-			if i, ok := pos[string(oid)]; ok {
-				found[i] = true
-			}
+		return scanOIDs(ctx, conn, pos, func(oid []byte) {
+			found[pos[string(oid)]] = true
 		})
 	})
 	if err != nil {
@@ -377,17 +374,48 @@ func (s *store) missing(ctx context.Context, order []string, pos map[string]int)
 // primary key, so each counts once).
 func countPresent(ctx context.Context, conn *sql.Conn, pos map[string]int) (int, error) {
 	n := 0
-	err := scanOIDs(ctx, conn, func(oid []byte) {
-		if _, ok := pos[string(oid)]; ok {
-			n++
-		}
-	})
+	err := scanOIDs(ctx, conn, pos, func([]byte) { n++ })
 	return n, err
 }
 
-// scanOIDs streams every stored OID; oid is valid only during fn.
-func scanOIDs(ctx context.Context, conn *sql.Conn, fn func(oid []byte)) error {
-	rows, err := conn.QueryContext(ctx, "SELECT oid FROM commits")
+// windowSQL looks up a nonempty batch by schema v1's TEXT PRIMARY KEY.
+// Pin that index so a selective date estimate cannot switch the query to a
+// committer_ts range scan across other worktrees.
+func windowSQL(columns string, n int, filter bool) string {
+	q := "SELECT " + columns + " FROM commits INDEXED BY sqlite_autoindex_commits_1 WHERE oid IN (?" + strings.Repeat(",?", n-1) + ")"
+	if filter {
+		q += " AND committer_ts >= ?"
+	}
+	return q
+}
+
+// scanOIDs probes each distinct window OID once. The caller's transaction
+// covers all batches, including when recordTip rechecks coverage.
+func scanOIDs(ctx context.Context, conn *sql.Conn, pos map[string]int, fn func([]byte)) error {
+	args := make([]any, 0, min(pathBatch, len(pos)))
+	for oid := range pos {
+		if len(args)%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		args = append(args, oid)
+		if len(args) == pathBatch {
+			if err := scanOIDBatch(ctx, conn, args, fn); err != nil {
+				return err
+			}
+			args = args[:0]
+		}
+	}
+	if len(args) > 0 {
+		return scanOIDBatch(ctx, conn, args, fn)
+	}
+	return nil
+}
+
+// The OID bytes are valid only during fn.
+func scanOIDBatch(ctx context.Context, conn *sql.Conn, args []any, fn func([]byte)) error {
+	rows, err := conn.QueryContext(ctx, windowSQL("oid", len(args), false), args...)
 	if err != nil {
 		return err
 	}
@@ -510,14 +538,14 @@ func (s *store) insert(ctx context.Context, fp string, batch []wsrationale.Commi
 	})
 }
 
-// errLoadBound is private: exceeding a query budget falls back without error.
-var errLoadBound = errors.New("wsrationalecache: load bound exceeded")
+// Both bounds trigger Git fallback without invalidating a complete tip.
+var (
+	errLoadBound = errors.New("wsrationalecache: decoded payload limit exceeded")
+	errPageBound = errors.New("wsrationalecache: live page limit exceeded")
+)
 
 type loadBudget struct {
-	maxBytes, bytes   int64
-	capped            bool
-	boundary          int64
-	older, olderLimit int
+	maxBytes, bytes int64
 }
 
 func (b *loadBudget) add(n int64) error {
@@ -528,16 +556,7 @@ func (b *loadBudget) add(n int64) error {
 	return nil
 }
 
-func (b *loadBudget) row(c wsrationale.Commit, ids []byte, wanted bool) error {
-	if !wanted {
-		if b.capped && c.CommitterUnix < b.boundary {
-			b.older++
-			if b.older > b.olderLimit {
-				return errLoadBound
-			}
-		}
-		return nil
-	}
+func (b *loadBudget) row(c wsrationale.Commit, ids []byte) error {
 	return b.add(int64(len(c.Hash)+len(c.Date)+len(c.CommitterTZ)+len(c.Subject)+len(c.Body)+len(ids)) + 8)
 }
 
@@ -546,26 +565,26 @@ func (b *loadBudget) row(c wsrationale.Commit, ids []byte, wanted bool) error {
 // is >= sinceUnix. st.complete says st.head was a known-complete tip:
 // completeness is then trusted from the tip row (rows are only deleted together
 // with every tip). Otherwise every OID of st.order must be present in the
-// snapshot; the unfiltered load proves that by filling every slot, so only a
-// filtered load scans the OID index for it. ok=false means not servable now.
+// snapshot. The unfiltered load verifies the result count, so only a
+// filtered load probes the OID index for it. Only gaps return false with
+// a nil error. Budget refusals retain their distinct sentinels.
 func (s *store) load(ctx context.Context, st headState, filter bool, sinceUnix int64) (out []wsrationale.Commit, ok bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	budget := &loadBudget{maxBytes: st.maxDBBytes, capped: st.truncatedAt > 0, olderLimit: st.olderLimit}
+	budget := &loadBudget{maxBytes: st.maxDBBytes}
 	err = s.read(ctx, func(conn *sql.Conn) error {
-		if budget.capped {
-			if len(st.order) == 0 {
-				return errLoadBound
-			}
-			ts, found, err := boundaryTime(ctx, conn, st.order[len(st.order)-1])
+		if st.maxDBBytes > 0 {
+			live, _, err := snapshotPageBytes(ctx, conn)
 			if err != nil {
 				return err
 			}
-			if !found {
-				return errLoadBound
+			if live > st.maxDBBytes {
+				return errPageBound
 			}
-			budget.boundary = ts
+		}
+		if st.truncatedAt > 0 && len(st.order) == 0 {
+			return nil
 		}
 		if same, err := checkShallow(ctx, conn, st.fp); err != nil || !same {
 			return err
@@ -593,20 +612,17 @@ func (s *store) load(ctx context.Context, st headState, filter bool, sinceUnix i
 		ok = true
 		return nil
 	})
-	if errors.Is(err, errLoadBound) {
-		return nil, false, nil
-	}
 	if err != nil || !ok {
 		return nil, false, err
 	}
 	return out, true, nil
 }
 
-const commitColumns = "SELECT oid, author_date, committer_ts, committer_tz, subject, body, path_ids FROM commits"
+const commitColumns = "oid, author_date, committer_ts, committer_tz, subject, body, path_ids"
 
 // scanCommits streams commit rows; ids is the raw path_ids blob (a copy).
-func scanCommits(ctx context.Context, conn *sql.Conn, where string, args []any, fn func(c wsrationale.Commit, ids []byte) error) error {
-	rows, err := conn.QueryContext(ctx, commitColumns+where, args...)
+func scanCommits(ctx context.Context, conn *sql.Conn, query string, args []any, fn func(c wsrationale.Commit, ids []byte) error) error {
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -629,140 +645,139 @@ func scanCommits(ctx context.Context, conn *sql.Conn, where string, args []any, 
 	return rows.Err()
 }
 
-// loadAll fills one slot per rev-list OID and returns the slots themselves
-// (already in rev-list order, no copy). Every path is potentially referenced,
-// so the whole dictionary loads. ok=false when a slot stays empty.
+// loadAll proves coverage from the payload rows themselves.
 func loadAll(ctx context.Context, conn *sql.Conn, order []string, pos map[string]int, budget *loadBudget) ([]wsrationale.Commit, bool, error) {
-	dict, err := loadPaths(ctx, conn, budget)
-	if err != nil {
+	out, err := loadWindow(ctx, conn, order, pos, false, 0, budget)
+	if err != nil || len(out) != len(order) {
 		return nil, false, err
 	}
-	slots := make([]wsrationale.Commit, len(order))
-	filled := 0 // OID is the primary key: each wanted row fills a new slot
-	err = scanCommits(ctx, conn, "", nil, func(c wsrationale.Commit, ids []byte) error {
-		i, wanted := pos[c.Hash]
-		if err := budget.row(c, ids, wanted); err != nil {
-			return err
-		}
-		if !wanted {
-			return nil // reachable only from another worktree's HEAD
-		}
-		var err error
-		if c.Paths, err = decodePaths(ctx, ids, dict, budget); err != nil {
-			return err
-		}
-		slots[i] = c
-		filled++
-		return nil
-	})
-	if err != nil || filled != len(order) {
-		return nil, false, err
-	}
-	return slots, true, nil
+	return out, true, nil
 }
 
-// matchedRow is one since-filtered row awaiting path resolution.
+func loadSince(ctx context.Context, conn *sql.Conn, order []string, pos map[string]int, sinceUnix int64, budget *loadBudget) ([]wsrationale.Commit, error) {
+	return loadWindow(ctx, conn, order, pos, true, sinceUnix, budget)
+}
+
 type matchedRow struct {
-	i   int
 	c   wsrationale.Commit
 	ids []byte
 }
 
-// loadSince collects only the wanted rows at or after sinceUnix, orders them
-// by rev-list position, and resolves only the path ids they reference: the
-// working set is proportional to the matched rows, not to the history.
-func loadSince(ctx context.Context, conn *sql.Conn, order []string, pos map[string]int, sinceUnix int64, budget *loadBudget) ([]wsrationale.Commit, error) {
-	var matched []matchedRow
-	err := scanCommits(ctx, conn, " WHERE committer_ts >= ?", []any{sinceUnix}, func(c wsrationale.Commit, ids []byte) error {
-		i, wanted := pos[c.Hash]
-		if err := budget.row(c, ids, wanted); err != nil {
-			return err
-		}
-		if wanted {
-			matched = append(matched, matchedRow{i: i, c: c, ids: ids})
-		}
-		return nil
-	})
-	if err != nil {
+// loadWindow visits consecutive rev-list batches, so only the current batch
+// needs ordering and pending path blobs. Reuse resolved paths across batches.
+func loadWindow(ctx context.Context, conn *sql.Conn, order []string, pos map[string]int, filter bool, sinceUnix int64, budget *loadBudget) ([]wsrationale.Commit, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(matched, func(a, b matchedRow) int { return cmp.Compare(a.i, b.i) })
-	dict, err := matchedPaths(ctx, conn, matched, len(order), budget)
-	if err != nil {
-		return nil, err
+	// A repeated OID could otherwise point into a different batch.
+	if len(pos) != len(order) {
+		return nil, errors.New("wsrationalecache: duplicate rev-list OID")
 	}
-	out := make([]wsrationale.Commit, len(matched))
-	for k, r := range matched {
-		if k%ctxCheckStride == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+	capacity := 0
+	if !filter {
+		capacity = len(order)
+	}
+	out := make([]wsrationale.Commit, 0, capacity)
+	dict := map[uint64]string{}
+	matched := make([]matchedRow, min(pathBatch, len(order)))
+	args := make([]any, 0, len(matched)+1)
+	base := 0
+	for batch := range slices.Chunk(order, pathBatch) {
+		matched = matched[:len(batch)]
+		args = args[:0]
+		for i, oid := range batch {
+			if i%ctxCheckStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 			}
+			args = append(args, oid)
 		}
-		if r.c.Paths, err = decodePaths(ctx, r.ids, dict, budget); err != nil {
+		if filter {
+			args = append(args, sinceUnix)
+		}
+		query := windowSQL(commitColumns, len(batch), filter)
+		err := scanCommits(ctx, conn, query, args, func(c wsrationale.Commit, ids []byte) error {
+			if err := budget.row(c, ids); err != nil {
+				return err
+			}
+			matched[pos[c.Hash]-base] = matchedRow{c: c, ids: ids}
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
-		out[k] = r.c
-	}
-	return out, nil
-}
-
-// matchedPaths resolves the distinct path ids matched references. When the
-// matched rows are at least half of the history the whole dictionary is
-// cheaper than batched lookups; otherwise ids resolve in pathBatch-sized
-// IN lookups.
-func matchedPaths(ctx context.Context, conn *sql.Conn, matched []matchedRow, total int, budget *loadBudget) (map[uint64]string, error) {
-	if len(matched) == 0 {
-		return nil, nil
-	}
-	if 2*len(matched) >= total {
-		return loadPaths(ctx, conn, budget)
-	}
-	dict := map[uint64]string{}
-	var want []any
-	for k, r := range matched {
-		if k%ctxCheckStride == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+		if err := matchedPaths(ctx, conn, matched, dict, budget); err != nil {
+			return nil, err
 		}
-		for ids, k := r.ids, 0; len(ids) > 0; k++ {
+		for k, r := range matched {
 			if k%ctxCheckStride == 0 {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
 			}
+			if r.c.Hash == "" {
+				continue // filtered out or absent
+			}
+			if r.c.Paths, err = decodePaths(ctx, r.ids, dict, budget); err != nil {
+				return nil, err
+			}
+			out = append(out, r.c)
+		}
+		clear(matched)
+		base += len(batch)
+	}
+	return out, nil
+}
+
+// matchedPaths only resolves IDs referenced by this window. Even an
+// unfiltered window may be a small fraction of the clone's path dictionary.
+func matchedPaths(ctx context.Context, conn *sql.Conn, matched []matchedRow, dict map[uint64]string, budget *loadBudget) error {
+	var want []uint64
+	for k, r := range matched {
+		if k%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		for ids, k := r.ids, 0; len(ids) > 0; k++ {
+			if k%ctxCheckStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
 			id, n := binary.Uvarint(ids)
 			if n <= 0 {
-				return nil, errors.New("wsrationalecache: corrupt path_ids")
+				return errors.New("wsrationalecache: corrupt path_ids")
 			}
 			ids = ids[n:]
 			if _, seen := dict[id]; !seen {
 				if err := budget.add(8); err != nil {
-					return nil, err
+					return err
 				}
 				dict[id] = ""
-				want = append(want, int64(id))
+				want = append(want, id)
 			}
 		}
 	}
-	clear(dict) // unresolved ids must stay absent so decodePaths reports them
-	for len(want) > 0 {
+	args := make([]any, 0, min(pathBatch, len(want)))
+	for batch := range slices.Chunk(want, pathBatch) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		batch := want[:min(pathBatch, len(want))]
-		want = want[len(batch):]
+		args = args[:0]
+		// Remove the deduplication markers before reading so decodePaths
+		// still reports any missing ID.
+		for _, id := range batch {
+			delete(dict, id)
+			args = append(args, int64(id))
+		}
 		q := "SELECT id, path FROM paths WHERE id IN (?" + strings.Repeat(",?", len(batch)-1) + ")"
-		if err := readPaths(ctx, conn, budget, dict, q, batch...); err != nil {
-			return nil, err
+		if err := readPaths(ctx, conn, budget, dict, q, args...); err != nil {
+			return err
 		}
 	}
-	return dict, nil
-}
-
-func loadPaths(ctx context.Context, conn *sql.Conn, budget *loadBudget) (map[uint64]string, error) {
-	dict := map[uint64]string{}
-	return dict, readPaths(ctx, conn, budget, dict, "SELECT id, path FROM paths")
+	return nil
 }
 
 func readPaths(ctx context.Context, conn *sql.Conn, budget *loadBudget, dict map[uint64]string, query string, args ...any) error {

@@ -32,7 +32,6 @@ type headState struct {
 	order       []string
 	truncatedAt int // zero for full history
 	maxDBBytes  int64
-	olderLimit  int
 	// pos is orderIndex(order), built once per call and shared by the
 	// missing-OID scan and the load.
 	pos map[string]int
@@ -63,6 +62,11 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	// The committer_ts predicate applies whenever Since is set, even when
 	// its boundary is at or before the epoch (SinceUnix <= 0).
 	out, ok, err := st.store.load(ctx, st, q.Since != "", q.SinceUnix)
+	// A budget refusal says nothing about tip completeness.
+	if errors.Is(err, errPageBound) || errors.Is(err, errLoadBound) {
+		m.onIncomplete(root, runner)
+		return wsrationale.CommitSet{}, false, nil
+	}
 	if err != nil {
 		return wsrationale.CommitSet{}, false, err
 	}
@@ -126,8 +130,7 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		release()
 		return headState{}, nil, err
 	}
-	p := m.protectedCount(dir, root)
-	st := headState{store: h.st, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes, olderLimit: p + 2*m.opts.TrimBatch}
+	st := headState{store: h.st, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes}
 	if m.opts.MaxDBBytes > 0 {
 		live, _, err := h.st.pageBytes(ctx)
 		if err != nil {
@@ -176,6 +179,7 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 			}
 		}
 		if st.truncatedAt > 0 && len(st.order) > 0 {
+			p := m.protectedCount(dir, root)
 			stale, err := h.st.staleProbe(ctx, st.order[len(st.order)-1], p+m.opts.TrimBatch)
 			if err != nil {
 				return fail(err)
