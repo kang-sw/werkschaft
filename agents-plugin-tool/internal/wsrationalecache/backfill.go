@@ -294,7 +294,7 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 		if m.opts.MaxDBBytes <= 0 || live <= m.opts.MaxDBBytes {
 			return false, nil
 		}
-		err = m.withWriteGate(ctx, t.h, func() error {
+		err = m.withResetGate(ctx, t.h, func() error {
 			if err := m.renewLeases(ctx, machine, st); err != nil {
 				return err
 			}

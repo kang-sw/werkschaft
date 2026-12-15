@@ -122,7 +122,7 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		return headState{}, nil, ErrClosed
 	}
 	if m.oversized(dir) {
-		return headState{}, nil, nil
+		return headState{}, nil, ctx.Err()
 	}
 	head, shallowPath, err := resolveHead(ctx, runner, root)
 	if err != nil {
@@ -177,8 +177,9 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 	}
 	if len(missing) > 0 {
 		if err := m.fetchAndInsert(ctx, h, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
-			if errors.Is(err, ErrRepoTooLarge) {
-				return fail(nil) // terminal reset while Git was streaming
+			if errors.Is(err, errResetBusy) || errors.Is(err, ErrRepoTooLarge) {
+				// Fall back to Git unless the caller canceled during the flush.
+				return fail(ctx.Err())
 			}
 			return fail(err)
 		}

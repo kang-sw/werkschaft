@@ -447,8 +447,8 @@ func orderIndex(order []string) map[string]int {
 // the Windows command line caps near 32 KB) in one git process, parses the
 // records, and commits every chunk commits in its own write transaction, so
 // progress survives cancellation. fp is the shallow fingerprint the caller
-// synced. A chunk aborts with errShallowChanged if another handle changed it
-// or ErrRepoTooLarge if terminal cleanup won admission while Git ran.
+// synced. A chunk aborts with errShallowChanged if another handle changed it,
+// errResetBusy during reset, or ErrRepoTooLarge after terminal cleanup.
 func (m *Manager) fetchAndInsert(ctx context.Context, h *handle, runner wsgit.StdinStreamRunner, root, fp string, oids []string, chunk int) error {
 	if len(oids) == 0 {
 		return nil
@@ -468,7 +468,7 @@ func (m *Manager) fetchAndInsert(ctx context.Context, h *handle, runner wsgit.St
 		if len(batch) == 0 {
 			return nil
 		}
-		return m.withWriteGate(ctx, h, func() error {
+		return m.withInsertGate(ctx, h, func() error {
 			return h.st.insert(ctx, fp, batch)
 		})
 	}

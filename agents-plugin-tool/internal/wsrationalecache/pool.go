@@ -29,17 +29,63 @@ type handle struct {
 	lastUse uint64
 	timer   *time.Timer
 	gen     uint64
-	// writeGate coordinates insert batches with reset and memo publication.
-	// The pool cannot replace this handle while either caller has it pinned.
-	writeGate chan struct{}
+	// Manager.mu protects admission while callers pin this handle.
+	// A non-nil resetDrain bars new batches even after the last insert
+	// closes it, until reset finishes publishing its memo.
+	activeInserts int
+	resetDrain    chan struct{}
 }
 
-// withWriteGate admits one batch or reset for the clone. Never hold the
-// gate across Git or Manager.mu across a wait or database operation.
-func (m *Manager) withWriteGate(ctx context.Context, h *handle, write func() error) error {
+var errResetBusy = errors.New("wsrationalecache: reset in progress")
+
+// withInsertGate admits one batch without waiting for reset. Concurrent
+// batches share admission and serialize only at store.writeMu.
+func (m *Manager) withInsertGate(ctx context.Context, h *handle, insert func() error) error {
+	m.mu.Lock()
+	if h.resetDrain != nil {
+		m.mu.Unlock()
+		return errResetBusy
+	}
+	h.activeInserts++
+	_, oversized := m.oversizedMemos.get(h.dir)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		h.activeInserts--
+		if h.activeInserts == 0 && h.resetDrain != nil {
+			close(h.resetDrain)
+		}
+		m.mu.Unlock()
+	}()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if oversized {
+		return ErrRepoTooLarge
+	}
+	return insert()
+}
+
+// withResetGate runs only in the Manager's single backfill slot. Stop
+// admission before waiting for prior batches, then renew leases, reset
+// and publish the memo without holding Manager.mu across waits or I/O.
+func (m *Manager) withResetGate(ctx context.Context, h *handle, reset func() error) error {
+	m.mu.Lock()
+	drained := make(chan struct{})
+	h.resetDrain = drained
+	if h.activeInserts == 0 {
+		close(drained)
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		h.resetDrain = nil
+		m.mu.Unlock()
+	}()
+
 	select {
-	case h.writeGate <- struct{}{}:
-		defer func() { <-h.writeGate }()
+	case <-drained:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -49,7 +95,7 @@ func (m *Manager) withWriteGate(ctx context.Context, h *handle, write func() err
 	if m.oversized(h.dir) {
 		return ErrRepoTooLarge
 	}
-	return write()
+	return reset()
 }
 
 // stopIdle disarms the idle timer; the caller holds Manager.mu.
@@ -102,7 +148,7 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 		v.stopIdle()
 		victim = v.st
 	}
-	h := &handle{dir: dir, ready: make(chan struct{}), refs: 1, writeGate: make(chan struct{}, 1)}
+	h := &handle{dir: dir, ready: make(chan struct{}), refs: 1}
 	m.handles[dir] = h
 	// The hold also covers closing the evicted victim below.
 	m.holds.Add(1)
