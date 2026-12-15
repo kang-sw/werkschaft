@@ -1,17 +1,20 @@
 package wsagent
 
 import (
-	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // A finished spawned child does not close: it stays open after its report
@@ -64,10 +67,12 @@ func finishableWorker(t *testing.T, h *harness) (State, *fakeProc) {
 	return w, p
 }
 
-// stillOpen fails when id closed within a short while.
+// stillOpen fails when id closed after its loop drains pending work.
 func stillOpen(t *testing.T, h *harness, id, why string) {
 	t.Helper()
-	time.Sleep(100 * time.Millisecond)
+	if c := h.runner.conv(id); c != nil {
+		c.do(func() {})
+	}
 	if h.state(id).Status == StatusClosed {
 		t.Fatalf("%s: %s closed", why, id)
 	}
@@ -77,9 +82,10 @@ func stillOpen(t *testing.T, h *harness, id, why string) {
 // waiting (SessionChildWaiting).
 func eventuallyAsleep(t *testing.T, h *harness, id string) {
 	t.Helper()
-	eventually(t, id+" asleep", func() bool {
+	wstestutil.Wait(t, id+" asleep", func() (bool, string) {
 		st := h.state(id)
-		return !st.Process && st.Status == StatusIdle && st.Lifecycle == wsdashboard.SessionChildWaiting
+		return !st.Process && st.Status == StatusIdle && st.Lifecycle == wsdashboard.SessionChildWaiting,
+			fmt.Sprintf("process=%v status=%s lifecycle=%s", st.Process, st.Status, st.Lifecycle)
 	})
 }
 
@@ -87,29 +93,43 @@ func TestFinishedWorkerSleepsAfterItsReportAndSendWakesIt(t *testing.T) {
 	h, got := childHarness(t)
 	h.shortIdle(AgentWorkerProfile(BackendClaude))
 	w, p := finishableWorker(t, h)
+	entered := make(chan struct{})
+	var once sync.Once
+	waitChecked = func() {
+		once.Do(func() { close(entered) })
+	}
+	t.Cleanup(func() { waitChecked = nil })
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	waited := make(chan TurnResult, 1)
 	go func() {
-		res, _ := h.runner.Wait(context.Background(), w.ID, 5*time.Second)
+		res, _ := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t)))
 		waited <- res
 	}()
-	time.Sleep(20 * time.Millisecond)
+	wstestutil.WaitSignal(t, "Wait entered blocking check", entered)
 	p.reply("result")
-	if res := <-waited; res.Status != TurnDone || res.Message != "result" {
+	if res := waitTurnResult(t, waited, "a wait made before the finish"); res.Status != TurnDone || res.Message != "result" {
 		t.Fatalf("a wait made before the finish = %+v", res)
 	}
-	eventually(t, "the lead's report", func() bool { return len(got.lead()) == 1 })
-	stillOpen(t, h, w.ID, "a finished worker whose report reached its parent")
+	wstestutil.Wait(t, "the lead's child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	stillOpen(t, h, w.ID, "a finished worker whose child mail reached its parent")
 	// The idle timer ends the process; the conversation stays open.
-	eventually(t, "the idle process to stop", p.isClosed)
+	wstestutil.Wait(t, "the idle process to stop", func() (bool, string) {
+		closed := p.isClosed()
+		return closed, fmt.Sprintf("closed=%v", closed)
+	})
 	eventuallyAsleep(t, h, w.ID)
-	if rec := h.record(w.ID); rec.ClosedAt != "" || rec.TurnOpen {
+	if rec := h.record(w.ID); rec.ClosedAt != "" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("the sleeping worker's record = %+v", rec)
 	}
-	if reps := got.lead(); len(reps) != 1 || reps[0].Result.Message != "result" {
-		t.Fatalf("the lead's report = %+v", reps)
+	if reps := got.lead(); len(reps) != 1 || reps[0].recipient != leadParent.ReplyID || reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || reps[0].env.Content != "result" {
+		t.Fatalf("the lead's child mail = %+v", reps)
 	}
-	// A wait while it sleeps still answers with the reported turn.
-	if res, err := h.runner.Wait(context.Background(), w.ID, time.Second); err != nil || res.Status != TurnDone || res.Message != "result" {
+	// A wait while it sleeps still answers with the settled turn.
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "result" {
 		t.Fatalf("a wait made while it sleeps = %+v, %v", res, err)
 	}
 
@@ -121,13 +141,24 @@ func TestFinishedWorkerSleepsAfterItsReportAndSendWakesIt(t *testing.T) {
 	if text := p2.nextSent(t); text != h.envelope("more") {
 		t.Fatalf("the woken turn = %q", text)
 	}
-	if res, _ := h.runner.Wait(context.Background(), w.ID, 50*time.Millisecond); res.Status != TurnRunning {
+	shortCtx, shortCancel := wstestutil.ShortTimeoutContext(t, 50*time.Millisecond)
+	defer shortCancel()
+	if res, _ := h.runner.Wait(shortCtx, w.ID, time.Until(wstestutil.WaitDeadline(t))); res.Status != TurnRunning {
 		t.Fatalf("a wait for the new message while it runs = %+v", res)
 	}
 	p2.reply("second")
-	eventually(t, "the second report", func() bool { return len(got.lead()) == 2 })
-	if reps := got.lead(); reps[1].Result.Message != "second" || reps[1].Result.ID != w.ID {
-		t.Fatalf("the lead's reports = %+v", reps)
+	wstestutil.Wait(t, "the second child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if reps := got.lead(); reps[1].recipient != leadParent.ReplyID || reps[1].env.From != "" || reps[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || reps[1].env.Content != "second" {
+		t.Fatalf("the lead's child mail = %+v", reps)
+	}
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "second" || res.ID != w.ID {
+		t.Fatalf("a wait after the second turn = %+v, %v", res, err)
+	}
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("the worker's second settled record = %+v", rec)
 	}
 	eventuallyAsleep(t, h, w.ID)
 }
@@ -141,7 +172,23 @@ func TestFailedWorkerStaysOpen(t *testing.T) {
 	h, got := childHarness(t)
 	w, p := finishableWorker(t, h)
 	p.events <- Event{TurnEnd: true, TurnError: "boom"}
-	eventually(t, "the failure report", func() bool { return len(got.lead()) == 1 })
+	wstestutil.Wait(t, "the failure child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	wantBody := childMailBody(TurnResult{Status: TurnFailed, Error: "boom"})
+	if reps := got.lead(); reps[0].recipient != leadParent.ReplyID || reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || reps[0].env.Content != wantBody {
+		t.Fatalf("the lead's failure mail = %+v, want content %q", reps, wantBody)
+	}
+	h.settledLoop(w.ID)
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("the failed worker's record = %+v", rec)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed || res.Error != "boom" {
+		t.Fatalf("a wait after failure = %+v, %v", res, err)
+	}
 	stillOpen(t, h, w.ID, "a failed worker")
 	if st := h.state(w.ID); st.Error == "" {
 		t.Fatalf("the failed worker's state = %+v", st)
@@ -163,43 +210,95 @@ func TestHeldMessageStartsAFinishedWorkersNextTurn(t *testing.T) {
 		t.Fatalf("the held message's turn = %q", text)
 	}
 	p.reply("second")
-	eventually(t, "both reports", func() bool { return len(got.lead()) == 2 })
-	if reps := got.lead(); reps[1].Result.Message != "second" {
-		t.Fatalf("the lead's reports = %+v", reps)
+	wstestutil.Wait(t, "both child mails", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if reps := got.lead(); reps[1].recipient != leadParent.ReplyID || reps[1].env.From != "" || reps[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || reps[1].env.Content != "second" {
+		t.Fatalf("the lead's child mail = %+v", reps)
+	}
+	h.settledLoop(w.ID)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "second" {
+		t.Fatalf("a wait after second turn = %+v, %v", res, err)
+	}
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("the worker's settled record = %+v", rec)
 	}
 	stillOpen(t, h, w.ID, "a finished worker")
 }
 
-// Report-hold under sleep: a worker whose done turn is held for its open
-// child stays awake past its idle timeout and reports nothing; the child's
-// report starts the worker's next turn, and only that turn is reported.
-// Both then sleep, open.
+// Derived holding under sleep: a worker whose done turn finishes while its
+// child is still open keeps derived Holding, stays awake past its idle
+// timeout, and emits no parent child mail; the child's mail starts the
+// worker's next turn, and that turn mails the lead. Both then sleep, open.
 func TestHeldTurnKeepsAWorkerAwakeUntilItsChildReports(t *testing.T) {
 	h, got := childHarness(t)
 	h.shortIdle(AgentWorkerProfile(BackendClaude))
 	w, wp, _, gc, gp := workerWithChild(t, h)
+	wc := h.runner.conv(w.ID)
+	var idleAfter time.Duration
+	wc.do(func() { idleAfter = wc.idleAfter })
+	if idleAfter <= 0 {
+		t.Fatalf("expected positive idle timeout on %s, got %v", w.ID, idleAfter)
+	}
 	wp.reply("interim")
-	eventually(t, "the held turn", func() bool { return h.record(w.ID).HeldTurn != nil })
-	// Past the one-second idle timeout: the held worker keeps its process.
-	time.Sleep(1500 * time.Millisecond)
+	wstestutil.Wait(t, "worker holding for child survives idle timeout", func() (bool, string) {
+		var idleNil, turn, proc, idleAllowed bool
+		wc.do(func() {
+			idleNil = wc.idle == nil
+			turn = wc.turn
+			proc = wc.proc != nil
+			idleAllowed = wc.idleNow()
+		})
+		st := h.state(w.ID)
+		rec := h.record(w.ID)
+		return !turn && !rec.TurnOpen && st.Holding && !st.HoldingShell && idleNil && proc && !idleAllowed,
+			fmt.Sprintf("idleNil=%v turn=%v open=%v proc=%v idleAllowed=%v st=%+v", idleNil, turn, rec.TurnOpen, proc, idleAllowed, st)
+	})
 	if wp.isClosed() || !h.state(w.ID).Process {
 		t.Fatal("a worker whose turn is held for its child slept")
 	}
-	noLeadReport(t, got, "a worker whose turn is held for its child")
+	requireNoLeadMail(t, h, got, w.ID, "a worker whose turn is held for its child")
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn != nil || rec.Sends == 0 || rec.Voided != rec.Sends {
+		t.Fatalf("held worker's interim record = %+v", rec)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "interim" {
+		t.Fatalf("wait on interim settled turn = %+v, %v", res, err)
+	}
 	gp.reply("child result")
 	if text := wp.nextSent(t); !strings.Contains(text, "child result") {
-		t.Fatalf("the report's turn = %q", text)
+		t.Fatalf("the child mail's turn = %q", text)
+	}
+	if gm := got.forRecipient(w.ID); len(gm) != 1 || gm[0].env.From != "" || gm[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+gc.ID || gm[0].env.Content != "child result" {
+		t.Fatalf("grandchild mail to worker = %+v", gm)
 	}
 	wp.reply("final")
-	eventually(t, "the worker's report", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.Message != "final" {
-		t.Fatalf("the reported turn = %+v", rep.Result)
+	wstestutil.Wait(t, "the worker's final child mail", func() (bool, string) {
+		mails := got.lead()
+		st := h.state(w.ID)
+		rec := h.record(w.ID)
+		return len(mails) == 1 && !st.Holding && !rec.TurnOpen,
+			fmt.Sprintf("mails=%d holding=%v open=%v", len(mails), st.Holding, rec.TurnOpen)
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID || rep.env.Content != "final" {
+		t.Fatalf("the worker's child mail = %+v", rep)
+	}
+	h.settledLoop(w.ID)
+	if res, err := h.runner.Wait(ctx, w.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final" {
+		t.Fatalf("wait on final turn = %+v, %v", res, err)
+	}
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("worker's final record = %+v", rec)
 	}
 	eventuallyAsleep(t, h, gc.ID)
 	eventuallyAsleep(t, h, w.ID)
 }
 
-// A parent's pi.wait made before the child finishes takes the result; one
+// A parent's wait made before the child finishes takes the result; one
 // made after the child fell asleep answers with it again.
 func TestParentWaitAcrossTheChildsSleep(t *testing.T) {
 	h, _ := childHarness(t)
@@ -208,19 +307,27 @@ func TestParentWaitAcrossTheChildsSleep(t *testing.T) {
 		code int
 		body string
 	}
+	entered := make(chan struct{})
+	var once sync.Once
+	waitChecked = func() {
+		once.Do(func() { close(entered) })
+	}
+	t.Cleanup(func() { waitChecked = nil })
 	done := make(chan answer, 1)
 	go func() {
-		code, body := h.parentWait(gc.ID, 5*time.Second)
+		code, body := h.parentWait(gc.ID, time.Until(wstestutil.WaitDeadline(t)))
 		done <- answer{code, body}
 	}()
-	c := h.runner.conv(gc.ID)
-	eventually(t, "the parent's wait", func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return len(c.parentWaits) == 1
-	})
+	wstestutil.WaitSignal(t, "the parent's wait", entered)
 	gp.reply("child result")
-	a := <-done
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	var a answer
+	select {
+	case a = <-done:
+	case <-timer.C:
+		t.Fatal("timed out waiting for parentWait")
+	}
 	var res TurnResult
 	if a.code != http.StatusOK || json.Unmarshal([]byte(a.body), &res) != nil || res.Status != TurnDone || res.Message != "child result" {
 		t.Fatalf("the wait = %d %s", a.code, a.body)
@@ -229,10 +336,13 @@ func TestParentWaitAcrossTheChildsSleep(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventuallyAsleep(t, h, gc.ID)
-	code, body := h.parentWait(gc.ID, 1*time.Second)
+	code, body := h.parentWait(gc.ID, time.Until(wstestutil.WaitDeadline(t)))
 	res = TurnResult{}
-	if code != http.StatusOK || json.Unmarshal([]byte(body), &res) != nil || res.Status != TurnDone || res.Delivered || res.Message != "child result" {
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &res) != nil || res.Status != TurnDone || res.Message != "child result" {
 		t.Fatalf("a wait made while the child sleeps = %d %s", code, body)
+	}
+	if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("sleeping child's record = %+v", rec)
 	}
 }
 
@@ -246,30 +356,29 @@ func TestSendRacingAFinishIsNeverLost(t *testing.T) {
 		p.reply("done")
 		// Sent mid-turn it would be steered, which this fake leaves
 		// unanswered; the race is with the turn's end.
-		eventually(t, "the turn's end", func() bool { return h.state(w.ID).Status != StatusRunning })
+		wstestutil.Wait(t, fmt.Sprintf("round %d turn end", i), func() (bool, string) {
+			st := h.state(w.ID)
+			return st.Status != StatusRunning, fmt.Sprintf("status=%s", st.Status)
+		})
 		if _, err := h.runner.Send(w.ID, "follow-up"); err != nil {
 			t.Fatalf("round %d: Send = %v", i, err)
 		}
 		var text string
-		deadline := time.Now().Add(5 * time.Second)
-		for text == "" {
-			if time.Now().After(deadline) {
-				t.Fatalf("round %d: the follow-up reached no process", i)
-			}
+		wstestutil.Wait(t, fmt.Sprintf("round %d follow-up reached process", i), func() (bool, string) {
 			select {
 			case text = <-p.sent:
-				continue
+				return true, "sent on existing proc"
 			default:
 			}
 			if h.backend.startCount() > n {
 				select {
 				case text = <-h.backend.proc(n).sent:
-					continue
+					return true, "sent on restarted proc"
 				default:
 				}
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
+			return false, fmt.Sprintf("startCount=%d", h.backend.startCount())
+		})
 		if text != h.envelope("follow-up") {
 			t.Fatalf("round %d: the follow-up's turn = %q", i, text)
 		}

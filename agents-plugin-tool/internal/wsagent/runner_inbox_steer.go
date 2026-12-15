@@ -9,12 +9,15 @@ import "github.com/kang-sw/devenv/internal/wsinbox"
 // a backend that takes no message mid-turn, or a rejoin that cannot tell
 // whether the turn runs (wrapHold), keeps it held.
 func (c *conv) steer() {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn || c.turnAlarmCheckOnly {
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.turnAlarmCheckOnly {
 		return
 	}
 	if c.released() != "" {
 		// A turn that outlived its checkout's release takes no steer; the
 		// sender heard the refusal from Deliver or the mail claim.
+		return
+	}
+	if c.compactInternalTurn && !c.hasGenuineSteerOrMail() {
 		return
 	}
 	if !c.rec.Lead {
@@ -32,9 +35,11 @@ func (c *conv) steer() {
 	}
 	// A system notice (exec, daemon SystemNotice) or scheduled prompt waits
 	// out the ws MCP calls in flight on a harness whose steer replaces the
-	// running turn (holdsNotices); the user's own steered messages still go.
+	// running turn (holdsNotices), and non-genuine notices never enter or
+	// promote an internal compaction advisory turn; the user's own steered
+	// messages still go.
 	var take func(wsinbox.Entry) bool
-	if c.holdsNotices(ctl) {
+	if c.holdsNotices(ctl) || c.compactInternalTurn {
 		take = func(e wsinbox.Entry) bool { return e.EventID == "" && e.Cron == nil && !e.SystemNotice }
 	}
 	if ctl.confirmSteer {
@@ -73,4 +78,33 @@ func (c *conv) steer() {
 		c.noteGenuineSteer()
 	}
 	c.modelWaitSteered()
+}
+
+func (c *conv) hasGenuineSteerOrMail() bool {
+	c.mu.Lock()
+	uninitialized := c.heldKinds == nil
+	c.mu.Unlock()
+	if uninitialized {
+		c.refreshHeld()
+	}
+	c.mu.Lock()
+	genuine := !c.rec.Lead && len(c.rec.Mail) > 0
+	for _, kind := range c.heldKinds {
+		genuine = genuine || kind.genuineSteer
+	}
+	claims := c.rec.DurableInboxClaims
+	c.mu.Unlock()
+	if genuine {
+		return true
+	}
+	if len(claims) > 0 && c.r.durableProcess(c.rec.Backend) {
+		if pending, claimErr := wsinbox.PendingClaims(c.inbox, claims); claimErr == nil {
+			for _, rec := range pending {
+				if rec.Entry.Steer && rec.Entry.Command == nil && rec.Entry.EventID == "" && rec.Entry.Cron == nil && !rec.Entry.SystemNotice {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

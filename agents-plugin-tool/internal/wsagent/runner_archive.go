@@ -42,8 +42,8 @@ func recordArchiveFacts(rec Record) wsdashboard.ArchiveRuntimeFacts {
 		Known: true, Closed: rec.ClosedAt != "", Retired: rec.ClosedAt != "" || rec.handedOff(),
 		Lead: rec.Lead, CompanionRole: rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
 		LastActiveAt: parse(rec.LastActiveAt), CreatedAt: parse(rec.CreatedAt), EndedAt: parse(rec.ClosedAt),
-		UnreadMail: len(rec.Mail), PendingReports: len(rec.PendingReports), TurnOpen: rec.TurnOpen,
-		Busy: rec.HeldTurn != nil || rec.QuotaContinuation != nil || rec.PendingCompaction != nil || rec.DurableTurn != nil || rec.HolderID != "",
+		UnreadMail: len(rec.Mail), TurnOpen: rec.TurnOpen,
+		Busy: rec.QuotaContinuation != nil || rec.PendingCompaction != nil || rec.DurableTurn != nil || rec.HolderID != "",
 	}
 	if f.EndedAt.IsZero() && rec.handedOff() {
 		f.EndedAt = parse(rec.HandedOffAt)
@@ -125,7 +125,7 @@ func (r *Runner) ArchiveDetach(id string) error {
 	if s, found := r.closedIndex[id]; found {
 		f = s.archiveFacts
 	}
-	if f.TurnOpen || f.Busy || (!(f.Closed || f.Retired) && (f.UnreadMail != 0 || f.PendingReports != 0)) {
+	if f.TurnOpen || f.Busy || (!(f.Closed || f.Retired) && f.UnreadMail != 0) {
 		r.mu.Unlock()
 		return wsdashboard.ErrArchiveBusy
 	}

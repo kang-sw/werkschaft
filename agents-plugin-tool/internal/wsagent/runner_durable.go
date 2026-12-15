@@ -15,7 +15,9 @@ func (r *Runner) durableProcess(backend string) bool {
 	return r.opts.Backends[backend].ProcessKind == ProcessDurable
 }
 
-func (r *Runner) openDurableAgentRecords() map[string]Record {
+// The second result distinguishes a complete inventory from a partial load.
+// A skipped private row may still own a child mail admission.
+func (r *Runner) openDurableAgentRecords() (map[string]Record, bool) {
 	r.durableRecordsErr = nil
 	enabled := false
 	for _, registration := range r.opts.Backends {
@@ -25,7 +27,7 @@ func (r *Runner) openDurableAgentRecords() map[string]Record {
 		}
 	}
 	if !enabled {
-		return nil
+		return nil, true
 	}
 	var db *wsmeta.Store
 	if r.meta != nil {
@@ -40,7 +42,7 @@ func (r *Runner) openDurableAgentRecords() map[string]Record {
 		if err != nil {
 			r.durableRecordsErr = err
 			fmt.Fprintf(r.opts.Log, "agent: open durable records: %v\n", err)
-			return nil
+			return nil, false
 		}
 	}
 	rows, err := db.DurableAgentRecords(context.Background())
@@ -50,7 +52,7 @@ func (r *Runner) openDurableAgentRecords() map[string]Record {
 		if db != r.meta {
 			_ = db.Close()
 		}
-		return nil
+		return nil, false
 	}
 	r.durableRecords = db
 	records := make(map[string]Record, len(rows))
@@ -75,7 +77,7 @@ func (r *Runner) openDurableAgentRecords() map[string]Record {
 		}
 		records[rec.ReplyID] = rec
 	}
-	return records
+	return records, len(records) == len(rows)
 }
 
 func (r *Runner) persistAgentRecord(dir string, rec Record) error {
@@ -126,7 +128,7 @@ func durableHistoryProjection(rec Record) Record {
 		CloneIncomplete: rec.CloneIncomplete, cloneStaged: rec.cloneStaged,
 		CompanionRole: rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
 		Parent: rec.Parent, Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), SpawnerBackend: rec.SpawnerBackend,
-		LastTurn: rec.LastTurn, LastReportedTurn: rec.LastReportedTurn, ActiveMs: rec.ActiveMs,
+		LastTurn: rec.LastTurn, ActiveMs: rec.ActiveMs,
 	}
 	if rec.ClosedAt == "" {
 		projected.HandedOffAt = rec.CreatedAt

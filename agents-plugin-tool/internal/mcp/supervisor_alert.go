@@ -17,8 +17,8 @@ import (
 
 // SupervisorAlertPoster is the daemon runner's Options.SupervisorAlert: it
 // posts a worker supervisor alert to an external lead's reply-id queue as a
-// system message and wakes the mailbox waits. It is no turn report: it never
-// goes through AgentTurnReporter. A failed post is logged to log.
+// system message and wakes the mailbox waits. It posts directly rather than
+// through PostChildMail (Options.ChildMail). A failed post is logged to log.
 func SupervisorAlertPoster(log io.Writer) func(wsagent.ParentRef, string) {
 	return func(parent wsagent.ParentRef, text string) {
 		if parent.Kind != wsagent.ParentLead || parent.ReplyID == "" {

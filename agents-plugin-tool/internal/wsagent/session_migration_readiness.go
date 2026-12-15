@@ -197,7 +197,7 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 		}
 	} else {
 		// Non-resident (parked/unparking) conversation: never dereference c.
-		cloneBlockers = snapshotBlockers(rec.TurnOpen || rec.DurableTurn != nil, pendingCompactionInFlight(rec.PendingCompaction), rec.HeldTurn != nil, true)
+		cloneBlockers = snapshotBlockers(rec.TurnOpen || rec.DurableTurn != nil, pendingCompactionInFlight(rec.PendingCompaction), false, true)
 	}
 
 	if !loopAlive || loopClosed {
@@ -306,7 +306,7 @@ func (c *conv) snapshotBlockersLocked(prior *migrationTurnSnap, transition bool)
 		turn = turn || prior.changedLocked(c)
 		compacting = compacting || prior.compactionChangedLocked(c)
 	}
-	return snapshotBlockers(turn, compacting, c.holding || c.heldRes != nil || rec.HeldTurn != nil,
+	return snapshotBlockers(turn, compacting, c.holding,
 		transition || c.starting || c.replaying || c.spawning || c.expiring || c.quitting)
 }
 
@@ -405,7 +405,7 @@ func (r *Runner) activeCollectionHoldCount(id string) int {
 		if g == nil || g.parent.ReplyID != id || g.ready.Load() {
 			continue
 		}
-		held := len(g.mail) + len(g.reports)
+		held := len(g.mail)
 		if held == 0 && len(g.members) > 0 {
 			held = len(g.members)
 		}

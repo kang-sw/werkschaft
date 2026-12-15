@@ -1,13 +1,17 @@
 package wsagent
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func forceDirectRotationCompact(t *testing.T, h *leadHarness, id string, prepare func(*conv)) {
@@ -34,20 +38,21 @@ func forceDirectRotationCompact(t *testing.T, h *leadHarness, id string, prepare
 
 func awaitRecoveryContinuation(t *testing.T, h *leadHarness, id, previous string) string {
 	t.Helper()
-	eventually(t, "fallback holder receives continuation", func() bool {
+	wstestutil.Wait(t, "fallback holder receives continuation", func() (bool, string) {
 		next := h.holder(id)
 		if next == "" || next == previous {
-			return false
+			return false, fmt.Sprintf("holder=%q previous=%q", next, previous)
 		}
-		for _, input := range h.userInputs(next) {
+		inputs := h.userInputs(next)
+		for _, input := range inputs {
 			if strings.Contains(input, "Continue the work that was pending.") {
-				return true
+				return true, "continuation received"
 			}
 		}
-		return false
+		return false, fmt.Sprintf("holder=%q inputs=%d", next, len(inputs))
 	})
-	// Synchronize with the loop after Send, so teardown and report release have
-	// completed before testing the observable parent report stream.
+	// Synchronize with the loop after Send, so teardown and holding updates have
+	// completed before testing the observable parent mail stream.
 	h.quiesce(id)
 	return h.holder(id)
 }
@@ -72,8 +77,8 @@ func TestCompactionDirectRotationHoldsParentReport(t *testing.T) {
 	if countCompactInputs(h.userInputs(holder)) != 0 {
 		t.Fatalf("ws worker unexpectedly used native /compact: %q", h.userInputs(holder))
 	}
-	if reports := got.list(); len(reports) != 0 {
-		t.Fatalf("rotation published an aborted report before resumed completion: %+v", reports)
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("rotation delivered an aborted child mail before resumed completion: %+v", mails)
 	}
 	c.doT(t, func(failf func(string, ...any)) {
 		if !c.turn {
@@ -84,11 +89,22 @@ func TestCompactionDirectRotationHoldsParentReport(t *testing.T) {
 		}
 	})
 	h.holders.out(next, recoveryWorkerReply("resumed final result")...)
-	eventually(t, "one final parent report", func() bool { return len(got.list()) > 0 })
+	wstestutil.Wait(t, "one final parent child mail", func() (bool, string) {
+		mails := got.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
 	h.quiesce(worker.ID)
-	reports := got.list()
-	if len(reports) != 1 || reports[0].Result.Status != TurnDone || reports[0].Result.Message != "resumed final result" {
-		t.Fatalf("expected exactly one resumed final report, got %+v", reports)
+	mails := got.list()
+	if len(mails) != 1 || mails[0].recipient != leadParent.ReplyID || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || mails[0].env.Content != "resumed final result" {
+		t.Fatalf("expected exactly one resumed final child mail, got %+v", mails)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "resumed final result" {
+		t.Fatalf("resumed Wait = %+v, err=%v", res, err)
+	}
+	if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(worker.ID).Holding {
+		t.Fatalf("unexpected worker state after resumed turn: rec=%+v holding=%v", rec, h.state(worker.ID).Holding)
 	}
 }
 
@@ -165,9 +181,10 @@ func TestCompactionDirectRotationNaturalEndThenNewTask(t *testing.T) {
 		c.handle(ev)
 	})
 	h.holders.out(holder, resultLine())
-	eventually(t, "natural-end direct rotation settled", func() bool {
+	wstestutil.Wait(t, "natural-end direct rotation settled", func() (bool, string) {
 		next := h.holder(id)
-		return next != "" && next != holder && h.state(id).Status == StatusIdle && !h.state(id).Compacting
+		st := h.state(id)
+		return next != "" && next != holder && st.Status == StatusIdle && !st.Compacting, fmt.Sprintf("next=%q status=%s compacting=%v", next, st.Status, st.Compacting)
 	})
 	next1 := h.holder(id)
 	if countCompactInputs(h.userInputs(holder)) != 0 {
@@ -195,7 +212,10 @@ func TestCompactionDirectRotationNaturalEndThenNewTask(t *testing.T) {
 		t.Fatal("task B context missing from resumed checkpoint")
 	}
 	h.holders.out(next2, recoveryWorkerReply("B completed")...)
-	eventually(t, "B completes after recovery", func() bool { return h.state(id).Status == StatusIdle })
+	wstestutil.Wait(t, "B completes after recovery", func() (bool, string) {
+		st := h.state(id)
+		return st.Status == StatusIdle, "status=" + st.Status
+	})
 }
 
 func TestPooledSummaryDirectRotationBoundary(t *testing.T) {
@@ -207,8 +227,8 @@ func TestPooledSummaryDirectRotationBoundary(t *testing.T) {
 	forceDirectRotationCompact(t, h, id, nil)
 	awaitSummaryRequest(t, pool)
 	c.do(func() {
-		if c.summaryPending == nil || !c.compactHoldsReport() {
-			t.Error("missing pending summary hold")
+		if c.summaryPending == nil || !c.compactCommand || c.holding {
+			t.Errorf("unexpected pending summary state: summaryPending=%v compactCommand=%v holding=%v", c.summaryPending != nil, c.compactCommand, c.holding)
 		}
 	})
 	close(pool.release)

@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -225,7 +226,8 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnLeadTurnSettled:       alarms.onLeadTurnSettled,
 		OnLeadIdle:              composeMeetingIdle(alarms.onLeadIdle, meetings.onLeadIdle),
 		OnLeadClosed:            composeMeetingClosed(alarms.onLeadClosed, meetings.onLeadClosed),
-		Report:                  mcp.AgentTurnReporter(logw),
+		ChildMail:               mcp.PostChildMail,
+		ChildMailStore:          (wsmailbox.Paths{}).Store,
 		// A worker supervisor alert for an external lead is mail of its own,
 		// never a turn report.
 		SupervisorAlert: mcp.SupervisorAlertPoster(logw),

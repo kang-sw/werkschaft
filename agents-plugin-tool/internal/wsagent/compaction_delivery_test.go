@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +178,57 @@ func TestCompactionDeliveryNativeAndRestart(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// RestoreBundle runs on the conversation loop after the mail snapshot and
+// before submission. Change the live queue there to exercise the boundary
+// without racing the loop or depending on backend timing.
+func TestIdleNudgeCompactMailAcknowledgement(t *testing.T) {
+	captured := []string{"(parent) first", "(parent) second"}
+	later := []string{"(peer) third", "(parent) fourth"}
+	for _, tc := range []struct {
+		name        string
+		queue, want []string
+		fail        bool
+	}{
+		{"accepted prefix", slices.Concat(captured, later), later, false},
+		{"prefix mismatch", slices.Concat(captured[:1], later, captured[1:]), slices.Concat(captured[:1], later, captured[1:]), false},
+		{"failed submission", slices.Concat(captured, later), slices.Concat(captured, later), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := compactionHarness(t)
+			id, holder := h.runLead("initial")
+			h.holders.out(holder, turnLines("native", "initial", "done")...)
+			h.idle(id)
+			c := h.runner.conv(id)
+			if tc.fail {
+				h.holders.failInputs("user", 1)
+			}
+			c.doT(t, func(failf func(string, ...any)) {
+				c.r.opts.RestoreBundle = func(_, _, _ string, _ RestoreCause, _ []AgentChild) (string, error) {
+					c.update(func(rec *Record) { rec.Mail = slices.Clone(tc.queue) })
+					return "<ws-restore cause=\"compaction\">\n</ws-restore>", nil
+				}
+				c.queueRestore(RestoreCompaction)
+				c.update(func(rec *Record) { rec.Mail = slices.Clone(captured) })
+				c.compactResume = true
+				if accepted := c.compactIdle(); accepted == tc.fail || !slices.Equal(c.rec.Mail, tc.want) {
+					failf("accepted=%v remaining=%q, want accepted=%v remaining=%q", accepted, c.rec.Mail, !tc.fail, tc.want)
+				}
+			})
+			inputs := h.userInputs(holder)
+			if tc.fail {
+				if len(inputs) != 1 || !strings.Contains(c.lastError(), "broken pipe") {
+					t.Fatalf("expected rejected continuation, inputs=%q error=%q", inputs, c.lastError())
+				}
+				return
+			}
+			want := "<held-mail>\n" + strings.Join(captured, "\n\n") + "\n</held-mail>"
+			if len(inputs) != 2 || !strings.Contains(inputs[1], want) || strings.Contains(inputs[1], later[0]) {
+				t.Fatalf("expected only captured mail in continuation, inputs=%q", inputs)
+			}
+		})
 	}
 }
 

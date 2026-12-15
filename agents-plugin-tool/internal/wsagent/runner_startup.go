@@ -101,6 +101,7 @@ func NewRunner(opts Options) *Runner {
 		panic(fmt.Sprintf("runner instance nonce: %v", err))
 	}
 	r := &Runner{instance: hex.EncodeToString(nonce[:]), opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
+	r.childMailScope = childAdmissionScope(opts.Dir)
 	r.startCtx, r.cancelStart = context.WithCancel(context.Background())
 	r.escalations = NewRootEscalationBroker(opts.EscalationClock, DefaultRootEscalationTimeout, r.escalationsChanged, r.escalationNotice)
 	r.awake = newKeepAwake(opts)
@@ -166,7 +167,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	if notify != nil {
 		r.notify = notify
 	}
-	private := r.openDurableAgentRecords()
+	private, recordsComplete := r.openDurableAgentRecords()
 	recordsPhase := wsstate.BeginStartupPhase()
 	var all, open []Record
 	if r.meta != nil {
@@ -191,23 +192,28 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 				ar := r.metaSnap.Records[id]
 				rec, err := decodeRecord("sqlite agent record", id, ar.JSON)
 				if err != nil {
+					recordsComplete = false
 					fmt.Fprintf(r.opts.Log, "agent: skip %s: %v\n", id, err)
 					continue
 				}
 				if r.durableProcess(rec.Backend) {
+					recordsComplete = false // missing authoritative private row
 					rec = durableHistoryProjection(rec)
 				}
 				all = append(all, rec)
 			}
 		}
 	} else {
-		entries, _ := wsstate.ReadDir(filepath.Join(r.opts.Dir, "sessions"))
+		entries, err := wsstate.ReadDir(filepath.Join(r.opts.Dir, "sessions"))
+		recordsComplete = recordsComplete && err == nil
+		loadedPrivate := 0
 		for _, e := range entries {
 			if !e.IsDir() || !wsdashboard.ValidReplyID(e.Name()) {
 				continue
 			}
 			dir := wsdashboard.SessionDir(r.opts.Dir, e.Name())
 			if rec, ok := private[e.Name()]; ok {
+				loadedPrivate++
 				r.restoreDurableProjection(dir, rec)
 				all = append(all, rec)
 				continue
@@ -215,18 +221,26 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			rec, err := readRecord(dir)
 			if err != nil {
 				if !errors.Is(err, os.ErrNotExist) {
+					recordsComplete = false
 					fmt.Fprintf(r.opts.Log, "agent: skip %s: %v\n", e.Name(), err)
 				}
 				continue
 			}
 			// The history projection is never an input to the durable scheduler.
 			if r.durableProcess(rec.Backend) {
+				recordsComplete = false // missing authoritative private row
 				rec = durableHistoryProjection(rec)
 			}
 			all = append(all, rec)
 		}
+		recordsComplete = recordsComplete && loadedPrivate == len(private)
 	}
 	recordsPhase.Count("decoded", int64(len(all)))
+	// Only the persisted, pre-replay inventory can prove a witness orphaned.
+	// Neither legacy drain nor a worker may admit mail during this comparison.
+	if recordsComplete {
+		r.reconcileChildAdmissions(all, private != nil)
+	}
 	// Fold wsmeta Move tombstones onto the decoded records and settle any
 	// Move a crash interrupted, before any record is loaded or started.
 	all = r.reconcileSessionMigrationsAtStart(all)
@@ -276,7 +290,15 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 		}
 	}
-	open = r.expireBeforeServing(open, dead)
+	var drainedParents []string
+	open, drainedParents = r.drainLegacyChildMail(all, open, dead)
+	protected := make(map[string]bool, len(drainedParents))
+	for _, id := range drainedParents {
+		protected[id] = true
+	}
+	// Keep dead children in the expiry tree until it has protected their
+	// ancestors. Their exit notices need an open parent after registration.
+	open = r.expireBeforeServingProtected(open, dead, protected)
 	orphans := r.orphansAtStart(open)
 	startup := make([]*conv, 0, len(open))
 	type startupTarget struct {
@@ -284,7 +306,16 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		binding resolvedAgentBinding
 	}
 	toStart := make([]startupTarget, 0, len(open))
+	var deadNotices []func()
+	heldNotices := make(map[string]func())
 	cold := r.coldParkable(open, dead, orphans)
+	// Publish immutable lineage before loadParked can unpark an early record
+	// or any toStart loop can classify mail from a later startup child.
+	r.mu.Lock()
+	for _, rec := range open {
+		r.indexChildLocked(rec)
+	}
+	r.mu.Unlock()
 	for _, rec := range open {
 		binding := bindings[rec.ReplyID]
 		refusal := dead[rec.ReplyID]
@@ -298,7 +329,13 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// A cross-harness worker must finish the existing rejoin and
 		// retirement path, including settlement of a cut-off turn.
 		if refusal != nil && r.admitWorkerRecord(rec) == nil {
-			r.closeDeadAtStart(rec, refusal, binding)
+			if send := r.closeDeadAtStart(rec, refusal, binding); send != nil && dead[rec.Parent.ReplyID] == nil {
+				if rec.HolderID == "" {
+					deadNotices = append(deadNotices, send)
+				} else {
+					heldNotices[rec.ReplyID] = send
+				}
+			}
 			continue
 		}
 		if refusal == nil && orphans[rec.ReplyID] && r.closeAtStart(rec) {
@@ -322,6 +359,11 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		recordsPhase.Count("resident", 1)
 	}
 	recordsPhase.Log(r.opts.Log, "agents", "startWithServing_records")
+	// Parent loops and their mailbox watches now exist, regardless of record
+	// order. Queue mail before the heartbeat may expire a waiting parent.
+	for _, send := range deadNotices {
+		send()
+	}
 	close(startupLoaded)
 	for _, c := range startup {
 		c.do(func() {
@@ -331,7 +373,6 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 			if r.durableProcess(c.rec.Backend) {
 				c.kick()
-				c.releaseHeld()
 				return
 			}
 			// Re-run only startup work whose earlier signal may have been
@@ -350,17 +391,14 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	// All records are loaded now, including children sorted after their lead.
 	for _, c := range startup {
 		c.do(func() {
-			// Release a persisted HeldTurn whose background work ended
-			// with the previous daemon (open children still hold it).
-			if c.rec.Parent != nil && c.rec.HolderID == "" && !r.durableProcess(c.rec.Backend) {
-				c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
 			}
 			c.spawnDirty = true
 			c.live.writeSnapshot()
 		})
 	}
-	// A child loaded before its parent found no parent to report to.
-	r.deliverPending()
+	r.flushDrainedLegacyParents(drainedParents)
 	r.startParkSweeper()
 	r.startSupervisor()
 	if r.opts.Holders == nil {
@@ -377,6 +415,16 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		scanPhase.Log(r.opts.Log, "agents", "Holders.Scan")
 		r.markScanned()
 		stillRecovering := r.holdersScanned(retiredPiHolders)
+		// An incomplete scan or failed stop/write leaves the dead binding
+		// pending. Let the next startup retry it without a duplicate notice.
+		for id, send := range heldNotices {
+			r.mu.Lock()
+			binding, pending := r.deadBindings[id]
+			r.mu.Unlock()
+			if !pending || binding.closurePersisted {
+				send()
+			}
+		}
 		r.finishMCPRejoinWithActive(stillRecovering)
 	}()
 }
@@ -463,7 +511,11 @@ func (r *Runner) kickAfterServing() {
 // expireBeforeServing applies the purge guard before any open record starts
 // a loop. A descendant that could not be retired still protects its ancestors.
 func (r *Runner) expireBeforeServing(open []Record, dead map[string]*admissionRefusal) []Record {
-	expired := r.expiredAtStart(open, dead)
+	return r.expireBeforeServingProtected(open, dead, nil)
+}
+
+func (r *Runner) expireBeforeServingProtected(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []Record {
+	expired := r.expiredAtStartProtected(open, dead, protected)
 	if len(expired) == 0 {
 		return open
 	}

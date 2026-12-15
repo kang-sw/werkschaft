@@ -52,6 +52,12 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 	if err != nil {
 		return err
 	}
+	return tx.enqueue(slot, queues, env, hold)
+}
+
+// enqueue appends to a staged queue, preserving the committed prefix.
+func (tx *Tx) enqueue(slot queueSlot, queues *map[string][]Envelope, env Envelope, hold QueueHold) error {
+	name := slot.name
 	if privateMigrationKey(name) {
 		return fmt.Errorf("cannot enqueue to private mailbox storage")
 	}

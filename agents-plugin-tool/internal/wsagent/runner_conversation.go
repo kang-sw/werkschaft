@@ -185,6 +185,44 @@ func (r *Runner) summaryOwner(replyID string) *conv {
 	return r.summaryOwners[replyID]
 }
 
+// trackResidentChildLocked runs under r.mu before the conversation loop
+// starts. Parent identity is immutable for the lifetime of a reply ID.
+func (r *Runner) trackResidentChildLocked(c *conv) {
+	if r.residentChildren == nil {
+		r.residentChildren = make(map[ParentRef]map[string]*conv)
+	}
+	if c.rec.Parent == nil {
+		return
+	}
+	parent := *c.rec.Parent
+	kids := r.residentChildren[parent]
+	if kids == nil {
+		kids = make(map[string]*conv)
+		r.residentChildren[parent] = kids
+	}
+	kids[c.rec.ReplyID] = c
+}
+
+// removeResidentLocked removes only this incarnation under r.mu. The caller
+// supplies its record so parking can call this while already holding c.mu.
+// Historical childrenIndex edges survive both parking and closure.
+func (r *Runner) removeResidentLocked(c *conv, rec Record) bool {
+	if c == nil || r.convs[rec.ReplyID] != c {
+		return false
+	}
+	delete(r.convs, rec.ReplyID)
+	if rec.Parent != nil {
+		kids := r.residentChildren[*rec.Parent]
+		if kids[rec.ReplyID] == c {
+			delete(kids, rec.ReplyID)
+			if len(kids) == 0 {
+				delete(r.residentChildren, *rec.Parent)
+			}
+		}
+	}
+	return true
+}
+
 // startConv starts serving rec. It writes the registration and the
 // snapshot, and tells the daemon, before it takes r.mu to list the
 // conversation, so no other conversation's Get, List, or act waits on
@@ -282,7 +320,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if loaded != nil && rec.PendingCompaction != nil {
 		pc := rec.PendingCompaction
 		durable := r.durableProcess(rec.Backend)
-		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
+		c.compactCutResume = durable && pc.Resume && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
 		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
 		deadHolderStage := !durable && rec.HolderID == "" &&
@@ -294,6 +332,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			// compaction. Drop the stale handoff and fall through to normal
 			// restart restore.
 			stalePendingCompaction = true
+			c.compactCutResume = false
 			c.rec.PendingCompaction = nil
 		} else {
 			// Restore a carry-forward compaction handoff before the loop or
@@ -376,10 +415,6 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	}
 	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
 	c.sends, c.drained, c.turnMark, c.voided = rec.Sends, rec.Drained, rec.TurnMark, rec.Voided
-	c.heldRes, c.holding = rec.HeldTurn, rec.HeldTurn != nil
-	if c.heldRes != nil {
-		c.heldRes.mark = rec.TurnMark
-	}
 	c.steered = slices.Clone(rec.Steered)
 	for i := range c.steered {
 		c.steered[i].Mark = rec.SteerMarks[c.steered[i].Seq]
@@ -388,11 +423,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if last := rec.LastTurn; last != nil {
 		// Persisted coverage keeps a wait for queued input from taking a
 		// prior settlement. Legacy records retain their zero-count behavior.
-		c.settled, c.settledReport = last.Result, last.ID
-		c.settled.n, c.settled.mark = 1, last.Mark
-		if !rec.TurnOpen && (last.Result.Status == TurnFailed || last.Result.Status == TurnInterrupted) {
-			c.lastErr = last.Result.Error
-		}
+		c.settled = TurnResult{ID: rec.ReplyID, Status: last.Result.Status, n: 1, mark: last.Mark}
 	}
 	if refusal != nil {
 		// A cross-harness worker shows why it does not run,
@@ -445,6 +476,12 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		}
 	}
 	r.convs[rec.ReplyID] = c
+	r.trackResidentChildLocked(c)
+	if r.parkedMailFlush[rec.ReplyID] {
+		c.mailDebounce.flush.Store(true)
+		c.signalMail()
+		delete(r.parkedMailFlush, rec.ReplyID)
+	}
 	if migrationHold {
 		if r.migrating == nil {
 			r.migrating = make(map[string]struct{})

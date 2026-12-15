@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -263,7 +264,7 @@ func TestRemoteSessionProjectionMemoryOnly(t *testing.T) {
 func TestRemoteMailDurableAcceptanceAndSettlementFailure(t *testing.T) {
 	t.Parallel()
 	f := &remoteTurnFixture{texts: map[string]string{}}
-	h, _, submitted := durableTurnHarness(t, nil)
+	h, got, submitted := durableTurnHarness(t, nil)
 	h.runner.Close()
 	mail := newFakeMail()
 	h.config.Mail = mail
@@ -297,19 +298,26 @@ func TestRemoteMailDurableAcceptanceAndSettlementFailure(t *testing.T) {
 	c.do(func() {
 		original := c.r.opts.beforeDurableWrite
 		c.r.opts.beforeDurableWrite = func(Record) error { refused = true; return errors.New("fixture settlement refusal") }
-		if err := c.settleTurn(TurnDone, "", c.turnMark); err == nil {
+		if err := c.completeTurn(TurnDone, "", c.turnMark); err == nil {
 			t.Error("settlement unexpectedly succeeded")
 		}
 		c.r.opts.beforeDurableWrite = original
 	})
-	if !refused || len(remoteStatuses(t, f.store)) != 0 {
-		t.Fatal("failed settlement nudged")
+	if !refused || len(remoteStatuses(t, f.store)) != 0 || len(got.list()) != 0 {
+		t.Fatal("failed settlement nudged or mailed")
 	}
 	p.events <- Event{TurnID: input.ID, Live: &wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true}}
 	p.events <- Event{TurnID: input.ID, TurnEnd: true}
 	wstestutil.Wait(t, "durable accepted mail status", func() (bool, string) { v := remoteStatuses(t, f.store); return len(v) == 1, fmt.Sprint(v) })
 	if remoteStatuses(t, f.store)[0].Handle != handle {
 		t.Fatal("wrong durable handle")
+	}
+	wstestutil.Wait(t, "settled child mail delivered", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if rep := got.lead()[0]; rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+st.ID || rep.env.Content != "done" {
+		t.Fatalf("unexpected child mail = %+v", rep)
 	}
 }
 
@@ -440,7 +448,17 @@ func TestRemoteMailCompletedReplayHeldReportSettlesOnlyAfterDurableCommit(t *tes
 	defer store.Close()
 	f.store = store
 	dir := t.TempDir()
-	r := NewRunner(Options{Dir: dir, Log: io.Discard, RemoteMail: f, Backends: map[string]BackendRegistration{"fixture": {ProcessKind: ProcessDurable}}})
+	var childMails int
+	r := NewRunner(Options{
+		Dir:        dir,
+		Log:        io.Discard,
+		RemoteMail: f,
+		Backends:   map[string]BackendRegistration{"fixture": {ProcessKind: ProcessDurable}},
+		ChildMail: func(string, wsmailbox.Envelope, *CollectionMailHold) error {
+			childMails++
+			return nil
+		},
+	})
 	r.openDurableAgentRecords()
 	defer r.Close()
 	rec := Record{ReplyID: "child", Backend: "fixture", Profile: AgentWorkerProfile("fixture"), Root: dir, WSKey: "child-key", Parent: &ParentRef{Kind: ParentLead, ReplyID: "parent"}, TurnOpen: true, TurnMark: 1, DurableTurn: &durableTurnInput{ID: "input", Text: "model input"}}
@@ -458,19 +476,33 @@ func TestRemoteMailCompletedReplayHeldReportSettlesOnlyAfterDurableCommit(t *tes
 		t.Fatal(err)
 	}
 	r.ExpectExecJobs()
+	signal := c.settleC
 	r.opts.beforeDurableWrite = func(Record) error { return errors.New("held settlement refused") }
-	if err := c.settleTurn(TurnDone, "", 1); err == nil {
+	if err := c.completeTurn(TurnDone, "", 1); err == nil {
 		t.Fatal("held commit unexpectedly succeeded")
 	}
-	if len(remoteStatuses(t, store)) != 0 {
-		t.Fatal("failed held settlement nudged")
+	if len(remoteStatuses(t, store)) != 0 || childMails != 0 || !c.rec.TurnOpen || c.rec.DurableTurn == nil {
+		t.Fatal("failed held settlement nudged or mutated turn state")
+	}
+	select {
+	case <-signal:
+		t.Fatal("failed held settlement woke waiters")
+	default:
 	}
 	r.opts.beforeDurableWrite = nil
-	if err := c.settleTurn(TurnDone, "", 1); err != nil {
+	if err := c.completeTurn(TurnDone, "", 1); err != nil {
 		t.Fatal(err)
 	}
-	if c.rec.HeldTurn == nil || c.rec.DurableTurn != nil {
-		t.Fatal("fixture did not hold completed replay result")
+	select {
+	case <-signal:
+	default:
+		t.Fatal("committed held replay did not wake waiters")
+	}
+	if !c.holding || !c.holdingShell || c.rec.TurnOpen || c.rec.DurableTurn != nil ||
+		c.rec.LastTurn != nil || c.rec.Voided != 1 ||
+		c.settled.Status != TurnDone || c.settled.Message != "completed during replay" || childMails != 0 {
+		t.Fatalf("fixture did not settle holding replay result cleanly: holding=%v shell=%v mails=%d settled=%+v rec=%+v",
+			c.holding, c.holdingShell, childMails, c.settled, c.rec)
 	}
 	if rows := remoteStatuses(t, store); len(rows) != 1 || rows[0].Handle != handle {
 		t.Fatalf("held replay statuses=%+v", rows)

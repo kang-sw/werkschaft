@@ -686,7 +686,7 @@ func TestLeadCompactionRestartReplay_WorkerStageRunningFrontierGuard(t *testing.
 	wstestutil.Wait(t, "parent receives final report", func() (bool, string) {
 		return len(got.list()) == 1, fmt.Sprintf("reports=%d", len(got.list()))
 	})
-	if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "final after frontier guard" {
+	if rep := got.list()[0]; rep.recipient != lead.ID || rep.env.ReplyTo != "id:"+child.ID || rep.env.Content != "final after frontier guard" {
 		t.Fatalf("unexpected final report: %+v", rep)
 	}
 }

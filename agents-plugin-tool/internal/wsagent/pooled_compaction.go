@@ -658,7 +658,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
 				p.abortRotation()
-				c.releaseHeld()
+				if c.refreshHolding() {
+					c.watched()
+				}
 				return
 			}
 			if accepted && summary != nil {
@@ -689,7 +691,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if p.err == nil {
 				c.kick()
 			}
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn && !c.compacting && !c.compactCommand {
 				c.armIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
@@ -808,6 +812,16 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 			return nil
 		}
 		req.err = err
+		// Only a queued rotation owns the suppressed worker completion. A
+		// process-start slot switch also defers here with just a resume flag.
+		// Interim success updates Wait but leaves no terminal LastTurn stamp.
+		interrupted := errors.Is(err, errSummaryInterrupted) && !pending.retired &&
+			(req.rotate || req.lead != nil) && req.resume && !req.internal &&
+			!c.rec.Lead && c.rec.Parent != nil && !c.rec.TurnOpen && c.rec.LastTurn == nil &&
+			c.settled.Status == TurnDone && c.settled.mark == c.turnMark
+		if interrupted {
+			c.compactCutResume = false
+		}
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
 		// Compacting or not, a failed rotation holds restaging until the next boundary or genuine input.
@@ -823,7 +837,11 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 		}
 		c.clearDroppedPendingCompaction()
-		c.releaseHeld()
+		if interrupted {
+			c.settleOrRetry(TurnInterrupted, errSummaryInterrupted.Error(), c.turnMark)
+		} else if c.refreshHolding() {
+			c.watched()
+		}
 		c.publishCompaction(false)
 		return err
 	})

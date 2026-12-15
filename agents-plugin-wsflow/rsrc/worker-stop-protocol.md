@@ -83,8 +83,7 @@ Write the report in English. When you hold `{{.McpNamespace}}/mailbox.send` and
 a direct parent mailbox address, send the report block below to your parent
 with `{{.McpNamespace}}/mailbox.send` first, then end your turn with a
 one-line final output starting with that status (`done`, `ask-user`, or
-`blocked`) and a short gist (that first line becomes your summary in agent
-listings and post-compaction state; do not repeat the report there). Otherwise
+`blocked`) and a short gist (do not repeat the report there). Otherwise
 (no `mailbox.send` or no parent mailbox address), write the report as your
 final output. Omit optional fields that do not apply (always include
 `omitted:` — use `none` if nothing was skipped):

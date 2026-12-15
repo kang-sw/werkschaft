@@ -1,7 +1,7 @@
 package wsagent
 
 import (
-	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +11,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestAgentSpawnHostedWorkerRows(t *testing.T) {
@@ -58,7 +60,7 @@ func TestAgentSpawnHostedWorkerRows(t *testing.T) {
 // writer can publish these rows. Exercise real spawn/watch/replay plumbing.
 func TestHostedLeadSpawnRowsSurviveDaemonReplacement(t *testing.T) {
 	t.Parallel()
-	h, _ := newHeldWorkerHarness(t)
+	h, got := newHeldWorkerHarness(t)
 	lead := h.lead(BackendClaude, LeadOptions{})
 	h.send(lead.ID, "work")
 	leadHolder := h.holder(lead.ID)
@@ -85,9 +87,10 @@ func TestHostedLeadSpawnRowsSurviveDaemonReplacement(t *testing.T) {
 	}
 	waitRows := func(childStatus, leafStatus string) {
 		t.Helper()
-		eventually(t, "hosted spawn rows", func() bool {
+		wstestutil.Wait(t, "hosted spawn rows", func() (bool, string) {
 			r := rows()
-			return len(r) == 2 && r["pi:"+child.ID].Status == childStatus && r["pi:"+leaf.ID].Status == leafStatus
+			return len(r) == 2 && r["pi:"+child.ID].Status == childStatus && r["pi:"+leaf.ID].Status == leafStatus,
+				fmt.Sprintf("rows=%+v", r)
 		})
 		r := rows()
 		if r["pi:"+leaf.ID].ParentID != "pi:"+child.ID || r["pi:"+child.ID].ReplyID != child.ID || r["pi:"+child.ID].AgentKind != wslive.AgentKindPi {
@@ -106,7 +109,10 @@ func TestHostedLeadSpawnRowsSurviveDaemonReplacement(t *testing.T) {
 	}
 	// Losing the lead harness must not end independently held workers.
 	h.holders.exit(leadHolder, 1)
-	eventually(t, "lead process exits", func() bool { return !h.state(lead.ID).Process })
+	wstestutil.Wait(t, "lead process exits", func() (bool, string) {
+		st := h.state(lead.ID)
+		return !st.Process, fmt.Sprintf("process=%v", st.Process)
+	})
 	waitRows(wslive.StatusRunning, wslive.StatusRunning)
 
 	h.restart()
@@ -114,24 +120,33 @@ func TestHostedLeadSpawnRowsSurviveDaemonReplacement(t *testing.T) {
 	if snap := h.snapshot(lead.ID); snap.ReplyID != lead.ID || snap.Adapter != BackendClaude {
 		t.Fatalf("wrong authoritative snapshot: %+v", snap)
 	}
-	// Consume the leaf report through the parent's wait. Otherwise the normal
-	// report handover can requeue input and resume the parent after its exit.
-	waited := make(chan TurnResult, 1)
-	go func() {
-		res, _ := h.runner.wait(context.Background(), leaf.ID, 5*time.Second, true)
-		waited <- res
-	}()
-	eventually(t, "parent waiting for leaf", func() bool {
-		c := h.runner.conv(leaf.ID)
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return len(c.parentWaits) > 0
-	})
 	h.holders.out(leafHolder, recoveryWorkerReply("leaf done")...)
-	if res := <-waited; res.Status != TurnDone {
-		t.Fatalf("leaf wait: %+v", res)
+	ctx, _ := wstestutil.WaitContext(t)
+	if res, err := h.runner.Wait(ctx, leaf.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "leaf done" {
+		t.Fatalf("leaf wait = %+v, err=%v", res, err)
+	}
+	wstestutil.Wait(t, "leaf mail queued on child", func() (bool, string) {
+		mails := got.forRecipient(child.ID)
+		rec := h.record(child.ID)
+		return len(mails) == 1 && len(rec.Mail) == 1, fmt.Sprintf("mails=%d recMail=%d", len(mails), len(rec.Mail))
+	})
+	if rep := got.forRecipient(child.ID)[0]; rep.recipient != child.ID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+leaf.ID || rep.env.Content != "leaf done" {
+		t.Fatalf("leaf child mail = %+v", rep)
 	}
 	waitRows(wslive.StatusRunning, wslive.StatusDone)
+	// Finish child's initial turn so it claims leaf's mail into turn 2 (holding
+	// lead auto-mail while rec.Mail is non-empty) before the holder fails.
+	beforeInputs := len(h.holders.inputs(childHolder, "user"))
+	h.holders.out(childHolder, recoveryWorkerReply("child reading")...)
+	wstestutil.Wait(t, "child consumes leaf mail", func() (bool, string) {
+		inputs := len(h.holders.inputs(childHolder, "user"))
+		rec := h.record(child.ID)
+		return inputs > beforeInputs && len(rec.Mail) == 0 && rec.TurnOpen,
+			fmt.Sprintf("inputs=%d/%d recMail=%d turnOpen=%v", inputs, beforeInputs, len(rec.Mail), rec.TurnOpen)
+	})
+	if leads := got.lead(); len(leads) != 0 {
+		t.Fatalf("child mailed lead while mail queued: %+v", leads)
+	}
 	h.holders.exit(childHolder, 1)
 	waitRows(wslive.StatusFailed, wslive.StatusDone)
 	// A settled failure is durable; losing lastErr on replacement must not
@@ -499,18 +514,18 @@ func TestSpawnAgentEventClearsShellHold(t *testing.T) {
 func TestShellHoldRequiresNoOpenChild(t *testing.T) {
 	t.Parallel()
 	r := &Runner{convs: map[string]*conv{}}
-	parent := &conv{r: r, rec: Record{ReplyID: "parent"}, heldRes: &TurnResult{}, holding: true}
+	parent := &conv{r: r, rec: Record{ReplyID: "parent"}}
 	child := &conv{rec: Record{ReplyID: "child", Parent: &ParentRef{Kind: ParentConversation, ReplyID: "parent"}, TurnOpen: true}}
 	r.convs["child"] = child
 	jobs := map[string]int{"parent": 1}
 	r.exec.live.Store(&jobs)
-	parent.refreshShellHold()
-	if parent.holdingShell {
+	parent.refreshHolding()
+	if !parent.holding || parent.holdingShell {
 		t.Fatal("a live shell job hid the open child wait")
 	}
 	child.rec.TurnOpen = false
-	parent.refreshShellHold()
-	if !parent.holdingShell {
+	parent.refreshHolding()
+	if !parent.holding || !parent.holdingShell {
 		t.Fatal("the remaining shell job did not qualify the hold")
 	}
 }

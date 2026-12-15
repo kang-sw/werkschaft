@@ -99,6 +99,70 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 	})
 }
 
+// steerQueuedDurableMail transfers the claimed FIFO to the active turn's
+// journal in one commit. Only a model receipt retires a submitted ID.
+func (c *conv) steerQueuedDurableMail(p durableSteerProcess, mail []ClaimedMail) {
+	backlog := c.rec.Mail
+	batch := c.prepareMailSteers(mail)
+	drop := func(steers []durableSteer) {
+		for _, s := range steers {
+			c.dropAmbientSteer(s.ID)
+		}
+	}
+	var rollbackErr error
+	refused := c.admitInput(func() {
+		if err := c.commitDurableRecord(func(rec *Record) {
+			rec.DurableSteers = slices.Concat(rec.DurableSteers, batch)
+			rec.Mail = nil
+		}, nil); err != nil {
+			drop(batch)
+			c.durableTurnError("save mail steering", err)
+			return
+		}
+		if err := c.ackInboxClaims(); err != nil {
+			c.durableTurnError("acknowledge steering", err)
+		}
+		for i, s := range batch {
+			if err := p.submitSteer(c.rec.DurableTurn.ID, s); err != nil {
+				c.durableTurnError("send mail steering", err)
+				// Remove just the unsubmitted IDs from the current journal.
+				// A prior receipt must never be undone by restoring a snapshot.
+				unsent := make(map[string]bool, len(batch)-i)
+				for _, pending := range batch[i:] {
+					unsent[pending.ID] = true
+				}
+				rollbackErr = c.commitDurableRecord(func(rec *Record) {
+					rec.Mail = slices.Concat(backlog[i:], rec.Mail)
+					rec.DurableSteers = slices.DeleteFunc(slices.Clone(rec.DurableSteers), func(s durableSteer) bool {
+						return unsent[s.ID]
+					})
+				}, nil)
+				if rollbackErr == nil {
+					drop(batch[i:])
+				}
+				return
+			}
+			c.noteGenuineSteer()
+			text := s.Text
+			if s.Clean != "" {
+				text = s.Clean
+			}
+			c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
+			c.changed(false)
+		}
+	})
+	if refused != "" {
+		drop(batch)
+	}
+	if rollbackErr != nil {
+		// The journal still owns the suffix. Restart outside the checkout
+		// fence so those IDs replay before later input can overtake them.
+		c.durableTurnError("restore queued mail", rollbackErr)
+		c.stopProcess("")
+		c.retryDurableTurn()
+	}
+}
+
 // queueDurableSteer records input before it can enter the session loop.
 // Claims belong to the same commit, so recovery never admits them twice.
 func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, claims []string, live []wslive.Event) bool {
@@ -129,6 +193,9 @@ func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, clai
 		if err := p.submitSteer(c.rec.DurableTurn.ID, steer); err != nil {
 			c.durableTurnError("send steering", err)
 		} else {
+			if steer.Mail != "" {
+				c.noteGenuineSteer()
+			}
 			c.applyLive(live)
 			c.changed(false)
 		}

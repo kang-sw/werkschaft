@@ -110,7 +110,9 @@ func (c *conv) beginPendingRestart(rec Record, target string) error {
 			defer c.publishCompaction(false)
 			if start.probe == nil || c.restartCanceled(ctx) || c.proc != nil || c.summaryTurnEpoch != epoch || c.restartSourceChanged(rec) {
 				p.abortRotation()
-				c.releaseHeld()
+				if c.refreshHolding() {
+					c.watched()
+				}
 				return
 			}
 			// Run the normal launch gates against current state. A 2b summary
@@ -123,7 +125,9 @@ func (c *conv) beginPendingRestart(rec Record, target string) error {
 			if p.err == nil {
 				c.kick()
 			}
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 		})
 	}()
 	return p
