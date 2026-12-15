@@ -460,7 +460,7 @@ fi
 
 	var wantMatrix []matrixEntry
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
-		shards := []string{"mcp", "wsagent", "rest", "ws-mcp", "wsdashboard 0 2", "wsdashboard 1 2"}
+		shards := []string{"mcp", "wsagent", "rest", "ws-mcp", "wsdashboard 0 3", "wsdashboard 1 3", "wsdashboard 2 3"}
 		if runner == "windows-latest" {
 			shards = []string{"mcp 0 6", "mcp 1 6", "mcp 2 6", "mcp 3 6", "mcp 4 6", "mcp 5 6", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 4", "wsagent 1 4", "wsagent 2 4", "wsagent 3 4", "wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6", "rest 0 2", "rest 1 2"}
 		}

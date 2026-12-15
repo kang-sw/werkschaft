@@ -97,8 +97,9 @@ jobs:
             {"os":"ubuntu-latest","shard":"wsagent","args":"wsagent"},
             {"os":"ubuntu-latest","shard":"rest","args":"rest"},
             {"os":"ubuntu-latest","shard":"ws-mcp","args":"ws-mcp"},
-            {"os":"ubuntu-latest","shard":"wsdashboard-0","args":"wsdashboard 0 2"},
-            {"os":"ubuntu-latest","shard":"wsdashboard-1","args":"wsdashboard 1 2"},
+            {"os":"ubuntu-latest","shard":"wsdashboard-0","args":"wsdashboard 0 3"},
+            {"os":"ubuntu-latest","shard":"wsdashboard-1","args":"wsdashboard 1 3"},
+            {"os":"ubuntu-latest","shard":"wsdashboard-2","args":"wsdashboard 2 3"},
             {"os":"windows-latest","shard":"mcp-0","args":"mcp 0 6"},
             {"os":"windows-latest","shard":"mcp-1","args":"mcp 1 6"},
             {"os":"windows-latest","shard":"mcp-2","args":"mcp 2 6"},
@@ -207,7 +208,7 @@ jobs:
       # its own watchdog budget:
       #   - Ubuntu runs whole internal/mcp, internal/wsagent, and `rest`
       #     in separate jobs. cmd/ws-mcp runs whole and internal/wsdashboard
-      #     splits 2-way.
+      #     splits 3-way.
       #   - Windows splits internal/mcp and internal/wsdashboard 6-way,
       #     internal/wsagent 4-way, and cmd/ws-mcp and `rest` 2-way, with
       #     heavy-package pins splitting the slowest rest packages across both

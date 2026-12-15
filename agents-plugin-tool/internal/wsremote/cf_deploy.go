@@ -63,7 +63,12 @@ type DeployStepError struct {
 	Accounts []DeployAccount `json:"accounts,omitempty"`
 }
 
-func (e *DeployStepError) Error() string { return string(e.Code) + ": " + e.Message }
+func (e *DeployStepError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	return string(e.Code) + ": " + e.Message
+}
 
 type CFDeployStatus struct {
 	JobID           string           `json:"job_id"`
