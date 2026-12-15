@@ -666,7 +666,9 @@
   var steeringAll = false;
   function syncSteerAll() {
     if (!steerAllBtn) return;
-    var count = liveMode && doc.querySelectorAll ? doc.querySelectorAll("#r-convlive [data-steer]").length : 0;
+    var clive = doc && doc.querySelector ? doc.querySelector("#r-convlive .clive") : null;
+    var canSteer = !(clive && clive.getAttribute && clive.getAttribute("data-can-steer") === "0");
+    var count = liveMode && canSteer && doc.querySelectorAll ? doc.querySelectorAll("#r-convlive [data-steer]").length : 0;
     if (count < 1) {
       steeringAll = false;
       if (!steerAllBtn.hidden) steerAllBtn.hidden = true;
@@ -683,6 +685,12 @@
     if (steerAllBtn.disabled !== steeringAll) steerAllBtn.disabled = steeringAll;
   }
   function steerAllHeld(btn, onDone) {
+    var clive = doc && doc.querySelector ? doc.querySelector("#r-convlive .clive") : null;
+    if (clive && clive.getAttribute && clive.getAttribute("data-can-steer") === "0") {
+      syncSteerAll();
+      if (onDone) onDone(false);
+      return;
+    }
     if (!btn || btn.disabled || steeringAll) { if (onDone) onDone(false); return; }
     steeringAll = true;
     btn.disabled = true;
@@ -711,7 +719,7 @@
   }
   if (steerAllBtn && typeof MutationObserver === "function") {
     var steerAllLive = $("r-convlive");
-    if (steerAllLive) new MutationObserver(function () { syncSteerAll(); }).observe(steerAllLive, { childList: true, subtree: true });
+    if (steerAllLive) new MutationObserver(function () { syncSteerAll(); }).observe(steerAllLive, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-can-steer"] });
   }
   // applySent marks each board item the session was sent an answer for, or
   // holds one for, from the inbox records the conversation region carries,
