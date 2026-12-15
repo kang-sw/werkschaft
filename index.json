@@ -573,6 +573,9 @@
         }
       }
     },
+    "261215-bug-sweep17-r2-virtual-residency-and-freeze-hardening": {
+      "registered_at": "2026-12-15T07:24:17Z"
+    },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
       "registered_at": "2026-12-15T01:29:12Z",
       "lease": {
