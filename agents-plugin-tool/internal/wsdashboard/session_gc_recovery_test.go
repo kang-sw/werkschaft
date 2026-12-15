@@ -46,7 +46,7 @@ func closedGCChildIDs(t *testing.T, childID, parentID string) (*sessionGCFixture
 	host.forgetOK.Store(true)
 	f.d.agents = host
 	f.runtime[id] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: parentID, EndedAt: f.old, CronUnverified: true}
-	f.d.index.sessions[id] = &indexEntry{session: Session{Registration: reg}}
+	f.d.index.sessions[id] = &indexEntry{raw: reg, session: Session{Registration: reg}}
 	f.row.ExpiryClass = "closed_subagent"
 	f.putRow(t)
 	return f, host, reg
