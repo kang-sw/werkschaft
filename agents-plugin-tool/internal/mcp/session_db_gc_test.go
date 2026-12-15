@@ -247,13 +247,7 @@ func TestSessionGCMutationBetweenDiscoveryAndDeletion(t *testing.T) {
 						if mutation == "new-policy-child" {
 							column = "policy_parent"
 						}
-						if mutation == "duplicate" {
-							column = "reply_id"
-						}
 						value := "leaf"
-						if mutation == "duplicate" {
-							value = wsmailbox.ReplyID("leaf")
-						}
 						if mutation == "duplicate" {
 							_, writeErr = db.db.Exec("INSERT INTO sessions (key, reply_id, last_touched_at, identity) SELECT 'new-row', reply_id, ?, identity FROM sessions WHERE key = 'leaf'", now.UnixNano())
 						} else {
