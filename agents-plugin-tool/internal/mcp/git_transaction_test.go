@@ -17,6 +17,7 @@ import (
 // transaction lock before inspecting state, staging, publishing leases, or
 // writing ticket bytes. Each case holds the real common-dir lock.
 func TestGitTransactionMutationCancellation(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root, base := worktreeFixture(t)
 	s := NewServer(root, "test")
@@ -92,6 +93,7 @@ func TestGitTransactionMutationCancellation(t *testing.T) {
 }
 
 func TestGitTransactionConcurrentMutationTools(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	s, root, base, key := worktreeListServer(t)
 	t.Cleanup(s.Close)

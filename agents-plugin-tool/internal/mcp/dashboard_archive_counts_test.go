@@ -9,6 +9,8 @@ import (
 )
 
 func TestArchiveCountsHeldBoardProjection(t *testing.T) {
+	t.Parallel()
+
 	boards := NewWhiteboardStores(t.TempDir(), io.Discard)
 	t.Cleanup(func() { boards.Close() })
 	key := "archive-count-key"

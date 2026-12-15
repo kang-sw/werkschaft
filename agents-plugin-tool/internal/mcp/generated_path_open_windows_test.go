@@ -14,6 +14,8 @@ import (
 // A generated artifact under a path longer than MAX_PATH must still open:
 // the raw CreateFile call gets the extended-length prefix os.OpenFile adds.
 func TestOpenGeneratedPathGrantAcceptsLongPath(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	for len(dir) < 270 {
 		dir = filepath.Join(dir, strings.Repeat("d", 40))
@@ -41,6 +43,8 @@ func TestOpenGeneratedPathGrantAcceptsLongPath(t *testing.T) {
 }
 
 func TestExtendedLengthPathForms(t *testing.T) {
+	t.Parallel()
+
 	short := `C:\short\path.md`
 	if got := extendedLengthPath(short); got != short {
 		t.Fatalf("short path = %q", got)
@@ -62,6 +66,8 @@ func TestExtendedLengthPathForms(t *testing.T) {
 // The whole grant/write path, identity probes included, must work for an
 // artifact whose path needs the extended-length prefix.
 func TestGeneratedPathGrantAndWriteOnLongPath(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	for len(dir) < 270 {
 		dir = filepath.Join(dir, strings.Repeat("g", 40))

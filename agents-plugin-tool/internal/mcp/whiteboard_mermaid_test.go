@@ -8,7 +8,8 @@ import (
 )
 
 func TestWhiteboardMermaidAdvisoryAndBrowserFeedback(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	wswhiteboard.RecordMermaidError(f.replyID(), "p91", "e92", "browser syntax error\nprivate long stack")
 	commands := "<wb:topic name=\"diagram\"><wb:panel recap=\"diagram\"><wb:raw><ws:view><v:mermaid>sequenceDiagram\nA->>B: bad; text\n</v:mermaid></ws:view></wb:raw></wb:panel></wb:topic>"
 	res := f.call(t, "whiteboard.update", map[string]any{"commands": commands})

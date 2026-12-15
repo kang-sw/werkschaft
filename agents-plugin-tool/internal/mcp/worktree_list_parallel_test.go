@@ -288,6 +288,8 @@ func TestWorktreeListCancellation(t *testing.T) {
 }
 
 func TestWorktreeListHandlerPropagatesContext(t *testing.T) {
+	t.Parallel()
+
 	s, _, _, key := worktreeListServer(t)
 	t.Cleanup(s.Close)
 	for _, deadline := range []bool{false, true} {

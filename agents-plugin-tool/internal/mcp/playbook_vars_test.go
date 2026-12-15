@@ -14,6 +14,8 @@ import (
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintCallerContextSubstituted(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"plain-pb/plain-pb.md": plainPlaybookContent,
 	})
@@ -36,6 +38,8 @@ func TestPlaybookPrintCallerContextSubstituted(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintNoVarsPlaybook(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"novars/novars.md": noVarsPlaybookContent,
 	})
@@ -55,6 +59,8 @@ func TestPlaybookPrintNoVarsPlaybook(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintModelAliasFromConfig(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"model-pb/model-pb.md": modelAliasPlaybookContent,
 	})
@@ -81,6 +87,8 @@ func TestPlaybookPrintModelAliasFromConfig(t *testing.T) {
 // TestPlaybookPrintModelAliasVariesWithConfig verifies that changing the config
 // changes the model in the output — proving config-sourced resolution.
 func TestPlaybookPrintModelAliasVariesWithConfig(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"model-pb/model-pb.md": modelAliasPlaybookContent,
 	})
@@ -123,6 +131,8 @@ func TestPlaybookPrintModelAliasVariesWithConfig(t *testing.T) {
 // session's playbook.render/print, proving the tier→model resolver's
 // aliasResolutionKeys chain now tries "pi" before falling back to "default".
 func TestPlaybookPrintModelAliasPiHarnessWhenSet(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"model-pb/model-pb.md": modelAliasPlaybookContent,
 	})
@@ -149,6 +159,8 @@ func TestPlaybookPrintModelAliasPiHarnessWhenSet(t *testing.T) {
 // through to the seeded default-tier model (Decision: "Default bucket
 // semantics unchanged" — no new fallback special-case for pi).
 func TestPlaybookPrintModelAliasPiHarnessFallsBackToDefault(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"model-pb/model-pb.md": modelAliasPlaybookContent,
 	})
@@ -174,6 +186,8 @@ func TestPlaybookPrintModelAliasPiHarnessFallsBackToDefault(t *testing.T) {
 // resolve from config (not baked-in names) and are usable without a
 // frontmatter `variables:` declaration (ImplicitVariableNames auto-inject).
 func TestPlaybookPrintTierModelVarsFromConfig(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"tier-pb/tier-pb.md": tierModelPlaybookContent,
 	})
@@ -212,6 +226,8 @@ func TestPlaybookPrintTierModelVarsFromConfig(t *testing.T) {
 // instead of rendering empty — these vars sit mid-sentence in prose, so an
 // empty slot would read as a rendering bug.
 func TestPlaybookPrintTierModelVarsFallbackOnResolverError(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"tier-pb/tier-pb.md": tierModelPlaybookContent,
 	})

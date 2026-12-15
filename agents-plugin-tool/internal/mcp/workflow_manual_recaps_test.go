@@ -9,6 +9,8 @@ import (
 )
 
 func TestRenderSessionStateLatestSummarySelection(t *testing.T) {
+	t.Parallel()
+
 	const earlier = "2026-11-13T12:00:00Z"
 	const later = "2026-11-13T13:00:00Z"
 	for _, tc := range []struct {
@@ -69,6 +71,8 @@ func recapBoard() *wswhiteboard.State {
 }
 
 func TestRenderSessionStateListsLatestSummaries(t *testing.T) {
+	t.Parallel()
+
 	got := renderSessionState(sessionRecord{Whiteboard: recapBoard(), Todos: []todoItem{{Key: "next", Title: "Next task", Status: todoPending}}})
 	want := "\n### Whiteboard topics\n- alpha: newer panel recap\n"
 	if !strings.Contains(got, want) || strings.Count(got, "\n- ") != 2 {
@@ -85,6 +89,8 @@ func TestRenderSessionStateListsLatestSummaries(t *testing.T) {
 }
 
 func TestRenderSessionStateAuthoredReferences(t *testing.T) {
+	t.Parallel()
+
 	const source = `canonical: <ws:wref q="313"/> <ws:wref p="3"/> <ws:wref topic="alpha"/> <ws:wref e="12"/>; custom: <ws:wref q="313">the question</ws:wref> <ws:wref p="p3">the panel</ws:wref> <ws:wref topic="alpha">the topic</ws:wref> <ws:wref e="e12">the entry</ws:wref>; literal: {{313}} {{p3}} {{9}}; fallback: <ws:wref q="999"/> <ws:wref q="313" p="3">invalid</ws:wref>`
 	const want = "- alpha: canonical: (313) p3 Alpha plan e12; custom: the question the panel the topic the entry; literal: {{313}} {{p3}} {{9}}; fallback: (999) invalid\n"
 	for _, kind := range []string{wswhiteboard.EntryAgent, wswhiteboard.EntryPanel} {
@@ -112,6 +118,8 @@ func TestRenderSessionStateAuthoredReferences(t *testing.T) {
 }
 
 func TestRenderSessionStateNoSummaryNoHeading(t *testing.T) {
+	t.Parallel()
+
 	boards := map[string]*wswhiteboard.State{
 		"nil":                            nil,
 		"body only":                      {Topics: []wswhiteboard.TopicDoc{{Name: "beta", Body: "b"}}},

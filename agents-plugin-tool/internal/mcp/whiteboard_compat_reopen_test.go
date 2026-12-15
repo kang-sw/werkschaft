@@ -13,6 +13,8 @@ import (
 // recreates them with the old renderer. Reopening with this version must keep
 // both its decoded state and every authoritative byte.
 func TestWhiteboardReopensOldRecreatedPages(t *testing.T) {
+	t.Parallel()
+
 	dir, state := os.Getenv("WS_WHITEBOARD_COMPAT_BOARD"), os.Getenv("WS_WHITEBOARD_COMPAT_STATE")
 	if dir == "" || state == "" {
 		t.Skip("set old-source compatibility fixture paths")

@@ -11,6 +11,8 @@ import (
 )
 
 func TestWhiteboardExplorerShippedPrompt(t *testing.T) {
+	t.Parallel()
+
 	resources := os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	pb, err := wsrsrc.LoadFS(resources, "whiteboard-explore", "", "", nil)
 	if err != nil {

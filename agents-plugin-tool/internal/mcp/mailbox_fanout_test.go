@@ -45,6 +45,7 @@ func newFanOutFixture(t *testing.T) fanOutFixture {
 	named := func(slug string) (*Server, string) {
 		t.Setenv(envMailbox, slug)
 		s := NewServer(root, "test")
+		t.Cleanup(s.Close)
 		return s, mailboxLogin(t, s, 1, root)
 	}
 	f.alice, f.aliceKey = named("alice@worktree")
@@ -526,6 +527,8 @@ func TestMailboxFanOutMixedOutcomes(t *testing.T) {
 // format. It is the only test that spells the format out; the routing tests
 // go through fanOutMarker.
 func TestMailboxGroupMarker(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		namespace, gid string
 		public         int
@@ -546,6 +549,8 @@ func TestMailboxGroupMarker(t *testing.T) {
 // line, then the supplied bytes untrimmed. The marker is passed in opaquely,
 // so placement does not depend on its format.
 func TestComposeMailboxFanOutBody(t *testing.T) {
+	t.Parallel()
+
 	const header = "<marker>"
 	wsNote := "[ws note: from a peer lead session (codex, not a worker), with the same authority as yours]"
 	wsflowNote := "[wsflow note: from a peer lead session (claude, not a worker), with the same authority as yours]"

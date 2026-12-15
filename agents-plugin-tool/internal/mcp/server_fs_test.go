@@ -42,11 +42,32 @@ func isolateFSProviderEnv(t *testing.T) {
 func newFSFixture(t *testing.T, harness string) *fsFixture {
 	t.Helper()
 	isolateFSProviderEnv(t)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	return newFSFixtureWithEnv(t, harness, nil)
+}
+
+// newParallelFSFixture is newFSFixture for t.Parallel tests: a per-test
+// WS_CACHE_HOME and WS_CONFIG_HOME (enableCatalogMode writes global scope)
+// reach only the Server's connection environment, and the process HOME and
+// provider credential variables stay as TestMain left them.
+// The native credential deny set (wsdashboard homeDirs, provider env keys)
+// still reads the process environment, so tests that plant or probe a
+// credential under a fixture HOME or read os.Getenv(WS_CACHE_HOME) must use
+// newFSFixture and stay sequential.
+func newParallelFSFixture(t *testing.T, harness string) *fsFixture {
+	t.Helper()
+	return newFSFixtureWithEnv(t, harness, parallelTestEnv(t,
+		"WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"),
+		"WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config")))
+}
+
+func newFSFixtureWithEnv(t *testing.T, harness string, env []string) *fsFixture {
+	t.Helper()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900002, root, nil))
 	s.conversation, s.execCutover = "lead", harness
 	return &fsFixture{t: t, s: s, root: root, key: key}
@@ -67,6 +88,7 @@ func listedNames(s *Server) []string {
 
 // File reads require a trusted cutover binding with the fs read policy.
 func TestFSReadsRequireAnAdmittedCutoverSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, conversation, cutover string
 		want                        bool
@@ -80,12 +102,13 @@ func TestFSReadsRequireAnAdmittedCutoverSession(t *testing.T) {
 		{"no trusted binding", "", "codex", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fx := newFSFixture(t, "codex")
+			fx := newParallelFSFixture(t, "codex")
 			mustWrite(t, fx.root, "a.txt", "hello\n")
 			fx.s.conversation, fx.s.execCutover = tc.conversation, tc.cutover
 			if tc.conversation == "" {
 				// NewServerWithOptions drops a cutover without a binding.
 				fx.s = NewServerWithOptions(ServerOptions{Root: fx.root, Version: "test", ExecCutover: "codex"})
+				t.Cleanup(fx.s.Close)
 				fx.key, _ = parseLoginResponse(t, callLogin(t, fx.s, 900003, fx.root, nil))
 			}
 			names := listedNames(fx.s)
@@ -111,7 +134,8 @@ func TestFSReadsRequireAnAdmittedCutoverSession(t *testing.T) {
 // Exec tools are listed only to a cutover session with hosted exec jobs,
 // and only the new surface: the legacy names stay callable but unlisted.
 func TestExecToolsListedOnlyUnderTheCutover(t *testing.T) {
-	fx := newFSFixture(t, "claude")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "claude")
 	fx.s.version = "dev"
 	hosted := &execjob.Hosted{}
 	fx.s.exec = func() *execjob.Hosted { return hosted }
@@ -146,7 +170,8 @@ func TestExecToolsListedOnlyUnderTheCutover(t *testing.T) {
 }
 
 func TestFSReadOffsetsLimitsAndRefusals(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	var b strings.Builder
 	for i := 1; i <= 300; i++ {
 		fmt.Fprintf(&b, "line %d\n", i)
@@ -202,7 +227,8 @@ func TestFSReadOffsetsLimitsAndRefusals(t *testing.T) {
 }
 
 func TestFSGrepLineNumbersGlobAndBinarySkip(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "src/a.go", "package a\n// needle one\nfunc A() {}\n")
 	mustWrite(t, fx.root, "src/b.md", "needle in markdown\n")
 	mustWrite(t, fx.root, "src/deep/c.go", "x\ny\nneedle two\n")
@@ -239,7 +265,8 @@ func TestFSGrepLineNumbersGlobAndBinarySkip(t *testing.T) {
 }
 
 func TestFSGrepCapsMatchesAndBudget(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	var b strings.Builder
 	for i := 0; i < 150; i++ {
 		b.WriteString("m\n")
@@ -264,7 +291,8 @@ func TestFSGrepCapsMatchesAndBudget(t *testing.T) {
 }
 
 func TestFSListGlobDirsAndEntryCap(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "docs/b.md", "x")
 	mustWrite(t, fx.root, "docs/a.md", "x")
 	mustWrite(t, fx.root, "docs/c.txt", "x")
@@ -396,7 +424,8 @@ func TestFSScanCapsStopTheWork(t *testing.T) {
 }
 
 func TestFSBraceBasenameGlobs(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	for _, name := range []string{"a.go", "b.go", "c.txt"} {
 		mustWrite(t, fx.root, name, "needle\n")
 	}
@@ -427,7 +456,8 @@ func TestFSBraceBasenameGlobs(t *testing.T) {
 }
 
 func TestFSReadCutRemedy(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	for _, size := range []int{512, 513} {
 		mustWrite(t, fx.root, "line.txt", strings.Repeat("x", size)+"\n")
 		text, failed := fx.call("fs.read", map[string]any{"path": "line.txt"})
@@ -438,7 +468,8 @@ func TestFSReadCutRemedy(t *testing.T) {
 }
 
 func TestFSBasenameClassCompatibility(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	for _, name := range []string{"a.go", "b.go", "!.go"} {
 		mustWrite(t, fx.root, name, "needle\n")
 	}
@@ -464,7 +495,8 @@ func TestFSBasenameClassCompatibility(t *testing.T) {
 }
 
 func TestFSReadCutRemedyReplyBudget(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	// This reaches 4099 reply bytes without reserving the remedy alongside
 	// the truncation note: eight displayed lines alone occupy 3936 bytes.
 	var content strings.Builder
@@ -481,7 +513,8 @@ func TestFSReadCutRemedyReplyBudget(t *testing.T) {
 }
 
 func TestFSBasenameEscapedClasses(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	names := []string{"server_fs.go", " space.go", "].go"}
 	for _, name := range names {
 		mustWrite(t, fx.root, name, "needle\n")
@@ -525,6 +558,7 @@ func TestFSBasenameEscapedClasses(t *testing.T) {
 }
 
 func TestFSBasenameClauses(t *testing.T) {
+	t.Parallel()
 	names := []string{"a.go", "b.go", "main_test.go", "app.ts", "README.md", "notes.txt", "!.go", "a,b.go", "my file.txt"}
 	cases := []struct{ glob, want string }{
 		{"", "a.go b.go main_test.go app.ts README.md notes.txt !.go a,b.go my file.txt"},
@@ -537,7 +571,7 @@ func TestFSBasenameClauses(t *testing.T) {
 		{"!*.md,!*.txt", "a.go b.go main_test.go app.ts !.go a,b.go"},
 		{`\!.go`, "!.go"}, {`a\,b.go`, "a,b.go"}, {"[,a].go", "a.go"}, {"my file.txt", "my file.txt"},
 	}
-	fx := newFSFixture(t, "codex")
+	fx := newParallelFSFixture(t, "codex")
 	for _, name := range names {
 		mustWrite(t, fx.root, name, "needle\n")
 	}
@@ -603,6 +637,7 @@ func TestFSBasenameClauses(t *testing.T) {
 }
 
 func TestFSBasenameClauseSpaces(t *testing.T) {
+	t.Parallel()
 	names := []string{" space.go", "space.go", "main.go", "main_test.go", "other.tmp"}
 	cases := []struct {
 		glob string
@@ -638,7 +673,7 @@ func TestFSBasenameClauseSpaces(t *testing.T) {
 			}{"missing, last ", []string{"last "}},
 		)
 	}
-	fx := newFSFixture(t, "codex")
+	fx := newParallelFSFixture(t, "codex")
 	for _, name := range names {
 		mustWrite(t, fx.root, name, "needle\n")
 	}
@@ -707,6 +742,8 @@ func TestFSBasenameClauseSpaces(t *testing.T) {
 }
 
 func TestFSBasenameLiteralSpaces(t *testing.T) {
+	t.Parallel()
+
 	for _, glob := range []string{" ", "   "} {
 		matcher, err := compileFSBasenameMatcher(glob)
 		if err != nil {
@@ -728,10 +765,11 @@ func TestFSBasenameLiteralSpaces(t *testing.T) {
 }
 
 func TestFSBasenameLiteralSpacesPOSIX(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot create a filename consisting of spaces")
 	}
-	fx := newFSFixture(t, "codex")
+	fx := newParallelFSFixture(t, "codex")
 	for _, name := range []string{" ", "   ", "main.go"} {
 		mustWrite(t, fx.root, name, "needle\n")
 	}

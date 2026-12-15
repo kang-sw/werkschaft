@@ -19,10 +19,11 @@ import (
 // anchors the repo scope at its worktree root and reads the committed value
 // deterministically.
 func TestConfigListSurfacesRepoScope(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	// Committed repo-scope config with a project-wide flag.
 	mustWrite(t, root, ".ws-workflow/config.json",
@@ -30,7 +31,7 @@ func TestConfigListSurfacesRepoScope(t *testing.T) {
 
 	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.list","arguments":{"format":"json"}}}` + "\n"
 	var out bytes.Buffer
-	if err := serveStdioWithSession(t, NewServer(root, "test"), root, input, &out); err != nil {
+	if err := serveStdioWithSession(t, NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env}), root, input, &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
 	}
 	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
@@ -65,10 +66,11 @@ func TestConfigListSurfacesRepoScope(t *testing.T) {
 // former config.show contract) resolves without a repo anchor and does not error
 // even though no session root is available to locate a committed file.
 func TestConfigListKeylessSkipsRepoScope(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	// A committed file exists, but a keyless caller has no anchor to reach it.
 	mustWrite(t, root, ".ws-workflow/config.json",
@@ -76,7 +78,7 @@ func TestConfigListKeylessSkipsRepoScope(t *testing.T) {
 
 	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.list","arguments":{"format":"json"}}}` + "\n"
 	var out bytes.Buffer
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	if err := server.ServeStdio(context.Background(), strings.NewReader(input), &out); err != nil {
 		t.Fatalf("ServeStdio returned error: %v", err)
@@ -118,6 +120,7 @@ func TestConfigListKeylessSkipsRepoScope(t *testing.T) {
 // scope had not fed cfg.Design, design would resolve to the builtin "off"
 // (skipped) and the response would list only "completeness".
 func TestRepoScopeSageGateRequiresDesignReview(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	stem := "260101-feat-repo-scope-design"
@@ -126,10 +129,9 @@ func TestRepoScopeSageGateRequiresDesignReview(t *testing.T) {
 	mustWrite(t, root, ".ws-workflow/config.json",
 		`{"schema_version":1,"overrides":{"sage_review_design":"auto"}}`+"\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 920101, root, nil))
 
 	resp := callToolWithKey(t, server, 920102, key, "tickets.sage_gate", map[string]any{
@@ -150,16 +152,16 @@ func TestRepoScopeSageGateRequiresDesignReview(t *testing.T) {
 // each under a session rooted at the temp repo, with no project or global
 // override.
 func TestRepoScopeAppliesAtTicketMutatorsAndWorktreePool(t *testing.T) {
+	t.Parallel()
 	t.Run("create_empty", func(t *testing.T) {
 		useLeadProfile(t)
 		root := t.TempDir()
 		mustWrite(t, root, ".ws-workflow/config.json",
 			`{"schema_version":1,"overrides":{"sage_review_design":"auto"}}`+"\n")
 		initGit(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920201, root, nil))
 
 		// initial_state "todo" stamps the design posture at creation time (idea/
@@ -182,10 +184,9 @@ func TestRepoScopeAppliesAtTicketMutatorsAndWorktreePool(t *testing.T) {
 		mustWrite(t, root, ".ws-workflow/config.json",
 			`{"schema_version":1,"overrides":{"sage_review_design":"auto"}}`+"\n")
 		initGit(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920203, root, nil))
 
 		// idea/ landing never stamps a posture (sage_gate skips it entirely), so
@@ -217,10 +218,9 @@ func TestRepoScopeAppliesAtTicketMutatorsAndWorktreePool(t *testing.T) {
 		root, base := worktreeFixture(t)
 		mustWrite(t, root, ".ws-workflow/config.json",
 			`{"schema_version":1,"overrides":{"worktree_pool":"$(GitRoot)/.repo-scope-pool"}}`+"\n")
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920206, root, nil))
 
 		resp := callToolWithKey(t, server, 920207, key, "worktree.acquire", map[string]any{
@@ -248,6 +248,7 @@ func TestRepoScopeAppliesAtTicketMutatorsAndWorktreePool(t *testing.T) {
 // reviewer list; with the project value correctly winning, only
 // "completeness" does.
 func TestRepoScopeProjectValueBeatsRepoValue(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	stem := "260101-feat-repo-scope-precedence"
@@ -256,10 +257,9 @@ func TestRepoScopeProjectValueBeatsRepoValue(t *testing.T) {
 	mustWrite(t, root, ".ws-workflow/config.json",
 		`{"schema_version":1,"overrides":{"sage_review_design":"auto"}}`+"\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 920301, root, nil))
 
 	tuneResp := callToolWithKey(t, server, 920302, key, "config.tune", map[string]any{
@@ -291,16 +291,16 @@ func TestRepoScopeProjectValueBeatsRepoValue(t *testing.T) {
 // new session-anchored prompt-override resolver (buildOverrideLookup,
 // Decision 10).
 func TestRepoScopeKeylessPlaybookReadDropsRepoScope(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	const marker = "REPO-SCOPE-KEYLESS-MARKER"
 	mustWrite(t, root, ".ws-workflow/config.json",
 		`{"schema_version":1,"overrides":{"prompt.UserPreferenceSection.all":"`+marker+`"}}`+"\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	resp := callToolOnce(t, server, 920401, "playbook.read", map[string]any{"name": "lead-workflow-manual"})
 	if toolIsError(t, resp) {
 		t.Fatalf("keyless playbook.read must not error: %s", resp)
@@ -319,15 +319,15 @@ func TestRepoScopeKeylessPlaybookReadDropsRepoScope(t *testing.T) {
 // scoped-view items outside the tuning catalog (worktree_pool,
 // ticket-assignee-aware).
 func TestConfigListReportsRepoScopeFields(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, ".ws-workflow/config.json",
 		`{"schema_version":1,"overrides":{"sage_review_design":"auto"}}`+"\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 920501, root, nil))
 
 	resp := callToolWithKey(t, server, 920502, key, "config.list", map[string]any{"format": "json"})
@@ -414,13 +414,13 @@ func TestConfigListReportsRepoScopeFields(t *testing.T) {
 // field name as the JSON response and the lead-tune playbook: a repo-capable
 // knob prints `repo_key: <key>`, and a knob outside the repo scope prints none.
 func TestConfigListTextNamesRepoKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 920511, root, nil))
 	text := callToolWithKey(t, server, 920512, key, "config.list", map[string]any{})
 
@@ -452,16 +452,16 @@ func TestConfigListTextNamesRepoKey(t *testing.T) {
 // exercises the repo-anchored prompt-override resolver (buildOverrideLookup,
 // Decision 10) without needing a harness-specific key.
 func TestRepoScopePromptOverridePlaybookRender(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	const marker = "REPO-SCOPE-PROMPT-OVERRIDE-MARKER"
 	mustWrite(t, root, ".ws-workflow/config.json",
 		`{"schema_version":1,"overrides":{"prompt.UserPreferenceSection.all":"`+marker+`"}}`+"\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 920601, root, nil))
 
 	resp := callToolWithKey(t, server, 920602, key, "playbook.read", map[string]any{"name": "lead-workflow-manual"})
@@ -475,6 +475,7 @@ func TestRepoScopePromptOverridePlaybookRender(t *testing.T) {
 // worktree-pool reader return an error naming the file, never a silently
 // dropped-to-skipped posture or an empty pool.
 func TestRepoScopeMalformedFileFailsLoud(t *testing.T) {
+	t.Parallel()
 	const malformed = "{ not json"
 
 	t.Run("tickets.sage_gate", func(t *testing.T) {
@@ -485,10 +486,9 @@ func TestRepoScopeMalformedFileFailsLoud(t *testing.T) {
 			"---\ntitle: Repo scope malformed\n---\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\nBody.\n")
 		mustWrite(t, root, ".ws-workflow/config.json", malformed)
 		initGit(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920701, root, nil))
 		wantPath := filepath.Join(canonicalRootForTest(t, root), ".ws-workflow", "config.json")
 
@@ -516,10 +516,9 @@ func TestRepoScopeMalformedFileFailsLoud(t *testing.T) {
 			"---\ntitle: Repo scope malformed move\n---\n\n## Route Facts\n\n| fact | value |\n|---|---|\n| scope.span | single-file |\n\nBody.\n")
 		mustWrite(t, root, ".ws-workflow/config.json", malformed)
 		initGit(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920703, root, nil))
 		wantPath := filepath.Join(canonicalRootForTest(t, root), ".ws-workflow", "config.json")
 
@@ -541,10 +540,9 @@ func TestRepoScopeMalformedFileFailsLoud(t *testing.T) {
 	t.Run("worktree.list", func(t *testing.T) {
 		root, _ := worktreeFixture(t)
 		mustWrite(t, root, ".ws-workflow/config.json", malformed)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920705, root, nil))
 		wantPath := filepath.Join(canonicalRootForTest(t, root), ".ws-workflow", "config.json")
 
@@ -570,16 +568,16 @@ func TestRepoScopeMalformedFileFailsLoud(t *testing.T) {
 // gets the "shadowed: effective ..." line, since repo beats global in the
 // precedence chain.
 func TestConfigTuneEchoesRepoScopeAfterResetAndShadowedSet(t *testing.T) {
+	t.Parallel()
 	t.Run("reset_reports_repo_value", func(t *testing.T) {
 		useLeadProfile(t)
 		root := t.TempDir()
 		mustWrite(t, root, ".ws-workflow/config.json",
 			`{"schema_version":1,"overrides":{"sage_review_design":"auto"}}`+"\n")
 		initGit(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920801, root, nil))
 
 		setResp := callToolWithKey(t, server, 920802, key, "config.tune", map[string]any{
@@ -607,10 +605,9 @@ func TestConfigTuneEchoesRepoScopeAfterResetAndShadowedSet(t *testing.T) {
 		mustWrite(t, root, ".ws-workflow/config.json",
 			`{"schema_version":1,"overrides":{"sage_review_design":"auto"}}`+"\n")
 		initGit(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-		server := NewServer(root, "test")
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 		key, _ := parseLoginResponse(t, callLogin(t, server, 920804, root, nil))
 
 		resp := callToolWithKey(t, server, 920805, key, "config.tune", map[string]any{
@@ -639,13 +636,13 @@ func TestConfigTuneEchoesRepoScopeAfterResetAndShadowedSet(t *testing.T) {
 // than full sentences) are unaffected by the rewrite and still pass under
 // `go test ./internal/mcp`.
 func TestConfigListWeightLeverDescriptionsStateValues(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 920901, root, nil))
 
 	resp := callToolWithKey(t, server, 920902, key, "config.list", map[string]any{"format": "json"})
@@ -690,15 +687,15 @@ func TestConfigListWeightLeverDescriptionsStateValues(t *testing.T) {
 // workflow.lang value reaches a session-keyed playbook.read: the lang reader
 // moved to the session-anchored resolver with the prompt-override lookup.
 func TestRepoScopeWorkflowLangReachesPlaybookRead(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, ".ws-workflow/config.json",
 		`{"schema_version":1,"overrides":{"workflow.lang":"Klingon"}}`+"\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 921001, root, nil))
 
 	resp := callToolWithKey(t, server, 921002, key, "playbook.read", map[string]any{"name": "lead-workflow-manual"})
@@ -714,6 +711,7 @@ func TestRepoScopeWorkflowLangReachesPlaybookRead(t *testing.T) {
 // naming the malformed committed file instead of rendering with the repo
 // layer silently dropped.
 func TestRepoScopeMalformedFileFailsLoudAtPlaybookReaders(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		tool string
 		args map[string]any
@@ -728,10 +726,9 @@ func TestRepoScopeMalformedFileFailsLoudAtPlaybookReaders(t *testing.T) {
 			root := t.TempDir()
 			mustWrite(t, root, ".ws-workflow/config.json", "{ not json")
 			initGit(t, root)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-			server := NewServer(root, "test")
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 921100+i*10, root, nil))
 			wantPath := filepath.Join(canonicalRootForTest(t, root), ".ws-workflow", "config.json")
 
@@ -759,14 +756,14 @@ func TestRepoScopeMalformedFileFailsLoudAtPlaybookReaders(t *testing.T) {
 // malformed committed file as "feature off", which would silently drop the
 // ownership gate from tickets.query.
 func TestRepoScopeMalformedFileFailsLoudAtTicketsQuery(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, ".ws-workflow/config.json", "{ not json")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 921201, root, nil))
 	wantPath := filepath.Join(canonicalRootForTest(t, root), ".ws-workflow", "config.json")
 
@@ -784,14 +781,14 @@ func TestRepoScopeMalformedFileFailsLoudAtTicketsQuery(t *testing.T) {
 // malformed committed repo file: the writer never reads the repo scope, so
 // the outcome is a success with a warning, not a failed tune.
 func TestConfigTuneReportsWriteWhenEchoFails(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, ".ws-workflow/config.json", "{ not json")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 921301, root, nil))
 
 	setResp := callToolOnce(t, server, 921302, "config.tune", map[string]any{

@@ -62,7 +62,8 @@ func TestWhiteboardNudgeTicketLookupOutsideBothLocks(t *testing.T) {
 }
 
 func TestWhiteboardNudgeTicketPreflightRejectsChangedBoard(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting" on="ticket:261208-feat-example"/></wb:topic>`, nudgeNow)
 	f.n.tickets = func(string) wswhiteboard.TicketResolver {
 		return nudgeTicketFunc(func(string) (string, bool) {
@@ -115,7 +116,8 @@ func TestWhiteboardNudgeIneligibleSkipsAdmissionAndRetriesAtRecovery(t *testing.
 }
 
 func TestWhiteboardNudgeDeliveryGateFreshlyRejectsRemovedRegistration(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	gate := f.n.deliveryGate(f.target)
 	if !gate() {
 		t.Fatal("delivery gate rejected the registered live lead")
@@ -133,7 +135,8 @@ func TestWhiteboardNudgeDeliveryGateFreshlyRejectsRemovedRegistration(t *testing
 }
 
 func TestWhiteboardNudgeRecoveryPreservesDeadlinesAndRefreshesDependencies(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	next := f.n.process(f.target, nudgeNow)
 	presence := map[nudgeTarget]nudgePresence{f.target: nudgePresent}
 	boards := map[nudgeTarget]time.Time{f.target: next}

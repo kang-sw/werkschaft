@@ -372,6 +372,8 @@ func TestSessionRecordCacheSharedTouchGuard(t *testing.T) {
 }
 
 func TestSessionRecordCacheBoundsAndRoots(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ ttl, want time.Duration }{{0, 3 * time.Second}, {time.Second, 2 * time.Second}, {10 * time.Second, 5 * time.Second}} {
 		caches := NewSessionRecordCaches()
 		caches.ttl = tc.ttl

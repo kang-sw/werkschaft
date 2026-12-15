@@ -13,6 +13,8 @@ import (
 // intentional skips. New registry/catalog/manifest keys fail until reviewed even
 // if a runtime credential guard would already exclude them.
 func TestTransferPortabilityInventoryAudit(t *testing.T) {
+	t.Parallel()
+
 	expected := map[string]string{
 		"exec.lock_sync_excludes":         "/excluded",
 		"exec.lock_profiles":              "/excluded",

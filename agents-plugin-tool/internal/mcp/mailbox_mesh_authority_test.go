@@ -15,6 +15,7 @@ import (
 )
 
 func TestMailboxMeshSendEligibilityRefusesBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	for _, disabled := range []bool{false, true} {
 		name, want := "unbound", "session_not_bound"
 		if disabled {
@@ -85,7 +86,7 @@ func TestMailboxMeshSendEligibilityRefusesBeforeAnyWrite(t *testing.T) {
 }
 
 func TestMailboxMeshMatchingLocalPeerLabelKeepsRemoteRelation(t *testing.T) {
-	f := newRemoteMailboxFixture(t, wsremote.AutoWake)
+	f := newProcessEnvRemoteMailboxFixture(t, wsremote.AutoWake)
 	owner, localPeer := wsmailbox.ReplyID(f.key), wsmailbox.ReplyID(f.otherKey)
 	const label = "same session label"
 	labels := func(_ string, id string) string {

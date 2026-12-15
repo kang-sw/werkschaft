@@ -36,6 +36,8 @@ func studioBlocks(t *testing.T, resp response) []contentBlock {
 	return result.Content
 }
 func TestStudioAttachmentImageValidation(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	pngData := studioTestPNG(t)
 	good := filepath.Join(root, "good.png")
@@ -87,7 +89,7 @@ func TestStudioCaptureAndViewInlineImage(t *testing.T) {
 	root := t.TempDir()
 	key := mintCompanionTestKey(t, NewServer(root, "test"), root, CompanionRoleRigStudio)
 	host := &fakeStudioHost{}
-	s := hostedStudioServer(root, key, wsagent.BackendClaude, host)
+	s := hostedStudioServer(t, root, key, wsagent.BackendClaude, host)
 	inbox, err := s.sessionInboxDir(key)
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +131,8 @@ func TestStudioCaptureAndViewInlineImage(t *testing.T) {
 }
 
 func TestStudioAttachmentAllowedMIMEs(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ name, data, mime string }{
 		{"photo.jpeg", "\xff\xd8\xff\xe0jpeg", "image/jpeg"},
 		{"animation.gif", "GIF89a000000000000", "image/gif"},
@@ -151,6 +155,8 @@ func readStudioImage(path string) (contentBlock, int, error) {
 }
 
 func TestStudioAttachmentSymlinkSwaps(t *testing.T) {
+	t.Parallel()
+
 	for _, ancestor := range []bool{false, true} {
 		name := "target"
 		if ancestor {

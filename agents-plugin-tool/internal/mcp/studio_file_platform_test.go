@@ -9,6 +9,8 @@ import (
 )
 
 func TestStudioFilePlatform(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	write := func(name, content string) {
 		t.Helper()
@@ -56,6 +58,8 @@ func TestStudioFilePlatform(t *testing.T) {
 }
 
 func TestStudioFileSymlinkPlatform(t *testing.T) {
+	t.Parallel()
+
 	root, outside := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("safe"), 0600); err != nil {
 		t.Fatal(err)

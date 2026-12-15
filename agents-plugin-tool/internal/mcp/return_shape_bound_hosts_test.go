@@ -27,8 +27,7 @@ func returnShapeBoundStudioHandlers(t *testing.T, samples *returnShapeSamples) {
 		},
 		captureResult: populatedReturnShapeValue(wsdashboard.CompanionStudioCaptureResult{}).(wsdashboard.CompanionStudioCaptureResult),
 	}
-	server := hostedStudioServer(root, key, wsagent.BackendClaude, host)
-	t.Cleanup(server.Close)
+	server := hostedStudioServer(t, root, key, wsagent.BackendClaude, host)
 	for _, tc := range []struct {
 		name string
 		args map[string]any
@@ -80,7 +79,6 @@ func returnShapeBoundCompanionHandlers(t *testing.T, samples *returnShapeSamples
 
 func returnShapeBoundDaemonHandlers(t *testing.T, samples *returnShapeSamples) {
 	server, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	t.Cleanup(server.Close)
 	rec, _ := f.records.RecordByReplyID(server.conversation)
 	rec.DashboardControlAccess = true
 	f.records.Set(rec)

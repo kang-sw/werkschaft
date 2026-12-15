@@ -6,6 +6,8 @@ import (
 )
 
 func TestCodeModeLimitDisclosure(t *testing.T) {
+	t.Parallel()
+
 	for _, text := range []string{codeModeBlobGuidance} {
 		for _, want := range []string{"32 KiB", "32 main tool calls", "ws.blob"} {
 			if !strings.Contains(text, want) {

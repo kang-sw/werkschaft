@@ -64,6 +64,8 @@ func TestDashboardSettingsCatalog(t *testing.T) {
 }
 
 func TestDashboardPromptSeedsFollowPlaybookMarkers(t *testing.T) {
+	t.Parallel()
+
 	source := fstest.MapFS{"one.md": &fstest.MapFile{Data: []byte(`<!-- ws:override:Outer desc="outer" -->
 opening
 <!-- ws:override:Inner -->
@@ -136,6 +138,8 @@ func TestDashboardSettingsKeepsParentSessionResolutionSeparateFromItsOwnOverride
 // without a worktree or a session, the Pi and Agy startup-only keys, and the
 // prefix fallback for a harness key the table does not name.
 func TestDashboardAdapterReadLimitsKeepHarnessKeyScopes(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		key            string
 		noRepo, noSess bool

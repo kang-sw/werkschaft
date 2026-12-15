@@ -421,6 +421,8 @@ func populateReturnShape(v reflect.Value, visits map[reflect.Type]int) {
 	}
 }
 func TestReturnShapeValidatorRejectsContractDrift(t *testing.T) {
+	t.Parallel()
+
 	c, err := parseReturnShape("{ key: string; count: number; nested?: { enabled: boolean }; rows: string[] | null }")
 	if err != nil {
 		t.Fatal(err)
@@ -443,6 +445,8 @@ func TestReturnShapeValidatorRejectsContractDrift(t *testing.T) {
 }
 
 func TestReturnShapeValidatorNamedRecordAndNamespaces(t *testing.T) {
+	t.Parallel()
+
 	c, err := parseReturnShape("Record[]; type Record = { left: one.Value; right: two.Value }; namespace one { export type Value = { name: string }; } namespace two { export type Value = { count: number }; }")
 	if err != nil {
 		t.Fatal(err)

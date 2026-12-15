@@ -14,6 +14,8 @@ import (
 )
 
 func TestWorktreeAcquireWritesLeaseAndReleaseRemovesIt(t *testing.T) {
+	t.Parallel()
+
 	s, _, base, leadKey := worktreeListServer(t)
 	before := time.Now().Add(-time.Second)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
@@ -63,6 +65,8 @@ func TestWorktreeAcquireWritesLeaseAndReleaseRemovesIt(t *testing.T) {
 }
 
 func TestReleaseWorktreeToleratesMissingLease(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	// provisionWorktree alone writes no lease: the shape of a worktree acquired
 	// before worktree leases existed.
@@ -82,6 +86,8 @@ func TestReleaseWorktreeToleratesMissingLease(t *testing.T) {
 }
 
 func TestWorktreeAcquireFailedLeaseWriteDetaches(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
 	if rel := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": leadKey, "path": acq.Path}); toolIsError(t, rel) {
@@ -117,6 +123,8 @@ func TestWorktreeAcquireFailedLeaseWriteDetaches(t *testing.T) {
 }
 
 func TestWriteWorktreeLeaseOverwritesUnreleasedLease(t *testing.T) {
+	t.Parallel()
+
 	root, base := worktreeFixture(t)
 	ctx := context.Background()
 	res, err := provisionWorktree(ctx, wsgit.ExecRunner{}, nil, root, base, "impl/test/alpha", builtinProfile(t, worktreeProfileFull), "")

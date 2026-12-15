@@ -76,6 +76,8 @@ func TestLocalExecDeadline(t *testing.T) {
 	}
 }
 func TestHostedDeadlineMeta(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{State: execjob.HostedTimedOut, StartedAt: 1000, DeadlineAt: 4000}}
 	if got := hostedStatus(v); got != "timed out after 3s" {
 		t.Fatal(got)

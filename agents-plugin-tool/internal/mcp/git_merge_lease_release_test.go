@@ -64,6 +64,8 @@ func requireLeaseMergeLanded(t *testing.T, result implMergeResult) {
 }
 
 func TestGitMergeLeaseReleaseMatchingAndUnrelated(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	c := e.clone("caller", "caller@example.com")
 	c.init()
@@ -91,6 +93,8 @@ func TestGitMergeLeaseReleaseMatchingAndUnrelated(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseIndexAbsent(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	c := e.clone("caller", "caller@example.com")
 	leaseMergeCommit(t, c, leaseMergeBranch)
@@ -107,6 +111,8 @@ func TestGitMergeLeaseReleaseIndexAbsent(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseFreshBranchGuard(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	c := e.clone("caller", "caller@example.com")
 	c.init()
@@ -136,6 +142,8 @@ func TestGitMergeLeaseReleaseFreshBranchGuard(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseOtherOwnerAndCASRetry(t *testing.T) {
+	t.Parallel()
+
 	for _, retry := range []bool{false, true} {
 		t.Run(map[bool]string{false: "one-write", true: "lost-CAS"}[retry], func(t *testing.T) {
 			e := newIxEnv(t)
@@ -185,6 +193,8 @@ func TestGitMergeLeaseReleaseOtherOwnerAndCASRetry(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseOfflineNoPending(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	c := e.clone("caller", "caller@example.com")
 	c.init()
@@ -213,6 +223,8 @@ func TestGitMergeLeaseReleaseOfflineNoPending(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseCleanupFailures(t *testing.T) {
+	t.Parallel()
+
 	for _, strategy := range []string{"merge", "linear_docs"} {
 		t.Run(strategy, func(t *testing.T) {
 			e := newIxEnv(t)
@@ -247,6 +259,8 @@ func TestGitMergeLeaseReleaseCleanupFailures(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseClosedPhaseSkipped(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	c := e.clone("caller", "caller@example.com")
 	c.init()
@@ -266,6 +280,8 @@ func TestGitMergeLeaseReleaseClosedPhaseSkipped(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseWriteFailure(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	c := e.clone("caller", "caller@example.com")
 	c.init()
@@ -288,6 +304,8 @@ func TestGitMergeLeaseReleaseWriteFailure(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseIndexReports(t *testing.T) {
+	t.Parallel()
+
 	for _, removed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "replay-refusal", true: "absent-discard"}[removed], func(t *testing.T) {
 			e := newIxEnv(t)
@@ -330,6 +348,8 @@ func TestGitMergeLeaseReleaseIndexReports(t *testing.T) {
 }
 
 func TestGitMergeLeaseReleaseGuards(t *testing.T) {
+	t.Parallel()
+
 	// A zero server and nonexistent root prove these guards perform no index work.
 	for _, tc := range []struct {
 		name, status, branch string

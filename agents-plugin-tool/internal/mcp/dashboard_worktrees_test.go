@@ -17,6 +17,8 @@ import (
 // their profile and branch state, the lease's keys as reply-ids only, and
 // the activity times.
 func TestDashboardReadWorktrees(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	before := time.Now().Add(-time.Second)
 	busy := acquireForTest(t, s, 1, leadKey, base, "impl/test/busy")
@@ -74,6 +76,8 @@ func TestDashboardReadWorktrees(t *testing.T) {
 // registration no record backs falls back to the default pool value, and a
 // folder outside git fails.
 func TestDashboardReadRepoWorktrees(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	busy := acquireForTest(t, s, 1, leadKey, base, "impl/test/busy")
 	free := acquireForTest(t, s, 2, leadKey, base, "impl/test/free")
@@ -120,6 +124,8 @@ func TestDashboardReadRepoWorktrees(t *testing.T) {
 // TestDashboardCommonDir pins the registration's git common directory: a
 // worktree's is its repository's .git, absolute; outside git it is empty.
 func TestDashboardCommonDir(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	busy := acquireForTest(t, s, 1, leadKey, base, "impl/test/busy")
 	canon := canonicalRootForTest(t, root)

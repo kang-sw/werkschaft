@@ -328,13 +328,14 @@ beyond the 840s single-CI-shard default. The `lite` shards also pass
 `WS_ALLOW_PLAYWRIGHT_SKIP=1` so local Node-only review-sweep runs skip
 unavailable Playwright when `CI` is unset (`ci-test-shard.sh` defaults it
 only when `CI` is non-empty and not `"0"` or case-insensitive `"false"`).
-Step 5 replaces monolithic `lite all`
-with `lite wsdashboard+ws-mcp+wsagent+rest` (the 100 non-`mcp` packages) plus
-`lite mcp 0 2` and `lite mcp 1 2` (halves of `internal/mcp` via the batched
-`-timeout 8m` runner): this eliminates 101-package contention against serial
-`internal/mcp` and avoids the `WS_SHARD_DEADLINE_SEC` vs Go `-timeout 20m`
-mismatch while preserving 100% `lite all` coverage (`verify_shards` validates
-`mcp+wsdashboard+ws-mcp+wsagent+rest == all` and `mcp 0..1 2` is gap-free).
+Step 5 splits `lite all` into three local shards to limit cross-package
+contention and give faster feedback. `lite mcp 0 2` and `lite mcp 1 2` split
+the `internal/mcp` tests in two, and `lite wsdashboard+ws-mcp+wsagent+rest`
+covers all other default packages. The batched runner applies `-timeout 8m`
+per batch within each local shard's `2400s` budget. `verify_shards` checks
+package coverage and the CI test partitions (`mcp` in 6 shards, `wsdashboard`
+in 3 and 6, `ws-mcp` in 2, and `wsagent` in 4). It does not directly check
+the local two-way `mcp` split.
 Each shard may run in its own `ws/exec.locked` call per
 `policy.exec-locked-discipline`. GitHub Actions CI
 (`.github/workflows/ws-mcp-ci.yml`) still runs `lite all` until a future
@@ -392,6 +393,16 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   `22m`; an explicit zero Go timeout falls back to `360 + 60 = 420s`).
   `internal/wsrsrc/ci_contract_test.go` locks `shard_budget=840` and `-timeout 8m`
   in `TestCIWaitBudgetTimeoutAlignment`.
+- **Whole-package and single-batch shard `-timeout` (`agents-plugin-tool/scripts/ci-test-shard.sh`):**
+  `run_packages()` and the single-batch `run_pkg_shard()` call share
+  `pkg_go_timeout()` for their Go `-timeout` flag. When
+  `WS_SHARD_DEADLINE_SEC` is unset, it defaults to `20m`. When
+  `WS_SHARD_DEADLINE_SEC` is set, it uses the remaining `shard_deadline` time
+  minus `60s`, clamped to at least `60s`, so Go panics with stack traces
+  before the outer watchdog kills the process (Go treats `-timeout <= 0` as no
+  timeout). `TestCITestShardSelection/deadline_override_timeout` in
+  `internal/wsrsrc/ci_contract_test.go` verifies both the override and the
+  `60s` clamp.
 - **Lite race step (`.github/workflows/ws-mcp-ci.yml`):** `"Race-check
   in-memory routing and serialization"` uses `go test -short -race -count=1
   -timeout 7m` (owner decision `(3910)=b`). Because the `lite` job has
@@ -409,15 +420,19 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   use it as a global default or replace the timing lane's `-timeout 15m`), and
   keep heavy packages split across separate `ws/exec.locked` invocations rather
   than chaining them.
-- **macOS Go 1.26.2 TSan pre-exec fork flakes (`exit status 66` / `SIGSEGV`):**
+- **macOS Go 1.26.2 TSan pre-exec fork flakes (`exit status 66` / `SIGSEGV` / pre-exec hang):**
   Under heavy concurrent `-race` load on macOS (observed on macOS 26.6.2 /
   Go 1.26.2, 2026-12-14), forked `*.test` children before `exec` (for tests
   spawning `git` subprocesses) can intermittently crash with ThreadSanitizer
   exit code `66` or `SIGSEGV` (crash reports in
-  `~/Library/Logs/DiagnosticReports/*.test-*.ips`). When encountering exit-66
-  or pre-exec `SIGSEGV` under parallel `-race` load, rerun the affected test
-  in isolation (`-race -count=2` and/or without `-race`) to confirm whether it
-  is environmental TSan load contention rather than a code regression.
+  `~/Library/Logs/DiagnosticReports/*.test-*.ips`), or wedge before `exec`
+  instead of crashing: the test binary hangs with one goroutine in
+  `syscall.forkExec` (`readlen` on the child pipe) and sibling tests stuck in
+  `exec.(*Cmd).awaitGoroutines`. Classify both the crash and pre-exec hang the
+  same way (environmental TSan load contention that predates the change, not
+  a code regression): rerun the affected test in isolation (`-race -count=2`
+  and/or without `-race`) or rerun the suite with `-parallel 8` to confirm,
+  and never hide the flake by gating or skipping tests.
 
 ### Host-neutral `exec.lock_profiles`
 

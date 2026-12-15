@@ -24,7 +24,7 @@ var doSpillNudge = regexp.MustCompile(`^return value \((\d+) bytes, (\d+) lines\
 // of spilled files pass through the production fs cache guard.
 func doSpillServer(t *testing.T, rootReplyID string) (*Server, string, string) {
 	t.Helper()
-	s, key := doTestServer(t)
+	s, key := newParallelDoTestServer(t)
 	// A hosted connection, like doFileServer, also admits direct fs.* reads.
 	s.conversation, s.execCutover = "bound", wsagent.BackendWerk
 	cache, err := wsstate.CacheRoot(s.stateOptions())
@@ -45,6 +45,7 @@ func doSpillServer(t *testing.T, rootReplyID string) (*Server, string, string) {
 }
 
 func TestDoSpillLargeReturnToScratch(t *testing.T) {
+	t.Parallel()
 	s, key, dir := doSpillServer(t, "spilltest")
 	const code = `const parts = []; for (let i = 0; i < 2000; i++) parts.push("row " + i + " " + "z".repeat(40)); return parts.join("\n");`
 	var want strings.Builder
@@ -109,6 +110,7 @@ return {len: r.content.length, lines: r.total_lines, hit: g.matches.map(m => m.l
 }
 
 func TestDoSpillObjectAndTraceOnlyWhenRequested(t *testing.T) {
+	t.Parallel()
 	s, key, dir := doSpillServer(t, "spillobject")
 	resp := s.callTool(context.Background(), doRequest(json.RawMessage("3"), "do", map[string]any{"session_key": key, "trace": true,
 		"code": `ws.git.status(); const rows = []; for (let i = 0; i < 1500; i++) rows.push({i, v: "x".repeat(20)}); return rows;`}, nil))
@@ -140,7 +142,8 @@ func TestDoSpillObjectAndTraceOnlyWhenRequested(t *testing.T) {
 }
 
 func TestDoSpillUnhostedFallsBackWithHint(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	cache, err := wsstate.CacheRoot(s.stateOptions())
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +167,7 @@ func TestDoSpillUnhostedFallsBackWithHint(t *testing.T) {
 }
 
 func TestDoSpillRefusesLinkedBoundary(t *testing.T) {
+	t.Parallel()
 	s, key, dir := doSpillServer(t, "spilllink")
 	outside := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {

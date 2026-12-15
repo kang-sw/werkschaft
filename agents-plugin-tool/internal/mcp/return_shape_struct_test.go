@@ -82,6 +82,8 @@ func returnShapeStructFixtures() map[string]any {
 }
 
 func TestReturnShapeStructContracts(t *testing.T) {
+	t.Parallel()
+
 	fixtures := returnShapeStructFixtures()
 	if len(fixtures) != 62 {
 		t.Fatalf("struct fixtures=%d, want 62", len(fixtures))
@@ -94,6 +96,8 @@ func TestReturnShapeStructContracts(t *testing.T) {
 	}
 }
 func TestReturnShapeNamedWrapperByteParity(t *testing.T) {
+	t.Parallel()
+
 	compact := populatedReturnShapeValue(compactJSONResult{}).(compactJSONResult)
 	oldCompact := struct {
 		wsagent.CompactResult

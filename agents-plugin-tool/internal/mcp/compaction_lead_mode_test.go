@@ -11,7 +11,8 @@ import (
 )
 
 func TestCompactionLeadModeConfigResolutionAndWSOnlyGuard(t *testing.T) {
-	s, _, key := manifestServer(t)
+	t.Parallel()
+	s, _, key := newParallelManifestServer(t)
 	s.observeHarness("test", wsagent.BackendClaude)
 
 	// Default is ws for external harnesses.
@@ -71,6 +72,8 @@ func TestCompactionLeadModeConfigResolutionAndWSOnlyGuard(t *testing.T) {
 }
 
 func TestDashboardCompactionModeProjectsHarnessPolicy(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("ws")
 	if err != nil {
 		t.Fatal(err)

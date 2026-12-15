@@ -92,9 +92,10 @@ func TestConfigRegisteredAgentProfileRefusesAbsentBackend(t *testing.T) {
 }
 
 func TestTrackerSupportRegisteredAgentBackend(t *testing.T) {
-	f := newTrackerSupportFixture(t)
+	t.Parallel()
+	f := newParallelTrackerSupportFixture(t)
 	registerFixtureAgentBackends(f.s)
-	writeGlobalProfiles(t, map[string]string{
+	writeGlobalProfilesIn(t, f.configHome, map[string]string{
 		"fixture-support": `{"backend":"fixture","ws_tools":["tracker.query"]}`,
 	})
 	key, rec := f.conversation(t, f.meDir, "fixture-support")

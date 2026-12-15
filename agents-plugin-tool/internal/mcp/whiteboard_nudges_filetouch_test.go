@@ -192,6 +192,8 @@ func TestWhiteboardNudgeListedStampBoundedInPlaceEdit(t *testing.T) {
 // A standalone poke always reads the key file afresh, so it sees an in-place
 // edit at once.
 func TestWhiteboardNudgePokeStatsPastListedStamp(t *testing.T) {
+	t.Parallel()
+
 	n, target, path := nudgeCacheFixture(t)
 	t.Cleanup(n.Close)
 	ageNudgeKeyDir(t, n, target.key)

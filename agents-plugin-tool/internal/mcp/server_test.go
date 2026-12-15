@@ -117,6 +117,8 @@ func runTestMain(m *testing.M) int {
 }
 
 func TestInheritedWSEnvIsScrubbed(t *testing.T) {
+	t.Parallel()
+
 	for _, key := range []string{"WS_MCP_PI_TOKEN", "WS_MCP_PI_ENDPOINT"} {
 		if got := os.Getenv(key); got != "" {
 			t.Fatalf("%s = %q, want empty", key, got)
@@ -337,6 +339,8 @@ func TestPromptRenderToolRemoved(t *testing.T) {
 }
 
 func TestNamespaceTermsSubstitution(t *testing.T) {
+	t.Parallel()
+
 	nonManglingCases := []struct {
 		input string
 		want  string
@@ -565,9 +569,15 @@ func TestExplicitAllowedToolsCannotBypassEffectiveRole(t *testing.T) {
 	}
 }
 
+// useLeadProfile asserts the lead tool profile: no WS_MCP_ALLOWED_TOOLS
+// allowlist in the process environment. TestMain scrubs every inherited WS_*
+// variable and no caller sets an allowlist before this check, so it reads
+// instead of t.Setenv and stays callable from t.Parallel tests.
 func useLeadProfile(t *testing.T) {
 	t.Helper()
-	t.Setenv("WS_MCP_ALLOWED_TOOLS", "")
+	if v := os.Getenv(envAllowedTools); v != "" {
+		t.Fatalf("useLeadProfile: %s=%q is set; the lead profile needs no allowlist", envAllowedTools, v)
+	}
 }
 
 func mustWrite(t *testing.T, root, rel, text string) {
@@ -871,6 +881,8 @@ func rawIDForTest(t *testing.T, raw json.RawMessage) string {
 }
 
 func TestServeStdioPingPreservesIDsAndIsNotAdvertised(t *testing.T) {
+	t.Parallel()
+
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":17,"method":"ping"}`,
 		`{"jsonrpc":"2.0","id":"ping-string-id","method":"ping"}`,

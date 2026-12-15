@@ -36,11 +36,12 @@ func callUserResponse(t *testing.T, s *Server, args map[string]any) response {
 }
 
 func TestSessionCallUserResponses(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"delivered", "queued"} {
 		for _, format := range []string{"", "text", "json"} {
 			for _, alarm := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/alarm=%t", status, format, alarm), func(t *testing.T) {
-					s, key := doTestServer(t)
+					s, key := newParallelDoTestServer(t)
 					count := 0
 					if status == "delivered" {
 						count = 3
@@ -104,7 +105,8 @@ func TestSessionCallUserResponses(t *testing.T) {
 }
 
 func TestSessionCallUserValidation(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	h := &callUserHostStub{result: UserAlertResult{AlertID: "a", Status: "queued"}}
 	s.userAlerts = h
 	for _, tc := range []struct {
@@ -152,7 +154,8 @@ func TestSessionCallUserValidation(t *testing.T) {
 }
 
 func TestSessionCallUserLeadGates(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	h := &callUserHostStub{}
 	s.userAlerts = h
 	if !isLeadOnlyTool(sessionCallUserTool) || slices.Contains(wsagent.ChildSafeWSTools, sessionCallUserTool) {
@@ -204,13 +207,14 @@ func TestSessionCallUserLeadGates(t *testing.T) {
 }
 
 func TestSessionCallUserSchemaAndHostOptions(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	meta, ok := ToolCatalogMetadata(sessionCallUserTool)
 	if !ok || meta.Tier != ToolTierOnDemand || meta.ReturnType != "{ alert_id: string; status: string; delivered_to: number; urgency: string; alarm_disarmed?: boolean }" {
 		t.Fatalf("call_user catalog contract: %+v", meta)
 	}
 	h := &callUserHostStub{result: UserAlertResult{AlertID: "configured", Status: "queued"}}
-	configured := NewServerWithOptions(ServerOptions{Root: s.root, UserAlerts: h})
+	configured := NewServerWithOptions(ServerOptions{Root: s.root, Env: s.environ(), UserAlerts: h})
 	t.Cleanup(configured.Close)
 	resp := callUserResponse(t, configured, map[string]any{"session_key": key, "message": "Ready"})
 	if responseIsError(resp) || len(h.requests) != 1 {
@@ -275,7 +279,8 @@ func TestSessionCallUserDoFormatAndReadOnly(t *testing.T) {
 }
 
 func TestSessionCallUserHTTPFallback(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	dir, err := s.dashboard.stateDir()
 	if err != nil {
 		t.Fatal(err)

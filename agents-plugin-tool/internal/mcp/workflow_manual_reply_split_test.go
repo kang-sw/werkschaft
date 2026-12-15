@@ -9,6 +9,7 @@ import (
 )
 
 func TestWorkflowManualOmitsReplySplitGuidance(t *testing.T) {
+	t.Parallel()
 	s, _, key := tierManualFixture(t)
 	manual := callToolWithKey(t, s, 2, key, "workflow_manual", nil)
 	if !strings.Contains(manual, "## Session Key") {
@@ -23,6 +24,7 @@ func TestWorkflowManualOmitsReplySplitGuidance(t *testing.T) {
 }
 
 func TestWorkflowManualDefaultViewGuidance(t *testing.T) {
+	t.Parallel()
 	s, _, key := tierManualFixture(t)
 	manual := callToolWithKey(t, s, 3, key, "playbook.read", map[string]any{"name": "lead-workflow-manual"})
 	for _, want := range []string{

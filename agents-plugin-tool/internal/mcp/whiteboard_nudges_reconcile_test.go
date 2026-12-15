@@ -16,6 +16,8 @@ import (
 )
 
 func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
+	t.Parallel()
+
 	n := NewWhiteboardNudges(filepath.Join(t.TempDir(), "dashboard"), nil, io.Discard)
 	defer n.Close()
 	target := nudgeTarget{"absent-memory-lead", t.TempDir()}
@@ -72,6 +74,8 @@ func TestWhiteboardNudgeAbsentMemoryAndPoke(t *testing.T) {
 }
 
 func TestWhiteboardNudgeProbeErrorRemainsUnknown(t *testing.T) {
+	t.Parallel()
+
 	n := NewWhiteboardNudges(filepath.Join(t.TempDir(), "dashboard"), nil, io.Discard)
 	defer n.Close()
 	if err := n.stores.Close(); err != nil {
@@ -85,7 +89,8 @@ func TestWhiteboardNudgeProbeErrorRemainsUnknown(t *testing.T) {
 }
 
 func TestWhiteboardNudgeSafetyScanCadenceAndMissedPoke(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	caches := NewSessionRecordCaches()
 	t.Cleanup(func() { _ = caches.Close() })
 	f.n.ShareSessionRecords(caches)
@@ -154,7 +159,8 @@ func TestWhiteboardNudgeSafetyScanCadenceAndMissedPoke(t *testing.T) {
 }
 
 func TestWhiteboardNudgeRefreshUsesLiveBoard(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	start := time.Now().Truncate(time.Second)
 	f.board(t, `<wb:topic name="Work"><wb:state value="waiting"/><wb:state value="implementing" owner="first" eta_minutes="10"/></wb:topic>`, start)
 	first := f.n.process(f.target, start)

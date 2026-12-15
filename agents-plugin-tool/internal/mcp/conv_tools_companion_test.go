@@ -311,6 +311,8 @@ func TestConvWorkspacePeekPlainFolder(t *testing.T) {
 }
 
 func TestConvPeekPlainFolderDetection(t *testing.T) {
+	t.Parallel()
+
 	base := t.TempDir()
 	if !convPeekPlainFolder(base) {
 		t.Skip("the temp dir sits inside a git checkout")
@@ -339,6 +341,8 @@ func TestConvPeekPlainFolderDetection(t *testing.T) {
 }
 
 func TestConvReadOmissionDefaults(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name                string
 		args                map[string]any
@@ -362,6 +366,8 @@ func TestConvReadOmissionDefaults(t *testing.T) {
 }
 
 func TestConvTextRendersLiveFlagsAndOmissions(t *testing.T) {
+	t.Parallel()
+
 	txt := formatConvSessionsText(wsdashboard.ConvSessionsResponse{Sessions: []wsdashboard.ConvSessionItem{
 		{SessionID: "s1", Status: "active", Hosted: true, Mailbox: "id:s1", HasBoard: true, OpenAsks: 3, Focused: true},
 		{SessionID: "s2", Status: "active"},

@@ -8,6 +8,8 @@ import (
 )
 
 func TestPiDaemonAgentInitializeCapability(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, params string
 		want         bool

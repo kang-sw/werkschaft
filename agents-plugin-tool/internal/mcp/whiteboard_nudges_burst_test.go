@@ -109,7 +109,8 @@ func TestWhiteboardNudgePokeDuringDiscoveryRetainsNewBoard(t *testing.T) {
 }
 
 func TestWhiteboardNudgeRecoveryIsIndependentOfPokes(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	caches := NewSessionRecordCaches()
 	t.Cleanup(func() { _ = caches.Close() })
 	f.n.ShareSessionRecords(caches)

@@ -82,7 +82,6 @@ func TestCompactLegacySummaryMetadata(t *testing.T) {
 
 func TestCompactSummaryMetadataHarvestKeepsSchemaAndObjectOwnership(t *testing.T) {
 	s, key := newSummaryTestServer(t)
-	t.Cleanup(s.Close)
 	properties := toolInputSchema("compact")["properties"].(map[string]any)
 	args := map[string]any{
 		"session_key": key, "summary": " Describe this tool call ",

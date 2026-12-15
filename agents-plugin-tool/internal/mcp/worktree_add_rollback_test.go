@@ -14,6 +14,8 @@ import (
 )
 
 func TestWorktreeAddErrorRollsBackPartialRegistration(t *testing.T) {
+	t.Parallel()
+
 	for _, failure := range []string{"completion_error", "caller_cancelled", "missing_gitfile", "incomplete_admin", "no_registration", "cleanup_error"} {
 		t.Run(failure, func(t *testing.T) {
 			root := profileWorktreeFixture(t)

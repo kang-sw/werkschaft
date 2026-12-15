@@ -36,6 +36,8 @@ func writeManifest(t *testing.T, name, body string) string {
 // TestLoadDeclaredConfigAcceptsValidManifest covers the typed defaults and
 // declared default scopes a valid manifest yields.
 func TestLoadDeclaredConfigAcceptsValidManifest(t *testing.T) {
+	t.Parallel()
+
 	declared := loadDeclaredConfig(writeManifest(t, "ok.json", testManifest))
 	if len(declared.rejected) != 0 {
 		t.Fatalf("valid manifest rejected: %v", declared.rejected)
@@ -61,6 +63,8 @@ func TestLoadDeclaredConfigAcceptsValidManifest(t *testing.T) {
 // TestLoadDeclaredConfigRejectsInvalidManifests: each malformed manifest is
 // rejected as a whole with a reason, and never panics or fails the load.
 func TestLoadDeclaredConfigRejectsInvalidManifests(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, body, want string
 	}{
@@ -139,6 +143,27 @@ func manifestServer(t *testing.T, extraManifests ...string) (server *Server, roo
 	paths := append([]string{writeManifest(t, "acme.json", testManifest)}, extraManifests...)
 	t.Setenv(envConfigManifests, strings.Join(paths, string(os.PathListSeparator)))
 	server = NewServer(root, "test")
+	t.Cleanup(server.Close)
+	key, root = parseLoginResponse(t, callLogin(t, server, 930000, root, nil))
+	return server, root, key
+}
+
+// newParallelManifestServer is manifestServer for t.Parallel tests: the
+// manifests and per-test state roots reach only the Server's connection
+// environment, so test-side config reads must use server.configOptions().
+func newParallelManifestServer(t *testing.T, extraManifests ...string) (server *Server, root, key string) {
+	t.Helper()
+	useLeadProfile(t)
+	root = t.TempDir()
+	mustWrite(t, root, "README.md", "# Test\n")
+	initGit(t, root)
+	paths := append([]string{writeManifest(t, "acme.json", testManifest)}, extraManifests...)
+	server = NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: parallelTestEnv(t,
+		"WS_RSRC_ROOT="+filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"),
+		"WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"),
+		"WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"),
+		envConfigManifests+"="+strings.Join(paths, string(os.PathListSeparator)))})
+	t.Cleanup(server.Close)
 	key, root = parseLoginResponse(t, callLogin(t, server, 930000, root, nil))
 	return server, root, key
 }
@@ -172,7 +197,8 @@ func configGetJSON(t *testing.T, server *Server, id int, args map[string]any) co
 // parses the string value against the declared type, stores the canonical
 // form, and writes the manifest's default scope when the call names none.
 func TestConfigTuneValidatesDeclaredKeys(t *testing.T) {
-	server, root, key := manifestServer(t)
+	t.Parallel()
+	server, root, key := newParallelManifestServer(t)
 	tune := func(id int, args map[string]any) string {
 		t.Helper()
 		return keyedCall(t, server, id, key, "config.tune", args)
@@ -236,7 +262,8 @@ func TestConfigTuneValidatesDeclaredKeys(t *testing.T) {
 // TestConfigListCatalogsDeclaredKeys: the tuning catalog lists each declared
 // key with its description, value domain, default, and current value.
 func TestConfigListCatalogsDeclaredKeys(t *testing.T) {
-	server, _, key := manifestServer(t)
+	t.Parallel()
+	server, _, key := newParallelManifestServer(t)
 	keyedCall(t, server, 930300, key, "config.tune", map[string]any{"key": "acme.limit", "value": "5"})
 
 	resp := keyedCall(t, server, 930301, key, "config.list", map[string]any{"format": "json"})
@@ -284,8 +311,9 @@ func TestConfigListCatalogsDeclaredKeys(t *testing.T) {
 // TestConfigListReportsRejectedManifest: a rejected manifest leaves the
 // server running, and config.list names it.
 func TestConfigListReportsRejectedManifest(t *testing.T) {
+	t.Parallel()
 	bad := writeManifest(t, "bad.json", `{"schema_version":1,"namespace":"acme.","keys":[{"key":"acme.x","type":"string","default":"x","description":"d"}]}`)
-	server, _, key := manifestServer(t, bad)
+	server, _, key := newParallelManifestServer(t, bad)
 	text := toolText(t, keyedCall(t, server, 930400, key, "config.list", nil))
 	if !strings.Contains(text, "config manifest rejected: "+bad) {
 		t.Fatalf("config.list text does not name the rejected manifest:\n%s", text)
@@ -313,7 +341,8 @@ func TestConfigListReportsRejectedManifest(t *testing.T) {
 }
 
 func TestClaudeCatalogWithoutAgyManifestGatesNewKey(t *testing.T) {
-	server, _, key := manifestServer(t, claudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "dashboard-config-manifest.json"))
+	t.Parallel()
+	server, _, key := newParallelManifestServer(t, claudeManifestPath, filepath.Join("..", "..", "..", "agents-plugin-wsflow", "dashboard-config-manifest.json"))
 	server.observeHarness("hello", "claude")
 	catalog := parseTuningCatalogResponse(t, keyedCall(t, server, 930405, key, "config.list", map[string]any{"format": "json"}))
 	if knob := findTuningKnob(catalog, "agy.model_wait_timeout_seconds"); knob != nil {
@@ -324,6 +353,7 @@ func TestClaudeCatalogWithoutAgyManifestGatesNewKey(t *testing.T) {
 // A Claude hello uses its own three-manifest policy, so the agy key must be
 // discoverable before a project write and readable through the same session.
 func TestClaudeHelloAgyModelWaitProjectTune(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "# Test\n")
@@ -363,6 +393,7 @@ func TestClaudeHelloAgyModelWaitProjectTune(t *testing.T) {
 }
 
 func TestAgyManifestExposureAndValidationCallerPolicies(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	cases := []struct {
 		name           string
@@ -440,7 +471,8 @@ func TestAgyManifestExposureAndValidationCallerPolicies(t *testing.T) {
 // session (own, then inherited by a leaf child through the parent chain) >
 // project > repo > global > manifest default.
 func TestConfigGetPrecedence(t *testing.T) {
-	server, root, key := manifestServer(t)
+	t.Parallel()
+	server, root, key := newParallelManifestServer(t)
 	const child = "child-leaf-key-00"
 	writeSessionRecordForTest(t, server.sessions, child, root, roleLeaf, key)
 	get := func(id int, sessionKey string) configGetResult {
@@ -481,7 +513,8 @@ func TestConfigGetPrecedence(t *testing.T) {
 // type, other keys as strings, an invalid stored value falls back to the
 // default with a warning, and an unknown unset key reads as unset.
 func TestConfigGetTypesAndFallbacks(t *testing.T) {
-	server, root, key := manifestServer(t)
+	t.Parallel()
+	server, root, key := newParallelManifestServer(t)
 	mustWrite(t, root, ".ws-workflow/config.json",
 		`{"schema_version":1,"overrides":{"acme.limit":"lots","acme.animate":"false","acme.label":"  spaced  ","acme.mode":"fast","custom.flag":"x"}}`+"\n")
 
@@ -526,6 +559,8 @@ func TestConfigGetTypesAndFallbacks(t *testing.T) {
 // manifest would only log at startup and silently leave every adapter knob
 // untunable.
 func TestShippedAdapterManifestsLoad(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range []string{claudeManifestPath, agyManifestPath} {
 		declared := loadDeclaredConfig(path)
 		if len(declared.rejected) != 0 {
@@ -565,6 +600,8 @@ func checkThresholdCorpus(t *testing.T, name string, key declaredConfigKey) {
 }
 
 func TestShippedClaudeAdvisoryThreshold(t *testing.T) {
+	t.Parallel()
+
 	const name = "claude.compaction_advisory_percent"
 	claude, ok := loadDeclaredConfig(claudeManifestPath).lookup(name)
 	if !ok || claude.Type != declaredTypeString || claude.Pattern == "" {
@@ -582,7 +619,8 @@ func TestShippedClaudeAdvisoryThreshold(t *testing.T) {
 // TestConfigTuneValidatesClaudeAdvisory: a server launched with the Claude
 // manifest validates the key at config.tune and reads it typed at config.get.
 func TestConfigTuneValidatesClaudeAdvisory(t *testing.T) {
-	server, _, key := manifestServer(t, claudeManifestPath)
+	t.Parallel()
+	server, _, key := newParallelManifestServer(t, claudeManifestPath)
 	const name = "claude.compaction_advisory_percent"
 	if got := configGetJSON(t, server, 930700, map[string]any{"key": name, "session_key": key}); got.Value != "50%" || got.Scope != "builtin" {
 		t.Fatalf("unset %s = %+v", name, got)
@@ -607,6 +645,8 @@ func TestConfigTuneValidatesClaudeAdvisory(t *testing.T) {
 // shows. The mod's test kit has no file access, so the pin reads the mod source
 // here.
 func TestShippedClaudeCaptionStyleMatchesMod(t *testing.T) {
+	t.Parallel()
+
 	const name = "claude.display_summary_style"
 	style, ok := loadDeclaredConfig(claudeManifestPath).lookup(name)
 	if !ok || style.Type != declaredTypeString {
@@ -630,7 +670,8 @@ func TestShippedClaudeCaptionStyleMatchesMod(t *testing.T) {
 // keyless, a tune included, refuses a context window below one token, and
 // answers a session-scope tune of the band switch only to a keyed read.
 func TestConfigGetReadsClaudeCaptionKeys(t *testing.T) {
-	server, _, key := manifestServer(t, claudeManifestPath)
+	t.Parallel()
+	server, _, key := newParallelManifestServer(t, claudeManifestPath)
 	for i, want := range []struct {
 		name  string
 		value any
@@ -667,9 +708,10 @@ func TestConfigGetReadsClaudeCaptionKeys(t *testing.T) {
 }
 
 func TestRetiredPiManifestKeysAreIgnored(t *testing.T) {
+	t.Parallel()
 	pi := writeManifest(t, "pi.json", `{"schema_version":1,"namespace":"pi.","keys":[{"key":"pi.dashboard_enabled","type":"boolean","default":true,"description":"Legacy."}]}`)
 	dashboard := writeManifest(t, "dashboard.json", `{"schema_version":1,"namespace":"dashboard.","keys":[{"key":"dashboard.pi_spawn_enabled","type":"boolean","default":true,"description":"Legacy."},{"key":"dashboard.enabled","type":"boolean","default":true,"description":"Dashboard."}]}`)
-	s, _, key := manifestServer(t, pi, dashboard)
+	s, _, key := newParallelManifestServer(t, pi, dashboard)
 	for _, name := range []string{"pi.dashboard_enabled", "dashboard.pi_spawn_enabled"} {
 		if _, ok := s.declared.lookup(name); ok {
 			t.Errorf("%s is still declared", name)
@@ -685,6 +727,8 @@ func TestRetiredPiManifestKeysAreIgnored(t *testing.T) {
 }
 
 func TestManifestAllowsCustomMCPSibling(t *testing.T) {
+	t.Parallel()
+
 	declared := loadDeclaredConfig(writeManifest(t, "mcp.json", `{"schema_version":1,"namespace":"mcp.","keys":[{"key":"mcp.custom_setting","type":"string","default":"x","description":"Custom setting."}]}`))
 	if len(declared.rejected) != 0 {
 		t.Fatal(declared.rejected)

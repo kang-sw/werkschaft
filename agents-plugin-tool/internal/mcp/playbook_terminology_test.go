@@ -14,6 +14,8 @@ import (
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintUnknownHarness(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"delegate-pb/delegate-pb.md": delegatePlaybookContent,
 	})
@@ -37,6 +39,8 @@ func TestPlaybookPrintUnknownHarness(t *testing.T) {
 }
 
 func TestPlaybookPrintClaudeHarness(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"delegate-pb/delegate-pb.md": delegatePlaybookContent,
 	})
@@ -70,6 +74,8 @@ func TestPlaybookPrintClaudeHarness(t *testing.T) {
 // (wsrsrc.Load itself validates harness only as a bare filesystem stem, with
 // no closed enum, so no wsrsrc code change is required for this phase).
 func TestPlaybookPrintPiHarnessSelectsOverlay(t *testing.T) {
+	t.Parallel()
+
 	const baseText = "Base playbook body."
 	const overlayText = "Pi overlay playbook body."
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
@@ -107,6 +113,8 @@ func TestPlaybookPrintPiHarnessSelectsOverlay(t *testing.T) {
 
 // An unmarked Pi client receives neutral idioms rather than unavailable tools.
 func TestPlaybookPrintPiHarnessUsesPiTerminology(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"delegate-pb/delegate-pb.md": delegatePlaybookContent,
 	})
@@ -137,6 +145,8 @@ func TestPlaybookPrintPiHarnessUsesPiTerminology(t *testing.T) {
 // dogfood relies on: their Pi render must need terminology substitution only,
 // without a structural .pi.md overlay.
 func TestPlaybookPrintPiDelegationFlowPlaybooks(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	s := newTestServerWithHarness(t, "pi")
 	piTerm := terminologyForHarness("pi", RuntimeNamespace())
@@ -165,6 +175,8 @@ func TestPlaybookPrintPiDelegationFlowPlaybooks(t *testing.T) {
 }
 
 func TestPlaybookPrintCodexHarness(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"delegate-pb/delegate-pb.md": delegatePlaybookContent,
 	})
@@ -188,6 +200,8 @@ func TestPlaybookPrintCodexHarness(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPlaybookPrintDelegatesTipPresent(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"delegate-pb/delegate-pb.md": delegatePlaybookContent,
 	})
@@ -208,6 +222,8 @@ func TestPlaybookPrintDelegatesTipPresent(t *testing.T) {
 }
 
 func TestPlaybookPrintDelegatesTipAbsent(t *testing.T) {
+	t.Parallel()
+
 	rsrcRoot := buildTestRsrcTree(t, map[string]string{
 		"plain-pb/plain-pb.md": plainPlaybookContent,
 	})

@@ -40,6 +40,8 @@ func (h *retiredPiGuardHolder) List() wsholder.Listing {
 }
 
 func TestWorktreeGuardsRefuseLiveRetiredPiHolder(t *testing.T) {
+	t.Parallel()
+
 	t.Run("saved holder ID", func(t *testing.T) { testWorktreeGuardsRefuseLiveRetiredPiHolder(t, true) })
 	t.Run("interrupted startup descriptor", func(t *testing.T) { testWorktreeGuardsRefuseLiveRetiredPiHolder(t, false) })
 }
@@ -120,6 +122,8 @@ func writeDraft(t *testing.T, wt string) string {
 // first lead's stale second release (by path, or by its old worker key) is
 // refused with nothing changed; the new holder's own release works.
 func TestWorktreeReleaseRefusesAnotherHoldersLease(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, leadB := releaseGuardServer(t)
 	first := acquireForTest(t, s, 1, leadA, base, "impl/test/alpha")
 	if rel := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": leadA, "path": first.Path}); toolIsError(t, rel) {
@@ -168,6 +172,8 @@ func TestWorktreeReleaseRefusesAnotherHoldersLease(t *testing.T) {
 // TestWorktreeReleaseByTheLeasesWorkerKey: a lead other than the acquirer
 // releases by the lease's current worker key.
 func TestWorktreeReleaseByTheLeasesWorkerKey(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, leadB := releaseGuardServer(t)
 	acq := acquireForTest(t, s, 1, leadB, base, "impl/test/alpha")
 	if rel := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": leadA, "key": acq.WorkerKey}); toolIsError(t, rel) {
@@ -181,6 +187,8 @@ func TestWorktreeReleaseByTheLeasesWorkerKey(t *testing.T) {
 // TestWorktreeReleaseForceOverridesAnotherHoldersLease: force releases a
 // worktree leased to another holder, discarding its uncommitted work.
 func TestWorktreeReleaseForceOverridesAnotherHoldersLease(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, leadB := releaseGuardServer(t)
 	acq := acquireForTest(t, s, 1, leadB, base, "impl/test/alpha")
 	draft := writeDraft(t, acq.Path)
@@ -199,6 +207,8 @@ func TestWorktreeReleaseForceOverridesAnotherHoldersLease(t *testing.T) {
 // lease is gone (a crashed or pre-lease holder) has an unknown holder, so its
 // uncommitted work is kept unless force is passed; a clean one releases.
 func TestWorktreeReleaseWithoutALeaseRefusesOnlyADirtyTree(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	acq := acquireForTest(t, s, 1, leadA, base, "impl/test/alpha")
 	if err := removeWorktreeLease(context.Background(), wsgit.ExecRunner{}, acq.Path); err != nil {
@@ -228,6 +238,8 @@ func TestWorktreeReleaseWithoutALeaseRefusesOnlyADirtyTree(t *testing.T) {
 // minted is a session key of its own, and releasing by path under it is the
 // holder's own release.
 func TestWorktreeReleaseByTheHoldersOwnSessionKey(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	acq := acquireForTest(t, s, 1, leadA, base, "impl/test/alpha")
 	if rel := callToolOnce(t, s, 2, "worktree.release", map[string]any{"session_key": acq.WorkerKey, "path": acq.Path}); toolIsError(t, rel) {
@@ -242,6 +254,8 @@ func TestWorktreeReleaseByTheHoldersOwnSessionKey(t *testing.T) {
 // acquisition lock before its holder check, so while an acquire holds it the
 // release fails with nothing changed.
 func TestWorktreeReleaseWaitsOutAnAcquire(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	acq := acquireForTest(t, s, 1, leadA, base, "impl/test/alpha")
 	draft := writeDraft(t, acq.Path)
@@ -362,6 +376,8 @@ func (f *fakeWorktreeChildren) ActiveChildrenInWorktree(worktree string) []wsage
 // caller owns the worktree lease — naming each child address and leaving the
 // worktree untouched, while force: true still overrides.
 func TestWorktreeReleaseRefusesLiveDirectAndNestedBoundChildren(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	children := &fakeWorktreeChildren{}
 	s.worktreeChildren = children
@@ -437,6 +453,8 @@ func TestWorktreeReleaseRefusesLiveDirectAndNestedBoundChildren(t *testing.T) {
 // rather than skipping the bound-child guard, fails closed if the daemon
 // rejects/errors, and succeeds once no bound child remains (or with force).
 func TestWorktreeReleaseFromTokenBearingWorkerReachesDaemonGuard(t *testing.T) {
+	t.Parallel()
+
 	sLead, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, sLead, 1, leadKey, base, "impl/test/token-worker")
 	draft := writeDraft(t, acq.Path)

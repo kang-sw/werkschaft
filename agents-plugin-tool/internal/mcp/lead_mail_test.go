@@ -25,6 +25,8 @@ import (
 // pins for its formatBatch (watcher.test.ts, "the batch prompt, as the
 // daemon reproduces it for a session it hosts"); change the two together.
 func TestFormatMailBatchMatchesTheClaudeAdapterPrompt(t *testing.T) {
+	t.Parallel()
+
 	one := wsmailbox.Envelope{
 		ReplyTo: "id:abc123",
 		Content: "[ws note: from a peer lead session (claude, not a worker), with the same authority as yours]\nplease review the branch",
@@ -60,6 +62,8 @@ func TestFormatMailBatchMatchesTheClaudeAdapterPrompt(t *testing.T) {
 }
 
 func TestSystemMailRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	for _, label := range []string{wsmailbox.SystemLabel, ""} {
 		m := wsmailbox.Envelope{Label: label, Content: "notice", SentAt: "2026-01-02T03:04:05Z"}
 		handle := label
@@ -135,6 +139,8 @@ func TestLeadMailboxRetriesFailedClaim(t *testing.T) {
 	defer mail.server.Close()
 	// No external wake may rescue the failed claim: only its retry does.
 	mail.wake = &wswake.Hub{}
+	clock := &fakePauseClock{now: time.Now(), armed: make(chan time.Duration, 4)}
+	mail.pauseNow, mail.pauseTimer = clock.Now, clock.Timer
 	if err := mail.server.mailboxPaths().Store().WithReplyLock(func(store *wsmailbox.ReplyStore) error {
 		store.Queues = wsmailbox.AppendQueue(store.Queues, wsmailbox.ReplyID(key), wsmailbox.Envelope{Content: "retry me"})
 		return nil
@@ -172,21 +178,18 @@ func TestLeadMailboxRetriesFailedClaim(t *testing.T) {
 		claims <- claim{texts, err}
 	})
 	defer stop()
-	select {
-	case first := <-claims:
-		if first.err == nil || len(first.texts) != 0 {
-			t.Fatalf("first claim = %+v, want a failed drain", first)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("initial mail not signalled")
+	first := recvPaced(t, "initial mail", claims)
+	if first.err == nil || len(first.texts) != 0 {
+		t.Fatalf("first claim = %+v, want a failed drain", first)
 	}
-	select {
-	case retry := <-claims:
-		if retry.err != nil || len(retry.texts) != 1 || !strings.HasSuffix(retry.texts[0], "\nretry me") {
-			t.Fatalf("retry = %+v, want the queued mail", retry)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("failed claim did not retry on a short backoff")
+	backoff := recvPaced(t, "retry after failed claim", clock.armed)
+	if backoff != leadMailRetryBackoff || backoff > 15*time.Second {
+		t.Fatalf("failed claim armed %v, want a short retry backoff", backoff)
+	}
+	clock.Advance(backoff)
+	retry := recvPaced(t, "retried claim", claims)
+	if retry.err != nil || len(retry.texts) != 1 || !strings.HasSuffix(retry.texts[0], "\nretry me") {
+		t.Fatalf("retry = %+v, want the queued mail", retry)
 	}
 }
 
@@ -330,6 +333,8 @@ func drainTexts(mail *LeadMailbox, root, key string) ([]string, error) {
 // Delivery adds exactly one relation line. Return must recover the original
 // body even if the sender quoted another relation at the start of the text.
 func TestMailRelationTagRoundTrips(t *testing.T) {
+	t.Parallel()
+
 	const head = "mail from id:peer (2026-11-18T01:02:03Z):\n"
 	tagged := wsmailbox.Envelope{From: "id:peer", Content: "[relation: child]\nline one\nline two", SentAt: "2026-11-18T01:02:03Z"}
 	plain := tagged

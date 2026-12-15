@@ -106,6 +106,8 @@ func boolInt(v bool) int {
 }
 
 func TestAgentGrantReadOnlyAndList(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range []string{"agent.grant", "agent.revoke"} {
 		if !readOnlyRefusedTool(tool, nil) {
 			t.Fatal(tool)

@@ -158,7 +158,6 @@ func TestHostedWorkerPlaybookNonTopLevelImplementerDoesNotReservePlan(t *testing
 	useLeadProfile(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	s := newTestServerWithHarness(t, wsagent.BackendClaude)
-	t.Cleanup(s.Close)
 	parent, err := s.sessions.mint(s.root, roleLead, "")
 	if err != nil {
 		t.Fatal(err)

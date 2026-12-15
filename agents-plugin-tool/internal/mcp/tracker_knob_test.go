@@ -33,7 +33,8 @@ func (f *whiteboardFixture) trackerOn(t *testing.T, key string) bool {
 }
 
 func TestTrackerKnobWriteDefaultsAndCatalog(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	if wsconfig.GlobalOnly(wsconfig.ItemWorkflowTrackerEnabled) {
 		t.Fatalf("workflow.tracker_enabled must resolve through every scope")
 	}
@@ -62,7 +63,7 @@ func TestTrackerKnobWriteDefaultsAndCatalog(t *testing.T) {
 	if !strings.Contains(resp, "workflow.tracker_enabled.claude: on [scope:global]") || strings.Contains(resp, "shadowed") {
 		t.Fatalf("a scope-less, harness-less write must land in the global claude bucket: %s", resp)
 	}
-	if v := readStoredOverride(t, wsconfig.ScopeGlobal, f.root, "workflow.tracker_enabled.claude"); v != "on" {
+	if v := readStoredOverrideIn(t, f.s.configOptions(), wsconfig.ScopeGlobal, f.root, "workflow.tracker_enabled.claude"); v != "on" {
 		t.Fatalf("stored global claude bucket = %q", v)
 	}
 	catalog = parseTuningCatalogResponse(t, f.call(t, "config.list", map[string]any{"format": "json"}))
@@ -72,14 +73,14 @@ func TestTrackerKnobWriteDefaultsAndCatalog(t *testing.T) {
 	if got := toolText(t, f.call(t, "config.get", map[string]any{"key": trackerKnobKey})); !strings.Contains(got, "workflow.tracker_enabled: on [scope:global]") {
 		t.Fatalf("config.get must read the session's harness bucket: %s", got)
 	}
-	if v := readStoredOverride(t, wsconfig.ScopeGlobal, f.root, whiteboardKnobKey+".claude"); v != "" {
+	if v := readStoredOverrideIn(t, f.s.configOptions(), wsconfig.ScopeGlobal, f.root, whiteboardKnobKey+".claude"); v != "" {
 		t.Fatalf("a tracker write must not touch the whiteboard knob, got %q", v)
 	}
 	resp = toolText(t, f.call(t, "config.tune", map[string]any{"key": trackerKnobKey, "reset": true}))
 	if !strings.Contains(resp, "workflow.tracker_enabled.claude: reset [scope:global]") || !strings.Contains(resp, "effective workflow.tracker_enabled: off [scope:builtin]") {
 		t.Fatalf("a scope-less reset must clear the global claude bucket and echo global: %s", resp)
 	}
-	if v := readStoredOverride(t, wsconfig.ScopeGlobal, f.root, "workflow.tracker_enabled.claude"); v != "" {
+	if v := readStoredOverrideIn(t, f.s.configOptions(), wsconfig.ScopeGlobal, f.root, "workflow.tracker_enabled.claude"); v != "" {
 		t.Fatalf("reset must remove the global claude bucket, got %q", v)
 	}
 
@@ -94,7 +95,8 @@ func TestTrackerKnobWriteDefaultsAndCatalog(t *testing.T) {
 }
 
 func TestTrackerKnobWriteRequiresLeadKeyAtEveryScope(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	delegate, err := f.s.sessions.mint(f.root, roleDelegate, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +112,8 @@ func TestTrackerKnobWriteRequiresLeadKeyAtEveryScope(t *testing.T) {
 }
 
 func TestTrackerKnobResolvesPerHarness(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tuneTracker(t, map[string]any{"value": "on", "harness": "claude"})
 	if !f.trackerOn(t, f.key) {
 		t.Fatalf("a global claude on must resolve on in a claude session")
@@ -130,7 +133,8 @@ func TestTrackerKnobResolvesPerHarness(t *testing.T) {
 }
 
 func TestTrackerKnobSessionScope(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	other, _ := parseLoginResponse(t, callLogin(t, f.s, 920000, f.root, nil))
 	f.tuneTracker(t, map[string]any{"value": "on", "scope": "session"})
 	if !f.trackerOn(t, f.key) {
@@ -151,7 +155,8 @@ func TestTrackerKnobSessionScope(t *testing.T) {
 }
 
 func TestEnableTrackerKnobForSessionWritesSessionBucket(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	other, _ := parseLoginResponse(t, callLogin(t, f.s, 920000, f.root, nil))
 	if f.trackerOn(t, f.key) {
 		t.Fatalf("precondition: knob resolves off")
@@ -178,7 +183,8 @@ func TestEnableTrackerKnobForSessionWritesSessionBucket(t *testing.T) {
 }
 
 func TestEnableTrackerKnobForSessionLeavesExplicitSessionOff(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tuneTracker(t, map[string]any{"value": "off", "scope": "session"})
 	if err := f.s.enableTrackerKnobForSession(f.key); err != nil {
 		t.Fatal(err)
@@ -187,7 +193,7 @@ func TestEnableTrackerKnobForSessionLeavesExplicitSessionOff(t *testing.T) {
 		t.Fatalf("an explicit session off must stand")
 	}
 	// A session all-bucket off stands even when a global harness bucket says off.
-	g := newWhiteboardFixture(t)
+	g := newParallelWhiteboardFixture(t)
 	g.tuneTracker(t, map[string]any{"value": "off", "harness": "claude"})
 	g.tuneTracker(t, map[string]any{"value": "off", "harness": "*", "scope": "session"})
 	if err := g.s.enableTrackerKnobForSession(g.key); err != nil {
@@ -199,7 +205,8 @@ func TestEnableTrackerKnobForSessionLeavesExplicitSessionOff(t *testing.T) {
 }
 
 func TestEnableTrackerKnobForSessionOverridesNonSessionOff(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tuneTracker(t, map[string]any{"value": "off", "harness": "claude"})
 	if err := f.s.enableTrackerKnobForSession(f.key); err != nil {
 		t.Fatal(err)
@@ -210,7 +217,8 @@ func TestEnableTrackerKnobForSessionOverridesNonSessionOff(t *testing.T) {
 }
 
 func TestEnableTrackerKnobForSessionNoopWhenAlreadyOn(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tuneTracker(t, map[string]any{"value": "on"})
 	if err := f.s.enableTrackerKnobForSession(f.key); err != nil {
 		t.Fatal(err)

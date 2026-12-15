@@ -313,6 +313,8 @@ func TestMaybePruneSkipsWithinCadence(t *testing.T) {
 }
 
 func TestMaybePruneDoStates(t *testing.T) {
+	t.Parallel()
+
 	for _, openRegistry := range []bool{false, true} {
 		t.Run(fmt.Sprint(openRegistry), func(t *testing.T) {
 			cache := t.TempDir()
@@ -460,7 +462,8 @@ func TestMaybePruneDoStates(t *testing.T) {
 }
 
 func TestMaybePruneDoesNotAllocateDoStateRegistry(t *testing.T) {
-	s, _ := doTestServer(t)
+	t.Parallel()
+	s, _ := newParallelDoTestServer(t)
 	dir := doStateProjectDir(t, s, s.root)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)

@@ -174,6 +174,8 @@ func TestDashboardReadPageWatchesTheMailboxPanel(t *testing.T) {
 
 // TestDashboardServedFileText pins the path text rule for each path form.
 func TestDashboardServedFileText(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	text := servedFileText(root)
 	outside := filepath.Join(filepath.Dir(root), "elsewhere", "x.md")

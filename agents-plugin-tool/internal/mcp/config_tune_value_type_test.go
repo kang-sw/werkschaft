@@ -12,12 +12,13 @@ import (
 // schema to an explicit anyOf string/object. An untyped value made model-server
 // tool-call parsers deliver agents.tier's object as a JSON-encoded string.
 func TestConfigTuneValueSchemaIsStringOrObject(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "# Test\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	ordinaryToolInventory(t, server)
 	list := callToolsList(t, server)
 	props := toolPropertiesByName(t, list, "config.tune")

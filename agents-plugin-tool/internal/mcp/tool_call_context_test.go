@@ -7,6 +7,8 @@ import (
 )
 
 func TestToolCallReasonSurvivesHarvest(t *testing.T) {
+	t.Parallel()
+
 	for _, key := range []string{"summary", "toolSummary", "tool_summary"} {
 		t.Run(key, func(t *testing.T) {
 			args := map[string]any{"cmd": "echo ok", "session_key": "owner", key: "  verify the change  "}
@@ -35,6 +37,8 @@ func TestToolCallReasonSurvivesHarvest(t *testing.T) {
 }
 
 func TestToolCallReasonPropertyOwnership(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name string
 		args map[string]any

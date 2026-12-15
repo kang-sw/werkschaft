@@ -25,11 +25,12 @@ func setupWorkflowManualNoteEnv(t *testing.T) {
 // it is appended immediately after "## Session State" — not prepended as a
 // top-of-body banner like the sibling scope/manuals/staleness injections.
 func TestWorkflowManualCarriesNotesBlockOnFreshAndContinuePositionedAfterSessionState(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	// Mint a key first (via the FRESH-with-root call itself) so we can write a
 	// note, then re-fetch workflow_manual under that same key for the CONTINUE
@@ -112,11 +113,12 @@ func assertNotesAfterSessionState(t *testing.T, body, wantKey, wantValue string)
 // workflow_manual "# Notes" block tagged "[repo]", and note.erase removes
 // the file so a subsequent workflow_manual no longer carries it.
 func TestWorkflowManualCarriesRepoLayerNoteAndErasesCleanly(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
 	callToolWithKey(t, s, 2, key, "note.write", map[string]any{
@@ -169,11 +171,12 @@ func TestWorkflowManualCarriesRepoLayerNoteAndErasesCleanly(t *testing.T) {
 // "# Notes" block tagged "[clone]", parallel to the machine/worktree/repo
 // cases covered elsewhere in this file.
 func TestWorkflowManualCarriesCloneLayerNote(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
 	callToolWithKey(t, s, 2, key, "note.write", map[string]any{
@@ -193,11 +196,12 @@ func TestWorkflowManualCarriesCloneLayerNote(t *testing.T) {
 // computeManuals-style silent-when-empty contract — showing
 // the empty-state hint when no note has ever been written on any layer.
 func TestWorkflowManualNotesBlockRendersEmptyStateHintWhenNoNotesExist(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	const emptyHint = "No notes. Notes are your short, always-in-context post-it reminders"
 
@@ -226,11 +230,12 @@ func TestWorkflowManualNotesBlockRendersEmptyStateHintWhenNoNotesExist(t *testin
 // list the next ones key-only, and that a key-only note's body is still
 // retrievable via note.query.
 func TestWorkflowManualNotesBlockListsKeysBeyondCapAndRemainsSearchable(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
 	total := notesInjectionCap + 3
@@ -283,11 +288,12 @@ func TestWorkflowManualNotesBlockListsKeysBeyondCapAndRemainsSearchable(t *testi
 // key/value while the muted-count line is present, but note.query still
 // returns the record unchanged.
 func TestWorkflowManualMutedNoteDropsFromBlockButStaysSearchable(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
 	callToolWithKey(t, s, 2, key, "note.write", map[string]any{
@@ -342,11 +348,12 @@ func TestWorkflowManualMutedNoteDropsFromBlockButStaysSearchable(t *testing.T) {
 // muting the highest-priority (cap-included) note must free its slot so the
 // previously key-only lowest-priority note now renders with its body.
 func TestWorkflowManualMutingOverCapAdjacentNoteFreesSlotForElidedNote(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
 	total := notesInjectionCap + 1
@@ -401,11 +408,12 @@ func TestWorkflowManualMutingOverCapAdjacentNoteFreesSlotForElidedNote(t *testin
 // — 1 hidden and 2 muted — so both the hidden line and the muted-count line
 // must appear in the same workflow_manual response.
 func TestWorkflowManualRendersMutedLineAndHiddenLineTogether(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
 	total := notesInjectionCap + notesKeyOnlyCap + 3
@@ -452,11 +460,12 @@ func TestWorkflowManualRendersMutedLineAndHiddenLineTogether(t *testing.T) {
 // line (zero bullet lines), distinct from the truly-empty case where the
 // block is skipped entirely (TestWorkflowManualNotesBlockAbsentWhenNoNotesExist).
 func TestWorkflowManualAllMutedRendersHeadingOnly(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 
 	callToolWithKey(t, s, 2, key, "note.write", map[string]any{

@@ -13,12 +13,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
-// worktreeListServer builds a fixture repo, an isolated key cache, a server,
-// and a lead key bound to the repo root.
+// worktreeListServer builds a fixture repo, a server, and a lead key bound to
+// the repo root. It shares TestMain's WS_CACHE_HOME instead of setting its own
+// so tests on it may run under t.Parallel(): what the worktree tools keep
+// there is keyed by project path (wsstate layout) or session key, the pool
+// sits beside the per-test repo, and leases live in each worktree's git dir.
+// Process-env readers on these paths (the key store, DashboardSessionSource)
+// resolve the same shared root.
 func worktreeListServer(t *testing.T) (s *Server, root, base, leadKey string) {
 	t.Helper()
 	root, base = worktreeFixture(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	s = NewServer(root, "test")
 	t.Cleanup(s.Close)
 	leadKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
@@ -77,6 +81,8 @@ func keyRecordPath(t *testing.T, s *Server, key string) string {
 // one from before worktree leases existed; the primary root and a foreign
 // linked worktree are excluded.
 func TestWorktreeListDispatch(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	ctx := context.Background()
 
@@ -220,6 +226,8 @@ func TestWorktreeListDispatch(t *testing.T) {
 }
 
 func TestWorktreeListDoesNotTouchKeyRecords(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
 	// Age both reported records past the touch guard; otherwise a touch would
@@ -247,6 +255,8 @@ func TestWorktreeListDoesNotTouchKeyRecords(t *testing.T) {
 }
 
 func TestWorktreeListReportsPrunedKeyRecordMissing(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
 	if err := os.Remove(keyRecordPath(t, s, acq.WorkerKey)); err != nil {
@@ -270,6 +280,8 @@ func TestWorktreeListReportsPrunedKeyRecordMissing(t *testing.T) {
 }
 
 func TestWorktreeListIncludesLegacyInTreePoolUnderDefaultConfig(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, leadKey := worktreeListServer(t)
 	legacyPath := filepath.Join(root, ".ws-worktrees", "legacy")
 	runGit(t, root, "worktree", "add", "--detach", legacyPath, base)
@@ -285,6 +297,8 @@ func TestWorktreeListIncludesLegacyInTreePoolUnderDefaultConfig(t *testing.T) {
 }
 
 func TestWorktreeListRejectsNonLead(t *testing.T) {
+	t.Parallel()
+
 	s, root, _, leadKey := worktreeListServer(t)
 	delegateKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleDelegate, leadKey)
 	if err != nil {
@@ -296,6 +310,8 @@ func TestWorktreeListRejectsNonLead(t *testing.T) {
 }
 
 func TestPorcelainPathsParsesRenamesAndCollapsedDirs(t *testing.T) {
+	t.Parallel()
+
 	root, _ := worktreeFixture(t)
 	runGit(t, root, "mv", "f.txt", "with space.txt")
 	if err := os.MkdirAll(filepath.Join(root, "untracked", "deep"), 0o755); err != nil {
@@ -315,6 +331,8 @@ func TestPorcelainPathsParsesRenamesAndCollapsedDirs(t *testing.T) {
 }
 
 func TestWorktreeListSchemaRequiresSessionKey(t *testing.T) {
+	t.Parallel()
+
 	if !toolSchemaRequiresSessionKey("worktree.list") {
 		t.Fatal("toolSchemaRequiresSessionKey(\"worktree.list\") = false, want true")
 	}
@@ -333,6 +351,8 @@ func TestWorktreeListSchemaRequiresSessionKey(t *testing.T) {
 // directory was removed without `git worktree prune` is left out: its record
 // is prunable, and describing it would only produce git failures.
 func TestWorktreeListSkipsPrunableEntries(t *testing.T) {
+	t.Parallel()
+
 	s, _, base, leadKey := worktreeListServer(t)
 	live := acquireForTest(t, s, 1, leadKey, base, "impl/test/live")
 	gone := acquireForTest(t, s, 2, leadKey, base, "impl/test/gone")
@@ -348,6 +368,8 @@ func TestWorktreeListSkipsPrunableEntries(t *testing.T) {
 // TestWorktreeListTextEmptyPool pins the empty-pool text form: the pools line
 // followed by "worktrees: none" and nothing else.
 func TestWorktreeListTextEmptyPool(t *testing.T) {
+	t.Parallel()
+
 	s, _, _, leadKey := worktreeListServer(t)
 	text := toolText(t, callToolOnce(t, s, 1, "worktree.list", map[string]any{"session_key": leadKey}))
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
@@ -360,6 +382,8 @@ func TestWorktreeListTextEmptyPool(t *testing.T) {
 // a malformed lease record is reported as a warning, not as a missing lease
 // and not as a list failure.
 func TestWorktreeListWarnsOnUnreadableLease(t *testing.T) {
+	t.Parallel()
+
 	s, _, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, s, 1, leadKey, base, "impl/test/alpha")
 	adminDir := strings.TrimSpace(string(runGitOutput(t, acq.Path, "rev-parse", "--absolute-git-dir")))

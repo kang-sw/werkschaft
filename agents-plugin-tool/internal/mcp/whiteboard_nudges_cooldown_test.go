@@ -13,7 +13,8 @@ import (
 // again only once the cooldown has passed, while a newly overdue topic is
 // delivered at once, as one coalesced message.
 func TestWhiteboardNudgeOverdueCooldownAcrossBoardEdits(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	first := nudgeNow.Add(2 * time.Hour)
 	f.n.process(f.target, first)
 	if len(f.queue(t)) != 1 {

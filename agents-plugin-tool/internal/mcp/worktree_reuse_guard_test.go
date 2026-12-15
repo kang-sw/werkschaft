@@ -71,6 +71,8 @@ func releasedCandidate(t *testing.T, s *Server, lead, base string) string {
 // still carries a lease is another holder's; acquisition creates a new one
 // and leaves the original lease and checkout as they were.
 func TestWorktreeAcquireSkipsAnExtantLease(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, leadB := releaseGuardServer(t)
 	held := acquireForTest(t, s, 1, leadA, base, "impl/test/held")
 	// The holder's checkout detaches (a worker parked it) but its lease stays.
@@ -97,6 +99,8 @@ func TestWorktreeAcquireSkipsAnExtantLease(t *testing.T) {
 // binding from before the release whose process still lives; it reuses the checkout once only a pre-release binding without a live
 // process remains. A daemon that cannot answer makes it busy.
 func TestWorktreeAcquireSkipsOccupiedCheckouts(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		children []wsagent.BoundWorktreeChild
@@ -229,6 +233,8 @@ func TestWorktreeAcquireClaimExcludesSpawnAndRelease(t *testing.T) {
 // only children bound since the checkout's last completed release; earlier
 // ones (the stale waiting children of earlier leases) no longer refuse it.
 func TestWorktreeReleaseIgnoresBindingsFromBeforeTheLastRelease(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	occ := &occupancyFake{}
 	s.worktreeChildren = occ
@@ -262,6 +268,8 @@ func TestWorktreeReleaseIgnoresBindingsFromBeforeTheLastRelease(t *testing.T) {
 // TestWorktreeReleaseForceIsReservedToTheRootLead: a worker's (parented
 // lead) key may not force; nothing changes. The root lead may.
 func TestWorktreeReleaseForceIsReservedToTheRootLead(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	acq := acquireForTest(t, s, 1, leadA, base, "impl/test/force")
 	draft := writeDraft(t, acq.Path)
@@ -286,6 +294,8 @@ func TestWorktreeReleaseForceIsReservedToTheRootLead(t *testing.T) {
 // reports each outcome; a failed interrupt is reported, and the checkout stays
 // out of reuse while that child's process lives.
 func TestWorktreeForcedReleaseCancelsEarlierTurnsAndReportsOutcomes(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, leadB := releaseGuardServer(t)
 	occ := &occupancyFake{}
 	s.worktreeChildren = occ
@@ -337,6 +347,8 @@ func TestWorktreeForcedReleaseCancelsEarlierTurnsAndReportsOutcomes(t *testing.T
 // notice; an old daemon's flagless answer counts every child; an old daemon
 // that lacks the notice route leaves a warning and a completed release.
 func TestWorktreeReleaseBoundaryMixedVersions(t *testing.T) {
+	t.Parallel()
+
 	sLead, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, sLead, 1, leadKey, base, "impl/test/mixed")
 
@@ -465,6 +477,8 @@ func TestWorktreeReleaseFailsAndKeepsTheLeaseWithoutItsBoundary(t *testing.T) {
 // the per-worktree lock still holds (no spawn or acquisition claim can pass
 // between them) and before the lease goes.
 func TestWorktreeReleaseNotifiesAfterTheMarkerUnderTheLock(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	occ := &occupancyFake{}
 	s.worktreeChildren = occ
@@ -514,6 +528,8 @@ func TestWorktreeReleaseNotifiesAfterTheMarkerUnderTheLock(t *testing.T) {
 // turns on a forced release, and a non-forced release still refuses the bound
 // child.
 func TestWorktreeReleaseAgainstAnOldDaemon(t *testing.T) {
+	t.Parallel()
+
 	sLead, root, base, leadKey := worktreeListServer(t)
 	acq := acquireForTest(t, sLead, 1, leadKey, base, "impl/test/old-daemon")
 	draft := writeDraft(t, acq.Path)
@@ -879,6 +895,8 @@ func TestWorktreeReleaseReportsAForwardedNoticeOutcome(t *testing.T) {
 // reader takes no release notice, or that has no daemon at all, completes the
 // release and warns that no daemon was told.
 func TestWorktreeReleaseWarnsWhenNoDaemonHearsOfIt(t *testing.T) {
+	t.Parallel()
+
 	s, base, leadA, _ := releaseGuardServer(t)
 	for i, reader := range []WorktreeChildrenReader{&fakeWorktreeChildren{}, nil} {
 		s.worktreeChildren = reader

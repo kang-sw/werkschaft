@@ -20,6 +20,7 @@ import (
 // TestRationaleQueryListedAndSessionKeyed is Phase 1 acceptance test 12: the
 // tool is advertised in tools/list and requires a session_key like git.log.
 func TestRationaleQueryListedAndSessionKeyed(t *testing.T) {
+	t.Parallel()
 	if !toolSchemaRequiresSessionKey("rationale.query") {
 		t.Fatal("toolSchemaRequiresSessionKey(\"rationale.query\") = false, want true")
 	}
@@ -27,9 +28,9 @@ func TestRationaleQueryListedAndSessionKeyed(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "# Test\n")
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	ordinaryToolInventory(t, server)
 	listResp := callToolsList(t, server)
@@ -49,16 +50,17 @@ func TestRationaleQueryListedAndSessionKeyed(t *testing.T) {
 // the JSON-argument-to-Options mapping in server.go (which wsrationale's own
 // tests bypass), so a typo'd or dropped argument key would be caught.
 func TestRationaleQueryDispatchMapsArguments(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	mustWrite(t, root, "svc/handler.go", "package svc\n")
 	runGit(t, root, "add", "-A")
 	runGit(t, root, "commit", "--cleanup=verbatim", "-m",
 		"seed\n\n## AI Context\n- wired the widget for 260701-feat-widget\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, err := server.sessions.mint(root, roleLead, "")
 	if err != nil {
@@ -479,11 +481,12 @@ func (r *blockingRationaleStreamRunner) StreamGit(ctx context.Context, _ string,
 }
 
 func TestRationaleQueryGitRunnerDefaultsToGitbatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 
 	r := s.rationaleGitRunner()
@@ -498,12 +501,13 @@ func TestRationaleQueryGitRunnerDefaultsToGitbatch(t *testing.T) {
 }
 
 func TestRationaleQueryDoInnerRemainingBudgetPropagation(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	s := newCallTestServer(root)
+	s := newCallTestServerWithEnv(root, env)
 	t.Cleanup(s.Close)
 	runner := &blockingRationaleStreamRunner{}
 	s.rationaleRunner = runner
@@ -549,7 +553,8 @@ func TestRationaleQueryDoInnerRemainingBudgetPropagation(t *testing.T) {
 }
 
 func TestRationaleQueryDoBudgetCancelsLongScan(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	s.doLimits = wsdo.Limits{
 		SoftDeadline: 120 * time.Millisecond,
 		HardDeadline: 500 * time.Millisecond,

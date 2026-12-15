@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d5bcfe6a40aa54c5
 sage-review-completeness-reviewed: d5bcfe6a40aa54c5
+completed: 2026-12-16
 ---
 
 # internal/mcp `-short` Test Diet, `t.Parallel()` Adoption, Test `Server` Leak Cleanup, and `ci-test-shard.sh` Timeout Alignment
@@ -127,3 +128,81 @@ During immediate review sweeps `0127767c..79dcc04f` and `79dcc04f..6b5c068d`, `c
    - `go test -count=1 -run '^(TestCITestShardSelection|TestCIWaitBudgetTimeoutAlignment)$' ./internal/wsrsrc` (and full `go test -count=1 ./internal/wsrsrc` covering `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go`) passes.
    - `env -u WS_MCP_NAMESPACE go test -count=1 -short -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil` passes with zero violations and zero stale baseline rows.
    - `GOOS=windows go vet ./internal/mcp` passes with zero warnings.
+
+### Result (9e7e677241) - 2026-12-16
+
+Landed on `impl/develop/tug-ashen-finer` as `aeb47ae82f..9e7e677241` (15 commits). The scope was test-only (T0) plus two Owner-approved exceptions, listed under Decisions.
+
+**What landed**
+- `(4254)`: `4ca2cf2113` adds `pkg_go_timeout()` in `agents-plugin-tool/scripts/ci-test-shard.sh`. `run_packages()` and the single-batch `run_pkg_shard()` share it. It defaults to `20m`. With `WS_SHARD_DEADLINE_SEC` set, it is the remaining `shard_deadline` minus `60s`, clamped to at least `60s`. The new contract case `TestCITestShardSelection/deadline_override_timeout` uses bounded/pattern assertions, because the derived value depends on wall clock (design-review note 1).
+- Test `Server` lifecycle (Step 1): `7b902368b2` added `t.Cleanup(s.Close)` to shared helpers. `9e7e677241` added it at 71 direct `NewServer*` sites in 8 files. That was the review fix.
+- `t.Parallel()` adoption. `960eb693e1` added the `parallelTestEnv` spine (`internal/mcp/parallel_env_test.go`). The leaf commits:
+  - `30c82de605`/`6eecb7b295`/`bbfebc5a09`: 648 statically isolated tests.
+  - `7d19875942`: 58 `newIxEnv`/`occupiedMoveFixture` tests.
+  - `4754dd0836`: about 150 whiteboard/tracker tests.
+  - `8d46696972`: 101 git-merge/worktree/commit-provenance/review-watermark sites.
+  - `b7e48f9f3b`: 266 tests on mid-size fixtures.
+  - `ff1120d4e9`: 166 tests whose only blocker was a direct `t.Setenv`.
+  Tests stay sequential where production reads process env or global state: `os.Getenv`/`os.Environ`, zero-value default dirs (`wsmailbox.Paths{}`, `wsdashboard.Dir("")`, `wsconfig.Options{}`, `NewAgentKeyStore`), `WS_RSRC_DEV_CHECKOUT` in `wspackage`, `wscred`/HOME, `FileIOCounters` deltas, global seams/clocks, or global hub subscribers.
+- Hotspot diet (`3da2c1c01b`):
+  - Shared initialized index templates with per-case copies, and reused merge templates.
+  - `git fast-import` branch setup, and grouped Bo writes. Every dispatch and assertion is kept.
+  - 32 newly parallel subtests.
+  - `TestLeadMailboxRetriesFailedClaim` now advances `fakePauseClock` at the armed barrier: 12.07s → 2.08s.
+- Testing manual: `6208629801` updates `ai-docs/manuals/testing.md`:
+  - Step 5 rationale restated around `(4251)=a`: cross-package contention, and fast per-shard feedback within `8m`.
+  - The `(4254)` override behaviour is documented.
+  - The TSan pre-exec hang variant (`syscall.forkExec`/`readlen` + `exec.(*Cmd).awaitGoroutines`) is added.
+- Production (`f871d227d7`): `internal/gitbatch/gitbatch.go` `waitDelay` 300ms → 2s.
+
+**`(4256)` gated tests** (skipped only under `-short`):
+- `TestTrackerUpdateWritesEveryEventCommand`: 16.11s isolated after the diet. In `-short` it is covered by `TestTrackerUpdateWritesStructureAttributes`.
+- `TestGitMergePlanSerialIntegrationAndBatches/batch-32`: 11.5s isolated, 559 `merge-tree` calls. In `-short` it is covered by `/batch-10` (64 calls) and the parent serial integration.
+- Smoke tests that still run in `-short`: tracker `TestTrackerUpdateWritesStructureAttributes`, ticket-index `TestQueryImplBranchStaleness`, git-merge `TestGitMergePlanSerialIntegrationAndBatches` (batch-10), review-watermark `TestWatermarkSweepFlow`, live-admission `TestLiveAdmissionSummaryCallbacksReuseProof`.
+
+**`(4255)` removed testwait baseline rows** (all from migrated tests; no rows added):
+- `internal-mcp-01.tsv`:
+  - `TestDashboardKeyOffAndKeyOnServersOnOneRoot` `time.Sleep(100ms)`.
+  - `TestWhiteboardArtifactSweepRunsOnceInBackground` `time.Sleep` ×2 (10ms, 300ms).
+- `internal-mcp-2612-01.tsv`:
+  - `TestWhiteboardArtifactSweepRunsOnceInBackground` `time.Now().Add(10s)`.
+  - `lead_mail_test.go` `TestLeadMailboxRetriesFailedClaim` `time.After(5 * time.Second)` and `time.After(15 * time.Second)`.
+
+**Budget measurement** (`go test -count=1 -timeout 20m -tags=browser -short -json ./internal/mcp`, local macOS, 16 CPUs)
+- Before (`aeb47ae82f`): 1062s wall. Top-level 2725 pass / 113 skip; subtests 2986 pass / 19 skip.
+- After (`3da2c1c01b`): 436s wall, rc=0. Top-level 2725 pass / 114 skip; subtests 2992 pass / 20 skip. Only the two gates are new skips.
+- Shape after: sequential phase 262s (1412 tests), parallel phase 174s (1427 tests).
+- **Shortfall:** the `< 180s` target is missed by 256s. The remaining sequential tests are blocked by production process-env readers. Under the `t.Setenv` versus parallelism constraint they need production env plumbing, which is out of scope. The parallel phase is fork-bound on macOS: git subprocess forks of a large test binary inflate per-test wall time 6-8x under saturation. Per `(4250)=a`, the gap was not closed by gating beyond exhaustive cases.
+- **Largest remaining sequential blockers** (sole-blocker seconds): direct `t.Setenv` of env-namespace/permission keys (400 tests, ~122s), `newWhiteboardFixture` process-env readers (100, ~52s), `setupMailboxTestEnv` (81, ~27s), `newHostedKeyFixture` (63, ~24s), `useResourceFixture` (`WS_RSRC_DEV_CHECKOUT`, 48, ~15s). `TestLiveAdmissionSummaryRecoveryRetainsCandidate` still takes 30s: `wslive.SummaryCommits.scheduleLocked` uses the `HeartbeatInterval` constant, and no seam exists for it.
+- Ubuntu CI `< 90s`: unverified. No CI shard run on this branch yet.
+
+**Verification**
+- `go test -count=1 ./internal/wsrsrc`: ok (182.6s).
+- `python3 scripts/test_ci_test_shard.py`: 23 tests OK.
+- `env -u WS_MCP_NAMESPACE go test -count=1 -short -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: ok.
+- `GOOS=windows go vet ./internal/mcp ./internal/gitbatch` and `go vet -tags=browser ./internal/mcp`: ok, 0 warnings.
+- `go test ./internal/gitbatch` and `go test -short ./internal/wsindex`: ok.
+- `ci-test-shard.sh lite mcp 0 2`: rc=0, 202s. `lite mcp 1 2`: rc=0, 218s (balanced).
+- `ci-test-shard.sh lite all`: rc=1, 704s, target not met. Non-mcp packages dominate: `wsdashboard` 417s, `wswhiteboard` 387s. Four tests failed, each on a ~5-6s exec deadline for a freshly built binary or script under full-repo load:
+  - `execjob` `TestLaunchResolvesABareCommandOnTheEnvironPATH`
+  - `wsext` `TestResolvePythonSkipsOlderPathCandidate`
+  - `wsagent` `TestPooledSummaryActionIODelta` (an I/O-delta assertion)
+  - `mcp` `TestDoComputerUseClampsDefaultTimeoutAndRefusesLowBudget`, which is sequential and passes alone (`-count=3`).
+  Three of the four are outside this ticket's diff.
+- Race (`go test -race -count=1 -short ./internal/mcp`): **not passing on macOS, classified environmental.** Three attempts each reported 0 `DATA RACE`:
+  - default `-parallel`, `-timeout 40m`;
+  - `-parallel 8`, `-timeout 60m`;
+  - a quarter-chunk at `-parallel 4`.
+  Each failed on the documented Go 1.26.2 TSan pre-exec fork flake: forked git children `SIGSEGV`, `ThreadSanitizer: CHECK failed`, and pre-exec wedges (`wait4` on a child that never execs, sibling in `forkExec`/`readlen`) that exhaust the timeout. TSan-slowed sibling forks also exceed the git `WaitDelay`. Parallelism raises concurrent forks, so this flake shows up more often than before. Every leaf ran its converted set under `-race -short` in chunks and found no `DATA RACE`. A Linux race run is still outstanding.
+- Reviews: `code-review-lite` came back clean. `code-review-performance:medium` found one Important issue (newly parallel tests left Servers unclosed, leaking goroutines), fixed in `9e7e677241`.
+
+**Decisions**
+- The lead approved per-server roots through the existing `ServerOptions.Env` connection-env plumbing. It is used only for keys that production reads via `Server.getenv`/`environ`. No new production seam was added.
+- `(4286)=a` (Owner, Office `(4112)`): one-line exception to `(4252)` for `gitbatch.waitDelay` 300ms → 2s. `os/exec` applies `WaitDelay` after normal exits too. On darwin, a concurrently forked sibling holds the CLOEXEC pipe write end until its `execve`. Under the parallelized suite, the 300ms bound turned successful git exits into `ErrWaitDelay` (`TestB5GCRacesAcquire`, `TestFlushOriginClosedAndReleases`).
+- Follow-up, not filed: `internal/wsindex/origin.go` `LoadContext` ignores the `FetchTrack` error, and `OriginTicketsAt` ignores the `ls-tree` error. A transient git failure can therefore silently skip the origin-closed drop.
+- Pre-existing gofmt drift in `computer_use_test.go`, `dynamic_tier_router_test.go` and `hosted_login_test.go` is present at the base commit too. It is left untouched.
+
+
+## Resolution (2026-12-16)
+
+internal/mcp -short 1062s->436s via t.Parallel()/per-server env + hotspot diet; (4254) shard timeout; gitbatch WaitDelay 2s ((4286)=a). <180s target shortfall and macOS TSan race-gate flake recorded in Result.

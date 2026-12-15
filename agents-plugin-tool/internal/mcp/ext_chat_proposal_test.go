@@ -105,6 +105,8 @@ func (f *extChatProposalFixture) proposals(t *testing.T) []wschat.Proposal {
 	return rows
 }
 func TestExtChatProposalModesAndPolicy(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{extChatMessageTool, extChatReactionTool} {
 		for _, policy := range []string{"draft default", "approval allowed", "approval missing", "approval false", "unopted approval"} {
 			t.Run(name+"/"+policy, func(t *testing.T) {
@@ -187,6 +189,8 @@ func TestExtChatProposalModesAndPolicy(t *testing.T) {
 	f.assertEmpty(t)
 }
 func TestExtChatProposalCapabilityAndLimitGates(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, tool, missing, want string
 		extra                     map[string]any
@@ -312,6 +316,8 @@ func TestExtChatProposalTrustedIdentityAndNoPrefTools(t *testing.T) {
 	}
 }
 func TestExtChatProposalConcurrentRevocation(t *testing.T) {
+	t.Parallel()
+
 	for _, grant := range []string{"session", "conversation"} {
 		for _, name := range []string{extChatMessageTool, extChatReactionTool} {
 			t.Run(grant+"/"+name, func(t *testing.T) {

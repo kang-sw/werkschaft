@@ -15,6 +15,8 @@ func (s claudeAdvisorySession) GetOverride(_, key string) (string, bool) {
 }
 
 func TestCompactionHostedClaudeResolutionAndSettings(t *testing.T) {
+	t.Parallel()
+
 	catalog, err := DashboardConfigCatalog("wsflow")
 	if err != nil {
 		t.Fatal(err)

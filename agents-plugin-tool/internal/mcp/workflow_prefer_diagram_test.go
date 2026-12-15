@@ -11,7 +11,8 @@ import (
 )
 
 func TestPreferDiagramScopesAndRendering(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	tune := func(key, value, scope string) {
 		t.Helper()
 		args := map[string]any{"key": key, "value": value}
@@ -72,6 +73,8 @@ func TestPreferDiagramScopesAndRendering(t *testing.T) {
 }
 
 func TestPreferDiagramCustomRules(t *testing.T) {
+	t.Parallel()
+
 	for _, example := range []string{
 		"```text\n## Rules\nexample\n```\n",
 		"~~~text\n## Rules\nexample\n~~~\n",
@@ -99,7 +102,8 @@ func TestPreferDiagramCustomRules(t *testing.T) {
 }
 
 func TestPreferDiagramEmbeddedSectionIgnoresEarlierExamples(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	earlier := "# Manual\n\n```text\n### Whiteboard\n#### Rules\nexample\n```\n\n### Whiteboard\n\n#### Rules\nEarlier override.\n"
 	for _, realRules := range []bool{false, true} {
 		example := "~~~text\n## Rules\nexample\n~~~\n"

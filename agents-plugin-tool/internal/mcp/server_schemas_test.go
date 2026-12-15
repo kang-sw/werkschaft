@@ -12,6 +12,8 @@ import (
 // inputSchema. Descriptions are intentionally not compared because
 // withSessionKeyToolSchemas rewrites wire prose to sessionKeyPropertyDescription.
 func TestSessionKeyPostprocessorCatalogParity(t *testing.T) {
+	t.Parallel()
+
 	matched := 0
 	playbookRenderChecked := false
 	for _, tool := range tools() {

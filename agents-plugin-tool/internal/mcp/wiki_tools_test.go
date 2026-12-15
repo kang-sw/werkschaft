@@ -50,7 +50,8 @@ func (f *whiteboardFixture) wikiRead(t *testing.T, path string) (string, string)
 // edit, refuse an overlapping one and a stale base with both texts, and
 // read history, search, and diff.
 func TestWikiToolsSaveReadHistoryAndConflicts(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 
 	out := f.wikiCall(t, wikiUpdateTool, map[string]any{"store": "me", "wiki": "docs", "op": "write", "new_wiki": true, "path": "guides/setup", "content": "one\ntwo\nthree\n"})
@@ -162,7 +163,8 @@ func TestWikiToolsSaveReadHistoryAndConflicts(t *testing.T) {
 // TestWikiUpdateImages: a write pastes a base64 image and reports its
 // sha256 to reference; bytes that are no image, or no base64, are refused.
 func TestWikiUpdateImages(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 	sum := sha256.Sum256(png)
@@ -226,7 +228,8 @@ func TestWikiToolsSupportConversationOwnStoreOnly(t *testing.T) {
 // answers under its canonical name; a write of an HTML page carrying
 // images is refused; both tool descriptions describe HTML pages.
 func TestWikiToolsHTMLPages(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	ordinaryToolInventory(t, f.s)
 	f.trackerUpdate(t, trackerPersonal)
 	doc := "<!DOCTYPE html>\n<html><body><p>hi</p></body></html>\n"
