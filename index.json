@@ -505,18 +505,6 @@
     "261215-bug-mailbox-recv-empty-json-array": {
       "registered_at": "2026-12-14T22:56:23Z"
     },
-    "261215-bug-sweep13-r3-reset-admission-stale-retry-and-filter-test": {
-      "registered_at": "2026-12-15T07:38:28Z"
-    },
-    "261215-bug-sweep13-r4-cancellable-flush-and-direct-stale-admission": {
-      "registered_at": "2026-12-15T08:56:41Z"
-    },
-    "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
-      "registered_at": "2026-12-14T20:51:35Z"
-    },
-    "261215-bug-sweep13-rationale-cache-v2-isolation-and-r2-hardening": {
-      "registered_at": "2026-12-15T03:45:39Z"
-    },
     "261215-bug-sweep15-cross-workspace-move-hardening": {
       "registered_at": "2026-12-15T01:35:32Z",
       "lease": {
