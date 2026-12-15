@@ -1,3 +1,5 @@
+import { getDocumentMutationHub } from "./lib/document-mutation-hub.ts";
+
 export interface ReferencePreview {
   title: string;
   summary: string;
@@ -167,22 +169,25 @@ export function mount(doc: Document, win: Window): () => void {
     }
     return false;
   };
-  const observer = new MutationObserver(records => {
-    if (active && !active.isConnected) close();
-    if (records.some(r => {
-      if (r.type === "attributes" && r.target === doc.documentElement) return true;
-      if (transient(r.target)) return false;
-      const el = r.target.nodeType === 1 ? r.target as Element : r.target.parentElement;
-      if (!el?.closest("#r-board, section.topic")) return false;
-      // Composer/pill insertion and removal may be reported on the board itself.
-      const changed = [...r.addedNodes, ...r.removedNodes];
-      return r.type !== "childList" || !changed.length || changed.some(node => !transient(node));
-    })) {
-      cache.clear();
-      if (!active || !active.isConnected) close();
-    }
+  const unsubscribe = getDocumentMutationHub(win).subscribe({
+    root: doc.documentElement,
+    options: { attributes: true, attributeFilter: ["data-rid", "data-th"], childList: true, subtree: true, characterData: true },
+    callback(records) {
+      if (active && !active.isConnected) close();
+      if (records.some(r => {
+        if (r.type === "attributes" && r.target === doc.documentElement) return true;
+        if (transient(r.target)) return false;
+        const el = r.target.nodeType === 1 ? r.target as Element : r.target.parentElement;
+        if (!el?.closest("#r-board, section.topic")) return false;
+        // Composer/pill insertion and removal may be reported on the board itself.
+        const changed = [...r.addedNodes, ...r.removedNodes];
+        return r.type !== "childList" || !changed.length || changed.some(node => !transient(node));
+      })) {
+        cache.clear();
+        if (!active || !active.isConnected) close();
+      }
+    },
   });
-  observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-rid", "data-th"], childList: true, subtree: true, characterData: true });
   doc.addEventListener("mouseover", over); doc.addEventListener("mouseout", out);
   doc.addEventListener("focusin", over); doc.addEventListener("focusout", out);
   doc.addEventListener("keydown", key); doc.addEventListener("scroll", scroll, true);
@@ -191,7 +196,7 @@ export function mount(doc: Document, win: Window): () => void {
   win.addEventListener("resize", close); win.addEventListener("blur", close);
   pop.addEventListener("mouseenter", keep); pop.addEventListener("mouseleave", leave);
   const destroy = (): void => {
-    close(); observer.disconnect(); pop.remove(); cache.clear(); mounted.delete(doc);
+    close(); unsubscribe(); pop.remove(); cache.clear(); mounted.delete(doc);
     doc.removeEventListener("mouseover", over); doc.removeEventListener("mouseout", out);
     doc.removeEventListener("focusin", over); doc.removeEventListener("focusout", out);
     doc.removeEventListener("keydown", key); doc.removeEventListener("scroll", scroll, true);

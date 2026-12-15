@@ -19,18 +19,17 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Opt-in like rail_hover_browser_test.go, but no StartDaemon: only production
+// Like rail_hover_browser_test.go, but no StartDaemon: only production
 // renderers/route and a private httptest transport, with no provider sources.
 func TestRailWorktreeAdmissionBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run cached Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	home := t.TempDir()
 	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "WS_CACHE_ROOT"} {
 		t.Setenv(name, filepath.Join(home, name))

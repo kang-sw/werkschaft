@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"html/template"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -483,5 +484,88 @@ func TestWSViewDiffListContainerChanges(t *testing.T) {
 	spoofList = strings.Replace(spoofList, "<li", "<li"+spoof, 1)
 	if got := diffWSView(cleanList, spoofList, nil, "test"); got == nil || len(got.Items) != 0 {
 		t.Fatalf("author metadata on list fabricated diff: %+v", got)
+	}
+}
+
+func TestWSViewDiffChartOpaque(t *testing.T) {
+	old := `<ws:view><v:card>keep</v:card><v:chart title="Latency" height="360" data-wsv-chart-idx="99">{"title":"a < b & c > d <p>old</p>","data":{"values":[{"x":1}]}}</v:chart></ws:view>`
+	cur := strings.Replace(old, `<p>old</p>`, `<p>new</p>`, 1)
+	d := assertWSViewDiff(t, old, cur, [3]int{0, 1, 0}, "mod:v:chart[0]")
+	if d.Items[0].WordDiff || len(d.Items[0].Words) != 0 {
+		t.Fatalf("chart diff should be atomic, got %+v", d.Items[0])
+	}
+	wantNone(t, d.Items[0].Old, "data-wsv-chart-idx")
+	wantAll(t, d.Items[0].Old, "<pre>&lt;v:chart", template.HTMLEscapeString(`"a < b & c > d <p>old</p>"`), `&lt;/v:chart&gt;`)
+
+	// Removal snapshot must also preserve raw chart JSON without data-wsv-chart-idx.
+	removed := `<ws:view><v:card>keep</v:card></ws:view>`
+	d = assertWSViewDiff(t, old, removed, [3]int{0, 0, 1}, "del:v:card[0]")
+	wantNone(t, d.Items[0].Old, "data-wsv-chart-idx")
+	wantAll(t, d.Items[0].Old, "<pre>&lt;v:chart", template.HTMLEscapeString(`"a < b & c > d <p>old</p>"`))
+
+	// Whitespace/JSON formatting change inside <v:chart> must still be detected as a modification,
+	// and author-supplied data-wsv-chart-idx alone must not fabricate a diff.
+	spoofOnly := strings.Replace(old, ` data-wsv-chart-idx="99"`, "", 1)
+	if got := diffWSView(old, spoofOnly, nil, "test"); got == nil || len(got.Items) != 0 {
+		t.Fatalf("spoofed data-wsv-chart-idx fabricated diff: %+v", got)
+	}
+	reformatted := strings.Replace(spoofOnly, `"x":1`, `"x": 1`, 1)
+	assertWSViewDiff(t, spoofOnly, reformatted, [3]int{0, 1, 0}, "mod:v:chart[0]")
+
+	// Self-closing chart before a full chart must not swallow the intervening markup.
+	mixed := `<ws:view><v:chart title="Empty" data-wsv-chart-idx="7"/><p>old</p><v:chart title="Real">{"mark":"bar"}</v:chart></ws:view>`
+	mixedCur := strings.Replace(mixed, "<p>old</p>", "<p>new</p>", 1)
+	assertWSViewDiff(t, mixed, mixedCur, [3]int{0, 1, 0}, "mod:p[0]")
+}
+
+func TestWSViewDiffProtectUnclosedLinear(t *testing.T) {
+	const count = 400
+	var raw strings.Builder
+	var want strings.Builder
+	raw.WriteString("<ws:view>")
+	want.WriteString("<ws:view>")
+	// Closed instances before unclosed ones must still extract normally.
+	raw.WriteString(`<v:chart title="C0">{"mark":"bar"}</v:chart>`)
+	want.WriteString(`<v:chart title="C0" data-wsv-chart-idx="0"></v:chart>`)
+	// First unclosed chart precedes a closed mermaid to verify per-kind flags stay independent.
+	raw.WriteString(`<v:chart data-wsv-chart-idx="7">`)
+	want.WriteString(`<v:chart>`)
+	raw.WriteString(`<v:mermaid title="M0">A-->B</v:mermaid>`)
+	want.WriteString(`<v:mermaid title="M0" data-wsv-mmd-idx="0"></v:mermaid>`)
+	for i := 0; i < count; i++ {
+		raw.WriteString(`<v:chart data-wsv-chart-idx="9"><v:mermaid data-wsv-mmd-idx="8">`)
+		want.WriteString(`<v:chart><v:mermaid>`)
+		if i%50 == 0 {
+			raw.WriteString(`<v:chart data-wsv-chart-idx="3"/><v:mermaid data-wsv-mmd-idx="4"/>`)
+			want.WriteString(`<v:chart></v:chart><v:mermaid></v:mermaid>`)
+		}
+	}
+	raw.WriteString("<p>tail</p></ws:view>")
+	want.WriteString("<p>tail</p></ws:view>")
+
+	searches := 0
+	tree := &wsvTree{
+		findClose: func(re *regexp.Regexp, s string) []int {
+			searches++
+			return re.FindStringIndex(s)
+		},
+	}
+	got := tree.protect(raw.String())
+	if got != want.String() {
+		t.Fatalf("protect output mismatch:\nlen=%d want=%d", len(got), len(want.String()))
+	}
+	// Expect exactly 4 close searches: closed chart, first unclosed chart, closed mermaid, first unclosed mermaid.
+	if searches != 4 {
+		t.Fatalf("close searches = %d, want 4", searches)
+	}
+	if len(tree.charts) != 1 || len(tree.mmd) != 1 {
+		t.Fatalf("extracted counts charts=%d mmd=%d, want 1/1", len(tree.charts), len(tree.mmd))
+	}
+
+	// Large unclosed-only input also completes cleanly through diffWSView without timing assumptions.
+	largeOld := "<ws:view>" + strings.Repeat(`<v:chart><v:mermaid>`, 500) + "<p>old</p></ws:view>"
+	largeCur := strings.Replace(largeOld, "<p>old</p>", "<p>new</p>", 1)
+	if d := diffPanel(largeOld, largeCur); d == nil {
+		t.Fatal("expected non-nil diff for large unclosed input")
 	}
 }

@@ -10,11 +10,12 @@ import (
 // saves it back at Revision. Stored is false when the file holds no value (a
 // project that then inherits the global graph); Routing is then zero.
 type TierRoutingStored struct {
-	// Badges is the forgiving Global display map, read in the same snapshot.
-	Badges   TierRoutingBadges
-	Routing  TierRouting
-	Revision string
-	Stored   bool
+	// Badges and TierBadges are the forgiving Global display maps, read in the same snapshot.
+	Badges     TierRoutingBadges
+	TierBadges TierRoutingTierBadges
+	Routing    TierRouting
+	Revision   string
+	Stored     bool
 }
 
 // LoadTierRoutingStored reads scope's stored agent.tier_routing (global or
@@ -40,13 +41,20 @@ func LoadTierRoutingStored(opts Options, scope Scope) (TierRoutingStored, error)
 	out := TierRoutingStored{Revision: TierRoutingRevision(cfg)}
 	if scope == ScopeGlobal {
 		out.Badges = ReadTierRoutingBadges(cfg.StructuredOverrides[ItemAgentTierRoutingBadges])
+		out.TierBadges = ReadTierRoutingTierBadges(cfg.StructuredOverrides[ItemAgentTierRoutingTierBadges])
 	}
 	raw, ok := cfg.StructuredOverrides[ItemAgentTierRouting]
 	if !ok {
+		if scope == ScopeGlobal {
+			out.TierBadges.Prune(out.Routing.Bundles)
+		}
 		return out, nil
 	}
 	out.Stored = true
 	out.Routing, err = ParseTierRouting(raw)
+	if scope == ScopeGlobal {
+		out.TierBadges.Prune(out.Routing.Bundles)
+	}
 	if err == nil {
 		err = ValidateTierRoutingScope(out.Routing, scope)
 	}

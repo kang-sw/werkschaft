@@ -39,12 +39,12 @@ func startLocalLockAttempt(t *testing.T, root string, timeout time.Duration, mod
 		t.Fatal(err)
 	}
 	a := &localLockAttempt{out: newControllerCapture(), stderr: newControllerCapture(), done: make(chan struct{}), stop: make(chan os.Signal, 1)}
-	a.opts = lockControllerOptions{Domain: uuid.NewString(), Lane: "p1", LockRoot: root, ProfileFile: filepath.Join(root, "absent"), Executable: self, Env: os.Environ(), Timeout: timeout,
-		Payload: []string{self, "remote-fixture", mode, "0"}, Stdout: a.out, Stderr: a.stderr}
+	a.opts = isolatedLockOptions(t, lockControllerOptions{Domain: uuid.NewString(), Lane: "p1", LockRoot: root, ProfileFile: filepath.Join(root, "absent"), Executable: self, Env: os.Environ(), Timeout: timeout,
+		Payload: []string{self, "remote-fixture", mode, "0"}, Stdout: a.out, Stderr: a.stderr})
 	if mode == "124" || mode == "0" {
 		a.opts.Payload = []string{self, "lock-p1-exit", mode}
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	go func() { a.code = runLockControllerCore(ctx, a.opts, a.stop, hooks); close(a.done) }()
 	t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "local controller joined", a.done) })
 	return a
@@ -184,6 +184,7 @@ func TestLockControllerResultHookAndUsage(t *testing.T) {
 }
 
 func TestLockControllerTimeoutCLI(t *testing.T) {
+	setLockTestHomes(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

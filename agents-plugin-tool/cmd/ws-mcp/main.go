@@ -14,9 +14,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
-var version = "0.55.8-dev"
+var version = "0.55.9-dev"
 var sourceCommit = "dev"
 
 func main() {
@@ -48,6 +49,8 @@ func main() {
 			os.Exit(wslock.SupervisorMain(argv, os.Stdin, os.Stdout, os.Stderr))
 		case "holder":
 			os.Exit(holderMain(os.Args[2:], os.Stderr))
+		case wssplash.SubcommandName:
+			os.Exit(wssplash.Main(os.Stdin))
 		case "serve":
 			serve(os.Args[2:])
 			return

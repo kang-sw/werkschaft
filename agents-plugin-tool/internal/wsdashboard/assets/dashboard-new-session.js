@@ -536,7 +536,7 @@
       var wbFirst = typeof body.whiteboard_first === "boolean" ? body.whiteboard_first : !!form.whiteboardFirst;
       var convHist = typeof body.conv_history_access === "boolean" ? body.conv_history_access : !!form.convHistoryAccess;
       var dashCtrl = typeof body.dashboard_control_access === "boolean" ? body.dashboard_control_access : !!form.dashboardControl;
-      return {
+      var launch = {
         root: body.root || P.root,
         harness: body.harness || form.harness || "",
         provider: body.provider || form.provider || "",
@@ -551,8 +551,12 @@
         whiteboard_first: wbFirst,
         conversation_history: convHist,
         dashboard_control: dashCtrl,
-        tier_bundle: body.tier_bundle || form.tier_bundle || ""
+        tier_bundle: body.tier_bundle || ""
       };
+      if (body.tier_bundle && body.tier_bundle_tier) {
+        launch.tier_bundle_tier = body.tier_bundle_tier;
+      }
+      return launch;
     }
     function dispatchClaudeImport(snap, label, gen) {
       var launchSpec = buildClaudeImportLaunch(snap, label);
@@ -617,6 +621,9 @@
       var tier = tierPick.current();
       if (tier) {
         snap.form.tier_bundle = tier.bundle || tier.name;
+        if (typeof tier.tier_bundle_tier === "string" && tier.tier_bundle_tier) {
+          snap.form.tier_bundle_tier = tier.tier_bundle_tier;
+        }
         snap.form.tier_resolution = tier;
       }
       if (level === "auto") snap.form.strategy = "native_auto";

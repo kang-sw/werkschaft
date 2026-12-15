@@ -197,23 +197,38 @@ func (c *conv) expireIfDue() {
 	c.mu.Lock()
 	c.expiring = true
 	c.mu.Unlock()
-	c.r.expireLater(rec.ReplyID)
+	c.r.expireLaterFrom(c, rec.ReplyID)
 }
 
 // expireLater deletes waiting child id and its descendants, deepest first,
 // off the caller's goroutine, unless a descendant is awake or id woke
 // meanwhile.
 func (r *Runner) expireLater(id string) {
+	r.expireLaterFrom(nil, id)
+}
+
+// expireLaterFrom is expireLater for a conv's own heartbeat (expireIfDue):
+// owner is the conv that set its expiring flag and runs this on its own
+// loop. An early abort clears owner.expiring so a later heartbeat can retry;
+// nil owner (the parked sweep) clears nothing.
+func (r *Runner) expireLaterFrom(owner *conv, id string) {
 	r.mu.Lock()
 	if r.closing {
 		r.mu.Unlock()
+		if owner != nil {
+			// Already on owner's loop: owner.do would block forever on the
+			// unbuffered reqs channel, so clear the flag directly.
+			owner.mu.Lock()
+			owner.expiring = false
+			owner.mu.Unlock()
+		}
 		return
 	}
 	r.wg.Add(1)
 	r.mu.Unlock()
 	go func() {
 		defer r.wg.Done()
-		r.expireChecked(id, true)
+		r.expireCheckedFrom(owner, id, true)
 	}()
 }
 
@@ -223,8 +238,22 @@ func (r *Runner) expire(id string) bool {
 }
 
 func (r *Runner) expireChecked(id string, checkAge bool) bool {
+	return r.expireCheckedFrom(nil, id, checkAge)
+}
+
+// expireCheckedFrom runs off owner's loop (expireLaterFrom's goroutine); a
+// non-nil owner whose id is no longer known gets its expiring flag cleared
+// through owner.do, a no-op once owner's loop has ended.
+func (r *Runner) expireCheckedFrom(owner *conv, id string, checkAge bool) bool {
 	c := r.convKnown(id) // rehydrates a parked child: its own loop closes it
 	if c == nil {
+		if owner != nil {
+			owner.do(func() {
+				owner.mu.Lock()
+				owner.expiring = false
+				owner.mu.Unlock()
+			})
+		}
 		return false
 	}
 	c.mu.Lock()

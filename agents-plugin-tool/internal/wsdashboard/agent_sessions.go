@@ -51,6 +51,12 @@ type AgentStartupHost interface {
 	StartForPublication(notify func(replyID, project string), serving <-chan struct{})
 }
 
+// AgentShutdownHost is an optional AgentHost told that daemon shutdown has
+// begun, before the daemon stops serving HTTP. It must return at once.
+type AgentShutdownHost interface {
+	BeginShutdown()
+}
+
 // AgentPageInputHost distinguishes an explicit composer send from passive
 // inbox notifications. PageInput admits write against the conversation's
 // in-memory lifetime, then asynchronously restores a hidden session only if
@@ -222,9 +228,16 @@ type AgentSessionMeta struct {
 	Effort              string
 	LastActiveAt        string
 	TierBundle          string
+	TierBundleTier      string
 	HarnessInstructions *AgentHarnessInstructionsStatus
 	CredentialStale     bool
 	AuthRefreshQueued   bool
+	// RetiredNonRecoverable is set for a hosted lead a session Move retired
+	// (record flag or wsmeta session_redirects tombstone); RedirectTo is the
+	// destination reply-id. Views refuse revival and cross-group migration
+	// for such a row. RAM overlay: never written back to registration.json.
+	RetiredNonRecoverable bool
+	RedirectTo            string
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory
@@ -288,6 +301,7 @@ type AgentRecordSnapshot struct {
 	HostPID             int                `json:"host_pid,omitempty"`
 	Tier                string             `json:"tier,omitempty"`
 	TierBundle          string             `json:"tier_bundle,omitempty"`
+	TierBundleTier      string             `json:"tier_bundle_tier,omitempty"`
 	Parent              *AgentRecordParent `json:"parent,omitempty"`
 	// Playbook (bare stem) and Role mirror the record's display-only
 	// playbook metadata, empty for a legacy or non-playbook session.

@@ -158,8 +158,11 @@ type WorkerToolExposure struct {
 }
 
 type Options struct {
-	// SessionAddressContext reads current repository, branch and label from RAM.
-	// It must not call back into the runner or perform filesystem work.
+	// SessionAddressContext reads current repository, branch and label. It runs
+	// on every turn admission and steer, so it must not call back into the
+	// runner or spawn subprocesses, and any filesystem lookup must stay strictly
+	// bounded: at most a direct <admin>/HEAD read through a cached admin path,
+	// never full git metadata walks or fingerprinting.
 	SessionAddressContext func(replyID, root, label string) (repo, branch, liveLabel string)
 	// SquadContext reads the current worktree projection from RAM.
 	SquadContext func(replyID string) (wsdashboard.SquadView, bool)
@@ -363,6 +366,10 @@ type Options struct {
 	// from memory when the child holds no tracked lease: it runs on every
 	// reported turn.
 	WorktreeNudge func(wsKey, replyID string) string
+	// SessionMigration, when not nil, supplies the out-of-runner stores a
+	// session Clone/Move inspects and copies (session_migration.go). Nil
+	// disables migration.
+	SessionMigration SessionMigrationStores
 	// OnCompanionTurnEnd, when not nil, is called when a companion-role
 	// conversation's turn settles (normal turn end, start failure, or
 	// process-loss turn failure). Must not block on the runner.
@@ -410,6 +417,9 @@ type Options struct {
 	beforeExpiryCascade func(id string)
 	// beforeExpiryNodeClose pauses expiry right before closing node id (tests).
 	beforeExpiryNodeClose func(id string)
+	// parkRace runs outside conversation and runner locks at lookup and
+	// admission boundaries where a test can drive a parking transition.
+	parkRace func(point string, c *conv)
 	// beforeWorktreeIdleClose pauses after quiet validation, before atomic close (tests).
 	beforeWorktreeIdleClose func(id string)
 	// beforeOwnerCloseCascade pauses CloseConversation after mini teardown (tests).
@@ -521,21 +531,29 @@ type Runner struct {
 	// until all conversations have drained.
 	// meta and metaSnap bind the shared daemon SQLite metadata store when
 	// cutover is active (SetMeta); the daemon owns closing meta.
-	meta               *wsmeta.Store
-	metaSnap           *wsmeta.Snapshot
-	recordBaseMu       sync.Mutex
-	recordBase         map[string][]byte // reply-id -> last persisted JSON in SQLite
-	perms              sync.Map          // reply-id -> *permissionSelection (when meta != nil)
-	hiredByReqMu       sync.Mutex
-	hiredByReq         map[string]string // request-id -> reply-id (when meta != nil)
-	durableRecords     *wsmeta.Store
-	durableRecordsErr  error
-	durableProjections sync.Map   // reply-id -> last published projection digest
-	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
-	piPurgeMu          sync.Mutex
-	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
-	piPurgeLoadErr     error
+	meta         *wsmeta.Store
+	metaSnap     *wsmeta.Snapshot
+	recordBaseMu sync.Mutex
+	recordBase   map[string][]byte // reply-id -> last persisted JSON in SQLite
+	perms        sync.Map          // reply-id -> *permissionSelection (when meta != nil)
+	hiredByReqMu sync.Mutex
+	hiredByReq   map[string]string // request-id -> reply-id (when meta != nil)
+	// sessionRedirectCache is the bounded LRU of Move redirect answers for ids
+	// with no resident record and for retirements not yet on a record
+	// (lookupSessionRedirect). Writers (record/forget) serialize under
+	// sessionRedirectMu, never nested with mu or c.mu; the cache's own mutex
+	// is a leaf. sessionRedirectColdReads counts cold wsmeta lookups.
+	sessionRedirectMu        sync.Mutex
+	sessionRedirectCache     sessionRedirectCache
+	sessionRedirectColdReads atomic.Int64
+	durableRecords           *wsmeta.Store
+	durableRecordsErr        error
+	durableProjections       sync.Map   // reply-id -> last published projection digest
+	deadClosureMu            sync.Mutex // serializes persistence of holder-backed dead closures
+	piPurgeMu                sync.Mutex
+	piPurgeStore             *wsmeta.Store
+	piPurges                 map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
+	piPurgeLoadErr           error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
 	durableStopping    atomic.Bool
@@ -580,7 +598,8 @@ type Runner struct {
 	// knows of, keyed by releaseKey: fed by worktree.release's notice and by
 	// every marker a cold check reads. It holds only releases found, never
 	// their absence, and only ever moves later (worktree_release.go). Under
-	// relMu, never held with mu.
+	// relMu, a leaf lock that may be taken under r.mu or c.mu and never
+	// takes either lock or performs file I/O.
 	relMu    sync.Mutex
 	releases map[string]time.Time
 	// expiry is childWaitingExpiry's value, read once (expiryOnce).
@@ -594,6 +613,13 @@ type Runner struct {
 	quit          chan struct{}
 	wg            sync.WaitGroup
 	once          sync.Once
+	// stopping is set by BeginShutdown and never cleared; it is stored before
+	// cancelStart runs, so a start the cancellation failed always observes it.
+	// startCtx bounds non-durable backend start handshakes only (startBackend);
+	// both are nil on literal-built test runners.
+	stopping    atomic.Bool
+	startCtx    context.Context
+	cancelStart context.CancelFunc
 	// summaryMu only guards the two maps below, briefly; it is never held
 	// across another lock or I/O (summaryLock, setSummaryOwner,
 	// summaryOwner). summaryLocks holds one mutex per reply-id, created
@@ -622,6 +648,9 @@ type Runner struct {
 	parkStop  map[string]func()
 	unparking map[string]chan struct{}
 	expiring  map[string]chan struct{}
+	// migrating tracks source reply-ids with an active Clone/Move execution in
+	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
+	migrating map[string]struct{}
 	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
 	// QueueHarnessAccountSlot broadcast per harness combining durable registry
 	// revisions with a runner-wide monotonic in-memory epoch so parked children

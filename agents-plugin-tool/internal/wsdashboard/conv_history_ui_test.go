@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestConvRevealClientContracts(t *testing.T) {
@@ -134,9 +135,7 @@ func TestConvHistoryUIBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_CONV_HISTORY_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_CONV_HISTORY_SHOTS must be absolute")

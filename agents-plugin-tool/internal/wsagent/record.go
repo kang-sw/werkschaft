@@ -226,6 +226,8 @@ type Record struct {
 	// Empty for a conversation spawned without one, which spawns none.
 	Tier       string `json:"tier,omitempty"`
 	TierBundle string `json:"tier_bundle,omitempty"`
+	// TierBundleTier identifies the display slot and never grants spawn authority.
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	// Playbook is the bare stem of the playbook that spawned this
 	// conversation, and Role its frontmatter delegation role: display-only
 	// metadata for the dashboard HUD that never grants a credential or
@@ -325,6 +327,20 @@ type Record struct {
 	SteerSeq       int            `json:"steer_seq,omitempty"`
 	SteerAnswers   int            `json:"steer_answers,omitempty"`
 	SteerAnswerSeq uint64         `json:"steer_answer_seq,omitempty"`
+
+	// RetiredNonRecoverable marks a hosted lead a session Move retired for
+	// good: every revival path (Reopen, ReopenHidden, TakeOver, the rail's
+	// revive entry) refuses it. RedirectTo is the destination reply-id its
+	// mailbox redirects to. The authoritative post-purge tombstone is the
+	// wsmeta session_redirects row; these members are the record-local copy.
+	// Additive top-level members: an older writer keeps them as unknown (T0).
+	RetiredNonRecoverable bool   `json:"retired_non_recoverable,omitempty"`
+	RedirectTo            string `json:"redirect_to,omitempty"`
+	// MigrationNotice is the one-time clone/move identity notice a migrated
+	// destination lead renders in its next <ws-ambient> block; it is cleared
+	// once a turn carrying it is accepted (compactionAmbientSettled(true)),
+	// so it survives a daemon restart before that first turn. Additive (T0).
+	MigrationNotice *MigrationNotice `json:"migration_notice,omitempty"`
 
 	// unknown holds newer writers' top-level members across read-modify-write.
 	// It is immutable after decoding, so value copies of Record can share it.
@@ -827,6 +843,12 @@ func (w *liveWriter) applyMode(ev wslive.Event, coalesceTurnEnd bool) bool {
 		w.retrySummaries()
 	}
 	return changed
+}
+
+func (w *liveWriter) clearReplayedCompaction() {
+	if w.st.ClearReplayedCompaction(w.now().UnixMilli()) {
+		w.stateRev++
+	}
 }
 
 // applyQuiet applies a replayed event to the state alone: its ring entries

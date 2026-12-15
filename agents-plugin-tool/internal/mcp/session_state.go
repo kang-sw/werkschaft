@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsreview"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // session_state.go implements the session state machine layered onto the
@@ -502,21 +503,22 @@ const implementReviewOwnArtifactClause = "Do not pre-generate artifact paths; ea
 const implementReviewFixClause = "Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves); note Minor findings in the summary only."
 const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer to verify Round 1 fixes; supply the Round 1 findings artifact path and repair range <prior-sha>..<head>. It may block on regressions or Critical defects introduced by the repair, without opening unrelated findings on pre-existing code (list any under unresolved). An unresolved Critical after Round 2 stops the run (blocked / retry)."
 const implementReviewLiteClause = "Lite is one pass with no re-review: fix Critical and Important findings once. An unfixable Critical stops the run (blocked / retry); list any unfixed Important under unresolved with its reason."
+const implementReviewNoStampClause = "Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track."
 
 func implementReviewInstruction(verdict implementTodoVerdict) string {
 	if isBranchStop(verdict) {
 		return fmt.Sprintf("Do not start review before implementation can run; resolve the branch blocker first: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(verdict.ReviewAlloc)), "partitioned:") {
-		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause, implementReviewNoStampClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), implementReviewAllocLite) {
-		return fmt.Sprintf("Run `code-review-lite` for correctness/test integrity, plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets (docs, tickets, localization tables, or static notes only). Supply ticket path, branch, and commit range <base>..<head>. %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
+		return fmt.Sprintf("Run `code-review-lite` for correctness/test integrity, plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets (docs, tickets, localization tables, or static notes only). Supply ticket path, branch, and commit range <base>..<head>. %s %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause, implementReviewNoStampClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), "single") {
-		return fmt.Sprintf("Run `reviewer` for one full-scope review (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Run `reviewer` for one full-scope review (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause, implementReviewNoStampClause)
 	}
-	return fmt.Sprintf("Dispatch the selected reviewers (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+	return fmt.Sprintf("Dispatch the selected reviewers (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s %s", implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause, implementReviewNoStampClause)
 }
 
 // Workers terminate with a retained-branch report; merge confirmation belongs
@@ -625,6 +627,41 @@ type boardMutationObservation struct {
 // independently of any session migration error. Project to other stores
 // after returning, outside the session and board locks.
 func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write recordPart, fn func(*sessionRecord) error, observation *boardMutationObservation) error {
+	var writeBoard boardWriter
+	if write&partWhiteboard != 0 {
+		writeBoard = func(record *sessionRecord, key string, legacy legacyBoardReader) error {
+			return s.mutateWhiteboard(record, key, legacy, fn)
+		}
+	}
+	return s.mutateRecordPartsWith(sessionKey, read, write, fn, writeBoard, observation)
+}
+
+// applyWhiteboardObserved is mutateRecordPartsObserved for one
+// whiteboard.update command batch, a partWhiteboard read and write: it commits
+// through BoardDB.Apply (see applyWhiteboard) and reports the batch's outcome
+// and problems. A refused batch returns errWhiteboardRefused.
+func (s *sessionStore) applyWhiteboardObserved(sessionKey string, batch whiteboardBatch, observation *boardMutationObservation) (wswhiteboard.Outcome, []string, error) {
+	var (
+		outcome  wswhiteboard.Outcome
+		problems []string
+	)
+	writeBoard := func(record *sessionRecord, key string, legacy legacyBoardReader) error {
+		var err error
+		outcome, problems, err = s.applyWhiteboard(record, key, legacy, batch)
+		return err
+	}
+	err := s.mutateRecordPartsWith(sessionKey, partWhiteboard, partWhiteboard, nil, writeBoard, observation)
+	return outcome, problems, err
+}
+
+// boardWriter commits a record's board write in place of opening the board;
+// see mutateRecordPartsWith.
+type boardWriter func(record *sessionRecord, key string, legacy legacyBoardReader) error
+
+// mutateRecordPartsWith is mutateRecordPartsObserved with the board write
+// supplied: writeBoard runs for a write naming partWhiteboard (fn then runs
+// only through writeBoard), and fn runs directly otherwise.
+func (s *sessionStore) mutateRecordPartsWith(sessionKey string, read, write recordPart, fn func(*sessionRecord) error, writeBoard boardWriter, observation *boardMutationObservation) error {
 	d, err := s.dirs()
 	if err != nil {
 		return err
@@ -642,7 +679,7 @@ func (s *sessionStore) mutateRecordPartsObserved(sessionKey string, read, write 
 	openBoard := s.openWhiteboard
 	if write&partWhiteboard != 0 {
 		openBoard = func(record *sessionRecord, key string, _ io.Writer, legacy legacyBoardReader) error {
-			err := s.mutateWhiteboard(record, key, legacy, fn)
+			err := writeBoard(record, key, legacy)
 			if err == nil && observation != nil {
 				observation.Committed = true
 			}

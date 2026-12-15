@@ -208,6 +208,30 @@ func (r *Runner) unpark(id string) *conv {
 	return r.unparkWithGen(id, 0, false)
 }
 
+// retryUnpark follows a stale incarnation outside runner and conversation
+// locks. The retry count is zero-based per target. Bound repeated heartbeat
+// races even if a new incarnation parks before each admission.
+const maxParkRetries = 3
+
+func (r *Runner) retryUnpark(id string, retries int) *conv {
+	if retries >= maxParkRetries {
+		return nil
+	}
+	// unpark can return a resident conversation even during shutdown.
+	select {
+	case <-r.quit:
+		return nil
+	default:
+		return r.unpark(id)
+	}
+}
+
+func (r *Runner) atParkBoundary(point string, c *conv) {
+	if hook := r.opts.parkRace; hook != nil {
+		hook(point, c)
+	}
+}
+
 // unparkIfGen rehydrates parked child id only while it still belongs to
 // parked incarnation gen, so a delayed watch callback from an earlier parked
 // generation never spuriously wakes a later parked generation.
@@ -367,7 +391,7 @@ func (c *conv) isParkedOut() bool {
 // It runs in the loop with c.mu held.
 func (c *conv) parkEligibleLocked() bool {
 	rec := &c.rec
-	if c.closed || c.parkedOut || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
+	if c.closed || c.parkedOut || c.noPark > 0 || c.releasedCheckout != "" || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
 		c.replaying || c.holding || c.compacting || c.compactCommand || c.compactInternalTurn || c.cmpActive ||
 		c.bgTasks != 0 || c.held != 0 || len(c.approvals) != 0 || len(c.steered) != 0 || c.isForeign() {
 		return false
@@ -386,7 +410,7 @@ func (c *conv) parkEligibleLocked() bool {
 	if c.r.execLive(rec.ReplyID) > 0 {
 		return false
 	}
-	return c.r.recordParkable(*rec)
+	return c.r.recordParkable(*rec) && c.releasedLocked() == ""
 }
 
 // maybePark runs in the loop on each heartbeat: a waiting child with nothing
@@ -436,6 +460,7 @@ func (c *conv) maybePark() bool {
 		r.parkedSlotCursor = map[string]slotCursor{}
 	}
 	r.parkedSlotCursor[rec.ReplyID] = c.harnessSlotCursor
+	c.parkedGen = gen
 	c.parkedOut = true
 	c.syncStateLocked()
 	delete(r.convs, rec.ReplyID)
@@ -513,6 +538,25 @@ func (r *Runner) startParkSweeper() {
 	}()
 }
 
+type parkedBinding struct {
+	rec       Record
+	root, cwd string
+}
+
+// parkedBindingsLocked snapshots records and their retained paths under r.mu.
+func (r *Runner) parkedBindingsLocked() []parkedBinding {
+	parked := make([]parkedBinding, 0, len(r.parked))
+	for id := range r.parked {
+		rec, ok := r.closed[id]
+		if !ok {
+			continue
+		}
+		s := r.closedIndex[id]
+		parked = append(parked, parkedBinding{rec: rec, root: s.worktreeRoot, cwd: s.worktreeCwd})
+	}
+	return parked
+}
+
 // boundParkedConvs rehydrates and returns the parked children whose canonical
 // root or working directory lies in target, for a checkout release.
 //
@@ -523,23 +567,14 @@ func (r *Runner) startParkSweeper() {
 // Only an unretained slot (an unresolved path, or no closedIndex entry) is
 // resolved here, memoized for this query only and never on failure.
 func (r *Runner) boundParkedConvs(target string) []*conv {
-	type parkedBinding struct {
-		rec       Record
-		root, cwd string
-	}
-	// One r.mu hold snapshots record and retained paths together; file
-	// I/O and unpark (which takes r.mu) happen after it is released.
 	r.mu.Lock()
-	parked := make([]parkedBinding, 0, len(r.parked))
-	for id := range r.parked {
-		rec, ok := r.closed[id]
-		if !ok {
-			continue
-		}
-		s := r.closedIndex[id]
-		parked = append(parked, parkedBinding{rec: rec, root: s.worktreeRoot, cwd: s.worktreeCwd})
-	}
+	parked := r.parkedBindingsLocked()
 	r.mu.Unlock()
+	return r.boundParkedSnapshot(target, parked)
+}
+
+// boundParkedSnapshot resolves and rehydrates a snapshot outside r.mu.
+func (r *Runner) boundParkedSnapshot(target string, parked []parkedBinding) []*conv {
 	sort.Slice(parked, func(i, j int) bool { return parked[i].rec.ReplyID < parked[j].rec.ReplyID })
 	resolve := memoizeResolvedWorktreePath()
 	var out []*conv

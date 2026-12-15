@@ -185,7 +185,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(id), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
-			j.callReason = req.Lock.CallReason
+			j.row.CallReason = req.Lock.CallReason
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
 			j.row.LockMode = req.Lock.Mode
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec
@@ -425,10 +425,17 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
+		h.mu.Lock()
+		pidChanged := h.payloadPIDLocked(j, st.PayloadPID)
 		if st.PID != 0 {
 			// The child started and only its remaining input failed.
-			h.mu.Lock()
 			j.row.PID = st.PID
+		}
+		if pidChanged {
+			row, rev := h.snapLocked(j)
+			h.mu.Unlock()
+			h.save(j, row, rev)
+		} else {
 			h.mu.Unlock()
 		}
 		// A missing reply PID does not prove non-admission: a disconnected
@@ -449,7 +456,8 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	}
 	h.mu.Lock()
 	j.row.PID = st.PID
-	if !j.row.Terminal() {
+	pidChanged := h.payloadPIDLocked(j, st.PayloadPID)
+	if !j.row.Terminal() || pidChanged {
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
 		h.save(j, row, rev)

@@ -21,7 +21,7 @@ import (
 // senders is told once per claim (Options.WakeRefused). It runs in the
 // loop.
 func (c *conv) mailChanged() {
-	if c.closed || c.hidden || c.r.opts.Mail == nil {
+	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
 		return
 	}
 	if c.holdChildMail() {
@@ -478,6 +478,11 @@ func (c *conv) canKick() bool {
 	if c.proc == nil && !c.r.publicationReady() {
 		return false
 	}
+	// After BeginShutdown no processless start is admitted: its input waits
+	// for the next daemon. A live process keeps taking turns.
+	if c.proc == nil && c.r.stopping.Load() {
+		return false
+	}
 	// Send stamps c.rec.Sends/LastActiveAt from outside the loop under mu, so
 	// the loop reads the record through a copy taken under mu.
 	rec := c.record()
@@ -490,7 +495,7 @@ func (c *conv) canKick() bool {
 	if c.proc == nil && c.execNotBound(rec) != nil {
 		return false
 	}
-	return !c.closed && !c.hidden && !c.quitting && !c.turn && !c.replaying &&
+	return !c.closed && !c.hidden && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
 		(len(c.steered) == 0 || durable && rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
 }
@@ -672,6 +677,13 @@ func (c *conv) kickInput() {
 		}
 		if err := c.startProcess(); err != nil {
 			if c.holdPendingProcessStart(err) {
+				return
+			}
+			if c.r.stopping.Load() {
+				// The daemon is shutting down: nothing was drained, so the
+				// input stays held in the inbox for the next daemon's start.
+				// No error, report or turn settles for a start it defers.
+				c.flushRecord()
 				return
 			}
 			if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
@@ -1020,7 +1032,9 @@ func (c *conv) kickInput() {
 		return
 	}
 	if err != nil {
-		if !durable && ordinary && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
+		// No account-slot fallback rotation while the daemon shuts down: its
+		// start would be refused, but the slot change would still commit.
+		if !durable && ordinary && !c.r.stopping.Load() && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
 			c.slot2aVerifyPending = false
 			c.slot2aFallbackRetried = true
 			c.setStatus(func() { c.turn, c.lastErr = false, "" })
@@ -1035,6 +1049,13 @@ func (c *conv) kickInput() {
 		// The turn never began: its process ends with no turn to close.
 		c.setStatus(func() { c.turn, c.lastErr = false, "send turn: "+err.Error() })
 		c.stopProcess("")
+		if c.r.stopping.Load() {
+			// The daemon is shutting down, and no retry could start a process:
+			// the record keeps the whole queue, with the drain it came from,
+			// for the next daemon's start to submit. Nothing settles.
+			c.update(func(rec *Record) { rec.Queued = queue; rec.Drained, rec.Voided = c.drained, c.voided })
+			return
+		}
 		// The turn stays queued (its mail stays claimed), and nothing else
 		// would submit it before an unrelated signal: it is retried once on
 		// a new process, through the loop's inbox signal rather than on

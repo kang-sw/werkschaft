@@ -60,8 +60,9 @@ func endedError(rec Record) error {
 // the profile's value (the harness default when it has none), except for
 // an exact direct Work binding.
 type LeadOptions struct {
-	TierBundle string
-	Label      string
+	TierBundle     string
+	TierBundleTier string
+	Label          string
 	// HireRequestID and HireLabel are set only by CreateHireLead, never HTTP.
 	HireRequestID string
 	HireLabel     string
@@ -103,6 +104,8 @@ type LeadOptions struct {
 	importStagingDir       string
 	// prepareImport returns after all create preflight checks, before key minting.
 	prepareImport *ResolvedProfile
+	// migrationSeed is set only by createMigratedLead for cross-workspace Clone/Move.
+	migrationSeed *migrationSeed
 }
 
 // leadPluginIsolation supplies the additive field's legacy default.
@@ -420,6 +423,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if lead != nil {
 		rec.Lead = true
 		rec.TierBundle = lead.TierBundle
+		if lead.TierBundle != "" {
+			rec.TierBundleTier = lead.TierBundleTier
+		}
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
@@ -499,7 +505,8 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		return State{}, err
 	}
 	imported := lead != nil && lead.importStagingDir != ""
-	if imported {
+	migrated := lead != nil && lead.migrationSeed != nil
+	if imported || migrated {
 		defer func() {
 			if createErr != nil {
 				createErr = errors.Join(createErr, r.rollbackImportedLead(rec.ReplyID, dir))
@@ -587,8 +594,23 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, err
 		}
 	}
+	if migrated {
+		seed := lead.migrationSeed
+		checkpoint := seed.checkpoint
+		if seed.notice.SourceReplyID != "" && rec.ReplyID != "" && seed.notice.SourceReplyID != rec.ReplyID {
+			checkpoint, _ = rewriteMigrationAttachmentURLs(checkpoint, seed.notice.SourceReplyID, rec.ReplyID)
+		}
+		rec.PendingCompaction = &PendingCompaction{
+			Note:          strings.TrimSpace(checkpoint),
+			RestoreBundle: true,
+			Origin:        migrationCompactionOrigin,
+		}
+		notice := seed.notice
+		notice.TargetRoot = rec.Root
+		rec.MigrationNotice = &notice
+	}
 	if err := r.persistAgentRecord(dir, rec); err != nil {
-		if assignedLabel != "" && !imported {
+		if assignedLabel != "" && !imported && !migrated {
 			var cleanup error
 			if r.rollbackLeadLabel != nil {
 				cleanup = r.rollbackLeadLabel(rec.ReplyID)
@@ -620,7 +642,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if claimWidth == nil {
 		claimWidth = claimParent
 	}
-	c := r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
+	var c *conv
+	if migrated && lead.migrationSeed.holdDuringMigration {
+		c = r.startConvWithMigrationHold(rec, seed, spawnPending, claimWidth)
+	} else {
+		c = r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
+	}
 	if assignedLabel != "" {
 		if r.createdLeadLabels == nil {
 			r.createdLeadLabels = map[string]string{}
@@ -784,12 +811,32 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.audit = &auditTap{Session: wsaudit.Session{ID: c.rec.ReplyID, Class: class}, Sink: sink, Log: c.r.opts.Log}
 	}
 	start := backend.Start
-	if c.r.durableProcess(c.rec.Backend) {
-		durable, ok := backend.(durableStarter)
+	// Non-durable starts use the runner's start context, which BeginShutdown
+	// cancels; their backends use it only for the open handshake. A durable
+	// loop keeps context.Background(): startLoop stores it as the in-process
+	// loop's lifetime, which only the durable Full Quit fence may end. A
+	// loop backend supplied without ProcessDurable (WerkBackend.Start) keeps
+	// it for the same reason. A holder attach (a rejoin of a live process)
+	// runs no handshake and is never refused or cancelled: failing it would
+	// settle the open turn and revoke the live holder's credentials
+	// (recoveryFailed), which is the harm shutdown deferral avoids.
+	ctx := context.Background()
+	durable := c.r.durableProcess(c.rec.Backend)
+	attach := spec.Holder != nil && spec.Holder.id != ""
+	if !durable && !attach {
+		if c.r.stopping.Load() {
+			return nil, errRunnerStopping
+		}
+		if _, loop := backend.(durableStarter); !loop && c.r.startCtx != nil {
+			ctx = c.r.startCtx
+		}
+	}
+	if durable {
+		ds, ok := backend.(durableStarter)
 		if !ok {
 			return nil, categorized(ErrLaunchFailed, errors.New("the backend has no durable process"))
 		}
-		start = durable.startLoop
+		start = ds.startLoop
 		spec.closedTurnID = c.rec.DurableClosedTurnID
 		spec.recoverExec = c.r.recoverModelExec(c.rec.ReplyID, c.rec.OpenGen)
 		spec.compactState = c.r.compactionState(c.rec.ReplyID)
@@ -801,7 +848,13 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.sessionSecret = c.rec.WSKey
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
-	proc, err := start(context.Background(), spec)
+	proc, err := start(ctx, spec)
+	if err != nil && !durable && !attach && c.r.stopping.Load() {
+		// Once stopping, every start failure is a shutdown deferral whatever
+		// the backend returned (ctx.Err(), an exit while opening, an MCP
+		// connect timeout against the closing listener).
+		return nil, fmt.Errorf("%w: %w", errRunnerStopping, err)
+	}
 	return proc, categorized(ErrLaunchFailed, err)
 }
 

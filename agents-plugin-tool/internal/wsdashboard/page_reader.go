@@ -337,6 +337,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			in.WhiteboardOnly = meta.Hosted && !meta.IsCompanion && meta.WhiteboardOnly
 			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
 			in.TierBundle = meta.TierBundle
+			in.TierBundleTier = meta.TierBundleTier
 			in.Model, in.Effort = meta.Model, meta.Effort
 			in.HarnessInstructions = meta.HarnessInstructions
 			in.CredentialStale = meta.CredentialStale
@@ -354,6 +355,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				in.WhiteboardCapable = snap.Lead && snap.CompanionRole == ""
 				in.WhiteboardOnly = snap.Lead && snap.CompanionRole == "" && snap.WhiteboardOnly
 				in.TierBundle = snap.TierBundle
+				in.TierBundleTier = snap.TierBundleTier
 				in.Model, in.Effort = snap.Model, snap.Effort
 			}
 		} else if r.agents == nil {
@@ -366,6 +368,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				in.WhiteboardCapable = record.Lead && record.CompanionRole == ""
 				in.WhiteboardOnly = record.Lead && record.CompanionRole == "" && record.WhiteboardOnly
 				in.TierBundle = record.TierBundle
+				in.TierBundleTier = record.TierBundleTier
 				in.Model, in.Effort = record.Model, record.Effort
 			}
 		}
@@ -375,6 +378,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			if snap, found := recordHost.AgentRecord(replyID); found {
 				if !hasSessionMeta {
 					in.TierBundle = snap.TierBundle
+					in.TierBundleTier = snap.TierBundleTier
 				}
 				in.HandedOff = snap.Lead && snap.HandedOffAt != ""
 				if in.Session.ParentReplyID == "" && snap.Parent != nil {
@@ -394,6 +398,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			record, _ := readAgentRecordEnd(r.sessionDirFor(replyID))
 			if !hasSessionMeta {
 				in.TierBundle = record.TierBundle
+				in.TierBundleTier = record.TierBundleTier
 			}
 			in.HandedOff = record.Lead && record.HandedOffAt != ""
 			// An ended child's row may predate ParentReplyID; this record is
@@ -508,14 +513,19 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	r.planUsage.projectContextUsage(view.Band.Context, replyID, r.clock().UnixMilli())
 	r.planUsage.projectHUDUsage(view.Tree.HUD.Roots, r.clock().UnixMilli())
 	if r.tiers != nil {
-		r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, r.clock(), func(id string) string {
-			if r.index != nil {
-				if session, ok := r.index.Session(id); ok {
-					return session.Registration.Project
+		now := r.clock()
+		if len(view.Tree.HUD.Roots) > 0 {
+			r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, now, func(id string) string {
+				if r.index != nil {
+					if session, ok := r.index.Session(id); ok {
+						return session.Registration.Project
+					}
 				}
-			}
-			return ""
-		})
+				return ""
+			})
+		} else {
+			r.tiers.get(s.Registration.Project, r.tierOptions, now)
+		}
 	}
 	r.timing.End("conv", started, "")
 	metaStart := r.timing.Start()

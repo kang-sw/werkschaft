@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestRailWsbarGearLayoutBrowser verifies in headless Chromium that the
@@ -27,9 +28,7 @@ func TestRailWsbarGearLayoutBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_RAIL_WSBAR_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_RAIL_WSBAR_SHOTS must be absolute")

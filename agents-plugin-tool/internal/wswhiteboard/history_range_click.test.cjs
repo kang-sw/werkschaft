@@ -12,7 +12,7 @@ const region = fs.readFileSync(path.join(wb, 'stream_lazy_target_test.go'), 'utf
 const [head, rest] = region.split('` + formPrelude + `');
 const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
-  .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
+  .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
 const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
 var ranges=[];
@@ -106,5 +106,33 @@ test('pointer focus keeps the load button stationary while keyboard focus naviga
   check('pointer focus no navigation',moves,0);
   fire(b,'keydown',{target:b,key:'Tab',bubbles:true});fire(b,'focusin',{target:b,bubbles:true});
   check('keyboard focus navigates',moves,1);
+  done();`);
+});
+
+test('rangeHold uses scrolling injected scroller without getComputedStyle and falls back when non-scrolling', () => {
+  runCase('rangeHold-cache', `(async function(){
+  var styleCalls=0;
+  globalThis.getComputedStyle=window.getComputedStyle=function(el){styleCalls++;return {overflowY:el&&el._oy||'visible'};};
+  var doc=document.scrollingElement||document.documentElement;
+  doc.scrollTop=15;doc.scrollHeight=2000;doc.clientHeight=800;
+  var realParent={scrollHeight:900,clientHeight:400,scrollTop:10,_oy:'auto',parentElement:doc};
+  var injected={scrollHeight:1000,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
+  var anchor={isConnected:true,parentElement:realParent,getBoundingClientRect:function(){return {top:120};}};
+  api.rangeHold(anchor,100,injected);
+  check('cache hit skips getComputedStyle and scrolls injected',[styleCalls,injected.scrollTop,realParent.scrollTop],[0,70,10]);
+  var ownerSet=null;
+  window.WsBoardScroll={owns:function(el){return el===injected;},set:function(v,reason,opt){ownerSet=[v,reason,opt];}};
+  api.rangeHold(anchor,100,injected);
+  check('WsBoardScroll owner routing preserved',[styleCalls,ownerSet],[0,[90,'geometry',{force:true}]]);
+  window.WsBoardScroll=null;
+  var nonScrolling={scrollHeight:400,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
+  styleCalls=0;
+  api.rangeHold(anchor,100,nonScrolling);
+  check('non-scrolling injected falls back to parent walk',[styleCalls>0,nonScrolling.scrollTop,realParent.scrollTop],[true,50,30]);
+  var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
+  var docAnchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
+  styleCalls=0;
+  api.rangeHold(docAnchor,100,bcol);
+  check('board-only non-scrolling bcol falls back to document',[styleCalls,bcol.scrollTop,doc.scrollTop],[0,0,35]);
   done();`);
 });

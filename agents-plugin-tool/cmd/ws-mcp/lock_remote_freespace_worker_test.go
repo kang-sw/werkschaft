@@ -45,7 +45,7 @@ func TestRemoteWorkerEntryFreeSpaceWarningAllModes(t *testing.T) {
 				}
 				// Read every control through a known admission/run boundary: absence
 				// of a notice is established by protocol order, without a timer window.
-				timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+				timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 				defer timer.Stop()
 				notices := 0
 			observing:

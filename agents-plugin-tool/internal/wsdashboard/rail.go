@@ -91,7 +91,12 @@ func (d *Daemon) railView(r pageReader) RailView {
 // The layout route validates its ops against it (railFactsOf).
 func (d *Daemon) railBaseView(r pageReader) RailView {
 	if d.index == nil {
-		return RailView{}
+		v := RailView{}
+		if d.archive != nil {
+			v.HistoryEnabled = true
+			v.ArchiveSeq = d.archive.seqHighValue()
+		}
+		return v
 	}
 	now := r.clock()
 	badges := r.badgeSnapshot()
@@ -115,6 +120,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	if d.hostedUserExecJobs != nil {
 		userOwned = d.hostedUserExecJobs() // once per render, from memory
 	}
+	cronOwned := d.cronSummaries() // once per render, from memory
 	d.railInputs.mu.Lock()
 	defer d.railInputs.mu.Unlock()
 	if d.railInputs.sessions == nil {
@@ -187,6 +193,9 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		}
 		in := cached.input
 		in.Retention = d.sessionRetention()
+		if d.archive != nil {
+			in.ExpiryBasisAt = d.archive.hotExpiryBasis(reg.ReplyID)
+		}
 		// Heartbeat-only handoffs raise no revision or wake. Age the cached
 		// snapshot using the index's latest in-memory clock, never a stat.
 		if in.Snapshot != nil && !s.SnapshotUpdatedAt.IsZero() && s.SnapshotUpdatedAt.UnixMilli() > in.Snapshot.UpdatedAt {
@@ -206,6 +215,9 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		in.OwnExecJobs = owned[reg.ReplyID]
 		in.OwnAgentExecJobs = agentOwned[reg.ReplyID]
 		in.OwnUserExecJobs = userOwned[reg.ReplyID]
+		cronSummary := cronOwned[reg.ReplyID]
+		in.OwnCronRecurring = cronSummary.Recurring
+		in.OwnCronOnce = cronSummary.Once
 		if tree != nil {
 			rollup, have := d.railInputs.exec[reg.ReplyID]
 			if !have || rollup.service != svc || rollup.execRev != execRev || rollup.treeRev != treeRev {
@@ -245,6 +257,10 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	view := buildRailViewWith(inputs, d.rail.lists(wanted), stored, now, d.stateOptions())
 	view.CanAdd = d.workspaces != nil
 	view.CanSpawn = d.agents != nil
+	if d.archive != nil {
+		view.HistoryEnabled = true
+		view.ArchiveSeq = d.archive.seqHighValue()
+	}
 	return view
 }
 
@@ -344,6 +360,26 @@ func renderRailRegionWithAssets(a *dashboardAssets, view RailView, lang string) 
 	return newRegion(buf.String()), nil
 }
 
+func renderRailSeqRegion(view RailView, lang string) (renderedRegion, error) {
+	return renderRailSeqRegionFor(wsdevassets.Current(), view, lang)
+}
+
+func renderRailSeqRegionFor(snap *wsdevassets.Snapshot, view RailView, lang string) (renderedRegion, error) {
+	a, err := loadDashboardAssetsFor(snap)
+	if err != nil {
+		return renderedRegion{}, err
+	}
+	return renderRailSeqRegionWithAssets(a, view, lang)
+}
+
+func renderRailSeqRegionWithAssets(a *dashboardAssets, view RailView, lang string) (renderedRegion, error) {
+	var buf bytes.Buffer
+	if err := a.templateFor(lang).ExecuteTemplate(&buf, "r-"+railHistorySeqRegion, view); err != nil {
+		return renderedRegion{}, fmt.Errorf("dashboard region %s: %w", railHistorySeqRegion, err)
+	}
+	return newRegion(buf.String()), nil
+}
+
 // railPageSource is the rail's shared render in lang and theme: one for
 // every session page's stream, keyed without a reply-id. Wakes refresh only
 // the named sessions' inputs, at most once a second with a trailing pass.
@@ -365,13 +401,41 @@ func (d *Daemon) railSource(pages pageReader, lang, theme string) pageSource {
 					return previous.prev
 				}
 			}
+			seqRegion, err := renderRailSeqRegion(view, lang)
+			if err != nil {
+				fmt.Fprintf(d.log, "dashboard: render %s: %v\n", railHistorySeqRegion, err)
+				return pageRender{ok: true}
+			}
+			// If only ArchiveSeq changed, keep the previous r-rail HTML and
+			// keyed row split untouched so only the tiny rhseq region updates.
+			if previous != nil {
+				if prior, ok := previous.prev.reads.(RailView); ok {
+					cmp := prior
+					cmp.ArchiveSeq = view.ArchiveSeq
+					if reflect.DeepEqual(cmp, view) {
+						if prevRail, hasRail := previous.prev.regions[regionRail]; hasRail {
+							return pageRender{
+								regions: regionSet{regionRail: prevRail, railHistorySeqRegion: seqRegion},
+								rail:    previous.prev.rail,
+								reads:   view,
+								ok:      true,
+							}
+						}
+					}
+				}
+			}
 			d.stats.RailRenders.Add(1)
 			region, err := renderRailRegion(view, lang)
 			if err != nil {
 				fmt.Fprintf(d.log, "dashboard: render rail: %v\n", err)
 				return pageRender{ok: true}
 			}
-			return pageRender{regions: regionSet{regionRail: region}, rail: splitRailRows(string(region.HTML)), reads: view, ok: true}
+			return pageRender{
+				regions: regionSet{regionRail: region, railHistorySeqRegion: seqRegion},
+				rail:    splitRailRows(string(region.HTML)),
+				reads:   view,
+				ok:      true,
+			}
 		},
 		// The index's stamp covers every listed session's revision (its
 		// snapshot and ring among what raises it), liveness, adapter
@@ -379,7 +443,9 @@ func (d *Daemon) railSource(pages pageReader, lang, theme string) pageSource {
 		// layout's generation joins it, so a layout change is never skipped
 		// as unchanged: this daemon's ops move it in memory, another
 		// process's write shows at the next foreign look
-		// (foreign_schedule.go).
+		// (foreign_schedule.go). The archive high-water seq also joins it so
+		// archive/promotion transitions wake rhseq even when hot rows are
+		// otherwise unchanged.
 		stamp: func(refreshInputs) (string, bool) {
 			if d.railInputs.retryPending() {
 				return "", false // a refresh must retry failed inputs, even at the same revision
@@ -387,7 +453,11 @@ func (d *Daemon) railSource(pages pageReader, lang, theme string) pageSource {
 			stamp, ok := pages.indexStamp()
 			gen := d.layout.generationSince(d.foreign.filesSince())
 			admGen := d.wsAdmission.generation()
-			return stamp + "/" + strconv.FormatUint(gen, 10) + "/" + strconv.FormatUint(admGen, 10), ok
+			var archiveSeq int64
+			if d.archive != nil {
+				archiveSeq = d.archive.seqHighValue()
+			}
+			return stamp + "/" + strconv.FormatUint(gen, 10) + "/" + strconv.FormatUint(admGen, 10) + "/" + strconv.FormatInt(archiveSeq, 10), ok
 		},
 	}
 }

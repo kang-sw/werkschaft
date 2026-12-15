@@ -685,8 +685,10 @@ func folderValidEntry(e Entry, panelCounter int) error {
 
 func folderKeys(s *State) []string {
 	var keys []string
+	seen := make(map[string]struct{}, len(s.Topics))
 	add := func(k string) {
-		if !slices.Contains(keys, k) {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
 			keys = append(keys, k)
 		}
 	}

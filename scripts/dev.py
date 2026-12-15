@@ -518,6 +518,8 @@ def run_daemon_start(launcher, staged: Path, build_time: int, plugin_dir: Path =
         env.pop(name, None)
     # restart_daemon retains the starter lock through start and rollback.
     env["WS_MCP_LAUNCHER_START_LOCK_HELD"] = "1"
+    # Dev daemon reloads suppress the standalone Win32 startup splash.
+    env["WS_MCP_DAEMON_NO_SPLASH"] = "1"
     if perf_watch:
         env["WS_MCP_DASHBOARD_PPROF"] = "1"
     # Set, not defaulted: a shell inside a harness session can inherit a
@@ -934,6 +936,8 @@ class PerfWatch:
 
 
 def watch_daemon(launcher, port: int, expected: dict, seconds: float, perf=None) -> dict:
+    if seconds > 0:
+        print(f"watching daemon health for {seconds:g}s (pass --health-window 0 to skip)...", flush=True)
     deadline = time.monotonic() + seconds
     while True:
         if perf:

@@ -378,8 +378,14 @@ func (c *conv) handle(ev Event) {
 	case ev.UserTaken != "":
 		c.steerTaken(ev.UserTaken, quiet)
 	case ev.CommandError != "":
+		if quiet {
+			if c.settleQuietReplayedCompaction(false) {
+				c.publishCompaction(false)
+			}
+			break
+		}
 		settledCompact := false
-		if !quiet && c.compactCommand && c.summaryPending == nil {
+		if c.compactCommand && c.summaryPending == nil {
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 			settledCompact = true
@@ -387,27 +393,25 @@ func (c *conv) handle(ev Event) {
 		if settledCompact {
 			c.publishCompaction(false)
 		}
-		if !quiet && c.compacting {
+		if c.compacting {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: ev.CommandError})
 			c.stopCompactWatchdog()
 			settledCompact = true
 		}
 		// Replay rebuilds lifecycle state, not transient command diagnostics.
-		if !quiet {
-			c.setStatus(func() { c.lastErr = ev.CommandError })
-			c.changed(false)
-			if settledCompact {
-				// stageHardCompaction reissues nothing before the next
-				// TurnStart or genuine input (no CommandError retry loop).
-				c.holdFailedCompaction()
-				c.kick()
-				if c.refreshHolding() {
-					c.watched()
-				}
-				if !c.turn && !c.compacting && !c.compactCommand {
-					c.armIdle()
-				}
+		c.setStatus(func() { c.lastErr = ev.CommandError })
+		c.changed(false)
+		if settledCompact {
+			// stageHardCompaction reissues nothing before the next
+			// TurnStart or genuine input (no CommandError retry loop).
+			c.holdFailedCompaction()
+			c.kick()
+			if c.refreshHolding() {
+				c.watched()
+			}
+			if !c.turn && !c.compacting && !c.compactCommand {
+				c.armIdle()
 			}
 		}
 	case ev.Notice != "":
@@ -458,12 +462,35 @@ func (c *conv) handle(ev Event) {
 		if quiet {
 			break
 		}
-		delete(c.mcpToolBroken, ev.MCPToolsAvailable)
-		delete(c.mcpToolRestarted, ev.MCPToolsAvailable)
-		c.mcpConnected(ev.MCPToolsAvailable)
+		name := ev.MCPToolsAvailable
+		delete(c.mcpToolBroken, name)
+		delete(c.mcpToolRestarted, name)
+		delete(c.mcpInitToolsMissing, name)
+		if c.mcpChecking {
+			if c.mcpLiveOK == nil {
+				c.mcpLiveOK = map[string]bool{}
+			}
+			c.mcpLiveOK[name] = true
+			c.mcpAgainRefresh = slices.DeleteFunc(c.mcpAgainRefresh, func(s string) bool { return s == name })
+			c.mcpAgainNames = slices.DeleteFunc(c.mcpAgainNames, func(s string) bool { return s == name })
+		}
+		c.mcpConnected(name)
 		c.syncHost(quiet)
+	case ev.MCPInitToolsPresent != "":
+		// A listed tool table is not a working one: only a successful call
+		// (MCPToolsAvailable) releases the tool-broken and restart bounds.
+		if quiet {
+			break
+		}
+		delete(c.mcpInitToolsMissing, ev.MCPInitToolsPresent)
 	case ev.MCPCheck:
 		if !quiet {
+			if ev.MCPToolsMissing != "" {
+				if c.mcpInitToolsMissing == nil {
+					c.mcpInitToolsMissing = map[string]bool{}
+				}
+				c.mcpInitToolsMissing[ev.MCPToolsMissing] = true
+			}
 			c.checkMCP(nil, ev.MCPRefresh)
 		}
 	}
@@ -624,23 +651,28 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// A milestone deferred behind an MCP call belongs to this turn only.
 	c.compactMilestoneDeferred = false
 	compactCommand, wasCompacting := c.compactCommand, c.compacting
-	if !quiet && c.summaryPending == nil {
-		c.compactCommand = false
-		c.stopCompactWatchdog()
-	}
-	if !quiet && c.compacting {
-		p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
-		if turnErr == "" && c.summaryReason != wslive.TurnAborted && p.CommandEndConfirms && (compactCommand || c.turn) {
-			origin := c.compactOrigin
-			if origin == "" {
-				origin = wslive.CompactOriginNative
+	if quiet {
+		if c.replayOpenedCompaction {
+			c.settleQuietReplayedCompaction(c.compactCommandConfirmed(turnErr, compactCommand))
+		}
+	} else {
+		if c.summaryPending == nil {
+			c.compactCommand = false
+			c.stopCompactWatchdog()
+		}
+		if c.compacting {
+			if c.compactCommandConfirmed(turnErr, compactCommand) {
+				origin := c.compactOrigin
+				if origin == "" {
+					origin = wslive.CompactOriginNative
+				}
+				c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
+				c.recordInferredCompaction(origin, "command_end", 0, 0)
+				c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: origin})
+			} else {
+				c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+				c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: turnErr})
 			}
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
-			c.recordInferredCompaction(origin, "command_end", 0, 0)
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: origin})
-		} else {
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: turnErr})
 		}
 	}
 	if !quiet {
@@ -873,11 +905,13 @@ func (c *conv) setSettings(model, effort *string) {
 	c.update(func(rec *Record) {
 		if model != nil && *model != rec.Model {
 			rec.TierBundle = ""
+			rec.TierBundleTier = ""
 			rec.Model = *model
 			c.dirtyModel = true
 		}
 		if effort != nil && *effort != rec.Effort {
 			rec.TierBundle = ""
+			rec.TierBundleTier = ""
 			rec.Effort = *effort
 			c.dirtyEffort = true
 		}

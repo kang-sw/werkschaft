@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The Auto choice, the folded escalation card, and their old-daemon and
@@ -40,14 +41,12 @@ func TestAutoPermissionControls(t *testing.T) {
 // with one permission_denied ring entry; the script answers
 // /support/choices and the hosted session's /agents routes, so no harness
 // runs. WS_AUTO_PERMISSION_SHOTS=<abs dir> saves a capture of each failed
-// step. Needs WS_PLAYWRIGHT_MODULE.
+// step. Requires Playwright.
 func TestAutoPermissionUIBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))

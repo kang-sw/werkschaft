@@ -45,6 +45,17 @@ function installStamp() {
   return hash.digest("hex");
 }
 
+function checkInstallStamp() {
+  const stampFile = path.join(frontendDir, "node_modules", ".ws-install-stamp");
+  if (!fs.existsSync(stampFile)) {
+    return;
+  }
+  if (fs.readFileSync(stampFile, "utf8").trim() !== installStamp()) {
+    console.error('frontend: node_modules is out of sync with package.json/package-lock.json; run "node frontend/build.mjs --install"');
+    process.exit(1);
+  }
+}
+
 function installIfStale() {
   const stampFile = path.join(frontendDir, "node_modules", ".ws-install-stamp");
   const stamp = installStamp();
@@ -80,6 +91,7 @@ function pruneStale(entries) {
   keep.add("textfile-classic.mjs");
   keep.add("macos-word-nav-classic.mjs");
   keep.add("ws-view-classic.mjs");
+  keep.add("ws-view-vega-lite-classic.mjs");
   keep.add("voice-chunker-classic.mjs");
   keep.add("overview-agents-classic.mjs");
   keep.add("ws-overlay-broker-classic.mjs");
@@ -97,6 +109,7 @@ function pruneStale(entries) {
   keep.add("card-scroll-store-classic.mjs");
   keep.add("companion-launcher-classic.mjs");
   keep.add("auth-refresh-classic.mjs");
+  keep.add("conv-motion-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -106,6 +119,8 @@ function pruneStale(entries) {
 
 if (args.has("--install") && !args.has("--check")) {
   installIfStale();
+} else {
+  checkInstallStamp();
 }
 let esbuild;
 try {
@@ -202,7 +217,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -269,6 +284,16 @@ const wsViewClassicOptions = {
   ...options,
   entryPoints: { "ws-view-classic": path.join(srcDir, "ws-view", "classic.ts") },
   format: "iife",
+};
+
+// <v:chart> loads Vega-Lite as its own lazy classic script (wb-vega-lite-<hash>.js),
+// only in frames that contain a chart. Never inlined into HTML, so it stays out
+// of `inlined`; it publishes window.__wbVegaLite itself.
+const wsViewVegaLiteClassicOptions = {
+  ...options,
+  entryPoints: { "ws-view-vega-lite-classic": path.join(srcDir, "ws-view", "vega-lite-classic.ts") },
+  format: "iife",
+  minify: true,
 };
 
 // The mention bundle inlines the silence-chunked voice helpers as a classic
@@ -384,11 +409,36 @@ const authRefreshOptions = {
   footer: { js: "window.WsAuthRefresh = WsAuthRefresh;" },
 };
 
+// The conversation-motion core bridge rides the dashboard script directly
+// before dashboard-conv-motion.js, so it names a plain global and assigns
+// window explicitly (guarded: node:vm test sandboxes have no window).
+const convMotionCoreOptions = {
+  ...options,
+  entryPoints: { "conv-motion-classic": path.join(srcDir, "conv-motion", "classic.ts") },
+  format: "iife",
+  globalName: "WsConvMotionCore",
+  footer: { js: "if (typeof window !== \"undefined\") window.WsConvMotionCore = WsConvMotionCore;" },
+};
+
 const commandShortcutOptions = { ...options, entryPoints: { "command-shortcut-classic": path.join(srcDir, "command-shortcut.ts") }, format: "iife" };
 const miniFrameBridgeOptions = { ...options, entryPoints: { "mini-frame-bridge-classic": path.join(srcDir, "mini-frame-bridge.ts") }, format: "iife" };
 const commandModalOptions = { ...options, entryPoints: { "command-modal-classic": path.join(srcDir, "command-modal.ts") }, format: "iife" };
 
 const lockPoolOptions = { ...options, entryPoints: { "lock-pool-classic": path.join(srcDir, "lock-pool.ts") }, format: "iife", globalName: "WsLockPool", footer: { js: "window.WsLockPool = WsLockPool;" } };
+
+function warnMissingOnDiskBundles(expectedFiles) {
+  const missing = expectedFiles.filter((name) => !fs.existsSync(path.join(outDir, name)));
+  if (missing.length === 0) return;
+  const previewLimit = 3;
+  const shown = missing.slice(0, previewLimit).join(", ");
+  const extra = missing.length > previewLimit ? ` (+${missing.length - previewLimit} more)` : "";
+  const hint = siteTarget
+    ? 'run "node frontend/build.mjs --target=site" (or "--install" if dependencies changed)'
+    : 'run "node frontend/build.mjs --install" before running Go tests';
+  console.warn(
+    `frontend: warning: ${missing.length} expected bundle(s) missing on disk in ${outDir} (${shown}${extra}); ${hint}`,
+  );
+}
 
 const started = performance.now();
 if (args.has("--watch")) {
@@ -407,6 +457,7 @@ if (args.has("--watch")) {
     await classic.watch();
     await wordNav.watch();
     await wsViewClassic.watch();
+    await (await esbuild.context(wsViewVegaLiteClassicOptions)).watch();
     await voiceChunker.watch();
     await overviewAgents.watch();
     const overlay = await esbuild.context(overlayBrokerOptions);
@@ -425,6 +476,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(cronCapsuleModelOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
     await (await esbuild.context(authRefreshOptions)).watch();
+    await (await esbuild.context(convMotionCoreOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -432,12 +484,12 @@ if (args.has("--watch")) {
     fs.mkdirSync(outDir, { recursive: true });
     if (!siteTarget) pruneStale(entries);
   }
-  await esbuild.build(options);
   const secondaryBuilds = siteTarget ? [] : [
     lockPoolOptions,
     classicOptions,
     wordNavOptions,
     wsViewClassicOptions,
+    wsViewVegaLiteClassicOptions,
     voiceChunkerOptions,
     overviewAgentsOptions,
     overlayBrokerOptions,
@@ -455,12 +507,33 @@ if (args.has("--watch")) {
     sessionHireModelOptions,
     cronCapsuleModelOptions,
     authRefreshOptions,
+    convMotionCoreOptions,
   ];
-  for (const buildOptions of secondaryBuilds) {
-    await esbuild.build(buildOptions);
+  try {
+    await esbuild.build(options);
+    for (const buildOptions of secondaryBuilds) {
+      await esbuild.build(buildOptions);
+    }
+  } catch (err) {
+    if (!args.has("--install")) {
+      console.error('frontend: build failed; if dependencies changed, run "node frontend/build.mjs --install"');
+    }
+    if (Array.isArray(err?.errors)) {
+      process.exit(1);
+    }
+    throw err;
   }
   if (inlineFailed) {
     process.exit(1);
+  }
+  if (!options.write) {
+    const expectedOutputs = siteTarget
+      ? ["app.mjs"]
+      : [
+          ...entries.map((e) => path.basename(e, ".ts") + ".mjs"),
+          ...secondaryBuilds.flatMap((b) => Object.keys(b.entryPoints).map((name) => name + ".mjs")),
+        ];
+    warnMissingOnDiskBundles(expectedOutputs);
   }
   const ms = Math.round(performance.now() - started);
   console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + secondaryBuilds.length} bundle(s) in ${ms}ms`);

@@ -178,23 +178,34 @@ An older ws-mcp knows only `keys/`, so once a newer one has moved a session, the
 sight of moved sessions the same way; session keys are cache state, so a
 fresh key is the recovery.
 
-`session.children` walks an in-RAM `key -> parent` lineage index per key-store
-root instead of listing the store and reading every `key.json` on each call;
-membership is revalidated against the `sessions/` and `keys/` root stamps, so
-only newly listed (or still-pending) keys have `key.json` read. Across
-processes, `<cache root>/session-lineage.db` (placed at the cache root as a
-sibling of `sessions/` and `keys/`, never inside either, so its writes and
-`-wal`/`-shm` churn never move a root stamp) serves as a self-healing,
-best-effort cache of `key -> parent` rows while `key.json` remains
-authoritative; any database failure silently degrades to listing plus `key.json`
-reads. Older binaries never open `session-lineage.db`; a file with a newer
-schema is left untouched (this binary falls back and retries later), an older
-or foreign schema is rebuilt in place, a corrupt file is removed with its
-`-wal`/`-shm` sidecars and recreated, and deleting the file is always safe
-because it is rebuilt from `key.json`. The daemon keeps one handle open per
-root and compacts it (incremental vacuum plus WAL truncate checkpoint) when free
-pages cross the threshold ratio or after about 30 days, whereas standalone
-processes open it only during a refresh and never compact.
+`session.children` and `WhiteboardNudges` share an in-RAM identity index
+(`scope`, `root`, and `parent`) per key-store root instead of listing the store
+and reading every `key.json` on each pass. `WhiteboardNudges` projects eligible
+leads (parentless `lead` keys with an absolute `root`) from this index during
+discovery. Membership is revalidated against the `sessions/` and `keys/` root
+stamps, so unchanged stamps with no due pending retries skip listing, reads,
+and database access, while only newly listed keys, keys whose layout
+transitioned between `keys/` and `sessions/`, and due pending retries have
+`key.json` (or legacy fallback) read. Bulk discovery reads bypass the shared
+`sessionRecordCache` LRU so cold scans never evict hot sessions, while
+`WhiteboardNudges` delivery still performs an uncached `key.json` read and
+`ReadRegistrationFresh` check immediately before sending. Across processes,
+`<cache root>/session-lineage.db` (placed at the cache root as a sibling of
+`sessions/` and `keys/`, never inside either, so its writes and `-wal`/`-shm`
+churn never move a root stamp) serves as a self-healing, best-effort v2 cache of
+`edges` rows (`key`, `parent`, `scope`, `root`, and `legacy`) while `key.json`
+remains authoritative. Any database failure silently degrades to listing plus
+`key.json` reads. Pre-lineage binaries never open `session-lineage.db`. An
+older v1 reader encountering v2 leaves the file untouched without writing v2 and
+falls back to listing plus `key.json` reads, while an already-open v1 handle
+attempting a v1 insert fails the `NOT NULL` constraint on `scope` and `root`.
+A newer binary encountering a v1 or foreign schema rebuilds v2 in place from
+`key.json`, a corrupt file is removed with its `-wal`/`-shm` sidecars and
+recreated, and deleting the file is always safe because it is rebuilt from
+`key.json`. The daemon keeps one handle open per root and compacts it
+(incremental vacuum plus WAL truncate checkpoint) when free pages cross the
+threshold ratio or after about 30 days, whereas standalone processes open it
+only during a refresh and never compact.
 
 ### Provider credential store
 
@@ -2488,8 +2499,19 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    spawn (preserving `WS_DAEMON_BREAKAWAY_DENIED=5` retry). Both Python
    (`ws-mcp-launcher.py`) and Electron (`daemon-starter.cjs`) start the child
    detached/new-session, read the identity and outcome lines, close caller pipe
-   ends, and do not wait for the serving daemon to exit. Core/PTY holder
-   launches bind identity the same way via `WS_HOLDER_GO_IDENTITY_LINE=1` and
+   ends, and do not wait for the serving daemon to exit. When the caller sets
+   `WS_MCP_DAEMON_START_PROGRESS=1`, optional
+   `{"startup_progress":{"stage":<name>,"seq":<n>,"total":7}}` lines may appear
+   between the identity line and the terminal outcome line (stages in order:
+   `lock`, `metadata`, `subsystems`, `agents`, `server`, `index`, `ready`;
+   defined in `internal/wssplash/event.go`). Callers must skip lines carrying
+   `startup_progress` and treat only the JSON outcome line as terminal;
+   progress writes never block startup. On Windows, without
+   `WS_MCP_DAEMON_NO_SPLASH` (or desktop callers, CI, or SSH), a cold start
+   slower than the 250ms grace delay may show the internal
+   `ws-mcp startup-splash` helper subcommand window (`internal/wssplash`),
+   which is not a user-facing command. Core/PTY holder launches bind identity
+   the same way via `WS_HOLDER_GO_IDENTITY_LINE=1` and
    `WS_HOLDER_GO_EXPECTED_HASH`.
    A starter the dashboard does not apply to (no dashboard manifest, or
    `WS_MCP_NO_DASHBOARD=1`) does not decide the LAN mode, the same rule as
@@ -2756,13 +2778,15 @@ Current launcher inputs:
 | `WS_MCP_DAEMON_START_SERVE` | Internal opt-in (`1`): consumed and unset by `daemon-start`; when running from the target image (Windows canonical, macOS stable, Linux own exe) and allowed by job-lifetime rules, `daemon-start` wins arbitration and serves as the daemon in-process instead of spawning a second process. |
 | `WS_MCP_LAUNCHER_START_LOCK_HELD` | Internal starter-lock marker (`1`): consumed and unset by `daemon-start`; marks a caller (Python launcher or `scripts/dev.py`) that holds `launcher-start.lock` until reading the outcome and confirming health, so Go does not re-acquire it. |
 | `WS_MCP_DAEMON_JOB_LIFETIME` | Internal/test Windows job-containment opt-in (`1`): explicitly permits daemon breakaway fallback / in-process serving inside an existing Windows Job object; unset or `0` preserves breakaway enforcement (`WS_DAEMON_BREAKAWAY_DENIED=5` retry). |
+| `WS_MCP_DAEMON_NO_SPLASH` | `1` or `true` (case-insensitive, trimmed) disables the standalone Windows `startup-splash` helper (`wssplash.EnvNoSplash`). `daemon-start --desktop-start` / `--require-independent-lifetime` sets it in its own environment (`cmd/ws-mcp/proxy.go`), so in-process serving and any detached successor/daemon descendants inherit it; `scripts/dev.py` sets it for dev daemons; tests launching `ws-mcp dashboard` on Windows set it so no real splash window appears. |
+| `WS_MCP_DAEMON_START_PROGRESS` | Internal opt-in (`1`): consumed and unset by `daemon-start` (`consumeDaemonStartProgressEnvironment()` in `cmd/ws-mcp/daemon_start_serve.go`); the winner emits non-blocking `{"startup_progress":{"stage":...,"seq":...,"total":...}}` JSON lines on stdout ahead of the terminal outcome line. Set by `desktop/electron/daemon-launch.cjs` alongside `--desktop-start`. Its presence also suppresses the standalone splash (the desktop renders progress itself). Older runtimes ignore it (T0). |
 | `WS_HOLDER_GO_IDENTITY_LINE` | Internal holder bootstrap opt-in (`1`): instructs `ws-mcp holder serve` to emit `WS_EXECUTABLE_IDENTITY <sha256>` before printing its JSON discovery record (scrubbed before child launch). |
 | `WS_HOLDER_GO_EXPECTED_HASH` | Internal holder bootstrap expectation (`<sha256>`): verified by `ws-mcp holder serve` against `os.Executable()` during identity binding and scrubbed before child launch. |
 | `WS_MCP_BOOTSTRAP_BINARY` | Copy a prebuilt local binary into the runtime directory. |
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.7`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.8`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the full release asset base URL; useful for local file or HTTP smoke tests. |
 | `WS_MCP_LAUNCHER_DEBUG` | Print launcher diagnostics to stderr when set to `1`. |
 | `WS_CODESIGN_IDENTITY` | macOS local dev builds only: code-signing identity name or SHA-1 passed to `codesign --force -s "$WS_CODESIGN_IDENTITY" -i dev.ws.mcp <binary>` before SHA-256 metadata generation; unset leaves builds untouched, and a signing failure aborts the build. |
@@ -2821,7 +2845,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go runtime development
 defaults, release workflow references, build script defaults, and selected
-documentation references. Development binaries such as `0.55.8-dev` satisfy the
+documentation references. Development binaries such as `0.55.9-dev` satisfy the
 plugin version the helper just set; older or newer minor releases are stale. The
 concrete range lives in `runtime.json.required_mcp` — read it there rather than
 restating a version here, which froze at `0.29.2` for seven minor releases
@@ -3099,11 +3123,12 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 - **Fetch destination:** `fetch_dest: "."` and `"./"` normalize to the empty worktree-root prefix; both still require `profile` and `fetch_paths`.
 - **Working directory:** Relative `cwd` resolves from the session root. For remote locked runs, it maps into the synced remote workspace and must stay inside the session root (`remote cwd must be inside session root`). Unlocked remote probes (`exec.shell`/`exec.run` with `profile`) use the existing remote workspace without syncing or creating it; if that workspace is missing, an omitted `cwd` falls back to the remote root, while a supplied subdirectory `cwd` errors.
 - **Timing & output bounds:** `eta` is a Go duration string (e.g., `"15m"`, `"1h30m"`); `timeout_sec` is an integer `0..604800` (`0` disables); `max_bytes` is an integer inline preview limit (default `4096`, max `65536` — schema is `"integer"`, runtime conversion stays tolerant like `exec.shell`/`exec.run`, while `ws/do` static preflight rejects fractional values).
+- **Reason:** optional `reason` string (T0 additive; callers should always pass a brief explanation of why the lock is needed). Precedence: normalized explicit `reason` > normalized `toolCallReason(ctx)` fallback (`summary`, `toolSummary`, `tool_summary`). `normalizeLockedReason` strips invalid UTF-8, collapses whitespace, control, and Unicode `Cf` format runes to single spaces, and truncates to at most 512 valid UTF-8 bytes. Persisted as additive schema-1 `call_reason` columns on `exec_jobs` and `lock_history`, and projected to the dashboard Locks view as `call_reason` (distinct from lock outcome/guard `reason`).
 - **Scheduling:** `exclusive` (boolean), `priority` (`"normal"` default | `"user"`), `job_breakaway` (boolean, Windows-only).
 
-**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`):
+**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, metadata, list, and launch hint in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
 
-`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run`, plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies are byte-identical with no lock lines):
+`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run` (with `holder_pid` and optional `payload_pid` replacing `pid`), plus these lock lines in order (emitted only for locked jobs, while unlocked `exec.shell`/`exec.run` replies remain byte-identical with plain `pid` when known, no lock lines, and no PID lines in `exec.list`):
 
 1. `lock_state: <state>` (`queued` | `syncing` | `running` | `fetching` | `done` | `stopped`)
 2. `queue_position: <n>` (only when `lock_state` is `queued`)
@@ -3116,6 +3141,17 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 9. `timeout_sec: <n>` (only when `> 0`)
 10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
 11. `lock_notice: <notice>` (when non-empty)
+12. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty; never replaces `lock_outcome` or `lock_notice`, and omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies)
+
+For locked jobs, `exec.locked`, `exec.tail` (including pattern search), and `exec.stop` emit `holder_pid` and optional `payload_pid` after `cwd` replacing `pid`. `exec.list` emits the same `holder_pid` and optional `payload_pid` lines immediately after the lock fields for locked jobs. Both PIDs appear only when known and are omitted when unknown. After a job exits, any reported `holder_pid` and `payload_pid` are historical values retained for inspection.
+
+- `holder_pid: <n>` reports the Core holder PID for in-process `ws-mcp lock` jobs, or the native lock controller PID under the native fallback.
+- `payload_pid: <n>` is optional and appears once local lock admission succeeds for local `run` and remote `mode: "hold"` jobs (reporting the admitted local payload PID on POSIX or Windows, or the admitted local hold PID for remote `hold`).
+- `payload_pid` is omitted while a job is queued, after lock abort (`125`), or on pre-admission launch failures (executable lookup failure `127` or pre-admission start failure `126`).
+- `payload_pid` is omitted for remote `run` and remote `probe` jobs because the payload runs on the remote host.
+- `payload_pid` is omitted under the native `ws-mcp lock` fallback when `ws-mcp lock` runs as a separate native child, leaving `holder_pid` as the native controller PID.
+- On POSIX, once the admission gate opens, a late runtime `exec` failure exits with a nonzero, shell-specific code (for example, macOS can return `1` for a missing interpreter) while `payload_pid` already reports the gate PID.
+- `payload_pid` is persisted in the job store and retained across child exit and daemon restarts, so `exec.tail`, `exec.stop`, and `exec.list` continue to report `holder_pid` and `payload_pid` after exit or restart.
 
 `fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 
@@ -3285,7 +3321,7 @@ Level 2 validates local release assets:
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.55.8-dev
+scripts/build-release-assets.sh 0.55.9-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS

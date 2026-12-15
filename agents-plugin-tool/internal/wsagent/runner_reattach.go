@@ -186,6 +186,7 @@ func (c *conv) reattach() {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
+			c.dropFailedRejoinLeadQueuedCompaction(true)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
@@ -382,9 +383,7 @@ func (c *conv) replayDone(lost bool) {
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
-	if !c.rec.Lead {
-		c.reconcileWorkerCompactionReplay()
-	}
+	c.reconcileCompactionReplay()
 	if !c.rec.Lead && c.rec.Parent != nil {
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
 			c.wrapHold = true
@@ -464,12 +463,24 @@ func (c *conv) replayDone(lost bool) {
 	if (c.mcpStale || c.cutoverStoreGone()) && c.restartIfDue() {
 		return
 	}
+	// A missed startup request may have evicted the ws tools. Reconnect
+	// even on a connected transport, but use the failed-server path so a
+	// reconnect during replay doesn't turn this probe into a second strike.
+	if c.rejoinMCPCheck && c.proc != nil {
+		c.rejoinMCPCheck = false
+		c.checkMCP([]string{ReservedMCPServer})
+	}
 	if !c.turn {
 		c.unsteer(true)
 		c.settleQuotaInFlightAfterReplay()
 		c.applySettings()
 		c.kick()
 		if !c.turn {
+			// Held input goes first on a current route. If none started a
+			// turn, replay itself may have left an idle restart due.
+			if c.restartIfDue() {
+				return
+			}
 			c.armIdle()
 		}
 	}

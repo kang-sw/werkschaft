@@ -448,7 +448,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		c.pendingCompanionChoice = &companionChoiceReadback{
 			profile: c.rec.Profile, backend: c.rec.Backend,
 			model: c.rec.Model, provider: c.rec.Provider, effort: c.rec.Effort,
-			tier: c.rec.Tier, tierBundle: c.rec.TierBundle,
+			tier: c.rec.Tier, tierBundle: c.rec.TierBundle, tierBundleTier: c.rec.bundleTier(),
 		}
 	}
 	c.rec.Profile = target.profile
@@ -479,6 +479,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	}
 	c.rec.Tier = ""
 	c.rec.TierBundle = ""
+	c.rec.TierBundleTier = ""
 	c.rec.PluginIsolation = ""
 	c.rec.PluginWarning = ""
 	c.syncStateLocked()
@@ -520,6 +521,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.QuotaContinuation = cloneQuotaContinuation(prev.QuotaContinuation)
 	c.rec.Tier = prev.Tier
 	c.rec.TierBundle = prev.TierBundle
+	c.rec.TierBundleTier = prev.TierBundleTier
 	c.rec.PluginIsolation = prev.PluginIsolation
 	c.rec.PluginWarning = prev.PluginWarning
 	c.rec.InjectedPromptBytes = prev.InjectedPromptBytes
@@ -654,6 +656,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.rec.QuotaContinuation = nil
 	c.rec.Tier = ""
 	c.rec.TierBundle = ""
+	c.rec.TierBundleTier = ""
 	c.rec.PluginIsolation = ""
 	c.rec.PendingCompaction = saved
 	c.syncStateLocked()

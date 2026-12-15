@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func panelHeaderRowsState(t *testing.T) *State {
@@ -94,9 +95,7 @@ body { margin: 0; padding: 8px; }
 .gal-pane { width: 100%; }
 </style><style>` + string(assets.CSS) + "\n" + string(dashBoardCSS) + `</style></head><body class="dash live">` + string(assets.Sprite) + dashSprite + `<div id="bcol" class="gal-pane">` + string(regions.Board) + `</div><script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

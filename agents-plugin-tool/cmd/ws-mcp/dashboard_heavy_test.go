@@ -96,11 +96,9 @@ func TestDashboardDaemonRunsTheTrackerPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := waitForEndpoint(t, dir, version, 10*time.Second)
-	for end := wstestutil.Deadline(t, 10*time.Second); !host.PollerRunning(); time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the daemon never took the tracker poll lock")
-		}
-	}
+	wstestutil.Wait(t, "daemon takes tracker poll lock", func() (bool, string) {
+		return host.PollerRunning(), "tracker poll lock not yet held"
+	})
 	// Browser-only routes use the real credential from the native bearer exchange.
 	cookieReq, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/auth/cookie", ep.Port), nil)
 	if err != nil {
@@ -236,18 +234,17 @@ func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	serveEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
 	serve, stdin := startServe(t, newBin, serveEnv, nil)
 	var newEp wsdashboard.Endpoint
-	deadline := wstestutil.Deadline(t, 20*time.Second)
-	for time.Now().Before(deadline) {
+	wstestutil.Wait(t, "strictly newer same-version build replaces older daemon", func() (bool, string) {
 		ep, err := wsdashboard.ReadEndpoint(dir)
-		if err == nil && ep.PID != oldEp.PID && ep.Token != oldEp.Token {
-			newEp = ep
-			break
+		if err != nil {
+			return false, fmt.Sprintf("ReadEndpoint err=%v (old %+v)", err, oldEp)
 		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if newEp.PID == 0 || newEp.PID == oldEp.PID {
-		t.Fatalf("strictly newer same-version build did not replace older daemon (old %+v)", oldEp)
-	}
+		if ep.PID != oldEp.PID && ep.Token != oldEp.Token {
+			newEp = ep
+			return true, ""
+		}
+		return false, fmt.Sprintf("still old endpoint %+v", ep)
+	})
 	if err := waitExit(t, old, 10*time.Second); err != nil {
 		t.Fatalf("older same-version daemon exit: %v", err)
 	}
@@ -362,11 +359,13 @@ func TestServeKeepsASameContentDaemonOfAnOlderBuild(t *testing.T) {
 	serve, stdin := startServe(t, newBin, serveEnv, nil)
 	// startServe returned once the serve answered tools/list, after its
 	// Ensure ran; the daemon it found is the one it keeps.
-	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	for i := 0; i < 20; i++ {
 		ep, err := wsdashboard.ReadEndpoint(dir)
 		if err != nil || ep.PID != oldEp.PID || ep.Token != oldEp.Token {
 			t.Fatalf("the same-content daemon was replaced: %+v, %v", ep, err)
 		}
+		// testwait:allow-negative negative survival window confirming same-content daemon is not replaced asynchronously
+		time.Sleep(100 * time.Millisecond)
 	}
 	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, oldEp); err != nil || info.PID != oldEp.PID || info.BuildTime != hourAgo.UnixMilli() {
 		t.Fatalf("old daemon after serve = %+v, %v", info, err)

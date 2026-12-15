@@ -17,6 +17,7 @@ func (r pageReader) coldReader(id string) pageReader {
 	if r.coldID == id || r.archive == nil {
 		return r
 	}
+	r.archive.coldReaderCalls.Add(1)
 	if !r.archiveCopy && r.index != nil {
 		if _, ok := r.index.Session(id); ok {
 			return r

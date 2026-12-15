@@ -36,6 +36,13 @@
 # runner's tools). The restored compile cache still applies.
 set -euo pipefail
 
+# Match wstestutil's CI detection, including on Bash 3.2. Node-only shards
+# may skip unavailable Playwright unless the caller explicitly opts out.
+case "${CI:-}" in
+  ""|0|[Ff][Aa][Ll][Ss][Ee]) ;;
+  *) export WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}" ;;
+esac
+
 cd "$(dirname "$0")/.."
 # Long jobs retain room for their existing 20-minute Go test timeout.
 shard_budget=840
@@ -256,6 +263,14 @@ shard_log() {
   echo "$marker" >&2
   if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
     echo "$marker" >>"$log_dir/shard.log"
+  fi
+}
+
+log_shard_dir() {
+  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
+    shard_log "log_dir=$log_dir (WS_SHARD_LOG_DIR)"
+  else
+    shard_log "log_dir=$log_dir (ephemeral phase_tmp; set WS_SHARD_LOG_DIR to retain)"
   fi
 }
 
@@ -710,8 +725,16 @@ list_pkg_tests() {
 
 run_go_phase() {
   local rc=0
+  log_shard_dir
   supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
   cat "$log_dir/packages.log"
+  if (( rc != 0 )); then
+    print_failure_summary "$log_dir/packages.log"
+    if [[ -s "$log_dir/packages.log" ]] && grep -qE '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log"; then
+      echo "[ci-test-shard] failing tests/packages (last 40):"
+      grep -E '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log" | tail -n 40 || true
+    fi
+  fi
   exit "$rc"
 }
 
@@ -745,6 +768,7 @@ run_binary() { cd "$1" && shift && exec "$@"; }
 run_test_batches() {
   local pkg="$1"
   shift
+  log_shard_dir
   local names=()
   while (( $# > 0 )) && [[ "$1" != -- ]]; do
     names+=("$1")

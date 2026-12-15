@@ -76,7 +76,7 @@ func (s *fakeStream) push(fn func()) {
 func (s *fakeStream) drain() {
 	sent := make(chan struct{})
 	s.push(func() { close(sent) })
-	wstestutil.WaitFor(s.t, 0, "fake holder stream to drain", func() (bool, string) {
+	wstestutil.Wait(s.t, "fake holder stream to drain", func() (bool, string) {
 		select {
 		case <-sent:
 			return true, "records delivered"
@@ -1466,7 +1466,7 @@ func (h *leadHarness) quiesce(id string) {
 func (h *leadHarness) holder(id string) string {
 	h.t.Helper()
 	var holder string
-	wstestutil.WaitFor(h.t, 15*time.Second, "a process under a holder", func() (bool, string) {
+	wstestutil.Wait(h.t, "a process under a holder", func() (bool, string) {
 		rec, err := h.readRecord(id)
 		holder = rec.HolderID
 		lastError := ""

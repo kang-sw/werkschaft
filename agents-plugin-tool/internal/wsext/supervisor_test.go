@@ -679,7 +679,7 @@ func TestSupervisorLifecycleModes2TierCredsAndAuthStateMachine(t *testing.T) {
 	if _, err := sup.SetRunMode(ctx, "demo-exec", RunModeOnDemand); err != nil {
 		t.Fatalf("SetRunMode(on-demand): %v", err)
 	}
-	waitCondition(t, 3*time.Second, "on-demand idle stop", func() bool {
+	waitCondition(t, "on-demand idle stop", func() bool {
 		s, _ := sup.Snapshot("demo-exec")
 		return !s.Running
 	})
@@ -782,7 +782,7 @@ func TestSupervisorPingMissRestartAndForcedDrainKill(t *testing.T) {
 	if firstPID <= 0 {
 		t.Fatalf("expected valid PID, got %d", firstPID)
 	}
-	waitCondition(t, 4*time.Second, "ping miss restart", func() bool {
+	waitCondition(t, "ping miss restart", func() bool {
 		s, _ := sup.Snapshot("demo-exec")
 		return s.Running && s.PID > 0 && s.PID != firstPID
 	})
@@ -806,7 +806,7 @@ func TestSupervisorPingMissRestartAndForcedDrainKill(t *testing.T) {
 	if stopErr != nil {
 		t.Fatal(stopErr)
 	}
-	waitCondition(t, 2*time.Second, "hung process dead", func() bool {
+	waitCondition(t, "hung process dead", func() bool {
 		return !isPIDAlive(hungSnap.PID)
 	})
 }
@@ -833,7 +833,7 @@ func TestSupervisorCrashGiveUpAndManualRestart(t *testing.T) {
 	if _, err := sup.Register(execSpec("demo-exec", pluginDir, RunModeBackground), true); err != nil {
 		t.Fatal(err)
 	}
-	waitCondition(t, 8*time.Second, "give up after 5 crashes", func() bool {
+	waitCondition(t, "give up after 5 crashes", func() bool {
 		s, _ := sup.Snapshot("demo-exec")
 		return s.ManualRestartRequired && s.Status == StateError && !s.Running && s.CrashCount >= 5
 	})
@@ -1009,7 +1009,7 @@ func TestSupervisorUninstallDuringInFlightInitializeCancelsAndCleansUp(t *testin
 	}
 	// Wait until the adapter subprocess has started and is blocked inside ext/initialize.
 	var childPID int
-	waitCondition(t, 5*time.Second, "adapter entered hanging ext/initialize", func() bool {
+	waitCondition(t, "adapter entered hanging ext/initialize", func() bool {
 		b, err := os.ReadFile(pidFile)
 		if err != nil {
 			return false
@@ -1030,7 +1030,7 @@ func TestSupervisorUninstallDuringInFlightInitializeCancelsAndCleansUp(t *testin
 	if uninstallErr != nil {
 		t.Fatal(uninstallErr)
 	}
-	waitCondition(t, 2*time.Second, "in-flight adapter process killed on uninstall", func() bool {
+	waitCondition(t, "in-flight adapter process killed on uninstall", func() bool {
 		return !isPIDAlive(childPID)
 	})
 	if _, ok := sup.Snapshot("demo-hang"); ok {
@@ -1094,7 +1094,7 @@ func TestKillHostProcessLeavesNoOrphanAdapter(t *testing.T) {
 		}
 		_ = hostCmd.Wait()
 
-		waitCondition(t, 4*time.Second, "adapter terminated on abrupt host death", func() bool {
+		waitCondition(t, "adapter terminated on abrupt host death", func() bool {
 			return !isPIDAlive(adapterPID)
 		})
 	}
@@ -1114,9 +1114,9 @@ func TestKillHostProcessLeavesNoOrphanAdapter(t *testing.T) {
 	})
 }
 
-func waitCondition(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+func waitCondition(t *testing.T, desc string, cond func() bool) {
 	t.Helper()
-	wstestutil.WaitFor(t, timeout, desc, func() (bool, string) {
+	wstestutil.Wait(t, desc, func() (bool, string) {
 		ready := cond()
 		return ready, fmt.Sprintf("condition satisfied: %t", ready)
 	})

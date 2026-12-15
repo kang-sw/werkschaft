@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -11,7 +10,7 @@ import (
 // holder diagnostics when the fixture fails to finish it.
 func (h *leadHarness) idle(id string) {
 	h.t.Helper()
-	wstestutil.WaitFor(h.t, 15*time.Second, "the turn to end", func() (bool, string) {
+	wstestutil.Wait(h.t, "the turn to end", func() (bool, string) {
 		st := h.state(id)
 		c := h.runner.resident(id)
 		lastError, holderID := "", ""

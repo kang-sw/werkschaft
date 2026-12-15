@@ -1289,6 +1289,56 @@ func TestActiveImplTicketClosingAndEdgeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("ambiguous_distinct_stems_closing_to_done", func(t *testing.T) {
+		useLeadProfile(t)
+		root := setupBoard(t)
+		stem1 := "261214-feat-close-18913"
+		stem2 := "261214-feat-close-95538"
+		const slug = "dice-flock-putt"
+		if s1, s2 := implTicketSuffix(stem1), implTicketSuffix(stem2); s1 != slug || s2 != slug {
+			t.Fatalf("derived suffixes = (%q, %q), want both %q", s1, s2, slug)
+		}
+		for _, stem := range []string{stem1, stem2} {
+			mustWrite(t, root, filepath.Join("ai-docs", "tickets", "ready", stem+".md"), "---\ntitle: Colliding close target\n---\n")
+		}
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "tickets")
+		runGit(t, root, "checkout", "-b", "impl/base/"+slug)
+		if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", ".done"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, stem := range []string{stem1, stem2} {
+			runGit(t, root, "mv", "ai-docs/tickets/ready/"+stem+".md", "ai-docs/tickets/.done/"+stem+".md")
+		}
+
+		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+		server := NewServer(root, "test")
+		key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+		text := callToolWithKey(t, server, 2, key, "git.status", nil)
+		jsonText := callToolWithKey(t, server, 3, key, "git.status", map[string]any{"format": "json"})
+
+		var result gitStatusResult
+		if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ImplTicket == nil || result.ImplTicket.State != "ambiguous" || result.ImplTicket.Stem != "" || result.ImplTicket.Path != "" || result.ImplTicket.Status != "" {
+			t.Fatalf("JSON impl_ticket = %#v, want ambiguous with empty stem/path/status", result.ImplTicket)
+		}
+		if result.Nudge != implTicketAmbiguousNudge {
+			t.Fatalf("JSON nudge = %q, want %q", result.Nudge, implTicketAmbiguousNudge)
+		}
+		if !strings.Contains(jsonText, `"state":"ambiguous"`) {
+			t.Fatalf("JSON status missing state:ambiguous: %s", jsonText)
+		}
+		wantText := "nudge: " + implTicketAmbiguousNudge + "\n"
+		if !strings.HasSuffix(text, wantText) {
+			t.Fatalf("text status missing exact ambiguous nudge %q: %q", wantText, text)
+		}
+		if strings.Contains(text, "closing ticket:") || strings.Contains(text, "active ticket:") {
+			t.Fatalf("ambiguous staged close must not report closing or active: %q", text)
+		}
+	})
+
 	for _, tc := range []struct {
 		name      string
 		closeStem string
@@ -1318,6 +1368,125 @@ func TestActiveImplTicketClosingAndEdgeCases(t *testing.T) {
 			}
 		})
 	}
+
+	for _, closeDir := range []string{".done", ".dropped"} {
+		t.Run("committed_"+strings.TrimPrefix(closeDir, "."), func(t *testing.T) {
+			root := setupBoard(t)
+			stem := "261214-feat-committed-unit-" + strings.TrimPrefix(closeDir, ".")
+			branch := "impl/base/" + wskey.Derive(stem, 3)
+			relPath := "ai-docs/tickets/" + closeDir + "/" + stem + ".md"
+			mustWrite(t, root, filepath.FromSlash(relPath), "---\ntitle: Closed\n---\n")
+			runGit(t, root, "add", ".")
+			runGit(t, root, "commit", "-m", "close ticket")
+			assertClosing(t, root, branch, stem, closeDir, nil)
+		})
+	}
+
+	t.Run("committed_does_not_read_ticket_bodies", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 000 does not block file reads on Windows or as root")
+		}
+		root := setupBoard(t)
+		stem := "261214-feat-committed-no-body-read"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		relPath := "ai-docs/tickets/.done/" + stem + ".md"
+		absPath := filepath.Join(root, filepath.FromSlash(relPath))
+		mustWrite(t, root, filepath.FromSlash(relPath), "---\ntitle: Unreadable body\n---\n")
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "close ticket")
+		if err := os.Chmod(absPath, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(absPath, 0o644) })
+		assertClosing(t, root, branch, stem, ".done", nil)
+	})
+
+	t.Run("committed_ambiguous_same_stem_in_done_and_dropped", func(t *testing.T) {
+		root := setupBoard(t)
+		stem := "261214-feat-committed-ambig"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		for _, closeDir := range []string{".done", ".dropped"} {
+			mustWrite(t, root, filepath.Join("ai-docs", "tickets", closeDir, stem+".md"), "---\ntitle: Closed\n---\n")
+		}
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "duplicate closed tickets")
+		got, err := activeImplTicket(root, branch, nil, nil)
+		if err != nil {
+			t.Fatalf("activeImplTicket returned error: %v", err)
+		}
+		if got == nil || got.State != "ambiguous" {
+			t.Fatalf("activeImplTicket = %#v, want ambiguous", got)
+		}
+		if nudge := implTicketNudge(got); nudge != implTicketAmbiguousNudge {
+			t.Fatalf("implTicketNudge = %q, want %q", nudge, implTicketAmbiguousNudge)
+		}
+	})
+
+	t.Run("uncommitted_close_files_on_disk_stay_missing", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			entry wsgit.FileStatus
+		}{
+			{
+				name:  "lone_staged_add",
+				entry: wsgit.FileStatus{IndexStatus: "A", WorktreeStatus: ".", Status: "A."},
+			},
+			{
+				name:  "untracked_porcelain_v2",
+				entry: wsgit.FileStatus{Status: "?"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := setupBoard(t)
+				stem := "261214-feat-uncommitted-" + strings.ReplaceAll(tc.name, "_", "-")
+				branch := "impl/base/" + wskey.Derive(stem, 3)
+				relPath := "ai-docs/tickets/.done/" + stem + ".md"
+				mustWrite(t, root, filepath.FromSlash(relPath), "---\ntitle: Uncommitted\n---\n")
+				entry := tc.entry
+				entry.Path = relPath
+				got, err := activeImplTicket(root, branch, nil, []wsgit.FileStatus{entry})
+				if err != nil {
+					t.Fatalf("activeImplTicket returned error: %v", err)
+				}
+				if got == nil || got.State != "missing" {
+					t.Fatalf("activeImplTicket = %#v, want missing", got)
+				}
+			})
+		}
+	})
+
+	t.Run("active_wins_over_committed_close", func(t *testing.T) {
+		root := setupBoard(t)
+		stem := "261214-feat-active-wins-committed"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", "ready", stem+".md"), "---\ntitle: Active\n---\n")
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", ".done", stem+".md"), "---\ntitle: Closed copy\n---\n")
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "active and closed copies")
+		got, err := activeImplTicket(root, branch, nil, nil)
+		if err != nil {
+			t.Fatalf("activeImplTicket returned error: %v", err)
+		}
+		wantPath := "ai-docs/tickets/ready/" + stem + ".md"
+		if got == nil || got.State != "active" || got.Stem != stem || got.Path != wantPath || got.Status != "ready" {
+			t.Fatalf("activeImplTicket = %#v, want active ready %q", got, stem)
+		}
+	})
+
+	t.Run("sparse_checkout_hidden_committed_done", func(t *testing.T) {
+		root := setupBoard(t)
+		stem := "261214-feat-sparse-closed-done"
+		branch := "impl/base/" + wskey.Derive(stem, 3)
+		relPath := "ai-docs/tickets/.done/" + stem + ".md"
+		mustWrite(t, root, filepath.FromSlash(relPath), "---\ntitle: Hidden closed\n---\n")
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "commit closed ticket")
+		runGit(t, root, "sparse-checkout", "set", "--no-cone", "/*", "!/ai-docs/tickets/.done/")
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(relPath))); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be hidden by sparse-checkout, stat err = %v", relPath, err)
+		}
+		assertClosing(t, root, branch, stem, ".done", nil)
+	})
 }
 
 func TestServeStdioGitStatusClosingContract(t *testing.T) {
@@ -1427,14 +1596,54 @@ func TestServeStdioGitStatusClosingContract(t *testing.T) {
 		}
 	})
 
-	t.Run("committed_done_clean", func(t *testing.T) {
+	for _, closeDir := range []string{".done", ".dropped"} {
+		t.Run("committed_"+strings.TrimPrefix(closeDir, ".")+"_clean", func(t *testing.T) {
+			root := t.TempDir()
+			initGit(t, root)
+			stem := "261214-feat-stdio-committed-" + strings.TrimPrefix(closeDir, ".")
+			relPath := "ai-docs/tickets/" + closeDir + "/" + stem + ".md"
+			mustWrite(t, root, filepath.FromSlash(relPath), "---\ntitle: Closed\n---\n")
+			runGit(t, root, "add", ".")
+			runGit(t, root, "commit", "-m", "committed closed ticket")
+			runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
+
+			result := assertClosingStdio(t, root, stem, closeDir, relPath)
+			if !result.Clean {
+				t.Fatalf("expected clean tree, got %#v", result.ChangedFiles)
+			}
+		})
+	}
+
+	t.Run("committed_mv_then_commit_done_clean", func(t *testing.T) {
 		root := t.TempDir()
 		initGit(t, root)
-		stem := "261214-feat-stdio-already-done"
-		mustWrite(t, root, filepath.Join("ai-docs", "tickets", ".done", stem+".md"), "---\ntitle: Already closed\n---\n")
+		stem := "261214-feat-stdio-mv-commit-done"
+		oldRel := "ai-docs/tickets/ready/" + stem + ".md"
+		newRel := "ai-docs/tickets/.done/" + stem + ".md"
+		mustWrite(t, root, filepath.FromSlash(oldRel), "---\ntitle: Close target\n---\n")
 		runGit(t, root, "add", ".")
-		runGit(t, root, "commit", "-m", "already closed ticket")
+		runGit(t, root, "commit", "-m", "ticket")
 		runGit(t, root, "checkout", "-b", "impl/base/"+wskey.Derive(stem, 3))
+		if err := os.MkdirAll(filepath.Join(root, "ai-docs", "tickets", ".done"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, root, "mv", oldRel, newRel)
+		runGit(t, root, "commit", "-m", "docs(ticket): close "+stem)
+
+		result := assertClosingStdio(t, root, stem, ".done", newRel)
+		if !result.Clean {
+			t.Fatalf("expected clean tree, got %#v", result.ChangedFiles)
+		}
+	})
+
+	t.Run("genuinely_missing_with_unrelated_closed_tickets", func(t *testing.T) {
+		root := t.TempDir()
+		initGit(t, root)
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", ".done", "261214-feat-other-done.md"), "---\ntitle: Other done\n---\n")
+		mustWrite(t, root, filepath.Join("ai-docs", "tickets", ".dropped", "261214-feat-other-dropped.md"), "---\ntitle: Other dropped\n---\n")
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-m", "unrelated closed tickets")
+		runGit(t, root, "checkout", "-b", "impl/base/no-match")
 
 		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 		server := NewServer(root, "test")
@@ -1463,7 +1672,7 @@ func TestServeStdioGitStatusClosingContract(t *testing.T) {
 			t.Fatalf("text status missing exact missing nudge %q: %q", wantText, text)
 		}
 		if strings.Contains(text, "closing ticket:") {
-			t.Fatalf("clean committed .done ticket must not report closing: %q", text)
+			t.Fatalf("genuinely missing impl ticket must not report closing: %q", text)
 		}
 	})
 }

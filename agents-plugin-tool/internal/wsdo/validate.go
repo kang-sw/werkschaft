@@ -74,8 +74,10 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 				}
 				ds = append(ds, Diagnostic{Line: line, Message: message})
 			}
-			if !rawTextHinted && strings.Contains(code, "`") && len(ds) > 0 {
-				ds[0].Message += " " + templateBacktickHint
+			if !rawTextHinted && len(ds) > 0 {
+				if hint := fallbackRawTextHint(code); hint != "" {
+					ds[0].Message += " " + hint
+				}
 			}
 			if len(es) > maxSyntaxDiagnostics {
 				ds = append(ds, Diagnostic{
@@ -85,8 +87,8 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 			}
 		} else {
 			message := "invalid JavaScript: " + err.Error()
-			if strings.Contains(code, "`") {
-				message += " " + templateBacktickHint
+			if hint := fallbackRawTextHint(code); hint != "" {
+				message += " " + hint
 			}
 			ds = []Diagnostic{{Line: 1, Message: message}}
 		}
@@ -141,6 +143,16 @@ func syntaxDiagnosticHint(message string) string {
 		return message + " " + illegalTokenHint
 	}
 	return message
+}
+
+func fallbackRawTextHint(code string) string {
+	if strings.Contains(code, "`") {
+		return templateBacktickHint
+	}
+	if strings.Contains(code, "\n") || len(code) >= 512 {
+		return illegalTokenHint
+	}
+	return ""
 }
 
 func validationError(ds []Diagnostic) error {

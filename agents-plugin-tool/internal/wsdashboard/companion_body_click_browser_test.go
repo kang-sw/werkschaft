@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestCompanionBodyClickMessengerKnockBrowser verifies the (1826)=a body-click
@@ -27,7 +28,7 @@ import (
 //   - the narrow entry shows and toggles the messenger at <1600px, with the
 //     rail collapsed, and at full width with no VRM docked.
 //
-// Runs when WS_PLAYWRIGHT_MODULE is set; optional WS_COMPANION_BODY_CLICK_QA_SHOTS
+// Optional WS_COMPANION_BODY_CLICK_QA_SHOTS
 // (absolute dir) saves the visual QA PNGs. WS_VRM0_SAMPLE / WS_VRM1_SAMPLE pick
 // real models; otherwise synthetic ones stand in.
 func TestCompanionBodyClickMessengerKnockBrowser(t *testing.T) {
@@ -35,9 +36,7 @@ func TestCompanionBodyClickMessengerKnockBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_COMPANION_BODY_CLICK_QA_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_BODY_CLICK_QA_SHOTS must be absolute")

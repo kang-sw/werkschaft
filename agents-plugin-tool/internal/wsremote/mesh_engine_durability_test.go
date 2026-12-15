@@ -137,13 +137,15 @@ func TestMeshEnginePauseLinearizesWithBlockedSend(t *testing.T) {
 		return s.paused && s.pauseSeq == 1, fmt.Sprintf("paused=%v generation=%d", s.paused, s.pauseSeq)
 	})
 	once.Do(func() { close(release) })
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	for _, ch := range []<-chan error{sent, paused} {
 		select {
 		case err := <-ch:
 			if err != nil {
 				t.Fatal(err)
 			}
-		case <-time.After(time.Until(wstestutil.Deadline(t, 0))):
+		case <-timer.C:
 			t.Fatal("pause/send did not join")
 		}
 	}

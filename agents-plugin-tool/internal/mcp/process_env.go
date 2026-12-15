@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wschat"
@@ -28,6 +29,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspathenv"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -63,6 +65,13 @@ type ServerOptions struct {
 	RegistrationLookup func(dir, replyID string) (wsdashboard.Registration, bool)
 	// DoStates is daemon-owned; servers only close their own fallback registry.
 	DoStates *wsdostate.DoStateStores
+	// GeneratedPathTokens borrows the daemon's metadata store. A nil option
+	// selects the process-wide fallback for standalone and legacy servers.
+	GeneratedPathTokens generatedPathTokenStore
+	// RationaleCache is the daemon's rationale.query commit cache, owned and
+	// closed by the daemon. nil on a daemon-hosted server (Live set) means no
+	// cache; a standalone server creates and owns one on its first query.
+	RationaleCache *wsrationalecache.Manager
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -314,7 +323,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
+	s.generatedPathTokens = opts.GeneratedPathTokens
 	s.sessions.doStates = s.existingDoStateStores
+	s.rationaleCache = opts.RationaleCache
+	s.rationaleCacheHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
 		s.leadDelegationGate = fallbackLeadDelegationGate
@@ -490,6 +502,15 @@ func (s *Server) gitClient() wsgit.Client {
 // environment, for the call sites that take a bare wsgit.Runner.
 func (s *Server) gitRunner() wsgit.ExecRunner {
 	return wsgit.ExecRunner{Environ: s.environ}
+}
+
+// rationaleGitRunner is the git runner for rationale.query, binding process
+// trees via gitbatch and capping streaming/output diagnostics.
+func (s *Server) rationaleGitRunner() wsgit.Runner {
+	if s.rationaleRunner != nil {
+		return s.rationaleRunner
+	}
+	return wsgit.ExecRunner{Environ: s.environ, Output: gitbatch.RunOutput, Stream: gitbatch.RunStream}
 }
 
 // rsrcRoot selects build-owned resources using package identity, never the
@@ -752,6 +773,7 @@ func (s *Server) Close() {
 	if stores != nil {
 		_ = stores.Close()
 	}
+	s.closeRationaleCache()
 	if s.stopWorkerWatch != nil {
 		s.stopWorkerWatch()
 	}

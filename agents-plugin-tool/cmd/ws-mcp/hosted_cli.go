@@ -83,6 +83,9 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 		opts.Endpoint = c.host.endpoint
 		opts.RegistrationLookup = c.host.registration
 		opts.DoStates = c.host.doStates
+		// The daemon's shared cache: without it this daemon-process server
+		// (no Live) would own a lazy cache ahead of the post-boot warm-up.
+		opts.RationaleCache = c.host.rationaleCache
 		opts.WhiteboardSeen = c.host.whiteboardSeen
 		opts.LeadDelegationGate = c.host.leadDelegationGate
 		opts.Notes = c.host.notes
@@ -108,6 +111,9 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 			}
 		}
 		if d := c.host.live.Load(); d != nil {
+			if store := d.Meta(); store != nil {
+				opts.GeneratedPathTokens = store
+			}
 			opts.Live = d
 		}
 	} else {

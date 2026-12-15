@@ -51,6 +51,7 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	convs := r.boundConvs(target)
 	var ids []string
 	for _, c := range convs {
+		r.atParkBoundary("deleteSnapshot", c)
 		rec := c.record()
 		if !c.closedOrParked.Load() && !rec.handedOff() {
 			ids = append(ids, rec.ReplyID)
@@ -71,12 +72,91 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	if jobs := r.execJobs(); jobs != nil {
 		counts = jobs.RunningOwners()
 	}
+	researchCounts := r.webResearchRunningOwners()
 	for _, id := range ids {
-		if counts[id] > 0 || r.execLive(id) > 0 {
+		if counts[id] > 0 || researchCounts[id] > 0 || r.execLive(id) > 0 {
 			return true, nil
 		}
 	}
 
+	// Pins survive unlocked sibling rehydration. Keep one count per incarnation
+	// and balance it even after removal; releasedCheckout then prevents parking.
+	pinned := make(map[*conv]bool)
+	defer func() {
+		for c := range pinned {
+			c.mu.Lock()
+			c.noPark--
+			c.mu.Unlock()
+		}
+	}()
+	fenced := make(map[string]bool)
+	for _, id := range ids {
+		fenced[id] = true
+	}
+	for i := range convs {
+		for retries := 0; ; retries++ {
+			c := convs[i]
+			c.mu.Lock()
+			id := c.rec.ReplyID
+			owner, exists := r.liveOwners.Load(id)
+			// A different live wake wins even if our pointer has parked out.
+			if (exists && owner != c && owner != parkedOwnerSentinel) || (!exists && !c.closed) {
+				c.mu.Unlock()
+				return true, nil
+			}
+			if c.parkedOut || owner == parkedOwnerSentinel {
+				gen := c.parkedGen
+				c.mu.Unlock()
+				r.atParkBoundary("deleteRetry", c)
+				if retries >= maxParkRetries {
+					return false, fmt.Errorf("worktree owner unavailable during deletion: %s", id)
+				}
+				select {
+				case <-r.quit:
+					return false, fmt.Errorf("worktree owner unavailable during deletion: %s", id)
+				default:
+				}
+				// Claim only this loop's handoff; a competing wake, including
+				// one that parks again, must retain its checkout.
+				next := r.unparkIfGen(id, gen)
+				if next == nil {
+					r.mu.Lock()
+					closing := r.closing
+					r.mu.Unlock()
+					select {
+					case <-r.quit:
+						closing = true
+					default:
+					}
+					if closing {
+						return false, fmt.Errorf("worktree owner unavailable during deletion: %s", id)
+					}
+					return true, nil
+				}
+				convs[i] = next
+				// Hosted store locks must be taken outside every c.mu.
+				if !fenced[id] {
+					r.fenceExec([]string{id})
+					ids = append(ids, id)
+					fenced[id] = true
+				}
+				if jobs := r.execJobs(); jobs != nil {
+					counts = jobs.RunningOwners()
+				}
+				researchCounts = r.webResearchRunningOwners()
+				if counts[id] > 0 || researchCounts[id] > 0 || r.execLive(id) > 0 {
+					return true, nil
+				}
+				continue
+			}
+			if !pinned[c] {
+				c.noPark++
+				pinned[c] = true
+			}
+			c.mu.Unlock()
+			break
+		}
+	}
 	locked := 0
 	unlock := func() {
 		for locked > 0 {
@@ -88,14 +168,21 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	for _, c := range convs {
 		c.mu.Lock()
 		locked++
-		// Parking can replace the incarnation between the snapshot and lock.
-		// Refuse this attempt rather than deleting behind a newer wake.
-		if owner, ok := r.liveOwners.Load(c.rec.ReplyID); !c.closed && (!ok || owner != c) {
+		owner, exists := r.liveOwners.Load(c.rec.ReplyID)
+		if (exists && owner != c && owner != parkedOwnerSentinel) || (!exists && !c.closed) {
 			return true, nil
 		}
-		if c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != "" {
+		if c.parkedOut || owner == parkedOwnerSentinel {
+			return false, fmt.Errorf("worktree owner parked despite deletion pin: %s", c.rec.ReplyID)
+		}
+		if c.proc != nil || c.starting || c.turn || c.bgTasks != 0 || c.rec.HolderID != "" || r.execLive(c.rec.ReplyID) > 0 {
 			return true, nil
 		}
+	}
+	select {
+	case <-r.quit:
+		return false, fmt.Errorf("runner stopped during worktree deletion")
+	default:
 	}
 	if err := remove(); err != nil {
 		return false, err
@@ -105,31 +192,43 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	r.noteCheckoutRelease(target, at)
 	for _, c := range convs {
 		c.releasedCheckout = target
+		c.noPark--
+		delete(pinned, c)
 	}
 	unlock()
 	// The admin directory (and its durable marker) was removed by Git. Persist
 	// closure on each record, including leads, before registration purge.
-	for _, c := range convs {
-		if c.closedOrParked.Load() {
-			continue
-		}
-		// The loop may be publishing a notification. Neither admission to it
-		// nor closure completion may hold the delete request indefinitely.
-		accepted, timedOut, closeErr := waitForWorktreeClose(c.reqs, c.done, r.opts.Timer, func() error {
-			defer c.syncLoopBusy()
-			if !c.closed && !c.rec.handedOff() {
-				return c.closeDeadBinding(checkoutReleasedRefusal(target))
+	for _, candidate := range convs {
+		r.atParkBoundary("deleteClose", candidate)
+		current := candidate
+		for retries := 0; ; retries++ {
+			// Bind a fresh variable for the asynchronous callback: a timed-out
+			// request can execute after this iteration has returned.
+			c := current
+			if c.closedMirror.Load() {
+				break
 			}
-			return nil
-		})
-		if timedOut {
-			return false, closeErr
-		}
-		if !accepted {
-			continue
-		}
-		if closeErr != nil {
-			fmt.Fprintln(r.opts.Log, "close deleted worktree session:", closeErr)
+			accepted, timedOut, closeErr := waitForWorktreeClose(c.reqs, c.done, r.opts.Timer, func() error {
+				defer c.syncLoopBusy()
+				if !c.closed && !c.quitting && !c.rec.handedOff() {
+					return c.closeDeadBinding(checkoutReleasedRefusal(target))
+				}
+				return nil
+			})
+			if timedOut {
+				return false, closeErr
+			}
+			if !accepted && c.isParkedOut() {
+				current = r.retryUnpark(candidate.id, retries)
+				if current == nil {
+					return false, fmt.Errorf("deleted worktree owner unavailable for closure: %s", candidate.id)
+				}
+				continue
+			}
+			if closeErr != nil {
+				fmt.Fprintln(r.opts.Log, "close deleted worktree session:", closeErr)
+			}
+			break
 		}
 	}
 	return false, nil

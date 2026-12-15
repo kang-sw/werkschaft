@@ -290,6 +290,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	case attach && rec.MCPToken != "":
 		// The recorded token and hello, as the process was started with.
 		spec.MCPSession = c.r.attachMCP(rec.ReplyID, rec.MCPToken, rec.MCPEnv, rec.workDir(), rec.HostPID, rec.Backend)
+		// A request the process sent before the route was restored may
+		// have cost it its ws tools: check them once the replay is done.
+		if spec.MCPSession != nil && c.r.takeMCPWaitMiss(rec.MCPToken) {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: ws-mcp missed wait before restoration\n", rec.ReplyID)
+			c.rejoinMCPCheck = true
+		}
 	case life.LeadHTTPMCP && !attach:
 		// The lead's ws-mcp goes over the daemon's HTTP route with a new
 		// token. Without a route a Claude lead runs the same server over
@@ -510,6 +516,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if (rec.CompanionRole == "" || rec.CompanionRole == companionRoleWork) && c.r.opts.LeadSessionState != nil &&
 		!strings.HasPrefix(c.compactNote, restartRestoreMarker) &&
 		!strings.HasPrefix(c.compactNote, compactionRestoreMarker) &&
+		!strings.HasPrefix(c.compactNote, "<ws-restore cause=\"compaction\"") &&
 		!strings.HasPrefix(c.compactNote, leadStartStateMarker) {
 		c.compactNote = leadStartStateMarker + c.compactNote
 	}

@@ -18,6 +18,7 @@ type RailRow struct {
 	// Hover is presentation-only reuse of this session's existing snapshot.
 	Hover            railHover
 	TierBundle       string
+	TierBundleTier   string
 	Badge            *TierBadge
 	ReplyID, Harness string
 	Live             bool
@@ -64,6 +65,12 @@ type RailRow struct {
 	// OwnUserExecJobs counts the user-origin hosted exec jobs this session
 	// owns that still run (no descendant rollup).
 	OwnUserExecJobs int
+	// OwnCronJobs counts this session's active scheduled prompts
+	// (OwnCronRecurring + OwnCronOnce, own-session scoped; does not mark the
+	// session busy or active).
+	OwnCronJobs      int
+	OwnCronRecurring int
+	OwnCronOnce      int
 	// DescendantExecJobs counts recursively owned agent-origin hosted jobs (excluding user jobs).
 	DescendantExecJobs int
 	// SubtreeExecJobs is the amber rail badge total for agent-origin jobs,
@@ -168,9 +175,12 @@ type RailRow struct {
 	// that hosts lead sessions: ReviveReopen for a closed hosted session,
 	// ReviveTakeover for a session a terminal harness ran, empty when it
 	// offers neither (a live session, a plain-folder session, a harness the
-	// daemon does not host). ReviveBlocked names why the entry is shown
-	// disabled (ReviveNoSession), empty when it is not.
+	// daemon does not host, or a session retired by Move). ReviveBlocked names
+	// why the entry is shown disabled (ReviveNoSession), empty when it is not.
 	Revive, ReviveBlocked string
+	// Retired marks a hosted lead a session Move permanently retired (from the
+	// authoritative AgentSessionMeta overlay or Registration.RetiredNonRecoverable).
+	Retired bool
 	// Archived marks an open hosted lead the user archived (the dashboard's
 	// visibility sidecar, SessionArchived): it is drawn asleep in the
 	// worktree's archived fold, never live, and offers unarchive instead of
@@ -235,11 +245,28 @@ func hostExit(reg Registration) *HostExit {
 
 // railRevive is how an ended session comes back (RailRow.Revive). Whether
 // a terminal session's harness has exited is asked when the entry is used:
-// the route refuses a takeover while it may run.
+// the route refuses a takeover while it may run. A Move-retired session never
+// revives.
 func railRevive(in railInput) (revive, blocked string) {
+	return railReviveWith(in, railInputRetired(in))
+}
+
+func railInputRetired(in railInput) bool {
+	if in.Retired || in.Session.Registration.RetiredNonRecoverable {
+		return true
+	}
+	if in.AgentMeta != nil {
+		if meta, found := in.AgentMeta.SessionMeta(in.Session.Registration.ReplyID); found && meta.RetiredNonRecoverable {
+			return true
+		}
+	}
+	return false
+}
+
+func railReviveWith(in railInput, retired bool) (revive, blocked string) {
 	reg := in.Session.Registration
 	switch {
-	case !in.CanRevive || reg.Agent:
+	case !in.CanRevive || reg.Agent || retired:
 		return "", ""
 	case reg.Hosted:
 		if reg.EndedAt == "" {
@@ -305,6 +332,8 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	if in.AgentMeta != nil {
 		meta, metaFound = in.AgentMeta.SessionMeta(reg.ReplyID)
 	}
+	retired := in.Retired || reg.RetiredNonRecoverable || (metaFound && meta.RetiredNonRecoverable)
+	in.Retired = retired
 	compacting := sessionCompacting(reg, lifecycle, live, metaFound && meta.Compacting)
 	var exit *HostExit
 	if !compacting {
@@ -318,6 +347,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		Live:               live,
 		Lifecycle:          lifecycle,
 		Archived:           archived,
+		Retired:            retired,
 		CountPolicy:        in.Session.CountPolicy,
 		OpenAskIDs:         strings.TrimSpace(in.Session.OpenAskIDs + " " + in.Session.OpenAckIDs),
 		CountUnheldAcks:    in.Session.CountUnheldAcks,
@@ -331,21 +361,22 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		OwnExecJobs:        in.OwnExecJobs,
 		OwnAgentExecJobs:   in.OwnAgentExecJobs,
 		OwnUserExecJobs:    in.OwnUserExecJobs,
+		OwnCronJobs:        in.OwnCronRecurring + in.OwnCronOnce,
+		OwnCronRecurring:   in.OwnCronRecurring,
+		OwnCronOnce:        in.OwnCronOnce,
 		DescendantExecJobs: in.DescendantExecJobs,
 		SubtreeExecJobs:    in.OwnAgentExecJobs + in.DescendantExecJobs,
 		ExecDescendantIDs:  in.ExecDescendantIDs,
 	}
 	row.Hover.OpenAsks = row.CountRailOpen()
 	if !live {
-		row.Revive, row.ReviveBlocked = railRevive(in)
+		row.Revive, row.ReviveBlocked = railReviveWith(in, retired)
 	}
 	if lifecycle == SessionPendingDeletion && !railRetainsHistory(in) {
-		if seen := reg.LastSeen(); !seen.IsZero() {
-			retention := in.Retention
-			if retention <= 0 {
-				retention = RegistryRetention
-			}
-			row.DeleteAt = seen.Add(retention).UnixMilli()
+		if in.ExpiryBasisAt > 0 {
+			row.DeleteAt = railRowDeleteAt(in.ExpiryBasisAt, in.Retention)
+		} else if seen := reg.LastSeen(); !seen.IsZero() {
+			row.DeleteAt = railRowDeleteAt(seen.UnixMilli(), in.Retention)
 		}
 	}
 	runningNativeAgents := 0
@@ -379,8 +410,8 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		row.Working = true
 	}
 	if metaFound {
-		row.TierBundle = meta.TierBundle
-		row.Badge = resolveTierBadge(row.TierBundle, in.Badges)
+		row.TierBundle, row.TierBundleTier = meta.TierBundle, meta.TierBundleTier
+		row.Badge = resolveTierBadge(row.TierBundle, row.TierBundleTier, row.Harness, in.Badges)
 	}
 	if reg.Hosted && live {
 		if in.AgentMeta != nil {
@@ -455,6 +486,7 @@ func railRowHover(row *RailRow, in railInput, snap *wslive.Snapshot, cfgModel, c
 	h.Execs = row.SubtreeExecJobs
 	h.OwnExecJobs, h.DescendantExecJobs = row.OwnAgentExecJobs, row.DescendantExecJobs
 	h.OwnUserExecJobs = row.OwnUserExecJobs
+	h.OwnCronJobs, h.OwnCronRecurring, h.OwnCronOnce = row.OwnCronJobs, row.OwnCronRecurring, row.OwnCronOnce
 	h.Model, h.ModelSource, h.Effort, h.EffortConfigured = hoverModel(snap, cfgModel, cfgEffort)
 	if !h.Stale && snap != nil && row.Exit == nil && (row.Compacting || row.Lifecycle != SessionStopped) && adapterPresent(snap, now) {
 		h.Children = row.Subagents
@@ -568,3 +600,24 @@ func levelOneRunning(agents []wslive.Agent) int {
 
 // CountRailOpen includes pending acknowledgements only on the session rail.
 func (r RailRow) CountRailOpen() int { return r.CountPolicy + r.CountUnheldAcks }
+
+// railRowDisplayLabel applies the hot rail row label precedence: explicit
+// display label when present, otherwise replyID.
+func railRowDisplayLabel(label, replyID string) string {
+	if label != "" {
+		return label
+	}
+	return replyID
+}
+
+// railRowDeleteAt computes the Unix ms deletion countdown deadline from an
+// expiry basis timestamp and retention duration.
+func railRowDeleteAt(expiryBasisAt int64, retention time.Duration) int64 {
+	if expiryBasisAt <= 0 {
+		return 0
+	}
+	if retention <= 0 {
+		retention = RegistryRetention
+	}
+	return time.UnixMilli(expiryBasisAt).Add(retention).UnixMilli()
+}

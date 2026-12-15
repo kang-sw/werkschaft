@@ -457,7 +457,9 @@
       hasBg: !!(grip && attr(grip, "data-bg") === "1"),
       revive: grip ? (attr(grip, "data-revive") || "") : "",
       reviveBlocked: grip ? (attr(grip, "data-revive-blocked") || "") : "",
-      storedChild: !!(grip && attr(grip, "data-stored-child") === "1")
+      storedChild: !!(grip && attr(grip, "data-stored-child") === "1"),
+      retired: !!(grip && attr(grip, "data-retired") === "1"),
+      wt: attr(up(row, "rwt"), "data-g") || ""
     };
   }
   function rowRisks(dm) {
@@ -918,7 +920,7 @@
       Array.prototype.forEach.call(box ? box.children : [], function (child) {
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
-      var attn = false, working = false, sub = 0, exec = 0, userExec = 0, cur = false, svg = null, execSVG = null, userExecSVG = null, asks = 0, askSVG = null;
+      var attn = false, working = false, sub = 0, exec = 0, userExec = 0, cron = 0, cur = false, svg = null, execSVG = null, userExecSVG = null, cronSVG = null, asks = 0, askSVG = null;
       // Listed runner descendants are already included in their ancestor badge.
       var covered = new Set();
       rows.forEach(function (row) {
@@ -941,6 +943,9 @@
         var u = row.querySelector(".ubn");
         userExec += u ? parseInt(u.getAttribute("data-userexec"), 10) || 0 : 0;
         if (!userExecSVG) userExecSVG = row.querySelector(".ubn svg");
+        var c = row.querySelector(".cbn");
+        cron += c ? parseInt(c.getAttribute("data-cron"), 10) || 0 : 0;
+        if (c && !cronSVG) cronSVG = c.querySelector("svg");
       });
       wt.classList.toggle("wtcur", cur);
       var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
@@ -948,7 +953,7 @@
       // The shell's pre-paint marks runs before i18n loads; translator
       // readiness is part of the cache key so labels fill in once it does.
       var i18n = (typeof window.wsT === "function" ? "t" : "") + (typeof window.wsTn === "function" ? "n" : "");
-      var sig = [rows.length, attn, working, sub, exec, userExec, asks, i18n].join("|");
+      var sig = [rows.length, attn, working, sub, exec, userExec, cron, asks, i18n].join("|");
       if (slot.getAttribute("data-sig") === sig) return;
       var doc = slot.ownerDocument;
       slot.textContent = "";
@@ -986,6 +991,16 @@
           var userExecLabel = window.wsT("js.rail.userexec.count", userExec);
           userExecBadge.title = userExecLabel;
           if (typeof userExecBadge.setAttribute === "function") userExecBadge.setAttribute("aria-label", userExecLabel);
+        }
+      }
+      if (cron > 0) {
+        var cronBadge = add("span", "wt-rollup-cbn");
+        if (cronSVG) cronBadge.appendChild(cronSVG.cloneNode(true));
+        cronBadge.appendChild(doc.createTextNode("×" + cron));
+        if (typeof window.wsT === "function") {
+          var cronLabel = window.wsT("js.rail.cron.count", cron);
+          cronBadge.title = cronLabel;
+          if (typeof cronBadge.setAttribute === "function") cronBadge.setAttribute("aria-label", cronLabel);
         }
       }
       if (asks > 0) {

@@ -30,6 +30,9 @@ func (c *conv) processExitedWithoutRecovery() {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "agent process exited during compaction"})
 	}
+	if c.replaying {
+		c.dropFailedRejoinLeadQueuedCompaction(false)
+	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactOrigin = ""
 	c.compactHardAbort, c.compactHardStepPending = false, false
@@ -109,10 +112,13 @@ func (c *conv) processGone() {
 		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 	})
 	c.clearWorkerRejoin()
+	dropQueued := c.dropFailedRejoinLeadQueuedCompaction(false)
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		if !rec.Lead {
 			rec.HandedOffAt = ""
+		} else if dropQueued {
+			rec.PendingCompaction = nil
 		}
 	})
 	c.writeRegistration()
@@ -122,6 +128,33 @@ func (c *conv) processGone() {
 	if !c.crossHarnessRejoin {
 		c.kick()
 	}
+}
+
+// dropFailedRejoinLeadQueuedCompaction drops a non-durable lead's restored
+// Stage=queued compaction when holder rejoin fails and reinstates the normal
+// restart restore note unless a richer recovery note is already queued. Callers
+// that perform their own record update pass persistClear=false and clear
+// rec.PendingCompaction in the same write to avoid extra I/O.
+func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
+	if c.closed || c.quitting || !c.rec.Lead || c.r == nil || c.r.durableProcess(c.rec.Backend) {
+		return false
+	}
+	pc := c.rec.PendingCompaction
+	if pc == nil || pc.Stage != compactStageQueued {
+		return false
+	}
+	c.compactPending = nil
+	if !c.compacting && !c.compactCommand {
+		c.compactOrigin = ""
+	}
+	if persistClear {
+		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	}
+	c.publishCompaction(false)
+	if c.compactNote == "" {
+		c.queueRestore(RestoreRestart)
+	}
+	return true
 }
 
 // processEnded settles what ends with a process: its turn, its waiting
@@ -320,6 +353,9 @@ func (c *conv) stopProcess(reason string) {
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: compactStopProcessText(reason)})
+	}
+	if c.replaying {
+		c.dropFailedRejoinLeadQueuedCompaction(false)
 	}
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactOrigin = ""

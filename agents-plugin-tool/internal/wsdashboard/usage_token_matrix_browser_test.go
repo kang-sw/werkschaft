@@ -4,21 +4,19 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Opt in with WS_PLAYWRIGHT_MODULE pointing at an installed playwright module.
+// Requires Playwright.
 // WS_USAGE_CAPTURE_DIR saves A/C reference pairs and independent Telemetry pricing captures.
 // The browser exercises the real asset bundle with a synthetic /rail/usage payload.
 func TestUsageTokenMatrixBrowser(t *testing.T) {
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const dashboardAuditClaude = `#!/usr/bin/env python3
@@ -82,7 +83,7 @@ func TestDashboardHostedAudit(t *testing.T) {
 				return
 			}
 
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			var kept, thinking bool
 			waitDashboardAudit(t, "kept result and thinking delta in the audit store", func() bool {
@@ -169,11 +170,7 @@ func startDashboardAuditFixture(t *testing.T, blocked bool) (*wsdashboard.Daemon
 
 func waitDashboardAudit(t *testing.T, what string, ready func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !ready() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	wstestutil.Wait(t, what, func() (bool, string) {
+		return ready(), what + " not ready"
+	})
 }

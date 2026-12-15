@@ -506,12 +506,11 @@ func (f *werkDaemonFixture) run0511(binary, id string, job execjob.HostedView) {
 	t.Helper()
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
+	// The release binary's own -test.timeout ends inside this context so it
+	// reports its timeout before the context kills it.
 	deadline, _ := ctx.Deadline()
-	timeout := time.Until(deadline)
-	if timeout > 5*time.Second {
-		timeout -= 5 * time.Second
-	}
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+timeout.String())
+	childTimeout := (time.Until(deadline) * 3 / 4).Round(time.Millisecond)
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestWerk0511DowngradeFixture$", "-test.v", "-test.timeout="+childTimeout.String())
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "WS_WERK_0511_") {
 			cmd.Env = append(cmd.Env, entry)

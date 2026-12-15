@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,14 +12,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
+	"github.com/kang-sw/devenv/internal/wssplash"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -122,7 +127,7 @@ func readDaemonServeResult(t *testing.T, reader io.Reader, hash string) daemonSe
 		}
 		done <- a
 	}()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, time.Minute)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case a := <-done:
@@ -198,6 +203,7 @@ func TestDaemonServeLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			trackDashboardTestDaemon(t, dir, ep)
 			if _, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err != nil {
 				t.Fatal(err)
 			}
@@ -231,6 +237,7 @@ func TestDaemonServeLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			trackDashboardTestDaemon(t, dir, ep)
 			if _, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err != nil {
 				t.Fatalf("closed caller pipes killed successor: %v", err)
 			}
@@ -323,6 +330,7 @@ func TestDaemonServeInheritedStarterLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackDashboardTestDaemon(t, dir, ep)
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 		t.Fatal(err)
 	}
@@ -426,8 +434,713 @@ func TestDaemonServeImageFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trackDashboardTestDaemon(t, dir, ep)
 	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
 		t.Fatal(err)
 	}
 	waitDaemonServeEndpointRemoval(t, dir)
+}
+
+func TestDaemonServeProgressEnvironment(t *testing.T) {
+	for _, value := range []string{"", "0", "true", "1"} {
+		t.Setenv(daemonStartProgressEnvironment, value)
+		if got := consumeDaemonStartProgressEnvironment(); got != (value == "1") {
+			t.Fatalf("value %q = %v, want %v", value, got, value == "1")
+		}
+		if _, ok := os.LookupEnv(daemonStartProgressEnvironment); ok {
+			t.Fatalf("%s leaked after consume", daemonStartProgressEnvironment)
+		}
+	}
+}
+
+func parseDaemonServeProgressStream(reader io.Reader, hash string) ([]wssplash.Event, daemonServeResult, error) {
+	var (
+		events []wssplash.Event
+		result daemonServeResult
+	)
+	if hash != "" {
+		if err := wsexecidentity.ReadLine(reader, hash); err != nil {
+			return nil, result, err
+		}
+	}
+	scanner := bufio.NewScanner(reader)
+	gotOutcome := false
+	for scanner.Scan() {
+		raw := strings.TrimSpace(scanner.Text())
+		if raw == "" {
+			continue
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+			return nil, result, fmt.Errorf("invalid json line %q: %w", raw, err)
+		}
+		if gotOutcome {
+			return nil, result, fmt.Errorf("unexpected line after outcome: %q", raw)
+		}
+		if progressRaw, hasProgress := obj["startup_progress"]; hasProgress {
+			if _, hasOutcome := obj["outcome"]; hasOutcome {
+				return nil, result, fmt.Errorf("progress line carries outcome key: %q", raw)
+			}
+			var ev wssplash.Event
+			if err := json.Unmarshal(progressRaw, &ev); err != nil {
+				return nil, result, fmt.Errorf("invalid startup_progress payload %q: %w", raw, err)
+			}
+			events = append(events, ev)
+			continue
+		}
+		if _, hasOutcome := obj["outcome"]; hasOutcome {
+			if err := json.Unmarshal([]byte(raw), &result); err != nil {
+				return nil, result, fmt.Errorf("invalid outcome line %q: %w", raw, err)
+			}
+			gotOutcome = true
+			continue
+		}
+		return nil, result, fmt.Errorf("unexpected stdout line: %q", raw)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, result, err
+	}
+	if !gotOutcome {
+		return nil, result, errors.New("stream ended without outcome line")
+	}
+	return events, result, nil
+}
+
+func readDaemonServeProgressStream(t *testing.T, reader io.Reader, hash string) ([]wssplash.Event, daemonServeResult) {
+	t.Helper()
+	var (
+		events []wssplash.Event
+		result daemonServeResult
+		err    error
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		events, result, err = parseDaemonServeProgressStream(reader, hash)
+	}()
+	wstestutil.WaitSignal(t, "daemon-start progress and outcome stream", done)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events, result
+}
+
+func waitDaemonCmdExit(t *testing.T, cmd *exec.Cmd) error {
+	t.Helper()
+	done := make(chan struct{})
+	var err error
+	go func() {
+		err = cmd.Wait()
+		close(done)
+	}()
+	wstestutil.WaitSignal(t, "daemon process exited", done)
+	return err
+}
+
+type blockingServeOutput struct {
+	mu          sync.Mutex
+	buf         bytes.Buffer
+	blockOnCall int
+	writes      int
+	closed      bool
+	entered     chan struct{}
+	enteredOnce sync.Once
+	release     chan struct{}
+	releaseOnce sync.Once
+	closeCh     chan struct{}
+	closeOnce   sync.Once
+}
+
+func newBlockingServeOutput(blockOnCall int) *blockingServeOutput {
+	return &blockingServeOutput{
+		blockOnCall: blockOnCall,
+		entered:     make(chan struct{}),
+		release:     make(chan struct{}),
+		closeCh:     make(chan struct{}),
+	}
+}
+
+func (b *blockingServeOutput) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	b.writes++
+	shouldBlock := b.blockOnCall > 0 && b.writes == b.blockOnCall
+	b.mu.Unlock()
+
+	if shouldBlock {
+		b.enteredOnce.Do(func() { close(b.entered) })
+		select {
+		case <-b.release:
+		case <-b.closeCh:
+			return 0, io.ErrClosedPipe
+		}
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return 0, io.ErrClosedPipe
+	}
+	return b.buf.Write(p)
+}
+
+func (b *blockingServeOutput) Close() error {
+	b.mu.Lock()
+	b.closed = true
+	b.mu.Unlock()
+	b.closeOnce.Do(func() { close(b.closeCh) })
+	return nil
+}
+
+func (b *blockingServeOutput) unblock() {
+	b.releaseOnce.Do(func() { close(b.release) })
+}
+
+func (b *blockingServeOutput) bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+func (b *blockingServeOutput) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+type serveFakeTimer struct {
+	ch      chan time.Time
+	mu      sync.Mutex
+	stopped bool
+	fired   bool
+}
+
+func newServeFakeTimer() *serveFakeTimer {
+	return &serveFakeTimer{ch: make(chan time.Time, 1)}
+}
+
+func (f *serveFakeTimer) C() <-chan time.Time { return f.ch }
+
+func (f *serveFakeTimer) Stop() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopped || f.fired {
+		return false
+	}
+	f.stopped = true
+	return true
+}
+
+func (f *serveFakeTimer) fire() {
+	f.mu.Lock()
+	if f.stopped || f.fired {
+		f.mu.Unlock()
+		return
+	}
+	f.fired = true
+	f.mu.Unlock()
+	f.ch <- time.Unix(0, 0)
+}
+
+func TestDaemonServeProgressPipe(t *testing.T) {
+	t.Run("ordered_progress_and_terminal_outcome", func(t *testing.T) {
+		var nilServe *daemonStartServe
+		if nilServe.hasOutput() {
+			t.Fatal("nil daemonStartServe reported hasOutput=true")
+		}
+
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pr.Close()
+
+		s := &daemonStartServe{progressEnabled: true, output: pw}
+		if !s.hasOutput() {
+			t.Fatal("expected hasOutput=true with open pipe")
+		}
+
+		readDone := make(chan struct{})
+		var (
+			events  []wssplash.Event
+			result  daemonServeResult
+			readErr error
+		)
+		go func() {
+			defer close(readDone)
+			events, result, readErr = parseDaemonServeProgressStream(pr, "")
+		}()
+
+		stages := []string{
+			wssplash.StageLock,
+			wssplash.StageMetadata,
+			"unknown_stage_ignored",
+			wssplash.StageSubsystems,
+			wssplash.StageAgents,
+			wssplash.StageServer,
+		}
+		for _, stage := range stages {
+			s.writeProgress(stage)
+		}
+		s.writeOutcome(map[string]any{
+			"outcome": wsdashboard.OutcomeStarted,
+			"port":    4321,
+			"pid":     99,
+			"version": "0.55.8-dev",
+		})
+		// Progress writes after writeOutcome must be ignored cleanly.
+		s.writeProgress(wssplash.StageIndex)
+		s.writeProgress(wssplash.StageReady)
+		// Second writeOutcome must be a safe no-op.
+		s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeRunning})
+
+		wstestutil.WaitSignal(t, "pipe reader completed", readDone)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		wantEvents := []wssplash.Event{
+			{Stage: wssplash.StageLock, Seq: 1, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageMetadata, Seq: 2, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageSubsystems, Seq: 3, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageAgents, Seq: 4, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageServer, Seq: 5, Total: wssplash.TotalStages},
+		}
+		if !reflect.DeepEqual(events, wantEvents) {
+			t.Fatalf("events = %+v, want %+v", events, wantEvents)
+		}
+		if result.Outcome != wsdashboard.OutcomeStarted || result.Port != 4321 || result.PID != 99 || result.Version != "0.55.8-dev" {
+			t.Fatalf("outcome = %+v", result)
+		}
+	})
+
+	t.Run("concurrent_progress_and_outcome_race_free", func(t *testing.T) {
+		out := newBlockingServeOutput(1)
+		s := &daemonStartServe{
+			progressEnabled: true,
+			output:          out,
+			outcomeTimeout:  time.Minute,
+		}
+
+		// Synchronize entry into the first progress write so the writer is
+		// guaranteed active before concurrent producers and writeOutcome run.
+		s.writeProgress(wssplash.StageLock)
+		wstestutil.WaitSignal(t, "writer entered first progress write", out.entered)
+		s.writeProgress(wssplash.StageMetadata)
+
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for _, st := range []string{wssplash.StageSubsystems, wssplash.StageAgents, wssplash.StageServer} {
+				s.writeProgress(st)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if !s.hasOutput() {
+				t.Error("hasOutput returned false while output open")
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 1, "pid": 2, "version": "0.55.8"})
+			// A duplicate outcome call must stay a safe no-op.
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeRunning})
+		}()
+
+		wstestutil.Wait(t, "writeOutcome marked outputClosed while writer blocked", func() (bool, string) {
+			s.outputMu.Lock()
+			closed := s.outputClosed
+			s.outputMu.Unlock()
+			return closed, "outputClosed=false"
+		})
+		out.unblock()
+
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		wstestutil.WaitSignal(t, "concurrent writers and outcome finished", done)
+		wstestutil.WaitSignal(t, "serve output writer exited", s.writerDone)
+
+		events, result, err := parseDaemonServeProgressStream(bytes.NewReader(out.bytes()), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) < 2 {
+			t.Fatalf("expected non-empty progress stream (>=2 events), got %+v", events)
+		}
+		if events[0].Stage != wssplash.StageLock || events[1].Stage != wssplash.StageMetadata {
+			t.Fatalf("events prefix = %+v, want lock then metadata", events)
+		}
+		prevSeq := 0
+		for i, ev := range events {
+			canonical, ok := wssplash.EventForStage(ev.Stage)
+			if !ok || ev != canonical {
+				t.Fatalf("event[%d] = %+v, want canonical %+v (ok=%v)", i, ev, canonical, ok)
+			}
+			if ev.Seq <= prevSeq {
+				t.Fatalf("event[%d] seq %d not strictly increasing after %d (events=%+v)", i, ev.Seq, prevSeq, events)
+			}
+			prevSeq = ev.Seq
+		}
+		if result.Outcome != wsdashboard.OutcomeStarted || result.Port != 1 || result.PID != 2 || result.Version != "0.55.8" {
+			t.Fatalf("outcome = %+v", result)
+		}
+		if !out.isClosed() {
+			t.Fatal("expected output writer to be closed after outcome")
+		}
+	})
+
+	t.Run("blocked_writer_resumes_ordered_stream_and_single_outcome", func(t *testing.T) {
+		out := newBlockingServeOutput(1)
+		timer := newServeFakeTimer()
+		timerArmed := make(chan time.Duration, 1)
+		s := &daemonStartServe{
+			progressEnabled: true,
+			output:          out,
+			outcomeTimeout:  250 * time.Millisecond,
+			newTimer: func(d time.Duration) wssplash.Timer {
+				timerArmed <- d
+				return timer
+			},
+		}
+
+		s.writeProgress(wssplash.StageLock)
+		wstestutil.WaitSignal(t, "writer blocked in first write", out.entered)
+
+		// While the writer is stalled on the pipe, hasOutput and additional
+		// writeProgress calls must return immediately without blocking.
+		if !s.hasOutput() {
+			t.Fatal("hasOutput returned false while writer blocked")
+		}
+		for _, st := range []string{wssplash.StageMetadata, wssplash.StageSubsystems, wssplash.StageAgents, wssplash.StageServer} {
+			s.writeProgress(st)
+		}
+
+		outcomeDone := make(chan struct{})
+		go func() {
+			defer close(outcomeDone)
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 7777, "pid": 88, "version": "0.55.8"})
+		}()
+
+		var gotTimeout time.Duration
+		gotTimer := make(chan struct{})
+		go func() {
+			gotTimeout = <-timerArmed
+			close(gotTimer)
+		}()
+		wstestutil.WaitSignal(t, "writeOutcome armed bounded drain timer", gotTimer)
+		if gotTimeout != 250*time.Millisecond {
+			t.Fatalf("outcome timer duration = %v, want 250ms", gotTimeout)
+		}
+
+		// Resume the blocked reader before the timer fires: all queued stages
+		// must drain in order followed by exactly one outcome line.
+		out.unblock()
+		wstestutil.WaitSignal(t, "writeOutcome completed after reader resumed", outcomeDone)
+		wstestutil.WaitSignal(t, "writer goroutine exited", s.writerDone)
+
+		events, result, err := parseDaemonServeProgressStream(bytes.NewReader(out.bytes()), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEvents := []wssplash.Event{
+			{Stage: wssplash.StageLock, Seq: 1, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageMetadata, Seq: 2, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageSubsystems, Seq: 3, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageAgents, Seq: 4, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageServer, Seq: 5, Total: wssplash.TotalStages},
+		}
+		if !reflect.DeepEqual(events, wantEvents) {
+			t.Fatalf("events = %+v, want %+v", events, wantEvents)
+		}
+		if result.Outcome != wsdashboard.OutcomeStarted || result.Port != 7777 || result.PID != 88 || result.Version != "0.55.8" {
+			t.Fatalf("outcome = %+v", result)
+		}
+		if !out.isClosed() {
+			t.Fatal("expected output closed after outcome delivery")
+		}
+	})
+
+	t.Run("blocked_writer_abandoned_on_outcome_timeout", func(t *testing.T) {
+		out := newBlockingServeOutput(1)
+		timer := newServeFakeTimer()
+		timerArmed := make(chan time.Duration, 1)
+		s := &daemonStartServe{
+			progressEnabled: true,
+			output:          out,
+			outcomeTimeout:  250 * time.Millisecond,
+			newTimer: func(d time.Duration) wssplash.Timer {
+				timerArmed <- d
+				return timer
+			},
+		}
+
+		s.writeProgress(wssplash.StageLock)
+		wstestutil.WaitSignal(t, "writer blocked in first write", out.entered)
+
+		// Overflow the bounded progress queue while blocked: must remain
+		// non-blocking and bounded at daemonServeProgressQueueCap.
+		for i := 0; i < daemonServeProgressQueueCap+8; i++ {
+			s.writeProgress(wssplash.StageMetadata)
+		}
+		s.outputMu.Lock()
+		qLen := len(s.progressQueue)
+		s.outputMu.Unlock()
+		if qLen > daemonServeProgressQueueCap {
+			t.Fatalf("progressQueue len = %d, exceeds cap %d", qLen, daemonServeProgressQueueCap)
+		}
+
+		outcomeDone := make(chan struct{})
+		go func() {
+			defer close(outcomeDone)
+			s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 9999, "pid": 42, "version": "0.55.8"})
+		}()
+
+		armed := make(chan struct{})
+		go func() {
+			<-timerArmed
+			close(armed)
+		}()
+		wstestutil.WaitSignal(t, "writeOutcome armed abandon timer", armed)
+
+		// Fire timeout without unblocking the stalled writer: writeOutcome
+		// must close/abandon the output and return cleanly.
+		timer.fire()
+		wstestutil.WaitSignal(t, "writeOutcome returned after abandoning stalled writer", outcomeDone)
+		wstestutil.WaitSignal(t, "abandoned writer goroutine exited", s.writerDone)
+
+		if !out.isClosed() {
+			t.Fatal("expected stalled output to be closed on abandon")
+		}
+		s.outputMu.Lock()
+		broken := s.progressBroken
+		s.outputMu.Unlock()
+		if !broken {
+			t.Fatal("expected progressBroken=true after abandon")
+		}
+		// Subsequent calls remain fail-open no-ops.
+		s.writeProgress(wssplash.StageServer)
+		s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeRunning})
+	})
+
+	t.Run("fail_open_on_write_error", func(t *testing.T) {
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Close read end first so the next write hits EPIPE / broken pipe.
+		if err := pr.Close(); err != nil {
+			_ = pw.Close()
+			t.Fatal(err)
+		}
+
+		s := &daemonStartServe{progressEnabled: true, output: pw}
+		s.writeProgress(wssplash.StageLock)
+
+		wstestutil.Wait(t, "async writer marked progressBroken on closed pipe", func() (bool, string) {
+			s.outputMu.Lock()
+			broken := s.progressBroken
+			s.outputMu.Unlock()
+			return broken, "progressBroken=false"
+		})
+		// Further progress and outcome calls must stay safe and fail-open.
+		s.writeProgress(wssplash.StageMetadata)
+		s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted})
+		wstestutil.WaitSignal(t, "broken writer exited", s.writerDone)
+	})
+
+	t.Run("disabled_progress_writes_only_outcome", func(t *testing.T) {
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pr.Close()
+
+		s := &daemonStartServe{progressEnabled: false, output: pw}
+		readDone := make(chan struct{})
+		var (
+			events  []wssplash.Event
+			result  daemonServeResult
+			readErr error
+		)
+		go func() {
+			defer close(readDone)
+			events, result, readErr = parseDaemonServeProgressStream(pr, "")
+		}()
+
+		s.writeProgress(wssplash.StageLock)
+		s.writeProgress(wssplash.StageServer)
+		s.writeOutcome(map[string]any{"outcome": wsdashboard.OutcomeStarted, "port": 10, "pid": 20, "version": "0.55.8"})
+
+		wstestutil.WaitSignal(t, "disabled progress reader finished", readDone)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if len(events) != 0 {
+			t.Fatalf("expected 0 progress events when disabled, got %+v", events)
+		}
+		if result.Outcome != wsdashboard.OutcomeStarted {
+			t.Fatalf("outcome = %+v", result)
+		}
+	})
+}
+
+func TestDaemonServeProgressSubprocess(t *testing.T) {
+	bin := buildDashboardTestBin(t, "0.55.6")
+
+	t.Run("in_process", func(t *testing.T) {
+		env, dir := dashboardTestEnv(t)
+		env = append(env,
+			"WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true),
+			daemonStartServeEnvironment+"=1",
+			daemonStartProgressEnvironment+"=1",
+		)
+		image := daemonServeTestImage(t, bin, dir)
+		hash, err := wsexecidentity.Hash(image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(image, "daemon-start")
+		cmd.Env = append(env, wsexecidentity.ExpectedEnvironment+"="+hash)
+		daemonServeTestDetach(cmd)
+		output, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = output.Close()
+			_ = stderr.Close()
+		})
+
+		events, result := readDaemonServeProgressStream(t, output, hash)
+		_ = output.Close()
+		_ = stderr.Close()
+
+		if result.Outcome != wsdashboard.OutcomeStarted || result.PID != cmd.Process.Pid {
+			t.Fatalf("in-process result = %+v, starter pid = %d", result, cmd.Process.Pid)
+		}
+		wantPrefix := []string{
+			wssplash.StageLock,
+			wssplash.StageMetadata,
+			wssplash.StageSubsystems,
+			wssplash.StageAgents,
+			wssplash.StageServer,
+		}
+		if len(events) < len(wantPrefix) {
+			t.Fatalf("got %d progress events (%+v), want at least %v", len(events), events, wantPrefix)
+		}
+		prevSeq := 0
+		for i, ev := range events {
+			canonical, ok := wssplash.EventForStage(ev.Stage)
+			if !ok || ev != canonical {
+				t.Fatalf("event[%d] = %+v, want canonical %+v (ok=%v)", i, ev, canonical, ok)
+			}
+			if ev.Seq <= prevSeq {
+				t.Fatalf("event[%d] seq %d not strictly increasing after %d (events=%+v)", i, ev.Seq, prevSeq, events)
+			}
+			prevSeq = ev.Seq
+		}
+		for i, wantStage := range wantPrefix {
+			if events[i].Stage != wantStage {
+				t.Fatalf("event[%d].Stage = %q, want %q (all=%+v)", i, events[i].Stage, wantStage, events)
+			}
+		}
+
+		ep, err := wsdashboard.ReadEndpoint(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trackDashboardTestDaemon(t, dir, ep)
+		if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := waitDaemonCmdExit(t, cmd); err != nil {
+			t.Fatal(err)
+		}
+		waitDaemonServeEndpointRemoval(t, dir)
+	})
+
+	t.Run("detached_fallback", func(t *testing.T) {
+		if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+			t.Skip("Linux launch path is always own executable")
+		}
+		env, dir := dashboardTestEnv(t)
+		env = append(env,
+			"WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true),
+			daemonStartServeEnvironment+"=1",
+			daemonStartProgressEnvironment+"=1",
+		)
+		hash, err := wsexecidentity.Hash(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bin, "daemon-start")
+		cmd.Env = append(env, wsexecidentity.ExpectedEnvironment+"="+hash)
+		daemonServeTestDetach(cmd)
+		output, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = output.Close()
+			_ = stderr.Close()
+		})
+
+		events, result := readDaemonServeProgressStream(t, output, hash)
+		_ = output.Close()
+		_ = stderr.Close()
+
+		if result.Outcome != wsdashboard.OutcomeStarted || result.PID == cmd.Process.Pid {
+			t.Fatalf("detached fallback result = %+v, starter pid = %d", result, cmd.Process.Pid)
+		}
+		if len(events) != 0 {
+			t.Fatalf("detached fallback emitted %d progress events (%+v), want 0", len(events), events)
+		}
+		if err := waitDaemonCmdExit(t, cmd); err != nil {
+			t.Fatal(err)
+		}
+		ep, err := wsdashboard.ReadEndpoint(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, _ := dashboardProcessIdentity(ep.PID)
+		trackDashboardTestDaemon(t, dir, ep)
+		if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, ep, wsdashboard.ShutdownMetadata{}); err != nil {
+			t.Fatal(err)
+		}
+		waitDaemonServeEndpointRemoval(t, dir)
+		wstestutil.Wait(t, "detached daemon exited after shutdown", func() (bool, string) {
+			if !wsstate.ProcessAlive(ep.PID) {
+				return true, ""
+			}
+			if identity != "" {
+				if current, err := dashboardProcessIdentity(ep.PID); err == nil && (current == "" || current != identity) {
+					return true, ""
+				}
+			}
+			return false, fmt.Sprintf("pid %d still alive", ep.PID)
+		})
+	})
 }

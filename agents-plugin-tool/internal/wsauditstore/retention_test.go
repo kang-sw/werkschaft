@@ -1171,8 +1171,8 @@ func testColdEvictionFailsClosedOnAnUnreadableTailSegment(t *testing.T, sc stres
 		t.Fatalf("fixture: the newest segment carries no later boundary: %+v", want)
 	}
 
-	orig, origHead := readFile, readHead
-	t.Cleanup(func() { readFile, readHead = orig, origHead })
+	orig, origHead, origTail := readFile, readHead, openTailReader
+	t.Cleanup(func() { readFile, readHead, openTailReader = orig, origHead, origTail })
 	var touches atomic.Int64 // reads of ring "old"'s segments
 	inOld := func(path string) bool { return strings.HasPrefix(path, dir+string(filepath.Separator)) }
 	readFile = func(path string) ([]byte, error) {
@@ -1183,6 +1183,15 @@ func testColdEvictionFailsClosedOnAnUnreadableTailSegment(t *testing.T, sc stres
 			return nil, errors.New("read error")
 		}
 		return orig(path)
+	}
+	openTailReader = func(path string) (*os.File, error) {
+		if inOld(path) {
+			touches.Add(1)
+		}
+		if path == newest {
+			return nil, errors.New("read error")
+		}
+		return origTail(path)
 	}
 	readHead = func(path string, n int) ([]byte, error) {
 		if inOld(path) {
@@ -1221,7 +1230,7 @@ func testColdEvictionFailsClosedOnAnUnreadableTailSegment(t *testing.T, sc stres
 		t.Fatalf("appends after a sweep did not retry the failed eviction\n%s", log.String())
 	}
 	_ = s1.Close()
-	readFile, readHead = orig, origHead
+	readFile, readHead, openTailReader = orig, origHead, origTail
 	if _, err := os.Stat(newest); err != nil {
 		t.Fatalf("the unreadable newest segment was deleted: %v", err)
 	}

@@ -25,17 +25,29 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
 )
 
 type Server struct {
-	doStatesMu               sync.Mutex
-	doStates                 *wsdostate.DoStateStores
-	doStatesOwned            bool
+	generatedPathTokens generatedPathTokenStore
+	doStatesMu          sync.Mutex
+	doStates            *wsdostate.DoStateStores
+	doStatesOwned       bool
+	// rationaleCache* is the rationale.query commit cache (rationale_cache.go):
+	// daemon-injected, or created on first use and owned by a standalone server.
+	// Hosted marks a daemon-hosted server without an injected manager (no
+	// cache); Closed stops Close's successors from creating another.
+	rationaleCacheMu         sync.Mutex
+	rationaleCache           *wsrationalecache.Manager
+	rationaleCacheOwned      bool
+	rationaleCacheHosted     bool
+	rationaleCacheClosed     bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
@@ -146,6 +158,7 @@ type Server struct {
 	fileWrites         *FileWriteSession
 	webFetchOpts       wsweb.Options
 	webResearch        WebResearchHost
+	rationaleRunner    wsgit.Runner
 	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
 	approvalStrategy   func() string
 	// agentBackendSource exposes the daemon's registered backend descriptors

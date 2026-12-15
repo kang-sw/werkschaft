@@ -94,7 +94,8 @@ func TestRowResumeStreams(t *testing.T) {
 		}
 	}
 	want := []string{regionTree, regionEntries, regionPanels, regionRail}
-	if !reflect.DeepEqual(fullNames, want) {
+	wantInitial := append(append([]string(nil), want...), railHistorySeqRegion)
+	if !reflect.DeepEqual(fullNames, wantInitial) {
 		t.Fatalf("initial region order=%v", fullNames)
 	}
 	hashes := "&h=" + url.QueryEscape(strings.Join(held, ","))

@@ -27,18 +27,33 @@ async function pixel(page, x, y) {
 // WS_SHELL_VANISH_SOFT=1 reports a failed check and goes on, to capture
 // the broken state.
 const soft = process.env.WS_SHELL_VANISH_SOFT === '1';
-const check = (ok, msg) => { if (soft && !ok) console.log('FAILED: ' + msg); else assert.ok(ok, msg); };
+let anySoftFailed = false;
+let themeFailed = false;
+const check = (ok, msg) => {
+  if (soft && !ok) {
+    themeFailed = true;
+    anySoftFailed = true;
+    console.log('FAILED: ' + msg);
+  } else {
+    assert.ok(ok, msg);
+  }
+};
 const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
 
-async function run(name, type) {
+async function run(name, type, { required = false } = {}) {
   let browser;
   try { browser = await type.launch({ headless: true }); } catch (e) {
-    console.log(`shell vanish ${name}: SKIP (${String(e.message).split('\n')[0]})`);
-    return;
+    if (!required) {
+      console.log(`shell vanish ${name}: SKIP (${String(e.message).split('\n')[0]})`);
+      return;
+    }
+    throw e;
   }
   try {
     for (const theme of ['dark', 'light']) {
+      themeFailed = false;
       const context = await browser.newContext({ viewport: { width: 1920, height: 900 }, colorScheme: theme });
+      await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
       await context.addInitScript(() => {
         if (self !== top) return;
         const workers = navigator.serviceWorker;
@@ -53,6 +68,8 @@ async function run(name, type) {
       await page.frameLocator('.sframe.on').locator('#grid').waitFor();
       await page.waitForTimeout(400);
       const tag = `${name}/${theme}`;
+      check(await page.locator('html').getAttribute('data-theme') === theme, `${tag}: shell uses the requested theme`);
+      check(await page.frameLocator('.sframe.on').locator('html').getAttribute('data-theme') === theme, `${tag}: active session frame uses the requested theme`);
       const rail = await page.locator('#rail').boundingBox();
       const px = Math.round(rail.x + rail.width / 2), py = Math.round(rail.y + rail.height - 40);
       // Variant D docks the rail flush at x=0 on continuous outer chrome; compare
@@ -97,11 +114,19 @@ async function run(name, type) {
       await page.waitForTimeout(400);
       const ov = await pixel(page, px, py);
       const lum = c => c[0] + c[1] + c[2];
-      check(lum(ov) < lum(calm.rail) * 0.6, `${tag}: rail is darker in the overview (${ov} vs ${calm.rail} at rest)`);
+      // dashboard-overview.css: the translucent scrim preserves the rail beneath it.
+      const scrim = theme === 'light' ? [18, 22, 30, 0.36] : [8, 10, 14, 0.62];
+      const expected = calm.rail.map((v, i) => Math.round(v * (1 - scrim[3]) + scrim[i] * scrim[3]));
+      check(same(ov, expected), `${tag}: overview preserves the scrim-composited rail (${ov} vs expected ${expected})`);
+      check(lum(ov) < lum(calm.rail), `${tag}: rail is darker in the overview (${ov} vs ${calm.rail} at rest)`);
       check(!same(ov, await pixel(page, wx, py)) || lum(calm.rail) < 60, `${tag}: rail stays distinct from the stage well in the overview`);
       await shot(page, `${name}-${theme}-overview`);
       await context.close();
-      console.log(`shell vanish ${tag}: PASS`);
+      if (themeFailed) {
+        console.log(`shell vanish ${tag}: FAIL`);
+      } else {
+        console.log(`shell vanish ${tag}: PASS`);
+      }
     }
   } finally {
     await browser.close();
@@ -109,6 +134,9 @@ async function run(name, type) {
 }
 
 (async () => {
-  await run('chromium', pw.chromium);
-  await run('webkit', pw.webkit);
+  await run('chromium', pw.chromium, { required: true });
+  await run('webkit', pw.webkit, { required: false });
+  if (anySoftFailed) {
+    process.exitCode = 1;
+  }
 })().catch(e => { console.error(e); process.exitCode = 1; });

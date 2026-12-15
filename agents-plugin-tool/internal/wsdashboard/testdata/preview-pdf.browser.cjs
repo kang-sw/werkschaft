@@ -9,13 +9,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
   const config = JSON.parse(input);
   let browser, server, pdfRequests = 0;
   try {
-    try {
-      // This is the only launch attempt; never fall back to headless shell.
-      browser = await chromium.launch({ channel: 'chromium', headless: true, timeout: 10000 });
-    } catch (error) {
-      console.log('SKIP: full Chromium unavailable; PDF render not run: ' + error.message);
-      return;
-    }
+    // This is the only launch attempt; never fall back to headless shell.
+    browser = await chromium.launch({ channel: 'chromium', headless: true, timeout: 10000 });
     server = http.createServer((req, res) => {
       if (req.url.startsWith('/s/rid1/fs/raw?')) {
         pdfRequests++;

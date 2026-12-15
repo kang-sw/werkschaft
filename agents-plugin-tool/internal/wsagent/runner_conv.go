@@ -54,9 +54,10 @@ type conv struct {
 	owned          *OwnedTurn
 	ephemeralClose sync.Once
 
-	// closedOrParked and awakeMirror mirror lock-guarded lifecycle/awake state
+	// These atomics mirror lock-guarded lifecycle and awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
 	// awakeChildrenLocked) never acquire c.mu.
+	closedMirror   atomic.Bool // a parked loop ended without closing the binding
 	closedOrParked atomic.Bool
 	awakeMirror    atomic.Bool
 
@@ -99,6 +100,8 @@ type conv struct {
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
+	parkedGen     uint64 // under mu, the exact parked generation this loop handed off
+	noPark        int    // under mu, pins this incarnation across worktree deletion retries
 	contextTokens *float64
 	// contextWindow and contextCompaction are the context scale of the
 	// latest status that knew its window, kept while a later one does not
@@ -309,6 +312,7 @@ type conv struct {
 	compactPostRotationNoShrink                int
 	compactNativeFallbackPercent               int
 	compactContinueAtIdle, compactIdleInternal bool
+	replayOpenedCompaction                     bool // only a start beyond the restored command frontier
 	replayCompactEnded, replayCompactFailed    bool
 
 	// compactFailHold latches a compaction attempt that failed or aborted
@@ -453,6 +457,10 @@ type conv struct {
 	// owner already holds its flock, without touching the lock file.
 	foreignRow atomic.Bool
 	rowHeld    atomic.Int32
+	// migrationHold defers mail draining and turn kicks on a newly created
+	// migration destination until ExecuteSessionMigration finishes copying
+	// stores (agenda, board, attachments) and committing Move retirement.
+	migrationHold atomic.Bool
 	// rowReads counts lockRowRead passes (the registration lock and file
 	// read); ownerProof is the hosted row identity the last one proved
 	// (lockSummaryWriter), which a RAM-only publish relies on
@@ -516,15 +524,24 @@ type conv struct {
 	// idle point (mcpRestartDue). mcpRestarted outlives the process: the
 	// servers an automatic
 	// restart was for that have not connected since. mcpChecking runs
-	// while a check is off the loop, and mcpAgain asks for one more after
-	// it, for mcpAgainNames.
+	// while a check is off the loop. mcpAgain remembers an untargeted
+	// check even if live successes clear all queued server names.
 	mcpSeen               map[string]bool
 	mcpReconnectAttempted map[string]bool
 	// Tool-table failure bounds survive transport reconnects and process replacement.
 	mcpToolBroken    map[string]bool
 	mcpToolRestarted map[string]bool
-	mcpAgainRefresh  []string
-	mcpRestarted     map[string]bool
+	// mcpInitToolsMissing are servers this process's live init reported
+	// connected without their tools; a connected status cannot clear them.
+	mcpInitToolsMissing map[string]bool
+	// mcpLiveOK tracks successful calls observed by the loop since the
+	// current check started. They supersede that check's failures only.
+	mcpLiveOK map[string]bool
+	// rejoinMCPCheck asks replayDone for one forced ws tool-table check: the
+	// rejoined process missed its MCP startup wait before restoration.
+	rejoinMCPCheck  bool
+	mcpAgainRefresh []string
+	mcpRestarted    map[string]bool
 	// mcpStale is a rejoined process whose ws-mcp route (Record.MCPURL)
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool
@@ -749,6 +766,19 @@ func (c *conv) signalMail() {
 	select {
 	case c.mailC <- struct{}{}:
 	default:
+	}
+}
+
+// releaseMigrationHold clears the destination hold installed while
+// ExecuteSessionMigration copies stores and commits Move retirement, then
+// wakes mail and inbox delivery for any waiting work.
+func (c *conv) releaseMigrationHold() {
+	if c == nil {
+		return
+	}
+	if c.migrationHold.Swap(false) {
+		c.signalMail()
+		c.signalInbox()
 	}
 }
 

@@ -11,6 +11,11 @@ import (
 )
 
 var errDurableStopping = conflict("durable sessions are stopping for Full Quit")
+
+// errRunnerStopping refuses or classifies a non-durable start once
+// BeginShutdown ran. Callers hold the input for the next daemon instead of
+// failing the turn.
+var errRunnerStopping = conflict("the daemon is shutting down; this start resumes on the next daemon")
 var errDurableClose = errors.New("the durable session could not be marked closed")
 var errDurableUnavailable = errors.New("the durable session record is unavailable")
 

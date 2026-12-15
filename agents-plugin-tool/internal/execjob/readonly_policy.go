@@ -216,7 +216,7 @@ func windowsWordRefusal(words []string) error {
 			return refuse("word %q: a single quote or control character (such as a line break) is refused on Windows, where the command line is parsed again by the MSYS runtime", w)
 		}
 		if strings.Contains(w, `"`) {
-			return refuse(`word %q: a literal double quote is refused on Windows: the MSYS runtime re-parses the rebuilt command line, which reads \" as an argument boundary and ignores backslash escapes, so a script-level \" escape cannot carry the quote through; rework the command to avoid the quote character`, w)
+			return refuse(`word %q: a literal double quote is refused on Windows: the MSYS runtime re-parses the rebuilt command line, which reads \" as an argument boundary and ignores backslash escapes, so a script-level \" escape cannot carry the quote through; rework the command to avoid the quote character; use ws/fs.grep for literal text/code searches`, w)
 		}
 		// Python quotes a word with whitespace (or an empty one) and doubles
 		// its trailing backslashes; MSYS keeps them doubled.
@@ -224,7 +224,7 @@ func windowsWordRefusal(words []string) error {
 			return refuse("word %q: a word with whitespace that ends in a backslash is refused on Windows, where the command line is parsed again by the MSYS runtime", w)
 		}
 		if strings.HasPrefix(w, "@") {
-			return refuse("word %q: a word starting with @ is refused on Windows, where the MSYS runtime reads it as a response file", w)
+			return refuse("word %q: a word starting with @ is refused on Windows, where the MSYS runtime reads it as a response file; use ws/fs.grep for literal text/code searches", w)
 		}
 	}
 	return nil

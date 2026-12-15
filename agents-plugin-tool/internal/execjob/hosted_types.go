@@ -81,6 +81,9 @@ type HostedJobRow struct {
 	LockExclusive                                          bool
 	LockPriority                                           string
 	LockJobBreakaway                                       bool
+	// CallReason is optional caller-supplied intent persisted on the row,
+	// separate from completion notices, LockNotice, and LockOutcome.
+	CallReason string
 	// RemoteCleanupState is empty without proof; only acked or never_started
 	// certifies a terminal remote domain across daemon replacement.
 	RemoteCleanupState string
@@ -90,10 +93,13 @@ type HostedJobRow struct {
 	// HolderID is the job's holder; PID its process.
 	HolderID string
 	PID      int
-	State    string
-	ExitCode *int
-	Signal   *int
-	Error    string
+	// PayloadPID records successful local lock admission, including after exit.
+	// PID remains the holder's process identity for stdin readiness.
+	PayloadPID int
+	State      string
+	ExitCode   *int
+	Signal     *int
+	Error      string
 	// StartedAt and EndedAt are epoch milliseconds; EndedAt is zero while
 	// running.
 	StartedAt int64

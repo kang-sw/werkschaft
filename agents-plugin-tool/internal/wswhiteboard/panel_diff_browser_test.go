@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func panelDiffEdgeFixture() View {
@@ -109,9 +110,7 @@ func TestPanelDiffBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	pages := map[string]string{}
 	for _, name := range []string{"/", "/live", "/framed", "/edge", "/ws-view", "/ws-view-subblock"} {
 		v := panelDiffFixture(t, name == "/live")

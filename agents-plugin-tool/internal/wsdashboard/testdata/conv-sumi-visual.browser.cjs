@@ -27,6 +27,27 @@ async function loadAllOlderEntries(page, target) {
   await target.waitForSelector('#r-entries summary.au-row[data-call="call-long-1"]', { timeout: 10000 });
 }
 
+async function waitPaintFrames(frame) {
+  await frame.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }));
+}
+
+async function setThemeAndWaitPaint(frame, theme) {
+  await frame.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+  await frame.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+  await waitPaintFrames(frame);
+}
+
+async function scrollConvoBottomAndWaitPaint(frame) {
+  await frame.evaluate(() => { const c = document.getElementById('convo'); if (c) c.scrollTop = c.scrollHeight; });
+  await frame.waitForFunction(() => {
+    const c = document.getElementById('convo');
+    return !c || c.scrollTop >= Math.max(0, c.scrollHeight - c.clientHeight - 2);
+  });
+  await waitPaintFrames(frame);
+}
+
 async function measureStream(frame, mode) {
   return frame.evaluate((modeName) => {
     const convo = document.getElementById('convo');
@@ -553,24 +574,24 @@ function assertMetrics(m, isCompact) {
       await frame.waitForFunction(() => {
         const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
         return el && parseFloat(getComputedStyle(el).opacity) >= 0.99;
-      }, { timeout: 2000 });
+      });
       // Move pointer away and verify opacity returns to resting 0.60 before checking .au-cur / .au-sel unhovered.
       await page.mouse.move(4, 4);
       await frame.waitForFunction(() => {
         const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
         return el && Math.abs(parseFloat(getComputedStyle(el).opacity) - 0.6) <= 0.02;
-      }, { timeout: 2000 });
+      });
       for (const cls of ['au-cur', 'au-sel']) {
         await thinkLoc.evaluate((el, c) => el.classList.add(c), cls);
         await frame.waitForFunction(() => {
           const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
           return el && parseFloat(getComputedStyle(el).opacity) >= 0.99;
-        }, { timeout: 2000 });
+        });
         await thinkLoc.evaluate((el, c) => el.classList.remove(c), cls);
         await frame.waitForFunction(() => {
           const el = document.querySelector('#r-entries .au-hid[data-event-id="sumi-thinking-1"]');
           return el && Math.abs(parseFloat(getComputedStyle(el).opacity) - 0.6) <= 0.02;
-        }, { timeout: 2000 });
+        });
       }
 
       const m = await measureStream(frame, 'desktop-1440x900-dark');
@@ -590,18 +611,15 @@ function assertMetrics(m, isCompact) {
       }
 
       // Light theme check on the same desktop viewport
-      await frame.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
-      await page.waitForTimeout(60);
+      await setThemeAndWaitPaint(frame, 'light');
       const mLight = await measureStream(frame, 'desktop-1440x900-light');
       console.log(JSON.stringify(mLight));
       assertMetrics(mLight, false);
       if (shotsDir) {
-        await frame.evaluate(() => { const c = document.getElementById('convo'); if (c) c.scrollTop = c.scrollHeight; });
-        await page.waitForTimeout(80);
+        await scrollConvoBottomAndWaitPaint(frame);
         await frame.locator('#convo').screenshot({ path: path.join(shotsDir, 'peek-normal-light.png') });
       }
-      await frame.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
-      await page.waitForTimeout(60);
+      await setThemeAndWaitPaint(frame, 'dark');
       // Empty-parent fragments separated by mail have independent exact-ID inspectors.
       await frame.locator('.au-do-head').first().click();
       await frame.locator('.au-win .au-panel [data-au-group-call="do-20-1"]').waitFor();
@@ -698,18 +716,15 @@ function assertMetrics(m, isCompact) {
       }
 
       // Light theme check on the same compact viewport
-      await cframe.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
-      await page.waitForTimeout(60);
+      await setThemeAndWaitPaint(cframe, 'light');
       const mCompactLight = await measureStream(cframe, 'compact-360-light');
       console.log(JSON.stringify(mCompactLight));
       assertMetrics(mCompactLight, true);
       if (shotsDir) {
-        await cframe.evaluate(() => { const c = document.getElementById('convo'); if (c) c.scrollTop = c.scrollHeight; });
-        await page.waitForTimeout(80);
+        await scrollConvoBottomAndWaitPaint(cframe);
         await page.screenshot({ path: path.join(shotsDir, 'peek-compact-light.png') });
       }
-      await cframe.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
-      await page.waitForTimeout(60);
+      await setThemeAndWaitPaint(cframe, 'dark');
       // Deterministic long-title WB header case on 360px compact: title ellipsizes on 1 line with @ mention pinned flush right.
       const ellipsizedWb = await cframe.evaluate(() => {
         const convo = document.getElementById('convo');

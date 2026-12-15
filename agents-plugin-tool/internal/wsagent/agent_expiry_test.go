@@ -665,10 +665,15 @@ func TestChildWaitingExpiryRetriesAfterFailedClose(t *testing.T) {
 		o.Now = clk.Now
 		o.ChildWaitingDays = 2
 		o.Log = &logBuf
+		o.heartbeat = time.Hour
 	})
 	a, b := settledPair(t, h)
 	// b was active after a, so a expires first and closes b before closing a.
 	h.runner.conv(b).update(func(rec *Record) { rec.LastActiveAt = clk.Now().Add(day).UTC().Format(time.RFC3339) })
+	ca := h.runner.conv(a)
+	if ca == nil {
+		t.Fatal("settled parent child has no conv")
+	}
 
 	// Inject a transient non-errClosed failure on CloseConversation(a): when
 	// CloseConversation(a) finishes closing descendant b, remove a from r.convs
@@ -696,8 +701,12 @@ func TestChildWaitingExpiryRetriesAfterFailedClose(t *testing.T) {
 	// Advance 2.5 days so a (age 2.5d >= 2d) expires while b (age 1.5d < 2d)
 	// does not expire on its own and only closes inside CloseConversation(a).
 	clk.advance(2*day + 12*time.Hour)
-	eventually(t, "the failed expiry close is logged", func() bool {
-		return strings.Contains(logBuf.String(), "agent "+a+": expire:")
+	if !ca.do(ca.heartbeat) {
+		t.Fatal("initial heartbeat did not reach parent conv")
+	}
+	wstestutil.Wait(t, "the failed expiry close is logged", func() (bool, string) {
+		got := logBuf.String()
+		return strings.Contains(got, "agent "+a+": expire:"), got
 	})
 	mu.Lock()
 	c := saved
@@ -707,27 +716,37 @@ func TestChildWaitingExpiryRetriesAfterFailedClose(t *testing.T) {
 	}
 	// expire must clear c.expiring after the non-errClosed failure so the
 	// heartbeat can retry.
-	eventually(t, "expiring flag cleared for heartbeat retry", func() bool {
+	wstestutil.Wait(t, "expiring flag cleared for heartbeat retry", func() (bool, string) {
 		var expiring bool
 		if !c.do(func() {
 			c.mu.Lock()
 			expiring = c.expiring
 			c.mu.Unlock()
 		}) {
-			return false
+			return false, "conv loop exited"
 		}
-		return !expiring
+		return !expiring, fmt.Sprintf("expiring=%v", expiring)
 	})
 	if gone(h, a) || c.record().ClosedAt != "" {
 		t.Fatal("child retired despite failed close")
 	}
 
-	// Restore a into r.convs and let the next heartbeat retry expiry.
+	// Restore a into r.convs and drive the retry heartbeat explicitly.
 	h.runner.mu.Lock()
 	h.runner.convs[a] = c
 	h.runner.mu.Unlock()
-	eventually(t, "heartbeat retried expiry and retired child", func() bool {
-		return retainedExpired(h, a)
+	if !c.do(c.heartbeat) {
+		t.Fatal("retry heartbeat did not reach parent conv")
+	}
+	wstestutil.Wait(t, "heartbeat retried expiry and retired child", func() (bool, string) {
+		if retainedExpired(h, a) {
+			return true, "retired"
+		}
+		st, err := h.runner.Get(a)
+		if err != nil {
+			return false, err.Error()
+		}
+		return false, fmt.Sprintf("status=%v resident=%v", st.Status, h.runner.residentConv(a))
 	})
 	for _, child := range h.runner.AgentList(h.leadCaller()) {
 		if child.State != AgentClosed {
@@ -826,6 +845,75 @@ func TestExpiryIncarnationAbortsOnSettledCountOrMarkChange(t *testing.T) {
 				t.Fatalf("fresh expire after incarnation update did not retire %s/%s", a, b)
 			}
 		})
+	}
+}
+
+func dueExpiryChild(t *testing.T) (*harness, string, *conv) {
+	t.Helper()
+	clk := newTestClock()
+	h, _ := agentHarness(t, func(o *Options) {
+		o.Now = clk.Now
+		o.ChildWaitingDays = 2
+		o.heartbeat = time.Hour
+	})
+	id, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
+	ap.reply("done")
+	wstestutil.Wait(t, "child turn settled", func() (bool, string) {
+		rec := h.record(id)
+		return rec.LastTurn != nil && !rec.TurnOpen, fmt.Sprintf("turnOpen=%v", rec.TurnOpen)
+	})
+	h.asleep(id)
+	c := h.runner.conv(id)
+	if c == nil {
+		t.Fatal("settled child has no conv")
+	}
+	clk.advance(3 * day)
+	return h, id, c
+}
+
+func TestChildWaitingExpiryClearsFlagWhenConvMissing(t *testing.T) {
+	t.Parallel()
+	h, id, c := dueExpiryChild(t)
+
+	h.runner.mu.Lock()
+	delete(h.runner.convs, id)
+	h.runner.mu.Unlock()
+
+	if !c.do(c.heartbeat) {
+		t.Fatal("child loop exited before heartbeat")
+	}
+	wstestutil.Wait(t, "expiring flag cleared after missing conv abort", func() (bool, string) {
+		c.mu.Lock()
+		expiring := c.expiring
+		c.mu.Unlock()
+		return !expiring, fmt.Sprintf("expiring=%v", expiring)
+	})
+}
+
+func TestChildWaitingExpiryClearsFlagOnRunnerClosing(t *testing.T) {
+	t.Parallel()
+	h, _, c := dueExpiryChild(t)
+
+	h.runner.mu.Lock()
+	h.runner.closing = true
+	h.runner.mu.Unlock()
+	defer func() {
+		h.runner.mu.Lock()
+		h.runner.closing = false
+		h.runner.mu.Unlock()
+	}()
+
+	if !c.do(c.heartbeat) {
+		t.Fatal("child loop exited during closing heartbeat")
+	}
+	c.mu.Lock()
+	expiring := c.expiring
+	c.mu.Unlock()
+	if expiring {
+		t.Fatal("expiring flag stayed true after closing abort")
+	}
+	if !c.do(func() {}) {
+		t.Fatal("child loop hung or exited after closing abort")
 	}
 }
 

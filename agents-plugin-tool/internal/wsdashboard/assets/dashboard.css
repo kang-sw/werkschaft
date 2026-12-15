@@ -9,6 +9,16 @@
   --wb-mono: var(--ws-font-code);
 }
 .convo { font-family: var(--ws-font-chat); }
+/* Ticking clock chip containment: bounded duration chips ('since') hold full
+   size + layout + style containment so ticks never dirty ancestor layout;
+   unbounded values clip cleanly and expose the full string via title. Relative
+   formats ('ago', 'rel', 'relago', 'del') vary by locale and take layout + style
+   containment without changing display (preserving container ellipsis). */
+time.t[data-f="since"] { display: inline-block; inline-size: 8ch; block-size: 1.4em; line-height: 1.4; overflow: clip; contain: size layout style; font-variant-numeric: tabular-nums; white-space: nowrap; vertical-align: bottom; }
+time[data-f="ago"],
+time[data-f="rel"],
+time[data-f="relago"],
+time[data-f="del"] { font-variant-numeric: tabular-nums; contain: layout style; }
 
 /* class prefix: d (new classes; legacy classes keep their names) */
 /* Dashboard pages. The whiteboard stylesheet is inlined before this one and
@@ -233,7 +243,7 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .hb[data-h="werk_openai"]::before { content: "Wk"; }
 .hb[data-h="openrouter"] { background: #5b5bd6; color: #fff; }
 .hb[data-h="openrouter"]::before { content: "OR"; }
-.hb[data-hb-text]{background:var(--hb-bg);color:var(--hb-fg);box-shadow:none;opacity:1}
+.hb[data-hb-bg]{background:var(--hb-bg);color:var(--hb-fg);box-shadow:none;opacity:1}
 .hb[data-hb-text]::before{content:attr(data-hb-text)}
 
 .host { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 1px 7px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wssqlite"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var lineageTestEpoch = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
@@ -96,7 +97,7 @@ func lineageTableNames(t *testing.T, db *sql.DB) []string {
 	return names
 }
 
-func assertLineageV1(t *testing.T, db *lineageIndexDB) {
+func assertLineageV2(t *testing.T, db *lineageIndexDB) {
 	t.Helper()
 	if got := lineagePragmaInt(t, db.db, "auto_vacuum"); got != 2 {
 		t.Fatalf("auto_vacuum = %d, want 2", got)
@@ -105,11 +106,44 @@ func assertLineageV1(t *testing.T, db *lineageIndexDB) {
 	if err := db.db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal_mode = %q, %v", mode, err)
 	}
-	if got := lineageMeta(t, db.db, "schema_version"); got != "1" {
+	if got := lineageMeta(t, db.db, "schema_version"); got != "2" {
 		t.Fatalf("schema_version = %q", got)
 	}
 	if got := lineageTableNames(t, db.db); strings.Join(got, ",") != "edges,meta" {
 		t.Fatalf("tables = %v", got)
+	}
+	rows, err := db.db.Query(`PRAGMA table_info(edges)`)
+	if err != nil {
+		t.Fatalf("table_info(edges): %v", err)
+	}
+	defer rows.Close()
+	type colInfo struct {
+		name    string
+		notnull int
+		hasDflt bool
+	}
+	var cols []colInfo
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		cols = append(cols, colInfo{name: name, notnull: notnull, hasDflt: dflt.Valid})
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []colInfo{
+		{name: "key", notnull: 1, hasDflt: false},
+		{name: "parent", notnull: 1, hasDflt: false},
+		{name: "scope", notnull: 1, hasDflt: false},
+		{name: "root", notnull: 1, hasDflt: false},
+		{name: "legacy", notnull: 1, hasDflt: true},
+	}
+	if fmt.Sprint(cols) != fmt.Sprint(want) {
+		t.Fatalf("edges columns = %+v, want %+v", cols, want)
 	}
 }
 
@@ -153,7 +187,7 @@ func fillAndPruneLineage(t *testing.T, db *lineageIndexDB, n, keep int) {
 func TestLineageDBFreshCreate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
-	assertLineageV1(t, db)
+	assertLineageV2(t, db)
 	if got := lineageMeta(t, db.db, "last_compact"); got != strconv.FormatInt(lineageTestEpoch.UnixNano(), 10) {
 		t.Fatalf("last_compact = %q", got)
 	}
@@ -180,19 +214,19 @@ func TestLineageDBApplyLoadRoundtrip(t *testing.T) {
 	db := openLineageTestDB(t, path, lineageTestOpts())
 	ctx := context.Background()
 	if err := db.apply(ctx, []lineageOp{
-		{row: lineageRow{key: "a", parent: ""}},
-		{row: lineageRow{key: "b", parent: "a", legacy: true}},
-		{row: lineageRow{key: "c", parent: "a"}},
-		{row: lineageRow{key: "d", parent: "c"}},
+		{row: lineageRow{key: "a", parent: "", scope: "lead", root: "/r/a"}},
+		{row: lineageRow{key: "b", parent: "a", scope: "delegate", root: "/r/a", legacy: true}},
+		{row: lineageRow{key: "c", parent: "a", scope: "leaf", root: "/r/c"}},
+		{row: lineageRow{key: "d", parent: "c", scope: "delegate", root: "/r/d"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// In order: c is replaced then deleted, d's upsert replaces parent and
-	// legacy, and deleting an absent key is a no-op.
+	// In order: c is replaced then deleted, d's upsert replaces parent, scope,
+	// root, and legacy, and deleting an absent key is a no-op.
 	if err := db.apply(ctx, []lineageOp{
-		{row: lineageRow{key: "c", parent: "b"}},
+		{row: lineageRow{key: "c", parent: "b", scope: "leaf", root: "/r/c"}},
 		{row: lineageRow{key: "c"}, del: true},
-		{row: lineageRow{key: "d", parent: "b", legacy: true}},
+		{row: lineageRow{key: "d", parent: "b", scope: "leaf", root: "/r/d2", legacy: true}},
 		{row: lineageRow{key: "missing"}, del: true},
 	}); err != nil {
 		t.Fatal(err)
@@ -200,7 +234,11 @@ func TestLineageDBApplyLoadRoundtrip(t *testing.T) {
 	if err := db.apply(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	want := []lineageRow{{key: "a"}, {key: "b", parent: "a", legacy: true}, {key: "d", parent: "b", legacy: true}}
+	want := []lineageRow{
+		{key: "a", scope: "lead", root: "/r/a"},
+		{key: "b", parent: "a", scope: "delegate", root: "/r/a", legacy: true},
+		{key: "d", parent: "b", scope: "leaf", root: "/r/d2", legacy: true},
+	}
 	rows, err := db.loadAll(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +305,7 @@ func TestLineageDBReopenCurrentWritesNothing(t *testing.T) {
 func TestLineageDBNewerSchemaUntouched(t *testing.T) {
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
-	if _, err := db.db.Exec(`UPDATE meta SET value = '2' WHERE key = 'schema_version'`); err != nil {
+	if _, err := db.db.Exec(`UPDATE meta SET value = '3' WHERE key = 'schema_version'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.close(); err != nil {
@@ -293,28 +331,97 @@ func TestLineageDBNewerSchemaUntouched(t *testing.T) {
 }
 
 func TestLineageDBOlderSchemaRebuilt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		wantAuto int64
+		stmts    []string
+	}{
+		{
+			name:     "v0",
+			wantAuto: 0,
+			// A WAL file without auto_vacuum: the rebuild must VACUUM to change it.
+			stmts: []string{
+				`PRAGMA journal_mode=WAL`,
+				`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+				`CREATE TABLE edges (key TEXT PRIMARY KEY, parent TEXT NOT NULL)`,
+				`CREATE TABLE old_extra (x)`,
+				`INSERT INTO meta VALUES ('schema_version', '0')`,
+				`INSERT INTO edges VALUES ('stale', 'p')`,
+			},
+		},
+		{
+			name:     "v1",
+			wantAuto: 2,
+			stmts: []string{
+				`PRAGMA auto_vacuum=INCREMENTAL`,
+				`PRAGMA journal_mode=WAL`,
+				`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+				`CREATE TABLE edges (key TEXT PRIMARY KEY, parent TEXT NOT NULL, legacy INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+				`INSERT INTO meta VALUES ('schema_version', '1'), ('last_compact', '0')`,
+				`INSERT INTO edges VALUES ('stale', 'p', 1)`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), lineageDBName)
+			raw := rawLineageDB(t, path)
+			rawExec(t, raw, tc.stmts...)
+			if got := lineagePragmaInt(t, raw, "auto_vacuum"); got != tc.wantAuto {
+				t.Fatalf("fixture auto_vacuum = %d, want %d", got, tc.wantAuto)
+			}
+			if err := raw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db := openLineageTestDB(t, path, lineageTestOpts())
+			assertLineageV2(t, db)
+			rows, err := db.loadAll(context.Background())
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("rebuilt rows = %v, %v", rows, err)
+			}
+		})
+	}
+}
+
+func TestLineageDBRejectsV1InsertWithoutPoisoningV2(t *testing.T) {
 	path := filepath.Join(t.TempDir(), lineageDBName)
-	// A WAL file without auto_vacuum: the rebuild must VACUUM to change it.
+	db := openLineageTestDB(t, path, lineageTestOpts())
+	ctx := context.Background()
+	want := lineageRow{key: "v2-row", parent: "p", scope: "delegate", root: "/r/v2"}
+	if err := db.apply(ctx, []lineageOp{{row: want}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an already-open v1 handle running its 3-column edges upsert
+	// against the rebuilt v2 table: NOT NULL without DEFAULT rejects it.
 	raw := rawLineageDB(t, path)
-	rawExec(t, raw,
-		`PRAGMA journal_mode=WAL`,
-		`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
-		`CREATE TABLE edges (key TEXT PRIMARY KEY, parent TEXT NOT NULL)`,
-		`CREATE TABLE old_extra (x)`,
-		`INSERT INTO meta VALUES ('schema_version', '0')`,
-		`INSERT INTO edges VALUES ('stale', 'p')`,
-	)
-	if got := lineagePragmaInt(t, raw, "auto_vacuum"); got != 0 {
-		t.Fatalf("fixture auto_vacuum = %d", got)
+	for _, tc := range []struct {
+		name string
+		key  string
+	}{
+		{name: "new-key", key: "v1-new"},
+		{name: "existing-key", key: want.key},
+	} {
+		_, err := raw.Exec(
+			`INSERT INTO edges (key, parent, legacy) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET parent = excluded.parent, legacy = excluded.legacy`,
+			tc.key, "v1-parent", 1,
+		)
+		if err == nil {
+			t.Fatalf("%s: v1 3-column insert unexpectedly succeeded on v2 schema", tc.name)
+		}
+		if code := lineageSQLiteCode(err); code != sqlite3.SQLITE_CONSTRAINT {
+			t.Fatalf("%s: sqlite code = %d, want %d (%v)", tc.name, code, sqlite3.SQLITE_CONSTRAINT, err)
+		}
 	}
 	if err := raw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db := openLineageTestDB(t, path, lineageTestOpts())
-	assertLineageV1(t, db)
-	rows, err := db.loadAll(context.Background())
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("rebuilt rows = %v, %v", rows, err)
+
+	rows, err := db.loadAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(rows) != fmt.Sprint([]lineageRow{want}) {
+		t.Fatalf("v2 rows after rejected v1 inserts = %+v, want [%+v]", rows, want)
 	}
 }
 
@@ -333,7 +440,7 @@ func TestLineageDBForeignFileRebuilt(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := openLineageTestDB(t, path, lineageTestOpts())
-	assertLineageV1(t, db)
+	assertLineageV2(t, db)
 	var objects int
 	if err := db.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name LIKE 'unrelated%'`).Scan(&objects); err != nil || objects != 0 {
 		t.Fatalf("foreign objects left = %d, %v", objects, err)
@@ -380,7 +487,7 @@ func TestLineageDBCorruptReplaced(t *testing.T) {
 				return os.Remove(p)
 			}
 			db := openLineageTestDB(t, path, opts)
-			assertLineageV1(t, db)
+			assertLineageV2(t, db)
 			if len(removed) == 0 || removed[len(removed)-1] != lineageDBName {
 				t.Fatalf("removed = %v", removed)
 			}

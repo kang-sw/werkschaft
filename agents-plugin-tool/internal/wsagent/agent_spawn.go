@@ -66,7 +66,8 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	if depth+1 > MaxSpawnDepth {
 		return AgentSpawnResult{}, depthRefusal(tool, depth)
 	}
-	var harness, bare, tierBundle string
+	var harness, bare string
+	var tierBundle bundleOrigin
 	var mapping wsconfig.AgentTier
 	lastTier := ""
 	resolve := func(tier string) (string, error) {
@@ -74,7 +75,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		var err error
 		if playbook != nil && (webResearch || strings.HasPrefix(strings.ToLower(tier), WebResearchTierRole+":")) {
 			target, resolveErr := r.ResolveWebResearchTarget(caller, tier, playbook.ref)
-			harness, bare, mapping, tierBundle, err = target.Harness, target.Size, target.Binding, target.TierBundle, resolveErr
+			harness, bare, mapping, tierBundle, err = target.Harness, target.Size, target.Binding, bundleOrigin{target.TierBundle, target.TierBundleTier}, resolveErr
 		} else {
 			harness, bare, mapping, tierBundle, err = r.resolveTierWithBundle(caller, tier)
 		}
@@ -210,7 +211,8 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		provider:           mapping.Provider,
 		Effort:             mapping.Effort,
 		Tier:               bare,
-		TierBundle:         tierBundle,
+		TierBundle:         tierBundle.slug,
+		TierBundleTier:     tierBundle.slot,
 		Prompt:             req.Prompt,
 		Label:              label,
 		Parent:             &parent,

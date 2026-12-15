@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestCardFindPhraseBrowser checks that host card-find.js and the doc frame's
@@ -18,9 +20,7 @@ func TestCardFindPhraseBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	host, err := assetFS.ReadFile("assets/card-find.js")
 	if err != nil {
 		t.Fatal(err)

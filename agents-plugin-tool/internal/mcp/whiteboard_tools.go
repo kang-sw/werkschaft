@@ -217,37 +217,33 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			}
 		}
 	}
-	var (
-		problems []string
-		outcome  wswhiteboard.Outcome
-		observed boardMutationObservation
-	)
-	err = s.sessions.mutateRecordPartsObserved(key, partWhiteboard, partWhiteboard, func(rec *sessionRecord) error {
-		if rec.Whiteboard == nil {
-			rec.Whiteboard = &wswhiteboard.State{}
+	batch := whiteboardBatch{
+		commands: commands,
+		env: func(rec *sessionRecord) wswhiteboard.Env {
+			env := wswhiteboard.Env{
+				Now:            time.Now(),
+				RelatableAgent: s.relatableAgent(key),
+				// wb:panel src reads inside the session's project root, the root
+				// board images resolve against.
+				SourceRoot:         rec.Root,
+				ResolvePanelSource: sourceResolver,
+			}
+			if sublead != nil {
+				env.StatusAuthor = sublead.author
+			}
+			return env
+		},
+	}
+	if sublead == nil {
+		// A sub-lead write stamps no user inputs; the lead's own next entry answers them.
+		batch.stamp = func(ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) error {
+			s.stampFreshBoardInputs(key, ctx, fresh)
+			return nil
 		}
-		env := wswhiteboard.Env{
-			Now:            time.Now(),
-			RelatableAgent: s.relatableAgent(key),
-			// wb:panel src reads inside the session's project root, the root
-			// board images resolve against.
-			SourceRoot:         rec.Root,
-			ResolvePanelSource: sourceResolver,
-		}
-		if sublead != nil {
-			env.StatusAuthor = sublead.author
-		}
-		beforeEntry := rec.Whiteboard.EntrySeq
-		outcome, problems = wswhiteboard.Apply(rec.Whiteboard, commands, env)
-		if len(problems) > 0 && (outcome.Accepted == 0 || outcome.Unpartitioned) {
-			return errWhiteboardRefused
-		}
-		rec.pendingMockupBundles = outcome.MockupBundles
-		if sublead == nil {
-			s.stampBoardInputs(key, rec.Whiteboard, beforeEntry)
-		}
-		return nil
-	}, &observed)
+		batch.stampInitial = func(st *wswhiteboard.State, before int) { s.stampBoardInputs(key, st, before) }
+	}
+	var observed boardMutationObservation
+	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.
 	if observed.Committed {

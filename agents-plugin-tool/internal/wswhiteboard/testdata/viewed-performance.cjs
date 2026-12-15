@@ -101,7 +101,7 @@ window.ResizeObserver = class extends RO {
       check(settled.max.style <= 2000, `style/capture ${settled.max.style} > 2000`);
       check(JSON.stringify(settled) === JSON.stringify(quiet), 'work continued during three quiet frames');
     }
-    await page.setContent(`<style>${css}\nbody{margin:0}#bcol{height:calc(100vh - 50px);overflow:auto}.topic{margin:12px}.tophead{position:sticky;top:0;height:32px;background:white}</style><div id="bcol">${topics}</div><script>${boot}</script><script>${source}</script>`, {timeout: 60000});
+    await page.setContent(`<style>${css}\nbody{margin:0}#bcol{height:calc(100vh - 50px);overflow:auto}.topic{margin:12px}.tophead{position:sticky;top:0;height:32px;background:white}</style><div id="bcol">${topics}</div><script>${boot}</script><script>${readAssetSource('wswhiteboard', 'layout-phase.js')}</script><script>${source}</script>`, {timeout: 60000});
     // Rows a pending window has not opened yet still sit in their gap template.
     assert.deepEqual(await page.evaluate(() => {
       const count = sel => document.querySelectorAll(sel).length + Array.from(document.querySelectorAll('template[data-history-gap]')).reduce((n, t) => n + t.content.querySelectorAll(sel).length, 0);

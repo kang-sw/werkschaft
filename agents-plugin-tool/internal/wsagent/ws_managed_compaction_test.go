@@ -273,14 +273,9 @@ func newWSCompactTestRunnerWith(t *testing.T, root, backendName, leadMode string
 
 func waitWSCompact(t *testing.T, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", desc)
+	wstestutil.Wait(t, desc, func() (bool, string) {
+		return cond(), "condition not yet met"
+	})
 }
 
 func testLeadSummary(paths ...string) *wscompact.LeadDraft {
@@ -828,11 +823,7 @@ func TestRotationResetsInFlightMCPCheck(t *testing.T) {
 	old.mu.Unlock()
 	c := runner.conv(id)
 	c.do(func() { c.checkMCP([]string{"ws"}) })
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("old process did not start its MCP check")
-	}
+	wstestutil.WaitSignal(t, "old process to start its MCP check", started)
 
 	resume := false
 	if result := runner.CompactWithSummary(c.record().WSKey, "", &resume, testLeadSummary()); result.Status != "queued" {
@@ -850,11 +841,7 @@ func TestRotationResetsInFlightMCPCheck(t *testing.T) {
 		c.mcpChecked(old, nil, map[string]bool{"ws": false}, nil)
 		c.checkMCP([]string{"ws"})
 	})
-	select {
-	case <-newStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("replacement MCP check waited behind the retired process")
-	}
+	wstestutil.WaitSignal(t, "replacement MCP check without waiting behind retired process", newStarted)
 }
 
 func TestMCPRecoveryWaitsForAcceptedCompaction(t *testing.T) {
@@ -1595,20 +1582,54 @@ type controlledSummaryPool struct {
 	raw                string
 	err                error
 	unsupported        bool
+	restart            bool
 	once               sync.Once
 }
 
 func newControlledSummaryPool() *controlledSummaryPool {
 	return &controlledSummaryPool{called: make(chan EphemeralRequest, 32), release: make(chan struct{}), canceled: make(chan struct{}), raw: `{"current_work":"pooled unique checkpoint","next_step":"continue"}`}
 }
+
+// newRestartSummaryPool returns a controlledSummaryPool that verifies the
+// bounded retired_summary_restart per-attempt budgets and wall-clock deadline.
+func newRestartSummaryPool() *controlledSummaryPool {
+	p := newControlledSummaryPool()
+	p.restart = true
+	return p
+}
 func (p *controlledSummaryPool) SupportsHarness(h string) bool {
 	return !p.unsupported && !p.unsupportedHarness[h]
 }
+func (p *controlledSummaryPool) checkBudgets(ctx context.Context, req EphemeralRequest) error {
+	if !p.restart {
+		// The caller applies only the ladder-wide budget; it must always admit a
+		// full per-attempt response-start + inference window.
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < pooledSummaryResponseStartBudget+pooledSummaryInferenceBudget || req.Timeout != 0 || req.ResponseStartTimeout != pooledSummaryResponseStartBudget || req.InferenceTimeout != pooledSummaryInferenceBudget {
+			return errors.New("summary must use per-attempt budgets under a ladder-wide deadline")
+		}
+		return nil
+	}
+	if req.Timeout != 0 || req.ResponseStartTimeout != retiredSummaryRestartResponseStartBudget || req.InferenceTimeout != retiredSummaryRestartInferenceBudget {
+		return errors.New("restart summary must use retiredSummaryRestart per-attempt budgets")
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return errors.New("restart summary must set a wall-clock deadline")
+	}
+	passBudget := summaryLadderBudget(retiredSummaryRestartResponseStartBudget, retiredSummaryRestartInferenceBudget)
+	if retiredSummaryRestartMaxPasses > 0 {
+		passBudget = summaryLadderBudgetForPasses(retiredSummaryRestartMaxPasses, retiredSummaryRestartResponseStartBudget, retiredSummaryRestartInferenceBudget)
+	}
+	expectedWall := min(passBudget, retiredSummaryRestartWallClockBudget)
+	remaining := time.Until(dl)
+	if remaining > expectedWall || (expectedWall >= 5*time.Second && remaining < expectedWall/2) {
+		return errors.New("restart summary must use retiredSummaryRestart wall-clock deadline")
+	}
+	return nil
+}
 func (p *controlledSummaryPool) Execute(ctx context.Context, req EphemeralRequest) (string, error) {
-	// The caller applies only the ladder-wide budget; it must always admit a
-	// full per-attempt response-start + inference window.
-	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < pooledSummaryResponseStartBudget+pooledSummaryInferenceBudget || req.Timeout != 0 || req.ResponseStartTimeout != pooledSummaryResponseStartBudget || req.InferenceTimeout != pooledSummaryInferenceBudget {
-		return "", errors.New("summary must use per-attempt budgets under a ladder-wide deadline")
+	if err := p.checkBudgets(ctx, req); err != nil {
+		return "", err
 	}
 	p.mu.Lock()
 	index := len(p.requests)
@@ -1688,10 +1709,12 @@ func pooledTestRunnerWith(t *testing.T, p *controlledSummaryPool, configure func
 
 func awaitSummaryRequest(t *testing.T, p *controlledSummaryPool) EphemeralRequest {
 	t.Helper()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case req := <-p.called:
 		return req
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("pool was not invoked")
 		return EphemeralRequest{}
 	}
@@ -1724,7 +1747,7 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 			}
 			done := make(chan struct{})
 			go func() { c.do(func() {}); close(done) }()
-			wstestutil.WaitSignal(t, "summary did not block conv loop", done)
+			wstestutil.WaitSignal(t, "summary does not block conv loop", done)
 			if _, err := r.Send(id, "queued during summary"); err != nil {
 				t.Fatal(err)
 			}
@@ -1816,11 +1839,7 @@ func TestPooledSummaryCancellationAndInvalidation(t *testing.T) {
 			case "superseded":
 				c.do(func() { c.cancelSummaryRotation(errSummarySuperseded) })
 			}
-			select {
-			case <-future.done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("rotation waiter leaked")
-			}
+			wstestutil.WaitSignal(t, "rotation waiter", future.done)
 			if kind == "stop" || kind == "turn" {
 				// Retire-first: the holder is already gone, so a stop or a stray turn
 				// epoch cannot resume it; the rotation respawns (deterministic after a

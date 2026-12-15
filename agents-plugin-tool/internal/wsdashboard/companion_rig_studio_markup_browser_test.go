@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestCompanionRigStudioMarkupBrowser verifies Rig Studio 4-View snapshot
@@ -18,9 +20,10 @@ import (
 // Dark/Light 1280x800 screenshots write to WS_STUDIO_CAPTURE_DIR when set or
 // /tmp/rig-studio-markup-shots (os.tmpdir()/rig-studio-markup-shots on Windows).
 func TestCompanionRigStudioMarkupBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_STUDIO_CAPTURE_DIR")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_STUDIO_CAPTURE_DIR must be absolute")

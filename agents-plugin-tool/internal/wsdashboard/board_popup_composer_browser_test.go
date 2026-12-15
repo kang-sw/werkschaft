@@ -15,13 +15,15 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func TestBoardPopupComposerBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	st := &wswhiteboard.State{Seq: 1, Counter: 4, Topics: []wswhiteboard.TopicDoc{{Name: "review", Body: "Selectable board text", Changed: 1}}, Items: []wswhiteboard.Item{
 		{ID: 1, Topic: "review", Title: "Choose policy", Class: wswhiteboard.ClassPolicy, Options: []string{"First", "Second"}, Status: wswhiteboard.StatusOpen, Changed: 1},

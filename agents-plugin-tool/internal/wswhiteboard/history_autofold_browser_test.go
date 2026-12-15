@@ -11,21 +11,20 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // History an owner loaded above a fold folds back into the gap once the whole
 // topic card has left the viewport, while the visible line below stays put;
 // the fold row loads again afterwards. Also pins the dedicated GitLab-diff
 // tonal gap band, left gutter, and right-aligned borderless load action in
-// both themes. Needs WS_PLAYWRIGHT_MODULE.
+// both themes. Requires Playwright.
 func TestHistoryAutoFoldBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

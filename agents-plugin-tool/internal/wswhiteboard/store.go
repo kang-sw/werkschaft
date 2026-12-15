@@ -681,6 +681,21 @@ func (s *State) evictArchive() {
 
 // Apply commits delimited commands independently; uncertain boundaries refuse the batch.
 func Apply(state *State, commands string, env Env) (Outcome, []string) {
+	work, out, problems := applyWork(state, commands, env)
+	if work != nil {
+		// work is a private copy, including when state is a shared cache read.
+		// Commit only to this caller's header, never the cache's.
+		*state = *work
+	}
+	return out, problems
+}
+
+// applyWork is Apply without the commit: it never writes state and returns the
+// candidate board, or nil when nothing is committable (an unpartitioned input,
+// or problems with no accepted command). The candidate shares state's existing
+// entry backing read-only (capacity-clipped) unless state is a shared cache
+// read; every topic it appended to owns its backing.
+func applyWork(state *State, commands string, env Env) (*State, Outcome, []string) {
 	p := &problems{}
 	cmds, complete := wsxmlcmd.ParseOrdered(p, grammar, commands)
 	if !complete {
@@ -693,7 +708,7 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 				p.List = append(p.List, problem)
 			}
 		}
-		return Outcome{Unpartitioned: true}, p.List
+		return nil, Outcome{Unpartitioned: true}, p.List
 	}
 	p = &problems{}
 	work, out, updates := applyCommands(state, cmds, env, p, nil)
@@ -706,7 +721,7 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 		work, out, updates = applyCommands(state, cmds, env, p, defaults)
 	}
 	if out.Accepted == 0 && len(p.List) > 0 {
-		return out, p.List
+		return nil, out, p.List
 	}
 	out.Summaries = updates.summaries(state, work)
 	for _, item := range work.Items {
@@ -715,14 +730,17 @@ func Apply(state *State, commands string, env Env) (Outcome, []string) {
 		}
 	}
 	out.Warnings = append(out.Warnings, changedViewWarnings(state, work)...)
-	// work is already a deep private copy, including when state is a shared
-	// cache read. Commit only to this caller's header, never the cache's.
-	*state = *work
-	return out, p.List
+	return work, out, p.List
 }
 
 func applyCommands(state *State, cmds []command, env Env, p *problems, defaults map[int]bool) (*State, Outcome, *topicUpdates) {
-	work := state.clone()
+	var work *State
+	if state.shared {
+		// Preserve FolderCache's detached-copy contract when state aliases cached backing.
+		work = state.clone()
+	} else {
+		work = state.cloneCoW()
+	}
 	work.migrateLegacyContent()
 	statesBefore := state.TopicStates()
 	updates := newTopicUpdates(state)
@@ -925,7 +943,11 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	// still changes the authoritative board, but is not a user-command effect.
 	out.Effects = append(out.Effects, semanticEffects(previous, work)...)
 	// All command comparisons are complete before pairing edits entry values.
-	finishReplyPairings(work, &out)
+	starting := state.Topics
+	if starting == nil {
+		starting = []TopicDoc{} // known provenance: every topic is new
+	}
+	finishReplyPairingsWithOwned(work, &out, starting)
 	stampEffectLabels(out.Effects, work)
 	work.evictArchive()
 	work.pruneLabels()

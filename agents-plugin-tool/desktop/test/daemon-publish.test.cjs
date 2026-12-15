@@ -9,6 +9,7 @@ const cp = require('node:child_process');
 const { tmp, manualClock } = require('./runtime-harness.cjs');
 const { EXLOCK, hashFile, acquirePublisher, selectWindowsBinary } = require('../electron/daemon-publish.cjs');
 const { launchCandidate, runStarter } = require('../electron/daemon-launch.cjs');
+const { waitBudgetMs } = require('../../internal/wstestutil/js/testwait.cjs');
 const timers = { setTimeout, clearTimeout };
 
 function fixture(t) {
@@ -45,23 +46,32 @@ test('selection never publishes missing, corrupt or differing canonical bytes, r
   assert.equal(selectWindowsBinary(f.candidate, f.bin, null), f.canonical);
 });
 
-test('Windows spawn uses canonical, holds publisher through identity, detaches at outcome', async t => {
+test('Windows spawn uses canonical, holds publisher through identity, forwards progress, detaches at outcome', async t => {
   const f = fixture(t), c = child();
   fs.copyFileSync(f.candidate.binary, f.canonical);
   const clock = manualClock();
   let call;
+  const progress = [];
   const started = launchCandidate({ candidate: f.candidate, cache: f.root, platform: 'win32',
+    onProgress: p => progress.push(p),
     spawn(binary, args, options) { call = { binary, args, options }; return c; }, timers: clock.timers, now: clock.now });
   await Promise.resolve(); await Promise.resolve();
   assert.equal(call.binary, f.canonical);
   assert.equal(call.options.detached, true);
   assert.equal(call.options.env.WS_MCP_DAEMON_START_SERVE, '1');
+  assert.equal(call.options.env.WS_MCP_DAEMON_START_PROGRESS, '1');
   const lock = path.join(f.bin, 'ws-mcp-dashboard.publish.lock');
   if (process.platform === 'win32') assert.throws(() => fs.openSync(lock, fs.constants.O_RDWR | EXLOCK), { code: 'EBUSY' });
   c.stdout.write('WS_EXECUTABLE_IDENTITY ' + f.candidate.binarySha256 + '\n');
   if (process.platform === 'win32') fs.closeSync(fs.openSync(lock, fs.constants.O_RDWR | EXLOCK));
+  c.stdout.write('{"startup_progress":{"stage":"lock","seq":1,"total":7}}\n');
+  c.stdout.write('{"startup_progress":{"stage":"agents","seq":4,"total":7}}\n');
   c.stdout.write('{"outcome":"started","pid":123,"port":1,"version":"0.55.6"}\n');
   assert.equal((await started).started, true);
+  assert.deepEqual(progress, [
+    { stage: 'lock', seq: 1, total: 7 },
+    { stage: 'agents', seq: 4, total: 7 },
+  ]);
   assert.equal(c.unrefed, true);
   assert.equal(c.killed, undefined);
   assert.equal(clock.pending().length, 0);
@@ -154,7 +164,7 @@ test('real serving process returns at outcome, remains alive, and is never timed
 });
 
 
-test('native Windows CreateFile share zero excludes Node EXLOCK until close', { skip: process.platform !== 'win32', timeout: 15000 }, async t => {
+test('native Windows CreateFile share zero excludes Node EXLOCK until close', { skip: process.platform !== 'win32', timeout: waitBudgetMs() }, async t => {
   const f = fixture(t), lock = path.join(f.bin, 'ws-mcp-dashboard.publish.lock');
   const script = "$ErrorActionPreference='Stop';$f=[IO.File]::Open($env:WS_TEST_PUBLISH_LOCK,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);[Console]::WriteLine('held');[Console]::ReadLine()|Out-Null;$f.Dispose()";
   const holder = cp.spawn('powershell.exe', ['-NoProfile', '-Command', script], {

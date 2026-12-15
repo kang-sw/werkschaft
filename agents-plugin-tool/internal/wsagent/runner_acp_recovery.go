@@ -67,9 +67,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
 		c.finishAgyNativeReplay(false)
 		c.queryRecoveryUsage()
-		if !c.rec.Lead {
-			c.reconcileWorkerCompactionReplay()
-		}
+		c.reconcileCompactionReplay()
 		if pending && !c.turn {
 			c.beginTurn(true)
 		}

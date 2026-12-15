@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
@@ -66,11 +67,7 @@ func TestMailboxSweepStartsWithoutDashboardSessionsAndWakes(t *testing.T) {
 	defer wake.Close()
 	stop := startMailboxSweep(io.Discard)
 	defer stop()
-	select {
-	case <-wake.Hard():
-	case <-time.After(5 * time.Second):
-		t.Fatal("sweep did not wake waits")
-	}
+	wstestutil.WaitSignal(t, "sweep wakes waits", wake.Hard())
 	s, err := paths.Store().LoadReply()
 	if err != nil || len(s.Queues["sender"]) != 1 {
 		t.Fatalf("system notice missing: %+v, %v", s, err)

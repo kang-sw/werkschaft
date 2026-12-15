@@ -11,9 +11,9 @@ import (
 )
 
 type replyView struct {
-	source        string
-	actToken      string
-	mermaid, math bool
+	source               string
+	actToken             string
+	mermaid, math, chart bool
 }
 
 func (p *pageData) replyMarkdown() goldmark.Markdown {
@@ -26,7 +26,7 @@ func (p *pageData) replyMarkdown() goldmark.Markdown {
 
 // frameDocument is shared by board and reply frames; ownership attributes stay
 // on the host placeholder, never in authored markup.
-func (p *pageData) frameDocument(key string, body template.HTML, stale, mermaid, math, view bool, a *pageAssets, bodyAt string) string {
+func (p *pageData) frameDocument(key string, body template.HTML, stale, mermaid, math, chart, view bool, a *pageAssets, bodyAt string) string {
 	var doc strings.Builder
 	doc.WriteString(frameDocStart + `<head><meta charset="utf-8"><meta name="wb-doc-key" content="` + template.HTMLEscapeString(key) + `"><base target="_blank"><link rel="stylesheet" href="` + a.frameCSSFile.name + `">`)
 	if view {
@@ -49,6 +49,9 @@ func (p *pageData) frameDocument(key string, body template.HTML, stale, mermaid,
 	}
 	if math {
 		doc.WriteString(`<script src="` + template.HTMLEscapeString(p.KaTeXFile()) + `"></script><script>` + string(a.mathInit) + `</script>`)
+	}
+	if chart && view && a.chartJSFile.name != "" {
+		doc.WriteString(`<script src="` + a.chartJSFile.name + `"></script>`)
 	}
 	if view && a.viewJSFile.name != "" {
 		doc.WriteString(`<script src="` + a.viewJSFile.name + `"></script>`)
@@ -77,7 +80,7 @@ func (p *pageData) expandReplyViews(fragment template.HTML) template.HTML {
 	result := string(fragment)
 	for i, v := range p.replyViews {
 		key := fmt.Sprintf("%s:%d", p.replyViewKey, i)
-		doc := p.frameDocument(key, viewActionPayload(v.source, "", v.actToken), false, v.mermaid, v.math, true, a, "")
+		doc := p.frameDocument(key, viewActionPayload(v.source, "", v.actToken), false, v.mermaid, v.math, v.chart, true, a, "")
 		esc := template.HTMLEscapeString
 		frame := `<div class="doc-frame" title="` + esc(key) + `" data-doc="` + esc(key) + `" data-doc-key="` + esc(key) + `" data-sandbox="` + frameSandbox + `" data-srcdoc="` + esc(doc) + `"></div>`
 		marker := `<div data-wbref="` + p.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>`

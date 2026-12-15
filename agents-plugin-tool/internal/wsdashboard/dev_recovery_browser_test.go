@@ -10,15 +10,14 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDevRecoveryNativeFormBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Chromium native form acceptance")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	f := startPageFixture(t)
 	dash, _ := devSource(t)
 	if err := os.WriteFile(dash("dashboard.tmpl"), []byte("{{if}}"), 0o644); err != nil {

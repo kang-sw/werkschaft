@@ -67,6 +67,63 @@ test("unterminated tags leave the text unchanged", () => {
 });
 
 test("many unclosed openers stay unchanged (linear scan)", () => {
-  const src = "<v:mermaid>".repeat(20000) + "<v:term formula=\"x\">".repeat(20000);
+  const src = "<v:mermaid>".repeat(20000) + "<v:chart>".repeat(20000) + "<v:term formula=\"x\">".repeat(20000);
   assert.equal(applyViewFallbacks(src, "en"), src);
+});
+
+test("chart becomes a collapsed details card in EN and KO with escaped title and spec", () => {
+  const src = "<ws:view><v:chart title=\"Latency <ms> &amp; P99\" height=\"360\">\n    {\n      \"mark\": \"bar\",\n      \"data\": { \"values\": [{ \"x\": \"a < b\" }] }\n    }\n</v:chart></ws:view>";
+  assert.equal(
+    applyViewFallbacks(src, "en"),
+    "<ws:view><details><summary><span>Latency &lt;ms&gt; &amp; P99</span> <v:badge tone=\"purple\">Fallback</v:badge></summary>" +
+      "<p class=\"wsv-muted\">Chart renderer is unavailable here; showing the Vega-Lite spec.</p>" +
+      "<pre><code>{\n  &quot;mark&quot;: &quot;bar&quot;,\n  &quot;data&quot;: { &quot;values&quot;: [{ &quot;x&quot;: &quot;a &lt; b&quot; }] }\n}</code></pre></details></ws:view>",
+  );
+
+  const ko = applyViewFallbacks("<v:chart>{\"mark\":\"line\"}</v:chart>", "ko-KR");
+  assert.equal(
+    ko,
+    "<details><summary><span>차트</span> <v:badge tone=\"purple\">폴백</v:badge></summary>" +
+      "<p class=\"wsv-muted\">여기서는 차트 렌더러를 사용할 수 없어 Vega-Lite 스펙을 보여줘요.</p>" +
+      "<pre><code>{&quot;mark&quot;:&quot;line&quot;}</code></pre></details>",
+  );
+  assert.match(applyViewFallbacks("<v:chart>{\"mark\":\"bar\"}</v:chart>", "kok"), /<span>Chart<\/span>/);
+});
+
+test("chart escapes JSON body including lookalikes and closes at the first </v:chart>", () => {
+  const src = "<v:chart>{\"note\":\"a < b </v:chart_fake </v:chart </script><script>alert(1)</script>\"}</v:chart><v:chart title=\"second\">{\"a\":1}</v:chart>";
+  const out = applyViewFallbacks(src, "en");
+  assert.ok(!out.includes("<script"));
+  assert.ok(!out.includes("</script"));
+  assert.match(out, /&lt;\/v:chart_fake &lt;\/v:chart &lt;\/script&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.equal(out.split("<details>").length - 1, 2);
+
+  // First </v:chart> closes even inside a JSON string; trailing text stays outside.
+  const earlyClose = applyViewFallbacks("<v:chart>{\"s\":\"</v:chart>rest\"}</v:chart>", "en");
+  assert.match(earlyClose, /<pre><code>\{&quot;s&quot;:&quot;<\/code><\/pre><\/details>rest"\}<\/v:chart>$/);
+});
+
+test("self-closing chart renders an empty card and unclosed chart guards linear scan alongside mermaid", () => {
+  const selfClosed = applyViewFallbacks("<v:chart title=\"Empty &amp; Co\" />", "en");
+  assert.equal(
+    selfClosed,
+    "<details><summary><span>Empty &amp; Co</span> <v:badge tone=\"purple\">Fallback</v:badge></summary>" +
+      "<p class=\"wsv-muted\">Chart renderer is unavailable here; showing the Vega-Lite spec.</p>" +
+      "<pre><code></code></pre></details>",
+  );
+
+  const mixed = applyViewFallbacks(
+    "<v:mermaid title=\"Flow\">graph TD\nA-->B</v:mermaid><v:chart title=\"Metric\">{\"mark\":\"bar\"}</v:chart><v:term formula=\"x<y\"/>",
+    "en",
+  );
+  assert.equal(mixed.split("<details>").length - 1, 2);
+  assert.match(mixed, /<span>Flow<\/span>/);
+  assert.match(mixed, /Diagram renderer arrives later; showing the source\./);
+  assert.match(mixed, /<span>Metric<\/span>/);
+  assert.match(mixed, /Chart renderer is unavailable here; showing the Vega-Lite spec\./);
+  assert.match(mixed, /<code>x&lt;y<\/code>/);
+
+  // Unclosed chart stops future chart close searches but still rewrites a following closed mermaid block.
+  const unclosedThenMermaid = applyViewFallbacks("<v:chart>{\"a\":1}<v:mermaid>A-->B</v:mermaid>", "en");
+  assert.match(unclosedThenMermaid, /^<v:chart>\{"a":1\}<details><summary><span>Diagram<\/span>/);
 });

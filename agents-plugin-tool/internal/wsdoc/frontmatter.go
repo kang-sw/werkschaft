@@ -42,6 +42,14 @@ func frontmatterFromText(text string) map[string]any {
 		if !strings.HasPrefix(line, " ") && strings.Contains(line, ":") {
 			parts := strings.SplitN(line, ":", 2)
 			current = strings.TrimSpace(parts[0])
+			if items, ok := parseFlowSequence(parts[1]); ok {
+				if len(items) == 0 {
+					result[current] = map[string]string{}
+				} else {
+					result[current] = items
+				}
+				continue
+			}
 			value := cleanScalar(parts[1])
 			if value == "" || value == "[]" || value == "{}" || value == "null" || value == "~" {
 				result[current] = map[string]string{}
@@ -70,6 +78,85 @@ func frontmatterFromText(text string) map[string]any {
 		}
 	}
 	return result
+}
+
+// parseFlowSequence parses a single-line YAML flow sequence (`[...]`). It
+// returns (nil, false) for non-sequences, quoted scalars whose contents happen
+// to use brackets, nested or unclosed sequences, and sequences with non-comment
+// trailing tokens (such as `[WIP] title`).
+func parseFlowSequence(raw string) ([]string, bool) {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "[") {
+		return nil, false
+	}
+
+	inDouble := false
+	inSingle := false
+	elemStart := 1
+	closeIdx := -1
+	var rawElems []string
+
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if inDouble {
+			if c == '\\' {
+				if i+1 < len(s) {
+					i++
+				}
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+
+		switch c {
+		case '"':
+			inDouble = true
+		case '\'':
+			inSingle = true
+		case '[':
+			return nil, false
+		case ']':
+			rawElems = append(rawElems, s[elemStart:i])
+			closeIdx = i
+		case ',':
+			rawElems = append(rawElems, s[elemStart:i])
+			elemStart = i + 1
+		}
+		if closeIdx != -1 {
+			break
+		}
+	}
+
+	if closeIdx == -1 {
+		return nil, false
+	}
+	if after := s[closeIdx+1:]; after != "" {
+		trimmedAfter := strings.TrimLeft(after, " \t")
+		if trimmedAfter == after || !strings.HasPrefix(trimmedAfter, "#") {
+			return nil, false
+		}
+	}
+
+	items := make([]string, 0, len(rawElems))
+	for _, elem := range rawElems {
+		if cleaned := cleanScalar(elem); cleaned != "" {
+			items = append(items, cleaned)
+		}
+	}
+	return items, true
 }
 
 func cleanScalar(value string) string {

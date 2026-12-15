@@ -59,6 +59,44 @@
 .rail .rref:disabled { cursor: default; color: var(--wb-muted-fg); background: transparent; }
 .rail .rref:disabled > .i { opacity: .4; }
 html:not([data-sysopen]) .rail .rsleep { display: none; }
+
+/* History is a sibling of the streamed rail. Keep the 40px rail header
+   available while the panel covers the session list. */
+.rail .rhist-tog[aria-expanded="true"] { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.rail .rhist:not([hidden]) {
+  position: absolute; inset: 40px 0 0; z-index: var(--z-panels);
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  background: var(--wb-card); color: var(--wb-fg); border-radius: var(--wb-radius);
+  box-shadow: var(--wb-shadow); overflow: clip;
+}
+.rhist-hd { display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px 12px; }
+.rhist-title { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rhist button { border: 0; border-radius: 6px; padding: 6px 10px; font: 600 12px/1.5 var(--wb-sans); color: var(--wb-primary); background: var(--wb-muted); cursor: pointer; }
+.rhist .rhist-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; background: transparent; color: var(--wb-muted-fg); }
+.rhist button:hover, .rhist button:focus-visible { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-primary); }
+.rhist button[aria-disabled="true"] { cursor: progress; color: var(--wb-muted-fg); }
+.rhist :is(button, a):focus-visible, .rail .rhist-tog:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; }
+.rhist-list { flex: 1 1 0; min-height: 0; overflow: auto; overflow-anchor: auto; overscroll-behavior: contain; padding: 0 6px; }
+.rhist-ft, .rhist-gap { padding: 8px; text-align: center; overflow-anchor: none; }
+.rhist-ft { box-shadow: var(--wb-shadow); }
+.rhist-more, .rhist-gap button { width: 100%; }
+.rhist-status { margin: 4px 0; color: var(--wb-muted-fg); font-size: 12px; }
+.rhist-status:empty { display: none; }
+.rail .rhs { position: relative; border-radius: 6px; }
+.rail .rhs:hover { background: var(--wb-wash); }
+.rail .rhs.cur { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.rail .rhs.cur::before { content: ""; position: absolute; inset: 5px auto 5px 2px; width: 2.5px; border-radius: 999px; background: var(--wb-primary); pointer-events: none; }
+.rail .rhs.cur .rid { color: var(--wb-fg); }
+.rail .rhs-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 7px 8px 7px 12px; border-radius: inherit; color: inherit; text-decoration: none; }
+.rhs-main, .rhs-meta { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.rhs-main { flex-wrap: wrap; }
+.rhs-main .rhs-ws { flex: 0 1 auto; margin-inline-start: auto; min-width: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--wb-muted-fg); }
+.rhs-meta { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.rhs-meta .when.t { margin-inline-start: auto; }
+.rail .rhs-meta .when.del { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--wb-muted-fg); }
+.rail .rhs-conflict-tag { max-width: 100%; color: var(--wb-warn-ink); background: color-mix(in srgb, var(--wb-warn) 12%, transparent); }
+.rail .rhs-unread { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+
 .rail .rlist { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; min-width: 0; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; }
 /* Default card rail: workspaces are rounded --wb-card cards on the deeper --wb-bg
    rail backdrop, equal 8px gutters and gaps. rail.js measures a classic scrollbar
@@ -194,6 +232,11 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 :root:not([data-can-control]) .rail :is(.rs.ended, .rs.archived) .drgrip { display: none; }
 .rdragging.drno, .rdragging.drno * { cursor: not-allowed !important; }
 .drhint { position: fixed; z-index: 47; padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: var(--wb-shadow-hi); pointer-events: none; }
+/* a hosted lead's drop on another workspace or worktree opens the Move/Clone
+   modal: that workspace (or worktree) takes a primary tint, and the hint
+   reads as an action, not a refusal */
+.drhint.rmig { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.rail .rws.d-rmig-target, .rail .rwt.d-rmig-target { border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
 .rpop.d-rconf { gap: 8px; }
 .rpop .d-rconf-note { margin: 0; font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .rpop .d-rconf-risks { margin: 0; padding: 7px 10px 7px 24px; border-radius: 8px; background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); color: color-mix(in srgb, var(--wb-warn-ink) 80%, var(--wb-fg)); font-size: 12px; display: grid; gap: 3px; }

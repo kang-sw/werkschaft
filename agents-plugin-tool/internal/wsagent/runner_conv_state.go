@@ -85,7 +85,7 @@ func (c *conv) consumeHeldRecordsLocked(recs []wsinbox.Record) {
 // companionChoiceReadback holds only immutable selection values, never pointers
 // into the provisional record or its process state.
 type companionChoiceReadback struct {
-	profile, backend, model, provider, effort, tier, tierBundle string
+	profile, backend, model, provider, effort, tier, tierBundle, tierBundleTier string
 }
 
 func (c *conv) state() State { return c.stateWithKeyCheck(true) }
@@ -212,7 +212,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	if accepted := c.pendingCompanionChoice; accepted != nil {
 		st.Profile, st.Backend = accepted.profile, accepted.backend
 		st.Model, st.Provider, st.Effort = accepted.model, accepted.provider, accepted.effort
-		st.Tier, st.TierBundle = accepted.tier, accepted.tierBundle
+		st.Tier, st.TierBundle, st.TierBundleTier = accepted.tier, accepted.tierBundle, accepted.tierBundleTier
 	}
 	c.mu.Unlock()
 	if c.r.escalations != nil && st.Parent == nil && st.Lead {
@@ -253,6 +253,17 @@ func (c *conv) update(fn func(rec *Record)) error {
 // writeRecord persists rec via the test hook (when set) and runner store.
 // Caller holds wmu.
 func (c *conv) writeRecord(rec Record) error {
+	if rec.Lead && rec.PendingCompaction != nil && rec.PendingCompaction.Stage == compactStageQueued &&
+		rec.PendingCompaction.RotatedAfterSends != nil && rec.Sends > *rec.PendingCompaction.RotatedAfterSends &&
+		c.r != nil && !c.r.durableProcess(rec.Backend) {
+		// Held sends increment rec.Sends without starting a new turn, so flushing
+		// this private copy refreshes RotatedAfterSends to rec.Sends without mutating
+		// shared PendingCompaction pointers; boot only drops stale older-daemon turns.
+		sends := rec.Sends
+		cp := clonePendingCompaction(rec.PendingCompaction)
+		cp.RotatedAfterSends = &sends
+		rec.PendingCompaction = cp
+	}
 	if c.onPersistRecord != nil {
 		if err := c.onPersistRecord(rec); err != nil {
 			if c.r != nil && c.r.opts.Log != nil {

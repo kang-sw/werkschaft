@@ -1,14 +1,21 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -129,4 +136,376 @@ func TestRemoteMailAfterRefreshStopJoinsReconcile(t *testing.T) {
 	default:
 		t.Fatal("stop did not join reconcile")
 	}
+}
+
+func TestStartupReadyBarrier(t *testing.T) {
+	t.Run("initial_refresh_before_post_start", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		waits := make(chan struct{}, 4)
+		readyCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrierWithWaitHook(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { waits <- struct{}{} },
+			func() {
+				select {
+				case <-initialRefreshDone:
+				default:
+					t.Error("onReady fired before initialRefreshDone closed")
+				}
+				select {
+				case <-postStartDone:
+				default:
+					t.Error("onReady fired before postStartDone closed")
+				}
+				if readyCalls.Add(1) == 1 {
+					close(readyCh)
+				}
+			},
+			func() { abortCalls.Add(1) },
+		)
+		defer stop()
+
+		wstestutil.WaitSignal(t, "barrier entered first wait", waits)
+		close(initialRefreshDone)
+		wstestutil.WaitSignal(t, "barrier advanced to second wait after initialRefreshDone", waits)
+		if readyCalls.Load() != 0 || abortCalls.Load() != 0 {
+			t.Fatalf("callbacks fired early: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+
+		close(postStartDone)
+		wstestutil.WaitSignal(t, "onReady fired after both channels closed", readyCh)
+		stop()
+		if readyCalls.Load() != 1 || abortCalls.Load() != 0 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("post_start_before_initial_refresh", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		waits := make(chan struct{}, 4)
+		readyCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrierWithWaitHook(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { waits <- struct{}{} },
+			func() {
+				select {
+				case <-initialRefreshDone:
+				default:
+					t.Error("onReady fired before initialRefreshDone closed")
+				}
+				select {
+				case <-postStartDone:
+				default:
+					t.Error("onReady fired before postStartDone closed")
+				}
+				if readyCalls.Add(1) == 1 {
+					close(readyCh)
+				}
+			},
+			func() { abortCalls.Add(1) },
+		)
+		defer stop()
+
+		wstestutil.WaitSignal(t, "barrier entered first wait", waits)
+		close(postStartDone)
+		wstestutil.WaitSignal(t, "barrier advanced to second wait after postStartDone", waits)
+		if readyCalls.Load() != 0 || abortCalls.Load() != 0 {
+			t.Fatalf("callbacks fired early: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+
+		close(initialRefreshDone)
+		wstestutil.WaitSignal(t, "onReady fired after both channels closed", readyCh)
+		stop()
+		if readyCalls.Load() != 1 || abortCalls.Load() != 0 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("daemon_done_aborts_before_both_complete", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		waits := make(chan struct{}, 4)
+		abortCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrierWithWaitHook(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { waits <- struct{}{} },
+			func() { readyCalls.Add(1) },
+			func() {
+				if abortCalls.Add(1) == 1 {
+					close(abortCh)
+				}
+			},
+		)
+		defer stop()
+
+		wstestutil.WaitSignal(t, "barrier entered first wait", waits)
+		close(initialRefreshDone)
+		wstestutil.WaitSignal(t, "barrier advanced to second wait", waits)
+		close(daemonDone)
+		wstestutil.WaitSignal(t, "onAbort fired on daemonDone", abortCh)
+		stop()
+		if readyCalls.Load() != 0 || abortCalls.Load() != 1 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("stop_before_both_complete", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrier(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() { readyCalls.Add(1) },
+			func() { abortCalls.Add(1) },
+		)
+
+		joined := make(chan struct{})
+		go func() {
+			stop()
+			// Repeated stop must remain idempotent.
+			stop()
+			close(joined)
+		}()
+		wstestutil.WaitSignal(t, "stop joined barrier cleanly", joined)
+		if readyCalls.Load() != 0 || abortCalls.Load() != 1 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+
+	t.Run("production_wrapper_completes", func(t *testing.T) {
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		readyCh := make(chan struct{})
+		var readyCalls, abortCalls atomic.Int32
+
+		stop := startStartupReadyBarrier(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() {
+				if readyCalls.Add(1) == 1 {
+					close(readyCh)
+				}
+			},
+			func() { abortCalls.Add(1) },
+		)
+		defer stop()
+
+		close(initialRefreshDone)
+		close(postStartDone)
+		wstestutil.WaitSignal(t, "wrapper fired onReady", readyCh)
+		stop()
+		if readyCalls.Load() != 1 || abortCalls.Load() != 0 {
+			t.Fatalf("unexpected callback counts: ready=%d abort=%d", readyCalls.Load(), abortCalls.Load())
+		}
+	})
+}
+
+type blockingSplashWriter struct {
+	mu          sync.Mutex
+	buf         bytes.Buffer
+	blockOnCall int
+	writes      int
+	closed      bool
+	entered     chan struct{}
+	enteredOnce sync.Once
+	release     chan struct{}
+	releaseOnce sync.Once
+	closeCh     chan struct{}
+	closeOnce   sync.Once
+}
+
+func newBlockingSplashWriter(blockOnCall int) *blockingSplashWriter {
+	return &blockingSplashWriter{
+		blockOnCall: blockOnCall,
+		entered:     make(chan struct{}),
+		release:     make(chan struct{}),
+		closeCh:     make(chan struct{}),
+	}
+}
+
+func (b *blockingSplashWriter) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return 0, io.ErrClosedPipe
+	}
+	b.writes++
+	shouldBlock := b.blockOnCall > 0 && b.writes == b.blockOnCall
+	b.mu.Unlock()
+
+	if shouldBlock {
+		b.enteredOnce.Do(func() { close(b.entered) })
+		select {
+		case <-b.release:
+		case <-b.closeCh:
+			return 0, io.ErrClosedPipe
+		}
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return 0, io.ErrClosedPipe
+	}
+	return b.buf.Write(p)
+}
+
+func (b *blockingSplashWriter) Close() error {
+	b.mu.Lock()
+	b.closed = true
+	b.mu.Unlock()
+	b.closeOnce.Do(func() { close(b.closeCh) })
+	return nil
+}
+
+func (b *blockingSplashWriter) unblock() {
+	b.releaseOnce.Do(func() { close(b.release) })
+}
+
+func (b *blockingSplashWriter) bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+func (b *blockingSplashWriter) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+func TestStartupReadyBarrierToSplashSink(t *testing.T) {
+	t.Run("delivers_earlier_stage_and_ready_when_write_held_past_onReady", func(t *testing.T) {
+		w := newBlockingSplashWriter(1)
+		sink := wssplash.NewSink(w)
+		defer sink.Close()
+
+		reportStage := func(stage string) {
+			sink.Report(stage)
+		}
+
+		// Emulate dashboardServeCommand reporting StageIndex before the barrier
+		// completes, with that write held until after onReady returns.
+		reportStage(wssplash.StageIndex)
+		wstestutil.WaitSignal(t, "sink writer entered StageIndex write", w.entered)
+
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		onReadyReturned := make(chan struct{})
+
+		stop := startStartupReadyBarrier(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() {
+				completeStartupReady(reportStage, sink, time.Minute)
+				close(onReadyReturned)
+			},
+			func() {
+				sink.Close()
+			},
+		)
+		defer stop()
+
+		close(initialRefreshDone)
+		close(postStartDone)
+		wstestutil.WaitSignal(t, "onReady returned while earlier write still held", onReadyReturned)
+
+		// Healthy completion must NOT immediately close the pipe and drop StageReady.
+		if w.isClosed() {
+			t.Fatal("completeStartupReady closed sink before held StageIndex and queued StageReady drained")
+		}
+
+		w.unblock()
+		wstestutil.WaitSignal(t, "sink auto-closed after delivering StageReady", sink.Done())
+		if !w.isClosed() {
+			t.Fatal("expected sink writer to auto-close after StageReady")
+		}
+
+		var got []wssplash.Event
+		scanner := bufio.NewScanner(bytes.NewReader(w.bytes()))
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			ev, err := wssplash.DecodeEvent([]byte(line))
+			if err != nil {
+				t.Fatalf("DecodeEvent(%q): %v", line, err)
+			}
+			got = append(got, ev)
+		}
+		if err := scanner.Err(); err != nil {
+			t.Fatal(err)
+		}
+		want := []wssplash.Event{
+			{Stage: wssplash.StageIndex, Seq: 6, Total: wssplash.TotalStages},
+			{Stage: wssplash.StageReady, Seq: 7, Total: wssplash.TotalStages},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("delivered events = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("abort_closes_sink_immediately_while_write_held", func(t *testing.T) {
+		w := newBlockingSplashWriter(1)
+		sink := wssplash.NewSink(w)
+		defer sink.Close()
+
+		sink.Report(wssplash.StageIndex)
+		wstestutil.WaitSignal(t, "sink writer entered StageIndex write", w.entered)
+
+		initialRefreshDone := make(chan struct{})
+		postStartDone := make(chan struct{})
+		daemonDone := make(chan struct{})
+		onAbortReturned := make(chan struct{})
+
+		stop := startStartupReadyBarrier(
+			initialRefreshDone,
+			postStartDone,
+			daemonDone,
+			func() {
+				t.Error("onReady fired on daemon abort")
+			},
+			func() {
+				sink.Close()
+				close(onAbortReturned)
+			},
+		)
+		defer stop()
+
+		close(daemonDone)
+		wstestutil.WaitSignal(t, "onAbort closed sink", onAbortReturned)
+		wstestutil.WaitSignal(t, "sink writer exited immediately on abort", sink.Done())
+		if !w.isClosed() {
+			t.Fatal("expected sink writer closed on abort")
+		}
+		if len(w.bytes()) != 0 {
+			t.Fatalf("expected no delivered bytes after immediate abort, got %q", string(w.bytes()))
+		}
+	})
 }

@@ -2,21 +2,37 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
+	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
-const daemonStartServeEnvironment = "WS_MCP_DAEMON_START_SERVE"
+const (
+	daemonStartServeEnvironment    = "WS_MCP_DAEMON_START_SERVE"
+	daemonStartProgressEnvironment = wssplash.EnvStartProgress
+
+	daemonServeProgressQueueCap = 16
+	daemonServeOutcomeTimeout   = 2 * time.Second
+)
 
 func consumeDaemonServeEnvironment() bool {
 	enabled := os.Getenv(daemonStartServeEnvironment) == "1"
 	_ = os.Unsetenv(daemonStartServeEnvironment)
+	return enabled
+}
+
+func consumeDaemonStartProgressEnvironment() bool {
+	enabled := os.Getenv(daemonStartProgressEnvironment) == "1"
+	_ = os.Unsetenv(daemonStartProgressEnvironment)
 	return enabled
 }
 
@@ -31,11 +47,236 @@ func daemonServeLifetimeAllowed(platform string, jobLifetime bool, inJob func() 
 	return err == nil && !member
 }
 
+type daemonStartupProgressLine struct {
+	StartupProgress wssplash.Event `json:"startup_progress"`
+}
+
 type daemonStartServe struct {
-	ctx    context.Context
-	dir    string
-	output *os.File
-	done   chan int
+	ctx             context.Context
+	dir             string
+	desktopStart    bool
+	progressEnabled bool
+	outcomeTimeout  time.Duration
+	newTimer        wssplash.TimerFactory
+
+	outputMu       sync.Mutex
+	output         io.WriteCloser
+	outputClosed   bool
+	outputCloseRan bool
+	progressBroken bool
+	progressQueue  []wssplash.Event
+	outcomePending []byte
+	writerStarted  bool
+	writerNotify   chan struct{}
+	writerDone     chan struct{}
+
+	done chan int
+}
+
+func (s *daemonStartServe) hasOutput() bool {
+	if s == nil {
+		return false
+	}
+	s.outputMu.Lock()
+	ok := s.output != nil
+	s.outputMu.Unlock()
+	return ok
+}
+
+func (s *daemonStartServe) closeOutput() {
+	var w io.WriteCloser
+	s.outputMu.Lock()
+	if s.output != nil && !s.outputCloseRan {
+		w = s.output
+		s.outputCloseRan = true
+	}
+	s.outputMu.Unlock()
+	if w != nil {
+		_ = w.Close()
+	}
+}
+
+func (s *daemonStartServe) abandonOutput() {
+	s.outputMu.Lock()
+	s.progressBroken = true
+	s.progressQueue = nil
+	s.outcomePending = nil
+	s.outputMu.Unlock()
+	s.closeOutput()
+}
+
+func (s *daemonStartServe) ensureWriterLocked() {
+	if s.writerStarted {
+		return
+	}
+	s.writerStarted = true
+	s.writerNotify = make(chan struct{}, 1)
+	s.writerDone = make(chan struct{})
+	go s.runOutputWriter(s.output, s.writerNotify, s.writerDone)
+}
+
+// writeProgress enqueues a startup stage for asynchronous serialized delivery
+// onto the caller's duplicated stdout pipe. It is strictly non-blocking and
+// never holds outputMu across I/O so a stalled reader cannot block StartDaemon,
+// dashboard.lock, hasOutput, or writeOutcome.
+func (s *daemonStartServe) writeProgress(stage string) {
+	if s == nil || !s.progressEnabled {
+		return
+	}
+	ev, ok := wssplash.EventForStage(stage)
+	if !ok {
+		return
+	}
+	s.outputMu.Lock()
+	if s.output == nil || s.outputClosed || s.progressBroken {
+		s.outputMu.Unlock()
+		return
+	}
+	if len(s.progressQueue) >= daemonServeProgressQueueCap {
+		copy(s.progressQueue, s.progressQueue[1:])
+		s.progressQueue[len(s.progressQueue)-1] = ev
+	} else {
+		s.progressQueue = append(s.progressQueue, ev)
+	}
+	s.ensureWriterLocked()
+	notify := s.writerNotify
+	s.outputMu.Unlock()
+
+	select {
+	case notify <- struct{}{}:
+	default:
+	}
+}
+
+// writeOutcome serializes the single terminal outcome line through the same
+// writer goroutine that owns progress lines, then closes the output pipe.
+// If an earlier write is stalled on a paused reader, writeOutcome waits at
+// most outcomeTimeout (default 2s) before abandoning the stalled write by
+// closing output and returning cleanly.
+func (s *daemonStartServe) writeOutcome(result map[string]any) {
+	if s == nil {
+		return
+	}
+	outcomeLine, marshalErr := json.Marshal(result)
+	if marshalErr == nil {
+		outcomeLine = append(outcomeLine, '\n')
+	}
+
+	s.outputMu.Lock()
+	if s.output == nil || s.outputClosed {
+		s.outputMu.Unlock()
+		return
+	}
+	s.outputClosed = true
+	if marshalErr == nil && !s.progressBroken {
+		s.outcomePending = outcomeLine
+	}
+	if s.progressBroken {
+		done := s.writerDone
+		s.outputMu.Unlock()
+		s.closeOutput()
+		if done != nil {
+			s.waitWriterOrAbandon(done)
+		}
+		return
+	}
+	s.ensureWriterLocked()
+	notify := s.writerNotify
+	done := s.writerDone
+	s.outputMu.Unlock()
+
+	select {
+	case notify <- struct{}{}:
+	default:
+	}
+	s.waitWriterOrAbandon(done)
+}
+
+func (s *daemonStartServe) waitWriterOrAbandon(done <-chan struct{}) {
+	select {
+	case <-done:
+		return
+	default:
+	}
+	timeout := s.outcomeTimeout
+	if timeout <= 0 {
+		timeout = daemonServeOutcomeTimeout
+	}
+	if s.newTimer != nil {
+		timer := s.newTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return
+		case <-timer.C():
+			s.abandonOutput()
+			return
+		}
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return
+	case <-timer.C:
+		s.abandonOutput()
+	}
+}
+
+func (s *daemonStartServe) runOutputWriter(w io.WriteCloser, notify <-chan struct{}, done chan struct{}) {
+	defer close(done)
+	for {
+		s.outputMu.Lock()
+		if s.progressBroken {
+			s.progressQueue = nil
+			s.outcomePending = nil
+			shouldClose := s.outputClosed
+			s.outputMu.Unlock()
+			if shouldClose {
+				s.closeOutput()
+			}
+			return
+		}
+		if len(s.progressQueue) > 0 {
+			ev := s.progressQueue[0]
+			copy(s.progressQueue, s.progressQueue[1:])
+			s.progressQueue[len(s.progressQueue)-1] = wssplash.Event{}
+			s.progressQueue = s.progressQueue[:len(s.progressQueue)-1]
+			s.outputMu.Unlock()
+
+			line, err := json.Marshal(daemonStartupProgressLine{StartupProgress: ev})
+			if err == nil {
+				line = append(line, '\n')
+				_, err = w.Write(line)
+			}
+			if err != nil {
+				s.outputMu.Lock()
+				s.progressBroken = true
+				s.progressQueue = nil
+				s.outcomePending = nil
+				shouldClose := s.outputClosed
+				s.outputMu.Unlock()
+				if shouldClose {
+					s.closeOutput()
+				}
+				return
+			}
+			continue
+		}
+		if s.outputClosed {
+			outcomeLine := s.outcomePending
+			s.outcomePending = nil
+			s.outputMu.Unlock()
+			if len(outcomeLine) > 0 {
+				_, _ = w.Write(outcomeLine)
+			}
+			s.closeOutput()
+			return
+		}
+		s.outputMu.Unlock()
+
+		<-notify
+	}
 }
 
 func (s *daemonStartServe) launch(args []string, admission func() bool) error {
@@ -46,12 +287,17 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 			return fmt.Errorf("dashboard: in-process successor already active")
 		}
 	}
-	if s.output == nil {
+	s.outputMu.Lock()
+	needsRedirect := s.output == nil
+	s.outputMu.Unlock()
+	if needsRedirect {
 		output, err := daemonServeRedirect(s.dir)
 		if err != nil {
 			return err
 		}
+		s.outputMu.Lock()
 		s.output = output
+		s.outputMu.Unlock()
 		// Match the detached daemon's cwd before any runtime paths are resolved.
 		if err := os.Chdir(s.dir); err != nil {
 			return err
@@ -64,7 +310,14 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 	// Ensure owns only the starter lifetime; the daemon runs until its normal
 	// signal/shutdown path completes, independently of Ensure's context.
 	go func() {
-		done <- dashboardServeCommand(append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()), admission)
+		done <- dashboardServeCommand(
+			append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()),
+			dashboardServeHooks{
+				admission:    admission,
+				onProgress:   s.writeProgress,
+				desktopStart: s.desktopStart,
+			},
+		)
 	}()
 	return nil
 }

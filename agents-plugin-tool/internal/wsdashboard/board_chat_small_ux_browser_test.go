@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"golang.org/x/net/websocket"
 )
@@ -27,16 +28,14 @@ import (
 // small board/chat UX features (chat top-left jump arrow, in-card Ctrl/Cmd+F
 // find bar across host DOM and sandboxed doc frames, and browser-local hold
 // with the held pill category and fingerprint auto-clear). Set
-// WS_PLAYWRIGHT_MODULE to execute and optionally WS_UX_CAPTURES to write
+// WS_UX_CAPTURES to write
 // light/dark before/after PNGs.
 func TestBoardChatSmallUXBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

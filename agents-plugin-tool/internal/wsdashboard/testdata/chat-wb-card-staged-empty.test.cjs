@@ -262,6 +262,8 @@ function createHarness() {
     'syncBoardNote',
     'readBoardQuestionState',
     'hydrateWbUpdateChip',
+    'wbUpdateHeld',
+    'wbUpdateGroupHeld',
     'hydrateWbUpdateGroup',
     'hydrateWbUpdateItems',
     'syncWbUpdateItems',

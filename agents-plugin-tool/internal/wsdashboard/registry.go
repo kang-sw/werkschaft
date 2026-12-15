@@ -149,6 +149,13 @@ type Registration struct {
 	// for a session nobody spawned, and from an older runner; the page then
 	// falls back to the rail layout's nesting.
 	ParentReplyID string `json:"parent_reply_id,omitempty"`
+	// RetiredNonRecoverable and RedirectTo mirror a Move-retired hosted
+	// lead's record flags for display only. Registration does not preserve
+	// unknown members, so an older writer may drop them; readers overlay the
+	// authoritative wsmeta session_redirects tombstone (via AgentSessionMeta)
+	// and never treat these as the sole source. Additive (T0 display).
+	RetiredNonRecoverable bool   `json:"retired_non_recoverable,omitempty"`
+	RedirectTo            string `json:"redirect_to,omitempty"`
 }
 
 // HostMayRun reports whether a hosted row's harness process may still run,
@@ -616,6 +623,7 @@ func retainsPiHistory(harness string) bool {
 // session's, and whether the runner still serves it.
 type agentRecordEnd struct {
 	TierBundle     string `json:"tier_bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	Lead           bool   `json:"lead"`
 	CompanionRole  string `json:"companion_role"`
 	WhiteboardOnly bool   `json:"whiteboard_only"`

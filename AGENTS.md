@@ -88,8 +88,9 @@ files for plugin or tooling code unless a ticket changes the layout.
 
 ### Delegation Gate
 
-- **Surgical-only delegation gate.** Restrict `delegate-implementer` to 1-2 file
-  obvious surgical fixes or urgent hotfixes (with independent
+- **Surgical-only delegation gate.** Restrict lead-level `/lead-delegate`
+  (`delegate-implementer` outside a ticketed `ticket-worker-elevated` run) to
+  1-2 file obvious surgical fixes or urgent hotfixes (with independent
   `code-review-lite`), require a ticket and `ticket-worker-elevated` for
   multi-file (`>2`), structural, contract, concurrency, Windows, or
   `large`-tier code changes, and forbid playbook-less/untagged direct code
@@ -317,7 +318,7 @@ ai-docs/tickets/.dropped/
   agents, plugin packaging, helper commands, MCP tooling, and dev-environment
   templates. Tickets and manuals here describe the workflow system itself;
   downstream application material belongs in downstream projects. Sole distributed
-  package: `agents-plugin-wsflow/` (`wsflow@0.55.7`), with conservative defaults
+  package: `agents-plugin-wsflow/` (`wsflow@0.55.8`), with conservative defaults
   and an agentless standalone environment. Hosted Werkschaft explicitly enables
   agent and exec capabilities. Native
   MCP/tooling source: `agents-plugin-tool/`. Retired Claude source material:
