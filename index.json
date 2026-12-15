@@ -538,7 +538,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T03:52:07Z"
+        "touched_at": "2026-12-15T03:54:23Z",
+        "impl": {
+          "branch": "impl/develop/curly-dish-await"
+        }
       }
     },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
