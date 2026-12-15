@@ -140,12 +140,14 @@ func (b WerkBackend) listLocalModels(ctx context.Context, provider wscred.Provid
 	return models, nil
 }
 
+type openAIModelCatalog interface {
+	OpenAIModels(context.Context, wscred.Request) ([]wscred.OpenAIModel, error)
+}
+
 func (b WerkBackend) hostedChoices(ctx context.Context) ([]ModelChoice, []string, error) {
 	ctx, cancel := context.WithTimeout(ctx, werkModelsTimeout)
 	defer cancel()
-	catalog, ok := b.credentials.(interface {
-		OpenAIModels(context.Context, wscred.Request) ([]wscred.OpenAIModel, error)
-	})
+	catalog, ok := b.credentials.(openAIModelCatalog)
 	if !ok || b.providerGap(wscred.ProviderOpenAI) != "" {
 		return b.openRouterChoices(ctx)
 	}
@@ -158,9 +160,7 @@ func (b WerkBackend) hostedChoices(ctx context.Context) ([]ModelChoice, []string
 		models, _, err := b.openRouterChoices(ctx)
 		router <- listing{models, err}
 	}()
-	// Listing account models does not start inference or require background
-	// consent. The lead's credential request checks consent before every turn.
-	account, openAIErr := catalog.OpenAIModels(ctx, wscred.Request{AgentSession: true})
+	account, openAIErr := b.openAIChoices(ctx, catalog)
 	result := <-router
 	if openAIErr != nil {
 		if b.openAIWindows != nil {
@@ -168,23 +168,36 @@ func (b WerkBackend) hostedChoices(ctx context.Context) ([]ModelChoice, []string
 		}
 		return result.models, werkEfforts, errors.Join(result.err, openAIErr)
 	}
+	result.models = append(result.models, account...)
+	if len(result.models) > 0 {
+		return result.models, werkEfforts, nil
+	}
+	return result.models, werkEfforts, result.err
+}
+
+func (b WerkBackend) openAIChoices(ctx context.Context, catalog openAIModelCatalog) ([]ModelChoice, error) {
+	// Listing account models does not start inference or require background
+	// consent. The lead's credential request checks consent before every turn.
+	account, err := catalog.OpenAIModels(ctx, wscred.Request{AgentSession: true})
+	if err != nil {
+		return nil, err
+	}
+	models := make([]ModelChoice, 0, len(account))
 	windows := make(map[string]int64, len(account))
 	for _, entry := range account {
 		if !modelPattern.MatchString(entry.Slug) {
 			continue
 		}
-		result.models = append(result.models, ModelChoice{
-			ID: entry.Slug, Provider: string(wscred.ProviderOpenAI), DisplayName: entry.DisplayName,
-		})
 		windows[entry.Slug] = max(entry.ContextWindow, 0)
+		models = append(models, ModelChoice{
+			ID: entry.Slug, Provider: string(wscred.ProviderOpenAI), DisplayName: entry.DisplayName,
+			contextWindow: windows[entry.Slug],
+		})
 	}
 	if b.openAIWindows != nil {
 		b.openAIWindows.Store(&windows)
 	}
-	if len(result.models) > 0 {
-		return result.models, werkEfforts, nil
-	}
-	return result.models, werkEfforts, result.err
+	return models, nil
 }
 
 func (b WerkBackend) openRouterChoices(ctx context.Context) ([]ModelChoice, []string, error) {
