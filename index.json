@@ -502,6 +502,9 @@
     "261215-bug-mailbox-recv-empty-json-array": {
       "registered_at": "2026-12-14T22:56:23Z"
     },
+    "261215-bug-remove-quota-slot-auto-failover-and-windows-preflight": {
+      "registered_at": "2026-12-15T01:57:03Z"
+    },
     "261215-bug-sweep12-chart-expression-tickcount-and-test-hardening": {
       "registered_at": "2026-12-14T20:30:24Z",
       "lease": {
