@@ -47,6 +47,11 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 			return err
 		}
 	}
+	if d.childGC.absent != nil {
+		if _, err := d.pruneClosedChildren(ctx, now); err != nil {
+			return err
+		}
+	}
 	retention := d.sessionRetention()
 	return d.onSessionGC(ctx, now, retention, func(ctx context.Context, candidates []SessionGCCandidate) (map[string]bool, error) {
 		allowed := make(map[string]bool)
