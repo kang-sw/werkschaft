@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a6abcabec4a155a3
 sage-review-completeness-reviewed: 02aa9d4efa8c073d
+completed: 2026-12-15
 ---
 
 # Repair Dashboard Compositing, Conv-Motion Worker, Mutation Hub, and Board JSON Golden Parity (Sweep 18)
