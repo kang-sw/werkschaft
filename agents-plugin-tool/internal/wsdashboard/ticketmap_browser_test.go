@@ -97,6 +97,7 @@ func startTicketMapBrowser(t *testing.T) *ticketMapEnv {
 		env.src = &ticketMapFake{pageFake: pf}
 		o.Sessions = env.src
 	})
+	bindBrowserShellServices(t, env.f.d)
 	wsdoctest.WriteTicketMapFixture(t, env.f.project, wsdoctest.TicketMapDefaultOpen)
 	env.graph = ticketMapPayload(t, env.f.project)
 	return env
