@@ -137,3 +137,15 @@ sage-review-completeness-reviewed: 7d2a9682b74441be
    - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`.
    - Check backport cleanliness against `release/0.55.9` (`3dd96325f8a2`) via `git merge-tree --write-tree -Xno-renames --merge-base=<base> 3dd96325f8a2 HEAD` (expecting clean merge on all files except the known `testwait-baseline` TSV filename adaptation, which should be documented in `### Result`).
    - Obtain one clean independent `code-review-lite` pass on the complete diff before closing the ticket and reporting `done` + `next: merge`.
+
+### Result (5454b94781) - 2026-12-16
+
+Five pointer-receiver `Error()` methods now return `<nil>` for nil receivers. The T0 change preserves non-nil output and touches no stored data or wire format. Scalar wait diagnostics avoid formatting nullable status fields. The cache fixture distinguishes equal-size replacements by mtime, and the shared parent fixture checks the child’s persisted terminal stamp before replying. The new regression holds the terminal write through mail delivery and releases it before joining the child loop. Quota, content GET and prepared replacement waits use shared budgets. The Ubuntu dashboard matrix, verifier, contract and manual use three shards. Windows and the 840-second watchdog are unchanged.
+
+Verification on macOS arm64 with Go 1.26.2 completed with zero warnings and zero skipped tests. The Phase 1 selectors ran the following groups.
+
+- `go test -race -count=5` passed for wsremote (TestCFSharedStagedSecretRetry, TestBridgeDisconnectVerifyReopen, TestRemoteNilError), wsagent (all 16 TestQuotaContinuation tests, TestMiniUnavailableAndStateHasZeroFileOperations, TestMiniUnavailableNilError, TestMiniHarnessPrecedenceSwitchHistoryAndStop, TestSettledPairWaitsForChildCheckpoint and TestNativeDiscardLifecycleRuntimeSubtree), and all seven listed wsdashboard tests.
+- `go test -race -count=10` passed for all four listed session cache tests. `go test -count=1` passed for TestRefusalErrorNil, TestAcquireMatrix, TestCITestShardSelection, TestCIWaitBudgetTimeoutAlignment, TestTestwaitRatchet and TestWindowsTestStaticGuards.
+- `gofmt -l`, `git diff --check`, `bash -n` and native and Windows/amd64 `go vet` passed across the specified files and packages. `bash scripts/ci-test-shard.sh verify` found zero gaps and duplicates in both full and lite inventories (106 packages). Linux heavy/browser source inventories place the asset rebuilds on shards 0 and 2 at indices 204 and 1430 on develop, 204 and 1424 on the release. Hosted CI was not rerun.
+- `git merge-tree --write-tree -Xno-renames --merge-base=3467a82555 3dd96325f8a2 5454b94781` returned the expected sole modify/delete conflict for `internal-wsagent-2612-02.tsv`. In a temporary release index, all 18 files applied cleanly after redirecting just that deletion to `internal-wsagent-2612-01.tsv` lines 102–103. The release branch was unchanged.
+- Independent `code-review-lite` and `code-review-performance:medium` reviews of `3467a82555..5454b94781` were clean. No unresolved findings.
