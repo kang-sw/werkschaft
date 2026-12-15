@@ -557,6 +557,9 @@
         }
       }
     },
+    "261215-bug-sweep16-r2-scn03-reload-and-lease-reconciliation": {
+      "registered_at": "2026-12-15T07:15:20Z"
+    },
     "261215-bug-sweep16-scenery-worker-fallback-and-quiescence": {
       "registered_at": "2026-12-15T01:30:33Z",
       "lease": {
