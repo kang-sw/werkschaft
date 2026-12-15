@@ -57,25 +57,40 @@ var errStaleCursor = errors.New("stale_cursor")
 
 // auditSummary is one event of an events page or a call lookup.
 type auditSummary struct {
-	Archived   bool         `json:"archived,omitempty"`
-	Generation string       `json:"generation,omitempty"`
-	ID         string       `json:"id"`
-	Seq        uint64       `json:"seq"`
-	At         string       `json:"at"`
-	Kind       wsaudit.Kind `json:"kind"`
-	Subkind    string       `json:"subkind"`
-	CallID     string       `json:"call_id"`
-	ParentID   string       `json:"parent_id"`
-	AgentID    string       `json:"agent_id"`
-	ModelSeen  bool         `json:"model_seen"`
-	Estimated  bool         `json:"estimated,omitempty"`
-	Title      string       `json:"title"`
-	InBytes    int          `json:"in_bytes"`
-	OutBytes   int          `json:"out_bytes"`
-	Attached   []string     `json:"attached"`
+	Archived      bool              `json:"archived,omitempty"`
+	Generation    string            `json:"generation,omitempty"`
+	ID            string            `json:"id"`
+	Seq           uint64            `json:"seq"`
+	At            string            `json:"at"`
+	Kind          wsaudit.Kind      `json:"kind"`
+	Subkind       string            `json:"subkind"`
+	CallID        string            `json:"call_id"`
+	ParentID      string            `json:"parent_id"`
+	AgentID       string            `json:"agent_id"`
+	ModelSeen     bool              `json:"model_seen"`
+	Estimated     bool              `json:"estimated,omitempty"`
+	Title         string            `json:"title"`
+	InBytes       int               `json:"in_bytes"`
+	OutBytes      int               `json:"out_bytes"`
+	Attached      []string          `json:"attached"`
+	SignatureOnly bool              `json:"signature_only,omitempty"`
+	Incomplete    bool              `json:"incomplete,omitempty"`
+	ThinkingEmpty bool              `json:"thinking_empty,omitempty"`
+	Hook          *auditHookSummary `json:"hook,omitempty"`
 	// The tool_call fields: present (null when unknown) on a tool_call
 	// summary only, absent on every other kind.
 	*auditCallFields
+}
+
+// Only positive evidence of a quiet completion sets SilentSuccess. A missing
+// exit code is distinct from a reported zero, including on historical pages.
+type auditHookSummary struct {
+	Phase         string `json:"phase,omitempty"`
+	Status        string `json:"status,omitempty"`
+	Outcome       string `json:"outcome,omitempty"`
+	ExitCode      *int   `json:"exit_code,omitempty"`
+	Message       string `json:"message,omitempty"`
+	SilentSuccess bool   `json:"silent_success,omitempty"`
 }
 
 // auditCallFields are a tool_call summary's additive fields: the call's
