@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ca1de3fb56eee8b2
 sage-review-completeness-reviewed: ca1de3fb56eee8b2
+completed: 2026-12-16
 ---
 
 # Enforce Child-Wait and Superseding-Verdict Contract in `ticket-reviewer-design` and `ticket-handler`
