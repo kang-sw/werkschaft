@@ -447,8 +447,9 @@ func orderIndex(order []string) map[string]int {
 // the Windows command line caps near 32 KB) in one git process, parses the
 // records, and commits every chunk commits in its own write transaction, so
 // progress survives cancellation. fp is the shallow fingerprint the caller
-// synced; a chunk aborts with errShallowChanged if another handle changed it.
-func (s *store) fetchAndInsert(ctx context.Context, runner wsgit.StdinStreamRunner, root, fp string, oids []string, chunk int) error {
+// synced. A chunk aborts with errShallowChanged if another handle changed it
+// or ErrRepoTooLarge if terminal cleanup won admission while Git ran.
+func (m *Manager) fetchAndInsert(ctx context.Context, h *handle, runner wsgit.StdinStreamRunner, root, fp string, oids []string, chunk int) error {
 	if len(oids) == 0 {
 		return nil
 	}
@@ -463,13 +464,21 @@ func (s *store) fetchAndInsert(ctx context.Context, runner wsgit.StdinStreamRunn
 	}
 	args := append([]string{"log", "--no-walk=sorted", "--stdin"}, wsrationale.CommitLogArgs()...)
 	batch := make([]wsrationale.Commit, 0, min(chunk, len(oids)))
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		return m.withWriteGate(ctx, h, func() error {
+			return h.st.insert(ctx, fp, batch)
+		})
+	}
 	err := runner.StreamGitStdin(ctx, root, strings.NewReader(input.String()), func(rd io.Reader) error {
 		return wsrationale.ParseCommitLog(rd, func(c wsrationale.Commit) error {
 			batch = append(batch, c)
 			if len(batch) < chunk {
 				return nil
 			}
-			err := s.insert(ctx, fp, batch)
+			err := flush()
 			batch = batch[:0]
 			return err
 		})
@@ -477,7 +486,7 @@ func (s *store) fetchAndInsert(ctx context.Context, runner wsgit.StdinStreamRunn
 	if err != nil {
 		return err
 	}
-	return s.insert(ctx, fp, batch)
+	return flush()
 }
 
 // insert writes one chunk. Rows are immutable per OID (given the shallow

@@ -134,6 +134,9 @@ type Manager struct {
 	// oversizedMemos records clones that exceeded MaxDBBytes after
 	// reclamation and rebuild, bounded by maxNegativeEntries (FIFO).
 	oversizedMemos fifoMap[string, struct{}]
+	// checkedRefusals suppresses only repeated lazy checks after a decoded
+	// payload refusal. A query always retries the actual load.
+	checkedRefusals fifoMap[refusalKey, struct{}]
 	// resetDirs records clones already reset once during this Manager's
 	// lifetime so the MaxDBBytes valve does not ping-pong across worktrees.
 	resetDirs fifoMap[string, struct{}]
@@ -183,6 +186,7 @@ func NewManager(opts Options) *Manager {
 		handles:         map[string]*handle{},
 		failed:          map[string]openFailure{},
 		oversizedMemos:  newFIFOMap[string, struct{}](maxNegativeEntries),
+		checkedRefusals: newFIFOMap[refusalKey, struct{}](maxNegativeEntries),
 		resetDirs:       newFIFOMap[string, struct{}](maxNegativeEntries),
 		protectedCounts: newFIFOMap[protectedKey, int](maxNegativeEntries),
 	}

@@ -29,6 +29,27 @@ type handle struct {
 	lastUse uint64
 	timer   *time.Timer
 	gen     uint64
+	// writeGate coordinates insert batches with reset and memo publication.
+	// The pool cannot replace this handle while either caller has it pinned.
+	writeGate chan struct{}
+}
+
+// withWriteGate admits one batch or reset for the clone. Never hold the
+// gate across Git or Manager.mu across a wait or database operation.
+func (m *Manager) withWriteGate(ctx context.Context, h *handle, write func() error) error {
+	select {
+	case h.writeGate <- struct{}{}:
+		defer func() { <-h.writeGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if m.oversized(h.dir) {
+		return ErrRepoTooLarge
+	}
+	return write()
 }
 
 // stopIdle disarms the idle timer; the caller holds Manager.mu.
@@ -81,7 +102,7 @@ func (m *Manager) acquire(ctx context.Context, dir string) (*handle, error) {
 		v.stopIdle()
 		victim = v.st
 	}
-	h := &handle{dir: dir, ready: make(chan struct{}), refs: 1}
+	h := &handle{dir: dir, ready: make(chan struct{}), refs: 1, writeGate: make(chan struct{}, 1)}
 	m.handles[dir] = h
 	// The hold also covers closing the evicted victim below.
 	m.holds.Add(1)
@@ -232,6 +253,22 @@ func (m *Manager) openHandles() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.handles)
+}
+
+// Since is the stable query scope. SinceUnix includes the current time of
+// day and is only used to select rows for each individual read.
+type refusalKey struct {
+	dir, head, since  string
+	maxHistoryCommits int
+	maxDBBytes        int64
+}
+
+func (m *Manager) refusalKey(dir, head, since string) refusalKey {
+	return refusalKey{
+		dir: dir, head: head, since: since,
+		maxHistoryCommits: m.opts.MaxHistoryCommits,
+		maxDBBytes:        m.opts.MaxDBBytes,
+	}
 }
 
 type protectedKey struct {

@@ -26,6 +26,7 @@ const ctxCheckStride = 256
 // headState is one synced view of a clone for a resolved HEAD.
 type headState struct {
 	store *store
+	dir   string
 	head  string
 	fp    string
 	// order is `git rev-list <head>`: the result order (parity with git log).
@@ -62,9 +63,19 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	// The committer_ts predicate applies whenever Since is set, even when
 	// its boundary is at or before the epoch (SinceUnix <= 0).
 	out, ok, err := st.store.load(ctx, st, q.Since != "", q.SinceUnix)
-	// A budget refusal says nothing about tip completeness.
-	if errors.Is(err, errPageBound) || errors.Is(err, errLoadBound) {
-		m.onIncomplete(root, runner)
+	// A budget refusal says nothing about tip completeness. Real pressure
+	// and stale work remain eligible even for a previously checked scope.
+	pagePressure := errors.Is(err, errPageBound)
+	if pagePressure || errors.Is(err, errLoadBound) {
+		if err := ctx.Err(); err != nil {
+			return wsrationale.CommitSet{}, false, err
+		}
+		if st.stale || pagePressure {
+			m.onIncomplete(root, runner)
+		} else {
+			key := m.refusalKey(st.dir, st.head, q.Since)
+			m.startLazy(root, runner, &key)
+		}
 		return wsrationale.CommitSet{}, false, nil
 	}
 	if err != nil {
@@ -130,7 +141,7 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		release()
 		return headState{}, nil, err
 	}
-	st := headState{store: h.st, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes}
+	st := headState{store: h.st, dir: dir, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes}
 	if m.opts.MaxDBBytes > 0 {
 		live, _, err := h.st.pageBytes(ctx)
 		if err != nil {
@@ -165,7 +176,10 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		return st, release, nil
 	}
 	if len(missing) > 0 {
-		if err := h.st.fetchAndInsert(ctx, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
+		if err := m.fetchAndInsert(ctx, h, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
+			if errors.Is(err, ErrRepoTooLarge) {
+				return fail(nil) // terminal reset while Git was streaming
+			}
 			return fail(err)
 		}
 		if m.opts.MaxDBBytes > 0 {
