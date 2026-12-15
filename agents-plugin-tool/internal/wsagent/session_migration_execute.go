@@ -159,7 +159,13 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 	// Step 4: Create the idle destination lead, atomically holding its mail/turns
 	// and reserving it in r.migrating until this migration finishes.
+	var stage *CloneStage
+	if !isMove {
+		stage = new(CloneStage)
+		ctx = context.WithValue(ctx, cloneStageKey{}, stage)
+	}
 	dstSt, err := r.createMigratedLead(srcRec, targetRoot, migrationSeed{
+		stage:      stage,
 		checkpoint: checkpoint,
 		notice: MigrationNotice{
 			Mode:          string(req.Mode),
@@ -183,7 +189,10 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	}()
 
 	dstConv := r.resident(dstID)
-	if dstConv == nil {
+	if dstConv == nil || stage != nil && stage.owner != dstConv {
+		if stage != nil {
+			return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, errClosed, r.abortClone(stage))
+		}
 		// Runner started shutting down while publishing the destination.
 		rbErr := r.discardMigratedLead(dstID)
 		return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, errClosed, rbErr)
@@ -193,6 +202,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	dstRef := MigrationSessionRef{ReplyID: dstID, WSKey: dstRec.WSKey, Root: dstRec.Root}
 
 	rollbackDestination := func(cause error, extra ...error) error {
+		if stage != nil {
+			return r.joinRollbackErrors(sourceID, dstID, cause, r.abortClone(stage))
+		}
 		rbErrs := append([]error(nil), extra...)
 		if err := r.discardMigratedLead(dstID); err != nil {
 			rbErrs = append(rbErrs, fmt.Errorf("discard destination lead: %w", err))
@@ -219,7 +231,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
 			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
 		}
-		if err := r.commitCloneDestination(dstConv, dstRef); err != nil {
+		if err := r.commitCloneDestination(ctx, stage, turnSnap); err != nil {
 			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
 		}
 		committed = true
@@ -469,30 +481,6 @@ func (r *Runner) checkMigrationDestination(c *conv, dst MigrationSessionRef) err
 		return &wsdashboard.SessionMigrationRefusal{Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}}}
 	}
 	return nil
-}
-
-// Publish completion only after the write succeeds. In particular, a failed
-// write must leave the marker set for subsequent close or shutdown writes.
-func (r *Runner) commitCloneDestination(c *conv, dst MigrationSessionRef) error {
-	var err error
-	if !c.do(func() {
-		c.wmu.Lock()
-		defer c.wmu.Unlock()
-		if err = r.checkMigrationDestination(c, dst); err != nil {
-			return
-		}
-		next := c.record()
-		next.CloneIncomplete = false
-		if err = c.writeRecord(next); err != nil {
-			return
-		}
-		c.mu.Lock()
-		c.rec.CloneIncomplete = false
-		c.mu.Unlock()
-	}) {
-		return errClosed
-	}
-	return err
 }
 
 // moveLeaseRefusal re-queries pooled worktree leases held by the Move source

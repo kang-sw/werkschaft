@@ -2,7 +2,10 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -104,6 +107,10 @@ func (f *fakeMigrationStores) CopyWhiteboard(ctx context.Context, src, dst Migra
 	f.mu.Lock()
 	if f.boards != nil {
 		if b, ok := f.boards[src.ReplyID]; ok {
+			if stage := CloneStageFromContext(ctx); stage != nil {
+				f.mu.Unlock()
+				return stage.Write("board", func(w io.Writer) error { return json.NewEncoder(w).Encode(b) })
+			}
 			f.boards[dst.ReplyID] = b
 		}
 	}
@@ -131,6 +138,10 @@ func (f *fakeMigrationStores) CopyAttachments(ctx context.Context, srcReplyID, d
 	f.mu.Lock()
 	if f.attachments != nil {
 		if a, ok := f.attachments[srcReplyID]; ok {
+			if stage := CloneStageFromContext(ctx); stage != nil {
+				f.mu.Unlock()
+				return stage.Write("attachments", func(w io.Writer) error { return json.NewEncoder(w).Encode(a) })
+			}
 			f.attachments[dstReplyID] = slices.Clone(a)
 		}
 	}
@@ -158,11 +169,44 @@ func (f *fakeMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey str
 	f.mu.Lock()
 	if f.agendas != nil {
 		if ag, ok := f.agendas[srcKey]; ok {
+			if stage := CloneStageFromContext(ctx); stage != nil {
+				f.mu.Unlock()
+				return stage.Write("agenda", func(w io.Writer) error { return json.NewEncoder(w).Encode(ag) })
+			}
 			f.agendas[dstKey] = ag
 		}
 	}
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeMigrationStores) PublishCloneStores(ctx context.Context, dst MigrationSessionRef) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return CloneStageFromContext(ctx).Install(dst, func(name, path string) error {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if name == "attachments" {
+			var files []string
+			if err := json.Unmarshal(raw, &files); err != nil {
+				return err
+			}
+			f.attachments[dst.ReplyID] = files
+			return nil
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if name == "agenda" {
+			f.agendas[dst.WSKey] = value
+		} else {
+			f.boards[dst.ReplyID] = value
+		}
+		return nil
+	})
 }
 
 func (f *fakeMigrationStores) CheckMoveMail(ctx context.Context, src string, claimed int) error {

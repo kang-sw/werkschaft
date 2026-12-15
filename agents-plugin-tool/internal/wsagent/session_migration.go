@@ -49,6 +49,9 @@ type SessionMigrationStores interface {
 	// CopyAgenda copies sessions/<srcKey>/agenda.json to dstKey; a missing
 	// source agenda is a no-op. Other per-key state stays fresh.
 	CopyAgenda(ctx context.Context, srcKey, dstKey string) error
+	// During Clone, the three copy methods write exclusively to
+	// CloneStageFromContext(ctx). Install them only at publication.
+	PublishCloneStores(ctx context.Context, dst MigrationSessionRef) error
 	// TransferMail atomically inserts claimed Record.Mail once per opID,
 	// followed by each sweep's reply and owned named queues in order, ahead
 	// of destination mail. Use the same opID on restart. A blank opID is

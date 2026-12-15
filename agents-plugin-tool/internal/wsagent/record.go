@@ -351,9 +351,11 @@ type Record struct {
 	// Additive top-level members: an older writer keeps them as unknown (T0).
 	RetiredNonRecoverable bool   `json:"retired_non_recoverable,omitempty"`
 	RedirectTo            string `json:"redirect_to,omitempty"`
-	// CloneIncomplete is set until every external store has been copied.
-	// Older writers preserve the optional top-level marker as unknown (T0).
+	// CloneIncomplete identifies a historical destination an older runner
+	// may have used. Preserve its stores and exclude it from admission.
 	CloneIncomplete bool `json:"clone_incomplete,omitempty"`
+	// New clones use a memory-only fence until their first record write.
+	cloneStaged bool
 	// MigrationNotice is the one-time clone/move identity notice a migrated
 	// destination lead renders in its next <ws-ambient> block; it is cleared
 	// once a turn carrying it is accepted (compactionAmbientSettled(true)),
@@ -520,6 +522,9 @@ func ValidateLegacyRecord(_, replyID string, raw []byte) error {
 }
 
 func writeRecord(sessionDir string, rec Record) error {
+	if rec.cloneStaged {
+		return nil
+	}
 	if rec.SchemaVersion == 0 {
 		rec.SchemaVersion = recordSchemaVersion
 	}

@@ -18,6 +18,7 @@ const migrationCompactionOrigin = "migration"
 // migrationSeed carries destination-lead initialization state into Runner.create
 // without widening the public CreateLead contract. Set only by createMigratedLead.
 type migrationSeed struct {
+	stage               *CloneStage
 	checkpoint          string
 	notice              MigrationNotice
 	label               string

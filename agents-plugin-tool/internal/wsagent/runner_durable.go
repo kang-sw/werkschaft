@@ -63,12 +63,27 @@ func (r *Runner) openDurableAgentRecords() map[string]Record {
 			fmt.Fprintf(r.opts.Log, "agent %s: invalid durable record\n", row.ReplyID)
 			continue
 		}
+		if r.metaSnap != nil {
+			if row, ok := r.metaSnap.Records[rec.ReplyID]; ok {
+				var marker struct {
+					Incomplete bool `json:"clone_incomplete"`
+				}
+				if json.Unmarshal(row.JSON, &marker) == nil && marker.Incomplete {
+					r.deferMigrationRecovery(rec.ReplyID)
+				}
+			}
+		}
 		records[rec.ReplyID] = rec
 	}
 	return records
 }
 
 func (r *Runner) persistAgentRecord(dir string, rec Record) error {
+	// Creation, slot reconciliation, shutdown, and both close paths
+	// converge here. Only explicit publication may lift this fence.
+	if rec.cloneStaged {
+		return nil
+	}
 	defer r.forgetColdApprovalParent(rec.ReplyID)
 	if !r.durableProcess(rec.Backend) {
 		if r.meta != nil {
@@ -108,8 +123,8 @@ func durableHistoryProjection(rec Record) Record {
 		SessionID: rec.SessionID, Model: rec.Model, Effort: rec.Effort,
 		CreatedAt: rec.CreatedAt, CreatedUnixNano: rec.CreatedUnixNano, ClosedAt: rec.ClosedAt, NativeDiscardedAt: rec.NativeDiscardedAt,
 		WSKey: rec.WSKey, Lead: rec.Lead, Listed: rec.Listed,
-		CloneIncomplete: rec.CloneIncomplete,
-		CompanionRole:   rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
+		CloneIncomplete: rec.CloneIncomplete, cloneStaged: rec.cloneStaged,
+		CompanionRole: rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
 		Parent: rec.Parent, Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), SpawnerBackend: rec.SpawnerBackend,
 		LastTurn: rec.LastTurn, LastReportedTurn: rec.LastReportedTurn, ActiveMs: rec.ActiveMs,
 	}
@@ -124,14 +139,24 @@ func durableHistoryProjection(rec Record) Record {
 }
 
 func (r *Runner) restoreDurableProjection(dir string, rec Record) {
+	if rec.CloneIncomplete || rec.cloneStaged {
+		return
+	}
 	projection := durableHistoryProjection(rec)
 	if old, err := readRecord(dir); err == nil {
+		if old.CloneIncomplete {
+			r.deferMigrationRecovery(rec.ReplyID)
+			return
+		}
 		r.durableProjections.Store(rec.ReplyID, projectionDigest(old))
 	}
 	r.publishDurableProjection(dir, projection)
 }
 
 func (r *Runner) publishDurableProjection(dir string, projection Record) {
+	if projection.cloneStaged || projection.CloneIncomplete {
+		return
+	}
 	digest := projectionDigest(projection)
 	if prior, ok := r.durableProjections.Load(projection.ReplyID); ok && prior == digest {
 		return
@@ -159,6 +184,9 @@ func projectionDigest(rec Record) [sha256.Size]byte {
 // only after it commits. Without a bound metadata store there is no
 // transaction spanning both tables, so the move is refused.
 func (r *Runner) transferAgentRecord(dir string, rec Record) error {
+	if rec.cloneStaged {
+		return conflict("clone publication is pending")
+	}
 	defer r.forgetColdApprovalParent(rec.ReplyID)
 	if r.meta == nil {
 		return ErrHarnessUnsupported
@@ -233,7 +261,7 @@ func (c *conv) commitDurableRecordIf(done func() bool, stage func(*Record), afte
 	}
 	next := c.rec
 	stage(&next)
-	if inject := c.r.opts.beforeDurableWrite; inject != nil {
+	if inject := c.r.opts.beforeDurableWrite; inject != nil && !next.cloneStaged {
 		if err := inject(next); err != nil {
 			return false, err
 		}

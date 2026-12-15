@@ -385,6 +385,11 @@ func (s *SessionMigrationStores) CopyWhiteboard(ctx context.Context, src, dst ws
 		return err
 	}
 
+	if stage := wsagent.CloneStageFromContext(ctx); stage != nil {
+		return stage.Write("board", func(w io.Writer) error {
+			return rewriteWhiteboardArchive(w, archiveBytes, srcReplyID, dstReplyID, whiteboardMigrationArchiveMaxBytes)
+		})
+	}
 	tmpDir, err := os.MkdirTemp("", "ws-board-migrate-*")
 	if err != nil {
 		return fmt.Errorf("copy whiteboard: create temp dir: %w", err)
@@ -915,6 +920,17 @@ func (s *SessionMigrationStores) CopyAttachments(ctx context.Context, srcReplyID
 			continue
 		}
 
+		if stage := wsagent.CloneStageFromContext(ctx); stage != nil {
+			err := stage.Write("attachment/"+name, func(w io.Writer) error {
+				_, err := io.Copy(w, srcFile)
+				return err
+			})
+			_ = srcFile.Close()
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if !dstCreated {
 			if err := os.MkdirAll(dstDir, 0o755); err != nil {
 				_ = srcFile.Close()
@@ -992,6 +1008,9 @@ func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey 
 		return nil
 	}
 
+	if stage := wsagent.CloneStageFromContext(ctx); stage != nil {
+		return stage.Write("agenda", func(w io.Writer) error { return json.NewEncoder(w).Encode(srcAgenda) })
+	}
 	cloned := make(map[string]json.RawMessage, len(srcAgenda))
 	for k, v := range srcAgenda {
 		cloned[k] = append(json.RawMessage(nil), v...)
