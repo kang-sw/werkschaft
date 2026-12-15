@@ -8,6 +8,14 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
+// cacheGCLoop defaults to six hours: 12h skips one standard pass after a
+// fruitless cycle; 24h avoids maintenance every pass while bounding idle debt.
+const (
+	sessionGCNoProgressRetry    = 12 * time.Hour
+	sessionGCMaintenanceAge     = 24 * time.Hour
+	sessionGCMaintenanceDeletes = 64
+)
+
 type sessionGCRow struct {
 	key, reply, parent, policy, scope, root string
 	activity                                int64
@@ -25,7 +33,7 @@ func (db *sessionDB) pruneSessionRows(ctx context.Context, records *SessionRecor
 		if ctx.Err() != nil {
 			return
 		}
-		if db.gcMaintenanceAt.IsZero() || now.Sub(db.gcMaintenanceAt) >= time.Hour || db.gcDeleted >= 64 {
+		if db.gcMaintenanceAt.IsZero() || now.Sub(db.gcMaintenanceAt) >= sessionGCMaintenanceAge || db.gcDeleted >= sessionGCMaintenanceDeletes {
 			db.mu.Lock()
 			_, err := db.db.ExecContext(ctx, "PRAGMA incremental_vacuum(128)")
 			if err == nil {
@@ -52,13 +60,12 @@ func (db *sessionDB) pruneSessionRows(ctx context.Context, records *SessionRecor
 		if len(rows) == 0 {
 			db.gcActivity, db.gcKey = 0, ""
 			if !db.gcProgress {
-				db.gcRetryAt = now.Add(time.Minute)
+				db.gcRetryAt = now.Add(sessionGCNoProgressRetry)
 			}
 			db.gcProgress = false
 			break
 		}
 		last := rows[len(rows)-1]
-		db.gcActivity, db.gcKey = last.activity, last.key
 		candidates := make([]wsdashboard.SessionGCCandidate, 0, len(rows))
 		valid := make([]sessionGCRow, 0, len(rows))
 		for _, row := range rows {
@@ -75,12 +82,16 @@ func (db *sessionDB) pruneSessionRows(ctx context.Context, records *SessionRecor
 			return deleted, ctx.Err()
 		}
 		if len(candidates) == 0 {
+			db.gcActivity, db.gcKey = last.activity, last.key
 			continue
 		}
 		// No SQL rows, transaction, session key lock, or db.mu survives this call.
 		approved, err := check(ctx, candidates)
 		if err != nil {
 			return deleted, err
+		}
+		if ctx.Err() != nil {
+			return deleted, ctx.Err()
 		}
 		for _, row := range valid {
 			if !approved[row.reply] {
@@ -106,6 +117,8 @@ func (db *sessionDB) pruneSessionRows(ctx context.Context, records *SessionRecor
 				guard.touchMu.Unlock()
 			}
 		}
+		// Advance only after examining the whole page; failures retry it immediately.
+		db.gcActivity, db.gcKey = last.activity, last.key
 	}
 	return deleted, nil
 }

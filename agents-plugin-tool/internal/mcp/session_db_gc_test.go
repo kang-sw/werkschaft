@@ -85,15 +85,19 @@ func TestSessionGCCursorBackoffResume(t *testing.T) {
 	}
 	run(now)
 	run(now)
-	if !db.gcRetryAt.Equal(now.Add(time.Minute)) {
+	if !db.gcRetryAt.Equal(now.Add(12 * time.Hour)) {
 		t.Fatalf("zero-progress backoff: %v", db.gcRetryAt)
 	}
 	before := seen
-	run(now.Add(time.Minute - time.Nanosecond))
+	run(now.Add(6 * time.Hour))
+	if seen != before {
+		t.Fatal("standard six-hour pass did not skip discovery")
+	}
+	run(now.Add(12*time.Hour - time.Nanosecond))
 	if seen != before {
 		t.Fatal("source called during backoff")
 	}
-	run(now.Add(time.Minute))
+	run(now.Add(12 * time.Hour))
 	if seen != before+512 {
 		t.Fatalf("retry boundary did not resume: %d -> %d", before, seen)
 	}
@@ -335,39 +339,56 @@ func TestSessionGCReclaimsFreelistAndTruncatesWAL(t *testing.T) {
 }
 
 func TestSessionGCSourceFailureRecovery(t *testing.T) {
-	db, now := sessionGCFixture(t)
-	sessionGCSeed(t, db, "leaf", "", "", now.Add(-2*time.Hour))
-	failure := errors.New("source unavailable")
-	_, err := db.pruneSessionRows(context.Background(), nil, now, time.Hour, func(context.Context, []wsdashboard.SessionGCCandidate) (map[string]bool, error) { return nil, failure })
-	if !errors.Is(err, failure) || db.gcKey != "leaf" {
-		t.Fatalf("failure cursor=%s err=%v", db.gcKey, err)
-	}
-	// A failed pass retains its cursor; exhausting it resets the cycle and backs off.
-	deleted, err := db.pruneSessionRows(context.Background(), nil, now, time.Hour, sessionGCApprove)
-	if err != nil || len(deleted) != 0 || db.gcKey != "" || !db.gcRetryAt.Equal(now.Add(time.Minute)) {
-		t.Fatalf("reset: deleted=%v cursor=%s retry=%v err=%v", deleted, db.gcKey, db.gcRetryAt, err)
-	}
-	deleted, err = db.pruneSessionRows(context.Background(), nil, now.Add(time.Minute), time.Hour, sessionGCApprove)
-	if err != nil || len(deleted) != 1 || sessionGCCount(t, db, "leaf") != 0 {
-		t.Fatalf("recovery: deleted=%v err=%v", deleted, err)
+	for _, mode := range []string{"failure", "cancellation"} {
+		t.Run(mode, func(t *testing.T) {
+			db, now := sessionGCFixture(t)
+			sessionGCSeed(t, db, "leaf", "", "", now.Add(-2*time.Hour))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			failure := errors.New("source unavailable")
+			_, err := db.pruneSessionRows(ctx, nil, now, time.Hour, func(context.Context, []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
+				if mode == "cancellation" {
+					cancel()
+					return nil, nil
+				}
+				return nil, failure
+			})
+			want := failure
+			if mode == "cancellation" {
+				want = context.Canceled
+			}
+			if !errors.Is(err, want) || db.gcKey != "" || db.gcActivity != 0 || !db.gcRetryAt.IsZero() {
+				t.Fatalf("unexamined page advanced: cursor=%s retry=%v err=%v", db.gcKey, db.gcRetryAt, err)
+			}
+			deleted, err := db.pruneSessionRows(context.Background(), nil, now, time.Hour, sessionGCApprove)
+			if err != nil || len(deleted) != 1 || sessionGCCount(t, db, "leaf") != 0 {
+				t.Fatalf("immediate recovery: deleted=%v err=%v", deleted, err)
+			}
+		})
 	}
 }
 
 func TestSessionGCMaintenanceTriggers(t *testing.T) {
-	for _, mode := range []string{"below", "age", "count"} {
+	for _, mode := range []string{"first", "below", "six-hours", "age", "count"} {
 		t.Run(mode, func(t *testing.T) {
 			db, now := sessionGCFixture(t)
-			db.gcMaintenanceAt = now.Add(-time.Hour + time.Nanosecond)
+			db.gcMaintenanceAt = now.Add(-24*time.Hour + time.Nanosecond)
 			db.gcDeleted = 63
+			if mode == "first" {
+				db.gcMaintenanceAt = time.Time{}
+			}
+			if mode == "six-hours" {
+				db.gcMaintenanceAt = now.Add(-6 * time.Hour)
+			}
 			if mode == "age" {
-				db.gcMaintenanceAt = now.Add(-time.Hour)
+				db.gcMaintenanceAt = now.Add(-24 * time.Hour)
 			}
 			if mode == "count" {
 				db.gcDeleted = 64
 			}
 			before := db.gcMaintenanceAt
 			// Maintenance also runs while the discovery cursor is backed off.
-			db.gcRetryAt = now.Add(time.Minute)
+			db.gcRetryAt = now.Add(12 * time.Hour)
 			deleted, err := db.pruneSessionRows(context.Background(), nil, now, time.Hour, func(context.Context, []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
 				t.Fatal("source called during backoff")
 				return nil, nil
@@ -375,7 +396,7 @@ func TestSessionGCMaintenanceTriggers(t *testing.T) {
 			if err != nil || len(deleted) != 0 {
 				t.Fatalf("deleted=%v err=%v", deleted, err)
 			}
-			if mode == "below" {
+			if mode == "below" || mode == "six-hours" {
 				if db.gcDeleted != 63 || !db.gcMaintenanceAt.Equal(before) {
 					t.Fatal("maintenance ran below thresholds")
 				}
