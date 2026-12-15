@@ -36,9 +36,7 @@ func (d *fakeDomain) Close() error                { return nil }
 
 func testContext(t *testing.T) context.Context {
 	t.Helper()
-	deadline := wstestutil.Deadline(t, 30*time.Second)
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	t.Cleanup(cancel)
+	ctx, _ := wstestutil.WaitContext(t)
 	return ctx
 }
 func testLock(t *testing.T, dir string, options Options) *Lock {
@@ -219,7 +217,7 @@ func (s *supervisor) line(t *testing.T) string {
 	}
 	ch := make(chan result, 1)
 	go func() { line, err := s.output.ReadString('\n'); ch <- result{strings.TrimSpace(line), err} }()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 30*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case r := <-ch:
