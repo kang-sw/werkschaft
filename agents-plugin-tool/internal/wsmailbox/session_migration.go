@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -90,6 +91,21 @@ func (s Store) TransferMigrationMail(opID, src, dst string, claimed []Envelope) 
 		return nil
 	})
 	return moved && err == nil, err
+}
+
+// MigrationReceiptIDs copies only the private keys. The caller checks
+// durable metadata after read releases the mailbox mutex.
+func (s Store) MigrationReceiptIDs() ([]string, error) {
+	var ids []string
+	err := s.read(func(in *instance) error {
+		for key := range in.st.Reply.Queues {
+			if opID, ok := strings.CutPrefix(key, migrationReceiptPrefix); ok {
+				ids = append(ids, opID)
+			}
+		}
+		return nil
+	})
+	return ids, err
 }
 
 // ClearMigrationReceipt is idempotent. The caller first durably clears

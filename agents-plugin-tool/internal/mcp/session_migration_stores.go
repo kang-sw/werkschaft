@@ -982,6 +982,18 @@ func (s *SessionMigrationStores) TransferMail(ctx context.Context, opID, srcRepl
 	return s.mailbox.TransferMail(opID, srcReplyID, dstReplyID, claimed)
 }
 
+// MailReceiptIDs lets startup find completed transfers whose final
+// receipt deletion was interrupted.
+func (s *SessionMigrationStores) MailReceiptIDs(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.mailbox == nil || s.mailbox.server == nil {
+		return nil, fmt.Errorf("list mail receipts: mailbox is not configured")
+	}
+	return s.mailbox.server.mailboxPaths().Store().MigrationReceiptIDs()
+}
+
 // ClearMailReceipt releases the replay guard once recovery is complete.
 func (s *SessionMigrationStores) ClearMailReceipt(ctx context.Context, opID string) error {
 	if err := ctx.Err(); err != nil {

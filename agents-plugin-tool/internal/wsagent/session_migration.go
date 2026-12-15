@@ -52,6 +52,9 @@ type SessionMigrationStores interface {
 	// of destination mail. Use the same opID on restart. A blank opID is
 	// a rollback prepend without a receipt. Empty sweeps are no-ops.
 	TransferMail(ctx context.Context, opID, srcReplyID, dstReplyID string, claimed []string) error
+	// MailReceiptIDs lists only private migration operation IDs for
+	// startup cleanup after an interrupted receipt deletion.
+	MailReceiptIDs(ctx context.Context) ([]string, error)
 	// ClearMailReceipt forgets a transfer only after both Record.Mail and
 	// its retry obligation have been durably cleared.
 	ClearMailReceipt(ctx context.Context, opID string) error

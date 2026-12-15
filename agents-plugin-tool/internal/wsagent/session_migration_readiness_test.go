@@ -47,6 +47,7 @@ type fakeMigrationStores struct {
 	onCopyAgenda       func(srcKey, dstKey string) error
 	onCopyWhiteboard   func(src, dst MigrationSessionRef) error
 	onCopyAttachments  func(srcReplyID, dstReplyID string) error
+	onClearMailReceipt func(string) error
 	onTransferMail     func(srcReplyID, dstReplyID string, claimed []string) error
 	onDiscardDest      func(dst MigrationSessionRef) error
 }
@@ -211,9 +212,27 @@ func (f *fakeMigrationStores) TransferMail(ctx context.Context, opID, srcReplyID
 	return nil
 }
 
+func (f *fakeMigrationStores) MailReceiptIDs(ctx context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ids []string
+	for id := range f.mailReceipts {
+		ids = append(ids, id)
+	}
+	return ids, ctx.Err()
+}
+
 func (f *fakeMigrationStores) ClearMailReceipt(ctx context.Context, opID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	f.mu.Lock()
+	hook := f.onClearMailReceipt
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(opID); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

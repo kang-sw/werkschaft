@@ -145,6 +145,9 @@ func TestSessionMigrationReceiptReplayFIFO(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339Nano, fields["transferred_at"]); err != nil {
 		t.Fatal(err)
 	}
+	if ids, err := stores.MailReceiptIDs(ctx); err != nil || !slices.Equal(ids, []string{opID}) {
+		t.Fatalf("private receipt IDs = %v, err %v", ids, err)
+	}
 	if err := stores.ClearMailReceipt(ctx, opID); err != nil {
 		t.Fatal(err)
 	}
