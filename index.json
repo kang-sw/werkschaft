@@ -505,45 +505,6 @@
     "261215-bug-remove-quota-slot-auto-failover-and-windows-preflight": {
       "registered_at": "2026-12-15T01:57:03Z"
     },
-    "261215-bug-sweep12-chart-datasets-style-lint-and-lock-budget": {
-      "registered_at": "2026-12-15T02:16:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T02:32:57Z",
-        "impl": {
-          "branch": "impl/develop/curly-dish-await"
-        }
-      }
-    },
-    "261215-bug-sweep12-chart-expression-tickcount-and-test-hardening": {
-      "registered_at": "2026-12-14T20:30:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T23:13:02Z",
-        "impl": {
-          "branch": "impl/develop/thud-bless-limes"
-        }
-      }
-    },
-    "261215-bug-sweep12-chart-inline-row-split-null-and-ms-bound": {
-      "registered_at": "2026-12-15T03:34:55Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T03:54:23Z",
-        "impl": {
-          "branch": "impl/develop/curly-dish-await"
-        }
-      }
-    },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
       "registered_at": "2026-12-14T20:51:35Z",
       "lease": {
