@@ -10,6 +10,27 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
+// SessionKeyAbsent reports only confirmed absence from the daemon's fully
+// imported store. Unavailable or uncertain stores preserve catalog evidence.
+func (r *SessionRecordCaches) SessionKeyAbsent(ctx context.Context, replyID string) bool {
+	if r == nil || ctx == nil || ctx.Err() != nil || !wsmailbox.IsValidReplyID(replyID) {
+		return false
+	}
+	r.mu.Lock()
+	db := r.sessionDB
+	if r.sessionClosed || r.bindCh != nil || !r.sessionBound || db == nil || db.db == nil || !db.complete.Load() {
+		r.mu.Unlock()
+		return false
+	}
+	r.activeDBOps.Add(1)
+	r.mu.Unlock()
+	defer r.activeDBOps.Done()
+
+	var present bool
+	err := db.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE reply_id = ?)", replyID).Scan(&present)
+	return err == nil && ctx.Err() == nil && !present
+}
+
 // PruneSessions runs on the serialized daemon maintenance loop. Pin the bound
 // handle through every cascade so shutdown cannot close it between checks.
 func (r *SessionRecordCaches) PruneSessions(ctx context.Context, now time.Time, retention time.Duration, check wsdashboard.SessionGCCheck, stores *wsdostate.DoStateStores) error {

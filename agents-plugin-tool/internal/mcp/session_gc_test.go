@@ -192,3 +192,84 @@ func TestSessionGCBoundCustomRetention(t *testing.T) {
 		t.Fatal("custom retention ignored")
 	}
 }
+
+func TestSessionGCSessionKeyAbsent(t *testing.T) {
+	root, records, _, _, now := boundSessionFixture(t)
+	ctx := context.Background()
+	db := records.sessionDB
+	key := "absence-probe"
+	id := wsmailbox.ReplyID(key)
+	if !records.SessionKeyAbsent(ctx, id) {
+		t.Fatal("complete bound store did not confirm absence")
+	}
+	sessionGCSeed(t, db, key, "", "", *now)
+	if records.SessionKeyAbsent(ctx, id) {
+		t.Fatal("present row reported absent")
+	}
+	// Membership uses reply_id, rather than interpreting the ID as a key.
+	sessionGCExec(t, db, "UPDATE sessions SET reply_id = ? WHERE key = ?", "alias", key)
+	if records.SessionKeyAbsent(ctx, "alias") || !records.SessionKeyAbsent(ctx, id) {
+		t.Fatal("reply ID index membership ignored")
+	}
+	sessionGCExec(t, db, "DELETE FROM sessions WHERE key = ?", key)
+	if !records.SessionKeyAbsent(ctx, "alias") {
+		t.Fatal("deleted row still reported present")
+	}
+	if err := records.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if records.SessionKeyAbsent(ctx, id) {
+		t.Fatal("closed registry confirmed absence")
+	}
+	reopened := NewSessionRecordCaches()
+	t.Cleanup(func() { _ = reopened.Close() })
+	if err := reopened.BindSessions(root); err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.SessionKeyAbsent(ctx, "alias") {
+		t.Fatal("reopened store did not confirm durable absence")
+	}
+}
+
+func TestSessionGCSessionKeyAbsentFailClosed(t *testing.T) {
+	for _, mode := range []string{"nil", "unbound", "nil-context", "cancelled", "invalid", "incomplete", "binding", "missing-db", "database-error", "closed-db"} {
+		t.Run(mode, func(t *testing.T) {
+			_, records, _, _, _ := boundSessionFixture(t)
+			ctx := context.Background()
+			id := "absent"
+			switch mode {
+			case "nil":
+				records = nil
+			case "unbound":
+				records = NewSessionRecordCaches()
+			case "nil-context":
+				ctx = nil
+			case "cancelled":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			case "invalid":
+				id = "id:absent"
+			case "incomplete":
+				records.sessionDB.complete.Store(false)
+				defer records.sessionDB.complete.Store(true)
+			case "binding":
+				records.bindCh = make(chan struct{})
+				defer func() { records.bindCh = nil }()
+			case "missing-db":
+				db := records.sessionDB
+				records.sessionDB = nil
+				defer func() { records.sessionDB = db }()
+			case "database-error":
+				sessionGCExec(t, records.sessionDB, "ALTER TABLE sessions RENAME TO unavailable_sessions")
+			case "closed-db":
+				if err := records.sessionDB.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if records.SessionKeyAbsent(ctx, id) {
+				t.Fatal("uncertain store confirmed absence")
+			}
+		})
+	}
+}
