@@ -54,6 +54,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-scenery-manager.js",
 	"dashboard-frontend-dump-zip.js",
 	"dashboard-frontend-dump-collect.js",
+	"dashboard-frontend-dump-core.js",
 	"dashboard-frontend-dump.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
@@ -474,21 +475,22 @@ type dashboardAssets struct {
 	// tmpl is the default language's template set; tmpls holds one per
 	// language, each parsed with the translation funcs bound to it, since a
 	// parsed set's FuncMap is fixed (templateFor picks).
-	tmpl              *template.Template
-	tmpls             map[string]*template.Template
-	data              pageAssetsData
-	files             map[string]dashboardFile
-	wbFormParts       []scriptPart
-	wbViewerParts     []scriptPart
-	trackerParts      []scriptPart
-	mentionParts      []scriptPart
-	usageParts        []scriptPart
-	overviewParts     []scriptPart
-	cardsParts        []scriptPart
-	filesParts        []scriptPart
-	webParts          []scriptPart
-	tierRoutingCSS    string
-	tierRoutingScript string
+	tmpl               *template.Template
+	tmpls              map[string]*template.Template
+	data               pageAssetsData
+	files              map[string]dashboardFile
+	wbFormParts        []scriptPart
+	wbViewerParts      []scriptPart
+	trackerParts       []scriptPart
+	mentionParts       []scriptPart
+	usageParts         []scriptPart
+	overviewParts      []scriptPart
+	cardsParts         []scriptPart
+	filesParts         []scriptPart
+	webParts           []scriptPart
+	tierRoutingCSS     string
+	recoveryDumpScript string
+	tierRoutingScript  string
 }
 
 type dashboardFile struct {
@@ -525,6 +527,7 @@ type pageAssetsData struct {
 	// CaptureScript is the early console/error ring (dashboard-frontend-capture.js), inlined
 	// first in shell and index heads; FrameCaptureFile is its immutable copy for session frames.
 	CaptureScript           template.JS
+	RecoveryDumpFile        string
 	FrameCaptureFile        string
 	FrameI18nFiles          map[string]string
 	SettingsCSS             template.CSS
@@ -930,17 +933,28 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
-		generation:        snap.Gen,
-		wbFormParts:       wbFormParts,
-		wbViewerParts:     wbViewerParts,
-		trackerParts:      trackerParts,
-		mentionParts:      mentionParts,
-		usageParts:        usageParts,
-		overviewParts:     overviewParts,
-		cardsParts:        cardsParts,
-		filesParts:        filesParts,
-		webParts:          webParts,
-		tierRoutingCSS:    get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
+		generation:     snap.Gen,
+		wbFormParts:    wbFormParts,
+		wbViewerParts:  wbViewerParts,
+		trackerParts:   trackerParts,
+		mentionParts:   mentionParts,
+		usageParts:     usageParts,
+		overviewParts:  overviewParts,
+		cardsParts:     cardsParts,
+		filesParts:     filesParts,
+		webParts:       webParts,
+		tierRoutingCSS: get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
+		recoveryDumpScript: "(function () {\n" + dashboardJoinedScript(get, nil, []string{"dashboard-frontend-dump-zip.js", "dashboard-frontend-dump-collect.js", "dashboard-frontend-dump-core.js"}, "\n;\n") + `
+window.WsRecoveryDump = { run: function () {
+  return Promise.resolve().then(function () {
+    var root = window.document.documentElement;
+    if (window !== window.top || !root || !root.hasAttribute("data-sysopen")) {
+      throw new Error("Frontend dump is not permitted");
+    }
+    return WsFrontendDump.run(window);
+  });
+} };
+})();`,
 		tierRoutingScript: dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS)}, dashboardTierRoutingScriptFiles, "\n;\n"),
 		data: pageAssetsData{
 			CardScrollStoreScript: template.JS(cardScrollStoreScript),
