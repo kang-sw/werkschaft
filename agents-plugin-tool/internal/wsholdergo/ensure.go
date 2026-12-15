@@ -224,6 +224,9 @@ func ensureLockedResult(ctx context.Context, dir string, o EnsureOptions) (*Clie
 		return nil, true, false, nil
 	}
 	if err != nil {
+		if errors.Is(readErr, os.ErrNotExist) && holderKind(o.Kind).isShard() && unpublishedShardSafe(dir, gen, o.Observe) {
+			return nil, false, true, err
+		}
 		return nil, false, false, err
 	}
 	if readErr == nil {
@@ -265,7 +268,8 @@ func ensureLockedResult(ctx context.Context, dir string, o EnsureOptions) (*Clie
 		if observed != nil {
 			observed.Close()
 		}
-		return nil, false, false, errors.Join(replaced, authErr)
+		cleanup := holderKind(o.Kind).isShard() && unpublishedShardSafe(dir, gen, o.Observe)
+		return nil, false, cleanup, errors.Join(replaced, authErr)
 	}
 	c, err := Attach(ctx, ready)
 	if err == nil {

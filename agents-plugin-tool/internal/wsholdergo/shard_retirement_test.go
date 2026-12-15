@@ -108,6 +108,80 @@ func deadShardRecordFixture(t *testing.T, hash, id string) Record {
 	return r
 }
 
+func TestShardUnpublishedCancellationLockCleanup(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(testContext(t))
+	defer cancel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cancelled bool
+	c, err := EnsureHolder(ctx, EnsureOptions{
+		Kind: "shard", CacheDir: root, InstanceID: strings.Repeat("1", 32),
+		Executable: ExecutableIdentity{Path: exe, Hash: strings.Repeat("a", 64)},
+		Observe: func(op FileOperation) {
+			if op.Category == "state" && op.Operation == "read_record" && !cancelled {
+				cancelled = true
+				cancel()
+			}
+		},
+	})
+	if c != nil {
+		c.Close()
+	}
+	if !cancelled || c != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled=%v client=%v err=%v", cancelled, c != nil, err)
+	}
+	dir, err := discoveryDirForKind(root, holderShard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, err := readSortedDirNames(dir); err != nil || len(names) != 0 {
+		t.Fatalf("cancelled unpublished shard files=%v err=%v", names, err)
+	}
+}
+
+func TestShardUnpublishedReplacementLockCleanup(t *testing.T) {
+	b := holderBinary(t)
+	a := b
+	a.Hash = strings.Repeat("a", 64)
+	root := t.TempDir()
+	t.Cleanup(func() { cleanupShards(t, root) })
+	ctx := testContext(t)
+	opts := EnsureOptions{Kind: "shard", CacheDir: root, InstanceID: strings.Repeat("2", 32), Executable: a}
+	c, err := EnsureHolder(ctx, opts)
+	if c != nil {
+		c.Close()
+	}
+	var replaced *ErrBinaryReplaced
+	if c != nil || !errors.As(err, &replaced) || replaced.ExpectedHash != a.Hash || replaced.ObservedHash != b.Hash {
+		t.Fatalf("client=%v replacement=%+v err=%v", c != nil, replaced, err)
+	}
+	opts.Executable = b
+	c, err = EnsureHolder(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.Endpoint().BinaryHash != b.Hash {
+		t.Fatalf("replacement endpoint=%+v", c.Endpoint())
+	}
+	dir, err := discoveryDirForKind(root, holderShard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, err := instanceGeneration(b, opts.Kind, opts.InstanceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{gen + ".json", gen + ".owner.lock", gen + ".start.lock"}
+	sort.Strings(want)
+	if names, err := readSortedDirNames(dir); err != nil || !slices.Equal(names, want) {
+		t.Fatalf("replacement files=%v want=%v err=%v", names, want, err)
+	}
+}
+
 func TestShardRepeatedLaunchAndRetirementLockCleanup(t *testing.T) {
 	identity := holderBinary(t)
 	root := t.TempDir()
