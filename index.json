@@ -447,9 +447,6 @@
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
-    "261215-bug-mailbox-recv-empty-json-array": {
-      "registered_at": "2026-12-14T22:56:23Z"
-    },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
     },
