@@ -1,6 +1,8 @@
   // --- session swap ----------------------------------------------------------
-  // showRegions applies, once each and in arrival order, the region updates
-  // a hidden tab held back.
+  // showRegions applies a lone held update immediately. Admit a burst to
+  // the live stream queue before the first frame so newer arrivals can
+  // supersede it. Other visibility listeners may call again in this turn:
+  // an empty reveal must never flush the remaining frames.
   function showRegions() {
     if (typeof assetsSkewed !== "undefined" && assetsSkewed) return;
     if (pageHidden()) { holdPendingRegions(); return; }
@@ -9,9 +11,9 @@
     var keys = Object.keys(p);
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "showRegions") : null;
     try {
-      keys.forEach(function (name) { queueRegionApply({ name: name, hash: p[name].hash, html: p[name].html }); });
-      flushRegionApplies();
-      tlHeld = {};
+      keys.forEach(function (name) {
+        queueRegionApply({ name: name, hash: p[name].hash, html: p[name].html }, keys.length === 1);
+      });
       tlCount();
       tlShown();
     } finally {
