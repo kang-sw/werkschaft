@@ -40,7 +40,7 @@ declare namespace ws {
   namespace mailbox {
     /**
      * Drain and return every unread message addressed to the caller: both this session's own reply-id queue (always, once opened by a prior mailbox.send or self-lookup) and, when this session currently holds the owner binding for the process's active WS_MAILBOX/WS_MAILBOX_AUTO named inbox, that inbox's queue too. Each returned message carries the sender's return handle (its own slug when reachable, otherwise an id:<reply-id>) to reply to with mailbox.send. Non-blocking: returns immediately, empty when there is nothing unread.
-     * @returnsGo wsmailbox.Envelope[] | null
+     * @returnsGo wsmailbox.Envelope[]
      * @tier 1
      * @brief Drain this session's queued mail. Sending also opens an id: return address.
      */
