@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // sessionDB owns one connection. The daemon keeps it under dashboard.lock.
@@ -17,6 +18,14 @@ type sessionDB struct {
 	// commits. Before then, missing keys may still require legacy import.
 	complete atomic.Bool
 	importMu sync.Mutex
+
+	// Owned by the serialized cache GC loop, never by request handlers.
+	gcActivity      int64
+	gcKey           string
+	gcProgress      bool
+	gcRetryAt       time.Time
+	gcMaintenanceAt time.Time
+	gcDeleted       int
 
 	// Serialize cache fills with write commits and invalidation. Never call
 	// into a whiteboard or a session mutation callback while holding mu.
