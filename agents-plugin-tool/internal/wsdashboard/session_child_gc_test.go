@@ -1,0 +1,314 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmeta"
+)
+
+func childPageFixture(t *testing.T) *sessionGCFixture {
+	t.Helper()
+	f := newSessionGCFixture(t)
+	f.d.archive = newSessionArchive(f.d)
+	f.d.archive.rt = f.runtime
+	f.d.archive.now = func() time.Time { return f.now }
+	f.d.archive.reconciled.Store(true)
+	return f
+}
+
+func TestSessionGCChildPageMixed(t *testing.T) {
+	f := childPageFixture(t)
+	ctx := context.Background()
+	var rows []wsmeta.CatalogRow
+	for i := 0; i < 130; i++ {
+		row := f.row
+		row.ReplyID = fmt.Sprintf("gcchild%04d", i)
+		row.ExpiryClass = "closed_subagent"
+		rows = append(rows, row)
+	}
+	shadowOK(t, f.d.meta.CatalogPutBatch(ctx, rows, nil))
+	calls := 0
+	f.d.childGC.absent = func(_ context.Context, ids []string) map[string]bool {
+		calls++
+		if len(ids) > 64 {
+			t.Fatal("unbounded membership batch")
+		}
+		out := make(map[string]bool)
+		for _, id := range ids {
+			if id != rows[1].ReplyID {
+				out[id] = true
+			}
+		}
+		return out
+	}
+	for page, want := range []int{63, 64, 2} {
+		n, err := f.d.pruneClosedChildren(ctx, f.now)
+		shadowOK(t, err)
+		if n != want || calls != page+1 {
+			t.Fatalf("page=%d removed=%d calls=%d", page, n, calls)
+		}
+		if page < 2 && f.d.childGC.after == 0 {
+			t.Fatal("cursor wrapped early")
+		}
+		if !f.d.childGC.retryAt.IsZero() {
+			t.Fatal("progress cycle backed off")
+		}
+	}
+	if f.d.childGC.after != 0 {
+		t.Fatal("cursor did not wrap")
+	}
+	n, err := f.d.pruneClosedChildren(ctx, f.now)
+	shadowOK(t, err)
+	if n != 0 || !f.d.childGC.retryAt.Equal(f.now.Add(12*time.Hour)) {
+		t.Fatal("missing full-cycle backoff")
+	}
+	before := calls
+	_, err = f.d.pruneClosedChildren(ctx, f.now.Add(time.Hour))
+	shadowOK(t, err)
+	if calls != before {
+		t.Fatal("backoff performed work")
+	}
+	got, err := f.d.meta.CatalogGet(ctx, []string{rows[1].ReplyID})
+	shadowOK(t, err)
+	if len(got) != 1 {
+		t.Fatal("present key lost its proof")
+	}
+}
+
+func TestSessionGCChildPageGuards(t *testing.T) {
+	for _, mode := range []string{"present-key", "directory", "pending", "read-error", "recent", "recent-runtime", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			f := childPageFixture(t)
+			f.row.ExpiryClass = "closed_subagent"
+			f.putRow(t)
+			id := f.row.ReplyID
+			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{id: true} }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch mode {
+			case "present-key":
+				f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+			case "directory":
+				shadowOK(t, os.MkdirAll(SessionDir(f.d.dir, id), 0700))
+			case "pending":
+				f.d.index.sessions[id] = &indexEntry{pendingHydration: true}
+			case "read-error":
+				f.d.index.readErrors[id] = true
+			case "recent":
+				f.d.archive.admissions.Store(id, f.now)
+			case "recent-runtime":
+				f.runtime[id] = ArchiveRuntimeFacts{LastActiveAt: f.now}
+			case "cancelled":
+				cancel()
+			}
+			n, err := f.d.pruneClosedChildren(ctx, f.now)
+			if mode == "cancelled" {
+				if err != context.Canceled {
+					t.Fatalf("error=%v", err)
+				}
+			} else {
+				shadowOK(t, err)
+			}
+			if n != 0 {
+				t.Fatal("guard allowed removal")
+			}
+			rows, err := f.d.meta.CatalogGet(context.Background(), []string{id})
+			shadowOK(t, err)
+			if len(rows) != 1 {
+				t.Fatal("guard lost proof")
+			}
+		})
+	}
+}
+
+func TestSessionGCChildPageClosedWorker(t *testing.T) {
+	f, host, reg := closedGCChild(t)
+	f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+	f.d.childGC.probe = func(string) func() bool { return func() bool { return true } }
+	n, err := f.d.pruneClosedChildren(context.Background(), f.now)
+	shadowOK(t, err)
+	if n != 1 {
+		t.Fatalf("removed=%d", n)
+	}
+	if _, err := os.Stat(SessionDir(f.d.dir, reg.ReplyID)); !os.IsNotExist(err) {
+		t.Fatalf("directory error=%v", err)
+	}
+	if _, ok := host.AgentRecord(reg.ReplyID); ok {
+		t.Fatal("runner record survived")
+	}
+	snap, err := f.d.meta.Load(context.Background())
+	shadowOK(t, err)
+	if _, ok := snap.Records[reg.ReplyID]; ok {
+		t.Fatal("metadata record survived")
+	}
+	rows, err := f.d.meta.CatalogGet(context.Background(), []string{reg.ReplyID})
+	shadowOK(t, err)
+	if row, ok := rows[reg.ReplyID]; !ok || row.ExpiryClass != "closed_subagent" || row.ExpiryBasisAt < f.old.UnixMilli() {
+		t.Fatal("closure proof lost")
+	}
+}
+
+func TestSessionGCChildPageUnready(t *testing.T) {
+	for _, mode := range []string{"absence", "support"} {
+		t.Run(mode, func(t *testing.T) {
+			f := childPageFixture(t)
+			f.row.ExpiryClass = "closed_subagent"
+			f.putRow(t)
+			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return nil }
+			if mode == "support" {
+				f.d.support = sessionGCUnreadySupport{}
+			}
+			n, err := f.d.pruneClosedChildren(context.Background(), f.now)
+			shadowOK(t, err)
+			if n != 0 || f.d.childGC.after != 0 || !f.d.childGC.retryAt.IsZero() {
+				t.Fatal("unready page advanced or backed off")
+			}
+			f.d.support = sessionGCSupport{}
+			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{f.row.ReplyID: true} }
+			n, err = f.d.pruneClosedChildren(context.Background(), f.now)
+			shadowOK(t, err)
+			if n != 1 {
+				t.Fatalf("ready page did not retry: %d", n)
+			}
+		})
+	}
+}
+
+type childGCRefuseForget struct{ *fakeAgentForgetChecker }
+
+func (childGCRefuseForget) ForgetClosed(string) bool { return false }
+
+func TestSessionGCChildPageRemovalVetoes(t *testing.T) {
+	for _, mode := range []string{"checker", "remove", "forget"} {
+		t.Run(mode, func(t *testing.T) {
+			f, host, reg := closedGCChild(t)
+			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+			f.d.childGC.probe = func(string) func() bool { return func() bool { return true } }
+			switch mode {
+			case "checker":
+				host.forgetOK.Store(false)
+			case "remove":
+				original := removeSessionDir
+				t.Cleanup(func() { removeSessionDir = original })
+				removeSessionDir = func(string) error { return errors.New("removal refused") }
+			case "forget":
+				f.d.agents = childGCRefuseForget{host}
+			}
+			n, err := f.d.pruneClosedChildren(context.Background(), f.now)
+			shadowOK(t, err)
+			want := 0
+			if mode == "forget" {
+				want = 1
+			}
+			if n != want {
+				t.Fatalf("removed=%d want=%d", n, want)
+			}
+			if _, ok := host.AgentRecord(reg.ReplyID); !ok {
+				t.Fatal("veto lost runner record")
+			}
+			snap, err := f.d.meta.Load(context.Background())
+			shadowOK(t, err)
+			if _, ok := snap.Records[reg.ReplyID]; !ok {
+				t.Fatal("veto lost metadata")
+			}
+			if mode != "forget" {
+				if _, err := os.Stat(SessionDir(f.d.dir, reg.ReplyID)); err != nil {
+					t.Fatalf("veto lost directory: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionGCChildPageWorkerVetoes(t *testing.T) {
+	for _, mode := range []string{"probe-unknown", "probe-stale", "raw-change", "durable", "identity", "removed-project", "existing-project"} {
+		t.Run(mode, func(t *testing.T) {
+			f, host, reg := closedGCChild(t)
+			id := reg.ReplyID
+			ctx := context.Background()
+			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+			f.d.childGC.probe = func(string) func() bool {
+				if !f.d.archive.mu.TryLock() {
+					t.Fatal("inspection holds archive lock")
+				}
+				f.d.archive.mu.Unlock()
+				if mode == "raw-change" {
+					raw, err := json.Marshal(host.records[id])
+					shadowOK(t, err)
+					var record map[string]any
+					shadowOK(t, json.Unmarshal(raw, &record))
+					record["last_active_at"] = "malformed"
+					raw, err = json.Marshal(record)
+					shadowOK(t, err)
+					shadowOK(t, f.d.meta.PutRecord(ctx, id, "", raw))
+				}
+				if mode == "probe-unknown" {
+					return nil
+				}
+				return func() bool { return mode != "probe-stale" }
+			}
+			switch mode {
+			case "durable":
+				shadowOK(t, f.d.meta.PutDurableAgentRecord(ctx, wsmeta.DurableAgentRecord{ReplyID: id, Backend: "codex", JSON: json.RawMessage(`{}`)}))
+			case "identity":
+				r := f.runtime[id]
+				r.Parent = "different-parent"
+				f.runtime[id] = r
+			case "removed-project", "existing-project":
+				reg.Project = filepath.Join(t.TempDir(), "removed")
+				if mode == "existing-project" {
+					shadowOK(t, os.MkdirAll(reg.Project, 0700))
+				}
+				shadowOK(t, WriteRegistration(f.d.dir, reg))
+				delete(f.d.index.sessions, id)
+			}
+			n, err := f.d.pruneClosedChildren(ctx, f.now)
+			shadowOK(t, err)
+			want := 0
+			if mode == "removed-project" {
+				want = 1
+			}
+			if n != want {
+				t.Fatalf("removed=%d want=%d", n, want)
+			}
+			if want == 0 {
+				if _, err := os.Stat(SessionDir(f.d.dir, id)); err != nil {
+					t.Fatalf("protected directory lost: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionGCChildPageNonmatches(t *testing.T) {
+	f := childPageFixture(t)
+	ctx := context.Background()
+	var rows []wsmeta.CatalogRow
+	for i := 0; i < 65; i++ {
+		row := f.row
+		row.ReplyID = fmt.Sprintf("nonchild%04d", i)
+		rows = append(rows, row)
+	}
+	shadowOK(t, f.d.meta.CatalogPutBatch(ctx, rows, nil))
+	f.d.childGC.absent = func(context.Context, []string) map[string]bool { t.Fatal("nonmatches queried keys"); return nil }
+	for page := 0; page < 2; page++ {
+		n, err := f.d.pruneClosedChildren(ctx, f.now)
+		shadowOK(t, err)
+		if n != 0 {
+			t.Fatal("removed nonmatch")
+		}
+		if page == 0 && (f.d.childGC.after == 0 || !f.d.childGC.retryAt.IsZero()) {
+			t.Fatal("incomplete cycle backed off")
+		}
+	}
+	if f.d.childGC.after != 0 || !f.d.childGC.retryAt.Equal(f.now.Add(12*time.Hour)) {
+		t.Fatal("nonmatch cycle did not back off")
+	}
+}
