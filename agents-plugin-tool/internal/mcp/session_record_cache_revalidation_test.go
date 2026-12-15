@@ -148,6 +148,8 @@ func TestSessionRecordCacheReadMetadataRace(t *testing.T) {
 				if err := store.writeFileAtomic(p, []byte(`{"root":"new"}`)); err != nil {
 					t.Fatal(err)
 				}
+				// Windows replacements in the same clock tick can share CreationTime;
+				// distinguish equal-size files by mtime, outside the 2-second racy window.
 				old := now.Add(-2 * time.Minute)
 				if err := os.Chtimes(p, old, old); err != nil {
 					t.Fatal(err)
