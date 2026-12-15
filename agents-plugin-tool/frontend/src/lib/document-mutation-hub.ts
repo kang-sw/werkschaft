@@ -180,9 +180,8 @@ function createNoopHub(): DocumentMutationHub {
 export function createDocumentMutationHub(ObserverCtor: DocumentMutationObserverCtor): DocumentMutationHub {
   const active = new Set<ActiveSubscription>();
 
-  const dispatch = (records: DocumentMutationRecord[]): void => {
+  const dispatch = (records: DocumentMutationRecord[], snapshot = [...active]): void => {
     if (records.length === 0 || active.size === 0) return;
-    const snapshot = [...active];
     let firstErr: unknown;
     let hasErr = false;
     for (const sub of snapshot) {
@@ -204,7 +203,7 @@ export function createDocumentMutationHub(ObserverCtor: DocumentMutationObserver
     if (hasErr) throw firstErr;
   };
 
-  const observer = new ObserverCtor(dispatch);
+  const observer = new ObserverCtor(records => dispatch(records));
 
   const observeRoot = (root: DocumentMutationNode): void => {
     const forRoot: ActiveSubscription[] = [];
@@ -254,16 +253,27 @@ export function createDocumentMutationHub(ObserverCtor: DocumentMutationObserver
             : null,
         callback: subscription.callback as (records: DocumentMutationRecord[]) => void,
       };
+      // Queued records belong only to the audience that existed before joining.
+      // Dispatch after observing so callback mutations are post-join records.
+      const audience = [...active];
+      const pending = observer.takeRecords?.();
       active.add(entry);
-      observeRoot(entry.root);
 
       let removed = false;
-      return () => {
+      const unsubscribe = () => {
         if (removed) return;
         removed = true;
         if (!active.delete(entry)) return;
         reobserveAll();
       };
+      try {
+        observeRoot(entry.root);
+        if (pending?.length) dispatch(pending, audience);
+      } catch (err) {
+        // A failed subscribe must not leave an entry without its cleanup handle.
+        try { unsubscribe(); } finally { throw err; }
+      }
+      return unsubscribe;
     },
   };
 }

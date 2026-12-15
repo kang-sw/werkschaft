@@ -36,6 +36,11 @@ export function installMaximizeAdapter(win: Window, request: Request) {
           return record.target.nodeType === 1 && (record.target as Element).matches(owners);
         }
         if (record.type !== "childList" || inOverlayDraft(record.target)) return false;
+        // A detached owner may already have lost data-max in this batch.
+        // Removed wrappers (including SPANs) must still reconcile a live handle.
+        if (handle && Array.from(record.removedNodes).some(node =>
+          node.nodeType === 1 && !inOverlayDraft(node) &&
+          ((node as Element).matches(owners) || !!(node as Element).querySelector(owners)))) return true;
         return changedElements(record).some(el => !inOverlayDraft(el) &&
           (el.matches(selector) || (!/^(SPAN|BR|BUTTON|INPUT|TEXTAREA)$/.test(el.tagName) && !!el.querySelector(selector))));
       });
