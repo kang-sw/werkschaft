@@ -91,7 +91,7 @@ func (r *Runner) postChildMail(rec Record, parent ParentRef, text string) error 
 		}
 		return err
 	}
-	if hold == nil || !hold.Captured() || !hold.Held() {
+	if !hold.FinishPost() {
 		wswake.Mailbox.Wake()
 		r.flushParentChildMail(parent.ReplyID)
 	}

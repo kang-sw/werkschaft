@@ -332,6 +332,7 @@ func (s *Server) deliverMailboxCopyWithDedupe(sessionKey string, entry sessionEn
 		s.debugEvent("mailbox.history_write_error", map[string]any{"error": werr.Error(), "remote_accepted": true})
 		historyNames = nil
 	}
+	held := hold.FinishPost()
 	if !deduped && (addr.Kind == wsmailbox.AddressReplyID || redirected) && targetReplyID != "" {
 		// The close drains after publishing its dead binding. A send that
 		// commits after that drain gets the same notice through this path.
@@ -346,7 +347,7 @@ func (s *Server) deliverMailboxCopyWithDedupe(sessionKey string, entry sessionEn
 		replyTo:        replyTo,
 		history:        sent[:len(historyNames)],
 		historyNames:   historyNames,
-		held:           addr.Kind == wsmailbox.RemotePeer || deduped || (hold.Captured() && hold.Held()),
+		held:           addr.Kind == wsmailbox.RemotePeer || deduped || held,
 		targetReplyID:  targetReplyID,
 		redirected:     redirected,
 		redirectSource: redirectSource,

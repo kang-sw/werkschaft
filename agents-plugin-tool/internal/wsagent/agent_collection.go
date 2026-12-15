@@ -129,7 +129,7 @@ func (g *spawnCollection) seal() *AgentCollection {
 	release := r.collectionSatisfiedLocked(g)
 	r.collectionMu.Unlock()
 	if release {
-		r.wakeCollection(g, false)
+		r.wakeCollection(g)
 	}
 	return res
 }
@@ -156,7 +156,7 @@ func (r *Runner) releaseCollection(caller AgentCaller, id string, timedOut bool)
 	}
 	r.removeCollectionLocked(g)
 	r.collectionMu.Unlock()
-	r.wakeCollection(g, false)
+	r.wakeCollection(g)
 	return nil
 }
 
@@ -247,7 +247,7 @@ func (m *collectionMember) change(f func()) bool {
 	release := r.collectionSatisfiedLocked(g)
 	r.collectionMu.Unlock()
 	if release {
-		r.wakeCollection(g, false)
+		r.wakeCollection(g)
 	}
 	return true
 }
@@ -265,10 +265,11 @@ func (c *conv) collectionClosed() {
 // CollectionMailHold attaches authenticated provenance to one mailbox
 // queue slot. The group releases every slot with one readiness change.
 type CollectionMailHold struct {
-	member    *collectionMember
-	captured  atomic.Bool
-	posting   atomic.Bool
-	discarded atomic.Bool
+	member       *collectionMember
+	captured     atomic.Bool
+	posting      atomic.Bool
+	releaseOwner atomic.Bool
+	discarded    atomic.Bool
 }
 
 func (h *CollectionMailHold) Captured() bool {
@@ -315,10 +316,11 @@ func (h *CollectionMailHold) Enqueued() {
 	g.mail[h] = struct{}{}
 	m.mailed = true
 	release := r.collectionSatisfiedLocked(g)
-	r.collectionMu.Unlock()
 	if release {
-		r.wakeCollection(g, true)
+		g.markReady()
+		h.releaseOwner.Store(true)
 	}
+	r.collectionMu.Unlock()
 }
 
 func (h *CollectionMailHold) Removed() {
@@ -380,26 +382,33 @@ func (r *Runner) CollectionRestoreState(replyID string) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func (r *Runner) wakeCollection(g *spawnCollection, fromEnqueue bool) {
+// FinishPost completes a successful enqueue outside the mailbox store lock.
+// Every captured slot suppresses the caller's ordinary wake, even after release.
+func (h *CollectionMailHold) FinishPost() bool {
+	if !h.Captured() {
+		return false
+	}
+	if h.releaseOwner.CompareAndSwap(true, false) {
+		h.member.group.r.wakeCollection(h.member.group)
+	}
+	return true
+}
+
+func (r *Runner) wakeCollection(g *spawnCollection) {
 	hasMail := len(g.mail) > 0
 	notice, parent := g.timeoutNotice, g.parent
 	g.markReady()
 	g.mail, g.members = nil, nil
-	var noticeErr error
-	if !fromEnqueue && notice != "" {
-		noticeErr = r.postParentNotice(parent, notice)
+	if notice != "" {
+		if r.postParentNotice(parent, notice) == nil {
+			return // The notice already woke and flushed the released mail.
+		}
 	}
-	if hasMail {
+	if hasMail || notice != "" {
 		g.wakeMailbox()
-		if fromEnqueue {
-			// Enqueued runs under the mailbox store lock; flush off-lock so we
-			// never acquire Runner.mu while holding the store lock.
-			go r.flushParentChildMail(parent.ReplyID)
-		} else if notice == "" || noticeErr != nil {
+		if hasMail {
 			r.flushParentChildMail(parent.ReplyID)
 		}
-	} else if !fromEnqueue && noticeErr != nil {
-		g.wakeMailbox()
 	}
 }
 

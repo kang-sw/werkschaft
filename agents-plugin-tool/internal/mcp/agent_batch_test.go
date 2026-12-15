@@ -562,3 +562,32 @@ func TestAgentBatchForwardCapabilityMissDoesNotReplay(t *testing.T) {
 		t.Fatalf("ambiguous transport failure rewritten: %v", got)
 	}
 }
+
+// The final explicit send owns release, but still suppresses the send caller's
+// ordinary broadcast. Both direct sends and fanouts use this delivery helper.
+func TestAgentBatchExplicitReleaseSuppressesOrdinaryWake(t *testing.T) {
+	bf := newBatchTestFixture(t)
+	parentID := wsmailbox.ReplyID(bf.key)
+	out := batchToolResult(t, bf.server, bf.key, map[string]any{
+		"agents": []any{batchObject("alpha"), batchObject("beta")}, "collect": true,
+	})
+	if out.Collection == nil {
+		t.Fatal("missing collection")
+	}
+	for range 2 {
+		child := bf.backend.next(t)
+		d, err := bf.server.deliverMailboxCopyAt(child.key, sessionEntry{root: bf.root},
+			mailboxSendIdentity{}, wsmailbox.Address{Kind: wsmailbox.AddressReplyID, ReplyID: parentID},
+			"", nil, "explicit progress", time.Now().UTC().Format(time.RFC3339))
+		if err != nil || !d.held {
+			t.Fatalf("captured delivery must suppress ordinary wake: held=%v err=%v", d.held, err)
+		}
+	}
+	if state := bf.runner.CollectionRestoreState(parentID); state != "" {
+		t.Fatalf("final explicit send failed to release: %s", state)
+	}
+	got, err := NewLeadMailbox(bf.dir).Drain(bf.root, bf.key, nil)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("released batch = %+v, %v", got, err)
+	}
+}
