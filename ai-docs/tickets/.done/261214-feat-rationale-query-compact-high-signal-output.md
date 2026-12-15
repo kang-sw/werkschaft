@@ -165,6 +165,14 @@ Even after Phase 1 bounded streaming scans (`15fe4376`) and Phase 2 SQLite commi
 - **Decisions:** contradictory `stems` + `exclude_stem` falls back to the first non-excluded stem, never the excluded one; byte-trim `NextBefore` is omitted when clipping the only remaining unit (no empty follow-up page); bounded full JSON no longer caps per-record paths/stems at 5 (an oversized full record goes through the k==0 clip); compact JSON `text` is also cut to 200 runes; `jsonRecord.paths`/`stems` are `omitempty`, so full mode omits them when empty instead of emitting `[]`; limit-only cuts add the omitted note and `next_before` but do not set `truncated`.
 - **Observation:** a time-order page that lands on a large ticket section can run well past `limit` (live default page: 18 records in one `Decisions` group, 1 thread rendered with 3 quotes) - this is the `(4167)` group-boundary contract, but it lowers first-page thread diversity.
 
+#### Edition (99d0f0c159) - 2026-12-15
+
+- **R1 repairs (`29132ef228..a309fd5f11`, `99d0f0c159`):** `29132ef228..a309fd5f11` resolved all findings from `9e12626b-01-findings.md` (I1–I10, M1–M3) and `bce43cdd-01-findings.md` (P1–P3 + P2b); `99d0f0c159` resolved `41685880-01-findings.md` by replacing `jsonRecord.MarshalJSON()` with `*[]string` `omitempty` + `presentArray()`, restoring typed `jsonRecord`/`Provenance` `ReturnShape` in `tools_generated.go` (wire schema `1,436 B <= 1,450 B`).
+- **Upstream sync (`838cfead51`):** Merged `origin/develop @ 0abe0c36e4`, resolving `rationale.go` (`ctx` threading) and `baseline.json` conflicts while preserving Sweep 13 `rationale-cache-v2.db` pure T0 isolation and Sweep 22 cleanly.
+- **Verification:** `./internal/wsrationale/... -race` (22.3s on `99d0f0c159`), `./internal/wsrationalecache/... -race` (65.4s on `a309fd5f11`; zero cache diff in `99d0f0c159`), focused `./internal/mcp -race` (23.3s on `99d0f0c159`, incl. `TestRationaleQuery*`, `TestDoRationaleQuery*`, `TestToolsGeneratedFreshness`, `TestToolsGoldenParity`, schema/brief/catalog ratchets, `TestDocReturnShapePreservesExistingSurfaces`, `TestReturnShapeStructContracts`, `TestReturnShapeBoundHandlers`), `TestTestwaitRatchet` & `TestWindowsTestStaticGuards` (4.5s), `go generate ./internal/mcp` clean, `go build ./...`, native & `GOOS=windows go vet ./...`.
+- **Live 3-path measurement:** compact text default `1,231 B`, compact JSON default `1,754 B`, compact JSON `limit: 100` `3,992 B`, full JSON `limit: 100` `299,074 B`.
+- **Independent final sign-offs:** `agy.large` Performance (`95cfc20b-01-findings.md`) CLEAN (0C/0I/0M) and `agy.large` Lite (`41685880` -> `bd2008b8-01-findings.md`) CLEAN (0C/0I/0M).
+
 ## Verification
 
 1. **Unit & contract tests (`wsrationale`):**
