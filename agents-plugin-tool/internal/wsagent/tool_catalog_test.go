@@ -231,9 +231,10 @@ func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
 		SystemPrompt: "Reviewer prompt.",
 	})
 	roText := instructionsOf(t, h.backend.start(0))
-	if !strings.Contains(roText, wantHostedReadOnlySpawnSteer) || strings.Contains(roText, "Use ws `agent.spawn`") {
+	if !strings.Contains(roText, wantChildReadOnlySpawnSteer) || strings.Contains(roText, "Use ws `agent.spawn`") {
 		t.Fatalf("read-only worker steer wrong:\n%s", roText)
 	}
+	assertChildMailboxGuidance(t, roText, true)
 
 	// 2. Workdir-write handler gets workerForwards=true and keeps full agent.spawn steer.
 	h.agentRunning(h.leadCaller(), AgentSpawnRequest{
@@ -243,9 +244,10 @@ func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
 		SystemPrompt: "Review handler prompt.",
 	})
 	wwText := instructionsOf(t, h.backend.start(1))
-	if !strings.Contains(wwText, wantHostedSpawnSteer) {
+	if !strings.Contains(wwText, wantChildSpawnSteer) {
 		t.Fatalf("workdir-write worker steer missing full spawn steer:\n%s", wwText)
 	}
+	assertChildMailboxGuidance(t, wwText, true)
 
 	// 3. Read-only delegates: false worker strips agent.spawn_playbook from allowedTools and omits spawn steer.
 	h.agentRunning(h.leadCaller(), AgentSpawnRequest{
@@ -255,9 +257,10 @@ func TestWorkerToolCatalogThreadsMayHoldTokenAndReadOnlySteer(t *testing.T) {
 		SystemPrompt: PlaybookNoDelegatesMarker + "\nFresh reader audit.",
 	})
 	noDelText := instructionsOf(t, h.backend.start(2))
-	if strings.Contains(noDelText, "agent.spawn_playbook") || strings.Contains(noDelText, "Use ws `agent.spawn`") {
+	if strings.Contains(noDelText, "agent.spawn_playbook") || strings.Contains(noDelText, "Use ws `agent.spawn`") || strings.Contains(noDelText, "Continue a hosted child") {
 		t.Fatalf("delegates:false worker leaked spawn steer:\n%s", noDelText)
 	}
+	assertChildMailboxGuidance(t, noDelText, true)
 
 	mu.Lock()
 	got := slices.Clone(calls)

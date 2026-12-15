@@ -831,7 +831,7 @@ func testUsageLimitWithHealthySlots(t *testing.T, backend string, manualOnly boo
 		opts.Now = clock.Now
 		opts.Timer = timers.start
 		opts.QuotaContinuationJitter = func(time.Duration) time.Duration { return 0 }
-		opts.Report = got.add
+		opts.ChildMail = got.add
 	})
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemAgentQuotaContinuation+"."+backend, "auto", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -915,11 +915,11 @@ func testUsageLimitWithHealthySlots(t *testing.T, backend string, manualOnly boo
 	child := runner.conv(worker.ID)
 	failTurn(child, "worker quota", false)
 	rec := child.record()
-	if rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || rec.ReportID == "" || rec.LastReportedTurn != rec.ReportID || len(rec.PendingReports) != 0 || rec.QuotaContinuation != nil {
-		t.Fatalf("worker settlement: last=%+v reported=%q id=%q pending=%d continuation=%+v", rec.LastTurn, rec.LastReportedTurn, rec.ReportID, len(rec.PendingReports), rec.QuotaContinuation)
+	if rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || rec.TurnOpen || rec.QuotaContinuation != nil {
+		t.Fatalf("worker settlement: last=%+v open=%v continuation=%+v", rec.LastTurn, rec.TurnOpen, rec.QuotaContinuation)
 	}
-	// Revisit delivery after settlement. A parked report must already be acknowledged.
-	child.do(child.reportLast)
+	// Quota parking runs on the parent loop after the child checkpoint.
+	waitWSCompact(t, "worker quota parked", func() bool { return len(parent.record().Reports) != 0 })
 	header := "ALL ANCESTORS QUOTA-EXHAUSTED: slot-worker (" + AgentAddress(worker.ID) + ")"
 	parent.do(func() {
 		parent.kick()
@@ -1122,7 +1122,7 @@ func startSlotProcess(t *testing.T, c *conv) error {
 	if !c.do(func() { err = c.startProcess() }) {
 		t.Fatal("conversation ended before launch")
 	}
-	return err
+	return awaitRotation(err)
 }
 
 func TestClaudeSlotColdLaunch(t *testing.T) {

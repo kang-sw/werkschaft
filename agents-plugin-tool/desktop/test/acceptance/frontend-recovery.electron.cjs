@@ -114,6 +114,7 @@ async function crash(wc, n) {
   await loaded;
   assert(wc.getURL() === (n === 3 ? card : dashboard), 'wrong automatic navigation after crash ' + n);
 
+  await ring.whenIdle();
   const records = fs.readdirSync(paths.logs).filter(file => /^crash-breadcrumbs-\d+\.json$/.test(file))
     .map(file => ({ file, data: JSON.parse(fs.readFileSync(path.join(paths.logs, file), 'utf8')) }))
     .filter(({ data }) => data.event === 'render-process-gone' && data.view === 'main');

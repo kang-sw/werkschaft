@@ -512,9 +512,11 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	if req.triggerPath == retiredSummaryTriggerPath {
 		foldBudget = min(foldBudget, retiredSummaryRestartWallClockBudget)
 	}
-	c.r.wg.Add(1)
+	r := c.r
+	restart := req.triggerPath == "account_slot_restart_2b" && req.targetSlotID != "" && r.strictSlotAdmission(in.rec.Backend)
+	r.wg.Add(1)
 	go func() {
-		defer c.r.wg.Done()
+		defer r.wg.Done()
 		defer cancel(nil)
 		go func() {
 			select {
@@ -547,6 +549,10 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			},
 		})
 		cancelLadder()
+		source := in.rec
+		if restart && ctx.Err() == nil && !r.stopping.Load() {
+			req.restartProbe = r.probePendingRestart(ctx, source, req.targetSlotID)
+		}
 		summary, accepted, outcome := result.Summary, result.Accepted, result.Outcome
 		if !c.do(func() {
 			if c.summaryPending != p {
@@ -554,7 +560,10 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				return
 			}
 			c.summaryPending = nil
-			stopping := p.retired && !c.closed && c.r != nil && c.r.stopping.Load()
+			if restart {
+				defer c.publishCompaction(false)
+			}
+			stopping := (p.retired || restart) && !c.closed && r.stopping.Load()
 			select {
 			case <-c.r.quit:
 				stopping = true
@@ -562,6 +571,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			}
 			if stopping {
 				log("outcome", "aborted")
+				if restart {
+					c.compactCommand = false
+				}
 				// No CompactFailed without an emitted CompactStart: hold automatic
 				// restaging until a later turn boundary or genuine external input.
 				c.holdFailedCompaction()
@@ -575,6 +587,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			// resume the retired session: they land on the deterministic fallback
 			// prepared before the fold and respawn. Only close or quit aborts.
 			superseded := ctx.Err() != nil || c.proc != proc || c.summaryTurnEpoch != turnEpoch
+			if restart && (c.restartCanceled(ctx) || c.restartSourceChanged(source)) {
+				superseded = true
+			}
 			if c.closed || c.quitting || superseded && !p.retired {
 				log("outcome", "aborted")
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
@@ -584,7 +599,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 					c.failEarlyCompactStart("compaction summary aborted")
 				}
 				p.abortRotation()
-				c.releaseHeld()
+				if c.refreshHolding() {
+					c.watched()
+				}
 				return
 			}
 			if accepted && summary != nil {
@@ -615,7 +632,9 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if p.err == nil {
 				c.kick()
 			}
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn && !c.compacting && !c.compactCommand {
 				c.armIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
@@ -733,6 +752,16 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 			return nil
 		}
 		req.err = err
+		// Only a queued rotation owns the suppressed worker completion. A
+		// process-start slot switch also defers here with just a resume flag.
+		// Interim success updates Wait but leaves no terminal LastTurn stamp.
+		interrupted := errors.Is(err, errSummaryInterrupted) && !pending.retired &&
+			(req.rotate || req.lead != nil) && req.resume && !req.internal &&
+			!c.rec.Lead && c.rec.Parent != nil && !c.rec.TurnOpen && c.rec.LastTurn == nil &&
+			c.settled.Status == TurnDone && c.settled.mark == c.turnMark
+		if interrupted {
+			c.compactCutResume = false
+		}
 		c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 		c.compactOrigin = ""
 		// Compacting or not, a failed rotation holds restaging until the next boundary or genuine input.
@@ -748,7 +777,11 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 		}
 		c.clearDroppedPendingCompaction()
-		c.releaseHeld()
+		if interrupted {
+			c.settleOrRetry(TurnInterrupted, errSummaryInterrupted.Error(), c.turnMark)
+		} else if c.refreshHolding() {
+			c.watched()
+		}
 		c.publishCompaction(false)
 		return err
 	})

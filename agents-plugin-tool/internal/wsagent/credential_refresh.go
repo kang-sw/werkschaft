@@ -5,6 +5,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
 var _ wsdashboard.AgentSignInHost = (*Runner)(nil)
@@ -32,8 +33,9 @@ func (r *Runner) slotCredGen(harness, slotID string) uint64 {
 }
 
 // AccountSignedIn implements wsdashboard.AgentSignInHost. It advances the
-// in-memory credential generation for (harness, slotID) and wakes affected
-// live lead sessions via the RAM notification path (zero disk I/O).
+// in-memory credential generation for (harness, slotID), drains older shard
+// hosts outside locks, and wakes affected live lead sessions via the RAM
+// notification path (zero disk I/O).
 func (r *Runner) AccountSignedIn(harness, slotID string) {
 	harness = strings.TrimSpace(harness)
 	if !r.credSlotEligible(harness) {
@@ -47,7 +49,12 @@ func (r *Runner) AccountSignedIn(harness, slotID string) {
 		r.credGen = map[[2]string]uint64{}
 	}
 	r.credGen[key]++
+	gen := r.credGen[key]
 	r.credMu.Unlock()
+
+	if sh, ok := r.opts.Holders.(wsholder.ShardHost); ok {
+		sh.DrainShards(harness, normSlot, gen)
+	}
 
 	type notifyTarget struct {
 		id, root string

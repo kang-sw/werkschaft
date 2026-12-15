@@ -189,7 +189,7 @@ func TestAgentLeadPassesItsCallerAndMapsErrors(t *testing.T) {
 
 	args := map[string]any{"prompt": "Fix it\nthen report", "tier": "pi.small", "authority": "read-only", "system_prompt_path": "p.md", "worktree": "wt", "label": "fixer"}
 	out := callToolWithKey(t, f.server, 2, f.key, "agent.spawn", args)
-	for _, want := range []string{"spawned agent id:kid1 (starting)", "completion mail", `mailbox.send(to: "id:kid1")`} {
+	for _, want := range []string{"spawned agent id:kid1 (starting)", "completion mail", "final text (or (no final message) if empty) on success with no pending work", "explicit failed/interrupted notice even with pending work", `mailbox.send(to: "id:kid1")`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("agent.spawn lacks %q: %q", want, out)
 		}
@@ -237,8 +237,8 @@ func TestAgentLeadPassesItsCallerAndMapsErrors(t *testing.T) {
 		t.Fatalf("addresses = %v", got)
 	}
 
-	agents.agent.children = []wsagent.AgentChild{{Address: "id:kid1", Label: "fixer", Tier: "pi.small", Authority: wsagent.PermissionReadOnly, State: wsagent.AgentWaiting, LastReport: "done: all green", Model: "m", Effort: "low", Cwd: root}}
-	if out := callToolWithKey(t, f.server, 9, f.key, "agent.list", map[string]any{"full": true}); !strings.Contains(out, "id:kid1  waiting  pi.small  read-only  m/low  "+root+`  "fixer"`) || !strings.Contains(out, "last report: done: all green") {
+	agents.agent.children = []wsagent.AgentChild{{Address: "id:kid1", Label: "fixer", Tier: "pi.small", Authority: wsagent.PermissionReadOnly, State: wsagent.AgentWaiting, Model: "m", Effort: "low", Cwd: root}}
+	if out := callToolWithKey(t, f.server, 9, f.key, "agent.list", map[string]any{"full": true}); !strings.Contains(out, "id:kid1  waiting  pi.small  read-only  m/low  "+root+`  "fixer"`) || strings.Contains(out, "last report:") {
 		t.Fatalf("agent.list = %q", out)
 	}
 	agents.agent.tiers = wsagent.AgentTiers{Harness: "claude", Native: []wsagent.AgentTierEntry{{Tier: "small", Model: "haiku"}},
@@ -361,7 +361,7 @@ func TestAgentWorkerForwardsOnItsToken(t *testing.T) {
 	}
 
 	out := callToolWithKey(t, s, 2, key, "agent.spawn", map[string]any{"prompt": "sub task", "tier": "small", "authority": "read-only", "system_prompt": "sys", "cwd": "sub", "label": "sub"})
-	if !strings.Contains(out, "spawned agent id:kid9 (starting)") || !strings.Contains(out, "steered into your running turn") || !strings.Contains(out, `mailbox.send(to: "id:kid9")`) || strings.Contains(out, "pi.send") {
+	if !strings.Contains(out, "spawned agent id:kid9 (starting)") || !strings.Contains(out, "completion mail") || !strings.Contains(out, "steered into your running turn") || !strings.Contains(out, "Your own successful turn-end mail is suppressed while you have open children or other pending work") || !strings.Contains(out, "failed/interrupted notices still arrive") || !strings.Contains(out, "final text (or (no final message) if empty) on success with no pending work") || !strings.Contains(out, "explicit failed/interrupted notice even with pending work") || !strings.Contains(out, `mailbox.send(to: "id:kid9")`) || strings.Contains(out, "pi.send") {
 		t.Fatalf("agent.spawn = %q", out)
 	}
 	call := route.last()

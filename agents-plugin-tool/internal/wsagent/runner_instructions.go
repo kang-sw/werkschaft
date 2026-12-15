@@ -61,8 +61,9 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
-		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
-			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work.", rec.Parent.ReplyID)
+		canSend := slices.Contains(p.WSTools, "mailbox.send")
+		if rec.Parent != nil && canSend {
+			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work.", rec.Parent.ReplyID) + " " + hostedMailboxCodeModeHint
 		}
 		canSpawnPlaybook := slices.Contains(p.WSTools, AgentSpawnPlaybookTool)
 		canRawSpawn := level != PermissionReadOnly && slices.Contains(p.WSTools, "agent.spawn")
@@ -76,8 +77,10 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 				steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedRawSpawnSteer, ""))
 			}
 		}
-		if !slices.Contains(p.WSTools, "mailbox.send") {
+		if !canSend {
 			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedMailboxSteer, ""))
+		} else if rec.Parent != nil {
+			steer = strings.TrimSpace(strings.ReplaceAll(steer, " "+hostedMailboxCodeModeHint, ""))
 		}
 		if steer != "" {
 			key += " " + steer

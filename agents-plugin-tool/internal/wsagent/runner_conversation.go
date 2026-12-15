@@ -185,6 +185,44 @@ func (r *Runner) summaryOwner(replyID string) *conv {
 	return r.summaryOwners[replyID]
 }
 
+// trackResidentChildLocked runs under r.mu before the conversation loop
+// starts. Parent identity is immutable for the lifetime of a reply ID.
+func (r *Runner) trackResidentChildLocked(c *conv) {
+	if r.residentChildren == nil {
+		r.residentChildren = make(map[ParentRef]map[string]*conv)
+	}
+	if c.rec.Parent == nil {
+		return
+	}
+	parent := *c.rec.Parent
+	kids := r.residentChildren[parent]
+	if kids == nil {
+		kids = make(map[string]*conv)
+		r.residentChildren[parent] = kids
+	}
+	kids[c.rec.ReplyID] = c
+}
+
+// removeResidentLocked removes only this incarnation under r.mu. The caller
+// supplies its record so parking can call this while already holding c.mu.
+// Historical childrenIndex edges survive both parking and closure.
+func (r *Runner) removeResidentLocked(c *conv, rec Record) bool {
+	if c == nil || r.convs[rec.ReplyID] != c {
+		return false
+	}
+	delete(r.convs, rec.ReplyID)
+	if rec.Parent != nil {
+		kids := r.residentChildren[*rec.Parent]
+		if kids[rec.ReplyID] == c {
+			delete(kids, rec.ReplyID)
+			if len(kids) == 0 {
+				delete(r.residentChildren, *rec.Parent)
+			}
+		}
+	}
+	return true
+}
+
 // startConv starts serving rec. It writes the registration and the
 // snapshot, and tells the daemon, before it takes r.mu to list the
 // conversation, so no other conversation's Get, List, or act waits on
@@ -237,7 +275,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// A deletion timeout must wake even a loop still handling another request.
 		worktreeCloseC: make(chan string, 1),
 	}
-	if migrationHold {
+	// Startup rebuilds settlement fences before constructing any actors.
+	// A restored recipient must also hold its first kick and watcher.
+	if migrationHold || r.provisionalMigrationDestination(rec.ReplyID) {
 		c.migrationHold.Store(true)
 	}
 	if rec.Parent != nil {
@@ -280,7 +320,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if loaded != nil && rec.PendingCompaction != nil {
 		pc := rec.PendingCompaction
 		durable := r.durableProcess(rec.Backend)
-		c.compactCutResume = durable && pc.Resume && rec.HeldTurn != nil && rec.DurableTurn == nil &&
+		c.compactCutResume = durable && pc.Resume && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
 		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
 		deadHolderStage := !durable && rec.HolderID == "" &&
@@ -292,6 +332,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			// compaction. Drop the stale handoff and fall through to normal
 			// restart restore.
 			stalePendingCompaction = true
+			c.compactCutResume = false
 			c.rec.PendingCompaction = nil
 		} else {
 			// Restore a carry-forward compaction handoff before the loop or
@@ -374,10 +415,6 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	}
 	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
 	c.sends, c.drained, c.turnMark, c.voided = rec.Sends, rec.Drained, rec.TurnMark, rec.Voided
-	c.heldRes, c.holding = rec.HeldTurn, rec.HeldTurn != nil
-	if c.heldRes != nil {
-		c.heldRes.mark = rec.TurnMark
-	}
 	c.steered = slices.Clone(rec.Steered)
 	for i := range c.steered {
 		c.steered[i].Mark = rec.SteerMarks[c.steered[i].Seq]
@@ -386,11 +423,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if last := rec.LastTurn; last != nil {
 		// Persisted coverage keeps a wait for queued input from taking a
 		// prior settlement. Legacy records retain their zero-count behavior.
-		c.settled, c.settledReport = last.Result, last.ID
-		c.settled.n, c.settled.mark = 1, last.Mark
-		if !rec.TurnOpen && (last.Result.Status == TurnFailed || last.Result.Status == TurnInterrupted) {
-			c.lastErr = last.Result.Error
-		}
+		c.settled = TurnResult{ID: rec.ReplyID, Status: last.Result.Status, n: 1, mark: last.Mark}
 	}
 	if refusal != nil {
 		// A cross-harness worker shows why it does not run,
@@ -398,35 +431,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// open with this reason too).
 		c.lastErr = refusal.Error()
 	}
-	c.writeRegistration()
-	// A row a terminal login took while no daemon ran: the loop lets the
-	// session go before it takes anything else (settle), and nothing below
-	// starts for it.
-	foreign := c.isForeign()
-	if !foreign {
-		if stalePendingCompaction {
-			_ = c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
-		if r.opts.LiveHost != nil {
-			if slot, ok := r.opts.LiveHost.OpenHostedSlot(dir); ok {
-				c.live.setSlot(slot)
-				if live, ok := slot.(wsdashboard.InProcessLiveSlot); ok {
-					live.KeepAliveInProcess()
-				}
-				if folder, ok := slot.(wsdashboard.ObservedFoldSlot); ok && c.live.observedSeeded {
-					folder.FoldsObserved()
-				}
-			}
-		}
-		if rec.Lead {
-			// Bind after the slot is fixed: summary retries can wake off-loop.
-			c.live.summaryStore().SetWake(c.live.wake)
-		}
-		// A rejoin keeps the recovery file an earlier daemon left until its
-		// replay folds that file's evidence (finishAgyNativeReplay): this
-		// write, and any before then, reaches the live slot alone.
-		c.live.diskHold = rec.HolderID != ""
-		c.live.writeSnapshot()
+	foreign := false
+	if !rec.cloneStaged {
+		foreign = c.startRegistration(stalePendingCompaction)
 	}
 	if rec.HolderID != "" && !foreign {
 		c.compactInternalTurn = c.r.internalPrompt(rec)
@@ -469,6 +476,12 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		}
 	}
 	r.convs[rec.ReplyID] = c
+	r.trackResidentChildLocked(c)
+	if r.parkedMailFlush[rec.ReplyID] {
+		c.mailDebounce.flush.Store(true)
+		c.signalMail()
+		delete(r.parkedMailFlush, rec.ReplyID)
+	}
 	if migrationHold {
 		if r.migrating == nil {
 			r.migrating = make(map[string]struct{})
@@ -492,7 +505,11 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		claimWidth()
 	}
 	r.wg.Add(1)
-	go c.loop()
+	if rec.cloneStaged {
+		go c.awaitClonePublication()
+	} else {
+		go c.loop()
+	}
 	r.mu.Unlock()
 	if staleParkStop != nil {
 		staleParkStop()
@@ -503,19 +520,8 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if syncSlotOnStart && r.opts.afterUnparkStartupReconcile != nil {
 		r.opts.afterUnparkStartupReconcile(rec.ReplyID)
 	}
-	if (rec.Lead || rec.Parent != nil) && r.opts.Mail != nil && !foreign && !c.isMailStopped() {
-		// Mail that waited while no daemon ran is found by the first check.
-		// A spawned child is watched asleep too: mail to its address wakes
-		// it.
-		var stop func()
-		if dw, ok := r.opts.Mail.(DeferringWatcher); ok {
-			stop = dw.WatchDeferring(rec.Root, rec.WSKey, c.signalMail, c.mailDeferring)
-		} else {
-			stop = r.opts.Mail.Watch(rec.Root, rec.WSKey, c.signalMail)
-		}
-		if c.installMailStop(stop) {
-			c.signalMail()
-		}
+	if !rec.cloneStaged && !foreign {
+		c.startMailWatch(rec)
 	}
 	c.mu.Lock()
 	heldExec := c.heldExec
@@ -529,4 +535,56 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	return c
 }
 
-// requestError is an error a route answers with its status.
+func (c *conv) startRegistration(stalePendingCompaction bool) bool {
+	r, dir := c.r, c.dir
+	rec := c.record()
+	c.writeRegistration()
+	// A row a terminal login took while no daemon ran: the loop lets the
+	// session go before it takes anything else (settle), and nothing below
+	// starts for it.
+	foreign := c.isForeign()
+	if !foreign {
+		if stalePendingCompaction {
+			_ = c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		}
+		if r.opts.LiveHost != nil {
+			if slot, ok := r.opts.LiveHost.OpenHostedSlot(dir); ok {
+				c.live.setSlot(slot)
+				if live, ok := slot.(wsdashboard.InProcessLiveSlot); ok {
+					live.KeepAliveInProcess()
+				}
+				if folder, ok := slot.(wsdashboard.ObservedFoldSlot); ok && c.live.observedSeeded {
+					folder.FoldsObserved()
+				}
+			}
+		}
+		if rec.Lead {
+			// Bind after the slot is fixed: summary retries can wake off-loop.
+			c.live.summaryStore().SetWake(c.live.wake)
+		}
+		// A rejoin keeps the recovery file an earlier daemon left until its
+		// replay folds that file's evidence (finishAgyNativeReplay): this
+		// write, and any before then, reaches the live slot alone.
+		c.live.diskHold = rec.HolderID != ""
+		c.live.writeSnapshot()
+	}
+	return foreign
+}
+
+func (c *conv) startMailWatch(rec Record) {
+	r := c.r
+	if (rec.Lead || rec.Parent != nil) && r.opts.Mail != nil && !c.isMailStopped() {
+		// Mail that waited while no daemon ran is found by the first check.
+		// A spawned child is watched asleep too: mail to its address wakes
+		// it.
+		var stop func()
+		if dw, ok := r.opts.Mail.(DeferringWatcher); ok {
+			stop = dw.WatchDeferring(rec.Root, rec.WSKey, c.signalMail, c.mailDeferring)
+		} else {
+			stop = r.opts.Mail.Watch(rec.Root, rec.WSKey, c.signalMail)
+		}
+		if c.installMailStop(stop) {
+			c.signalMail()
+		}
+	}
+}

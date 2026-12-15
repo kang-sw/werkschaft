@@ -3,6 +3,7 @@
 package wsagent
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func (r *Runner) residentConv(id string) bool {
@@ -46,7 +49,11 @@ func restartCounting(h *harness, parked bool) *atomic.Int64 {
 		}
 	})
 	h.t.Cleanup(h.runner.Close)
-	time.Sleep(100 * time.Millisecond)
+	ctx, cancel := wstestutil.WaitContext(h.t)
+	defer cancel()
+	if err := h.runner.WaitStartupLoaded(ctx); err != nil {
+		h.t.Fatal(err)
+	}
 	armed.Store(true)
 	return &count
 }
@@ -61,8 +68,17 @@ func TestIdleConversationsRewriteNoRegistrationAndNotifyNothing(t *testing.T) {
 	}
 	rawA, modA := regStamp(t, h, a)
 	rawB, modB := regStamp(t, h, b)
-	// The heartbeat is 50 ms: many intervals pass.
-	time.Sleep(600 * time.Millisecond)
+	aConv := h.runner.conv(a)
+	bConv := h.runner.conv(b)
+	if aConv == nil || bConv == nil {
+		t.Fatalf("expected resident convs for %s and %s", a, b)
+	}
+	// Drive many heartbeat intervals synchronously without sleeping.
+	for range 12 {
+		if !aConv.do(aConv.heartbeat) || !bConv.do(bConv.heartbeat) {
+			t.Fatal("heartbeat failed on resident idle conversation")
+		}
+	}
 	for id, was := range map[string]struct {
 		raw string
 		mod time.Time
@@ -82,32 +98,47 @@ func TestIdleConversationsRewriteNoRegistrationAndNotifyNothing(t *testing.T) {
 
 func TestIdleChildParksAndRehydratesOnSend(t *testing.T) {
 	t.Parallel()
-	h, _ := agentHarness(t, func(o *Options) { o.ParkIdleChildren = true })
+	h, got := agentHarness(t, func(o *Options) { o.ParkIdleChildren = true })
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 	ap.reply("first done")
-	eventually(t, "first turn settled", func() bool {
+	wstestutil.Wait(t, "first turn settled and mailed", func() (bool, string) {
 		rec := h.record(a)
-		return rec.LastTurn != nil && !rec.TurnOpen
+		mails := got.lead()
+		return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen && len(mails) == 1,
+			fmt.Sprintf("open=%v lastTurn=%+v mails=%d", rec.TurnOpen, rec.LastTurn, len(mails))
 	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "first done" {
+		t.Fatalf("first child mail = %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, a, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "first done" {
+		t.Fatalf("first turn wait = %+v, %v", res, err)
+	}
 	h.asleep(a)
-	eventually(t, "the child parked", func() bool { return h.runner.isParked(a) && !h.runner.residentConv(a) })
+	wstestutil.Wait(t, "the child parked", func() (bool, string) {
+		parked := h.runner.isParked(a)
+		resident := h.runner.residentConv(a)
+		return parked && !resident, fmt.Sprintf("parked=%v resident=%v", parked, resident)
+	})
 	before := h.record(a)
-	if before.ClosedAt != "" || before.Parent == nil {
+	if before.ClosedAt != "" || before.Parent == nil || before.LastTurn == nil || before.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("a parked child's record = %+v", before)
 	}
 	st := h.state(a)
 	if st.Status == StatusClosed || st.Lifecycle != wsdashboard.SessionChildWaiting || !st.IsChild {
 		t.Fatalf("a parked child's state = %+v", st)
 	}
-	if !h.runner.OwnsLive(a) {
+	if !h.runner.OwnsLive(a) || !h.runner.OwnsParked(a) {
 		t.Fatal("a parked child is still owned live")
 	}
 	if len(h.runner.AgentList(h.leadCaller())) != 1 {
 		t.Fatal("agent.list lost the parked child")
 	}
-	// No rewrite while parked.
+	// No rewrite while parked across parked-expiry sweeps.
 	raw, mod := regStamp(t, h, a)
-	time.Sleep(300 * time.Millisecond)
+	h.runner.sweepParkedExpiry()
+	h.runner.sweepParkedExpiry()
 	if raw2, mod2 := regStamp(t, h, a); raw2 != raw || !mod2.Equal(mod) {
 		t.Fatal("a parked child's registration was rewritten")
 	}
@@ -127,12 +158,28 @@ func TestIdleChildParksAndRehydratesOnSend(t *testing.T) {
 	if after.ReplyID != a || after.WSKey != before.WSKey || after.Parent == nil || *after.Parent != *before.Parent {
 		t.Fatalf("rehydrated identity changed: %+v vs %+v", after, before)
 	}
-	if after.LastTurn == nil || after.LastTurn.Result.Message != "first done" {
-		t.Fatalf("history lost across the park: %+v", after.LastTurn)
+	if after.LastTurn == nil || after.LastTurn.Result.Status != TurnDone || after.LastTurn.Mark != before.LastTurn.Mark {
+		t.Fatalf("settlement stamp lost across the park: %+v vs %+v", after.LastTurn, before.LastTurn)
 	}
 	p.reply("second done")
+	wstestutil.Wait(t, "second turn settled and mailed", func() (bool, string) {
+		rec := h.record(a)
+		mails := got.lead()
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && len(mails) == 2,
+			fmt.Sprintf("open=%v lastTurn=%+v mails=%d", rec.TurnOpen, rec.LastTurn, len(mails))
+	})
+	if rep := got.lead()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "second done" {
+		t.Fatalf("second child mail = %+v", rep)
+	}
+	if res, err := h.runner.Wait(ctx, a, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "second done" {
+		t.Fatalf("second turn wait = %+v, %v", res, err)
+	}
 	h.asleep(a)
-	eventually(t, "parks again", func() bool { return h.runner.isParked(a) && !h.runner.residentConv(a) })
+	wstestutil.Wait(t, "parks again", func() (bool, string) {
+		parked := h.runner.isParked(a)
+		resident := h.runner.residentConv(a)
+		return parked && !resident, fmt.Sprintf("parked=%v resident=%v", parked, resident)
+	})
 }
 
 func TestDaemonStartKeepsWaitingChildrenParked(t *testing.T) {
@@ -157,11 +204,19 @@ func TestDaemonStartKeepsWaitingChildrenParked(t *testing.T) {
 		t.Fatal("a checkout release does not see the parked children")
 	}
 	for _, id := range []string{a, b} {
-		eventually(t, "parks again", func() bool { return h.runner.isParked(id) && !h.runner.residentConv(id) })
+		wstestutil.Wait(t, "parks again", func() (bool, string) {
+			parked := h.runner.isParked(id)
+			resident := h.runner.residentConv(id)
+			return parked && !resident, fmt.Sprintf("id=%s parked=%v resident=%v", id, parked, resident)
+		})
 	}
 	// Past the expiry the one sweep retires the subtree.
 	clk.advance(3 * day)
-	eventually(t, "the parked subtree expired", func() bool { return retainedExpired(h, a) && retainedExpired(h, b) })
+	wstestutil.Wait(t, "the parked subtree expired", func() (bool, string) {
+		expA := retainedExpired(h, a)
+		expB := retainedExpired(h, b)
+		return expA && expB, fmt.Sprintf("expA=%v expB=%v", expA, expB)
+	})
 }
 
 func TestDaemonStartParkedChildWakesOnSend(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
@@ -348,15 +349,16 @@ type Options struct {
 	// past ResetsAt + buffer when scheduling a quota continuation (clamped to
 	// [0, max]). Nil uses bounded random jitter.
 	QuotaContinuationJitter func(max time.Duration) time.Duration
-	// Report, when not nil, receives each settled turn of a conversation
-	// with a parent (Runner.Spawn): a turn's end, a failed start, a process
-	// lost mid-turn, and, when the next daemon loads the record, a turn
-	// this daemon's exit cut off. Closing the conversation reports nothing.
-	// It runs on the conversation's loop and must not block on the runner.
-	Report func(TurnReport)
+	// ChildMail enqueues runtime mail at a parent's reply ID, attaching
+	// hold in the same transaction. A nil hold means ordinary delivery.
+	// The runner wakes the mailbox and flushes the parent after enqueue.
+	ChildMail func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error
+	// ChildMailStore supplies the production store for idempotent child mail.
+	// Nil falls back to ChildMail for injectable posters.
+	ChildMailStore func() wsmailbox.Store
 	// SupervisorAlert, when not nil, delivers the worker supervisor's alert
 	// about a spawned worker to its external lead parent (ParentLead): a
-	// daemon notice, not a turn report, so it never goes through Report. Nil
+	// daemon notice independent of turn completion. Nil
 	// drops such alerts to the log. A hosted conversation parent takes its
 	// alert through its own loop instead (supervisor.go).
 	SupervisorAlert func(parent ParentRef, text string)
@@ -493,8 +495,6 @@ type Options struct {
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
 	removeRetiredPiArchive      func(string) error // archive removal fault in tests
-	// suppressReportDelivery simulates loss after settlement commits in tests.
-	suppressReportDelivery func(Record) bool
 }
 
 // Runner hosts the agent conversations of one dashboard daemon.
@@ -509,6 +509,9 @@ type Runner struct {
 	archiveLocator  func(string) []string
 	archiveAdoptMu  sync.Mutex
 	parkedWatchMu   sync.Mutex // serializes watch registration with synchronous archive detach
+
+	childMailScope string // immutable prefix derived from the runner directory
+	childMailRetry childMailCleanup
 
 	instance         string            // random per-runner launch identity, never a version
 	scratchRoots     map[string]string // immutable reply-id lineage; under mu
@@ -586,17 +589,17 @@ type Runner struct {
 	closedCold           list.List
 	closedLRU            map[string]*list.Element
 	closedBasePrune      map[string]bool
-	childrenIndex        map[ParentRef]map[string]bool // mu; parent identity is immutable
-	childrenIndexed      bool                          // mu; lazy index initialized for direct-constructed runners
-	execPresentation     execPresentationState         // mu; independent of edge-only descendantRev
-	descendantRev        atomic.Uint64                 // bumped only under mu on childrenIndex edge add/remove
-	descendantCache      map[string][]string           // mu; cached DescendantIDs slices keyed by rootID, cleared on edge change
-	pendingSpawns        map[ParentRef]int             // mu; in-flight width-checked spawns until registered
+	residentChildren     map[ParentRef]map[string]*conv // mu; only children currently in convs
+	childrenIndex        map[ParentRef]map[string]bool  // mu; parent identity is immutable
+	childrenIndexed      bool                           // mu; lazy index initialized for direct-constructed runners
+	execPresentation     execPresentationState          // mu; independent of edge-only descendantRev
+	descendantRev        atomic.Uint64                  // bumped only under mu on childrenIndex edge add/remove
+	descendantCache      map[string][]string            // mu; cached DescendantIDs slices keyed by rootID, cleared on edge change
+	pendingSpawns        map[ParentRef]int              // mu; in-flight width-checked spawns until registered
 
 	collectionMu      sync.Mutex
 	collections       map[string]*spawnCollection
 	collectionMembers map[string]*collectionMember
-	collectionReports map[collectionReport]*spawnCollection
 	// liveOwners mirrors resident *conv entries and parked records
 	// (parkedOwnerSentinel) for lock-free OwnsLive lookups without r.mu or c.mu.
 	liveOwners sync.Map
@@ -650,10 +653,14 @@ type Runner struct {
 	// channel per node while an expiry cascade is closing its tree, fencing
 	// concurrent spawns against publishing live children under an expiring
 	// ancestor. All under mu.
-	parked    map[string]bool
-	parkStop  map[string]func()
-	unparking map[string]chan struct{}
-	expiring  map[string]chan struct{}
+	// parkedMailFlush retains a transient debounce bypass under mu until resident
+	// registration consumes it or dropParkedLocked discards the parked incarnation.
+	// It is never persisted and survives an in-flight unpark.
+	parkedMailFlush map[string]bool
+	parked          map[string]bool
+	parkStop        map[string]func()
+	unparking       map[string]chan struct{}
+	expiring        map[string]chan struct{}
 	// migrating tracks source reply-ids with an active Clone/Move execution in
 	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
 	migrating map[string]struct{}

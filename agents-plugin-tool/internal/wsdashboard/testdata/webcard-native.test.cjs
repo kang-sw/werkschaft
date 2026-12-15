@@ -743,3 +743,60 @@ test('the top relay routes crash codes only to the owning frame and forgets reti
   ]);
   assert.equal(r.host.count(), 1);
 });
+
+function meter(f) {
+  const obs = [], rafs = [], n = { frames: 0, cancels: 0, geom: 0, obs };
+  const { document: d, getComputedStyle: cs, requestAnimationFrame: rq, cancelAnimationFrame: cx } = f.ctx, mk = d.createElement;
+  const track = e => (['getClientRects', 'getBoundingClientRect'].forEach(k => { const fn = e[k]; e[k] = function () { n.geom++; return fn.apply(this, arguments); }; }), e);
+  d.createElement = t => track(mk(t));
+  f.ctx.getComputedStyle = e => (n.geom++, cs(e));
+  f.ctx.requestAnimationFrame = fn => (n.frames++, rafs.push(fn), rq(fn));
+  f.ctx.cancelAnimationFrame = id => (n.cancels++, cx(id));
+  f.ctx.ResizeObserver = class { constructor(fn) { this.fn = fn; this.live = 0; obs.push(this); } observe() { this.live++; } disconnect() { this.live = 0; } };
+  return { n, rafs, track, zero() { n.frames = n.cancels = n.geom = 0; f.calls.length = 0; } };
+}
+
+test('retired crashed card stops observer, frame, measure until Reload', () => {
+  const t = card(), m = meter(t), c = t.api.open({ url: 'https://a.test/' }), O = m.n.obs, CR = 'renderer-crashed', eq = assert.deepEqual;
+  t.frames();
+  const id = t.calls[0][1], slot = c.body.children.at(-1);
+  eq([O.length, O[0].live], [1, 1]);
+  t.host.cb({ id, event: 'state', url: 'https://a.test/last' }); t.host.cb({ id, event: 'error', code: CR });
+  m.zero(); slot.box = { left: 10, top: 12, right: 110, bottom: 62 }; t.frames();
+  assert.ok(m.n.geom > 0);
+  eq([t.calls, O[0].live], [[['place', id, { x: 10, y: 12, w: 100, h: 50 }]], 1]);
+  const staleRaf = m.rafs.at(-1);
+  m.zero(); t.host.cb({ id, event: 'closed', reason: 'idle' });
+  eq([O[0].live, t.pending(), m.n.cancels, c.w.ext.live()], [0, 0, 1, false]);
+  assert.ok(['scroll', 'resize', 'pagehide'].every(k => !(t.docListeners[k]?.length || t.windowListeners[k]?.length)));
+  assert.equal(c.w.note.textContent, 'js.web.native.crashed');
+  m.zero(); t.frames(); t.WN.revive(); t.WN.frameHidden(true); t.WN.frameHidden(false);
+  t.fireDoc('visibilitychange'); t.fireDoc('ws-page-visibility'); O[0].fn(); staleRaf();
+  eq([m.n.frames, m.n.geom, t.pending(), t.calls.length], [0, 0, 0, 0]);
+  c.acts.find(a => a.icon === 'refresh-cw').run(c);
+  eq([O.length, O[1].live], [2, 1]); t.frames();
+  const opens = t.calls.filter(([op]) => op === 'open');
+  eq([opens.length, opens[0][1] !== id, opens[0][2], c.w.note.hidden], [1, true, 'https://a.test/last', true]);
+  assert.ok(t.calls.some(([op, cid]) => op === 'place' && cid === opens[0][1]));
+  c.w.ext.reload(); assert.equal(O.length, 2);
+});
+
+test('retired controller keeps peer frames and filters stale ids while hidden', () => {
+  const f = frame(), m = meter(f), ev1 = [], O = m.n.obs, CR = 'renderer-crashed', eq = assert.deepEqual;
+  const a = f.WN.attach(m.track(el()), e => ev1.push(e)), b = f.WN.attach(m.track(el()), () => {});
+  a.start('https://a.test/a'); const cbA = f.host.cb; b.start('https://a.test/b'); const cbB = f.host.cb;
+  f.frames();
+  const [idA, idB] = f.calls.filter(([op]) => op === 'open').map(x => x[1]);
+  cbA({ id: idA, event: 'error', code: CR }); cbA({ id: idA, event: 'closed', reason: 'idle' });
+  eq([O[0].live, O[1].live, f.pending()], [0, 1, 1]);
+  m.zero(); f.frames(); eq(f.calls.map(x => x[1]), [idB]);
+  cbB({ id: idB, event: 'error', code: CR }); cbB({ id: idB, event: 'closed', reason: 'evicted' });
+  eq([O[1].live, f.pending(), m.n.cancels], [0, 0, 1]);
+  f.ctx.document.hidden = true; m.zero(); ev1.length = 0; a.reload(); a.reload();
+  eq([O.length, O[2].live, f.calls.length], [3, 1, 0]);
+  for (const ev of [{ event: 'state', url: 'https://a.test/s' }, { event: 'error', code: CR }, { event: 'closed', reason: 'evicted' }]) cbA({ id: idA, ...ev });
+  eq(ev1, []);
+  f.ctx.document.hidden = false; f.frames();
+  const opens = f.calls.filter(([op]) => op === 'open');
+  eq([opens.length, opens[0][1] !== idA, opens[0][2], a.opened()], [1, true, 'https://a.test/a', true]);
+});

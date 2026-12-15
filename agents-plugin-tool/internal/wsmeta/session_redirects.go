@@ -25,6 +25,10 @@ type SessionRedirect struct {
 // defaults to SessionRedirectMove. Writes use the durable class because session
 // retirement depends on the tombstone surviving a crash.
 func (s *Store) PutSessionRedirect(ctx context.Context, r SessionRedirect) error {
+	return s.putSessionRedirect(ctx, r, nil)
+}
+
+func (s *Store) putSessionRedirect(ctx context.Context, r SessionRedirect, after func(*sql.Tx) error) error {
 	if err := validReplyID(r.SourceReplyID); err != nil {
 		return fmt.Errorf("wsmeta: session redirect source: %w", err)
 	}
@@ -48,7 +52,10 @@ func (s *Store) PutSessionRedirect(ctx context.Context, r SessionRedirect) error
 				retired_at = excluded.retired_at,
 				reason = excluded.reason`,
 			r.SourceReplyID, r.TargetReplyID, r.RetiredAt, r.Reason)
-		return err
+		if err != nil || after == nil {
+			return err
+		}
+		return after(tx)
 	})
 }
 
@@ -184,7 +191,8 @@ func (s *Store) SessionRedirects(ctx context.Context) ([]SessionRedirect, error)
 	return out, nil
 }
 
-// DeleteSessionRedirect removes sourceReplyID's tombstone. It is intended only
+// DeleteSessionRedirect atomically removes sourceReplyID's tombstone and
+// any pending transfer obligation. It is intended only
 // to roll back an aborted Move; normal session purge (DeleteSession) never
 // removes redirect tombstones.
 func (s *Store) DeleteSessionRedirect(ctx context.Context, sourceReplyID string) error {
@@ -193,6 +201,9 @@ func (s *Store) DeleteSessionRedirect(ctx context.Context, sourceReplyID string)
 	}
 	return s.write(ctx, durable, func(tx *sql.Tx) error {
 		if err := s.requireImported(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM session_migration_retry WHERE src_reply_id = ?`, sourceReplyID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM session_redirects WHERE source_reply_id = ?`, sourceReplyID)

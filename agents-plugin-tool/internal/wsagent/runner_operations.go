@@ -308,6 +308,10 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 		return r.sendAdmitted(id, text, operator, user, sender, true, systemNotice)
 	}
 	defer c.wmu.Unlock()
+	if err := r.migrationAdmissionError(id); err != nil {
+		c.mu.Unlock()
+		return State{}, err
+	}
 	if c.closed {
 		err := endedError(c.rec)
 		c.mu.Unlock()
@@ -379,7 +383,9 @@ func (r *Runner) Interrupt(id string) (State, []string, error) {
 		c.cancelQuotaContinuation(false)
 		fencedGen = r.fenceWebResearchInterrupt(id, c.turnGen.Load())
 		c.checkInterrupt()
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 		return nil
 	})
 	r.stopWebResearchUpTo(id, fencedGen)
@@ -577,9 +583,14 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	wbOnlyRev := int64(0)
 	credentialStale := false
 	authRefreshQueued := false
+	var canSteer *bool
 	if open {
 		c.mu.Lock()
 		rec = c.rec
+		if c.caps != nil {
+			allowed := c.caps.Allows(ItemSteer)
+			canSteer = &allowed
+		}
 		closed = c.closed
 		active = !closed && (c.turn || c.cmpActive || c.holding || len(c.approvals) != 0)
 		compacting = !closed && c.cmpActive
@@ -598,6 +609,24 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 			}, true
 		}
 		return wsdashboard.AgentSessionMeta{}, false
+	}
+	// Match Resolve's first applicable entry without allocating a complete
+	// capability map for each dashboard rail row before initialization.
+	if canSteer == nil {
+		if profile := r.opts.Backends[rec.Backend].Catalog; profile != nil {
+			role := RoleWorker
+			if rec.Lead {
+				role = RoleLead
+			}
+			allowed := false
+			for _, entry := range profile.Entries {
+				if entry.Item == ItemSteer && entry.applies(role, profile.Newest) {
+					allowed = entry.Grade != GradeUnsupported
+					break
+				}
+			}
+			canSteer = &allowed
+		}
 	}
 	retired := hasRedirect || rec.RetiredNonRecoverable
 	if redirectTo == "" {
@@ -619,6 +648,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		}
 	}
 	return wsdashboard.AgentSessionMeta{
+		CanSteer:              canSteer,
 		Hosted:                rec.Lead,
 		IsChild:               r.isChildRecord(rec),
 		IsCompanion:           isCompanion,
@@ -699,7 +729,7 @@ func (r *Runner) setPermissionMode(id, mode string, user bool) (State, error) {
 // closed conversation refuses Send. Open descendants through conversation
 // parents and a lead's hosted
 // children (children.go), close first, deepest first. A conversation parent
-// whose done turn waited for this child's report is released. A
+// holding for this child refreshes its derived holding state. A
 // conversation whose retiring holder could not be ended stays open and
 // fails the close (errHolderNotEnded); a descendant that does stops the
 // cascade before its ancestors close, so closing id again retries it.
@@ -711,6 +741,10 @@ func (r *Runner) CloseConversation(id string) (State, error) {
 // closeConversation returns the deepest-first order on success, or a nil
 // order if the cascade fails.
 func (r *Runner) closeConversation(id string) (State, []string, error) {
+	// Refuse before closing a mini or waiting for the Move's resume lock.
+	if err := r.migrationAdmissionError(id); err != nil {
+		return State{}, nil, err
+	}
 	unfenceMini, err := r.closeOwnedMiniForClose(id)
 	if err != nil {
 		return State{}, nil, err
@@ -740,6 +774,9 @@ func (r *Runner) closeConversation(id string) (State, []string, error) {
 }
 
 func (r *Runner) closeConversationExpiry(id string, checkAge bool) (State, []string, error) {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return State{}, nil, err
+	}
 	if err := r.awaitExecBound(); err != nil {
 		return State{}, nil, fmt.Errorf("close %s: %w", id, err)
 	}
@@ -821,7 +858,7 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 			markedExpiring = append(markedExpiring, c)
 		}
 		c.mu.Unlock()
-		plan.incarnations[d] = expiryIncarnation{conv: c, parked: false, gen: newGen, sends: snap.sends, lastTurnID: snap.lastTurnID}
+		plan.incarnations[d] = expiryIncarnation{conv: c, parked: false, gen: newGen, sends: snap.sends, settledN: snap.settledN, lastTurnMark: snap.lastTurnMark}
 		if !c.do(func() {
 			// Consume startConvWith's initial mail signal before running
 			// mailChanged so a resident mailC token does not trip admitsExpiryTree
@@ -934,8 +971,7 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	}
 	st := expected.state()
 	r.mu.Lock()
-	if r.convs[id] == expected {
-		delete(r.convs, id)
+	if r.removeResidentLocked(expected, closedRec) {
 		if r.escalations != nil {
 			r.escalations.forgetRoot(id)
 		}
@@ -982,12 +1018,12 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 	return st, nil
 }
 
-// releaseParent releases the done turn conversation id's conversation
-// parent held for it (releaseHeld), once id closed.
+// releaseParent signals conversation id's conversation parent to refresh its
+// derived holding state once id closed.
 func (r *Runner) releaseParent(id string) {
 	if rec, ok := r.memoryRecordOf(id); ok && rec.Parent != nil && rec.Parent.Kind == ParentConversation {
-		if parent := r.convKnown(rec.Parent.ReplyID); parent != nil {
-			parent.do(parent.releaseHeld)
+		if parent := r.resident(rec.Parent.ReplyID); parent != nil {
+			parent.signalSpawn()
 		}
 	}
 }
@@ -998,6 +1034,7 @@ func (r *Runner) closeOne(id string) (State, error) {
 }
 
 func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, error) {
+	var closedConv *conv
 	var closedRec Record
 	var commands []wslive.SlashCommand
 	st, err := r.act(id, func(c *conv) error {
@@ -1014,6 +1051,7 @@ func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, err
 				return errExpiryAborted
 			}
 		}
+		closedConv = c
 		closedRec = c.record()
 		commands = c.cachedCommands()
 		return nil
@@ -1022,12 +1060,11 @@ func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, err
 		return st, err
 	}
 	r.mu.Lock()
-	if c, ok := r.convs[id]; ok {
-		delete(r.convs, id)
+	if r.removeResidentLocked(closedConv, closedRec) {
 		if r.escalations != nil {
 			r.escalations.forgetRoot(id)
 		}
-		r.liveOwners.CompareAndDelete(id, c)
+		r.liveOwners.CompareAndDelete(id, closedConv)
 		r.storeHydratedClosedLocked(closedRec, st)
 		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
 	}
@@ -1104,6 +1141,9 @@ func (r *Runner) ConvHistoryAccess(id string) bool {
 // ReviveLead unhides an archived lead or reopens a closed lead. Live leads are
 // a no-op; child/worker sessions and unknown/pruned IDs return a clear error.
 func (r *Runner) ReviveLead(id string) error {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return err
+	}
 	if err := r.retiredByMoveError(id, nil); err != nil {
 		return err
 	}
@@ -1151,9 +1191,22 @@ func (r *Runner) ReviveLead(id string) error {
 	}
 }
 
+// A held Move source still takes input until recovery owns it. The
+// destination fence is installed before publication and remains through
+// rollback or commit, including the transition out of migrationHold.
+func (r *Runner) migrationAdmissionError(id string) error {
+	if r.provisionalMigrationDestination(id) || r.migrationRecoveryPending(id) {
+		return conflict("session is unavailable during migration or recovery")
+	}
+	return nil
+}
+
 // open returns the open conversation id: errClosed for a closed one,
 // errUnknown for one the runner never had.
 func (r *Runner) open(id string) (*conv, error) {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return nil, err
+	}
 	if _, err := r.promoteUnknown(id); err != nil {
 		return nil, err
 	}
@@ -1177,8 +1230,13 @@ func (r *Runner) openAdmitted(id string) (*conv, error) {
 		rec, closed = r.closedRecordLocked(id)
 		r.mu.Unlock()
 	}
+	// Recheck after resolving the owner, including callers that bypass
+	// archive promotion and arrivals during publication.
 	switch {
 	case open:
+		if err := r.migrationAdmissionError(id); err != nil {
+			return nil, err
+		}
 		return c, nil
 	case closed:
 		return nil, endedError(rec)

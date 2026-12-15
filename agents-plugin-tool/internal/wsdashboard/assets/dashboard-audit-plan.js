@@ -87,8 +87,46 @@
     tool_progress: 1
   };
 
+  function auIsThinkingIncomplete(ev) {
+    if (!ev) return false;
+    if (ev.incomplete) return true;
+    var st = ev.stored_trunc;
+    return !!(st && (st.in || st.out || st.raw));
+  }
+
+  function auIsSuppressedAuditEvent(ev) {
+    if (!ev) return false;
+    if (ev.kind === "thinking") {
+      if (auIsThinkingIncomplete(ev)) return false;
+      if (ev.signature_only === true) return true;
+      if (ev.thinking_empty === true) return true;
+      if (ev.thinking_empty === false) return false;
+      // Preserve legacy summaries with missing byte counts or real content;
+      // hide only when explicit zero counts or redacted subkind prove empty.
+      var hasText = !!(String(ev.title || "").trim() || String(ev.in || "").trim() ||
+        String(ev.out || "").trim() || ev.has_out);
+      if (hasText) return false;
+      if (typeof ev.in_bytes === "number" && typeof ev.out_bytes === "number" &&
+          ev.in_bytes <= 0 && ev.out_bytes <= 0) {
+        return true;
+      }
+      return String(ev.subkind || "").trim().toLowerCase() === "redacted" &&
+        !(ev.in_bytes > 0) && !(ev.out_bytes > 0);
+    }
+    if (ev.kind === "hook") {
+      var h = ev.hook;
+      if (!h || typeof h !== "object") return false;
+      if (h.silent_success === true) return true;
+      var phase = String(h.phase || "").trim().toLowerCase();
+      return phase === "started" || phase === "hook_started";
+    }
+    return false;
+  }
+
   function auIsProtocolNoiseEvent(ev) {
-    if (!ev || ev.kind !== "system") return false;
+    if (!ev) return false;
+    if (ev.kind === "thinking" || ev.kind === "hook") return auIsSuppressedAuditEvent(ev);
+    if (ev.kind !== "system") return false;
     if (auIsSessionStartEvent(ev) || auEventOwnerKind(ev)) return false;
     var sub = String(ev.subkind || "").trim().toLowerCase();
     if (!sub) return false;
@@ -157,20 +195,55 @@
 
   function auHiddenKindLabel(kind) {
     var meta = AU_HIDDEN_SET[kind];
-    if (meta && typeof wsT === "function") return wsT(meta.i18n);
+    if (meta) return wsT(meta.i18n);
     return kind || "event";
+  }
+
+  function auIsRawHookPayload(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return true;
+    return /^\{\s*(?:"|\}|$)/.test(s) || /^\[\s*(?:\{|\[|"|\d|-|true\b|false\b|null\b|\]|$)/.test(s);
   }
 
   function auFormatHiddenPreview(ev, fmtBytesFn) {
     if (!ev) return "";
     var parts = [];
     if (ev.subkind) parts.push(String(ev.subkind));
-    if (ev.title) parts.push(String(ev.title));
+    if (ev.kind === "thinking") {
+      if (auIsThinkingIncomplete(ev)) parts.push(wsT("js.audit.thinking.incomplete"));
+      if (ev.title) parts.push(String(ev.title));
+    } else if (ev.kind === "hook") {
+      var h = ev.hook;
+      if (h && typeof h === "object") {
+        var detailCount = 0;
+        var status = String(h.status || "").trim();
+        var outcome = String(h.outcome || "").trim();
+        var phase = String(h.phase || "").trim();
+        var msg = String(h.message || "").trim();
+        var hasExit = typeof h.exit_code === "number" && isFinite(h.exit_code);
+        if (status && status !== "completed") { parts.push(status); detailCount++; }
+        if (outcome && outcome !== "success" && outcome !== status) { parts.push(outcome); detailCount++; }
+        if (hasExit && h.exit_code !== 0) { parts.push(wsT("js.audit.hook.exit", h.exit_code)); detailCount++; }
+        if (msg) { parts.push(msg); detailCount++; }
+        if (!detailCount) {
+          if (status) parts.push(status);
+          else if (outcome) parts.push(outcome);
+          else if (hasExit) parts.push(wsT("js.audit.hook.exit", h.exit_code));
+          else if (phase) parts.push(phase);
+        }
+      }
+      if (parts.length === (ev.subkind ? 1 : 0) && ev.title && !auIsRawHookPayload(ev.title)) {
+        var hTitle = String(ev.title).trim();
+        if (hTitle && parts.indexOf(hTitle) < 0) parts.push(hTitle);
+      }
+    } else {
+      if (ev.title) parts.push(String(ev.title));
+    }
     if (!parts.length && fmtBytesFn) {
       var bytes = ev.out_bytes || ev.in_bytes || 0;
       if (bytes > 0) parts.push(fmtBytesFn(bytes));
     }
-    if (!parts.length && ev.id) parts.push(String(ev.id));
+    if (!parts.length) parts.push(auHiddenKindLabel(ev.kind));
     return parts.join(" · ");
   }
 

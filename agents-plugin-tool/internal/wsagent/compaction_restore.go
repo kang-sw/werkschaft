@@ -153,3 +153,11 @@ func insertBeforeRestoreClose(bundle, section string) string {
 	}
 	return strings.TrimSpace(bundle) + "\n\n" + section
 }
+
+// consumeCompactionMail removes only the captured prefix. Later arrivals retain
+// their original envelopes (including sender attribution) and FIFO order.
+func consumeCompactionMail(rec *Record, mails []string) {
+	if len(mails) > 0 && len(rec.Mail) >= len(mails) && slices.Equal(rec.Mail[:len(mails)], mails) {
+		rec.Mail = slices.Clone(rec.Mail[len(mails):])
+	}
+}

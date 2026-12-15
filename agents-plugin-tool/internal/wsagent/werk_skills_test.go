@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/werk"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestWerkLeadSkillIsolationSurvivesReopen(t *testing.T) {
@@ -45,10 +47,11 @@ func TestWerkLeadSkillIsolationSurvivesReopen(t *testing.T) {
 			writeWerkSkill(t, filepath.Join(h.root, ".agents", "skills", "local"), "local", "release fixture local", "body")
 			st := h.lead(BackendWerk, LeadOptions{Model: "vendor/some-model", PluginIsolation: isolation})
 			h.send(st.ID, "first")
-			eventually(t, "first request settled", func() bool {
-				rec := werkRecord(t, h, st.ID)
-				return rec.LastTurn != nil && rec.LastTurn.Result.Message == "first"
-			})
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			if res, err := h.runner.Wait(ctx, st.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "first" {
+				t.Fatalf("first request wait = %+v, err=%v", res, err)
+			}
 			if _, err := h.runner.CloseConversation(st.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +61,10 @@ func TestWerkLeadSkillIsolationSurvivesReopen(t *testing.T) {
 				t.Fatalf("reopen = %+v, %v", reopened, err)
 			}
 			h.send(st.ID, "second")
-			eventually(t, "second request reached the model", func() bool { return model.requestCount() == 2 })
+			wstestutil.Wait(t, "second request reached the model", func() (bool, string) {
+				n := model.requestCount()
+				return n == 2, fmt.Sprintf("requests=%d", n)
+			})
 			model.mu.Lock()
 			defer model.mu.Unlock()
 			for i, req := range model.reqs {

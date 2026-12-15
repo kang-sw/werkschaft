@@ -2,9 +2,12 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestAgyAuthFailuresAreTerminalAndNeverQuota(t *testing.T) {
@@ -16,15 +19,21 @@ func TestAgyAuthFailuresAreTerminalAndNeverQuota(t *testing.T) {
 			if got := agyModelFailureClass(text); got != "authentication/access denied" {
 				t.Fatalf("class = %q", got)
 			}
-			h, _, reports := agyWatchdogHarnessWithSilence(t, "45", "3", false)
+			h, _, got := agyWatchdogHarnessWithSilence(t, "45", "3", false)
 			id, p := startAgyWatchdogTurn(t, h, true)
 			m := newAgyMapper("s")
 			m.promptSent("ws-p-watchdog-1")
 			feedAgyWatchdogLines(m, p, agyFailureChunk("⚠ API error (attempt 1): "+text))
-			eventually(t, "auth failure stops without waiting for a prompt response", func() bool { return !h.state(id).Process && len(reports.list()) == 1 })
-			rep := reports.list()[0].Result
-			if rep.Status != TurnFailed || !strings.Contains(rep.Error, "authentication/access denied") {
-				t.Fatalf("report: %+v", rep)
+			wstestutil.Wait(t, "auth failure stops without waiting for a prompt response", func() (bool, string) {
+				st := h.state(id)
+				return !st.Process, fmt.Sprintf("process=%v status=%s", st.Process, st.Status)
+			})
+			mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+			if len(got.list()) != 1 || !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": ") || !strings.Contains(mail.env.Content, "authentication/access denied") {
+				t.Fatalf("child mail: %+v (all=%+v)", mail, got.list())
+			}
+			if res.Status != TurnFailed || !strings.Contains(res.Error, "authentication/access denied") {
+				t.Fatalf("wait result: %+v", res)
 			}
 			c := h.runner.conv(id)
 			c.do(func() {
@@ -55,16 +64,19 @@ func TestAgyRPCAuthErrorsCannotTriggerQuotaOrCancelledRetry(t *testing.T) {
 		`{"code":-32603,"message":"account suspended"}`,
 	} {
 		t.Run(payload, func(t *testing.T) {
-			h, _, reports := agyWatchdogHarnessWithSilence(t, "45", "3", false)
+			h, _, got := agyWatchdogHarnessWithSilence(t, "45", "3", false)
 			id, p := startAgyWatchdogTurn(t, h, true)
 			c := h.runner.conv(id)
 			c.do(func() { c.modelWaitCancelling = true })
 			m := newAgyMapper("s")
 			m.promptSent("ws-p-watchdog-1")
 			feedAgyWatchdogLines(m, p, `{"jsonrpc":"2.0","id":"ws-p-watchdog-1","error":`+payload+`}`)
-			eventually(t, "auth RPC settles", func() bool { return len(reports.list()) == 1 })
-			if got := reports.list()[0].Result; got.Status != TurnFailed || !strings.Contains(got.Error, "authentication/access denied") {
-				t.Fatalf("report: %+v", got)
+			mail, res := waitAgyWatchdogChildMail(t, h, got, id)
+			if len(got.list()) != 1 || !strings.HasPrefix(mail.env.Content, "turn "+TurnFailed+": ") || !strings.Contains(mail.env.Content, "authentication/access denied") {
+				t.Fatalf("child mail: %+v (all=%+v)", mail, got.list())
+			}
+			if res.Status != TurnFailed || !strings.Contains(res.Error, "authentication/access denied") {
+				t.Fatalf("wait result: %+v", res)
 			}
 			if st := h.state(id); st.Failure != nil {
 				t.Fatalf("auth error became quota: %+v", st.Failure)

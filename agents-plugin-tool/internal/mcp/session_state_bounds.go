@@ -138,9 +138,6 @@ func renderRestoreChildrenWithMode(children []wsagent.AgentChild, liveOnly bool)
 				fmt.Fprintf(&childBuf, " (%s)", child.Label)
 			}
 			fmt.Fprintf(&childBuf, ": %s; tier=%s; authority=%s", child.State, child.Tier, child.Authority)
-			if child.LastReport != "" {
-				fmt.Fprintf(&childBuf, "; last=%s", child.LastReport)
-			}
 			if child.Error != "" {
 				fmt.Fprintf(&childBuf, "; error=%s", child.Error)
 			}

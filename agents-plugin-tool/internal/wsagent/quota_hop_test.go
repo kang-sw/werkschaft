@@ -3,17 +3,21 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type hopProc struct {
@@ -98,7 +102,7 @@ func newHopTestEnv(t *testing.T, withAlternate bool, cfgOverrides map[string]str
 		h:          h,
 		claudeBack: claudeBack,
 		werkBack:   werkBack,
-		got:        &reports{},
+		got:        &reports{h: h},
 		now:        time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC),
 		timers:     &leverTimers{},
 	}
@@ -120,7 +124,8 @@ func newHopTestEnv(t *testing.T, withAlternate bool, cfgOverrides map[string]str
 		}
 		return fn(backend, model)
 	}
-	h.config.Report = env.got.add
+	h.config.Mail = newHeldFakeMail()
+	h.config.ChildMail = env.got.add
 	h.config.Backends[BackendClaude] = BackendRegistration{
 		Backend:         claudeBack,
 		ProcessKind:     ProcessDurable,
@@ -247,8 +252,8 @@ func (e *hopTestEnv) createHostedLead(t *testing.T) (State, *fakeProc) {
 	proc := e.h.backend.waitProc(t, before)
 	proc.nextSent(t)
 	e.endTurn(proc)
-	eventually(t, "hosted lead idle", func() bool {
-		return e.h.state(st.ID).Status == StatusIdle
+	wstestutil.Wait(t, "hosted lead idle", func() (bool, string) {
+		return e.h.state(st.ID).Status == StatusIdle, "waiting for lead idle"
 	})
 	return e.h.state(st.ID), proc
 }
@@ -303,21 +308,16 @@ func (e *hopTestEnv) spawnNestedChild(t *testing.T, parentTok, tier, label, prom
 	return e.h.state(agentID(res.Address)), proc, tok
 }
 
-func (e *hopTestEnv) reportsFor(parentReplyID string) []TurnReport {
-	var out []TurnReport
-	for _, rep := range e.got.list() {
-		if rep.Parent.ReplyID == parentReplyID {
-			out = append(out, rep)
-		}
-	}
-	return out
+func (e *hopTestEnv) mailsFor(parentReplyID string) []capturedChildMail {
+	return e.got.forRecipient(parentReplyID)
 }
 
-func (e *hopTestEnv) reportsForChild(parentReplyID, childID string) []TurnReport {
-	var out []TurnReport
-	for _, rep := range e.got.list() {
-		if rep.Parent.ReplyID == parentReplyID && rep.Child.ID == childID {
-			out = append(out, rep)
+func (e *hopTestEnv) mailsForChild(parentReplyID, childID string) []capturedChildMail {
+	wantReplyTo := wsmailbox.ReplyIDPrefix + childID
+	var out []capturedChildMail
+	for _, m := range e.got.forRecipient(parentReplyID) {
+		if m.env.ReplyTo == wantReplyTo {
+			out = append(out, m)
 		}
 	}
 	return out
@@ -333,9 +333,9 @@ func TestQuotaHopWorkerAlertNoLeadContinuation(t *testing.T) {
 	resetsAt := env.currentNow().Add(2 * time.Hour).UnixMilli()
 	env.failWithUsageLimit(proc, "You've hit your 5-hour limit", resetsAt)
 
-	eventually(t, "worker failed", func() bool {
+	wstestutil.Wait(t, "worker failed", func() (bool, string) {
 		st := env.h.state(worker.ID)
-		return st.Status == StatusIdle && st.Error != ""
+		return st.Status == StatusIdle && st.Error != "", "waiting for worker failure"
 	})
 	st := env.h.state(worker.ID)
 	if st.Failure != nil {
@@ -371,15 +371,22 @@ func TestQuotaHopDirectHealthyParentsAndReportShape(t *testing.T) {
 		resetsAt := env.currentNow().Add(90 * time.Minute).UnixMilli()
 		env.failWithUsageLimit(proc, "5-hour usage limit reached", resetsAt)
 
-		eventually(t, "single exhaustion report to hosted lead", func() bool {
-			return len(env.reportsFor(lead.ID)) == 1
+		wstestutil.Wait(t, "single exhaustion mail to hosted lead", func() (bool, string) {
+			return len(env.mailsFor(lead.ID)) == 1, "waiting for exhaustion mail"
 		})
-		time.Sleep(50 * time.Millisecond)
-		reps := env.reportsFor(lead.ID)
+		env.h.runner.conv(worker.ID).do(func() {})
+		env.h.runner.conv(lead.ID).do(func() {})
+		reps := env.mailsFor(lead.ID)
 		if len(reps) != 1 {
-			t.Fatalf("want exactly 1 report (no duplicate), got %d: %+v", len(reps), reps)
+			t.Fatalf("want exactly 1 mail (no duplicate), got %d: %+v", len(reps), reps)
 		}
-		text := reps[0].Text
+		if reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID {
+			t.Fatalf("unexpected child mail envelope: %+v", reps[0])
+		}
+		if rec := env.record(t, worker.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
+			t.Fatalf("worker record = %+v, want TurnFailed", rec)
+		}
+		text := reps[0].env.Content
 		if !strings.HasPrefix(text, "QUOTA EXHAUSTED: impl-worker ("+AgentAddress(worker.ID)+")\n") {
 			t.Fatalf("unexpected header: %q", text)
 		}
@@ -422,15 +429,18 @@ func TestQuotaHopDirectHealthyParentsAndReportShape(t *testing.T) {
 
 		env.failWithUsageLimit(proc, "usage limit hit", 0)
 
-		eventually(t, "single exhaustion report to external lead", func() bool {
-			return len(env.reportsFor(extParent.ReplyID)) == 1
+		wstestutil.Wait(t, "single exhaustion mail to external lead", func() (bool, string) {
+			return len(env.mailsFor(extParent.ReplyID)) == 1, "waiting for external lead mail"
 		})
-		time.Sleep(50 * time.Millisecond)
-		reps := env.reportsFor(extParent.ReplyID)
+		env.h.runner.conv(worker.ID).do(func() {})
+		reps := env.mailsFor(extParent.ReplyID)
 		if len(reps) != 1 {
-			t.Fatalf("want exactly 1 report to external lead, got %d", len(reps))
+			t.Fatalf("want exactly 1 mail to external lead, got %d", len(reps))
 		}
-		text := reps[0].Text
+		if reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID {
+			t.Fatalf("unexpected external child mail envelope: %+v", reps[0])
+		}
+		text := reps[0].env.Content
 		if !strings.HasPrefix(text, "QUOTA EXHAUSTED: ext-worker ("+AgentAddress(worker.ID)+")\n") {
 			t.Fatalf("unexpected header: %q", text)
 		}
@@ -448,14 +458,18 @@ func TestQuotaHopDirectHealthyParentsAndReportShape(t *testing.T) {
 	t.Run("external lead with resets_at still omits ws/cron but includes alternate harness", func(t *testing.T) {
 		env := newHopTestEnv(t, true, nil)
 		extParent := ParentRef{Kind: ParentLead, ReplyID: "extlead2"}
-		_, proc, _ := env.spawnDirectWorker(t, extParent, BackendClaude, "ext-worker-2", "small")
+		w, proc, _ := env.spawnDirectWorker(t, extParent, BackendClaude, "ext-worker-2", "small")
 
 		env.failWithUsageLimit(proc, "usage limit hit", env.currentNow().Add(time.Hour).UnixMilli())
 
-		eventually(t, "exhaustion report to external lead 2", func() bool {
-			return len(env.reportsFor(extParent.ReplyID)) == 1
+		wstestutil.Wait(t, "exhaustion mail to external lead 2", func() (bool, string) {
+			return len(env.mailsFor(extParent.ReplyID)) == 1, "waiting for external lead 2 mail"
 		})
-		text := env.reportsFor(extParent.ReplyID)[0].Text
+		reps := env.mailsFor(extParent.ReplyID)
+		if reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID {
+			t.Fatalf("unexpected external child mail envelope: %+v", reps[0])
+		}
+		text := reps[0].env.Content
 		if strings.Contains(text, "ws/cron") {
 			t.Fatalf("external lead must not get ws/cron hint even with resets_at:\n%s", text)
 		}
@@ -485,36 +499,49 @@ func TestQuotaHopSkipsExhaustedSubLeadsWithoutWakingOrSticking(t *testing.T) {
 		return 0
 	})
 	env.failWithUsageLimit(sub2Proc, "sub2 usage limit", resetsAt)
-	eventually(t, "sub2 exhausted and hopped to lead", func() bool {
-		return len(env.reportsForChild(lead.ID, sub2.ID)) == 1
+	wstestutil.Wait(t, "sub2 exhausted and hopped to lead", func() (bool, string) {
+		return len(env.mailsForChild(lead.ID, sub2.ID)) == 1, "waiting for sub2 hopped mail"
 	})
 	// sub1 must not have been woken by sub2's exhaustion either.
-	noSend(t, sub1Proc, "exhausted sub1 must not wake for sub2")
+	requireNoProcSend(t, env.h, sub1.ID, sub1Proc, "exhausted sub1 must not wake for sub2")
+	if mails := env.mailsFor(sub1.ID); len(mails) != 0 {
+		t.Fatalf("exhausted sub1 received mail for sub2: %+v", mails)
+	}
 
 	// Now leaf hits usage limit: must skip BOTH sub2 (failure) and sub1 (QuotaResetAt) and reach top-lead.
 	env.failWithUsageLimit(leafProc, "leaf usage limit", resetsAt)
-	eventually(t, "leaf exhaustion hopped to top-lead", func() bool {
-		return len(env.reportsForChild(lead.ID, leaf.ID)) == 1
+	wstestutil.Wait(t, "leaf exhaustion hopped to top-lead", func() (bool, string) {
+		return len(env.mailsForChild(lead.ID, leaf.ID)) == 1, "waiting for leaf hopped mail"
 	})
-	noSend(t, sub2Proc, "exhausted sub2 must not wake for leaf")
-	noSend(t, sub1Proc, "exhausted sub1 must not wake for leaf")
+	requireNoProcSend(t, env.h, sub2.ID, sub2Proc, "exhausted sub2 must not wake for leaf")
+	requireNoProcSend(t, env.h, sub1.ID, sub1Proc, "exhausted sub1 must not wake for leaf")
+	if mails := env.mailsFor(sub2.ID); len(mails) != 0 {
+		t.Fatalf("exhausted sub2 received mail for leaf: %+v", mails)
+	}
+	if mails := env.mailsFor(sub1.ID); len(mails) != 0 {
+		t.Fatalf("exhausted sub1 received mail for leaf: %+v", mails)
+	}
 
-	// Verify leaf settled cleanly, PendingReports cleared, and openChildOf(sub2) is false.
-	eventually(t, "leaf settled and unblocked", func() bool {
+	// Verify leaf settled cleanly and no longer holds sub2.
+	wstestutil.Wait(t, "leaf settled and unblocked", func() (bool, string) {
 		rec := env.record(t, leaf.ID)
-		return !rec.TurnOpen && len(rec.PendingReports) == 0 && !env.h.runner.conv(leaf.ID).openChildOf(ParentRef{Kind: ParentConversation, ReplyID: sub2.ID})
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed &&
+			!env.h.state(leaf.ID).Holding && !env.h.state(sub2.ID).Holding, "waiting for leaf settle and holding clear"
 	})
-	leafReps := env.reportsForChild(lead.ID, leaf.ID)
+	leafReps := env.mailsForChild(lead.ID, leaf.ID)
 	if len(leafReps) != 1 {
-		t.Fatalf("expected 1 hopped report for leaf, got %d", len(leafReps))
+		t.Fatalf("expected 1 hopped mail for leaf, got %d", len(leafReps))
 	}
 	rep := leafReps[0]
-	wantSkipped := "skipped_ancestors: " + AgentAddress(sub2.ID) + ", " + AgentAddress(sub1.ID) + "\n"
-	if !strings.HasPrefix(rep.Text, "QUOTA EXHAUSTED: leaf-worker ("+AgentAddress(leaf.ID)+")\n") {
-		t.Fatalf("unexpected hopped header: %q", rep.Text)
+	if rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+leaf.ID {
+		t.Fatalf("unexpected hopped mail envelope: %+v", rep)
 	}
-	if !strings.Contains(rep.Text, wantSkipped) {
-		t.Fatalf("want %q in hopped report:\n%s", wantSkipped, rep.Text)
+	wantSkipped := "skipped_ancestors: " + AgentAddress(sub2.ID) + ", " + AgentAddress(sub1.ID) + "\n"
+	if !strings.HasPrefix(rep.env.Content, "QUOTA EXHAUSTED: leaf-worker ("+AgentAddress(leaf.ID)+")\n") {
+		t.Fatalf("unexpected hopped header: %q", rep.env.Content)
+	}
+	if !strings.Contains(rep.env.Content, wantSkipped) {
+		t.Fatalf("want %q in hopped report:\n%s", wantSkipped, rep.env.Content)
 	}
 }
 
@@ -529,26 +556,32 @@ func TestQuotaHopStopsAtHealthyNonLeadSubWorker(t *testing.T) {
 
 	// healthySub finishes its first turn (held for children), exhaustedSub hits quota and hops to healthySub.
 	env.endTurn(healthyProc)
-	eventually(t, "healthySub idle after initial turn", func() bool {
-		return env.h.state(healthySub.ID).Status == StatusIdle
+	wstestutil.Wait(t, "healthySub idle after initial turn", func() (bool, string) {
+		return env.h.state(healthySub.ID).Status == StatusIdle, "waiting for healthySub idle"
 	})
 	resetsAt := env.currentNow().Add(time.Hour).UnixMilli()
 	env.failWithUsageLimit(exhaustedProc, "sub quota hit", resetsAt)
-	// healthySub takes exhaustedSub's report and finishes that turn.
+	// healthySub takes exhaustedSub's child mail and finishes that turn.
 	msg1 := healthyProc.nextSent(t)
-	if !strings.HasPrefix(msg1, "QUOTA EXHAUSTED: exhausted-sub ("+AgentAddress(exhaustedSub.ID)+")\n") {
-		t.Fatalf("healthySub first exhaustion report = %q", msg1)
+	if !strings.HasPrefix(msg1, "(child) QUOTA EXHAUSTED: exhausted-sub ("+AgentAddress(exhaustedSub.ID)+")\n") {
+		t.Fatalf("healthySub first exhaustion mail = %q", msg1)
+	}
+	if mails := env.mailsForChild(healthySub.ID, exhaustedSub.ID); len(mails) != 1 || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+exhaustedSub.ID {
+		t.Fatalf("healthySub first exhaustion envelope = %+v", mails)
 	}
 	env.endTurn(healthyProc)
-	eventually(t, "healthySub idle after first exhaustion report", func() bool {
-		return env.h.state(healthySub.ID).Status == StatusIdle
+	wstestutil.Wait(t, "healthySub idle after first exhaustion report", func() (bool, string) {
+		return env.h.state(healthySub.ID).Status == StatusIdle, "waiting for healthySub idle"
 	})
 
 	// Now leaf hits quota: must skip exhaustedSub and land on healthySub (not top-lead).
 	env.failWithUsageLimit(leafProc, "leaf quota hit", resetsAt)
 	msg2 := healthyProc.nextSent(t)
-	if !strings.HasPrefix(msg2, "QUOTA EXHAUSTED: leaf-worker ("+AgentAddress(leaf.ID)+")\n") {
-		t.Fatalf("healthySub hopped report = %q", msg2)
+	if !strings.HasPrefix(msg2, "(peer) QUOTA EXHAUSTED: leaf-worker ("+AgentAddress(leaf.ID)+")\n") {
+		t.Fatalf("healthySub hopped mail = %q", msg2)
+	}
+	if mails := env.mailsForChild(healthySub.ID, leaf.ID); len(mails) != 1 || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+leaf.ID {
+		t.Fatalf("healthySub hopped envelope = %+v", mails)
 	}
 	if !strings.Contains(msg2, "skipped_ancestors: "+AgentAddress(exhaustedSub.ID)+"\n") {
 		t.Fatalf("missing skipped_ancestors for exhaustedSub:\n%s", msg2)
@@ -556,15 +589,20 @@ func TestQuotaHopStopsAtHealthyNonLeadSubWorker(t *testing.T) {
 	if strings.Contains(msg2, "ws/cron") {
 		t.Fatalf("non-lead sub-worker recipient must not get ws/cron hint:\n%s", msg2)
 	}
-	noSend(t, exhaustedProc, "exhaustedSub must not wake for leaf")
-	eventually(t, "leaf settled and unblocked", func() bool {
+	requireNoProcSend(t, env.h, exhaustedSub.ID, exhaustedProc, "exhaustedSub must not wake for leaf")
+	if mails := env.mailsFor(exhaustedSub.ID); len(mails) != 0 {
+		t.Fatalf("exhaustedSub received mail for leaf: %+v", mails)
+	}
+	wstestutil.Wait(t, "leaf settled and unblocked", func() (bool, string) {
 		rec := env.record(t, leaf.ID)
-		return !rec.TurnOpen && len(rec.PendingReports) == 0 && !env.h.runner.conv(leaf.ID).openChildOf(ParentRef{Kind: ParentConversation, ReplyID: exhaustedSub.ID})
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed &&
+			!env.h.state(leaf.ID).Holding && !env.h.state(exhaustedSub.ID).Holding, "waiting for leaf settle and holding clear"
 	})
-	time.Sleep(50 * time.Millisecond)
-	for _, rep := range env.reportsFor(lead.ID) {
-		if rep.Child.ID == leaf.ID || rep.Child.ID == exhaustedSub.ID || strings.Contains(rep.Text, "QUOTA EXHAUSTED") {
-			t.Fatalf("top-lead must not receive quota report when healthy non-lead sub-worker took it: %+v", rep)
+	env.h.runner.conv(leaf.ID).do(func() {})
+	env.h.runner.conv(healthySub.ID).do(func() {})
+	for _, rep := range env.mailsFor(lead.ID) {
+		if rep.env.ReplyTo == wsmailbox.ReplyIDPrefix+leaf.ID || rep.env.ReplyTo == wsmailbox.ReplyIDPrefix+exhaustedSub.ID || strings.Contains(rep.env.Content, "QUOTA EXHAUSTED") {
+			t.Fatalf("top-lead must not receive quota mail when healthy non-lead sub-worker took it: %+v", rep)
 		}
 	}
 	_ = healthySub
@@ -583,11 +621,11 @@ func TestQuotaHopSignalsInFlightAndElapsedResets(t *testing.T) {
 	})
 	w1, p1, _ := env.spawnDirectWorker(t, ParentRef{Kind: ParentLead, ReplyID: lead.ID}, BackendClaude, "w-inflight", "small")
 	env.failWithUsageLimit(p1, "limit", env.currentNow().Add(time.Hour).UnixMilli())
-	eventually(t, "report delivered while lead InFlight", func() bool {
-		return len(env.reportsFor(lead.ID)) == 1
+	wstestutil.Wait(t, "mail delivered while lead InFlight", func() (bool, string) {
+		return len(env.mailsFor(lead.ID)) == 1, "waiting for InFlight lead mail"
 	})
-	if !strings.HasPrefix(env.reportsFor(lead.ID)[0].Text, "ALL ANCESTORS QUOTA-EXHAUSTED: w-inflight ("+AgentAddress(w1.ID)+")\n") {
-		t.Fatalf("InFlight lead must be treated as exhausted: %q", env.reportsFor(lead.ID)[0].Text)
+	if m := env.mailsFor(lead.ID)[0]; m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+w1.ID || !strings.HasPrefix(m.env.Content, "ALL ANCESTORS QUOTA-EXHAUSTED: w-inflight ("+AgentAddress(w1.ID)+")\n") {
+		t.Fatalf("InFlight lead must be treated as exhausted: %+v", m)
 	}
 
 	// Elapsed failure reset (ResetsAt <= now) and elapsed scheduled ResumeAt <= now are NOT exhausted.
@@ -602,11 +640,11 @@ func TestQuotaHopSignalsInFlightAndElapsedResets(t *testing.T) {
 	})
 	w2, p2, _ := env.spawnDirectWorker(t, ParentRef{Kind: ParentLead, ReplyID: lead.ID}, BackendClaude, "w-elapsed", "small")
 	env.failWithUsageLimit(p2, "limit", env.currentNow().Add(time.Hour).UnixMilli())
-	eventually(t, "report delivered after elapsed reset", func() bool {
-		return len(env.reportsFor(lead.ID)) == 2
+	wstestutil.Wait(t, "mail delivered after elapsed reset", func() (bool, string) {
+		return len(env.mailsFor(lead.ID)) == 2, "waiting for elapsed reset mail"
 	})
-	if !strings.HasPrefix(env.reportsFor(lead.ID)[1].Text, "QUOTA EXHAUSTED: w-elapsed ("+AgentAddress(w2.ID)+")\n") {
-		t.Fatalf("elapsed reset/resume must count as healthy: %q", env.reportsFor(lead.ID)[1].Text)
+	if m := env.mailsFor(lead.ID)[1]; m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+w2.ID || !strings.HasPrefix(m.env.Content, "QUOTA EXHAUSTED: w-elapsed ("+AgentAddress(w2.ID)+")\n") {
+		t.Fatalf("elapsed reset/resume must count as healthy: %+v", m)
 	}
 }
 
@@ -621,8 +659,8 @@ func TestQuotaHopCyclicParentChainTerminates(t *testing.T) {
 	// Finish subA's initial turn first so settling does not clear its synthetic exhaustion state.
 	// Keep subB's initial turn open so subB does not emit a turn-done report first.
 	env.endTurn(procA)
-	eventually(t, "subA idle", func() bool {
-		return env.h.state(subA.ID).Status == StatusIdle
+	wstestutil.Wait(t, "subA idle", func() (bool, string) {
+		return env.h.state(subA.ID).Status == StatusIdle, "waiting for subA idle"
 	})
 
 	// Mark both subA and subB exhausted, then create a synthetic cycle subA.Parent -> subB (and subB.Parent -> subA).
@@ -640,8 +678,11 @@ func TestQuotaHopCyclicParentChainTerminates(t *testing.T) {
 	env.failWithUsageLimit(procLeaf, "leaf limit", resetsAt)
 	// Walk: leaf -> subB (exhausted) -> subA (exhausted) -> subB (seen! stops) -> outermost reached is subA.
 	got := procA.nextSent(t)
-	if !strings.HasPrefix(got, "ALL ANCESTORS QUOTA-EXHAUSTED: leaf ("+AgentAddress(leaf.ID)+")\n") {
-		t.Fatalf("cyclic chain fallback report = %q", got)
+	if !strings.HasPrefix(got, "(peer) ALL ANCESTORS QUOTA-EXHAUSTED: leaf ("+AgentAddress(leaf.ID)+")\n") {
+		t.Fatalf("cyclic chain fallback mail = %q", got)
+	}
+	if mails := env.mailsForChild(subA.ID, leaf.ID); len(mails) != 1 || mails[0].env.From != "" || mails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+leaf.ID || !strings.HasPrefix(mails[0].env.Content, "ALL ANCESTORS QUOTA-EXHAUSTED: leaf ("+AgentAddress(leaf.ID)+")\n") {
+		t.Fatalf("cyclic chain fallback envelope = %+v", mails)
 	}
 	if !strings.Contains(got, "skipped_ancestors: "+AgentAddress(subB.ID)+"\n") {
 		t.Fatalf("expected subB in skipped_ancestors:\n%s", got)
@@ -707,9 +748,9 @@ func TestQuotaHopConcurrentAncestorMutationRace(t *testing.T) {
 		env.failWithUsageLimit(w.proc, "quota race", resetsAt)
 	}
 	for _, w := range list {
-		eventually(t, "race worker settled", func() bool {
+		wstestutil.Wait(t, "race worker settled", func() (bool, string) {
 			rec := env.record(t, w.id)
-			return !rec.TurnOpen && len(rec.PendingReports) == 0
+			return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed, "waiting for race worker settle"
 		})
 	}
 	close(stop)
@@ -730,28 +771,28 @@ func TestQuotaHopAllExhaustedParksSurvivesNoInputKicksRestartAndFiresWithContinu
 	}
 	leadProc.nextSent(t)
 	env.failWithUsageLimit(leadProc, "lead quota hit", resetsAt)
-	eventually(t, "lead continuation scheduled", func() bool {
+	wstestutil.Wait(t, "lead continuation scheduled", func() (bool, string) {
 		qc := env.h.state(lead.ID).QuotaContinuation
-		return qc != nil && qc.Status == QuotaContinuationScheduled && qc.ResumeAt > env.currentNow().UnixMilli()
+		return qc != nil && qc.Status == QuotaContinuationScheduled && qc.ResumeAt > env.currentNow().UnixMilli(), "waiting for scheduled continuation"
 	})
 
 	// Spawn a direct child and fail it on quota.
 	directW, directProc, _ := env.spawnDirectWorker(t, ParentRef{Kind: ParentLead, ReplyID: lead.ID}, BackendClaude, "direct-w", "small")
 	env.failWithUsageLimit(directProc, "direct worker quota", resetsAt)
 
-	eventually(t, "exhaustion report parked on lead", func() bool {
+	wstestutil.Wait(t, "exhaustion report parked on lead", func() (bool, string) {
 		rec := env.record(t, lead.ID)
-		return len(rec.Reports) == 1 && strings.HasPrefix(rec.Reports[0], "ALL ANCESTORS QUOTA-EXHAUSTED: direct-w ("+AgentAddress(directW.ID)+")\n")
+		return len(rec.Reports) == 1 && strings.HasPrefix(rec.Reports[0], "ALL ANCESTORS QUOTA-EXHAUSTED: direct-w ("+AgentAddress(directW.ID)+")\n"), "waiting for parked exhaustion report"
 	})
 
-	// Zero Options.Report wakeups, continuation still Scheduled, no turn started.
-	if len(env.reportsFor(lead.ID)) != 0 {
-		t.Fatalf("parked exhaustion must not emit Options.Report: %+v", env.reportsFor(lead.ID))
+	// Zero ChildMail wakeups, continuation still Scheduled, no turn started.
+	if mails := env.mailsFor(lead.ID); len(mails) != 0 {
+		t.Fatalf("parked exhaustion must not emit ChildMail: %+v", mails)
 	}
 	if qc := env.h.state(lead.ID).QuotaContinuation; qc == nil || qc.Status != QuotaContinuationScheduled {
 		t.Fatalf("parking must not cancel continuation: %+v", qc)
 	}
-	noSend(t, leadProc, "parking must not start a turn before ResumeAt")
+	requireNoProcSend(t, env.h, lead.ID, leadProc, "parking must not start a turn before ResumeAt")
 
 	// No-input kicks on the live idle lead must NOT start a turn on parked reports alone.
 	leadConv.signalInbox() // inboxChanged with held == 0
@@ -761,9 +802,16 @@ func TestQuotaHopAllExhaustedParksSurvivesNoInputKicksRestartAndFiresWithContinu
 		}
 		leadConv.kick()
 	})
-	bgZero := 0
+	bgOne, bgZero := 1, 0
+	leadProc.events <- Event{BackgroundTasks: &bgOne}
+	wstestutil.Wait(t, "lead background task observed", func() (bool, string) {
+		return env.h.state(lead.ID).BackgroundTasks == 1, "waiting for bgTasks=1"
+	})
 	leadProc.events <- Event{BackgroundTasks: &bgZero}
-	noSend(t, leadProc, "no-input kicks and bg-task settlement must not wake parked lead")
+	wstestutil.Wait(t, "lead background task settled", func() (bool, string) {
+		return env.h.state(lead.ID).BackgroundTasks == 0, "waiting for bgTasks=0"
+	})
+	requireNoProcSend(t, env.h, lead.ID, leadProc, "no-input kicks and bg-task settlement must not wake parked lead")
 	if qc := env.h.state(lead.ID).QuotaContinuation; qc == nil || qc.Status != QuotaContinuationScheduled {
 		t.Fatalf("no-input kicks must not cancel continuation: %+v", qc)
 	}
@@ -776,9 +824,9 @@ func TestQuotaHopAllExhaustedParksSurvivesNoInputKicksRestartAndFiresWithContinu
 
 	// After restart: no turn started before ResumeAt, parked report still in Record.Reports, continuation still Scheduled.
 	leadConv = env.h.runner.conv(lead.ID)
-	eventually(t, "continuation restored after restart", func() bool {
+	wstestutil.Wait(t, "continuation restored after restart", func() (bool, string) {
 		qc := env.h.state(lead.ID).QuotaContinuation
-		return qc != nil && qc.Status == QuotaContinuationScheduled
+		return qc != nil && qc.Status == QuotaContinuationScheduled, "waiting for restored continuation"
 	})
 	leadConv.do(func() {
 		if !leadConv.reportsParked() {
@@ -789,7 +837,7 @@ func TestQuotaHopAllExhaustedParksSurvivesNoInputKicksRestartAndFiresWithContinu
 		}
 		leadConv.kick()
 	})
-	time.Sleep(60 * time.Millisecond)
+	leadConv.do(func() {})
 	if env.h.state(lead.ID).Process {
 		t.Fatalf("restarted lead must not start a process before ResumeAt on parked reports alone")
 	}
@@ -807,11 +855,11 @@ func TestQuotaHopAllExhaustedParksSurvivesNoInputKicksRestartAndFiresWithContinu
 	if !strings.Contains(sent, "ALL ANCESTORS QUOTA-EXHAUSTED: direct-w ("+AgentAddress(directW.ID)+")") {
 		t.Fatalf("resumed turn missing parked exhaustion report: %q", sent)
 	}
-	eventually(t, "parked reports cleared after resumed turn", func() bool {
+	wstestutil.Wait(t, "parked reports cleared after resumed turn", func() (bool, string) {
 		rec := env.record(t, lead.ID)
 		var parked int
 		leadConv.do(func() { parked = leadConv.parkedReports })
-		return len(rec.Reports) == 0 && parked == 0
+		return len(rec.Reports) == 0 && parked == 0, "waiting for parked reports clear"
 	})
 }
 
@@ -829,14 +877,16 @@ func TestQuotaHopParkedReportWithOrdinaryTakeReportAndHeldInput(t *testing.T) {
 		}
 		leadProc.nextSent(t)
 		env.failWithUsageLimit(leadProc, "lead quota hit", resetsAt)
-		eventually(t, "continuation scheduled", func() bool {
+		wstestutil.Wait(t, "continuation scheduled", func() (bool, string) {
 			qc := env.h.state(lead.ID).QuotaContinuation
-			return qc != nil && qc.Status == QuotaContinuationScheduled
+			return qc != nil && qc.Status == QuotaContinuationScheduled, "waiting for scheduled continuation"
 		})
 
 		w, p, _ := env.spawnDirectWorker(t, ParentRef{Kind: ParentLead, ReplyID: lead.ID}, BackendClaude, "w-parked", "small")
 		env.failWithUsageLimit(p, "worker quota hit", resetsAt)
-		eventually(t, "report parked", func() bool { return len(env.record(t, lead.ID).Reports) == 1 })
+		wstestutil.Wait(t, "report parked", func() (bool, string) {
+			return len(env.record(t, lead.ID).Reports) == 1, "waiting for parked report"
+		})
 
 		// An ordinary takeReport arriving before ResumeAt kicks a turn carrying both reports without cancelling at wake.
 		leadConv.do(func() {
@@ -851,8 +901,8 @@ func TestQuotaHopParkedReportWithOrdinaryTakeReportAndHeldInput(t *testing.T) {
 			t.Fatalf("takeReport must not cancel continuation before settlement: %+v", qc)
 		}
 		env.endTurn(leadProc)
-		eventually(t, "clean turn settlement cancels continuation", func() bool {
-			return env.h.state(lead.ID).QuotaContinuation == nil
+		wstestutil.Wait(t, "clean turn settlement cancels continuation", func() (bool, string) {
+			return env.h.state(lead.ID).QuotaContinuation == nil, "waiting for continuation cancel"
 		})
 		var parked int
 		leadConv.do(func() { parked = leadConv.parkedReports })
@@ -874,14 +924,16 @@ func TestQuotaHopParkedReportWithOrdinaryTakeReportAndHeldInput(t *testing.T) {
 		}
 		leadProc.nextSent(t)
 		env.failWithUsageLimit(leadProc, "lead quota hit", resetsAt)
-		eventually(t, "continuation scheduled", func() bool {
+		wstestutil.Wait(t, "continuation scheduled", func() (bool, string) {
 			qc := env.h.state(lead.ID).QuotaContinuation
-			return qc != nil && qc.Status == QuotaContinuationScheduled
+			return qc != nil && qc.Status == QuotaContinuationScheduled, "waiting for scheduled continuation"
 		})
 
 		w, p, _ := env.spawnDirectWorker(t, ParentRef{Kind: ParentLead, ReplyID: lead.ID}, BackendClaude, "w-parked-2", "small")
 		env.failWithUsageLimit(p, "worker quota hit", resetsAt)
-		eventually(t, "report parked", func() bool { return len(env.record(t, lead.ID).Reports) == 1 })
+		wstestutil.Wait(t, "report parked", func() (bool, string) {
+			return len(env.record(t, lead.ID).Reports) == 1, "waiting for parked report"
+		})
 
 		if _, err := env.h.runner.Send(lead.ID, "operator override"); err != nil {
 			t.Fatal(err)
@@ -890,8 +942,8 @@ func TestQuotaHopParkedReportWithOrdinaryTakeReportAndHeldInput(t *testing.T) {
 		if !strings.Contains(sent, "operator override") || !strings.Contains(sent, "ALL ANCESTORS QUOTA-EXHAUSTED: w-parked-2 ("+AgentAddress(w.ID)+")") {
 			t.Fatalf("operator turn must carry both input and parked report: %q", sent)
 		}
-		eventually(t, "held inbox input cancelled continuation", func() bool {
-			return env.h.state(lead.ID).QuotaContinuation == nil
+		wstestutil.Wait(t, "held inbox input cancelled continuation", func() (bool, string) {
+			return env.h.state(lead.ID).QuotaContinuation == nil, "waiting for continuation cancel"
 		})
 		var parked int
 		leadConv.do(func() { parked = leadConv.parkedReports })
@@ -911,17 +963,21 @@ func TestQuotaHopAllExhaustedWithoutContinuationAndExternalTop(t *testing.T) {
 		}
 		leadProc.nextSent(t)
 		env.failWithUsageLimit(leadProc, "lead quota hit", resetsAt)
-		eventually(t, "lead in usage limit failure", func() bool {
+		wstestutil.Wait(t, "lead in usage limit failure", func() (bool, string) {
 			f := env.h.state(lead.ID).Failure
-			return f != nil && f.Kind == wslive.NoticeUsageLimit
+			return f != nil && f.Kind == wslive.NoticeUsageLimit, "waiting for usage limit failure"
 		})
 
 		w, p, _ := env.spawnDirectWorker(t, ParentRef{Kind: ParentLead, ReplyID: lead.ID}, BackendClaude, "w-nocont", "small")
 		env.failWithUsageLimit(p, "worker quota hit", resetsAt)
-		eventually(t, "immediate ALL ANCESTORS delivery", func() bool {
-			return len(env.reportsFor(lead.ID)) == 1
+		wstestutil.Wait(t, "immediate ALL ANCESTORS delivery", func() (bool, string) {
+			return len(env.mailsFor(lead.ID)) == 1, "waiting for ALL ANCESTORS mail"
 		})
-		text := env.reportsFor(lead.ID)[0].Text
+		m := env.mailsFor(lead.ID)[0]
+		if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+w.ID {
+			t.Fatalf("unexpected mail envelope: %+v", m)
+		}
+		text := m.env.Content
 		if !strings.HasPrefix(text, "ALL ANCESTORS QUOTA-EXHAUSTED: w-nocont ("+AgentAddress(w.ID)+")\n") {
 			t.Fatalf("unexpected header: %q", text)
 		}
@@ -941,13 +997,24 @@ func TestQuotaHopAllExhaustedWithoutContinuationAndExternalTop(t *testing.T) {
 
 		resetsAt := env.currentNow().Add(time.Hour).UnixMilli()
 		env.failWithUsageLimit(subProc, "sub quota hit", resetsAt)
-		eventually(t, "sub exhaustion delivered", func() bool { return len(env.reportsFor(ext.ReplyID)) == 1 })
+		wstestutil.Wait(t, "sub exhaustion delivered", func() (bool, string) {
+			return len(env.mailsFor(ext.ReplyID)) == 1, "waiting for sub exhaustion mail"
+		})
 
 		env.failWithUsageLimit(leafProc, "leaf quota hit", resetsAt)
-		eventually(t, "leaf hopped past sub to external lead", func() bool { return len(env.reportsFor(ext.ReplyID)) == 2 })
-		noSend(t, subProc, "exhausted sub under external lead must not wake")
+		wstestutil.Wait(t, "leaf hopped past sub to external lead", func() (bool, string) {
+			return len(env.mailsFor(ext.ReplyID)) == 2, "waiting for leaf hopped mail"
+		})
+		requireNoProcSend(t, env.h, sub.ID, subProc, "exhausted sub under external lead must not wake")
+		if mails := env.mailsFor(sub.ID); len(mails) != 0 {
+			t.Fatalf("exhausted sub received mail for leaf: %+v", mails)
+		}
 
-		text := env.reportsFor(ext.ReplyID)[1].Text
+		m := env.mailsFor(ext.ReplyID)[1]
+		if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+leaf.ID {
+			t.Fatalf("unexpected hopped external mail envelope: %+v", m)
+		}
+		text := m.env.Content
 		if !strings.HasPrefix(text, "ALL ANCESTORS QUOTA-EXHAUSTED: ext-leaf ("+AgentAddress(leaf.ID)+")\n") {
 			t.Fatalf("unexpected header: %q", text)
 		}
@@ -962,17 +1029,26 @@ func TestQuotaHopAllExhaustedWithoutContinuationAndExternalTop(t *testing.T) {
 
 func TestQuotaHopSuppressReportDeliveryHook(t *testing.T) {
 	env := newHopTestEnv(t, true, nil)
-	env.h.runner.opts.suppressReportDelivery = func(rec Record) bool { return true }
+	env.h.runner.Close()
+	var attempts atomic.Int64
+	env.h.config.ChildMail = func(string, wsmailbox.Envelope, *CollectionMailHold) error {
+		attempts.Add(1)
+		return errors.New("suppressed")
+	}
+	env.h.start()
 
 	ext := ParentRef{Kind: ParentLead, ReplyID: "extsuppressed"}
 	w, proc, _ := env.spawnDirectWorker(t, ext, BackendClaude, "suppressed-w", "small")
 	env.failWithUsageLimit(proc, "quota hit", env.currentNow().Add(time.Hour).UnixMilli())
-	eventually(t, "worker settled", func() bool {
+	wstestutil.Wait(t, "worker settled", func() (bool, string) {
 		rec := env.record(t, w.ID)
-		return !rec.TurnOpen && rec.LastTurn != nil
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed, "waiting for worker settle"
 	})
-	time.Sleep(50 * time.Millisecond)
-	if len(env.reportsFor(ext.ReplyID)) != 0 {
-		t.Fatalf("suppressReportDelivery must suppress exhaustion report: %+v", env.reportsFor(ext.ReplyID))
+	env.h.runner.conv(w.ID).do(func() {})
+	if attempts.Load() != 1 {
+		t.Fatalf("ChildMail attempts = %d, want 1 (no generic fallback)", attempts.Load())
+	}
+	if mails := env.mailsFor(ext.ReplyID); len(mails) != 0 {
+		t.Fatalf("failing ChildMail must not enqueue exhaustion mail: %+v", mails)
 	}
 }

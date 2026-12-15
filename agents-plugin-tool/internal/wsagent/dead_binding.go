@@ -43,7 +43,6 @@ func closeDeadRecord(rec *Record, now time.Time, refusal *admissionRefusal) {
 		rec.DurableClosedTurnID = rec.DurableTurn.ID
 	}
 	rec.DurableTurn, rec.DurableSteers = nil, nil
-	rec.HeldTurn, rec.DurableHeldReportID = nil, ""
 	rec.Queued, rec.Mail, rec.Reports, rec.DurableInboxClaims = nil, nil, nil, nil
 	rec.Capability = ""
 	rec.forgetMCP()
@@ -55,11 +54,15 @@ func (c *conv) closeDeadAfterRefusal(refusal *admissionRefusal) {
 	}
 	if err := c.closeDeadBinding(refusal); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
-		return
 	}
-	if parent := c.rec.Parent; parent != nil && parent.Kind == ParentConversation {
-		c.r.releaseLater(parent.ReplyID)
+}
+
+func (c *conv) prepareDeadBindingNotice(refusal *admissionRefusal) func() {
+	reason := refusal.reason
+	if reason == "" {
+		reason = "dead binding"
 	}
+	return c.prepareAbnormalExit(reason)
 }
 
 // closeDeadBinding closes the record in the loop and ends a process held
@@ -94,6 +97,8 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 		releaseDiscard = c.acquireWorktreeDiscard()
 	}
 	c.wmu.Lock()
+	// Include every send admitted before the close, while TurnOpen is intact.
+	notify := c.prepareDeadBindingNotice(refusal)
 	rec := c.record()
 	now := c.r.opts.Now()
 	closeDeadRecord(&rec, now, refusal)
@@ -195,7 +200,7 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 	c.signalSettled()
 	st := c.memoryState()
 	c.r.mu.Lock()
-	delete(c.r.convs, rec.ReplyID)
+	c.r.removeResidentLocked(c, rec)
 	if c.r.escalations != nil {
 		c.r.escalations.forgetRoot(rec.ReplyID)
 	}
@@ -207,6 +212,9 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 	c.lifecycle("closed")
 	if !held && rec.HolderID == "" && events != nil {
 		go c.drainClosedProcess(events)
+	}
+	if persisted && notify != nil {
+		notify()
 	}
 	return nil
 }
@@ -465,7 +473,16 @@ func (r *Runner) discardDeadClaims(inbox string, rec Record) {
 	}
 }
 
-func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding resolvedAgentBinding) {
+// closeDeadAtStart returns a notice for delivery after the parent is loaded
+// and the closure is persisted (at the holder scan for a retained holder).
+func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding resolvedAgentBinding) func() {
+	// Reconstruct only the pre-close state used by prepareAbnormalExit. No
+	// loop or inline waiter survives the restart for this dead binding.
+	snapshot := &conv{
+		r: r, id: rec.ReplyID, rec: rec, sends: rec.Sends, voided: rec.Voided,
+		settled: TurnResult{mark: lastTurnMark(rec)},
+	}
+	notify := snapshot.prepareDeadBindingNotice(refusal)
 	now := r.opts.Now()
 	closeDeadRecord(&rec, now, refusal)
 	r.rememberDeadBinding(rec, binding.root, binding.cwd, refusal, false)
@@ -497,6 +514,15 @@ func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding
 		fmt.Fprintf(r.opts.Log, "agent %s: registration write: %v\n", rec.ReplyID, err)
 	}
 	r.notify(rec.ReplyID, rec.Root)
+	if persistErr != nil || notify == nil {
+		return nil
+	}
+	parentID := rec.Parent.ReplyID
+	return func() {
+		if r.OwnsLive(parentID) {
+			notify()
+		}
+	}
 }
 
 // persistRetainedReleaseClosures makes a holder-backed release durable

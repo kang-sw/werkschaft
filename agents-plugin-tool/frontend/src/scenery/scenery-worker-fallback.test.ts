@@ -226,7 +226,7 @@ for (const replacement of ['newer', 'null']) {
   });
 }
 
-async function dashboardFixture(t: TestContext) {
+async function dashboardFixture(t: TestContext, { quarantineInWorker = true }: { quarantineInWorker?: boolean } = {}) {
   const require = createRequire(import.meta.url);
   const { create } = require('../../../internal/wsdashboard/assets/dashboard-scenery-manager.js');
   const { win, doc, host } = fakeHost();
@@ -268,17 +268,34 @@ async function dashboardFixture(t: TestContext) {
   await setImmediate();
   const request = f.worker.messages('shader-pack')[0];
   assert.ok(request?.type === 'shader-pack' && request.source === source);
-  // Establish a real lease before quarantine releases it. No replies follow quarantine.
   const ready = snapshotOf({ ready: true });
-  f.worker.reply({ type: 'ready', snapshot: ready });
   const applied = snapshotOf({ ready: true, stats: { pack } });
-  f.worker.reply({ type: 'pack-event', event: { type: 'committed', ...pack }, snapshot: applied });
-  f.worker.reply({ type: 'pack-result', id: request.id, outcome: { ok: true, ...pack }, snapshot: applied });
-  await setImmediate();
-  assert.equal(held, 1);
-  f.worker.reply({ type: 'pack-event', event: { type: 'quarantine', reason: 'slow-frames', ...pack }, snapshot: ready });
-  assert.equal(held, 0);
+  let workerCommits = 0;
+  if (quarantineInWorker) {
+    // Establish a real lease before quarantine releases it. No replies follow quarantine.
+    f.worker.reply({ type: 'ready', snapshot: ready });
+    f.worker.reply({ type: 'pack-event', event: { type: 'committed', ...pack }, snapshot: applied });
+    f.worker.reply({ type: 'pack-result', id: request.id, outcome: { ok: true, ...pack }, snapshot: applied });
+    workerCommits = 1;
+    await setImmediate();
+    assert.equal(held, 1);
+    f.worker.reply({ type: 'pack-event', event: { type: 'quarantine', reason: 'slow-frames', ...pack }, snapshot: ready });
+    assert.equal(held, 0);
+  } else {
+    await f.fail();
+    assert.equal(held, 1);
+    assert.deepEqual(f.proxy.getStats().pack, pack);
+    const canvas = f.canvas as unknown as { __wsShaderPackFrameCost(ms: number): void };
+    canvas.__wsShaderPackFrameCost(250);
+    for (const time of [0, 34, 68]) f.gl.frame(time);
+    canvas.__wsShaderPackFrameCost(0);
+    assert.equal(f.events.at(-1)?.type, 'quarantine');
+    assert.equal(held, 0);
+    assert.equal(f.proxy.getStats().pack, null);
+  }
   const button = doc.created.find(node => node.className.split(' ').includes('ws-sp-banner-reload'))!;
+  const banner = doc.created.find(node => node.className.split(' ').includes('ws-sp-banner'))!;
+  const overlayRoot = doc.created.find(node => node.className.split(' ').includes('ws-sp-overlay'))!;
   function checkReload(busy: boolean) {
     assert.equal(button.tagName, 'BUTTON');
     for (let node = button; node !== host; node = node.parentNode!) {
@@ -286,6 +303,12 @@ async function dashboardFixture(t: TestContext) {
     }
     assert.equal(button.disabled, busy);
     assert.equal(button.getAttribute('aria-busy'), String(busy));
+  }
+  function checkSettled() {
+    assert.equal(banner.hidden, true, 'quarantine banner must hide');
+    assert.equal(overlayRoot.hidden, true, 'overlay root must hide');
+    assert.equal(button.disabled, false);
+    assert.equal(button.getAttribute('aria-busy'), 'false');
   }
   function clickReload() {
     checkReload(false);
@@ -302,22 +325,22 @@ async function dashboardFixture(t: TestContext) {
     t.after(finish);
     return finish;
   }
-  async function fallback() {
+  async function fallback(expectedDeliveries: (ShaderPackSource | null)[] = [source]) {
     await f.fail();
     assert.ok(f.proxy.isReady() && manager.getDiagnostics().active);
     assert.equal(f.proxy.getStats().pack, null);
     assert.equal(f.packCompiles(), 0);
     assert.equal(held, 0);
     assert.deepEqual(loads, [pack]);
-    assert.deepEqual(deliveries, [source]);
+    assert.deepEqual(deliveries, expectedDeliveries);
     checkReload(false);
   }
   function checkVisiblePack(time: number) {
     const start = f.gl.r.calls.length;
     f.gl.frame(time);
     assert.deepEqual(f.events.at(-1), { type: 'committed', ...pack });
-    assert.equal(f.events.filter(event => event.type === 'committed').length, 1 + f.packCompiles(),
-      'each fallback compile must commit after the original worker commit');
+    assert.equal(f.events.filter(event => event.type === 'committed').length, workerCommits + f.packCompiles(),
+      'each fallback compile must commit after any original worker commit');
     assert.deepEqual(f.proxy.getStats().pack, pack);
     assert.equal(held, 1);
     // Only count draws with the marked pack shader, excluding sky bakes.
@@ -330,8 +353,8 @@ async function dashboardFixture(t: TestContext) {
       return marked && name === 'drawArrays';
     }), 'the pack drew a visible frame');
   }
-  return { f, pack, source, manager, loads, deliveries, listeners, clickReload, checkReload, fallback,
-    catalog, deferLoad, checkVisiblePack, held: () => held, acquired: () => acquired };
+  return { f, pack, source, manager, loads, deliveries, listeners, applied, clickReload, checkReload, checkSettled,
+    fallback, catalog, deferLoad, checkVisiblePack, held: () => held, acquired: () => acquired };
 }
 
 test('SCN-03a interrupted worker Reload stays retryable through fallback and feed redelivery', async t => {
@@ -437,4 +460,149 @@ test('a quarantine raised by the fallback engine keeps its own reload behavior',
   assert.equal(f.proxy.getStats().pack, null, 'the engine still owns quarantine');
   f.proxy.clearQuarantine();
   assert.deepEqual(f.proxy.getStats().pack, identity(next));
+});
+
+test('S21-05 worker Reload with retained source stays busy until commit without reload-no-source', async t => {
+  const d = await dashboardFixture(t);
+  const { f } = d;
+  d.clickReload();
+  d.checkReload(true);
+  assert.equal(f.worker.messages('clear-quarantine').length, 1);
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 0);
+  assert.equal(d.held(), 0);
+  f.worker.reply({ type: 'pack-event', event: { type: 'committed', ...d.pack }, snapshot: d.applied });
+  await setImmediate();
+  d.checkSettled();
+  assert.equal(d.held(), 1);
+  assert.deepEqual(f.proxy.getStats().pack, d.pack);
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 0);
+});
+
+test('S21-05 worker Reload after source removal settles once, ignores repeated nulls, and re-adds cleanly', async t => {
+  const d = await dashboardFixture(t);
+  const { f } = d;
+  d.catalog(null);
+  d.checkReload(false);
+  assert.deepEqual(d.deliveries, [d.source, null]);
+  d.clickReload();
+  d.checkSettled();
+  assert.equal(d.held(), 0);
+  assert.equal(f.proxy.getStats().pack, null);
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+
+  f.proxy.clearQuarantine();
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+  d.catalog(null); d.catalog(null);
+  await setImmediate();
+  d.checkSettled();
+  assert.equal(d.held(), 0);
+  assert.deepEqual(d.loads, [d.pack]);
+  assert.deepEqual(d.deliveries, [d.source, null]);
+
+  d.catalog(d.pack);
+  await setImmediate();
+  assert.deepEqual(d.loads, [d.pack, d.pack]);
+  assert.deepEqual(d.deliveries, [d.source, null, d.source]);
+  const readded = f.worker.messages('shader-pack').at(-1);
+  assert.ok(readded?.type === 'shader-pack' && readded.source === d.source);
+  f.worker.reply({ type: 'pack-event', event: { type: 'committed', ...d.pack }, snapshot: d.applied });
+  f.worker.reply({ type: 'pack-result', id: readded.id, outcome: { ok: true, ...d.pack }, snapshot: d.applied });
+  await setImmediate();
+  d.checkSettled();
+  assert.equal(d.held(), 1);
+  assert.equal(d.acquired(), 2);
+  assert.deepEqual(f.proxy.getStats().pack, d.pack);
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+});
+
+for (const removeBeforeFallback of [false, true]) {
+  test(`S21-05 inherited fallback Reload after source removal (${removeBeforeFallback ? 'before' : 'after'} fallback) settles once and re-adds visibly fresh`, async t => {
+    const d = await dashboardFixture(t);
+    const { f } = d;
+    if (removeBeforeFallback) {
+      d.catalog(null);
+      await d.fallback([d.source, null]);
+    } else {
+      await d.fallback();
+      d.catalog(null);
+    }
+    d.checkReload(false);
+    d.clickReload();
+    d.checkSettled();
+    assert.equal(d.held(), 0);
+    assert.equal(f.packCompiles(), 0);
+    assert.equal(f.proxy.getStats().pack, null);
+    assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+
+    f.proxy.clearQuarantine();
+    assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+    d.catalog(null); d.catalog(null);
+    await setImmediate();
+    d.checkSettled();
+    assert.equal(d.held(), 0);
+    assert.equal(f.packCompiles(), 0);
+    assert.deepEqual(d.loads, [d.pack]);
+
+    d.catalog(d.pack);
+    await setImmediate();
+    assert.deepEqual(d.loads, [d.pack, d.pack]);
+    assert.deepEqual(d.deliveries, [d.source, null, d.source]);
+    assert.equal(f.packCompiles(), 1);
+    d.checkVisiblePack(34);
+    d.checkSettled();
+    assert.equal(d.acquired(), 2);
+  });
+}
+
+test('S21-05 native main fallback quarantine Reload after source removal settles once, ignores repeated nulls, and re-adds visibly fresh', async t => {
+  const d = await dashboardFixture(t, { quarantineInWorker: false });
+  const { f } = d;
+  d.checkReload(false);
+  assert.equal(f.packCompiles(), 1);
+  d.catalog(null);
+  d.checkReload(false);
+  assert.deepEqual(d.deliveries, [d.source, null]);
+  assert.equal(f.proxy.getStats().pack, null);
+
+  d.clickReload();
+  d.checkSettled();
+  assert.equal(d.held(), 0);
+  assert.equal(f.packCompiles(), 1);
+  assert.equal(f.proxy.getStats().pack, null);
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+
+  f.proxy.clearQuarantine();
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+  d.catalog(null); d.catalog(null);
+  await setImmediate();
+  d.checkSettled();
+  assert.equal(d.held(), 0);
+  assert.equal(f.packCompiles(), 1);
+  assert.deepEqual(d.loads, [d.pack]);
+
+  d.catalog(d.pack);
+  await setImmediate();
+  assert.deepEqual(d.loads, [d.pack, d.pack]);
+  assert.deepEqual(d.deliveries, [d.source, null, d.source]);
+  assert.equal(f.packCompiles(), 2);
+  d.checkVisiblePack(102);
+  d.checkSettled();
+  assert.equal(d.acquired(), 2);
+});
+
+test('S21-05 repeating Reload after removal during an in-flight fallback compile cancels it and emits one settlement', async t => {
+  const d = await removeDuringReload(t);
+  const { f } = d;
+  f.proxy.clearQuarantine();
+  d.checkSettled();
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+  f.proxy.clearQuarantine();
+  assert.equal(f.events.filter(e => e.type === 'reload-no-source').length, 1);
+  f.gl.r.parallelComplete = true;
+  f.gl.frame(0);
+  f.gl.frame(34);
+  assert.ok(f.gl.order.includes('ground'));
+  assert.equal(f.proxy.getStats().pack, null);
+  assert.equal(d.held(), 0);
+  assert.equal(d.acquired(), 1);
 });

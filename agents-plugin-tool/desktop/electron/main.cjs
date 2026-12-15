@@ -268,7 +268,7 @@ function applyZoom(contents) {
 // process observer logs the same loss separately and never writes a snapshot.
 function onRendererIncident(contents, details) {
   if (!state.main || state.quitting || state.finalized) return;
-  state.main.breadcrumbs.flush({ ...details, url: urlOf(contents) });
+  return state.main.breadcrumbs.flush({ ...details, url: urlOf(contents) });
 }
 
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
@@ -321,7 +321,7 @@ function wireContents(window, isMainWindow) {
     const fields = { view, processType: 'renderer', id: contents.id, ...details };
     crash.incident(log, event, fields);
     if (event === 'render-process-gone' || event === 'unresponsive' || event === 'preload-error') {
-      onRendererIncident(contents, { event, ...fields });
+      return onRendererIncident(contents, { event, ...fields });
     }
   };
   for (const event of ['unresponsive', 'responsive']) {
@@ -343,7 +343,7 @@ function wireContents(window, isMainWindow) {
   contents.on('render-process-gone', (_event, details) => {
     if (!current()) return;
     if (isMainWindow) audioDuckRestore('render-process-gone');
-    report('render-process-gone', crash.loss(details));
+    const incident = report('render-process-gone', crash.loss(details));
     if (state.quitting || state.finalized) return;
     if (isMainWindow && state.main.crashRecovery) return;
     const local = isMainWindow && navigation.destination(urlOf(contents), state.pin) === Destination.Local;
@@ -355,8 +355,7 @@ function wireContents(window, isMainWindow) {
     }
     if (repeated) {
       invalidateConnection();
-      state.main.crashRecovery = crash.crashPayload(details, paths.crashDumps);
-      if (!updater?.installing) showCrashRecovery();
+      latchCrashRecovery(details, incident);
       return;
     }
     recover({ reload: true });
@@ -453,9 +452,32 @@ function clearCrashRecovery() {
   localPages?.showRecovery(null);
 }
 
+function latchCrashRecovery(details, incident) {
+  const host = state.main;
+  const recovery = { payload: crash.crashPayload(details, paths.crashDumps), shown: false, card: null };
+  host.crashRecovery = recovery;
+  showCrashRecovery();
+  incident?.dump.then(name => {
+    if (!name || state.main !== host || host.crashRecovery !== recovery) return;
+    recovery.payload = { ...recovery.payload, latestDump: name };
+    showCrashRecovery();
+  }).catch(() => {}); // A diagnostic update must never disrupt recovery.
+}
+
 function showCrashRecovery() {
+  if (state.quitting || state.finalized || updater?.installing || !mainHandle() || !mainContents()) return;
+  const recovery = state.main.crashRecovery;
+  if (recovery.shown) {
+    // showRecovery records the payload even before the local page finishes
+    // loading. Refresh only that same card, without requesting another load.
+    if (recovery.card && localPages.failure() === recovery.card && recovery.card.latestDump !== recovery.payload.latestDump) {
+      recovery.card = localPages.showRecovery(recovery.payload);
+    }
+    return;
+  }
+  recovery.shown = true;
   setTitle(policy.localTitle(navigation.CONNECT_VIEW));
-  localPages?.showRecovery(state.main.crashRecovery);
+  recovery.card = localPages?.showRecovery(recovery.payload);
   loadLocal(navigation.CONNECT_VIEW);
 }
 
@@ -531,7 +553,7 @@ function resumeRecovery({ failed, drainAttempted }) {
   }
   if (state.quitting || state.finalized) return;
   if (state.main?.crashRecovery) {
-    if (urlOf(mainContents()) !== navigation.localView(navigation.CONNECT_VIEW)) showCrashRecovery();
+    showCrashRecovery();
     return;
   }
   const needed = state.recoveryDeferred || drainAttempted;

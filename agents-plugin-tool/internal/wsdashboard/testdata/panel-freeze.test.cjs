@@ -1,143 +1,21 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { readAssetSource: source } = require('./asset-source.cjs');
-const read = name => source('wsdashboard', name);
+const { read, writerSource, harness, writerHarness, frozenAttr, protectedAttr } = require('./panel-freeze-harness.cjs');
 
-// virtualIsItemExempt is the board's protection predicate the freeze module
-// reuses; the real function is loaded so the "docked aside" rule is tested
-// against the actual vocabulary.
-function exemptSource() {
-  const match = read('dashboard-board-virtual.js').match(/\n  function virtualIsItemExempt\([\s\S]*?\n  \}\n/);
-  assert.ok(match, 'virtualIsItemExempt');
-  return 'var virtualHydrating = null;' + match[0];
-}
-
-function harness(opts = {}) {
-  const listeners = {}, boots = [], resets = [], observers = [], mutations = [], errors = [];
-  const reads = [], writes = [], log = { scroll: [], structure: [], display: [] };
-  let phase = 'idle';
-  class El {
-    constructor(tag, attrs = {}) {
-      this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.nodeType = 1; this.children = []; this._top = 0;
-      const self = this;
-      this.style = new Proxy({}, { set(o, k, v) { if (k === 'display') log.display.push([self, v]); o[k] = v; return true; } });
-    }
-    get isConnected() { return this === doc.documentElement || !!this.parentNode?.isConnected; }
-    get scrollTop() { return this._top; }
-    set scrollTop(v) { log.scroll.push({ el: this, value: v, phase }); this._top = v; }
-    setAttribute(k, v) { this.attrs[k] = String(v); }
-    getAttribute(k) { return this.attrs[k] ?? null; }
-    hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
-    removeAttribute(k) { delete this.attrs[k]; }
-    get classList() {
-      const has = c => (this.attrs.class || '').split(' ').includes(c);
-      return {
-        contains: has,
-        toggle: (c, on = !has(c)) => {
-          const list = (this.attrs.class || '').split(' ').filter(x => x && x !== c);
-          this.attrs.class = (on ? list.concat(c) : list).join(' ');
-          return on;
-        },
-      };
-    }
-    // Pseudo-classes (:popover-open, :scope) never match in this fake DOM.
-    matches(sel) {
-      return sel.split(',').some(s => {
-        s = s.trim();
-        if (s.replace(/\[[^\]]*\]/g, '').includes(':')) return false;
-        const tag = s.match(/^\w+/);
-        return (!tag || tag[0].toUpperCase() === this.tagName) && [...s.matchAll(/\.([\w-]+)/g)].every(m => this.classList.contains(m[1])) &&
-          [...s.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(m => this.hasAttribute(m[1]) && (m[2] === undefined || this.getAttribute(m[1]) === m[2]));
-      });
-    }
-    closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n; return null; }
-    contains(n) { return n === this || this.children.some(c => c.contains(n)); }
-    appendChild(n) { if (opts.counting) log.structure.push(['append', n]); n.parentNode = this; this.children.push(n); return n; }
-    removeChild(n) { if (opts.counting) log.structure.push(['remove', n]); const i = this.children.indexOf(n); if (i >= 0) { this.children.splice(i, 1); n.parentNode = null; } return n; }
-    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-    querySelectorAll(sel) { return this.children.flatMap(n => [...(n.matches(sel) ? [n] : []), ...n.querySelectorAll(sel)]); }
-  }
-  const el = (parent, tag, attrs) => parent.appendChild(new El(tag, attrs));
-  const doc = {
-    documentElement: new El('html'), activeElement: null, hidden: false,
-    addEventListener: (n, fn) => (listeners[n] ||= []).push(fn),
-    getElementById: id => doc.documentElement.querySelector('[id="' + id + '"]'),
-  };
-  if (opts.compact) doc.documentElement.setAttribute('data-compact', '1');
-  const body = doc.body = el(doc.documentElement, 'body');
-
-  // Real nesting: #bgal > .gal-viewport > .gal-page[data-active] > .gal-pane >
-  // section.topic (> .tophead + .gal-pbody) or .bcard (> .bc-in > .bc-body).
-  const gal = el(body, 'div', { id: 'bgal', class: 'bgal' }), vp = el(gal, 'div', { class: 'gal-viewport' });
-  const page1 = el(vp, 'div', { class: 'gal-page', 'data-page': '0', 'data-active': '' });
-  const page2 = el(vp, 'div', { class: 'gal-page', 'data-page': '1' });
-  function topicPane(page, name) {
-    const pane = el(page, 'div', { class: 'gal-pane', 'data-ref': name });
-    const topic = el(pane, 'section', { class: 'topic', 'data-topic': name });
-    el(topic, 'div', { class: 'tophead' });
-    return { pane, topic, body: el(topic, 'div', { class: 'gal-pbody' }) };
-  }
-  function cardPane(page, name) {
-    const pane = el(page, 'div', { class: 'gal-pane', 'data-ref': name });
-    const card = el(pane, 'div', { class: 'bcard', 'data-docked': '' }), inner = el(card, 'div', { class: 'bc-in' });
-    el(inner, 'div', { class: 'bc-hd' });
-    return { pane, card, body: el(inner, 'div', { class: 'bc-body' }) };
-  }
-  const a = topicPane(page1, 'a'), b = cardPane(page1, 'b'), c3 = topicPane(page2, 'c');
-  const conv = el(body, 'div', { id: 'conv-pages' });
-  const cvPanel = el(conv, 'div', { class: 'conv-page-panel', 'data-cv-tab': 'x', 'data-cv-off': '' });
-  const cv = topicPane(cvPanel, 'cv');
-  const outside = el(body, 'div', { class: 'loose' });
-
-  class IO {
-    constructor(fn, options) { this.fn = fn; this.options = options; this.nodes = new Set(); observers.push(this); }
-    observe(n) { this.nodes.add(n); }
-    unobserve(n) { this.nodes.delete(n); }
-    report(n, visible) { this.fn([{ target: n, isIntersecting: visible }]); }
-  }
-  class MO {
-    constructor(fn) { this.fn = fn; this.targets = []; mutations.push(this); }
-    observe(n, o) { this.targets.push([n, o]); }
-    fire(...targets) { this.fn(targets.map(target => ({ type: 'attributes', target }))); }
-  }
-  const ctx = {
-    console: { error: e => errors.push(e) }, document: doc, IntersectionObserver: IO, MutationObserver: MO,
-    wsReadPhase: (fn, job) => { reads.push([fn, job]); }, wsWritePhase: (fn, job) => { writes.push([fn, job]); },
-    onSessionBoot: fn => boots.push(fn), onSessionReset: fn => resets.push(fn),
-    virtualDescribeFlags: opts.describe || (() => ({ isTopic: true, docked: true })),
-  };
-  ctx.window = ctx;
-  vm.createContext(ctx);
-  vm.runInContext(exemptSource() + read('dashboard-panel-freeze.js'), ctx);
-  function flush() {
-    let left = 50;
-    while (reads.length || writes.length) {
-      assert.ok(left--, 'passes settle');
-      const r = reads.splice(0); phase = 'read'; r.forEach(([fn]) => fn());
-      const w = writes.splice(0); phase = 'write'; w.forEach(([fn]) => fn());
-      phase = 'idle';
-    }
-  }
-  flush();
-  const io = observers[0], mo = mutations[0], api = ctx.WsPanelFreeze;
-  return {
-    ctx, api, doc, El, el, io, mo, flush, errors, log, a, b, c3, cv, vp, page1, page2, cvPanel, outside, resets,
-    phase: () => phase,
-    event: (name, e = {}) => (listeners[name] || []).forEach(fn => fn(e)),
-    see(x, visible) { io.report(x.pane, visible); flush(); },
-  };
-}
-const frozenAttr = x => x.pane.hasAttribute('data-wb-frozen');
-
-test('one shared observer and attribute-only mutation observer watch every gallery pane', () => {
+test('one shared intersection observer and scoped mutation observer watch every gallery pane', () => {
   const h = harness();
   assert.equal(h.io && h.io.options.rootMargin, '200px 0px');
   assert.deepEqual([...h.io.nodes], [h.a.pane, h.b.pane, h.c3.pane, h.cv.pane]);
-  assert.deepEqual(h.mo.targets.map(([n]) => n.getAttribute('id')), ['bgal', 'conv-pages']);
-  h.mo.targets.forEach(([, o]) => {
-    assert.equal(o.attributes, true); assert.equal(o.childList, undefined);
-    assert.deepEqual([...o.attributeFilter], ['data-active', 'data-cv-off', 'hidden', 'data-max', 'data-has-panel-max']);
+  assert.deepEqual(h.mo.targets.map(([n]) => n), [h.gal, h.vp, h.conv]);
+  const [galObs, vpObs, convObs] = h.mo.targets.map(([, o]) => o);
+  assert.equal(galObs.attributes, true);
+  assert.ok(!galObs.childList && !galObs.subtree);
+  assert.deepEqual([...galObs.attributeFilter], ['hidden']);
+  [vpObs, convObs].forEach(o => {
+    assert.equal(o.attributes, true); assert.equal(o.childList, true); assert.equal(o.subtree, true);
+    assert.deepEqual([...o.attributeFilter], ['data-active', 'data-cv-off', 'hidden', 'data-max', 'data-has-panel-max',
+      'data-open-asks', 'data-overview-live', 'data-treply-open', 'data-no', 'aria-expanded', 'aria-pressed', 'open']);
   });
   assert.deepEqual({ ...h.api.stats() }, { observed: 4, frozen: 2, deferred: 0, flushed: 0, discovers: 1, passes: 1 });
 });
@@ -162,6 +40,139 @@ test('an out-of-view pane freezes, queues the latest write per key in order, and
   h.see(h.a, true); h.see(h.a, false); h.see(h.a, true);
   assert.equal(calls.length, 2, 'each key flushes once');
   assert.deepEqual({ ...h.api.stats() }, { observed: 4, frozen: 2, deferred: 3, flushed: 2, discovers: 1, passes: 6 });
+});
+
+test('removed panes release observation and deferred callbacks without a visibility change', () => {
+  const h = harness(), calls = [];
+  for (let i = 0; i < 8; i++) {
+    h.see(h.a, false);
+    assert.equal(h.api.defer(h.a.body, 'gone', () => calls.push('dirty')), true);
+    h.api.onThaw(h.a.body, () => calls.push('thaw'));
+    h.mo.capture(() => {
+      h.page1.removeChild(h.a.pane);
+      h.page2.hidden = !h.page2.hidden;
+    });
+    assert.equal(h.api.stats().observed, 3);
+    assert.equal(h.io.nodes.has(h.a.pane), false);
+    h.mo.capture(() => h.page1.appendChild(h.a.pane));
+    assert.equal(h.api.stats().observed, 4);
+    assert.ok(h.io.nodes.has(h.a.pane));
+    assert.ok(!frozenAttr(h.a));
+    assert.deepEqual(calls, [], 'reattaching the node cannot revive discarded work');
+  }
+});
+
+test('moving a live pane reindexes it and keeps its pending write until its new page activates', () => {
+  const h = harness(), calls = [];
+  assert.ok(h.api.defer(h.c3.body, 'project', () => calls.push(h.phase())));
+  h.mo.capture(() => h.cvPanel.appendChild(h.c3.pane));
+  assert.ok(h.io.nodes.has(h.c3.pane));
+  assert.ok(frozenAttr(h.c3));
+  const before = h.api.stats().passes;
+  h.mo.capture(() => h.page2.setAttribute('data-active', ''));
+  assert.equal(h.api.stats().passes, before, 'empty source page no longer owns the pane');
+  assert.deepEqual(calls, []);
+  h.mo.capture(() => h.cvPanel.removeAttribute('data-cv-off'));
+  assert.deepEqual(calls, ['write']);
+  assert.ok(!frozenAttr(h.c3));
+});
+
+test('a deferred write follows live content to a different host across the source sweep', () => {
+  const h = harness(), calls = [];
+  h.see(h.a, false);
+  assert.ok(h.api.defer(h.a.body, 'band', () => calls.push([h.phase(), h.a.topic.parentNode])));
+  let dest;
+  h.mo.capture(() => {
+    dest = h.el(h.page2, 'div', { class: 'gal-pane' });
+    dest.appendChild(h.a.topic);
+    h.page1.removeChild(h.a.pane);
+  });
+  assert.ok(!h.io.nodes.has(h.a.pane) && h.io.nodes.has(dest));
+  assert.ok(dest.hasAttribute('data-wb-frozen'));
+  assert.deepEqual(calls, []);
+  h.mo.capture(() => h.page2.setAttribute('data-active', ''));
+  assert.deepEqual(calls, [['write', dest]]);
+});
+
+test('a live terminal thaws the off-screen card and fits once without an intersection', () => {
+  const h = harness(), calls = [];
+  h.see(h.b, false);
+  for (const i of [1, 2]) assert.ok(h.api.defer(h.b.body, 'term-fit', () => calls.push([i, h.phase()])));
+  let term;
+  h.mo.capture(() => { term = h.el(h.b.body, 'div', { class: 'tm-host' }); });
+  assert.ok(!frozenAttr(h.b) && h.b.pane.hasAttribute('data-wb-protected'));
+  assert.deepEqual(calls, [[2, 'write']]);
+  h.mo.capture(() => h.el(term, 'div', { class: 'xterm' }));
+  h.mo.capture(() => h.b.body.removeChild(term));
+  assert.ok(frozenAttr(h.b) && !h.b.pane.hasAttribute('data-wb-protected'));
+  assert.deepEqual(calls, [[2, 'write']]);
+});
+
+test('grafting and removing the last open ask changes protection on an off-screen docked topic', () => {
+  const h = harness();
+  h.see(h.a, false);
+  let asks;
+  h.mo.capture(() => { asks = h.el(h.a.body, 'div', { class: 'wb-asks' }); });
+  assert.ok(!h.api.frozen(h.a.body) && h.a.pane.hasAttribute('data-wb-protected'));
+  h.mo.capture(() => h.a.body.removeChild(asks));
+  assert.ok(frozenAttr(h.a) && !h.a.pane.hasAttribute('data-wb-protected'));
+  h.mo.capture(() => h.a.topic.setAttribute('data-open-asks', 'true'));
+  assert.ok(!frozenAttr(h.a));
+  h.mo.capture(() => h.a.topic.removeAttribute('data-open-asks'));
+  assert.ok(h.api.frozen(h.a.body));
+});
+
+test('held frame graft invalidates only the affected host across ask removal and deferred frameReveal', () => {
+  const h = harness({ realVirtual: true });
+  const oldFrame = h.el(h.a.body, 'iframe', { class: 'doc-frame', 'data-doc': 'topic:a', 'data-doc-key': 'topic:a' });
+  h.see(h.a, false);
+  assert.ok(frozenAttr(h.a));
+  assert.ok(!protectedAttr(h.a));
+  assert.equal(h.api.frozen(h.a.body), true);
+
+  let nextFrame;
+  h.log.evaluated.length = 0;
+  h.mo.capture(() => {
+    nextFrame = h.el(h.a.body, 'iframe', { class: 'doc-frame', 'data-doc': 'topic:a', 'data-doc-key': 'topic:a' });
+    h.ctx.frameNext(nextFrame, oldFrame);
+  });
+  assert.equal(h.timers.length, 1, 'frameNext schedules deferred frameReveal via fake clock');
+  assert.equal(h.timers[0].ms, 1500);
+  assert.equal(h.ctx.virtualHasHeldFrame(h.a.topic), true);
+  assert.equal(h.ctx.virtualDescribeFlags(h.a.topic).hasSelection, true);
+  assert.deepEqual([...new Set(h.log.evaluated)].map(n => n.getAttribute('data-ref')), ['a'], 'frame acquisition invalidates only the affected host');
+  assert.ok(h.log.evaluated.every(n => n === h.a.pane));
+  assert.ok(protectedAttr(h.a), 'held frame marks the host protected');
+  assert.ok(!frozenAttr(h.a), 'held frame unfreezes the host');
+  assert.equal(h.api.frozen(h.a.body), false);
+
+  let asks;
+  h.mo.capture(() => { asks = h.el(h.a.body, 'div', { class: 'wb-asks' }); });
+  assert.ok(protectedAttr(h.a) && !frozenAttr(h.a));
+
+  h.log.evaluated.length = 0;
+  h.mo.capture(() => { h.a.body.removeChild(asks); });
+  assert.deepEqual([...new Set(h.log.evaluated)].map(n => n.getAttribute('data-ref')), ['a'], 'ask removal evaluates only the affected host');
+  assert.ok(h.log.evaluated.every(n => n === h.a.pane));
+  assert.equal(h.ctx.virtualHasHeldFrame(h.a.topic), true);
+  assert.ok(protectedAttr(h.a), 'held frame keeps host protected after last ask closes');
+  assert.ok(!frozenAttr(h.a));
+  assert.equal(h.api.frozen(h.a.body), false);
+
+  const revealTimer = h.timers.shift();
+  h.log.evaluated.length = 0;
+  h.mo.capture(() => { revealTimer.fn(); });
+  assert.equal(nextFrame.wbNext, false);
+  assert.equal(oldFrame.parentNode, null, 'deferred frameReveal removes the outgoing frame');
+  assert.equal(h.ctx.virtualHasHeldFrame(h.a.topic), false);
+  assert.equal(h.ctx.virtualDescribeFlags(h.a.topic).hasSelection, false);
+  assert.deepEqual([...new Set(h.log.evaluated)].map(n => n.getAttribute('data-ref')), ['a'], 'frame release invalidates only the affected host');
+  assert.ok(h.log.evaluated.every(n => n === h.a.pane));
+  assert.ok(!protectedAttr(h.a), 'data-wb-protected clears after deferred frameReveal');
+  assert.ok(frozenAttr(h.a), 'inactive pane freezes without focus or intersection');
+  assert.equal(h.api.frozen(h.a.body), true);
+  assert.ok(!protectedAttr(h.b) && !frozenAttr(h.b) && frozenAttr(h.c3) && frozenAttr(h.cv));
+  assert.deepEqual(h.errors, []);
 });
 
 test('a throwing deferred write is isolated from the rest of the flush', () => {
@@ -373,13 +384,37 @@ test('a hidden tab freezes unprotected panes and showing it flushes them', () =>
   assert.equal(h.api.frozen(h.a.body), false);
 });
 
-test('a session reset drops deferred writes', () => {
+test('a session reset drops deferred writes, clears observers, and a fresh boot observes replacement panels', () => {
   const h = harness(), calls = [];
   h.see(h.a, false);
-  h.api.defer(h.a.body, 'k', () => calls.push(1));
+  assert.equal(h.api.defer(h.a.body, 'k', () => calls.push('old')), true);
   h.resets.forEach(fn => fn());
+  assert.equal(h.io.nodes.size, 0, 'reset unobserves all panes');
+  assert.equal(h.mo.targets.length, 0, 'reset disconnects mutation observer');
+  assert.equal(h.api.stats().observed, 0);
+
   h.see(h.a, true);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, [], 'old deferred write never flushes after reset');
+
+  [h.a.pane, h.b.pane].forEach(p => h.page1.removeChild(p));
+  h.page2.removeChild(h.c3.pane);
+  h.cvPanel.removeChild(h.cv.pane);
+  const nextA = h.topicPane(h.page1, 'next-a');
+  const nextB = h.topicPane(h.page2, 'next-b');
+  const nextCv = h.topicPane(h.cvPanel, 'next-cv');
+
+  h.boots.forEach(fn => fn());
+  h.flush();
+
+  assert.deepEqual([...h.io.nodes], [nextA.pane, nextB.pane, nextCv.pane]);
+  assert.deepEqual(h.mo.targets.map(([n]) => n), [h.gal, h.vp, h.conv]);
+  assert.equal(h.api.stats().observed, 3);
+  assert.ok(!frozenAttr(nextA) && frozenAttr(nextB) && frozenAttr(nextCv));
+
+  h.see(nextA, false);
+  assert.equal(h.api.defer(nextA.body, 'k', () => calls.push('new')), true);
+  h.see(nextA, true);
+  assert.deepEqual(calls, ['new'], 'only the new deferred write flushes');
 });
 
 test('scroll position survives a skip/unskip cycle without structural or display writes', () => {
@@ -411,25 +446,75 @@ test('scroll position survives a skip/unskip cycle without structural or display
 // Each writer runs from its own asset against the real controller: while its
 // pane is frozen it writes nothing and marks the pane dirty, and the thaw
 // writes once per key from the state current then.
-function writerSource(file, names) {
-  const src = read(file);
-  return names.map(name => {
-    const m = src.match(new RegExp('\\n  function\\*? ?' + name + '\\([\\s\\S]*?\\n  \\}\\n'));
-    assert.ok(m, file + ': ' + name);
-    return m[0];
-  }).join('');
-}
-function writerHarness() {
-  const h = harness();
-  h.ctx.doc = h.doc;
-  h.ctx.q = (sel, root) => root.querySelectorAll(sel);
-  return h;
-}
+
+test('settling 101 conversation tabs and the gallery only invalidates changed pages', () => {
+  const h = writerHarness(), c = h.ctx, noop = () => {};
+  const cvViews = { x: { pageEls: { x: h.cvPanel } } };
+  const tabs = [];
+  h.mo.capture(() => {
+    for (let i = 0; i < 100; i++) {
+      const id = 'tab' + i;
+      const page = h.el(h.conv, 'div', { class: 'conv-page-panel', 'data-cv-tab': id });
+      cvViews[id] = { pageEls: { [id]: page } };
+      tabs.push(h.topicPane(page, id));
+    }
+  });
+  assert.equal(h.api.stats().observed, 104);
+  const railEl = h.el(h.gal, 'div', { class: 'gal-rail' });
+  const mk = (tag, cls) => new h.El(tag, { class: cls });
+  // Paint real rail capsules as well as the pages. Rail childList churn
+  // must not cause panel work, even when the observer receives it.
+  h.doc.createElementNS = (_, tag) => mk(tag);
+  Object.assign(c, {
+    G: { CV_MAIN: 'main', PLUS: '+', SYS: [], leaves: root => [root], sysAt: noop, globalAt: () => -1 },
+    cv: { active: 'x' }, cvViews, cvRoot: h.doc.body, cvShell: h.el(h.doc.body, 'div'),
+    cvPlus: h.el(h.conv, 'div', { class: 'conv-page-panel gal-plus', 'data-cv-off': '' }),
+    cvPaintStrip: noop, galEl: h.gal, lay: { rail: true }, gal: { pages: [{ id: '0', root: 't:a' }, { id: '1', root: 't:c' }] },
+    pageEls: { 0: h.page1, 1: h.page2 }, plusEl: h.el(h.vp, 'div', { class: 'gal-plus' }),
+    globalCount: () => 0, curPos: () => 0, collectUnheldAsks: () => ({}), pageHasUnheldAsks: noop,
+    mk, dotEls: {}, dotWrapEls: {}, railEl, dotsEl: h.el(railEl, 'div'), sepEl: null, sysGroupEl: null,
+    globalGroupEl: mk('div'), sepSysEl: mk('span'), wsT: k => k, topics: {},
+    applyUnheldDotState: noop, paintGlobalRail: noop, launchUI: null, slideGlobalPages: noop,
+    dotKey: noop, boardRailNav: null, away: noop, homeWheel: noop, viewFlush: noop,
+  });
+  vm.runInContext(writerSource('cards-convo.js', ['cvPaint']) +
+    writerSource('cards-gallery.js', ['paintGallery', 'slide', 'pageCapsule', 'pageIcon', 'refName']), c);
+  function settle() {
+    h.log.contains = 0;
+    h.log.evaluated.length = 0;
+    const records = h.mo.capture(() => { c.cvPaint(); c.paintGallery(); });
+    return records.map(r => (r.type === 'attributes' ? r.attributeName : r.type));
+  }
+  function unchanged() {
+    const before = h.api.stats();
+    assert.deepEqual(settle(), [], 'no observed visibility or protection mutations');
+    assert.equal(h.log.contains, 0);
+    assert.deepEqual(h.api.stats(), before);
+    assert.deepEqual(h.log.evaluated, []);
+  }
+  assert.deepEqual(settle(), Array(101).fill('data-cv-off'));
+  assert.ok(h.log.contains <= 202, 'no page-by-host containment sweep');
+  assert.ok(tabs.every(frozenAttr) && !frozenAttr(h.cv));
+  unchanged();
+  c.cv.active = 'tab73';
+  assert.deepEqual(settle(), ['data-cv-off', 'data-cv-off']);
+  assert.ok(h.log.contains <= 4);
+  assert.deepEqual(new Set(h.log.evaluated), new Set([h.cv.pane, tabs[73].pane]));
+  assert.ok(frozenAttr(h.cv) && !frozenAttr(tabs[73]));
+  c.curPos = () => 1;
+  assert.deepEqual(settle(), ['data-active', 'data-active']);
+  assert.ok(frozenAttr(h.a) && !frozenAttr(h.c3));
+  unchanged();
+  c.lay.rail = false;
+  assert.deepEqual(settle(), ['hidden']);
+  assert.ok(frozenAttr(h.c3));
+  unchanged();
+});
 
 test('wbupdate chip patches into a frozen pane coalesce per item and flush the latest state once', () => {
   const h = writerHarness(), store = {}, writes = [], metaTargets = [];
   Object.assign(h.ctx, {
-    entriesBox: () => h.doc.body, region: () => null, wbUpdateQueryBoard: () => null,
+    region: name => h.doc.getElementById('r-' + name), wbUpdateQueryBoard: () => null,
     wbUpdateNormID: id => String(id || ''), wbUpdateItemID: chip => chip.getAttribute('data-wb-item-id'),
     wbUpdateChipMeta: chip => { metaTargets.push(chip); return null; },
     readBoardQuestionState: id => (store[id] ? { v: store[id] } : null),
@@ -437,36 +522,55 @@ test('wbupdate chip patches into a frozen pane coalesce per item and flush the l
   });
   vm.runInContext(writerSource('dashboard-wbupdate-cards.js', ['wbUpdateHeld', 'wbUpdateGroupHeld', 'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps', 'syncWbUpdateItems']), h.ctx);
   const chipIn = parent => h.el(h.el(parent, 'div', { class: 'wbupdate-items' }), 'span', { class: 'wbupdate-item-id', 'data-wb-item-id': '7' });
-  const docked = chipIn(h.a.body), loose = chipIn(h.outside);
+  const entries = h.el(h.el(h.doc.body, 'div', { id: 'r-entries' }), 'div', { class: 'centries' });
+  vm.runInContext(read('dashboard-conversation.js').match(/  function entriesBox\(\).*$/m)[0], h.ctx);
+  // Synthetic panel inside the entries scope exercises per-ID deferral.
+  // Production entriesBox() does not reach panels under #bgal.
+  const synthetic = h.topicPane(entries, 'synthetic');
+  const reachable = chipIn(synthetic.body), loose = chipIn(entries), outside = chipIn(h.a.body);
+  assert.equal(h.ctx.entriesBox(), entries);
+  assert.deepEqual(h.ctx.entriesBox().querySelectorAll('.wbupdate-item-id'), [reachable, loose]);
+  assert.ok(h.gal.contains(outside) && !entries.contains(outside));
+  assert.equal(h.api.panelOf(reachable), synthetic.pane);
   const on = chip => writes.filter(w => w[0] === chip).map(w => w[1]);
 
-  h.see(h.a, false);
+  h.see(synthetic, false);
   const before = h.api.stats().deferred;
   for (let i = 1; i <= 5; i++) { store['7'] = i; h.ctx.syncWbUpdateItems(['7']); }
-  assert.deepEqual(on(docked), [], 'no chip write into a frozen pane');
+  assert.deepEqual(on(reachable), [], 'no chip write into a frozen pane');
   assert.deepEqual(on(loose), [1, 2, 3, 4, 5], 'a chip outside every panel writes now');
   assert.ok(metaTargets.length > 0 && metaTargets.every(t => t === loose), 'wbUpdateChipMeta reads the hydrated target, not a skipped frozen targets[0]');
   assert.equal(h.api.stats().deferred - before, 5, 'each held patch marks the pane dirty');
-  h.see(h.a, true);
-  assert.deepEqual(writes.filter(w => w[0] === docked), [[docked, 5, 'write']], 'one write per item, the latest state, in a write phase');
+  h.see(synthetic, true);
+  assert.deepEqual(writes.filter(w => w[0] === reachable), [[reachable, 5, 'write']], 'one write per item, the latest state, in a write phase');
 
+  assert.deepEqual(on(outside), [], 'per-ID refresh stays inside entries even on thaw');
   writes.length = 0;
-  h.see(h.a, false);
-  for (let i = 6; i <= 8; i++) { store['7'] = i; h.ctx.syncWbUpdateItems(); }
+  h.ctx.syncWbUpdateItems();
+  for (const _ of h.ctx.wbUpdateSyncSteps()) { /* default entries scope */ }
+  assert.deepEqual(on(loose), [5, 5]);
+  assert.deepEqual(on(outside), [], 'default full passes stay inside entries');
+
+  const docked = chipIn(h.b.body);
+  writes.length = 0;
+  h.see(h.b, false);
+  for (let i = 6; i <= 8; i++) { store['7'] = i; h.ctx.hydrateWbUpdateItems(h.b.pane); }
   assert.deepEqual(on(docked), [], 'a full pass skips a frozen pane');
-  assert.deepEqual(on(loose), [6, 7, 8]);
-  h.see(h.a, true);
+  assert.deepEqual(on(loose), []);
+  h.see(h.b, true);
   assert.deepEqual(on(docked), [8], 'the pane hydrates once on thaw');
   assert.ok(docked.parentNode.classList.contains('wbupdate-hydrated'));
+  assert.deepEqual(on(outside), [], 'scoped hydration leaves sibling panes untouched');
 
   writes.length = 0;
-  h.see(h.a, false);
+  h.see(h.b, false);
   store['7'] = 9;
-  for (const _ of h.ctx.wbUpdateSyncSteps()) { /* the stub settlement cursor */ }
+  for (const _ of h.ctx.wbUpdateSyncSteps(h.b.pane)) { /* the stub settlement cursor */ }
   assert.deepEqual(on(docked), [], 'the settlement steps skip a frozen pane');
-  assert.deepEqual(on(loose), [9]);
-  h.see(h.a, true);
+  assert.deepEqual(on(loose), []);
+  h.see(h.b, true);
   assert.deepEqual(on(docked), [9]);
+  assert.deepEqual(on(outside), [], 'explicit group scope leaves sibling panes untouched');
 });
 
 test('topicBand projection and cvRO measurements wait for a frozen docked pane while band state follows every report', () => {

@@ -81,24 +81,52 @@ function locationOf(value) {
 // Type 5, one standalone diagnostic per incident. An exclusive create
 // preserves same-millisecond crashes, including across restarts. Retention
 // only needs filenames, never a read or rewrite of an older diagnostic.
-function save(directory, record) {
-  fs.mkdirSync(directory, { recursive: true });
+async function listDiagnostics(directory) {
+  await fs.promises.mkdir(directory, { recursive: true });
   const files = [];
-  let stamp = record.timestamp;
-  for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+  for (const item of await fs.promises.readdir(directory, { withFileTypes: true })) {
     const match = /^crash-breadcrumbs-(\d+)\.json$/.exec(item.name);
     if (!match || !item.isFile()) continue;
     const time = Number(match[1]);
-    if (!Number.isSafeInteger(time + 1)) continue;
-    files.push({ name: item.name, time });
-    stamp = Math.max(stamp, time + 1);
+    if (Number.isSafeInteger(time + 1)) files.push({ name: item.name, time });
   }
-  const file = path.join(directory, 'crash-breadcrumbs-' + stamp + '.json');
-  fs.writeFileSync(file, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
-  if (files.length >= 10) {
-    files.sort((a, b) => a.time - b.time);
-    for (const old of files.slice(0, files.length - 9)) fs.unlinkSync(path.join(directory, old.name));
+  return files.sort((a, b) => a.time - b.time);
+}
+
+async function save(directory, files, record) {
+  const time = Math.max(record.timestamp, files.length ? files.at(-1).time + 1 : 0);
+  const name = 'crash-breadcrumbs-' + time + '.json';
+  await fs.promises.writeFile(path.join(directory, name), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+  files.push({ name, time });
+  for (const old of files.splice(0, Math.max(0, files.length - 10))) {
+    try { await fs.promises.unlink(path.join(directory, old.name)); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+}
+
+// A replacement window can capture another incident while the old host is
+// draining. Share the writer and filename index only until that burst ends.
+const writers = new Map();
+function persist(directory, record, dump, log) {
+  let writer = writers.get(directory);
+  if (!writer) {
+    writer = { tail: Promise.resolve(), files: null };
+    writers.set(directory, writer);
+  }
+  const completion = writer.tail.then(async () => {
+    try {
+      record.latestDump = await dump;
+      writer.files ??= await listDiagnostics(directory);
+      await save(directory, writer.files, record);
+    } catch {
+      writer.files = null;
+      try { log('Could not save crash breadcrumbs'); } catch {}
+    } finally {
+      if (writer.tail === completion) writers.delete(directory);
+    }
+  });
+  writer.tail = completion;
+  return completion;
 }
 
 function createCrashBreadcrumbs({ paths, log, now = Date.now }) {
@@ -131,18 +159,25 @@ function createCrashBreadcrumbs({ paths, log, now = Date.now }) {
       lastFatal = timestamp;
     }
     try {
-      save(paths.logs, {
+      const record = {
         timestamp, event: details.event, view: scrubText(details.view || 'main'), processType: 'renderer',
         id: Number.isSafeInteger(details.id) ? details.id : null,
-        ...loss(details), url: locationOf(details.url),
-        latestDump: latestDump(paths.crashDumps), entries: snapshot(),
-      });
+        ...loss(details), url: locationOf(details.url), entries: snapshot(),
+      };
+      // Start discovery after the recovery handler returns. Only persistence
+      // is ordered, so a slow older scan cannot stall a newer recovery card.
+      const dump = Promise.resolve().then(() => latestDump(paths.crashDumps)).catch(() => null);
+      return { dump, completion: persist(paths.logs, record, dump, log) };
     } catch {
-      log('Could not save crash breadcrumbs');
+      try { log('Could not save crash breadcrumbs'); } catch {}
     }
   }
 
-  return { accept, reset, snapshot, flush };
+  function whenIdle() {
+    return writers.get(paths.logs)?.tail ?? Promise.resolve();
+  }
+
+  return { accept, reset, snapshot, flush, whenIdle };
 }
 
 module.exports = { createCrashBreadcrumbs, isBreadcrumbSender };

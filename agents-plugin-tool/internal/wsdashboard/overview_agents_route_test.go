@@ -133,11 +133,11 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 	closed := testNow.Add(-time.Minute).Format(time.RFC3339)
 	host.records = map[string]AgentRecordSnapshot{
 		"closed": {ClosedAt: closed}, "handed": {Lead: true, HandedOffAt: closed},
-		"run":       {Label: "Builder", Backend: "codex", Model: "gpt", Effort: "high", Tier: "large", WSKey: "secret-never-serialize", Cwd: "/work/run", CreatedAt: testNow.Add(-time.Hour), LastActiveAt: testNow, ActiveMs: 4500, UnreadMail: 2, PendingReports: 1, LastTurn: &AgentTurnSnapshot{Status: "done", Summary: "previous"}},
+		"run":       {Label: "Builder", Backend: "codex", Model: "gpt", Effort: "high", Tier: "large", WSKey: "secret-never-serialize", Cwd: "/work/run", CreatedAt: testNow.Add(-time.Hour), LastActiveAt: testNow, ActiveMs: 4500, UnreadMail: 2},
 		"recordrun": {Status: "running"}, "recordidle": {Status: "done", Alive: true}, "recordfailed": {Status: "failed"},
 		"heldrunning": {Status: "running", Alive: true, HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339)},
 		"heldidle":    {Status: "idle", Alive: true, HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339)},
-		"helddone":    {Status: "done", HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339), LastTurn: &AgentTurnSnapshot{Status: "done", FinishedAt: testNow.Add(-time.Minute)}},
+		"helddone":    {Status: "done", HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339)},
 		"heldclosed":  {Status: "closed", HolderID: "holder", HandedOffAt: testNow.Add(-time.Hour).Format(time.RFC3339), ClosedAt: testNow.Add(-time.Minute).Format(time.RFC3339)},
 		"nested":      {Label: "Nested", Status: "running", Parent: &AgentRecordParent{ReplyID: "run"}},
 	}
@@ -195,8 +195,14 @@ func TestOverviewAgentsLifecycleChildrenAndStableTelemetry(t *testing.T) {
 		}
 	}
 	run := group.Active[0]
-	if run.Phase != "tool" || run.Tool != "apply_patch" || run.Role != "review" || run.Harness != "codex" || run.ContextPct == nil || *run.ContextPct != 65 || run.Compactions != 3 || run.CompactionWarnings != 5 || run.ActiveMs != 4500 || run.LastActiveAtMs != testNow.UnixMilli() || run.StartedAtMs != testNow.Add(-time.Hour).UnixMilli() || run.TurnStartedAtMs != 200 || run.UnreadMail != 2 || run.PendingReports != 1 || run.BgJobs != 2 || run.LastTurn.Summary != "previous" {
+	if run.Phase != "tool" || run.Tool != "apply_patch" || run.Role != "review" || run.Harness != "codex" || run.ContextPct == nil || *run.ContextPct != 65 || run.Compactions != 3 || run.CompactionWarnings != 5 || run.ActiveMs != 4500 || run.LastActiveAtMs != testNow.UnixMilli() || run.StartedAtMs != testNow.Add(-time.Hour).UnixMilli() || run.TurnStartedAtMs != 200 || run.UnreadMail != 2 || run.BgJobs != 2 {
 		t.Fatalf("telemetry=%+v", run)
+	}
+	if hold := group.Active[3]; hold.Status != "holding" || hold.Phase != "holding" {
+		t.Fatalf("holding=%+v", hold)
+	}
+	if strings.Contains(first.Body.String(), "pendingReports") || strings.Contains(first.Body.String(), "lastTurn") {
+		t.Fatalf("retired report fields serialized: %s", first.Body.String())
 	}
 	if run.Git == nil || run.Git.Branch != "feature" || *run.Git.Dirty != 6 || *run.Git.Ahead != 4 || *run.Git.Behind != 5 || run.Git.Worktree != "run" {
 		t.Fatalf("git=%+v", run.Git)
@@ -421,7 +427,7 @@ func TestOverviewAgentsPassiveListStaysCacheOnlyAndSelectedWarmsSingleAgent(t *t
 		t.Fatalf("initial cold select=%d want 304", firstSel.Code)
 	}
 	gotID := ""
-	timer1 := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer1 := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer1.Stop()
 	select {
 	case gotID = <-warmed:
@@ -452,7 +458,7 @@ func TestOverviewAgentsPassiveListStaysCacheOnlyAndSelectedWarmsSingleAgent(t *t
 
 	// Selecting an active child only warms that child and surfaces it on overviewAgentChild.
 	overviewRequestPath(t, d, http.MethodGet, "/s/owner/board/overview-agents?selected=childtarget", "", true)
-	timer2 := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer2 := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer2.Stop()
 	select {
 	case gotID = <-warmed:

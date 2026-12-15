@@ -6,9 +6,11 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -39,7 +41,7 @@ func nativeAutoWorker(t *testing.T, backend, mode string) (*Runner, *wsCompactBa
 	reg.Backend = b
 	r := NewRunner(Options{
 		Dir: t.TempDir(), Config: cfg, Keys: &fakeKeys{}, LeadKeys: &fakeLeadKeys{},
-		Holders: newFakeHolders(t), Log: os.Stderr, Report: got.add,
+		Holders: newFakeHolders(t), Log: os.Stderr, ChildMail: got.add,
 		RestoreBundle: func(string, string, string, RestoreCause, []AgentChild) (string, error) {
 			return `<ws-restore cause="compaction">dynamic session recovery</ws-restore>` + "\n", nil
 		},
@@ -102,24 +104,37 @@ func nativeAutoNoOldRestore(t *testing.T, c *conv, old *wsCompactProc) {
 	})
 }
 
-func nativeAutoReport(t *testing.T, got *reports, message, status string) {
+func nativeAutoChildMail(t *testing.T, r *Runner, c *conv, got *reports, message, turnErr, status string) {
 	t.Helper()
-	wstestutil.Wait(t, "worker report", func() (bool, string) {
+	wstestutil.Wait(t, "worker child mail", func() (bool, string) {
 		list := got.list()
-		return len(list) == 1, fmt.Sprintf("reports=%+v", list)
+		return len(list) == 1, fmt.Sprintf("mails=%+v", list)
 	})
-	if report := got.list()[0]; report.Result.Message != message || report.Result.Status != status {
-		t.Fatalf("report=%+v", report)
+	rec := c.record()
+	wantContent := childMailBody(TurnResult{Status: status, Error: turnErr, Message: message})
+	if m := got.list()[0]; m.recipient != rec.Parent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+rec.ReplyID || m.env.Content != wantContent {
+		t.Fatalf("mail=%+v want recipient=%q replyTo=%q content=%q", m, rec.Parent.ReplyID, wsmailbox.ReplyIDPrefix+rec.ReplyID, wantContent)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res, err := r.Wait(ctx, rec.ReplyID, time.Until(wstestutil.WaitDeadline(t)))
+	if err != nil || res.Status != status || res.Message != message || res.Error != turnErr {
+		t.Fatalf("Wait = %+v, err=%v (want status=%q msg=%q err=%q)", res, err, status, message, turnErr)
+	}
+	rec = c.record()
+	st, err := r.Get(rec.ReplyID)
+	if err != nil || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != status || st.Holding {
+		t.Fatalf("unexpected settled state: rec=%+v state=%+v err=%v", rec, st, err)
 	}
 }
 
 func TestWSNativeAutoCompactionMidTurnDefersToSingleRotation(t *testing.T) {
-	_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	r, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
 	old := b.latest()
 	c.do(func() {
 		c.reply = "unfinished work"
 		nativeAutoCompact(c)
-		if !c.compactHoldsReport() || c.compactPending == nil || !c.compactPending.selfQueued || !c.compactPending.resume {
+		if c.compactPending == nil || !c.compactPending.selfQueued || !c.compactPending.resume {
 			t.Error("native auto-compaction did not stage a held tool-boundary rotation")
 		}
 		if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageQueued || !pc.Resume {
@@ -133,7 +148,7 @@ func TestWSNativeAutoCompactionMidTurnDefersToSingleRotation(t *testing.T) {
 			t.Error("tool boundary did not claim the native recovery request")
 		}
 		if len(got.list()) != 0 {
-			t.Error("parent report settled before cut")
+			t.Error("parent mail settled before cut")
 		}
 		c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted})
 	})
@@ -143,12 +158,12 @@ func TestWSNativeAutoCompactionMidTurnDefersToSingleRotation(t *testing.T) {
 	}
 	c.do(func() {
 		if !c.turn || !c.rec.TurnOpen || len(got.list()) != 0 || c.cmpCount != 2 || c.compactTurnRotations != 1 {
-			t.Errorf("recovery settled early or counted twice: turn=%v record=%+v reports=%+v compactions=%d rotations=%d", c.turn, c.rec, got.list(), c.cmpCount, c.compactTurnRotations)
+			t.Errorf("recovery settled early or counted twice: turn=%v record=%+v mails=%+v compactions=%d rotations=%d", c.turn, c.rec, got.list(), c.cmpCount, c.compactTurnRotations)
 		}
 		c.reply = "continued work finished"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "continued work finished", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "continued work finished", "", TurnDone)
 	if starts, _, _ := b.snapshot(); len(starts) != 2 {
 		t.Fatalf("rotated more than once: starts=%d", len(starts))
 	}
@@ -159,7 +174,7 @@ func TestWSNativeAutoCompactionNaturalTurnEndRotatesWithoutResume(t *testing.T) 
 		{"natural", "", TurnDone}, {"failed", "model failed", TurnFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+			r, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
 			old := b.latest()
 			c.do(func() { nativeAutoCompact(c) })
 			nativeAutoNoOldRestore(t, c, old)
@@ -167,7 +182,7 @@ func TestWSNativeAutoCompactionNaturalTurnEndRotatesWithoutResume(t *testing.T) 
 				c.reply = "work settled before boundary"
 				c.handle(Event{TurnEnd: true, TurnError: tc.turnErr})
 			})
-			nativeAutoReport(t, got, "work settled before boundary", tc.status)
+			nativeAutoChildMail(t, r, c, got, "work settled before boundary", tc.turnErr, tc.status)
 			assertRotationLaunch(t, b, c, old, false)
 			c.do(func() {
 				if c.turn || c.compactCutResume || c.compactResume || c.compactPending != nil || c.rec.PendingCompaction != nil && c.rec.PendingCompaction.Resume {
@@ -203,7 +218,7 @@ func TestWSNativeAutoCompactionCoalescesWithPendingCompaction(t *testing.T) {
 		c.reply = "one rotation finished"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "one rotation finished", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "one rotation finished", "", TurnDone)
 	if starts, _, _ := b.snapshot(); len(starts) != 2 {
 		t.Fatalf("coalesced request rotated %d times", len(starts)-1)
 	}
@@ -219,7 +234,7 @@ func TestWSNativeAutoCompactionCoalescedExplicitResumeSurvivesNaturalTurnEnd(t *
 	c.do(func() {
 		req := c.compactPending
 		nativeAutoCompact(c)
-		if c.compactPending != req || !req.resume || req.reconcileOwnsResume || !c.compactHoldsReport() {
+		if c.compactPending != req || !req.resume || req.reconcileOwnsResume {
 			t.Errorf("reconcile took ownership of caller continuation: req=%+v", req)
 		}
 	})
@@ -235,12 +250,12 @@ func TestWSNativeAutoCompactionCoalescedExplicitResumeSurvivesNaturalTurnEnd(t *
 	}
 	c.do(func() {
 		if !c.turn || !c.rec.TurnOpen || len(got.list()) != 0 {
-			t.Errorf("parent report escaped before explicit continuation: turn=%v record=%+v reports=%+v", c.turn, c.rec, got.list())
+			t.Errorf("parent mail escaped before explicit continuation: turn=%v record=%+v mails=%+v", c.turn, c.rec, got.list())
 		}
 		c.reply = "explicit continuation settled"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "explicit continuation settled", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "explicit continuation settled", "", TurnDone)
 	if starts, _, _ := b.snapshot(); len(starts) != 2 {
 		t.Fatalf("explicit resume rotated more than once: starts=%d", len(starts))
 	}
@@ -257,7 +272,7 @@ func (p *nativeAutoSteerProc) Steer(text string) error {
 }
 
 func TestWSNativeAutoCompactionWithoutCutSendsLeanNote(t *testing.T) {
-	_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	r, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
 	old := b.latest()
 	c.do(func() {
 		p := &nativeAutoSteerProc{wsCompactProc: old}
@@ -280,7 +295,7 @@ func TestWSNativeAutoCompactionWithoutCutSendsLeanNote(t *testing.T) {
 		c.reply = "uncuttable work finished"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "uncuttable work finished", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "uncuttable work finished", "", TurnDone)
 	assertRotationLaunch(t, b, c, old, false)
 }
 
@@ -295,7 +310,7 @@ func TestNativeModeAutoCompactionStillRestoresInPlace(t *testing.T) {
 		c.reply = "native work finished"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "native work finished", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "native work finished", "", TurnDone)
 	if _, err := r.Send(c.record().ReplyID, "next task"); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +328,7 @@ func TestNativeModeAutoCompactionStillRestoresInPlace(t *testing.T) {
 }
 
 func TestWSUsageDropCompactionSchedulesRotation(t *testing.T) {
-	_, b, c, got := nativeAutoWorker(t, BackendAgy, wsconfig.CompactionModeWS)
+	r, b, c, got := nativeAutoWorker(t, BackendAgy, wsconfig.CompactionModeWS)
 	old := b.latest()
 	c.do(func() {
 		tokens := int64(100000)
@@ -321,7 +336,7 @@ func TestWSUsageDropCompactionSchedulesRotation(t *testing.T) {
 		c.checkUsageDropCompaction(ev)
 		tokens = 30000
 		c.checkUsageDropCompaction(ev)
-		if c.compactPending == nil || !c.compactPending.nativeReconcile || !c.compactHoldsReport() {
+		if c.compactPending == nil || !c.compactPending.nativeReconcile || !c.compactPending.resume {
 			t.Error("usage-drop inference did not queue managed recovery")
 		}
 	})
@@ -330,7 +345,7 @@ func TestWSUsageDropCompactionSchedulesRotation(t *testing.T) {
 		c.reply = "usage-drop work finished"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "usage-drop work finished", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "usage-drop work finished", "", TurnDone)
 	assertRotationLaunch(t, b, c, old, false)
 }
 
@@ -341,7 +356,7 @@ func TestWSNativeAutoCompactionIdleRotatesBeforeNextInput(t *testing.T) {
 		c.reply = "first task finished"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "first task finished", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "first task finished", "", TurnDone)
 	c.do(func() { nativeAutoCompact(c) })
 	// The native CompactEnd is the newest cut, with no post-cut dialog delta.
 	// Recovery must still rotate, and stay idle until real input arrives.
@@ -360,7 +375,7 @@ func TestWSNativeAutoCompactionIdleRotatesBeforeNextInput(t *testing.T) {
 }
 
 func TestWSNativeAutoCompactionEmptyTurnContinues(t *testing.T) {
-	_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	r, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
 	old := b.latest()
 	c.do(func() {
 		nativeAutoCompact(c)
@@ -369,16 +384,16 @@ func TestWSNativeAutoCompactionEmptyTurnContinues(t *testing.T) {
 	assertRotationLaunch(t, b, c, old, true)
 	c.do(func() {
 		if !c.turn || !c.rec.TurnOpen || len(got.list()) != 0 {
-			t.Error("empty native recovery published an unfinished report")
+			t.Error("empty native recovery published an unfinished parent mail")
 		}
 		c.reply = "recovered answer"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "recovered answer", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "recovered answer", "", TurnDone)
 }
 
 func TestWSNativeAutoCompactionCutCancellationContinues(t *testing.T) {
-	_, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	r, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
 	old := b.latest()
 	c.do(func() {
 		nativeAutoCompact(c)
@@ -393,7 +408,7 @@ func TestWSNativeAutoCompactionCutCancellationContinues(t *testing.T) {
 		c.reply = "continued answer"
 		c.handle(Event{TurnEnd: true})
 	})
-	nativeAutoReport(t, got, "continued answer", TurnDone)
+	nativeAutoChildMail(t, r, c, got, "continued answer", "", TurnDone)
 }
 
 func TestCompactCommandAcknowledgementWakesAfterLifecycleEnd(t *testing.T) {

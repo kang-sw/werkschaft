@@ -153,7 +153,7 @@ func TestHostedRestoreBundleMapsAgentChildProjection(t *testing.T) {
 			Address: "id:child-1", Label: "mapped child", Tier: "codex.large",
 			Authority: wsagent.PermissionWorkdirWrite, State: wsagent.AgentRunning,
 			Model: "gpt-fixture", Effort: "high", Cwd: filepath.Join(root, "child"), Held: 2,
-			Error: "fixture error", CreatedAt: "2026-11-20T00:00:00Z", LastReport: "done: mapped report",
+			Error: "fixture error", CreatedAt: "2026-11-20T00:00:00Z",
 		},
 	}
 	got, err := renderHostedRestoreBundle(mcp.HostedRender{Harness: "claude"}, root, key, wsagent.RestoreRestart, children)
@@ -163,11 +163,14 @@ func TestHostedRestoreBundleMapsAgentChildProjection(t *testing.T) {
 	for _, want := range []string{
 		"Your ws session key is `" + key + "`", "The daemon restarted.",
 		"id:child-1 (mapped child): running; tier=codex.large; authority=workdir-write",
-		"last=done: mapped report", "error=fixture error",
+		"error=fixture error",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("mapped restore bundle lacks %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, "last=") {
+		t.Fatalf("mapped restore bundle kept retired last= report:\n%s", got)
 	}
 }
 

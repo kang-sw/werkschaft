@@ -18,6 +18,7 @@ const migrationCompactionOrigin = "migration"
 // migrationSeed carries destination-lead initialization state into Runner.create
 // without widening the public CreateLead contract. Set only by createMigratedLead.
 type migrationSeed struct {
+	stage               *CloneStage
 	checkpoint          string
 	notice              MigrationNotice
 	label               string
@@ -56,18 +57,28 @@ func formatRotationRereads(root, wsKey string, paths []string, autoFallback bool
 // record snapshot run on the actor; ring/audit reads and flattening run off the
 // actor.
 func (c *conv) migrationCheckpoint() (string, error) {
-	checkpoint, _, err := c.migrationCheckpointSnapshot()
+	checkpoint, _, err := c.migrationCheckpointSnapshot(nil)
 	return checkpoint, err
 }
 
-// migrationTurnSnap is the source's input/turn generation captured on its
-// actor together with the checkpoint's record snapshot. A Move commits only
-// while it is unchanged, so the destination's checkpoint covers every turn
-// and input the source admitted.
+// migrationTurnSnap identifies one conversation incarnation and the work
+// admitted on it. A completed or cancelled compaction can be idle again by
+// the time the off-actor reads finish.
 type migrationTurnSnap struct {
-	sends      uint64
-	pageInputs uint64
-	turnGen    uint64
+	source                                    *conv
+	sends, pageInputs, turnGen, cmpGeneration uint64
+	cmpCount                                  int
+}
+
+func (c *conv) migrationTurnSnapLocked() migrationTurnSnap {
+	return migrationTurnSnap{
+		source: c, sends: c.sends, pageInputs: c.pageInputs, turnGen: c.turnGen.Load(),
+		cmpGeneration: c.cmpGeneration, cmpCount: c.cmpCount,
+	}
+}
+
+func (s migrationTurnSnap) compactionChangedLocked(c *conv) bool {
+	return s.cmpGeneration != c.cmpGeneration || s.cmpCount != c.cmpCount
 }
 
 // changedLocked reports whether c admitted a send or page input, or started
@@ -76,9 +87,48 @@ func (s migrationTurnSnap) changedLocked(c *conv) bool {
 	return c.sends != s.sends || c.pageInputs != s.pageInputs || c.turnGen.Load() != s.turnGen
 }
 
+// migrationSourceSnapshot runs on the source actor. Check the same boundary
+// used by readiness, including transitions that may have started during I/O.
+func (c *conv) migrationSourceSnapshot(prior *migrationTurnSnap) (Record, migrationTurnSnap, error) {
+	r := c.r
+	r.mu.Lock()
+	transition := r.convs[c.id] != c || r.closing || r.expiring[c.id] != nil || r.unparking[c.id] != nil ||
+		(prior != nil && prior.source != c)
+	r.mu.Unlock()
+	c.mu.Lock()
+	rec := c.rec
+	closed := c.closed || c.parkedOut || rec.ClosedAt != "" || rec.handedOff()
+	snap := c.migrationTurnSnapLocked()
+	blockers := c.snapshotBlockersLocked(prior, transition)
+	c.mu.Unlock()
+	switch {
+	case closed:
+		return rec, snap, errClosed
+	case rec.RetiredNonRecoverable || r.RetiredByMove(c.id):
+		return rec, snap, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationRetired}
+	case r.isChildRecord(rec):
+		return rec, snap, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationChild}
+	case rec.CompanionRole != "" || rec.MiniOwnerReplyID != "" || rec.WebResearchOnly:
+		return rec, snap, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationCompanion}
+	case !rec.Lead || c.isForeign():
+		return rec, snap, &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationNotHosted}
+	case len(blockers) > 0:
+		return rec, snap, &wsdashboard.SessionMigrationRefusal{Blockers: blockers}
+	}
+	return rec, snap, nil
+}
+
+func (c *conv) recheckCloneSnapshot(snap migrationTurnSnap) error {
+	var err error
+	if !c.do(func() { _, _, err = c.migrationSourceSnapshot(&snap) }) || errors.Is(err, errClosed) {
+		return c.r.closedMigrationRefusal(c.id)
+	}
+	return err
+}
+
 // migrationCheckpointSnapshot is migrationCheckpoint that also answers the
 // source's turn generation captured in the same actor step as the record.
-func (c *conv) migrationCheckpointSnapshot() (string, migrationTurnSnap, error) {
+func (c *conv) migrationCheckpointSnapshot(prior *migrationTurnSnap) (string, migrationTurnSnap, error) {
 	if c == nil || c.r == nil {
 		return "", migrationTurnSnap{}, errors.New("migration checkpoint: conversation is nil")
 	}
@@ -89,16 +139,12 @@ func (c *conv) migrationCheckpointSnapshot() (string, migrationTurnSnap, error) 
 		turnRotations int
 		reusedNote    string
 		drainErr      error
-		closed        bool
+		snapshotErr   error
 		snap          migrationTurnSnap
 	)
 	ok := c.do(func() {
-		c.mu.Lock()
-		rec = c.rec
-		closed = c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff()
-		snap = migrationTurnSnap{sends: c.sends, pageInputs: c.pageInputs, turnGen: c.turnGen.Load()}
-		c.mu.Unlock()
-		if closed {
+		rec, snap, snapshotErr = c.migrationSourceSnapshot(prior)
+		if snapshotErr != nil {
 			return
 		}
 		dir = c.dir
@@ -113,8 +159,11 @@ func (c *conv) migrationCheckpointSnapshot() (string, migrationTurnSnap, error) 
 		drainErr = flushCompactionCapture(drainCtx, c.proc)
 		cancel()
 	})
-	if !ok || closed {
+	if !ok {
 		return "", migrationTurnSnap{}, errClosed
+	}
+	if snapshotErr != nil {
+		return "", migrationTurnSnap{}, snapshotErr
 	}
 	if reusedNote != "" {
 		return reusedNote, snap, nil
@@ -307,7 +356,8 @@ func (r *Runner) discardMigratedLead(id string) error {
 
 	r.mu.Lock()
 	if cur, ok := r.convs[id]; ok && (c == nil || cur == c) {
-		delete(r.convs, id)
+		// A migration destination is always a parentless lead.
+		r.removeResidentLocked(cur, Record{ReplyID: id})
 		r.liveOwners.CompareAndDelete(id, cur)
 	}
 	r.liveOwners.CompareAndDelete(id, parkedOwnerSentinel)
@@ -315,6 +365,7 @@ func (r *Runner) discardMigratedLead(id string) error {
 		r.escalations.forgetRoot(id)
 	}
 	r.removeClosedLocked(id)
+	delete(r.parkedMailFlush, id)
 	delete(r.parked, id)
 	delete(r.parkedSlotCursor, id)
 	parkStop := r.parkStop[id]

@@ -13,6 +13,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // workerRecoveryHarness runs the real runner and backend over a fake holder.
@@ -29,7 +31,7 @@ func workerRecoveryHarness(t *testing.T, backend string, autoApprove ...bool) (*
 		h = newLeadHarness(t)
 	}
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = h.recordChildMail(got)
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	reg := h.opts.Backends[backend]
 	// Register the worker role over the fake transport for every harness.
@@ -96,10 +98,10 @@ func completeRecoveryWorker(t *testing.T, h *leadHarness, backend, holder string
 }
 
 // TestCodexGrandchildCompletionReachesConversationParentExactlyOnce pins the
-// holder-backed Codex path under (2892)=a: the grandchild's terminal result
-// opens the conversation parent's successor turn and supersedes the parent's
-// held Turn 1 without publishing it; only the successor turn publishes to the
-// lead and is not repeated after rejoin.
+// holder-backed Codex path: Turn 1 suppresses its child mail while holding for
+// the grandchild, the grandchild's child mail opens the conversation parent's
+// successor turn without leaking Turn 1, and only the successor turn mails
+// the lead once and is not repeated after rejoin.
 func TestCodexGrandchildCompletionReachesConversationParentExactlyOnce(t *testing.T) {
 	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendCodex, true)
@@ -110,7 +112,10 @@ func TestCodexGrandchildCompletionReachesConversationParentExactlyOnce(t *testin
 	}
 	parent := agentID(parentResult.Address)
 	parentHolder := h.holder(parent)
-	eventually(t, "the Codex parent turn", func() bool { return len(h.holders.acpInputs(parentHolder, "turn/start")) == 1 })
+	wstestutil.Wait(t, "the Codex parent turn", func() (bool, string) {
+		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
+		return n == 1, fmt.Sprintf("starts=%d", n)
+	})
 
 	childCaller := AgentCaller{Parent: ParentRef{Kind: ParentConversation, ReplyID: parent}, Root: h.root, Harness: BackendCodex, Config: h.opts.Config}
 	childResult, err := h.runner.AgentSpawn(childCaller, AgentSpawnRequest{Prompt: "inner work", Tier: "codex.small", Authority: "workdir-write"})
@@ -119,48 +124,77 @@ func TestCodexGrandchildCompletionReachesConversationParentExactlyOnce(t *testin
 	}
 	child := agentID(childResult.Address)
 	childHolder := h.holder(child)
-	eventually(t, "the Codex grandchild turn", func() bool { return len(h.holders.acpInputs(childHolder, "turn/start")) == 1 })
+	wstestutil.Wait(t, "the Codex grandchild turn", func() (bool, string) {
+		n := len(h.holders.acpInputs(childHolder, "turn/start"))
+		return n == 1, fmt.Sprintf("starts=%d", n)
+	})
 
 	h.holders.out(parentHolder, codexSyntheticEnd("t1", "parent final", "completed"))
-	eventually(t, "the parent final held for its grandchild", func() bool {
+	wstestutil.Wait(t, "the parent final settled while holding for its grandchild", func() (bool, string) {
 		rec := h.record(parent)
-		return rec.HeldTurn != nil && rec.HeldTurn.Message == "parent final"
+		st := h.state(parent)
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
+				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
+			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
+	h.runner.conv(parent).do(func() {})
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("parent Turn 1 mailed while holding for grandchild: %+v", mails)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "parent final" {
+		t.Fatalf("Turn 1 Wait = %+v, err=%v", res, err)
+	}
+
 	h.holders.out(childHolder, codexSyntheticEnd("t2", "inner complete", "completed"))
-	deadline := time.Now().Add(5 * time.Second)
-	for len(h.holders.acpInputs(parentHolder, "turn/start")) != 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if gotStarts := len(h.holders.acpInputs(parentHolder, "turn/start")); gotStarts != 2 {
-		t.Fatalf("grandchild report did not start the parent successor: starts=%d parent=%+v child=%+v reports=%+v", gotStarts, h.record(parent), h.record(child), got.list())
-	}
+	wstestutil.Wait(t, "grandchild mail starts parent successor", func() (bool, string) {
+		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
+		return n == 2, fmt.Sprintf("starts=%d parent=%+v child=%+v mails=%+v", n, h.record(parent), h.record(child), got.list())
+	})
 	h.runner.conv(parent).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("held Turn 1 leaked when grandchild report opened successor: %+v", reps)
+		t.Fatalf("held Turn 1 leaked when grandchild mail opened successor: %+v", reps)
 	}
-	if rec := h.record(parent); rec.HeldTurn != nil {
-		t.Fatalf("Turn 1 HeldTurn remained after successor admitted: %+v", rec.HeldTurn)
+	if childMails := got.forRecipient(parent); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child || childMails[0].env.Content != "inner complete" {
+		t.Fatalf("grandchild mail to parent = %+v", childMails)
+	}
+	if rec := h.record(parent); !rec.TurnOpen || h.state(parent).Holding {
+		t.Fatalf("parent state after successor admitted: rec=%+v st=%+v", rec, h.state(parent))
 	}
 	h.holders.out(parentHolder, codexSyntheticEnd("t3", "successor ack", "completed"))
-	eventually(t, "only the successor report reaches lead", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.ID != parent || rep.Result.Message != "successor ack" || rep.Result.Status != TurnDone {
-		t.Fatalf("parent report = %+v, want successor ack", rep.Result)
+	wstestutil.Wait(t, "only the successor child mail reaches lead", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "successor ack" {
+		t.Fatalf("parent child mail = %+v, want successor ack", rep)
 	}
-	if all := got.list(); len(all) != 2 || all[0].Parent.Kind != ParentConversation || all[0].Result.ID != child {
-		t.Fatalf("grandchild completion delivery = %+v, want one conversation-parent report plus one lead report", all)
+	h.quiesce(parent)
+	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "successor ack" {
+		t.Fatalf("successor Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(parent), h.state(parent); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("parent settled state: rec=%+v st=%+v", rec, st)
+	}
+	if all := got.list(); len(all) != 2 || all[0].recipient != parent || all[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child || all[1].recipient != leadParent.ReplyID || all[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+parent {
+		t.Fatalf("grandchild completion delivery = %+v, want one conversation-parent mail plus one lead mail", all)
 	}
 
 	h.runner.Close()
 	h.holders.restart()
 	h.startAt("http://127.0.0.1:1")
-	eventually(t, "the replacement daemon's holder scan", h.runner.scanDone)
+	wstestutil.Wait(t, "the replacement daemon's holder scan", func() (bool, string) {
+		done := h.runner.scanDone()
+		return done, fmt.Sprintf("scanDone=%v", done)
+	})
 	h.quiesce(parent)
 	h.quiesce(child)
-	if reports := got.list(); len(reports) != 2 {
-		t.Fatalf("rejoin duplicated a delivered completion: %+v", reports)
+	if mails := got.list(); len(mails) != 2 {
+		t.Fatalf("rejoin duplicated a delivered completion: %+v", mails)
 	}
-	if rec := h.record(child); len(rec.PendingReports) != 0 {
-		t.Fatalf("the delivered grandchild report stayed pending: %+v", rec.PendingReports)
+	if rec, st := h.record(child), h.state(child); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || len(rec.Mail) != 0 || st.Holding {
+		t.Fatalf("child state after rejoin: rec=%+v st=%+v", rec, st)
 	}
 }
 
@@ -305,14 +339,14 @@ func heldWorkerCompletesAcrossReplacement(t *testing.T, backend, authority strin
 	}
 	h.startAt("http://127.0.0.1:1")
 	if !whileDown {
-		eventually(t, "the mid-turn worker rejoined", func() bool {
+		wstestutil.Wait(t, "the mid-turn worker rejoined", func() (bool, string) {
 			c := h.runner.conv(id)
 			if c == nil {
-				return false
+				return false, "conv=nil"
 			}
 			ready := false
 			c.do(func() { ready = c.proc != nil && !c.replaying && c.turn })
-			return ready
+			return ready, fmt.Sprintf("ready=%v", ready)
 		})
 		rejoined := h.record(id)
 		if rejoined.MCPToken != before.MCPToken || rejoined.MCPURL != before.MCPURL || rejoined.MCPHolder != before.MCPHolder {
@@ -331,14 +365,26 @@ func heldWorkerCompletesAcrossReplacement(t *testing.T, backend, authority strin
 		}
 		completeRecoveryWorker(t, h, backend, holder)
 	}
-	eventually(t, "one terminal worker report", func() bool { return len(got.list()) == 1 })
-	if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "held result" || rep.Result.ID != id {
-		t.Fatalf("rejoined report: %+v", rep)
+	wstestutil.Wait(t, "one terminal worker child mail", func() (bool, string) {
+		mails := got.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if rep := got.list()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "held result" {
+		t.Fatalf("rejoined child mail: %+v", rep)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "held result" {
+		t.Fatalf("rejoined Wait: %+v, err=%v", res, err)
+	}
+	if st := h.state(id); st.Holding {
+		t.Fatalf("settled worker remained holding: %+v", st)
 	}
 	if whileDown {
-		eventually(t, "the finished worker asleep", func() bool {
+		wstestutil.Wait(t, "the finished worker asleep", func() (bool, string) {
 			rec := h.record(id)
-			return rec.HolderID == "" && rec.MCPToken == "" && h.holders.opCount("stop "+holder) == 1
+			stops := h.holders.opCount("stop " + holder)
+			return rec.HolderID == "" && rec.MCPToken == "" && stops == 1, fmt.Sprintf("holder=%q token=%q stops=%d", rec.HolderID, rec.MCPToken, stops)
 		})
 		h.quiesce(id)
 	}
@@ -374,13 +420,16 @@ func heldWorkerCompletesAcrossReplacement(t *testing.T, backend, authority strin
 		next, wantTurns := holder, 2
 		if whileDown {
 			// The slept worker wakes under a new holder.
-			eventually(t, "a new holder for the woken worker", func() bool {
+			wstestutil.Wait(t, "a new holder for the woken worker", func() (bool, string) {
 				rec := h.record(id)
-				return rec.HolderID != "" && rec.HolderID != holder
+				return rec.HolderID != "" && rec.HolderID != holder, fmt.Sprintf("holder=%q", rec.HolderID)
 			})
 			next, wantTurns = h.holder(id), 1
 		}
-		eventually(t, "the next Codex turn", func() bool { return len(h.holders.acpInputs(next, "turn/start")) == wantTurns })
+		wstestutil.Wait(t, "the next Codex turn", func() (bool, string) {
+			n := len(h.holders.acpInputs(next, "turn/start"))
+			return n == wantTurns, fmt.Sprintf("turns=%d", n)
+		})
 		turns := h.holders.acpInputs(next, "turn/start")
 		if last := turns[len(turns)-1]; jsonAt(last, "approvalPolicy") != wantPolicy || jsonAt(last, "sandboxPolicy", "type") != wantType {
 			t.Fatalf("next Codex turn mode: %s", last)
@@ -450,6 +499,7 @@ func TestHeldWorkerApprovalRaisedDuringReplacementAutoAllowsOnce(t *testing.T) {
 				}
 				completeRecoveryWorker(t, h, backend, holder)
 				eventually(t, "one completed report", func() bool { return len(got.list()) == 1 })
+				h.quiesce(id)
 				if h.record(id).TurnOpen || h.holders.opCount("spawn") != 1 {
 					t.Fatal("approval recovery changed process or left the turn open")
 				}
@@ -563,19 +613,18 @@ func TestHeldWorkerChildLoadsBeforeLowerCeilingParent(t *testing.T) {
 }
 
 // TestAgyHeldFinalAndSuccessorPersistTogether pins the crash order of a held
-// agy worker whose child's report (or message) opens the successor of its held
-// turn: under (2892)=a the record write that opens the successor supersedes the
-// held turn atomically without publishing it, so no written record carries the
-// predecessor's HeldTurn beside the successor's open turn, and a restart from
-// the record as it stood right after that write reports only the successor once.
+// agy worker whose child's mail (or message) opens the successor of its held
+// turn: the record write that opens the successor supersedes the suppressed
+// Turn 1 without mailing it, and a restart from the record as it stood right
+// after that write mails only the successor once.
 func TestAgyHeldFinalAndSuccessorPersistTogether(t *testing.T) {
 	for _, viaReport := range []bool{true, false} {
 		t.Run(fmt.Sprintf("report=%v", viaReport), func(t *testing.T) { agyHeldFinalAndSuccessor(t, viaReport) })
 	}
 }
 
-// agyHeldFinalAndSuccessor opens the successor with the child's report, or
-// (viaReport false) with a message, both superseding the held turn cleanly.
+// agyHeldFinalAndSuccessor opens the successor with the child's mail, or
+// (viaReport false) with a message, both superseding the suppressed turn cleanly.
 func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 	h, got := workerRecoveryHarness(t, BackendAgy)
 	parent, parentHolder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
@@ -584,12 +633,15 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	childHolder := h.holder(agentID(childResult.Address))
-	eventually(t, "the child's agy prompt", func() bool { return len(agyPromptIDs(h, childHolder)) == 1 })
+	child := agentID(childResult.Address)
+	childHolder := h.holder(child)
+	wstestutil.Wait(t, "the child's agy prompt", func() (bool, string) {
+		n := len(agyPromptIDs(h, childHolder))
+		return n == 1, fmt.Sprintf("prompts=%d", n)
+	})
 
 	parentDir := wsdashboard.SessionDir(h.dir, parent)
 	var mu sync.Mutex
-	var mixed []Record
 	var opened *Record
 	observe := func(dir string, rec Record) {
 		if dir != parentDir {
@@ -597,9 +649,6 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if rec.HeldTurn != nil && rec.TurnOpen {
-			mixed = append(mixed, rec)
-		}
 		if opened == nil && rec.TurnOpen {
 			opened = &rec
 		}
@@ -608,31 +657,45 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 	t.Cleanup(func() { recordWritten.Store(nil) })
 
 	completeRecoveryWorker(t, h, BackendAgy, parentHolder)
-	eventually(t, "the parent final held for its child", func() bool {
+	wstestutil.Wait(t, "the parent final settled while holding for its child", func() (bool, string) {
 		rec := h.record(parent)
-		return rec.HeldTurn != nil && rec.HeldTurn.Message == "held result"
+		st := h.state(parent)
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
+				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
+			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
+	h.runner.conv(parent).do(func() {})
+	if mails := got.list(); len(mails) != 0 {
+		t.Fatalf("parent Turn 1 mailed while holding for child: %+v", mails)
+	}
 	if !viaReport {
 		h.send(parent, "follow-up")
 	} else {
 		completeRecoveryWorker(t, h, BackendAgy, childHolder)
 	}
-	eventually(t, "the parent's successor opened", func() bool { return len(agyPromptIDs(h, parentHolder)) == 2 })
-	eventually(t, "the successor's opening write", func() bool {
+	wstestutil.Wait(t, "the parent's successor opened", func() (bool, string) {
+		n := len(agyPromptIDs(h, parentHolder))
+		return n == 2, fmt.Sprintf("prompts=%d", n)
+	})
+	wstestutil.Wait(t, "the successor's opening write", func() (bool, string) {
 		mu.Lock()
 		defer mu.Unlock()
-		return opened != nil || len(mixed) > 0
+		return opened != nil, "opened=nil"
 	})
 	recordWritten.Store(nil)
 	mu.Lock()
-	if len(mixed) > 0 {
-		mu.Unlock()
-		t.Fatalf("a written record held the predecessor beside the open successor: HeldTurn=%+v TurnMark=%d", mixed[0].HeldTurn, mixed[0].TurnMark)
-	}
 	snapshot := *opened
 	mu.Unlock()
-	if snapshot.LastTurn != nil || len(snapshot.PendingReports) != 0 {
-		t.Fatalf("opening successor unexpectedly recorded held predecessor as settled: last=%+v pending=%+v", snapshot.LastTurn, snapshot.PendingReports)
+	if !snapshot.TurnOpen || snapshot.LastTurn != nil || snapshot.Voided == 0 || snapshot.Voided > snapshot.Sends {
+		t.Fatalf("opening successor record shape unexpected: %+v", snapshot)
+	}
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 leaked to lead when successor opened: %+v", reps)
+	}
+	if viaReport {
+		if childMails := got.forRecipient(parent); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child || childMails[0].env.Content != "held result" {
+			t.Fatalf("child mail to parent = %+v", childMails)
+		}
 	}
 	if !viaReport {
 		return
@@ -649,13 +712,22 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 	h.holders.out(parentHolder,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"successor ack"}}}}`,
 		jsonLine(map[string]any{"jsonrpc": "2.0", "id": successor, "result": map[string]any{"stopReason": "end_turn"}}))
-	eventually(t, "the successor settled", func() bool {
+	wstestutil.Wait(t, "the successor settled and mailed lead", func() (bool, string) {
 		rec := h.record(parent)
-		return !rec.TurnOpen && rec.HeldTurn == nil && rec.LastTurn != nil && rec.LastTurn.Result.Message == "successor ack" && rec.ReportID != "" && rec.LastReportedTurn == rec.ReportID
+		st := h.state(parent)
+		mails := got.lead()
+		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+				!st.Holding && len(mails) == 1,
+			fmt.Sprintf("rec=%+v st=%+v mails=%+v", rec, st, mails)
 	})
 	h.quiesce(parent)
-	if reps := got.lead(); len(reps) != 1 || reps[0].Result.Message != "successor ack" {
-		t.Fatalf("parent reports = %+v, want only successor ack", reps)
+	if reps := got.lead(); len(reps) != 1 || reps[0].recipient != leadParent.ReplyID || reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || reps[0].env.Content != "successor ack" {
+		t.Fatalf("parent child mails = %+v, want only successor ack", reps)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "successor ack" {
+		t.Fatalf("successor Wait = %+v, err=%v", res, err)
 	}
 }
 
@@ -700,11 +772,11 @@ func TestAgyHeldTurnStartWritesTheRecordTwice(t *testing.T) {
 	}
 }
 
-// TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport verifies (2892)=a
+// TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport verifies that
 // on a durable non-collection worker (Codex) with sibling Child A and Child B:
-// Child A reporting wakes Turn 2 and supersedes Turn 1's held interim, Child B
-// reporting wakes Turn 3 and supersedes Turn 2's held interim, and only Turn 3
-// publishes to the lead.
+// Turn 1 suppresses its child mail while holding, Child A's child mail wakes
+// Turn 2 without leaking Turn 1, Turn 2 suppresses its child mail while holding
+// for Child B, Child B's child mail wakes Turn 3, and only Turn 3 mails lead.
 func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendCodex, true)
@@ -715,7 +787,10 @@ func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	}
 	parent := agentID(parentRes.Address)
 	parentHolder := h.holder(parent)
-	eventually(t, "the Codex parent Turn 1", func() bool { return len(h.holders.acpInputs(parentHolder, "turn/start")) == 1 })
+	wstestutil.Wait(t, "the Codex parent Turn 1", func() (bool, string) {
+		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
+		return n == 1, fmt.Sprintf("starts=%d", n)
+	})
 
 	childCaller := AgentCaller{Parent: ParentRef{Kind: ParentConversation, ReplyID: parent}, Root: h.root, Harness: BackendCodex, Config: h.opts.Config}
 	resA, err := h.runner.AgentSpawn(childCaller, AgentSpawnRequest{Prompt: "child A", Tier: "codex.small", Authority: "workdir-write"})
@@ -724,7 +799,10 @@ func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	}
 	childA := agentID(resA.Address)
 	holderA := h.holder(childA)
-	eventually(t, "child A Turn 1", func() bool { return len(h.holders.acpInputs(holderA, "turn/start")) == 1 })
+	wstestutil.Wait(t, "child A Turn 1", func() (bool, string) {
+		n := len(h.holders.acpInputs(holderA, "turn/start"))
+		return n == 1, fmt.Sprintf("starts=%d", n)
+	})
 
 	resB, err := h.runner.AgentSpawn(childCaller, AgentSpawnRequest{Prompt: "child B", Tier: "codex.small", Authority: "workdir-write"})
 	if err != nil {
@@ -732,60 +810,94 @@ func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	}
 	childB := agentID(resB.Address)
 	holderB := h.holder(childB)
-	eventually(t, "child B Turn 1", func() bool { return len(h.holders.acpInputs(holderB, "turn/start")) == 1 })
+	wstestutil.Wait(t, "child B Turn 1", func() (bool, string) {
+		n := len(h.holders.acpInputs(holderB, "turn/start"))
+		return n == 1, fmt.Sprintf("starts=%d", n)
+	})
 
 	h.holders.out(parentHolder, codexSyntheticEnd("t1", "interim waiting on A and B", "completed"))
-	eventually(t, "parent Turn 1 held for siblings", func() bool {
+	wstestutil.Wait(t, "parent Turn 1 settled while holding for siblings", func() (bool, string) {
 		rec := h.record(parent)
-		return rec.HeldTurn != nil && rec.HeldTurn.Message == "interim waiting on A and B"
-	})
-	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("Turn 1 published while siblings open: %+v", reps)
-	}
-
-	h.holders.out(holderA, codexSyntheticEnd("t2", "child A done", "completed"))
-	eventually(t, "parent Turn 2 opened on child A report", func() bool {
-		return len(h.holders.acpInputs(parentHolder, "turn/start")) == 2
+		st := h.state(parent)
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
+				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
+			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
 	h.runner.conv(parent).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("Turn 1 interim leaked when child A reported while child B runs: %+v", reps)
+		t.Fatalf("Turn 1 mailed while siblings open: %+v", reps)
 	}
-	if rec := h.record(parent); rec.HeldTurn != nil {
-		t.Fatalf("Turn 1 HeldTurn remained after Turn 2 admitted: %+v", rec.HeldTurn)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "interim waiting on A and B" {
+		t.Fatalf("Turn 1 Wait = %+v, err=%v", res, err)
+	}
+
+	h.holders.out(holderA, codexSyntheticEnd("t2", "child A done", "completed"))
+	wstestutil.Wait(t, "parent Turn 2 opened on child A mail", func() (bool, string) {
+		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
+		return n == 2, fmt.Sprintf("starts=%d", n)
+	})
+	h.runner.conv(parent).do(func() {})
+	if reps := got.lead(); len(reps) != 0 {
+		t.Fatalf("Turn 1 interim leaked when child A mailed while child B runs: %+v", reps)
+	}
+	if childMails := got.forRecipient(parent); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+childA || childMails[0].env.Content != "child A done" {
+		t.Fatalf("child A mail = %+v", childMails)
+	}
+	if rec := h.record(parent); !rec.TurnOpen || h.state(parent).Holding {
+		t.Fatalf("parent state after Turn 2 admitted: rec=%+v st=%+v", rec, h.state(parent))
 	}
 
 	h.holders.out(parentHolder, codexSyntheticEnd("t4", "after A, waiting on B", "completed"))
-	eventually(t, "parent Turn 2 held for child B", func() bool {
+	wstestutil.Wait(t, "parent Turn 2 settled while holding for child B", func() (bool, string) {
 		rec := h.record(parent)
-		return rec.HeldTurn != nil && rec.HeldTurn.Message == "after A, waiting on B"
+		st := h.state(parent)
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
+				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
+			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
+	h.runner.conv(parent).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("Turn 2 published while child B open: %+v", reps)
+		t.Fatalf("Turn 2 mailed while child B open: %+v", reps)
 	}
 
 	h.holders.out(holderB, codexSyntheticEnd("t3", "child B done", "completed"))
-	eventually(t, "parent Turn 3 opened on child B report", func() bool {
-		return len(h.holders.acpInputs(parentHolder, "turn/start")) == 3
+	wstestutil.Wait(t, "parent Turn 3 opened on child B mail", func() (bool, string) {
+		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
+		return n == 3, fmt.Sprintf("starts=%d", n)
 	})
 	h.runner.conv(parent).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
 		t.Fatalf("Turn 2 interim leaked when child B opened Turn 3: %+v", reps)
 	}
-	if rec := h.record(parent); rec.HeldTurn != nil {
-		t.Fatalf("Turn 2 HeldTurn remained after Turn 3 admitted: %+v", rec.HeldTurn)
+	if childMails := got.forRecipient(parent); len(childMails) != 2 || childMails[1].env.From != "" || childMails[1].env.ReplyTo != wsmailbox.ReplyIDPrefix+childB || childMails[1].env.Content != "child B done" {
+		t.Fatalf("child B mail = %+v", childMails)
+	}
+	if rec := h.record(parent); !rec.TurnOpen || h.state(parent).Holding {
+		t.Fatalf("parent state after Turn 3 admitted: rec=%+v st=%+v", rec, h.state(parent))
 	}
 	h.holders.out(parentHolder, codexSyntheticEnd("t5", "final", "completed"))
-	eventually(t, "lead final report published", func() bool { return len(got.lead()) == 1 })
-	if got.lead()[0].Result.Message != "final" {
-		t.Fatalf("lead report = %q, want \"final\"", got.lead()[0].Result.Message)
+	wstestutil.Wait(t, "lead final child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "final" {
+		t.Fatalf("lead child mail = %+v, want \"final\"", rep)
+	}
+	h.quiesce(parent)
+	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final" {
+		t.Fatalf("final Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(parent), h.state(parent); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("parent settled state: rec=%+v st=%+v", rec, st)
 	}
 }
 
-// TestDurableWorkerSupersedesInterimOnSingleChildReport verifies (2892)=a on a
-// single-child durable AgentWorkerProfile worker (Codex): Turn 1 is held, the
-// child's report wakes Turn 2 and supersedes Turn 1 without publishing it, and
-// only Turn 2 is reported to the lead once.
+// TestDurableWorkerSupersedesInterimOnSingleChildReport verifies that on a
+// single-child durable AgentWorkerProfile worker (Codex): Turn 1 suppresses its
+// child mail while holding, the child's mail wakes Turn 2 without leaking Turn 1,
+// and only Turn 2 mails lead once.
 func TestDurableWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	t.Parallel()
 	h, got := workerRecoveryHarness(t, BackendCodex, true)
@@ -796,7 +908,10 @@ func TestDurableWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	}
 	parent := agentID(parentRes.Address)
 	parentHolder := h.holder(parent)
-	eventually(t, "the Codex parent Turn 1", func() bool { return len(h.holders.acpInputs(parentHolder, "turn/start")) == 1 })
+	wstestutil.Wait(t, "the Codex parent Turn 1", func() (bool, string) {
+		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
+		return n == 1, fmt.Sprintf("starts=%d", n)
+	})
 
 	childCaller := AgentCaller{Parent: ParentRef{Kind: ParentConversation, ReplyID: parent}, Root: h.root, Harness: BackendCodex, Config: h.opts.Config}
 	childRes, err := h.runner.AgentSpawn(childCaller, AgentSpawnRequest{Prompt: "child work", Tier: "codex.small", Authority: "workdir-write"})
@@ -805,32 +920,61 @@ func TestDurableWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	}
 	child := agentID(childRes.Address)
 	childHolder := h.holder(child)
-	eventually(t, "child Turn 1", func() bool { return len(h.holders.acpInputs(childHolder, "turn/start")) == 1 })
+	wstestutil.Wait(t, "child Turn 1", func() (bool, string) {
+		n := len(h.holders.acpInputs(childHolder, "turn/start"))
+		return n == 1, fmt.Sprintf("starts=%d", n)
+	})
 
 	h.holders.out(parentHolder, codexSyntheticEnd("t1", "interim waiting on child", "completed"))
-	eventually(t, "parent Turn 1 held for child", func() bool {
+	wstestutil.Wait(t, "parent Turn 1 settled while holding for child", func() (bool, string) {
 		rec := h.record(parent)
-		return rec.HeldTurn != nil && rec.HeldTurn.Message == "interim waiting on child"
+		st := h.state(parent)
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
+				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
+			fmt.Sprintf("open=%v last=%+v sends=%d voided=%d status=%s holding=%v shell=%v",
+				rec.TurnOpen, rec.LastTurn, rec.Sends, rec.Voided, st.Status, st.Holding, st.HoldingShell)
 	})
+	h.quiesce(parent)
 	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("Turn 1 published while child open: %+v", reps)
+		t.Fatalf("Turn 1 mailed while child open: %+v", reps)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "interim waiting on child" {
+		t.Fatalf("Turn 1 Wait = %+v, err=%v", res, err)
 	}
 
 	h.holders.out(childHolder, codexSyntheticEnd("t2", "child complete", "completed"))
-	eventually(t, "parent Turn 2 opened on child report", func() bool {
-		return len(h.holders.acpInputs(parentHolder, "turn/start")) == 2
+	wstestutil.Wait(t, "parent Turn 2 opened on child mail", func() (bool, string) {
+		n := len(h.holders.acpInputs(parentHolder, "turn/start"))
+		return n == 2, fmt.Sprintf("starts=%d", n)
 	})
-	h.runner.conv(parent).do(func() {})
+	h.quiesce(parent)
 	if reps := got.lead(); len(reps) != 0 {
 		t.Fatalf("Turn 1 interim leaked when child opened Turn 2: %+v", reps)
 	}
-	if rec := h.record(parent); rec.HeldTurn != nil || rec.DurableHeldReportID != "" {
-		t.Fatalf("Turn 1 HeldTurn/DurableHeldReportID remained after Turn 2 admitted: %+v", rec)
+	if childMails := got.forRecipient(parent); len(childMails) != 1 || childMails[0].env.From != "" || childMails[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child || childMails[0].env.Content != "child complete" {
+		t.Fatalf("child mail to parent = %+v", childMails)
+	}
+	h.quiesce(child)
+	if rec, st := h.record(parent), h.state(parent); !rec.TurnOpen || st.Holding {
+		t.Fatalf("parent after Turn 2 admitted: open=%v holding=%v", rec.TurnOpen, st.Holding)
 	}
 
 	h.holders.out(parentHolder, codexSyntheticEnd("t3", "final after child", "completed"))
-	eventually(t, "lead final report published", func() bool { return len(got.lead()) == 1 })
-	if rep := got.lead()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "final after child" {
-		t.Fatalf("lead report = %+v, want final after child", rep.Result)
+	wstestutil.Wait(t, "lead final child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+parent || rep.env.Content != "final after child" {
+		t.Fatalf("lead child mail = %+v, want final after child", rep)
+	}
+	// Mail admission can precede publication of the result that supersedes Turn 1.
+	h.quiesce(parent)
+	if res, err := h.runner.Wait(ctx, parent, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "final after child" {
+		t.Fatalf("final Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(parent), h.state(parent); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("parent checkpoint: open=%v last=%+v holding=%v", rec.TurnOpen, rec.LastTurn, st.Holding)
 	}
 }

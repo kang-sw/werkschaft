@@ -516,7 +516,9 @@ function scrubBreadcrumb(value, max) {
   if (/\b(?:bearer|basic|digest)\s+\S|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@|<(?:input|script|style)\b/i.test(text) ||
       /(?:token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier|ws_dashboard_(?:localhost|screenshot_render))[\w.-]*\\*["']?\s*[:=]/i.test(text) ||
       /(?:^|[^a-z0-9])(?:session|login|key|link|sig|code|(?:state|otp|private)(?:[-_. ][\w.-]*)?)\\*["']?\s*[:=]/i.test(text)) return '[redacted]';
-  text = text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]').replace(/[a-f0-9]{32,}/gi, '[hex]');
+  text = text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]')
+    .replace(/\b(?:sk-[\w-]{16,}|ghp_\w{20,}|AIza[\w-]{20,})/g, '[redacted]')
+    .replace(/[a-f0-9]{32,}/gi, '[hex]');
   return utf8Bytes(text) <= max ? text : '[redacted]';
 }
 

@@ -52,8 +52,8 @@ mixed
 ## Checkpoint Nudge
 <!-- optional; keep the heading text exact with no trailing annotation -->
 merges: 10
-lines: 5000
+lines: 30000
 exclude: <repo-relative Git pathspec>
 ```
 
-Watermark precedence: `review.watermark_merges` / `review.watermark_lines` config wins over file lines, then built-in defaults (`10` / `5000`); `exclude:` is file-only; `review.watermark_mode` is config-only (`nudge` default — hands off an immediate sweep without refusing merges; `require` refuses merges; `off` disables). Legacy mode: `staleness: <commit count>` applies only when neither metric threshold is configured.
+Watermark precedence: `review.watermark_merges` / `review.watermark_lines` config wins over file lines, then built-in defaults (`10` / `30000`); `exclude:` is file-only; `review.watermark_mode` is config-only (`nudge` default — hands off an immediate sweep without refusing merges; `require` refuses merges; `off` disables). Legacy mode: `staleness: <commit count>` applies only when neither metric threshold is configured.

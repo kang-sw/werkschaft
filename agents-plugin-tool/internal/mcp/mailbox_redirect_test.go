@@ -13,14 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-var (
-	_ mailRedirectLookup  = (*wsagent.Runner)(nil)
-	_ retiredByMoveLookup = (*wsagent.Runner)(nil)
-)
+var _ mailRedirectLookup = (*wsagent.Runner)(nil)
 
 type fakeMailRedirectHost struct {
 	AgentHost
 	mu        sync.Mutex
+	gen       uint64
 	redirects map[string]string
 	retired   map[string]bool
 	drained   []string
@@ -28,17 +26,19 @@ type fakeMailRedirectHost struct {
 	holdCalls []string
 }
 
-func (h *fakeMailRedirectHost) MailRedirect(replyID string) (string, bool) {
+func (h *fakeMailRedirectHost) LookupMailRedirect(id string) (string, <-chan struct{}, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	target, ok := h.redirects[replyID]
-	return target, ok && target != ""
+	if h.retired[id] && h.redirects[id] == "" {
+		return "", nil, fmt.Errorf("retired mailbox")
+	}
+	return h.redirects[id], nil, nil
 }
 
-func (h *fakeMailRedirectHost) RetiredByMove(replyID string) bool {
+func (h *fakeMailRedirectHost) MailRouteGeneration() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.retired[replyID]
+	return h.gen
 }
 
 func (h *fakeMailRedirectHost) DrainDeadBindingMail(replyID string) {
@@ -58,12 +58,12 @@ type fakeMailRedirectCallerBinding struct {
 	host *fakeMailRedirectHost
 }
 
-func (b fakeMailRedirectCallerBinding) MailRedirect(replyID string) (string, bool) {
-	return b.host.MailRedirect(replyID)
+func (b fakeMailRedirectCallerBinding) LookupMailRedirect(id string) (string, <-chan struct{}, error) {
+	return b.host.LookupMailRedirect(id)
 }
 
-func (b fakeMailRedirectCallerBinding) RetiredByMove(replyID string) bool {
-	return b.host.RetiredByMove(replyID)
+func (b fakeMailRedirectCallerBinding) MailRouteGeneration() uint64 {
+	return b.host.MailRouteGeneration()
 }
 
 func (b fakeMailRedirectCallerBinding) DrainDeadBindingMail(replyID string) {
@@ -80,7 +80,7 @@ func (b fakeMailRedirectCallerBinding) CollectionMail(_ string, recipient string
 	return b.host.holds[recipient]
 }
 
-// plainAgentsHost implements AgentHost without MailRedirect or RetiredByMove.
+// plainAgentsHost implements AgentHost without a route lookup.
 type plainAgentsHost struct {
 	AgentHost
 }
@@ -767,7 +767,7 @@ func TestMailboxRedirectNudgeSetBoundedAndConcurrent(t *testing.T) {
 	}
 }
 
-// TestMailboxRedirectResolvedInsideSendTx pins that a reply-id send resolves
+// TestMailboxRedirectResolvedInsideSendTx pins that a reply-id send validates
 // its Move redirect inside its enqueue transaction: a send that started
 // before the redirect was recorded, but whose enqueue runs after the Move
 // moved the source's mail, lands at the destination instead of stranding in
@@ -824,8 +824,9 @@ func TestMailboxRedirectResolvedInsideSendTx(t *testing.T) {
 	host.mu.Lock()
 	host.redirects[sourceID] = targetID
 	host.retired[sourceID] = true
+	host.gen++
 	host.mu.Unlock()
-	if err := (&LeadMailbox{server: s}).TransferMail(sourceID, targetID, nil); err != nil {
+	if err := (&LeadMailbox{server: s}).TransferMail("", sourceID, targetID, nil); err != nil {
 		t.Fatalf("TransferMail: %v", err)
 	}
 
@@ -843,5 +844,71 @@ func TestMailboxRedirectResolvedInsideSendTx(t *testing.T) {
 	got := recvEnvelopes(t, s, 10, targetKey)
 	if len(got) != 1 || !strings.Contains(got[0].Content, "raced send") {
 		t.Fatalf("target received %#v, want the raced send", got)
+	}
+}
+
+func TestMailboxRedirectValidatesSlugOwnerAfterPrefetch(t *testing.T) {
+	f := newFanOutFixture(t)
+	s := f.sender
+	path, err := s.resolveMailboxScope(wsmailbox.ScopeWorktree, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID, nextID := wsmailbox.ReplyID(f.aliceKey), wsmailbox.ReplyID(f.bobKey)
+	targetID := wsmailbox.ReplyID(f.daveKey)
+	s.agents = &fakeMailRedirectHost{redirects: map[string]string{oldID: "stale", nextID: targetID}}
+	s.mailbox.sendTxHook = func() {
+		err := s.mailboxPaths().Store().WithLock(path, func(store *wsmailbox.StoreFile) error {
+			p := store.Presence["alice"]
+			p.Owner = f.bobKey
+			store.Presence["alice"] = p
+			return nil
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	raw := callToolWithKey(t, s, 10, f.workerKey, "mailbox.send", map[string]any{"to": "alice@worktree", "content": "changed owner"})
+	if !strings.Contains(raw, f.daveAddr) || strings.Contains(raw, "stale") {
+		t.Fatalf("stale owner in receipt: %s", raw)
+	}
+	if q, err := s.mailboxPaths().Store().ReplyQueue("stale"); err != nil || len(q) != 0 {
+		t.Fatalf("stale owner got %v, err %v", q, err)
+	}
+	if got := recvEnvelopes(t, f.dave, 11, f.daveKey); len(got) != 1 {
+		t.Fatalf("new owner target got %v", got)
+	}
+	if got := recvEnvelopes(t, s, 12, f.workerKey); len(got) != 1 || !strings.Contains(got[0].Content, nextID) || strings.Contains(got[0].Content, oldID) {
+		t.Fatalf("wrong owner nudge: %v", got)
+	}
+}
+
+func TestMailboxRedirectFanOutMoveBetweenCopies(t *testing.T) {
+	root, s, host := newMailboxRedirectFixture(t)
+	sender := mailboxLogin(t, s, 1, root)
+	first := wsmailbox.ReplyID(mailboxLogin(t, s, 2, root))
+	last := mailboxLogin(t, s, 3, root)
+	dst := wsmailbox.ReplyID(last)
+	host.redirects["alias"] = first
+	copies := 0
+	s.mailbox.sendTxHook = func() {
+		copies++
+		if copies != 2 {
+			return
+		}
+		host.mu.Lock()
+		host.redirects[first] = dst
+		host.gen++
+		host.mu.Unlock()
+		if err := (&LeadMailbox{server: s}).TransferMail("", first, dst, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	raw := callToolWithKey(t, s, 4, sender, "mailbox.send", map[string]any{"to": []string{"id:" + first, "id:alias"}, "content": "one copy"})
+	if !strings.Contains(raw, "redirected_to: id:"+dst) {
+		t.Fatalf("missing final recipient: %s", raw)
+	}
+	if got := recvEnvelopes(t, s, 5, last); len(got) != 1 {
+		t.Fatalf("expected one transferred copy, got %v", got)
 	}
 }

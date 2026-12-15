@@ -73,6 +73,8 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
   let graceTimer: number | null = null;
   let packSerial = 0, lastPack: ShaderPackSource | null = options.shaderPack ?? null;
   let quarantineHeld = false, reloadSerial: number | null = null;
+  // The fallback engine owns its retries and replacements. Only its notice survives removal.
+  let innerQuarantineNotice = false;
   let quarantineReason: 'slow-frames' | 'context-loss' = 'slow-frames', workerReloadPending = false;
   const pendingPacks = new Map<number, (outcome: ShaderPackLoadOutcome | null | Promise<ShaderPackLoadOutcome | null>) => void>();
   const packListeners = new Set<(event: ShaderPackEngineEvent) => void>();
@@ -189,12 +191,14 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
   }
 
   function onInnerPack(event: ShaderPackEngineEvent) {
+    if (event.type === 'quarantine') innerQuarantineNotice = true;
     // The pack host updates stats before forwarding a commit. A failed reload
     // or a commit still hidden by the engine's own quarantine cannot lift ours.
-    if (!quarantineHeld || event.type !== 'committed' || !inner?.getStats().pack) {
+    if ((!quarantineHeld && !innerQuarantineNotice) || event.type !== 'committed' || !inner?.getStats().pack) {
       emitPack(event);
       return;
     }
+    innerQuarantineNotice = false;
     quarantineHeld = false;
     const serial = packSerial;
     const replaced = reloadSerial !== null && reloadSerial !== serial &&
@@ -350,24 +354,28 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
       return () => { packListeners.delete(listener); };
     },
     clearQuarantine() {
-      if (mode === 'worker') {
-        if (!lastPack) quarantineHeld = false;
-        else if (quarantineHeld) workerReloadPending = true;
-        if (!post({ type: 'clear-quarantine' })) fallback();
-        return;
-      }
-      if (!inner) return;
-      inner.clearQuarantine();
-      if (!quarantineHeld) return;
-      if (!lastPack) {
+      if (mode === 'disposed') return;
+      const noSource = !lastPack && (quarantineHeld || innerQuarantineNotice);
+      if (noSource) {
+        const cancelReload = reloadSerial !== null;
         quarantineHeld = false;
-        // An earlier Reload could still be compiling a now-unselected pack.
-        if (reloadSerial !== null) void inner.setShaderPack(null);
+        innerQuarantineNotice = false;
+        workerReloadPending = false;
         reloadSerial = null;
-        return;
+        // Cancel a superseded fallback compile before listeners can select a new pack.
+        if (cancelReload) void inner?.setShaderPack(null);
       }
-      reloadSerial = packSerial;
-      void inner.setShaderPack(lastPack);
+      if (mode === 'worker') {
+        if (quarantineHeld) workerReloadPending = true;
+        if (!post({ type: 'clear-quarantine' })) fallback();
+      } else if (inner) {
+        inner.clearQuarantine();
+        if (quarantineHeld && lastPack) {
+          reloadSerial = packSerial;
+          void inner.setShaderPack(lastPack);
+        }
+      }
+      if (noSource) emitPack({ type: 'reload-no-source' });
     },
     setPresentation(value) {
       if (mode === 'disposed') return;

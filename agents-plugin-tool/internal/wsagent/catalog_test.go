@@ -282,7 +282,7 @@ func TestClaudeCatalogValues(t *testing.T) {
 		RoleWorker: {
 			ItemSkillList: GradeUnsupported, ItemSkillInjection: GradeNative, ItemCompaction: GradeNative,
 			ItemRewind: GradeUnsupported, ItemToolRemoval: GradeNative, ItemSubagentRemoval: GradeNative,
-			ItemModelEffort: GradeNative, ItemApproval: GradeUnsupported, ItemSteer: GradeUnsupported,
+			ItemModelEffort: GradeNative, ItemApproval: GradeUnsupported, ItemSteer: GradeNative,
 			ItemInterrupt: GradeNative, ItemFollowUp: GradeSubstitute, ItemResume: GradeNative,
 			ItemReasoningStream: GradeUnsupported, ItemUsageQuery: GradeNative,
 		},

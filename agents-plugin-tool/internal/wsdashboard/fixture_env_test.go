@@ -71,7 +71,7 @@ func dashboardTestControlEnv(key string) bool {
 		"WS_INSIGHTS_SAMPLE_DIR", "WS_INSIGHTS_SHOTS", "WS_L5_SHOTS",
 		"WS_LANDING_SHOTS", "WS_LOCKS_TIMELINE_SHOTS", "WS_LOGIN_GATE_SHOTS",
 		"WS_LOOK_SHOTS", "WS_MESSENGER_DOGFOOD_SHOTS", "WS_MESSENGER_POLISH_SHOTS",
-		"WS_MOTION_SHOTS_DIR", "WS_NATIVE_SHOTS", "WS_NEW_SESSION_SHOTS",
+		"WS_MOTION_SHOT_DIR", "WS_MOTION_SHOTS_DIR", "WS_NATIVE_SHOTS", "WS_NEW_SESSION_SHOTS",
 		"WS_ONBOARDING_SHOTS", "WS_OVERVIEW_SHOTS", "WS_PANEL_RECAP_SHOTS",
 		"WS_PARENT_SESSION_SHOTS", "WS_PERMISSION_UI_REFS", "WS_PERMISSION_UI_SHOTS",
 		"WS_PHONE_PARITY_QA_SHOTS", "WS_PI_NATIVE_HELPER", "WS_PI_NATIVE_HELPER2",
@@ -99,6 +99,18 @@ func dashboardTestControlEnv(key string) bool {
 		return true
 	}
 	return false
+}
+
+func TestControlEnvPreservesMotionShotDirs(t *testing.T) {
+	// Extra Motion and Digital Motion use distinct screenshot directories.
+	for _, key := range []string{"WS_MOTION_SHOT_DIR", "WS_MOTION_SHOTS_DIR"} {
+		if !dashboardTestControlEnv(key) {
+			t.Errorf("dashboardTestControlEnv(%q) = false, want true", key)
+		}
+	}
+	if dashboardTestControlEnv("WS_MOTION_SHOT_DIR_EXTRA") {
+		t.Fatal("motion screenshot controls must match exact names")
+	}
 }
 
 func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
