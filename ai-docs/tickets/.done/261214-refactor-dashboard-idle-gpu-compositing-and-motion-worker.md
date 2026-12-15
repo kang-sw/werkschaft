@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5eb7bfa25844b16f
 sage-review-completeness-reviewed: 5eb7bfa25844b16f
+completed: 2026-12-15
 ---
 
 # Dashboard Idle GPU Compositing, Conv-Motion OffscreenCanvas Worker, and Observer Deduplication
