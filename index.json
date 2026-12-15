@@ -564,7 +564,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T05:41:01Z"
+        "touched_at": "2026-12-15T05:41:38Z",
+        "impl": {
+          "branch": "impl/develop/mulch-wad-remix"
+        }
       }
     },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
