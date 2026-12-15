@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -186,30 +187,72 @@ func TestSessionGCChildPageUnready(t *testing.T) {
 
 type childGCRefuseForget struct{ *fakeAgentForgetChecker }
 
-func (childGCRefuseForget) ForgetClosed(string) bool { return false }
+type childGCPlannerOnly struct{ *fakeAgentForgetChecker }
+
+type childGCNoPlanning struct{ *fakeAgentForgetChecker }
+
+func (childGCNoPlanning) PrepareChildGC(context.Context, string) ChildGCCommit {
+	panic("durable child must veto GC before planning")
+}
+
+func (childGCPlannerOnly) ForgetClosed(string) bool {
+	panic("child GC must finish its plan instead of the legacy forgetter")
+}
+
+func (childGCPlannerOnly) CanForgetClosed(string) bool {
+	panic("child GC must use its planner instead of the legacy checker")
+}
+
+func (childGCRefuseForget) PrepareChildGC(context.Context, string) ChildGCCommit {
+	return func(func() bool) func() { return nil }
+}
+
+// PrepareChildGC models atomic detach and runner eviction before slow cleanup.
+func (f *fakeAgentForgetChecker) PrepareChildGC(ctx context.Context, id string) ChildGCCommit {
+	if ctx.Err() != nil || !f.CanForgetClosed(id) {
+		return nil
+	}
+	return func(detach func() bool) func() {
+		f.mu.Lock()
+		if ctx.Err() != nil || !f.forgetOK.Load() || !detach() {
+			f.mu.Unlock()
+			return nil
+		}
+		f.forgetClosedLocked(id)
+		delete(f.records, id)
+		meta := f.meta
+		f.mu.Unlock()
+		return func() {
+			if meta != nil {
+				_ = meta.DeleteSession(ctx, id)
+			}
+		}
+	}
+}
 
 func TestSessionGCChildPageRemovalVetoes(t *testing.T) {
-	for _, mode := range []string{"checker", "remove", "forget"} {
+	for _, mode := range []string{"checker", "rename", "commit", "missing-planner"} {
 		t.Run(mode, func(t *testing.T) {
 			f, host, reg := closedGCChild(t)
+			f.d.agents = childGCPlannerOnly{host}
 			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
 			f.d.childGC.probe = func(string) func() bool { return func() bool { return true } }
+			rename := f.d.archive.rename
+			// Keep the reaper from masking a missing empty-wrapper cleanup.
+			f.d.childGC.remove = func(string) error { return errors.New("reaping blocked") }
 			switch mode {
 			case "checker":
 				host.forgetOK.Store(false)
-			case "remove":
-				original := removeSessionDir
-				t.Cleanup(func() { removeSessionDir = original })
-				removeSessionDir = func(string) error { return errors.New("removal refused") }
-			case "forget":
+			case "rename":
+				f.d.archive.rename = func(string, string) error { return errors.New("rename refused") }
+			case "commit":
 				f.d.agents = childGCRefuseForget{host}
+			case "missing-planner":
+				f.d.agents = host.fakeAgentMetaHost
 			}
 			n, err := f.d.pruneClosedChildren(context.Background(), f.now)
 			shadowOK(t, err)
 			want := 0
-			if mode == "forget" {
-				want = 1
-			}
 			if n != want {
 				t.Fatalf("removed=%d want=%d", n, want)
 			}
@@ -221,10 +264,35 @@ func TestSessionGCChildPageRemovalVetoes(t *testing.T) {
 			if _, ok := snap.Records[reg.ReplyID]; !ok {
 				t.Fatal("veto lost metadata")
 			}
-			if mode != "forget" {
-				if _, err := os.Stat(SessionDir(f.d.dir, reg.ReplyID)); err != nil {
-					t.Fatalf("veto lost directory: %v", err)
-				}
+			if _, err := os.Stat(SessionDir(f.d.dir, reg.ReplyID)); err != nil {
+				t.Fatalf("veto lost directory: %v", err)
+			}
+			rows, err := f.d.meta.CatalogGet(context.Background(), []string{reg.ReplyID})
+			shadowOK(t, err)
+			if row, ok := rows[reg.ReplyID]; !ok || row.ExpiryClass != "closed_subagent" {
+				t.Fatal("veto lost catalog proof")
+			}
+			wrappers, err := os.ReadDir(filepath.Join(f.d.dir, ".session-reap"))
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if len(wrappers) != 0 {
+				t.Fatal("veto left an empty detach wrapper")
+			}
+			host.forgetOK.Store(true)
+			f.d.archive.rename = rename
+			f.d.agents = childGCPlannerOnly{host}
+			f.d.childGC.retryAt = time.Time{}
+			n, err = f.d.pruneClosedChildren(context.Background(), f.now)
+			shadowOK(t, err)
+			if n != 1 {
+				t.Fatalf("retry removed=%d", n)
+			}
+			if _, err := os.Stat(SessionDir(f.d.dir, reg.ReplyID)); !os.IsNotExist(err) {
+				t.Fatalf("retry directory: %v", err)
+			}
+			if _, ok := host.AgentRecord(reg.ReplyID); ok {
+				t.Fatal("retry retained runner")
 			}
 		})
 	}
@@ -259,6 +327,7 @@ func TestSessionGCChildPageWorkerVetoes(t *testing.T) {
 			}
 			switch mode {
 			case "durable":
+				f.d.agents = childGCNoPlanning{host}
 				shadowOK(t, f.d.meta.PutDurableAgentRecord(ctx, wsmeta.DurableAgentRecord{ReplyID: id, Backend: "codex", JSON: json.RawMessage(`{}`)}))
 			case "identity":
 				r := f.runtime[id]
@@ -604,5 +673,85 @@ func TestSessionGCChildStartupPages(t *testing.T) {
 	shadowOK(t, f.d.archive.reconcile(ctx, nil))
 	if calls != before {
 		t.Fatal("repeat startup queried key membership")
+	}
+}
+
+// Early returns must still drain detached work without blocking key GC.
+func TestSessionGCChildPageReapEarlyReturn(t *testing.T) {
+	for _, mode := range []string{"startup", "backoff", "cancelled", "no-log"} {
+		t.Run(mode, func(t *testing.T) {
+			f := childPageFixture(t)
+			dest, err := prepareChildDetach(f.d.dir)
+			shadowOK(t, err)
+			shadowOK(t, os.WriteFile(dest, []byte("detached"), 0600))
+			var log strings.Builder
+			f.d.log = &log
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch mode {
+			case "startup":
+				f.d.archive.reconciled.Store(false)
+			case "backoff":
+				f.d.childGC.retryAt = f.now.Add(time.Hour)
+			case "cancelled":
+				cancel()
+			case "no-log":
+				f.d.log = nil
+			}
+			calls := 0
+			f.d.childGC.remove = func(path string) error {
+				calls++
+				if !f.d.archive.mu.TryLock() {
+					t.Fatal("reaper holds archive lock")
+				}
+				f.d.archive.mu.Unlock()
+				return errors.New("cleanup denied")
+			}
+			n, err := f.d.pruneClosedChildren(ctx, f.now)
+			if mode == "cancelled" {
+				if err != context.Canceled {
+					t.Fatalf("error=%v", err)
+				}
+				if calls != 0 {
+					t.Fatal("cancelled reap touched files")
+				}
+			} else {
+				shadowOK(t, err)
+				if calls != 1 {
+					t.Fatalf("reap calls=%d", calls)
+				}
+			}
+			if n != 0 {
+				t.Fatalf("removed=%d", n)
+			}
+			wantLog := mode == "startup" || mode == "backoff"
+			if strings.Contains(log.String(), "cleanup denied") != wantLog {
+				t.Fatalf("log=%q", log.String())
+			}
+		})
+	}
+}
+
+func TestSessionGCChildPageReapFailurePreservesProgress(t *testing.T) {
+	f, host, reg := closedGCChild(t)
+	f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+	f.d.childGC.probe = func(string) func() bool { return func() bool { return true } }
+	calls := 0
+	f.d.childGC.remove = func(string) error {
+		calls++
+		return errors.New("cleanup denied")
+	}
+	n, err := f.d.pruneClosedChildren(context.Background(), f.now)
+	shadowOK(t, err)
+	if n != 1 || calls == 0 {
+		t.Fatalf("removed=%d reap calls=%d", n, calls)
+	}
+	if _, ok := host.AgentRecord(reg.ReplyID); ok {
+		t.Fatal("reap failure retained runner")
+	}
+	snap, err := f.d.meta.Load(context.Background())
+	shadowOK(t, err)
+	if _, ok := snap.Records[reg.ReplyID]; ok {
+		t.Fatal("reap failure retained metadata")
 	}
 }

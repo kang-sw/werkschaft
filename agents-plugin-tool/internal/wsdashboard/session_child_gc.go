@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -15,6 +16,11 @@ import (
 // runSessionGC must first establish source readiness and WaitArchiveReady.
 // The cursor is discovery state; all deletion authority is revalidated below.
 func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (removed int, err error) {
+	defer func() {
+		if e := reapDetachedChildren(ctx, d.dir, d.childGC.remove); e != nil && d.log != nil && ctx.Err() == nil {
+			fmt.Fprintf(d.log, "dashboard: reap detached child sessions (check .session-reap permissions or open handles): %v\n", e)
+		}
+	}()
 	if err = ctx.Err(); err != nil {
 		return
 	}
@@ -118,13 +124,30 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 	if err != nil {
 		return 0, err
 	}
-	checker, _ := d.agents.(AgentForgetChecker)
+	planner, _ := d.agents.(ChildGCPlanner)
 	for _, id := range candidates {
 		if err = ctx.Err(); err != nil {
 			return
 		}
 		if durable[id] {
 			continue
+		}
+		var commit ChildGCCommit
+		var finish func()
+		var dest string
+		if runtime[id].Known {
+			if planner == nil {
+				continue
+			}
+			commit = planner.PrepareChildGC(ctx, id)
+			if commit == nil {
+				continue
+			}
+			var e error
+			dest, e = prepareChildDetach(d.dir)
+			if e != nil {
+				continue
+			}
 		}
 		changed, gone, actionErr := func() (bool, bool, error) {
 			a.mu.Lock()
@@ -155,7 +178,7 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 				}
 				return ok, true, e
 			}
-			if !agent || !r.Known || rec.Lead || checker == nil || probes[id] == nil || !probes[id]() {
+			if !agent || !r.Known || rec.Lead || commit == nil || probes[id] == nil || !probes[id]() {
 				return false, false, nil
 			}
 			reg, e := ReadRegistrationFresh(d.dir, id)
@@ -177,7 +200,7 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 				s.Live = d.regLive(d.index.effective(s.Registration, now), now)
 			}
 			basis, ok := d.childExpiryBasis(now, row, reg, s, rec, r, records[id])
-			if !ok || !checker.CanForgetClosed(id) {
+			if !ok {
 				return false, false, nil
 			}
 			ok, e = d.meta.ConfirmChildExpiry(ctx, id, basis)
@@ -191,12 +214,16 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 				return false, false, nil
 			}
 			wslive.DropRing(wslive.RingDir(SessionDir(d.dir, id)))
-			if e = removeSessionDir(SessionDir(d.dir, id)); e != nil {
+			finish = commit(func() bool { return a.rename(SessionDir(d.dir, id), dest) == nil })
+			if finish == nil {
 				return false, false, nil
 			}
 			a.invalidate(id)
 			return true, false, nil
 		}()
+		if dest != "" && finish == nil {
+			_ = os.Remove(filepath.Dir(dest))
+		}
 		if actionErr != nil {
 			return removed, actionErr
 		}
@@ -209,9 +236,7 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 		}
 		// Notifications and runner cleanup may reenter archive/index paths.
 		notifyRegistration(d.dir, id, nil)
-		if !checker.ForgetClosed(id) {
-			continue
-		}
+		finish()
 		if e := d.deleteSessionMeta(id); e != nil && d.log != nil {
 			fmt.Fprintf(d.log, "dashboard: delete pruned session metadata %s: %v\n", id, e)
 		}
