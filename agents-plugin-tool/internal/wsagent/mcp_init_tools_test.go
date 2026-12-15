@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestClaudeMCPInitTools(t *testing.T) {
@@ -503,5 +505,101 @@ func TestClaudeMCPRejoinWaitMissRefresh(t *testing.T) {
 			assertOneWSRefresh(t, h, holder)
 			finishForWSRestart(t, h, id, holder)
 		})
+	}
+}
+func TestClaudeMCPInitTwoTurnsWithBackgroundTasks(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"worker", "lead"} {
+		for _, recovery := range []string{"omitted", "live success", "listed"} {
+			t.Run(role+"/"+recovery, func(t *testing.T) {
+				h, id, holder := startMCPToolsTurn(t, role)
+				c := h.runner.conv(id)
+				h.holders.out(holder, tasksLine(1), wsToolsInit(role, []string{}))
+				waitForWSRefresh(t, c, h, holder)
+				completeRecoveryWorker(t, h, BackendClaude, holder)
+				wstestutil.Wait(t, "first turn ended with task and restart due", func() (bool, string) {
+					var ready bool
+					c.do(func() { ready = !c.turn && c.bgTasks == 1 && c.mcpInitToolsMissing["ws"] && c.mcpRestartDue() })
+					return ready, "waiting for deferred recovery"
+				})
+				h.quiesce(id)
+				if h.holders.opCount("stop") != 0 || h.holder(id) != holder {
+					t.Fatal("background task did not preserve the first holder")
+				}
+
+				h.send(id, "two")
+				// Omit the key entirely: wsToolsInit(nil) would encode null.
+				var init map[string]any
+				if err := json.Unmarshal([]byte(wsToolsInit(role, []string{})), &init); err != nil {
+					t.Fatal(err)
+				}
+				delete(init, "tools")
+				if recovery == "listed" {
+					init["tools"] = []string{"mcp__ws__do"}
+					// A prior tool restart remains bounded even when transport recovers.
+					c.do(func() { c.mcpToolRestarted = map[string]bool{"ws": true} })
+				}
+				h.holders.out(holder, stateLine(HarnessRunning), jsonLine(init))
+				// sync drains its synthetic tasks; keep the second turn open
+				// until the real background task count has been restored.
+				h.sync(id, holder)
+				h.holders.out(holder, tasksLine(1))
+				wstestutil.Wait(t, "second turn retains background task", func() (bool, string) {
+					var ready bool
+					c.do(func() { ready = c.turn && c.bgTasks == 1 })
+					return ready, "waiting for second turn"
+				})
+				c.do(func() {
+					if recovery == "listed" {
+						if c.mcpInitToolsMissing["ws"] || !c.mcpSeen["ws"] || len(c.mcpBroken) != 0 || !c.mcpToolRestarted["ws"] || c.mcpRestartDue() {
+							t.Error("listed tools did not clear connection recovery while preserving tool restart bound")
+						}
+					} else if !c.mcpInitToolsMissing["ws"] || !c.mcpToolBroken["ws"] || !slices.Equal(c.mcpBroken, []string{"ws"}) || !c.mcpRestartDue() {
+						t.Error("omitted tools cancelled deferred restart")
+					}
+				})
+				if recovery == "live success" {
+					wsToolCall(h, holder, "second-turn-restored", false)
+					h.sync(id, holder)
+					h.holders.out(holder, tasksLine(1))
+					wstestutil.Wait(t, "live success clears missing tools and restart", func() (bool, string) {
+						var ready bool
+						c.do(func() {
+							ready = c.bgTasks == 1 && c.mcpSeen["ws"] && !c.mcpInitToolsMissing["ws"] && !c.mcpToolBroken["ws"] && len(c.mcpBroken) == 0 && !c.mcpRestartDue()
+						})
+						return ready, "waiting for live recovery"
+					})
+				}
+				h.holders.out(holder, replyLine("second-turn", "done"), resultLine(), stateLine(HarnessIdle))
+				wstestutil.Wait(t, "second turn ended before task drain", func() (bool, string) {
+					var ready bool
+					c.do(func() { ready = !c.turn && c.bgTasks == 1 })
+					return ready, "waiting for second result"
+				})
+				h.quiesce(id)
+				if h.holders.opCount("stop") != 0 || h.holders.opCount("launch") != 1 || h.holder(id) != holder {
+					t.Fatal("restarted before background tasks drained")
+				}
+				h.holders.out(holder, tasksLine(0))
+				if recovery != "omitted" {
+					h.sync(id, holder)
+					h.quiesce(id)
+					if h.holders.opCount("stop") != 0 || h.holders.opCount("launch") != 1 {
+						t.Fatal("healthy second turn restarted at task drain")
+					}
+					return
+				}
+				wstestutil.Wait(t, "one bounded restart after task drain", func() (bool, string) {
+					var bounded bool
+					c.do(func() { bounded = c.mcpToolRestarted["ws"] && !c.mcpRestartDue() })
+					ready := bounded && h.holder(id) != holder && h.holders.opCount("stop "+holder) == 1 && h.holders.opCount("launch") == 2
+					return ready, fmt.Sprint(h.holders.opList())
+				})
+				h.quiesce(id)
+				if h.holders.opCount("stop") != 1 || h.holders.opCount("launch") != 2 {
+					t.Fatal("task drain caused a restart loop")
+				}
+			})
+		}
 	}
 }
