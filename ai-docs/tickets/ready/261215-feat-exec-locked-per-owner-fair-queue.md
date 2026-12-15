@@ -155,3 +155,19 @@ func ownerBucketKey(owner, domainID string) string {
      - `go test -race -count=1 ./internal/execjob/...`
      - `go test -race -count=1 ./cmd/ws-mcp/...`
      - `go test -race -timeout 40m -count=1 ./internal/mcp/...`
+
+### Result (7cc0a71562) - 2026-12-15
+
+Reviewed HEAD `7cc0a71562ae37f4574172c2d7f2c6a2042ee0db` carries the T0 optional owner from hosted launches through local and remote run and hold controllers into generation-cached lease records. Admission ranks named waiters by held slots and segment-local rounds within filename ticket bands. Ownerless waiters reserve one FIFO position. Wave 1 and exclusive waiters retain full drain demand. A full pool skips ranking after inspecting and reaping peers. Lock filenames, slot arbitration and displayed queue positions are unchanged.
+
+Decision (4422) remains in force. The primary and extra gates recheck cooldown against all other held claims. Under (4403)=a / Office (4148)=a, the model checks safety for arbitrary delays. Weak-fair progress assumes an eventually stable suffix with available headroom in which tentative guards complete validation within their positive cooldown. Production enforces no gate deadline. The unrestricted control retains a 48-state retry cycle when successive claims repeatedly outlast cooldown.
+
+**Review.** Lite `6c509e53` raised three Important findings. Decision 6 and the model comments resolve I-1. Legacy fixtures now publish via atomic rename from `.tmp` (I-2). Acquisition and supervisor readiness use unified waits, retiring four baseline rows and adding none (I-3). Performance `bb3b9c41` was clean apart from M-1, resolved by the full-pool check. Delta lite `2389d99d` verified all four fixes across `6f94e340b3..7cc0a71562` with zero remaining findings.
+
+**Verification** (from `agents-plugin-tool/`, zero warnings from Go checks)
+
+- `go test -race -count=1 ./internal/wslock/... ./internal/execjob/... ./internal/wslockremote/...` passed in 51.225s, 156.028s and 108.168s respectively. The first standalone wslock attempt stopped before payload output on Darwin process churn. The combined rerun passed.
+- Six targeted `cmd/ws-mcp` tests passed without skips, covering elastic capacity, probe and hold flag rejection, fair CLI ordering, both remote worker modes and compatibility without Wave 2a features. Focused hosted argv and remote wire tests passed. The full `cmd/ws-mcp` and `internal/mcp` race jobs were cancelled during the owner-directed queue pause and excluded from the resumed verification scope.
+- `go test -count=1 -v ./internal/wstestutil/...` passed, including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`. `GOOS=windows go vet ./...` passed at reviewed HEAD. Native `go vet ./...` passed before the review fixes.
+- The model produced witnesses for overflow inversion, an idle slot under mixed FIFO ordering and disjoint admissions within one cooldown. After stabilization all 19,481 primary and 24,787 extra-gate states could reach completion, with zero fair bad SCCs. Each recurring-normal barrier check covered 74,611 states. Three additional polls with five unchanged named peers added zero opens and zero reads.
+- Changed Go files passed `gofmt -l` and the diff passed `git diff --check`. Module-wide `gofmt -l .` exited 2. All 26 listed files and the deliberately invalid `internal/mcp/toolgen/testdata/return-shapes/internal/unreferenced/broken.go` fixture reproduced byte for byte on base `73779decba` and remain unchanged.
