@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -41,8 +42,14 @@ func compositeGatePrereqs(t *testing.T) string {
 	if testing.Short() {
 		missing("heavy fixture: run without -short")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		missing("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
+	// The designated gate fails even under WS_ALLOW_PLAYWRIGHT_SKIP=1; an
+	// ordinary browser sweep follows the shared fail-loud helper.
+	if compositeGateRequired() {
+		if _, ok := wstestutil.LookupPlaywright(t); !ok {
+			missing("set WS_PLAYWRIGHT_MODULE or include playwright in NODE_PATH")
+		}
+	} else {
+		wstestutil.RequirePlaywright(t)
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {
