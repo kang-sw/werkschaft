@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 89ba27e225cf49f0
 sage-review-completeness-reviewed: 89ba27e225cf49f0
+completed: 2026-12-15
 ---
 
 # Ephemeral Token Usage Telemetry and Cache Cell
