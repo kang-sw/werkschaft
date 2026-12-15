@@ -201,14 +201,19 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		commands = str
 	}
-	var sourceResolver func(string) (string, string, func(), error)
+	var sourceResolver, chartResolver func(string) (string, string, func(), error)
 	if boardSourceMention.MatchString(commands) {
-		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil && s.boardSourcesNeedPool(commands, rec.Root) {
+		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
 			sourceKey := key
 			if sublead != nil {
 				sourceKey = sublead.callerKey
 			}
-			sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
+			if s.boardSourcesNeedPool(commands, rec.Root) {
+				sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
+				chartResolver = sourceResolver
+			} else if len(wswhiteboard.PanelSources(commands)) > 0 {
+				chartResolver = s.lazyPanelSourceResolver(sourceKey, rec.Root)
+			}
 		}
 	}
 	batch := whiteboardBatch{
@@ -221,7 +226,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				// board images resolve against.
 				SourceRoot:         rec.Root,
 				ResolvePanelSource: sourceResolver,
-				ResolveChartSource: s.chartSourceResolver(rec.Root, sourceResolver),
+				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
 			}
 			if sublead != nil {
 				env.StatusAuthor = sublead.author
