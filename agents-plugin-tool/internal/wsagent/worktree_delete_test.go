@@ -403,6 +403,28 @@ func verifyDeleteWriteExhaustion(t *testing.T, h *harness, first *conv, jobs *fa
 	if !fenced || tryDeleteTestLaunch(jobs, first.id) {
 		t.Fatal("failed closure lost a deletion fence or retained a temporary pin")
 	}
+	stopErr := errors.New("explicit close stop failed")
+	jobs.mu.Lock()
+	if jobs.stopErr == nil {
+		jobs.stopErr = make(map[string]error)
+	}
+	jobs.stopErr[first.id] = stopErr
+	jobs.mu.Unlock()
+	if _, err := h.runner.CloseConversation(first.id); !errors.Is(err, stopErr) {
+		t.Fatalf("explicit close error=%v, want %v", err, stopErr)
+	}
+	if first.closedMirror.Load() || first.record().ClosedAt != "" || h.record(first.id).ClosedAt != "" || h.runner.resident(first.id) != first {
+		t.Fatal("failed explicit close did not retain the open resident")
+	}
+	first.mu.Lock()
+	fenced = first.releasedCheckout != "" && first.noPark == 0
+	first.mu.Unlock()
+	if !fenced || tryDeleteTestLaunch(jobs, first.id) || tryParkOnLoop(t, first) {
+		t.Fatal("failed explicit close lost a deletion fence")
+	}
+	jobs.mu.Lock()
+	delete(jobs.stopErr, first.id)
+	jobs.mu.Unlock()
 	if !first.do(func() { first.onPersistRecord = nil }) {
 		t.Fatal("could not restore closure writes")
 	}

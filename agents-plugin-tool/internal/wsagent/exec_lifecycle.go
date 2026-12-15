@@ -665,6 +665,13 @@ func (r *Runner) fenceExec(ids []string) {
 
 // unfenceExec lets conversation id own exec jobs again (a revival).
 func (r *Runner) unfenceExec(id string) {
+	// A failed close or expiry rollback must retain the permanent deletion
+	// fence. A genuine revival has no released live incarnation here.
+	if owner, ok := r.liveOwners.Load(id); ok {
+		if c, ok := owner.(*conv); ok && c.deletionReleased.Load() {
+			return
+		}
+	}
 	r.fenceWebResearch([]string{id}, false)
 	if src := r.execJobs(); src != nil {
 		src.UnfenceOwner(id)

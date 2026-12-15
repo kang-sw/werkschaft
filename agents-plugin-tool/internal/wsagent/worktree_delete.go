@@ -192,6 +192,7 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	r.noteCheckoutRelease(target, at)
 	for _, c := range convs {
 		c.releasedCheckout = target
+		c.deletionReleased.Store(true)
 		c.noPark--
 		delete(pinned, c)
 	}
