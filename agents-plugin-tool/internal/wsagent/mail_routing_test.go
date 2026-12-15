@@ -75,7 +75,7 @@ func TestMailIsSteeredIntoARunningTurnWithItsRelation(t *testing.T) {
 }
 
 // Mail waits for the next turn where the running turn cannot take it: the
-// harness's catalog profile grades steer unsupported (a Claude worker), or
+// test-specific capability grades steer unsupported, or
 // the process has no steer handle.
 func TestMailWaitsForTheNextTurnWithoutSteer(t *testing.T) {
 	t.Parallel()
@@ -84,6 +84,7 @@ func TestMailWaitsForTheNextTurnWithoutSteer(t *testing.T) {
 	c := h.runner.conv(a)
 	c.setStatus(func() {
 		caps := ClaudeCatalog().Resolve(RoleWorker, "")
+		caps.Items[ItemSteer] = Capability{Grade: GradeUnsupported}
 		c.caps = &caps
 	})
 	mail.deliverFrom(h.keyOf(a), leadParent.ReplyID, "after this turn")

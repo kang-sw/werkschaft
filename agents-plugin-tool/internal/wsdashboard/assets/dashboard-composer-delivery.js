@@ -209,12 +209,12 @@
     if (composerFlush) return;
     commitOpenMention();
     var draft = composerHasDraft();
-    if (!liveMode) { if (draft) sendMessage(); return; }
+    if (!liveMode || !composerCanSteer()) { if (draft) sendMessage(); return; }
     if (!draft && !outboxUnsent()) {
       if (doc.querySelectorAll("#r-convlive [data-steer]").length) steerAllHeld(steerAllBtn);
       return;
     }
-    composerFlush = { rid: rid, draft: draft, sending: false, steerSent: false, steerFallback: false, heldBefore: outbox.some(function (m) { return !m.acked && !(m.body && m.body.steer); }), preSteered: null };
+    composerFlush = { rid: rid, draft: draft, sending: false, steerSent: false, steerFallback: false, steerDeclined: false, heldBefore: outbox.some(function (m) { return !m.acked && !(m.body && m.body.steer); }), preSteered: null };
     pumpComposerFlush();
   }
   function pumpComposerFlush() {
@@ -222,6 +222,13 @@
     if (!pending) return;
     if (pending.rid !== rid || !liveMode || outbox.some(function (m) { return !m.acked && m.paused; })) {
       cancelComposerFlush(); return;
+    }
+    if (!composerCanSteer()) {
+      if (pending.sending) return;
+      var hadDraft = pending.draft;
+      cancelComposerFlush();
+      if (hadDraft) sendMessage();
+      return;
     }
     if (pending.sending || outboxUnsent()) return;
     if (pending.draft && !pending.preSteered && (pending.heldBefore || doc.querySelectorAll("#r-convlive [data-steer]").length)) {
@@ -249,6 +256,7 @@
       return;
     }
     cancelComposerFlush();
+    if (pending.steerDeclined) return;
     if (pending.steerSent && !pending.steerFallback) {
       if (Array.prototype.some.call(doc.querySelectorAll("#r-convlive [data-steer]"), function (btn) { return !pending.preSteered || pending.preSteered.indexOf(btn) < 0; })) steerAllHeld(steerAllBtn);
       return;
@@ -808,7 +816,7 @@
         cancelSkewedTextFileEntry(m, res.id);
         return;
       }
-      outboxAcked(m, res.id, res.steered === true);
+      outboxAcked(m, res.id, res.steered);
       outboxPump();
     }
     persistOutbox(function (saved) {
@@ -857,11 +865,17 @@
     try {
       m.acked = true;
       m.id = id;
-      m.steered = typeof steered === "boolean" ? steered : !!(m.body && m.body.steer && steered !== false);
+      m.steered = steered === true;
+      m.steerDeclined = !!(m.body && m.body.steer && steered === false);
       m.at = Date.now();
       if (typeof composerFlush !== "undefined" && composerFlush && (typeof rid === "undefined" || composerFlush.rid === rid)) {
-        if (m.body && m.body.steer && m.steered) composerFlush.steerSent = true;
-        else composerFlush.steerFallback = true;
+        if (m.body && m.body.steer) {
+          if (steered === false) composerFlush.steerDeclined = true;
+          else if (m.steered) composerFlush.steerSent = true;
+          else composerFlush.steerFallback = true;
+        } else {
+          composerFlush.steerFallback = true;
+        }
       }
       outboxUnrow(m);
       if (m.body.command) outboxDrop(m);

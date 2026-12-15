@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 92afd6a95d3ad8a5
 sage-review-completeness-reviewed: 92afd6a95d3ad8a5
+completed: 2026-12-16
 ---
 
 # Enable Claude Worker Mid-Turn Steering and Fix Held-Item Badges & Steer Gating
@@ -142,6 +143,14 @@ Confirmed under `(4604)`: **Tier T0 (transparent, patch-safe for `v0.55.9`)**.
      - `go test ./internal/wstestutil/...` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`)
      - `GOOS=windows go vet ./internal/wsagent/...`
 
+### Result (f41aa098e7) - 2026-12-15
+
+- Enabled native Claude worker steering for fresh and queued mail, user messages, capability grants and async completions. The shared transport selector prefers acknowledged writes. A successful plain stdin write consumes the input immediately, so only acknowledged transports keep recovery journals. This retains the lead's narrow abort-window loss risk and prevents replay of consumed messages.
+- Preserved the final checkout-release barrier, sender order, advisory promotion, notice filtering, hard-cap fences and derived Holding. Updated daemon replacement coverage to assert exactly one delivery on the already running turn, including sender metadata and no new queued input.
+- Live Claude Code 2.1.337 worker probe injected a second user line at Read tool use. One result answered both messages, with a tool result and no plain user echo. Separate mapper and runner regressions covered echo and no echo, one live bubble and intact tool results.
+- Go 1.23.12 focused tests passed including causal checkout-release races, mixed batches, compaction and reattachment. The first full race run exposed the stale reattachment expectation and two transient failures (held count and a git subprocess crash). All three passed twice under isolated race runs. Wait and Windows static guards, native and Windows vet passed. Both independent medium reviews found no issues.
+- The ticket-wide verification record in Phase 2 covers the post-fix full and two-core repeated race runs launched at this checkpoint.
+
 ### Phase 2: Honest Held-Item Origin Badges & Capability-Gated `/steer` (`internal/wsdashboard/`, `internal/wsi18n/`)
 
 Depends on Phase 1 (which upgrades Claude worker `ItemSteer` to `GradeNative` so capability-gated UI and routes reflect real mid-turn steerability).
@@ -179,3 +188,16 @@ Depends on Phase 1 (which upgrades Claude worker `ItemSteer` to `GradeNative` so
      - `go test -race -count=1 ./internal/wsdashboard/... ./internal/wsi18n/... ./internal/wsagent/...`
      - `go test ./internal/wstestutil/...` and `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wsi18n/... ./internal/wsagent/...`
    - Run live visual peek/look per `ai-docs/manuals/live-ui-workflow.md` to confirm `{{define "held"}}` badge rendering; keep `-tags browser` targeted and opt-in only (`steer_boardless_browser_test.go:1-32`, never unfiltered sweeps), recording any unrun broad browser suites under `omitted:`.
+
+### Result (d3b84e74a1) - 2026-12-16
+
+- The runner reads the live ItemSteer grade under the session lock. Before initialization it applies the first matching registered catalog entry for the session role at the newest version. Missing catalogs leave the adapter in control. Sessions refresh when the effective verdict changes. The projection retains stored steer intent independently of eligibility.
+- Both promotion routes return 409 before touching the queue when steering is unsupported. Message submission stores one held message and returns an explicit false acknowledgement. External adapters retain their existing behavior. The dashboard renders a neutral system source in all 11 locales and keeps whiteboard and exec presentations distinct.
+- The composer follows the refreshed capability for individual, bulk and shortcut actions. Unsupported drafts use ordinary delivery once. A refused steer settles as held, while a missing acknowledgement keeps the legacy promotion fallback. Tests drive the actual post, settle and acknowledgement paths, including ordinary sends already in flight.
+- Compatibility remains T0. The new fields are in-memory metadata and view projections. No persisted inbox fields, MCP schema or shared-store formats changed.
+- Focused Go tests and the two direct Node suites passed (65 combined, 26 and 39 individually). Phase 1 post-fix Go 1.23.12 wsagent race passed in 441.635s.
+- Both medium reviews ran once. Performance was clean. Correctness found two Important issues, fixed in d3b84e74a1. The first optimistic held badge now clones a server-localized label and tooltip from the composer template, and the toast test extracts the same capability helper as the browser. The targeted browser-tagged outbox and toast tests passed.
+- Frontend build produced 82 bundles. npm verify passed 4,253 tests with three optional browser skips, zero failures and zero warnings. Asset generation checks, frontend contracts, Go and JavaScript wait guards, Windows static guards and native and Windows vet passed.
+- At the lead's direction, stopped the pre-Phase-2 five-run package race after 28 minutes due to shared build queue contention and replaced it with a focused two-core five-run race on the final worker code. It passed in 67.675s, covering Claude worker delivery, mailbox FIFO, compaction, daemon reattachment, metadata and checkout release.
+- Inspected a Chromium dark-theme capture with live-source assets and the real composer template under a temporary Go overlay. System and whiteboard badges were legible, the exec row showed the right state, and only the supported view exposed a steer control. Both views retained cancel and a nonempty localized first-send badge and tooltip. No daemon swap.
+- The combined Go 1.23.12 race command passed dashboard (1936.167s) and locales (169.369s). The worker package reported two assertion failures and no data race. TestAgyHeldFinalAndSuccessorPersistTogether captured the first turn and TestArchivedLeadMailDeferringPredicateStaysFalse saw a startup debounce decision. Both passed five isolated race runs and the full worker package passed separately with GOMAXPROCS=2 (510.025s). The final template and test repair also passed focused dashboard race tests, browser fixtures, refreshed static guards and vet. Passing checks emitted zero warnings.

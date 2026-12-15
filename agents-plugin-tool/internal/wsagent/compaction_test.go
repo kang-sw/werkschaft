@@ -1018,13 +1018,14 @@ func TestCompactionWorkerAdvisoryPreservesHeldResult(t *testing.T) {
 	h, got := agentHarness(t, func(o *Options) {
 		reg := o.Backends[BackendClaude]
 		reg.Catalog = ClaudeCatalog()
+		reg.Catalog.Entries = append([]CapabilityEntry{{Role: RoleWorker, Item: ItemSteer, Grade: GradeUnsupported}}, reg.Catalog.Entries...)
 		reg.NativeCompaction = &CompactionProtocol{WorkerCommand: true, Lifecycle: true}
 		reg.Lifecycle.NoWorkerCompactionSteer = true
 		o.Backends[BackendClaude] = reg
 	})
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "large", Authority: "workdir-write"})
 	worker, proc := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "worker task", Tier: "medium", Authority: "workdir-write"})
-	// Resolve Claude worker capabilities so ItemSteer is GradeUnsupported and
+	// Resolve the test-specific unsupported steering capability so
 	// CloseConversation's abnormal-exit system notice queues rather than promoting the advisory turn.
 	proc.events <- Event{Harness: &HarnessReport{}}
 	wstestutil.Wait(t, "worker capabilities resolved", func() (bool, string) {
@@ -2311,7 +2312,7 @@ func TestCompactionLeadAdvisoryContinuationAllowsSteer(t *testing.T) {
 
 func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
 	t.Parallel()
-	t.Run("claude_worker_continuation_settles_and_drains_queued_mail", func(t *testing.T) {
+	t.Run("claude_worker_continuation_steers_mail_immediately", func(t *testing.T) {
 		t.Parallel()
 		h, got := newHeldWorkerHarness(t)
 		reg := h.runner.opts.Backends[BackendClaude]
@@ -2363,8 +2364,8 @@ func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
 				failf("worker continuation turn must open a reportable turn (compactInternalTurn=false)")
 				return
 			}
-			if c.steersMail() {
-				failf("claude worker has no reportSteerer so steersMail() must be false")
+			if !c.steersMail() {
+				failf("claude worker stdin must accept mail during continuation")
 				return
 			}
 			if !c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnDone {
@@ -2372,46 +2373,37 @@ func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
 			}
 		})
 
-		// Claude workers queue mail during the reportable continuation turn; Turn 2 settles
-		// with Holding=true because followUpMail is queued, suppressing interim Turn 2 mail
-		// until Turn 3 finishes.
-		const followUpMail = "From lead@worker: queued during worker continuation"
+		// Mail joins the reportable continuation without opening another turn.
+		const followUpMail = "From lead@worker: during worker continuation"
 		h.mail.deliver(key, followUpMail)
 		h.mailSettled(child.ID)
-		h.quiesce(child.ID)
-		if inputs := h.userInputs(holder); len(inputs) != 4 {
-			t.Fatalf("mail steered into claude worker continuation: %q", inputs)
-		}
-		if mails := got.list(); len(mails) != 1 || mails[0].env.Content != "settled work" {
-			t.Fatalf("unexpected parent mail during worker continuation: %+v", mails)
+		wstestutil.Wait(t, "continuation mail steered immediately", func() (bool, string) {
+			inputs := h.userInputs(holder)
+			return len(inputs) == 5 && inputs[4] == followUpMail, fmt.Sprintf("inputs=%q", inputs)
+		})
+		if h.state(child.ID).Holding {
+			t.Fatal("running continuation held after immediate mail")
 		}
 
 		h.holders.out(holder, recoveryWorkerReply("continuation handled")...)
-		wstestutil.Wait(t, "queued mail starts after worker continuation", func() (bool, string) {
-			n := len(h.userInputs(holder))
-			return n == 5, fmt.Sprintf("userInputs=%d", n)
-		})
-		if mails := got.list(); len(mails) != 1 || mails[0].env.Content != "settled work" {
-			t.Fatalf("queued followUpMail must hold Turn 2 and suppress interim completion mail: %+v", mails)
-		}
-		if gotInput := h.userInputs(holder)[4]; gotInput != followUpMail {
-			t.Fatalf("post-continuation mail turn = %q, want %q", gotInput, followUpMail)
-		}
-		h.holders.out(holder, recoveryWorkerReply("mail handled")...)
 		wstestutil.Wait(t, "post-continuation mail child mail delivered", func() (bool, string) {
 			mails := got.list()
 			return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
 		})
-		if m := got.list()[1]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != "mail handled" {
+		if m := got.list()[1]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != "continuation handled" {
 			t.Fatalf("unexpected post-continuation child mail: %+v", m)
 		}
 		h.idle(child.ID)
+		h.quiesce(child.ID)
+		if len(h.userInputs(holder)) != 5 || len(got.list()) != 2 {
+			t.Fatal("continuation created an extra turn or completion")
+		}
 		if st := h.state(child.ID); st.Holding {
-			t.Fatalf("expected holding=false after final Turn 3: %+v", st)
+			t.Fatalf("expected holding=false after continuation: %+v", st)
 		}
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
-		if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "mail handled" {
+		if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "continuation handled" {
 			t.Fatalf("post-continuation Wait = %+v, err=%v", res, err)
 		}
 	})

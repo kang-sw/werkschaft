@@ -207,6 +207,8 @@ func (s *AgentHarnessInstructionsStatus) StaleKey() string {
 // AgentSessionMeta holds a runner conversation's in-memory metadata for
 // dashboard rendering without touching disk.
 type AgentSessionMeta struct {
+	// CanSteer is the live or pre-init catalog verdict. Nil leaves steering to the adapter.
+	CanSteer    *bool
 	Hosted      bool
 	IsChild     bool
 	IsCompanion bool

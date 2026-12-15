@@ -42,7 +42,9 @@ const (
 // SessionView is what the session page renders.
 // Retained name check: persisted snapshot worker kind and Pi harness (TestRetiredPiAgentRowEndsAndLinks).
 type SessionView struct {
-	ReplyID string
+	// CanSteer controls held message promotion, independently of adapter liveness.
+	CanSteer bool
+	ReplyID  string
 	// Label is the session's display label (Session.Label), which the head
 	// and the tab title show in place of ReplyID; empty when it has none.
 	Label string
