@@ -683,7 +683,14 @@
       "registered_at": "2026-12-15T06:20:35Z"
     },
     "261215-feat-review-watermark-lines-default-30000": {
-      "registered_at": "2026-12-15T12:23:46Z"
+      "registered_at": "2026-12-15T12:23:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T12:38:45Z"
+      }
     },
     "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
       "registered_at": "2026-12-15T08:07:30Z"
