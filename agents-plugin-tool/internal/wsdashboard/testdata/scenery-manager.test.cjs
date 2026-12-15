@@ -8,7 +8,7 @@ const {create} = require('../assets/dashboard-scenery-manager.js');
 class El {
   constructor(tag = 'div') {
     this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.style = {}; this.hidden = false;
-    this.className = ''; this.listeners = {}; this._html = '';
+    this.className = ''; this.listeners = {}; this.captured = {}; this._html = '';
     this.classList = {contains:c => this.className.split(' ').includes(c),
       toggle:(c,on) => {this.className = this.className.split(' ').filter(x => x && x !== c).concat(on ? [c] : []).join(' ');}};
   }
@@ -19,9 +19,14 @@ class El {
   appendChild(el) {if (el.parentNode) el.remove(); this.children.push(el); el.parentNode=this; return el;}
   insertBefore(el,before) {if (el.parentNode) el.remove(); const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i,0,el); el.parentNode=this;}
   remove() {if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this),1); this.parentNode=null;}
-  addEventListener(k,fn) {(this.listeners[k] ||= []).push(fn);}
-  removeEventListener(k,fn) {this.listeners[k] = (this.listeners[k] || []).filter(x => x !== fn);}
-  fire(k,e={}) {(this.listeners[k] || []).slice().forEach(fn => fn(e));}
+  addEventListener(k,fn,capture) {(this.listeners[k] ||= []).push(fn); if (capture === true || capture?.capture) (this.captured[k] ||= []).push(fn);}
+  removeEventListener(k,fn) {this.listeners[k] = (this.listeners[k] || []).filter(x => x !== fn); this.captured[k] = (this.captured[k] || []).filter(x => x !== fn);}
+  // Ancestors' capture listeners run first, then the target's own listeners.
+  fire(k,e={}) {
+    const path = []; for (let p = this.parentNode; p; p = p.parentNode) path.unshift(p);
+    for (const p of path) (p.captured[k] || []).slice().forEach(fn => fn(e));
+    (this.listeners[k] || []).slice().forEach(fn => fn(e));
+  }
   querySelector() {return null;}
   contains(el) {return this === el || this.children.some(x => x.contains(el));}
   get innerHTML() {return this._html;}

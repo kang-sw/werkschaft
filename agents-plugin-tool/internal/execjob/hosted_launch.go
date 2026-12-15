@@ -425,10 +425,17 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
+		h.mu.Lock()
+		pidChanged := h.payloadPIDLocked(j, st.PayloadPID)
 		if st.PID != 0 {
 			// The child started and only its remaining input failed.
-			h.mu.Lock()
 			j.row.PID = st.PID
+		}
+		if pidChanged {
+			row, rev := h.snapLocked(j)
+			h.mu.Unlock()
+			h.save(j, row, rev)
+		} else {
 			h.mu.Unlock()
 		}
 		// A missing reply PID does not prove non-admission: a disconnected
@@ -449,7 +456,8 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	}
 	h.mu.Lock()
 	j.row.PID = st.PID
-	if !j.row.Terminal() {
+	pidChanged := h.payloadPIDLocked(j, st.PayloadPID)
+	if !j.row.Terminal() || pidChanged {
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
 		h.save(j, row, rev)

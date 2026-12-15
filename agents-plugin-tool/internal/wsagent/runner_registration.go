@@ -40,6 +40,10 @@ func (r *Runner) ReconcileClosedRegistration(reg wsdashboard.Registration) wsdas
 	// Keep the existing row's heartbeat, identity, process-exit evidence and
 	// listing flags. Closure recovery never regenerates a whole row from rec.
 	current.EndedAt = latest.ClosedAt
+	if latest.RetiredNonRecoverable {
+		current.RetiredNonRecoverable = true
+		current.RedirectTo = latest.RedirectTo
+	}
 	if err := wsdashboard.WriteRegistration(r.opts.Dir, current); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: reconcile closed registration write: %v\n", reg.ReplyID, err)
 		current.EndedAt = ""

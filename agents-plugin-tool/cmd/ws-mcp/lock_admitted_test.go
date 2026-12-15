@@ -54,10 +54,10 @@ func runLockAdmittedAttempt(t *testing.T, payload []string, out, errOut *lockAdm
 	hooks.Diagnostic = diagnostic
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	code := runLockControllerCore(ctx, lockControllerOptions{
+	code := runLockControllerCore(ctx, isolatedLockOptions(t, lockControllerOptions{
 		Domain: uuid.NewString(), Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
 		Env: os.Environ(), Cwd: root, Payload: payload, Stdout: out.w, Stderr: errOut.w,
-	}, nil, hooks)
+	}), nil, hooks)
 	return code, diagnostic
 }
 

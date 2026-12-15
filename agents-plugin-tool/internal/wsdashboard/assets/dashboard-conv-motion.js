@@ -1,375 +1,29 @@
-  // WsConvMotion v2. Entry strokes and the thinking cloud share a single
-  // canvas, frame budget and visibility gate. Counter-only snapshots retain
-  // a single restrained in-place pulse at the live spinner when no individual
-  // calls were published.
+  // WsConvMotion v3: the conversation-motion DOM adapter. Entry strokes, the
+  // thinking cloud and spawn butterflies are simulated and rastered by the
+  // DOM-free engine (frontend/src/conv-motion, bundled as the classic bridge
+  // WsConvMotionCore in conv-motion-classic.mjs, loaded before this fragment)
+  // behind a message port. This adapter owns every DOM read (geometry on
+  // dirty events only, theme and pane visibility on attribute events) and
+  // every DOM write (classList, WAAPI, overlay visibility), and never touches
+  // the canvas 2D context: the port resolves it. With the bridge's createPort
+  // the engine runs in the document's persistent worker on the transferred
+  // canvas (no main-thread frames; geometry is measured on dirty events
+  // through wsReadPhase), else on this thread. Without the bridge (no-Node
+  // build) the canvas stays static, like reduced motion, while spawn
+  // decoration still runs.
+  // Counter-only snapshots retain a single restrained in-place pulse at the
+  // live spinner when no individual calls were published.
   var WsConvMotion = (function () {
-    var STEP_FPS = 15;
-    var STEP_DT = 1 / STEP_FPS;
-    var SWAY_PERIOD = 1.68;
+    var CORE_VERSION = 1;
+    var Core = (function () {
+      var c = typeof WsConvMotionCore !== "undefined" ? WsConvMotionCore : (typeof window !== "undefined" ? window.WsConvMotionCore : null);
+      return c && c.version === CORE_VERSION && typeof c.createLocalPort === "function" ? c : null;
+    })();
     var DEFAULT_STALE_MS = 90000; // wslive.StaleAfterBeats (3) * HeartbeatInterval (30s)
-    var MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    var LEASE_OWNER = "conv-motion";
 
-    var PALETTES = {
-      dark: {
-        exec:     { id: "exec",     hex: "#e5b567", rgb: [229, 181, 103], hi: [253, 232, 188], sway: "spark",   swayAmp: 12.2 },
-        tickets:  { id: "tickets",  hex: "#7aa2ff", rgb: [122, 162, 255], hi: [210, 220, 246], sway: "classic", swayAmp: 11.5 },
-        agent:    { id: "agent",    hex: "#b392f0", rgb: [179, 146, 240], hi: [230, 217, 253], sway: "orbit",   swayAmp: 11.0 },
-        git:      { id: "git",      hex: "#5ccfe6", rgb: [92, 207, 230],  hi: [198, 243, 252], sway: "weave",   swayAmp: 11.8 },
-        file:     { id: "file",     hex: "#8ea6c8", rgb: [142, 166, 200], hi: [214, 226, 242], sway: "classic", swayAmp: 11.2 },
-        thinking: { id: "thinking", hex: "#6d84ad", rgb: [109, 132, 173], hi: [185, 201, 230], sway: "cloud",   swayAmp: 0 },
-        ok:       { hex: "#6cc39a", rgb: [108, 195, 154], hi: [200, 242, 220] },
-        fail:     { hex: "#f0797e", rgb: [240, 121, 126], hi: [252, 206, 208] },
-        popupBg:  "rgba(18, 21, 27, 0.72)"
-      },
-      light: {
-        exec:     { id: "exec",     hex: "#b4690e", rgb: [180, 105, 14],  hi: [242, 198, 124], sway: "spark",   swayAmp: 12.2 },
-        tickets:  { id: "tickets",  hex: "#2d5bd1", rgb: [45, 91, 209],   hi: [156, 186, 248], sway: "classic", swayAmp: 11.5 },
-        agent:    { id: "agent",    hex: "#7248c7", rgb: [114, 72, 199],  hi: [196, 174, 246], sway: "orbit",   swayAmp: 11.0 },
-        git:      { id: "git",      hex: "#0b7c96", rgb: [11, 124, 150],  hi: [130, 214, 232], sway: "weave",   swayAmp: 11.8 },
-        file:     { id: "file",     hex: "#4b6484", rgb: [75, 100, 132],  hi: [168, 188, 212], sway: "classic", swayAmp: 11.2 },
-        thinking: { id: "thinking", hex: "#4d63b8", rgb: [77, 99, 184],   hi: [170, 184, 238], sway: "cloud",   swayAmp: 0 },
-        ok:       { hex: "#1d7348", rgb: [29, 115, 72],   hi: [132, 210, 168] },
-        fail:     { hex: "#c0262d", rgb: [192, 38, 45],   hi: [244, 152, 156] },
-        popupBg:  "rgba(255, 255, 255, 0.88)"
-      }
-    };
-
-    function classifyTool(name) {
-      var raw = String(name || "").trim().toLowerCase();
-      if (!raw) return "file";
-      // Strip common MCP prefixes so ws/exec.shell, mcp_ws_exec_shell, exec_shell match uniformly.
-      var norm = raw.replace(/^mcp_/, "").replace(/^ws[/.:_]/, "");
-      if (/^exec([/.:_]|$)/.test(norm) || /(^|[/.:_ -])(shell|bash|zsh|powershell|terminal|run_command|exec_shell|exec_run|command)($|[/.:_ -])/.test(raw) || raw === "sh") {
-        return "exec";
-      }
-      if (/^(tickets?|whiteboard|todo|agenda|note|route|review|playbook)([/.:_]|$)/.test(norm) || /(^|[/.:_ -])(tickets?|whiteboard)($|[/.:_ -])/.test(raw)) {
-        return "tickets";
-      }
-      if (/^(agent|mailbox|swarm|subagent)([/.:_]|$)/.test(norm) || /(^|[/.:_ -])(subagent|swarm|mailbox|spawn)($|[/.:_ -])/.test(raw)) {
-        return "agent";
-      }
-      if (/^(git|worktree|rationale)([/.:_]|$)/.test(norm) || /^git[/.:_ -]/.test(raw)) {
-        return "git";
-      }
-      return "file";
-    }
-
-    function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
-    function lerp(a, b, t) { return a + (b - a) * t; }
-    // mixRgb was deleted with the retired turn-token flights (4b9693e76b);
-    // spawn butterfly rendering still blends palette tones through it.
-    function mixRgb(a, b, t) {
-      return [
-        Math.round(lerp(a[0], b[0], t)),
-        Math.round(lerp(a[1], b[1], t)),
-        Math.round(lerp(a[2], b[2], t))
-      ];
-    }
-    function rgba(rgb, a) {
-      return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + clamp(a, 0, 1).toFixed(3) + ")";
-    }
-
-    function evalHermite2D(segs, s) {
-      s = clamp(s, 0, 1);
-      var n = segs.length;
-      var scaled = s * n;
-      var idx = Math.min(n - 1, Math.floor(scaled));
-      var u = scaled - idx;
-      var seg = segs[idx];
-      var u2 = u * u, u3 = u2 * u;
-      var h00 = 2 * u3 - 3 * u2 + 1;
-      var h10 = u3 - 2 * u2 + u;
-      var h01 = -2 * u3 + 3 * u2;
-      var h11 = u3 - u2;
-      return {
-        x: h00 * seg.p0[0] + h10 * seg.m0[0] + h01 * seg.p1[0] + h11 * seg.m1[0],
-        y: h00 * seg.p0[1] + h10 * seg.m0[1] + h01 * seg.p1[1] + h11 * seg.m1[1]
-      };
-    }
-
-    function drawPaintBlob(ctx, x, y, r, angle, stretch, col, hi, alpha, wobbleSeed) {
-      if (alpha <= 0.01 || r <= 0.4) return;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(angle);
-      var rx = r * stretch;
-      var ry = r / Math.sqrt(Math.max(0.55, stretch));
-      var grad = ctx.createRadialGradient(-rx * 0.24, -ry * 0.24, 0, 0, 0, Math.max(rx, ry) * 1.15);
-      grad.addColorStop(0, rgba(hi, alpha * 0.96));
-      grad.addColorStop(0.52, rgba(col, alpha * 0.94));
-      grad.addColorStop(1, rgba(col, alpha * 0.42));
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      var steps = 16;
-      for (var i = 0; i <= steps; i++) {
-        var th = (i / steps) * Math.PI * 2;
-        var wob = 1 + 0.08 * Math.sin(th * 3 + wobbleSeed) + 0.05 * Math.cos(th * 5 - wobbleSeed * 1.4);
-        var px = Math.cos(th) * rx * wob;
-        var py = Math.sin(th) * ry * wob;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(-rx * 0.26, -ry * 0.22, rx * 0.28, ry * 0.20, -0.3, 0, Math.PI * 2);
-      ctx.fillStyle = rgba(hi, alpha * 0.62);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    function drawBrushTail(ctx, points, baseWidth, col, hi, alpha, wobbleAmp) {
-      if (points.length < 2 || alpha <= 0.01) return;
-      var n = points.length;
-      var left = [], right = [];
-      for (var i = 0; i < n; i++) {
-        var frac = i / (n - 1);
-        var p = points[i];
-        var p0 = points[Math.max(0, i - 1)];
-        var p1 = points[Math.min(n - 1, i + 1)];
-        var dx = p1.x - p0.x, dy = p1.y - p0.y;
-        var len = Math.hypot(dx, dy) || 1;
-        var nx = -dy / len, ny = dx / len;
-        var w = baseWidth * Math.pow(frac, 0.78) * (1 - 0.16 * Math.sin(frac * Math.PI));
-        var wb = wobbleAmp ? Math.sin(i * 1.7 + p.x * 0.12) * wobbleAmp : 0;
-        left.push({ x: p.x + nx * (w + wb), y: p.y + ny * (w + wb) });
-        right.push({ x: p.x - nx * (w - wb), y: p.y - ny * (w - wb) });
-      }
-      var head = points[n - 1], tail = points[0];
-      var grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
-      grad.addColorStop(0, rgba(col, 0.02 * alpha));
-      grad.addColorStop(0.55, rgba(col, 0.54 * alpha));
-      grad.addColorStop(1, rgba(hi, 0.88 * alpha));
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(left[0].x, left[0].y);
-      for (var j = 1; j < n; j++) ctx.lineTo(left[j].x, left[j].y);
-      for (var k = n - 1; k >= 0; k--) ctx.lineTo(right[k].x, right[k].y);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.restore();
-    }
-
-    function drawThinkingCloud(ctx, x, y, tq, scale, alpha, pal) {
-      if (alpha <= 0.01 || scale <= 0.05) return;
-      var col = pal.thinking.rgb;
-      var hi = pal.thinking.hi;
-      var breath = 1 + 0.14 * Math.sin(tq * 2.1);
-      var rOuter = 13.5 * breath * scale;
-      var rMid = 8.8 * (1 + 0.10 * Math.cos(tq * 2.6 + 0.7)) * scale;
-      var rCore = 4.8 * (1 + 0.08 * Math.sin(tq * 3.1 + 1.3)) * scale;
-
-      var halo = ctx.createRadialGradient(x, y, 0, x, y, rOuter * 1.45);
-      halo.addColorStop(0, rgba(hi, 0.24 * alpha));
-      halo.addColorStop(0.55, rgba(col, 0.18 * alpha));
-      halo.addColorStop(1, rgba(col, 0));
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(x, y, rOuter * 1.45, 0, Math.PI * 2);
-      ctx.fill();
-
-      drawPaintBlob(ctx, x + Math.sin(tq * 1.5) * 1.6 * scale, y + Math.cos(tq * 1.3) * 1.0 * scale, rMid, tq * 0.35, 1.08, col, hi, 0.54 * alpha, tq * 1.6);
-      drawPaintBlob(ctx, x - Math.cos(tq * 1.9) * 1.0 * scale, y + Math.sin(tq * 1.7) * 0.8 * scale, rCore, -tq * 0.42, 1.04, col, hi, 0.88 * alpha, tq * 2.4 + 2.1);
-    }
-
-    // Extensible motion registry: all #r-convlive live states share one canvas
-    // host and register their step/draw handlers here (future permwait /
-    // compacting states plug in without rewriting the loop).
-    var MOTION_REGISTRY = {
-      _handlers: Object.create(null),
-      register: function (phase, handler) {
-        if (!phase || !handler) return;
-        this._handlers[phase] = handler;
-      },
-      get: function (phase) {
-        return this._handlers[phase] || null;
-      },
-      list: function () {
-        return Object.keys(this._handlers);
-      }
-    };
-
-    MOTION_REGISTRY.register("thinking", {
-      fps: STEP_FPS,
-      category: function () { return "thinking"; },
-      step: function (st, dt, pal) {
-        var tq = Math.floor(st.runnerT * STEP_FPS) / STEP_FPS;
-        var stepIdx = Math.floor(st.runnerT * STEP_FPS);
-        if (stepIdx !== st.lastStepFrame) {
-          st.lastStepFrame = stepIdx;
-          if (stepIdx % 4 === 0 && st.motes.length < 10) {
-            var ang = st.rng() * Math.PI * 2;
-            st.motes.push({
-              x: st.anchorX + Math.cos(ang) * (4 + st.rng() * 6),
-              y: st.anchorY + Math.sin(ang) * (2.5 + st.rng() * 3.5),
-              vx: Math.cos(ang) * (4 + st.rng() * 6),
-              vy: -6 - st.rng() * 8,
-              r: 1.2 + st.rng() * 1.1,
-              age: 0,
-              life: 0.72 + st.rng() * 0.38,
-              col: st.rng() > 0.45 ? pal.thinking.hi : pal.thinking.rgb
-            });
-          }
-        }
-        return tq;
-      },
-      draw: function (ctx, st, pal) {
-        var tq = Math.floor(st.runnerT * STEP_FPS) / STEP_FPS;
-        drawThinkingCloud(ctx, st.anchorX, st.anchorY, tq, 1, 1, pal);
-      }
-    });
-
-    MOTION_REGISTRY.register("tool", {
-      fps: STEP_FPS,
-      category: function (toolName) { return classifyTool(toolName); },
-      step: function (st, dt, pal) {
-        var cat = pal[st.catId] || pal.file;
-        var amp = cat.swayAmp || 13.5;
-        var omega = (2 * Math.PI) / SWAY_PERIOD;
-        var stepIdx = Math.floor(st.runnerT * STEP_FPS);
-        if (stepIdx !== st.lastStepFrame) {
-          st.lastStepFrame = stepIdx;
-          var tq = stepIdx / STEP_FPS;
-          var rx = st.anchorX + amp * Math.sin(omega * tq);
-          var ry = st.anchorY + 2.0 * (1 - Math.cos(2 * omega * tq));
-          st.swayTrail.push({ x: rx, y: ry });
-          if (st.swayTrail.length > 10) st.swayTrail.shift();
-
-          if (cat.sway === "weave") {
-            var wx = st.anchorX + amp * 0.85 * Math.sin(omega * tq - 0.55);
-            var wy = st.anchorY - 3.0 * Math.sin(2 * omega * tq);
-            st.swayWeave.push({ x: wx, y: wy });
-            if (st.swayWeave.length > 9) st.swayWeave.shift();
-          } else {
-            st.swayWeave.length = 0;
-          }
-
-          if (cat.sway === "spark" && stepIdx % 3 === 0 && st.drops.length < 24) {
-            var spAng = (st.rng() - 0.5) * 2.4 - Math.PI * 0.5;
-            st.drops.push({
-              x: rx, y: ry,
-              vx: Math.cos(spAng) * (18 + st.rng() * 24),
-              vy: Math.sin(spAng) * (14 + st.rng() * 22),
-              r: 1.2 + st.rng() * 0.8,
-              col: st.rng() > 0.4 ? cat.hi : cat.rgb,
-              grav: 42, age: 0, life: 0.24 + st.rng() * 0.14
-            });
-          }
-        }
-      },
-      draw: function (ctx, st, pal) {
-        var cat = pal[st.catId] || pal.file;
-        var amp = cat.swayAmp || 13.5;
-        var omega = (2 * Math.PI) / SWAY_PERIOD;
-        var tq = Math.floor(st.runnerT * STEP_FPS) / STEP_FPS;
-        var rx = st.anchorX + amp * Math.sin(omega * tq);
-        var ry = st.anchorY + 2.0 * (1 - Math.cos(2 * omega * tq));
-        var vx = amp * omega * Math.cos(omega * tq);
-        var vy = 4.0 * omega * Math.sin(2 * omega * tq);
-        var ang = Math.atan2(vy, vx);
-        var spd = Math.hypot(vx, vy);
-
-        var popScale = 1.0;
-        if (st.popIn) {
-          var p = st.popIn;
-          if (p.cloudCondense && p.t < 0.14) {
-            var cu = p.t / 0.14;
-            drawThinkingCloud(ctx, st.anchorX, st.anchorY, tq, 1 - 0.72 * cu, 1 - cu, pal);
-          }
-          var pt = p.cloudCondense ? Math.max(0, p.t - 0.08) : p.t;
-          var pu = clamp(pt / p.dur, 0, 1);
-          // Spring pop-in: 0 -> ~1.27 -> 0.94 -> 1.0
-          popScale = pu >= 1 ? 1.0 : (1 - Math.exp(-9.5 * pu) * Math.cos(9.8 * pu) + 0.34 * Math.sin(Math.PI * pu) * Math.exp(-2.8 * pu));
-          if (pu > 0 && pu < 1) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(rx, ry, 5 + 14 * pu, 0, Math.PI * 2);
-            ctx.strokeStyle = rgba(cat.rgb, (1 - pu) * 0.55);
-            ctx.lineWidth = Math.max(0.7, 2.0 * (1 - pu));
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-
-        if (cat.sway === "weave" && st.swayWeave.length >= 2) {
-          drawBrushTail(ctx, st.swayWeave, 2.4 * popScale, cat.rgb, cat.hi, 0.55, 0.25);
-        }
-        if (st.swayTrail.length >= 2) {
-          drawBrushTail(ctx, st.swayTrail, 3.6 * popScale, cat.rgb, cat.hi, 0.78, 0.2);
-        }
-        drawPaintBlob(ctx, rx, ry, 5.4 * popScale, ang, 1 + clamp(spd / 220, 0, 0.28), cat.rgb, cat.hi, 0.95, tq * 5.0);
-
-        if (cat.sway === "orbit") {
-          var oa = tq * 5.2;
-          var ox2 = rx + Math.cos(oa) * 10.5 * popScale;
-          var oy2 = ry + Math.sin(oa) * 5.2 * popScale;
-          drawPaintBlob(ctx, ox2, oy2, 2.5 * popScale, oa, 1.12, cat.hi, cat.hi, 0.85, tq * 3.0);
-        }
-      }
-    });
-
-    // Each arrival has one target. Sample a tapered brush along the current
-    // curve so scroll can move the entire tail and landing together.
-    var sumi = {
-      wb:    { rgb: [100,123,163], hi: [185,201,230], dur: 1.15, width: 14, wave: 7.5 },
-      user:  { rgb: [109,132,173], hi: [182,200,232], dur: .68, width: 6.5, wave: 3.5 },
-      lead:  { rgb: [122,134,156], hi: [204,212,224], dur: .68, width: 6.5, wave: 3.5 },
-      spawn: { rgb: [124,137,166], hi: [193,202,219], dur: 1.48 },
-      mail:  { rgb: [91,110,130], hi: [143,159,179], dur: .62, width: 2.6, wave: 2 },
-      tool:  { rgb: [111,117,128], hi: [164,173,188], dur: 1.39 }
-    };
-
-    function paintSweep(ctx, a, ink) {
-      var wb = a.kind === "wb", mail = ink === sumi.mail;
-      var u = Math.min(1, a.t / (wb ? 1.05 : ink.dur));
-      var fade = Math.min(1, u / .18) * (1 - Math.pow(u, 1.6));
-      var end = 1 - Math.pow(1 - Math.min(1, u / .68), 2.3);
-      var points = [];
-      for (var i = 0; i <= 14; i++) {
-        var f = lerp(Math.max(0, (u - .18) / .82), end, i / 14);
-        var x = a.left + (a.reverse ? 1 - f : f) * a.width;
-        var y = a.y + Math.sin(f * 6.6 + a.seed) * ink.wave;
-        points.push({ x: x, y: y });
-      }
-      var head = points[14];
-      drawBrushTail(ctx, points, ink.width, ink.rgb, ink.hi, fade * (wb ? .44 : mail ? .36 : .26), ink.width * .13);
-      drawPaintBlob(ctx, head.x, head.y, ink.width + 1, .2, 1.36, ink.rgb, ink.hi, fade * (wb ? .48 : .32), u * 5);
-      if (wb) {
-        var b = a.t / ink.dur;
-        drawPaintBlob(ctx, a.left + .22 * a.width, a.y, 26 + 34 * b, .3, 1.9,
-          ink.rgb, ink.hi, .24 * Math.sin(Math.PI * b), a.seed + 2 * b);
-      }
-    }
-
-    function paintArc(ctx, a, ink, state, pal) {
-      var spawn = a.kind === "spawn", count = a.braid ? 3 : 1;
-      var start = state.anchorVisible ? [state.anchorX, state.anchorY] : [28, state.H - 22];
-      for (var i = 0; i < count; i++) {
-        var u = (a.t - i * .045) / (spawn ? .56 : .44 + i * .03);
-        if (u < 0 || u >= 1) continue;
-        var spread = (i - (count - 1) / 2) * 55;
-        var path = [{ p0: start, m0: spawn ? [140,-220] : [180 + spread,-190 - i * 28],
-          p1: [a.x, a.y], m1: spawn ? [-160,-90] : [90,-110 + spread * .4] }];
-        var tint = i === 1 ? pal.ok : ink, points = [];
-        for (var j = 0; j <= 14; j++) {
-          var f = lerp(Math.max(0, u - .44), u, j / 14);
-          var pt = evalHermite2D(path, 1 - Math.pow(1 - f, 2.1));
-          if (count > 1) pt.y += 6 * Math.sin(4 * Math.PI * f + i * 2.1) * Math.sin(Math.PI * f);
-          points.push(pt);
-        }
-        var head = points[14], prev = points[13];
-        drawBrushTail(ctx, points, spawn ? 4.4 : 2.9, tint.rgb, tint.hi, .86, .25);
-        drawPaintBlob(ctx, head.x, head.y, spawn ? 5.6 : 3.6, Math.atan2(head.y - prev.y, head.x - prev.x),
-          1.24, tint.rgb, tint.hi, .94, a.t * 14);
-      }
-      if (spawn && a.t >= .56) {
-        var b = (a.t - .56) / .92, angle = a.seed + b * 6.9;
-        var dx = Math.cos(angle) * (5 + 6 * b), dy = Math.sin(angle) * (5 + 6 * b);
-        var alpha = Math.sin(Math.PI * b);
-        drawPaintBlob(ctx, a.x + dx, a.y + dy, 6 + 4 * b, angle, 1.25, ink.rgb, ink.hi, .72 * alpha, b * 5);
-        drawPaintBlob(ctx, a.x - dx, a.y - dy, 5 + 3 * b, -angle, 1.18, ink.hi, ink.rgb, .62 * alpha, 2 + b * 4);
-      }
-    }
+    function classifyTool(name) { return Core ? Core.classifyTool(name) : "file"; }
+    function isToolInk(kind) { return Core ? Core.isToolInk(kind) : kind === "tool"; }
 
     function createEngine(opts) {
       opts = opts || {};
@@ -383,8 +37,6 @@
       var perfNow = typeof opts.perfNow === "function" ? opts.perfNow : function () {
         return win && win.performance && typeof win.performance.now === "function" ? win.performance.now() : nowFn();
       };
-      var rafFn = typeof opts.requestAnimationFrame === "function" ? opts.requestAnimationFrame : function (cb) { return win && win.requestAnimationFrame ? win.requestAnimationFrame(cb) : 0; };
-      var cafFn = typeof opts.cancelAnimationFrame === "function" ? opts.cancelAnimationFrame : function (id) { if (win && win.cancelAnimationFrame) win.cancelAnimationFrame(id); };
       var rng = typeof opts.rng === "function" ? opts.rng : Math.random;
       var onMute = typeof opts.onMute === "function" ? opts.onMute : function () {
         if (typeof setExtraMotion === "function") setExtraMotion("off", true);
@@ -399,7 +51,6 @@
 
       var overlay = null;
       var canvas = opts.canvas || null;
-      var ctx = null;
       if (!canvas && d && convoEl) {
         var host = convoEl.parentNode;
         if (host) {
@@ -415,9 +66,6 @@
           host.appendChild(overlay);
         }
       }
-      if (canvas && typeof canvas.getContext === "function") {
-        ctx = canvas.getContext("2d");
-      }
 
       var mql = opts.reducedMotionMedia || (win && win.matchMedia ? win.matchMedia("(prefers-reduced-motion: reduce)") : null);
       var reducedMotion = !!(mql && mql.matches);
@@ -427,14 +75,14 @@
       var returnQuietUntil = 0;
       var stale = false;
       var staleTimer = 0;
+      var leaseSuspended = false;
 
-      var rafId = 0;
-      var frameTimer = 0;
-      var lastTs = 0;
-      var lastDrawKey = "";
+      // Loop mirror (from the port's loop messages) and dirty-only geometry.
+      var loopActive = false;
       var scrollBound = false;
       var convoRO = null;
       var geomDirty = true;
+      var geomQueued = false;
 
       // Observed live turn tracking
       var seeded = false;
@@ -448,28 +96,21 @@
       var lastLiveStamp = 0;
       var turnToolRows = 0; // fresh per-call rows seen since the current turn began
 
-      var state = {
-        W: 0, H: 0, dpr: 1,
-        anchorX: 28, anchorY: 100, anchorVisible: false,
-        runnerMode: "idle", // "idle" | "thinking" | "sway"
-        catId: "file",
-        runnerT: 0,
-        lastStepFrame: -1,
-        swayTrail: [],
-        swayWeave: [],
-        popIn: null,
-        arrivals: [],
-        impacts: [],
-        popups: [],
-        drops: [],
-        motes: [],
-        spawnFx: [],
-        rng: rng
-      };
+      // Adapter-side mirrors of what the engine was told.
+      var runnerMode = "idle"; // "idle" | "thinking" | "sway"
+      var catId = "file";
+      var anchor = { x: 28, y: 100, visible: false };
+      var sent = { size: "", runner: "" };
+      var gates = {};
+      var docTheme = readTheme();
+      var convoShown = isConvoShown();
+      // In-flight strokes and flocks by engine id: the DOM side of each
+      // (row, reveal animation, flashed badge, spawning group).
+      var entries = new Map(), nextEntryId = 1;
+      var spawns = new Map(), nextSpawnId = 1;
 
-      function getPalette() {
-        var theme = rt && rt.getAttribute ? rt.getAttribute("data-theme") : "";
-        return theme === "light" ? PALETTES.light : PALETTES.dark;
+      function readTheme() {
+        return rt && rt.getAttribute && rt.getAttribute("data-theme") === "light" ? "light" : "dark";
       }
 
       function isConvoShown() {
@@ -490,27 +131,56 @@
       }
 
       function canAnimate() {
-        return enabled && !reducedMotion && !hidden && !stale && isConvoShown();
+        return !!port && enabled && !reducedMotion && !hidden && !stale && convoShown;
       }
 
-      function hasActiveWork() {
-        return state.runnerMode !== "idle" ||
-          state.arrivals.length > 0 ||
-          state.impacts.length > 0 ||
-          state.popups.length > 0 ||
-          state.drops.length > 0 ||
-          state.motes.length > 0 ||
-          state.spawnFx.length > 0 ||
-          state.popIn !== null;
+      // The engine runs in the worker: no main-thread frame hook measures
+      // dirty geometry, so dirty events queue the read-phase pass directly.
+      function offThread() {
+        return !!port && port.mode === "worker";
       }
 
-      function isHighFpsNeeded() {
-        return state.arrivals.length > 0 ||
-          state.spawnFx.length > 0 ||
-          state.impacts.length > 0 ||
-          state.popups.length > 0 ||
-          state.drops.length > 0 ||
-          state.popIn !== null;
+      function hasReadPhase() {
+        return !!win && typeof win.wsReadPhase === "function" && typeof win.wsWritePhase === "function";
+      }
+
+      // Something will animate once the (asynchronous) worker loop starts.
+      function expectsMotion() {
+        return canAnimate() && (runnerMode !== "idle" || entries.size > 0 || spawns.size > 0);
+      }
+
+      // Theme and pane visibility are re-read on events (mount, live syncs,
+      // relayout, observed attribute changes), never per frame.
+      function refreshDocState() {
+        docTheme = readTheme();
+        convoShown = isConvoShown();
+      }
+
+      function postGates(force) {
+        if (!port) return;
+        var next = {
+          theme: docTheme,
+          enabled: enabled,
+          reducedMotion: reducedMotion,
+          stale: stale,
+          visibility: !hidden && !leaseSuspended,
+          convo: convoShown
+        };
+        if (force || gates.theme !== next.theme) port.post({ type: "theme", theme: next.theme });
+        if (force || gates.enabled !== next.enabled) port.post({ type: "enabled", enabled: next.enabled });
+        if (force || gates.reducedMotion !== next.reducedMotion) port.post({ type: "reducedMotion", reduced: next.reducedMotion });
+        if (force || gates.stale !== next.stale) port.post({ type: "stale", stale: next.stale });
+        if (force || gates.visibility !== next.visibility) port.post({ type: "visibility", visible: next.visibility });
+        if (force || gates.convo !== next.convo) port.post({ type: "convo", shown: next.convo });
+        gates = next;
+      }
+
+      function postRunner(reset, popIn) {
+        if (!port) return;
+        var key = runnerMode + "|" + catId;
+        if (!reset && !popIn && key === sent.runner) return;
+        sent.runner = key;
+        port.post({ type: "runner", mode: runnerMode, catId: catId, reset: !!reset, popIn: popIn || null });
       }
 
       function clearStaleTimer() {
@@ -519,18 +189,40 @@
 
       function armStaleTimer(delayMs) {
         clearStaleTimer();
-        if (state.runnerMode === "idle") return;
+        if (runnerMode === "idle") return;
         var wait = typeof delayMs === "number" ? Math.max(0, delayMs) : staleMs;
         staleTimer = setTimeout(function () {
           staleTimer = 0;
-          if (state.runnerMode === "idle") return;
+          if (runnerMode === "idle") return;
           stale = true;
           stopAllMotion();
+          postGates();
           syncActivityDOM();
         }, wait);
       }
 
-      function markGeomDirty() { geomDirty = true; }
+      // Geometry is measured once per dirty event: through the shared
+      // scheduler read phase when it exists, else at the start of the next
+      // engine frame (beforeFrame, local mode only). The worker port is used
+      // only when the read phase exists, and its loop starts asynchronously,
+      // so off-thread a dirty event also queues the read while motion is due.
+      var geomRead = null;
+      function markGeomDirty() {
+        geomDirty = true;
+        if (!(loopActive || (offThread() && expectsMotion())) || geomQueued || !hasReadPhase()) return;
+        geomQueued = true;
+        win.wsReadPhase(function () {
+          geomRead = readGeometry();
+          win.wsWritePhase(function () {
+            var g = geomRead;
+            geomRead = null;
+            geomQueued = false;
+            if (!geomDirty) return;
+            geomDirty = false;
+            applyGeometry(g);
+          }, { owner: LEASE_OWNER, key: "geometry-post" });
+        }, { owner: LEASE_OWNER, key: "geometry" });
+      }
 
       function bindActiveListeners(on) {
         if (on === scrollBound) return;
@@ -555,37 +247,64 @@
         }
       }
 
-      function stopLoop() {
-        if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
-        if (rafId) {
-          cafFn(rafId);
-          rafId = 0;
-        }
-        lastTs = 0;
-        lastDrawKey = "";
-        bindActiveListeners(false);
-        if (overlay) overlay.hidden = true;
-        if (canvas) {
-          if (ctx && state.W > 0 && state.H > 0) ctx.clearRect(0, 0, state.W, state.H);
-          canvas.hidden = true;
+      // Mirrors the engine loop: the overlay shows only while it runs, the
+      // scroll/resize listeners bind only then, and the activity lease counts
+      // one frame source.
+      function applyLoop(active) {
+        var was = loopActive;
+        loopActive = !!active;
+        if (overlay) overlay.hidden = !loopActive;
+        if (canvas) canvas.hidden = !loopActive;
+        bindActiveListeners(loopActive);
+        if (lease) lease.setCount("raf", loopActive ? 1 : 0);
+        if (loopActive && !was) markGeomDirty();
+      }
+
+      function retireRec(rec) {
+        if (rec.reveal) rec.reveal.cancel();
+        if (rec.flash) rec.flash.classList.remove("d-motion-tok-flash");
+      }
+
+      function onPortMessage(msg) {
+        if (!msg) return;
+        var rec;
+        switch (msg.type) {
+          case "loop":
+            applyLoop(msg.active);
+            return;
+          case "entryLanded":
+            rec = entries.get(msg.id);
+            if (rec && rec.badgeEl && rec.badgeEl.classList) {
+              rec.flash = rec.badgeEl;
+              rec.flash.classList.add("d-motion-tok-flash");
+            }
+            return;
+          case "entryRetired":
+            rec = entries.get(msg.id);
+            if (rec) { entries.delete(msg.id); retireRec(rec); }
+            return;
+          case "spawnFxPlanned":
+            rec = spawns.get(msg.id);
+            // The badge lands the first swoop; with nothing to fly from it
+            // pulses at once.
+            pulseSpawnBadge((rec && rec.hasTarget) || anchor.visible ? Math.round(msg.firstDur * 1000) : 0);
+            return;
+          case "spawnFxDone":
+            spawns.delete(msg.id);
+            return;
         }
       }
 
-      function clearTransientParticles() {
-        state.arrivals.forEach(retireEntry);
-        state.arrivals.length = 0;
+      // Drops every transient particle: the engine retires its strokes and
+      // stops the loop (spawn WAAPI pulses die with the canvas particles).
+      function stopAllMotion() {
         if (typeof ConvoScroll !== "undefined") ConvoScroll.finishGlide();
-        state.impacts.length = 0;
-        state.popups.length = 0;
-        state.drops.length = 0;
-        state.motes.length = 0;
-        state.spawnFx.length = 0;
-        state.swayTrail.length = 0;
-        state.swayWeave.length = 0;
-        state.popIn = null;
-        // Spawn WAAPI pulses die with the canvas particles (hide, pause,
-        // stale, disable, reduced motion, destroy).
         cancelSpawnAnims();
+        if (port) port.post({ type: "clear" });
+        entries.forEach(retireRec);
+        entries.clear();
+        spawns.clear();
+        if (!port) applyLoop(false);
       }
 
       function isReturnSettling(now) {
@@ -597,24 +316,13 @@
         return true;
       }
 
-      function stopAllMotion() {
-        clearTransientParticles();
-        stopLoop();
-      }
-
-      function ensureLoop() {
-        if (!canAnimate() || !hasActiveWork()) {
-          stopLoop();
-          return;
-        }
-        if (overlay) overlay.hidden = false;
-        if (canvas) canvas.hidden = false;
-        geomDirty = true;
-        bindActiveListeners(true);
-        if (!rafId && !frameTimer) {
-          lastTs = 0;
-          rafId = rafFn(tick);
-        }
+      // Starts or stops the engine loop for the current state; urgent drops a
+      // pending low-rate wait. Any wake while the loop runs re-measures once.
+      function wake(urgent) {
+        if (!port) return;
+        postGates();
+        port.post({ type: "wake", urgent: !!urgent });
+        if (loopActive || (offThread() && expectsMotion())) markGeomDirty();
       }
 
       // Revisions move keyed calls between live and completed turns. Seed on
@@ -669,7 +377,7 @@
           if (seen.has(key)) {
             seen.set(key, row);
             // Handoff can replace the element while a stroke is in flight.
-            state.arrivals.forEach(function (a) { if (a.key === key) a.row = row; });
+            entries.forEach(function (rec) { if (rec.key === key) rec.row = row; });
             return;
           }
           seen.set(key, row);
@@ -687,27 +395,22 @@
         var kind = data || (row.matches(".wbupdate") ? "wb" : row.matches(".user") ? "user" :
           row.matches(".fromlead") ? "lead" : row.matches(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :
           row.matches(".mailline, .mail-notification") ? (row.matches(".sent") ? "send" : "recv") : "tool");
-        var ink = sumi[kind] || (kind === "recv" || kind === "send" ? sumi.mail : sumi.tool);
-        var a = { row: row, key: key, kind: kind, ink: ink, t: 0, seed: rng() * 6,
-          reverse: kind === "user" || kind === "recv", braid: kind === "wsdo" || row.hasAttribute("data-do-inner") };
+        var rec = { id: nextEntryId++, row: row, key: key, kind: kind, tool: isToolInk(kind), reveal: null, flash: null, badgeEl: null };
         if (kind === "user" || kind === "lead") {
           // Clip the paint, never animate the row's measured height.
-          if (row.animate) a.reveal = row.animate([
+          if (row.animate) rec.reveal = row.animate([
             { opacity: 0, clipPath: "inset(92% 0 0)" },
             { opacity: 1, clipPath: "inset(0 0 0)" }
           ], { duration: 340, easing: "cubic-bezier(.22,1,.36,1)" });
           if (typeof ConvoScroll !== "undefined") ConvoScroll.glideToBottom();
         }
-        if (state.arrivals.length >= 12) retireEntry(state.arrivals.shift());
-        state.arrivals.push(a);
-      }
-
-      function retireEntry(a) {
-        if (a.reveal) a.reveal.cancel();
-        if (a.flash) a.flash.classList.remove("d-motion-tok-flash");
+        entries.set(rec.id, rec);
+        // The engine caps in-flight strokes and retires the oldest itself.
+        port.post({ type: "arrival", id: rec.id, kind: kind, braid: kind === "wsdo" || row.hasAttribute("data-do-inner") });
       }
 
       function syncEntries(roots, animate) {
+        refreshDocState();
         var play = animate && canAnimate() && !isReturnSettling(nowFn()) &&
           (typeof ConvoScroll === "undefined" || ConvoScroll.following());
         roots.forEach(function (root) {
@@ -715,54 +418,14 @@
           if (root.matches && root.matches(rowSelector)) queueEntry(root, play, animate);
           root.querySelectorAll(rowSelector).forEach(function (row) { queueEntry(row, play, animate); });
         });
-        if (state.arrivals.length) {
-          if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
-          ensureLoop();
-        }
-      }
-
-      function measureEntries(base) {
-        state.arrivals.forEach(function (a) {
-          var row = a.row;
-          if (!row.isConnected) { a.visible = false; return; }
-          var badge = a.ink === sumi.tool && (row.querySelector(".au-tok:not(:empty)") || row.querySelector(".au-dur:not(:empty)"));
-          var rect = (badge || row).getBoundingClientRect();
-          a.left = rect.left - base.left;
-          a.width = rect.width;
-          var top = rect.top - base.top, bottom = top + rect.height;
-          a.visible = rect.width > 0 && rect.height > 0 && top < base.height && bottom > 0;
-          a.y = (Math.max(0, top) + Math.min(base.height, bottom)) / 2;
-          a.x = a.left + (badge ? rect.width / 2 : a.kind === "spawn" ? 23 : rect.width - 34);
-          a.badge = badge;
-        });
-      }
-
-      function stepEntries(dt, pal) {
-        for (var i = state.arrivals.length - 1; i >= 0; i--) {
-          var a = state.arrivals[i];
-          a.t += dt;
-          if (a.t >= a.ink.dur || !a.row.isConnected) {
-            retireEntry(a);
-            state.arrivals.splice(i, 1);
-            continue;
-          }
-          if (a.ink !== sumi.tool || a.t < .44 || a.landed) continue;
-          a.landed = true;
-          if (!a.visible) continue;
-          state.impacts.push({ kind: "okring", entry: a, t: 0, dur: .48 });
-          if (a.badge) {
-            a.flash = a.badge;
-            a.flash.classList.add("d-motion-tok-flash");
-            var label = a.flash.textContent.trim();
-            if (label[0] === "+") state.popups.push({ text: label, entry: a, t: 0, dur: .95, hex: pal.ok.hex });
-          }
-        }
+        if (entries.size) wake(true);
       }
 
       // --- ws/do subagent spawn FX ---
-      // One-shot canvas ripple/arc/spark from the spawning ws/do row toward
-      // #sbadge plus finite WAAPI pulses. It rides this engine's frame loop,
-      // so canAnimate(), stale, hidden and reduced-motion gating all apply.
+      // One-shot canvas butterflies from the spawning ws/do row toward
+      // #sbadge plus finite WAAPI pulses. The engine plans and flies them on
+      // its frame loop, so canAnimate(), stale, hidden and reduced-motion
+      // gating all apply.
       var spawnFxLastAt = 0;
       function isAnimationPaused() {
         return !!(rt && rt.hasAttribute && rt.hasAttribute("data-animation-paused"));
@@ -773,7 +436,8 @@
         if (isAnimationPaused()) return "paused";
         if (hidden) return "hidden";
         if (stale) return "stale";
-        if (!isConvoShown()) return "convo-hidden";
+        if (!convoShown) return "convo-hidden";
+        if (!port) return "static";
         return "";
       }
       // Every spawn WAAPI pulse is retained here until it finishes, so hide,
@@ -807,8 +471,7 @@
         return true;
       }
       // Largest launch-ring radius (px); anchors keep this clearance from
-      // the canvas edges.
-      var SPAWN_RING_MAX = 26;
+      // the canvas edges (the engine applies it).
       // The visible row of a spawning ws/do: a grouped head, or the flat
       // summary row of an ungrouped call (Gemini mcp_ws_do).
       function spawnHeadEl(el) {
@@ -821,53 +484,89 @@
         if (!head) return;
         oneShot(head, [{ opacity: 1 }, { opacity: .55, offset: .3 }, { opacity: 1 }], { duration: 950, easing: "cubic-bezier(.22,1,.36,1)" });
       }
-      // Trajectory bag (see shuffleMotionBag): every butterfly draws the
-      // next motion, so consecutive flights never repeat, each run of four
-      // draws plays all four, and one flock never shares a trajectory.
-      var motionBag = [], lastMotion = "";
-      function drawSpawnMotion(flockUsed) {
-        if (!motionBag.length) motionBag = shuffleMotionBag(rng, [lastMotion].concat(flockUsed || []).filter(Boolean));
-        lastMotion = motionBag.shift();
-        return lastMotion;
-      }
       // Play one spawn effect. target is a spawning ws/do li (grouped or
       // flat); null anchors on the live activity spinner when it is visible
       // and otherwise plays only the #sbadge pulse. Returns false when
-      // motion is gated off; spawnBlockReason() names why.
+      // motion is gated off; spawnBlockReason() names why. The engine draws
+      // each butterfly's trajectory from its motion bag and answers with
+      // spawnFxPlanned, which times the #sbadge pulse.
       function spawnFX(target, info) {
         if (spawnBlockReason()) return false;
         var count = Math.max(1, Math.min(9, (info && info.count) || 1));
-        // One butterfly per agent (capped). Each draws its trajectory from
-        // the bag, plus its own duration, flutter and wing rhythm, and later
-        // butterflies launch on a tight stagger.
-        var n = Math.min(BUTTERFLY_MAX, count), swoops = [], used = [], delay = 0, end = 0;
-        for (var i = 0; i < n; i++) {
-          var motion = drawSpawnMotion(used);
-          used.push(motion);
-          if (i) delay += butterflyGap(rng);
-          var fl = butterflyFlight(rng, i, motion);
-          swoops.push({ delay: delay, dur: fl.dur, knots: fl.knots, v: fl.v, flutter: fl.flutter, wing: fl.wing, path: null });
-          end = Math.max(end, delay + fl.dur);
-        }
-        if (state.spawnFx.length >= 6) state.spawnFx.shift();
-        state.spawnFx.push({
-          el: target || null, count: count,
-          t: 0, dur: end + BUTTERFLY_LAND,
-          swoops: swoops, pathKey: "",
-          visible: false, x: 0, y: 0, left: 0, top: 0, w: 0, h: 0, tx: 0, ty: 0
-        });
+        var id = nextSpawnId++;
+        spawns.set(id, { id: id, el: target || null, hasTarget: !!target });
         spawnFxLastAt = nowFn();
         if (target) pulseSpawnGroup(target);
-        // The badge lands the first swoop; with nothing to fly from it
-        // pulses at once.
-        pulseSpawnBadge(target || state.anchorVisible ? Math.round(swoops[0].dur * 1000) : 0);
-        if (frameTimer) { clearTimeout(frameTimer); frameTimer = 0; }
-        ensureLoop();
+        port.post({ type: "spawnFx", id: id, count: count, hasTarget: !!target });
+        wake(true);
         return true;
       }
-      // Reads only: the shared measureGeometry pass calls this.
-      function measureSpawnFx(base) {
-        if (!state.spawnFx.length) return;
+
+      function findLiveRegion() {
+        return opts.convlive || (d && d.getElementById("r-convlive")) || null;
+      }
+
+      // Single batched DOM measurement pass: reads only, returns plain data
+      // (plus the badge elements the adapter flashes on landing).
+      function readGeometry() {
+        if (!canvas || !canvas.getBoundingClientRect) return null;
+        var hostRect = (convoEl && convoEl.getBoundingClientRect) ? convoEl.getBoundingClientRect() : canvas.getBoundingClientRect();
+        var cRect = canvas.getBoundingClientRect();
+        var base = (cRect.width > 0 && cRect.height > 0) ? cRect : hostRect;
+        var w = Math.max(0, Math.round(base.width));
+        var h = Math.max(0, Math.round(base.height));
+        var dpr = Math.min(2, (win && win.devicePixelRatio) || 1);
+
+        var liveReg = findLiveRegion();
+        var actEl = liveReg && liveReg.querySelector ? liveReg.querySelector(".clive .activity") : null;
+        var spinEl = actEl && actEl.querySelector ? actEl.querySelector(".spin") : null;
+        var anchorRect = spinEl && spinEl.getBoundingClientRect ? spinEl.getBoundingClientRect() : (actEl && actEl.getBoundingClientRect ? actEl.getBoundingClientRect() : null);
+
+        // The anchor comes first, against this pass's measured height: the
+        // spawn launch falls back to it when no spawning row is on screen.
+        var ax = anchor.x, ay = anchor.y, vis = false;
+        if (anchorRect && anchorRect.width > 0) {
+          ax = anchorRect.left + anchorRect.width * 0.5 - base.left;
+          ay = anchorRect.top + anchorRect.height * 0.5 - base.top;
+          vis = ay > -40 && ay < h + 40;
+        }
+        return {
+          w: w, h: h, dpr: dpr,
+          anchorX: ax, anchorY: ay, anchorVisible: vis,
+          entries: readEntries(base),
+          spawnFx: readSpawnFx(base, ax, ay, vis)
+        };
+      }
+
+      function readEntries(base) {
+        var out = [];
+        entries.forEach(function (rec) {
+          var row = rec.row;
+          if (!row.isConnected) {
+            out.push({ id: rec.id, gone: true, visible: false, left: 0, width: 0, x: 0, y: 0, badge: false, label: "", el: null });
+            return;
+          }
+          var badge = rec.tool && (row.querySelector(".au-tok:not(:empty)") || row.querySelector(".au-dur:not(:empty)"));
+          var rect = (badge || row).getBoundingClientRect();
+          var left = rect.left - base.left;
+          var top = rect.top - base.top, bottom = top + rect.height;
+          out.push({
+            id: rec.id, gone: false,
+            visible: rect.width > 0 && rect.height > 0 && top < base.height && bottom > 0,
+            left: left, width: rect.width,
+            x: left + (badge ? rect.width / 2 : rec.kind === "spawn" ? 23 : rect.width - 34),
+            y: (Math.max(0, top) + Math.min(base.height, bottom)) / 2,
+            badge: !!badge,
+            label: badge ? String(badge.textContent || "").trim() : "",
+            el: badge || null
+          });
+        });
+        return out;
+      }
+
+      function readSpawnFx(base, anchorX, anchorY, anchorVisible) {
+        var out = [];
+        if (!spawns.size) return out;
         var badge = d && d.getElementById ? d.getElementById("sbadge") : null;
         var b = badge && !badge.hidden && badge.getBoundingClientRect ? badge.getBoundingClientRect() : null;
         var bw = Math.max(20, base.width), bh = Math.max(20, base.height);
@@ -876,313 +575,57 @@
         // The arrival ring only draws when the badge sits inside the canvas;
         // a ring clamped to the canvas edge reads as a clipped smudge.
         var badgeIn = !!(b && b.width > 0 && tx >= 14 && tx <= bw - 14 && ty >= 14 && ty <= bh - 14);
-        var pad = SPAWN_RING_MAX + 2;
-        state.spawnFx.forEach(function (fx) {
-          fx.tx = clamp(tx, 12, bw - 12);
-          fx.ty = clamp(ty, 10, bh - 10);
-          fx.badgeIn = badgeIn;
+        spawns.forEach(function (fx) {
           var el = fx.el && fx.el.isConnected !== false ? fx.el : null;
           var head = spawnHeadEl(el);
           var r = head && head.getBoundingClientRect ? head.getBoundingClientRect() : null;
           var top = r ? r.top - base.top : 0;
           var onScreen = !!(r && r.width > 0 && r.height > 0 && top >= 0 && top + r.height <= bh);
-          var ax = 0, ay = 0;
+          var px = 0, py = 0, visible = true;
           // Launch from the row's robot badges when they are laid out.
           var bots = onScreen && head.querySelector ? head.querySelector(".d-wsdp-robots:not([hidden])") : null;
           var br = bots && bots.getBoundingClientRect ? bots.getBoundingClientRect() : null;
           if (br && br.width > 0 && br.height > 0) {
-            ax = br.left - base.left + br.width / 2; ay = br.top - base.top + br.height / 2;
+            px = br.left - base.left + br.width / 2; py = br.top - base.top + br.height / 2;
           } else if (onScreen) {
-            ax = r.left - base.left + Math.min(24, r.width / 2); ay = top + r.height / 2;
-          } else if (!fx.el && state.anchorVisible) {
+            px = r.left - base.left + Math.min(24, r.width / 2); py = top + r.height / 2;
+          } else if (!fx.el && anchorVisible) {
             // No spawning row on screen: the live activity spinner only.
-            ax = state.anchorX; ay = state.anchorY;
+            px = anchorX; py = anchorY;
           } else {
             // Never an arbitrary point over unrelated cards; #sbadge's
             // one-shot pulse carries the effect alone.
-            fx.visible = false;
-            return;
+            visible = false;
           }
-          // Keep every ring fully inside the canvas so none is cut off.
-          fx.x = clamp(ax, pad, Math.max(pad, bw - pad));
-          fx.y = clamp(ay, pad, Math.max(pad, bh - pad));
-          fx.visible = true;
-          // Paths are pure math over measured points; rebuild them only when
-          // the geometry moves (scroll, resize).
-          var key = [ax, ay, fx.tx, fx.ty, bw, bh].map(Math.round).join(",");
-          if (fx.pathKey !== key) {
-            fx.pathKey = key;
-            fx.swoops.forEach(function (sw) {
-              sw.path = butterflyPath({ x: ax, y: ay, tx: fx.tx, ty: fx.ty, bw: bw, bh: bh }, sw.v);
-            });
-          }
+          out.push({ id: fx.id, gone: !!(fx.el && fx.el.isConnected === false), visible: visible, ax: px, ay: py, tx: tx, ty: ty, badgeIn: badgeIn, bw: bw, bh: bh });
         });
+        return out;
       }
-      function stepSpawnFx(dt) {
-        for (var i = state.spawnFx.length - 1; i >= 0; i--) {
-          var fx = state.spawnFx[i];
-          fx.t += dt;
-          if (fx.t >= fx.dur || (fx.el && fx.el.isConnected === false)) state.spawnFx.splice(i, 1);
-        }
-      }
-      function easeOut(u) { return 1 - Math.pow(1 - clamp(u, 0, 1), 3); }
-      // Light theme neon keeps darker, saturated edges and a fainter halo so
-      // the butterfly does not wash out on a pale surface.
-      var SPAWN_COLORS = {
-        light: {
-          violet: [98, 86, 214], blue: [45, 105, 214], hi: [176, 164, 250], spark: [190, 112, 32],
-          wing: {
-            edge: [74, 32, 196], hindEdge: [176, 20, 124], fill: [124, 92, 246], hindFill: [214, 92, 196],
-            glow: [92, 60, 230], body: [36, 22, 84], core: [124, 92, 246],
-            glowAlpha: .2, glowWidth: 3, fillAlpha: .3, edgeWidth: 1.25
-          }
-        },
-        dark: {
-          violet: [168, 152, 255], blue: [112, 172, 255], hi: [232, 226, 255], spark: [255, 204, 128],
-          wing: {
-            edge: [118, 240, 255], hindEdge: [255, 128, 236], fill: [150, 128, 255], hindFill: [214, 120, 255],
-            glow: [150, 200, 255], body: [244, 240, 255], core: [255, 255, 255],
-            glowAlpha: .3, glowWidth: 3.6, fillAlpha: .38, edgeWidth: 1.1
-          }
-        }
-      };
-      function spawnColors() {
-        return getPalette() === PALETTES.light ? SPAWN_COLORS.light : SPAWN_COLORS.dark;
-      }
-      function ringAt(c, x, y, r, width, col, alpha) {
-        if (alpha <= .01 || r <= 0) return;
-        c.beginPath();
-        c.arc(x, y, r, 0, Math.PI * 2);
-        c.lineWidth = width;
-        c.strokeStyle = rgba(col, alpha);
-        c.stroke();
-      }
-      function dotAt(c, x, y, r, col, alpha) {
-        if (alpha <= .01 || r <= 0) return;
-        c.beginPath();
-        c.arc(x, y, r, 0, Math.PI * 2);
-        c.fillStyle = rgba(col, alpha);
-        c.fill();
-      }
-      function swoopTone(colors) {
-        return { tail: colors.violet, lead: colors.blue, head: colors.hi, alpha: .62 };
-      }
-      // Traces one wing outline (a BFLY_* shape) of a butterfly centered at
-      // (cx, cy) heading along the unit vector (ax, ay). Unit-space x spans
-      // the wing normal (-ay, ax), scaled by side (+1/-1) and the flap's
-      // apparent width; -y runs along the heading. Affine, so transformed
-      // bezier control points trace the exact transformed outline.
-      function traceWing(c, shape, side, flap, S, cx, cy, ax, ay) {
-        var kx = side * flap * S, nx = -ay, ny = ax;
-        c.moveTo(cx + shape[0] * kx * nx - shape[1] * S * ax, cy + shape[0] * kx * ny - shape[1] * S * ay);
-        for (var i = 2; i + 5 < shape.length; i += 6) {
-          c.bezierCurveTo(
-            cx + shape[i] * kx * nx - shape[i + 1] * S * ax, cy + shape[i] * kx * ny - shape[i + 1] * S * ay,
-            cx + shape[i + 2] * kx * nx - shape[i + 3] * S * ax, cy + shape[i + 2] * kx * ny - shape[i + 3] * S * ay,
-            cx + shape[i + 4] * kx * nx - shape[i + 5] * S * ax, cy + shape[i + 4] * kx * ny - shape[i + 5] * S * ay);
-        }
-        c.closePath();
-      }
-      // One fluttering neon butterfly: a soft halo stroke under every wing,
-      // filled forewings and hindwings with crisp edge strokes in two neon
-      // tones, then the body, antennae and a bright thorax core. flap and
-      // hindFlap are apparent wing widths (0..1] around the body axis.
-      function drawButterfly(c, cx, cy, ax, ay, S, flap, hindFlap, wing, A) {
-        if (A <= .01 || S <= 0) return;
-        c.lineJoin = "round";
-        c.beginPath();
-        traceWing(c, BFLY_FORE, 1, flap, S, cx, cy, ax, ay);
-        traceWing(c, BFLY_FORE, -1, flap, S, cx, cy, ax, ay);
-        traceWing(c, BFLY_HIND, 1, hindFlap, S, cx, cy, ax, ay);
-        traceWing(c, BFLY_HIND, -1, hindFlap, S, cx, cy, ax, ay);
-        c.lineWidth = wing.glowWidth;
-        c.strokeStyle = rgba(wing.glow, wing.glowAlpha * A);
-        c.stroke();
 
-        c.beginPath();
-        traceWing(c, BFLY_FORE, 1, flap, S, cx, cy, ax, ay);
-        traceWing(c, BFLY_FORE, -1, flap, S, cx, cy, ax, ay);
-        c.fillStyle = rgba(wing.fill, wing.fillAlpha * A);
-        c.fill();
-        c.lineWidth = wing.edgeWidth;
-        c.strokeStyle = rgba(wing.edge, .95 * A);
-        c.stroke();
-
-        c.beginPath();
-        traceWing(c, BFLY_HIND, 1, hindFlap, S, cx, cy, ax, ay);
-        traceWing(c, BFLY_HIND, -1, hindFlap, S, cx, cy, ax, ay);
-        c.fillStyle = rgba(wing.hindFill, wing.fillAlpha * A);
-        c.fill();
-        c.lineWidth = wing.edgeWidth;
-        c.strokeStyle = rgba(wing.hindEdge, .92 * A);
-        c.stroke();
-
-        // Body along the heading, antennae curling forward from the head.
-        var nx = -ay, ny = ax, hx = cx + ax * .78 * S, hy = cy + ay * .78 * S;
-        c.beginPath();
-        c.moveTo(hx, hy);
-        c.lineTo(cx - ax * .9 * S, cy - ay * .9 * S);
-        c.lineWidth = 1.6;
-        c.strokeStyle = rgba(wing.body, .95 * A);
-        c.stroke();
-        c.beginPath();
-        for (var side = -1; side <= 1; side += 2) {
-          c.moveTo(hx, hy);
-          c.quadraticCurveTo(
-            cx + nx * side * .08 * S + ax * 1.22 * S, cy + ny * side * .08 * S + ay * 1.22 * S,
-            cx + nx * side * .36 * S + ax * 1.36 * S, cy + ny * side * .36 * S + ay * 1.36 * S);
-        }
-        c.lineWidth = .8;
-        c.strokeStyle = rgba(wing.edge, .85 * A);
-        c.stroke();
-        dotAt(c, cx + ax * .2 * S, cy + ay * .2 * S, 1.3, wing.core, .9 * A);
-      }
-      // One butterfly swoop: a tapered ribbon trail with alpha falloff, the
-      // fluttering neon butterfly oriented along the flight tangent, then a
-      // landing ring (or a tiny dissolve when the badge sits outside the
-      // canvas).
-      function drawSwoop(c, fx, sw, tone) {
-        var tau = fx.t - sw.delay, path = sw.path, dur = sw.dur || BUTTERFLY_DUR, fl = sw.flutter, wing = sw.wing;
-        if (tau < 0 || !path || !(path.len > 0)) return;
-        var u = tau / dur;
-        var land = u >= 1 ? clamp((tau - dur) / BUTTERFLY_LAND, 0, 1) : 0;
-        if (land >= 1) return;
-        var p = butterflyTime(u, sw.knots), trail = .2;
-        var tail = u >= 1 ? 1 - trail * (1 - land) : Math.max(0, p - trail);
-        var fadeIn = clamp(u / .06, 0, 1), A = tone.alpha * fadeIn * (1 - land);
-        c.lineCap = "round";
-        if (p - tail > .002) {
-          var steps = 18, prev = flutterPoint(path, tail, fl);
-          for (var i = 1; i <= steps; i++) {
-            var k = i / steps, cur = flutterPoint(path, tail + (p - tail) * k, fl);
-            c.beginPath();
-            c.moveTo(prev.x, prev.y);
-            c.lineTo(cur.x, cur.y);
-            c.lineWidth = .5 + 2.6 * k;
-            c.strokeStyle = rgba(mixRgb(tone.tail, tone.lead, k), Math.pow(k, 1.4) * .8 * A);
-            c.stroke();
-            prev = cur;
-          }
-        }
-        if (u < 1) {
-          // The butterfly emerges small from the robot badges, flies full
-          // size, and folds slightly smaller as it dives into #sbadge. Its
-          // heading banks a little around the flight tangent.
-          var h = flutterPoint(path, p, fl);
-          var ph = wing ? wing.phase : 0;
-          var S = BFLY_SIZE * (.55 + .45 * easeOut(u / .12)) * (u > .9 ? 1 - .35 * (u - .9) / .1 : 1);
-          var bank = .12 * Math.sin(tau * 2.3 + ph), cb = Math.cos(bank), sb = Math.sin(bank);
-          var hax = h.ax * cb - h.ay * sb, hay = h.ax * sb + h.ay * cb;
-          var beat = butterflyBeat(tau, wing);
-          // Keep every wingtip, antenna and halo inside the canvas.
-          var R = BFLY_EXTENT * S + 2;
-          var bx = state.W > 2 * R ? clamp(h.x, R, state.W - R) : h.x;
-          var by = state.H > 2 * R ? clamp(h.y, R, state.H - R) : h.y;
-          drawButterfly(c, bx, by, hax, hay, S, butterflyWingFlap(beat), butterflyWingFlap(beat - .07), spawnColors().wing, A);
-          return;
-        }
-        var ex = path.xs[path.xs.length - 1], ey = path.ys[path.ys.length - 1];
-        if (fx.badgeIn) {
-          ringAt(c, ex, ey, 4 + 13 * easeOut(land), 1.6 * (1 - land) + .4, tone.head, (1 - land) * .85 * tone.alpha);
-          if (sw.v && sw.v.motion === "m4") {
-            // Breeze Hop: a subtle four-ray arrival sparkle.
-            var sc = spawnColors();
-            for (var q = 0; q < 4; q++) {
-              var qa = Math.PI / 4 + q * Math.PI / 2, q0 = 3 + 7 * easeOut(land), q1 = q0 + 3.5 * (1 - land);
-              c.beginPath();
-              c.moveTo(ex + Math.cos(qa) * q0, ey + Math.sin(qa) * q0);
-              c.lineTo(ex + Math.cos(qa) * q1, ey + Math.sin(qa) * q1);
-              c.lineWidth = 1.3;
-              c.strokeStyle = rgba(q % 2 ? sc.spark : sc.hi, (1 - land) * .9 * tone.alpha);
-              c.stroke();
-            }
-          }
-          return;
-        }
-        for (var j = 0; j < 5; j++) {
-          var ang = Math.PI + (j + .5) * Math.PI / 5, rr = 3 + 9 * easeOut(land);
-          // The badge sits off-canvas here, so keep the dissolve inside.
-          dotAt(c, clamp(ex + Math.cos(ang) * rr, 1.2, Math.max(1.2, state.W - 1.2)), clamp(ey + Math.sin(ang) * rr, 1.2, Math.max(1.2, state.H - 1.2)), 1.2, tone.head, (1 - land) * .7 * tone.alpha);
-        }
-      }
-      function drawSpawnFx(c) {
-        if (!state.spawnFx.length) return;
-        var colors = spawnColors();
-        state.spawnFx.forEach(function (fx) {
-          if (!fx.visible) return;
-          // Ink ripple launch ornament at the row, then the butterfly
-          // swoops.
-          var u = clamp(fx.t / 1.1, 0, 1);
-          c.save();
-          if (u < 1) {
-            var ink = mixRgb(colors.violet, colors.blue, .45);
-            ringAt(c, fx.x, fx.y, 5 + (SPAWN_RING_MAX - 6) * easeOut(u), 2.2 * (1 - u) + .5, ink, Math.pow(1 - u, 1.6) * .5);
-            ringAt(c, fx.x, fx.y, 3 + 12 * easeOut(u), 1.2, colors.hi, Math.pow(1 - u, 2) * .35);
-          }
-          var tone = swoopTone(colors);
-          (fx.swoops || []).forEach(function (sw) { drawSwoop(c, fx, sw, tone); });
-          c.restore();
+      // Posts one measured pass: geometry first, then the canvas size (the
+      // engine resizes the backing store after every read above).
+      function applyGeometry(g) {
+        if (!g) { anchor.visible = false; return; }
+        anchor.x = g.anchorX;
+        anchor.y = g.anchorY;
+        anchor.visible = g.anchorVisible;
+        var plain = g.entries.map(function (e) {
+          var rec = entries.get(e.id);
+          if (rec) rec.badgeEl = e.el;
+          return { id: e.id, gone: e.gone, visible: e.visible, left: e.left, width: e.width, x: e.x, y: e.y, badge: e.badge, label: e.label };
         });
+        if (!port) return;
+        port.post({ type: "geometry", anchorX: g.anchorX, anchorY: g.anchorY, anchorVisible: g.anchorVisible, entries: plain, spawnFx: g.spawnFx });
+        var sizeKey = g.w + "x" + g.h + "@" + g.dpr;
+        if (g.w > 0 && g.h > 0 && sizeKey !== sent.size) {
+          sent.size = sizeKey;
+          port.post({ type: "size", width: g.w, height: g.h, dpr: g.dpr });
+        }
       }
 
-      function findLiveRegion() {
-        return opts.convlive || (d && d.getElementById("r-convlive")) || null;
-      }
-
-      // Single batched DOM measurement pass (reads only, zero interleaved writes).
       function measureGeometry() {
         geomDirty = false;
-        if (!canvas || !canvas.getBoundingClientRect) { state.anchorVisible = false; return; }
-        var hostRect = (convoEl && convoEl.getBoundingClientRect) ? convoEl.getBoundingClientRect() : canvas.getBoundingClientRect();
-        var cRect = canvas.getBoundingClientRect();
-        var baseRect = (cRect.width > 0 && cRect.height > 0) ? cRect : hostRect;
-        var w = Math.max(0, Math.round(baseRect.width));
-        var h = Math.max(0, Math.round(baseRect.height));
-        var dpr = Math.min(2, (win && win.devicePixelRatio) || 1);
-
-        var liveReg = findLiveRegion();
-        var actEl = liveReg && liveReg.querySelector ? liveReg.querySelector(".clive .activity") : null;
-        var spinEl = actEl && actEl.querySelector ? actEl.querySelector(".spin") : null;
-        var anchorRect = spinEl && spinEl.getBoundingClientRect ? spinEl.getBoundingClientRect() : (actEl && actEl.getBoundingClientRect ? actEl.getBoundingClientRect() : null);
-
-        // The anchor comes first, against this pass's measured height:
-        // measureSpawnFx falls back to it when no spawning row is on screen.
-        if (anchorRect && anchorRect.width > 0) {
-          state.anchorX = anchorRect.left + anchorRect.width * 0.5 - baseRect.left;
-          state.anchorY = anchorRect.top + anchorRect.height * 0.5 - baseRect.top;
-          state.anchorVisible = state.anchorY > -40 && state.anchorY < h + 40;
-        } else {
-          state.anchorVisible = false;
-        }
-
-        measureEntries(baseRect);
-        measureSpawnFx(baseRect);
-
-        // Writes last: apply the canvas backing resize only when dimensions
-        // changed, after every read above.
-        if (w > 0 && h > 0 && (state.W !== w || state.H !== h || state.dpr !== dpr)) {
-          state.W = w;
-          state.H = h;
-          state.dpr = dpr;
-          canvas.width = Math.round(w * dpr);
-          canvas.height = Math.round(h * dpr);
-          if (ctx && ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        }
-      }
-
-      function spawnPopIn(cat, wasThinking) {
-        state.popIn = { t: 0, dur: 0.24, cloudCondense: !!wasThinking };
-        for (var i = 0; i < 3; i++) {
-          var a = -Math.PI * 0.85 + i * (Math.PI * 0.42) + (rng() - 0.5) * 0.25;
-          var spd = 28 + rng() * 24;
-          state.drops.push({
-            x: state.anchorX, y: state.anchorY,
-            vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
-            r: 1.4 + rng() * 0.8,
-            col: i === 1 ? cat.hi : cat.rgb,
-            grav: 28, age: 0, life: 0.26 + rng() * 0.12
-          });
-        }
+        applyGeometry(readGeometry());
       }
 
       // Counter-only completion feedback: one compact ring on the live spinner.
@@ -1190,198 +633,9 @@
       function pulseAnchor(mode) {
         if (!canAnimate()) return false;
         measureGeometry();
-        if (!state.anchorVisible) return false;
-        state.impacts = state.impacts.filter(function (imp) { return imp.entry; });
-        state.impacts.push({
-          kind: "okring", x: state.anchorX, y: state.anchorY, t: 0, dur: 0.46,
-          fail: mode === "fail"
-        });
+        if (!anchor.visible) return false;
+        port.post({ type: "pulse", fail: mode === "fail" });
         return true;
-      }
-
-      function stepSim(dt) {
-        var pal = getPalette();
-        stepEntries(dt, pal);
-        stepSpawnFx(dt);
-        if (state.runnerMode === "thinking" || state.runnerMode === "sway") {
-          state.runnerT += dt;
-          var regKey = state.runnerMode === "thinking" ? "thinking" : "tool";
-          var handler = MOTION_REGISTRY.get(regKey);
-          if (handler && handler.step) handler.step(state, dt, pal);
-        }
-
-        if (state.popIn) {
-          state.popIn.t += dt;
-          if (state.popIn.t >= state.popIn.dur + (state.popIn.cloudCondense ? 0.08 : 0)) {
-            state.popIn = null;
-          }
-        }
-
-        for (var ii = state.impacts.length - 1; ii >= 0; ii--) {
-          var imp = state.impacts[ii];
-          imp.t += dt;
-          if (imp.t >= imp.dur) state.impacts.splice(ii, 1);
-        }
-
-        for (var pi = state.popups.length - 1; pi >= 0; pi--) {
-          state.popups[pi].t += dt;
-          if (state.popups[pi].t >= state.popups[pi].dur) state.popups.splice(pi, 1);
-        }
-
-        for (var dri = state.drops.length - 1; dri >= 0; dri--) {
-          var dObj = state.drops[dri];
-          dObj.age += dt;
-          dObj.x += dObj.vx * dt;
-          dObj.y += dObj.vy * dt;
-          dObj.vy += dObj.grav * dt;
-          if (dObj.age >= dObj.life) state.drops.splice(dri, 1);
-        }
-
-        for (var mi = state.motes.length - 1; mi >= 0; mi--) {
-          var mt = state.motes[mi];
-          mt.age += dt;
-          mt.x += mt.vx * dt;
-          mt.y += mt.vy * dt;
-          if (mt.age >= mt.life) state.motes.splice(mi, 1);
-        }
-      }
-
-      function render() {
-        if (!ctx || state.W <= 0 || state.H <= 0) return;
-        var pal = getPalette();
-        ctx.clearRect(0, 0, state.W, state.H);
-
-        // 1. Live thinking / tool runner
-        if (state.runnerMode !== "idle" && state.anchorVisible) {
-          var regKey = state.runnerMode === "thinking" ? "thinking" : "tool";
-          var handler = MOTION_REGISTRY.get(regKey);
-          if (handler && handler.draw) handler.draw(ctx, state, pal);
-        }
-
-        // 2. Drifting thought motes
-        for (var mi = 0; mi < state.motes.length; mi++) {
-          var mt = state.motes[mi];
-          var ma = Math.sin((mt.age / mt.life) * Math.PI) * 0.72;
-          if (ma > 0.01) {
-            ctx.beginPath();
-            ctx.arc(mt.x, mt.y, mt.r, 0, Math.PI * 2);
-            ctx.fillStyle = rgba(mt.col, ma);
-            ctx.fill();
-          }
-        }
-
-        state.arrivals.forEach(function (a) {
-          if (!a.visible) return;
-          if (a.ink.width) paintSweep(ctx, a, a.ink);
-          else paintArc(ctx, a, a.ink, state, pal);
-        });
-        drawSpawnFx(ctx);
-
-        // 3. Impact rings (arrival landing / counter-only anchor pulse)
-        for (var ii = 0; ii < state.impacts.length; ii++) {
-          var imp = state.impacts[ii];
-          if (imp.entry) {
-            if (!imp.entry.visible) continue;
-            imp.x = imp.entry.x; imp.y = imp.entry.y;
-          }
-          var iu = clamp(imp.t / imp.dur, 0, 1);
-          if (imp.kind === "okring") {
-            var rc = imp.fail ? pal.fail : pal.ok;
-            var rOut = 4 + 17 * (1 - Math.pow(1 - iu, 2.4));
-            var aOut = (1 - iu) * 0.82;
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(imp.x, imp.y, rOut, 0, Math.PI * 2);
-            ctx.strokeStyle = rgba(rc.rgb, aOut);
-            ctx.lineWidth = Math.max(0.8, 2.4 * (1 - iu));
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(imp.x, imp.y, 4.5 * (1 - iu), 0, Math.PI * 2);
-            ctx.fillStyle = rgba(rc.hi, aOut * 0.72);
-            ctx.fill();
-            ctx.restore();
-          }
-        }
-
-        // 4. Pop-in sparks
-        for (var dri = 0; dri < state.drops.length; dri++) {
-          var dObj = state.drops[dri];
-          var da = clamp(1 - dObj.age / dObj.life, 0, 1);
-          ctx.beginPath();
-          ctx.arc(dObj.x, dObj.y, dObj.r * (0.45 + 0.55 * da), 0, Math.PI * 2);
-          ctx.fillStyle = rgba(dObj.col, da * 0.88);
-          ctx.fill();
-        }
-
-        // 6. RPG floating "+m" damage-number popups
-        for (var pi = 0; pi < state.popups.length; pi++) {
-          var pop = state.popups[pi];
-          if (pop.entry) {
-            if (!pop.entry.visible) continue;
-            pop.x = pop.entry.x; pop.y = pop.entry.y;
-          }
-          var pu = clamp(pop.t / pop.dur, 0, 1);
-          var riseY = pop.y - (8 + 20 * (1 - Math.pow(1 - pu, 2.2)));
-          var popAlpha = pu < 0.14 ? (pu / 0.14) : (pu > 0.62 ? clamp(1 - (pu - 0.62) / 0.38, 0, 1) : 1);
-          var scale = pu < 0.16 ? lerp(0.65, 1.16, pu / 0.16) : (pu < 0.30 ? lerp(1.16, 1.0, (pu - 0.16) / 0.14) : 1.0);
-          var jx = pop.jitter ? Math.sin(pop.t * 58) * 1.6 * (1 - pu) : 0;
-          var px = clamp(pop.x + jx, 22, Math.max(24, state.W - 24));
-          ctx.save();
-          ctx.translate(px, riseY);
-          ctx.scale(scale, scale);
-          ctx.font = "700 11.5px " + MONO_FONT;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.globalAlpha = popAlpha;
-          var tw = ctx.measureText ? ctx.measureText(pop.text).width : 28;
-          ctx.fillStyle = pal.popupBg;
-          if (ctx.beginPath) {
-            var bw = tw + 10, bh = 16, bx = -bw * 0.5, by = -bh * 0.5;
-            ctx.beginPath();
-            ctx.rect(bx, by, bw, bh);
-            ctx.fill();
-          }
-          ctx.fillStyle = pop.hex;
-          ctx.fillText(pop.text, 0, 0.5);
-          ctx.restore();
-        }
-      }
-
-      function tick(ts) {
-        rafId = 0;
-        if (!canAnimate() || !hasActiveWork()) {
-          stopLoop();
-          return;
-        }
-        var nowT = typeof ts === "number" && ts > 0 ? ts : perfNow();
-        var dt = lastTs > 0 ? clamp((nowT - lastTs) / 1000, 0.001, 0.08) : (1 / 60);
-        lastTs = nowT;
-        if (geomDirty) measureGeometry();
-        stepSim(dt);
-
-        // Throttle canvas raster to 15fps when only thinking/sway is active.
-        var drawKey = isHighFpsNeeded()
-          ? String(nowT)
-          : (state.runnerMode + ":" + state.catId + ":" + state.lastStepFrame + ":" + state.motes.length + ":" + state.W + "x" + state.H + ":" + Math.round(state.anchorX) + "," + Math.round(state.anchorY));
-        if (drawKey !== lastDrawKey) {
-          lastDrawKey = drawKey;
-          render();
-        }
-
-        if (canAnimate() && hasActiveWork()) {
-          if (isHighFpsNeeded()) {
-            rafId = rafFn(tick);
-          } else {
-            // Sleep between low-rate frames; DOM syncs must keep this deadline.
-            frameTimer = setTimeout(function () {
-              frameTimer = 0;
-              if (canAnimate() && hasActiveWork()) rafId = rafFn(tick);
-              else stopLoop();
-            }, Math.max(0, 1000 / 15 - (perfNow() - nowT)));
-          }
-        } else {
-          stopLoop();
-        }
       }
 
       function syncActivityDOM() {
@@ -1389,9 +643,9 @@
         if (!liveReg || !liveReg.querySelector) return;
         var act = liveReg.querySelector(".clive .activity");
         if (!act) return;
-        var cat = state.runnerMode === "thinking" ? "thinking" : (state.catId || "file");
+        var cat = runnerMode === "thinking" ? "thinking" : (catId || "file");
         act.setAttribute("data-motion-cat", cat);
-        var active = canAnimate() && state.runnerMode !== "idle";
+        var active = canAnimate() && runnerMode !== "idle";
         var muteBtn = act.querySelector("[data-motion-mute]");
         if (active) {
           act.setAttribute("data-motion-active", "1");
@@ -1428,6 +682,7 @@
         var activityAt = snap.activityAt || 0;
         var hasActivity = !!snap.hasActivity;
 
+        refreshDocState();
         var now = nowFn();
         var settling = isReturnSettling(now);
         var age = activityAt > 0 ? Math.max(0, now - activityAt) : 0;
@@ -1447,6 +702,7 @@
           clearStaleTimer();
           stopAllMotion();
         }
+        postGates();
 
         // A finished turn must not leave later (possibly turnless) turns suppressed.
         if (phase === "idle" && lastPhase !== "idle") turnToolRows = 0;
@@ -1473,39 +729,32 @@
           if (turn) lastTurn = turn;
         }
 
-        var prevMode = state.runnerMode;
+        var prevMode = runnerMode;
         if (hasActivity && phase === "thinking") {
-          if (state.runnerMode !== "thinking") {
-            state.runnerMode = "thinking";
-            state.catId = "thinking";
-            state.runnerT = 0;
-            state.lastStepFrame = -1;
-            state.swayTrail.length = 0;
-            state.swayWeave.length = 0;
-            state.popIn = null;
+          if (runnerMode !== "thinking") {
+            runnerMode = "thinking";
+            catId = "thinking";
+            postRunner(true, null);
           }
           if (!stale && (changed || !staleTimer)) armStaleTimer(remainingStaleMs);
         } else if (hasActivity && phase === "tool") {
           var nextCat = classifyTool(tool);
-          var newTool = state.runnerMode !== "sway" || tool !== lastTool || completedCount > 0;
-          state.catId = nextCat;
+          var newTool = runnerMode !== "sway" || tool !== lastTool || completedCount > 0;
+          var popIn = null;
+          catId = nextCat;
           if (newTool) {
-            state.runnerMode = "sway";
-            state.runnerT = 0;
-            state.lastStepFrame = -1;
-            state.swayTrail.length = 0;
-            state.swayWeave.length = 0;
+            runnerMode = "sway";
             if (canAnimate() && !settling) {
+              // The pop-in drops leave from the freshly measured spinner.
               measureGeometry();
-              spawnPopIn(getPalette()[nextCat] || getPalette().file, prevMode === "thinking");
+              popIn = { cloudCondense: prevMode === "thinking" };
             }
           }
+          postRunner(newTool, popIn);
           if (!stale && (changed || !staleTimer)) armStaleTimer(remainingStaleMs);
         } else {
-          state.runnerMode = "idle";
-          state.swayTrail.length = 0;
-          state.swayWeave.length = 0;
-          state.popIn = null;
+          runnerMode = "idle";
+          postRunner(false, null);
           clearStaleTimer();
         }
 
@@ -1513,7 +762,7 @@
         lastTool = tool;
         lastActivityAt = activityAt;
         syncActivityDOM();
-        ensureLoop();
+        wake(false);
       }
 
       function syncFromDOM() {
@@ -1549,12 +798,13 @@
           if (stale) {
             clearStaleTimer();
             stopAllMotion();
-          } else if (state.runnerMode !== "idle") {
+          } else if (runnerMode !== "idle") {
             armStaleTimer(lastActivityAt > 0 ? Math.max(0, staleMs - age) : staleMs);
           }
         }
+        postGates();
         syncActivityDOM();
-        ensureLoop();
+        wake(false);
       }
 
       function setHidden(isHidden) {
@@ -1564,11 +814,12 @@
         if (hidden) {
           returnQuietUntil = 0;
           stopAllMotion();
+          postGates();
         } else {
-          clearTransientParticles();
+          stopAllMotion();
           seeded = false;
           returnQuietUntil = returnSettleMs > 0 ? nowFn() + returnSettleMs : 0;
-          ensureLoop();
+          wake(false);
         }
       }
 
@@ -1577,14 +828,16 @@
         if (next === reducedMotion) return;
         reducedMotion = next;
         if (reducedMotion) stopAllMotion();
+        postGates();
         syncActivityDOM();
-        ensureLoop();
+        wake(false);
       }
 
       function relayout() {
-        geomDirty = true;
+        refreshDocState();
+        markGeomDirty();
         syncActivityDOM();
-        ensureLoop();
+        wake(false);
       }
 
       // Single short clicks must NEVER turn off Extra Motion (accidental clicks
@@ -1615,12 +868,75 @@
         setReducedMotion(!!(e && e.matches));
       }
 
+      // Theme, tab layout and data-cv-off arrive as attribute events (the
+      // shared document mutation hub when present), never per-frame reads.
+      function handleDocAttributes() {
+        var was = convoShown;
+        refreshDocState();
+        postGates();
+        if (was !== convoShown) syncActivityDOM();
+        wake(false);
+      }
+      var stopDocWatch = null;
+      if (rt) {
+        var watchOpts = { attributes: true, subtree: true, attributeFilter: ["data-theme", "data-tab", "data-cv-off"] };
+        var hub = win && win.__wsDocMutationHub;
+        if (hub && hub.version === 1 && typeof hub.subscribe === "function") {
+          stopDocWatch = hub.subscribe({ root: rt, options: watchOpts, callback: handleDocAttributes });
+        } else if (typeof MutationObserver === "function") {
+          var docMO = new MutationObserver(handleDocAttributes);
+          docMO.observe(rt, watchOpts);
+          stopDocWatch = function () { docMO.disconnect(); };
+        }
+      }
+
       if (d && d.addEventListener) {
         d.addEventListener("ws-extra-motion", handleExtraMotionEvent);
         d.addEventListener("visibilitychange", handleVisibilityEvent);
         d.addEventListener("ws-page-visibility", handleVisibilityEvent);
       }
       if (mql && mql.addEventListener) mql.addEventListener("change", handleReducedMotionChange);
+
+      // The engine port. createPort hands the canvas to the document's
+      // persistent worker (one per document, receiving each remounted canvas)
+      // when it can, else runs the DOM-free core on this thread's frames; the
+      // port then is the only code that resolves the canvas 2D context. The
+      // worker needs the read phase for dirty geometry, and injected frame
+      // functions (tests) keep the engine local. A worker failure swaps the
+      // stranded canvas for a fresh element (onCanvasReplaced) and continues
+      // locally.
+      var makePort = Core ? (typeof Core.createPort === "function" ? Core.createPort : Core.createLocalPort) : null;
+      var port = makePort ? makePort(canvas, {
+        frames: opts,
+        win: win,
+        workerHost: hasReadPhase() && typeof opts.requestAnimationFrame !== "function" ? win : null,
+        onCanvasReplaced: function (fresh) { canvas = fresh; },
+        now: perfNow,
+        setTimeout: function (cb, ms) { return setTimeout(cb, ms); },
+        clearTimeout: function (id) { clearTimeout(id); },
+        rng: rng,
+        beforeFrame: function () { if (geomDirty && !geomQueued) measureGeometry(); }
+      }, onPortMessage) : null;
+
+      // The engine loop's activity lease: raf counts mirror the port's loop
+      // messages, so a hidden surface visibly holds zero frame sources.
+      var lease = null;
+      if (port && win && win.wsActivityLease && typeof win.wsActivityLease.register === "function") {
+        lease = win.wsActivityLease.register({
+          owner: LEASE_OWNER,
+          surface: "canvas-loop",
+          releaseCondition: "document hidden or paused, Extra Motion off, reduced motion, stale live activity, conversation pane hidden, nothing animating, or engine destroyed",
+          active: true,
+          deferSync: true,
+          onSuspend: function () { leaseSuspended = true; postGates(); },
+          onActive: function () { leaseSuspended = false; postGates(); wake(false); }
+        });
+      }
+      if (port) {
+        port.post({ type: "canvas", canvas: null, width: 0, height: 0, dpr: 1 });
+        postGates(true);
+      }
+      if (lease && typeof lease.sync === "function") lease.sync();
 
       function seedHistory() { syncEntries([convoEl], false); scanSpawns([convoEl], false, null); }
       if (d && d.addEventListener) d.addEventListener("ws-history-page", seedHistory);
@@ -1635,6 +951,10 @@
         }
         if (holdCtrl) holdCtrl.destroy();
         if (mql && mql.removeEventListener) mql.removeEventListener("change", handleReducedMotionChange);
+        if (stopDocWatch) { stopDocWatch(); stopDocWatch = null; }
+        if (port) { port.dispose(); port = null; }
+        applyLoop(false);
+        if (lease) { lease.dispose("conv-motion destroyed"); lease = null; }
         if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
         else if (canvas && canvas.parentNode && !opts.canvas) canvas.parentNode.removeChild(canvas);
       }
@@ -1649,8 +969,9 @@
         // Drops in-flight spawn butterflies and their WAAPI pulses (reset).
         cancelSpawnFx: function () {
           cancelSpawnAnims();
-          state.spawnFx.length = 0;
-          ensureLoop();
+          spawns.clear();
+          if (port) port.post({ type: "cancelSpawnFx" });
+          wake(false);
         },
         syncEntries: syncEntries,
         observe: observe,
@@ -1661,30 +982,30 @@
         relayout: relayout,
         measureGeometry: measureGeometry,
         pulseAnchor: pulseAnchor,
+        // Synchronous single engine step (tests and previews).
         stepFrame: function (dt) {
-          if (!canAnimate() || !hasActiveWork()) { stopLoop(); return; }
-          if (geomDirty) measureGeometry();
-          stepSim(dt);
-          render();
-          if (!hasActiveWork()) stopLoop();
+          if (port) port.post({ type: "frame", dt: dt });
         },
         getState: function () {
+          var s = port ? port.inspect() : null;
           return {
             enabled: enabled,
             hidden: hidden,
             reducedMotion: reducedMotion,
             stale: stale,
-            rafActive: rafId !== 0,
-            rafId: rafId,
-            runnerMode: state.runnerMode,
-            catId: state.catId,
-            arrivals: state.arrivals.map(function (a) { return a.kind; }),
-            impacts: state.impacts.length,
-            popups: state.popups.slice(),
-            spawnFx: state.spawnFx.map(function (fx) { return fx.swoops.map(function (s) { return s.v.motion; }); }),
+            engine: port ? (port.mode || "local") : "static",
+            rafActive: s ? s.rafActive : false,
+            rafId: s ? s.rafId : 0,
+            loopRate: s ? s.loopRate : "idle",
+            runnerMode: s ? s.runnerMode : runnerMode,
+            catId: s ? s.catId : catId,
+            arrivals: s ? s.arrivals : [],
+            impacts: s ? s.impacts : 0,
+            popups: s ? s.popups : [],
+            spawnFx: s ? s.spawnFx : [],
             spawnAnims: spawnAnims.size,
-            anchorX: state.anchorX,
-            anchorY: state.anchorY,
+            anchorX: anchor.x,
+            anchorY: anchor.y,
             canvasHidden: canvas ? !!canvas.hidden : true
           };
         },
@@ -1698,201 +1019,6 @@
     // data-sumi="spawn"; their ArgsPreview (pre.au-call-input) is raw input
     // JSON, possibly cut, or a one-line tool summary.
 
-    // --- Butterfly spawn swoop (pure geometry/timing; exported for tests) ---
-    // Each spawned agent flies from the row's robot badge into #sbadge along
-    // one of four trajectories (SPAWN_MOTIONS), drawn from a shuffled bag.
-    var BUTTERFLY_DUR = 1.5;
-    var BUTTERFLY_MAX = 4;
-    var BUTTERFLY_LAND = .4;
-    // Butterfly silhouette in unit body space (head toward -y, right wings
-    // toward +x, mirrored for the left): one closed cubic-bezier outline per
-    // wing, [x0, y0, (c1x, c1y, c2x, c2y, x, y) x2]. Forewings are the large
-    // pointed upper pair, hindwings the smaller rounded lower pair; their
-    // roots meet at the body, so the notch between them reads at any flap.
-    var BFLY_FORE = [.06, -.12, .26, -.92, .98, -1.1, 1.02, -.62, 1.05, -.3, .62, -.02, .07, .04];
-    var BFLY_HIND = [.07, .1, .55, .02, .86, .36, .66, .74, .5, .98, .2, .86, .05, .42];
-    // Farthest unit-space reach of any control point (wingtips, antennae).
-    var BFLY_EXTENT = 1.5;
-    // Half-wingspan in px at full size.
-    var BFLY_SIZE = 7.5;
-    // Wing-beat phase in cycles at tau seconds into a flight: the flight's
-    // own flap rate with a slow phase wobble, so the cadence never ticks
-    // like a metronome and no two butterflies beat in sync.
-    function butterflyBeat(tau, wing) {
-      var w = wing || {}, ph = w.phase || 0;
-      return tau * (w.flap || 6.2) + ph / (Math.PI * 2) + (w.jitter || 0) * Math.sin(Math.PI * 2 * (w.jitterHz || 1.3) * tau + ph);
-    }
-    // Apparent wing width (0.18..1) at a beat phase in cycles: a quick
-    // accelerating downstroke folds the wings in the first 34% of a cycle,
-    // then a slower eased upstroke spreads them again (not a sine).
-    function butterflyWingFlap(beat) {
-      var p = beat - Math.floor(beat), k;
-      if (p < .34) {
-        k = Math.pow(p / .34, 1.6);
-      } else {
-        var r = (p - .34) / .66;
-        k = 1 - r * r * (3 - 2 * r);
-      }
-      return 1 - .82 * k;
-    }
-    // Monotone cubic Hermite knots [u, progress, slope]: quick lift-off
-    // (0..0.30), buoyant hover around the loop crest (0.30..0.62), and an
-    // accelerating dive (0.62..1). Every segment meets the Fritsch-Carlson
-    // bound, so progress never runs backwards.
-    var BUTTERFLY_KNOTS = [[0, 0, 2], [.3, .42, .9], [.62, .66, .45], [1, 1, 1.7]];
-    function butterflyTime(u, knots) {
-      var K = knots || BUTTERFLY_KNOTS;
-      u = u <= 0 ? 0 : u >= 1 ? 1 : u;
-      for (var i = 0; i < K.length - 1; i++) {
-        var a = K[i], b = K[i + 1];
-        if (u > b[0]) continue;
-        var h = b[0] - a[0], t = (u - a[0]) / h, t2 = t * t, t3 = t2 * t;
-        return (2 * t3 - 3 * t2 + 1) * a[1] + (t3 - 2 * t2 + t) * h * a[2] + (-2 * t3 + 3 * t2) * b[1] + (t3 - t2) * h * b[2];
-      }
-      return 1;
-    }
-    // Butterfly trajectories, in bag order: M1 Flutter Rise, M2 Silk Glide,
-    // M3 Spiral Lift, M4 Breeze Hop.
-    var SPAWN_MOTIONS = Object.freeze(["m1", "m2", "m3", "m4"]);
-    // A Fisher-Yates permutation of SPAWN_MOTIONS (rng defaults to
-    // Math.random). Motions in avoid sink behind every other motion, so
-    // the bag never opens with one of them: avoid=[last] never repeats the
-    // previous flight, and a flock's own motions stay out of the slots its
-    // remaining butterflies draw next.
-    function shuffleMotionBag(rng, avoid) {
-      var r = typeof rng === "function" ? rng : Math.random;
-      var bag = SPAWN_MOTIONS.slice(), skip = Array.isArray(avoid) ? avoid : [];
-      for (var i = bag.length - 1; i > 0; i--) {
-        var j = Math.floor(r() * (i + 1));
-        if (j > i) j = i;
-        var t = bag[i]; bag[i] = bag[j]; bag[j] = t;
-      }
-      for (var k = 0; k < bag.length; k++) {
-        if (skip.indexOf(bag[k]) < 0) continue;
-        var m = k + 1;
-        while (m < bag.length && skip.indexOf(bag[m]) >= 0) m++;
-        if (m >= bag.length) break;
-        var s = bag[k]; bag[k] = bag[m]; bag[m] = s;
-      }
-      return bag;
-    }
-    // Catmull-Rom control points of a trajectory in a chord frame: s runs
-    // along start->target, h along the upward chord normal; fan offsets
-    // later butterflies of a multi-spawn so a flock never shares a line.
-    function motionCtrl(m, sx, sy, ex, ey, v) {
-      var dx = ex - sx, dy = ey - sy, L = Math.hypot(dx, dy);
-      if (SPAWN_MOTIONS.indexOf(m) < 0 || !(L > 1)) return null;
-      var ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
-      if (ny > 0 || (ny === 0 && nx < 0)) { nx = -nx; ny = -ny; }
-      var fan = v.fan || 0;
-      var P = function (s, h) { return [sx + ux * s * L + nx * h, sy + uy * s * L + ny * h]; };
-      var Q = function (along, h) { return [sx + ux * along + nx * h, sy + uy * along + ny * h]; };
-      var a;
-      if (m === "m1") {
-        // Flutter Rise: lifts off the icon, crests, crosses the chord and
-        // eases back up into the target (an S), plus a lateral weave.
-        a = clamp(L * .16, 22, 80);
-        return [P(0, 0), P(.05, a * .55 + fan * .4), P(.27, a + fan), P(.5, a * .2 + fan * .5), P(.74, -a * .32 + fan * .3), P(.92, -a * .1), P(1, 0)];
-      }
-      if (m === "m2") {
-        // Silk Glide: one clean sweeping arc with a soft landing flare.
-        a = clamp(L * .2, 26, 110);
-        return [P(0, 0), P(.28, a * .8 + fan), P(.6, a * .8 + fan * .6), P(.88, a * .26 + fan * .2), P(1, 0)];
-      }
-      if (m === "m3") {
-        // Spiral Lift: a small takeoff loop over the icon, then a crisp
-        // upward arc darting to the target.
-        var r = clamp(L * .05, 9, 16);
-        a = clamp(L * .22, 30, 110);
-        return [Q(0, 0), Q(r * 1.2, r * .9), Q(r * .4, r * 2.4), Q(-r * .9, r * 1.6), Q(-r * .3, r * .5), Q(r * 1.5, r * 1.2 + fan * .3), P(.45, a + fan), P(.8, a * .55 + fan * .5), P(1, 0)];
-      }
-      // m4 Breeze Hop: a quick low hop that never lingers over text.
-      a = clamp(L * .07, 8, 26);
-      return [P(0, 0), P(.3, a * .9 + fan * .5), P(.66, a + fan * .4), P(1, 0)];
-    }
-    // g: { x, y, tx, ty, bw, bh } start/end in canvas px; v: { motion, fan }
-    // from butterflyFlight. Returns an arc-length table of points kept
-    // inside the canvas; a degenerate chord flies straight.
-    function butterflyPath(g, v) {
-      v = v || {};
-      var W = Math.max(40, g.bw || 0), H = Math.max(40, g.bh || 0), pad = 10;
-      var sx = clamp(g.x, pad, W - pad), sy = clamp(g.y, pad, H - pad);
-      var ex = clamp(g.tx, pad, W - pad), ey = clamp(g.ty, pad, H - pad);
-      var ctrl = motionCtrl(v.motion, sx, sy, ex, ey, v) || [[sx, sy], [ex, ey]];
-      var xs = [], ys = [], cum = [0], per = 12;
-      for (var i = 0; i < ctrl.length - 1; i++) {
-        var p0 = ctrl[Math.max(0, i - 1)], p1 = ctrl[i], p2 = ctrl[i + 1], p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
-        for (var k = 0; k < per; k++) {
-          var t = k / per, t2 = t * t, t3 = t2 * t;
-          var bx = .5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
-          var by = .5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
-          xs.push(clamp(bx, pad, W - pad));
-          ys.push(clamp(by, pad, H - pad));
-        }
-      }
-      xs.push(ex); ys.push(ey);
-      for (var j = 1; j < xs.length; j++) cum.push(cum[j - 1] + Math.hypot(xs[j] - xs[j - 1], ys[j] - ys[j - 1]));
-      return { xs: xs, ys: ys, cum: cum, len: cum[cum.length - 1] || 0 };
-    }
-    // One randomized flight along trajectory motion (an unknown motion
-    // flies M1): duration, pacing (monotone Hermite knots), flock fan,
-    // flutter harmonics and wing rhythm. rng defaults to Math.random;
-    // i > 0 fans later butterflies of a flock.
-    function butterflyFlight(rng, i, motion) {
-      var r = typeof rng === "function" ? rng : Math.random;
-      var lerp = function (lo, hi) { return lo + (hi - lo) * r(); };
-      return motionFlight(SPAWN_MOTIONS.indexOf(motion) >= 0 ? motion : "m1", i, lerp);
-    }
-    // Per-trajectory flight specs (see motionCtrl). Every knot table stays
-    // inside the Fritsch-Carlson bound, so progress is monotone.
-    function motionFlight(m, i, lerp) {
-      var side = i ? (i % 2 ? 1 : -1) * Math.ceil(i / 2) : 0;
-      var spec = m === "m1"
-        ? { dur: [1.15, 1.3], knots: [[0, 0, 1.2], [.5, .52, 1.05], [1, 1, .8]], a1: [3.5, 6], f1: [2.2, 3.2], a2: [1, 2], f2: [4, 5.5], flap: [5.5, 6.5] }
-        : m === "m2"
-        ? { dur: [1, 1.15], knots: [[0, 0, 2.2], [.55, .8, .7], [1, 1, .25]], a1: [.5, 1.1], f1: [1.2, 1.8], a2: [.2, .5], f2: [2.5, 3.5], flap: [4.6, 5.4] }
-        : m === "m3"
-        ? { dur: [1.2, 1.35], knots: [[0, 0, 1.6], [.38, .4, .75], [1, 1, 1.4]], a1: [1, 2], f1: [1.6, 2.4], a2: [.4, 1], f2: [3.2, 4.2], flap: [6.5, 7.5] }
-        : { dur: [.48, .55], knots: [[0, 0, 1.5], [1, 1, .6]], a1: [.4, .8], f1: [1, 1.4], a2: [.1, .3], f2: [2, 2.6], flap: null };
-      var dur = lerp(spec.dur[0], spec.dur[1]);
-      return {
-        dur: dur,
-        knots: spec.knots,
-        v: { motion: m, fan: side * lerp(12, 18) },
-        flutter: { a1: lerp(spec.a1[0], spec.a1[1]), f1: lerp(spec.f1[0], spec.f1[1]), p1: lerp(0, 6.283), a2: lerp(spec.a2[0], spec.a2[1]), f2: lerp(spec.f2[0], spec.f2[1]), p2: lerp(0, 6.283) },
-        // Breeze Hop beats exactly twice per flight with no wobble.
-        wing: { hz: lerp(8.5, 11.5), phase: lerp(0, 6.283), breathe: lerp(.4, .9), flap: spec.flap ? lerp(spec.flap[0], spec.flap[1]) : 2 / dur, jitter: spec.flap ? lerp(.04, .1) : 0, jitterHz: lerp(.9, 1.8) }
-      };
-    }
-    // Gap before the next butterfly of a multi-spawn: a tight 75-90ms
-    // stagger.
-    function butterflyGap(rng) {
-      var r = typeof rng === "function" ? rng : Math.random;
-      return .075 + .015 * r();
-    }
-    // butterflyPoint plus an air-drift offset along the normal: two
-    // incommensurate sines enveloped by sin(pi*s)^1.4, so launch and
-    // landing stay exact.
-    function flutterPoint(path, s, fl) {
-      var p = butterflyPoint(path, s);
-      if (!fl) return p;
-      var env = Math.pow(Math.sin(Math.PI * clamp(s, 0, 1)), 1.4);
-      var off = env * (fl.a1 * Math.sin(Math.PI * 2 * fl.f1 * s + fl.p1) + fl.a2 * Math.sin(Math.PI * 2 * fl.f2 * s + fl.p2));
-      p.x += -p.ay * off;
-      p.y += p.ax * off;
-      return p;
-    }
-    // Point and unit tangent at arc-length fraction s of a butterflyPath.
-    function butterflyPoint(path, s) {
-      var n = path.xs.length, target = clamp(s, 0, 1) * path.len, lo = 0, hi = n - 1;
-      while (hi - lo > 1) {
-        var mid = (lo + hi) >> 1;
-        if (path.cum[mid] < target) lo = mid; else hi = mid;
-      }
-      var seg = path.cum[hi] - path.cum[lo], f = seg > 0 ? (target - path.cum[lo]) / seg : 0;
-      var dx = path.xs[hi] - path.xs[lo], dy = path.ys[hi] - path.ys[lo], dl = Math.hypot(dx, dy) || 1;
-      return { x: path.xs[lo] + dx * f, y: path.ys[lo] + dy * f, ax: dx / dl, ay: dy / dl };
-    }
     function parseSpawnArgs(tool, text) {
       var src = String(text || "").trim();
       var info = { tool: String(tool || "").trim(), playbook: "", label: "", tier: "", count: 1, batch: false };
@@ -2236,11 +1362,10 @@
     }
     function getInstance() { return singleton; }
 
-    return {
+    // Public names: the adapter API plus the engine's pure helpers,
+    // re-exported from the WsConvMotionCore bridge when it is loaded.
+    var api = {
       classifyTool: classifyTool,
-      MOTION_REGISTRY: MOTION_REGISTRY,
-      PALETTES: PALETTES,
-      evalHermite2D: evalHermite2D,
       createEngine: createEngine,
       mount: mount,
       unmount: unmount,
@@ -2249,21 +1374,14 @@
       isDoToolName: isDoToolName,
       scanSpawns: scanSpawns,
       syncSpawns: syncSpawns,
-      resetSpawns: resetSpawns,
-      SPAWN_MOTIONS: SPAWN_MOTIONS,
-      shuffleMotionBag: shuffleMotionBag,
-      BUTTERFLY_DUR: BUTTERFLY_DUR,
-      butterflyTime: butterflyTime,
-      butterflyFlight: butterflyFlight,
-      butterflyGap: butterflyGap,
-      flutterPoint: flutterPoint,
-      butterflyPath: butterflyPath,
-      butterflyPoint: butterflyPoint,
-      butterflyBeat: butterflyBeat,
-      butterflyWingFlap: butterflyWingFlap,
-      BFLY_FORE: BFLY_FORE,
-      BFLY_HIND: BFLY_HIND
+      resetSpawns: resetSpawns
     };
+    if (Core) [
+      "MOTION_REGISTRY", "PALETTES", "evalHermite2D", "SPAWN_MOTIONS", "shuffleMotionBag", "BUTTERFLY_DUR",
+      "butterflyTime", "butterflyFlight", "butterflyGap", "flutterPoint", "butterflyPath", "butterflyPoint",
+      "butterflyBeat", "butterflyWingFlap", "BFLY_FORE", "BFLY_HIND"
+    ].forEach(function (k) { api[k] = Core[k]; });
+    return api;
   })();
 
   if (typeof window !== "undefined") window.WsConvMotion = WsConvMotion;

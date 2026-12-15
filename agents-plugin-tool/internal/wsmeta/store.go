@@ -260,6 +260,9 @@ func (s *Store) migrate(ctx context.Context) error {
 // decision names; *_json and body columns hold raw JSON with every member the
 // legacy document carried, known or not.
 var schema = []string{
+	generatedPathGrantsSchema,
+	generatedPathGrantsSessionIndex,
+	generatedPathGrantsExpiryIndex,
 	insightsReportSchema,
 	// Type 4 aggregate history and Type 2 recovery cursors are additive:
 	// schema-1 readers enumerate only their own tables and leave these intact.
@@ -806,6 +809,16 @@ var schema = []string{
   complete INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 )`,
+	// Durable Move redirect tombstones (source -> target reply-id).
+	// T0 additive table: SchemaVersion stays 1 so older schema-1 binaries ignore
+	// and preserve it. Never add to keyedTables and never clear in DeleteSession:
+	// tombstones survive session expiry/purge and legacy reimport.
+	`CREATE TABLE IF NOT EXISTS session_redirects (
+		source_reply_id TEXT PRIMARY KEY,
+		target_reply_id TEXT NOT NULL,
+		retired_at INTEGER NOT NULL,
+		reason TEXT NOT NULL DEFAULT 'move'
+	)`,
 	// 261212 Phase 2 indexed retention expiry candidates and delete marks; additive schema-1 (T0).
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry_key ON session_archive_catalog(expiry_basis_at, reply_id, location) WHERE expiry_class != ''`,
 	`CREATE TABLE IF NOT EXISTS session_archive_expiry (

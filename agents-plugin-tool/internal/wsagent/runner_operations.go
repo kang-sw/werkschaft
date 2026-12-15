@@ -565,6 +565,7 @@ func (r *Runner) admitsSafeStop(rootID string, root *conv) bool {
 // SessionMeta returns in-memory dashboard metadata for replyID without
 // touching disk (wsdashboard.AgentSessionMetaHost).
 func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool) {
+	redirectTo, hasRedirect := r.MailRedirect(replyID)
 	r.mu.Lock()
 	c, open := r.convs[replyID]
 	rec, closed := r.closedRecordLocked(replyID)
@@ -589,7 +590,18 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		authRefreshQueued = hasProcess && c.authRefreshQueued && r.credSlotEligible(rec.Backend)
 		c.mu.Unlock()
 	} else if !closed {
+		if hasRedirect {
+			return wsdashboard.AgentSessionMeta{
+				Closed:                true,
+				RetiredNonRecoverable: true,
+				RedirectTo:            redirectTo,
+			}, true
+		}
 		return wsdashboard.AgentSessionMeta{}, false
+	}
+	retired := hasRedirect || rec.RetiredNonRecoverable
+	if redirectTo == "" {
+		redirectTo = rec.RedirectTo
 	}
 	isCompanion := rec.CompanionRole != ""
 	wbCapable := rec.Lead && !isCompanion
@@ -607,25 +619,27 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		}
 	}
 	return wsdashboard.AgentSessionMeta{
-		Hosted:              rec.Lead,
-		IsChild:             r.isChildRecord(rec),
-		IsCompanion:         isCompanion,
-		Closed:              closed,
-		Active:              active,
-		Compacting:          compacting,
-		HasProcess:          hasProcess,
-		SafeStop:            selfSafe,
-		WhiteboardOnly:      wbCapable && rec.WhiteboardOnly,
-		WhiteboardOnlyRev:   wbOnlyRev,
-		Backend:             rec.Backend,
-		Model:               rec.Model,
-		Effort:              rec.Effort,
-		LastActiveAt:        rec.LastActiveAt,
-		TierBundle:          rec.TierBundle,
-		TierBundleTier:      rec.bundleTier(),
-		HarnessInstructions: hiStatus,
-		CredentialStale:     credentialStale,
-		AuthRefreshQueued:   authRefreshQueued,
+		Hosted:                rec.Lead,
+		IsChild:               r.isChildRecord(rec),
+		IsCompanion:           isCompanion,
+		Closed:                closed,
+		Active:                active,
+		Compacting:            compacting,
+		HasProcess:            hasProcess,
+		SafeStop:              selfSafe,
+		WhiteboardOnly:        wbCapable && rec.WhiteboardOnly,
+		WhiteboardOnlyRev:     wbOnlyRev,
+		Backend:               rec.Backend,
+		Model:                 rec.Model,
+		Effort:                rec.Effort,
+		LastActiveAt:          rec.LastActiveAt,
+		TierBundle:            rec.TierBundle,
+		TierBundleTier:        rec.bundleTier(),
+		HarnessInstructions:   hiStatus,
+		CredentialStale:       credentialStale,
+		AuthRefreshQueued:     authRefreshQueued,
+		RetiredNonRecoverable: retired,
+		RedirectTo:            redirectTo,
 	}, true
 }
 
@@ -1105,6 +1119,9 @@ func (r *Runner) ConvHistoryAccess(id string) bool {
 // ReviveLead unhides an archived lead or reopens a closed lead. Live leads are
 // a no-op; child/worker sessions and unknown/pruned IDs return a clear error.
 func (r *Runner) ReviveLead(id string) error {
+	if err := r.retiredByMoveError(id, nil); err != nil {
+		return err
+	}
 	if _, err := r.promoteUnknown(id); err != nil {
 		return err
 	}
@@ -1121,6 +1138,9 @@ func (r *Runner) ReviveLead(id string) error {
 	switch {
 	case open:
 		rRec := c.record()
+		if err := r.retiredByMoveError(id, &rRec); err != nil {
+			return err
+		}
 		if !rRec.Lead {
 			return badRequest("revive applies to lead sessions only")
 		}
@@ -1130,12 +1150,18 @@ func (r *Runner) ReviveLead(id string) error {
 		}
 		return nil
 	case closed:
+		if err := r.retiredByMoveError(id, &rec); err != nil {
+			return err
+		}
 		if !rec.Lead {
 			return badRequest("revive applies to lead sessions only")
 		}
 		_, err := r.Reopen(id)
 		return err
 	default:
+		if err := r.retiredByMoveError(id, nil); err != nil {
+			return err
+		}
 		return errUnknown
 	}
 }

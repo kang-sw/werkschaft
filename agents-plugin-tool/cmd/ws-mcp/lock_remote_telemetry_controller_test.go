@@ -61,6 +61,7 @@ func remoteTelemetryProtocolFixture(c *wslockremote.Conn, start wslockremote.Con
 
 func telemetryDaemonEndpoint(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
+	setLockTestHomes(t)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	u, err := url.Parse(server.URL)

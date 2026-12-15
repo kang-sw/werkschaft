@@ -168,6 +168,13 @@ type Process interface {
 	Close() error
 }
 
+// PayloadPIDNotifier reports the local payload of an in-process controller.
+// The channel receives at most one positive PID and closes before Wait returns,
+// including when no payload was admitted. PID still identifies the controller.
+type PayloadPIDNotifier interface {
+	PayloadPIDs() <-chan int
+}
+
 // ProcessResizer is optional; pipe-only Process implementations need not resize.
 type ProcessResizer interface{ Resize(rows, cols int) error }
 
@@ -262,6 +269,7 @@ type Status struct {
 	Session         json.RawMessage `json:"session,omitempty"`
 	State           string          `json:"state"`
 	PID             int             `json:"pid"`
+	PayloadPID      int             `json:"payload_pid,omitempty"`
 	AttachmentEpoch uint64          `json:"attachment_epoch"`
 	InputClosed     bool            `json:"input_closed"`
 	FirstSeq        uint64          `json:"first_seq"`
@@ -292,6 +300,7 @@ type Event struct {
 	Final           bool        `json:"final,omitempty"`
 	LostBefore      uint64      `json:"lost_before,omitempty"`
 	Op              string      `json:"op"`
+	PayloadPID      int         `json:"payload_pid,omitempty"`
 	ChildID         string      `json:"child_id"`
 	AttachmentEpoch uint64      `json:"attachment_epoch"`
 	Seq             uint64      `json:"seq,omitempty"`

@@ -123,7 +123,7 @@ async function masked(page, selector, name = 'ws-step-rot', pseudo) {
 const ringActive = '.ws-ring-head, .ws-ring-tail';
 const freezeProbes = [
   ['#motion-panel .ws-ring-head'], ['#motion-panel .ws-ring-tail'],
-  ['#motion-panel .pulse'], ['#motion-panel .dskel i'], ['#motion-panel .cvox[data-state="recording"]', '::after'], ['#motion-panel [data-voice-span="listening"]', '::after'],
+  ['#motion-panel .pulse'], ['#motion-panel .dskel i', '::after'], ['#motion-panel .cvox[data-state="recording"]', '::after'], ['#motion-panel [data-voice-span="listening"]', '::after'],
   ['#motion-panel .spin'], ['#motion-panel .tk-job-spin'], ['#motion-panel .xspinr'],
   ['#motion-panel .wb-history-spin'], ['#motion-panel .d-ov-status-dot', '::after'],
   ['#motion-panel .ws-spin-blocks > i:nth-child(1)'],
@@ -294,8 +294,8 @@ async function verifyActive(page, theme) {
     ['.cvox[data-state="recording"]', '::after', 'ws-eq8', '1s'],
     ['.cvox[data-state="transcribing"]', '::after', 'ws-step-rot', '1s'],
     ['[data-voice-span="listening"]', '::after', 'ws-eq8', '1s'],
-    ['.gp-scan-prog', null, 'ws-scan-sweep', '0.75s'],
-    ['.dskel i', null, 'ws-shimmer8', '1s'],
+    ['.gp-scan-prog', '::after', 'ws-scan-sweep', '0.75s'],
+    ['.dskel i', '::after', 'ws-shimmer8-slide', '1s'],
     ['.entry-body[data-lazy]', '::before', 'ws-shimmer8', '1s'],
   ]) await animation(page, '#motion-panel ' + sel, name, duration, pseudo);
   for (const [sel, pseudo] of [
@@ -330,7 +330,7 @@ async function verifyActive(page, theme) {
   console.log('MOTION_CONTRAST ' + theme + ' ' + JSON.stringify(contrast));
   // External sampling observes the eight authored frames, including background
   // equalizer levels and shimmer positions, without renderer animation timers.
-  const probes = [['.pulse'], ['.dskel i'], ['.cvox[data-state="recording"]', '::after'], ['[data-voice-span="listening"]', '::after']];
+  const probes = [['.pulse'], ['.dskel i', '::after'], ['.cvox[data-state="recording"]', '::after'], ['[data-voice-span="listening"]', '::after']];
   const counts = probes.map(() => 0);
   let previous;
   const started = performance.now();
