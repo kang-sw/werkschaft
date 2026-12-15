@@ -15,6 +15,44 @@ func readOnlyLine(t *testing.T, line string) (HostedLaunch, error) {
 	return ReadOnlyShellLaunch("w", "exec.shell", t.TempDir(), "", line, os.Environ(), nil)
 }
 
+func TestReadOnlyRGOptionValues(t *testing.T) {
+	for _, line := range []string{
+		`rg -e '-zfoo'`, `rg -e '-\s+zero'`, `rg --regexp '-z'`,
+		`rg --regexp=-z`, `rg -e-z`, `rg -ie-z`, `rg -ie '-z'`,
+		`rg -- -zfoo`, `rg -- --pre=command`,
+		`rg -e '--' -e '-z'`, `rg -e '-z' -- -z`,
+		`rg --replace '-z' -e x`, `rg -r-z -e x`,
+		`rg --glob '-z' -e x`, `rg -g-z -e x`,
+		`rg x | rg -e '-zfoo'`,
+	} {
+		t.Run(line, func(t *testing.T) {
+			segs, err := parseReadOnlyLine(line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, seg := range segs {
+				words := make([]string, len(seg.words))
+				for i, word := range seg.words {
+					words[i] = word.text
+				}
+				if err := checkReadOnlyArgv(words); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+	for _, flag := range []string{"-z", "-iz", "-nzi", "--search-zip", "--pre", "--pre=cat", "--pre-glob", "--pre-glob=*.go", "--hostname-bin", "--hostname-bin=hostname"} {
+		for _, prefix := range [][]string{nil, {"-e", "-foo"}, {"x"}, {"-e", "--"}} {
+			args := append(append([]string{"rg"}, prefix...), flag)
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				if err := checkReadOnlyArgv(args); err == nil {
+					t.Fatal("dangerous flag allowed")
+				}
+			})
+		}
+	}
+}
+
 func TestReadOnlyShellLineAllowed(t *testing.T) {
 	for _, line := range []string{
 		"git status",
