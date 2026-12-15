@@ -444,9 +444,6 @@
     "261214-refactor-legacy-playwright-js-and-browser-subprocess-burndown": {
       "registered_at": "2026-12-14T13:20:33Z"
     },
-    "261214-refactor-mcp-short-test-diet-and-parallelism": {
-      "registered_at": "2026-12-14T14:30:21Z"
-    },
     "261214-research-whiteboard-sidecar-agent": {
       "registered_at": "2026-12-14T01:33:34Z"
     },
