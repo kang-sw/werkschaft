@@ -364,6 +364,7 @@ func isValidChartHeight(v string) bool {
 }
 
 type chartLintSeen struct {
+	forbiddenKey     bool
 	dataURL          bool
 	imageMark        bool
 	remoteBG         bool
@@ -625,12 +626,16 @@ func chartUnescapeUnicode(s string) string {
 }
 
 func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicate bool, seen *chartLintSeen, warn func(string)) {
+	lintChartSpecNodeInline(node, depth, parentKey, inBind, inPredicate, false, seen, warn)
+}
+
+func lintChartSpecNodeInline(node any, depth int, parentKey string, inBind, inPredicate, inValues bool, seen *chartLintSeen, warn func(string)) {
 	if depth > 64 {
 		return
 	}
 	switch v := node.(type) {
 	case string:
-		if !seen.exprSequence && (chartExprKeys[parentKey] || (inBind && parentKey == "legend") || inPredicate) {
+		if !inValues && !seen.exprSequence && (chartExprKeys[parentKey] || (inBind && parentKey == "legend") || inPredicate) {
 			// Vega-Lite compiles custom format types as function calls.
 			switch parentKey {
 			case "formatType", "numberFormatType", "timeFormatType", "normalizedNumberFormatType":
@@ -642,6 +647,18 @@ func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicat
 			}
 		}
 	case map[string]any:
+		for k, child := range v {
+			if !seen.forbiddenKey && (k == "__proto__" || k == "constructor" || k == "prototype") {
+				seen.forbiddenKey = true
+				warn("<v:chart> forbidden key " + k)
+			}
+			if inValues {
+				lintChartSpecNodeInline(child, depth+1, k, false, false, true, seen, warn)
+			}
+		}
+		if inValues {
+			return
+		}
 		if dataVal, ok := v["data"]; ok {
 			checkData := func(d map[string]any) {
 				if _, hasURL := d["url"]; hasURL && !seen.dataURL {
@@ -692,7 +709,7 @@ func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicat
 				warn("<v:chart> " + msg)
 			}
 		}
-		if dsVal, ok := v["datasets"]; ok {
+		if dsVal, ok := v["datasets"]; ok && depth == 0 {
 			if dsMap, ok := dsVal.(map[string]any); ok {
 				for _, entry := range dsMap {
 					if em, ok := entry.(map[string]any); ok {
@@ -734,11 +751,9 @@ func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicat
 			}
 		}
 		for k, child := range v {
-			// Skip inline datum arrays and datasets (whose entry url keys were checked above)
-			// so user data fields named "url", "image", or "background" do not trigger spec warnings.
-			if k == "values" || k == "datasets" {
-				continue
-			}
+			// Only actual inline data skips spec checks; style names remain spec nodes.
+			// Inline children still traverse once for forbidden keys.
+			nextValues := (depth == 0 && k == "datasets") || (parentKey == "data" && k == "values")
 			if k == "tickCount" && !seen.tickCount {
 				if n, finite := chartFiniteFloat(child); !finite || n < 0 || n > chartMaxTickCount {
 					seen.tickCount = true
@@ -752,11 +767,11 @@ func lintChartSpecNode(node any, depth int, parentKey string, inBind, inPredicat
 				}
 			}
 			nextPred := (k == "filter" || k == "test") || (inPredicate && (k == "and" || k == "or" || k == "not"))
-			lintChartSpecNode(child, depth+1, k, inBind || k == "bind", nextPred, seen, warn)
+			lintChartSpecNodeInline(child, depth+1, k, inBind || k == "bind", nextPred, nextValues, seen, warn)
 		}
 	case []any:
 		for _, item := range v {
-			lintChartSpecNode(item, depth+1, parentKey, inBind, inPredicate, seen, warn)
+			lintChartSpecNodeInline(item, depth+1, parentKey, inBind, inPredicate, inValues, seen, warn)
 		}
 	}
 }
