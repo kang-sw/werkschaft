@@ -511,3 +511,82 @@ func TestViewSchemaChartFormatterAndScaleBase(t *testing.T) {
 	t.Run("inline values", func(t *testing.T) { check(t, `{"mark":"bar","data":{"values":[`+row+`]}}`, "") })
 	t.Run("inline datasets", func(t *testing.T) { check(t, `{"mark":"bar","data":{"name":"d"},"datasets":{"d":[`+row+`]}}`, "") })
 }
+
+func TestViewSchemaChartNamedStylesAndInlineRows(t *testing.T) {
+	for _, name := range []string{"datasets", "values"} {
+		t.Run("style "+name, func(t *testing.T) {
+			spec := `{"mark":"point","data":{"values":[{"x":0},{"x":125}]},"encoding":{"x":{"field":"x","type":"quantitative","axis":{"style":"` + name + `"}}},"config":{"style":{"` + name + `":{"tickCount":125}}}}`
+			got := viewSchemaWarnings("<ws:view><v:chart>" + spec + "</v:chart></ws:view>")
+			if len(got) != 1 || got[0] != "warning: ws:view <v:chart> tickCount must be a number from 0 to 100" {
+				t.Fatalf("style warnings = %v", got)
+			}
+		})
+	}
+	const row = `{"tickCount":{"interval":"millisecond","step":1},"scale":{"base":101},"formatType":"sequence","background":"https://example.com/bg","image":"https://example.com/image","mark":"image","nested":{"url":"https://example.com/item","tickCount":125}}`
+	for _, tc := range []struct{ name, spec string }{
+		{"named object", `{"mark":"point","data":{"name":"rows"},"datasets":{"rows":` + row + `}}`},
+		{"named array", `{"mark":"point","data":{"name":"rows"},"datasets":{"rows":[` + row + `]}}`},
+		{"values object", `{"mark":"point","data":{"values":` + row + `}}`},
+		{"values array", `{"mark":"point","data":{"values":[` + row + `]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := viewSchemaWarnings("<ws:view><v:chart>" + tc.spec + "</v:chart></ws:view>"); len(got) != 0 {
+				t.Fatalf("ordinary row warnings = %v", got)
+			}
+		})
+	}
+}
+
+func TestViewSchemaChartDatasetURLScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, spec string
+		wantURL    bool
+	}{
+		{"root object entry", `{"mark":"point","datasets":{"remote":{"url":"https://example.com/data"}}}`, true},
+		{"root entries deduplicated", `{"mark":"point","datasets":{"a":{"url":"/a"},"b":{"url":"/b"}},"data":{"url":"/c"}}`, true},
+		{"array row URL", `{"mark":"point","datasets":{"rows":[{"url":"/datum"}]}}`, false},
+		{"nested object row URL", `{"mark":"point","datasets":{"rows":{"nested":{"url":"/datum"}}}}`, false},
+		{"values row URL", `{"mark":"point","data":{"values":[{"url":"/datum"}]}}`, false},
+		{"style datasets entry URL", `{"mark":"point","config":{"style":{"datasets":{"remote":{"url":"/datum"}}}}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := viewSchemaWarnings("<ws:view><v:chart>" + tc.spec + "</v:chart></ws:view>")
+			if !tc.wantURL {
+				if len(got) != 0 {
+					t.Fatalf("unexpected warnings = %v", got)
+				}
+			} else if len(got) != 1 || got[0] != "warning: ws:view <v:chart> forbids external data.url; use inline data.values" {
+				t.Fatalf("URL warnings = %v", got)
+			}
+		})
+	}
+}
+
+func TestViewSchemaChartRecursiveForbiddenKeys(t *testing.T) {
+	for _, key := range []string{"__proto__", "constructor", "prototype"} {
+		for _, location := range []string{"named object", "named array", "values object", "values array", "spec"} {
+			t.Run(location+"/"+key, func(t *testing.T) {
+				// Raw JSON preserves own __proto__ keys. Repeat the key at several depths
+				// to verify the per-chart advisory budget independently of map order.
+				row := `{"nested":[{"` + key + `":1},{"deep":{"` + key + `":2}}]}`
+				var spec string
+				switch location {
+				case "named object":
+					spec = `{"mark":"point","datasets":{"rows":` + row + `}}`
+				case "named array":
+					spec = `{"mark":"point","datasets":{"rows":[` + row + `,` + row + `]}}`
+				case "values object":
+					spec = `{"mark":"point","data":{"values":` + row + `}}`
+				case "values array":
+					spec = `{"mark":"point","data":{"values":[` + row + `,` + row + `]}}`
+				case "spec":
+					spec = `{"mark":"point","config":` + row + `}`
+				}
+				got := viewSchemaWarnings("<ws:view><v:chart>" + spec + "</v:chart></ws:view>")
+				if len(got) != 1 || got[0] != "warning: ws:view <v:chart> forbidden key "+key {
+					t.Fatalf("forbidden-key warnings = %v", got)
+				}
+			})
+		}
+	}
+}
