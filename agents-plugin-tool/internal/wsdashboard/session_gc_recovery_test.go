@@ -20,7 +20,13 @@ func (s closureGCSupport) ArchiveSupportIDs() []string { return s.ids }
 
 func closedGCChild(t *testing.T) (*sessionGCFixture, *fakeAgentForgetChecker, Registration) {
 	t.Helper()
+	return closedGCChildIDs(t, "gcsession01", "gcparent01")
+}
+
+func closedGCChildIDs(t *testing.T, childID, parentID string) (*sessionGCFixture, *fakeAgentForgetChecker, Registration) {
+	t.Helper()
 	f := newSessionGCFixture(t)
+	f.candidate.ReplyID, f.row.ReplyID = childID, childID
 	f.d.support = closureGCSupport{}
 	f.d.archive = newSessionArchive(f.d)
 	f.d.archive.rt = f.runtime
@@ -32,22 +38,26 @@ func closedGCChild(t *testing.T) (*sessionGCFixture, *fakeAgentForgetChecker, Re
 	reg := f.reg()
 	reg.Hosted, reg.Agent = true, true
 	shadowOK(t, WriteRegistration(f.d.dir, reg))
-	rec := AgentRecordSnapshot{ReplyID: id, Backend: "codex", Role: "implementer", Parent: &AgentRecordParent{Kind: "session", ReplyID: "gcparent01"}, ClosedAt: f.old.Format(time.RFC3339), CreatedAt: f.old, LastActiveAt: f.old}
+	rec := AgentRecordSnapshot{ReplyID: id, Backend: "codex", Role: "implementer", Parent: &AgentRecordParent{Kind: "session", ReplyID: parentID}, ClosedAt: f.old.Format(time.RFC3339), CreatedAt: f.old, LastActiveAt: f.old}
 	raw, err := json.Marshal(rec)
 	shadowOK(t, err)
 	shadowOK(t, f.d.meta.PutRecord(context.Background(), id, "", raw))
 	host := &fakeAgentForgetChecker{fakeAgentMetaHost: &fakeAgentMetaHost{records: map[string]AgentRecordSnapshot{id: rec}}, meta: f.d.meta}
 	host.forgetOK.Store(true)
 	f.d.agents = host
-	f.runtime[id] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "gcparent01", EndedAt: f.old, CronUnverified: true}
+	f.runtime[id] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: parentID, EndedAt: f.old, CronUnverified: true}
 	f.d.index.sessions[id] = &indexEntry{session: Session{Registration: reg}}
 	f.row.ExpiryClass = "closed_subagent"
 	f.putRow(t)
 	return f, host, reg
 }
 
-func TestSessionGCPrunedChildRestart(t *testing.T) {
-	f, host, _ := closedGCChild(t)
+// RunSessionGCPrunedChildRestart bridges private dashboard recovery to real key GC.
+func RunSessionGCPrunedChildRestart(t *testing.T, childID, parentID, unknownID string,
+	setup func(time.Time) (absent func(context.Context, string) bool, prune func(context.Context, time.Time, time.Duration, SessionGCCheck) error, restart func())) {
+	t.Helper()
+	f, host, _ := closedGCChildIDs(t, childID, parentID)
+	absent, prune, restart := setup(f.old)
 	ctx := context.Background()
 	id := f.candidate.ReplyID
 	latest := f.old.Add(24 * time.Hour)
@@ -70,6 +80,7 @@ func TestSessionGCPrunedChildRestart(t *testing.T) {
 	}
 	f.d.index.Close()
 	shadowOK(t, f.d.meta.Close())
+	restart()
 	meta, _ := openTestMetaStore(t, f.d.dir)
 	f.d.meta = meta
 	idx := NewIndex(IndexOptions{Dir: f.d.dir, Source: newFakeSource(), SessionIndex: meta})
@@ -82,9 +93,7 @@ func TestSessionGCPrunedChildRestart(t *testing.T) {
 	a.rt = f.runtime
 	a.now = func() time.Time { return f.now }
 	f.d.archive = a
-	keys := map[string]bool{id: true, "gcparent01": true, "gcunknown01": true}
-	known := false
-	f.d.sessionKeyAbsent = func(_ context.Context, id string) bool { return known && !keys[id] }
+	f.d.sessionKeyAbsent = absent
 	shadowOK(t, a.reconcile(ctx, nil))
 	rows, err := meta.CatalogGet(ctx, []string{id})
 	shadowOK(t, err)
@@ -101,41 +110,36 @@ func TestSessionGCPrunedChildRestart(t *testing.T) {
 	shadowOK(t, a.start(startCtx))
 	cancel()
 	wstestutil.WaitSignal(t, "archive worker stopped", a.workerDone)
-	known = true
-	parent := SessionGCCandidate{ReplyID: "gcparent01", Harness: "codex", ParentlessLead: true}
-	unknown := SessionGCCandidate{ReplyID: "gcunknown01", Harness: "codex"}
-	f.d.onSessionGC = func(ctx context.Context, _ time.Time, _ time.Duration, check SessionGCCheck) error {
-		allowed, err := check(ctx, []SessionGCCandidate{f.candidate, parent, unknown})
-		if err != nil {
-			return err
-		}
-		if !allowed[id] || !allowed[parent.ReplyID] || allowed[unknown.ReplyID] {
-			t.Fatalf("permissions=%v", allowed)
-		}
-		// Model SQL's child constraint separately from policy eligibility.
-		deleteEligible := func(candidate SessionGCCandidate) bool {
-			if !allowed[candidate.ReplyID] || (candidate.ReplyID == parent.ReplyID && keys[id]) {
-				return false
+	parentEligible := false
+	f.d.onSessionGC = func(ctx context.Context, now time.Time, retention time.Duration, check SessionGCCheck) error {
+		return prune(ctx, now, retention, func(ctx context.Context, candidates []SessionGCCandidate) (map[string]bool, error) {
+			allowed, err := check(ctx, candidates)
+			if err != nil {
+				return nil, err
 			}
-			delete(keys, candidate.ReplyID)
-			return true
-		}
-		if deleteEligible(parent) {
-			t.Fatal("parent deleted before surviving child")
-		}
-		if !deleteEligible(f.candidate) || !deleteEligible(parent) {
-			t.Fatal("eligible child and parent failed ordered cleanup")
-		}
-		return nil
+			for _, candidate := range candidates {
+				if candidate.ReplyID == parentID && !candidate.Missing {
+					parentEligible = allowed[parentID]
+				}
+			}
+			return allowed, nil
+		})
 	}
 	shadowOK(t, f.d.runSessionGC(ctx, f.now, nil))
+	if !parentEligible || !absent(ctx, id) || absent(ctx, parentID) || absent(ctx, unknownID) {
+		t.Fatal("first pass must delete child, retain older eligible parent and unclassified delegate")
+	}
+	shadowOK(t, f.d.runSessionGC(ctx, f.now, nil))
+	if !absent(ctx, parentID) {
+		t.Fatal("second pass must delete parent")
+	}
 	shadowOK(t, a.reconcile(ctx, nil))
 	rows, err = meta.CatalogGet(ctx, []string{id})
 	shadowOK(t, err)
 	if _, ok := rows[id]; ok {
 		t.Fatal("closure evidence not released after key deletion")
 	}
-	if !keys[unknown.ReplyID] {
+	if absent(ctx, unknownID) {
 		t.Fatal("unclassified delegate deleted")
 	}
 }
