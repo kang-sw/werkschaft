@@ -292,6 +292,7 @@ function makeEnv() {
 
   const doc = {
     documentElement: html,
+    scrollingElement: html,
     body,
     activeElement: body,
     createElement: (tag) => new El(tag),
@@ -316,6 +317,8 @@ function makeEnv() {
     removeEventListener: (t, fn, c) => html.removeEventListener(t, fn, c),
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},
+    wsReadPhase: (fn) => { if (typeof fn === 'function') fn(); },
+    wsWritePhase: (fn) => { if (typeof fn === 'function') fn(); },
     matchMedia: () => ({ matches: true }),
     IntersectionObserver: function () { return { observe() {}, disconnect() {} }; },
     ResizeObserver: function () { return { observe() {}, disconnect() {} }; },
