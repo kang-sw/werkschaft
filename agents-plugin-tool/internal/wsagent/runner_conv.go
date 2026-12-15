@@ -54,9 +54,10 @@ type conv struct {
 	owned          *OwnedTurn
 	ephemeralClose sync.Once
 
-	// closedOrParked and awakeMirror mirror lock-guarded lifecycle/awake state
+	// These atomics mirror lock-guarded lifecycle and awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
 	// awakeChildrenLocked) never acquire c.mu.
+	closedMirror   atomic.Bool // a parked loop ended without closing the binding
 	closedOrParked atomic.Bool
 	awakeMirror    atomic.Bool
 
@@ -96,6 +97,8 @@ type conv struct {
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
+	parkedGen     uint64 // under mu, the exact parked generation this loop handed off
+	noPark        int    // under mu, pins this incarnation across worktree deletion retries
 	contextTokens *float64
 	// contextWindow and contextCompaction are the context scale of the
 	// latest status that knew its window, kept while a later one does not
