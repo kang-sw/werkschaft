@@ -681,7 +681,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T11:08:03Z"
+        "touched_at": "2026-12-15T11:10:50Z",
+        "impl": {
+          "branch": "impl/develop/mule-skirt-plank"
+        }
       }
     },
     "261215-bug-sweep20-slot-preflight-chart-selector-and-state-path": {
