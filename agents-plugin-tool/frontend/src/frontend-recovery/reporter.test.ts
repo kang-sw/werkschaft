@@ -268,12 +268,12 @@ test("hidden work stops, resumes once and is discarded on final pagehide", t => 
   p.win.console.warn("hidden");
   assert.equal(timers.size, 0);
   assert.equal(p.posts.length, 0);
-  emit(p.w, "error");
-  assert.deepEqual(p.kinds(), ["error"]);
+  emit(p.w, "error", { message: "lone error" });
+  assert.deepEqual(p.kinds(), []);
   assert.equal(p.ipc.length, 0);
   p.doc.hidden = false;
   emit(p.doc, "visibilitychange");
-  assert.deepEqual(p.kinds(), ["error", "csp"]);
+  assert.deepEqual(p.kinds(), ["csp", "error"]);
   advance(100);
   assert.equal(p.ipc.length, 1);
   assert.equal(p.entries().filter(e => e.message === "hidden").length, 1);
@@ -281,8 +281,107 @@ test("hidden work stops, resumes once and is discarded on final pagehide", t => 
   emit(p.w, "pagehide", { persisted: false });
   assert.equal(timers.size, 0);
   emit(p.w, "unhandledrejection");
-  assert.deepEqual(p.kinds(), ["error", "csp"]);
+  assert.deepEqual(p.kinds(), ["csp", "error"]);
   assert.equal(p.log.documentId, undefined);
+});
+
+test("hidden nonfatal reports wait for visibility or persisted pageshow and drain once", async t => {
+  const { page, advance } = browser(t);
+  for (const resume of ["visibility", "restore"]) {
+    const p = page();
+    p.boot();
+    p.doc.hidden = true;
+    emit(p.doc, "visibilitychange");
+    const warning = "ResizeObserver loop completed with undelivered notifications.";
+    emit(p.w, "error", { message: warning });
+    emit(p.w, "unhandledrejection", { reason: "lone rejection" });
+    assert.deepEqual(p.kinds(), []);
+    assert.equal(p.banners(), 0);
+
+    if (resume === "restore") emit(p.w, "pagehide", { persisted: true });
+    p.doc.hidden = false;
+    if (resume === "restore") emit(p.w, "pageshow", { persisted: true });
+    else emit(p.doc, "visibilitychange");
+    const expected = [warning, "lone rejection"];
+    assert.deepEqual(p.posts.map(post => post.body.message), expected, resume);
+    await Promise.resolve();
+    advance(5001); // A duplicate drain must not pass just because of the per-kind cooldown.
+    emit(p.doc, "visibilitychange");
+    assert.deepEqual(p.posts.map(post => post.body.message), expected, resume);
+  }
+});
+
+test("final pagehide discards deferred errors even when an in-flight POST later drains", async t => {
+  const { page } = browser(t);
+  const p = page();
+  p.boot();
+  emit(p.doc, "securitypolicyviolation");
+  p.doc.hidden = true;
+  emit(p.doc, "visibilitychange");
+  emit(p.w, "error", { message: "deferred" });
+  assert.deepEqual(p.kinds(), ["csp"]);
+  emit(p.w, "pagehide", { persisted: false });
+  p.doc.hidden = false;
+  await Promise.resolve(); // The first POST's finally block attempts to drain the queue.
+  emit(p.doc, "visibilitychange");
+  emit(p.w, "pageshow", { persisted: true });
+  assert.deepEqual(p.kinds(), ["csp"]);
+});
+
+test("hidden boot failure and third uncaught event post immediately", t => {
+  const { page, advance } = browser(t);
+  const broken = page();
+  broken.doc.hidden = true;
+  emit(broken.doc, "visibilitychange");
+  emit(broken.doc, "DOMContentLoaded");
+  assert.deepEqual(broken.kinds(), ["boot"]);
+
+  for (const kind of ["error", "unhandledrejection"]) {
+    const p = page();
+    p.boot();
+    p.doc.hidden = true;
+    emit(p.doc, "visibilitychange");
+    emit(p.w, "error", { message: "first" });
+    emit(p.w, "unhandledrejection", { reason: "second" });
+    advance(4999);
+    assert.deepEqual(p.kinds(), []);
+    assert.equal(p.banners(), 0);
+    emit(p.w, kind, { message: "third", reason: "third" });
+    assert.deepEqual(p.kinds(), [kind]);
+    assert.equal(p.posts[0]?.body.message, "third");
+    assert.equal(p.banners(), 1);
+    p.doc.hidden = false;
+    emit(p.doc, "visibilitychange");
+    assert.equal(p.posts[1]?.body.message, kind === "error" ? "second" : "first");
+  }
+});
+
+test("a pending hidden fatal keeps its urgency, message and stack under HTTP backpressure", async t => {
+  const { page } = browser(t);
+  const release: (() => void)[] = [];
+  const p = page({ response: () => new Promise(resolve => release.push(() => resolve({ status: 204 }))) });
+  p.boot();
+  emit(p.doc, "securitypolicyviolation");
+  emit(p.w, "webglcontextlost");
+  assert.deepEqual(p.kinds(), ["csp", "webgl"]);
+  p.doc.hidden = true;
+  emit(p.doc, "visibilitychange");
+  emit(p.w, "error", { message: "first" });
+  emit(p.w, "error", { message: "second" });
+  emit(p.w, "error", { message: "fatal", error: { stack: "at failure" } });
+  emit(p.w, "error", { message: "later noise", error: { stack: "at noise" } });
+  assert.equal(p.banners(), 1);
+  assert.equal(p.posts.length, 2);
+  release.shift()!();
+  await Promise.resolve();
+  assert.deepEqual(p.kinds(), ["csp", "webgl", "error"]);
+  assert.equal(p.posts[2]?.body.message, "fatal");
+  assert.equal(p.posts[2]?.body.stack, "at failure");
+  for (const finish of release) finish();
+  await Promise.resolve();
+  p.doc.hidden = false;
+  emit(p.doc, "visibilitychange");
+  assert.equal(p.posts.length, 3);
 });
 
 test("only a stale top-browser marker infers one exit, then bfcache re-arms without re-reading", t => {
@@ -305,8 +404,13 @@ test("only a stale top-browser marker infers one exit, then bfcache re-arms with
   assert.ok(!local.values.has(MARKER));
   const next = page({ storage: local });
   assert.deepEqual(next.kinds(), []);
+  const calls = local.calls.length;
   emit(next.w, "beforeunload");
-  assert.ok(!local.values.has(MARKER));
+  assert.equal(local.values.get(MARKER), "1");
+  assert.equal(local.calls.length, calls, "a cancellable departure must leave the marker alone");
+  const crashed = page({ storage: local });
+  assert.deepEqual(crashed.kinds(), ["unclean-exit"]);
+  emit(crashed.w, "pagehide", { persisted: false });
   assert.deepEqual(page({ storage: local }).kinds(), []);
 });
 
@@ -378,7 +482,7 @@ test("Electron, direct frame URLs and replaced subframes never touch the browser
   assert.equal(local.values.get(MARKER), "1");
 });
 
-test("actual stream asset and bootId reloads clear the pending marker before navigating", async t => {
+test("stream assets, bootId and manual reloads keep the marker until pagehide", async t => {
   const { page } = browser(t);
   for (const reason of ["assets", "bootId", "manual"]) {
     const p = page();
@@ -394,8 +498,16 @@ test("actual stream asset and bootId reloads clear the pending marker before nav
     if (reason === "manual") await stream.manualAssetsReload({ key: "manual" });
     else if (reason === "bootId") stream.handleAssetsSwap({ id: "current", bootId: "next" });
     else stream.handleAssetsSwap({ id: "updated", bootId: "first" });
-    assert.deepEqual(p.reloads, [undefined], reason);
-    assert.deepEqual(page({ storage: p.local }).kinds(), []);
+    assert.deepEqual(p.reloads, ["1"], reason);
+    assert.equal(typeof p.log.beforeReload, "function");
+    emit(p.w, "beforeunload");
+    assert.equal(p.local.values.get(MARKER), "1", reason);
+    emit(p.w, "pagehide", { persisted: false });
+    assert.ok(!p.local.values.has(MARKER), reason);
+    const next = page({ storage: p.local });
+    next.boot();
+    assert.deepEqual(next.kinds(), [], reason);
+    assert.equal(p.local.values.get(MARKER), "1", reason);
   }
 });
 
