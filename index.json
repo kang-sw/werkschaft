@@ -531,6 +531,9 @@
         }
       }
     },
+    "261215-bug-sweep12-chart-inline-row-split-null-and-ms-bound": {
+      "registered_at": "2026-12-15T03:34:55Z"
+    },
     "261215-bug-sweep13-rationale-cache-deadline-and-repo-cap": {
       "registered_at": "2026-12-14T20:51:35Z",
       "lease": {
