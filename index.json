@@ -674,6 +674,9 @@
         }
       }
     },
+    "261215-bug-sweep20-r2-chart-guard-edge-cases-and-offlock-restart-recheck": {
+      "registered_at": "2026-12-15T10:56:20Z"
+    },
     "261215-bug-sweep20-slot-preflight-chart-selector-and-state-path": {
       "registered_at": "2026-12-15T08:41:55Z",
       "lease": {
