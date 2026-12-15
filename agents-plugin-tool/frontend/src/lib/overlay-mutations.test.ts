@@ -8,6 +8,7 @@ interface FakeElement {
   classList: string[]; attributes: { name: string }[]; isConnected: boolean;
   contentWindow: object; loads: number; queries: number;
   matches(selector: string): boolean;
+  contains(node: FakeElement | null): boolean;
   querySelector(selector: string): FakeElement | null;
   addEventListener(): void; removeEventListener(): void;
 }
@@ -22,12 +23,13 @@ function element(tagName = "DIV", kind = "", parentElement: FakeElement | null =
       if (kind === "sheet") return selector.includes(".bcard");
       return false;
     },
+    contains(node: FakeElement | null) { for (let cur = node; cur; cur = cur.parentElement) if (cur === this) return true; return false; },
     querySelector(_selector: string): FakeElement | null { this.queries++; return null; },
     addEventListener() { this.loads++; }, removeEventListener() { this.loads--; },
   };
 }
-function record(target: unknown, added: unknown[] = [], removed: unknown[] = [], type = "childList"): MutationRecord {
-  return { type, target, addedNodes: added, removedNodes: removed } as unknown as MutationRecord;
+function record(target: unknown, added: unknown[] = [], removed: unknown[] = [], type = "childList", attributeName?: string): MutationRecord {
+  return { type, target, addedNodes: added, removedNodes: removed, attributeName } as unknown as MutationRecord;
 }
 function observeFixture(t: TestContext) {
   const callbacks: MutationCallback[] = [];
@@ -44,18 +46,19 @@ test("maximize observer does no queries for draft edits or unrelated hidden writ
   const deliver = observeFixture(t);
   let queries = 0, opens = 0, closes = 0;
   let sheet: FakeElement | null = null;
-  const doc = { body: {}, querySelector() { queries++; return sheet; } };
+  const body = element("BODY");
+  const doc = { body, querySelector() { queries++; return sheet; } };
   const win = { parent: {}, document: doc } as unknown as Window;
   installMaximizeAdapter(win, () => { opens++; return { close() { closes++; }, replace() {} }; });
   queries = 0;
-  const editor = element("DIV", "editor"), span = element("SPAN", "", editor), tip = element("ASIDE", "tooltip");
-  deliver([record(editor, [{ nodeType: 3 }]), record(editor, [span]), record(tip, [], [], "attributes"), record({}, [{ nodeType: 8 }])]);
+  const editor = element("DIV", "editor", body), span = element("SPAN", "", editor), tip = element("ASIDE", "tooltip", body);
+  deliver([record(editor, [{ nodeType: 3 }]), record(editor, [span]), record(tip, [], [], "attributes", "data-max"), record(body, [{ nodeType: 8 }])]);
   assert.equal(queries, 0); assert.equal(span.queries, 0);
-  sheet = element("DIV", "sheet");
-  deliver([record(sheet, [], [], "attributes")]);
+  sheet = element("DIV", "sheet", body);
+  deliver([record(sheet, [], [], "attributes", "data-max")]);
   assert.equal(opens, 1); assert.equal(queries, 1);
   const old = sheet; sheet = null;
-  deliver([record({}, [], [old])]);
+  deliver([record(body, [], [old])]);
   assert.equal(closes, 1);
 });
 
@@ -63,21 +66,23 @@ test("broker ignores typing without document/subtree queries and registers mount
   const deliver = observeFixture(t);
   let queries = 0;
   const frames: FakeElement[] = [];
-  const doc = { documentElement: {}, body: {}, querySelectorAll() { queries++; return frames; } };
+  const documentElement = element("HTML");
+  const body = element("BODY", "", documentElement);
+  const doc = { documentElement, body, querySelectorAll() { queries++; return frames; } };
   const win = { location: { origin: "https://test.local", href: "https://test.local/" }, document: doc, addEventListener() {} };
   Object.assign(win, { parent: win });
   installOverlayBroker(win as unknown as Window);
   queries = 0;
-  const editor = element("DIV", "editor"), span = element("SPAN", "", editor);
-  const pill = element("DIV"); pill.classList.push("bpc-pill");
-  const preview = element("DIV"); preview.attributes.push({ name: "data-bpc-preview" });
-  deliver([record(editor, [{ nodeType: 3 }]), record(editor, [span]), record(pill, [element()]), record(preview, [element()]), record({}, [{ nodeType: 8 }]), record({}, [], [], "attributes")]);
+  const editor = element("DIV", "editor", body), span = element("SPAN", "", editor);
+  const pill = element("DIV", "", body); pill.classList.push("bpc-pill");
+  const preview = element("DIV", "", body); preview.attributes.push({ name: "data-bpc-preview" });
+  deliver([record(editor, [{ nodeType: 3 }]), record(editor, [span]), record(pill, [element()]), record(preview, [element()]), record(body, [{ nodeType: 8 }]), record(body, [], [], "attributes", "class")]);
   assert.equal(queries, 0); assert.equal(span.queries, 0);
-  const frame = element("IFRAME", "frame"); frames.push(frame);
-  const wrapper = element(); wrapper.querySelector = () => frame;
-  deliver([record({}, [wrapper])]);
+  const frame = element("IFRAME", "frame", body); frames.push(frame);
+  const wrapper = element("DIV", "", body); wrapper.querySelector = () => frame;
+  deliver([record(body, [wrapper])]);
   assert.equal(frame.loads, 1); assert.equal(queries, 1);
   frame.isConnected = false; frames.pop();
-  deliver([record({}, [], [frame])]);
+  deliver([record(body, [], [frame])]);
   assert.equal(frame.loads, 0);
 });

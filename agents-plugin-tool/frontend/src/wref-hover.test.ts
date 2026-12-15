@@ -57,6 +57,7 @@ test("hidden close writes nothing; typing preserves previews and cache; real upd
       return null;
     }
     append(...nodes: El[]) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+    contains(node: El | null): boolean { for (let cur = node; cur; cur = cur.parentElement) if (cur === this) return true; return false; }
     addEventListener(name: string, fn: (ev: never) => void) { this.events.set(name, fn); }
     removeEventListener(name: string) { this.events.delete(name); }
     getBoundingClientRect() { return rect(20, 40, 30, 20); }
@@ -64,6 +65,7 @@ test("hidden close writes nothing; typing preserves previews and cache; real upd
   }
   const root = new El(), body = new El(), board = new El(), link = new El();
   board.id = "r-board";
+  root.append(body);
   body.append(board);
   link.attrs.set("data-wb-nav", "e1");
   board.append(link);
@@ -100,8 +102,8 @@ test("hidden close writes nothing; typing preserves previews and cache; real upd
     pending.forEach(fn => fn());
     for (let i = 0; i < 10; i++) await Promise.resolve();
   };
-  const mutate = (target: El, type = "characterData", nodes: El[] = []) => notify([{
-    target, type, addedNodes: nodes, removedNodes: [],
+  const mutate = (target: El, type = "characterData", nodes: El[] = [], attributeName?: string) => notify([{
+    target, type, addedNodes: nodes, removedNodes: [], attributeName,
   } as unknown as MutationRecord]);
   let destroy: (() => void) | undefined;
   try {
@@ -150,7 +152,7 @@ test("hidden close writes nothing; typing preserves previews and cache; real upd
     fire("mouseover", { target: link });
     await flush();
     assert.equal(fetches, 2, "committed board update invalidated the endpoint cache");
-    mutate(root, "attributes");
+    mutate(root, "attributes", [], "data-rid");
     fire("keydown", { key: "Escape" });
     fire("mouseover", { target: link });
     await flush();
