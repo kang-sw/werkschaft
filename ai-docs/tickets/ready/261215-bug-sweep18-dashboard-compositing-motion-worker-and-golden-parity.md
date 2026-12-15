@@ -144,6 +144,14 @@ This repair carries forward the contracts from `261214-refactor-dashboard-idle-g
    - Add unit coverage in `frontend/src/lib/document-mutation-hub.test.ts` verifying pre-join queued mutations never reach a late subscriber while post-join mutations reach both existing and new subscribers exactly once.
 5. **Phase 1 boundary:** `npm run --prefix frontend verify` (including `scenery-worker-proxy.test.ts`, `offscreen-worker.test.ts`, `conv-motion/worker-port.test.ts`, `worker-main.test.ts`, `document-mutation-hub.test.ts`, and `overlay-mutations.test.ts`) passes before Phase 2 starts.
 
+### Result (040f9e3ef1) - 2026-12-15
+
+- S18-03/05 — Scenery landed first at `83de9aa521fb`, then motion introduced a second helper at `1c9bb73a624d`. Commits `3b83b5d0e1` and `6488845906` consolidate on `lib/offscreen-worker.ts` with one test-only double. The existing scenery exports are unchanged. Motion keeps generation and replay in its port, rejects a missing 2D context before publishing a mount, and recovers a failed transfer post through termination, URL revocation and local drawing. Only transferred canvases are replaced.
+- S18-02/04 — `c5a2d012ee` snapshots the pre-join audience once and observes the new subscriber before dispatch so callback-generated mutations reach it. Root filtering stays intact. Direct and nested removed owners now release a live maximize handle even after losing `data-max`.
+- `040f9e3ef1` added seven regressions. All passed individually. The five focused test files passed 39/39. `node frontend/build.mjs --install` built 80 bundles with one existing size warning for remote chat. Both protected scenery diffs were clean. A Chromium fault-injection check on the built bridge verified visible local pixels, one replacement, one termination and one revocation for both startup failures.
+- `npm run --prefix frontend verify` passed both TypeScript projects, 4,145 tests and the Go contracts, including both renderer consumers and board JSON replay. The three optional Playwright skips passed in a separate run with Chromium enabled (17/17 tests, zero skips). Zero test warnings.
+- Independent performance and lite reviews found no Critical or Important issues. Minor gaps remain for direct detached-canvas helper coverage and delivery of a drained batch if a caller supplies an invalid observer root that throws during registration.
+
 ### Phase 2: Motion Adapter Teardown, Synchronous Burst Caps & Lease Tests (S18-06, S18-07, S18-09)
 
 Builds on Phase 1's unified `offscreen-worker.ts` bridge and fallback fixes.
