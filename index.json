@@ -453,7 +453,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-15T20:57:53Z",
         "impl": {
           "branch": "impl/develop/could-pony-primp"
@@ -515,9 +515,6 @@
     },
     "261216-bug-ci-soak-run1-windows-shard-fixtures-and-diagnostics": {
       "registered_at": "2026-12-15T23:08:39Z"
-    },
-    "261216-bug-sweep25-chart-patch-splice-and-worktree-probe-filter": {
-      "registered_at": "2026-12-15T21:19:03Z"
     },
     "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
       "registered_at": "2026-12-15T23:08:47Z"
