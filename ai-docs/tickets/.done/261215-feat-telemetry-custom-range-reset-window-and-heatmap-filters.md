@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 30cf74fed4afe352
 sage-review-completeness-reviewed: 30cf74fed4afe352
+completed: 2026-12-16
 ---
 
 # Telemetry Custom Ranges, Reset Windows, Slot Filters, and 35D Heatmap Pricing
