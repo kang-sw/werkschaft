@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func childPageFixture(t *testing.T) *sessionGCFixture {
@@ -434,5 +437,172 @@ func TestSessionGCChildPageFinalProbe(t *testing.T) {
 				t.Fatalf("protected directory lost: %v", err)
 			}
 		})
+	}
+}
+
+// The probe barrier is before archive locking. A real hot promotion must finish
+// while inspection is paused, and a changed inbox must invalidate its proof.
+func TestSessionGCChildPageConcurrentPromotion(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprint(stale), func(t *testing.T) {
+			f, _, reg := closedGCChild(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			entered, release, done, promoted := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			inbox := wsinbox.Dir(SessionDir(f.d.dir, reg.ReplyID))
+			f.d.childGC.absent = func(context.Context, []string) map[string]bool { return map[string]bool{} }
+			f.d.childGC.probe = func(id string) func() bool {
+				if id != reg.ReplyID {
+					return nil
+				}
+				proof := wsinbox.ProbeHeldEmpty(wsinbox.Dir(SessionDir(f.d.dir, id)))
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return proof
+			}
+			hot := f.row
+			hot.ReplyID = "gchotother"
+			hot.ExpiryClass = ""
+			shadowOK(t, f.d.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{hot}, nil))
+			var n int
+			var gcErr, promoteErr error
+			var didPromote bool
+			// Register release/cancel/join before the first fallible wait.
+			t.Cleanup(func() {
+				unblock()
+				cancel()
+				wstestutil.WaitSignal(t, "child GC joined", done)
+				wstestutil.WaitSignal(t, "promotion joined", promoted)
+			})
+			go func() { defer close(done); n, gcErr = f.d.pruneClosedChildren(ctx, f.now) }()
+			go func() {
+				defer close(promoted)
+				select {
+				case <-entered:
+				case <-ctx.Done():
+					return
+				}
+				didPromote, promoteErr = f.d.archive.Promote(ctx, hot.ReplyID)
+			}()
+			wstestutil.WaitSignal(t, "inspection entered", entered)
+			wstestutil.WaitSignal(t, "unrelated hot promotion during inspection", promoted)
+			shadowOK(t, promoteErr)
+			if didPromote {
+				t.Fatal("already hot ID unexpectedly moved")
+			}
+			if _, ok := f.d.archive.admissions.Load(hot.ReplyID); !ok {
+				t.Fatal("promotion did not admit hot ID")
+			}
+			if stale {
+				shadowOK(t, os.MkdirAll(inbox, 0700))
+				shadowOK(t, os.WriteFile(filepath.Join(inbox, "20261215T000000.000000000Z-12345678.json"), []byte("{}"), 0600))
+			}
+			unblock()
+			wstestutil.WaitSignal(t, "inspection finished", done)
+			shadowOK(t, gcErr)
+			want := 1
+			if stale {
+				want = 0
+			}
+			if n != want {
+				t.Fatalf("removed=%d want=%d", n, want)
+			}
+			_, err := os.Stat(SessionDir(f.d.dir, reg.ReplyID))
+			if stale && err != nil {
+				t.Fatalf("stale evidence lost child: %v", err)
+			}
+			if !stale && !os.IsNotExist(err) {
+				t.Fatalf("fresh evidence failed removal: %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionGCChildStartupPages(t *testing.T) {
+	f := childPageFixture(t)
+	ctx := context.Background()
+	const count = 417
+	rows := make([]wsmeta.CatalogRow, count)
+	ids := make([]string, count)
+	for i := range rows {
+		rows[i] = f.row
+		rows[i].ReplyID = fmt.Sprintf("gcstartup%04d", i)
+		rows[i].ExpiryClass = "closed_subagent"
+		ids[i] = rows[i].ReplyID
+	}
+	shadowOK(t, f.d.meta.CatalogPutBatch(ctx, rows, nil))
+	f.d.onSessionGC = func(context.Context, time.Time, time.Duration, SessionGCCheck) error { return nil }
+	calls, unknown := 0, true
+	f.d.childGC.absent = func(_ context.Context, batch []string) map[string]bool {
+		calls++
+		if len(batch) == 0 || len(batch) > 64 {
+			t.Fatalf("membership batch=%d", len(batch))
+		}
+		if unknown {
+			return nil
+		}
+		absent := make(map[string]bool)
+		for _, id := range batch {
+			// Sparse true means proven absence; omitted IDs still have keys.
+			if id != ids[1] && id != ids[count-1] {
+				absent[id] = true
+			}
+		}
+		return absent
+	}
+	for boot := 0; boot < 2; boot++ {
+		shadowOK(t, f.d.archive.reconcile(ctx, nil))
+		if calls != 0 {
+			t.Fatal("startup queried key membership")
+		}
+		got, err := f.d.meta.CatalogGet(ctx, ids)
+		shadowOK(t, err)
+		if len(got) != count {
+			t.Fatalf("startup retained=%d", len(got))
+		}
+	}
+	shadowOK(t, f.d.runSessionGC(ctx, f.now, nil))
+	if calls != 1 || f.d.childGC.after != 0 {
+		t.Fatal("unknown store advanced cursor")
+	}
+	got, err := f.d.meta.CatalogGet(ctx, ids)
+	shadowOK(t, err)
+	if len(got) != count {
+		t.Fatal("unknown store released proof")
+	}
+	unknown = false
+	for page := 0; page < 7; page++ {
+		before := calls
+		shadowOK(t, f.d.runSessionGC(ctx, f.now, nil))
+		if calls != before+1 {
+			t.Fatalf("page %d membership calls=%d", page, calls-before)
+		}
+		got, err = f.d.meta.CatalogGet(ctx, ids)
+		shadowOK(t, err)
+		want := count - min((page+1)*64, count) + 1
+		if page == 6 {
+			want = 2
+		}
+		if len(got) != want {
+			t.Fatalf("page %d retained=%d want=%d", page, len(got), want)
+		}
+	}
+	if f.d.childGC.after != 0 {
+		t.Fatal("background cursor failed to wrap")
+	}
+	if _, ok := got[ids[1]]; !ok {
+		t.Fatal("present key lost proof")
+	}
+	if _, ok := got[ids[count-1]]; !ok {
+		t.Fatal("suffix present key lost proof")
+	}
+	before := calls
+	shadowOK(t, f.d.archive.reconcile(ctx, nil))
+	if calls != before {
+		t.Fatal("repeat startup queried key membership")
 	}
 }
