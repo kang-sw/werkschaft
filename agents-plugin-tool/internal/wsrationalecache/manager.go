@@ -1,6 +1,6 @@
 // Package wsrationalecache is the clone-shared SQLite commit cache behind
 // rationale.query's pathless scans. It implements wsrationale.CommitSource
-// (wsrationale itself stays SQLite-free) over <CloneProjectDir>/rationale-cache.db.
+// (wsrationale itself stays SQLite-free) over <CloneProjectDir>/rationale-cache-v2.db.
 //
 // Contract summary (ticket 261214-feat-rationale-query-bound-and-sqlite-cache,
 // decisions (3928), (3931)-(3934), (3846)):
@@ -38,8 +38,9 @@ import (
 )
 
 const (
-	// DBName is the cache file under wsstate.CloneProjectDir.
-	DBName = "rationale-cache.db"
+	// DBName isolates this cache from legacy writers that can publish a
+	// complete tip after another writer trims the corresponding rows.
+	DBName = "rationale-cache-v2.db"
 	// SchemaVersion is the newest schema this binary reads and writes.
 	SchemaVersion = 1
 )

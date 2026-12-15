@@ -71,7 +71,7 @@ var schemaDDL = []string{
 	"CREATE TABLE IF NOT EXISTS leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL)",
 }
 
-// store is one open rationale-cache.db handle. SQLite coordinates writers
+// store is one open rationale-cache-v2.db handle. SQLite coordinates writers
 // across handles and processes (WAL, busy_timeout, BEGIN IMMEDIATE); writeMu
 // only serializes this handle's writers. Never locking_mode=EXCLUSIVE: other
 // worktrees' processes share the file.
@@ -89,7 +89,7 @@ func storeDSN(path string) string {
 	return wssqlite.FileURI(path) + fmt.Sprintf("?_pragma=busy_timeout(%d)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(67108864)", busyTimeoutMillis)
 }
 
-// openStore opens (creating when absent) <dir>/rationale-cache.db. The schema
+// openStore opens (creating when absent) <dir>/rationale-cache-v2.db. The schema
 // version is checked before journal_mode=WAL rewrites a rollback-mode header
 // and rechecked inside the migration transaction.
 func openStore(ctx context.Context, dir string) (*store, error) {
