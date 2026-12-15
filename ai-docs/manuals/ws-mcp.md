@@ -1416,9 +1416,14 @@ Differences from a support conversation:
   The older FAQ's consumer-plan account-rotation warning is not a prohibition
   on supported ACP wrapping. Automatic companion tier selection still excludes
   agy as a conservative ws policy; explicit companion selection and supervisor
-  checks remain available. Existing 429 quota slot
-  failover is unchanged; 403, auth, suspension and revocation errors are
-  terminal and never trigger slot failover or stall retries.
+  checks remain available. Automatic quota-exhaustion account-slot failover
+  is removed across all harnesses, leaving manual and pending slot switches
+  intact. A 429 or usage-limit notice leaves the current and queued account
+  slot unchanged, scheduling a same-slot delayed lead retry
+  (`agent.quota_continuation`) when enabled and sending a single worker
+  exhaustion report (`quota_hop`). On agy, 403, auth, suspension, and
+  revocation errors remain terminal and never trigger continuation or stall
+  retries.
   No caller-backend restriction applies to agy spawn tiers, aliases, graph
   routes, bundles, profile-based creation, wakes or holder rejoins. Existing
   spawner stamps remain provenance, not agy admission requirements. The
@@ -1436,6 +1441,28 @@ Differences from a support conversation:
   `--allowedTools mcp__ws` rule, and a launch with no ws-mcp at all is
   refused. Its ws tools are `mcp__ws__*`, not `mcp__plugin_<pkg>_<pkg>__*`,
   so user permission rules written for the plugin names do not match them.
+- **Claude account-slot authentication.** Ordinary implicit default Claude
+  launches (slot-less or inherited default, including ephemeral, summary, and
+  web-research calls) remain CLI-managed so environment-only authentication
+  works without a credential file. Warm ephemeral pools separate implicit and
+  explicit Claude defaults so reuse never bypasses preflight. Named Claude
+  slots, pending targets, explicit default selections, and explicit default or
+  named-slot ephemeral and web-research calls run credential preflight before
+  switching or launching, without redirecting missing named slots to the
+  default home. For the Claude default slot, the platform Keychain bypass
+  applies only when `platformClaudeKeychain()` is non-nil (macOS) and
+  `<defaultConfigDir>/.credentials.json` is absent (`fs.ErrNotExist`), so
+  Windows and Linux (and macOS when `.credentials.json` exists) validate the
+  disk file directly, while named slots still check `.credentials.json` or
+  their slot-scoped Keychain item. Preflight inspects `claudeAiOauth`
+  (`expiresAt` accepts numeric epochs normalized to milliseconds and RFC3339Nano
+  strings) and rejects empty tokens or an expired `accessToken` without a
+  `refreshToken`, while an expired `accessToken` with a non-empty `refreshToken`
+  or an omitted/unknown `expiresAt` remains ready. A failed check rejects a
+  manual Switch Now before mutating the slot, pending target, cursor, or
+  session (including processless direct bindings), while authenticated switches
+  keep Path 2a transcript migration and `--resume` with Path 2b fresh-session
+  fallback on post-resume auth rejections.
 - **Codex app-server.** A hosted Codex lead uses one sustained `codex
   app-server` under the existing holder, with thread/start or thread/resume
   and thread.cliVersion as the catalog version. It shadows the installed
