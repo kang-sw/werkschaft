@@ -116,6 +116,55 @@ func Resolve(goos string, getenv func(string) string, lookPath func(string) (str
 	return "", nil, fmt.Errorf("no Python >= 3.10 interpreter found: %s is unset and no usable %s was found on PATH%s", Env, checked, detail)
 }
 
+// ResolveWithDeadline performs normal discovery, then retries only timed-out
+// candidates within the caller's shared deadline. Resolve's production probe
+// budget and discovery order remain unchanged.
+func ResolveWithDeadline(goos string, getenv func(string) string, probe Probe, deadline time.Time) (string, []string, error) {
+	return resolveWithDeadline(goos, getenv, nil, probe, deadline)
+}
+
+func resolveWithDeadline(goos string, getenv func(string) string, lookPath func(string) (string, error), probe Probe, deadline time.Time) (string, []string, error) {
+	firstProbe := probe
+	if firstProbe == nil {
+		firstProbe = probePython
+	}
+	var timedOut []candidate
+	path, prefix, originalErr := Resolve(goos, getenv, lookPath, func(path string, prefixArgs []string) (bool, error) {
+		ok, err := firstProbe(path, prefixArgs)
+		if errors.Is(err, context.DeadlineExceeded) {
+			timedOut = append(timedOut, candidate{path: path, prefixArgs: append([]string(nil), prefixArgs...)})
+		}
+		return ok, err
+	})
+	if originalErr == nil {
+		return path, prefix, nil
+	}
+	for _, c := range timedOut {
+		if time.Until(deadline) <= 0 {
+			break
+		}
+		retryProbe := probe
+		if retryProbe == nil {
+			retryProbe = func(path string, prefixArgs []string) (bool, error) {
+				return probePythonCached(path, prefixArgs, defaultProbeCache.values, &defaultProbeCache.Mutex, func(path string, prefixArgs []string) (bool, error) {
+					// Stat/cache lookup can consume the remaining budget. Never
+					// pass a non-positive timeout, which restores the default.
+					remaining := time.Until(deadline)
+					if remaining <= 0 {
+						return false, context.DeadlineExceeded
+					}
+					return probePythonWithTimeout(path, prefixArgs, remaining)
+				})
+			}
+		}
+		ok, err := retryProbe(c.path, c.prefixArgs)
+		if err == nil && ok {
+			return c.path, c.prefixArgs, nil
+		}
+	}
+	return "", nil, originalErr
+}
+
 type candidate struct {
 	path       string
 	prefixArgs []string

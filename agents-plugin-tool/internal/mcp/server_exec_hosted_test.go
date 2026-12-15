@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
@@ -87,7 +87,7 @@ func newHostedExecFixtureWithHolders(t *testing.T, window time.Duration, wrap fu
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
+	python, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
 	if err != nil {
 		t.Fatalf("the hosted exec tests need python3 for the session holder: %v", err)
 	}

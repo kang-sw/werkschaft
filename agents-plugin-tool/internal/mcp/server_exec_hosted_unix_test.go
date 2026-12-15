@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // hostedTestProcessEnded reports whether pid has exited. On Linux, a killed
@@ -88,7 +89,7 @@ func TestHostedExecDetachedProcessIsOutsideTheGuarantee(t *testing.T) {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	if _, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil); err != nil {
+	if _, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t)); err != nil {
 		t.Fatalf("python3: %v", err)
 	}
 	fx := newHostedExecFixture(t, 10*time.Second)

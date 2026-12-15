@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f7521b82e0290e04
 sage-review-completeness-reviewed: f7521b82e0290e04
+completed: 2026-12-16
 ---
 
 # Fix v0.55.9 CI Run 6 Windows Python probe fixture budget, wslock helper deadlock, and dashboard asset-ID test runtime
@@ -144,3 +145,24 @@ All three changes are pure T0 test-fixture and test-runtime fixes authorized und
    - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards|TestWSTestUtilIsolationAndStdlibOnlyImports)$' ./internal/wstestutil`.
    - Check clean backport applicability onto `release/0.55.9` (`da5d0c4c6d74aa14de993ec900339e227fa435a1`) via `git merge-tree --write-tree -Xno-renames --merge-base=<base> da5d0c4c6d74aa14de993ec900339e227fa435a1 HEAD` and record result in `### Result`.
    - Obtain one clean independent `code-review-lite` pass on the complete diff before closing the ticket and reporting `done` + `next: merge`.
+
+### Result (94819e5bba) - 2026-12-16
+
+- `9718d60123` and `d48543ef37` added the opt-in resolver and switched the four MCP fixtures. Only first-pass timeouts qualify for an ordered retry under one deadline. The default probe checks the remaining budget again after the cache lookup. Failure preserves the original discovery diagnostics.
+- `5d843b1867` keeps the Windows `sleep_forever` helper alive in a kernel wait until Job Object termination. The owner helper and accounting assertions are unchanged.
+- `6c074955b6` and `94819e5bba` share the exact dashboard ID payload and template order. Six isolated embedded rebuilds and five live edit/restore cycles exercise the loaders. Each marked build checks parity and every marker independently using one reusable payload copy. The live batch stays in the temporary tree until cleanup.
+- T0 remains transparent. Production Python discovery retains its three-second timeout (`internal/pythonresolve/pythonresolve.go:21-117`). The dashboard serializes the same data, templates and language scripts and takes the same first eight digest bytes (`internal/wsdashboard/pages.go:1054-1111`). A temporary logging overlay on `TestPagesAndStreamsCarryTheAssetID` showed `bd23b425cdd892bd` before and after extraction. No store or wire format changed.
+
+Verification on macOS arm64 with Go 1.26.2 passed with zero skips and zero warnings.
+
+| Heavy dashboard test | Inputs | `-tags heavy -race -count=1 -v` | Focused without race |
+|---|---|---:|---:|
+| `TestAssetIDFollowsAssetContent` | 253 embedded assets | 23.89s | 4.46s |
+| `TestDevAssetsIDFollowsEverySourceFragment` | 250 live fragments | 29.93s | 13.62s |
+
+The two race timings total 53.82s locally. Run 6 took 497.91s on Windows. The hosts differ, so a Windows rerun is still needed to measure the Windows speedup and exercise the native watcher and Job Object. The same heavy race run passed `TestWhiteboardFragmentChangesFrameAsset` (38.26s) and `TestDevAssetsIDFollowsTheServedFiles` (5.45s).
+
+- `gofmt -l` on all nine Go files and `git diff --check` were clean. Native and Windows amd64 `go vet` passed for all six package groups. Both Windows test binaries cross-compiled, including the heavy dashboard tests.
+- `go test -race -count=5 -v ./internal/pythonresolve` passed, including all nine injected cases and the unchanged production timeout test. The four selected extension tests and non-short `TestDoExecLockedLargeStdoutKeepsPreview` (22.17s) passed under `-race`. All four MCP fixture selectors passed without race. The wait ratchet, Windows static guards and test utility isolation checks passed.
+- At code HEAD `94819e5bba362f76d2d48e19a69863e6b2e661d7`, `git merge-tree --write-tree -Xno-renames --merge-base=720d2d38d333e0264b1e3a0fe594905ac1484ab5 da5d0c4c6d74aa14de993ec900339e227fa435a1 HEAD` exited 0 against `release/0.55.9`, producing conflict-free tree `7868f26ac464f6e80571aa10741775fe89392ddb`. Both nine-file diffs had stable patch ID `892265ab7fb4f68ae4c66da0f504f19c12ae6e67`. No backport was applied.
+- Independent `code-review-lite` and `code-review-performance:medium` each reviewed `720d2d38d3..94819e5bba` in one pass and reported no findings.

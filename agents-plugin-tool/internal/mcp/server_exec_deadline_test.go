@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
-	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -115,7 +115,7 @@ func TestLocalExecDeadlineReadOnly(t *testing.T) {
 
 func timeoutPython(t *testing.T) string {
 	t.Helper()
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
+	python, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
 	if err != nil {
 		t.Fatal(err)
 	}

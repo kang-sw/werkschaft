@@ -148,3 +148,93 @@ func TestProbePythonTimesOut(t *testing.T) {
 		t.Fatalf("probePython timeout error = %v, want bounded timeout", err)
 	}
 }
+
+func TestResolveWithDeadline(t *testing.T) {
+	timeout := fmt.Errorf("wrapped probe timeout: %w", context.DeadlineExceeded)
+	broken := errors.New("broken interpreter")
+	for _, tc := range []struct {
+		name     string
+		results  map[string][]error
+		old      map[string]bool
+		missing  bool
+		override bool
+		expired  bool
+		want     string
+		calls    string
+	}{
+		{name: "timeout recovery", results: map[string][]error{"python3": {timeout, nil}}, want: "python3", calls: "python3,py,python,python3"},
+		{name: "later candidate wins first pass", results: map[string][]error{"python3": {timeout}, "py": {nil}}, want: "py", calls: "python3,py"},
+		{name: "retry order and launcher prefix", results: map[string][]error{"python3": {timeout, broken}, "py": {timeout, nil}}, want: "py", calls: "python3,py,python,python3,py"},
+		{name: "retry each timeout once", results: map[string][]error{"python3": {timeout, timeout}, "py": {timeout, timeout}, "python": {timeout, timeout}}, calls: "python3,py,python,python3,py,python"},
+		{name: "missing", missing: true},
+		{name: "old", old: map[string]bool{"python3": true, "py": true, "python": true}, calls: "python3,py,python"},
+		{name: "broken", calls: "python3,py,python"},
+		{name: "override", override: true, want: "configured-python"},
+		{name: "expired deadline", expired: true, results: map[string][]error{"python3": {timeout}}, calls: "python3,py,python"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls, lookups []string
+			counts := map[string]int{}
+			getenv := func(key string) string {
+				if key == Env && tc.override {
+					return "configured-python"
+				}
+				return ""
+			}
+			lookup := func(name string) (string, error) {
+				lookups = append(lookups, name)
+				if tc.missing {
+					return "", os.ErrNotExist
+				}
+				return name, nil
+			}
+			probe := func(path string, prefix []string) (bool, error) {
+				calls = append(calls, path)
+				wantPrefix := ""
+				if path == "py" {
+					wantPrefix = "-3"
+				}
+				if strings.Join(prefix, ",") != wantPrefix {
+					t.Fatalf("prefix for %s = %v, want %q", path, prefix, wantPrefix)
+				}
+				n := counts[path]
+				counts[path]++
+				if tc.old[path] {
+					return false, nil
+				}
+				if results := tc.results[path]; n < len(results) {
+					return results[n] == nil, results[n]
+				}
+				return false, broken
+			}
+			deadline := wstestutil.WaitDeadline(t)
+			if tc.expired {
+				deadline = time.Time{}
+			}
+			path, prefix, err := resolveWithDeadline("windows", getenv, lookup, probe, deadline)
+			if path != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("resolve = %q, %v, %v; want %q", path, prefix, err, tc.want)
+			}
+			if tc.want == "" && !strings.Contains(err.Error(), "no Python >= 3.10 interpreter found") {
+				t.Fatalf("missing discovery error: %v", err)
+			}
+			wantPrefix := ""
+			if tc.want == "py" {
+				wantPrefix = "-3"
+			}
+			if strings.Join(prefix, ",") != wantPrefix {
+				t.Fatalf("result prefix = %v, want %q", prefix, wantPrefix)
+			}
+			if got := strings.Join(calls, ","); got != tc.calls {
+				t.Fatalf("probe calls = %q, want %q", got, tc.calls)
+			}
+			wantLookups := "python3,py,python"
+			if tc.override {
+				wantLookups = ""
+			}
+			if got := strings.Join(lookups, ","); got != wantLookups {
+				t.Fatalf("lookup calls = %q, want %q", got, wantLookups)
+			}
+		})
+	}
+}

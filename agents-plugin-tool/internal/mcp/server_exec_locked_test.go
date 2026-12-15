@@ -21,9 +21,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -139,7 +139,7 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	if testing.Short() {
 		t.Skip("real controller and holder")
 	}
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
+	python, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
 	if err != nil {
 		t.Fatal(err)
 	}
