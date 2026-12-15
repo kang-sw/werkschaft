@@ -488,9 +488,6 @@
     "261215-feat-review-scope-envelope-rebalance-and-integration-sweep": {
       "registered_at": "2026-12-15T13:15:32Z"
     },
-    "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
-      "registered_at": "2026-12-15T08:07:30Z"
-    },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
     },
@@ -505,6 +502,9 @@
     },
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
+    },
+    "261216-bug-v0559-ci-run6-python-probe-anchor-helper-and-asset-id-tests": {
+      "registered_at": "2026-12-15T21:09:41Z"
     },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
       "registered_at": "2026-12-15T15:37:04Z"
