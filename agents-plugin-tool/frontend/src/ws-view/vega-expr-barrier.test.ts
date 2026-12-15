@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { Error as ErrorLevel, View, expressionFunction, parse } from "vega";
 import type { LoggerInterface } from "vega";
 import { expressionInterpreter } from "vega-interpreter";
+import { compile } from "vega-lite";
+import type { TopLevelSpec } from "vega-lite";
+import { validateAndSanitizeChartSpec } from "./chart.ts";
 import { installExpressionBarrier } from "./vega-expr-barrier.ts";
 
 function captureLogger(): { logger: LoggerInterface; errors: string[] } {
@@ -116,7 +119,7 @@ test("dangerous time calls and pad products never reach the original", () => {
     const sequence = name.endsWith("Sequence");
     const args = (date: unknown, step: unknown): unknown[] =>
       sequence ? ["quarter", date, 1e11, step] : ["quarter", date, step];
-    for (const step of [1e9, -1e9, Infinity, NaN, -10000.1]) {
+    for (const step of [10001, -10001, 1e9, -1e9, Infinity, NaN, -10000.1]) {
       reject(name, args(0, step), /step must be finite and at most/);
     }
     for (const date of [NaN, Infinity, 8.64e15, -8.64e15, 8.64e15 - 864e5, -8.64e15 + 864e5]) {
@@ -129,6 +132,118 @@ test("dangerous time calls and pad products never reach the original", () => {
   }
   reject("pad", ["", 256, "xx"], /length times character length/);
   reject("pad", ["", 2, "x".repeat(129)], /length times character length/);
+  for (const name of ["timeOffset", "utcOffset"]) {
+    for (const step of [Infinity, -Infinity, NaN]) {
+      reject(name, ["milliseconds", 0, step], /step must be finite/);
+    }
+  }
+});
+
+test("local and UTC millisecond offsets retain exact large constant-time results", async () => {
+  for (const name of ["timeOffset", "utcOffset"]) {
+    for (const step of [60000, -60000]) {
+      const { value, errors } = await evalSignal(`${name}('milliseconds', 123456789, ${step})`);
+      assert.deepEqual(errors, []);
+      assert.ok(value instanceof Date);
+      assert.equal(+value, 123456789 + step);
+    }
+    for (const step of ["1/0", "-1/0", "0/0"]) {
+      const { value, errors } = await evalSignal(`${name}('milliseconds', 0, ${step})`);
+      assert.equal(value, undefined);
+      assert.match(errors.join("\n"), /step must be finite/);
+    }
+    for (const step of [10001, -10001]) {
+      const { value, errors } = await evalSignal(`${name}('quarter', 0, ${step})`);
+      assert.equal(value, undefined);
+      assert.match(errors.join("\n"), /step must be finite and at most 10000/);
+    }
+  }
+  for (const name of ["timeSequence", "utcSequence"]) {
+    const accepted = await evalSignal(`${name}('milliseconds', 0, 10000)`);
+    assert.deepEqual(accepted.errors, []);
+    assert.ok(Array.isArray(accepted.value));
+    assert.equal(accepted.value.length, 10000);
+    for (const args of ["'milliseconds', 0, 10001", "'quarter', 0, 1e11, 10001"]) {
+      const rejected = await evalSignal(`${name}(${args})`);
+      assert.equal(rejected.value, undefined);
+      assert.match(rejected.errors.join("\n"), /more than 10000 items|step must be finite and at most 10000/);
+    }
+  }
+});
+
+test("style names datasets and values retain explicit tickCount diagnostics", () => {
+  for (const style of ["datasets", "values"]) {
+    const result = validateAndSanitizeChartSpec(JSON.stringify({
+      width: 400, mark: "point", data: { values: [{ x: 0 }, { x: 125 }] },
+      encoding: { x: { field: "x", type: "quantitative", axis: { style } } },
+      config: { style: { [style]: { tickCount: 125 } } }
+    }));
+    assert.equal(result.ok, false, style);
+    if (!result.ok) assert.match(result.reason, /tickCount/, style);
+  }
+});
+
+test("named object and array datasets render ordinary reserved-name row fields", async () => {
+  const rows = [
+    { x: 0, tickCount: 125, scale: { base: 101 }, formatType: "sequence" },
+    { x: 125, tickCount: 125, scale: { base: 101 }, formatType: "sequence" }
+  ];
+  for (const entry of [rows[0], rows]) {
+    const expected = Array.isArray(entry) ? entry : [entry];
+    const result = validateAndSanitizeChartSpec(JSON.stringify({
+      mark: "point", datasets: { named: entry }, data: { name: "named" },
+      encoding: { x: { field: "x", type: "quantitative" } }
+    }));
+    assert.ok(result.ok);
+    assert.equal(result.rows, expected.length);
+    installExpressionBarrier(expressionFunction);
+    const { logger, errors } = captureLogger();
+    const runtime = parse(compile(result.spec as unknown as TopLevelSpec).spec, undefined, { ast: true });
+    const view = new View(runtime, { expr: expressionInterpreter, renderer: "none", logger, logLevel: ErrorLevel });
+    try {
+      await view.runAsync();
+      assert.deepEqual(errors, []);
+      type Mark = { marktype?: string; items?: Mark[]; datum: typeof rows[number] };
+      const scene = view.scenegraph() as unknown as { root: Mark };
+      const marks = scene.root.items![0]!.items!.find(item => item.marktype === "symbol");
+      assert.ok(marks);
+      assert.equal(marks.items!.length, expected.length);
+      assert.deepEqual(marks.items!.map(item => {
+        const { x, tickCount, scale, formatType } = item.datum;
+        return { x, tickCount, scale, formatType };
+      }), expected);
+    } finally {
+      view.finalize();
+    }
+  }
+});
+
+test("named datasets preserve recursive own prototype and URL rejection", () => {
+  for (const key of ["__proto__", "constructor"]) {
+    const result = validateAndSanitizeChartSpec(JSON.stringify({
+      mark: "point", data: { name: "named" },
+      datasets: { named: { x: 1, nested: { [key]: { polluted: true } } } }
+    }));
+    assert.equal(result.ok, false, key);
+    if (!result.ok) assert.match(result.reason, /prototype|forbidden|constructor|__proto__/i);
+  }
+  for (const data of [
+    { data: { url: "https://example.com/data.json" } },
+    { data: { name: "named" }, datasets: { named: { url: "https://example.com/data.json" } } }
+  ]) {
+    const result = validateAndSanitizeChartSpec(JSON.stringify({ mark: "point", ...data }));
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.reason, /url/i);
+  }
+});
+
+test("named object datasets contribute to the combined inline row cap", () => {
+  const result = validateAndSanitizeChartSpec(JSON.stringify({
+    mark: "point", data: { values: Array.from({ length: 10000 }, (_, x) => ({ x })) },
+    datasets: { named: { x: 10000 } }
+  }));
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.match(result.reason, /exceed 10000 rows/);
 });
 
 test("real interpreter retains ordinary time offsets and bounded quarter sequences", async () => {

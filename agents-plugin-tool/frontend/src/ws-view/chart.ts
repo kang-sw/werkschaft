@@ -101,6 +101,7 @@ function finiteNumber(v: unknown): v is number {
 
 function inlineRows(values: unknown): number {
   if (Array.isArray(values)) return values.length;
+  if (isPlainObject(values)) return 1;
   if (typeof values === "string") return values.split("\n").length;
   return 0;
 }
