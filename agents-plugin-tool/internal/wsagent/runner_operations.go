@@ -583,9 +583,14 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	wbOnlyRev := int64(0)
 	credentialStale := false
 	authRefreshQueued := false
+	var canSteer *bool
 	if open {
 		c.mu.Lock()
 		rec = c.rec
+		if c.caps != nil {
+			allowed := c.caps.Allows(ItemSteer)
+			canSteer = &allowed
+		}
 		closed = c.closed
 		active = !closed && (c.turn || c.cmpActive || c.holding || len(c.approvals) != 0)
 		compacting = !closed && c.cmpActive
@@ -604,6 +609,24 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 			}, true
 		}
 		return wsdashboard.AgentSessionMeta{}, false
+	}
+	// Match Resolve's first applicable entry without allocating a complete
+	// capability map for each dashboard rail row before initialization.
+	if canSteer == nil {
+		if profile := r.opts.Backends[rec.Backend].Catalog; profile != nil {
+			role := RoleWorker
+			if rec.Lead {
+				role = RoleLead
+			}
+			allowed := false
+			for _, entry := range profile.Entries {
+				if entry.Item == ItemSteer && entry.applies(role, profile.Newest) {
+					allowed = entry.Grade != GradeUnsupported
+					break
+				}
+			}
+			canSteer = &allowed
+		}
 	}
 	retired := hasRedirect || rec.RetiredNonRecoverable
 	if redirectTo == "" {
@@ -625,6 +648,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		}
 	}
 	return wsdashboard.AgentSessionMeta{
+		CanSteer:              canSteer,
 		Hosted:                rec.Lead,
 		IsChild:               r.isChildRecord(rec),
 		IsCompanion:           isCompanion,

@@ -1172,9 +1172,13 @@ type SentMark struct {
 // order (wsinbox.Held: steered, then the rest); attachDir and replyID map
 // their images as attachmentView does.
 func heldViews(held []wsinbox.Record, attachDir, replyID string) []HeldView {
+	return heldViewsWithSteer(held, attachDir, replyID, true)
+}
+
+func heldViewsWithSteer(held []wsinbox.Record, attachDir, replyID string, canSteer bool) []HeldView {
 	out := make([]HeldView, 0, len(held))
 	for _, r := range held {
-		v := HeldView{ID: r.ID(), Steer: r.Entry.Steer, SteeredFrom: r.Entry.SteeredFrom, VoiceInput: r.Entry.VoiceInput, At: r.Entry.SentAt, Parts: r.Entry.Parts, Chips: r.Entry.Chips, Topics: r.Entry.Topics, Mentions: r.Entry.Mentions, CloseRequests: r.Entry.CloseRequests, Picks: r.Entry.Picks, Consoles: r.Entry.Consoles, Command: r.Entry.Command}
+		v := HeldView{SystemNotice: r.Entry.SystemNotice, CanSteer: canSteer, ID: r.ID(), Steer: r.Entry.Steer, SteeredFrom: r.Entry.SteeredFrom, VoiceInput: r.Entry.VoiceInput, At: r.Entry.SentAt, Parts: r.Entry.Parts, Chips: r.Entry.Chips, Topics: r.Entry.Topics, Mentions: r.Entry.Mentions, CloseRequests: r.Entry.CloseRequests, Picks: r.Entry.Picks, Consoles: r.Entry.Consoles, Command: r.Entry.Command}
 		if id, ok := r.Entry.ExecNotice(); ok {
 			raw := strings.Join(r.Entry.Parts, "\n\n")
 			if ev, ok := parseExecNotice(raw); ok {

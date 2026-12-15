@@ -327,6 +327,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	metaHost, hasSessionMeta := r.agents.(AgentSessionMetaHost)
 	if hasSessionMeta {
 		if meta, found := metaHost.SessionMeta(replyID); found {
+			in.CanSteer = meta.CanSteer
 			if meta.IsChild {
 				in.IsChild = true
 			}
@@ -569,6 +570,9 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	}
 	if metaHost, ok := r.agents.(AgentSessionMetaHost); ok {
 		meta, found := metaHost.SessionMeta(replyID)
+		if found && meta.CanSteer != nil && !*meta.CanSteer {
+			io.WriteString(h, "steer_unsupported\x01")
+		}
 		if found && meta.HarnessInstructions != nil {
 			hi := meta.HarnessInstructions
 			fmt.Fprintf(h, "hi\x00%s\x00%s\x00%s\x01", hi.State, strings.Join(hi.Stale, ","), hi.AppliedModel)

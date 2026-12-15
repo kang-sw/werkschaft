@@ -426,7 +426,8 @@ func buildSessionView(in pageInputs) SessionView {
 	v.Conversation = conversation(in.Snapshot.Lead, in.Ring, in.Page.MailBodies, contacts, lookup, pageReplyMarkdown(reg.Project, reg.ReplyID, in.Page), reg)
 	splitUserEntries(v.Conversation.Entries, in.AttachDir, reg.ReplyID)
 	v.Conversation.Users = countUserEntries(v.Conversation.Entries)
-	v.Conversation.Held = heldViews(in.Held, in.AttachDir, reg.ReplyID)
+	v.CanSteer = in.CanSteer == nil || *in.CanSteer
+	v.Conversation.Held = heldViewsWithSteer(in.Held, in.AttachDir, reg.ReplyID, v.CanSteer)
 	attributeBoardNavigation(&v.Conversation, in.Page.BoardTargets, in.Page)
 	heldForMarks := in.Held
 	if len(in.Claimed) > 0 {
