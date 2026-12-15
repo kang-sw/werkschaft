@@ -1,6 +1,8 @@
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const anchorSrc = [
   'dashboard-board-virtual.js',
@@ -108,6 +110,7 @@ function makeEl(tag, attrs = {}, children = []) {
     },
     matches(sel) {
       if (sel.includes(',')) return sel.split(',').some(s => el.matches(s.trim()));
+      if (sel === '.opt[data-opt]') return el.classList.contains('opt') && el.hasAttribute('data-opt');
       if (/^\.[\w-]+$/.test(sel)) return el.classList.contains(sel.slice(1));
       if (sel.includes('section.topic') && el.tagName === 'SECTION' && el.classList.contains('topic')) return true;
       if (sel.includes('.card.policy') && el.classList.contains('policy') && el.id.startsWith('item-')) return true;
@@ -118,6 +121,7 @@ function makeEl(tag, attrs = {}, children = []) {
     closest(sel) {
       for (let p = el; p; p = p.parentNode) {
         if (/^\.[\w-]+$/.test(sel) && p.classList?.contains(sel.slice(1))) return p;
+        if (sel === 'section.topic' && p.tagName === 'SECTION' && p.classList.contains('topic')) return p;
         if (sel === 'section.topic[data-topic]' && p.tagName === 'SECTION' && p.classList && p.classList.contains('topic') && p.hasAttribute('data-topic')) return p;
       }
       return null;
@@ -132,6 +136,9 @@ function makeEl(tag, attrs = {}, children = []) {
         for (const c of node.children) {
           let hit = false;
           if (sel === 'section.topic[data-topic]') hit = c.matches(sel) && c.hasAttribute('data-topic');
+          else if (sel === 'section.topic[data-wb-virtual]') hit = c.matches(sel) && c.hasAttribute('data-wb-virtual');
+          else if (sel === 'details.entry-panel, div.entry-panel') hit = ['DETAILS', 'DIV'].includes(c.tagName) && c.classList.contains('entry-panel');
+          else if (sel.includes('.opt[data-opt][aria-pressed="true"]')) hit = c.classList.contains('opt') && c.hasAttribute('data-opt') && c.getAttribute('aria-pressed') === 'true';
           else if (sel === 'details') hit = c.tagName === 'DETAILS';
           else if (sel === 'details, div.entry-panel[data-key]') hit = c.tagName === 'DETAILS' || (c.tagName === 'DIV' && c.classList.contains('entry-panel') && c.hasAttribute('data-key'));
           else if (/^\.[\w-]+$/.test(sel)) hit = c.matches(sel);
@@ -276,4 +283,145 @@ function loadVirtualWorld(nodes = [], ledger = false, extra = {}) {
   return { ctx, board, bcol, calls };
 }
 
-module.exports = { makeEl, makeTopic, makeCard, loadVirtualWorld, createElement };
+function retainedTopic(name, stub = false) {
+  const topic = makeTopic(name);
+  const head = topic.firstElementChild;
+  const label = makeEl('span', {}, [{ nodeType: 3, textContent: name }]);
+  head.appendChild(makeEl('button', {}, [label]));
+  const template = makeEl('template');
+  template.content = makeEl('fragment', {}, [makeEl('strong', {}, [{ nodeType: 3, textContent: 'title' }])]);
+  template.content.nodeType = 11;
+  head.appendChild(template);
+  if (stub) {
+    topic.removeChild(topic.children[1]);
+    topic.setAttribute('data-wb-virtual', '1');
+    topic.setAttribute('data-wb-stub', '1');
+  }
+  return topic;
+}
+
+function savedCardsFilter(board) {
+  // Run the Cards bootstrap and toolbar fragments in their own closure before
+  // installing the board anchor, as on a cold mount.
+  const src = ['cards.js', 'cards-toolbar.js'].map(f =>
+    fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
+  return vm.runInNewContext(src + `
+    board = root; galEl = mk("div");
+    opt = { key: "board", load: key => saved[key], save: (key, value) => saved[key] = value };
+    buildStateFilter();
+    countTopics();
+    return selectFilter;
+  })();`, {
+    root: board, saved: { 'board.state-filter': 'cards' }, window: {}, wsT: key => key,
+    document: { addEventListener() {}, createElement: tag => Object.assign(makeEl(tag), { addEventListener() {} }) },
+  });
+}
+
+function observedBoard(topics) {
+  const listeners = new Map();
+  const observers = new Set(), frames = new Map();
+  let id = 0;
+  class MutationObserver {
+    constructor(callback) { this.callback = callback; this.roots = new Map(); }
+    observe(node, options) {
+      this.roots.set(node, options);
+      observers.add(this);
+    }
+    takeRecords() { return []; }
+    disconnect() { this.roots.clear(); observers.delete(this); }
+  }
+  const world = loadVirtualWorld(topics, true, {
+    doc: {
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+    },
+    ctx: {
+      MutationObserver,
+      requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
+      cancelAnimationFrame(key) { frames.delete(key); },
+    },
+  });
+  const { ctx } = world;
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js'), ctx);
+  function fire(type, target = ctx.doc) {
+    for (const fn of listeners.get(type) || []) fn({ type, target });
+  }
+  function deliver(records) {
+    const changes = records.map(r => ({ type: 'childList', addedNodes: [], removedNodes: [], ...r }));
+    for (const observer of observers) {
+      const batch = changes.filter(({ target, type, attributeName }) => {
+        for (let n = target; n; n = n.parentNode) {
+          const options = observer.roots.get(n);
+          if (!options || (n !== target && !options.subtree)) continue;
+          if (type === 'childList' && options.childList) return true;
+          if (type === 'attributes' && (options.attributes || options.attributeFilter) &&
+              (!options.attributeFilter || options.attributeFilter.includes(attributeName))) return true;
+        }
+        return false;
+      });
+      if (batch.length) observer.callback(batch, observer);
+    }
+  }
+  function drain(afterFrame = () => {}) {
+    let count = 0;
+    while (frames.size) {
+      assert.ok(++count <= 100, 'layout queue converges');
+      const batch = [...frames.values()];
+      frames.clear();
+      batch.forEach(fn => fn());
+      afterFrame(count);
+    }
+  }
+  return { ...world, fire, deliver, drain, ledger: ctx.wsResidencyLedger, virtual: ctx.WsBoardVirtual };
+}
+
+function loadStream(ctx) {
+  delete ctx.wbHistory;
+  Object.assign(ctx.doc, { querySelectorAll: sel => ctx.doc.body.querySelectorAll(sel) });
+  Object.assign(ctx, {
+    document: ctx.doc, innerHeight: 800, getComputedStyle: () => ({ overflowY: 'visible' }),
+    addEventListener() {}, removeEventListener() {}, CustomEvent: class {},
+  });
+  vm.runInContext(readAssetSource('wswhiteboard', 'stream.js'), ctx);
+}
+
+function appendHistory(topic, size) {
+  const host = topic.appendChild(makeEl('div', { class: 'wb-history', 'data-history': topic.getAttribute('data-topic') }));
+  host.addEventListener = host.dispatchEvent = () => {};
+  const live = host.appendChild(makeEl('div', { class: 'history-live' }));
+  for (let i = 0; i < size; i++) {
+    const row = live.appendChild(makeEl('article', { class: 'timeline-row', 'data-row': 'e' + (i + 1) },
+      [makeEl('div', {}, [makeEl('span')])]));
+    row.getBoundingClientRect = () => ({ top: i * 10 - 10, bottom: i * 10, height: 10 });
+  }
+  return { host, live };
+}
+
+// Count both production paths, including recursive structural row walks.
+// The test oracle keeps the original countDomNodes and never charges its reads.
+function observeWalks(ctx) {
+  const ledger = ctx.wsResidencyLedger;
+  let sections = 0, rows = 0;
+  function watch(original) {
+    return function (node, ...args) {
+      if (ctx.topicKey(node) !== null &&
+          (!node.hasAttribute('data-wb-virtual') || node.children.some(child => !child.matches('.tophead')))) sections++;
+      if (node?.matches?.('.timeline-row, .wb-history-spacer')) rows++;
+      return original.call(this, node, ...args);
+    };
+  }
+  ledger.countDomNodes = watch(ledger.countDomNodes);
+  ctx.virtualRetainedNodes = watch(ctx.virtualRetainedNodes);
+  return function take() {
+    const sample = { sections, rows };
+    sections = rows = 0;
+    return sample;
+  };
+}
+
+module.exports = {
+  makeEl, makeTopic, makeCard, loadVirtualWorld, createElement, retainedTopic,
+  savedCardsFilter, observedBoard, loadStream, appendHistory, observeWalks,
+};

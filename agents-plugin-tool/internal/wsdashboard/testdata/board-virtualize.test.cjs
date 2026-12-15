@@ -1,10 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { readAssetSource } = require('./asset-source.cjs');
-const { makeEl, makeTopic, makeCard, loadVirtualWorld } = require('./board-virtualize-harness.cjs');
+const {
+  makeEl, makeTopic, makeCard, loadVirtualWorld, retainedTopic, savedCardsFilter,
+  observedBoard, loadStream, appendHistory, observeWalks,
+} = require('./board-virtualize-harness.cjs');
 
 test('BoardViewport model computes visibleRange and mountRange from scrollTop and viewH without selection input', () => {
   const { ctx } = loadVirtualWorld();
@@ -291,23 +290,6 @@ test('typing inside a focus-ime leased topic skips lease rescans; focus moves st
   assert.ok(synced.length > 0, 'unfocused selection changes rescan exempt topics again');
 });
 
-function retainedTopic(name, stub = false) {
-  const topic = makeTopic(name);
-  const head = topic.firstElementChild;
-  const label = makeEl('span', {}, [{ nodeType: 3, textContent: name }]);
-  head.appendChild(makeEl('button', {}, [label]));
-  const template = makeEl('template');
-  template.content = makeEl('fragment', {}, [makeEl('strong', {}, [{ nodeType: 3, textContent: 'title' }])]);
-  template.content.nodeType = 11;
-  head.appendChild(template);
-  if (stub) {
-    topic.removeChild(topic.children[1]);
-    topic.setAttribute('data-wb-virtual', '1');
-    topic.setAttribute('data-wb-stub', '1');
-  }
-  return topic;
-}
-
 test('500-topic full reconcile counts retained heads and protected bodies with bounded full traversals', () => {
   const nodes = Array.from({ length: 500 }, (_, i) => retainedTopic(`t${i}`, i === 490 || i === 491));
   nodes[50].setAttribute('data-test-docked', '1');
@@ -503,23 +485,6 @@ test('retained subtree mutations coalesce into one recount and pending writes ca
   assert.equal(ledger.snapshot().connectedNodes.board, 0);
 });
 
-function savedCardsFilter(board) {
-  // Run the Cards bootstrap and toolbar fragments in their own closure before
-  // installing the board anchor, as on a cold mount.
-  const src = ['cards.js', 'cards-toolbar.js'].map(f =>
-    fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
-  return vm.runInNewContext(src + `
-    board = root; galEl = mk("div");
-    opt = { key: "board", load: key => saved[key], save: (key, value) => saved[key] = value };
-    buildStateFilter();
-    countTopics();
-    return selectFilter;
-  })();`, {
-    root: board, saved: { 'board.state-filter': 'cards' }, window: {}, wsT: key => key,
-    document: { addEventListener() {}, createElement: tag => Object.assign(makeEl(tag), { addEventListener() {} }) },
-  });
-}
-
 for (const entry of ['anchorInit', 'full without prune', 'full with prune']) {
   test(`saved Cards filter counts hidden stubs and open asks on ${entry}`, () => {
     const { ctx, board, bcol } = loadVirtualWorld([], true, { doc: { addEventListener() {} } });
@@ -567,53 +532,6 @@ for (const entry of ['anchorInit', 'full without prune', 'full with prune']) {
       assert.equal(ledger.snapshot().protectedResidency.leaseCount, 0);
     }
   });
-}
-
-function observedBoard(topics) {
-  const observers = new Set(), frames = new Map();
-  let id = 0;
-  class MutationObserver {
-    constructor(callback) { this.callback = callback; this.roots = new Map(); }
-    observe(node, options) {
-      this.roots.set(node, options);
-      observers.add(this);
-    }
-    takeRecords() { return []; }
-    disconnect() { this.roots.clear(); observers.delete(this); }
-  }
-  const world = loadVirtualWorld(topics, true, {
-    ctx: {
-      MutationObserver,
-      requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
-      cancelAnimationFrame(key) { frames.delete(key); },
-    },
-  });
-  const { ctx } = world;
-  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js'), ctx);
-  function deliver(records) {
-    const changes = records.map(r => ({ type: 'childList', addedNodes: [], removedNodes: [], ...r }));
-    for (const observer of observers) {
-      const batch = changes.filter(({ target }) => {
-        for (let n = target; n; n = n.parentNode) {
-          const options = observer.roots.get(n);
-          if (options?.childList && (n === target || options.subtree)) return true;
-        }
-        return false;
-      });
-      if (batch.length) observer.callback(batch, observer);
-    }
-  }
-  function drain(afterFrame = () => {}) {
-    let count = 0;
-    while (frames.size) {
-      assert.ok(++count <= 100, 'layout queue converges');
-      const batch = [...frames.values()];
-      frames.clear();
-      batch.forEach(fn => fn());
-      afterFrame(count);
-    }
-  }
-  return { ...world, deliver, drain, ledger: ctx.wsResidencyLedger, virtual: ctx.WsBoardVirtual };
 }
 
 test('retained header burst blocks expansion from the first write through bounded convergence and reset', () => {
@@ -721,23 +639,10 @@ test('prune skips unchanged docked bodies and refreshes the one changed owner am
 
 test('rolling history exchanges one of 80 rows without recounting the topic or untouched rows', () => {
   const { ctx, board, virtual, ledger, deliver, drain } = observedBoard([]);
-  delete ctx.wbHistory;
-  Object.assign(ctx.doc, { addEventListener() {}, querySelectorAll: sel => board.querySelectorAll(sel) });
-  Object.assign(ctx, {
-    document: ctx.doc, innerHeight: 800, getComputedStyle: () => ({ overflowY: 'visible' }),
-    addEventListener() {}, CustomEvent: class {},
-  });
-  vm.runInContext(readAssetSource('wswhiteboard', 'stream.js'), ctx);
+  loadStream(ctx);
   const topic = board.appendChild(makeTopic('rolling'));
   topic.setAttribute('data-test-docked', '1');
-  const host = topic.appendChild(makeEl('div', { class: 'wb-history', 'data-history': 'rolling' }));
-  host.dispatchEvent = () => {};
-  const live = host.appendChild(makeEl('div', { class: 'history-live' }));
-  for (let i = 0; i < 80; i++) {
-    const row = live.appendChild(makeEl('article', { class: 'timeline-row', 'data-row': 'e' + (i + 1) },
-      [makeEl('div', {}, [makeEl('span')])]));
-    row.getBoundingClientRect = () => ({ top: i * 10 - 10, bottom: i * 10 });
-  }
+  const { host, live } = appendHistory(topic, 80);
   const count = ledger.countDomNodes;
   function roll(cap) {
     ledger.configure({ whiteboardRows: cap });
@@ -760,16 +665,12 @@ test('rolling history exchanges one of 80 rows without recounting the topic or u
   drain();
   check();
 
-  let sections = 0, rows = 0;
-  ledger.countDomNodes = n => {
-    if (n === topic) sections++;
-    if (n.matches?.('.timeline-row, .wb-history-spacer')) rows++;
-    return count(n);
-  };
+  const takeWalks = observeWalks(ctx);
+  ledger.countDomNodes(topic);
+  assert.deepEqual(takeWalks(), { sections: 1, rows: 0 }, 'ledger counter is live');
   const samples = [];
   for (const cap of [79, 80]) {
     const old = live.firstElementChild;
-    sections = rows = 0;
     roll(cap);
     const current = live.firstElementChild;
     assert.notEqual(current, old);
@@ -780,7 +681,7 @@ test('rolling history exchanges one of 80 rows without recounting the topic or u
     deliver([{ target: live, addedNodes: [current] }, { target: live, removedNodes: [old] }]);
     drain();
     check();
-    samples.push({ cap, sections, rows });
+    samples.push({ cap, ...takeWalks() });
   }
 
   // A gap and its controls belong to the board even inside the tracked live list.
@@ -788,5 +689,6 @@ test('rolling history exchanges one of 80 rows without recounting the topic or u
   deliver([{ target: live, addedNodes: [gap] }]);
   drain();
   check();
+  assert.deepEqual(takeWalks(), { sections: 1, rows: 80 }, 'structural gap recount reaches the section and every direct row');
   for (const sample of samples) assert.ok(!sample.sections && sample.rows <= 2, JSON.stringify(samples));
 });
