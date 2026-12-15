@@ -557,6 +557,9 @@
         }
       }
     },
+    "261215-bug-sweep15-r2-migration-settlement-fence-staging-and-cap": {
+      "registered_at": "2026-12-15T08:41:48Z"
+    },
     "261215-bug-sweep16-r2-scn03-reload-and-lease-reconciliation": {
       "registered_at": "2026-12-15T07:15:20Z",
       "lease": {
