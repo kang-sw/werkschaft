@@ -42,7 +42,7 @@ func TestSessionGCHistoryBudgetWrapAndBackoff(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	approve := func(keys []string) error {
-		if len(keys) > 512 {
+		if len(keys) > 64 {
 			t.Fatalf("unbounded history batch: %d", len(keys))
 		}
 		for _, key := range keys {
@@ -591,5 +591,93 @@ func TestSessionGCSidePermissionsExpireBetweenBatches(t *testing.T) {
 			}
 			sideExists(t, history, true)
 		})
+	}
+}
+
+func TestSessionGCHistoryRemovalFailureKeepsStream(t *testing.T) {
+	db, now := sessionGCFixture(t)
+	for i := 0; i < 1030; i++ {
+		sideHistory(t, db, fmt.Sprintf("failure-%04d", i), now.Add(-2*time.Hour))
+	}
+	failure := errors.New("persistent removal failure")
+	first := ""
+	blocked := true
+	attempts := 0
+	remove := func(path string) error {
+		if first == "" {
+			first = path
+		}
+		if path == first {
+			attempts++
+			if blocked {
+				return failure
+			}
+		}
+		return os.RemoveAll(path)
+	}
+	approve := func(keys []string) error { return nil }
+	run := func(wantError bool) {
+		t.Helper()
+		err := db.gcHistorySideRemove(context.Background(), now, now.Add(-time.Hour), false, approve, func(string) bool { return true }, remove)
+		if errors.Is(err, failure) != wantError || err != nil && !errors.Is(err, failure) {
+			t.Fatalf("removal: %v", err)
+		}
+	}
+	run(true)
+	if db.gcHistory.dir == nil || attempts != 1 {
+		t.Fatal("failure reset stream")
+	}
+	run(false)
+	run(false)
+	entries, err := os.ReadDir(filepath.Dir(first))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("healthy suffix retained: %d %v", len(entries), err)
+	}
+	run(true)
+	if attempts != 2 {
+		t.Fatalf("retry attempts: %d", attempts)
+	}
+	blocked = false
+	if err := db.gcHistorySideRemove(context.Background(), now, now.Add(-time.Hour), true, approve, func(string) bool { return true }, remove); err != nil {
+		t.Fatal(err)
+	}
+	sideExists(t, first, false)
+}
+
+func TestSessionGCHistoryLaterPolicyUncertainty(t *testing.T) {
+	db, now := sessionGCFixture(t)
+	paths := map[string]string{}
+	for i := 0; i < 130; i++ {
+		key := fmt.Sprintf("uncertain-%03d", i)
+		paths[key] = sideHistory(t, db, key, now.Add(-2*time.Hour))
+	}
+	failure := errors.New("later policy uncertain")
+	calls := 0
+	permitted := map[string]bool{}
+	removed := map[string]bool{}
+	approve := func(keys []string) error {
+		calls++
+		if len(keys) > 64 {
+			t.Fatalf("policy group: %d", len(keys))
+		}
+		permitted = map[string]bool{}
+		if calls == 2 {
+			return failure
+		}
+		for _, key := range keys {
+			permitted[key] = true
+			removed[key] = true
+		}
+		return nil
+	}
+	err := db.gcHistorySide(context.Background(), now, now.Add(-time.Hour), false, approve, func(key string) bool { return permitted[key] })
+	if !errors.Is(err, failure) || calls != 2 || len(removed) != 64 {
+		t.Fatalf("policy calls=%d removed=%d err=%v", calls, len(removed), err)
+	}
+	for key, path := range paths {
+		sideExists(t, path, !removed[key])
+	}
+	if db.gcHistory.dir != nil {
+		t.Fatal("uncertain policy retained cursor")
 	}
 }

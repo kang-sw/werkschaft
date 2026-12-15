@@ -171,6 +171,11 @@ func (db *sessionDB) gcLocalSide(ctx context.Context, now, cutoff time.Time, exp
 }
 
 func (db *sessionDB) gcHistorySide(ctx context.Context, now, cutoff time.Time, bypass bool, approve func([]string) error, recheck func(string) bool) error {
+	return db.gcHistorySideRemove(ctx, now, cutoff, bypass, approve, recheck, os.RemoveAll)
+}
+
+// Pass-local removal seam keeps fault injection independent of other instances.
+func (db *sessionDB) gcHistorySideRemove(ctx context.Context, now, cutoff time.Time, bypass bool, approve func([]string) error, recheck func(string) bool, remove func(string) error) error {
 	c := &db.gcHistory
 	root := filepath.Join(db.dirs.cacheRoot(), wsmailbox.HistoryDirName)
 	ready, err := c.startSidePass(root, now, bypass)
@@ -196,38 +201,42 @@ func (db *sessionDB) gcHistorySide(ctx context.Context, now, cutoff time.Time, b
 			keys = append(keys, entry.Name())
 		}
 	}
-	if len(keys) == 0 {
-		if readErr == io.EOF || len(entries) < 512 {
-			c.finishSideCycle(now)
-		}
-		return nil
-	}
-	if err := approve(keys); err != nil {
-		c.reset()
-		return err
-	}
-	if !c.sameSideRoot(root) {
-		return nil
-	}
-	for _, key := range keys {
-		if err := ctx.Err(); err != nil {
+	var failures error
+	for len(keys) > 0 {
+		n := min(64, len(keys))
+		group := keys[:n]
+		keys = keys[n:]
+		if err := approve(group); err != nil {
 			c.reset()
-			return err
+			return errors.Join(failures, err)
 		}
-		path := filepath.Join(root, key)
-		info, err := os.Lstat(path)
-		if err == nil && info.IsDir() && info.ModTime().Before(cutoff) && recheck(key) {
-			if err := os.RemoveAll(path); err != nil {
+		if !c.sameSideRoot(root) {
+			return failures
+		}
+		for _, key := range group {
+			if err := ctx.Err(); err != nil {
 				c.reset()
-				return err
+				return errors.Join(failures, err)
 			}
-			c.progress = true
+			// Filter cached permissions and SQL absence before fresh file I/O.
+			if !recheck(key) {
+				continue
+			}
+			path := filepath.Join(root, key)
+			info, err := os.Lstat(path)
+			if err == nil && info.IsDir() && info.ModTime().Before(cutoff) && recheck(key) {
+				if err := remove(path); err != nil {
+					failures = errors.Join(failures, err)
+					continue
+				}
+				c.progress = true
+			}
 		}
 	}
 	if readErr == io.EOF || len(entries) < 512 {
 		c.finishSideCycle(now)
 	}
-	return nil
+	return failures
 }
 
 // sameSideRoot fails closed if a policy callback replaced or redirected a root.
