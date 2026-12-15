@@ -522,9 +522,6 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
-    "261216-bug-sweep24-audit-agy-shard-compaction-and-rationale-fixes": {
-      "registered_at": "2026-12-15T17:29:31Z"
-    },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
       "registered_at": "2026-12-15T15:37:04Z"
     },
