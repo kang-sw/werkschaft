@@ -18,7 +18,7 @@ import (
 var (
 	pooledSummaryResponseStartBudget         = 30 * time.Second
 	pooledSummaryInferenceBudget             = 600 * time.Second
-	retiredSummaryRestartMaxPasses           = 2
+	retiredSummaryRestartMaxPasses           = 3
 	retiredSummaryRestartResponseStartBudget = 30 * time.Second
 	retiredSummaryRestartInferenceBudget     = 2 * time.Minute
 	retiredSummaryRestartWallClockBudget     = 5 * time.Minute
@@ -41,10 +41,6 @@ type compactionSummaryCache struct {
 	mode    map[string]bool
 	targets map[summaryTargetKey]AcquireSpec
 	tiers   map[summaryTargetKey]string
-	// large holds the uncapped compaction-summary:large tuple per harness
-	// (ladder Passes 4-5); it shares the primary entries' generation.
-	large      map[string]AcquireSpec
-	largeTiers map[string]string
 }
 
 // Resolve routes at startup/config refresh, never during the summary call.
@@ -58,7 +54,7 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	if c.summaryCache.loaded && c.summaryCache.gen == gen {
 		return
 	}
-	cache := compactionSummaryCache{loaded: true, gen: gen, mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}, tiers: map[summaryTargetKey]string{}, large: map[string]AcquireSpec{}, largeTiers: map[string]string{}}
+	cache := compactionSummaryCache{loaded: true, gen: gen, mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}, tiers: map[summaryTargetKey]string{}}
 	resolver := c.compactionResolver(c.record())
 	harnesses := TierHarnesses(c.r.opts.Backends)
 	anyPooled := false
@@ -73,7 +69,7 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	if anyPooled && cache.wired {
 		cfg := c.r.supervisorConfig(c.record())
 		leadHarness := c.r.RootLeadHarness(c.r.holderCaller(c.record()))
-		resolve, resolveLarge := c.r.summaryTargetResolvers(cfg, leadHarness)
+		resolve := c.r.summaryTargetResolver(cfg, leadHarness)
 		for _, h := range harnesses {
 			for _, ceiling := range []string{"", "small", "medium", "large", "xlarge"} {
 				spec, tier, ok := resolve(h, primarySummaryCeiling(ceiling))
@@ -81,10 +77,6 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 					cache.targets[summaryTargetKey{h, ceiling}] = spec
 					cache.tiers[summaryTargetKey{h, ceiling}] = tier
 				}
-			}
-			if spec, tier, ok := resolveLarge(h); ok {
-				cache.large[h] = spec
-				cache.largeTiers[h] = tier
 			}
 		}
 	}
@@ -94,8 +86,6 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	snapshot.mode = maps.Clone(cache.mode)
 	snapshot.targets = maps.Clone(cache.targets)
 	snapshot.tiers = maps.Clone(cache.tiers)
-	snapshot.large = maps.Clone(cache.large)
-	snapshot.largeTiers = maps.Clone(cache.largeTiers)
 	c.summarySnapshot.Store(&snapshot)
 }
 
@@ -123,7 +113,7 @@ func summaryTierRank(size string) int {
 	return 1
 }
 
-// primarySummaryCeiling bounds ladder Passes 1-3 at medium: small sessions keep
+// primarySummaryCeiling bounds all windows at medium: small sessions keep
 // small, and unrecorded or larger tiers never exceed medium.
 func primarySummaryCeiling(ceiling string) string {
 	if ceiling == "" || summaryTierRank(ceiling) > summaryTierRank("medium") {
@@ -147,8 +137,7 @@ func (c *conv) pooledSummaryEnabled(req *compactRequest) bool {
 		h = req.target.backend
 	}
 	_, primary := c.summaryCache.targets[summaryTargetKey{h, summaryTierCeiling(c.rec.Tier)}]
-	_, large := c.summaryCache.large[h]
-	return c.summaryCache.mode[c.rec.Backend] && c.summaryCache.wired && (primary || large)
+	return c.summaryCache.mode[c.rec.Backend] && c.summaryCache.wired && primary
 }
 
 func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) string {
@@ -157,7 +146,7 @@ func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) str
 	return spec.AccountSlotID
 }
 
-// Pin each ladder tuple before leaving the actor. Pending and explicit targets
+// Pin the summary tuple before leaving the actor. Pending and explicit targets
 // are user choices even when their normalized ID matches the current default.
 func (c *conv) bindSummaryAccountSlot(req *compactRequest, spec *AcquireSpec) {
 	if req.target != nil || spec.Harness != c.rec.Backend {
@@ -180,7 +169,7 @@ func (c *conv) bindSummaryAccountSlot(req *compactRequest, spec *AcquireSpec) {
 	spec.implicitDefault = spec.AccountSlotID == wscred.DefaultAccountSlotID
 }
 
-// Cross-harness summaries, including Werk's ladder, inherit the routed
+// Cross-harness summaries, including Werk, inherit the routed
 // harness's active slot. Use the in-memory registry snapshot even at revision 0.
 func (r *Runner) bindActiveSummarySlot(spec *AcquireSpec) {
 	if !wscred.SupportedSlotHarness(spec.Harness) || r.opts.AccountSlots == nil {
@@ -270,38 +259,21 @@ func (c *conv) cancelSummaryRotation(cause ...error) {
 	}
 }
 
-// summaryPrompt only formats the captured inputs; it carries no reread paths
-// or file contents. Project after budgets so mail references always have a
-// survivor.
-func (c *conv) summaryPrompt(in externalRotationInput, share int) (string, *wscompact.OmittedRange) {
-	return c.summaryPromptWithHint(in, wscompact.HintSection(in.hint, in.rec.WSKey), share)
-}
-
-// summaryPromptWithHint renders one pass with a pre-framed hint section. The
-// ladder renders the (unbounded, caller-sized) hint once per rotation: its
-// scrub is a full regex scan, so repeating it per pass multiplies the cost.
-func (c *conv) summaryPromptWithHint(in externalRotationInput, hintSection string, share int) (string, *wscompact.OmittedRange) {
-	task, state, transcript, held, omitted := summaryPromptFields(in, share)
-	var priorSnap *wscompact.SummarySnapshot
-	if in.priorSummary != nil {
-		priorSnap = wscompact.SnapshotFromSummary(&wscompact.LeadSummary{Prose: in.priorSummary.Prose}, in.rec.WSKey)
-	}
-	return wscompact.SummaryInput(struct {
-		PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
-		Task         string                     `json:"task"`
-		State        string                     `json:"state"`
-		HeldMail     string                     `json:"held_mail"`
-	}{priorSnap, task, state, held}, hintSection, transcript), omitted
-}
-
 func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool) {
-	normalized, _, usable := normalizePooledSummary(raw)
+	summary, ok, _ := decodePooledSummary(raw, paths, prior)
+	return summary, ok
+}
+
+// Return the salvage reason with the decoded reply so classification never
+// reparses and rescrubs a model response to reconstruct its diagnostic.
+func decodePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool, string) {
+	normalized, reason, usable := normalizePooledSummary(raw)
 	if !usable && (prior == nil || normalized == nil) {
-		return nil, false
+		return nil, false, ""
 	}
 	draft, _, err := wscompact.ParseLeadSummaryDraft(normalized)
 	if err != nil || draft == nil {
-		return nil, false
+		return nil, false, ""
 	}
 	// Overlay prose only onto prior prose so omitted/null fields preserve prior
 	// values, "" explicitly clears, and prior reread paths are never sticky across
@@ -326,7 +298,7 @@ func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary
 	for i := range summary.Prose {
 		summary.Prose[i] = wscompact.EscapeFramingCloseTags(wscompact.Scrub(summary.Prose[i]))
 	}
-	return summary, true
+	return summary, true, reason
 }
 
 // normalizePooledSummary is deliberately consumer-local: supervisor and other
@@ -438,14 +410,14 @@ type externalRotationInput struct {
 	// a pooled summary turns it into span before its first pass.
 	spanCapture *rotationSpanCapture
 	// span is the unified post-cut delta (prior cut output + all audit kinds +
-	// ring-only kinds) rendered per ladder pass.
+	// ring-only kinds) captured once for the fold.
 	span *wscompact.FlatSpan
-	// summaryPass/omitted describe the accepted ladder pass (0/nil otherwise).
+	// summaryPass counts completed windows on success. New folds omit no range.
 	summaryPass            int
 	omitted                *wscompact.OmittedRange
 	summaryState, heldMail string
 	// hint is the request's raw compactor hint: rendered outside the delta in
-	// every pass and in the checkpoint, never trimmed ("" renders nothing).
+	// the final window and in the checkpoint, never trimmed ("" renders nothing).
 	hint                                     string
 	priorSummary                             *wscompact.LeadSummary
 	hasDelta                                 bool
@@ -480,22 +452,12 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		harness = req.target.backend
 	}
 	targetKey := summaryTargetKey{harness, summaryTierCeiling(in.rec.Tier)}
-	spec, primaryAvailable := c.summaryCache.targets[targetKey]
-	if primaryAvailable {
-		c.bindSummaryAccountSlot(req, &spec)
-	}
-	largeSpec, largeAvailable := c.summaryCache.large[harness]
-	if largeAvailable {
-		c.bindSummaryAccountSlot(req, &largeSpec)
-	}
+	spec := c.summaryCache.targets[targetKey]
+	c.bindSummaryAccountSlot(req, &spec)
 	w := c.r.compactionSummaryWiring()
 	summaryTier := c.summaryCache.tiers[targetKey]
 	if summaryTier == "" {
 		summaryTier = summaryStageSize(w.Stage)
-	}
-	largeTier := c.summaryCache.largeTiers[harness]
-	if largeTier == "" {
-		largeTier = "large"
 	}
 	c.captureSummaryState(&in)
 	reqCopy := *req
@@ -540,17 +502,15 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	// Capture loop-owned inputs and budget overrides on the actor before
 	// starting the attempt chain.
 	responseBudget, inferenceBudget := pooledSummaryResponseStartBudget, pooledSummaryInferenceBudget
-	maxPasses := 0
-	ladderBudget := summaryLadderBudget(responseBudget, inferenceBudget)
+	maxPasses := summaryFoldMaxPasses
 	if req.triggerPath == retiredSummaryTriggerPath {
 		responseBudget = retiredSummaryRestartResponseStartBudget
 		inferenceBudget = retiredSummaryRestartInferenceBudget
 		maxPasses = retiredSummaryRestartMaxPasses
-		passBudget := summaryLadderBudget(responseBudget, inferenceBudget)
-		if maxPasses > 0 {
-			passBudget = summaryLadderBudgetForPasses(maxPasses, responseBudget, inferenceBudget)
-		}
-		ladderBudget = min(passBudget, retiredSummaryRestartWallClockBudget)
+	}
+	foldBudget := summaryFoldBudget(maxPasses, responseBudget, inferenceBudget)
+	if req.triggerPath == retiredSummaryTriggerPath {
+		foldBudget = min(foldBudget, retiredSummaryRestartWallClockBudget)
 	}
 	c.r.wg.Add(1)
 	go func() {
@@ -575,34 +535,15 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			in.span = c.r.readRotationSpan(ctx, *sc)
 			in.spanCapture = nil
 		}
-		var primary, large *AcquireSpec
-		if primaryAvailable {
-			primary = &spec
-		}
-		if largeAvailable {
-			large = &largeSpec
-		}
-		// The ladder-wide budget only bounds the LLM passes. Expiry is not an
-		// abort: the rotation below still lands on the deterministic fallback
-		// prepared before the ladder; aborts follow the outer ctx only.
-		hintSection := wscompact.HintSection(in.hint, in.rec.WSKey)
-		ladderCtx, cancelLadder := context.WithTimeout(ctx, ladderBudget)
-		result := runSummaryLadder(ladderCtx, summaryLadder{
-			Primary: primary, Large: large, MaxPasses: maxPasses,
-			Prior: in.priorSummary, Log: log,
-			Render: func(share int) (string, *wscompact.OmittedRange) {
-				return c.summaryPromptWithHint(in, hintSection, share)
-			},
-			Attempt: func(ctx context.Context, target AcquireSpec, prompt, role string) (string, error) {
-				tier := summaryTier
-				if role == summaryRoleLarge {
-					tier = largeTier
-				}
-				return w.Pool.Execute(ctx, EphemeralRequest{
-					Acquire: target, Prompt: prompt, ResponseSchema: append(json.RawMessage(nil), w.Stage.Schema...),
-					ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,
-					Attribution: EphemeralAttribution{Role: role, Tier: tier, Session: in.rec.ReplyID},
-				})
+		// Expiry of the probe and fold budget still permits deterministic
+		// fallback. Only the outer rotation context can abort completion.
+		foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
+		result := runSummaryFold(foldCtx, summaryFold{
+			Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: maxPasses, Log: log,
+			Request: EphemeralRequest{
+				Acquire: spec, ResponseSchema: w.Stage.Schema,
+				ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,
+				Attribution: EphemeralAttribution{Tier: summaryTier, Session: in.rec.ReplyID},
 			},
 		})
 		cancelLadder()
@@ -632,7 +573,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			}
 			// A retired holder's own exit, an interrupt, or a new turn epoch cannot
 			// resume the retired session: they land on the deterministic fallback
-			// prepared before the ladder and respawn. Only close or quit aborts.
+			// prepared before the fold and respawn. Only close or quit aborts.
 			superseded := ctx.Err() != nil || c.proc != proc || c.summaryTurnEpoch != turnEpoch
 			if c.closed || c.quitting || superseded && !p.retired {
 				log("outcome", "aborted")
@@ -648,7 +589,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			}
 			if accepted && summary != nil {
 				in.summary = mergePooledWorkerSummary(summary, req.lead, in.summary)
-				in.summaryPass, in.omitted = result.Pass, result.Omitted
+				in.summaryPass, in.omitted = result.Pass, nil
 			} else if superseded {
 				outcome = "deterministic_after_retire"
 			}
@@ -772,8 +713,7 @@ func classifyPooledSummary(ctx context.Context, raw string, err error, paths []s
 	case err != nil:
 		return nil, false, "turn_failed"
 	}
-	if summary, accepted := parsePooledSummary(raw, paths, prior); accepted {
-		_, reason, _ := normalizePooledSummary(raw)
+	if summary, accepted, reason := decodePooledSummary(raw, paths, prior); accepted {
 		if reason != "" {
 			return summary, true, "pooled_salvaged reason=" + reason
 		}
@@ -817,48 +757,28 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 
 // summaryTargetResolver shares tier selection between compaction and import.
 func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, leadHarness string) func(string, string) (AcquireSpec, string, bool) {
-	primary, _ := r.summaryTargetResolvers(cfg, leadHarness)
-	return primary
-}
-
-// summaryTargetResolvers resolve configuration once per refresh, not once per
-// harness and ceiling. primary(harness, ceiling) is capped at ceiling;
-// large(harness) resolves compaction-summary:large without capSummaryRoute
-// (ladder Passes 4-5).
-func (r *Runner) summaryTargetResolvers(cfg wsconfig.Options, leadHarness string) (primary func(string, string) (AcquireSpec, string, bool), large func(string) (AcquireSpec, string, bool)) {
-	primary = func(string, string) (AcquireSpec, string, bool) { return AcquireSpec{}, "", false }
-	large = func(string) (AcquireSpec, string, bool) { return AcquireSpec{}, "", false }
+	unavailable := func(string, string) (AcquireSpec, string, bool) { return AcquireSpec{}, "", false }
 	w := r.compactionSummaryWiring()
 	if w.Pool == nil {
-		return primary, large
+		return unavailable
 	}
 	graph, err := r.tierGraph(AgentCaller{Config: cfg})
 	if err != nil {
-		return primary, large
+		return unavailable
 	}
 	bindings := NewTierBindingResolver(cfg, r.opts.Backends)
-	bind := func(route wsconfig.TierResolution) (AcquireSpec, string, bool) {
+	return func(harness, ceiling string) (AcquireSpec, string, bool) {
+		routed, err := graph.Resolve(CompactionSummaryRole+":"+summaryStageSize(w.Stage), harness, leadHarness)
+		if err != nil {
+			return AcquireSpec{}, "", false
+		}
+		route := capSummaryRoute(routed, ceiling)
 		binding, err := bindings.Routed(route)
 		if err != nil || !w.Pool.SupportsHarness(TierRuntimeHarness(route.Harness)) {
 			return AcquireSpec{}, "", false
 		}
 		return AcquireSpec{Harness: TierRuntimeHarness(route.Harness), Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt}, route.Rank(), true
 	}
-	primary = func(harness, ceiling string) (AcquireSpec, string, bool) {
-		routed, err := graph.Resolve(CompactionSummaryRole+":"+summaryStageSize(w.Stage), harness, leadHarness)
-		if err != nil {
-			return AcquireSpec{}, "", false
-		}
-		return bind(capSummaryRoute(routed, ceiling))
-	}
-	large = func(harness string) (AcquireSpec, string, bool) {
-		routed, err := graph.Resolve(CompactionSummaryRole+":large", harness, leadHarness)
-		if err != nil {
-			return AcquireSpec{}, "", false
-		}
-		return bind(routed)
-	}
-	return primary, large
 }
 
 // mergePooledWorkerSummary retains model coverage of post-cut history while

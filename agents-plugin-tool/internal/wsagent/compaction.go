@@ -332,8 +332,8 @@ type compactRequest struct {
 	targetSlotID        string
 	admittedSlot        slotAdmission
 	// hint is the caller's raw compactor hint, carried whole (no length cap).
-	// Every prompt and checkpoint section rendering it scrubs and escapes it;
-	// it is never part of the flattened delta's byte-mass share.
+	// The final fold window and checkpoint render it scrubbed and escaped
+	// outside the transcript.
 	hint string
 }
 
@@ -1276,7 +1276,7 @@ func (c *conv) compactIdle() bool {
 		}
 		if c.proc == nil && req.triggerPath == retiredSummaryTriggerPath {
 			// A restart-restored retired handoff rotates processless: no start
-			// loaded the summary routes, so resolve them before the ladder.
+			// loaded the summary routes, so resolve them before folding.
 			c.loadCompactionSummary(compactionConfigGen.Load())
 		}
 		hasDelta := true
@@ -1614,7 +1614,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	summary, autoFallback := in.summary, in.autoFallback
 	prose := wscompact.WithCarryoverUnavailableNote(scrubRotationProse(summary), in.carryoverUnavailable)
 	// <dialog> is only a safety net for the mechanical fallback (pool disabled
-	// or every ladder pass failed): an accepted pass sets summaryPass >= 1, and
+	// or incomplete fold). A complete fold sets summaryPass >= 1, and
 	// zero-delta or explicit (req.lead) rotations carry authored/prior prose.
 	dialog := ""
 	if usedFallback := in.hasDelta && req.lead == nil && in.summaryPass == 0; usedFallback {
