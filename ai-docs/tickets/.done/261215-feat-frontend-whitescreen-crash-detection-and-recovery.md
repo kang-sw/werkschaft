@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2fc39e2431648f6e
 sage-review-completeness-reviewed: 2fc39e2431648f6e
+completed: 2026-12-15
 ---
 
 # Frontend White-Screen & Crash Detection, Pre-Crash Breadcrumb Preservation, and Auto-Recovery
@@ -165,6 +166,14 @@ Per `AGENTS.md` `### Compatibility Tiers` and `ai-docs/manuals/release-compatibi
    - Exercise a healthy pin with an exhausted daemon recovery budget, an in-flight connect, updater failure/success, stale completion after escalation, Retry reset and once-only navigation. Test the pinned crash card actions and payload, unchanged pinned denial outside the card, wrong sender/frame/URL, updater denial and revocation after Retry.
    - Run `npm test --prefix desktop` from `agents-plugin-tool/` and `go test -count=1 ./internal/frontendcontract/... -run TestJSTestwaitRatchet` via `ws/exec.locked`.
 
+### Result (a6ffa9d7b5) - 2026-12-15
+
+The shell forces a fresh document on renderer loss while preserving healthy reconnects. The third crash within 60 seconds latches a restricted local recovery card. Secondary windows have independent counters. Native Web Cards require explicit navigation or reload after a crash, including after idle retirement. The existing dashboard reload action already delegates to the controller. Startup diagnostics, process hooks, local-only Crashpad and 11 translations landed in this phase.
+
+The focused Node group passed 212 tests. After installing pinned Desktop dependencies offline, the locked Desktop run with Chromium passed 752 tests with five Windows-only skips. The unrelated AppImage swap test failed once and passed alone and in the integrated rerun. TestJSTestwaitRatchet and the wsi18n package passed. Zero warnings.
+
+Performance review found no defects. Correctness review led to 87d8936d21, preserving ordinary diagnostic prose, punctuation and safe fields during credential scrubbing. Its 78 focused tests passed before the final integrated rerun. If the local recovery page itself crashes while latched, the menu remains the manual fallback to prevent another automatic loop. Native crash acceptance follows in Phase 3.
+
 ### Phase 2: Pre-Crash Breadcrumb Mirroring IPC, Crash-Only RAM Flush, and Daemon `POST /api/frontend-errors` Rotating Log
 
 Depends on Phase 1 for process hooks and renderer lifecycle. The renderer producer follows in Phase 3.
@@ -184,6 +193,12 @@ Depends on Phase 1 for process hooks and renderer lifecycle. The renderer produc
 4. **Phase 2 verification:**
    - Add Go unit and HTTP tests (`internal/wsdashboard/frontend_error_route_test.go`) covering `TrustedWrite` rejection (cross-origin / untrusted LAN), payload cap, rate limiting, JSONL delta-append formatting, `8 MiB` -> `.1` rotation, and `TestTestwaitRatchet` / `TestWindowsTestStaticGuards` compliance (`CanonicalTempDir`, `CloseBeforeTempDir`, OS-guarded file permissions).
    - Add Electron unit tests covering preload `isTop()` / origin gating, RAM ring bounding, zero disk writes during normal mirroring, crash-triggered flush, and 10-file whole-file rotation.
+
+### Result (64d1ba9aef) - 2026-12-15
+
+The pinned main document sends up to 32 entries and 64 KiB per batch. Electron keeps 500 entries in RAM with no routine file operations. A committed navigation resets the sequence. Native incidents and fatal signals save at most ten whole snapshots. Fatal writes have a ten-second cooldown. The trusted local POST admits 30 attempts per minute and adds server time in Unix milliseconds. Each accepted report uses one warm append to an 8 MiB log with one retained generation and a handle closed on shutdown.
+
+Tests first exposed HTML, screenshot cookie and short Basic credential leaks. The repair passed all 102 focused Desktop tests. The locked Desktop and JS wait run passed 766 tests with five Windows-only skips. Go 1.23.0 passed TestFrontendError*, TestFrontendDump*, TestTestwaitRatchet and TestWindowsTestStaticGuards, including admission, direct redaction, warm I/O and rotation. Zero warnings. Independent reviews found no blocking issues. Two minor cases of conservative masking remain. The preload can hide ordinary state labels and the daemon can absorb a trailing quote after a URL query. Producer and live session relay checks follow in Phase 3.
 
 ### Phase 3: Frontend Fatal-Error Auto-Reporting, Non-Intrusive Recovery Banner, Browser Post-Mortem Detection, and End-to-End Verification
 
@@ -216,3 +231,17 @@ Depends on the Phase 2 mirror and HTTP contract. Verify the full path together w
      - `npm test --prefix desktop` from `agents-plugin-tool/`.
      - Isolated Electron acceptance in `AppData\Local\Werkschaft-Dev` (never `AppData\Local\Werkschaft`): verify `shell.log` startup marker, forced renderer crash creates a `<userData>/Crashpad` minidump, flushes `<userData>/logs/crash-breadcrumbs-*.json`, and auto-reloads cleanly without a white screen, and verify `>= 3` crashes in `60s` renders the `ui/recovery.js` diagnostic card.
      - Live-source visual peek/look check (`ai-docs/manuals/live-ui-workflow.md`) confirming recovery banner styling and controls in light/dark themes.
+
+### Result (6aa07d11af) - 2026-12-15
+
+The first head script now installs capture, recovery controls and reporting in that order. A missing boot completion at DOMContentLoaded or three uncaught errors or rejections within five seconds offers recovery. Stackless native ResizeObserver loop notifications remain diagnostic evidence without counting toward that threshold. The browser top document alone owns the unclean-exit marker and intervention observer. The reporter sends sanitized, same-origin loopback reports with at most two in flight, a five-second cooldown per kind and a 20-per-minute document limit. The Electron shell rechecks current direct session membership, document identity and sequence before combining deltas in one 500-entry journal.
+
+Live Chromium exposed a visible revoked Dump button. The CSS fix passed the new denial assertion. The rebuilt test also verified the pre-i18n authorized ZIP and redacted JSONL, clean Reload, Dismiss, frame restrictions, missing permission, 404 and network failures. Visual inspection of the light and dark captures confirmed legible Korean labels and three compact controls below the header. Native Electron 45.3.2 exposed a disposed-frame exception on crash three. The shell now defers delivery until the exact authorized connect page loads. In the final isolated Werkschaft-Dev run, three crashes in 1,764 ms produced three distinct MDMP files and three JSON snapshots with shell and session markers. The first two restored healthy documents on the same pin. The third displayed diagnostics and enabled Retry, Open Logs and Copy Diagnostics. No shared daemon operations.
+
+The locked frontend build produced 82 bundles with one pre-existing size advisory for remote-chat.mjs. Package generation and parity, 4,167 frontend tests with Chromium, source and wait contracts, 24 dump tests and Windows vet passed. The default Desktop run passed 767 tests, skipped five Windows-only cases and failed only the unchanged POSIX AppImage marker read at desktop/test/update-appimage.test.cjs:102 with ENOENT under load. The same selectors with --test-concurrency=1 passed all 768 applicable tests with five Windows skips. The lead queued the AppImage fix separately.
+
+Go 1.23.0 passed the integrated wsdashboard, frontendcontract, wstestutil and wsi18n packages. The initial unfiltered dashboard race command with five repetitions reached its one-hour deadline during pass two. It reported a companion approval timing failure, a switch-read wake, two credential assertions and four dev-live waits clamped by the deadline. A three-test reproduction confirmed a pre-existing order dependency. On pass two, both credential tests match the substring "fixture" in file_io_self_metrics_fixture=0 registered by self_metrics_test.go:94. The lead queued that issue separately.
+
+With the lead's approval, the final focused race run repeated all affected tests and previously failing or interrupted cases five times. It passed 153 of 155 executions. Both failures were the unchanged 500 ms companion approval check at daemon_bridge_test.go:466. This also failed in four of five isolated runs and three of five runs with the starting revision's Go sources overlaid on the current assets. The separate recovery-only race run passed 110 of 110 executions. No data races were reported.
+
+The first short race run stopped on SIGBUS inside Go 1.23.0 runtime.startTheWorld during TestSnapshotLastKnownPathAllocations. With GOMAXPROCS=2 the short run completed with 2,606 passes, 999 skips and one failure. The unchanged lock_routes_test.go:548 received 409 not_queued instead of 503 unavailable. TestLockRoutesFallbackFenceAndQueuedCancel passed alone with the same race and short flags. No unrelated fixtures changed. The initial long run emitted five net/http invalid-cookie diagnostics. Other than those and the one existing bundle-size advisory, checks emitted zero warnings. Independent correctness and performance reviews found no remaining issues in Phase 3.

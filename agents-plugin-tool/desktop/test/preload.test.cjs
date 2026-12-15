@@ -14,7 +14,7 @@ const ORIGIN = 'http://127.0.0.1:39417';
 const CAPS = { platform: '', shell: 'electron', apiVersion: 1, shellVersion: '0.1.0', features: ['browser.v1', 'update.v1', 'notify.v1'] };
 const DASHBOARD_GLOBALS = [
   '__wsDesktopCaps', 'werkschaftDesktop', 'werkschaftNotify', 'wsDaemonNativeCapture',
-  'wsDaemonNativeDrag', 'wsDaemonNativeBrowser', 'werkschaftThemeBridge',
+  'wsDaemonNativeDrag', 'wsDaemonNativeBrowser', 'werkschaftThemeBridge', 'werkschaftFrontendLog',
 ].sort();
 
 class FakeTarget {
@@ -102,7 +102,7 @@ function load(options = {}) {
     throw new Error(`preload required ${name}`);
   }, module, module.exports);
   return {
-    exposed, sent, invoked, on, observers, timers, clock, document, window, activation, frames,
+    exposed, sent, invoked, on, observers, timers, clock, document, window, activation, frames, location: context.location,
     emit: (channel, payload) => { for (const fn of on.get(channel) || []) fn({}, payload); },
     fireTimers: () => { for (const t of timers) if (!t.cleared) { t.cleared = true; t.fn(); } },
   };
@@ -160,6 +160,110 @@ test('the pinned dashboard gets exactly the bridge globals and a frozen caps obj
   // The theme bridge reports the resolved theme once: unpinned is dark, even
   // though the fake OS prefers light.
   assert.deepEqual(h.sent.filter(([c]) => c === DASHBOARD.THEME), [[DASHBOARD.THEME, 'dark']]);
+});
+
+function crumb(seq, message = 'loading') {
+  return { seq, t: 1700000000000, kind: 'console.warn', message };
+}
+
+function mirrored(h) {
+  return plain(h.sent.filter(([name]) => name === DASHBOARD.FRONTEND_BREADCRUMBS).map(([, batch]) => batch));
+}
+
+test('the breadcrumb bridge rechecks the top document and pin before sending a queued delta', () => {
+  assert.equal(DASHBOARD.FRONTEND_BREADCRUMBS, 'ws:frontend:breadcrumbs');
+  for (const route of ['/login', '/?login=x', '/s/demo?frame=1', '/s/demo/fs/view']) {
+    assert.equal(load({ route }).exposed.werkschaftFrontendLog, undefined, route);
+  }
+  for (const revoke of [
+    h => { h.window.top = {}; },
+    h => { h.location.href = 'http://127.0.0.1:39418/'; },
+    h => { h.document.documentElement.setAttribute('data-login-gate', ''); },
+  ]) {
+    const h = load();
+    const bridge = h.exposed.werkschaftFrontendLog;
+    assert.ok(Object.isFrozen(bridge));
+    assert.deepEqual(Object.keys(bridge), ['mirror']);
+    assert.equal(bridge.mirror({ entries: [crumb(1)] }), undefined);
+    bridge.mirror({ entries: [crumb(2)] });
+    revoke(h);
+    h.fireTimers();
+    bridge.mirror({ entries: [crumb(3)], fatal: true });
+    assert.deepEqual(mirrored(h), [{ entries: [crumb(1)] }]);
+    assert.deepEqual(h.invoked, []);
+  }
+});
+
+test('breadcrumb sends lead immediately, coalesce bursts on demand and expedite the first fatal', () => {
+  const h = load();
+  const { mirror } = h.exposed.werkschaftFrontendLog;
+  const pending = () => h.timers.filter(timer => !timer.cleared);
+  assert.deepEqual(pending(), []);
+  mirror({ entries: [crumb(1)] });
+  assert.deepEqual(mirrored(h), [{ entries: [crumb(1)] }]);
+  assert.deepEqual(pending(), []);
+  for (let i = 2; i <= 48; i++) mirror({ entries: [crumb(i)] });
+  assert.equal(mirrored(h).length, 1);
+  assert.equal(pending().length, 1);
+  assert.ok(pending()[0].ms > 0);
+  mirror({ entries: [crumb(49)], fatal: true });
+  assert.deepEqual(mirrored(h)[1], {
+    entries: Array.from({ length: 32 }, (_, i) => crumb(i + 18)), fatal: true,
+  });
+  assert.deepEqual(pending(), []);
+  for (let i = 50; i <= 90; i++) mirror({ entries: [crumb(i, 'é'.repeat(1024))], fatal: true });
+  assert.equal(mirrored(h).length, 2);
+  assert.equal(pending().length, 1);
+  h.clock.advance(pending()[0].ms);
+  h.fireTimers();
+  assert.equal(mirrored(h).length, 3);
+  const batch = mirrored(h)[2];
+  assert.equal(batch.fatal, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(batch)) <= 65536);
+  assert.ok(batch.entries.length > 1 && batch.entries.length < 32);
+  assert.deepEqual(batch.entries.map(e => e.seq), Array.from(batch.entries, (_, i) => 91 - batch.entries.length + i));
+  assert.deepEqual(pending(), []);
+});
+
+test('preload drops malformed batches atomically and rejects replays before IPC', () => {
+  const h = load();
+  const { mirror } = h.exposed.werkschaftFrontendLog;
+  for (const batch of [
+    null, {}, { entries: [] }, { entries: [crumb(1)], fatal: 1 }, { entries: [crumb(1)], raw: {} },
+    { entries: [crumb(2), crumb(1)] }, { entries: [crumb(1), crumb(1)] },
+    { entries: [crumb(1), { ...crumb(2), data: {} }] }, { entries: [crumb(1, {})] },
+    { entries: [crumb(1, 'é'.repeat(1025))] }, { entries: [{ ...crumb(1), kind: 'unknown' }] },
+    { entries: Array.from({ length: 33 }, (_, i) => crumb(i + 1)) },
+    { entries: Array.from({ length: 32 }, (_, i) => crumb(i + 1, 'é'.repeat(1024))) },
+  ]) mirror(batch);
+  assert.deepEqual(mirrored(h), []);
+  mirror({ entries: [crumb(1)] });
+  mirror({ entries: [crumb(1), crumb(2)], fatal: true });
+  h.fireTimers();
+  assert.deepEqual(mirrored(h), [{ entries: [crumb(1)] }]);
+});
+
+test('preload masks embedded secrets in every text field before asynchronous IPC', () => {
+  const h = load();
+  const messages = [
+    'request https://privateUser:privateValue@example.test/a',
+    'fetch /bundle?x=privateValue#privateFragment', '/asset#privateValue',
+    'Bearer privateValue', 'Authorization: Basic privateValue',
+    'Cookie: one=privateValue; two=privateValue', 'Set-Cookie: a=privateValue',
+    '{"nested":{"session_key":"privateValue"}}', 'api-key=privateValue',
+    'code_challenge=privateValue', 'device_code=privateValue', 'verifier=privateValue',
+    'state=privateValue', 'otp=privateValue', 'ws_dashboard_localhost=privateValue',
+    'eyJprivateValue.abcdefgh.privateValue', '0123456789abcdef0123456789abcdef',
+    '<input type="password" value="privateValue">', '<script>privateValue</script>',
+    'ws_dashboard_screenshot_render=privateValue',
+  ];
+  const entries = messages.map((message, i) => crumb(i + 1, message));
+  entries.push({ ...crumb(entries.length + 1), source: 'x?x=privateValue', session: 'token=privateValue', tab: 'key=privateValue' });
+  h.exposed.werkschaftFrontendLog.mirror({ entries });
+  const [sent] = mirrored(h);
+  assert.equal(sent.entries.length, entries.length);
+  assert.equal(sent.entries.at(-1).message, 'loading');
+  assert.doesNotMatch(JSON.stringify(sent), /privateUser|privateValue|privateFragment|0123456789abcdef|ajph/);
 });
 
 test('the theme bridge reports light only for a light root; auto, system, empty and invalid are dark', () => {
@@ -627,4 +731,16 @@ test('secondary declarations match capture and enabled audio installations', () 
       assert.equal(denied.exposed.wsDaemonNativeCapture, undefined);
     }
   }
+});
+
+test('dashboard preload rejects a local crash handshake and relays only identified card crashes', () => {
+  assert.deepEqual(keys(load({ route: 'file:///app/ui/index.html', init: { update: null } })), []);
+  const h = load();
+  const states = [];
+  h.exposed.wsDaemonNativeBrowser.onState(state => states.push(state));
+  const crash = { event: 'error', code: 'renderer-crashed' };
+  h.emit(DASHBOARD.BROWSER_STATE, crash);
+  h.emit(DASHBOARD.BROWSER_STATE, { ...crash, id: 'card' });
+  assert.deepEqual(plain(states), [{ ...crash, id: 'card' }]);
+  assert.equal(h.exposed.werkschaftLocal, undefined);
 });

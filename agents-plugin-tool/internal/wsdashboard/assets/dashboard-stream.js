@@ -649,6 +649,7 @@
     if (info && info.restarted) {
       try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: info.version || "" })); } catch (x) {}
     }
+    window.WsFrontendLog?.beforeReload?.();
     location.reload();
   }
   async function manualAssetsReload(info) {
@@ -670,6 +671,7 @@
       try { window.sessionStorage.setItem(RELOADED_TOAST, JSON.stringify({ timestamp: Date.now(), version: info.version || "" })); } catch (x) {}
     }
     draftDetached = true;
+    window.WsFrontendLog?.beforeReload?.();
     location.reload();
   }
   function hasRepoSettingsDrafts() {

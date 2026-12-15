@@ -27,6 +27,39 @@
     <p class="notice" data-notice hidden></p>
   </section>
 
+  <section class="card" data-k="crash" hidden>
+    <div class="card-top">
+      <span class="pill pill-fail" data-k="cTag">Renderer Crash Loop</span>
+      <span class="pill num" data-k="cExitPill" hidden></span>
+    </div>
+    <h2 class="h2" data-k="cTitle"></h2>
+    <p class="copy" data-k="cCopy"></p>
+    <div class="meta-well">
+      <div class="kv">
+        <span class="k">Crash Reason</span>
+        <span class="v"><span class="code code-fail" data-k="cReason"></span></span>
+      </div>
+      <div class="kv" data-k="cExitRow">
+        <span class="k">Exit Code</span>
+        <span class="v num"><span data-k="cExit"></span></span>
+      </div>
+      <div class="kv" data-k="cDumpsRow">
+        <span class="k">Crash Dumps</span>
+        <span class="v"><span class="code" data-k="cDumpsPath"></span></span>
+      </div>
+      <div class="kv" data-k="cDumpRow">
+        <span class="k">Latest Minidump</span>
+        <span class="v"><span data-k="cLatestDump"></span></span>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-tonal" data-act="retry">Retry</button>
+      <button type="button" class="btn btn-tonal" data-act="copy-diagnostics">Copy Diagnostics</button>
+      <button type="button" class="btn btn-tonal" data-act="open-logs">Open Logs</button>
+    </div>
+    <p class="notice" data-notice hidden></p>
+  </section>
+
   <section class="card" data-k="failure" hidden>
     <div class="card-top">
       <span class="pill pill-fail" data-k="fTag"></span>

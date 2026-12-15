@@ -78,3 +78,43 @@ test('an unopenable directory still logs to stderr', () => {
   assert.match(stderr.lines[0], /Could not open the shell log: read-only/);
   assert.equal(stderr.lines[1], 'Werkschaft: still here\n');
 });
+
+test('file and stderr scrub split headers, nested credentials, URL tokens and log injection', t => {
+  const directory = tempDir(), stderr = sink();
+  t.after(() => fs.rmSync(path.dirname(directory), { recursive: true, force: true }));
+  const log = shellLog.createShellLog({ directory, stderr, now: () => 0 });
+  t.after(() => log.close());
+  log('Authorization:', 'Bearer', 'privateValue');
+  log(new Error('load https://user:privateValue@host.invalid/s?token=privateValue'));
+  log({ nested: { Cookie: 'sid=privateValue; secondary=privateValue' } });
+  log('crashed\r\ninjected');
+  const event = { event: 'render-process-gone', processType: 'renderer', reason: 'oom', exitCode: -9 };
+  log(JSON.stringify(event));
+  log.close();
+  for (const sink of [fs.readFileSync(log.path, 'utf8'), stderr.lines.join('')]) {
+    assert.doesNotMatch(sink, /privateValue|\r/);
+    const lines = sink.trimEnd().split('\n');
+    assert.equal(lines.length, 5);
+    const last = lines.at(-1);
+    assert.deepEqual(JSON.parse(last.slice(last.indexOf('{'))), event);
+  }
+});
+
+test('file and stderr retain diagnostic JSON and prose alongside masked secrets', t => {
+  const directory = tempDir(), stderr = sink();
+  t.after(() => fs.rmSync(path.dirname(directory), { recursive: true, force: true }));
+  const log = shellLog.createShellLog({ directory, stderr, now: () => 0 });
+  t.after(() => log.close());
+  const prose = 'exit code: 1; state: failed; basic check failed; digest mismatch? #123';
+  log(prose);
+  log({ event: 'failed', exitCode: 1, reason: 'digest mismatch', token: 'privateValue' });
+  log.close();
+  for (const output of [fs.readFileSync(log.path, 'utf8'), stderr.lines.join('')]) {
+    assert.doesNotMatch(output, /privateValue/);
+    const lines = output.trimEnd().split('\n');
+    assert.ok(lines[0].endsWith(prose));
+    assert.deepEqual(JSON.parse(lines[1].slice(lines[1].indexOf('{'))), {
+      event: 'failed', exitCode: 1, reason: 'digest mismatch', token: '[REDACTED]',
+    });
+  }
+});

@@ -1,14 +1,14 @@
 /* Frontend capture: tiny bounded in-memory ring of console warnings/errors, script/resource errors,
    unhandled rejections, CSP violations and page lifecycle events. Loaded first in every page head
-   (inline in the shell, an immutable external file in session frames). No I/O, no timers; the ring
-   is read only by the Frontend dump (dashboard-frontend-dump.js). */
+   (inline in the shell, an immutable external file in session frames). The manual dump reads snapshots.
+   Early recovery subscribes to deltas and owns all automatic reporting. */
 (function () {
   "use strict";
   var w = window;
   if (!w || w.WsFrontendLog) return;
   var CAP = 500, ARG_MAX = 400, ENTRY_MAX = 1500, STACK_MAX = 800;
   var ring = new Array(CAP), head = 0, count = 0, seq = 0, dropped = 0;
-  var startedAt = Date.now();
+  var startedAt = Date.now(), listeners = new Set();
 
   function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, n) + "…(+" + (s.length - n) + ")" : s; }
   function tagOf(n) {
@@ -45,11 +45,14 @@
     ring[head] = e;
     head = (head + 1) % CAP;
     if (count < CAP) count++; else dropped++;
+    listeners.forEach(function (fn) {
+      try { fn(e); } catch (x) { /* diagnostics cannot break the page */ }
+    });
   }
   function targetInfo(t) {
     var src = "";
     try { src = t.currentSrc || t.src || t.href || t.data || ""; } catch (e) { /* detached */ }
-    return { tag: tagOf(t), url: clip(src, 600) };
+    return { tag: clip(tagOf(t), 200), url: clip(src, 600) };
   }
 
   var rawConsole = {};
@@ -83,7 +86,7 @@
   });
   document.addEventListener("securitypolicyviolation", function (ev) {
     try {
-      push("csp", { directive: ev.violatedDirective || "", blocked: clip(ev.blockedURI || "", 300), file: clip(ev.sourceFile || "", 300), line: ev.lineNumber || 0 });
+      push("csp", { directive: clip(ev.violatedDirective || "", 200), blocked: clip(ev.blockedURI || "", 300), file: clip(ev.sourceFile || "", 300), line: ev.lineNumber || 0 });
     } catch (e) { /* ignore */ }
   }, true);
 
@@ -100,8 +103,14 @@
       };
     }
   } catch (e) { /* canvas unavailable */ }
-  ["webglcontextlost", "webglcontextrestored", "webglcontextcreationerror"].forEach(function (n) {
-    w.addEventListener(n, function (ev) { try { push("webgl", { name: n, target: ev && ev.target ? tagOf(ev.target) : "", info: clip(ev && ev.statusMessage || "", 200) }); } catch (e) { /* ignore */ } }, true);
+  ["webglcontextlost", "webglcontextrestored", "webglcontextcreationerror", "contextlost", "contextrestored"].forEach(function (n) {
+    w.addEventListener(n, function (ev) {
+      try {
+        var canvas = n.indexOf("webgl") !== 0;
+        if (canvas && String(ev.target.nodeName).toLowerCase() !== "canvas") return;
+        push(canvas ? "canvas" : "webgl", { name: n, target: ev && ev.target ? clip(tagOf(ev.target), 200) : "", info: clip(ev && ev.statusMessage || "", 200) });
+      } catch (e) { /* ignore */ }
+    }, true);
   });
 
   function life(name) { try { push("lifecycle", { name: name, vis: document.visibilityState, focus: document.hasFocus() }); } catch (e) { /* ignore */ } }
@@ -112,6 +121,14 @@
 
   w.WsFrontendLog = {
     cap: CAP,
+    subscribe: function (fn) {
+      listeners.add(fn);
+      return function () { listeners.delete(fn); };
+    },
+    incident: function (kind, msg, source) {
+      if (kind !== "boot" && kind !== "intervention" && kind !== "unclean-exit") return;
+      push(kind, { msg: clip(msg, ENTRY_MAX), file: clip(source || "", 512) });
+    },
     snapshot: function () {
       var out = [], from = count < CAP ? 0 : head;
       for (var i = 0; i < count; i++) out.push(ring[(from + i) % CAP]);

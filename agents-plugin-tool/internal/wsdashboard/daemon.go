@@ -464,7 +464,8 @@ type Daemon struct {
 	boardExportNow      func() time.Time
 	boardExportMaxBytes int64
 	// frontendDump holds the latest browser-built diagnostics zip in memory.
-	frontendDump frontendDumpSlot
+	frontendDump   frontendDumpSlot
+	frontendErrors frontendErrorLog
 	// companionCommands broadcasts agent-director commands to rail streams.
 	companionCommands companionCommandHub
 	// companionEpochOnce mints companionEpochID once per daemon process so open
