@@ -307,7 +307,8 @@ func (r *Runner) discardMigratedLead(id string) error {
 
 	r.mu.Lock()
 	if cur, ok := r.convs[id]; ok && (c == nil || cur == c) {
-		delete(r.convs, id)
+		// A migration destination is always a parentless lead.
+		r.removeResidentLocked(cur, Record{ReplyID: id})
 		r.liveOwners.CompareAndDelete(id, cur)
 	}
 	r.liveOwners.CompareAndDelete(id, parkedOwnerSentinel)

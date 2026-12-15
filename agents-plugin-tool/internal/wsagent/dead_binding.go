@@ -181,7 +181,7 @@ func (c *conv) closeDeadBinding(refusal *admissionRefusal) error {
 	c.signalSettled()
 	st := c.memoryState()
 	c.r.mu.Lock()
-	delete(c.r.convs, rec.ReplyID)
+	c.r.removeResidentLocked(c, rec)
 	if c.r.escalations != nil {
 		c.r.escalations.forgetRoot(rec.ReplyID)
 	}

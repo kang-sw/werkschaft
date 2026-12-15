@@ -946,8 +946,7 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	}
 	st := expected.state()
 	r.mu.Lock()
-	if r.convs[id] == expected {
-		delete(r.convs, id)
+	if r.removeResidentLocked(expected, closedRec) {
 		if r.escalations != nil {
 			r.escalations.forgetRoot(id)
 		}
@@ -1015,6 +1014,7 @@ func (r *Runner) closeOne(id string) (State, error) {
 }
 
 func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, error) {
+	var closedConv *conv
 	var closedRec Record
 	var commands []wslive.SlashCommand
 	st, err := r.act(id, func(c *conv) error {
@@ -1031,6 +1031,7 @@ func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, err
 				return errExpiryAborted
 			}
 		}
+		closedConv = c
 		closedRec = c.record()
 		commands = c.cachedCommands()
 		return nil
@@ -1039,12 +1040,11 @@ func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, err
 		return st, err
 	}
 	r.mu.Lock()
-	if c, ok := r.convs[id]; ok {
-		delete(r.convs, id)
+	if r.removeResidentLocked(closedConv, closedRec) {
 		if r.escalations != nil {
 			r.escalations.forgetRoot(id)
 		}
-		r.liveOwners.CompareAndDelete(id, c)
+		r.liveOwners.CompareAndDelete(id, closedConv)
 		r.storeHydratedClosedLocked(closedRec, st)
 		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
 	}

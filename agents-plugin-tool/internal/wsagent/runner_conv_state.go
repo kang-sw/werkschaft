@@ -539,8 +539,7 @@ func (c *conv) release() {
 	rec := c.record()
 	st := c.memoryState()
 	c.r.mu.Lock()
-	if c.r.convs[rec.ReplyID] == c {
-		delete(c.r.convs, rec.ReplyID)
+	if c.r.removeResidentLocked(c, rec) {
 		if c.r.escalations != nil {
 			c.r.escalations.forgetRoot(rec.ReplyID)
 		}

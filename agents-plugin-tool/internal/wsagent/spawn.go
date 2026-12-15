@@ -365,33 +365,12 @@ func (c *conv) refreshHolding() bool {
 	replyID := c.rec.ReplyID
 	root, key := c.rec.Root, c.rec.WSKey
 	wakeRefused := c.wakeRefused
-	heldExec := c.heldExec
 	queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
-	hasRecMail := len(c.rec.Mail) > 0
-	armedMail := c.mailDebounce.armed.Load()
-	signalMail := len(c.mailC) != 0
-	mailWaiting := !wakeRefused && (armedMail || hasRecMail || signalMail)
-	peekStaleSignal := !wakeRefused && !armedMail && !hasRecMail && signalMail
 	// A cap-abort fence retains reports solely for genuine future recovery
 	// (kickInput sets reportsWake=false); do not treat them as runnable work.
 	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
-	bgTasks := c.bgTasks
-	c.mu.Unlock()
-
-	if peekStaleSignal && c.r != nil {
-		if peeker, ok := c.r.opts.Mail.(MailPeeker); ok {
-			// Revalidate outside c.mu so a stale watch signal after Drain does
-			// not suppress completion forever; keep holding on peek errors or
-			// non-empty queues.
-			if senders, err := peeker.PeekMailSenders(root, key); err == nil && len(senders) == 0 {
-				mailWaiting = false
-			}
-		}
-	}
-
-	shellHold := bgTasks > 0 || c.bgGraceTimer != nil || c.ownsLiveExec()
-	otherHold := (!wakeRefused && (heldExec > 0 || queuedExec)) ||
-		mailWaiting ||
+	shellHold := c.bgTasks > 0 || c.bgGraceTimer != nil || c.ownsLiveExec()
+	otherHold := (!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load())) ||
 		len(c.steered) > 0 ||
 		len(c.rec.DurableSteers) > 0 ||
 		c.compactCutResume ||
@@ -401,47 +380,26 @@ func (c *conv) refreshHolding() bool {
 		c.summaryPending != nil ||
 		(c.compactPending != nil && c.compactPending.resume) ||
 		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
+	c.mu.Unlock()
 
-	openChild := false
-	if c.r != nil {
-		ref := ParentRef{Kind: ParentConversation, ReplyID: replyID}
-		c.r.mu.Lock()
-		var kids []*conv
-		if c.r.childrenIndex != nil {
-			for id := range c.r.childrenIndex[ref] {
-				if k := c.r.convs[id]; k != nil && k != c {
-					kids = append(kids, k)
-				}
-			}
-		} else {
-			for _, k := range c.r.convs {
-				if k != c {
-					kids = append(kids, k)
-				}
-			}
-		}
-		c.r.mu.Unlock()
-		for _, k := range kids {
-			k.mu.Lock()
-			isChild := !k.closed && !k.parkedOut && k.rec.Parent != nil && *k.rec.Parent == ref
-			// A cap-fenced child retains Reports only for genuine future recovery
-			// (kickInput sets reportsWake=false); do not keep its parent holding for it.
-			hasReports := len(k.rec.Reports) > 0 && k.compactCapAborted == nil
-			active := isChild && (k.rec.TurnOpen || k.turn || k.bgTasks > 0 || k.holding || k.spawnPending ||
-				(!k.wakeRefused && (len(k.rec.Queued) > 0 || len(k.rec.Mail) > 0 || hasReports || k.sends > max(k.settled.mark, k.voided))))
-			k.mu.Unlock()
-			if isChild && !active && k.ownsLiveExec() {
-				active = true
-			}
-			if active {
-				openChild = true
-				break
+	if !otherHold && c.r != nil {
+		otherHold = c.hasActiveResidentChild(ParentRef{Kind: ParentConversation, ReplyID: replyID})
+	}
+	// A child can enqueue mail and wake this loop while we scan. Check the
+	// signal last, outside both locks. Only a successful empty peek proves
+	// the watch signal is stale after Drain.
+	if !otherHold && !wakeRefused && len(c.mailC) != 0 {
+		otherHold = true
+		if c.r != nil {
+			if peeker, ok := c.r.opts.Mail.(MailPeeker); ok {
+				senders, err := peeker.PeekMailSenders(root, key)
+				otherHold = err != nil || len(senders) > 0
 			}
 		}
 	}
 
-	holding := shellHold || otherHold || openChild
-	shellOnly := shellHold && !otherHold && !openChild
+	holding := shellHold || otherHold
+	shellOnly := shellHold && !otherHold
 
 	c.mu.Lock()
 	if c.rec.Lead || c.closed || c.turn {
@@ -454,6 +412,39 @@ func (c *conv) refreshHolding() bool {
 	}
 	c.mu.Unlock()
 	return changed
+}
+
+// Snapshot resident pointers under r.mu, then inspect each child under its
+// own lock. A child may have closed or parked since the snapshot.
+func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
+	r := c.r
+	r.mu.Lock()
+	bucket := r.residentChildren[ref]
+	if r.residentChildren == nil {
+		// Literal runners in tests can bypass registration entirely.
+		bucket = r.convs
+	}
+	kids := make([]*conv, 0, len(bucket))
+	for _, k := range bucket {
+		if k != c {
+			kids = append(kids, k)
+		}
+	}
+	r.mu.Unlock()
+
+	for _, k := range kids {
+		k.mu.Lock()
+		isChild := !k.closed && !k.parkedOut && k.rec.Parent != nil && *k.rec.Parent == ref
+		// A cap-fenced child retains reports only for future recovery.
+		hasReports := len(k.rec.Reports) > 0 && k.compactCapAborted == nil
+		active := isChild && (k.rec.TurnOpen || k.turn || k.bgTasks > 0 || k.holding || k.spawnPending ||
+			(!k.wakeRefused && (len(k.rec.Queued) > 0 || len(k.rec.Mail) > 0 || hasReports || k.sends > max(k.settled.mark, k.voided))))
+		k.mu.Unlock()
+		if active || (isChild && k.ownsLiveExec()) {
+			return true
+		}
+	}
+	return false
 }
 
 // commitTurn records res as the conversation's live settled turn for Wait and

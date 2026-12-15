@@ -185,6 +185,44 @@ func (r *Runner) summaryOwner(replyID string) *conv {
 	return r.summaryOwners[replyID]
 }
 
+// trackResidentChildLocked runs under r.mu before the conversation loop
+// starts. Parent identity is immutable for the lifetime of a reply ID.
+func (r *Runner) trackResidentChildLocked(c *conv) {
+	if r.residentChildren == nil {
+		r.residentChildren = make(map[ParentRef]map[string]*conv)
+	}
+	if c.rec.Parent == nil {
+		return
+	}
+	parent := *c.rec.Parent
+	kids := r.residentChildren[parent]
+	if kids == nil {
+		kids = make(map[string]*conv)
+		r.residentChildren[parent] = kids
+	}
+	kids[c.rec.ReplyID] = c
+}
+
+// removeResidentLocked removes only this incarnation under r.mu. The caller
+// supplies its record so parking can call this while already holding c.mu.
+// Historical childrenIndex edges survive both parking and closure.
+func (r *Runner) removeResidentLocked(c *conv, rec Record) bool {
+	if c == nil || r.convs[rec.ReplyID] != c {
+		return false
+	}
+	delete(r.convs, rec.ReplyID)
+	if rec.Parent != nil {
+		kids := r.residentChildren[*rec.Parent]
+		if kids[rec.ReplyID] == c {
+			delete(kids, rec.ReplyID)
+			if len(kids) == 0 {
+				delete(r.residentChildren, *rec.Parent)
+			}
+		}
+	}
+	return true
+}
+
 // startConv starts serving rec. It writes the registration and the
 // snapshot, and tells the daemon, before it takes r.mu to list the
 // conversation, so no other conversation's Get, List, or act waits on
@@ -460,6 +498,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		}
 	}
 	r.convs[rec.ReplyID] = c
+	r.trackResidentChildLocked(c)
 	if r.parkedMailFlush[rec.ReplyID] {
 		c.mailDebounce.flush.Store(true)
 		c.signalMail()

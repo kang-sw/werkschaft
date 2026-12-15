@@ -21,6 +21,105 @@ func (m *errorMailPeeker) PeekMailSenders(_, _ string) ([]string, error) {
 	return nil, errors.New("peek failed")
 }
 
+func TestResidentChildParkUnparkAndClose(t *testing.T) {
+	t.Parallel()
+	h, got := agentHarness(t, func(o *Options) { o.ParkIdleChildren = true })
+	r := h.runner
+	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+	child, proc := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
+	ref := ParentRef{Kind: ParentConversation, ReplyID: parent}
+	check := func(want *conv) {
+		t.Helper()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		kids, exists := r.residentChildren[ref]
+		if exists != (want != nil) || kids[child] != want || r.convs[child] != want {
+			t.Fatalf("bucket exists=%v child=%p resident=%p, want %p", exists, kids[child], r.convs[child], want)
+		}
+		if !r.childrenIndex[ref][child] || r.residentChildren[leadParent][parent] != r.convs[parent] {
+			t.Fatal("lost historical child edge or resident parent")
+		}
+	}
+	first := r.resident(child)
+	if first == nil {
+		t.Fatal("running child missing")
+	}
+	rec := first.record()
+	check(first)
+	proc.reply("finished")
+	wstestutil.Wait(t, "child completion mailed", func() (bool, string) {
+		n := len(got.forRecipient(parent))
+		return n == 1, fmt.Sprintf("mails=%d", n)
+	})
+	h.asleep(child)
+	wstestutil.Wait(t, "child parked", func() (bool, string) {
+		return r.isParked(child), "child still resident"
+	})
+	check(nil)
+
+	if _, err := r.Send(child, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	second := r.resident(child)
+	if second == nil || second == first {
+		t.Fatal("unpark did not publish a new incarnation")
+	}
+	check(second)
+	// Late cleanup from the parked loop must leave its replacement intact.
+	r.mu.Lock()
+	r.removeResidentLocked(first, rec)
+	r.mu.Unlock()
+	check(second)
+	if _, err := r.CloseConversation(child); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+}
+
+func TestResidentChildHoldingIgnoresHistoryAndRechecksMail(t *testing.T) {
+	t.Parallel()
+	mail := newPeekingMail()
+	ref := ParentRef{Kind: ParentConversation, ReplyID: "parent"}
+	r := &Runner{opts: Options{Mail: mail}, convs: map[string]*conv{}}
+	parent := &conv{r: r, rec: Record{ReplyID: ref.ReplyID, WSKey: "key", Parent: &leadParent}, mailC: make(chan struct{}, 1), bgTasks: 1}
+	child := &conv{r: r, rec: Record{ReplyID: "child", Parent: &ref, TurnOpen: true}}
+	// Deliberately disjoint fixtures expose a scan of either history or all
+	// conversations, including when the resident bucket becomes empty.
+	historical := &conv{r: r, rec: Record{ReplyID: "old", Parent: &ref, TurnOpen: true}}
+	r.convs[ref.ReplyID] = parent
+	r.convs["child"] = child
+	r.convs["old"] = historical
+	r.indexChildLocked(historical.rec)
+	r.trackResidentChildLocked(child)
+
+	parent.signalMail()
+	parent.refreshHolding()
+	if !parent.holding || parent.holdingShell || mail.peekCount("key") != 0 {
+		t.Fatal("active child should settle holding before checking a stale signal")
+	}
+	// Completion mail lands behind the already buffered watch signal.
+	mail.deliverFrom("key", "child", "done")
+	r.flushParentChildMail(ref.ReplyID)
+	child.rec.TurnOpen = false
+	parent.refreshHolding()
+	if !parent.holding || parent.holdingShell || mail.peekCount("key") != 1 || len(parent.mailC) != 1 {
+		t.Fatal("pending child mail lost or consumed after child settlement")
+	}
+	if got, err := mail.Drain(parent.rec.Root, parent.rec.WSKey, nil); err != nil || len(got) != 1 || got[0].Text != "done" {
+		t.Fatalf("pending child mail = %+v, err=%v", got, err)
+	}
+	r.removeResidentLocked(child, child.rec)
+	parent.refreshHolding()
+	if !parent.holding || !parent.holdingShell {
+		t.Fatal("historical child or stale signal suppressed shell-only holding")
+	}
+	parent.bgTasks = 0
+	parent.refreshHolding()
+	if parent.holding || parent.holdingShell {
+		t.Fatal("empty resident bucket retained holding")
+	}
+}
+
 func TestDerivedHoldingEdges(t *testing.T) {
 	t.Parallel()
 

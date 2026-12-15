@@ -279,6 +279,7 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	}
 	c.workerRetiring = false
 	c.seqDirty, c.live.ringDirty = false, false
+	c.refreshHolding()
 	c.writeRegistration()
 	if parent := c.r.resident(rec.Parent.ReplyID); parent != nil {
 		parent.signalSpawn()

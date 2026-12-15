@@ -464,7 +464,7 @@ func (c *conv) maybePark() bool {
 	c.parkedGen = gen
 	c.parkedOut = true
 	c.syncStateLocked()
-	delete(r.convs, rec.ReplyID)
+	r.removeResidentLocked(c, rec)
 	if r.escalations != nil {
 		r.escalations.forgetRoot(rec.ReplyID)
 	}
