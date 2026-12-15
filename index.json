@@ -615,6 +615,9 @@
         }
       }
     },
+    "261215-feat-claude-worker-midturn-steer-and-held-badges": {
+      "registered_at": "2026-12-15T05:45:44Z"
+    },
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
     },
