@@ -4,6 +4,10 @@ related:
   - 261216-bug-v0559-ci-run2-sync-exec-liveness-and-holder-drain-test
   - 261214-refactor-retire-turn-done-report-contract-and-unify-mail
   - 261214-feat-unified-go-test-wait-criteria-and-static-guards
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 7d2a9682b74441be
+sage-review-completeness-reviewed: 7d2a9682b74441be
 ---
 
 # Fix v0.55.9 CI Run 3 typed-nil Windows crash, test wait/sync defects, and Ubuntu wsdashboard 3-shard balance
@@ -34,8 +38,8 @@ related:
    - `fileView()` (`file_route_test.go:21-29`) calls `testClient().Get()`, inheriting `daemon_test.go:25-27`'s hardcoded 500ms health-probe timeout. Cold embedded-asset template rendering on the first Markdown request routinely takes 633–770ms (already documented in `pages_test.go:120-148`, which omits the 500ms deadline for content GETs).
 
 6. **Ubuntu `dashboard-0` batch 21 840s shard watchdog exhaustion (`152774173036.log`, exit 124):**
-   - With 2 Ubuntu `wsdashboard` shards, modulo test selection (`scripts/ci-test-shard.sh:221-248,715-720`) places both expensive asset-rebuild tests on shard 0: `TestAssetIDFollowsAssetContent` (index 204, 130.28s) and `TestDevAssetsIDFollowsEverySourceFragment` (index 1424, 173.02s) — 303.30s combined. Batch 21 started with only 28s remaining of the 840s shard budget and hit exit 124 during `TestWebSocketStreamsSendWhatSSESends` (~16.8s minimum quiet checks after 19.85s of earlier tests).
-   - Splitting Ubuntu `wsdashboard` into 3 shards (`0 3`, `1 3`, `2 3`) separates index 204 (shard 0) and index 1424 (shard 2) while preserving the 840s limit and 100% coverage. (4 shards would still place both on shard 0.)
+   - With 2 Ubuntu `wsdashboard` shards, modulo test selection (`scripts/ci-test-shard.sh:221-248,715-720`) places both expensive asset-rebuild tests on shard 0: `TestAssetIDFollowsAssetContent` (index 204, 130.28s) and `TestDevAssetsIDFollowsEverySourceFragment` (index 1424 on `release/0.55.9` Linux; index 1430 on `develop` Linux / 1431 on `develop` macOS after 6 `TestAuditDisplay*` tests in `audit_display_test.go`, 173.02s) — 303.30s combined. Batch 21 started with only 28s remaining of the 840s shard budget and hit exit 124 during `TestWebSocketStreamsSendWhatSSESends` (~16.8s minimum quiet checks across 24 `collect()` waits at `settle = 700ms` after 19.85s of earlier tests).
+   - Splitting Ubuntu `wsdashboard` into 3 shards (`0 3`, `1 3`, `2 3`) separates index 204 (shard 0) and index 1424 / 1430 (shard 2) while preserving the 840s limit and 100% coverage. (4 shards would still place both on shard 0 at `release/0.55.9`'s index 1424.)
 
 7. **Windows `dashboard-2` `TestEnsureElectronPreflightAndFreshHealth/older-minor_daemon_is_replaced_without_an_explicit_request` (`152774173075.log`, `ensure_electron_test.go:239`):**
    - The in-process successor subtest uses legacy `daemon_test.go:294-319,371-373` test-only budgets (`sp.lockWait = 2s`, `opts.StartWait = 3s`, `opts.Log = nil`) instead of the unified positive-wait budget and diagnostic logger (`positiveEnsureOpts` precedent at `daemon_test.go:388-404`), returning `Ensure = unavailable, <nil>, 1 spawns` under Windows CI load (production uses 180s lock / 195s startup budgets).
@@ -59,7 +63,7 @@ related:
   - Use `wstestutil.WaitContext(t)` + `http.NewRequestWithContext` with `localhostTestHTTPTransport()` (no 500ms probe timeout), closing idle connections and checking `io.ReadAll` errors, matching `pages_test.go:120-148`.
 - **Rebalance Ubuntu `wsdashboard` CI from 2 shards to 3 shards:**
   - Update `.github/workflows/ws-mcp-ci.yml`, `agents-plugin-tool/scripts/ci-test-shard.sh`, `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go`, and `ai-docs/manuals/ws-mcp.md` together to `wsdashboard 0 3`, `1 3`, `2 3`, separating both heavy asset-rebuild tests onto distinct shards while keeping the 840s shard limit and full coverage.
-  - *Rejected:* 4 shards (places both index 204 and index 1424 back on shard 0 at this test inventory), raising the 840s shard timeout, or skipping asset tests.
+  - *Rejected:* 4 shards (places both index 204 and index 1424 back on shard 0 on the `release/0.55.9` Linux test inventory), raising the 840s shard timeout, or skipping asset tests.
 - **Unified positive wait budgets and failure diagnostics in `TestEnsureElectronPreflightAndFreshHealth` (`wsdashboard/ensure_electron_test.go:169-192,222-241`):**
   - Derive `sp.lockWait` and `opts.StartWait` from `wstestutil.WaitDeadline(t)`, bound `Ensure` with `wstestutil.WaitContext(t)`, and capture `opts.Log` in a buffer reporting `ensureFailureDetails(sp, logBuf)` on failure across both successful prepared-replacement subtests while preserving `noColdStart`, the admission callback, and the intentional unavailable subtest at `:193-205`.
 - **Compatibility Tier — T0 transparent:**
@@ -77,6 +81,33 @@ related:
 - Follow `policy.exec-locked-discipline` (never pass `lane`; use `exec.shell`/`exec.run` for narrow targeted checks and `exec.locked` for `-race` or multi-package suites).
 - Keep review focused on practical impact per `pref.lead-cut-codex-edgecase-loops`. Obtain one clean independent `code-review-lite` pass before reporting `done` and `next: merge`.
 
+## Prior Decisions
+
+- 261216-bug-v0559-ci-run1-dashboard-fixtures-and-windows-tests (2026-12-16, commit): "Separate whole mcp, wsagent and rest Ubuntu jobs give each the existing watchdog budget; preserve joined-selector support, test partitions, coverage and duplicate assertions, Windows, debug and verdict behavior." — bearing: constrains
+- 08a862462b (2026-12-16, commit): "Preserve implementation wait helpers and develop mail-hold lifecycle, restore time import, and restrict both baseline shards to existing target rows." — bearing: constrains
+- 32ebb59088 (2026-12-15, commit): "In settledPair, ap.nextSent returns before kickInput commits rec.TurnOpen = true, allowing the previous interim TurnDone record to satisfy the un-gated poll" — bearing: supports
+- 261214-refactor-retire-turn-done-report-contract-and-unify-mail (2026-12-15, commit): "Replaced legacy eventually/waitWSCompact/noSend/time.Sleep/time.After waits with wstestutil.Wait, wstestutil.WaitSignal, and conv.do/requireNoProcSend causal barriers" — bearing: supports
+- c0cdb8823a (2026-12-15, commit): "Preserves typed-channel select semantics in rail_history_test.go using AST-sanctioned time.NewTimer(time.Until(wstestutil.WaitDeadline(t))) without adding testwait baseline rows." — bearing: supports
+- a4cd8d4a12 (2026-12-13, commit): "Metadata belongs only to read-loaded entries verified by matching pre/post stats. Write-through and discovery installs carry no metadata, preventing an external replacement from being stamped onto stale bytes." — bearing: constrains
+- 4170fea5a5 (2026-12-03, commit): "Expose fixed progress messages and typed errors instead of forwarding command diagnostics. HOST_TOKEN travels only through stdin, and secret command output is discarded even when a CLI echoes its input." — bearing: constrains
+- 8f59ff63df (2026-11-23, commit): "Wait for real pre-lock initialization before asking the predecessor to drain. Check its identity again before sending shutdown." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | `agents-plugin-tool/internal/{wsremote,wsagent,wsindex,mcp,wsdashboard,wsrsrc,wstestutil}`, `.github/workflows/ws-mcp-ci.yml`, `agents-plugin-tool/scripts/ci-test-shard.sh`, `ai-docs/manuals/ws-mcp.md` |
+| scope.surface | cross-module | fixes pointer-receiver `Error()` methods on exported error types (`wsremote.DeployStepError`, `wsremote.APIError`, `wsremote.Error`, `wsagent.MiniUnavailableError`, `wsindex.RefusalError`) plus test fixtures and CI shard config |
+| scope.new_public_symbol | no | adds nil-receiver guards to existing `Error()` methods and unexported/test-only helpers and unit tests |
+| scope.new_type_contract | no | T0 transparent: preserves `fmt`'s `<nil>` rendering and non-nil `Error()` output, error types, MCP schemas, `/mcp` hello, and store formats |
+| scope.test_surface | existing | updates existing test files across `wsremote`, `wsagent`, `wsindex`, `mcp`, `wsdashboard`, `wsrsrc`, plus `internal-wsagent-2612-02.tsv` |
+| complexity.reuse_points | confirmed | `wstestutil.WaitContext`, `wstestutil.WaitSignal`, `wstestutil.WaitDeadline`, `localhostTestHTTPTransport`, `ensureFailureDetails`, `h.settledLoop`, `requireChildStamp`, `onPersistRecord` |
+| complexity.side_effect_risk | moderate | touches 5 production `Error()` methods across 3 packages and aligns CI matrix, shard script, `ci_contract_test.go`, and `ws-mcp.md` together |
+| risk.correctness | moderate | guards typed-nil `Error()` dereferences, fixes `settledPair` race and Windows `SameFileMetadata` tick edge, and preserves 100% CI shard coverage across 3 Ubuntu `wsdashboard` shards |
+| risk.fit | moderate | keeps edits cherry-pickable onto `release/0.55.9`, coordinates `internal-wsagent-2612-02.tsv` vs `internal-wsagent-2612-01.tsv`, and aligns `ws-mcp-ci.yml`, `ci-test-shard.sh`, `ci_contract_test.go`, and `ws-mcp.md` |
+| risk.test | high | resolves 6 CI job failures across Windows and Ubuntu, migrates baselined waits in `quota_continuation_test.go`, and updates `settledPair`, `fileView`, and `Ensure` test harnesses under `TestTestwaitRatchet` |
+| risk.security_or_contract | low | defensive `if e == nil { return "<nil>" }` guards and test/CI changes only; no auth, MCP, wire, or store schema changes |
+
 ## Phases
 
 ### Phase 1: Fix typed-nil Error guards, test wait/sync defects, and Ubuntu wsdashboard 3-shard split
@@ -84,7 +115,7 @@ related:
 1. **Typed-nil `Error()` guards and scalar wait formatters:**
    - Add `if e == nil { return "<nil>" }` at the start of `(*DeployStepError).Error()` (`agents-plugin-tool/internal/wsremote/cf_deploy.go`), `(*APIError).Error()` (`agents-plugin-tool/internal/wsremote/transport.go`), `(*Error).Error()` (`agents-plugin-tool/internal/wsremote/contracts.go`), `(*MiniUnavailableError).Error()` (`agents-plugin-tool/internal/wsagent/mini_assistant.go`), and `(*RefusalError).Error()` (`agents-plugin-tool/internal/wsindex/apply.go`).
    - Update `cfTestFinished` (`agents-plugin-tool/internal/wsremote/cf_deploy_test.go:212`) to return `runner.done == nil, fmt.Sprintf("state=%s step=%s", runner.status.State, runner.status.Step)` and `agents-plugin-tool/internal/wsagent/mini_assistant_test.go:312` to return `err == nil && st.Active, fmt.Sprintf("active=%t err=%v", st.Active, err)`.
-   - Add focused regression unit tests verifying `(*T)(nil).Error() == "<nil>"` and `fmt.Sprint(...)` on zero-value parent structs (`CFDeployStatus{}`, `MiniState{}`, etc.) execute without panicking.
+   - Add focused regression unit tests in `wsremote/cf_deploy_test.go`, `wsagent/mini_assistant_test.go`, and `wsindex/apply_test.go` verifying `(*T)(nil).Error() == "<nil>"` and `fmt.Sprint(...)` on zero-value parent structs (`CFDeployStatus{}`, `MiniState{}`, etc.) execute without panicking.
 2. **Windows `mcp-4` session record cache revalidation test:**
    - Update `agents-plugin-tool/internal/mcp/session_record_cache_revalidation_test.go:151` (`replace` closure only) to backdate the replacement file to `now.Add(-2 * time.Minute)` with an explanatory comment on Windows same-clock-tick `CreationTime` coincidence.
 3. **Ubuntu `lite` `settledPair` synchronization and Windows `wsagent-3` quota continuation waits:**
@@ -95,12 +126,13 @@ related:
    - Update `TestEnsureElectronPreflightAndFreshHealth` in `agents-plugin-tool/internal/wsdashboard/ensure_electron_test.go:169-192,222-241` to derive `sp.lockWait` and `opts.StartWait` from `wstestutil.WaitDeadline(t)`, bound `Ensure` with `wstestutil.WaitContext(t)`, and capture `opts.Log` into a buffer included via `ensureFailureDetails(sp, logBuf)` on failure, keeping `noColdStart`, prepared admission, and the intentional unavailable subtest at `:193-205` unchanged.
    - Update Ubuntu `wsdashboard` from 2 shards to 3 shards across `.github/workflows/ws-mcp-ci.yml`, `agents-plugin-tool/scripts/ci-test-shard.sh`, `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go`, and `ai-docs/manuals/ws-mcp.md`.
 5. **Verification (from `agents-plugin-tool/`):**
+   - Ensure the filters below match every new regression test, including direct calls on all five nil receivers and the delayed `settledPair` checkpoint. Adjust filters to the implemented test names and record the executed tests in the Result.
    - `gofmt -l` on touched Go files; native and `GOOS=windows` `go vet` across `./internal/wsremote/...`, `./internal/wsagent/...`, `./internal/wsindex/...`, `./internal/mcp/...`, `./internal/wsdashboard/...`, `./internal/wsrsrc/...`, `./internal/wstestutil/...`.
    - `go test -race -count=5 -run '^(TestCFSharedStagedSecretRetry|TestBridgeDisconnectVerifyReopen|TestDeployStepErrorNil|Test.*NilError)' ./internal/wsremote` (covering the new nil-error tests and both crashing tests).
    - `go test -race -count=10 -run '^TestSessionRecordCache(MetadataRevalidation|ReplaceAndRacyWindow|ReadMetadataRace|WriteThroughCapturesMetadataOnce)$' ./internal/mcp`.
-   - `go test -race -count=5 -run '^(TestNativeDiscardLifecycleRuntimeSubtree|TestQuotaContinuation|TestMiniAssistant)' ./internal/wsagent`.
+   - `go test -race -count=5 -run '^(TestNativeDiscardLifecycleRuntimeSubtree|TestQuotaContinuation|TestMiniHarnessPrecedenceSwitchHistoryAndStop|TestMiniUnavailable|TestSettledPair)' ./internal/wsagent`.
    - `go test -race -count=5 -run '^(TestFileViewKinds|TestFileViewLocalPathsAndLANConfinement|TestFileViewRendersHTMLPage|TestFileViewPageFollowsTheLanguage|TestEnsureElectronPreflightAndFreshHealth|TestSuccessorDelayedShutdownAndStartupBudget|TestWaitForSuccessorDelayedShutdownAndStartup)$' ./internal/wsdashboard`.
-   - `go test -count=1 -run '^(TestRefusalError|TestApply)' ./internal/wsindex`.
+   - `go test -count=1 -run '^(TestRefusalError|TestAcquireMatrix)' ./internal/wsindex`.
    - `go test -count=1 -run '^(TestCITestShardSelection|TestCIWaitBudgetTimeoutAlignment)' ./internal/wsrsrc` and `bash scripts/ci-test-shard.sh verify`.
    - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`.
    - Check backport cleanliness against `release/0.55.9` (`3dd96325f8a2`) via `git merge-tree --write-tree -Xno-renames --merge-base=<base> 3dd96325f8a2 HEAD` (expecting clean merge on all files except the known `testwait-baseline` TSV filename adaptation, which should be documented in `### Result`).
