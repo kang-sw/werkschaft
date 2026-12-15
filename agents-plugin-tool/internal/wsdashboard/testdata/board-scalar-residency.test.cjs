@@ -118,7 +118,7 @@ test('a stub transition node drains on the next write phase when hydrate never r
   assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
   assert.equal(sec.hasAttribute('data-wb-virtual'), true, 'the cached body still hydrates from its HTML');
 });
-test('describe reuses the topic count within a reconcile epoch and cache protection never counts', () => {
+test('describe reuses a valid keyed topic count and cache protection never counts', () => {
   const sec = makeTopic('memo');
   sec.setAttribute('data-test-docked', '1');
   const {ctx} = world([sec]);
@@ -129,14 +129,14 @@ test('describe reuses the topic count within a reconcile epoch and cache protect
   const first = counts;
   assert.ok(first > 0);
   ctx.virtualDescribeNode(sec);
-  assert.equal(counts, first, 'same epoch reuses the topic count');
+  assert.equal(counts, first, 'unchanged topic reuses its count');
   assert.equal(ctx.virtualCacheProtected('memo'), true);
   assert.equal(counts, first, 'cache protection reads flags only');
   assert.equal(ledger.hasLease('topic:memo', 'docked'), true);
   assert.equal(ledger.snapshot().protectedResidency.nodes, orig(sec));
-  ctx.virtualInvalidateCounts();
+  ctx.virtualInvalidateCounts('memo');
   ctx.virtualDescribeNode(sec);
-  assert.ok(counts > first, 'a new reconcile epoch recounts');
+  assert.ok(counts > first, 'invalidating memo recounts that topic');
 });
 test('board and whiteboard surface totals reconcile without double-counting history rows', () => {
   const sec = makeTopic('hist');

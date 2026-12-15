@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const anchorSrc = [
   'dashboard-board-virtual.js',
@@ -40,6 +41,16 @@ function makeEl(tag, attrs = {}, children = []) {
       if (child.parentNode) child.parentNode.removeChild(child);
       el.childNodes.splice(el.childNodes.indexOf(before), 0, child); child.parentNode = el; return child;
     },
+    get parentElement() { return el.parentNode?.nodeType === 1 ? el.parentNode : null; },
+    get previousElementSibling() {
+      const siblings = el.parentElement?.children;
+      return siblings?.[siblings.indexOf(el) - 1] || null;
+    },
+    get nextElementSibling() {
+      const siblings = el.parentElement?.children;
+      return siblings?.[siblings.indexOf(el) + 1] || null;
+    },
+    remove() { el.parentNode?.removeChild(el); },
     get firstElementChild() { return el.children[0] || null; },
     get attributes() {
       const out = [];
@@ -99,17 +110,17 @@ function makeEl(tag, attrs = {}, children = []) {
       return false;
     },
     matches(sel) {
+      if (sel.includes(',')) return sel.split(',').some(s => el.matches(s.trim()));
+      if (/^\.[\w-]+$/.test(sel)) return el.classList.contains(sel.slice(1));
       if (sel.includes('section.topic') && el.tagName === 'SECTION' && el.classList.contains('topic')) return true;
       if (sel.includes('.card.policy') && el.classList.contains('policy') && el.id.startsWith('item-')) return true;
-      if (sel === '.wb-asks' && el.classList.contains('wb-asks')) return true;
       if (sel.includes('.tophead') && el.classList.contains('tophead')) return true;
       if (sel === 'details' && el.tagName === 'DETAILS') return true;
       return false;
     },
     closest(sel) {
       for (let p = el; p; p = p.parentNode) {
-        if (sel === '.tophead' && p.classList && p.classList.contains('tophead')) return p;
-        if (sel === '.overview-preview-stage' && p.classList && p.classList.contains('overview-preview-stage')) return p;
+        if (/^\.[\w-]+$/.test(sel) && p.classList?.contains(sel.slice(1))) return p;
         if (sel === 'section.topic[data-topic]' && p.tagName === 'SECTION' && p.classList && p.classList.contains('topic') && p.hasAttribute('data-topic')) return p;
       }
       return null;
@@ -126,7 +137,8 @@ function makeEl(tag, attrs = {}, children = []) {
           if (sel === 'section.topic[data-topic]') hit = c.matches(sel) && c.hasAttribute('data-topic');
           else if (sel === 'details') hit = c.tagName === 'DETAILS';
           else if (sel === 'details, div.entry-panel[data-key]') hit = c.tagName === 'DETAILS' || (c.tagName === 'DIV' && c.classList.contains('entry-panel') && c.hasAttribute('data-key'));
-          else if (sel === '.wb-asks') hit = c.classList.contains('wb-asks');
+          else if (/^\.[\w-]+$/.test(sel)) hit = c.matches(sel);
+          else if (sel.startsWith('[data-id="')) hit = sel === `[data-id="${c.getAttribute('data-id')}"]`;
           else if (sel === '[data-max]') hit = c.hasAttribute('data-max');
           else if (sel === '.xterm, .tm-host') hit = c.classList.contains('xterm') || c.classList.contains('tm-host');
           else if (sel === 'iframe.doc-frame') hit = c.tagName === 'IFRAME' && c.classList.contains('doc-frame');
@@ -619,7 +631,7 @@ test('500-topic full reconcile counts retained heads and protected bodies with b
   ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(2, 5)), leaving: new Set([nodes[1]]) });
   const beforeMemoCheck = countCalls;
   ctx.virtualDescribeNode(nodes[2]);
-  assert.equal(countCalls, beforeMemoCheck, 'delta reconcile preserves memoized topic count epoch for hydrated near card');
+  assert.equal(countCalls, beforeMemoCheck, 'delta reconcile preserves the keyed count for a hydrated near card');
   assert.ok(afterNearDescribe >= 1);
 
   assert.equal(ledger.canAutoExpand('board'), true);
@@ -764,4 +776,292 @@ test('retained subtree mutations coalesce into one recount and pending writes ca
   writes.shift()();
   assert.equal(counts, 2, 'stale write does not traverse the old subtree');
   assert.equal(ledger.snapshot().connectedNodes.board, 0);
+});
+
+function savedCardsFilter(board) {
+  // Run the Cards bootstrap and toolbar fragments in their own closure before
+  // installing the board anchor, as on a cold mount.
+  const src = ['cards.js', 'cards-toolbar.js'].map(f =>
+    fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
+  return vm.runInNewContext(src + `
+    board = root; galEl = mk("div");
+    opt = { key: "board", load: key => saved[key], save: (key, value) => saved[key] = value };
+    buildStateFilter();
+    countTopics();
+    return selectFilter;
+  })();`, {
+    root: board, saved: { 'board.state-filter': 'cards' }, window: {}, wsT: key => key,
+    document: { addEventListener() {}, createElement: tag => Object.assign(makeEl(tag), { addEventListener() {} }) },
+  });
+}
+
+for (const entry of ['anchorInit', 'full without prune', 'full with prune']) {
+  test(`saved Cards filter counts hidden stubs and open asks on ${entry}`, () => {
+    const { ctx, board, bcol } = loadVirtualWorld([], true, { doc: { addEventListener() {} } });
+    bcol.clientHeight = 600;
+    const ledger = ctx.wsResidencyLedger, virtual = ctx.WsBoardVirtual;
+    ledger.configure({ connectedNodes: 10 });
+    for (const mount of ['cold', 'remount']) {
+      const stub = board.appendChild(retainedTopic('stub', true));
+      const ask = board.appendChild(makeTopic('ask', { withAsk: true }));
+      ask.setAttribute('data-open-asks', 'true');
+      const select = savedCardsFilter(board);
+      assert.ok([stub, ask].every(n => n.hasAttribute('data-state-filtered')));
+      assert.equal(ctx.anchorCards(true).length, 0);
+      let requests = 0;
+      ctx.boardStubWant = () => { requests++; };
+      if (entry === 'anchorInit') ctx.anchorInit();
+      else virtual.reconcile({ full: true, prune: entry === 'full with prune', nearSet: new Set() });
+
+      function check(phase) {
+        const snap = ledger.snapshot();
+        assert.equal(ledger.surfaceItemNodes('board', 'stub'), ledger.countDomNodes(stub), phase + ' stub');
+        assert.equal(ledger.surfaceItemNodes('board', 'ask'), ledger.countDomNodes(ask), phase + ' ask');
+        assert.equal(snap.connectedNodes.board, ledger.countDomNodes([stub, ask]));
+        assert.equal(ledger.hasLease('topic:ask', 'open-ask'), true);
+        assert.equal(snap.protectedResidency.nodes, ledger.countDomNodes(ask));
+        assert.equal(ledger.canAutoExpand('board'), false);
+      }
+      assert.equal(requests, 0, 'filtered stub never requested');
+      assert.ok(stub.hasAttribute('data-wb-stub') && !ask.hasAttribute('data-wb-virtual'));
+      check(mount);
+      if (mount === 'cold') {
+        select('all');
+        assert.equal(ctx.anchorCards(true).length, 2);
+        virtual.reconcile({ full: true, nearSet: new Set([ask]) });
+        check('visible');
+      } else {
+        board.removeChild(ask);
+        ask.isConnected = false;
+        virtual.prune();
+        assert.equal(ledger.hasLease('topic:ask', 'open-ask'), false);
+        assert.equal(ledger.snapshot().connectedNodes.board, ledger.countDomNodes(stub));
+      }
+      ctx.BoardViewport.reset();
+      assert.equal(ledger.snapshot().connectedNodes.board, 0);
+      assert.equal(ledger.snapshot().protectedResidency.leaseCount, 0);
+    }
+  });
+}
+
+function observedBoard(topics) {
+  const observers = new Set(), frames = new Map();
+  let id = 0;
+  class MutationObserver {
+    constructor(callback) { this.callback = callback; this.roots = new Map(); }
+    observe(node, options) {
+      this.roots.set(node, options);
+      observers.add(this);
+    }
+    takeRecords() { return []; }
+    disconnect() { this.roots.clear(); observers.delete(this); }
+  }
+  const world = loadVirtualWorld(topics, true, {
+    ctx: {
+      MutationObserver,
+      requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
+      cancelAnimationFrame(key) { frames.delete(key); },
+    },
+  });
+  const { ctx } = world;
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js'), ctx);
+  function deliver(records) {
+    const changes = records.map(r => ({ type: 'childList', addedNodes: [], removedNodes: [], ...r }));
+    for (const observer of observers) {
+      const batch = changes.filter(({ target }) => {
+        for (let n = target; n; n = n.parentNode) {
+          const options = observer.roots.get(n);
+          if (options?.childList && (n === target || options.subtree)) return true;
+        }
+        return false;
+      });
+      if (batch.length) observer.callback(batch, observer);
+    }
+  }
+  function drain(afterFrame = () => {}) {
+    let count = 0;
+    while (frames.size) {
+      assert.ok(++count <= 100, 'layout queue converges');
+      const batch = [...frames.values()];
+      frames.clear();
+      batch.forEach(fn => fn());
+      afterFrame(count);
+    }
+  }
+  return { ...world, deliver, drain, ledger: ctx.wsResidencyLedger, virtual: ctx.WsBoardVirtual };
+}
+
+test('retained header burst blocks expansion from the first write through bounded convergence and reset', () => {
+  const topics = Array.from({ length: 49 }, (_, i) => retainedTopic('burst' + i, true));
+  const { ctx, ledger, virtual, deliver, drain } = observedBoard(topics);
+  virtual.reconcile({ full: true, nearSet: new Set() });
+  drain();
+  // Count distinct heads traversed, including retained-only walks that bypass countDomNodes.
+  const visited = new Set();
+  for (const topic of topics) {
+    const head = topic.firstElementChild, children = head.childNodes;
+    Object.defineProperty(head, 'childNodes', { get() { visited.add(head); return children; } });
+  }
+  function burst() {
+    const initial = ledger.countDomNodes(topics);
+    assert.equal(ledger.snapshot().connectedNodes.board, initial);
+    ledger.configure({ connectedNodes: initial + 40 });
+    drain();
+    assert.equal(ledger.canAutoExpand('board'), true);
+    const records = topics.map(topic => {
+      const target = topic.firstElementChild;
+      return { target, addedNodes: [target.appendChild(makeEl('i'))] };
+    });
+    visited.clear();
+    virtual.resetStats();
+    deliver(records);
+  }
+  function checkSlice() {
+    assert.ok(visited.size <= 16, `walked ${visited.size} heads in one slice`);
+    assert.ok(virtual.stats().describes <= 16, 'bounded topic descriptions per slice');
+    visited.clear();
+    virtual.resetStats();
+  }
+  burst();
+  ctx.wsLayoutScheduler.flush();
+  checkSlice();
+  const allowed = [ledger.canAutoExpand('board')];
+  drain(() => { checkSlice(); allowed.push(ledger.canAutoExpand('board')); });
+  assert.equal(ledger.snapshot().connectedNodes.total, ledger.countDomNodes(topics));
+  for (const n of topics) assert.equal(ledger.surfaceItemNodes('board', ctx.topicKey(n)), ledger.countDomNodes(n));
+
+  burst();
+  ctx.wsLayoutScheduler.flush();
+  checkSlice();
+  ctx.BoardViewport.reset();
+  assert.equal(ledger.snapshot().connectedNodes.total, 0, 'reset releases any pending reservation');
+  assert.equal(ledger.canAutoExpand('board'), true);
+  drain();
+  assert.equal(ledger.snapshot().connectedNodes.total, 0);
+  assert.equal(ledger.canAutoExpand('board'), true);
+  assert.ok(!allowed.includes(true), `canAutoExpand after each write: ${allowed}`);
+});
+
+test('prune skips unchanged docked bodies and refreshes the one changed owner among 100 drafts', () => {
+  const topics = Array.from({ length: 100 }, (_, i) => makeTopic('dock' + i));
+  const { ctx, ledger, virtual, deliver, drain } = observedBoard([topics[0]]);
+  virtual.reconcile({ full: true, nearSet: new Set([topics[0]]) });
+  const pane = ctx.doc.body.appendChild(makeEl('div', { class: 'gal-pane' }, topics));
+  ctx.WsCards.docked = () => pane.children;
+  ctx.WsCards.isDocked = n => pane.contains(n);
+  const drafts = topics.map((_, i) => ({ id: String(i + 1), topic: 'other', text: 'draft' }));
+  ctx.WsBoardNotes = { has: () => false, entries: prefix => prefix === 'item:' ? drafts : [] };
+  const changed = topics[42];
+  let queries = 0, unrelated = 0;
+  for (const n of topics) {
+    const query = n.querySelector;
+    n.querySelector = selector => {
+      if (selector.startsWith('[data-id=')) {
+        queries++;
+        if (n !== changed) unrelated++;
+      }
+      return query(selector);
+    };
+  }
+  virtual.prune();
+  drain();
+  for (const n of topics) assert.ok(ledger.hasLease('topic:' + ctx.topicKey(n), 'docked'));
+  assert.equal(ledger.snapshot().connectedNodes.board, ledger.countDomNodes(topics));
+
+  function measure(update) {
+    virtual.resetStats();
+    queries = unrelated = 0;
+    if (update) update();
+    virtual.prune();
+    drain();
+    return { describes: virtual.stats().describes, queries, unrelated };
+  }
+  const before = measure();
+  const reconciled = [false, true].map(prune =>
+    measure(() => virtual.reconcile({ full: true, prune, nearSet: new Set() })));
+  const during = measure(() => {
+    const ask = changed.appendChild(makeEl('div', { class: 'wb-asks' }));
+    deliver([{ target: changed, addedNodes: [ask] }]);
+  });
+  assert.equal(ledger.hasLease('topic:dock42', 'open-ask'), true);
+  assert.equal(ledger.surfaceItemNodes('board', 'dock42'), ledger.countDomNodes(changed));
+  assert.equal(ledger.snapshot().protectedResidency.nodes, ledger.countDomNodes(topics));
+  const after = measure();
+  assert.ok(during.describes <= 2 && during.queries <= 2 * drafts.length && !during.unrelated,
+    `single update: ${JSON.stringify(during)}`);
+  for (const sample of [before, ...reconciled, after]) {
+    assert.deepEqual(sample, { describes: 0, queries: 0, unrelated: 0 });
+  }
+});
+
+test('rolling history exchanges one of 80 rows without recounting the topic or untouched rows', () => {
+  const { ctx, board, virtual, ledger, deliver, drain } = observedBoard([]);
+  delete ctx.wbHistory;
+  Object.assign(ctx.doc, { addEventListener() {}, querySelectorAll: sel => board.querySelectorAll(sel) });
+  Object.assign(ctx, {
+    document: ctx.doc, innerHeight: 800, getComputedStyle: () => ({ overflowY: 'visible' }),
+    addEventListener() {}, CustomEvent: class {},
+  });
+  vm.runInContext(readAssetSource('wswhiteboard', 'stream.js'), ctx);
+  const topic = board.appendChild(makeTopic('rolling'));
+  topic.setAttribute('data-test-docked', '1');
+  const host = topic.appendChild(makeEl('div', { class: 'wb-history', 'data-history': 'rolling' }));
+  host.dispatchEvent = () => {};
+  const live = host.appendChild(makeEl('div', { class: 'history-live' }));
+  for (let i = 0; i < 80; i++) {
+    const row = live.appendChild(makeEl('article', { class: 'timeline-row', 'data-row': 'e' + (i + 1) },
+      [makeEl('div', {}, [makeEl('span')])]));
+    row.getBoundingClientRect = () => ({ top: i * 10 - 10, bottom: i * 10 });
+  }
+  const count = ledger.countDomNodes;
+  function roll(cap) {
+    ledger.configure({ whiteboardRows: cap });
+    ctx.wbHistory.evictOffscreen(topic);
+    ctx.wsLayoutScheduler.flush();
+    assert.ok(host._wbRollingOwner);
+    assert.equal(ledger.surfaceItemNodes('whiteboard', host._wbRollingOwner), count(live.children),
+      'the history owner publishes the new row total in its write');
+  }
+  function check() {
+    const snap = ledger.snapshot(), total = count(topic);
+    assert.equal(snap.connectedNodes.total, total);
+    assert.equal(snap.connectedNodes.whiteboard, count(live.children.filter(n => n.matches('.timeline-row, .wb-history-spacer'))));
+    assert.equal(ledger.surfaceItemNodes('board', 'rolling'), total - snap.connectedNodes.whiteboard);
+    assert.equal(ledger.hasLease('topic:rolling', 'docked'), true);
+    assert.equal(snap.protectedResidency.nodes, total);
+  }
+  roll(80);
+  virtual.reconcile({ full: true, nearSet: new Set([topic]) });
+  drain();
+  check();
+
+  let sections = 0, rows = 0;
+  ledger.countDomNodes = n => {
+    if (n === topic) sections++;
+    if (n.matches?.('.timeline-row, .wb-history-spacer')) rows++;
+    return count(n);
+  };
+  const samples = [];
+  for (const cap of [79, 80]) {
+    const old = live.firstElementChild;
+    sections = rows = 0;
+    roll(cap);
+    const current = live.firstElementChild;
+    assert.notEqual(current, old);
+    assert.equal(current.getAttribute('data-row'), 'e1');
+    assert.equal(current.matches('.wb-history-spacer'), cap === 79);
+    assert.equal(live.querySelectorAll('.timeline-row').length, cap);
+    current.getBoundingClientRect = () => ({ top: 0, bottom: 10 });
+    deliver([{ target: live, addedNodes: [current] }, { target: live, removedNodes: [old] }]);
+    drain();
+    check();
+    samples.push({ cap, sections, rows });
+  }
+
+  // A gap and its controls belong to the board even inside the tracked live list.
+  const gap = live.appendChild(makeEl('div', { class: 'history-gap' }, [makeEl('button')]));
+  deliver([{ target: live, addedNodes: [gap] }]);
+  drain();
+  check();
+  for (const sample of samples) assert.ok(!sample.sections && sample.rows <= 2, JSON.stringify(samples));
 });
