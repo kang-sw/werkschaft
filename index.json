@@ -588,19 +588,6 @@
         }
       }
     },
-    "261215-fix-parked-child-maybepark-worktree-release-race": {
-      "registered_at": "2026-12-14T21:48:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T22:15:37Z",
-        "impl": {
-          "branch": "impl/develop/gas-cleat-saved"
-        }
-      }
-    },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
     },
