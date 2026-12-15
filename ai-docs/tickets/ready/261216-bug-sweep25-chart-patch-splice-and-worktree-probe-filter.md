@@ -2,6 +2,10 @@
 title: 스윕 25 수선 — 차트 속성 전용 wb:change 스플라이스 누락 및 풀 워크트리 Git 프로브 필터링
 related:
   261215-feat-ws-view-chart-local-json-snapshot: follow-up (repairs S25-I1 and S25-I2 from Immediate Sweep 25)
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 84b2e888d75f11fe
+sage-review-completeness-reviewed: 84b2e888d75f11fe
 ---
 
 # Fix Immediate Sweep 25 chart attribute-only wb:change splice and pooled worktree Git probe filtering
@@ -48,6 +52,33 @@ Both repairs are bounded autonomous immediate-sweep bug fixes under `### Immedia
 - Maintain Go 1.23.0 module compatibility (`agents-plugin-tool/go.mod:3`), follow `rule.unified-test-wait-criteria` (zero new raw sleeps/timers/timeout literals or `testwait-baseline` rows), and pass `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
 - Follow `policy.exec-locked-discipline` (never pass `lane`; use `exec.shell`/`exec.run` for narrow targeted checks and `exec.locked` for `-race` or multi-package suites).
 - Keep minor follow-ups `S25-M1..M5` out of scope (tracked via ledger follow-up metadata) and keep review focused on practical impact per `pref.lead-cut-codex-edgecase-loops`. Obtain one clean independent `code-review-lite` pass before closing the ticket and reporting `done` + `next: merge`.
+
+## Prior Decisions
+
+- 261215-feat-ws-view-chart-local-json-snapshot (2026-12-16, Result): "Whiteboard expands `src` and `data-src` on panel creation, full replacement and `wb:change`. The stored text contains HTML-safe inline JSON with the source attribute removed." — bearing: constrains
+- ebe58c636f (2026-12-16, commit): "The lazy chart fallback and external-panel preflight share the same parsed source list to avoid a second XML parse." — bearing: constrains
+- c76f56350a (2026-12-15, commit): "Track entity-only inert openings through dedent and replacement; track old chart openings rather than view wrappers so new charts inside existing views remain eligible." — bearing: constrains
+- c96e86d04d (2026-12-15, commit): "Use original-byte ASCII comparisons and the parser viewClose boundary so Unicode case folding cannot corrupt offsets and lexical skips cannot cross the view close." — bearing: constrains
+- 94a14b08ec (2026-12-15, commit): "Keep chart source reads and validation stable across applyWork defaults replay with an invocation-local lazy memo keyed by command index and exact pre-expansion body." — bearing: constrains
+- 261206-feat-housekeeping-linear-merge-git-lock-and-worktree-panel-src (2026-12-06, commit): "Panel authorization uses same-clone caller/descendant leases and shared release reservations through fragment and bundle reads. Reuse existing containment, symlink and bundle guards." — bearing: constrains
+- 261126-feat-ws-lead-mockup-and-multifile-panel (2026-11-26, Decisions): "`wb:change` on a mockup panel is refused, with a message to re-post `<wb:panel src>` instead." — bearing: supports
+- 261115-feat-ws-whiteboard-panel-first-stream (2026-11-16, commit): "Require name on patches so v0.50.0 fails closed on its already-unknown attribute rather than storing a literal replacement." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | `agents-plugin-tool/internal/wswhiteboard/entries.go`, `chart_panel.go`, `chart_expand.go`, `chart_panel_test.go`; `agents-plugin-tool/internal/mcp/whiteboard_panel_source.go`, `whiteboard_chart_source_test.go` |
+| scope.surface | internal | Unexported helpers `panelChartSplice`, `expandChartSources`, `discoverPanelSourceCandidates`, `resolvePooledPanelSource`, and `lazyPanelSourceResolver` inside `internal/wswhiteboard` and `internal/mcp` |
+| scope.new_public_symbol | no | Edits only unexported functions and unit tests inside `internal/wswhiteboard` and `internal/mcp` |
+| scope.new_type_contract | no | Preserves existing `(4277)` chart snapshot format, `wswhiteboard.Env` contract, and pooled worktree confinement semantics |
+| scope.test_surface | existing | `agents-plugin-tool/internal/wswhiteboard/chart_panel_test.go`, `agents-plugin-tool/internal/mcp/whiteboard_chart_source_test.go`, `whiteboard_panel_dispatch_test.go` |
+| complexity.reuse_points | confirmed | Reuses `panelChartEntities`/`panelChartSplice` (`chart_panel.go`), `expandChartSources` (`chart_expand.go`), `pathUnder`/`WorktreeReleaseLock` (`whiteboard_panel_source.go`), and Git spy (`whiteboard_panel_dispatch_test.go:48`) |
+| complexity.side_effect_risk | moderate | Changes `wb:change` chart provenance/splice logic in `entries.go`/`chart_panel.go`/`chart_expand.go` and pooled worktree discovery under `session_state.go` and `BoardDB.Apply` locks |
+| risk.correctness | moderate | Must expand newly added `data-src` in `wb:change` while keeping zero-read protection for previously stored escaped/inert examples and refusing missing files without advancing panel revision |
+| risk.fit | low | Bounded T0 internal repair restoring settled `(4277)` chart snapshot semantics and `performance.md` rules 5-6 without changing public APIs or conventions |
+| risk.test | moderate | Requires unit tests for attribute-only `wb:change` expansion/refusal/no-read preservation, pooled Git-probe spy count across sibling worktrees, and `-race` + Windows static guard checks |
+| risk.security_or_contract | moderate | Must preserve `chartSourceResolver` pooled worktree lineage confinement, `WorktreeReleaseLock`, lease revalidation, and escaped-example zero-read safety |
 
 ## Phases
 
