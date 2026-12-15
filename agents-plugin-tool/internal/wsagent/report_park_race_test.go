@@ -1,16 +1,17 @@
 package wsagent
 
 import (
-	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestParkRaceReportDeliver(t *testing.T) {
 	for _, point := range []string{"child", "parent"} {
 		t.Run(point, func(t *testing.T) {
-			mail := &fakeMail{}
+			mail := newFakeMail()
 			var parent *conv
 			var target, sender string
 			posts := 0
