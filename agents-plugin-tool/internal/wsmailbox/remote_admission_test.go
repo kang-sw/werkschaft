@@ -219,3 +219,80 @@ func TestRemoteAdmissionValidationAtomicFailureAndExactFinalize(t *testing.T) {
 		t.Fatal("removed non-witness mail")
 	}
 }
+
+func TestAdmitOnceHoldClaimRetryAndCleanup(t *testing.T) {
+	f := newMemFixture(t)
+	p := f.open()
+	store := f.paths.Store()
+	const key, target = "once-key", "local"
+	env := Envelope{Content: "body"}
+	hold := &testQueueHold{held: true}
+	before := p.in.ring.size
+	if fresh, err := store.AdmitOnce(key, target, env, hold); err != nil || !fresh {
+		t.Fatalf("admit = %v, %v", fresh, err)
+	}
+	raw, err := os.ReadFile(p.in.ring.file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := string(raw[before:])
+	if strings.Count(delta, "\n") != 1 || !strings.Contains(delta, remoteAdmissionPrefix+key) || !strings.Contains(delta, target) {
+		t.Fatalf("not one atomic delta: %s", delta)
+	}
+	retryHold := &testQueueHold{held: true}
+	retry := func() {
+		t.Helper()
+		before := p.in.ring.size
+		if fresh, err := store.AdmitOnce(key, target, env, retryHold); err != nil || fresh {
+			t.Fatalf("retry = %v, %v", fresh, err)
+		}
+		if p.in.ring.size != before || hold.queued != 1 || retryHold.queued != 0 {
+			t.Fatalf("retry changed ring or holds: original=%+v retry=%+v", hold, retryHold)
+		}
+	}
+	claim := func(want []Envelope) {
+		t.Helper()
+		if err := store.Update("claim", func(tx *Tx) error {
+			got, err := tx.ClaimQueue("", target, true)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(got, want) {
+				return fmt.Errorf("claim = %v, want %v", got, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry()
+	claim(nil)
+	if hold.queued != 1 || hold.removed != 0 {
+		t.Fatalf("held: %+v", hold)
+	}
+	hold.held = false
+	claim([]Envelope{env})
+	if hold.removed != 1 {
+		t.Fatalf("claimed: %+v", hold)
+	}
+	retry()
+	if queue, err := store.ReplyQueue(target); err != nil || len(queue) != 0 {
+		t.Fatalf("redelivery: %v, %v", queue, err)
+	}
+	if err := store.FinalizeRemote(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinalizeRemote(key); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := store.LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reply.Queues[remoteAdmissionPrefix+key]; ok {
+		t.Fatal("witness retained")
+	}
+	if len(p.in.queueHolds) != 0 || hold.removed != 1 || retryHold.queued != 0 {
+		t.Fatalf("cleanup: holds=%v original=%+v retry=%+v", p.in.queueHolds, hold, retryHold)
+	}
+}

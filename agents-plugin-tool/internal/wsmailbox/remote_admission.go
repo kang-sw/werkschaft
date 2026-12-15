@@ -22,6 +22,14 @@ func remoteAdmissionMarker(key string) (string, error) {
 // No reply entry, session key, history entry or new serialized field is made.
 // The witness queue is unreachable through ParseAddress and survives claims.
 func (s Store) AdmitRemote(key, target string, envelope Envelope) (fresh bool, err error) {
+	return s.AdmitOnce(key, target, envelope, nil)
+}
+
+// AdmitOnce atomically enqueues an envelope with its live hold and the existing
+// recovery witness. Replays, including after claim, never enqueue or notify the
+// hold again. The caller owns waking on fresh admission and must retain the
+// witness until its intent is durably checkpointed, then call FinalizeRemote.
+func (s Store) AdmitOnce(key, target string, envelope Envelope, hold QueueHold) (fresh bool, err error) {
 	marker, err := remoteAdmissionMarker(key)
 	if err != nil {
 		return false, err
@@ -34,7 +42,7 @@ func (s Store) AdmitRemote(key, target string, envelope Envelope) (fresh bool, e
 		if len(reply.Queues[marker]) != 0 {
 			return nil
 		}
-		if err := tx.Enqueue("", target, envelope, nil); err != nil {
+		if err := tx.Enqueue("", target, envelope, hold); err != nil {
 			return err
 		}
 		reply.Queues[marker] = []Envelope{{Content: key}}
