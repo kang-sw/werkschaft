@@ -558,7 +558,14 @@
       }
     },
     "261215-bug-sweep13-rationale-cache-v2-isolation-and-r2-hardening": {
-      "registered_at": "2026-12-15T03:45:39Z"
+      "registered_at": "2026-12-15T03:45:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T04:00:35Z"
+      }
     },
     "261215-bug-sweep15-cross-workspace-move-hardening": {
       "registered_at": "2026-12-15T01:35:32Z"
