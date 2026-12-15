@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: de9257b8cf84a88e
 sage-review-completeness-reviewed: de9257b8cf84a88e
+completed: 2026-12-15
 ---
 
 # Per-Owner Work-Conserving DRR Fair-Share Queue Scheduling for ws/exec.locked
