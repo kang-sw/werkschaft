@@ -356,7 +356,7 @@
       // Keep mounted identities across arbitrarily large live tool gaps.
       // Revisit a bounded slice on each insertion so a connected prefix
       // cannot force a full scan per row or starve detached rows behind it.
-      var seenCursor = null;
+      var seenCursor = null, seenSerial = 0, heldKeys = new Set();
       function pruneSeen() {
         for (var i = 0; i < 4 && seen.size >= 512; i++) {
           if (!seenCursor) seenCursor = seen.keys();
@@ -364,21 +364,25 @@
           if (item.done) { seenCursor = null; break; }
           var key = item.value;
           if (entriesByKey.has(key)) continue;
-          var ref = seen.get(key), row = ref.deref();
-          if ((!row || row.isConnected === false) && seen.get(key) === ref) seen.delete(key);
+          var ref = seen.get(key), row = typeof ref === "number" ?
+            (convoEl && convoEl.querySelector ? convoEl.querySelector('[data-motion-owner="' + ref + '"]') : null) : ref.deref();
+          if ((!row || row.isConnected === false) && seen.get(key) === ref) { seen.delete(key); heldKeys.delete(key); }
         }
       }
 
       // History owns no DOM. Overwriting the sole weak reference also retires
       // its bookkeeping, so no finalizer or idle cleanup is needed. Without
-      // WeakRef we cannot test liveness and keep just keys until teardown.
+      // WeakRef, scalar DOM ownership tokens let bounded pruning test liveness
+      // without retaining detached nodes or deleting a replacement owner.
       function rememberRow(key, row) {
-        var ref = seen.get(key);
+        var ref = seen.get(key), known = ref !== undefined;
         if (typeof WeakRef === "function") {
           if (!ref) pruneSeen();
           if (!ref || ref.deref() !== row) seen.set(key, new WeakRef(row));
-        } else if (ref === undefined) {
-          seen.set(key, null);
+        } else {
+          if (ref === undefined) { pruneSeen(); ref = ++seenSerial; seen.set(key, ref); }
+          row.setAttribute("data-motion-owner", ref);
+          return known;
         }
         return ref !== undefined;
       }
@@ -410,6 +414,18 @@
           liveStart = row.getAttribute("data-live-start") || liveStart;
           var liveSegment = row.getAttribute("data-live-seg");
           key = "live:" + liveStart + ":" + liveSegment;
+        }
+        // A held outbox row is not a delivered turn. Delivery can reuse its
+        // identity, so process that transition before history deduplication.
+        if (row.matches(".msg.user")) {
+          if (row.classList.contains("held")) { if (key) heldKeys.add(key); }
+          else {
+            if (fresh && pendingStream && (key ? !seen.has(key) || heldKeys.has(key) : !liveNodes.has(row))) {
+              abandonedStart = pendingStream.start;
+              pendingStream = null;
+            }
+            heldKeys.delete(key);
+          }
         }
         if (key) {
           if (rememberRow(key, row)) {
@@ -444,10 +460,6 @@
           }
           if (settledStream && replyEntry === settledEntry &&
               settledStream.segments.has(row.getAttribute("data-reply-seg"))) return;
-        } else if (fresh && pendingStream && row.matches(".msg.user")) {
-          // A stale revision after a new turn must not re-arm suppression.
-          abandonedStart = pendingStream.start;
-          pendingStream = null;
         }
         if (fresh && row.matches && row.matches("summary.au-row, .au-do-head")) turnToolRows++;
         if (!play) return;
@@ -1022,6 +1034,7 @@
         clearStaleTimer();
         stopAllMotion();
         seen.clear();
+        heldKeys.clear();
         seenCursor = null;
         liveNodes = new WeakSet();
         liveStart = settledEntry = "";

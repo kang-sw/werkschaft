@@ -6,8 +6,6 @@ const vm = require("node:vm");
 const { installDocumentFragments } = require("./document-fragments.cjs");
 
 const assetsDir = path.resolve(__dirname, "../assets");
-// The engine bridge (WsConvMotionCore) runs before the conv-motion adapter,
-// exactly as the dashboard script orders them.
 const adapterOnlySource = fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
 const motionSource = fs.readFileSync(path.join(assetsDir, "generated", "conv-motion-classic.mjs"), "utf8") + "\n" +
   adapterOnlySource;
@@ -141,6 +139,7 @@ function makeFakeElement(tag, opts = {}) {
     querySelectorAll(sel) {
       const res = [];
       function matches(node) {
+        if (sel.startsWith('[data-motion-owner="')) return node.getAttribute("data-motion-owner") === sel.slice(20, -2);
         if (sel === ".clive") return node.classList.contains("clive");
         if (sel === ".activity" || sel === ".clive .activity") return node.classList.contains("activity");
         if (sel === ".spin") return node.classList.contains("spin");
@@ -226,14 +225,10 @@ function createHarness(opts = {}) {
       (docListeners[ev.type] || []).slice().forEach(fn => fn(ev));
     }
   };
-  // Fake connected-tree roots: hold-confirm.js checks isConnected and the
-  // WsHoldConfirm delegate checks container.contains for the live DOM subtree.
   root._connRoot = true;
   grid._connRoot = true;
   doc.body._connRoot = true;
 
-  // Worker mode: a canvas that transfers like a browser canvas (and refuses
-  // a main-thread context afterwards) and counts its context and rect reads.
   function workerCanvas(el) {
     el.ownerDocument = doc;
     el._getContextCalls = 0;
@@ -295,7 +290,6 @@ function createHarness(opts = {}) {
     }
   };
 
-  // Worker mode: blob: workers and the document scheduler's read/write phases.
   const workers = [];
   const phaseQueue = [];
   if (opts.worker) {
@@ -408,9 +402,6 @@ function createHarness(opts = {}) {
     win.document = doc;
     vm.runInNewContext(fs.readFileSync(path.join(assetsDir, "../../wswhiteboard/assets/activity-lease.js"), "utf8"), sandbox);
   }
-  // hold-confirm.js installs frame-lifetime window/document listeners at load
-  // (never torn down); load it first and baseline them so engine listener
-  // accounting below measures only what the motion engine adds and removes.
   vm.runInNewContext(fs.readFileSync(path.join(assetsDir, "hold-confirm.js"), "utf8"), sandbox);
   const engineListenerBaseline = [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0);
   Object.assign(sandbox, opts.motionGlobals);
@@ -491,7 +482,6 @@ function createHarness(opts = {}) {
     setExtraMotion: setExtraMotionMock,
     setLiveDOM,
     entriesEl,
-    // Historical completed-turn footer: lives in #r-entries, never in #r-convlive.
     addHistoricalTurn(top = 14) {
       const sum = makeFakeElement("summary", { classes: ["conv-row", "d-turn-sum"], attrs: { "data-conv-turn": "1" } });
       const tok = makeFakeElement("span", { classes: ["turn-tok"], attrs: { "data-conv-turn-tokens": "" }, textContent: "+1.2k tok", rect: { left: 300, top, width: 60, height: 20 } });
@@ -504,7 +494,6 @@ function createHarness(opts = {}) {
       entriesEl.appendChild(sum);
       return { sum, tok, log };
     },
-    // Per-call tool row as rendered in #r-entries (summary.au-row > .au-tok).
     addToolRow(call, label = "+120") {
       const row = makeFakeElement("summary", { classes: ["au-row"], attrs: { "data-call": call }, rect: { left: 20, top: 200, width: 400, height: 22 } });
       const tok = makeFakeElement("span", { classes: ["au-tok"], textContent: label, rect: { left: 340, top: 202, width: 40, height: 18 } });
@@ -578,7 +567,6 @@ test("state machine transitions idle -> thinking -> pop-in -> sway -> counter-on
   assert.equal(h.engine.getState().catId, "exec");
   h.stepRaf(10, 16);
 
-  // Counter-only OK completion: one local ring, no flight, no +m popup.
   h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, failed: 0, turn: "t1", turnTokens: 1340, hasActivity: true });
   assert.equal(h.engine.getState().impacts, 1, "single local ring");
   assert.equal(h.engine.getState().catId, "git", "next tool category active");
@@ -590,7 +578,6 @@ test("state machine transitions idle -> thinking -> pop-in -> sway -> counter-on
   assert.equal(sawPopup, false, "no +m popup for counter-only pulses");
   assert.equal(h.engine.getState().impacts, 0, "ring is short-lived (<0.64s)");
 
-  // Spinner already gone (idle): anchor is hidden, so nothing fires.
   h.setLiveDOM({ phase: "idle", done: 2, failed: 1, turn: "t1", turnTokens: 1520, hasActivity: false });
   assert.equal(h.engine.getState().runnerMode, "idle");
   assert.equal(h.engine.getState().impacts, 0, "no ring without a visible anchor");
@@ -605,7 +592,6 @@ test("counter-only deltas emit at most one local ring, only when the anchor is v
   h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "d1", hasActivity: true });
   h.stepRaf(4, 16);
 
-  // Mixed OK+FAIL batch -> exactly one ring (fail priority), at the spinner.
   h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 3, failed: 2, turn: "d1", hasActivity: true });
   assert.equal(h.engine.getState().impacts, 1);
   const st = h.engine.getState();
@@ -618,10 +604,8 @@ test("counter-only deltas emit at most one local ring, only when the anchor is v
   h.stepRaf(40, 16);
   assert.equal(h.engine.getState().impacts, 0);
 
-  // Anchor offscreen -> no ring, no phantom fallback coordinates.
   h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 4, failed: 2, turn: "d1", hasActivity: true, spinTop: 900 });
   assert.equal(h.engine.getState().impacts, 0, "offscreen anchor never fires");
-  // Anchor missing -> no ring.
   h.setLiveDOM({ phase: "idle", done: 5, failed: 2, turn: "d1", hasActivity: false });
   assert.equal(h.engine.getState().impacts, 0, "hidden anchor never fires");
 });
@@ -694,11 +678,9 @@ test("counter deltas do not duplicate-fire once per-call rows were observed this
   h.addToolRow("call-c1");
   h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c1", hasActivity: true });
   assert.equal(h.engine.getState().impacts, 0, "ok delta covered by the arrival");
-  // Failures are not covered by the ok-ink arrival: one ring, never more.
   h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, turn: "c1", hasActivity: true });
   assert.equal(h.engine.getState().impacts, 1);
 
-  // A new turn starts clean: a counter-only delta pulses again.
   h.stepRaf(60, 16);
   h.setLiveDOM({ phase: "thinking", done: 0, turn: "c2", hasActivity: true });
   h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c2", hasActivity: true });
@@ -716,13 +698,11 @@ test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mut
   assert.equal(act.getAttribute("data-motion-active"), "1");
   assert.ok(h.win.WsHoldConfirm, "hold-confirm.js loaded into the harness sandbox");
 
-  // 1a. A plain short click on the inline "모션 끄기" pill must NEVER mute (hold-gated).
   h.doc.dispatchEvent({ type: "click", target: muteBtn, preventDefault() {}, stopPropagation() {} });
   assert.equal(h.rafQueue.size, 1, "plain click must not cancel rAF");
   assert.equal(h.engine.getState().enabled, true, "plain click must not disable Extra Motion");
   assert.equal(h.storageMap.has("ws.dashboard.extraMotion"), false, "plain click must not persist off");
 
-  // 1b. Early release (<1000ms) must not mute either.
   h.doc.dispatchEvent({ type: "pointerdown", target: muteBtn, button: 0, isPrimary: true, pointerId: 7, clientX: 50, clientY: 12, preventDefault() {}, stopPropagation() {} });
   assert.ok(muteBtn.classList.contains("d-hold-active"), "pointerdown arms the 1s hold bar");
   await new Promise(r => setTimeout(r, 60));
@@ -731,8 +711,6 @@ test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mut
   assert.equal(h.engine.getState().enabled, true, "early release must not disable Extra Motion");
   assert.equal(muteBtn.classList.contains("d-hold-active"), false, "early release clears hold visuals");
 
-  // 1c. A full 1000ms hold released inside bounds turns motion off: rAF -> 0,
-  // canvas hidden, static dot fallback, Settings + localStorage synced.
   h.doc.dispatchEvent({ type: "pointerdown", target: muteBtn, button: 0, isPrimary: true, pointerId: 8, clientX: 50, clientY: 12, preventDefault() {}, stopPropagation() {} });
   await new Promise(r => setTimeout(r, 1100));
   assert.equal(muteBtn.getAttribute("data-hold-state"), "ready", "full 1000ms hold arms ready state");
@@ -744,13 +722,11 @@ test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mut
   assert.equal(h.gmenuBtnOn.getAttribute("aria-pressed"), "false");
   assert.equal(act.getAttribute("data-motion-fallback"), "1");
 
-  // 2. Re-enable via Settings popover restarts rAF cleanly, then Settings OFF stops it again
   h.setExtraMotion("on", true);
   assert.equal(h.rafQueue.size, 1, "re-enabling via Settings resumes active tool motion");
   h.setExtraMotion("off", true);
   assert.equal(h.rafQueue.size, 0, "Settings OFF cancels rAF to 0");
 
-  // 3. visibilitychange hidden pauses rAF to 0, visible resumes
   h.setExtraMotion("on", true);
   assert.equal(h.rafQueue.size, 1);
   h.doc.hidden = true;
@@ -760,7 +736,6 @@ test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mut
   h.doc.dispatchEvent({ type: "visibilitychange" });
   assert.equal(h.rafQueue.size, 1, "returning visible resumes active motion");
 
-  // 4. prefers-reduced-motion: reduce forces 0 rAF and static dot fallback
   h.mql.setMatches(true);
   assert.equal(h.rafQueue.size, 0, "prefers-reduced-motion forces 0 rAF");
   assert.equal(act.getAttribute("data-motion-fallback"), "1");
@@ -768,7 +743,6 @@ test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mut
   assert.equal(h.rafQueue.size, 1);
   h.engine.destroy();
 
-  // 5. Stale busy/thinking state drops rAF loop to 0 after staleMs without live updates
   const h2 = createHarness();
   const staleEng = h2.WsConvMotion.createEngine({
     doc: h2.doc, win: h2.win, root: h2.root, convo: h2.convo, grid: h2.grid, convlive: h2.convlive, canvas: h2.canvas,
@@ -853,14 +827,12 @@ test("overlay wrapper syncs visibility, observes convoEl via ResizeObserver, and
   assert.equal(observed.length, 1, "ResizeObserver attached to #convo when active");
   assert.equal(observed[0], h.convo);
 
-  // Simulate #convo resize (e.g. composer image tray growing) -> markGeomDirty -> next step re-measures
   const spinEl = h.convlive.querySelector(".spin");
   spinEl._rect = { left: 16, top: 80, width: 24, height: 18 };
   lastCallback();
   h.stepRaf(2, 16);
   assert.equal(h.engine.getState().anchorY, 89, "ResizeObserver invalidates cached geometry for next frame");
 
-  // Going idle drains any transient popIn/trails, disconnects ResizeObserver, and hides overlay+canvas
   h.setLiveDOM({ phase: "idle", done: 1, turn: "ro1", hasActivity: false });
   h.stepRaf(120, 20);
   assert.equal(overlay.hidden, true, "overlay hidden when idle");
@@ -875,8 +847,6 @@ test("already-stale data-activity-at enters stale immediately with 0 rAF and 0 s
   const h = createHarness();
   t.after(() => h.engine.destroy());
 
-  // Advance simulated clock past default 90s staleMs, then load a DOM whose
-  // data-activity-at is already 120s old.
   h.advanceNow(200000);
   const oldActivityAt = h.now() - 120000;
 
@@ -886,14 +856,12 @@ test("already-stale data-activity-at enters stale immediately with 0 rAF and 0 s
   assert.equal(h.rafQueue.size, 0, "0 rAF frames queued for already-stale thinking state");
   assert.equal(h.timerStats.arms, 0, "stale timer must not be armed when already stale");
 
-  // Switching to an already-stale tool phase also stays stale with 0 rAF / 0 timer arms.
   h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 0, turn: "s1", activityAt: oldActivityAt + 1000, hasActivity: true });
   assert.equal(h.engine.getState().stale, true, "already-stale tool state must stay stale");
   assert.equal(h.engine.getState().rafActive, false);
   assert.equal(h.rafQueue.size, 0);
   assert.equal(h.timerStats.arms, 0, "stale timer must remain unarmed for already-stale tool phase");
 
-  // Partially aged activity (60s old vs 90s staleMs) arms timer for remaining 30s, not full 90s.
   h.setLiveDOM({ phase: "thinking", done: 1, failed: 0, turn: "s2", activityAt: h.now() - 60000, hasActivity: true });
   assert.equal(h.engine.getState().stale, false, "partially aged activity is still fresh");
   assert.equal(h.engine.getState().rafActive, true);
@@ -922,7 +890,6 @@ test("unchanged DOM syncs after stale timeout do not re-arm the stale timer", as
   assert.equal(eng.getState().rafActive, false);
   assert.equal(h.rafQueue.size, 0);
 
-  // Repeated unchanged syncs while already stale must NOT re-arm the stale timer.
   for (let i = 0; i < 4; i++) {
     eng.observe({ phase: "thinking", done: 0, failed: 0, turn: "s3", activityAt: initialAt, hasActivity: true });
   }
@@ -930,7 +897,6 @@ test("unchanged DOM syncs after stale timeout do not re-arm the stale timer", as
   assert.equal(eng.getState().stale, true);
   assert.equal(eng.getState().rafActive, false);
 
-  // Same guarantee for tool phase after stale timeout.
   h.advanceNow(100);
   const toolAt = h.now();
   eng.observe({ phase: "tool", tool: "ws/git.diff", done: 1, failed: 0, turn: "s3", activityAt: toolAt, hasActivity: true });
@@ -949,7 +915,6 @@ test("unchanged DOM syncs after stale timeout do not re-arm the stale timer", as
   assert.equal(eng.getState().rafActive, false);
 });
 
-// Exercise module hooks and singleton, including callbacks between reset and boot.
 for (const from of ["thinking", "tool", "idle"]) {
   for (const to of ["idle", "thinking", "tool"]) {
     test(`warm swap ${from} -> ${to} destroys A and boots a fresh B baseline`, t => {
@@ -994,11 +959,9 @@ for (const from of ["thinking", "tool", "idle"]) {
         assert.equal(h.engine.getState().canvasHidden, true);
         assert.equal(h.rafQueue.size, 0);
       }
-      // A cold engine must draw the same first frame: fresh clock, trails and particles.
       const fresh = createHarness({ manualTimers: true });
       t.after(() => fresh.WsConvMotion.unmount());
       fresh.advanceNow(120000);
-      // Seed the cold engine at the same counters so only the first frame is compared.
       fresh.setLiveDOM({ phase: "idle", done: b.done, failed: b.failed, turn: b.turn });
       fresh.setLiveDOM(b);
       const canvas = h.grid.children.find(c => c.className === "d-conv-motion-overlay").children[0];
@@ -1015,8 +978,6 @@ for (const from of ["thinking", "tool", "idle"]) {
 test("companion relay resets typing, timers and observers across warm swaps and keeps gate preference", () => {
   const resets = [], boots = [], timers = new Map(), frames = new Map(), signals = [], observers = [], microtasks = [];
   let seq = 0, phase = "thinking";
-  // Signal-bound listeners abort on dispose; activity-lease geometry listeners
-  // carry no signal and detach through removeEventListener.
   const listeners = new Map(), messages = [];
   let leased = 0;
   class Observer {
@@ -1096,7 +1057,6 @@ for (const phase of ["thinking", "tool"]) {
     const h = createHarness({ manualTimers: true });
     t.after(() => h.WsConvMotion.unmount());
     h.setLiveDOM({ phase, tool: "Read", hasActivity: true });
-    // Let the initial pop-in finish.
     h.stepRaf(100, 16);
     const clears = h.canvas._ctxLog.clears;
     const requests = h.rafStats.requests;
@@ -1157,8 +1117,6 @@ test("teardown cancels a queued initial animation frame", () => {
   assert.equal(h.timers.size, 0);
 });
 
-// Worker mode: the engine runs in the document's persistent blob: worker on
-// the transferred canvas; the adapter keeps no main-thread frame loop.
 function workerMessages(w) { return w.posted.map(p => p.message); }
 function motionCanvas(h) {
   const overlay = h.grid.children.find(c => c.className === "d-conv-motion-overlay");
@@ -1182,19 +1140,16 @@ test("worker mode: thinking and sway schedule no main-thread frames and read geo
   const types = workerMessages(w).map(m => m.msg.type);
   assert.ok(types.includes("runner") && types.includes("wake"), "runner and wake go to the worker");
   assert.equal(h.rafStats.requests, 0, "no main-thread frame for thinking");
-  // The dirty geometry read waits for the read phase, then is posted.
   assert.ok(h.phaseQueue.length > 0, "geometry queued on the read phase");
   assert.ok(h.flushPhases() > 0);
   const geometry = workerMessages(w).filter(m => m.msg.type === "geometry");
   assert.ok(geometry.length > 0, "measured geometry is posted to the worker");
   assert.ok(workerMessages(w).some(m => m.msg.type === "size" && m.msg.width === 520), "canvas size posted");
 
-  // The worker's loop report drives the overlay (and the activity lease).
   w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "slow" } });
   assert.equal(h.engine.getState().canvasHidden, false);
   assert.equal(h.engine.getState().rafActive, true);
   h.flushPhases();
-  // Steady state: frames pass with no main-thread frames and no DOM reads.
   const reads = h.canvas._rectReads, posted = w.posted.length, arms = h.timerStats.arms;
   h.stepRaf(60, 16);
   assert.equal(h.rafStats.requests, 0);
@@ -1213,7 +1168,6 @@ test("worker mode: thinking and sway schedule no main-thread frames and read geo
   assert.equal(h.canvas._rectReads, swayReads);
   assert.equal(h.canvas._getContextCalls, 0, "the main thread never takes the canvas context");
 
-  // Unmount ends this generation's engine; the document worker stays.
   h.WsConvMotion.unmount();
   assert.equal(JSON.stringify(workerMessages(w).at(-1)), JSON.stringify({ gen: 1, msg: { type: "dispose" } }));
   assert.equal(w.terminated, false);
@@ -1230,7 +1184,6 @@ test("worker mode: a remount transfers its new canvas to the same worker", t => 
   assert.deepEqual(canvases.map(p => p.message.gen), [1, 2]);
   assert.equal(canvases[1].transfer.length, 1);
   assert.equal(h.engine.getState().engine, "worker");
-  // Replies of the old generation no longer reach the adapter.
   w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "fast" } });
   assert.equal(h.engine.getState().rafActive, false);
   w.emit({ gen: 2, msg: { type: "loop", active: true, rate: "fast" } });
@@ -1261,7 +1214,6 @@ test("worker mode: a runtime worker error continues locally on a fresh canvas", 
   assert.equal(h.engine.getState().rafActive || h.timers.size > 0, true);
 });
 
-// Keep delivery independent of the scheduler so even a loop reply can be late.
 function workerProbe(t, motionGlobals) {
   const h = createHarness({ worker: true, manualTimers: true, motionGlobals });
   t.after(() => h.WsConvMotion.unmount());
@@ -1296,7 +1248,6 @@ test("worker lease tracks the loop across suspend, resume, idle and unmount", t 
   assert.equal(owner().raf, 1);
   assert.equal(h.observedCount(), 1);
 
-  // Suspend just the lease. A visibilitychange would also call setHidden.
   lease.setDocumentActive(false);
   assert.equal(owner().activeLeases, 0);
   assert.equal(owner().raf, 0, "release the frame source before the worker acknowledges");
@@ -1333,7 +1284,6 @@ for (const boundary of ["suspend", "destroy"]) {
       h.setLiveDOM({ phase: "thinking", hasActivity: true });
       pendingGeometry(h, "read");
       assert.equal(h.canvas._rectReads, 0);
-      // Leave the first loop report in transit in the pre-read case.
       if (phase === "write") {
         loop(true);
         h.phaseQueue.shift().fn();
@@ -1396,8 +1346,6 @@ test("worker geometry discards a pending write when a scroll dirties the measure
   assert.deepEqual(messages("geometry").map(g => g.anchorY), [99]);
 });
 
-// Locate the adapter's private history by a known inactive key. The active
-// effects map can contain that same key until the worker retires the effect.
 function historyProbe(t, weak = true) {
   const maps = [];
   class ObservedMap extends Map {
@@ -1455,8 +1403,6 @@ for (const [total, detached] of [[640, 128], [2048, 2048]]) {
     assert.equal(h.phaseQueue.length + h.rafQueue.size + h.timers.size, 0);
     assert.ok(connectedChecks <= rows.length * 8, "bounded history reads");
 
-    // Keep all targets alive in the fixture. Even the detached rows beyond
-    // the cursor must be reachable from the history only via weak edges.
     assert.ok(seen.size >= total + 1 - 4, "the cursor cannot remove the whole detached batch");
     assert.ok(seen.has("call:fresh"));
     for (const [key, ref] of seen) {
@@ -1501,21 +1447,27 @@ test("worker history reuses weak references on reseed and drops superseded and d
   assert.equal(seen.size, 0);
 });
 
-test("worker history without weak APIs keeps scalar keys and deduplicates replacements until teardown", t => {
+test("worker scalar history plateaus while mounted and in-flight replacements survive", t => {
   const { h, tool, history, messages } = historyProbe(t, false);
-  const rows = Array.from({ length: 640 }, (_, i) => tool(String(i)));
-  h.engine.syncEntries(rows, false);
-  const seen = history("call:0");
-  for (const row of rows) h.entriesEl.removeChild(row);
-  h.engine.syncEntries([tool("0"), tool("639")], true);
-  assert.equal(messages("arrival").length, 0);
-  h.engine.syncEntries([tool("fresh")], true);
-  assert.equal(messages("arrival").length, 1);
-  assert.equal(seen.size, 641);
-  for (const [key, value] of seen) {
-    assert.equal(typeof key, "string");
-    assert.equal(value, null);
+  const mounted = tool("mounted"), flying = tool("flying");
+  h.engine.syncEntries([mounted], false);
+  h.engine.syncEntries([flying], true);
+  const seen = history("call:mounted");
+  h.entriesEl.removeChild(flying);
+  const sizes = [];
+  for (let batch = 0; batch < 32; batch++) {
+    const rows = Array.from({ length: 128 }, (_, i) => tool(`${batch}-${i}`));
+    h.engine.syncEntries(rows, false);
+    rows.forEach(row => h.entriesEl.removeChild(row));
+    sizes.push(seen.size);
   }
+  assert.ok(Math.max(...sizes) < 768, "removed scalar identities plateau");
+  assert.ok(sizes.at(-1) <= sizes[8] + 128);
+  h.engine.syncEntries([mounted], true);
+  const replacement = tool("flying");
+  h.engine.syncEntries([replacement, tool("mounted")], true);
+  assert.equal(messages("arrival").length, 1, "mounted and active owners never replay");
+  for (const value of seen.values()) assert.equal(typeof value, "number");
   h.WsConvMotion.unmount();
   assert.equal(seen.size, 0);
 });
@@ -1549,12 +1501,16 @@ function streamProbe(t) {
     const ref = seen.get(key);
     assert.equal(ref.deref(), row);
     ref.clear();
-    // The live key was inserted first. Cross the threshold to run the
-    // adapter's own cleanup before the replacement revision arrives.
     h.engine.syncEntries(Array.from({ length: 512 }, (_, i) => tool(String(i))), false);
     assert.equal(seen.has(key), false, "stale revision must miss the row cache");
   }
-  return { live, final, sync, pruneLive };
+  function user(held = false) {
+    const row = lead({ "data-key": "user" });
+    row.className = "msg user" + (held ? " held" : "");
+    row.matches = selector => selector.includes(".user");
+    return row;
+  }
+  return { live, final, sync, pruneLive, user };
 }
 
 test("worker history cleanup after settlement keeps a stale revision from stealing the next reply", t => {
@@ -1615,7 +1571,6 @@ test("worker burst bounds reads and payloads while preserving keyed handoffs and
     return h.entriesEl.appendChild(row);
   }
 
-  // Cross the history pruning threshold with the oldest key still mounted.
   const rows = Array.from({ length: 640 }, (_, i) => tool(i));
   h.engine.syncEntries(rows, true);
   assert.ok(connectedChecks <= rows.length * 8, "history pruning must not scan all mounted rows per insert");
@@ -1648,10 +1603,7 @@ test("worker burst bounds reads and payloads while preserving keyed handoffs and
     reads.length = 0;
   }
 
-  // No loop, retirement or completion reply until after the first bounded pass.
   checkPass(0);
-  // Prune through the detached in-flight key before its replacement arrives.
-  // The adjacent, inactive key must disappear on the same cursor traversal.
   const seen = history("call:0");
   let previous = [tool("inactive")];
   h.engine.syncEntries(previous, false);
@@ -1752,7 +1704,6 @@ test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays sta
   assert.equal(h.engine.pulseSpawnBadge(0), false);
   assert.equal(h.engine.pulseAnchor("ok"), false);
 
-  // observe / syncFromDOM / pulseAnchor / stepFrame / relayout are safe with port === null
   h.setLiveDOM({ phase: "thinking", hasActivity: true });
   h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, hasActivity: true });
   h.engine.observe({ phase: "tool", tool: "ws/exec.shell", done: 2, failed: 2, hasActivity: true, hasRows: false });
@@ -1767,13 +1718,11 @@ test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays sta
   assert.equal(act.getAttribute("data-motion-fallback"), "1");
   assert.equal(act.getAttribute("data-motion-active"), null);
 
-  // syncEntries with fresh arrival rows is safe and leaves arrivals empty
   const userRow = makeFakeElement("div", { classes: ["msg", "user"], attrs: { "data-entry": "e1" }, ownerDocument: h.doc });
   userRow.matches = sel => sel.includes(".msg.user") || sel.includes(".user");
   h.entriesEl.appendChild(userRow);
   h.engine.syncEntries([h.entriesEl], true);
 
-  // syncSpawns still decorates ws/do spawn groups when WsConvMotionCore is absent
   const list = makeFakeElement("ul", { classes: ["au-calls"], ownerDocument: h.doc });
   const head = makeFakeElement("div", { classes: ["conv-row", "au-row", "au-do-head"], attrs: { "data-sumi": "wsdo", "data-do-group": "g1" }, ownerDocument: h.doc });
   const headTool = makeFakeElement("span", { classes: ["au-tool"], textContent: "ws/do", ownerDocument: h.doc });
@@ -1820,3 +1769,30 @@ test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays sta
   assert.equal(h.rafQueue.size, 0);
   assert.equal(h.listenerCount(), 0);
 });
+
+test("held outbox rows preserve split settlement without final replays", t => {
+  const { live, final, sync, user } = streamProbe(t);
+  const zero = live("80"), held = user(true), one = live("", "1");
+  sync([zero], [zero]);
+  sync([held], [zero, held]);
+  sync([zero, one], [zero, held, one]);
+  sync([final("r80"), final("r80", "1")], [zero, held, one]);
+  const next = final("r81");
+  sync([next], [zero, held, one, next]);
+});
+
+for (const reused of [false, true]) {
+  test(`delivered turn abandons pruned stream with held key reuse=${reused}`, t => {
+    const { live, final, sync, pruneLive, user } = streamProbe(t);
+    const zero = live("90"), expected = [zero];
+    sync([zero], expected);
+    if (reused) { const held = user(true); expected.push(held); sync([held], expected); }
+    const delivered = user();
+    if (!reused) expected.push(delivered);
+    sync([delivered], expected);
+    pruneLive(zero);
+    sync([live("90")], expected);
+    const next = final("r91");
+    sync([next], [...expected, next]);
+  });
+}
