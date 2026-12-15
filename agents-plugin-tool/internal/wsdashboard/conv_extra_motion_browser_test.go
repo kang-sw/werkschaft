@@ -43,6 +43,7 @@ func TestConvExtraMotionBrowser(t *testing.T) {
 	}
 
 	wstestutil.RequirePlaywright(t)
+	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	dir := t.TempDir()
 	project := t.TempDir()
@@ -92,9 +93,9 @@ func TestConvExtraMotionBrowser(t *testing.T) {
 		},
 	})
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) { o.noGitBadge = true })
-	waitFor(t, "livesession indexed", func() bool {
+	wstestutil.Wait(t, "livesession indexed", func() (bool, string) {
 		_, ok := d.Index().Session("livesession")
-		return d.Index().Loaded() && ok
+		return d.Index().Loaded() && ok, "waiting for indexed live session"
 	})
 	base := endpointURL(d.Endpoint(), "")
 	mockupPath, _ := filepath.Abs(filepath.Join("..", "..", "..", "ai-docs", "assets", "mockups", "261125", "whiteboard-chat-view", "mockup.html"))

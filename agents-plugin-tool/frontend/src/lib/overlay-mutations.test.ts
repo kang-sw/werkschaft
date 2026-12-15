@@ -1,5 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { expandFrame } from "./overlay-presentation.ts";
 import { installMaximizeAdapter } from "./overlay-maximize.ts";
 import { installOverlayBroker } from "../ws-overlay-broker.ts";
 
@@ -8,6 +9,7 @@ interface FakeElement {
   classList: string[]; attributes: { name: string }[]; isConnected: boolean;
   contentWindow: object; loads: number; queries: number;
   matches(selector: string): boolean;
+  removeAttribute(name: string): void;
   contains(node: FakeElement | null): boolean;
   querySelector(selector: string): FakeElement | null;
   addEventListener(): void; removeEventListener(): void;
@@ -23,6 +25,7 @@ function element(tagName = "DIV", kind = "", parentElement: FakeElement | null =
       if (kind === "sheet") return selector.includes(".bcard");
       return false;
     },
+    removeAttribute(name: string) { this.attributes = this.attributes.filter(a => a.name !== name); },
     contains(node: FakeElement | null) { for (let cur = node; cur; cur = cur.parentElement) if (cur === this) return true; return false; },
     querySelector(_selector: string): FakeElement | null { this.queries++; return null; },
     addEventListener() { this.loads++; }, removeEventListener() { this.loads--; },
@@ -31,12 +34,14 @@ function element(tagName = "DIV", kind = "", parentElement: FakeElement | null =
 function record(target: unknown, added: unknown[] = [], removed: unknown[] = [], type = "childList", attributeName?: string): MutationRecord {
   return { type, target, addedNodes: added, removedNodes: removed, attributeName } as unknown as MutationRecord;
 }
-function observeFixture(t: TestContext) {
-  const callbacks: MutationCallback[] = [];
+function observeFixture(t: TestContext, root?: FakeElement) {
+  const callbacks = new Set<MutationCallback>();
   const original = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver");
   Object.defineProperty(globalThis, "MutationObserver", { configurable: true, value: class {
-    constructor(callback: MutationCallback) { callbacks.push(callback); }
-    observe() {} disconnect() {}
+    readonly callback: MutationCallback;
+    constructor(callback: MutationCallback) { this.callback = callback; }
+    observe(target: unknown) { if (!root || target === root) callbacks.add(this.callback); }
+    disconnect() { callbacks.delete(this.callback); }
   } });
   t.after(() => { if (original) Object.defineProperty(globalThis, "MutationObserver", original); else Reflect.deleteProperty(globalThis, "MutationObserver"); });
   return (records: MutationRecord[]) => callbacks.forEach(callback => callback(records, {} as MutationObserver));
@@ -61,6 +66,72 @@ test("maximize observer does no queries for draft edits or unrelated hidden writ
   deliver([record(body, [], [old])]);
   assert.equal(closes, 1);
 });
+
+// Exercise the real parent presentation, keeping its observer separate from child mutations.
+function shellFrame(t: TestContext) {
+  class ShellElement extends EventTarget {
+    parentElement: ShellElement | null = null;
+    children: ShellElement[] = [];
+    inert = false;
+    style = { setProperty() {} };
+    attrs = new Map<string, string>();
+    getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+    setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+    removeAttribute(name: string) { this.attrs.delete(name); }
+  }
+  const body = new ShellElement(), sibling = new ShellElement();
+  const frame = Object.assign(new ShellElement(), {
+    ownerDocument: { body, documentElement: new ShellElement(), activeElement: null },
+    parentElement: body,
+  });
+  body.children.push(frame, sibling);
+  const style = () => ({ position: "static", zIndex: "auto", getPropertyValue: () => "70" });
+  for (const [key, value] of Object.entries({ HTMLElement: ShellElement, getComputedStyle: style })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  return { frame: frame as unknown as HTMLIFrameElement, sibling };
+}
+
+for (const nested of [false, true]) {
+  test(`clearing data-max and removing the ${nested ? "wrapper" : "card"} in one task releases the shell once`, t => {
+    const body = element("BODY");
+    const deliver = observeFixture(t, body);
+    const { frame, sibling } = shellFrame(t);
+    const wrapper = element("SPAN", "", body);
+    const card = element("DIV", "", nested ? wrapper : body);
+    card.attributes.push({ name: "data-max" });
+    card.matches = selector => selector.includes(".bcard") &&
+      (!selector.includes("[data-max]") || card.attributes.some(a => a.name === "data-max"));
+    wrapper.querySelector = selector => card.matches(selector) ? card : null;
+    const doc = { body, querySelector: (selector: string) => body.contains(card) && card.matches(selector) ? card : null };
+    const win = { parent: {}, document: doc } as unknown as Window;
+    let closes = 0;
+    installMaximizeAdapter(win, descriptor => {
+      assert.equal(descriptor.kind, "frame-expand");
+      const view = expandFrame(frame, () => assert.fail("frame stayed mounted"));
+      return { close() { closes++; view.close(); }, replace() {} };
+    });
+    assert.equal(sibling.inert, true);
+    assert.equal(closes, 0);
+
+    card.removeAttribute("data-max");
+    const attr = record(card, [], [], "attributes", "data-max");
+    const removed = nested ? wrapper : card;
+    removed.parentElement = null;
+    removed.isConnected = card.isConnected = false;
+    deliver([attr, record(body, [], [removed])]);
+    assert.equal(closes, 1);
+    assert.equal(sibling.inert, false);
+    assert.equal(frame.getAttribute("data-ws-overlay-expanded"), null);
+    deliver([record(body, [], [element("DIV", "sheet")])]);
+    assert.equal(closes, 1);
+  });
+}
 
 test("broker ignores typing without document/subtree queries and registers mounted frame hosts", t => {
   const deliver = observeFixture(t);
