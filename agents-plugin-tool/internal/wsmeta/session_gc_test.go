@@ -282,7 +282,28 @@ func TestSessionGCChildExpiry(t *testing.T) {
 				if count != want {
 					t.Fatalf("catalog count=%d want %d", count, want)
 				}
-				if !release && (veto == "none" || veto == "equal") {
+				wantChild := 1
+				if release && (veto == "none" || veto == "equal") {
+					wantChild = 0
+				}
+				for _, table := range []string{"session_layout_shadow", "session_index_acks", "session_index", "session_archive_hot_due"} {
+					if table == "session_archive_hot_due" && release && veto == "rollback" {
+						continue
+					}
+					for _, id := range []string{"child", "other"} {
+						wantCount := 1
+						if id == "child" {
+							wantCount = wantChild
+						}
+						if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE reply_id=?", id).Scan(&count); err != nil {
+							t.Fatal(err)
+						}
+						if count != wantCount {
+							t.Fatalf("%s %s count=%d want %d", table, id, count, wantCount)
+						}
+					}
+				}
+				if !release && veto != "missing" {
 					var basis int64
 					wantBasis := priorBasis
 					if veto == "none" || veto == "equal" {
