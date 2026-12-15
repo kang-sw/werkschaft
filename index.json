@@ -556,7 +556,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T14:05:49Z"
+        "touched_at": "2026-12-15T14:06:29Z",
+        "impl": {
+          "branch": "impl/develop/lens-unzip-fame"
+        }
       }
     },
     "261215-feat-review-scope-envelope-rebalance-and-integration-sweep": {
