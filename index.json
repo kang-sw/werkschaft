@@ -603,7 +603,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T09:56:31Z"
+        "touched_at": "2026-12-15T09:58:15Z",
+        "impl": {
+          "branch": "impl/develop/rule-sauna-clean"
+        }
       }
     },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
