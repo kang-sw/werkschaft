@@ -759,6 +759,9 @@
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
     },
+    "261215-perf-composer-synchostmention-dom-traversal": {
+      "registered_at": "2026-12-15T11:43:12Z"
+    },
     "261215-refactor-board-rail-scroll-scheduler-migration": {
       "registered_at": "2026-12-14T21:53:20Z"
     },
