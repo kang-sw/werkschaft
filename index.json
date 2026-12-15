@@ -635,7 +635,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T09:04:16Z"
+        "touched_at": "2026-12-15T09:05:05Z",
+        "impl": {
+          "branch": "impl/develop/mule-skirt-plank"
+        }
       }
     },
     "261215-bug-ticket-reviewer-design-child-wait-and-handler-supersede": {
