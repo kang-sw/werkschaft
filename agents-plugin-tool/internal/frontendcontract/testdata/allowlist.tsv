@@ -98,11 +98,6 @@ raf	internal/wsdashboard/assets/dashboard-session-scope.js	sessionRaf	debt	Exist
 raf	internal/wsdashboard/assets/dashboard-session-view.js	restoreSessionView	debt	Existing frame acquisition in restoreSessionView	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-settings-tiers.js	render.renderBody	debt	Existing frame acquisition in render.renderBody	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-settings-tiers.js	render.renderBody.observer	debt	Existing frame acquisition in render.renderBody.observer	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-ticketmap-graph.js	ticketMap.graph.animTo	debt	Existing frame acquisition in ticketMap.graph.animTo	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-ticketmap-graph.js	ticketMap.graph.animTo.step	debt	Existing frame acquisition in ticketMap.graph.animTo.step	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-ticketmap-graph.js	ticketMap.graph.schedule	debt	Existing frame acquisition in ticketMap.graph.schedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-ticketmap-graph.js	ticketMap.graph.tweenTo	debt	Existing frame acquisition in ticketMap.graph.tweenTo	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-ticketmap-graph.js	ticketMap.graph.tweenTo.step	debt	Existing frame acquisition in ticketMap.graph.tweenTo.step	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-ticketmap-viewb.js	ticketMap.viewB.schedule	debt	Existing frame acquisition in ticketMap.viewB.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-voice-ptt.js	createSpanController.onViewport	debt	Existing frame acquisition in createSpanController.onViewport	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work

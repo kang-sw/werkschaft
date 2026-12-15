@@ -19,8 +19,8 @@
   //                    view per load: draw the overview from ticketMap.S and
   //                    ticketMap.data(); o.refresh marks a Refresh, and
   //                    o.keepScroll that the cluster count is unchanged. When
-  //                    the view was focused and S.sel survives, the host then
-  //                    calls focus(S.sel);
+  //                    S.sel survives in B, the host calls focus(S.sel).
+  //                    C schedules its own show and publishes after layout;
   //   filter()         after a status, cluster, query, or keyword change:
   //                    re-apply ticketMap.shown(n) and ticketMap.isHit(i);
   //   focus(i)         show node i selected (B: the click-focus hierarchy);
@@ -83,12 +83,21 @@
     // child/blocks/related on the other end), the similarity map and its
     // top-25 list, deg (distinct explicit neighbours), blockedOpen, and the
     // lower-cased search haystack. label(cluster) names a cluster.
-    function tmDerive(data, label) {
+    function tmDerive(data, label, chunked) {
+      var steps = deriveSteps(data, label), result;
+      if (chunked) return steps;
+      do { result = steps.next(); } while (!result.done);
+      return result.value;
+    }
+    function* deriveSteps(data, label) {
       data = data || {};
       var g = { meta: data.meta || {}, clusters: data.clusters || [], kw: data.clusterKeywords || {}, nodes: [], byStem: {}, byCluster: {}, count: {} };
       TM_ST.forEach(function (s) { g.count[s] = 0; });
       g.clusters.forEach(function (c) { g.byCluster[c.id] = c; });
-      (data.nodes || []).forEach(function (r, i) {
+      var rows = data.nodes || [];
+      for (var i = 0; i < rows.length; i++) {
+        if (i % 64 === 63) yield;
+        var r = rows[i];
         var n = {};
         for (var k in r) if (Object.prototype.hasOwnProperty.call(r, k)) n[k] = r[k];
         n.i = i;
@@ -100,7 +109,7 @@
         g.nodes.push(n);
         g.byStem[n.stem] = i;
         if (g.count[n.status] !== undefined) g.count[n.status]++;
-      });
+      }
       var N = g.nodes.length;
       function ok(i) { return typeof i === "number" && i >= 0 && i < N; }
       function add(a, b, rel, note, side) {
@@ -109,18 +118,26 @@
         x.rels.add(rel);
         if (note) x.notes.push({ note: note, side: side, rel: rel });
       }
-      (data.edges || []).forEach(function (e) {
-        if (!ok(e[0]) || !ok(e[1]) || e[0] === e[1] || !TM_INV[e[2]]) return;
+      rows = data.edges || [];
+      for (i = 0; i < rows.length; i++) {
+        if (i % 128 === 127) yield;
+        var e = rows[i];
+        if (!ok(e[0]) || !ok(e[1]) || e[0] === e[1] || !TM_INV[e[2]]) continue;
         add(e[0], e[1], e[2], e[3] || "", "out");
         add(e[1], e[0], TM_INV[e[2]], e[3] || "", "in");
-      });
-      (data.sim || []).forEach(function (r) {
-        if (!ok(r[0]) || !ok(r[1]) || r[0] === r[1]) return;
+      }
+      rows = data.sim || [];
+      for (i = 0; i < rows.length; i++) {
+        if (i % 128 === 127) yield;
+        r = rows[i];
+        if (!ok(r[0]) || !ok(r[1]) || r[0] === r[1]) continue;
         var terms = r[3] || [], men = !!r[4];
         g.nodes[r[0]].simMap.set(r[1], { j: r[1], s: +r[2] || 0, terms: terms, men: men });
         g.nodes[r[1]].simMap.set(r[0], { j: r[0], s: +r[2] || 0, terms: terms, men: men });
-      });
-      g.nodes.forEach(function (n) {
+      }
+      for (i = 0; i < N; i++) {
+        if (i % 32 === 31) yield;
+        n = g.nodes[i];
         n.sim = Array.from(n.simMap.values()).sort(function (a, b) {
           var sa = g.nodes[a.j].stem, sb = g.nodes[b.j].stem;
           return b.s - a.s || (sa < sb ? -1 : sa > sb ? 1 : 0);
@@ -130,7 +147,7 @@
         n.X.forEach(function (x) { if (x.rels.has("blocked-by") && g.nodes[x.j].open) n.blockedOpen = true; });
         var c = g.byCluster[n.cluster];
         n.hay = [n.title, n.stem, n.kw.map(function (k) { return k[0]; }).join(" "), c ? label(c) : "", n.preview || ""].join(" ").toLowerCase();
-      });
+      }
       return g;
     }
     // tmBucket is the group a linked ticket goes to: the first relation it
@@ -266,8 +283,11 @@
     // side inspector).
     var mode = "", host = null, opener = null, dockVis = false, sheetOn = false, sheetMin = false, inspWant = false, hooked = false;
     var api = {};
-    var dockWired = [], galleryWired = false, dockObserver = null;
+    var active = false, mounted = false, wantOpen = false, waitSearch = false;
+    var controller = null, dockJob = {}, loadJob = {};
+    var dockWired = [], galleryWired = false, dockObserver = null, intersection = null;
     function dockUnbind() {
+      if (intersection) { intersection.disconnect(); intersection = null; }
       if (dockObserver) { dockObserver.disconnect(); dockObserver = null; }
       dockWired.forEach(function (w) { w[0].removeEventListener(w[1], w[2], w[3]); });
       dockWired = [];
@@ -277,13 +297,14 @@
       dockWired.push([target, type, fn, capture]);
     }
     function reset() {
-      seq++;
+      mounted = active = wantOpen = waitSearch = false;
+      cancelLoad();
+      window.wsLayoutScheduler.cancelOwner(dockJob);
       clearTimeout(noteTimer); noteTimer = 0;
       window.removeEventListener("keydown", onKey, true);
       doc.removeEventListener("focusin", onFocusIn, true);
       keysOn = false;
       dockUnbind();
-      pendingGraph = null;
       G = null; fetched = busy = false; rendered = {};
       S.sel = S.kw = S.hits = S.ego = null;
       S.hist = []; S.hp = -1; S.q = "";
@@ -702,7 +723,14 @@
       var v = cur();
       if (G && v && v.filter) v.filter();
     }
+    function searchFirst() {
+      waitSearch = busy;
+      if (busy || !G) return;
+      var i = tmFirstHit(S, G.nodes);
+      if (i !== null) select(i);
+    }
     function setQuery(q) {
+      waitSearch = false;
       S.q = q;
       S.hits = G ? tmHits(G.nodes, q) : null;
       filterChanged();
@@ -724,16 +752,18 @@
       showView();
     }
     // showView draws the shown view once per load, then lets it show.
-    function showView() {
-      if (pendingGraph) { var pending = pendingGraph; pendingGraph = null; loaded(pending.data, pending.refresh); return; }
+    function showView(options) {
+      if (!active || (busy && S.view === "C")) return;
       var v = cur();
       if (!v || !G || !E.state.hidden) return;
       if (!rendered[S.view]) {
         rendered[S.view] = true;
-        v.render({});
-        if (S.sel !== null && v.focus) v.focus(S.sel);
+        v.render(options || {});
+        if (S.view === "C") return;
+        if (S.sel !== null) v.focus(S.sel);
       }
-      if (v.show) v.show();
+      if (v.show) v.show(options);
+      if (S.view === "B" && !busy) graphDone();
     }
     function layout() { var v = cur(); if (v && v.layout) v.layout(); }
     function docked() { return mode === "docked"; }
@@ -847,47 +877,122 @@
       E.note.appendChild(retry);
       noteTimer = setTimeout(function () { notice(false); }, 8000);
     }
-    var pendingGraph = null;
+    // Hash every field, including previews and links. The server fingerprint
+    // is based on file metadata. Feed large arrays in bounded batches.
+    function* prepare(data) {
+      if (!data || !data.nodes || !data.nodes.length) return null;
+      var h = 2166136261, h2 = 5381;
+      function mix(v) {
+        var s = JSON.stringify(v);
+        for (var j = 0; j < s.length; j++) {
+          var c = s.charCodeAt(j);
+          h = Math.imul(h ^ c, 16777619);
+          h2 = Math.imul(h2, 33) ^ c;
+        }
+      }
+      for (var key of Object.keys(data)) {
+        var value = data[key];
+        mix([key, Array.isArray(value) ? value.length : null]);
+        if (!Array.isArray(value)) mix(value);
+        else for (var i = 0; i < value.length; i += 16) {
+          mix(value.slice(i, i + 16));
+          yield;
+        }
+      }
+      var hash = h + "/" + h2;
+      if (G && hash === G.hash) return G;
+      var graph = yield* tmDerive(data, clusterLabel, true);
+      graph.hash = hash;
+      return graph;
+    }
+    function cancelLoad() {
+      seq++;
+      window.wsLayoutScheduler.cancelOwner(loadJob);
+      if (controller) controller.abort();
+      controller = null;
+      if (busy) fetched = false;
+      busy = false;
+    }
+    function graphDone() {
+      if (active && !busy) E.refresh.disabled = false;
+    }
     function fetchGraph(refresh) {
-      if (!isOpen() && !dockShown()) return;
-      if (busy) return;
-      busy = true;
-      fetched = true;
+      if (!active || busy) return;
+      busy = fetched = true;
       var my = ++seq;
+      controller = new AbortController();
       E.refresh.disabled = true;
       if (!G) setState("loading");
-      fetch("/s/" + rid + "/tickets/graph", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      else if (S.view === "C") api.graph.pause();
+      function current() { return my === seq && active && !pageHidden(); }
+      function failed(err) {
+        if (!current()) return;
+        busy = false;
+        controller = null;
+        graphDone();
+        if (G) { notice(true); showView(); if (waitSearch) searchFirst(); }
+        else setState(err && err.status === 404 ? "unavailable" : "error");
+      }
+      fetch("/s/" + rid + "/tickets/graph", { credentials: "same-origin", cache: "no-store", signal: controller.signal }).then(function (r) {
+        if (!current()) return;
         if (!r.ok) { var err = new Error("ticket graph"); err.status = r.status; throw err; }
         return r.json();
       }).then(function (data) {
-        if (my !== seq) return;
-        busy = false;
-        E.refresh.disabled = false;
-        if (!isOpen() && !dockShown()) { pendingGraph = { data: data, refresh: refresh }; return; }
-        loaded(data, refresh);
-      }).catch(function (err) {
-        if (my !== seq) return;
-        busy = false;
-        E.refresh.disabled = false;
-        // A loaded graph is never replaced by an error: it stays, under a
-        // transient notice.
-        if (G) notice(true);
-        else setState(err && err.status === 404 ? "unavailable" : "error");
-      });
+        if (!current()) return;
+        controller = null;
+        var steps = prepare(data);
+        function slice() {
+          if (!current()) return;
+          var start = performance.now(), n = 0, result;
+          try {
+            do { result = steps.next(); } while (!result.done && ++n < 128 && performance.now() - start < 4);
+          } catch (err) { failed(err); return; }
+          if (!result.done) { wsWritePhase(slice, { owner: loadJob, key: "prepare" }); return; }
+          // View B owns its legacy synchronous matrix scroll restoration.
+          // Keep that outside the scheduler's geometry-free write phase.
+          Promise.resolve().then(function () {
+            if (!current()) return;
+            busy = false;
+            loaded(result.value, refresh);
+          });
+        }
+        wsWritePhase(slice, { owner: loadJob, key: "prepare" });
+      }).catch(failed);
     }
-    function loaded(data, refresh) {
-      var old = G, v = cur(), wasFocus = !!(v && v.isFocus && v.isFocus());
+    function loaded(graph, refresh) {
+      var old = G;
       var oldSel = old && S.sel !== null && old.nodes[S.sel] ? old.nodes[S.sel].stem : null;
       notice(false);
-      if (!data || !data.nodes || !data.nodes.length) {
-        G = null;
-        S.sel = null; S.hist = []; S.hp = -1; S.hits = null; S.kw = null;
-        rendered = {};
-        setState("empty");
-        barSync();
+      if (graph && graph === old) {
+        if (waitSearch) searchFirst();
+        showView({ refresh: true });
         return;
       }
-      G = tmDerive(data, clusterLabel);
+      // Drop the previous graph, including hidden views and their closures.
+      if (old) {
+        G = null;
+        if (api.graph) api.graph.clear();
+        if (rendered.B && (S.view !== "B" || !graph)) {
+          api.viewB.unfocus();
+          E.vbox.B.querySelector(".d-tm-mx")?.replaceChildren();
+          api.viewB.render();
+        }
+        closeFull(false);
+        fullNode = null;
+        E.inspb.textContent = "";
+      }
+      rendered = {};
+      G = graph;
+      if (!G) {
+        S.sel = null; S.hist = []; S.hp = -1; S.hits = null; S.kw = null;
+        waitSearch = false;
+        inspShow(false);
+        popOpen(false);
+        setState("empty");
+        barSync();
+        graphDone();
+        return;
+      }
       if (old) {
         tmHistRemap(S, function (i) { return old.nodes[i] && old.nodes[i].stem; }, function (s) { return G.byStem[s]; });
         S.sel = oldSel !== null && G.byStem[oldSel] !== undefined ? G.byStem[oldSel] : null;
@@ -898,20 +1003,11 @@
         }
       }
       S.hits = tmHits(G.nodes, S.q);
-      rendered = {};
       setState("");
       barSync();
-      if (built && !E.pop.hidden) popRender();
-      v = cur();
-      if (!v) return;
-      rendered[S.view] = true;
-      v.render({ refresh: !!refresh, keepScroll: !!old && old.clusters.length === G.clusters.length });
-      // render() leaves the focus mode; a focused view whose ticket
-      // survived focuses it again (View C keeps any selection).
-      if (S.sel !== null && (wasFocus || S.view === "C")) v.focus(S.sel);
-      else S.sel = null;
-      // A dock left during the fetch stays hidden; showView shows it later.
-      if (v.show && (isOpen() || dockVis)) v.show();
+      if (!E.pop.hidden) popRender();
+      showView({ refresh: refresh, keepScroll: !!old && old.clusters.length === G.clusters.length });
+      if (waitSearch) searchFirst();
     }
 
     // --- Full View and the file-card hand-off --------------------------
@@ -968,7 +1064,7 @@
     // dockShown tells whether the gallery shows the Ticket Map page now.
     function dockShown() {
       var C = window.WsCards, g = C && C.gallery && C.gallery();
-      return !!dockHost() && visible(host) && !!g && !g.hasAttribute("data-away") && !g.hidden && !!C.activeSys && C.activeSys() === "ticketmap";
+      return !!dockHost() && host.isConnected && !!g && !g.hasAttribute("data-away") && !g.hidden && !!C.activeSys && C.activeSys() === "ticketmap";
     }
     // place moves the one root into the overlay or the dock; the
     // inspector's presentation follows.
@@ -985,36 +1081,66 @@
       inspSync();
       return true;
     }
-    // dockSync builds, docks and loads the map once the gallery shows its
-    // page (the gallery's change listener; never while expanded).
-    // dockVis tracks the page's showing: leaving it hides the view.
-    function dockSync() {
-      if (isOpen()) return;
-      if (!dockShown()) {
-        if (dockVis && built) {
-          var v = cur();
-          popOpen(false);
-          if (v && v.hide) v.hide();
-        }
-        dockVis = false;
-        return;
-      }
-      if (dockVis) return;
-      dockVis = true;
-      build();
-      hooks();
-      if (mode !== "docked") place("docked");
-      if (!fetched) fetchGraph(false);
+    function suspend() {
+      dockVis = false;
+      if (!active) return;
+      active = false;
+      cancelLoad();
+      popOpen(false);
+      var v = cur();
+      if (v && v.hide) v.hide();
+    }
+    function activate() {
+      if (pageHidden()) return;
+      active = true;
+      if (!fetched) fetchGraph(!!G);
       else showView();
+    }
+    // Gallery callbacks can run during a layout write. Read the dock once
+    // the gallery has positioned it, including on default selection.
+    function dockSync() {
+      if (!mounted) return;
+      window.wsLayoutScheduler.cancelOwner(dockJob);
+      if (!isOpen() && !dockShown()) { wantOpen = false; suspend(); return; }
+      if (pageHidden()) { suspend(); return; }
+      if (isOpen()) { if (!active) activate(); return; }
+      wsReadPhase(function () {
+        var r = host && host.getBoundingClientRect();
+        var shown = r && r.width && r.height && r.right > 0 && r.bottom > 0 &&
+          r.left < window.innerWidth && r.top < window.innerHeight;
+        wsWritePhase(function () {
+          if (!mounted || isOpen() || pageHidden() || !dockShown()) return;
+          if (!shown) {
+            suspend();
+            if (wantOpen) expand();
+            return;
+          }
+          if (!dockVis) {
+            dockVis = true;
+            build();
+            hooks();
+            if (mode !== "docked" || E.root.parentNode !== host) place("docked");
+            if (S.view === "B" && fetched) {
+              var my = seq;
+              Promise.resolve().then(function () { if (my === seq && dockVis && dockShown()) activate(); });
+            } else activate();
+          }
+          if (wantOpen && !host.contains(doc.activeElement)) host.focus({ preventScroll: true });
+          wantOpen = false;
+        }, { owner: dockJob, key: "dock" });
+      }, { owner: dockJob, key: "dock" });
     }
     function dockInit() {
       var C = window.WsCards;
-      if (!C || !C.onGalleryChange) return;
-      if (!galleryWired) { C.onGalleryChange(dockSync); galleryWired = true; }
+      mounted = true;
+      if (!galleryWired && C && C.onGalleryChange) { C.onGalleryChange(dockSync); galleryWired = true; }
       dockUnbind();
+      dockOn(doc, "ws-page-visibility", dockSync);
+      dockOn(doc, "visibilitychange", dockSync);
       var h = dockHost();
       if (h) {
         if (typeof ResizeObserver === "function") { dockObserver = new ResizeObserver(dockSync); dockObserver.observe(h); }
+        if (window.IntersectionObserver) { intersection = new window.IntersectionObserver(dockSync); intersection.observe(h); }
         // Only keys from inside the pane reach onDockKey (window capture, so
         // the bare / beats the search palette's document-capture shortcut);
         // a press on a part that takes no focus (the canvas) gives the pane
@@ -1039,7 +1165,6 @@
       if (gw && gw.back && !gw.back.hidden) gwClose();
       if (window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
     }
-    function visible(e) { return !!e && e.isConnected && e.getClientRects().length > 0; }
     // open (Ctrl+B, ticketMap.open) shows the docked map and focuses the
     // pane: the gallery switches to its page (the narrow view's overlay
     // included). Where no gallery can show it, the overlay opens instead.
@@ -1047,12 +1172,11 @@
     // is hidden) cannot show the pane either.
     function open() {
       if (isOpen()) return;
-      var C = window.WsCards, g;
+      var C = window.WsCards;
       if (dockHost() && C && C.showSys) C.showSys("ticketmap");
-      g = C && C.gallery && C.gallery();
-      if (!dockShown() || (g && g.hasAttribute("data-away"))) { expand(); return; }
+      if (!dockShown()) { expand(); return; }
+      wantOpen = true;
       dockSync();
-      if (!host.contains(doc.activeElement)) host.focus({ preventScroll: true });
     }
     // expand (⤢) moves the root into the overlay with every state; the
     // focus stays on the control it was on when that control still shows.
@@ -1061,6 +1185,7 @@
       var active = doc.activeElement, from = built && E.root.contains(active) ? active : null;
       opener = !from && active && active !== doc.body ? active : null;
       dismiss();
+      wantOpen = false;
       var first = !built;
       build();
       hooks();
@@ -1074,11 +1199,10 @@
         window.addEventListener("keydown", onKey, true);
         doc.addEventListener("focusin", onFocusIn, true);
       }
-      if (!fetched) fetchGraph(false);
-      else showView();
-      if (visible(from)) from.focus();
-      else if (first || !visible(lastFocus) || !back.contains(lastFocus)) E.q.focus();
-      else lastFocus.focus();
+      activate();
+      var target = from || (!first && lastFocus && back.contains(lastFocus) ? lastFocus : E.q);
+      target.focus();
+      if (doc.activeElement !== target) E.q.focus();
     }
     // close hides the overlay and docks the root back, keeping every
     // state; yieldTo (the file-card hand-off, a global shortcut) leaves the
@@ -1097,18 +1221,15 @@
         doc.removeEventListener("focusin", onFocusIn, true);
       }
       E.expand.setAttribute("aria-expanded", "false");
-      var v = cur(), docks = place("docked") && dockShown();
-      dockVis = docks;
-      if (docks) showView();
-      else {
-        closeFull(false);
-        if (v && v.hide) v.hide();
-      }
+      var docks = place("docked") && dockShown();
+      if (!docks) closeFull(false);
+      dockSync();
       if (!held || yieldTo) return;
       // With no docked page to return to, the focus goes back to what
       // opened the overlay.
-      if (!docks) { if (visible(opener)) opener.focus({ preventScroll: true }); return; }
-      (visible(lastFocus) && host.contains(lastFocus) ? lastFocus : E.expand).focus({ preventScroll: true });
+      if (!docks) { if (opener && opener.isConnected) opener.focus({ preventScroll: true }); return; }
+      if (lastFocus && host.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+      if (doc.activeElement !== lastFocus) E.expand.focus({ preventScroll: true });
     }
     function toggle() { if (isOpen()) close(false); else open(); }
     function focusSearch() { E.q.focus(); E.q.select(); }
@@ -1174,8 +1295,7 @@
       if (key === "Escape") { escape(); done = true; }
       else if (!E.full.hidden || e.ctrlKey || e.metaKey) done = false;
       else if (t === E.q && key === "Enter") {
-        var i = G ? tmFirstHit(S, G.nodes) : null;
-        if (i !== null) select(i);
+        searchFirst();
         done = true;
       } else if (typing(t)) done = false;
       else if (!e.altKey && key === "1") { setView("B"); done = true; }
@@ -1202,8 +1322,7 @@
       if (key === "Escape") done = escape();
       else if (!E.full.hidden) return;
       else if (t === E.q && key === "Enter") {
-        var i = G ? tmFirstHit(S, G.nodes) : null;
-        if (i !== null) select(i);
+        searchFirst();
         done = true;
       } else if (typing(t)) return;
       else if (key === "1") { setView("B"); done = true; }
@@ -1231,6 +1350,7 @@
     api.toggle = toggle;
     api.isOpen = isOpen;
     api.isDocked = docked;
+    api.graphDone = graphDone;
     api.data = function () { return G; };
     api.el = el;
     api.button = button;
@@ -1263,6 +1383,6 @@
     api.graph = null;
     // The views register after this file (viewb, graph): dock once the
     // page script has run.
-    if (typeof Promise === "function") Promise.resolve().then(dockInit);
+    Promise.resolve().then(function () { if (!seq && !mounted) dockInit(); });
     return api;
   })();
