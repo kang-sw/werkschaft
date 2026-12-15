@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dop251/goja"
@@ -48,7 +49,7 @@ func (b *hostBridge) encodeStateJSON(v goja.Value) (data string, err error) {
 	e := &stateEncoder{b: b, active: make(map[*goja.Object]bool)}
 	// Try preserves getter exceptions as JS exceptions. Interrupts continue to
 	// unwind to Goja's outer call, with host accounting restored by jsValue.
-	exception := b.vm.Try(func() { err = e.value(v, 0) })
+	exception := b.vm.Try(func() { err = e.value(v, 0, "") })
 	if exception != nil {
 		return "", exception
 	}
@@ -107,11 +108,44 @@ func (e *stateEncoder) quoted(s string) error {
 	return e.add("\"")
 }
 
-func (e *stateEncoder) value(v goja.Value, depth int) error {
+func statePathIdentifier(key string) bool {
+	for i, r := range key {
+		if i == 0 {
+			if r != '_' && r != '$' && !unicode.IsLetter(r) {
+				return false
+			}
+			continue
+		}
+		if r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return key != ""
+}
+
+func statePathProperty(parent, key string) string {
+	if statePathIdentifier(key) {
+		if parent == "" {
+			return key
+		}
+		return parent + "." + key
+	}
+	quoted, _ := json.Marshal(key)
+	return parent + "[" + string(quoted) + "]"
+}
+
+func statePathIndex(parent string, index int64) string {
+	return parent + "[" + strconv.FormatInt(index, 10) + "]"
+}
+
+func (e *stateEncoder) value(v goja.Value, depth int, path string) error {
 	if depth > StateMaxDepth {
 		return errors.New("state JSON exceeds maximum depth")
 	}
 	if v == nil || goja.IsUndefined(v) {
+		if path != "" {
+			return errors.New("state value must not be undefined at " + path)
+		}
 		return errors.New("state value must not be undefined")
 	}
 	if goja.IsNull(v) {
@@ -170,7 +204,7 @@ func (e *stateEncoder) value(v goja.Value, depth int) error {
 					}
 				}
 				val := e.b.jsValue(func() goja.Value { return obj.Get(k) })
-				if err := e.value(val, depth+1); err != nil {
+				if err := e.value(val, depth+1, statePathIndex(path, i)); err != nil {
 					return err
 				}
 			}
@@ -192,7 +226,7 @@ func (e *stateEncoder) value(v goja.Value, depth int) error {
 				return err
 			}
 			val := e.b.jsValue(func() goja.Value { return obj.Get(k) })
-			if err := e.value(val, depth+1); err != nil {
+			if err := e.value(val, depth+1, statePathProperty(path, k)); err != nil {
 				return err
 			}
 		}
