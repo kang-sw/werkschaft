@@ -48,7 +48,7 @@ export function installReporter(w: RecoveryWindow) {
       }
       relay.syncSession();
       const entry = journal.add(breadcrumb(doc, raw));
-      if (!raw.name?.endsWith("contextrestored")) reports.report(entry, raw.stack);
+      if (!raw.name?.endsWith("contextrestored")) reports.report(entry, raw.stack, urgent);
       relay.schedule(urgent);
     } catch { /* capture remains usable even during partial boot */ }
     finally { busy = false; }
