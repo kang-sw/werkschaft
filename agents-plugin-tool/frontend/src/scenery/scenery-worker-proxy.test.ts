@@ -5,6 +5,7 @@ import type { SceneryWorkerProxy } from './scenery-worker-proxy.ts';
 import type { HostOptions } from './scenery-host.ts';
 import type { SceneryHostHandle, SceneryInitStats, WeatherStatePayload } from './types.ts';
 import type { ShaderPackEngineEvent, ShaderPackLoadOutcome } from '../shader-pack/engine-types.ts';
+import { galleryPack } from '../shader-pack/testing/gallery-fixture.ts';
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
 import { fakeHost, fakeLeaseRegistry, fakeScheduler, snapshotOf } from './testing/worker-doubles.ts';
 import type { FakeElement, FakeWindowOptions, FakeWorker } from './testing/worker-doubles.ts';
@@ -113,34 +114,92 @@ test('snapshots drive the synchronous getters and DOM mirrors, writing attribute
   f.worker.reply({ type: 'snapshot', snapshot: snapshotOf({ ready: true, seed: '42', archetype: 'mega_anvil', stats: { frames: 9 } }) });
   assert.equal(f.host.attributeWrites + f.canvas.attributeWrites, writes);
   assert.equal(f.proxy.getStats().frames, 9);
-  (f.canvas as unknown as { __wsShaderPackFrameCost: (ms: number) => void }).__wsShaderPackFrameCost(12);
-  (f.canvas as unknown as { __wsShaderPackFrameCost: (ms: number) => void }).__wsShaderPackFrameCost(Number.NaN);
-  assert.deepEqual(f.worker.messages('frame-cost'), [{ type: 'frame-cost', ms: 12 }, { type: 'frame-cost', ms: 0 }]);
+  const canvas = f.canvas as unknown as { __wsShaderPackFrameCost(ms: number): void };
+  const descriptor = Object.getOwnPropertyDescriptor(canvas, '__wsShaderPackFrameCost');
+  assert.equal(descriptor?.configurable, true);
+  assert.equal(descriptor?.enumerable, false);
+  for (const cost of [12.5, -1, Number.NaN, Infinity]) canvas.__wsShaderPackFrameCost(cost);
+  assert.deepEqual(f.worker.messages('frame-cost'), [12.5, 0, 0, 0].map(ms => ({ type: 'frame-cost', ms })));
   f.proxy.dispose();
   assert.equal(f.canvas.getAttribute('data-owner'), 'manager', 'an existing canvas stays in place');
 });
 
-test('presentation posts resize only when width, height or dpr change; resolution changes re-arm', () => {
-  const f = fixture({ dpr: 1 });
-  f.proxy.setPresentation({ visible: true, width: 400, height: 200 });
-  f.proxy.setPresentation({ visible: true, width: 400, height: 200, dragging: true });
-  f.proxy.setPresentation({ visible: false });
-  const sent = f.worker.posted.slice(1).map(entry => entry.message);
-  assert.deepEqual(sent, [
-    { type: 'resize', width: 400, height: 200, dpr: 1 },
-    { type: 'presentation', presentation: { visible: true, width: 400, height: 200 } },
-    { type: 'presentation', presentation: { visible: true, width: 400, height: 200, dragging: true } },
-    { type: 'presentation', presentation: { visible: false } },
+test('reduced-motion size changes send one merged presentation and only DPR changes send resize', () => {
+  const f = fixture({ dpr: 1, host: { reduced: true } });
+  const initial = { visible: true, width: 400, height: 200, theme: 'dark' };
+  f.proxy.setPresentation(initial);
+  f.proxy.setPresentation({ visible: true, width: 500 });
+  f.proxy.setPresentation({ ...initial, width: 500 });
+  f.proxy.setPresentation({ visible: true, dragging: true });
+  assert.deepEqual(f.worker.messages().slice(1), [
+    { type: 'presentation', presentation: initial },
+    { type: 'presentation', presentation: { ...initial, width: 500 } },
+    { type: 'presentation', presentation: { ...initial, width: 500, dragging: true } },
   ]);
   const query = f.win.queries.get('(resolution: 1dppx)')!;
   assert.equal(query.listenerCount, 1);
   f.win.devicePixelRatio = 2; query.flip(false);
   assert.equal(query.listenerCount, 0);
   assert.equal(f.win.queries.get('(resolution: 2dppx)')!.listenerCount, 1);
-  assert.deepEqual(f.worker.messages('resize').at(-1), { type: 'resize', width: 400, height: 200, dpr: 2 });
+  assert.deepEqual(f.worker.messages().slice(4), [{ type: 'resize', width: 500, height: 200, dpr: 2 }]);
   f.proxy.dispose();
   assert.equal(f.win.queries.get('(resolution: 2dppx)')!.listenerCount, 0);
 });
+
+test('the first hidden presentation blocks init even when already inactive', () => {
+  const f = fixture({ scheduler: true });
+  f.proxy.setPointer(.3, .2);
+  f.proxy.setActive(false);
+  f.proxy.setPresentation({ visible: false });
+  f.proxy.setPresentation({ visible: false });
+  f.proxy.setActive(false);
+  assert.deepEqual(f.worker.messages().slice(1), [
+    { type: 'active', active: false },
+    { type: 'presentation', presentation: { visible: false } },
+  ]);
+  assert.equal(f.scheduler!.jobs.length, 0);
+  f.proxy.dispose();
+});
+
+for (const lastGate of ['active', 'visibility', 'presentation'] as const) {
+  test(`withheld size, theme and DPR arrive once before resuming via ${lastGate}`, () => {
+    const f = fixture({ scheduler: true });
+    const present = { visible: true, width: 400, height: 200, theme: 'light' };
+    const latest = { ...present, width: 640, height: 360, theme: 'dark' };
+    const visibility = (hidden: boolean) => {
+      f.doc.hidden = hidden;
+      f.doc.dispatchEvent(new Event('visibilitychange'));
+    };
+    f.proxy.setPresentation(present);
+    if (lastGate === 'presentation') f.proxy.setPresentation({ visible: false });
+    else { f.proxy.setActive(false); visibility(true); }
+    const suspended = f.worker.posted.length;
+    for (const width of [500, 640, 640]) {
+      f.proxy.setPresentation({ ...latest, visible: lastGate !== 'presentation', width });
+      f.proxy.setActive(lastGate === 'presentation');
+      f.proxy.setPointer(.25, .5);
+    }
+    f.win.devicePixelRatio = 2; f.win.queries.get('(resolution: 1dppx)')!.flip(false);
+    assert.equal(f.worker.posted.length, suspended);
+    assert.equal(f.scheduler!.jobs.length, 0);
+
+    const active = { type: 'active', active: true }, shown = { type: 'visibility', hidden: false };
+    const expected = [
+      { type: 'resize', dpr: 2, width: 640, height: 360 },
+      { type: 'presentation', presentation: latest },
+    ];
+    if (lastGate === 'active') { visibility(false); f.proxy.setActive(true); }
+    if (lastGate === 'visibility') { f.proxy.setActive(true); visibility(false); }
+    if (lastGate === 'presentation') f.proxy.setPresentation({ visible: true });
+    f.proxy.setPresentation(latest);
+    assert.deepEqual(f.worker.messages().slice(suspended), {
+      active: [shown, ...expected, active],
+      visibility: [active, ...expected, shown],
+      presentation: expected,
+    }[lastGate]);
+    f.proxy.dispose();
+  });
+}
 
 test('document visibility, reduced motion and setActive are forwarded', () => {
   const f = fixture();
@@ -160,6 +219,7 @@ test('document visibility, reduced motion and setActive are forwarded', () => {
 
 test('pointer samples coalesce to one post per scheduler write phase', () => {
   const f = fixture({ scheduler: true });
+  f.proxy.setPresentation({ visible: true, width: 300, height: 150 });
   f.proxy.setPointer(.1, .2); f.proxy.setPointer(.3, .4); f.proxy.setPointer(-.5, .6);
   assert.equal(f.scheduler!.jobs.length, 1);
   assert.equal(f.scheduler!.jobs[0]!.owner, 'scenery-worker');
@@ -174,12 +234,114 @@ test('pointer samples coalesce to one post per scheduler write phase', () => {
   assert.equal(f.worker.messages('pointer').length, 2);
 });
 
-test('without a scheduler pointer samples coalesce through one microtask', async () => {
-  const f = fixture();
-  f.proxy.setPointer(.1, .2); f.proxy.setPointer(.3, .4);
-  assert.equal(f.worker.messages('pointer').length, 0);
-  await flushMicrotasks();
-  assert.deepEqual(f.worker.messages('pointer'), [{ type: 'pointer', nx: .3, ny: .4 }]);
+for (const unavailable of ['missing', 'declined']) {
+  test(`a ${unavailable} scheduler write drops the sample and the next accepted write retries`, async () => {
+    const f = fixture();
+    f.proxy.setPresentation({ visible: true, width: 320, height: 180 });
+    const scheduler = fakeScheduler();
+    let declined = 0;
+    if (unavailable === 'declined') {
+      f.win.wsLayoutScheduler = {
+        ...scheduler,
+        writePhase() { declined++; return { queued: false, cancel() {} }; },
+      };
+    }
+    f.proxy.setPointer(.1, .2);
+    assert.equal(declined, unavailable === 'declined' ? 1 : 0);
+    await flushMicrotasks();
+    assert.deepEqual(f.worker.messages('pointer'), []);
+    f.win.wsLayoutScheduler = scheduler;
+    f.proxy.setPointer(.3, .4);
+    await flushMicrotasks();
+    assert.equal(scheduler.jobs.length, 1);
+    assert.deepEqual(f.worker.messages('pointer'), []);
+    scheduler.flush();
+    assert.deepEqual(f.worker.messages('pointer'), [{ type: 'pointer', nx: .3, ny: .4 }]);
+    f.proxy.dispose();
+  });
+}
+
+for (const gate of ['inactive', 'invisible', 'paused', 'document hidden', 'reduced', 'dragging']) {
+  test(`${gate} cancels a queued pointer and defers a dropped leave to one resume write`, () => {
+    const f = fixture({ scheduler: true });
+    const scheduler = f.scheduler!;
+    const suspend = (value: boolean) => {
+      switch (gate) {
+        case 'inactive': return f.proxy.setActive(!value);
+        case 'invisible': return f.proxy.setPresentation({ visible: !value });
+        case 'paused': return f.proxy.setPresentation({ visible: true, paused: value });
+        case 'document hidden':
+          f.doc.hidden = value; f.doc.dispatchEvent(new Event('visibilitychange')); return;
+        case 'reduced': return f.win.queries.get('(prefers-reduced-motion: reduce)')!.flip(value);
+        case 'dragging': return f.proxy.setPresentation({ visible: true, dragging: value });
+      }
+    };
+    f.proxy.setPresentation({ visible: true, width: 320, height: 180 });
+    f.proxy.setPointer(.2, .3); scheduler.flush();
+    f.proxy.setPointer(.6, .9);
+    const pending = scheduler.jobs[0]!;
+    const before = f.worker.posted.length;
+    suspend(true);
+    assert.equal(pending.cancelled, true);
+    assert.equal(f.worker.posted.length, before + 1, 'forward the suspend transition');
+    scheduler.flush();
+    suspend(true);
+    f.proxy.setPointer(.9, .1);
+    f.proxy.setPointer(null, null);
+    f.proxy.setPointer(null, null);
+    assert.equal(scheduler.jobs.length, 0);
+    assert.equal(f.worker.posted.length, before + 1);
+    suspend(false); suspend(false);
+    assert.equal(f.worker.posted.length, before + 2, 'forward only the resume transition before the write');
+    assert.equal(scheduler.jobs.length, 1);
+    scheduler.flush();
+    assert.deepEqual(f.worker.messages('pointer'), [
+      { type: 'pointer', nx: .2, ny: .3 },
+      { type: 'pointer', nx: null, ny: null },
+    ]);
+    f.proxy.dispose();
+  });
+}
+
+test('a cancelled motion sample cannot leak into a subsequent active write', () => {
+  const f = fixture({ scheduler: true });
+  const scheduler = f.scheduler!;
+  f.proxy.setPresentation({ visible: true, width: 320, height: 180 });
+  f.proxy.setPointer(.1, .2);
+  const cancelled = scheduler.jobs[0]!;
+  f.proxy.setActive(false); f.proxy.setActive(true);
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(scheduler.jobs.length, 1, 'no leave to recenter on resume');
+  f.proxy.setPointer(.7, .8);
+  assert.equal(scheduler.jobs.length, 2);
+  // A write already picked up for draining must not consume the new sample.
+  cancelled.fn();
+  assert.deepEqual(f.worker.messages('pointer'), []);
+  scheduler.flush();
+  assert.deepEqual(f.worker.messages('pointer'), [{ type: 'pointer', nx: .7, ny: .8 }]);
+  f.proxy.dispose();
+});
+
+test('a cancelled leave is replayed after fallback and later inactive input stays silent', () => {
+  const f = fixture({ scheduler: true });
+  f.proxy.setPresentation({ visible: true, width: 320, height: 180 });
+  f.proxy.setPointer(null, null);
+  f.proxy.setActive(false);
+  f.worker.fail();
+  const inner = f.inners[0]!;
+  f.scheduler!.flush();
+  assert.deepEqual(f.worker.messages('pointer'), []);
+  f.proxy.setPointer(.2, .3);
+  const samples = () => inner.calls.filter(call => call[0] === 'setPointer');
+  assert.deepEqual(samples(), []);
+  f.proxy.setActive(true);
+  f.proxy.setPointer(.4, .5);
+  f.proxy.setPresentation({ visible: true, paused: true });
+  f.proxy.setPointer(.6, .7); f.proxy.setPointer(null, null);
+  assert.deepEqual(samples(), [['setPointer', null, null], ['setPointer', .4, .5]]);
+  f.proxy.setPresentation({ visible: true, paused: false });
+  f.proxy.setActive(true);
+  assert.deepEqual(samples(), [['setPointer', null, null], ['setPointer', .4, .5], ['setPointer', null, null]]);
   f.proxy.dispose();
 });
 
@@ -221,6 +383,78 @@ test('shader packs resolve on pack-result and events fire after their snapshot i
   assert.equal(await pending, null);
 });
 
+function quarantinedWorker() {
+  const f = fixture();
+  const source = galleryPack();
+  const pack = { id: source.id, layer: source.layer, rev: source.rev };
+  const pending = f.proxy.setShaderPack(source);
+  f.worker.reply({ type: 'pack-event', event: { type: 'quarantine', reason: 'slow-frames', ...pack }, snapshot: snapshotOf() });
+  return { f, source, pack, pending };
+}
+
+for (const recovered of [false, true]) {
+  test(`a worker Reload commit with ${recovered ? 'visible' : 'null'} pack stats ${recovered ? 'releases' : 'retains'} quarantine on fallback`, async () => {
+    const { f, source, pack, pending } = quarantinedWorker();
+    f.proxy.clearQuarantine();
+    f.worker.reply({ type: 'pack-event', event: { type: 'committed', ...pack },
+      snapshot: snapshotOf({ stats: { pack: recovered ? pack : null } }) });
+    f.worker.fail();
+    const inner = f.inners[0]!;
+    if (recovered) {
+      assert.deepEqual(inner.calls, [['setShaderPack', source]]);
+      assert.equal((await pending)?.ok, true);
+    } else {
+      assert.equal(await pending, null);
+      assert.deepEqual(inner.calls, []);
+      const next = { ...source, rev: 'replacement' };
+      assert.equal(await f.proxy.setShaderPack(next), null);
+      f.proxy.clearQuarantine();
+      assert.deepEqual(inner.calls, [['clearQuarantine'], ['setShaderPack', next]]);
+    }
+    f.proxy.dispose();
+  });
+}
+
+for (const mode of ['worker', 'fallback']) {
+  test(`Reload with no selected pack in ${mode} mode releases the hold without waiting for a commit`, async () => {
+    const { f, source, pending } = quarantinedWorker();
+    if (mode === 'worker') {
+      const cleared = f.proxy.setShaderPack(null);
+      f.proxy.clearQuarantine();
+      assert.deepEqual(f.worker.messages('clear-quarantine'), [{ type: 'clear-quarantine' }]);
+      f.worker.fail();
+      assert.deepEqual(await pending, { ok: false, superseded: true });
+      await cleared;
+      assert.deepEqual(f.inners[0]!.calls, [['setShaderPack', null]]);
+    } else {
+      f.worker.fail();
+      assert.equal(await pending, null);
+      assert.equal(await f.proxy.setShaderPack(null), null);
+      assert.deepEqual(f.inners[0]!.calls, []);
+      f.proxy.clearQuarantine();
+      assert.deepEqual(f.inners[0]!.calls, [['clearQuarantine']]);
+    }
+    assert.equal((await f.proxy.setShaderPack(source))?.ok, true);
+    assert.deepEqual(f.inners[0]!.calls.at(-1), ['setShaderPack', source]);
+    f.proxy.dispose();
+  });
+}
+
+test('a fallback commit with null pack stats cannot release a worker quarantine', async () => {
+  const { f, source, pack, pending } = quarantinedWorker();
+  f.worker.fail();
+  const inner = f.inners[0]!;
+  assert.equal(await pending, null);
+  f.proxy.clearQuarantine();
+  inner.emit({ type: 'committed', ...pack });
+  const next = { ...source, rev: 'later' };
+  assert.equal(await f.proxy.setShaderPack(next), null);
+  assert.deepEqual(inner.calls, [['clearQuarantine'], ['setShaderPack', source]]);
+  f.proxy.clearQuarantine();
+  assert.deepEqual(inner.calls.slice(2), [['clearQuarantine'], ['setShaderPack', next]]);
+  f.proxy.dispose();
+});
+
 test('context replies reach the owner and restoring dispatches the canvas event first', () => {
   const f = fixture({ canvas: true });
   const order: string[] = [];
@@ -258,21 +492,21 @@ test('unsupported falls back to the main thread on a fresh canvas and delegates 
   assert.notEqual(fresh, original); assert.equal(original.parentNode, null);
   assert.equal(fresh.className, 'gl-scenery-canvas'); assert.equal(fresh.getAttribute('aria-hidden'), 'true');
   assert.equal(fresh.getAttribute('data-owner'), 'manager'); assert.equal(fresh.transferred, false);
-  assert.equal(f.mainOptions.length, 1); assert.equal(f.mainOptions[0], f.hostOptions);
+  assert.equal(f.mainOptions.length, 1); assert.deepEqual(f.mainOptions[0], f.hostOptions);
   const inner = f.inners[0]!;
   assert.deepEqual(inner.calls.slice(0, 4), [
-    ['setPresentation', { visible: true, width: 300, height: 150 }], ['setActive', false],
-    ['applyWeatherState', { weather: 'snow' }], ['setShaderPack', source],
+    ['setActive', false], ['applyWeatherState', { weather: 'snow' }],
+    ['setPresentation', { visible: true, width: 300, height: 150 }], ['setShaderPack', source],
   ]);
   assert.deepEqual(await older, { ok: false, superseded: true });
   assert.deepEqual(await latest, { ok: true, id: 'inner', layer: 'installed', rev: 'r1' });
   inner.emit({ type: 'quality', level: 'high' } as ShaderPackEngineEvent);
   assert.deepEqual(forwarded, ['quality']);
   inner.calls.length = 0;
-  f.proxy.setPointer(.5, .5); f.proxy.setPresentation({ visible: true }); f.proxy.clearQuarantine();
-  assert.equal(f.proxy.reseed(), 77); f.proxy.applyWeatherState(null); f.proxy.setActive(true);
+  f.proxy.setActive(true); f.proxy.setPointer(.5, .5); f.proxy.setPresentation({ visible: true }); f.proxy.clearQuarantine();
+  assert.equal(f.proxy.reseed(), 77); f.proxy.applyWeatherState(null);
   assert.equal(f.proxy.getStats().frames, 99); assert.equal(f.proxy.getInitStats().taskCount, 7); assert.equal(f.proxy.isReady(), true);
-  assert.deepEqual(inner.calls.map(call => call[0]), ['setPointer', 'setPresentation', 'clearQuarantine', 'reseed', 'applyWeatherState', 'setActive']);
+  assert.deepEqual(inner.calls.map(call => call[0]), ['setActive', 'setPointer', 'setPresentation', 'clearQuarantine', 'reseed', 'applyWeatherState']);
   const posted = f.worker.posted.length;
   f.worker.reply({ type: 'ready', snapshot: snapshotOf({ ready: true }) });
   f.worker.reply({ type: 'unsupported', reason: 'webgl2-unavailable' });
@@ -400,7 +634,7 @@ test('worker mode never requests a main-thread animation frame', async () => {
     f.doc.hidden = true; f.doc.dispatchEvent(new Event('visibilitychange'));
     f.proxy.dispose(); f.worker.reply({ type: 'disposed' });
     assert.equal(f.rafCalls, 0, `scheduler=${scheduler}`);
-    assert.ok(f.worker.messages('pointer').length >= 1);
+    assert.equal(f.worker.messages('pointer').length, scheduler ? 1 : 0);
   }
 });
 

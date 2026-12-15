@@ -75,6 +75,8 @@ export interface SceneryRendererOptions {
   groundId?: string;
   shaderPack?: ShaderPackSource | null;
   asyncInit?: boolean;
+  /** Persists when an explicit weather seed is cleared. */
+  initialUserSeed?: number;
   /** Initial weather override (copied). */
   weather?: WeatherStatePayload | null;
   onReady?: (stats: SceneryInitStats) => void;
@@ -152,7 +154,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   let drewLastTick = false, lastDrawWallMs = 0;
   const activity = () => { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; wake(); };
   let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending: number | null = null, looping = false;
-  let override = options.weather == null ? null : { ...options.weather }, userSeed: number | undefined;
+  let override = options.weather == null ? null : { ...options.weather }, userSeed = options.initialUserSeed;
   let weatherDirty = true, appliedSeed: number | undefined;
   let frames = 0, elapsed = 0, previous: number | null = null, visibleBefore = false;
   let rawW = external ? 0 : surface.initialSize?.width ?? 0, rawH = external ? 0 : surface.initialSize?.height ?? 0;
