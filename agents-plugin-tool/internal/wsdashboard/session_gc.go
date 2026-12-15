@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
@@ -46,13 +47,12 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 			return err
 		}
 	}
-	regs := make(map[string]Registration, len(registered))
-	for _, reg := range registered {
-		regs[reg.ReplyID] = reg
-	}
 	retention := d.sessionRetention()
 	return d.onSessionGC(ctx, now, retention, func(ctx context.Context, candidates []SessionGCCandidate) (map[string]bool, error) {
 		allowed := make(map[string]bool)
+		if len(candidates) == 0 {
+			return allowed, nil
+		}
 		ok, err := ready(ctx)
 		if err != nil || !ok {
 			return allowed, err
@@ -83,16 +83,18 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 			return nil, err
 		}
 		runtime := d.archive.rt.ArchiveFacts(ids)
-		support := map[string]bool{}
-		if d.support != nil {
-			owner, known := d.support.(interface{ ArchiveSupportIDs() []string })
-			if !known {
-				return allowed, nil
-			}
-			for _, id := range owner.ArchiveSupportIDs() {
-				support[id] = true
-			}
+		owner, known := d.support.(interface {
+			ArchiveSupportMembership([]string) (map[string]bool, bool)
+		})
+		if !known {
+			return allowed, nil
 		}
+		support, known := owner.ArchiveSupportMembership(ids)
+		if !known {
+			return allowed, nil
+		}
+		var checks []func(map[string]json.RawMessage, map[string]bool)
+		var survivors []string
 		cutoff := now.Add(-retention)
 		for _, c := range candidates {
 			id := c.ReplyID
@@ -179,79 +181,108 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				s.Lifecycle = DeriveSessionLifecycle(s.Registration, s.Hidden, at)
 				inspect(s)
 			}
-			if reg, found := regs[id]; found {
-				inspect(Session{Registration: reg})
-			}
-			// A registration can change after the pass census. Re-read only this ID,
-			// never enumerate registry or session directories for each candidate batch.
-			reg, readErr := ReadRegistrationFresh(d.dir, id)
-			if readErr == nil {
-				inspect(Session{Registration: reg})
-			} else if !errors.Is(readErr, os.ErrNotExist) {
-				continue
-			}
-			rec, found, err := d.meta.Record(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			_, durable, err := d.meta.DurableAgentRecord(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if durable {
-				continue
-			}
-			if found {
-				var record sessionGCRecord
-				if json.Unmarshal(rec.JSON, &record) != nil {
-					continue
-				}
-				if record.ReplyID != "" && record.ReplyID != id {
-					continue
-				}
-				if record.CompanionRole != "" || record.MiniOwnerReplyID != "" || !d.sessionGCHarness(record.Backend) || (c.Harness != "" && record.Backend != "" && c.Harness != record.Backend) {
-					continue
-				}
-				stamp(record.CreatedAt)
-				stamp(record.LastActiveAt)
-				if record.HostPID != 0 || record.HolderID != "" || record.TurnOpen || len(record.Mail) > 0 || len(record.Queued) > 0 || len(record.PendingReports) > 0 || len(record.Reports) > 0 || record.HeldTurn != nil || record.QuotaContinuation != nil || record.PendingCompaction != nil || record.DurableTurn != nil {
-					continue
-				}
-				stamp(record.ClosedAt)
-				stamp(record.HandedOffAt)
-				closed := record.ClosedAt != "" || record.HandedOffAt != ""
-				if !closed {
-					continue
-				}
-				if record.Lead && record.Parent == nil {
-					if !cataloged {
-						class = "retired_lead"
-					} else if class != "retired_lead" {
-						continue
-					}
-				} else if !record.Lead && class == "" && !cataloged {
-					class = "closed_subagent"
-				}
+			// readRegistrations preserves wsstate.ReadDir/os.ReadDir name ordering.
+			pos := sort.Search(len(registered), func(i int) bool { return registered[i].ReplyID >= id })
+			if pos < len(registered) && registered[pos].ReplyID == id {
+				inspect(Session{Registration: registered[pos]})
 			}
 			if protected || !stale {
 				continue
 			}
-			if hostedLead && class != "retired_lead" {
-				continue
-			}
-			if hosted || (r.Known && r.Lead) {
-				// Stopping/parking does not delete a hosted lead. Only the archive's
-				// explicit deletion classification permits its final expiry.
-				if class != "retired_lead" && !(class == "closed_subagent" && !r.Lead) {
-					continue
+			survivors = append(survivors, id)
+			checks = append(checks, func(records map[string]json.RawMessage, durable map[string]bool) {
+				if durable[id] {
+					return
 				}
+				rec, found := records[id]
+				if found {
+					var record sessionGCRecord
+					if json.Unmarshal(rec, &record) != nil {
+						return
+					}
+					if record.ReplyID != "" && record.ReplyID != id {
+						return
+					}
+					if record.CompanionRole != "" || record.MiniOwnerReplyID != "" || !d.sessionGCHarness(record.Backend) || (c.Harness != "" && record.Backend != "" && c.Harness != record.Backend) {
+						return
+					}
+					stamp(record.CreatedAt)
+					stamp(record.LastActiveAt)
+					if record.HostPID != 0 || record.HolderID != "" || record.TurnOpen || len(record.Mail) > 0 || len(record.Queued) > 0 || len(record.PendingReports) > 0 || len(record.Reports) > 0 || record.HeldTurn != nil || record.QuotaContinuation != nil || record.PendingCompaction != nil || record.DurableTurn != nil {
+						return
+					}
+					stamp(record.ClosedAt)
+					stamp(record.HandedOffAt)
+					closed := record.ClosedAt != "" || record.HandedOffAt != ""
+					if !closed {
+						return
+					}
+					if record.Lead && record.Parent == nil {
+						if !cataloged {
+							class = "retired_lead"
+						} else if class != "retired_lead" {
+							return
+						}
+					} else if !record.Lead && class == "" && !cataloged {
+						class = "closed_subagent"
+					}
+				}
+				// Probe only candidates still eligible after common/durable protection.
+				if protected || !stale {
+					return
+				}
+				if hostedLead && class != "retired_lead" {
+					return
+				}
+				if (hosted || (r.Known && r.Lead)) && class != "retired_lead" && !(class == "closed_subagent" && !r.Lead) {
+					return
+				}
+				switch class {
+				case "retired_lead", "ended_cli", "closed_subagent":
+				case "":
+					if cataloged || hosted || found || r.Known || (!c.ParentlessLead && !c.Missing) {
+						return
+					}
+				default:
+					return
+				}
+				reg, readErr := ReadRegistrationFresh(d.dir, id)
+				if readErr == nil {
+					inspect(Session{Registration: reg})
+				} else if !errors.Is(readErr, os.ErrNotExist) {
+					return
+				}
+
+				if protected || !stale {
+					return
+				}
+				if hostedLead && class != "retired_lead" {
+					return
+				}
+				if hosted || (r.Known && r.Lead) {
+					// Stopping/parking does not delete a hosted lead. Only the archive's
+					// explicit deletion classification permits its final expiry.
+					if class != "retired_lead" && !(class == "closed_subagent" && !r.Lead) {
+						return
+					}
+				}
+				if class == "" && !cataloged && !hosted && !found && !r.Known && (c.ParentlessLead || c.Missing) {
+					class = "ended_cli"
+				}
+				switch class {
+				case "retired_lead", "ended_cli", "closed_subagent":
+					allowed[id] = true
+				}
+			})
+		}
+		for start := 0; start < len(survivors); start += 64 {
+			end := min(start+64, len(survivors))
+			records, durable, err := d.meta.SessionGCRecords(ctx, survivors[start:end])
+			if err != nil {
+				return nil, err
 			}
-			if class == "" && !cataloged && !hosted && !found && !r.Known && (c.ParentlessLead || c.Missing) {
-				class = "ended_cli"
-			}
-			switch class {
-			case "retired_lead", "ended_cli", "closed_subagent":
-				allowed[id] = true
+			for _, check := range checks[start:end] {
+				check(records, durable)
 			}
 		}
 		ok, err = ready(ctx)

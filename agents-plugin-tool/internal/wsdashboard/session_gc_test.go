@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +25,17 @@ func (r sessionGCRuntime) AdoptArchived(string) error                           
 type sessionGCSupport struct{ ids []string }
 
 func (s sessionGCSupport) ServeHTTP(http.ResponseWriter, *http.Request) {}
-func (s sessionGCSupport) ArchiveSupportIDs() []string                  { return s.ids }
+func (s sessionGCSupport) ArchiveSupportMembership(ids []string) (map[string]bool, bool) {
+	out := make(map[string]bool)
+	for _, id := range ids {
+		for _, owned := range s.ids {
+			if id == owned {
+				out[id] = true
+			}
+		}
+	}
+	return out, true
+}
 
 type sessionGCFixture struct {
 	d         *Daemon
@@ -45,7 +57,7 @@ func newSessionGCFixture(t *testing.T) *sessionGCFixture {
 	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	old := now.Add(-365 * 24 * time.Hour)
 	rt := sessionGCRuntime{}
-	d := &Daemon{dir: dir, meta: meta, index: idx, initialRefreshDone: done, harnesses: HarnessTraitSet{"claude": {}, "codex": {}}}
+	d := &Daemon{support: sessionGCSupport{}, dir: dir, meta: meta, index: idx, initialRefreshDone: done, harnesses: HarnessTraitSet{"claude": {}, "codex": {}}}
 	d.archive = &sessionArchive{rt: rt, meta: meta, idx: idx, dir: dir}
 	d.archive.reconciled.Store(true)
 	shadowOK(t, meta.PutArchiveMigration(context.Background(), wsmeta.ArchiveMigration{Complete: true, Classified: true, Phase: "done"}))
@@ -832,4 +844,145 @@ func TestSessionGCStartupSuccess(t *testing.T) {
 	f.check(t, nil, true)
 	cancel()
 	wstestutil.WaitSignal(t, "archive worker stopped", a.workerDone)
+}
+
+// No candidate selection during cursor backoff may copy the registration census.
+func TestSessionGCIdleAllocations(t *testing.T) {
+	f := newSessionGCFixture(t)
+	for _, zeroPage := range []bool{false, true} {
+		f.d.onSessionGC = func(ctx context.Context, _ time.Time, _ time.Duration, check SessionGCCheck) error {
+			if zeroPage {
+				_, err := check(ctx, nil)
+				return err
+			}
+			return nil
+		}
+		measure := func(n int) float64 {
+			regs := make([]Registration, n)
+			for i := range regs {
+				regs[i].ReplyID = fmt.Sprintf("gc%08d", i)
+			}
+			return testing.AllocsPerRun(5, func() { shadowOK(t, f.d.runSessionGC(context.Background(), f.now, regs)) })
+		}
+		small, large := measure(0), measure(32768)
+		t.Logf("zeroPage=%v allocations: empty=%v census32768=%v", zeroPage, small, large)
+		if large > small+1 {
+			t.Fatalf("idle allocations scale with census: %v -> %v", small, large)
+		}
+	}
+}
+
+type sessionGCUnknownSupport struct{}
+
+func (sessionGCUnknownSupport) ServeHTTP(http.ResponseWriter, *http.Request) {}
+
+type sessionGCUnreadySupport struct{ sessionGCSupport }
+
+func (sessionGCUnreadySupport) ArchiveSupportMembership([]string) (map[string]bool, bool) {
+	return nil, false
+}
+
+func TestSessionGCSupportMembershipAuthority(t *testing.T) {
+	for _, mode := range []string{"absent", "unknown-api", "unknown-result", "owned", "unowned"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSessionGCFixture(t)
+			switch mode {
+			case "absent":
+				f.d.support = nil
+			case "unknown-api":
+				f.d.support = sessionGCUnknownSupport{}
+			case "unknown-result":
+				f.d.support = sessionGCUnreadySupport{}
+			case "owned":
+				f.d.support = sessionGCSupport{ids: []string{f.candidate.ReplyID}}
+			}
+			f.check(t, nil, mode == "unowned")
+		})
+	}
+}
+
+func TestSessionGCDeltaProtectionBeforeFreshProbe(t *testing.T) {
+	f := newSessionGCFixture(t)
+	ctx := context.Background()
+	raw, err := json.Marshal(map[string]any{"reply_id": f.candidate.ReplyID, "backend": "codex", "closed_at": f.old.Format(time.RFC3339)})
+	shadowOK(t, err)
+	shadowOK(t, f.d.meta.PutRecord(ctx, f.candidate.ReplyID, "", raw))
+	for _, protected := range []bool{true, false} {
+		patch := map[string]json.RawMessage{"turn_open": json.RawMessage("false")}
+		if protected {
+			patch["turn_open"] = json.RawMessage("true")
+		}
+		shadowOK(t, f.d.meta.PatchRecord(ctx, f.candidate.ReplyID, patch))
+		before := wsstate.FileIOTotal()
+		f.check(t, nil, !protected)
+		if protected && wsstate.FileIOTotal() != before {
+			t.Fatal("delta-vetoed candidate performed fresh file I/O")
+		}
+	}
+}
+
+func TestSessionGCCheapVetoSkipsFreshProbe(t *testing.T) {
+	for _, mode := range []string{"clock", "pending", "support", "runtime", "registration", "hosted-lead", "runtime-lead", "unclassified"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSessionGCFixture(t)
+			var regs []Registration
+			switch mode {
+			case "hosted-lead":
+				reg := f.reg()
+				reg.Hosted = true
+				regs = []Registration{reg}
+			case "runtime-lead":
+				f.runtime[f.candidate.ReplyID] = ArchiveRuntimeFacts{Known: true, Lead: true, Retired: true}
+			case "unclassified":
+				f.candidate.Missing = false
+			case "clock":
+				f.row.ExpiryBasisAt = f.now.UnixMilli()
+				f.putRow(t)
+			case "pending":
+				f.d.index.sessions[f.candidate.ReplyID] = &indexEntry{session: Session{Registration: f.reg()}, pendingHydration: true}
+			case "support":
+				f.d.support = sessionGCSupport{ids: []string{f.candidate.ReplyID}}
+			case "runtime":
+				f.runtime[f.candidate.ReplyID] = ArchiveRuntimeFacts{Busy: true}
+			case "registration":
+				reg := f.reg()
+				reg.HeartbeatAt = f.now.Format(time.RFC3339)
+				regs = []Registration{reg}
+			}
+			before := wsstate.FileIOTotal()
+			f.check(t, regs, false)
+			if wsstate.FileIOTotal() != before {
+				t.Fatal("vetoed candidate performed fresh file I/O")
+			}
+		})
+	}
+}
+
+func TestSessionGCBatchedSurvivorsAndSortedCensus(t *testing.T) {
+	f := newSessionGCFixture(t)
+	candidates := make([]SessionGCCandidate, 130)
+	regs := make([]Registration, len(candidates))
+	for i := range candidates {
+		id := fmt.Sprintf("gc%08d", i)
+		candidates[i] = SessionGCCandidate{ReplyID: id, Harness: "codex", Missing: true}
+		regs[i] = f.reg()
+		regs[i].ReplyID = id
+	}
+	// Protect the middle and final registration; the others cross two 64-ID batches.
+	for _, i := range []int{65, 129} {
+		regs[i].HeartbeatAt = f.now.Format(time.RFC3339)
+	}
+	f.d.onSessionGC = func(ctx context.Context, _ time.Time, _ time.Duration, check SessionGCCheck) error {
+		got, err := check(ctx, candidates)
+		if err != nil {
+			return err
+		}
+		for i, c := range candidates {
+			if got[c.ReplyID] != (i != 65 && i != 129) {
+				t.Errorf("candidate %d permission=%v", i, got[c.ReplyID])
+			}
+		}
+		return nil
+	}
+	shadowOK(t, f.d.runSessionGC(context.Background(), f.now, regs))
 }
