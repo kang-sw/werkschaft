@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -286,6 +287,44 @@ TOKEN`), env)
 		}
 		if strings.Contains(replacement, "data-src") && len(calls) != 0 {
 			t.Fatalf("conflicting attributes read: %v", calls)
+		}
+	}
+}
+
+func TestChartPanelSelectionFailureAtomicity(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		property, rows any
+	}{
+		{"missing", "missing", []int{1}},
+		{"malformed", "rows[", []int{1}},
+		{"dynamic", selectorMap{"signal": "path"}, []int{1}},
+		{"unsupported", "rows", true},
+		{"overflow", "rows", selectorRows(10001)},
+	} {
+		for _, inject := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/inject=%t", tc.name, inject), func(t *testing.T) {
+				b := newSrcBoard(t)
+				st := &State{}
+				chartPanelApply(t, st, b.env, chartPanelXML(`<ws:view><v:article>Sibling</v:article></ws:view>`+"\nTOKEN"))
+				d := selectorData(selectorMap{"rows": tc.rows}, tc.property)
+				replacement := `<ws:view><v:chart src="bad.json"/></ws:view>`
+				if inject {
+					b.write(t, "bad.json", selectorJSON(t, d["values"]))
+					delete(d, "values")
+					replacement = `<ws:view><v:chart data-src="bad.json">` + selectorJSON(t, selectorSpec(d)) + `</v:chart></ws:view>`
+				} else {
+					b.write(t, "bad.json", selectorJSON(t, selectorSpec(d)))
+				}
+				before := selectorJSON(t, st)
+				out, problems := Apply(st, chartPanelXML(chartPanelChange("TOKEN", replacement)), b.env)
+				if len(problems) == 0 || out.Accepted != 0 {
+					t.Fatalf("bad selection accepted: accepted=%d problems=%v", out.Accepted, problems)
+				}
+				if after := selectorJSON(t, st); after != before {
+					t.Fatal("failed selection mutated board state")
+				}
+			})
 		}
 	}
 }
