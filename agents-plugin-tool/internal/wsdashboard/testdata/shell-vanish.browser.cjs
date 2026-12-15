@@ -68,6 +68,8 @@ async function run(name, type, { required = false } = {}) {
       await page.frameLocator('.sframe.on').locator('#grid').waitFor();
       await page.waitForTimeout(400);
       const tag = `${name}/${theme}`;
+      check(await page.locator('html').getAttribute('data-theme') === theme, `${tag}: shell uses the requested theme`);
+      check(await page.frameLocator('.sframe.on').locator('html').getAttribute('data-theme') === theme, `${tag}: active session frame uses the requested theme`);
       const rail = await page.locator('#rail').boundingBox();
       const px = Math.round(rail.x + rail.width / 2), py = Math.round(rail.y + rail.height - 40);
       // Variant D docks the rail flush at x=0 on continuous outer chrome; compare
