@@ -558,17 +558,7 @@
       }
     },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
-      "registered_at": "2026-12-15T12:25:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-15T12:46:20Z",
-        "impl": {
-          "branch": "impl/develop/rule-sauna-clean"
-        }
-      }
+      "registered_at": "2026-12-15T12:25:01Z"
     },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
       "registered_at": "2026-12-15T01:29:12Z",
