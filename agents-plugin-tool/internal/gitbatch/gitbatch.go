@@ -13,8 +13,11 @@ import (
 )
 
 // waitDelay bounds the wait for a child that still holds git's pipes after
-// git itself was killed (an ssh subprocess can).
-const waitDelay = 300 * time.Millisecond
+// git itself was killed (an ssh subprocess can). os/exec applies it to normal
+// exits too: under concurrent forks a sibling child briefly inherits the pipe
+// write end until its execve, so a short bound turns a successful git exit
+// into ErrWaitDelay. 2s stays a hard bound without that false failure.
+const waitDelay = 2 * time.Second
 
 // Bound makes cmd's context end a hard stop: the context kills git's whole
 // process group, and WaitDelay bounds the wait for a lingering child, so a
