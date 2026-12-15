@@ -55,10 +55,11 @@ func TestHiringRailProjectionAndHooks(t *testing.T) {
 	f.d.hireMu.Lock()
 	proposals := []HireProposal{{ID: "later", Requester: "livesession", Status: "pending", HireRequest: HireRequest{Reason: strings.Repeat("界", 60)}, CreatedAt: time.Unix(2, 0), ExpiresAt: time.Unix(9, 0)}, {ID: "first", Requester: "livesession", Status: "pending", HireRequest: HireRequest{Label: "spike"}, CreatedAt: time.Unix(1, 0)}}
 	f.d.indexHirePending(proposals)
-	f.d.hireMu.Unlock()
+	// Keep hireLoop from replacing the fixture before its snapshot is copied.
 	f.d.hirePendingMu.RLock()
 	pending := append([]RailHirePending(nil), f.d.hirePending["livesession"]...)
 	f.d.hirePendingMu.RUnlock()
+	f.d.hireMu.Unlock()
 	if pending[0].ID != "first" || len([]rune(pending[1].Label)) != 48 {
 		t.Fatalf("pending %+v", pending)
 	}
@@ -75,8 +76,13 @@ func TestHiringRailProjectionAndHooks(t *testing.T) {
 		for i := range proposals {
 			proposals[i].Status = status
 		}
+		f.d.hireMu.Lock()
 		f.d.indexHirePending(proposals)
-		if len(f.d.hirePending["livesession"]) != 0 {
+		f.d.hirePendingMu.RLock()
+		count := len(f.d.hirePending["livesession"])
+		f.d.hirePendingMu.RUnlock()
+		f.d.hireMu.Unlock()
+		if count != 0 {
 			t.Fatal(status)
 		}
 	}
