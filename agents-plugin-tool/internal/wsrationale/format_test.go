@@ -236,6 +236,40 @@ func TestJSONMeasureMatchesWire(t *testing.T) {
 	}
 }
 
+func TestFormatJSONWithin(t *testing.T) {
+	// Caller-built results can reuse seq (here all zero) across records
+	// with very different costs. Split a multibyte rune across byte 4096.
+	escaped := "界\"\\\n<&>\u2028\u2029\xff"
+	paths := []string{"src/" + escaped, "two", "three", "four", "five", "six"}
+	stems := []string{"alpha", "beta"}
+	res := Result{
+		Omitted: []string{escaped, "another"},
+		Site:    &SiteSummary{Changes: 1},
+		Threads: []Thread{
+			{Stem: "alpha", Title: escaped, Records: []Record{
+				{Kind: "commit", Hash: "abc", Paths: paths, Stems: stems, Text: "short"},
+				{Kind: "commit", Hash: "abc", Paths: paths, Stems: stems, OtherStems: stems[1:],
+					Subject: escaped, Text: strings.Repeat("x", 4095) + escaped, Score: 0.125},
+			}},
+			{Stem: "beta", Records: []Record{{Kind: "ticket", Stem: "beta", Section: "Decisions", Text: escaped}}},
+		},
+	}
+	for _, detail := range []string{DetailFull, DetailCompact} {
+		t.Run(detail, func(t *testing.T) {
+			res.detail = detail
+			want := FormatJSON(res)
+			if got, ok := FormatJSONWithin(res, len(want)); !ok || got != want {
+				t.Fatalf("exact fit: ok=%v, got %d bytes, want identical %d bytes", ok, len(got), len(want))
+			}
+			for _, budget := range []int{len(want) - 1, 0, -1} {
+				if got, ok := FormatJSONWithin(res, budget); ok || got != "" {
+					t.Fatalf("budget %d: ok=%v, returned %d bytes", budget, ok, len(got))
+				}
+			}
+		})
+	}
+}
+
 func TestFullJSONSharedPathGroup(t *testing.T) {
 	paths := make([]string, 128)
 	for i := range paths {

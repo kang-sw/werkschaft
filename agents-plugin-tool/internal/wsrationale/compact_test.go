@@ -378,11 +378,16 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 
 // boundedWalk pages through records with the bounded JSON renderer, following
 // next_before, and checks each page: the output fits, it represents exactly
-// the records not past its cursor (emitted plus per-thread hidden counts),
-// and the next page resumes at the first cut record. It returns the number of
-// byte-truncated pages.
+// the records not past its cursor, and the next page resumes at the first
+// cut record. Only compact pages may count hidden records as visits.
+// It returns the number of byte-truncated pages.
 func boundedWalk(t *testing.T, records []Record, opts Options, maxBytes int) int {
 	t.Helper()
+	full := opts.Detail == DetailFull
+	want := map[string]int{}
+	for _, r := range records {
+		want[recKey(r)]++
+	}
 	visited := map[string]int{}
 	cursor, expectFirst := "", ""
 	truncatedPages := 0
@@ -423,15 +428,29 @@ func boundedWalk(t *testing.T, records []Record, opts Options, maxBytes int) int
 		}
 		inRetained := map[string]bool{}
 		for _, r := range retained {
-			inRetained[recKey(r)] = true
-			visited[recKey(r)]++
+			key := recKey(r)
+			inRetained[key] = true
+			if !full {
+				visited[key]++
+			}
 		}
 		represented := 0
 		for _, th := range got.Threads {
-			represented += max(th.TotalRecords, len(th.Records))
+			if full {
+				if th.TotalRecords != 0 {
+					t.Fatalf("full thread claims a hidden count: total_records=%d", th.TotalRecords)
+				}
+				represented += len(th.Records)
+			} else {
+				represented += max(th.TotalRecords, len(th.Records))
+			}
 			for _, jr := range th.Records {
-				if !inRetained[jr.Pointer+"\x00"+jr.Text] {
+				key := jr.Pointer + "\x00" + jr.Text
+				if !inRetained[key] {
 					t.Fatalf("emitted record %s past the cursor %q", jr.Pointer, got.NextBefore)
+				}
+				if full {
+					visited[key]++
 				}
 			}
 		}
@@ -447,12 +466,12 @@ func boundedWalk(t *testing.T, records []Record, opts Options, maxBytes int) int
 		}
 		cursor = got.NextBefore
 	}
-	if len(visited) != len(records) {
-		t.Fatalf("visited %d of %d records", len(visited), len(records))
+	if len(visited) != len(want) {
+		t.Fatalf("visited %d distinct records, want %d", len(visited), len(want))
 	}
-	for key, n := range visited {
-		if n != 1 {
-			t.Fatalf("record %q visited %d times", key, n)
+	for key, n := range want {
+		if visited[key] != n {
+			t.Fatalf("record %.100q visited %d times, want %d", key, visited[key], n)
 		}
 	}
 	return truncatedPages
