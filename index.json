@@ -635,7 +635,14 @@
       "registered_at": "2026-12-15T06:20:35Z"
     },
     "261215-feat-frontend-whitescreen-crash-detection-and-recovery": {
-      "registered_at": "2026-12-15T05:32:09Z"
+      "registered_at": "2026-12-15T05:32:09Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T06:35:35Z"
+      }
     },
     "261215-feat-ws-view-chart-local-json-snapshot": {
       "registered_at": "2026-12-14T22:19:01Z",
