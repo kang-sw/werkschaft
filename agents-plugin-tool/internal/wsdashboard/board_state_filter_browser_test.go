@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -38,7 +39,7 @@ func (*stateFilterTerminalHost) Launch(json.RawMessage) (string, error) {
 	return "", fmt.Errorf("synthetic capability only: shell launch forbidden")
 }
 
-// Explicitly opt in with cached Playwright/Chromium. The only synthetic
+// Requires installed Playwright/Chromium. The only synthetic
 // boundary is owned store content; rendering, streams and closed paging are real.
 func TestBoardStateFilterBrowser(t *testing.T) {
 	runStateFilterBrowser(t, "testdata/board-state-filter-browser.cjs", true)
@@ -53,9 +54,7 @@ func runStateFilterBrowser(t *testing.T, script string, includeRef bool) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for isolated Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	// Unset keeps the run disposable; set, it must name an absolute retained
 	// directory. The disposable default is not t.TempDir: the first TempDir

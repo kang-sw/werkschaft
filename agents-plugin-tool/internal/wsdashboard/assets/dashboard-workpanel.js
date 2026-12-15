@@ -91,8 +91,11 @@
 
   // wpSync reads the panels region after each swap: the cards kept open,
   // the empty placeholders, the counts, and Todo's progress ("done/total").
+  // In a frozen panel (dashboard-panel-freeze.js) it waits for the thaw,
+  // which runs it once over the rows as they stand then.
   function wpSync() {
     if (!wproot) return;
+    if (typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.defer(wproot, "wpSync", wpSync)) return;
     ["todo", "agenda"].forEach(function (id) {
       var p = wpPanel(id), c = p && p.querySelector(":scope > summary > .chip"), count = c ? c.textContent.trim() : "";
       if (p && p.tagName === "DETAILS" && !p.open) p.open = true;

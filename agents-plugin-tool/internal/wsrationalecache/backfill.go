@@ -13,6 +13,8 @@ import (
 // until the caller releases it.
 type backfillTarget struct {
 	root, dir, head, fp string
+	order               []string
+	truncatedAt         int
 	h                   *handle
 }
 
@@ -49,7 +51,8 @@ func (m *Manager) Warm(ctx context.Context, runner wsgit.StdinStreamRunner, root
 		return ErrLeaseHeld
 	}
 	defer m.unclaim()
-	return m.fill(ctx, runner, t)
+	_, err = m.fill(ctx, runner, t)
+	return err
 }
 
 // track registers synchronous backfill work so Close cancels it and waits
@@ -103,6 +106,12 @@ func (m *Manager) backfillRunning() bool {
 // Manager's lifetime; a trigger while one runs is dropped (a later query
 // re-triggers). It never blocks the query.
 func (m *Manager) onIncomplete(root string, runner wsgit.StdinStreamRunner) {
+	m.startLazy(root, runner, nil, nil, false)
+}
+
+// Check both keys while claiming the slot so a finishing fill cannot
+// publish between lookup and admission. Gaps and page pressure pass neither.
+func (m *Manager) startLazy(root string, runner wsgit.StdinStreamRunner, refusal *refusalKey, trim *staleKey, staleNow bool) {
 	if !m.lazy.Load() {
 		return
 	}
@@ -111,28 +120,56 @@ func (m *Manager) onIncomplete(root string, runner wsgit.StdinStreamRunner) {
 		m.mu.Unlock()
 		return
 	}
+	if trim != nil {
+		if _, pending := m.pendingStale[*trim]; staleNow || pending {
+			// A fresh probe or pending trim overrides decoded refusal suppression.
+			refusal = nil
+		} else if refusal == nil {
+			// Served capped read with no work outstanding.
+			m.mu.Unlock()
+			return
+		}
+	}
+	if refusal != nil {
+		if _, checked := m.checkedRefusals.get(*refusal); checked {
+			m.mu.Unlock()
+			return
+		}
+	}
 	m.backfilling = true
 	m.bgWG.Add(1)
 	m.mu.Unlock()
 	go func() {
 		defer m.bgWG.Done()
 		defer m.unclaim()
-		if err := m.lazyBackfill(m.bgCtx, runner, root); err != nil && m.bgCtx.Err() == nil {
+		if err := m.lazyBackfill(m.bgCtx, runner, root, refusal); err != nil && m.bgCtx.Err() == nil {
 			fmt.Fprintf(m.opts.Log, "wsrationalecache: lazy backfill %s: %v\n", root, err)
 		}
 	}()
 }
 
-func (m *Manager) lazyBackfill(ctx context.Context, runner wsgit.StdinStreamRunner, root string) error {
+func (m *Manager) lazyBackfill(ctx context.Context, runner wsgit.StdinStreamRunner, root string, refusal *refusalKey) error {
 	t, complete, err := m.prepare(ctx, runner, root)
 	if err != nil {
 		return err
 	}
 	defer m.release(t.h)
-	if complete {
-		return nil
+	// A complete tip already passed the live-page check in prepare.
+	unchanged := complete
+	if !complete {
+		unchanged, err = m.fill(ctx, runner, t)
+		if err != nil {
+			return err
+		}
 	}
-	return m.fill(ctx, runner, t)
+	if unchanged && refusal != nil && *refusal == m.refusalKey(t.dir, t.head, refusal.since) {
+		m.mu.Lock()
+		if !m.closed && ctx.Err() == nil {
+			m.checkedRefusals.set(*refusal, struct{}{})
+		}
+		m.mu.Unlock()
+	}
+	return nil
 }
 
 // prepare resolves root's HEAD and shallow fingerprint and acquires its
@@ -142,6 +179,9 @@ func (m *Manager) prepare(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	dir, err := wsstate.CloneProjectDir(m.opts.State, root)
 	if err != nil {
 		return backfillTarget{}, false, err
+	}
+	if m.oversized(dir) {
+		return backfillTarget{}, false, ErrRepoTooLarge
 	}
 	head, shallowPath, err := resolveHead(ctx, runner, root)
 	if err != nil {
@@ -155,85 +195,186 @@ func (m *Manager) prepare(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	if err != nil {
 		return backfillTarget{}, false, err
 	}
-	t := backfillTarget{root: root, dir: dir, head: head, fp: fp, h: h}
+	order, truncatedAt, err := m.window(ctx, runner, root, head)
+	if err != nil {
+		m.release(h)
+		return backfillTarget{}, false, err
+	}
+	t := backfillTarget{root: root, dir: dir, head: head, fp: fp, order: order, truncatedAt: truncatedAt, h: h}
+	if truncatedAt > 0 {
+		return t, false, nil
+	}
 	complete, err := h.st.tipComplete(ctx, head, fp)
 	if err != nil {
 		m.release(h)
 		return backfillTarget{}, false, err
+	}
+	if complete && m.opts.MaxDBBytes > 0 {
+		live, _, err := h.st.pageBytes(ctx)
+		if err != nil {
+			m.release(h)
+			return backfillTarget{}, false, err
+		}
+		complete = live <= m.opts.MaxDBBytes
 	}
 	return t, complete, nil
 }
 
 // fill runs the lease-guarded chunked backfill of t. Lease order: the
 // machine-wide lease first, then the per-clone row; release in reverse on
-// every exit path. Both are renewed before each chunk after the first (they
-// were just written with a full TTL), and losing either stops with
+// every exit path. Both are renewed before each chunk and before
+// destructive maintenance, and losing either stops with
 // ErrLeaseHeld. Each chunk is one git process and one write
 // transaction, so cancellation keeps every committed chunk (resumable) and
-// at most one chunk of parsed commits is resident.
-func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t backfillTarget) error {
+// at most one chunk of parsed commits is resident. unchanged reports a
+// successful capped check with no repair, trim or reset. An uncapped fill
+// repairs the missing tip even when all its rows were already present.
+func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t backfillTarget) (unchanged bool, err error) {
+	// Both Warm and lazy fills can cover an earlier probe. Snapshot before
+	// lease acquisition and retire only this generation after both releases.
+	var generation uint64
+	if t.truncatedAt > 0 && len(t.order) > 0 {
+		key := newStaleKey(t.dir, t.root, t.head, t.fp, t.order[len(t.order)-1])
+		generation = m.staleGeneration(key)
+		defer func() {
+			if generation != 0 && err == nil && ctx.Err() == nil {
+				m.clearStale(key, generation)
+			}
+		}()
+	}
 	cacheRoot, err := wsstate.CacheRoot(m.opts.State)
 	if err != nil {
-		return err
+		return false, err
 	}
 	owner, ttl := m.opts.Owner, m.opts.LeaseTTL
 	machine := newMachineLease(cacheRoot)
 	st := t.h.st
 
+	// A release error remains diagnostic only, but let the next query retry.
+	release := func(kind string, fn func(context.Context) error) {
+		if err := m.releaseLease(kind, fn); err != nil {
+			generation = 0
+			unchanged = false
+		}
+	}
 	ok, err := machine.acquire(ctx, owner, t.dir, m.opts.Now(), ttl)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return ErrLeaseHeld
+		return false, ErrLeaseHeld
 	}
-	defer m.releaseLease("machine", func(ctx context.Context) error { return machine.release(ctx, owner) })
+	defer release("machine", func(ctx context.Context) error { return machine.release(ctx, owner) })
 	if ok, err = st.acquireLease(ctx, cloneLeaseName, owner, m.opts.Now(), ttl); err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return ErrLeaseHeld
+		return false, ErrLeaseHeld
 	}
-	defer m.releaseLease("clone", func(ctx context.Context) error { return st.releaseLease(ctx, cloneLeaseName, owner) })
+	defer release("clone", func(ctx context.Context) error { return st.releaseLease(ctx, cloneLeaseName, owner) })
 
 	if err := st.syncShallow(ctx, t.fp); err != nil {
-		return err
+		return false, err
 	}
-	order, err := revList(ctx, runner, t.root, t.head)
-	if err != nil {
-		return err
-	}
-	pos := orderIndex(order)
-	missing, err := st.missing(ctx, order, pos)
-	if err != nil {
-		return err
-	}
-	chunk := m.opts.ChunkSize
-	for start := 0; start < len(missing); start += chunk {
-		if err := ctx.Err(); err != nil {
-			return err
+	unchanged = true
+	pos := orderIndex(t.order)
+	// Checks run under both leases, including when a capped Warm inserts
+	// nothing. The steady-state stale probe still requires its own boundary.
+	checkLimits := func() (bool, error) {
+		if err := m.renewLeases(ctx, machine, st); err != nil {
+			return false, err
 		}
-		// Both leases were just written with a full TTL before chunk 0.
-		if start > 0 {
+		live, _, err := st.pageBytes(ctx)
+		if err != nil {
+			return false, err
+		}
+		over := m.opts.MaxDBBytes > 0 && live > m.opts.MaxDBBytes
+		boundary := ""
+		if len(t.order) > 0 {
+			boundary = t.order[len(t.order)-1]
+		}
+		stale := false
+		if t.truncatedAt > 0 {
+			stale, err = st.staleProbe(ctx, boundary, m.protectedCount(t.dir, t.root)+m.opts.TrimBatch)
+			if err != nil {
+				return false, err
+			}
+		}
+		// Byte pressure must try every available live-worktree boundary before
+		// resetting: this root may be cold while another has reclaimable history.
+		if stale || over {
+			unchanged = false
+			// Other live HEADs may need protection even when an older binary
+			// populated this database with full history.
+			if err := m.trim(ctx, runner, t, machine); err != nil {
+				return false, err
+			}
+			live, _, err = st.pageBytes(ctx)
+			if err != nil {
+				return false, err
+			}
+		}
+		if m.opts.MaxDBBytes <= 0 || live <= m.opts.MaxDBBytes {
+			return false, nil
+		}
+		err = m.withResetGate(ctx, t.h, func() error {
 			if err := m.renewLeases(ctx, machine, st); err != nil {
 				return err
 			}
+			if err := st.resetCache(ctx, t.fp); err != nil {
+				return err
+			}
+			if m.wasReset(t.dir) {
+				m.markOversized(t.dir)
+				return ErrRepoTooLarge
+			}
+			m.markReset(t.dir)
+			return nil
+		})
+		return err == nil, err
+	}
+refill:
+	for {
+		missing, err := st.missing(ctx, t.order, pos)
+		if err != nil {
+			return false, err
 		}
-		end := min(start+chunk, len(missing))
-		if err := st.fetchAndInsert(ctx, runner, t.root, t.fp, missing[start:end], chunk); err != nil {
-			return err
+		chunk := m.opts.ChunkSize
+		for start := 0; ; start += chunk {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			restart, err := checkLimits()
+			if err != nil {
+				return false, err
+			}
+			if restart {
+				continue refill
+			}
+			if start >= len(missing) {
+				break
+			}
+			unchanged = false
+			end := min(start+chunk, len(missing))
+			if err := m.fetchAndInsert(ctx, t.h, writeMaintenance, runner, t.root, t.fp, missing[start:end], chunk); err != nil {
+				return false, err
+			}
 		}
+		break
 	}
 	// Recheck from the database: the tip records completeness, so it must
 	// never be written over a gap (for example a commit git log skipped).
-	still, err := st.missing(ctx, order, pos)
+	still, err := st.missing(ctx, t.order, pos)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(still) > 0 {
-		return fmt.Errorf("wsrationalecache: %d commits still missing after backfill", len(still))
+		return false, fmt.Errorf("wsrationalecache: %d commits still missing after backfill", len(still))
 	}
-	return st.recordTip(ctx, t.head, t.fp, len(order), m.opts.Now())
+	if t.truncatedAt > 0 {
+		return unchanged, nil
+	}
+	return false, st.recordTip(ctx, t.head, t.fp, pos, m.opts.Now())
 }
 
 // renewLeases extends both leases in acquisition order.
@@ -259,10 +400,12 @@ func (m *Manager) renewLeases(ctx context.Context, machine machineLease, st *sto
 // releaseLease releases with a short context independent of the backfill's,
 // so a canceled backfill still frees its leases; failure only delays the
 // next holder until expiry.
-func (m *Manager) releaseLease(kind string, release func(context.Context) error) {
+func (m *Manager) releaseLease(kind string, release func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), leaseReleaseTimeout)
 	defer cancel()
-	if err := release(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	err := release(ctx)
+	if err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintf(m.opts.Log, "wsrationalecache: release %s lease: %v\n", kind, err)
 	}
+	return err
 }

@@ -683,7 +683,7 @@
         unit: "js.onboarding.unit.lines",
         min: 1,
         max: 1000000,
-        fallback: 5000
+        fallback: 30000
       }));
       section.appendChild(list);
       root.appendChild(section);

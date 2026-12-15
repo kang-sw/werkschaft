@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestHUDCardBrowser renders the Agent Tree HUD hover card
@@ -21,14 +22,12 @@ import (
 // five scenarios, a native row and an over-long title projected through the
 // HUD carrier, with WCAG AA text contrast measured on every card. With
 // WS_HUD_CARD_SHOTS=<dir> it also captures each scenario card beside the
-// mockup's Option A for visual comparison. Needs WS_PLAYWRIGHT_MODULE.
+// mockup's Option A for visual comparison. Requires Playwright.
 func TestHUDCardBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

@@ -102,7 +102,8 @@
 .gp-scan[data-scan="done"] { background: color-mix(in srgb, var(--wb-ok) 11%, var(--wb-muted)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ok) 36%, transparent); }
 .gp-scan[data-scan="done"]:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-ok) 18%, var(--wb-muted)); box-shadow: inset 0 0 0 1.5px var(--wb-ok); }
 .gp-scan-prog { position: absolute; inset: 0 auto 0 0; width: 0; background: color-mix(in srgb, var(--wb-primary) 22%, transparent); pointer-events: none; }
-.gp-scan[data-scan="busy"] .gp-scan-prog { width: 100%; background: repeating-linear-gradient(90deg, var(--wb-primary) 0 calc(100% / 6 - 2px), transparent calc(100% / 6 - 2px) calc(100% / 6)); -webkit-mask: linear-gradient(#0004 0 0), linear-gradient(#000 0 0) 0 / calc(100% / 6) 100% no-repeat; mask: linear-gradient(#0004 0 0), linear-gradient(#000 0 0) 0 / calc(100% / 6) 100% no-repeat; animation: ws-scan-sweep var(--T6) steps(6, end) infinite; }
+.gp-scan[data-scan="busy"] .gp-scan-prog { width: 100%; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--wb-primary) 26.7%, transparent) 0 calc(100% / 6 - 2px), transparent calc(100% / 6 - 2px) calc(100% / 6)); }
+.gp-scan[data-scan="busy"] .gp-scan-prog::after { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(100% / 6); background: linear-gradient(90deg, var(--wb-primary) calc(100% - 2px), transparent 0); animation: ws-scan-sweep var(--T6) steps(6, end) infinite; }
 .gp-scan-ic { position: relative; z-index: 1; flex: none; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: var(--wb-primary); color: var(--wb-primary-fg, #fff); }
 .gp-scan-ic .i { width: 14px; height: 14px; }
 .gp-scan[data-scan="done"] .gp-scan-ic { background: var(--wb-ok); }
@@ -150,7 +151,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .glr.gp-spot, .gp-toast { animation: none; }
-  .gp-page .gact.busy .i, .gwin .ia.busy .i, .gp-scan[data-scan="busy"] .gp-scan-ic .i, .gp-scan[data-scan="busy"] .gp-scan-prog, .gp-mode[data-mode="scanning"] .gp-mode-dot, .gp-page .wtsize.gp-wt-scan { animation-play-state: paused; }
+  .gp-page .gact.busy .i, .gwin .ia.busy .i, .gp-scan[data-scan="busy"] .gp-scan-ic .i, .gp-scan[data-scan="busy"] .gp-scan-prog::after, .gp-mode[data-mode="scanning"] .gp-mode-dot, .gp-page .wtsize.gp-wt-scan { animation-play-state: paused; }
   .gp-scan[data-scan="busy"] .gp-scan-prog { width: 100%; opacity: .5; }
 }
 
@@ -183,7 +184,7 @@
 @media (prefers-reduced-motion: reduce) {
   .gp-page .gact.busy .i,
   .gp-mode[data-mode="scanning"] .gp-mode-dot,
-  .gp-scan[data-scan="busy"] .gp-scan-prog,
+  .gp-scan[data-scan="busy"] .gp-scan-prog::after,
   .gp-scan[data-scan="busy"] .gp-scan-ic .i,
   .gp-page .wtsize.gp-wt-scan { animation-play-state: paused !important; }
 }

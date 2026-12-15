@@ -126,7 +126,7 @@ func (c *conv) onIdleCompactionTurnBegin() {
 }
 
 func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting bool) {
-	// Internal turns skip settleTurn, but a durable nudge still owns a
+	// Internal turns skip completeTurn, but a durable nudge still owns a
 	// journaled input. Retire it without publishing a user result; otherwise
 	// kick would resume the completed background suggestion as new work.
 	if c.idleNudge.nudgeTurn && !c.turn && c.r.durableProcess(c.rec.Backend) && c.rec.DurableTurn != nil {
@@ -287,7 +287,9 @@ func (c *conv) idleCompactionNudgeTimedOut() {
 	}
 	prompt := c.idleCompactionNudgePrompt()
 	committed := false
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 	err := c.sendStandalonePrompt(false, func() error {
 		if !durable {
 			return c.proc.Send(prompt)

@@ -27,9 +27,10 @@ import (
 // The fixture generator is shared with the original Studio suite. Optional
 // real avatars are read only into temporary pack storage, never the checkout.
 func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	for _, alias := range [][2]string{{"WS_STUDIO_TEST_VRM_10", "WS_VRM1_SAMPLE"}, {"WS_STUDIO_TEST_VRM_0X", "WS_VRM0_SAMPLE"}} {
 		if value := os.Getenv(alias[0]); value != "" {
 			t.Setenv(alias[1], value)

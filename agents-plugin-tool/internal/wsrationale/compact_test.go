@@ -94,7 +94,7 @@ func TestCanonicalPrimaryThread(t *testing.T) {
 		{hash: fixtureHash(2), date: "2026-03-01", paths: []string{"src/z.go"},
 			body: "## AI Context\n- cites " + alpha + " then " + beta + "\n"},
 	}
-	records := buildRecords(commits, nil)
+	records := testBuildRecords(commits, nil)
 	if got := records[0].Stems; !reflect.DeepEqual(got, []string{beta, gamma, alpha}) {
 		t.Fatalf("priority order: %v", got)
 	}
@@ -127,19 +127,19 @@ func TestCanonicalPrimaryThread(t *testing.T) {
 		return out
 	}
 
-	got := primary(assemble(records, Options{}, "", ""), len(records))
+	got := primary(testAssemble(records, Options{}, "", ""), len(records))
 	want := map[string]string{fixtureHash(0): beta, fixtureHash(1): gamma, fixtureHash(2): alpha}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("default primaries: %v, want %v", got, want)
 	}
 
 	// stems:[B] places every matching commit under B; no thread outside it.
-	res := assemble(records, Options{Stems: []string{beta}}, "", "")
+	res := testAssemble(records, Options{Stems: []string{beta}}, "", "")
 	got = primary(res, 4) // commit 0: two AI Context bullets + one Ticket Updates bullet
 	if !reflect.DeepEqual(got, map[string]string{fixtureHash(0): beta, fixtureHash(2): beta}) {
 		t.Fatalf("stems:[beta] primaries: %v", got)
 	}
-	res = assemble(records, Options{Stems: []string{alpha}}, "", "")
+	res = testAssemble(records, Options{Stems: []string{alpha}}, "", "")
 	for _, th := range res.Threads {
 		if th.Stem != alpha {
 			t.Fatalf("stems:[alpha] produced thread %q", th.Stem)
@@ -151,7 +151,7 @@ func TestCanonicalPrimaryThread(t *testing.T) {
 
 	// exclude_stem never yields a thread for the excluded stem.
 	for _, excl := range []string{alpha, beta, gamma} {
-		res := assemble(records, Options{ExcludeStem: excl}, "", "")
+		res := testAssemble(records, Options{ExcludeStem: excl}, "", "")
 		primary(res, len(res.Threads[0].Records)+lenRest(res))
 		for _, th := range res.Threads {
 			if th.Stem == excl {
@@ -159,7 +159,7 @@ func TestCanonicalPrimaryThread(t *testing.T) {
 			}
 		}
 	}
-	if got := primary(assemble(records, Options{ExcludeStem: beta}, "", ""), len(records)); got[fixtureHash(0)] != gamma || got[fixtureHash(2)] != alpha {
+	if got := primary(testAssemble(records, Options{ExcludeStem: beta}, "", ""), len(records)); got[fixtureHash(0)] != gamma || got[fixtureHash(2)] != alpha {
 		t.Fatalf("exclude beta primaries: %v", got)
 	}
 }
@@ -176,7 +176,7 @@ func TestBeforePaginationWalkTime(t *testing.T) {
 		if iter > len(records) {
 			t.Fatal("walk did not terminate")
 		}
-		res := assemble(records, Options{Order: "time", Limit: 2, Before: cursor}, "", "")
+		res := testAssemble(records, Options{Order: "time", Limit: 2, Before: cursor}, "", "")
 		page := pageRecords(res)
 		if len(page) == 0 {
 			t.Fatalf("empty page at cursor %q", cursor)
@@ -213,7 +213,7 @@ func TestBeforePaginationWalkTime(t *testing.T) {
 
 func TestBeforeDateOnlyAndParse(t *testing.T) {
 	records := walkFixture(12, 4, "")
-	res := assemble(records, Options{Before: "2026-02-02", Limit: maxLimit}, "", "")
+	res := testAssemble(records, Options{Before: "2026-02-02", Limit: maxLimit}, "", "")
 	undated := 0
 	for _, r := range pageRecords(res) {
 		if r.Date >= "2026-02-02" {
@@ -257,7 +257,7 @@ func TestBeforeRelevanceFiltersBeforeRanking(t *testing.T) {
 		records = append(records, Record{Kind: "commit", Hash: fixtureHash(i), Date: fmt.Sprintf("2026-04-%02d", 1+i),
 			Text: strings.Repeat("elephant ", 1+i) + strings.Repeat("pad ", 8-i)})
 	}
-	res := assemble(records, Options{Query: "elephant", Before: "2026-04-05", Limit: 2}, "", "")
+	res := testAssemble(records, Options{Query: "elephant", Before: "2026-04-05", Limit: 2}, "", "")
 	page := pageRecords(res)
 	if len(page) != 2 || page[0].Date != "2026-04-04" || page[1].Date != "2026-04-03" {
 		t.Fatalf("relevance page after before filter: %+v", page)
@@ -291,7 +291,7 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 			Text: text, Paths: paths, Stems: stems, Provenance: prov})
 	}
 
-	res := assemble(records, Options{}, "", "")
+	res := testAssemble(records, Options{}, "", "")
 	if got := len(pageRecords(res)); got != defaultLimit {
 		t.Fatalf("implicit limit: %d records", got)
 	}
@@ -346,12 +346,12 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 	}
 
 	// Filter-matching paths lead the sample.
-	filtered := assemble(records, Options{Paths: []string{"src"}}, "", "")
+	filtered := testAssemble(records, Options{Paths: []string{"src"}}, "", "")
 	if p := filtered.Threads[0].Paths; len(p) != 2*defaultLimit || !strings.HasPrefix(p[defaultLimit-1], "src/") || !strings.HasPrefix(p[defaultLimit], "docs/") {
 		t.Fatalf("filter-first thread paths: %v", p)
 	}
 
-	full := assemble(records, Options{Detail: DetailFull}, "", "")
+	full := testAssemble(records, Options{Detail: DetailFull}, "", "")
 	if got := len(pageRecords(full)); got != defaultLimit {
 		t.Fatalf("full keeps the implicit limit: %d", got)
 	}
@@ -392,7 +392,7 @@ func boundedWalk(t *testing.T, records []Record, opts Options, maxBytes int) int
 		}
 		o := opts
 		o.Before = cursor
-		res := assemble(records, o, "", "")
+		res := testAssemble(records, o, "", "")
 		page := pageRecords(res)
 		if expectFirst != "" && (len(page) == 0 || recKey(page[0]) != expectFirst) {
 			t.Fatalf("cursor %q did not resume at the first cut record", cursor)
@@ -460,7 +460,7 @@ func boundedWalk(t *testing.T, records []Record, opts Options, maxBytes int) int
 
 func TestCompactByteCeiling(t *testing.T) {
 	records := walkFixture(60, 60, strings.Repeat("x", 120))
-	res := assemble(records, Options{Limit: maxLimit}, "", "")
+	res := testAssemble(records, Options{Limit: maxLimit}, "", "")
 	text := FormatTextBounded(res, CompactByteCeiling)
 	if len(text) > CompactByteCeiling || !strings.Contains(text, "records omitted by byte budget") || !strings.Contains(text, "\nnext_before: ") {
 		t.Fatalf("compact text bound (%d bytes):\n%s", len(text), text)
@@ -496,7 +496,7 @@ func TestOversizedGroupClippedAndSkipped(t *testing.T) {
 		detail string
 		budget int
 	}{{DetailFull, CompactByteCeiling - 1}, {DetailCompact, 1024}} {
-		res := assemble(records, Options{Detail: tc.detail}, "", "")
+		res := testAssemble(records, Options{Detail: tc.detail}, "", "")
 		data := FormatJSONBounded(res, tc.budget)
 		var got jsonResult
 		if len(data) > tc.budget || json.Unmarshal([]byte(data), &got) != nil {
@@ -518,7 +518,7 @@ func TestOversizedGroupClippedAndSkipped(t *testing.T) {
 		} else if tc.detail == DetailFull {
 			t.Fatalf("full text of the giant group fits %d bytes; fixture lost coverage", tc.budget)
 		}
-		next := pageRecords(assemble(records, Options{Detail: tc.detail, Before: got.NextBefore}, "", ""))
+		next := pageRecords(testAssemble(records, Options{Detail: tc.detail, Before: got.NextBefore}, "", ""))
 		if len(next) != 1 || next[0].Hash != fixtureHash(1) {
 			t.Fatalf("%s: cursor did not advance past the clipped group: %+v", tc.detail, next)
 		}
@@ -533,7 +533,7 @@ func TestRelevanceByteCeilingKeepsTopScored(t *testing.T) {
 			Stems: []string{fmt.Sprintf("260107-feat-t%d", i)}, // one record per thread: nothing hidden
 			Text:  strings.TrimSpace(strings.Repeat("alpha ", k) + strings.Repeat("filler ", 30-k))})
 	}
-	res := assemble(records, Options{Query: "alpha", Limit: maxLimit}, "", "")
+	res := testAssemble(records, Options{Query: "alpha", Limit: maxLimit}, "", "")
 	data := FormatJSONBounded(res, CompactByteCeiling-1)
 	var got jsonResult
 	if len(data) > CompactByteCeiling-1 || json.Unmarshal([]byte(data), &got) != nil || !got.Truncated || got.NextBefore != "" {
@@ -614,19 +614,19 @@ func TestRelevanceWholeGroups(t *testing.T) {
 				{Kind: "commit", Hash: "middle", Score: 2, Text: strings.Repeat("x", 1200)},
 			}
 			opts := Options{Order: "relevance", Detail: DetailFull, Limit: 1}
-			page := assemble(records, opts, "", "")
+			page := testAssemble(records, opts, "", "")
 			got := pageRecords(page)
 			if len(got) != 2 || got[0].Text != "first" || got[1].Text != "second" || !page.Truncated || page.NextBefore != "" {
 				t.Fatalf("limit split group: %+v", page)
 			}
 			opts.Limit = 3
-			res := assemble(records, opts, "", "")
+			res := testAssemble(records, opts, "", "")
 			for _, high := range []bool{false, true} {
 				if high {
 					records[2].Score = 4
 					records[2].Text = "leader"
 					records[1].Text = strings.Repeat("y", 1200)
-					res = assemble(records, opts, "", "")
+					res = testAssemble(records, opts, "", "")
 				}
 				data := FormatJSONBounded(res, 700)
 				var bounded jsonResult
@@ -653,11 +653,11 @@ func TestPermittedPrimaryBeforeLimit(t *testing.T) {
 		{Kind: "commit", Hash: "old", Date: "2026-01-01", Stems: []string{c}},
 	}
 	opts := Options{Stems: []string{a}, ExcludeStem: a, Limit: 1}
-	if res := assemble(records, opts, "", ""); len(res.Threads) != 0 {
+	if res := testAssemble(records, opts, "", ""); len(res.Threads) != 0 {
 		t.Fatalf("contradictory filter: %+v", res)
 	}
 	opts.Stems = []string{a, c}
-	if res := assemble(records, opts, "", ""); len(res.Threads) != 1 || res.Threads[0].Stem != c || res.Truncated {
+	if res := testAssemble(records, opts, "", ""); len(res.Threads) != 1 || res.Threads[0].Stem != c || res.Truncated {
 		t.Fatalf("valid thread displaced: %+v", res)
 	}
 }
@@ -665,7 +665,7 @@ func TestPermittedPrimaryBeforeLimit(t *testing.T) {
 func TestGroupSharesSiblingStemsAndPaths(t *testing.T) {
 	paths := []string{"a", "b"}
 	records := commitRecords(rawCommit{hash: "shared", paths: paths, body: "## AI Context\n- 260101-feat-a 260102-feat-b 260103-feat-c\n" + strings.Repeat("- more\n", 100)})
-	res := assemble(records, Options{Limit: 1}, "", "")
+	res := testAssemble(records, Options{Limit: 1}, "", "")
 	page := pageRecords(res)
 	if len(page) != 101 || len(page[0].OtherStems) != 2 {
 		t.Fatalf("unexpected group size %d", len(page))

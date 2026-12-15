@@ -347,4 +347,5 @@
   window.wsDashboardBooting = false;
   swapStep("initialLayoutFlush", function () { wsLayoutFlush(true); });
   connect();
+  window.WsFrontendLog?.bootComplete?.();
 })();

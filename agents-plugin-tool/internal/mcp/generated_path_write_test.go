@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -172,8 +173,8 @@ func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := make([]string, 0, maxGeneratedPathGrants+1)
-	for i := 0; i <= maxGeneratedPathGrants; i++ {
+	paths := make([]string, 0, wsmeta.MaxGeneratedPathGrantsPerSession+1)
+	for i := 0; i <= wsmeta.MaxGeneratedPathGrantsPerSession; i++ {
 		resp := callToolOnce(t, s, i+1, "path.generate", map[string]any{
 			"session_key": key, "kind": "review", "stems": []any{"bounded"},
 		})
@@ -182,24 +183,23 @@ func TestPathWriteGrantsAreBoundedAndConsumed(t *testing.T) {
 		}
 		paths = append(paths, strings.TrimSpace(toolText(t, resp)))
 	}
-	processGeneratedWrites.mu.RLock()
-	count := processGeneratedWrites.grantCountLocked()
-	processGeneratedWrites.mu.RUnlock()
-	if count > maxGeneratedPathGrants {
-		t.Fatalf("open generated-path grants = %d, want <= %d", count, maxGeneratedPathGrants)
-	}
 	if resp := callToolOnce(t, s, 100, "path.write", map[string]any{
 		"session_key": key, "path": paths[0], "content": "evicted",
 	}); !toolIsError(t, resp) {
 		t.Fatalf("oldest grant remained writable after capacity eviction: %s", resp)
 	}
-	last := paths[len(paths)-1]
 	if resp := callToolOnce(t, s, 101, "path.write", map[string]any{
+		"session_key": key, "path": paths[1], "content": "first retained",
+	}); toolIsError(t, resp) {
+		t.Fatalf("first retained grant write (%s): %s", paths[1], resp)
+	}
+	last := paths[len(paths)-1]
+	if resp := callToolOnce(t, s, 102, "path.write", map[string]any{
 		"session_key": key, "path": last, "content": "complete",
 	}); toolIsError(t, resp) {
 		t.Fatalf("newest grant write: %s", resp)
 	}
-	if resp := callToolOnce(t, s, 102, "path.write", map[string]any{
+	if resp := callToolOnce(t, s, 103, "path.write", map[string]any{
 		"session_key": key, "path": last, "content": "second",
 	}); !toolIsError(t, resp) || !strings.Contains(resp, "one-shot path was already consumed; call path.generate") {
 		t.Fatalf("completed grant was not consumed: %s", resp)
@@ -220,8 +220,8 @@ func TestPathGenerateOversizedBatchReturnsAllPathsAndBoundsGrants(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	stems := make([]any, 0, maxGeneratedPathGrants+1)
-	for i := 0; i <= maxGeneratedPathGrants; i++ {
+	stems := make([]any, 0, wsmeta.MaxGeneratedPathGrantsPerSession+1)
+	for i := 0; i <= wsmeta.MaxGeneratedPathGrantsPerSession; i++ {
 		stems = append(stems, fmt.Sprintf("batch-%02d", i))
 	}
 	resp := callToolOnce(t, s, 1, "path.generate", map[string]any{
@@ -243,18 +243,17 @@ func TestPathGenerateOversizedBatchReturnsAllPathsAndBoundsGrants(t *testing.T) 
 			t.Fatalf("generated path %q not allocated: %v", path, err)
 		}
 	}
-	processGeneratedWrites.mu.RLock()
-	count := processGeneratedWrites.grantCountLocked()
-	processGeneratedWrites.mu.RUnlock()
-	if count > maxGeneratedPathGrants {
-		t.Fatalf("open generated-path grants = %d, want <= %d", count, maxGeneratedPathGrants)
-	}
 	if resp := callToolOnce(t, s, 2, "path.write", map[string]any{
 		"session_key": key, "path": paths[0], "content": "over budget",
 	}); !toolIsError(t, resp) {
 		t.Fatalf("batch entry beyond the grant budget was writable: %s", resp)
 	}
 	if resp := callToolOnce(t, s, 3, "path.write", map[string]any{
+		"session_key": key, "path": paths[1], "content": "first within budget",
+	}); toolIsError(t, resp) {
+		t.Fatalf("first retained batch entry write (%s): %s", paths[1], resp)
+	}
+	if resp := callToolOnce(t, s, 4, "path.write", map[string]any{
 		"session_key": key, "path": paths[len(paths)-1], "content": "within budget",
 	}); toolIsError(t, resp) {
 		t.Fatalf("newest batch entry write: %s", resp)
@@ -366,8 +365,8 @@ func TestPathGenerateRefusedGrantDoesNotEvictExistingGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stems := make([]any, 0, maxGeneratedPathGrants)
-	for i := 0; i < maxGeneratedPathGrants; i++ {
+	stems := make([]any, 0, wsmeta.MaxGeneratedPathGrantsPerSession)
+	for i := 0; i < wsmeta.MaxGeneratedPathGrantsPerSession; i++ {
 		stems = append(stems, fmt.Sprintf("full-%02d", i))
 	}
 	resp := callToolOnce(t, s, 1, "path.generate", map[string]any{
@@ -385,16 +384,15 @@ func TestPathGenerateRefusedGrantDoesNotEvictExistingGrants(t *testing.T) {
 	if err := processGeneratedWrites.grant(key, []wsstate.GeneratedPath{{Kind: "review", Path: notRegular}}); err == nil {
 		t.Fatal("grant of a non-regular artifact was accepted")
 	}
-	processGeneratedWrites.mu.RLock()
-	count := processGeneratedWrites.grantCountLocked()
-	processGeneratedWrites.mu.RUnlock()
-	if count != maxGeneratedPathGrants {
-		t.Fatalf("grants after a refused grant = %d, want %d (none evicted)", count, maxGeneratedPathGrants)
-	}
-	if resp := callToolOnce(t, s, 2, "path.write", map[string]any{
-		"session_key": key, "path": paths[0], "content": "still granted",
-	}); toolIsError(t, resp) {
-		t.Fatalf("a refused grant evicted the oldest existing grant: %s", resp)
+	for i, path := range paths {
+		if resp := callToolOnce(t, s, i+2, "path.write", map[string]any{
+			"session_key": key, "path": path, "content": "still granted",
+		}); toolIsError(t, resp) {
+			if i == 0 {
+				t.Fatalf("a refused grant evicted the oldest existing grant: %s", resp)
+			}
+			t.Fatalf("a refused grant evicted existing grant %d (%s): %s", i, path, resp)
+		}
 	}
 }
 

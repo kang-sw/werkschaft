@@ -118,7 +118,7 @@ func TestOversizedGroupFloorContinuation(t *testing.T) {
 		{"limitCut", 3, 1, "2026-01-02|latest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := assemble(records[:tc.count], Options{Limit: tc.limit}, "", "")
+			res := testAssemble(records[:tc.count], Options{Limit: tc.limit}, "", "")
 			res.ScannedCommits = 17
 			data := FormatJSONBounded(res, CompactByteCeiling-1)
 			var got jsonResult
@@ -127,7 +127,7 @@ func TestOversizedGroupFloorContinuation(t *testing.T) {
 				t.Fatalf("wrong floor: %s", data)
 			}
 			if got.NextBefore != "" {
-				next := assemble(records, Options{Before: got.NextBefore}, "", "")
+				next := testAssemble(records, Options{Before: got.NextBefore}, "", "")
 				if totalRecords(next) != 1 || !allRecordTexts(next)["older"] {
 					t.Fatalf("cursor reached %+v", next)
 				}
@@ -139,7 +139,7 @@ func TestOversizedGroupFloorContinuation(t *testing.T) {
 func TestFullTextGroupFloor(t *testing.T) {
 	records := commitRecords(rawCommit{hash: fixtureHash(0), date: "2026-02-02", body: "## AI Context\n" + strings.Repeat("- bullet\n", 1500)})
 	records = append(records, Record{Kind: "commit", Hash: "older", Date: "2026-02-01"})
-	res := assemble(records, Options{Detail: DetailFull}, "", "")
+	res := testAssemble(records, Options{Detail: DetailFull}, "", "")
 	res.ScannedCommits = 42
 	text := FormatTextBounded(res, 32768)
 	cursor := "2026-02-02|" + fixtureHash(0)
@@ -154,9 +154,9 @@ func TestFullTextGroupFloor(t *testing.T) {
 
 func TestTrimRebuildsThreadMetadata(t *testing.T) {
 	const stem = "260101-feat-a"
-	records := buildRecords([]rawCommit{{hash: "new", date: "2026-01-02", paths: []string{"new.go"}, body: "## AI Context\n- kept " + stem + "\n"}},
+	records := testBuildRecords([]rawCommit{{hash: "new", date: "2026-01-02", paths: []string{"new.go"}, body: "## AI Context\n- kept " + stem + "\n"}},
 		[]rawTicket{{stem: stem, title: strings.Repeat("x", 5<<10), status: "ready", paths: []string{"old.go"}, body: "## Decisions\n- old\n"}})
-	res := assemble(records, Options{}, "", "")
+	res := testAssemble(records, Options{}, "", "")
 	data := FormatJSONBounded(res, CompactByteCeiling-1)
 	var got jsonResult
 	if json.Unmarshal([]byte(data), &got) != nil || len(got.Threads) != 1 || got.NextBefore != "2026-01-02|new" {
@@ -166,18 +166,18 @@ func TestTrimRebuildsThreadMetadata(t *testing.T) {
 	if th.Status != nil || th.Title != nil || len(th.Paths) != 1 || th.Paths[0] != "new.go" || len(th.Records) != 1 || th.Records[0].Text != "kept "+stem {
 		t.Fatalf("discarded metadata: %s", data)
 	}
-	next := pageRecords(assemble(records, Options{Before: got.NextBefore}, "", ""))
+	next := pageRecords(testAssemble(records, Options{Before: got.NextBefore}, "", ""))
 	if len(next) != 1 || next[0].Pointer() != stem+"#Decisions" {
 		t.Fatalf("wrong continuation: %+v", next)
 	}
 }
 
 func TestDetailArrayPresence(t *testing.T) {
-	records := buildRecords([]rawCommit{{hash: "abc", paths: []string{"a.go"}, body: "## AI Context\n- stemless\n"}},
+	records := testBuildRecords([]rawCommit{{hash: "abc", paths: []string{"a.go"}, body: "## AI Context\n- stemless\n"}},
 		[]rawTicket{{stem: "260101-feat-other", body: "## Decisions\n- pathless\n"}})
 	for _, detail := range []string{DetailCompact, DetailFull} {
 		t.Run(detail, func(t *testing.T) {
-			res := assemble(records, Options{Detail: detail}, "", "")
+			res := testAssemble(records, Options{Detail: detail}, "", "")
 			data := FormatJSONBounded(res, CompactByteCeiling-1)
 			var got struct {
 				Threads []struct{ Records []map[string]json.RawMessage }
@@ -202,7 +202,7 @@ func TestDetailArrayPresence(t *testing.T) {
 func TestFittingFullDetail(t *testing.T) {
 	paths := []string{"a", "b", "c", "d", "e", "f"}
 	quote := strings.Repeat("x", 6000)
-	res := assemble([]Record{{Kind: "commit", Hash: "abc", Text: quote, Paths: paths}}, Options{Detail: DetailFull}, "", "")
+	res := testAssemble([]Record{{Kind: "commit", Hash: "abc", Text: quote, Paths: paths}}, Options{Detail: DetailFull}, "", "")
 	data := FormatJSONBounded(res, 32767)
 	var got jsonResult
 	if data != FormatJSON(res) || json.Unmarshal([]byte(data), &got) != nil || got.Truncated || got.Threads[0].Records[0].Text != quote ||
@@ -218,7 +218,7 @@ func TestJSONMeasureMatchesWire(t *testing.T) {
 	records := walkFixture(12, 2, "界\"\\\n<&")
 	for _, detail := range []string{DetailCompact, DetailFull} {
 		t.Run(detail, func(t *testing.T) {
-			res := assemble(records, Options{Detail: detail, Limit: 32}, "", "")
+			res := testAssemble(records, Options{Detail: detail, Limit: 32}, "", "")
 			res.Site = &SiteSummary{Changes: 4}
 			b := newUnitBounder(res)
 			measure := jsonMeasure(32767)
@@ -244,7 +244,7 @@ func TestFullJSONSharedPathGroup(t *testing.T) {
 	records := commitRecords(rawCommit{hash: "first", date: "2026-01-02", paths: paths,
 		body: "## AI Context\n" + strings.Repeat("- shared\n", 64)})
 	records = append(records, Record{Kind: "commit", Hash: "next", Date: "2026-01-01"})
-	res := assemble(records, Options{Detail: DetailFull, Limit: 100}, "", "")
+	res := testAssemble(records, Options{Detail: DetailFull, Limit: 100}, "", "")
 	data := FormatJSONBounded(res, 32767)
 	var got jsonResult
 	if len(data) > 32767 || json.Unmarshal([]byte(data), &got) != nil || !got.Truncated ||
@@ -270,7 +270,7 @@ func TestCompactClipVisibleQuotes(t *testing.T) {
 	for _, text := range []string{quote, quote, quote, hidden} {
 		records = append(records, Record{Kind: "commit", Hash: "group", Text: text, Subject: strings.Repeat("s", 100), Paths: []string{"src/a"}})
 	}
-	res := assemble(records, Options{}, "", "")
+	res := testAssemble(records, Options{}, "", "")
 	clipped, ok := newUnitBounder(res).clipFirst(budget, true)
 	if !ok || clipped.Threads[0].Records[3].Text != hidden {
 		t.Fatal("clipping touched the hidden quote")

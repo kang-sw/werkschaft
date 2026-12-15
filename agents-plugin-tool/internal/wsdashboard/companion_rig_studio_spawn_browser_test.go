@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const studioMarkSpawnScript = `let base = null, seq = 0;
@@ -33,9 +34,10 @@ export function update(dt, events, ctx) {
 `
 
 func TestCompanionRigStudioSpawnBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the headless Studio fixture")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	wsdevassets.Revert()
 	if name, _ := companionRigStudioAuthorAsset(); name == "" {
 		t.Skip("build the frontend before running the Studio fixture")

@@ -737,6 +737,27 @@ func TestCIPrepWiring(t *testing.T) {
 	}
 }
 
+func TestCIPlaywrightSkipWiring(t *testing.T) {
+	jobs := ciWorkflowJobs(t, ciReadWorkflow(t, "ws-mcp-ci.yml"))
+	for _, id := range []string{"test", "lite", "long-ubuntu", "long-windows"} {
+		job, ok := jobs[id]
+		if !ok {
+			t.Fatalf("ws-mcp-ci.yml missing job %q", id)
+		}
+		if !strings.Contains(job, `WS_ALLOW_PLAYWRIGHT_SKIP: "1"`) {
+			t.Errorf("%s job missing WS_ALLOW_PLAYWRIGHT_SKIP: \"1\"", id)
+		}
+	}
+
+	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-test-shard.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), `WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"`) {
+		t.Error(`ci-test-shard.sh missing WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"`)
+	}
+}
+
 func TestCIVerdict(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {

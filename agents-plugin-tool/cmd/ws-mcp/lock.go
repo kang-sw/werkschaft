@@ -38,6 +38,7 @@ type lockControllerOptions struct {
 	Remote                                   lockRemoteOptions
 	Lane, ETA, Domain, LockRoot, ProfileFile string
 	Priority                                 string
+	Owner                                    string
 	DisableLaneFallback                      bool
 	Exclusive, JobBreakaway                  bool
 	Executable, Cwd                          string
@@ -107,6 +108,7 @@ func runLockCommand(ctx context.Context, argv []string, rt lockRuntime) (code in
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
 	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
 	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")
+	fs.StringVar(&opts.Owner, "owner", "", "queue owner identity")
 	fs.BoolVar(&opts.Exclusive, "exclusive", false, "claim all slots in the lane exclusively")
 	fs.StringVar(&opts.Priority, "priority", wslock.PriorityNormal, "queue priority: normal, or user to run ahead of normal waiters (human terminal: ws-mcp lock --priority user -- PROGRAM [ARGS...])")
 	fs.BoolVar(&opts.JobBreakaway, "job-breakaway", false, "Windows only: allow descendants to use CREATE_BREAKAWAY_FROM_JOB (a lane profile with \"job_breakaway\": true enables it even when this is false)")
@@ -169,7 +171,7 @@ func runLockCommand(ctx context.Context, argv []string, rt lockRuntime) (code in
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "sync", "sync-exclude", "fetch", "fetch-dest", "sync-mode", "job-breakaway", "exclusive", "priority", "hold", "timeout", "lock-root", "profile-file", "eta":
+			case "sync", "sync-exclude", "fetch", "fetch-dest", "sync-mode", "job-breakaway", "exclusive", "priority", "owner", "hold", "timeout", "lock-root", "profile-file", "eta":
 				bad = f.Name
 			}
 		})
@@ -310,7 +312,10 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	if opts.Remote.Profile != "" {
 		return runLockRemoteController(parent, opts, stops)
 	}
-	return runLockControllerCore(parent, opts, stops, lockControllerHooks{RetainResult: true})
+	return runLockControllerCore(parent, opts, stops, lockControllerHooks{
+		OnPayloadPID: rt.OnPayloadPID,
+		RetainResult: true,
+	})
 }
 
 // Called during resolved remote preparation before SSH or any acquisition.
@@ -326,6 +331,7 @@ func checkLockHoldNesting(opts lockControllerOptions, p wslockremote.Profile) er
 // Hooks bracket the gated critical section. They may wait for protocol work,
 // but must honor ctx; cleanup always remains in the core, even on hook failure.
 type lockControllerHooks struct {
+	OnPayloadPID func(int)
 	// Hold retains the gated supervisor domain without ever spawning a payload.
 	Hold func(context.Context) (int, string)
 
@@ -584,6 +590,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		Elastic:   effective.Elastic,
 		Exclusive: opts.Exclusive,
 		Priority:  opts.Priority,
+		Owner:     opts.Owner,
 	})
 	stopWaiting()
 	if err != nil {
@@ -654,6 +661,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			hooks.StartPayload(&startPayload)
 		}
 		err = d.Admit(startPayload)
+		if err == nil && hooks.Hold == nil && hooks.OnPayloadPID != nil {
+			if pid := d.PayloadPID(); pid > 0 {
+				hooks.OnPayloadPID(pid)
+			}
+		}
 		if hooks.Admitted != nil {
 			hooks.Admitted()
 		}

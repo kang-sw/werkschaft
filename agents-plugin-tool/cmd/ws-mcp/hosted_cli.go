@@ -111,6 +111,9 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 			}
 		}
 		if d := c.host.live.Load(); d != nil {
+			if store := d.Meta(); store != nil {
+				opts.GeneratedPathTokens = store
+			}
 			opts.Live = d
 		}
 	} else {

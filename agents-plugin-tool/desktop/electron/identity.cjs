@@ -55,6 +55,7 @@ function paths(userData) {
     // directories the Tauri shell owned.
     sessionData: join(userData, 'electron'),
     logs: join(userData, 'logs'),
+    crashDumps: join(userData, 'Crashpad'),
     runtimeUpdates,
     quarantine: join(runtimeUpdates, 'quarantine.json'),
     daemonStages: join(userData, 'daemon-stages'),

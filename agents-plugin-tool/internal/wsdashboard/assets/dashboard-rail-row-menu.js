@@ -188,6 +188,17 @@
         if (z && z.refusal) toast(wsT(WsRail.layoutRefusal(z.refusal)));
         else if (z) railMove(r, z);
       });
+      // Move/Clone to another workspace or worktree: a hosted lead the drag
+      // could take there too (WsRailMigrate.eligible); the dialog picks it.
+      var mig = window.WsRailMigrate, dm = WsRail.rowMeta(row);
+      if (mig && dm && mig.eligible({ rid: dm.rid, local: root.hasAttribute("data-sysopen"), hosted: dm.hosted, child: dm.child, retired: dm.retired, section: dm.section, ws: dm.ws, wt: dm.wt })) {
+        [["move", "js.rail.mig.menu.move"], ["clone", "js.rail.mig.menu.clone"]].forEach(function (m) {
+          item(list, "", wsT(m[1]), function (r) {
+            railPopClose(true);
+            mig.open({ rid: r.getAttribute("data-rid") || id, label: railName(r), mode: m[0], onOpenSession: function (u) { go(u); }, toast: toast });
+          }).classList.add("rmmig");
+        });
+      }
       if (rev) {
         var rb = item(list, "", rev.textContent, function (r) {
           var b = r.querySelector(".rrev");

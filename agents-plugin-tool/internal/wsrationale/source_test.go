@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // gitOutput runs git in root with extra environment and returns stdout.
@@ -181,10 +182,10 @@ func TestSinceFilterUnixInclusiveSelection(t *testing.T) {
 // does when the query is canceled mid-read.
 type cancelingSource struct{ cancel context.CancelFunc }
 
-func (s cancelingSource) Commits(ctx context.Context, _ string, _ CommitQuery) ([]Commit, bool, error) {
+func (s cancelingSource) Commits(ctx context.Context, _ string, _ CommitQuery) (CommitSet, bool, error) {
 	s.cancel()
 	<-ctx.Done()
-	return nil, false, ctx.Err()
+	return CommitSet{}, false, ctx.Err()
 }
 
 func TestQueryScanSkipsGitFallbackAfterSourceCanceled(t *testing.T) {
@@ -199,5 +200,117 @@ func TestQueryScanSkipsGitFallbackAfterSourceCanceled(t *testing.T) {
 	defer runner.mu.Unlock()
 	if runner.streamCalled || runner.runGitCalled {
 		t.Fatalf("git fallback started on a done context (stream=%v run=%v)", runner.streamCalled, runner.runGitCalled)
+	}
+}
+
+type fakeCommitSource struct {
+	set     CommitSet
+	queries []CommitQuery
+}
+
+func (s *fakeCommitSource) Commits(_ context.Context, _ string, q CommitQuery) (CommitSet, bool, error) {
+	s.queries = append(s.queries, q)
+	return s.set, true, nil
+}
+
+// TestQueryScanReportsCommitSourceTruncatedAt checks that Query propagates
+// CommitSet.TruncatedAt into Result.Truncated and Result.Omitted, including
+// since-filtered scans whose post-filter commit slice is empty.
+func TestQueryScanReportsCommitSourceTruncatedAt(t *testing.T) {
+	sampleCommits := []Commit{
+		{
+			Hash:          "1111111111111111111111111111111111111111",
+			Date:          "2026-01-02",
+			CommitterUnix: 1767312000,
+			CommitterTZ:   "+0000",
+			Subject:       "feat: first",
+			Body:          "## AI Context\n- first rationale\n",
+		},
+		{
+			Hash:          "2222222222222222222222222222222222222222",
+			Date:          "2026-01-01",
+			CommitterUnix: 1767225600,
+			CommitterTZ:   "+0000",
+			Subject:       "feat: second",
+			Body:          "## AI Context\n- second rationale\n",
+		},
+	}
+
+	cases := []struct {
+		name          string
+		opts          Options
+		set           CommitSet
+		wantTruncated bool
+		wantOmitted   []string
+		wantScanned   int
+		wantSince     string
+		wantSinceUnix bool
+	}{
+		{
+			name:          "unfiltered_capped",
+			opts:          Options{},
+			set:           CommitSet{Commits: sampleCommits, TruncatedAt: 123},
+			wantTruncated: true,
+			wantOmitted:   []string{"truncated at 123"},
+			wantScanned:   2,
+		},
+		{
+			name:          "since_empty_match_capped",
+			opts:          Options{Since: "2026-06-01"},
+			set:           CommitSet{Commits: nil, TruncatedAt: 50},
+			wantTruncated: true,
+			wantOmitted:   []string{"truncated at 50"},
+			wantScanned:   0,
+			wantSince:     "2026-06-01",
+			wantSinceUnix: true,
+		},
+		{
+			name:          "uncapped",
+			opts:          Options{},
+			set:           CommitSet{Commits: sampleCommits, TruncatedAt: 0},
+			wantTruncated: false,
+			wantOmitted:   nil,
+			wantScanned:   2,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+
+			src := &fakeCommitSource{set: tc.set}
+			runner := &blockingMockRunner{}
+			opts := tc.opts
+			opts.CommitSource = src
+
+			res, err := Query(ctx, runner, t.TempDir(), opts)
+			if err != nil {
+				t.Fatalf("Query: %v", err)
+			}
+			if res.Truncated != tc.wantTruncated {
+				t.Fatalf("Truncated = %v, want %v", res.Truncated, tc.wantTruncated)
+			}
+			if !reflect.DeepEqual(res.Omitted, tc.wantOmitted) {
+				t.Fatalf("Omitted = %v, want %v", res.Omitted, tc.wantOmitted)
+			}
+			if res.ScannedCommits != tc.wantScanned {
+				t.Fatalf("ScannedCommits = %d, want %d", res.ScannedCommits, tc.wantScanned)
+			}
+			if len(src.queries) != 1 {
+				t.Fatalf("CommitSource called %d times, want 1", len(src.queries))
+			}
+			if src.queries[0].Since != tc.wantSince {
+				t.Fatalf("CommitQuery.Since = %q, want %q", src.queries[0].Since, tc.wantSince)
+			}
+			if gotSinceUnix := src.queries[0].SinceUnix > 0; gotSinceUnix != tc.wantSinceUnix {
+				t.Fatalf("CommitQuery.SinceUnix = %d (non-zero=%v), want non-zero=%v", src.queries[0].SinceUnix, gotSinceUnix, tc.wantSinceUnix)
+			}
+			runner.mu.Lock()
+			defer runner.mu.Unlock()
+			if runner.streamCalled || runner.runGitCalled {
+				t.Fatalf("unexpected git fallback (stream=%v run=%v)", runner.streamCalled, runner.runGitCalled)
+			}
+		})
 	}
 }

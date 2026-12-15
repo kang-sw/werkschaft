@@ -104,6 +104,8 @@ type LeadOptions struct {
 	importStagingDir       string
 	// prepareImport returns after all create preflight checks, before key minting.
 	prepareImport *ResolvedProfile
+	// migrationSeed is set only by createMigratedLead for cross-workspace Clone/Move.
+	migrationSeed *migrationSeed
 }
 
 // leadPluginIsolation supplies the additive field's legacy default.
@@ -286,27 +288,6 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, badRequest("%s", why)
 		}
 	}
-	if spawn != nil {
-		releaseAdmission := r.holdParentAdmission(spawn.Parent)
-		defer releaseAdmission()
-		level, source, err := resolveWorkerPermission(rp.Definition, spawn.PermissionLevel, spawn.PermissionLevel != "", nil)
-		if err != nil {
-			return State{}, err
-		}
-		level = r.legacyDetachedWorkerLevel(spawn.Parent, level, source)
-		if spawn.PermissionLevel != "" && !spawn.delegatedAuthority {
-			current := legacyWorkerPermission(rp.Definition)
-			if current.rank() == 0 {
-				return State{}, badRequest("the worker's current permission level is unresolved")
-			}
-			if err := authorizePermission(current, level, spawn.permissionUser, spawn.PermissionFullAck); err != nil {
-				return State{}, err
-			}
-		}
-		if err := r.admitWorkerLevel(spawn.Parent, level, spawn.delegatedAuthority || source == "legacy-derived"); err != nil {
-			return State{}, err
-		}
-	}
 	if lead != nil && lead.ApprovalStrategy == ApprovalStrategyNativeAuto {
 		if lead.PermissionLevel != PermissionWorkdirWrite {
 			return State{}, badRequest("approval_strategy native_auto requires permission_level workdir-write")
@@ -339,6 +320,16 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		*lead.prepareImport = rp
 		return State{}, nil
 	}
+	// An explicit default and an inherited default have the same stored
+	// identity. Check the user's choice before normalization and key creation.
+	if spawn != nil && spawn.inlinePlaybook != nil {
+		spawn.WebResearchOnly = spawn.WebResearchOnly || spawn.inlinePlaybook.WebResearchOnly
+	}
+	slot, releaseAdmission, err := r.holdCreateAdmission(rp.Definition, lead, spawn)
+	if err != nil {
+		return State{}, err
+	}
+	defer releaseAdmission()
 	releaseDurableCreation := func() {}
 	if r.durableProcess(rp.Definition.Backend) {
 		release, err := r.admitDurableTransition()
@@ -393,7 +384,6 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if spawn != nil && spawn.inlinePlaybook != nil {
 		spawn.SystemPrompt = spawn.inlinePlaybook.Bind(key)
-		spawn.WebResearchOnly = spawn.WebResearchOnly || spawn.inlinePlaybook.WebResearchOnly
 		if spawn.WebResearchOnly && !webResearchPrompt(spawn.SystemPrompt) {
 			spawn.SystemPrompt = PlaybookWebResearchOnlyMarker + "\n" + spawn.SystemPrompt
 		}
@@ -463,32 +453,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.PermissionMode = mode
 		}
 		rec.selectPermissionMode(rec.PermissionMode)
-		if lead.AccountSlotID != "" {
-			rec.AccountSlotID = storedAccountSlotID(lead.AccountSlotID)
-			if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-				_, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
-				rec.stampAccountSlot(activeRev)
-			}
-		} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-			activeID, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
-			rec.AccountSlotID = storedAccountSlotID(activeID)
-			rec.stampAccountSlot(activeRev)
-		}
-	} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-		var slotID string
-		var activeRev uint64
-		if spawn != nil && spawn.WebResearchOnly {
-			ownerID := ""
-			if spawn.Parent != nil {
-				ownerID = spawn.Parent.ReplyID
-			}
-			slotID, activeRev = r.webResearchAccountSlot(ownerID, rec.Backend)
-		} else {
-			slotID, activeRev = r.opts.AccountSlots.ActiveSlotState(rec.Backend)
-		}
-		rec.AccountSlotID = storedAccountSlotID(slotID)
-		rec.stampAccountSlot(activeRev)
 	}
+	rec.AccountSlotID = storedAccountSlotID(slot.id)
+	rec.stampAccountSlot(slot.activeRev)
 	if spawn != nil {
 		spawn.apply(&rec)
 		if rec.RootLeadHarness == "" && rec.Parent != nil {
@@ -498,12 +465,40 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if !wsdashboard.ValidReplyID(rec.ReplyID) {
 		return State{}, fmt.Errorf("minted key gives an invalid reply-id %q", rec.ReplyID)
 	}
+	var stage *CloneStage
+	if lead != nil && lead.migrationSeed != nil {
+		stage = lead.migrationSeed.stage
+	}
+	if stage != nil {
+		if err := stage.begin(r, rec); err != nil {
+			return State{}, err
+		}
+		rec.cloneStaged = true
+		defer func() {
+			if createErr != nil {
+				createErr = errors.Join(createErr, stage.discard())
+			}
+		}()
+	}
+	// Fence the fresh address before creating any visible destination state.
+	// On success ExecuteSessionMigration owns release through settlement.
+	if lead != nil && lead.migrationSeed != nil && lead.migrationSeed.holdDuringMigration {
+		r.fenceMigrationDestination(rec.ReplyID)
+		defer func() {
+			if createErr != nil {
+				r.finishMigrationRouting("", rec.ReplyID, false)
+			}
+		}()
+	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return State{}, err
+	if stage == nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return State{}, err
+		}
 	}
 	imported := lead != nil && lead.importStagingDir != ""
-	if imported {
+	migrated := lead != nil && lead.migrationSeed != nil
+	if imported || migrated && stage == nil {
 		defer func() {
 			if createErr != nil {
 				createErr = errors.Join(createErr, r.rollbackImportedLead(rec.ReplyID, dir))
@@ -516,7 +511,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if lead.ApprovalStrategy == ApprovalStrategyNativeAuto {
 			strategyMode, mode = strategySetNativeAuto, "auto"
 		}
-		if err := r.writePermissionSelectionStrategy(rec.ReplyID, dir, lead.PermissionLevel, strategyMode); err != nil {
+		if stage != nil {
+			stage.permission, stage.strategy = lead.PermissionLevel, strategyMode
+		} else if err := r.writePermissionSelectionStrategy(rec.ReplyID, dir, lead.PermissionLevel, strategyMode); err != nil {
 			return State{}, err
 		}
 		if mode != "" {
@@ -540,46 +537,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	assignedLabel := ""
 	// Serialize label selection through publication, so concurrent creates see each other.
-	if lead != nil && lead.HireRequestID == "" && lead.HireLabel == "" && lead.CompanionRole == "" {
+	if stage != nil {
+		stage.label = lead.Label
+	} else if lead != nil && lead.HireRequestID == "" && lead.HireLabel == "" && lead.CompanionRole == "" {
 		r.leadLabelMu.Lock()
 		defer r.leadLabelMu.Unlock()
-		active, used := map[string]struct{}{}, map[string]struct{}{}
-		r.mu.Lock()
-		convs := make([]*conv, 0, len(r.convs))
-		for _, c := range r.convs {
-			convs = append(convs, c)
-		}
-		r.mu.Unlock()
-		for _, c := range convs {
-			prev := c.record()
-			if prev.ClosedAt == "" {
-				active[prev.ReplyID] = struct{}{}
-				used[prev.Label] = struct{}{}
-				used[r.createdLeadLabels[prev.ReplyID]] = struct{}{}
-			}
-		}
-		for id := range r.createdLeadLabels {
-			if _, ok := active[id]; !ok {
-				delete(r.createdLeadLabels, id)
-			}
-		}
-		label := lead.Label
-		if r.initializeLeadLabel != nil {
-			label, err = r.initializeLeadLabel(rec.ReplyID, label, active)
-		} else {
-			if label == "" {
-				label = wsdashboard.DefaultSessionName(used)
-			}
-			if r.meta != nil {
-				err = r.meta.SetLabel(context.Background(), rec.ReplyID, label)
-			} else {
-				err = wsdashboard.WriteSessionLabel(dir, label)
-			}
-		}
+		assignedLabel, err = r.assignLeadLabelLocked(rec, dir, lead.Label)
 		if err != nil {
 			return State{}, err
 		}
-		assignedLabel = label
 	}
 	if lead != nil && lead.HireRequestID != "" {
 		if err := r.markHired(rec.ReplyID, lead.HireRequestID, lead.HireLabel); err != nil {
@@ -591,8 +557,23 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, err
 		}
 	}
+	if migrated {
+		seed := lead.migrationSeed
+		checkpoint := seed.checkpoint
+		if seed.notice.SourceReplyID != "" && rec.ReplyID != "" && seed.notice.SourceReplyID != rec.ReplyID {
+			checkpoint, _ = rewriteMigrationAttachmentURLs(checkpoint, seed.notice.SourceReplyID, rec.ReplyID)
+		}
+		rec.PendingCompaction = &PendingCompaction{
+			Note:          strings.TrimSpace(checkpoint),
+			RestoreBundle: true,
+			Origin:        migrationCompactionOrigin,
+		}
+		notice := seed.notice
+		notice.TargetRoot = rec.Root
+		rec.MigrationNotice = &notice
+	}
 	if err := r.persistAgentRecord(dir, rec); err != nil {
-		if assignedLabel != "" && !imported {
+		if assignedLabel != "" && !imported && !migrated {
 			var cleanup error
 			if r.rollbackLeadLabel != nil {
 				cleanup = r.rollbackLeadLabel(rec.ReplyID)
@@ -624,7 +605,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if claimWidth == nil {
 		claimWidth = claimParent
 	}
-	c := r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
+	var c *conv
+	if migrated && lead.migrationSeed.holdDuringMigration {
+		c = r.startConvWithMigrationHold(rec, seed, spawnPending, claimWidth)
+		if stage != nil {
+			stage.owner = c
+		}
+	} else {
+		c = r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
+	}
 	if assignedLabel != "" {
 		if r.createdLeadLabels == nil {
 			r.createdLeadLabels = map[string]string{}
@@ -858,4 +847,45 @@ func (c *conv) sessionConfigProvider() func() (wsconfig.Options, wsconfig.Sessio
 func (r *Runner) SetLeadLabelInitializer(fn func(string, string, map[string]struct{}) (string, error), rollback func(string) error) {
 	r.rollbackLeadLabel = rollback
 	r.initializeLeadLabel = fn
+}
+
+// Caller holds leadLabelMu through publication of the assigned label.
+func (r *Runner) assignLeadLabelLocked(rec Record, dir, label string) (string, error) {
+	active, used := map[string]struct{}{}, map[string]struct{}{}
+	r.mu.Lock()
+	convs := make([]*conv, 0, len(r.convs))
+	for _, c := range r.convs {
+		convs = append(convs, c)
+	}
+	r.mu.Unlock()
+	for _, c := range convs {
+		prev := c.record()
+		if prev.ClosedAt == "" && prev.ReplyID != rec.ReplyID {
+			active[prev.ReplyID] = struct{}{}
+			used[prev.Label] = struct{}{}
+			used[r.createdLeadLabels[prev.ReplyID]] = struct{}{}
+		}
+	}
+	for id := range r.createdLeadLabels {
+		if _, ok := active[id]; !ok {
+			delete(r.createdLeadLabels, id)
+		}
+	}
+	var err error
+	if r.initializeLeadLabel != nil {
+		label, err = r.initializeLeadLabel(rec.ReplyID, label, active)
+	} else {
+		if label == "" {
+			label = wsdashboard.DefaultSessionName(used)
+		}
+		if r.meta != nil {
+			err = r.meta.SetLabel(context.Background(), rec.ReplyID, label)
+		} else {
+			err = wsdashboard.WriteSessionLabel(dir, label)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return label, nil
 }

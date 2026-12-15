@@ -159,3 +159,59 @@ test('the status overlay sits beside the aria-hidden background and receives ide
   f.manager.dispose();
   assert.equal(log.disposed, 1); assert.equal(overlayHost.parentNode.children.includes(overlayHost), false);
 });
+
+test('reload-no-source releases leases despite stale stats, preserves explicitNull across repeated nulls, and re-adds cleanly', async () => {
+  const f = fixture(), log = overlayStub(f.win);
+  f.resolve(f.entry('one')); await f.mount();
+  assert.equal(f.held, 1);
+  // Simulate stale getStats().pack still non-null when reload-no-source arrives.
+  f.engine({type: 'reload-no-source'});
+  assert.equal(f.held, 0, 'reload-no-source must release the lease even if stats still report a pack');
+  assert.equal(f.leases.length, 1);
+  assert.deepEqual(log.events.at(-1), {type: 'reload-no-source'});
+
+  f.resolve(null); f.event('catalog'); f.event('catalog'); await flush();
+  assert.equal(f.held, 0);
+  assert.equal(f.loads.length, 1);
+  // A late committed event while explicitNull is active cannot reacquire from stale stats.
+  f.engine({type: 'committed', id: 'meadow', layer: 'dev', rev: 'one'});
+  assert.equal(f.held, 0);
+  assert.equal(f.leases.length, 1);
+
+  f.resolve(f.entry('one')); f.event('catalog'); await flush();
+  assert.equal(f.loads.length, 2);
+  assert.equal(f.sources.at(-1).rev, 'one');
+  assert.equal(f.held, 1);
+  assert.equal(f.leases.length, 2);
+  f.manager.dispose();
+  assert.equal(f.held, 0);
+});
+
+test('quarantine followed by removal, repeated nulls, and reload-no-source settles overlay and allows exact re-add', async () => {
+  const f = fixture(), log = overlayStub(f.win);
+  let cleared = 0;
+  f.handle.clearQuarantine = () => { cleared++; f.engine({type: 'reload-no-source'}); };
+  f.resolve(f.entry('one')); await f.mount();
+  assert.equal(f.held, 1);
+  f.engine({type: 'quarantine', id: 'meadow', layer: 'dev', rev: 'one', reason: 'slow-frames'});
+  assert.equal(f.held, 0);
+  assert.equal(log.created[0].quarantined(), true);
+
+  f.resolve(null); f.event('catalog'); f.event('catalog'); await flush();
+  assert.equal(log.track.at(-1), null);
+  assert.equal(f.held, 0);
+  assert.equal(f.loads.length, 1);
+
+  log.created[0].reload();
+  assert.equal(cleared, 1);
+  assert.deepEqual(log.events.at(-1), {type: 'reload-no-source'});
+  assert.equal(f.held, 0);
+
+  f.resolve(f.entry('one')); f.event('catalog'); await flush();
+  assert.equal(f.loads.length, 2);
+  assert.equal(f.held, 1);
+  assert.equal(log.track.at(-1), 'one');
+  assert.equal(log.created[0].quarantined(), false);
+  f.manager.dispose();
+  assert.equal(f.held, 0);
+});

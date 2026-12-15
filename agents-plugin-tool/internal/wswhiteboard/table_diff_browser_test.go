@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const tableDiffV1 = "| # | 시나리오 ID | Werkschaft 트리거 (로컬/사이드카) | 포즈 패밀리 | 표정 / 눈꺼풀 / 시선 | 핵심 모션 & FX |\n|---|---|---|---|---|---|\n| 7 | `gloom_fail` | 테스트·빌드 실패 / 워커 에러 / 턴 실패 | A (어깨 축 처짐) | 멘붕(`gloom`) · 무거운 반눈 · 느린 표류 시선 | 상체 주저앉음 + 느린 한숨 호흡 + 회전 `🌀` |\n| 8 | `celebrate_done` | 커밋·머지·테스트 PASS / 작업 완료 | A + `arm-raised` | 반짝(`happy`) · 초승달/반짝 눈 | 2단 폴짝 점프 + 양팔 만세 + 별/반짝이 FX |\n"
@@ -35,9 +37,7 @@ func TestTableDiffRenderBrowser(t *testing.T) {
 		}
 		pages[tc.name] = `<!doctype html><html data-pdg-compare="true"><head><meta charset="utf-8"><style>` + string(a.css) + `</style></head><body><div class="doc-body md">` + body + `</div><script>window.wsT=function(x){return x};</script><script>` + string(a.panelDiff) + `</script></body></html>`
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(pages[r.URL.Path]))

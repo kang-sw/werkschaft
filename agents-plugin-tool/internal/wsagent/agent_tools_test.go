@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -13,6 +14,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // agentHarness is childHarness with both worker harnesses spawnable for
@@ -83,22 +86,41 @@ func (h *harness) asleep(id string) {
 }
 
 // settledPair is a lead's child a (process 0) with a child b of its own,
-// each of whose turn settled done and reported, both asleep.
+// each of whose turn settled done and mailed its parent, both asleep.
 func settledPair(t *testing.T, h *harness) (a, b string) {
 	t.Helper()
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "medium", Authority: "workdir-write"})
 	b, bp := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "child work", Tier: "small", Authority: "workdir-write"})
+	ca := h.runner.conv(a)
+	settledCount := func() uint64 {
+		ca.mu.Lock()
+		defer ca.mu.Unlock()
+		return ca.settled.n
+	}
 	ap.reply("interim")
-	eventually(t, "a's turn held for b", func() bool { return h.record(a).HeldTurn != nil })
+	wstestutil.Wait(t, "a idle and holding for b", func() (bool, string) {
+		st := h.state(a)
+		n := settledCount()
+		return st.Status == StatusIdle && st.Holding && n == 1, fmt.Sprintf("status=%q holding=%v settled=%d", st.Status, st.Holding, n)
+	})
+	firstSettled := settledCount()
 	bp.reply("b done")
-	if text := ap.nextSent(t); !strings.Contains(text, "b done") {
-		t.Fatalf("b's report turn = %q", text)
+	if text := ap.nextSent(t); !strings.Contains(text, "(child) b done") {
+		t.Fatalf("b's child mail turn = %q", text)
 	}
 	ap.reply("a done")
-	eventually(t, "a's turn settled", func() bool {
+	wstestutil.Wait(t, "a's turn settled", func() (bool, string) {
+		n := settledCount()
 		rec := h.record(a)
-		return rec.LastTurn != nil && rec.LastTurn.Result.Message == "a done" && !rec.TurnOpen
+		holding := h.state(a).Holding
+		return n > firstSettled && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen && !holding,
+			fmt.Sprintf("settled=%d turnOpen=%v lastTurn=%+v holding=%v", n, rec.TurnOpen, rec.LastTurn, holding)
 	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, a, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "a done" {
+		t.Fatalf("a's settled wait = %+v, %v", res, err)
+	}
 	h.asleep(b)
 	h.asleep(a)
 	return a, b
@@ -215,7 +237,7 @@ func TestAgentSpawnAndListDescribeTheChild(t *testing.T) {
 	}
 	ca, cb := findAgent(t, list, a), findAgent(t, list, b)
 	if ca.Label != "probe" || ca.Tier != "claude.medium" || ca.Authority != PermissionWorkdirWrite || ca.Model != "claude-medium" || ca.Effort != "high" ||
-		ca.Cwd != h.root || ca.CreatedAt == "" || ca.LastReport != "" {
+		ca.Cwd != h.root || ca.CreatedAt == "" {
 		t.Fatalf("a's entry = %+v", ca)
 	}
 	// An omitted label is the prompt's first line.
@@ -225,14 +247,24 @@ func TestAgentSpawnAndListDescribeTheChild(t *testing.T) {
 	eventually(t, "a running", func() bool { return findAgent(t, h.runner.AgentList(lead), a).State == AgentRunning })
 
 	ap.reply("found the leak\nlong details")
-	eventually(t, "a's report", func() bool {
+	eventually(t, "a idle after settling", func() bool {
 		c := findAgent(t, h.runner.AgentList(lead), a)
-		return c.LastReport == "done: found the leak" && c.State == AgentIdle
+		return c.State == AgentIdle && c.Activity != nil && !c.Activity.AwaitingReport && !c.Activity.SettledInterruptError
 	})
-	eventually(t, "lead receives a's report", func() bool {
-		reps := got.lead()
-		return len(reps) == 1 && reps[0].Result.ID == a
+	eventually(t, "lead receives a's child mail", func() bool {
+		return len(got.lead()) == 1
 	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "found the leak\nlong details" {
+		t.Fatalf("lead child mail = %+v", rep)
+	}
+	if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("settled record = %+v", rec)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if waitRes, err := h.runner.Wait(ctx, a, time.Until(wstestutil.WaitDeadline(t))); err != nil || waitRes.Status != TurnDone || waitRes.Message != "found the leak\nlong details" {
+		t.Fatalf("Wait = %+v, %v", waitRes, err)
+	}
 	// No auto-close: the finished child stays open.
 	stillOpen(t, h, a, "a finished agent.spawn child")
 	if other := h.runner.AgentList(LeadCaller("otherleadreplyid", h.root, BackendClaude, h.config.Config)); len(other) != 0 {
@@ -252,14 +284,18 @@ func TestAgentListProjectsChildActivity(t *testing.T) {
 		stateError string
 		want       AgentChildActivity
 	}{
-		{name: "undelivered", rec: Record{PendingReports: []PendingReport{{ID: "pending"}}}, want: AgentChildActivity{AwaitingReport: true}},
-		{name: "unpublished", rec: Record{LastTurn: &PendingReport{}, ReportID: "not-published"}, want: AgentChildActivity{AwaitingReport: true}},
 		{name: "open turn", rec: Record{TurnOpen: true}, want: AgentChildActivity{AwaitingReport: true}},
+		{name: "settled done", rec: Record{LastActiveAt: active, LastTurn: turnStamp(1, TurnDone)}, want: AgentChildActivity{LastActiveAt: active}},
 		{name: "closed during turn", rec: Record{TurnOpen: true, ClosedAt: closed, LastActiveAt: active}, want: AgentChildActivity{LastActiveAt: closed}},
 		{
-			name: "reported interruption", stateError: "exited",
-			rec:  Record{LastActiveAt: active, LastTurn: &PendingReport{Result: TurnResult{Status: TurnInterrupted, Error: "exited"}}, ReportID: "sent", LastReportedTurn: "sent"},
+			name: "settled interruption", stateError: "exited",
+			rec:  Record{LastActiveAt: active, LastTurn: turnStamp(1, TurnInterrupted)},
 			want: AgentChildActivity{LastActiveAt: active, SettledInterruptError: true},
+		},
+		{
+			name: "error without interruption", stateError: "exited",
+			rec:  Record{LastActiveAt: active, LastTurn: turnStamp(1, TurnDone)},
+			want: AgentChildActivity{LastActiveAt: active},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -374,7 +410,10 @@ func TestAgentChildSleepsOnItsIdleTimerAndADeliveryWakesIt(t *testing.T) {
 	lead := h.leadCaller()
 	a, ap := h.agentRunning(lead, AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "workdir-write"})
 	ap.reply("done")
-	eventually(t, "the report", func() bool { return len(got.lead()) == 1 })
+	eventually(t, "the child mail", func() bool { return len(got.lead()) == 1 })
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+a || rep.env.Content != "done" {
+		t.Fatalf("child mail = %+v", rep)
+	}
 	eventually(t, "the idle process to stop", ap.isClosed)
 	eventuallyAsleep(t, h, a)
 	if st := findAgent(t, h.runner.AgentList(lead), a).State; st != AgentWaiting {

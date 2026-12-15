@@ -174,6 +174,7 @@ func startRemoteWorker(t *testing.T, root, profile string, timeout bool) *remote
 	}
 	p.stdin = &remoteDropWriter{WriteCloser: inW}
 	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr = inR, outW, &p.stderr
+	p.cmd.Env = lockTestEnv(t, os.Environ())
 	if err = p.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -355,4 +356,25 @@ func remoteHold(t *testing.T, p *remoteWorkerProcess, s wslockremote.Control) []
 		pids = append(pids, n)
 	}
 	return pids
+}
+
+func TestRemoteWorkerWakeIsolation(t *testing.T) {
+	setupSentinelHomeEndpoint(t)
+	root := wstestutil.CanonicalTempDir(t)
+	p := startRemoteWorker(t, filepath.Join(root, "locks"), filepath.Join(root, "absent"), false)
+	s := remoteStart(t, filepath.Join(root, "cache"), "key", "lane", "hold-env", 0)
+	s.StdinOpen = false
+	p.send(t, s)
+	p.state(t, "syncing")
+	p.send(t, wslockremote.Control{Type: wslockremote.ControlRun})
+	fetching := p.state(t, "fetching")
+	if fetching.Code != float64(0) {
+		t.Fatal(fetching)
+	}
+	p.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
+	exit := p.control(t, wslockremote.ControlExit)
+	if exit.Code != float64(0) {
+		t.Fatal(exit)
+	}
+	p.wait(t, 0)
 }

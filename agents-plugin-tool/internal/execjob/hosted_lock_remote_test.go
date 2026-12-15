@@ -55,7 +55,7 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 			if err != nil || session.CancelAddress == "" || session.CancelToken == "" || session.LockProfile != "builder" {
 				t.Fatalf("cancellation metadata: %+v %v", session, err)
 			}
-			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--sync-mode", "ephemeral", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--sync-exclude", "cache/", "--sync-exclude", "*.o", "--fetch-dest", "copies", "--fetch", "out/bin"}
+			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--owner", "lead", "--sync-mode", "ephemeral", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--sync-exclude", "cache/", "--sync-exclude", "*.o", "--fetch-dest", "copies", "--fetch", "out/bin"}
 			if shell {
 				want = append(want, "--shell")
 			}
@@ -146,7 +146,7 @@ func TestHostedRemoteLockWave2aArgvForwarding(t *testing.T) {
 		"/native/ws-mcp", "lock",
 		"--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken,
 		"--domain", v.LockDomain, "--lane", "heavy",
-		"--exclusive", "--priority", "user", "--job-breakaway",
+		"--exclusive", "--priority", "user", "--owner", "lead", "--job-breakaway",
 		"--profile", "builder", "--project", "Project", "--worktree", root, "--cwd", "", "--timeout-sec", "0",
 		"--", "remote-tool", "--flag",
 	}

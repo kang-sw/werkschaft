@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestFrontendVoiceMeetingContracts(t *testing.T) {
@@ -17,9 +19,10 @@ func TestFrontendVoiceMeetingPTTContracts(t *testing.T) {
 }
 
 func TestFrontendVoiceMeetingBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for isolated Chromium meeting acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if _, err := os.Stat("assets/generated/voice-chunker-classic.mjs"); err != nil {
 		t.Skip("build the frontend for the real meeting capture bundle")
 	}

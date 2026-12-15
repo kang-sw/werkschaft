@@ -211,11 +211,6 @@ func (c *conv) holdForLever(arm bool) {
 	}
 }
 
-func (c *conv) compactHoldsReport() bool {
-	return c.summaryPending != nil || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
-		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
-}
-
 // Only known cancellation diagnostics may acknowledge an owned interrupt.
 // Provider failures remain failures even when the harness also marks abort.
 func compactCutCancellation(text string) bool {

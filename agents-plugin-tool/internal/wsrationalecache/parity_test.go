@@ -27,7 +27,7 @@ type recordingSource struct {
 	errs   []error
 }
 
-func (s *recordingSource) Commits(ctx context.Context, root string, q wsrationale.CommitQuery) ([]wsrationale.Commit, bool, error) {
+func (s *recordingSource) Commits(ctx context.Context, root string, q wsrationale.CommitQuery) (wsrationale.CommitSet, bool, error) {
 	c, ok, err := s.inner.Commits(ctx, root, q)
 	s.mu.Lock()
 	defer s.mu.Unlock()

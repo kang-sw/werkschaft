@@ -17,6 +17,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const cutToolStart = `{"type":"assistant","message":{"id":"batch","content":[{"type":"tool_use","id":"a","name":"mcp__ws__compact","input":{}},{"type":"tool_use","id":"b","name":"sibling","input":{}}]}}`
@@ -206,59 +208,72 @@ func TestCompactCutSpawnedWorkerSettlement(t *testing.T) {
 			if tc.descendant {
 				end = resultLine()
 			}
-			h.holders.out(holder, end, stateLine(HarnessIdle))
-			if tc.native {
-				eventually(t, "native compaction", func() bool {
-					return slices.Contains(h.userInputs(holder), "/compact")
-				})
-				assertCutWaitRunning(t, h.runner, child.ID)
-				compactBoundary(h, child.ID, holder)
-			} else {
-				eventually(t, "worker rotation", func() bool {
-					var done bool
-					c.do(func() { done = c.cmpCount == 1 })
-					return done
-				})
-				holder = h.holder(child.ID)
-			}
 			resume := !tc.descendant
 			if tc.resume != nil {
 				resume = *tc.resume
 			}
+			h.holders.out(holder, end, stateLine(HarnessIdle))
+			if tc.native {
+				wstestutil.Wait(t, "native compaction", func() (bool, string) {
+					inputs := h.userInputs(holder)
+					return slices.Contains(inputs, "/compact"), fmt.Sprintf("userInputs=%d", len(inputs))
+				})
+				if resume && (len(reports.list()) != 0 || !h.state(child.ID).Holding) {
+					t.Fatalf("expected holding=true and no parent mail during native compaction: holding=%v mails=%+v", h.state(child.ID).Holding, reports.list())
+				}
+				compactBoundary(h, child.ID, holder)
+			} else {
+				wstestutil.Wait(t, "worker rotation", func() (bool, string) {
+					var count int
+					c.do(func() { count = c.cmpCount })
+					return count == 1, fmt.Sprintf("cmpCount=%d", count)
+				})
+				holder = h.holder(child.ID)
+			}
 			want := "pre-compact reply"
 			if resume {
-				eventually(t, "worker continuation", func() bool {
-					return slices.ContainsFunc(h.userInputs(holder), func(in string) bool {
+				wstestutil.Wait(t, "worker continuation", func() (bool, string) {
+					inputs := h.userInputs(holder)
+					ok := slices.ContainsFunc(inputs, func(in string) bool {
 						return strings.Contains(in, "Continue the work that was pending.")
 					})
+					return ok, fmt.Sprintf("userInputs=%d", len(inputs))
 				})
-				assertCutWaitRunning(t, h.runner, child.ID)
 				if len(reports.list()) != 0 {
-					t.Fatal("parent received the held pre-compaction result")
+					t.Fatal("parent received the held pre-compaction mail")
 				}
 				want = "continued reply"
 				h.holders.out(holder, recoveryWorkerReply(want)...)
 				if holdsInput {
-					eventually(t, "worker held reports and inbox reach the next turn", func() bool {
+					wstestutil.Wait(t, "worker held reports and inbox reach the next turn", func() (bool, string) {
 						input := strings.Join(h.userInputs(holder), "\n")
 						first, second := strings.Index(input, "first worker report"), strings.Index(input, "second worker report")
-						return first >= 0 && second > first && strings.Contains(input, "worker steer")
+						return first >= 0 && second > first && strings.Contains(input, "worker steer"), "waiting for held reports in Turn 3"
 					})
 					c.do(func() {})
 					if len(reports.list()) != 0 {
-						t.Fatalf("parent received interim continuation reply when held reports opened Turn 3: %+v", reports.list())
+						t.Fatalf("parent received interim continuation mail when held reports opened Turn 3: %+v", reports.list())
 					}
 					want = "final after held reports"
 					h.holders.out(holder, recoveryWorkerReply(want)...)
 				}
 			}
-			res, err := h.runner.Wait(context.Background(), child.ID, 3*time.Second)
+			wstestutil.Wait(t, "one parent child mail", func() (bool, string) {
+				mails := reports.list()
+				return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+			})
+			if m := reports.list()[0]; m.recipient != parent.ID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != want {
+				t.Fatalf("parent child mail = %+v want %q", m, want)
+			}
+			h.quiesce(child.ID)
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t)))
 			if err != nil || res.Status != TurnDone || res.Message != want {
 				t.Fatalf("worker result=%+v err=%v want %q", res, err, want)
 			}
-			eventually(t, "one parent report", func() bool { return len(reports.list()) == 1 })
-			if got := reports.list()[0].Result; got.Status != TurnDone || got.Message != want {
-				t.Fatalf("parent report=%+v want %q", got, want)
+			if rec := h.record(child.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(child.ID).Holding {
+				t.Fatalf("unexpected worker durable state: rec=%+v holding=%v", rec, h.state(child.ID).Holding)
 			}
 		})
 	}
@@ -273,7 +288,9 @@ func cutDurableBackend(c *conv) {
 
 func assertCutWaitRunning(t *testing.T, r *Runner, id string) {
 	t.Helper()
-	res, err := r.Wait(context.Background(), id, time.Millisecond)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res, err := r.Wait(ctx, id, 0)
 	if err != nil || res.Status != TurnRunning {
 		t.Fatalf("unsettled worker result=%+v err=%v", res, err)
 	}
@@ -531,23 +548,21 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	fleet.start(h)
 	installWerkFixtureSummary(t, h.runner)
 	id := spawnWerk(t, h, "read-only")
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("durable turn did not start")
-	}
+	wstestutil.WaitSignal(t, "durable turn started", started)
 	first := werkRecord(t, h, id)
 	if first.DurableTurn == nil {
 		t.Fatal("durable turn was never admitted")
 	}
 	close(toolsReady)
+	waitTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	select {
 	case res := <-queued:
+		waitTimer.Stop()
 		if res.Status != "queued" {
 			close(finishCompactTool)
 			t.Fatal(res)
 		}
-	case <-time.After(5 * time.Second):
+	case <-waitTimer.C:
 		close(finishCompactTool)
 		t.Fatal("compact tool did not reach the hosted runner")
 	}
@@ -572,25 +587,16 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	})
 	close(finishCompactTool)
 	for range 2 {
-		select {
-		case <-failedAdmission:
-		case <-time.After(werkCompactionWait):
-			t.Fatalf("continuation retry was not attempted: %s", h.log.String())
-		}
+		wstestutil.WaitSignal(t, "continuation retry attempted", failedAdmission)
 	}
-	assertCutWaitRunning(t, h.runner, id)
 	held := werkRecord(t, h, id)
-	if held.DurableTurn != nil || held.PendingCompaction == nil || held.PendingCompaction.Stage != compactStageCompleted || len(reports.list()) != 0 {
-		t.Fatal("failed continuation did not preserve the cut handoff")
+	if held.DurableTurn != nil || held.PendingCompaction == nil || held.PendingCompaction.Stage != compactStageCompleted || len(reports.list()) != 0 || !h.state(id).Holding {
+		t.Fatalf("failed continuation did not preserve the cut handoff: rec=%+v holding=%v mails=%+v", held, h.state(id).Holding, reports.list())
 	}
 	h.runner.Close()
 	allowAdmission.Store(true)
 	fleet.start(h)
-	select {
-	case <-continuing:
-	case <-time.After(werkCompactionWait):
-		t.Fatalf("no durable continuation after %d model requests: %s", model.requestCount(), h.log.String())
-	}
+	wstestutil.WaitSignal(t, "durable continuation", continuing)
 	var tools []string
 	for range 2 {
 		select {
@@ -607,29 +613,33 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	second := werkRecord(t, h, id)
 	if second.DurableTurn == nil || second.DurableTurn.ID == first.DurableTurn.ID || len(reports.list()) != 0 ||
 		len(second.Mail) != 0 || !strings.Contains(second.DurableTurn.Text, "first durable mail") || !strings.Contains(second.DurableTurn.Text, "second durable mail") {
-		t.Fatal("expected a distinct durable continuation without an intermediate parent report")
+		t.Fatal("expected a distinct durable continuation without an intermediate parent mail")
 	}
-	assertCutWaitRunning(t, h.runner, id)
 	close(finish)
-	select {
-	case <-heldTurnStarted:
-	case <-time.After(werkCompactionWait):
-		t.Fatalf("held durable report turn did not start: %s", h.log.String())
-	}
+	wstestutil.WaitSignal(t, "held durable report turn started", heldTurnStarted)
 	c.do(func() {})
 	if len(reports.list()) != 0 {
-		t.Fatalf("parent received interim continuation reply when held reports opened Turn 3: %+v", reports.list())
+		t.Fatalf("parent received interim continuation mail when held reports opened Turn 3: %+v", reports.list())
 	}
 	close(finishHeldTurn)
-	res, err := h.runner.Wait(context.Background(), id, 3*time.Second)
+	wstestutil.Wait(t, "one durable parent child mail", func() (bool, string) {
+		mails := reports.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if got := reports.list()[0]; got.env.From != "" || got.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || got.env.Content != "final durable work" {
+		t.Fatalf("durable parent child mail=%+v", got)
+	}
+	h.quiesce(id)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
 	if err != nil || res.Status != TurnDone || res.Message != "final durable work" {
 		t.Fatalf("durable result=%+v err=%v", res, err)
 	}
-	eventually(t, "one durable parent report", func() bool { return len(reports.list()) == 1 })
-	if got := reports.list()[0].Result; got.Status != res.Status || got.Message != res.Message {
-		t.Fatalf("durable parent report=%+v", got)
+	if rec := werkRecord(t, h, id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(id).Holding {
+		t.Fatalf("unexpected durable worker state: rec=%+v holding=%v", rec, h.state(id).Holding)
 	}
-	eventually(t, "durable held input sent on its own next turn", func() bool {
+	wstestutil.Wait(t, "durable held input sent on its own next turn", func() (bool, string) {
 		model.mu.Lock()
 		defer model.mu.Unlock()
 		resumeAt, heldAt := -1, -1
@@ -651,6 +661,6 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 				heldAt = i
 			}
 		}
-		return resumeAt >= 0 && heldAt > resumeAt
+		return resumeAt >= 0 && heldAt > resumeAt, fmt.Sprintf("resumeAt=%d heldAt=%d", resumeAt, heldAt)
 	})
 }

@@ -34,7 +34,7 @@
   var FLOATS = ".wstoasts > *, [role=\"menu\"], [role=\"listbox\"], [role=\"tooltip\"], [role=\"dialog\"]";
   // The refusals about the link itself, not about a local or private place.
   var LINK_CODES = { invalid: 1, scheme: 1, credentials: 1, no_host: 1, too_long: 1 };
-  var seq = 0, live = [], hiddenFrame = false, raf = 0, wired = false;
+  var seq = 0, live = [], hiddenFrame = false, raf = 0, rafGen = 0, wired = false;
 
   function top() {
     try { return window.top.WsNativeBrowser || null; } catch (e) { return null; }
@@ -127,9 +127,16 @@
     return box && !floated(box, el) ? box : null;
   }
 
+  function cancelRaf() {
+    rafGen++;
+    if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    raf = 0;
+  }
   function loop() {
     if (raf || hiddenFrame || !live.length) return;
+    var gen = ++rafGen;
     raf = requestAnimationFrame(function () {
+      if (gen !== rafGen) return;
       raf = 0;
       live.slice().forEach(function (c) { c.sync(); });
       loop();
@@ -141,8 +148,7 @@
   // shell nudged it after a Space switch (dashboard.js), when a frame
   // WKWebView held back may have left the loop's frame pending.
   function revive() {
-    if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
-    raf = 0;
+    cancelRaf();
     syncAll();
     loop();
   }
@@ -165,6 +171,7 @@
     window.addEventListener("pagehide", leave);
   }
   function unwire() {
+    cancelRaf();
     if (!wired) return;
     wired = false;
     doc.removeEventListener("scroll", syncAll, true);
@@ -188,33 +195,69 @@
     if (!t || !t.ready()) return null;
     // c.id changes with every child: a late word of a closed one is not
     // taken for the new one's.
-    var c = { id: "", alive: false, open: false, hold: false, url: "", confirmed: false }, ro = null;
+    var c = { id: "", alive: false, open: false, hold: false, crashed: false, url: "", confirmed: false }, ro = null, placing = false;
     function unlive() {
       var i = live.indexOf(c);
       if (i >= 0) live.splice(i, 1);
       if (!live.length) unwire();
     }
+    function enlist() {
+      if (live.indexOf(c) < 0) live.push(c);
+      placing = true;
+      wire();
+      if (!ro && typeof ResizeObserver === "function") {
+        var obs = new ResizeObserver(function () {
+          if (placing && ro === obs) c.sync();
+        });
+        ro = obs;
+        obs.observe(slot);
+      }
+    }
+    // Retire active placement and observation while keeping the controller
+    // alive so explicit start() or reload() can reopen the card.
+    function park() {
+      placing = false;
+      if (ro) { ro.disconnect(); ro = null; }
+      unlive();
+    }
     function handler(ev) {
+      if (!ev || (ev.id && ev.id !== c.id)) return;
+      if (c.crashed && ev.event !== "closed") return;
       if (ev.event === "state") {
         c.confirmed = true;
         // A child closed for idleness opens again where the page had got to.
         if (typeof ev.url === "string" && external(ev.url)) c.url = ev.url;
       }
-      // Evicted for another card's sake: stay closed until asked. Idle: the
-      // box was out of view, so open again whenever it shows.
-      if (ev.event === "closed") { c.open = false; if (ev.reason === "evicted") c.hold = true; }
-      // An error before the first state is the child that never came up.
-      if (ev.event === "error" && !c.confirmed) { c.open = false; c.hold = true; }
+      // Evicted for another card's sake, or after a renderer crash: stay closed
+      // until asked. Idle on a healthy card: open again whenever it shows.
+      if (ev.event === "closed") {
+        c.open = false;
+        c.id = "";
+        if (ev.reason === "evicted" || c.crashed) c.hold = true;
+        if (c.crashed && c.hold) park();
+      }
+      if (ev.event === "error") {
+        if (ev.code === "renderer-crashed") {
+          c.crashed = true;
+          c.hold = true;
+          if (!c.open) park();
+        } else if (!c.confirmed) {
+          // An error before the first state is the child that never came up.
+          c.open = false;
+          c.hold = true;
+        }
+      }
       cb(ev);
     }
     c.sync = function () {
-      if (!c.alive) return;
+      if (!c.alive || !placing || (!c.open && c.hold)) return;
       var box = measure(slot);
       if (!c.open) {
-        if (!box || c.hold) return;
+        if (!box) return;
         c.id = "c" + (++seq);
         c.confirmed = false;
         c.open = t.open(window, c.id, c.url, box, handler);
+        if (!c.open) c.id = "";
         c.hold = !c.open;
         return;
       }
@@ -224,25 +267,30 @@
     c.start = function (url) {
       c.url = url;
       c.hold = false;
-      if (!c.alive) {
-        c.alive = true;
-        live.push(c);
-        wire();
-        if (typeof ResizeObserver === "function") { ro = new ResizeObserver(function () { c.sync(); }); ro.observe(slot); }
-      }
+      c.crashed = false;
+      if (!c.open) c.id = "";
+      c.alive = true;
+      enlist();
       if (c.open) t.navigate(window, c.id, url);
       else c.sync();
       loop();
     };
     c.opened = function () { return c.open; };
-    c.back = function () { if (c.open) t.goBack(window, c.id); };
-    c.forward = function () { if (c.open) t.goForward(window, c.id); };
-    c.reload = function () { if (c.open) t.reload(window, c.id); };
+    c.back = function () { if (c.open && !c.crashed) t.goBack(window, c.id); };
+    c.forward = function () { if (c.open && !c.crashed) t.goForward(window, c.id); };
+    c.reload = function () {
+      if (!c.alive) return;
+      c.hold = false;
+      c.crashed = false;
+      if (c.open) { enlist(); t.reload(window, c.id); return; }
+      c.id = "";
+      if (c.url) { enlist(); c.sync(); loop(); }
+    };
     c.close = function () {
       if (c.open) t.close(window, c.id);
       c.open = c.alive = false;
-      if (ro) { ro.disconnect(); ro = null; }
-      unlive();
+      c.id = "";
+      park();
     };
     return c;
   }
@@ -252,7 +300,7 @@
   // o: row (the bar's row), bar (its input), body (the card's body), note(text),
   // saved(url) (the card's record follows the page), paint().
   function view(o) {
-    var v = { url: "", on: false, c: null };
+    var v = { url: "", on: false, crashed: false, c: null };
     var chrome = mk("span", "wc-native");
     var badge = mk("span", "wc-mode", wsT("js.web.native.badge"));
     var back = step("chevron-left", wsT("js.web.native.back"), function () { if (v.c) v.c.back(); });
@@ -279,12 +327,14 @@
       if (text && ms) timer = setTimeout(function () { o.note(""); }, ms);
     }
     function failed(code) {
+      if (code === "renderer-crashed") return wsT("js.web.native.crashed");
       if (code === "needs_macos_14") return wsT("js.web.native.old");
       if (code === "create_failed" || code === "profile_unavailable") return wsT("js.web.native.fail");
       return wsT("js.web.native.refused");
     }
     function taken(ev) {
       if (ev.event === "state") {
+        v.crashed = false;
         if (typeof ev.url === "string" && ev.url) {
           if (ev.url !== v.url && external(ev.url)) o.saved(ev.url);
           v.url = ev.url;
@@ -293,15 +343,25 @@
         fwd.disabled = ev.canGoForward !== true;
         badge.title = typeof ev.title === "string" ? ev.title : "";
         o.paint();
-      } else if (ev.event === "blocked") say(wsT(LINK_CODES[ev.code] ? "js.web.native.blocked_link" : "js.web.native.blocked"), 6000);
-      else if (ev.event === "error") say(failed(ev.code));
+      } else if (ev.event === "blocked") {
+        if (!v.crashed) say(wsT(LINK_CODES[ev.code] ? "js.web.native.blocked_link" : "js.web.native.blocked"), 6000);
+      } else if (ev.event === "error") {
+        if (ev.code === "renderer-crashed") {
+          v.crashed = true;
+          back.disabled = true;
+          fwd.disabled = true;
+          say(failed(ev.code));
+        } else if (!v.crashed) {
+          say(failed(ev.code));
+        }
       // An idle close is the native side's housekeeping: nothing to tell.
-      else if (ev.event === "closed" && ev.reason === "evicted") say(wsT("js.web.native.evicted"));
+      } else if (ev.event === "closed" && ev.reason === "evicted" && !v.crashed) say(wsT("js.web.native.evicted"));
     }
     // show puts the card on url in the isolated browser (the one child it
     // holds moves there), or says what to do without the bridge.
     v.show = function (url) {
       v.on = true;
+      v.crashed = false;
       v.url = url;
       chrome.hidden = !ready();
       if (!ready()) {
@@ -320,9 +380,10 @@
       o.paint();
     };
     v.live = function () { return !!(v.c && v.c.opened()); };
-    v.reload = function () { if (v.c) { say(""); v.c.reload(); } };
+    v.reload = function () { if (v.c) { v.crashed = false; say(""); v.c.reload(); } };
     v.stop = function () {
       v.on = false;
+      v.crashed = false;
       clearTimeout(timer);
       if (v.c) v.c.close();
       v.c = null;

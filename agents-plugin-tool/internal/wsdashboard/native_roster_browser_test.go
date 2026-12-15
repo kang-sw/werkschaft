@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestNativeSubagentRosterBrowser renders native subagent rows on a fixture
@@ -17,15 +18,13 @@ import (
 // running agy native row and its lifecycle tooltip, the observation-ended
 // count, and the expanded tree's ended group with an end-unknown agy row and
 // a completed Codex row. WS_NATIVE_SHOTS=<dir> saves the captures. Needs
-// WS_PLAYWRIGHT_MODULE.
+// Playwright.
 func TestNativeSubagentRosterBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

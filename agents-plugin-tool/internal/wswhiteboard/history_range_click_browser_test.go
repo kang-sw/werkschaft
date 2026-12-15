@@ -3,18 +3,17 @@
 package wswhiteboard
 
 import (
-	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestHistoryRangeStickyFocusBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Chromium subprocess fixture")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

@@ -9,17 +9,17 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Opt-in acceptance covers localized pill layout and the packaged role in
+// Browser acceptance covers localized pill layout and the packaged role in
 // Settings using the production daemon, translations, and graph renderer.
 func TestProseWriterRoutingBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser acceptance")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_PROSE_WRITER_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_PROSE_WRITER_SHOTS must be absolute")

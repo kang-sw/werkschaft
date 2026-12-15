@@ -326,6 +326,54 @@ func (s Store) Update(op string, fn func(*Tx) error) error {
 	return err
 }
 
+// updateReplyQueues stages only the reply queues an admission changes.
+// A nil queue deletes that key. The private Tx stages holds and Move charges.
+// Like Update, publish callbacks after the append and notify after unlocking.
+func (s Store) updateReplyQueues(op string, stage func(*Tx, map[string][]Envelope) error) error {
+	var changed string
+	err := s.with(func(in *instance) error {
+		tx := &Tx{in: in}
+		next := make(map[string][]Envelope)
+		if err := stage(tx, next); err != nil {
+			return err
+		}
+		if len(next) == 0 {
+			return nil
+		}
+		live := in.st.Reply.Queues
+		d := &replyDelta{Queues: make(map[string]queueDelta, len(next))}
+		for id, queue := range next {
+			if delta, ok := diffQueue(live[id], queue); ok {
+				d.Queues[id] = delta
+			}
+		}
+		if len(d.Queues) > 0 {
+			rec := &record{Kind: recordTx, Op: op, At: storeNow().Format(time.RFC3339Nano), Reply: d}
+			if err := in.ring.append(rec); err != nil {
+				return err
+			}
+			// The instance owns the map. Readers get copies and staged queues
+			// replace whole slices, so no previous snapshot is mutated.
+			for id := range d.Queues {
+				if len(next[id]) == 0 {
+					delete(live, id)
+				} else {
+					live[id] = next[id]
+				}
+			}
+			in.st.revs.bumpReply(d)
+			in.maybeRotate()
+			changed = in.replyPath
+		}
+		tx.commitHolds()
+		return nil
+	})
+	if changed != "" {
+		wswake.Mailbox.StoreChanged(changed)
+	}
+	return err
+}
+
 // WithLock is Update over the one named store at path.
 func (s Store) WithLock(path string, fn func(*StoreFile) error) error {
 	return s.Update("named", func(tx *Tx) error {
@@ -433,6 +481,7 @@ type Tx struct {
 	listening      map[string]*ListeningMarker
 	queueHolds     map[queueSlot][]QueueHold
 	queueCallbacks []func()
+	charges        map[*moveGuard]int
 	visibility     queueVisibility
 }
 
@@ -519,6 +568,7 @@ type instance struct {
 	loaded     map[string]bool
 	lastStamp  time.Time
 	queueHolds map[queueSlot][]QueueHold
+	moves      map[string]map[moveKey]*moveGuard
 }
 
 // state is the whole mailbox state of one cache root, and the body of a
@@ -948,7 +998,7 @@ func (st *state) apply(rec *record) {
 	}
 	if rec.Reply != nil {
 		st.Reply = applyReply(st.Reply, rec.Reply)
-		st.revs.bumpReply(rec.Reply, st.Reply)
+		st.revs.bumpReply(rec.Reply)
 		bumped = true
 	}
 	if len(rec.History) > 0 {
@@ -1030,8 +1080,8 @@ func (s Store) namedQueue(path, name string, automatic bool) (presence Presence,
 			return err
 		}
 		presence, ok = store.Presence[name]
-		queue = in.visibleQueue(queueSlot{in.key(path), name}, store.Queues[name], automatic)
-		return nil
+		queue, err = in.migrationView(queueSlot{in.key(path), name}, store.Queues, automatic)
+		return err
 	})
 	return presence, ok, queue, err
 }
@@ -1051,8 +1101,9 @@ func (s Store) ReplyQueueAutomatic(id string) ([]Envelope, error) {
 func (s Store) replyQueue(id string, automatic bool) ([]Envelope, error) {
 	var queue []Envelope
 	err := s.read(func(in *instance) error {
-		queue = in.visibleQueue(queueSlot{name: id}, in.st.Reply.Queues[id], automatic)
-		return nil
+		var err error
+		queue, err = in.migrationView(queueSlot{name: id}, in.st.Reply.Queues, automatic)
+		return err
 	})
 	return queue, err
 }

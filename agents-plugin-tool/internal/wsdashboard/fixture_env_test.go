@@ -42,7 +42,7 @@ func dashboardTestControlEnv(key string) bool {
 
 	case
 		"WS_ACCOUNT_SHOTS", "WS_AGPOP_SHOTS", "WS_AGY_BLOCKING_HELPER",
-		"WS_AGY_HELPER_STARTED", "WS_ALERT_HISTORY_SHOTS", "WS_ARTICLE_HOST_ARTIFACTS",
+		"WS_AGY_HELPER_STARTED", "WS_ALERT_HISTORY_SHOTS", "WS_ALLOW_PLAYWRIGHT_SKIP", "WS_ARTICLE_HOST_ARTIFACTS",
 		"WS_AUDIT_BOUND_EXPECT", "WS_AUDIT_BOUND_SHOTS", "WS_AUDIT_P2_SHOTS",
 		"WS_AUDIT_P3_SHOTS", "WS_AUDIT_SHOTS", "WS_AUTO_PERMISSION_SHOTS",
 		"WS_BAND3_BOARDW_SHOTS", "WS_BG_EXEC_SHOTS", "WS_BINARY_PICKER_SHOTS",
@@ -71,7 +71,7 @@ func dashboardTestControlEnv(key string) bool {
 		"WS_INSIGHTS_SAMPLE_DIR", "WS_INSIGHTS_SHOTS", "WS_L5_SHOTS",
 		"WS_LANDING_SHOTS", "WS_LOCKS_TIMELINE_SHOTS", "WS_LOGIN_GATE_SHOTS",
 		"WS_LOOK_SHOTS", "WS_MESSENGER_DOGFOOD_SHOTS", "WS_MESSENGER_POLISH_SHOTS",
-		"WS_MOTION_SHOTS_DIR", "WS_NATIVE_SHOTS", "WS_NEW_SESSION_SHOTS",
+		"WS_MOTION_SHOT_DIR", "WS_MOTION_SHOTS_DIR", "WS_NATIVE_SHOTS", "WS_NEW_SESSION_SHOTS",
 		"WS_ONBOARDING_SHOTS", "WS_OVERVIEW_SHOTS", "WS_PANEL_RECAP_SHOTS",
 		"WS_PARENT_SESSION_SHOTS", "WS_PERMISSION_UI_REFS", "WS_PERMISSION_UI_SHOTS",
 		"WS_PHONE_PARITY_QA_SHOTS", "WS_PI_NATIVE_HELPER", "WS_PI_NATIVE_HELPER2",
@@ -101,9 +101,23 @@ func dashboardTestControlEnv(key string) bool {
 	return false
 }
 
+func TestControlEnvPreservesMotionShotDirs(t *testing.T) {
+	// Extra Motion and Digital Motion use distinct screenshot directories.
+	for _, key := range []string{"WS_MOTION_SHOT_DIR", "WS_MOTION_SHOTS_DIR"} {
+		if !dashboardTestControlEnv(key) {
+			t.Errorf("dashboardTestControlEnv(%q) = false, want true", key)
+		}
+	}
+	if dashboardTestControlEnv("WS_MOTION_SHOT_DIR_EXTRA") {
+		t.Fatal("motion screenshot controls must match exact names")
+	}
+}
+
 func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
-	if !dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") {
-		t.Fatal(`dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	for _, key := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_ALLOW_PLAYWRIGHT_SKIP"} {
+		if !dashboardTestControlEnv(key) {
+			t.Fatalf("dashboardTestControlEnv(%q) = false, want true", key)
+		}
 	}
 	if dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") {
 		t.Fatal(`dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)

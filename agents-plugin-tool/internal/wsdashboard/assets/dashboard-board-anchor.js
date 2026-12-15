@@ -206,15 +206,16 @@ function anchorDiscardMutations() { anchorBoardMO?.takeRecords(); }
 function anchorCards(force) {
   anchorDrainMutations();
   if (!force && anchorCache) return anchorCache.list;
-  var b = region("board"), out = [], byKey = new Map(), indexByNode = new Map();
+  var b = region("board"), out = [], excluded = [], byKey = new Map(), indexByNode = new Map();
   if (!b) return out;
   (function walk(box) {
     for (var c of box.children) {
       if (aCls(c, "closed-page")) walk(c);
       else if (!c.hidden && !vpHas(c, "data-state-filtered")) { var id = anchorId(c); if (id !== null) { indexByNode.set(c, out.length); byKey.set(id, c); out.push(c); } }
+      else if (topicKey(c) !== null) excluded.push(c);
     }
   })(b);
-  anchorCache = { list: out, byKey, indexByNode };
+  anchorCache = { list: out, byKey, indexByNode, excluded };
   return out;
 }
 function anchorNode(k) {
@@ -329,15 +330,22 @@ function anchorInit() {
   var col = $("bcol"), bEl = region("board");
   if (!col || !bEl) return;
   BoardViewport.bind(col); vpAttachColObserver(col);
+  // A restored filter can leave no viewport to reconcile. Register only
+  // topics outside navigation here, before the first optional hydration.
+  if (boardLedger) {
+    anchorCards(true);
+    virtualDrainSteps(virtualAdmitExcluded());
+    virtualExternalTopics().forEach(virtualAdmit);
+  }
   if (typeof MutationObserver === AF) {
     anchorBoardMO?.disconnect();
     anchorBoardMO = new MutationObserver(anchorProcessRecords);
     anchorBoardMO.observe(bEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "data-state-filtered", "data-card", "data-topic", "data-rail", "data-max", "data-has-panel-max", "data-overview-live", "aria-pressed", "data-no"] });
   }
-  var onEx = e => virtualMarkExemptDirty(e.target), evs = ["input", "change", "focusout", "click"];
-  if (bEl.addEventListener) evs.forEach(t => bEl.addEventListener(t, onEx, { passive: true }));
+  var onEx = e => virtualMarkExemptDirty(e.target);
+  if (bEl.addEventListener) bEl.addEventListener("click", onEx, { passive: true });
   if (typeof sessionScoped === AF) sessionScoped(() => {
-    if (bEl?.removeEventListener) evs.forEach(t => bEl.removeEventListener(t, onEx, { passive: true }));
+    if (bEl?.removeEventListener) bEl.removeEventListener("click", onEx, { passive: true });
     anchorBoardMO?.disconnect(); anchorBoardMO = null; vpDisconnectObservers();
   });
   if (doc?.addEventListener && typeof boardRevealInit === AF) boardRevealInit();

@@ -759,6 +759,45 @@ func TestClaudeLeadRejoinBrokenMCPCurrentRouteWaitsForIdlePoint(t *testing.T) {
 	})
 }
 
+// Without held input, replay finishing is itself the first idle point.
+func TestClaudeLeadRejoinBrokenMCPCurrentRouteIdle(t *testing.T) {
+	shortStartWait(t)
+	h := newLeadHarness(t)
+	var calls atomic.Int32
+	h.opts.WSMCP = leadLauncher(leadBundledFixture(t, "wsflow"), &calls)
+	h.startAt(initToolsEndpoint)
+	id, holder := h.runLead("one")
+	h.holders.out(holder, mcpTurn("u1", MCPConnected)...)
+	h.idle(id)
+
+	h.runner.Close()
+	h.holders.restart()
+	entered, release := h.gateScan()
+	defer release()
+	h.startAt(initToolsEndpoint)
+	wait(t, "the gated rejoin scan", entered)
+
+	c := h.runner.conv(id)
+	var current bool
+	c.do(func() {
+		current = c.replaying && !c.mcpStale
+		c.setStatus(func() { c.mcpBroken = []string{"broken-mcp"} })
+	})
+	if !current {
+		t.Fatal("expected a current route during replay")
+	}
+	release()
+	eventually(t, "idle replacement without another send", func() bool {
+		next := c.record().HolderID
+		st := h.state(id)
+		return next != "" && next != holder && st.Process && st.Status == StatusIdle
+	})
+	h.quiesce(id)
+	if h.holders.opCount("stop "+holder) != 1 || h.holders.opCount("launch") != 2 {
+		t.Fatalf("expected one idle replacement: %v", h.holders.opList())
+	}
+}
+
 type recordingMCPProcess struct {
 	Process
 	fileCalls int

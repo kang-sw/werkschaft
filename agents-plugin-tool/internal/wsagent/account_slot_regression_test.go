@@ -691,6 +691,7 @@ func TestArchivedLeadSkippedByFanoutAndSyncsOnUnarchive(t *testing.T) {
 	slotBDir := filepath.Join(t.TempDir(), "claude-b")
 	_ = os.MkdirAll(slotADir, 0o700)
 	_ = os.MkdirAll(slotBDir, 0o700)
+	writeTestClaudeAuth(t, slotADir, "tok-test")
 	writeTestClaudeAuth(t, slotBDir, "tok-test")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(reg.Close)

@@ -4,13 +4,13 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestLocksTimelineBrowserSharedPools uses the shipped renderer in Chromium.
@@ -20,9 +20,7 @@ func TestLocksTimelineBrowserSharedPools(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess and browser")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	home := t.TempDir()
 	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "WS_CACHE_HOME", "WS_CONFIG_HOME"} {
 		t.Setenv(name, filepath.Join(home, name))

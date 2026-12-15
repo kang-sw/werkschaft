@@ -184,8 +184,8 @@ func TestDaemonWarmBlocksStandaloneLazyBackfill(t *testing.T) {
 	wstestutil.WaitSignal(t, "daemon Warm holds the leases", g.entered)
 
 	rs := &countingRunner{}
-	if got, ok, err := standalone.Source(rs).Commits(context.Background(), root, wsrationale.CommitQuery{}); err != nil || ok || got != nil {
-		t.Fatalf("standalone query during daemon backfill: n=%d ok=%v err=%v", len(got), ok, err)
+	if got, ok, err := standalone.Source(rs).Commits(context.Background(), root, wsrationale.CommitQuery{}); err != nil || ok || got.Commits != nil || got.TruncatedAt != 0 {
+		t.Fatalf("standalone query during daemon backfill: n=%d truncatedAt=%d ok=%v err=%v", len(got.Commits), got.TruncatedAt, ok, err)
 	}
 	wstestutil.Wait(t, "standalone lazy backfill gives up", func() (bool, string) {
 		out := logs.String()
@@ -252,8 +252,8 @@ func TestLazyBackfillNeverDelaysQuery(t *testing.T) {
 	t.Cleanup(g.release)
 	r := &hookRunner{before: blockFirst(g)}
 	for i := 0; i < 2; i++ {
-		if got, ok, err := m.Source(r).Commits(context.Background(), root, wsrationale.CommitQuery{}); err != nil || ok || got != nil {
-			t.Fatalf("query %d during blocked backfill: n=%d ok=%v err=%v", i, len(got), ok, err)
+		if got, ok, err := m.Source(r).Commits(context.Background(), root, wsrationale.CommitQuery{}); err != nil || ok || got.Commits != nil || got.TruncatedAt != 0 {
+			t.Fatalf("query %d during blocked backfill: n=%d truncatedAt=%d ok=%v err=%v", i, len(got.Commits), got.TruncatedAt, ok, err)
 		}
 		if i == 0 {
 			wstestutil.WaitSignal(t, "lazy backfill reaches its first chunk", g.entered)
@@ -446,8 +446,8 @@ func TestLazyBackfillConcurrentQueriesAndWarm(t *testing.T) {
 					errs <- fmt.Errorf("query %d/%d: %w", g, i, err)
 					return
 				}
-				if ok && strings.Join(hashes(got), ",") != want {
-					errs <- fmt.Errorf("query %d/%d served a wrong order", g, i)
+				if ok && (got.TruncatedAt != 0 || strings.Join(hashes(got.Commits), ",") != want) {
+					errs <- fmt.Errorf("query %d/%d served a wrong order (truncatedAt=%d)", g, i, got.TruncatedAt)
 					return
 				}
 			}

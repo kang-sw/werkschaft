@@ -118,7 +118,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	// Supervisor stages fall through to Caller with their own default sizes.
 	"worker-supervisor-triage": {"", "small"},
 	"worker-supervisor-alert":  {"", "medium"},
-	"compaction-summary":       {"", "medium"},
+	"compaction-summary":       {"", "small"},
 }
 
 // Every tier-declaring playbook carries its role and default parent, with

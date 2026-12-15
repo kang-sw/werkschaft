@@ -45,7 +45,7 @@ func (tierUIWorktrees) ReadRepoWorktrees(repo string, _ []wsdashboard.Registrati
 // references, inline cycle and hop-limit errors, reload against the
 // daemon's resolution, and the picker filling the launch fields.
 // WS_TIER_ROUTING_SHOTS=<abs dir> saves the captures. Needs
-// WS_PLAYWRIGHT_MODULE.
+// Playwright.
 type tierRoutingFixture struct {
 	login        string
 	projectPath  string
@@ -163,9 +163,7 @@ func TestTierRoutingUIBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_TIER_ROUTING_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_TIER_ROUTING_SHOTS must be absolute")
@@ -191,9 +189,7 @@ func TestTierRoutingScopeBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing scope Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	f := startTierRoutingFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

@@ -193,6 +193,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 	if row.LockPriority != "" && row.LockPriority != wslock.PriorityNormal {
 		argv = append(argv, "--priority", row.LockPriority)
 	}
+	if row.Owner != "" {
+		argv = append(argv, "--owner", row.Owner)
+	}
 	if row.LockJobBreakaway {
 		argv = append(argv, "--job-breakaway")
 	}
@@ -310,6 +313,11 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 			if state == "running" || state == "queued" || state == "syncing" || state == "fetching" || state == "done" || state == "stopped" {
 				v.LockState, v.QueuePosition = state, position
 			}
+		}
+		// A restored remote hold can precede its first worker wake. Durable
+		// admission proves it has left the queue, even if projection is absent.
+		if v.LockProfile != "" && v.LockMode == wslockremote.ModeHold && v.PayloadPID > 0 && v.LockState == "queued" {
+			v.LockState, v.QueuePosition = "running", 0
 		}
 	case v.State == HostedTimedOut:
 		v.LockState = "timed_out"

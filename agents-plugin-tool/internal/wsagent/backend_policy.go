@@ -359,6 +359,21 @@ type accountSlotContinuity interface {
 	isSlot2aTurnRejection(err error) bool
 }
 
+// strictSlotAdmitter opts a backend into credential checks before explicit
+// switches and named launches. Ordinary implicit default launches remain
+// CLI-managed. An auth checker alone does not imply this admission policy.
+type strictSlotAdmitter interface {
+	strictSlotAdmission() bool
+}
+
+func (r *Runner) strictSlotAdmission(backend string) bool {
+	if r == nil {
+		return false
+	}
+	a, ok := r.opts.Backends[backend].Backend.(strictSlotAdmitter)
+	return ok && a.strictSlotAdmission()
+}
+
 // accountSlotAuthChecker is implemented by a backend whose target account slot
 // auth preflight depends on session metadata (such as a provider/model prefix).
 type accountSlotAuthChecker interface {

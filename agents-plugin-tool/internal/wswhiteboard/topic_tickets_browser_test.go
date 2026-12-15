@@ -11,21 +11,20 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The linked-ticket icon sits right after the waiting clock in the topic bar,
 // stays inside the bar beside a long wrapping label, carries a count only from
 // two tickets, adds no glow, and opens a popover listing each stem with its
-// status, in both themes at 1440 and 700px. Needs WS_PLAYWRIGHT_MODULE;
+// status, in both themes at 1440 and 700px. Requires Playwright;
 // WS_TOPIC_TICKETS_SHOTS keeps the screenshots.
 func TestTopicTicketIconBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

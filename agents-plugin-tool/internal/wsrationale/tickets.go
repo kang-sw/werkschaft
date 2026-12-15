@@ -1,6 +1,7 @@
 package wsrationale
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -62,12 +63,18 @@ type rawTicket struct {
 	paths  []string
 }
 
+const ticketScanCtxStride = 64
+
 // scanTickets walks every status directory under ai-docs/tickets and returns
 // one rawTicket per file. A missing board directory yields no tickets rather
 // than an error: a repository may simply have no tickets.
-func scanTickets(root string) ([]rawTicket, error) {
+func scanTickets(ctx context.Context, root string) ([]rawTicket, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	base := filepath.Join(root, "ai-docs", "tickets")
 	var tickets []rawTicket
+	scanned := 0
 	for _, sd := range ticketStatusDirs {
 		dir := filepath.Join(base, sd.dir)
 		entries, err := os.ReadDir(dir)
@@ -78,6 +85,12 @@ func scanTickets(root string) ([]rawTicket, error) {
 			if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
 				continue
 			}
+			if scanned%ticketScanCtxStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			scanned++
 			raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 			if err != nil {
 				return nil, err

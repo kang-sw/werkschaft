@@ -547,6 +547,7 @@ export function mount(host: EphemeralAuditHost): EphemeralAuditController {
     if (ref.modEl.title !== modelTxt) ref.modEl.title = modelTxt;
 
     setText(ref.tokEl, formatTokensCell(call.usage));
+    setAttr(ref.tokEl, "title", formatUsageMeta(call.usage, ""));
 
     const durs = computeDurations(call, nowMs);
     setClass(

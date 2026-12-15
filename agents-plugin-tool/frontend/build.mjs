@@ -109,6 +109,9 @@ function pruneStale(entries) {
   keep.add("card-scroll-store-classic.mjs");
   keep.add("companion-launcher-classic.mjs");
   keep.add("auth-refresh-classic.mjs");
+  keep.add("conv-motion-classic.mjs");
+  keep.add("recovery-banner-classic.mjs");
+  keep.add("frontend-recovery-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -216,7 +219,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -408,11 +411,37 @@ const authRefreshOptions = {
   footer: { js: "window.WsAuthRefresh = WsAuthRefresh;" },
 };
 
+// The conversation-motion core bridge rides the dashboard script directly
+// before dashboard-conv-motion.js, so it names a plain global and assigns
+// window explicitly (guarded: node:vm test sandboxes have no window).
+const convMotionCoreOptions = {
+  ...options,
+  entryPoints: { "conv-motion-classic": path.join(srcDir, "conv-motion", "classic.ts") },
+  format: "iife",
+  globalName: "WsConvMotionCore",
+  footer: { js: "if (typeof window !== \"undefined\") window.WsConvMotionCore = WsConvMotionCore;" },
+};
+
 const commandShortcutOptions = { ...options, entryPoints: { "command-shortcut-classic": path.join(srcDir, "command-shortcut.ts") }, format: "iife" };
 const miniFrameBridgeOptions = { ...options, entryPoints: { "mini-frame-bridge-classic": path.join(srcDir, "mini-frame-bridge.ts") }, format: "iife" };
 const commandModalOptions = { ...options, entryPoints: { "command-modal-classic": path.join(srcDir, "command-modal.ts") }, format: "iife" };
 
 const lockPoolOptions = { ...options, entryPoints: { "lock-pool-classic": path.join(srcDir, "lock-pool.ts") }, format: "iife", globalName: "WsLockPool", footer: { js: "window.WsLockPool = WsLockPool;" } };
+
+// Early non-intrusive recovery banner appended synchronously after
+// dashboard-frontend-capture.js in CaptureScript.
+const recoveryBannerOptions = {
+  ...options,
+  entryPoints: { "recovery-banner-classic": path.join(srcDir, "frontend-recovery", "banner.ts") },
+  format: "iife",
+};
+
+const frontendRecoveryOptions = {
+  ...options,
+  entryPoints: { "frontend-recovery-classic": path.join(srcDir, "frontend-recovery", "classic.ts") },
+  format: "iife",
+  minify: true,
+};
 
 function warnMissingOnDiskBundles(expectedFiles) {
   const missing = expectedFiles.filter((name) => !fs.existsSync(path.join(outDir, name)));
@@ -464,6 +493,9 @@ if (args.has("--watch")) {
     await (await esbuild.context(cronCapsuleModelOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
     await (await esbuild.context(authRefreshOptions)).watch();
+    await (await esbuild.context(convMotionCoreOptions)).watch();
+    await (await esbuild.context(recoveryBannerOptions)).watch();
+    await (await esbuild.context(frontendRecoveryOptions)).watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -494,6 +526,9 @@ if (args.has("--watch")) {
     sessionHireModelOptions,
     cronCapsuleModelOptions,
     authRefreshOptions,
+    convMotionCoreOptions,
+    recoveryBannerOptions,
+    frontendRecoveryOptions,
   ];
   try {
     await esbuild.build(options);

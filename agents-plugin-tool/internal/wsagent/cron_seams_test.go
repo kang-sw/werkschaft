@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type cronGoneLog struct {
@@ -164,11 +165,35 @@ const cronConsentPrompt = "scheduled consent fixture"
 func waitForCronConsentRefusal(t *testing.T, h *leadHarness, id string) {
 	t.Helper()
 	want := (&wscred.ProviderError{Provider: wscred.ProviderOpenAI, Err: wscred.ErrConsentRequired}).Error()
-	eventually(t, "settled cron consent refusal and covered sends", func() bool {
-		rec := werkRecord(t, h, id)
-		return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed && rec.LastTurn.Result.Error == want &&
-			rec.LastTurn.Mark == rec.Sends && rec.Drained == rec.Sends && h.state(id).Error == want
+	wstestutil.Wait(t, "settled cron consent refusal and covered sends", func() (bool, string) {
+		c := h.runner.conv(id)
+		if c == nil {
+			return false, "conversation not open"
+		}
+		rec := c.record()
+		c.mu.Lock()
+		settled := c.settled
+		c.mu.Unlock()
+		st := h.state(id)
+		ok := !rec.TurnOpen && rec.DurableTurn == nil &&
+			rec.TurnMark == rec.Sends && rec.Drained == rec.Sends &&
+			settled.n > 0 && settled.Status == TurnFailed && settled.Error == want && settled.mark == rec.Sends &&
+			st.Error == want
+		if !ok {
+			return false, fmt.Sprintf("turnOpen=%v sends=%d drained=%d turnMark=%d settled=%+v err=%q",
+				rec.TurnOpen, rec.Sends, rec.Drained, rec.TurnMark, settled, st.Error)
+		}
+		return true, "refused"
 	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t)))
+	if err != nil {
+		t.Fatalf("Wait after cron consent refusal: %v", err)
+	}
+	if res.Status != TurnFailed || res.Error != want {
+		t.Fatalf("Wait result = %+v, want status=%q error=%q", res, TurnFailed, want)
+	}
 }
 
 type cronPlanPromptStatus struct {
@@ -312,7 +337,7 @@ func TestWerkCronQueuedWithOperatorGetsSeparateConsentRefusal(t *testing.T) {
 	h, fleet, _ := werkHarnessWithBackend(t, model, WerkBackend{credentials: cronPlanStatus{live: &consent}})
 	var failed atomic.Bool
 	h.opts.beforeDurableWrite = func(rec Record) error {
-		if rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed && len(rec.DurableInboxClaims) > 0 && !failed.Swap(true) {
+		if !rec.TurnOpen && rec.DurableTurn == nil && len(rec.Queued) == 0 && rec.TurnMark > 0 && len(rec.DurableInboxClaims) > 0 && !failed.Swap(true) {
 			return errors.New("simulated interruption before committing cron refusal")
 		}
 		return nil
@@ -338,11 +363,15 @@ func TestWerkCronQueuedWithOperatorGetsSeparateConsentRefusal(t *testing.T) {
 		t.Fatalf("held cron during queued operator turn = %v", ids)
 	}
 	close(release)
-	eventually(t, "the claimed cron refusal write was interrupted", func() bool {
-		return failed.Load() && strings.Contains(h.state(id).Error, "save scheduled input refusal")
+	wstestutil.Wait(t, "the claimed cron refusal write was interrupted", func() (bool, string) {
+		errText := h.state(id).Error
+		return failed.Load() && strings.Contains(errText, "save scheduled input refusal"), fmt.Sprintf("failed=%v err=%q", failed.Load(), errText)
 	})
-	if rec := c.record(); rec.LastTurn == nil || rec.LastTurn.Mark >= rec.Sends {
-		t.Fatalf("operator settlement covered the deferred send: %+v", rec.LastTurn)
+	c.mu.Lock()
+	settled := c.settled
+	c.mu.Unlock()
+	if rec := c.record(); rec.TurnOpen || rec.DurableTurn != nil || settled.n == 0 || settled.Status != TurnDone || settled.mark >= rec.Sends || rec.Drained >= rec.Sends || rec.TurnMark >= rec.Sends {
+		t.Fatalf("operator settlement covered the deferred send: settled=%+v rec={Sends:%d Drained:%d TurnMark:%d TurnOpen:%v}", settled, rec.Sends, rec.Drained, rec.TurnMark, rec.TurnOpen)
 	}
 	h.runner.Close()
 	consent.Store(true)

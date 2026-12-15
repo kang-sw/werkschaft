@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // seedCtxMorphRing writes and pins a ring whose tracked bytes split the
@@ -60,9 +61,10 @@ func ctxMorphUsageAt(tokens, soft, hard, window int64) *wslive.Usage {
 // Drive the production session page, template, stylesheet and compiled
 // context-bar-morph module in Chromium.
 func TestContextBarMorphBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium context bar acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	f := startPageFixture(t)
 	now := time.Now()

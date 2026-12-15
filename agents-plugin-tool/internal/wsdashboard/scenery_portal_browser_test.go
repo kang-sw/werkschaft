@@ -8,20 +8,21 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestSceneryPortalBrowser verifies persistent shell GPU ownership, bridge input,
 // first paint, clipping, overlay yield and the unframed local lifecycle in Chromium.
 func TestSceneryPortalBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium scenery portal acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	f, _ := startGalleryFixture(t)
 	addLivePeer(t, f)
 	// Same frame kind permits a genuine A -> B -> A fragment swap.

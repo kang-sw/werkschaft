@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,8 +10,134 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+// Keep the process fake while exercising both of Claude's admission policies.
+type strictClaudeTestBackend struct{ Backend }
+
+func (strictClaudeTestBackend) strictSlotAdmission() bool {
+	return ClaudeBackend{}.strictSlotAdmission()
+}
+
+func (strictClaudeTestBackend) slotTargetAuthPreflight(rec Record, slot, dir string) error {
+	return ClaudeBackend{}.slotTargetAuthPreflight(rec, slot, dir)
+}
+
+func useStrictClaudeBackend(opts *Options) {
+	reg := opts.Backends[BackendClaude]
+	reg.Backend = strictClaudeTestBackend{reg.Backend}
+	opts.Backends[BackendClaude] = reg
+}
+
+func claudeSlotPool(t *testing.T, r *Runner) (*EphemeralPool, *fakeEphemeralBackend) {
+	t.Helper()
+	backend := &fakeEphemeralBackend{}
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends:    map[string]Backend{BackendClaude: strictClaudeTestBackend{backend}},
+		ScratchRoot: t.TempDir(), SweepInterval: -1,
+		ActiveAccountSlotID: func(harness string) string {
+			id, _ := r.opts.AccountSlots.ActiveSlotState(harness)
+			return id
+		},
+		ResolveAccountSlot: r.ResolveEphemeralAccountSlot,
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+	return pool, backend
+}
+
+func TestEphemeralPoolClaudeSlotAdmission(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "environment-only")
+	reg, named := compactionSlotRegistry(t, BackendClaude)
+	r := &Runner{opts: Options{ExplicitHome: t.TempDir(), AccountSlots: reg, Backends: BuiltinBackendRegistrations()}}
+	pool, backend := claudeSlotPool(t, r)
+	call := func(slot string) error {
+		_, err := pool.Execute(context.Background(), EphemeralRequest{
+			Acquire: AcquireSpec{Harness: BackendClaude, AccountSlotID: slot, Mode: BoundedRotation}, Prompt: "work",
+		})
+		return err
+	}
+	for _, slot := range []string{"", " "} {
+		if err := call(slot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := backend.startCount(); n != 1 {
+		t.Fatalf("implicit launches = %d, want one warm process", n)
+	}
+	first := backend.specs[0]
+	if first.AccountSlotID != wscred.DefaultAccountSlotID || first.AccountConfigDir != "" ||
+		envValue(claudeWorkerEnv(first.Env), "CLAUDE_CODE_OAUTH_TOKEN") != "environment-only" {
+		t.Fatal("implicit default lost the CLI credential environment")
+	}
+	if dir, err := r.ResolveEphemeralAccountSlot(BackendClaude, ""); err != nil || dir != "" {
+		t.Fatalf("empty request with environment authentication = %q, %v", dir, err)
+	}
+	// A warm implicit process must never serve an explicit default request.
+	if err := call("default"); !errors.Is(err, ErrEphemeralStartFailed) || !strings.Contains(err.Error(), claudeSlotUnauthenticated) {
+		t.Fatalf("explicit default with no file = %v", err)
+	}
+	writeTestClaudeAuth(t, filepath.Join(r.opts.ExplicitHome, ".claude"), "valid")
+	if err := call("default"); err != nil || backend.startCount() != 2 {
+		t.Fatalf("authenticated explicit default starts = %d, err = %v", backend.startCount(), err)
+	}
+	if err := reg.SetActive(BackendClaude, "slot-next"); err != nil {
+		t.Fatal(err)
+	}
+	writeExpiredClaudeAuth(t, named)
+	if dir, err := r.ResolveEphemeralAccountSlot(BackendClaude, ""); err != nil || dir != "" {
+		t.Fatalf("inherited default followed active slot: %q, %v", dir, err)
+	}
+	if err := call(""); !errors.Is(err, ErrEphemeralStartFailed) || !strings.Contains(err.Error(), claudeSlotUnauthenticated) {
+		t.Fatalf("expired active slot = %v", err)
+	}
+	writeTestClaudeAuth(t, named, "restored")
+	for _, slot := range []string{"", "slot-next"} {
+		if err := call(slot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if backend.startCount() != 3 || backend.specs[2].AccountSlotID != "slot-next" || backend.specs[2].AccountConfigDir != named {
+		t.Fatal("inherited and explicit named requests must share the admitted directory and process")
+	}
+}
+
+func TestEphemeralPoolClaudeSlotOverride(t *testing.T) {
+	reg, _ := compactionSlotRegistry(t, BackendClaude)
+	r := &Runner{opts: Options{ExplicitHome: t.TempDir(), AccountSlots: reg, Backends: BuiltinBackendRegistrations(),
+		SlotAuthPreflight: func(string, string) error { return os.ErrPermission },
+	}}
+	if _, err := r.ResolveEphemeralAccountSlot(BackendClaude, ""); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("empty resolver request bypassed override: %v", err)
+	}
+	pool, backend := claudeSlotPool(t, r)
+	_, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: AcquireSpec{Harness: BackendClaude}, Prompt: "work"})
+	if !errors.Is(err, os.ErrPermission) || backend.startCount() != 0 {
+		t.Fatalf("implicit default bypassed override: starts=%d err=%v", backend.startCount(), err)
+	}
+}
+
+func TestEphemeralPoolDefaultSlotKeys(t *testing.T) {
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		ActiveAccountSlotID: func(string) string { return wscred.DefaultAccountSlotID },
+		ResolveAccountSlot:  func(string, string) (string, error) { return "", nil },
+		SweepInterval:       -1,
+	})
+	defer pool.Close()
+	for _, harness := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPiRPC} {
+		spec := AcquireSpec{Harness: harness}
+		implicit := pool.resolveSlotKey(spec)
+		spec.AccountSlotID = wscred.DefaultAccountSlotID
+		explicit := pool.resolveSlotKey(spec)
+		spec.implicitDefault = true
+		pinned := pool.resolveSlotKey(spec)
+		if implicit != pinned || (implicit != explicit) != (harness == BackendClaude) {
+			t.Errorf("%s implicit=%+v pinned=%+v explicit=%+v", harness, implicit, pinned, explicit)
+		}
+	}
+}
 
 func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 	t.Parallel()

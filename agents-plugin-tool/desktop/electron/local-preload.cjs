@@ -30,6 +30,8 @@ const CHANNELS = Object.freeze({
   UPDATE_STATUS: 'ws:local:update-status', // main -> page: update status
 });
 
+const ACTIONS = Object.freeze(['retry', 'open-logs', 'copy-diagnostics']);
+
 // The page acts on a click only while the click's user activation is live.
 const activated = () => !(globalThis.navigator && navigator.userActivation && navigator.userActivation.isActive === false);
 
@@ -98,9 +100,17 @@ function install() {
   // a payload sent before the page's script ran is not lost.
   const latest = {};
   const listeners = {};
+  const isCrashPayload = (value) => !!(value && typeof value === 'object' && value.kind === 'renderer-crash-loop');
   const relay = (channel) => {
     ipcRenderer.on(channel, (_event, value) => {
+      if (channel === CHANNELS.STARTUP_PROGRESS && isCrashPayload(latest[CHANNELS.RECOVERY]?.value)) {
+        delete latest[CHANNELS.STARTUP_PROGRESS];
+        return;
+      }
       latest[channel] = { value };
+      if (channel === CHANNELS.RECOVERY && value && typeof value === 'object') {
+        delete latest[CHANNELS.STARTUP_PROGRESS];
+      }
       const callback = listeners[channel];
       if (callback) { try { callback(value); } catch {} }
     });
@@ -113,12 +123,12 @@ function install() {
   relay(CHANNELS.RECOVERY);
   relay(CHANNELS.STARTUP_PROGRESS);
   relay(CHANNELS.NOTICE);
-  relay(CHANNELS.UPDATE_STATUS);
 
   contextBridge.exposeInMainWorld('werkschaftLocal', Object.freeze({
     action: (act) => {
       if (!activated()) return;
-      ipcRenderer.send(CHANNELS.ACTION, String(act));
+      if (typeof act !== 'string' || !ACTIONS.includes(act)) return;
+      ipcRenderer.send(CHANNELS.ACTION, act);
     },
     onRecovery: subscribe(CHANNELS.RECOVERY),
     onStartupProgress: subscribe(CHANNELS.STARTUP_PROGRESS),
@@ -127,6 +137,7 @@ function install() {
 
   const offer = init.update;
   if (!offer || typeof offer !== 'object') return;
+  relay(CHANNELS.UPDATE_STATUS);
   if (!latest[CHANNELS.UPDATE_STATUS]) latest[CHANNELS.UPDATE_STATUS] = { value: offer.status };
   const send = (command) => {
     if (!activated()) return;

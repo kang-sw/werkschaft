@@ -610,19 +610,23 @@
     if (rows.length) admitted(h);
     kept.apply();
     if (pin) pin.apply();
-    if (anchor) rangeHold(anchor, top);
+    if (anchor) rangeHold(anchor, top, inspect && inspect.scroller);
     return added;
   }
   // Whatever keep/pin left: the board's center anchor holds its reading
   // entry (none at the top) and a board-only page scrolls the document, not
   // the #bcol keep and pin address. Scroll the element that does scroll by
   // the anchor's residual move, through the board's own writer when it owns it.
-  function rangeHold(anchor, top) {
+  function rangeHold(anchor, top, scroller) {
     var d = anchor.isConnected ? anchor.getBoundingClientRect().top - top : 0, doc = document.scrollingElement || document.documentElement, s;
     if (!(Math.abs(d) >= 0.5)) return;
-    for (s = anchor.parentElement; s && s !== doc; s = s.parentElement)
-      if (s.scrollHeight > s.clientHeight && /auto|scroll|overlay/.test(getComputedStyle(s).overflowY)) break;
-    s = s || doc;
+    if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+      s = scroller;
+    } else {
+      for (s = anchor.parentElement; s && s !== doc; s = s.parentElement)
+        if (s.scrollHeight > s.clientHeight && /auto|scroll|overlay/.test(getComputedStyle(s).overflowY)) break;
+      s = s || doc;
+    }
     var b = window.WsBoardScroll;
     if (b && b.owns && b.owns(s) && b.set) b.set(s.scrollTop + d, 'geometry', { force: true });
     else s.scrollTop += d;

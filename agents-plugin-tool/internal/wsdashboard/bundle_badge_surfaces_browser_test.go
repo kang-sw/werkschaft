@@ -87,14 +87,12 @@ func (h *bundleBadgeAgentHost) Handler() http.Handler {
 // the HUD node, the live composer emblem and the compact composer, then the
 // fallback after the badge entry is deleted through the config API and the
 // clear after a manual composer override. WS_BUNDLE_BADGE_SHOTS=<abs dir>
-// keeps the captures. Needs WS_PLAYWRIGHT_MODULE.
+// keeps the captures. Requires Playwright.
 func TestBundleBadgeSurfacesBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_BUNDLE_BADGE_SHOTS")
 	if shots == "" {
 		shots = t.TempDir()

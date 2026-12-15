@@ -19,6 +19,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // This is deliberately a service fake, not a Hosted journal test. Chromium uses
@@ -331,9 +332,7 @@ func runExecHUDChangesBrowser(t *testing.T, scenario string) {
 	if testing.Short() {
 		t.Skip("Chromium acceptance requires subprocess and assembled dashboard")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	const script = "testdata/exec-hud-changes.browser.cjs"
 	const model = "assets/generated/exec-hud-model-classic.mjs"
 	scriptBytes, err := os.ReadFile(script)

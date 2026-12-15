@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -181,24 +184,78 @@ func ClaudeKeychainServiceNames(configDir string) []string {
 
 type claudeCredDoc struct {
 	OAuth *struct {
-		AccessToken      string `json:"accessToken"`
-		RefreshToken     string `json:"refreshToken"`
-		SubscriptionType string `json:"subscriptionType"`
+		AccessToken      string          `json:"accessToken"`
+		RefreshToken     string          `json:"refreshToken"`
+		SubscriptionType string          `json:"subscriptionType"`
+		ExpiresAt        json.RawMessage `json:"expiresAt"`
 	} `json:"claudeAiOauth"`
 }
 
 func parseClaudeCredentialPayload(raw []byte) (status ClaudeSlotAuthStatus, subType string, hash [sha256.Size]byte) {
+	return parseClaudeCredentialPayloadAt(raw, time.Now())
+}
+
+func parseClaudeCredentialPayloadAt(raw []byte, now time.Time) (status ClaudeSlotAuthStatus, subType string, hash [sha256.Size]byte) {
 	var doc claudeCredDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return ClaudeSlotAuthCorrupt, "", sha256.Sum256(raw)
 	}
 	if doc.OAuth != nil {
 		subType = strings.TrimSpace(doc.OAuth.SubscriptionType)
-		if strings.TrimSpace(doc.OAuth.AccessToken) != "" || strings.TrimSpace(doc.OAuth.RefreshToken) != "" {
+		expiry := claudeCredentialExpiry(doc.OAuth.ExpiresAt)
+		refreshable := strings.TrimSpace(doc.OAuth.RefreshToken) != ""
+		if refreshable || (strings.TrimSpace(doc.OAuth.AccessToken) != "" && (expiry == 0 || now.UnixMilli() < expiry)) {
 			return ClaudeSlotAuthReady, subType, sha256.Sum256(raw)
 		}
 	}
 	return ClaudeSlotAuthUnauthenticated, subType, sha256.Sum256(raw)
+}
+
+// claudeCredentialExpiry accepts Claude's numeric epochs and timestamp strings.
+// Unknown or overflowing expiry must not turn an otherwise valid token corrupt.
+func claudeCredentialExpiry(raw json.RawMessage) int64 {
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, "\"") {
+		if json.Unmarshal(raw, &text) != nil {
+			return 0
+		}
+	}
+	if n, err := strconv.ParseFloat(text, 64); err == nil && n > 0 && !math.IsNaN(n) && !math.IsInf(n, 0) {
+		if n < 1e12 {
+			n *= 1000
+		}
+		if n < float64(math.MaxInt64) {
+			return int64(n)
+		}
+		return 0
+	}
+	if stamp, err := time.Parse(time.RFC3339Nano, text); err == nil {
+		if ms := stamp.UnixMilli(); ms > 0 {
+			return ms
+		}
+	}
+	return 0
+}
+
+// ClaudeDefaultSlotAuthStatus checks the default file once. Only an absent file
+// may defer authentication to the platform Keychain; named items are never read.
+func ClaudeDefaultSlotAuthStatus(configDir string) ClaudeSlotAuthStatus {
+	if strings.TrimSpace(configDir) == "" {
+		return ClaudeSlotAuthUnauthenticated
+	}
+	raw, err := os.ReadFile(filepath.Join(configDir, ".credentials.json"))
+	if err == nil {
+		defer clear(raw)
+		status, _, _ := parseClaudeCredentialPayload(raw)
+		return status
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return ClaudeSlotAuthUnreadable
+	}
+	if activeClaudeKeychain() != nil {
+		return ClaudeSlotAuthReady
+	}
+	return ClaudeSlotAuthUnauthenticated
 }
 
 // Inspect resolves non-secret authentication state and metadata for configDir.

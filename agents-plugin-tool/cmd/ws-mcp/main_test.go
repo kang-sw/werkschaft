@@ -18,7 +18,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
-var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT"}
+var inheritedWSEnvExemptions = []string{
+	"WS_TEST_EMBEDDED_PACKAGES",
+	"WS_TEST_WAIT_TIMEOUT",
+	"WS_PLAYWRIGHT_MODULE",
+	"WS_ALLOW_PLAYWRIGHT_SKIP",
+}
 
 // TestMain selects canonical build inputs for bare go test independently of
 // legacy caller resource roots.
@@ -101,8 +106,6 @@ func testHomeOverrides(home string) map[string]string {
 		return !filepath.IsAbs(dir)
 	})
 	overrides := map[string]string{
-		"HOME":                home,
-		"WS_CACHE_HOME":       filepath.Join(home, "cache"),
 		"WS_CONFIG_HOME":      filepath.Join(home, "config"),
 		"PATH":                strings.Join(path, string(os.PathListSeparator)),
 		"CLAUDE_CONFIG_DIR":   "",
@@ -111,9 +114,7 @@ func testHomeOverrides(home string) map[string]string {
 		"ZDOTDIR":             "",
 	}
 	if goruntime.GOOS == "windows" {
-		overrides["USERPROFILE"] = home
 		overrides["APPDATA"] = filepath.Join(home, "AppData", "Roaming")
-		overrides["LOCALAPPDATA"] = filepath.Join(home, "AppData", "Local")
 		overrides["HOMEDRIVE"], overrides["HOMEPATH"] = "", ""
 	}
 	for _, entry := range os.Environ() {
@@ -121,7 +122,53 @@ func testHomeOverrides(home string) map[string]string {
 			overrides[key] = ""
 		}
 	}
+	for key, value := range lockTestHomes(home) {
+		overrides[key] = value
+	}
 	return overrides
+}
+
+// lockTestHomes covers both explicit daemon discovery and the fallback used
+// when a read-only launch strips WS_CACHE_HOME. Keep the Go caches and PATH.
+func lockTestHomes(home string) map[string]string {
+	return map[string]string{
+		"HOME":           home,
+		"USERPROFILE":    home,
+		"WS_CACHE_HOME":  filepath.Join(home, "cache"),
+		"XDG_CACHE_HOME": filepath.Join(home, ".cache"),
+		"LOCALAPPDATA":   filepath.Join(home, "AppData", "Local"),
+	}
+}
+
+func lockTestEnv(t *testing.T, base []string) []string {
+	t.Helper()
+	homes := lockTestHomes(t.TempDir())
+	env := slices.DeleteFunc(slices.Clone(base), func(entry string) bool {
+		_, replaced := homes[testEnvKey(entry)]
+		return replaced
+	})
+	for key, value := range homes {
+		env = append(env, key+"="+value)
+	}
+	return env
+}
+
+// The controller discovers the daemon through Runtime, even when the child
+// must receive an explicitly empty Env. Retain the usual cwd and executable.
+func isolatedLockOptions(t *testing.T, opts lockControllerOptions) lockControllerOptions {
+	t.Helper()
+	rt := *opts.lockRuntime()
+	rt.Env = lockTestEnv(t, rt.Env)
+	opts.Runtime = &rt
+	return opts
+}
+
+// Only serial CLI and mock endpoint tests may change the process snapshot.
+func setLockTestHomes(t *testing.T) {
+	t.Helper()
+	for key, value := range lockTestHomes(t.TempDir()) {
+		t.Setenv(key, value)
+	}
 }
 
 func testEnvKey(entry string) string {
@@ -146,6 +193,8 @@ func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
 	env := []string{
 		"WS_TEST_WAIT_TIMEOUT=42s",
 		"WS_TEST_EMBEDDED_PACKAGES=1",
+		"WS_PLAYWRIGHT_MODULE=/opt/playwright",
+		"WS_ALLOW_PLAYWRIGHT_SKIP=1",
 		"WS_UNRELATED_SCRUB_CHECK=drop",
 		"PATH=/usr/bin",
 	}
@@ -154,7 +203,13 @@ func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
 		unset[key] = true
 		return nil
 	}, inheritedWSEnvExemptions...)
-	for _, preserved := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_TEST_EMBEDDED_PACKAGES", "PATH"} {
+	for _, preserved := range []string{
+		"WS_TEST_WAIT_TIMEOUT",
+		"WS_TEST_EMBEDDED_PACKAGES",
+		"WS_PLAYWRIGHT_MODULE",
+		"WS_ALLOW_PLAYWRIGHT_SKIP",
+		"PATH",
+	} {
 		if unset[preserved] {
 			t.Fatalf("%s was unexpectedly unset", preserved)
 		}

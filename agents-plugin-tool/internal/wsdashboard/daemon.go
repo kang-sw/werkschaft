@@ -196,6 +196,8 @@ type DaemonOptions struct {
 	// hides the surface and returns 404 on its routes.
 	EphemeralCalls EphemeralCallLogSource
 	ClaudeImport   ClaudeImportBridge
+	// SessionMigration enables local session clone and move routes when set.
+	SessionMigration SessionMigrationBridge
 	// AccountChanged invalidates processes bound to account credentials.
 	AccountChanged func()
 	// CardBound reports whether replyID is bound to a subordinate whiteboard
@@ -462,7 +464,8 @@ type Daemon struct {
 	boardExportNow      func() time.Time
 	boardExportMaxBytes int64
 	// frontendDump holds the latest browser-built diagnostics zip in memory.
-	frontendDump frontendDumpSlot
+	frontendDump   frontendDumpSlot
+	frontendErrors frontendErrorLog
 	// companionCommands broadcasts agent-director commands to rail streams.
 	companionCommands companionCommandHub
 	// companionEpochOnce mints companionEpochID once per daemon process so open
@@ -818,6 +821,7 @@ type Daemon struct {
 	ephemeralCalls     EphemeralCallLogSource
 	claudeImport       ClaudeImportBridge
 	claudeImports      *claudeImportJobs
+	sessionMigration   SessionMigrationBridge
 	fullStopMu         sync.Mutex
 	fullStopAccepted   bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring

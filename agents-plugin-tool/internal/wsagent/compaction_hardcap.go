@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -59,7 +60,7 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	// Only leads auto-resume after a natural-end crossing: workers report
 	// their finished turn to their parent and compact without reopening it.
 	// A Stage 2 forced interrupt aborted the worker mid-work, so it must
-	// resume (its report is held by compactHoldsReport) instead of settling.
+	// resume (interim completion is held via holding) instead of settling.
 	// Explicit ws/compact calls already returned above via c.compactPending != nil.
 	resume = (resume && c.rec.Lead) || c.compactHardForce
 	triggerPath := "auto_hard_cap"
@@ -166,11 +167,9 @@ func genuineExternalInput(inputs []QueuedInput, mail []string) bool {
 // re-queues the drained input so it lands on the compacted session. The
 // re-queue is one-shot per batch (compactPreTurnStaged): staging that yields
 // no compactPending (rotation budget, unsupported compaction) delivers the
-// input on the current session instead. Mail a report hand-off moved into
-// the waiting reports (reportsCarryMail) counts as mail. Reports true when
-// kickInput returns.
+// input on the current session instead. Reports true when kickInput returns.
 func (c *conv) preTurnHardCompaction(cmd *wsinbox.Command, durable bool, queue, inputs []QueuedInput, mail []string, orphanClaims map[string]bool) bool {
-	if cmd != nil || !(genuineExternalInput(inputs, mail) || c.reportsCarryMail(c.rec.Reports)) {
+	if cmd != nil || !genuineExternalInput(inputs, mail) {
 		return false
 	}
 	skip := c.compactPreTurnStaged
@@ -213,11 +212,34 @@ func steeredGenuine(recs []wsinbox.Record) bool {
 	return false
 }
 
-// noteGenuineSteer restarts the hard-cap budget after a genuine mid-turn
-// steer, unless a daemon hard-cap interrupt is in flight: that interrupt
-// keeps its continuation intent and the turn end compacts as planned
-// (compactInterruptOwned covers compactHardInterrupt and compactHardAbort).
+// noteGenuineSteer promotes an active internal advisory turn when genuine
+// external input is accepted mid-turn (clearing compactInternalTurn and
+// atomically opening TurnOpen/TurnStartedAt/TurnStartSeq for child turns),
+// and restarts the hard-cap budget unless a daemon hard-cap interrupt is in
+// flight (compactInterruptOwned covers compactHardInterrupt and
+// compactHardAbort).
 func (c *conv) noteGenuineSteer() {
+	if c.compactInternalTurn {
+		c.compactInternalTurn, c.idleNudge.nudgeTurn = false, false
+		if c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0) {
+			startedAt := time.Now().UnixMilli()
+			if c.r != nil && c.r.opts.Now != nil {
+				startedAt = c.r.opts.Now().UnixMilli()
+			}
+			c.update(func(rec *Record) {
+				if rec.Parent == nil {
+					return
+				}
+				if rec.TurnStartedAt == 0 {
+					rec.TurnStartedAt = startedAt
+					rec.TurnStartSeq = max(c.seq, c.lineOpen)
+				} else if rec.TurnStartSeq == 0 {
+					rec.TurnStartSeq = max(c.seq, c.lineOpen)
+				}
+				rec.TurnOpen = true
+			})
+		}
+	}
 	if c.compactInterruptOwned() {
 		return
 	}

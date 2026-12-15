@@ -54,7 +54,8 @@
         }
         var pid = art.getAttribute && art.getAttribute("data-panel");
         var pOn = !!(pid && window.WsPanelCard && window.WsPanelCard.isPinned && window.WsPanelCard.isPinned(pid));
-        pp.setAttribute("aria-pressed", String(pOn));
+        var panelPinVal = String(pOn);
+        if (pp.getAttribute("aria-pressed") !== panelPinVal) pp.setAttribute("aria-pressed", panelPinVal);
       }
       var mwrap = det.querySelector(".doc-body > .mockup-wrap") || det.querySelector(".mockup-wrap");
       var zkey = mwrap ? mockupKeyOfWrap(mwrap) : "";

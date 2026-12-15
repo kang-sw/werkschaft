@@ -151,16 +151,13 @@ type AgentChild struct {
 	Tier      string          `json:"tier"`
 	Authority PermissionLevel `json:"authority,omitempty"`
 	// State is AgentStatus's value.
-	State string `json:"state"`
-	// LastReport is the first line of its last settled turn's final
-	// message, with that turn's status.
-	LastReport string `json:"last_report,omitempty"`
-	Model      string `json:"model,omitempty"`
-	Effort     string `json:"effort,omitempty"`
-	Cwd        string `json:"cwd,omitempty"`
-	Held       int    `json:"held,omitempty"`
-	Error      string `json:"error,omitempty"`
-	CreatedAt  string `json:"created_at"`
+	State     string `json:"state"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
+	Cwd       string `json:"cwd,omitempty"`
+	Held      int    `json:"held,omitempty"`
+	Error     string `json:"error,omitempty"`
+	CreatedAt string `json:"created_at"`
 	// Activity carries the runner's compact-list inputs across the token route.
 	Activity *AgentChildActivity `json:"activity,omitempty"`
 	// Grants are the child's active capability grants.
@@ -176,7 +173,7 @@ type AgentChildActivity struct {
 	AwaitingReport        bool   `json:"awaiting_report,omitempty"`
 	SettledInterruptError bool   `json:"settled_interrupt_error,omitempty"`
 	// HasActiveDescendant reports a non-closed active descendant at any
-	// depth (running, starting, background, live exec, held reports, an
+	// depth (running, starting, background, live exec, pending work, an
 	// awaited report, or an unsettled error). Additive on the token route;
 	// cleared with Activity before agent-facing output.
 	HasActiveDescendant bool `json:"has_active_descendant,omitempty"`

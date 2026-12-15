@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,11 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type recoveryPythonHost struct {
@@ -65,7 +65,7 @@ func configureHeldWorkerHarness(t *testing.T) (*leadHarness, *reports) {
 	t.Helper()
 	h := newLeadHarness(t)
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = h.recordChildMail(got)
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	for tier, model := range map[string]string{"small": "haiku", "medium": "sonnet"} {
 		if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, tier, "", model, BackendClaude, "low"); err != nil {
@@ -74,6 +74,51 @@ func configureHeldWorkerHarness(t *testing.T) (*leadHarness, *reports) {
 	}
 	h.endpoint = "http://127.0.0.1:1"
 	return h, got
+}
+
+// recordChildMail captures ChildMail calls in got and delivers envelopes for
+// hosted recipients into the harness mailbox using CollectionMailHold protocol.
+func (h *leadHarness) recordChildMail(got *reports) func(string, wsmailbox.Envelope, *CollectionMailHold) error {
+	return func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error {
+		if got != nil {
+			_ = got.childMailRecorder.add(recipient, env, hold)
+		}
+		if h == nil || h.runner == nil {
+			if hold != nil {
+				hold.Enqueued()
+			}
+			return nil
+		}
+		rec, ok := h.runner.memoryRecordOf(recipient)
+		if !ok || rec.WSKey == "" {
+			if hold != nil {
+				hold.Enqueued()
+			}
+			return nil
+		}
+		sender, _ := strings.CutPrefix(env.ReplyTo, wsmailbox.ReplyIDPrefix)
+		if sender == "" {
+			sender, _ = strings.CutPrefix(env.From, wsmailbox.ReplyIDPrefix)
+		}
+		switch m := h.runner.opts.Mail.(type) {
+		case interface {
+			deliverEnvelope(key, sender, text string, hold *CollectionMailHold)
+		}:
+			m.deliverEnvelope(rec.WSKey, sender, env.Content, hold)
+		case interface {
+			deliverFrom(key, sender, text string)
+		}:
+			if hold != nil {
+				hold.Enqueued()
+			}
+			m.deliverFrom(rec.WSKey, sender, env.Content)
+		default:
+			if hold != nil {
+				hold.Enqueued()
+			}
+		}
+		return nil
+	}
 }
 
 func spawnRecoveryWorker(t *testing.T, h *leadHarness) (State, string) {
@@ -109,7 +154,7 @@ func recoveryTokenCall(t *testing.T, endpoint, token, op string, body any) (int,
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+RoutePrefix+"/by-token/"+op, bytes.NewReader(raw))
 	if err != nil {

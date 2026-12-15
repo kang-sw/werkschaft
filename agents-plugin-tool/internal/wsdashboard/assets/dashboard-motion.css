@@ -19,11 +19,11 @@
 .hud-ring, .hbr, .xring { contain: layout paint; }
 .hb .hbr { position: absolute; inset: -2px; border-radius: 6.5px; z-index: 2; pointer-events: none; --ws-ring-c: var(--hb-ring); }
 .hb.sm .hbr { border-radius: 5.5px; }
-:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
+:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
 .rpop-motion-paused, .rpop-motion-paused *, .rpop-motion-paused::before, .rpop-motion-paused::after,
 .rpop-motion-paused *::before, .rpop-motion-paused *::after { animation-play-state: paused !important; }
-html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]),
-html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
+html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .tk .tk-qspin, .tk [class~="tk-job-spin"]),
+html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
   .ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring { animation-play-state: paused !important; }
 }
@@ -41,7 +41,7 @@ html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.
 
 html.rpop-open .rhc-dot,
 html.rpop-open .rhc-live i,
-html.rpop-open .tr-card .skel i,
+html.rpop-open .tr-card .skel i::after,
 html.rpop-open .tr-card .pulse,
 html.rpop-open .cvox[data-state="recording"]::after,
 html.rpop-open .cvox[data-state="transcribing"]::after,
@@ -71,18 +71,18 @@ html.rpop-open .spin,
 html.rpop-open .board-audit[data-state="running"] .li,
 html.rpop-open .gp-page .gact.busy .i,
 html.rpop-open .gp-mode[data-mode="scanning"] .gp-mode-dot,
-html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-prog,
+html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-prog::after,
 html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-ic .i,
 html.rpop-open .gp-page .wtsize.gp-wt-scan,
 html.rpop-open .ep-ibtn.ep-spin .i,
 html.rpop-open .ws-cm-status-dot[data-state="buzz"],
 html.rpop-open .ws-cm-status-dot[data-state="approval"],
-html.rpop-open .acc-pi-prog-bar.is-indeterminate,
+html.rpop-open .acc-pi-prog-bar.is-indeterminate::after,
 html.rpop-open .tr-card.dragging .dz-ok,
 html.rpop-open .tr-card .rubber-path,
 html.rpop-open .d-ov-status-dot[data-spinning="true"]::after,
 html.rpop-open .gwin .ia.busy .i,
-html.rpop-open .dskel i,
+html.rpop-open .dskel i::after,
 html.rpop-open [data-st="stopping"] .xring,
 html.rpop-open .xp-dot[data-st="running"],
 html.rpop-open .xbtn .xspinr,

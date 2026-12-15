@@ -89,7 +89,7 @@ func (r *Runner) DeliverAlarmCheck(replyID string, expectedGen uint64, text stri
 	}
 	err := ErrAlarmLeadBusy
 	c.do(func() {
-		if c.closed || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
+		if r.migrationAdmissionError(replyID) != nil || c.closed || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() || c.turn ||
 			c.compacting || c.compactCommand || c.hasPendingKick() || c.alarmActivityGen != expectedGen {
 			return
 		}
@@ -121,7 +121,7 @@ func (r *Runner) ActiveChildrenSummary(leadReplyID string) []ActiveChildSummary 
 				state = "running"
 			case c.bgTasks > 0 || c.ownsLiveExec():
 				state = "background"
-			case c.holding || c.rec.TurnOpen || len(c.rec.PendingReports) > 0:
+			case c.holding || c.rec.TurnOpen:
 				state = "awaiting-report"
 			case c.held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || c.rec.DurableTurn != nil || c.spawnPending || c.kickDeferred.Load():
 				state = "pending"

@@ -301,6 +301,7 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 			filepath.Clean(slotBDir):         false,
 		}
 		h.runner.Close()
+		useStrictClaudeBackend(&h.config)
 		h.config.ExplicitHome = filepath.Dir(defaultClaudeDir)
 		h.config.AccountSlots = registry
 		h.config.SlotAuthPreflight = func(harness, configDir string) error {
@@ -318,9 +319,13 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 			t.Fatalf("active unauthenticated slot should skip claude, got=%+v err=%v", got, err)
 		}
 
-		// Spawn owner while slot-b is active (so owner gets AccountSlotID "slot-b"), then switch
-		// active slot to authenticated default: routing must inspect slot-b and still skip Claude.
+		// Authenticate the named owner before simulating credential loss.
+		slotAuth[filepath.Clean(slotBDir)] = true
 		owner, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "owner", Tier: "claude.small", Authority: "read-only"})
+		if slot := h.record(owner).AccountSlotID; slot != "slot-b" {
+			t.Fatalf("owner inherited slot %q", slot)
+		}
+		slotAuth[filepath.Clean(slotBDir)] = false
 		if err := registry.SetActive(BackendClaude, wscred.DefaultAccountSlotID); err != nil {
 			t.Fatal(err)
 		}
@@ -340,11 +345,34 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 		// Explicit route pointing to unauthenticated Claude (active default) must NOT silently reroute to Codex.
 		slotAuth[filepath.Clean(slotBDir)] = false
 		setTierRouting(t, h.config.Config, `{"nodes":{"playbook-web-research":{"small":"claude.small"}}}`)
-		got, err = h.runner.ResolveWebResearchTarget(caller, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem})
-		if err != nil || got.Harness != BackendClaude {
-			t.Fatalf("explicit route must not silently reroute, got=%+v err=%v", got, err)
+		for _, source := range []AgentCaller{caller, h.holderOf(owner)} {
+			got, err = h.runner.ResolveWebResearchTarget(source, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem})
+			if !errors.Is(err, os.ErrPermission) || got.Harness != BackendClaude {
+				t.Fatalf("explicit Claude route ignored rejection or redirected: got=%+v err=%v", got, err)
+			}
 		}
 	})
+}
+
+func TestWebResearchExplicitRoutePreservesOtherSlotPolicies(t *testing.T) {
+	for _, harness := range []string{BackendCodex, BackendAgy} {
+		t.Run(harness, func(t *testing.T) {
+			h, caller := webResearchRoutingHarness(t)
+			reg, _ := compactionSlotRegistry(t, harness)
+			if err := reg.SetActive(harness, "slot-next"); err != nil {
+				t.Fatal(err)
+			}
+			h.runner.Close()
+			h.config.AccountSlots = reg
+			h.config.SlotAuthPreflight = func(string, string) error { return os.ErrPermission }
+			h.start()
+			setTierRouting(t, h.config.Config, `{"nodes":{"playbook-web-research":{"small":"`+harness+`.small"}}}`)
+			got, err := h.runner.ResolveWebResearchTarget(caller, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem})
+			if err != nil || got.Harness != harness {
+				t.Fatalf("explicit %s route = %+v, %v", harness, got, err)
+			}
+		})
+	}
 }
 
 func TestWebResearchRoutingBundleSlots(t *testing.T) {
@@ -511,4 +539,83 @@ func TestWebResearchRoutingBundleSlots(t *testing.T) {
 		}
 		assertPlaybookSpawn(t, h, caller, "", "small", "a-cloud", "")
 	})
+}
+
+func TestWebResearchDirectPlaybookPinsCheckedSlot(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	for _, scenario := range []string{"named", "default", "lost-auth", "lost-registry"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, caller := webResearchRoutingHarness(t)
+			reg, dir := compactionSlotRegistry(t, BackendClaude)
+			initial, next := "slot-next", wscred.DefaultAccountSlotID
+			if scenario == "default" {
+				initial, next = next, initial
+			}
+			if err := reg.SetActive(BackendClaude, initial); err != nil {
+				t.Fatal(err)
+			}
+			h.runner.Close()
+			useStrictClaudeBackend(&h.config)
+			h.config.AccountSlots = reg
+			h.config.SlotAuthPreflight = nil
+			h.config.ExplicitHome = t.TempDir()
+			h.start()
+			setTierRouting(t, h.config.Config, `{"nodes":{"playbook-web-research":{"small":"claude.small"}}}`)
+			starts := h.backend.startCount()
+			render := func(_ AgentCaller, _ AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
+				if _, err := resolve(WebResearchTierRole + ":small"); err != nil {
+					return AgentPlaybook{}, err
+				}
+				if err := reg.SetActive(BackendClaude, next); err != nil {
+					t.Fatal(err)
+				}
+				switch scenario {
+				case "lost-auth":
+					if err := os.Remove(filepath.Join(dir, ".credentials.json")); err != nil {
+						t.Fatal(err)
+					}
+				case "lost-registry":
+					h.runner.opts.AccountSlots = nil
+				}
+				return AgentPlaybook{Role: "leaf", WebResearchOnly: true,
+					Bind: func(string) string { return PlaybookWebResearchOnlyMarker + "\nResearch." }}, nil
+			}
+			res, err := h.runner.AgentSpawnPlaybook(caller, AgentPlaybookSpawnRequest{
+				Playbook: WebResearchPlaybookStem, Prompt: "research", Authority: "read-only",
+			}, render)
+			if strings.HasPrefix(scenario, "lost-") {
+				want := "claude_slot_unauthenticated"
+				if scenario == "lost-registry" {
+					want = "slot_unauthenticated"
+				}
+				if err == nil || err.Error() != want {
+					t.Errorf("playbook refusal = %v, want %q", err, want)
+				}
+				if n := h.backend.startCount() - starts; n != 0 || res.Address != "" {
+					t.Errorf("refused playbook returned %q and started %d processes", res.Address, n)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.backend.waitProc(t, starts).nextSent(t)
+			launch := h.backend.start(starts)
+			wantDir := dir
+			if initial == wscred.DefaultAccountSlotID {
+				wantDir = ""
+			}
+			if launch.AccountSlotID != initial || launch.AccountConfigDir != wantDir {
+				t.Fatalf("launch slot=%q dir=%q, want %q dir=%q", launch.AccountSlotID, launch.AccountConfigDir, initial, wantDir)
+			}
+			rec := h.record(agentID(res.Address))
+			if wscred.NormalizeAccountSlotID(rec.AccountSlotID) != initial {
+				t.Fatalf("checked slot %q became %q", initial, rec.AccountSlotID)
+			}
+			_, rev := reg.ActiveSlotState(BackendClaude)
+			if rec.AccountSlotRev != rev {
+				t.Fatalf("creation revision = %d, want %d", rec.AccountSlotRev, rev)
+			}
+		})
+	}
 }

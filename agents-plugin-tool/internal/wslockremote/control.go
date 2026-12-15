@@ -183,6 +183,7 @@ type Control struct {
 	Domain        string            `json:"domain,omitempty"`
 	ETA           string            `json:"eta,omitempty"`
 	Priority      string            `json:"priority,omitempty"`
+	Owner         string            `json:"owner,omitempty"`
 	Exclusive     bool              `json:"exclusive,omitempty"`
 	JobBreakaway  bool              `json:"job_breakaway,omitempty"`
 	Tier          string            `json:"tier,omitempty"`

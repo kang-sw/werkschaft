@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -206,7 +207,7 @@ func TestRunnerCloseCancelsInFlightChildStart(t *testing.T) {
 // runner on the same directory, gated on serving like a daemon start. No
 // start happens before serving opens; then the child launches on the
 // ordinary backend, submits its deferred prompt, and completes the turn with
-// exactly one TurnDone report.
+// exactly one attributed child mail.
 func (f *shutdownStartFixture) resumeOnSuccessor(t *testing.T) {
 	t.Helper()
 	h := f.h
@@ -257,8 +258,11 @@ func (f *shutdownStartFixture) resumeOnSuccessor(t *testing.T) {
 	})
 	h.quiesce(f.id)
 	reps := f.got.list()
-	if len(reps) != 1 || reps[0].Result.Status != TurnDone {
-		t.Fatalf("parent reports = %+v, want exactly one TurnDone", reps)
+	if rec := h.record(f.id); rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("successor did not persist a done turn: %+v", rec.LastTurn)
+	}
+	if len(reps) != 1 || reps[0].recipient != leadParent.ReplyID || reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+f.id || reps[0].env.Content != "held result" || reps[0].hold != nil {
+		t.Fatalf("parent mail = %+v, want exactly one attributed held result", reps)
 	}
 }
 

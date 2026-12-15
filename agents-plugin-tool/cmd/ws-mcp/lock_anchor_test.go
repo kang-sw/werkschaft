@@ -23,14 +23,15 @@ func TestLockControllerUsesAnchorAndLegacyPeer(t *testing.T) {
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	code := -1
+	opts := isolatedLockOptions(t, lockControllerOptions{
+		Domain: domain, Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
+		// This path cannot start a supervisor. The payload is never admitted.
+		Executable: filepath.Join(root, "no-ws-mcp-binary"), Env: []string{},
+		Cwd: root, Payload: []string{"never-admitted"}, Stdout: io.Discard, Stderr: diagnostic,
+	})
 	go func() {
 		defer close(done)
-		code = runLockControllerCore(ctx, lockControllerOptions{
-			Domain: domain, Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
-			// This path cannot start a supervisor. The payload is never admitted.
-			Executable: filepath.Join(root, "no-ws-mcp-binary"), Env: []string{},
-			Cwd: root, Payload: []string{"never-admitted"}, Stdout: io.Discard, Stderr: diagnostic,
-		}, stops, lockControllerHooks{BeforeRun: func(ctx context.Context) error {
+		code = runLockControllerCore(ctx, opts, stops, lockControllerHooks{BeforeRun: func(ctx context.Context) error {
 			close(ready)
 			<-ctx.Done()
 			return ctx.Err()
@@ -80,11 +81,11 @@ func TestLockAnchorBridgeLookupExit127(t *testing.T) {
 	root := t.TempDir()
 	diagnostic := newControllerCapture()
 	domain := uuid.NewString()
-	code := runLockControllerCore(context.Background(), lockControllerOptions{
+	code := runLockControllerCore(context.Background(), isolatedLockOptions(t, lockControllerOptions{
 		Domain: domain, Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
 		Env: []string{}, Cwd: root, Payload: []string{"missing-lock-anchor-payload"},
 		Stdout: io.Discard, Stderr: diagnostic,
-	}, nil, lockControllerHooks{})
+	}), nil, lockControllerHooks{})
 	if code != 127 || !strings.HasSuffix(diagnostic.String(), wslock.FormatResult(domain, wslock.OutcomeFail, 127, nil)) {
 		t.Fatalf("code=%d stderr=%s", code, diagnostic.String())
 	}
@@ -120,10 +121,10 @@ func TestLockControllerAnchorRunsWithoutExecutable(t *testing.T) {
 	root := t.TempDir()
 	out, diagnostic := newControllerCapture(), newControllerCapture()
 	domain := uuid.NewString()
-	code := runLockControllerCore(context.Background(), lockControllerOptions{
+	code := runLockControllerCore(context.Background(), isolatedLockOptions(t, lockControllerOptions{
 		Domain: domain, Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
 		Env: []string{}, Cwd: root, Payload: lockTestAnchorCommand(), Stdout: out, Stderr: diagnostic,
-	}, nil, lockControllerHooks{})
+	}), nil, lockControllerHooks{})
 	if code != 0 || !strings.Contains(out.String(), "anchor-payload") || !strings.HasSuffix(diagnostic.String(), wslock.FormatResult(domain, wslock.OutcomePass, 0, nil)) {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, out.String(), diagnostic.String())
 	}
