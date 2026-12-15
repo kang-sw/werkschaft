@@ -49,10 +49,17 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 	if err != nil {
 		return err
 	}
+	tx.enqueue(slot, queues, env, hold)
+	return nil
+}
+
+// enqueue appends to a staged queue, preserving the committed prefix.
+func (tx *Tx) enqueue(slot queueSlot, queues *map[string][]Envelope, env Envelope, hold QueueHold) {
+	name := slot.name
 	queue, holds := (*queues)[name], tx.holds(slot)
 	if hold == nil && len(holds) == 0 {
 		*queues = AppendQueue(*queues, name, env)
-		return nil
+		return
 	}
 	next := make([]QueueHold, len(queue)+1)
 	copy(next, holds)
@@ -89,7 +96,6 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 	if hold != nil {
 		tx.queueCallbacks = append(tx.queueCallbacks, hold.Enqueued)
 	}
-	return nil
 }
 
 // PrependReply returns claimed mail without restoring its former holds.

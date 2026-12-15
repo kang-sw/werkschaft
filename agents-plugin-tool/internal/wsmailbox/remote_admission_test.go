@@ -1,9 +1,11 @@
 package wsmailbox
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -306,5 +308,217 @@ func TestAdmitOnceHoldClaimRetryAndCleanup(t *testing.T) {
 	}
 	if len(p.in.queueHolds) != 0 || hold.removed != 1 || retryHold.queued != 0 {
 		t.Fatalf("cleanup: holds=%v original=%+v retry=%+v", p.in.queueHolds, hold, retryHold)
+	}
+}
+
+func TestAdmitOnceTrimsOnlyOrdinaryMail(t *testing.T) {
+	f := newMemFixture(t)
+	f.open()
+	store := f.paths.Store()
+	const target = "parent"
+	hold := &testQueueHold{held: true}
+	if fresh, err := store.AdmitOnce("held", target, Envelope{Content: "held"}, hold); err != nil || !fresh {
+		t.Fatalf("held admission = %v, %v", fresh, err)
+	}
+	if err := store.Update("fill", func(tx *Tx) error {
+		for i := range MaxQueueLen {
+			if err := tx.Enqueue("", target, Envelope{Content: fmt.Sprint(i)}, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, since, _, err := store.SessionMailSnapshotIfChanged(target, nil, SessionMailRevision{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := store.AdmitOnce("ordinary", target, Envelope{Content: "last"}, nil); err != nil || !fresh {
+		t.Fatalf("ordinary admission = %v, %v", fresh, err)
+	}
+	snap, _, changed, err := store.SessionMailSnapshotIfChanged(target, nil, since)
+	if err != nil || !changed || snap.ReplyQueueLen != MaxQueueLen+1 {
+		t.Fatalf("after trim = %+v, changed=%v, %v", snap, changed, err)
+	}
+	q, err := store.ReplyQueueAutomatic(target)
+	if err != nil || len(q) != MaxQueueLen || q[0].Content != "1" || q[len(q)-1].Content != "last" {
+		t.Fatalf("visible after trim = %v, %v", contents(q), err)
+	}
+	hold.held = false
+	q, err = store.ReplyQueueAutomatic(target)
+	if err != nil || len(q) != MaxQueueLen+1 || q[0].Content != "held" || hold.queued != 1 || hold.removed != 0 {
+		t.Fatalf("released = %v, %v, hold=%+v", contents(q), err, hold)
+	}
+}
+
+func TestAdmitOnceBoundedQueueWork(t *testing.T) {
+	f := newMemFixture(t)
+	p := f.open()
+	store := f.paths.Store()
+	// Leave the revision map at its limit with every tracked queue live.
+	// Sweeping inactive keys would make no progress on the next admission.
+	if err := store.WithReplyLock(func(reply *ReplyStore) error {
+		for i := range maxTrackedRevKeys {
+			id := fmt.Sprintf("peer%d", i)
+			reply.Entries[id] = ReplyEntry{Contacts: map[string]Contact{"other": {}}}
+			reply.Queues[id] = []Envelope{{Content: id}}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := p.in.st.Reply
+	key := "child-" + strings.Repeat("a", 64)
+	allocs := testing.AllocsPerRun(3, func() {
+		for _, want := range []bool{true, false} {
+			if fresh, err := store.AdmitOnce(key, "local", Envelope{Content: "body"}, nil); err != nil || fresh != want {
+				t.Fatalf("admit = %v, %v, want fresh=%v", fresh, err, want)
+			}
+		}
+		if err := store.FinalizeRemote(key); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// Even one full working copy allocates at least once per unrelated
+	// queue and contact map. Allow ample room for the two JSONL encodes.
+	if allocs >= maxTrackedRevKeys/4 {
+		t.Fatalf("admit + duplicate + finalize allocated %.0f times", allocs)
+	}
+	after := p.in.st.Reply
+	if reflect.ValueOf(before.Entries).Pointer() != reflect.ValueOf(after.Entries).Pointer() ||
+		reflect.ValueOf(before.Queues).Pointer() != reflect.ValueOf(after.Queues).Pointer() ||
+		&before.Queues["peer0"][0] != &after.Queues["peer0"][0] {
+		t.Fatal("admission replaced registry maps or an unrelated queue")
+	}
+	if r := p.in.st.revs; len(r.replyID) > maxTrackedRevKeys || r.replyIDRev("peer0") >= r.replyIDRev("local") {
+		t.Fatal("reply revisions kept growing or invalidating unrelated sessions after overflow")
+	}
+}
+
+func TestFinalizeAdmissionsAtomicBatchAndRecovery(t *testing.T) {
+	f := newMemFixture(t)
+	p := f.open()
+	store := f.paths.Store()
+	keys := []string{"child-" + strings.Repeat("a", 64), "child-" + strings.Repeat("f", 64)}
+	for _, key := range keys {
+		if fresh, err := store.AdmitOnce(key, "local", Envelope{Content: key}, nil); err != nil || !fresh {
+			t.Fatalf("admit = %v, %v", fresh, err)
+		}
+	}
+	sub := wswake.Mailbox.SubscribeStores()
+	defer sub.Close()
+	before := p.in.ring.size
+	rev := p.in.st.revs.reply
+	if err := store.FinalizeAdmissions([]string{keys[0], "bad:key"}); err == nil {
+		t.Fatal("accepted an invalid batch")
+	}
+	if err := p.in.ring.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinalizeAdmissions(keys); err == nil {
+		t.Fatal("finalization ignored append failure")
+	}
+	hold := &testQueueHold{held: true}
+	if fresh, err := store.AdmitOnce("failed", "local", Envelope{Content: "failed"}, hold); err == nil || fresh {
+		t.Fatalf("failed admission = %v, %v", fresh, err)
+	}
+	if hold.queued != 0 || len(p.in.queueHolds) != 0 || len(p.in.st.Reply.Queues["local"]) != 2 ||
+		p.in.ring.size != before || p.in.st.revs.reply != rev || len(sub.TakeStores()) != 0 {
+		t.Fatal("failed append published a change")
+	}
+	assertChildren := func(want []string) {
+		t.Helper()
+		got, err := store.ChildAdmissions()
+		slices.Sort(got)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("child witnesses = %v, %v, want %v", got, err, want)
+		}
+	}
+	assertChildren(keys)
+	f.kill(p)
+	p = f.open()
+	assertChildren(keys)
+
+	before = p.in.ring.size
+	rev = p.in.st.revs.reply
+	snapshot, since, changed, err := store.LoadReplyIfChanged(ReplyRevision{})
+	if err != nil || !changed {
+		t.Fatalf("initial snapshot = %v, %v", changed, err)
+	}
+	batch := []string{keys[0], "absent", keys[1], keys[0]}
+	if err := store.FinalizeAdmissions(batch); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(p.in.ring.file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec record
+	if err := json.Unmarshal(raw[before:], &rec); err != nil || rec.Reply == nil || len(rec.Reply.Queues) != 2 || len(rec.Reply.Entries) != 0 {
+		t.Fatalf("expected one two-queue delta, got %s, %v", raw[before:], err)
+	}
+	for _, key := range keys {
+		marker := remoteAdmissionPrefix + key
+		d := rec.Reply.Queues[marker]
+		if d.Drop != 1 || len(d.Add) != 0 || len(snapshot.Queues[marker]) != 1 {
+			t.Fatalf("bad delta or mutated prior snapshot for %s", key)
+		}
+	}
+	if _, _, changed, err := store.LoadReplyIfChanged(since); err != nil || !changed ||
+		p.in.st.revs.reply != rev+1 || !slices.Equal(sub.TakeStores(), []string{p.in.replyPath}) {
+		t.Fatalf("batch publication = %v, %v", changed, err)
+	}
+	before = p.in.ring.size
+	if err := store.FinalizeAdmissions(batch); err != nil || p.in.ring.size != before ||
+		p.in.st.revs.reply != rev+1 || len(sub.TakeStores()) != 0 || len(sub.Hard()) != 0 {
+		t.Fatalf("idempotent cleanup wrote or woke: %v", err)
+	}
+	f.kill(p)
+	p = f.open()
+	assertChildren(nil)
+	if err := p.in.ring.rotate(&p.in.st); err != nil {
+		t.Fatal(err)
+	}
+	f.kill(p)
+	assertChildren(nil) // transient read of the rotated snapshot
+	if q, err := store.ReplyQueue("local"); err != nil || len(q) != 2 || q[0].Content != keys[0] || q[1].Content != keys[1] {
+		t.Fatalf("recipient after rotation = %v, %v", q, err)
+	}
+}
+
+func TestChildAdmissionsOnlyExactPrivateWitnesses(t *testing.T) {
+	store := newMemFixture(t).paths.Store()
+	key := "child-" + strings.Repeat("0a", 32)
+	wrong := "child-" + strings.Repeat("b", 64)
+	sender := "child-" + strings.Repeat("c", 64)
+	multiple := "child-" + strings.Repeat("d", 64)
+	if err := store.WithReplyLock(func(r *ReplyStore) error {
+		for _, k := range []string{key, key + "0", key[:len(key)-1], "child-" + strings.Repeat("A", 64),
+			"child-" + strings.Repeat("g", 64), strings.Repeat("a", 64), "remote-" + key} {
+			r.Queues[remoteAdmissionPrefix+k] = []Envelope{{Content: k}}
+		}
+		r.Queues[key] = []Envelope{{Content: key}}
+		r.Queues[remoteAdmissionPrefix+wrong] = []Envelope{{Content: key}}
+		r.Queues[remoteAdmissionPrefix+sender] = []Envelope{{Content: sender, ReplyTo: "id:peer"}}
+		r.Queues[remoteAdmissionPrefix+multiple] = []Envelope{{Content: multiple}, {Content: multiple}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.ChildAdmissions(); err != nil || !slices.Equal(got, []string{key}) {
+		t.Fatalf("child witnesses = %v, %v", got, err)
+	}
+	want, err := store.LoadReply()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(want.Queues, remoteAdmissionPrefix+key)
+	if err := store.FinalizeAdmissions([]string{key, wrong, sender, multiple}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := store.LoadReply()
+	if err != nil || !reflect.DeepEqual(r.Queues, want.Queues) {
+		t.Fatalf("finalized more than the exact witness: %v, %v", r.Queues, err)
 	}
 }
