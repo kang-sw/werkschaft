@@ -610,6 +610,7 @@ type tokenizer struct {
 	fatal                       bool
 	ordered                     bool
 	literalCode                 bool
+	entityOpeningsOnly          bool
 	literalOpenings             *[]int
 	raw                         rawTags
 	literals                    *literalIndex
@@ -899,7 +900,7 @@ func (t *tokenizer) readContent(name string, from int, fields bodyFieldRules, la
 		case strings.HasPrefix(rest, closing):
 			t.i += len(closing)
 			flush()
-			decoded, literal := joinBodyWithOpenings(segs, t.literalOpenings)
+			decoded, literal := joinBodyWithOpenings(segs, t.literalOpenings, t.entityOpeningsOnly)
 			return decoded, literal, true
 		case wrapper != nil && openingTagPrefix(rest, wrapper.tag):
 			start := t.i

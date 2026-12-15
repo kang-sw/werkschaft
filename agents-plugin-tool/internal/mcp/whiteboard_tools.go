@@ -201,19 +201,19 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		commands = str
 	}
-	var sourceResolver func(string) (string, string, func(), error)
-	if strings.Contains(commands, "src") {
+	var sourceResolver, chartResolver func(string) (string, string, func(), error)
+	if boardSourceMention.MatchString(commands) {
 		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
-			for _, src := range wswhiteboard.PanelSources(commands) {
-				if !filepath.IsAbs(src) || pathUnder(rec.Root, filepath.Clean(src)) {
-					continue
-				}
-				sourceKey := key
-				if sublead != nil {
-					sourceKey = sublead.callerKey
-				}
+			sourceKey := key
+			if sublead != nil {
+				sourceKey = sublead.callerKey
+			}
+			panels := wswhiteboard.PanelSources(commands)
+			if s.boardSourcesNeedPool(commands, rec.Root, panels) {
 				sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
-				break
+				chartResolver = sourceResolver
+			} else if len(panels) > 0 {
+				chartResolver = s.lazyPanelSourceResolver(sourceKey, rec.Root)
 			}
 		}
 	}
@@ -227,6 +227,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				// board images resolve against.
 				SourceRoot:         rec.Root,
 				ResolvePanelSource: sourceResolver,
+				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
 			}
 			if sublead != nil {
 				env.StatusAuthor = sublead.author
