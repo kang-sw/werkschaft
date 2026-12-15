@@ -531,6 +531,9 @@
         }
       }
     },
+    "261216-bug-v0559-ci-run3-typed-nil-crash-test-budgets-and-ubuntu-shard": {
+      "registered_at": "2026-12-15T18:32:14Z"
+    },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
       "registered_at": "2026-12-15T15:37:04Z"
     },
