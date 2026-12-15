@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -214,7 +215,7 @@ func newAgyShardHarness(t *testing.T, enableShard bool, extra func(*Options)) (*
 	shardHost.acp = acp.answer
 
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = got.add
 	h.opts.WSMCP = func(root string) (MCPCommand, error) {
 		return MCPCommand{Command: "python3", Env: map[string]string{"WS_MCP_PROJECT_ROOT": root}}, nil
 	}
@@ -278,14 +279,14 @@ func newDirectAgyShardFixture(t *testing.T) (AgyBackend, *shardFakeHolders, *hol
 func directAgyStartSpec(t *testing.T, host HolderHost, table *holderTable, workDir string, shardEnabled bool) StartSpec {
 	t.Helper()
 	return StartSpec{
-		Root:             workDir,
-		Dir:              wstestutil.CanonicalTempDir(t),
-		Profile:          agentWorkerBuiltinProfile(BackendAgy, nil).Definition,
-		PermissionLevel:  PermissionWorkdirWrite,
-		MCPSession:       &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "tok-direct"},
-		Holder:           &holderChild{host: host, table: table, shardEnabled: shardEnabled, session: holderSession{Kind: holderKindAgentWorker, Backend: BackendAgy, ReplyID: "direct-w", Cwd: workDir}},
-		AccountSlotID:    wscred.DefaultAccountSlotID,
-		Env:              []string{"PATH=/usr/bin", "HOME=" + wstestutil.CanonicalTempDir(t)},
+		Root:            workDir,
+		Dir:             wstestutil.CanonicalTempDir(t),
+		Profile:         agentWorkerBuiltinProfile(BackendAgy, nil).Definition,
+		PermissionLevel: PermissionWorkdirWrite,
+		MCPSession:      &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "tok-direct"},
+		Holder:          &holderChild{host: host, table: table, shardEnabled: shardEnabled, session: holderSession{Kind: holderKindAgentWorker, Backend: BackendAgy, ReplyID: "direct-w", Cwd: workDir}},
+		AccountSlotID:   wscred.DefaultAccountSlotID,
+		Env:             []string{"PATH=/usr/bin", "HOME=" + wstestutil.CanonicalTempDir(t)},
 	}
 }
 
@@ -828,8 +829,8 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 		shardHost.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"`+ids[len(ids)-1]+`"}`)
 
 		eventually(t, "worker fallback exhaustion report", func() bool { return len(got.lead()) == 1 })
-		res := got.lead()[0].Result
-		if res.ID != id || res.Status != TurnFailed || !strings.Contains(res.Error, "660s after 1 automatic continue attempts") {
+		res := h.record(id).LastTurn.Result
+		if got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || res.Status != TurnFailed || !strings.Contains(got.lead()[0].env.Content, "660s after 1 automatic continue attempts") {
 			t.Fatalf("unexpected fallback exhaustion result: %+v", res)
 		}
 	})
@@ -875,7 +876,7 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 		ids := agyPromptIDs(h, holder)
 		shardHost.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"`+ids[len(ids)-1]+`"}`)
 		eventually(t, "in-band drain TurnFailed report", func() bool { return len(got.lead()) == 1 })
-		if rep := got.lead()[0].Result; rep.ID != id || rep.Status != TurnFailed {
+		if rep := h.record(id).LastTurn.Result; got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.Status != TurnFailed {
 			t.Fatalf("unexpected in-band failure report: %+v", rep)
 		}
 	})
@@ -942,7 +943,7 @@ func TestAgyShardStallLogDisabledNormalTimeoutsActive(t *testing.T) {
 		ids := agyPromptIDs(h, holder)
 		shardHost.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"cancelled"},"id":"`+ids[len(ids)-1]+`"}`)
 		eventually(t, "bypassed worker headerless failure report", func() bool { return len(got.lead()) == 1 })
-		if rep := got.lead()[0].Result; rep.ID != id || rep.Status != TurnFailed {
+		if rep := h.record(id).LastTurn.Result; got.lead()[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.Status != TurnFailed {
 			t.Fatalf("unexpected bypassed cutoff report: %+v", rep)
 		}
 	})

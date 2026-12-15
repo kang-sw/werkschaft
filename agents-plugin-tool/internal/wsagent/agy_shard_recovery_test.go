@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -87,7 +88,7 @@ func TestAgyShardAccountSlotIsolation(t *testing.T) {
 	}
 }
 
-func TestAgyShard429QuotaSlotFailoverAndTokenRevoke(t *testing.T) {
+func TestAgyShard429QuotaExhaustionAndTokenRevoke(t *testing.T) {
 	t.Parallel()
 
 	regDir := wstestutil.CanonicalTempDir(t)
@@ -130,55 +131,37 @@ func TestAgyShard429QuotaSlotFailoverAndTokenRevoke(t *testing.T) {
 		},
 	}))
 
-	// Wait for Path 2b failover to launch shard on slot-b and revoke tokA immediately.
-	wstestutil.Wait(t, "sharded worker failed over to slot-b", func() (bool, string) {
-		rec := h.record(id)
-		if rec.AccountSlotID != "slot-b" || rec.HolderID == "" || rec.HolderID == holderA {
-			return false, fmt.Sprintf("slot=%q holder=%q", rec.AccountSlotID, rec.HolderID)
-		}
-		if len(agyPromptIDs(h, rec.HolderID)) != 1 {
-			return false, "waiting for continuation prompt"
-		}
-		return true, "failed over"
+	wstestutil.Wait(t, "sharded worker exhaustion mail", func() (bool, string) {
+		return len(got.lead()) == 1, fmt.Sprintf("mail=%d", len(got.lead()))
 	})
-
-	if _, _, ok := h.runner.ResolveMCPToken(tokA); ok {
-		t.Fatal("exhausted slot default MCPToken was NOT revoked on failover")
+	// Join event processing before checking that no continuation was scheduled.
+	if !h.runner.conv(id).do(func() {}) {
+		t.Fatal("worker loop ended before quota settlement")
 	}
-	if reps := got.lead(); len(reps) != 0 {
-		t.Fatalf("unexpected premature worker report during failover: %+v", reps)
+	rec := h.record(id)
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || !strings.Contains(h.state(id).Error, "rate limit exceeded") {
+		t.Fatalf("unexpected exhaustion result: %+v", rec)
 	}
-
-	recB := h.record(id)
-	holderB := recB.HolderID
-	if !strings.HasPrefix(holderB, "gs-") {
-		t.Fatalf("failover holder = %q, want gs- shard holder", holderB)
+	if rec.AccountSlotID != wscred.DefaultAccountSlotID || rec.PendingAccountSlotID != "" || rec.QuotaContinuation != nil || h.state(id).QuotaContinuation != nil {
+		t.Fatalf("worker switched slots or scheduled continuation: %+v", rec)
 	}
-	keyB, ok := shardHost.shardKeyFor(holderB)
-	if !ok || keyB.Slot != "slot-b" {
-		t.Fatalf("failover ShardKey = %+v (ok=%v), want Slot=slot-b", keyB, ok)
+	if rec.HolderID != holderA || len(shardHost.launches()) != 1 || len(agyPromptIDs(h, holderA)) != 1 {
+		t.Fatalf("worker relaunched or replayed: record=%+v launches=%+v", rec, shardHost.launches())
 	}
-	tokB := recB.MCPToken
-	if tokB == "" || tokB == tokA {
-		t.Fatalf("failover MCPToken = %q (tokA=%q), want fresh token", tokB, tokA)
+	mail := got.lead()[0]
+	if mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.Contains(mail.env.Content, "rate limit exceeded") {
+		t.Fatalf("unexpected exhaustion mail: %+v", mail)
 	}
-	if _, _, ok := h.runner.ResolveMCPToken(tokB); !ok {
-		t.Fatal("failover slot-b MCPToken failed to resolve")
+	if _, _, ok := h.runner.ResolveMCPToken(tokA); !ok {
+		t.Fatal("held worker token revoked before close")
 	}
-
-	// Complete continuation turn on slot-b and confirm single TurnDone report.
-	promptB := agyPromptIDs(h, holderB)[0]
-	shardHost.out(holderB,
-		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"recovered on slot-b"}}}}`,
-		jsonLine(map[string]any{"jsonrpc": "2.0", "id": promptB, "result": map[string]any{"stopReason": "end_turn"}}),
-	)
-	wstestutil.Wait(t, "failover worker TurnDone report", func() (bool, string) {
-		return len(got.lead()) == 1, fmt.Sprintf("reports=%d", len(got.lead()))
+	if _, err := h.runner.CloseConversation(id); err != nil {
+		t.Fatalf("CloseConversation: %v", err)
+	}
+	wstestutil.Wait(t, "closed worker MCP token revoked", func() (bool, string) {
+		_, _, ok := h.runner.ResolveMCPToken(tokA)
+		return !ok, "waiting for close to revoke token"
 	})
-	rep := got.lead()[0].Result
-	if rep.ID != id || rep.Status != TurnDone || !strings.Contains(rep.Message, "recovered on slot-b") {
-		t.Fatalf("unexpected failover result: %+v", rep)
-	}
 }
 
 func TestAgyShardDrainOnAccountSignedInAndAuthRefresh(t *testing.T) {
@@ -234,7 +217,7 @@ func TestAgyShardDrainOnAccountSignedInAndAuthRefresh(t *testing.T) {
 		)
 		wstestutil.Wait(t, "in-flight gen0 worker completed", func() (bool, string) {
 			for _, rep := range got.lead() {
-				if rep.Result.ID == id1 && rep.Result.Status == TurnDone {
+				if rep.env.ReplyTo == wsmailbox.ReplyIDPrefix+id1 && h.record(id1).LastTurn != nil && h.record(id1).LastTurn.Result.Status == TurnDone {
 					return true, "done"
 				}
 			}
@@ -345,9 +328,9 @@ func TestAgyShardSharedCrashNoReplayAndRevokesTokens(t *testing.T) {
 		return len(reps) == 2, fmt.Sprintf("reports=%d", len(reps))
 	})
 
-	seen := map[string]TurnResult{}
+	seen := map[string]capturedChildMail{}
 	for _, rep := range got.lead() {
-		seen[rep.Result.ID] = rep.Result
+		seen[strings.TrimPrefix(rep.env.ReplyTo, wsmailbox.ReplyIDPrefix)] = rep
 	}
 	for _, id := range []string{id1, id2} {
 		// Wait for the worker loop to finish processGone (which revokes the MCP
@@ -357,7 +340,7 @@ func TestAgyShardSharedCrashNoReplayAndRevokesTokens(t *testing.T) {
 			t.Fatalf("worker %s loop ended before processGone completed", id)
 		}
 		res, ok := seen[id]
-		if !ok || res.Status != TurnFailed {
+		if !ok || h.record(id).LastTurn == nil || h.record(id).LastTurn.Result.Status != TurnFailed {
 			t.Fatalf("worker %s result = %+v (present=%v), want TurnFailed", id, res, ok)
 		}
 		rec := h.record(id)
@@ -453,7 +436,7 @@ func TestAgyShardRestartMCPRestorationForHeldWorker(t *testing.T) {
 	)
 	wstestutil.Wait(t, "rejoined gs- worker completed turn", func() (bool, string) {
 		for _, rep := range got.lead() {
-			if rep.Result.ID == id && rep.Result.Status == TurnDone {
+			if rep.env.ReplyTo == wsmailbox.ReplyIDPrefix+id && h.record(id).LastTurn != nil && h.record(id).LastTurn.Result.Status == TurnDone {
 				return true, "done"
 			}
 		}
