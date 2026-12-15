@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -49,6 +50,12 @@ func childMailBody(res TurnResult) string {
 // delivery is not held by a collection, it wakes the mailbox and signals a
 // resident parent's loop to flush any debounced child mail.
 func (r *Runner) postChildMail(rec Record, parent ParentRef, text string) error {
+	return r.admitChildMail(rec, parent, text, "")
+}
+
+// admitChildMail publishes the wake before returning. Callers checkpoint turn
+// closure afterward, then finalize the admission witness.
+func (r *Runner) admitChildMail(rec Record, parent ParentRef, text, key string) error {
 	if r == nil {
 		return errors.New("runner is nil")
 	}
@@ -63,9 +70,10 @@ func (r *Runner) postChildMail(rec Record, parent ParentRef, text string) error 
 	if hold != nil && !hold.BeginPost() {
 		return nil
 	}
-	if r.opts.ChildMail == nil {
+	keyed := key != "" && r.opts.ChildMailStore != nil
+	if !keyed && r.opts.ChildMail == nil {
 		err := errors.New("child mail poster is not configured")
-		if hold != nil {
+		if hold != nil && key == "" {
 			hold.PostFailed()
 		}
 		if r.opts.Log != nil {
@@ -82,14 +90,35 @@ func (r *Runner) postChildMail(rec Record, parent ParentRef, text string) error 
 		Content: text,
 		SentAt:  r.now().UTC().Format(time.RFC3339),
 	}
-	if err := r.opts.ChildMail(parent.ReplyID, env, hold); err != nil {
+	fresh := true
+	var err error
+	if keyed {
+		// A typed nil would install a live queue observer on ordinary mail.
+		var observer wsmailbox.QueueHold
 		if hold != nil {
-			hold.PostFailed()
+			observer = hold
+		}
+		fresh, err = r.opts.ChildMailStore().AdmitOnce(key, parent.ReplyID, env, observer)
+	} else {
+		err = r.opts.ChildMail(parent.ReplyID, env, hold)
+	}
+	if err != nil {
+		if hold != nil {
+			if key != "" {
+				// Store observers run only on commit. Discard this unattached
+				// hold without marking its collection member as skipped.
+				hold.posting.Store(false)
+			} else {
+				hold.PostFailed()
+			}
 		}
 		if r.opts.Log != nil {
 			fmt.Fprintf(r.opts.Log, "agent %s: child mail to %s: %v\n", rec.ReplyID, parent.ReplyID, err)
 		}
 		return err
+	}
+	if !fresh {
+		return nil
 	}
 	if !hold.FinishPost() {
 		wswake.Mailbox.Wake()
@@ -151,4 +180,29 @@ func (r *Runner) flushParentChildMail(id string) {
 		r.parkedMailFlush[id] = true
 	}
 	r.mu.Unlock()
+}
+
+// finalizeChildMail retires a witness only after the caller checkpoints delivery.
+// Failure leaves a harmless witness for recovery; finalization never wakes.
+func (r *Runner) finalizeChildMail(key string) {
+	if r == nil || key == "" || r.opts.ChildMailStore == nil {
+		return
+	}
+	if err := r.opts.ChildMailStore().FinalizeRemote(key); err != nil && r.opts.Log != nil {
+		fmt.Fprintf(r.opts.Log, "child mail finalize: %v\n", err)
+	}
+}
+
+// childAdmissionKey keeps child admissions separate from remote mail witnesses.
+func childAdmissionKey(rec Record, kind, identity string) string {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%q/%d/%q/%q", rec.ReplyID, rec.OpenGen, kind, identity)))
+	return fmt.Sprintf("child-%x", digest)
+}
+
+// childTurnKey uses only persisted turn identity, unchanged by interrupted replay.
+func childTurnKey(rec Record) string {
+	if rec.DurableTurn != nil && rec.DurableTurn.ID != "" {
+		return childAdmissionKey(rec, "turn", "durable:"+rec.DurableTurn.ID)
+	}
+	return childAdmissionKey(rec, "turn", fmt.Sprintf("turn:%d:%d", rec.TurnStartSeq, rec.TurnStartedAt))
 }

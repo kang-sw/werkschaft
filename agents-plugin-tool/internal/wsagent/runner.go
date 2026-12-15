@@ -353,6 +353,9 @@ type Options struct {
 	// hold in the same transaction. A nil hold means ordinary delivery.
 	// The runner wakes the mailbox and flushes the parent after enqueue.
 	ChildMail func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error
+	// ChildMailStore supplies the production store for idempotent child mail.
+	// Nil falls back to ChildMail for injectable posters.
+	ChildMailStore func() wsmailbox.Store
 	// SupervisorAlert, when not nil, delivers the worker supervisor's alert
 	// about a spawned worker to its external lead parent (ParentLead): a
 	// daemon notice independent of turn completion. Nil
