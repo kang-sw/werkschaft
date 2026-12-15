@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9f2d55e8f95a92cd
 sage-review-completeness-reviewed: 9f2d55e8f95a92cd
+completed: 2026-12-16
 ---
 
 # Dashboard swap timeout, Ticket Map, usage, and git-marks latency
