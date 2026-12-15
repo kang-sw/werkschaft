@@ -731,6 +731,9 @@
     "261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks": {
       "registered_at": "2026-12-15T10:09:17Z"
     },
+    "261215-feat-electron-perfetto-trace-capture-toggle": {
+      "registered_at": "2026-12-15T11:42:53Z"
+    },
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
       "registered_at": "2026-12-15T06:20:35Z"
     },
