@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d98d2262a673c3b3
 sage-review-completeness-reviewed: d98d2262a673c3b3
+completed: 2026-12-15
 ---
 
 # Detect Empty Claude HTTP MCP Tool Tables ("tools":[]) and Harden wsagent Recovery
@@ -118,3 +119,25 @@ Implement the T0 `wsagent` changes and unit/integration tests covering:
 5. **Verification:**
    - Add targeted regression tests in `agents-plugin-tool/internal/wsagent/` using `wstestutil` waits (covering empty `"tools":[]` on live worker & lead init with `"ws"` reporting `"connected"`, 0-tool-call turn triggering idle restart, mid-turn reconnect + successful tool call releasing `mcpInitToolsMissing` without restart, healthy replacement init clearing init-missing state, a replacement process whose live init lists `mcp__ws__*` tools while a call still returns `"No such tool available"` causing no second restart (`mcpToolRestarted` bound held), a legacy-only lead init registering no phantom `mcpSeen` entry, `ws` reporting `failed` or a still-connecting status not emitting `MCPToolsMissing`, `takeMCPWaitMiss` triggering post-replay `checkMCP` (including its consumed first-strike reconnect), and `replayDone` honoring `c.mcpRestartDue()`).
    - Run targeted `go test -race` on `agents-plugin-tool/internal/wsagent/` (covering all new and pinned tests above), `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, and `GOOS=windows go vet ./...` (via `ws/exec.shell` for narrow checks or `ws/exec.locked` for package-wide runs, host-neutral without hardcoding lock profiles).
+
+### Result (91c53bc530) - 2026-12-15
+
+Landed on `impl/develop/dial-clone-acorn` (`7089365e68..91c53bc5305f662ccea5701789e81a11ea292f6c`), T0 transparent, all in `agents-plugin-tool/internal/wsagent/`:
+
+- `3c417b1cf2` spine: `Event.MCPToolsMissing`, `Event.MCPInitToolsPresent`, `conv.mcpInitToolsMissing`, `conv.rejoinMCPCheck` (cleared in `clearProcessMCP`).
+- `e4e36fbeae` source: non-fatal live-init ws tool check (`initMCPEvents` / `initWSTools` in `claude_events.go`, `leadInit` takes `replayInit`; gated on `!replayInit && init.Tools != nil` with the worker/lead expectation gates; legacy-only lead tools count as present with no signal). Missing tools with ws `connected` suppress ws `MCPConnected` and emit `MCPCheck{MCPRefresh, MCPToolsMissing}`; listed `mcp__ws__*` emits `MCPInitToolsPresent`, which clears only `mcpInitToolsMissing`. `mcpChecked` no longer clears an init-evicted server on connected status or a successful reconnect (adds it to `mcpBroken` with `mcpToolBroken`; the `mcpToolRestarted` 1-restart bound holds). Rejoin wait-miss (worker `restoreWorkerMCP`, lead `attach && rec.MCPToken` branch, token-free log) sets `rejoinMCPCheck` for a post-replay check.
+- `20adef2388` tests: `mcp_init_tools_test.go` (`TestClaudeMCPInitTools`, `TestClaudeMCPInitRestrictedWorker`, `TestClaudeMCPInitPresenceOnlyClearsMissing`, `TestClaudeMCPInitLegacyLeadSeen`, `TestClaudeMCPInitToolsRecovery`, `TestClaudeMCPRejoinWaitMissRefresh`).
+- `91c53bc530` review repairs (3 Important from code-review-lite `29bfa65b`): post-dispatch idle `restartIfDue` in `replayDone`; failed-list rejoin probe; per-check `mcpLiveOK` so a live successful ws tool result invalidates that check's older failures and queued refreshes (`mcpAgain` now records only untargeted requests). Tests: `TestClaudeLeadRejoinBrokenMCPCurrentRouteIdle`, `TestClaudeMCPInitLiveSuccessDuringCheck`, gated-Status strengthening of `TestClaudeMCPRejoinWaitMissRefresh`.
+
+Decisions:
+
+- `replayDone` does not add `|| c.mcpRestartDue()` to the pre-dispatch restart gate: that would restart ahead of held input and break the pinned `TestClaudeLeadRejoinBrokenMCPCurrentRouteWaitsForIdlePoint` (`ebd9c92e42`). Instead, after held input is dispatched, a still-idle process reconsiders `restartIfDue()` before `armIdle()` (stale-route priority, compaction, and shutdown guards unchanged), covering the stranded idle-restart case.
+- The wait-miss probe calls `c.checkMCP([]string{ReservedMCPServer})` (failed-server list) rather than `c.checkMCP(nil, ReservedMCPServer)`: it still forces `ReconnectMCP("ws")` on a connected transport, but a reconnect already attempted during replay can no longer turn the probe into a false second strike; an actual later `"No such tool available"` still finds the consumed first strike.
+
+Reviews: code-review-lite (worker, `f4175c6d`) clean; lead code-review-lite (`29bfa65b`) 3 Important, all fixed in `91c53bc530`; delta code-review-lite (`9b13e0e3`) clean; code-review-performance (`42f38d21`) clean.
+
+Verification:
+
+- `go test -race -count=3 ./internal/wsagent/ -run <22 new + pinned tests>` (incl. `TestCheckClaudeInit`, `TestClaudeInitHolderReplayRetiredWSTool`, `TestWorkerMCP*`, `TestLeadMCP*`, `TestHeldWorkerMCPLogsMissedStartupWait`, `TestClaudeLeadRejoinBrokenMCPCurrentRouteWaitsForIdlePoint`): pass x3.
+- `go test -race -count=1 -timeout 40m ./internal/wsagent/...` at `91c53bc530`: exit 1, sole failure `TestCheckoutReleaseOccupancyCountsClosedLiveProcess` with `git rev-parse --show-toplevel: signal: segmentation fault` (host git subprocess crash; an earlier full run's sole failure was `TestWorkerLifecycleCapturesHolderIdentityAndSyntheticEnd` with `not a git repository`). Both pass `-race -count=3` in isolation and do not touch changed code; classified as environmental flakes.
+- `GOOS=windows go vet ./...`: exit 0. `go test -count=1 ./internal/wstestutil/...` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`): ok. `go vet ./internal/wsagent/`: exit 0; `gofmt -l` lists only pre-existing `runner_final_reply_test.go`; 0 new warnings.

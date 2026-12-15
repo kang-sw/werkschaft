@@ -59,6 +59,9 @@ func (c *conv) restoreWorkerMCP() {
 			logOutcome("restored")
 			if c.r.takeMCPWaitMiss(rec.MCPToken) {
 				logOutcome("missed wait before restoration")
+				// The missed request may have cost the process its ws
+				// tools: replayDone checks them once.
+				c.rejoinMCPCheck = true
 			}
 		}
 		return

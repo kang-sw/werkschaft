@@ -523,15 +523,24 @@ type conv struct {
 	// idle point (mcpRestartDue). mcpRestarted outlives the process: the
 	// servers an automatic
 	// restart was for that have not connected since. mcpChecking runs
-	// while a check is off the loop, and mcpAgain asks for one more after
-	// it, for mcpAgainNames.
+	// while a check is off the loop. mcpAgain remembers an untargeted
+	// check even if live successes clear all queued server names.
 	mcpSeen               map[string]bool
 	mcpReconnectAttempted map[string]bool
 	// Tool-table failure bounds survive transport reconnects and process replacement.
 	mcpToolBroken    map[string]bool
 	mcpToolRestarted map[string]bool
-	mcpAgainRefresh  []string
-	mcpRestarted     map[string]bool
+	// mcpInitToolsMissing are servers this process's live init reported
+	// connected without their tools; a connected status cannot clear them.
+	mcpInitToolsMissing map[string]bool
+	// mcpLiveOK tracks successful calls observed by the loop since the
+	// current check started. They supersede that check's failures only.
+	mcpLiveOK map[string]bool
+	// rejoinMCPCheck asks replayDone for one forced ws tool-table check: the
+	// rejoined process missed its MCP startup wait before restoration.
+	rejoinMCPCheck  bool
+	mcpAgainRefresh []string
+	mcpRestarted    map[string]bool
 	// mcpStale is a rejoined process whose ws-mcp route (Record.MCPURL)
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool
