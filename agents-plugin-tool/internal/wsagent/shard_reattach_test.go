@@ -274,8 +274,9 @@ func TestShardCompleteCensusAbsenceSettlesSessionWithSamePIDSibling(t *testing.T
 	}
 	completeRecoveryWorker(t, h, BackendAgy, "gs-shardA-2")
 	wstestutil.Wait(t, "sibling turn completed", func() (bool, string) {
+		turn := h.record(id2).LastTurn
 		for _, rep := range got.list() {
-			if rep.Result.ID == id2 && rep.Result.Status == TurnDone {
+			if rep.env.ReplyTo == AgentAddress(id2) && turn != nil && turn.Result.Status == TurnDone {
 				return true, "done"
 			}
 		}
