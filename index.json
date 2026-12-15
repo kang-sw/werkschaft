@@ -551,7 +551,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-15T05:33:02Z"
+        "touched_at": "2026-12-15T05:33:36Z",
+        "impl": {
+          "branch": "impl/develop/diary-emit-gear"
+        }
       }
     },
     "261215-bug-sweep16-scenery-worker-fallback-and-quiescence": {
