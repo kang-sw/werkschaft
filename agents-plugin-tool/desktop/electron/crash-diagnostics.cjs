@@ -3,16 +3,39 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { redact } = require('./diagnostics.cjs');
 
-// A log message can contain a whole header list, a quoted JSON object, or
-// several cookie values. Drop ambiguous credential-bearing fields as a unit.
-const sensitive = /ws_dashboard_localhost|token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier|^(?:session|login|key|sig|code|state|otp|private)$/i;
+// Ambiguous short names are credentials only in structured assignments or
+// queries. Header lists and complex values still fail closed as a unit.
+const sensitive = /ws_dashboard_localhost|token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier/i;
+const shortSensitive = /^(?:session|login|key|sig|code|state|otp|private)$/i;
 function scrubText(value) {
-  const text = String(value).slice(0, 16_384).replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ')
-    .replace(/(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/[^\s"'<>]+|(?:data|blob):[^\s"'<>]+|[?#][^\s"'<>]*/gi, '[url]');
-  if (/\b(?:bearer|basic|digest)\s+\S|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@/i.test(text)) return '[redacted]';
-  for (const match of text.matchAll(/(?<![\w.-])[\w.-]+(?: (?:key|link))?\\*["']?\s*[:=]/gi)) {
-    if (sensitive.test(match[0].replace(/[\\"'\s:=]+$/, ''))) return '[redacted]';
+  let text = String(value).slice(0, 16_384).replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ')
+    .replace(/(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/[^\s"'<>]+|(?:data|blob):[^\s"'<>]+|[?#](?=[\w.-]+=)[^\s"'<>]+/gi, '[url]');
+  if (/\bbearer\s+\S|\bbasic\s+\S+\s*$|\bdigest\s+\w+\s*=|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@/i.test(text)) return '[redacted]';
+  for (const match of text.matchAll(/\b(?:basic|digest)\s+([a-z0-9+/=_-]+)/gi)) {
+    if (/[A-Z0-9+/=]/.test(match[1])) return '[redacted]';
   }
+  const parts = [];
+  let cursor = 0;
+  // Scan keys independently so an ordinary outer JSON field cannot hide a
+  // nested credential. Each sensitive scalar is consumed at most once.
+  for (const match of text.matchAll(/(?<![\w.-])([\w.-]+(?: (?:key|link))?)(\\*["']?\s*[:=]\s*)/gi)) {
+    const [field, name, separator] = match;
+    const offset = match.index;
+    if (offset < cursor) continue;
+    const structured = /["'=]/.test(separator) ||
+      /[{,]\s*["']?$/.test(text.slice(Math.max(0, offset - 32), offset));
+    if (!sensitive.test(name) && !(structured && shortSensitive.test(name))) continue;
+    const start = offset + field.length;
+    const raw = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,;}\s]*)/.exec(text.slice(start))[0];
+    if (/auth|cookie/i.test(name) || /\\/.test(separator + raw) ||
+        !raw || /^[{[]/.test(raw) ||
+        (/^["']/.test(raw) && raw.at(-1) !== raw[0]) ||
+        (!/^["']/.test(raw) && /^\s+[^,;}\s]/.test(text.slice(start + raw.length)))) return '[redacted]';
+    const quote = /^["']/.test(raw) ? raw[0] : '';
+    parts.push(text.slice(cursor, start), quote + '[redacted]' + quote);
+    cursor = start + raw.length;
+  }
+  text = parts.join('') + text.slice(cursor);
   return redact(text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]'));
 }
 

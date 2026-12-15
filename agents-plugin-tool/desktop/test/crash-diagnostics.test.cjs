@@ -77,3 +77,35 @@ test('redaction keeps safe reasons and removes embedded credentials, query strin
     'line\r\nbreak\u2028token=privateValue',
   ]) assert.doesNotMatch(scrubText(value), /privateValue|[\r\n\u2028]/);
 });
+
+test('ordinary diagnostic prose and punctuation survive scrubbing', () => {
+  for (const message of [
+    'exit code: 1', 'state: failed', 'basic check failed', 'digest mismatch',
+    'Retry? crash #123', 'code: unavailable', 'login: failed',
+    '{"event":"failed","exitCode":1,"reason":"digest mismatch"}',
+  ]) assert.equal(scrubText(message), message);
+});
+
+test('simple secret fields are masked locally while ambiguous credentials fail closed', () => {
+  const event = {
+    event: 'failed', exitCode: 1, reason: 'basic check failed',
+    token: 'privateValue', state: 'privateValue', nested: { session_key: 'privateValue' },
+  };
+  assert.deepEqual(JSON.parse(scrubText(JSON.stringify(event))), {
+    ...event, token: '[REDACTED]', state: '[redacted]', nested: { session_key: '[redacted]' },
+  });
+  assert.equal(scrubText('token=privateValue; exit code: 1; state: failed'),
+    'token=[REDACTED]; exit code: 1; state: failed');
+  for (const message of [
+    'code=privateValue', '{"state":"privateValue"}', 'Basic privateValue',
+    'Digest username=privateValue, response=privateValue',
+    'Basic privateValue; exit code: 1', 'Digest privateValue',
+    'token=privateValue extraPrivateValue', 'token={"nested":"privateValue"}',
+    'token="privateValue', 'Authorization: Basic privateValue',
+    'Cookie: first=privateValue; second=privateValue',
+    'at /path?code=privateValue', 'at /path#state=privateValue',
+    '{"token":"escaped \\"privateValue\\""}',
+    'eyJprivateValue.abcdef.signature', 'user:privateValue@example.test',
+  ]) assert.doesNotMatch(scrubText(message), /privateValue|extraPrivateValue/);
+  assert.equal(scrubText('x'.repeat(100_000)).length, 16_384);
+});
