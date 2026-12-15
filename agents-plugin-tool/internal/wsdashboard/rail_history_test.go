@@ -326,6 +326,161 @@ func TestRailHistoryContractHandler(t *testing.T) {
 	}
 }
 
+func TestRailHistoryPageEndBoundary(t *testing.T) {
+	rt := &archiveRuntimeFake{}
+	f := startRailHistoryFixture(t, rt)
+	ctx := context.Background()
+	shadowOK(t, f.d.meta.PutArchiveMigration(ctx, wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
+
+	assertBoundary := func(name string, body []byte, wantID, wantBucket string, wantActMS, wantSeq int64) railHistoryPage {
+		t.Helper()
+		var p railHistoryPage
+		shadowOK(t, json.Unmarshal(body, &p))
+		if p.End == nil {
+			t.Fatalf("%s: expected non-nil End, body=%s", name, body)
+		}
+		if p.End.ID != wantID || p.End.Bucket != wantBucket || p.End.ActivityMS != wantActMS || p.End.Seq != wantSeq {
+			t.Fatalf("%s: End = %+v, want {ID:%s Bucket:%s ActivityMS:%d Seq:%d}", name, *p.End, wantID, wantBucket, wantActMS, wantSeq)
+		}
+		var raw map[string]any
+		shadowOK(t, json.Unmarshal(body, &raw))
+		rawEnd, ok := raw["end"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: raw JSON \"end\" missing or not object: %s", name, body)
+		}
+		actVal, actOK := rawEnd["activity_ms"].(float64)
+		seqVal, seqOK := rawEnd["seq"].(float64)
+		if rawEnd["id"] != wantID || rawEnd["bucket"] != wantBucket || !actOK || int64(actVal) != wantActMS || !seqOK || int64(seqVal) != wantSeq {
+			t.Fatalf("%s: raw JSON end = %+v, want id=%s bucket=%s activity_ms=%d seq=%d", name, rawEnd, wantID, wantBucket, wantActMS, wantSeq)
+		}
+		return p
+	}
+	assertNoEnd := func(name string, body []byte) railHistoryPage {
+		t.Helper()
+		var p railHistoryPage
+		shadowOK(t, json.Unmarshal(body, &p))
+		if p.End != nil {
+			t.Fatalf("%s: expected nil End, got %+v", name, *p.End)
+		}
+		var raw map[string]any
+		shadowOK(t, json.Unmarshal(body, &raw))
+		if _, hasEnd := raw["end"]; hasEnd {
+			t.Fatalf("%s: raw JSON unexpectedly contains \"end\": %s", name, body)
+		}
+		return p
+	}
+
+	// 0. Empty catalog returns zero rows and omits "end" from JSON.
+	resp, body := railHistoryGET(t, f.base+railHistoryPath+"?limit=2", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty catalog status=%d: %s", resp.StatusCode, body)
+	}
+	emptyPage := assertNoEnd("empty catalog", body)
+	if len(emptyPage.Rows) != 0 || emptyPage.Next != "" || !emptyPage.Exhausted {
+		t.Fatalf("empty catalog page = %+v, want empty exhausted page", emptyPage)
+	}
+
+	// Seed two batches with distinct archive_seq values so end.seq is verified
+	// against the raw tail catalog row rather than earlier visible rows.
+	visRows := []wsmeta.CatalogRow{
+		railHistoryCatalogRow("endvis01", "Visible One", f.project, "20261212", 6000, wsmeta.ArchiveArchived),
+		railHistoryCatalogRow("endvis02", "Visible Two", f.project, "20261211", 3000, wsmeta.ArchiveArchived),
+	}
+	seqVis, err := f.d.meta.CatalogPutBatchSeq(ctx, visRows, nil)
+	shadowOK(t, err)
+
+	hotPendingIDs := []string{"endphot1", "endphot2", "endphot3"}
+	for _, id := range hotPendingIDs {
+		register(t, f.dir, id, f.project, time.Now())
+		f.d.index.reread(id)
+		if _, ok := f.d.index.PeekSession(id); !ok {
+			t.Fatalf("%s not present in hot index after reread", id)
+		}
+	}
+	pendRows := []wsmeta.CatalogRow{
+		railHistoryCatalogRow("endphot1", "Pending Hot 1", f.project, "20261212", 5000, wsmeta.ArchivePendingHot),
+		railHistoryCatalogRow("endphot2", "Pending Hot 2", f.project, "20261212", 4500, wsmeta.ArchivePendingHot),
+		railHistoryCatalogRow("endphot3", "Pending Hot 3", f.project, "20261212", 4000, wsmeta.ArchivePendingHot),
+	}
+	seqPend, err := f.d.meta.CatalogPutBatchSeq(ctx, pendRows, nil)
+	shadowOK(t, err)
+	f.d.archive.raiseSeqHigh(seqPend)
+
+	// (a) Page tail row is an ArchivePendingHot row filtered because it is in the hot index.
+	resp, body = railHistoryGET(t, f.base+railHistoryPath+"?limit=2", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("tail-filtered page status=%d: %s", resp.StatusCode, body)
+	}
+	p1 := assertBoundary("tail-filtered", body, "endphot1", "20261212", 5000, seqPend)
+	if len(p1.Rows) != 1 || p1.Rows[0].ID != "endvis01" || p1.Exhausted || p1.Next == "" {
+		t.Fatalf("tail-filtered page = %+v", p1)
+	}
+
+	// (b) Entire page is filtered: rows: [] with next and end set, exhausted false.
+	resp, body = railHistoryGET(t, f.base+railHistoryPath+"?limit=2&cursor="+p1.Next, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("all-filtered page status=%d: %s", resp.StatusCode, body)
+	}
+	p2 := assertBoundary("all-filtered", body, "endphot3", "20261212", 4000, seqPend)
+	if len(p2.Rows) != 0 || p2.Exhausted || p2.Next == "" {
+		t.Fatalf("all-filtered page = %+v, want rows=[] exhausted=false non-empty next", p2)
+	}
+	var rawP2 map[string]any
+	shadowOK(t, json.Unmarshal(body, &rawP2))
+	if rawRows, ok := rawP2["rows"].([]any); !ok || len(rawRows) != 0 {
+		t.Fatalf("all-filtered raw JSON rows = %#v, want []", rawP2["rows"])
+	}
+	decodedP2, err := decodeRailHistoryCursor(p2.Next)
+	if err != nil || decodedP2.ReplyID != "endphot3" {
+		t.Fatalf("all-filtered next cursor = %+v (err=%v), want ReplyID endphot3", decodedP2, err)
+	}
+
+	// (c) Exhausted page still carries end (with visible tail).
+	resp, body = railHistoryGET(t, f.base+railHistoryPath+"?limit=2&cursor="+p2.Next, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("exhausted visible-tail page status=%d: %s", resp.StatusCode, body)
+	}
+	p3 := assertBoundary("exhausted-visible-tail", body, "endvis02", "20261211", 3000, seqVis)
+	if len(p3.Rows) != 1 || p3.Rows[0].ID != "endvis02" || !p3.Exhausted || p3.Next != "" {
+		t.Fatalf("exhausted-visible-tail page = %+v", p3)
+	}
+
+	// Also verify an exhausted page ending on a filtered pending-hot row carries that row's end.
+	register(t, f.dir, "endphot4", f.project, time.Now())
+	f.d.index.reread("endphot4")
+	if _, ok := f.d.index.PeekSession("endphot4"); !ok {
+		t.Fatal("endphot4 not present in hot index after reread")
+	}
+	seqPend2, err := f.d.meta.CatalogPutBatchSeq(ctx, []wsmeta.CatalogRow{
+		railHistoryCatalogRow("endphot4", "Pending Hot 4", f.project, "20261211", 2000, wsmeta.ArchivePendingHot),
+	}, nil)
+	shadowOK(t, err)
+	f.d.archive.raiseSeqHigh(seqPend2)
+	resp, body = railHistoryGET(t, f.base+railHistoryPath+"?limit=3&cursor="+p2.Next, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("exhausted filtered-tail page status=%d: %s", resp.StatusCode, body)
+	}
+	p4 := assertBoundary("exhausted-filtered-tail", body, "endphot4", "20261211", 2000, seqPend2)
+	if len(p4.Rows) != 1 || p4.Rows[0].ID != "endvis02" || !p4.Exhausted || p4.Next != "" {
+		t.Fatalf("exhausted-filtered-tail page = %+v", p4)
+	}
+
+	// Cursor past all rows returns zero catalog rows and omits "end" from JSON.
+	pastCursor := encodeRailHistoryCursor(wsmeta.CatalogCursor{
+		BucketDate:      "20261211",
+		ArchiveActivity: 2000,
+		ReplyID:         "endphot4",
+	})
+	resp, body = railHistoryGET(t, f.base+railHistoryPath+"?limit=2&cursor="+pastCursor, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("past-end cursor status=%d: %s", resp.StatusCode, body)
+	}
+	pastPage := assertNoEnd("past-end cursor", body)
+	if len(pastPage.Rows) != 0 || pastPage.Next != "" || !pastPage.Exhausted {
+		t.Fatalf("past-end page = %+v, want empty exhausted page", pastPage)
+	}
+}
+
 func TestRailHistoryKeysetConcurrencyAndStaleCursor(t *testing.T) {
 	rt := &archiveRuntimeFake{}
 	f := startRailHistoryFixture(t, rt)

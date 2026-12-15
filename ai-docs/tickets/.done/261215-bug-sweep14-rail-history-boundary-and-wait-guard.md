@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b193e1f384927c69
 sage-review-design-reviewed: b193e1f384927c69
+completed: 2026-12-15
 ---
 
 # Repair Sweep 14 rail-history Raw Pagination Boundary and Legacy waitFor Call Sites
@@ -138,3 +139,24 @@ Immediate Review Sweep 14 (`b85cf4821642031f6a183ac4f1d93757c15c8fda..8356e66832
    - Frontend: in `agents-plugin-tool/frontend/`, run `node build.mjs` and `npm run verify` (all tests including `rail-history-model.test.ts` and typecheck must pass).
    - Go: run `gofmt -l` on touched Go files, `go vet ./...`, `GOOS=windows go vet ./...`, `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...`, `go test -race -count=1 -run 'TestRailHistory|TestDaemonConvHost' ./internal/wsdashboard`, and `go test -tags=browser -c -o /dev/null ./internal/wsdashboard` (plus run `go test -tags=browser -count=1 -run TestRailHistoryBrowser ./internal/wsdashboard` with `NODE_PATH=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules` if Chromium/Playwright is accessible).
    - Verify `git status` has no staged/committed files under `agents-plugin-tool/internal/wsdashboard/assets/generated/`.
+
+### Result (a560703294) - 2026-12-15
+
+- **Landed** (`05b3d69c3d..a560703294`):
+  - `258579198b` — Go `railHistoryBoundary` + `railHistoryPage.End` (`end,omitempty`) populated from the last raw catalog row whenever `len(catRows) > 0` (partially/fully pending-hot-filtered and exhausted pages), omitted for zero catalog rows; TS `RailHistoryBoundary` + optional `RailHistoryPage.end`.
+  - `399f405645` — `RailHistoryModel`: widened `key()`, `rawEnd = page.end ?? page.rows.at(-1)`, mutable `Segment.cursor`/`Gap.end`, private `covered` prefix with merge-on-save, rules 1–4 via a shared `cover(at, cursor, end)` helper; no 0-row `Segment` ever enters `slots`. 8 new unit tests.
+  - `5d0c6b9a26` — `TestRailHistoryPageEndBoundary` (tail-filtered, all-filtered, exhausted, zero-row omission); `conv_host_test.go` and `rail_history_browser_test.go` legacy `waitFor` → `wstestutil.Wait` with diagnostics.
+  - `a560703294` — review-lite Important fix: dropped the rule-1 `(!gap || !complete)` exception, which leaked `covered` when a leading gap was completely refilled with surviving rows (evicting that segment then reloaded from the partial-refill cursor and skipped the filtered prefix). The regression test fails on the old condition and passes on the fix.
+- **Decisions:**
+  - Rule 1 now adopts `covered.cursor` for any segment landing at `slots[0]` (append into empty slots, partial or complete leading-gap refill), matching `cover()`'s unconditional adoption in the zero-row case. This deviates from the Decisions text, whose `!complete` exception was a spec defect.
+  - `mergeGaps` extends the left `Gap` in place (`left.end = right.end`) instead of replacing both, preserving slot identity for `rail-history.ts` `reconcile()`. Partial gap refill still replaces the `Gap` (its cursor changes), unchanged prior behavior.
+  - Legacy `waitFor` helper stays in `index_test.go` (other callers remain).
+- **Verification:**
+  - `node build.mjs` + `npm run verify`: pass (3980 tests: 3977 pass, 0 fail, 3 pre-existing Playwright-gated skips; typecheck ok; `TestFrontendSourceContract|TestJSTestwaitRatchet` ok; 0 warnings).
+  - `node --test src/lib/rail-history-model.test.ts`: 20/20 pass.
+  - `gofmt -l` on touched Go files: clean; `go vet ./...` and `GOOS=windows go vet ./...`: clean.
+  - `go test -count=1 ./internal/wstestutil/... ./internal/frontendcontract/...`: ok (includes `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
+  - `go test -race -count=1 -run 'TestRailHistory|TestDaemonConvHost' ./internal/wsdashboard`: ok.
+  - `go test -tags=browser -c -o /dev/null ./internal/wsdashboard`: ok; `WS_PLAYWRIGHT_MODULE=… go test -tags=browser -count=1 -run TestRailHistoryBrowser ./internal/wsdashboard`: PASS (7/7 subtests).
+  - No files under `assets/generated/` staged or committed.
+- **Review:** code-review-lite found 1 Important (fixed in `a560703294`); code-review-performance:medium clean.

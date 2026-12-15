@@ -63,15 +63,28 @@ type railHistoryRow struct {
 	HTML       string `json:"html,omitempty"`
 }
 
+// railHistoryBoundary is the keyset position of the last raw catalog row a
+// page scanned, independent of which rows survived pending-hot filtering.
+type railHistoryBoundary struct {
+	ID         string `json:"id"`
+	Bucket     string `json:"bucket"`
+	ActivityMS int64  `json:"activity_ms"`
+	Seq        int64  `json:"seq,omitempty"`
+}
+
 // railHistoryPage is the page-mode response. Seq is the in-memory archive
 // high-water seen while serving the page; the client uses it as the starting
-// point for later since-mode catch-up.
+// point for later since-mode catch-up. End is the last raw catalog row the
+// page scanned (nil when the catalog returned no rows); it can lie past the
+// last entry in Rows when pending-hot rows were filtered, so the client must
+// treat it, not Rows' tail, as the page's covered boundary.
 type railHistoryPage struct {
-	State     string           `json:"state"`
-	Rows      []railHistoryRow `json:"rows"`
-	Next      string           `json:"next"`
-	Exhausted bool             `json:"exhausted"`
-	Seq       int64            `json:"seq"`
+	State     string               `json:"state"`
+	Rows      []railHistoryRow     `json:"rows"`
+	Next      string               `json:"next"`
+	Exhausted bool                 `json:"exhausted"`
+	Seq       int64                `json:"seq"`
+	End       *railHistoryBoundary `json:"end,omitempty"`
 }
 
 // railHistorySince is the since-mode response.

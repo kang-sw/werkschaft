@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type fakeConvSessionSource struct{}
@@ -471,9 +473,15 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("meta prune status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	waitFor(t, "expiry pass deletes expiredID conv index", func() bool {
+	wstestutil.Wait(t, "expiry pass deletes expiredID conv index", func() (bool, string) {
 		postPrune, err := d.ConvSearch(ctx, ConvSearchRequest{CallerWorkspace: wsA, Query: "ancient pruned needle"})
-		return err == nil && len(postPrune.Hits) == 0
+		if err != nil {
+			return false, fmt.Sprintf("ConvSearch err=%v", err)
+		}
+		if len(postPrune.Hits) != 0 {
+			return false, fmt.Sprintf("remaining hits=%d", len(postPrune.Hits))
+		}
+		return true, ""
 	})
 	if d.index != nil {
 		d.index.Settle()
