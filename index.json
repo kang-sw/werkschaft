@@ -519,7 +519,14 @@
       "registered_at": "2026-12-14T21:49:20Z"
     },
     "261216-bug-sweep24-audit-agy-shard-compaction-and-rationale-fixes": {
-      "registered_at": "2026-12-15T17:29:31Z"
+      "registered_at": "2026-12-15T17:29:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T17:42:15Z"
+      }
     },
     "261216-bug-v0559-ci-run2-sync-exec-liveness-and-holder-drain-test": {
       "registered_at": "2026-12-15T17:11:21Z",
