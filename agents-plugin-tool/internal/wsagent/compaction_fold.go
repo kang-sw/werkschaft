@@ -128,6 +128,9 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 
 	// Measure intermediate windows independently of the hint. Even the
 	// shorter final mode label must not change their preview threshold.
+	allowance := func(fixed int) int {
+		return min(deltaCap, wscompact.FoldBudget(tokens, fixed))
+	}
 	fixed := intermediate
 	var w wscompact.FoldWindow
 	var ok bool
@@ -147,6 +150,13 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 		w, ok = plan(fixed)
 		if !ok {
 			return summaryFoldWindow{}, false
+		}
+		if w.End < in.Delta.Len() {
+			w, ok = in.Delta.SplitFinal(start, allowance(intermediate), allowance(fixed))
+			if !ok {
+				return summaryFoldWindow{}, false
+			}
+			fixed = intermediate
 		}
 	}
 

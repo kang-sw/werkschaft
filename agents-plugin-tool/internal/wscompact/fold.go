@@ -82,6 +82,42 @@ func (in *FoldInput) Next(start, budgetBytes int) (FoldWindow, bool) {
 		return FoldWindow{}, false
 	}
 
+	return in.render(start, in.Len(), budgetBytes, minEnd, windows, total)
+}
+
+// SplitFinal divides a suffix fitting one ordinary window into an unhinted
+// intermediate and a final tail with its own preview allowance.
+func (in *FoldInput) SplitFinal(start, budgetBytes, finalBytes int) (FoldWindow, bool) {
+	if in == nil || start < 0 || start >= in.Len()-1 || budgetBytes < len(in.marker) || finalBytes < len(in.marker) {
+		return FoldWindow{}, false
+	}
+	limit := budgetBytes/5*2 + budgetBytes%5*2/5
+	_, windows, total := in.plan(start, budgetBytes-len(in.marker), limit)
+	if windows != 1 {
+		return FoldWindow{}, false
+	}
+	capacity := finalBytes - len(in.marker)
+	finalLimit := finalBytes/5*2 + finalBytes%5*2/5
+	used, tail := 0, in.Len()
+	var group foldGroup
+	for i := in.Len() - 1; i > start; i-- {
+		next, size, _ := in.records[i].project(finalLimit, capacity)
+		cost := size + 1 + next.extra(group)
+		if size < 0 || cost > capacity-used {
+			break
+		}
+		used += cost
+		group, tail = next, i
+	}
+	if tail == in.Len() {
+		return FoldWindow{}, false
+	}
+	return in.render(start, in.Len()-1, budgetBytes, tail, 2, total)
+}
+
+func (in *FoldInput) render(start, maxEnd, budgetBytes, minEnd, windows, total int) (FoldWindow, bool) {
+	capacity := budgetBytes - len(in.marker)
+	limit := budgetBytes/5*2 + budgetBytes%5*2/5
 	// Pick the closest feasible boundary to the equal byte share. Replanning
 	// from that boundary spreads any rounding error across the remaining folds.
 	target := total / windows
@@ -90,7 +126,7 @@ func (in *FoldInput) Next(start, budgetBytes int) (FoldWindow, bool) {
 	out.WriteString(in.marker)
 	var group foldGroup
 	used, end := 0, start
-	for ; end < in.Len(); end++ {
+	for ; end < maxEnd; end++ {
 		record := in.records[end]
 		next, size, preview := record.project(limit, capacity)
 		cost := size + 1 + next.extra(group)
