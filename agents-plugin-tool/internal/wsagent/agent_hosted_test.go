@@ -229,7 +229,7 @@ func TestChildReportSupersedesHeldFinalBeforeSuccessor(t *testing.T) {
 	eventually(t, "parent idle and holding for inner child", func() bool {
 		st := h.state(parent)
 		rec := h.record(parent)
-		return st.Status == StatusIdle && st.Holding && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone
+		return st.Status == StatusIdle && st.Holding && !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends
 	})
 	h.runner.conv(parent).do(func() {})
 	if reps := got.lead(); len(reps) != 0 {
@@ -343,7 +343,7 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 		if len(got.list()) != 0 {
 			t.Fatalf("unexpected fallback mail after grace: %+v", got.list())
 		}
-		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		if rec := h.record(a); rec.TurnOpen || rec.LastTurn != nil || rec.Sends == 0 || rec.Voided != rec.Sends {
 			t.Fatalf("settled record = %+v", rec)
 		}
 	})
@@ -380,7 +380,7 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 		if len(got.list()) != 0 {
 			t.Fatalf("unexpected fallback mail on exit during grace: %+v", got.list())
 		}
-		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		if rec := h.record(a); rec.TurnOpen || rec.LastTurn != nil || rec.Sends == 0 || rec.Voided != rec.Sends {
 			t.Fatalf("settled record = %+v", rec)
 		}
 	})
@@ -395,7 +395,7 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 		eventually(t, "background holding settled turn", func() bool {
 			rec := h.record(a)
 			st := h.state(a)
-			return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && st.Holding
+			return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends && st.Holding
 		})
 		h.runner.conv(a).do(func() {})
 		if len(got.list()) != 0 {
@@ -413,7 +413,7 @@ func TestWorkerBackgroundStateHoldsReportAndShowsStatus(t *testing.T) {
 		if len(got.list()) != 0 {
 			t.Fatalf("unexpected fallback mail after restart: %+v", got.list())
 		}
-		if rec := h.record(a); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		if rec := h.record(a); rec.TurnOpen || rec.LastTurn != nil || rec.Sends == 0 || rec.Voided != rec.Sends {
 			t.Fatalf("record after restart = %+v", rec)
 		}
 	})

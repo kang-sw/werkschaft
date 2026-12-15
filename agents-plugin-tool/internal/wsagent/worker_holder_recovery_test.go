@@ -133,7 +133,7 @@ func TestCodexGrandchildCompletionReachesConversationParentExactlyOnce(t *testin
 	wstestutil.Wait(t, "the parent final settled while holding for its grandchild", func() (bool, string) {
 		rec := h.record(parent)
 		st := h.state(parent)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
 				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
@@ -658,7 +658,7 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 	wstestutil.Wait(t, "the parent final settled while holding for its child", func() (bool, string) {
 		rec := h.record(parent)
 		st := h.state(parent)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
 				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
@@ -684,7 +684,7 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 	mu.Lock()
 	snapshot := *opened
 	mu.Unlock()
-	if !snapshot.TurnOpen || snapshot.LastTurn == nil || snapshot.LastTurn.Result.Status != TurnDone {
+	if !snapshot.TurnOpen || snapshot.LastTurn != nil || snapshot.Voided == 0 || snapshot.Voided > snapshot.Sends {
 		t.Fatalf("opening successor record shape unexpected: %+v", snapshot)
 	}
 	if reps := got.lead(); len(reps) != 0 {
@@ -817,7 +817,7 @@ func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	wstestutil.Wait(t, "parent Turn 1 settled while holding for siblings", func() (bool, string) {
 		rec := h.record(parent)
 		st := h.state(parent)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
 				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
@@ -851,7 +851,7 @@ func TestDurableWorkerWithSiblingsHoldsInterimOnFirstChildReport(t *testing.T) {
 	wstestutil.Wait(t, "parent Turn 2 settled while holding for child B", func() (bool, string) {
 		rec := h.record(parent)
 		st := h.state(parent)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
 				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})
@@ -926,7 +926,7 @@ func TestDurableWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	wstestutil.Wait(t, "parent Turn 1 settled while holding for child", func() (bool, string) {
 		rec := h.record(parent)
 		st := h.state(parent)
-		return !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
 				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
 			fmt.Sprintf("rec=%+v st=%+v", rec, st)
 	})

@@ -259,7 +259,7 @@ func TestHeldTurnKeepsAWorkerAwakeUntilItsChildReports(t *testing.T) {
 		t.Fatal("a worker whose turn is held for its child slept")
 	}
 	requireNoLeadMail(t, h, got, w.ID, "a worker whose turn is held for its child")
-	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+	if rec := h.record(w.ID); rec.TurnOpen || rec.LastTurn != nil || rec.Sends == 0 || rec.Voided != rec.Sends {
 		t.Fatalf("held worker's interim record = %+v", rec)
 	}
 	ctx, cancel := wstestutil.WaitContext(t)

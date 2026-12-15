@@ -230,7 +230,7 @@ func TestMailDebounceHandsHeldMailWithAChildReportToAnIdleParent(t *testing.T) {
 	wstestutil.Wait(t, "a idle and holding for b", func() (bool, string) {
 		st := h.state(a)
 		rec := h.record(a)
-		return st.Status == StatusIdle && st.Holding && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone,
+		return st.Status == StatusIdle && st.Holding && !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends,
 			fmt.Sprintf("status=%s holding=%v turnOpen=%v", st.Status, st.Holding, rec.TurnOpen)
 	})
 	h.settledLoop(a)
@@ -753,10 +753,13 @@ func TestMailDebounceRefreshHoldingMailRevalidation(t *testing.T) {
 			return mail.watched(aKey), "watch not installed"
 		})
 
+		var probeMu sync.Mutex
 		var peekRoot, peekKey string
 		var unlockedInPeek bool
 		mail.mu.Lock()
 		mail.peekHook = func(root, key string) (bool, []string, error) {
+			probeMu.Lock()
+			defer probeMu.Unlock()
 			peekRoot, peekKey = root, key
 			cUnlocked := ca.mu.TryLock()
 			if cUnlocked {
@@ -809,8 +812,11 @@ func TestMailDebounceRefreshHoldingMailRevalidation(t *testing.T) {
 		if started, stopped := timers.counts(); started != 0 || stopped != 0 {
 			t.Fatalf("debounce timers started=%d stopped=%d, want 0/0", started, stopped)
 		}
-		if !unlockedInPeek || peekRoot != rec.Root || peekKey != aKey {
-			t.Fatalf("peek unlocked=%v root=%q (want %q) key=%q (want %q)", unlockedInPeek, peekRoot, rec.Root, peekKey, aKey)
+		probeMu.Lock()
+		peekUnlocked, rootSeen, keySeen := unlockedInPeek, peekRoot, peekKey
+		probeMu.Unlock()
+		if !peekUnlocked || rootSeen != rec.Root || keySeen != aKey {
+			t.Fatalf("peek unlocked=%v root=%q (want %q) key=%q (want %q)", peekUnlocked, rootSeen, rec.Root, keySeen, aKey)
 		}
 		if mail.peekCount(aKey) <= beforePeeks {
 			t.Fatalf("peekCount=%d, want > %d", mail.peekCount(aKey), beforePeeks)

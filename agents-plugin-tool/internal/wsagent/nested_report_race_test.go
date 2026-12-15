@@ -35,7 +35,7 @@ func TestNestedReportDeliveryDoesNotRaceTheChildLoop(t *testing.T) {
 	wstestutil.Wait(t, "parent holding for child", func() (bool, string) {
 		rec, ok := convRecord(parent)
 		st := h.state(parent)
-		return ok && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone &&
+		return ok && !rec.TurnOpen && rec.LastTurn == nil && rec.Sends > 0 && rec.Voided == rec.Sends &&
 				st.Status == StatusIdle && st.Holding && !st.HoldingShell,
 			fmt.Sprintf("ok=%v turnOpen=%v lastTurn=%+v status=%s holding=%v shell=%v", ok, rec.TurnOpen, rec.LastTurn, st.Status, st.Holding, st.HoldingShell)
 	})
