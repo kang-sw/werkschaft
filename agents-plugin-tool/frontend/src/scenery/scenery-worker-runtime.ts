@@ -5,7 +5,8 @@
 //
 // Snapshots go out on init, on every state transition (ready, context
 // lost/restored, failure, pack event/result, loop start/stop, attribute change)
-// and at most once per SCENERY_WORKER_STATS_INTERVAL_MS from rendered frames.
+// and on static draws. Looping frame stats are throttled to the protocol interval.
+import { normalizeFrameCost } from '../shader-pack/canvas-frame-cost.ts';
 import { mountSceneryRenderer, SCENERY_GL_FLAGS } from './scenery-renderer.ts';
 import type { SceneryRendererHandle, SceneryRendererOptions, SceneryRenderSurface } from './scenery-renderer.ts';
 import type { GroundRegistry } from './ground-registry.ts';
@@ -104,7 +105,10 @@ export function createSceneryWorkerRuntime(scope: SceneryWorkerScope, deps: Scen
         handle.onShaderPackEvent(event => { if (!closed) scope.post({ type: 'pack-event', event, snapshot: snapshot() }); });
       },
       onLoopChange(value) { looping = value; postSnapshot(); },
-      onFrame() { if (scope.now() - lastSnapshotAt >= SCENERY_WORKER_STATS_INTERVAL_MS) postSnapshot(); },
+      onFrame() {
+        // A settled reduced-motion draw may have no subsequent frame or loop change.
+        if (!looping || scope.now() - lastSnapshotAt >= SCENERY_WORKER_STATS_INTERVAL_MS) postSnapshot();
+      },
     };
     const options: SceneryRendererOptions = {
       registry: deps.registry, now: deps.now,
@@ -152,7 +156,7 @@ export function createSceneryWorkerRuntime(scope: SceneryWorkerScope, deps: Scen
         case 'weather': r?.applyWeatherState(command.payload); return;
         case 'reseed': r?.reseedTo(command.seed); return;
         case 'clear-quarantine': r?.clearQuarantine(); return;
-        case 'frame-cost': frameCostMs = Number.isFinite(command.ms) ? Math.max(0, command.ms) : 0; return;
+        case 'frame-cost': frameCostMs = normalizeFrameCost(command.ms); return;
         case 'shader-pack': {
           if (!r) { scope.post({ type: 'pack-result', id: command.id, outcome: null, snapshot: emptySnapshot() }); return; }
           const id = command.id;
