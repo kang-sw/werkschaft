@@ -414,10 +414,12 @@ func todoInstructionPreview(instruction string) string {
 // --- enter-mode todo derivation ----------------------------------------------
 
 type implementTodoVerdict struct {
-	Delegation  string
-	BranchPlan  implementBranchPlan
-	ReviewAlloc string
-	NeedReview  bool
+	ReviewPhase    string
+	ReviewOverride string
+	Delegation     string
+	BranchPlan     implementBranchPlan
+	ReviewAlloc    string
+	NeedReview     bool
 	// BindingAnchorClause is the pre-rendered edit-guardrail anchor clause,
 	// empty when the project declares no `### Binding Anchor` in AGENTS.md. It
 	// is filled by the route.resolve_implement handlers (which hold the session
@@ -500,14 +502,34 @@ func implementEditInstruction(verdict implementTodoVerdict) string {
 // Shared review clauses keep dispatch, artifacts, and repair limits consistent across allocations.
 const implementReviewLaunchClause = "Use fresh read-only reviewers via agent.spawn_playbook when advertised; otherwise playbook.render and your spawn idiom. If a reviewer tier exceeds your own, or agent.spawn* refuses a higher tier, clamp its :<size> to your own tier and record the downgrade under omitted:."
 const implementReviewOwnArtifactClause = "Do not pre-generate artifact paths; each reviewer writes under its own session and returns the path to read."
-const implementReviewFixClause = "Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves); note Minor findings in the summary only."
-const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer to verify Round 1 fixes; supply the Round 1 findings artifact path and repair range <prior-sha>..<head>. It may block on regressions or Critical defects introduced by the repair, without opening unrelated findings on pre-existing code (list any under unresolved). An unresolved Critical after Round 2 stops the run (blocked / retry)."
-const implementReviewLiteClause = "Lite is one pass with no re-review: fix Critical and Important findings once. An unfixable Critical stops the run (blocked / retry); list any unfixed Important under unresolved with its reason."
+const implementReviewFixClause = "Verify each Critical/Important finding against code and stated contract first. Fix valid in-envelope findings yourself (elevated orchestrators may assign bounded repair leaves; no relay-only wrapper), decline factually false premises under unresolved: with file:line evidence, and escalate spec/surrounding-code resilience boundary calls to the lead with surrounding-code context. Note Minor in summary only."
+const implementReviewRoundsClause = "At most two rounds. Round 2 uses a fresh reviewer with Round 1's findings path, declined/deferred items, Accepted dispositions for lead-accepted deferrals, and repair range <prior-sha>..<head>, locked strictly to prior finding closure, lead-accepted deferrals, and Critical or in-envelope regressions introduced by the repair diff. Escalate spec/surrounding-code resilience boundary calls to the lead. An unresolved valid Critical after Round 2 stops the run (blocked / retry)."
+const implementReviewLiteClause = "One pass, no re-review: fix valid in-envelope Critical/Important findings once; an unfixable valid Critical stops (blocked / retry). Record unfixed Important, factually false premises (file:line evidence), or lead-accepted deferrals under unresolved:; escalate spec/surrounding-code resilience boundary calls to the lead rather than widening scope."
 const implementReviewNoStampClause = "Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track."
 
 func implementReviewInstruction(verdict implementTodoVerdict) string {
 	if isBranchStop(verdict) {
 		return fmt.Sprintf("Do not start review before implementation can run; resolve the branch blocker first: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
+	}
+	if implementReviewScopeQueryEligible(verdict.ReviewPhase, verdict.ReviewOverride) {
+		lite := verdict
+		lite.ReviewAlloc = implementReviewAllocLite
+		return "After verification, send the lead a review-scope message with summary, <base>..<head>, diff --stat, verification, and proposed skip | lite | full with reason. Pause until the lead replies; this is a lead message, not a new RPC. Execute exactly one mutually exclusive labeled option below; only the selected option's dispatch and round policy applies. Selecting skip or lite replaces full dispatch and its two-round policy.\n" +
+			"skip: " + implementReviewAllocationInstruction(implementTodoVerdict{ReviewAlloc: implementReviewAllocNone}) + "\n" +
+			"lite: " + implementReviewAllocationInstruction(lite) + "\n" +
+			"full: " + implementReviewAllocationInstruction(verdict)
+	}
+	return implementReviewAllocationInstruction(verdict)
+}
+
+// Eligibility follows effective policy, never the allocation's shape.
+func implementReviewScopeQueryEligible(phase, override string) bool {
+	return phase == "full" && override == "auto"
+}
+
+func implementReviewAllocationInstruction(verdict implementTodoVerdict) string {
+	if verdict.ReviewAlloc == implementReviewAllocNone {
+		return "Dispatch no reviewer; record the skip reason under omitted:. " + implementReviewNoStampClause
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(verdict.ReviewAlloc)), "partitioned:") {
 		return fmt.Sprintf("Dispatch %s reviewers in parallel at large (supply ticket path, branch, and commit range <base>..<head>). %s %s %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewLaunchClause, implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause, implementReviewNoStampClause)
@@ -1266,6 +1288,8 @@ func (s *Server) handleEnterImplement(id json.RawMessage, args map[string]any) r
 		Delegation:          result.Verdict.Delegation,
 		BranchPlan:          result.Verdict.BranchPlan,
 		ReviewAlloc:         result.Verdict.ReviewAlloc,
+		ReviewPhase:         result.Verdict.ReviewPhase,
+		ReviewOverride:      result.Verdict.ReviewOverride,
 		NeedReview:          result.Verdict.NeedReview,
 		BindingAnchorClause: bindingAnchorClause,
 		RouteFactsStatus:    source.Status,
