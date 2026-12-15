@@ -600,17 +600,7 @@
       "registered_at": "2026-12-15T02:47:04Z"
     },
     "261215-bug-sweep19-r2-closure-races-and-recovery-scan-bound": {
-      "registered_at": "2026-12-15T07:38:34Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T07:59:18Z",
-        "impl": {
-          "branch": "impl/develop/thud-lash-cramp"
-        }
-      }
+      "registered_at": "2026-12-15T07:38:34Z"
     },
     "261215-bug-sweep20-r2-chart-guard-edge-cases-and-offlock-restart-recheck": {
       "registered_at": "2026-12-15T10:56:20Z",
