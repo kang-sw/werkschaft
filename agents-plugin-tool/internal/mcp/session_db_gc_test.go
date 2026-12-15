@@ -391,3 +391,38 @@ func TestSessionGCMaintenanceTriggers(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionGCCandidateIdentityAndActivityOrdering(t *testing.T) {
+	db, now := sessionGCFixture(t)
+	old := now.Add(-2 * time.Hour)
+	// Reverse lexical key order so activity must be the primary sort column.
+	fixtures := []struct {
+		key, scope, parent, harness string
+		age                         time.Duration
+		parentless                  bool
+	}{
+		{"z-standalone", "lead", "", "codex", -time.Second, true},
+		{"m-child-lead", "lead", "retained-parent", "claude", 0, false},
+		{"a-worker", "worker", "", "pi", time.Second, false},
+	}
+	for _, f := range fixtures {
+		mustClaimSessionDBKey(t, db, f.key, sessionKeyRecord{Root: "/work", Scope: f.scope, Parent: f.parent, Harness: f.harness}, "", old.Add(f.age))
+	}
+	calls := 0
+	deleted, err := db.pruneSessionRows(context.Background(), nil, now, time.Hour, func(_ context.Context, rows []wsdashboard.SessionGCCandidate) (map[string]bool, error) {
+		calls++
+		if len(rows) != len(fixtures) {
+			t.Fatalf("candidates=%+v", rows)
+		}
+		for i, row := range rows {
+			f := fixtures[i]
+			if row.ReplyID != wsmailbox.ReplyID(f.key) || row.Harness != f.harness || row.ParentlessLead != f.parentless {
+				t.Fatalf("candidate %d = %+v; want key=%s harness=%s parentless=%v", i, row, f.key, f.harness, f.parentless)
+			}
+		}
+		return nil, nil
+	})
+	if err != nil || len(deleted) != 0 || calls != 1 {
+		t.Fatalf("deleted=%v calls=%d err=%v", deleted, calls, err)
+	}
+}
