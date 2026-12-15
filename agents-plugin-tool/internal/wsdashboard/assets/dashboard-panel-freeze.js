@@ -28,7 +28,7 @@
     var HOST = ".gal-pane, .gal-global-page, .gal-sys-wppage";
     var ATTRS = ["data-active", "data-cv-off", "hidden", "data-max", "data-has-panel-max",
       "data-open-asks", "data-overview-live", "data-treply-open", "data-no", "aria-expanded", "aria-pressed", "open"];
-    var PROTECTION = ".wb-asks, .tm-host, .xterm, [data-max], [data-has-panel-max], .wb-treply[data-treply-open=\"1\"], " +
+    var PROTECTION = ".wb-asks, .tm-host, .xterm, iframe.doc-frame, [data-max], [data-has-panel-max], .wb-treply[data-treply-open=\"1\"], " +
       "[aria-haspopup][aria-expanded=\"true\"], dialog[open], .tpop, .bpc-pop, textarea, input, [data-no], .opt[aria-pressed=\"true\"]";
     var OWNER = { name: "panel-freeze" }, READ_JOB = { owner: OWNER, key: "read" }, WRITE_JOB = { owner: OWNER, key: "write" };
     var hosts = new Map(), boxes = [], io = null, mo = null;
