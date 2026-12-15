@@ -405,6 +405,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 func (r *Runner) moveLeaseRefusal(ctx context.Context, srcRec Record, sourceID string) (*wsdashboard.SessionMigrationRefusal, error) {
 	keys := r.migrationWorktreeKeys(srcRec, r.DescendantIDs(sourceID))
 	leased, err := r.opts.SessionMigration.LeasedWorktrees(ctx, srcRec.Root, keys)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, err
 	}

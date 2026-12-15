@@ -69,3 +69,12 @@ type SessionMigrationStores interface {
 func migrationOperationID(src, dst string) string {
 	return src + ":" + dst
 }
+
+// MigrationLeaseUncertainError means ownership could not be verified. It blocks
+// Move while leaving Clone's snapshot boundary available.
+type MigrationLeaseUncertainError struct{ Err error }
+
+func (e *MigrationLeaseUncertainError) Error() string {
+	return "worktree lease ownership uncertain: " + e.Err.Error()
+}
+func (e *MigrationLeaseUncertainError) Unwrap() error { return e.Err }

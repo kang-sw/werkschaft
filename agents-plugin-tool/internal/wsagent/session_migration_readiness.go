@@ -331,8 +331,15 @@ func (r *Runner) evaluateMigrationReadiness(ctx context.Context, id string, igno
 
 	keys := r.migrationWorktreeKeys(rec, descendants)
 	leased, err := r.opts.SessionMigration.LeasedWorktrees(ctx, rec.Root, keys)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return wsdashboard.SessionMigrationReadiness{}, ctxErr
+	}
 	if err != nil {
-		return wsdashboard.SessionMigrationReadiness{}, err
+		var uncertain *MigrationLeaseUncertainError
+		if !errors.As(err, &uncertain) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return wsdashboard.SessionMigrationReadiness{}, err
+		}
+		moveBlockers = append(moveBlockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockWorktree})
 	}
 	if len(leased) > 0 {
 		items := slices.Clone(leased)

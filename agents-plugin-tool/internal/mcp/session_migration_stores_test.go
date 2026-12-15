@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -1101,5 +1102,72 @@ func TestSessionMigrationRewriteWhiteboardArchiveRefusesOversize(t *testing.T) {
 	}
 	if !got["meta.json"] || !got["_mockups/m1.zip"] || len(got) != 2 {
 		t.Fatalf("rewritten members = %v, want meta.json and _mockups/m1.zip", got)
+	}
+}
+
+func TestSessionMigrationLeasedWorktreesUncertain(t *testing.T) {
+	for _, ram := range []bool{false, true} {
+		for _, fault := range []string{"malformed", "missing-owner", "read", "denied", "admin"} {
+			t.Run(fmt.Sprintf("ram=%v/%s", ram, fault), func(t *testing.T) {
+				s, root, base, key := worktreeListServer(t)
+				acq := acquireForTest(t, s, 1, key, base, "impl/test/uncertain")
+				admin := strings.TrimSpace(string(runGitOutput(t, acq.Path, "rev-parse", "--absolute-git-dir")))
+				stores := NewSessionMigrationStores(SessionMigrationStoresOptions{DashboardDir: t.TempDir()})
+				stores.leases = newWorktreeLeaseRegistry()
+				if ram {
+					trackedAdmin := admin
+
+					stores.leases.track(trackedWorktreeLease{Path: acq.Path, AdminDir: trackedAdmin, WorkerKey: acq.WorkerKey, ParentKey: key})
+					if fault == "admin" {
+						stores.leases.mu.Lock()
+						l := stores.leases.byPath[registryPathKey(acq.Path)]
+						l.AdminDir = ""
+						stores.leases.byPath[registryPathKey(acq.Path)] = l
+						stores.leases.mu.Unlock()
+					}
+				}
+				file := filepath.Join(admin, worktreeLeaseFileName)
+				switch fault {
+				case "malformed", "missing-owner":
+					data := []byte("{")
+					if fault == "missing-owner" {
+						data = []byte("{}")
+					}
+					if err := os.WriteFile(file, data, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				case "denied":
+					previous := readTrackedWorktreeFile
+					readTrackedWorktreeFile = func(path string) ([]byte, error) {
+						if path == file {
+							return nil, &os.PathError{Op: "read", Path: path, Err: fs.ErrPermission}
+						}
+						return previous(path)
+					}
+					t.Cleanup(func() { readTrackedWorktreeFile = previous })
+				case "read":
+					if err := os.Remove(file); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(file, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				case "admin":
+					if !ram {
+						if err := os.WriteFile(filepath.Join(acq.Path, ".git"), []byte("broken"), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				_, err := stores.LeasedWorktrees(context.Background(), root, []string{key})
+				var uncertain *wsagent.MigrationLeaseUncertainError
+				if !errors.As(err, &uncertain) {
+					t.Fatalf("error = %v, want uncertainty", err)
+				}
+				if ram && len(stores.leases.owned(key)) != 1 {
+					t.Fatal("uncertain lease evicted")
+				}
+			})
+		}
 	}
 }

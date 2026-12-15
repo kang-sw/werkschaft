@@ -813,3 +813,30 @@ func TestSessionMigrationReadinessExecUnboundDoesNotFakeExecCount(t *testing.T) 
 		t.Fatalf("bound empty exec readiness = %+v, want move ready with no blockers", got)
 	}
 }
+
+func TestSessionMigrationReadinessLeaseUncertain(t *testing.T) {
+	for _, cause := range []error{errors.New("unreadable lease"), context.Canceled, context.DeadlineExceeded} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			stores := &fakeMigrationStores{leasedErr: &MigrationLeaseUncertainError{Err: cause}}
+			h := newLeadHarness(t)
+			h.opts.SessionMigration = stores
+			h.runner = NewRunner(h.opts)
+			h.runner.Start(func(string, string) {})
+			t.Cleanup(h.runner.Close)
+			t.Cleanup(h.holders.drain)
+			lead := h.lead(BackendClaude, LeadOptions{Label: "Lease"})
+			got, err := h.runner.SessionMigrationReadiness(context.Background(), lead.ID)
+			if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+				if !errors.Is(err, cause) {
+					t.Fatalf("error = %v, want %v", err, cause)
+				}
+			} else if err != nil || !got.CloneReady || got.MoveReady || !slices.Equal(blockerKinds(got.MoveBlockers), []string{wsdashboard.BlockWorktree}) {
+				t.Fatalf("readiness = %+v, err = %v", got, err)
+			}
+			rec := Record{Root: lead.Root}
+			if refusal, err := h.runner.moveLeaseRefusal(context.Background(), rec, lead.ID); !errors.Is(err, cause) || refusal != nil {
+				t.Fatalf("recheck = %v, %v", refusal, err)
+			}
+		})
+	}
+}

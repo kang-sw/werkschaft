@@ -168,7 +168,11 @@ func (s *SessionMigrationStores) LeasedWorktrees(ctx context.Context, root strin
 	// (a) In-memory child lease registry (confirmed against each lease's
 	// admin-dir lease file, evicting out-of-band releases).
 	if s.leases != nil {
-		for _, p := range s.leases.unreleasedPathsForKeys(keySet, ownerIDs) {
+		paths, err := s.leases.unreleasedPathsForKeys(keySet, ownerIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range paths {
 			addPath(p)
 		}
 	}
@@ -198,11 +202,17 @@ func (s *SessionMigrationStores) LeasedWorktrees(ctx context.Context, root strin
 					return nil, err
 				}
 				adminDir, err := worktreeAdminDir(ctx, runner, e.Path)
-				if err != nil {
-					continue
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return nil, ctxErr
 				}
-				lease, err := readWorktreeLeaseFromDir(adminDir)
-				if err != nil || lease == nil {
+				if err != nil {
+					return nil, &wsagent.MigrationLeaseUncertainError{Err: fmt.Errorf("admin directory for %s: %w", e.Path, err)}
+				}
+				lease, err := migrationWorktreeLease(adminDir)
+				if err != nil {
+					return nil, err
+				}
+				if lease == nil {
 					continue
 				}
 				if _, ok := keySet[strings.TrimSpace(lease.WorkerKey)]; ok {
@@ -271,7 +281,7 @@ func isPlainFolderNotGitRepo(runner wsgit.Runner, root string, gitErr error) boo
 // unreleasedPathsForKeys confirms and returns the paths of tracked leases
 // whose ParentKey or Conversation is in ownerIDs or whose WorkerKey is in
 // keySet, evicting stale entries whose lease file is gone or reassigned.
-func (r *worktreeLeaseRegistry) unreleasedPathsForKeys(keySet map[string]struct{}, ownerIDs []string) []string {
+func (r *worktreeLeaseRegistry) unreleasedPathsForKeys(keySet map[string]struct{}, ownerIDs []string) ([]string, error) {
 	matched := r.owned(ownerIDs...)
 	seenPath := make(map[string]struct{}, len(matched))
 	for _, l := range matched {
@@ -291,25 +301,44 @@ func (r *worktreeLeaseRegistry) unreleasedPathsForKeys(keySet map[string]struct{
 		r.mu.Unlock()
 	}
 	if len(matched) == 0 {
-		return nil
+		return nil, nil
 	}
 	var out []string
 	for _, l := range matched {
-		data, err := readTrackedWorktreeFile(filepath.Join(l.AdminDir, worktreeLeaseFileName))
+		lease, err := migrationWorktreeLease(l.AdminDir)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				r.forgetIf(l.Path, l.WorkerKey)
-			}
-			continue
+			return nil, err
 		}
-		var lease worktreeLease
-		if json.Unmarshal(data, &lease) != nil || lease.WorkerKey != l.WorkerKey || lease.ParentKey != l.ParentKey {
+		if lease == nil || lease.WorkerKey != l.WorkerKey || lease.ParentKey != l.ParentKey {
 			r.forgetIf(l.Path, l.WorkerKey)
 			continue
 		}
 		out = append(out, l.Path)
 	}
-	return out
+	return out, nil
+}
+
+// migrationWorktreeLease distinguishes absence from unreadable or incomplete ownership.
+func migrationWorktreeLease(adminDir string) (*worktreeLease, error) {
+	uncertain := func(err error) (*worktreeLease, error) { return nil, &wsagent.MigrationLeaseUncertainError{Err: err} }
+	if strings.TrimSpace(adminDir) == "" {
+		return uncertain(errors.New("missing worktree admin directory"))
+	}
+	data, err := readTrackedWorktreeFile(filepath.Join(adminDir, worktreeLeaseFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return uncertain(err)
+	}
+	var lease worktreeLease
+	if err := json.Unmarshal(data, &lease); err != nil {
+		return uncertain(err)
+	}
+	if strings.TrimSpace(lease.WorkerKey) == "" || strings.TrimSpace(lease.ParentKey) == "" {
+		return uncertain(errors.New("missing worktree lease ownership"))
+	}
+	return &lease, nil
 }
 
 // CopyWhiteboard exports src's whiteboard through WhiteboardStores' exclusive
