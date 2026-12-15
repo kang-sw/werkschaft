@@ -21,6 +21,7 @@
     })();
     var DEFAULT_STALE_MS = 90000; // wslive.StaleAfterBeats (3) * HeartbeatInterval (30s)
     var LEASE_OWNER = "conv-motion";
+    var rowSlot = Symbol("motion row");
 
     function classifyTool(name) { return Core ? Core.classifyTool(name) : "file"; }
     function isToolInk(kind) { return Core ? Core.isToolInk(kind) : kind === "tool"; }
@@ -284,8 +285,8 @@
       function retireRec(rec) {
         entries.delete(rec.id);
         if (rec.key) entriesByKey.delete(rec.key);
-        if (rec.reveal) rec.reveal.cancel();
-        if (rec.flash) rec.flash.classList.remove("d-motion-tok-flash");
+        rec.reveal?.cancel?.();
+        rec.flash?.classList?.remove?.("d-motion-tok-flash");
       }
 
       function onPortMessage(msg) {
@@ -299,7 +300,7 @@
             rec = entries.get(msg.id);
             if (rec && canAnimate() && rec.badgeEl && rec.badgeEl.classList) {
               rec.flash = rec.badgeEl;
-              rec.flash.classList.add("d-motion-tok-flash");
+              rec.flash.classList.add?.("d-motion-tok-flash");
             }
             return;
           case "entryRetired":
@@ -350,93 +351,108 @@
 
       // Revisions move keyed calls between live and completed turns. Seed on
       // mount and remember recent identities even while motion is disabled.
-      var seen = new Map(), liveNodes = new WeakSet();
+      var seen = new Map(), heldKeys = new Set(), seenCursor = null;
+      var weakRows = typeof WeakRef === "function";
+      var rowIndex = typeof WeakMap === "function" ? new WeakMap() : null, rowOwner = {};
       var liveStart = "", pendingStream = null, settledStream = null, settledEntry = "", abandonedStart = null;
       var rowSelector = ".wbupdate, .msg.user, .msg.fromlead, .mailline, .mail-notification, summary.au-row, .au-do-head, .au-hid.au-kind-subagent";
-      // Keep mounted identities across arbitrarily large live tool gaps.
-      // Revisit a bounded slice on each insertion so a connected prefix
-      // cannot force a full scan per row or starve detached rows behind it.
-      var seenCursor = null, seenSerial = 0, heldKeys = new Set();
+      // Without WeakRef, keep the last key on the object side of a weak
+      // index. A row can outlive the scalar FIFO or be reused for another
+      // key. Neither the index nor a private mark on a minimal host owns DOM.
+      function rowState(row) {
+        if (rowIndex) return rowIndex.get(row);
+        var mark = row[rowSlot];
+        return mark && mark.owner === rowOwner ? mark : null;
+      }
+
+      function markRow(row, key, held) {
+        var mark = { owner: rowOwner, key: key, held: held };
+        if (rowIndex) rowIndex.set(row, mark);
+        else if (Object.isExtensible(row)) Object.defineProperty(row, rowSlot, { configurable: true, value: mark });
+      }
+
+      // Revisit at most four keys per insertion. Weak references preserve
+      // mounted keys. Scalar history ages out in insertion order, skipping
+      // active strokes in both cases.
       function pruneSeen() {
         for (var i = 0; i < 4 && seen.size >= 512; i++) {
           if (!seenCursor) seenCursor = seen.keys();
           var item = seenCursor.next();
           if (item.done) { seenCursor = null; break; }
           var key = item.value;
-          if (entriesByKey.has(key)) continue;
-          var ref = seen.get(key), row = typeof ref === "number" ?
-            (convoEl && convoEl.querySelector ? convoEl.querySelector('[data-motion-owner="' + ref + '"]') : null) : ref.deref();
-          if ((!row || row.isConnected === false) && seen.get(key) === ref) { seen.delete(key); heldKeys.delete(key); }
+          if (entriesByKey.has(key)) {
+            // A continuously advancing FIFO may never wrap. Requeue active
+            // scalar keys so they can age out after retirement.
+            if (!weakRows) { seen.delete(key); seen.set(key, 1); }
+            continue;
+          }
+          var row = weakRows && seen.get(key).deref();
+          if (!row || row.isConnected === false) {
+            seen.delete(key);
+            heldKeys.delete(key);
+          }
         }
       }
 
-      // History owns no DOM. Overwriting the sole weak reference also retires
-      // its bookkeeping, so no finalizer or idle cleanup is needed. Without
-      // WeakRef, scalar DOM ownership tokens let bounded pruning test liveness
-      // without retaining detached nodes or deleting a replacement owner.
       function rememberRow(key, row) {
-        var ref = seen.get(key), known = ref !== undefined;
-        if (typeof WeakRef === "function") {
-          if (!ref) pruneSeen();
-          if (!ref || ref.deref() !== row) seen.set(key, new WeakRef(row));
-        } else {
-          if (ref === undefined) { pruneSeen(); ref = ++seenSerial; seen.set(key, ref); }
-          row.setAttribute("data-motion-owner", ref);
-          return known;
-        }
-        return ref !== undefined;
+        var ref = seen.get(key);
+        if (!ref) pruneSeen();
+        if (!ref || (weakRows && ref.deref() !== row)) seen.set(key, weakRows ? new WeakRef(row) : 1);
       }
 
       function queueEntry(row, play, fresh) {
-        var call = row.getAttribute("data-call");
-        var data = row.getAttribute("data-sumi");
-        var entry = row.closest && row.closest("[data-entry]");
-        var key = call ? "call:" + call : row.getAttribute("data-key") || row.getAttribute("data-au-row-key");
-        if (!key && row.hasAttribute("data-entry")) key = "entry:" + row.getAttribute("data-entry");
-        if (!key && entry) key = "entry:" + entry.getAttribute("data-entry") + ":" + (row.getAttribute("data-reply-seg") || data || "row");
-        if (row.hasAttribute("data-do-group")) {
-          var group = row.getAttribute("data-do-group"), list = row.parentNode && row.parentNode.parentNode;
+        var call = row.getAttribute?.("data-call");
+        var data = row.getAttribute?.("data-sumi");
+        var entry = row.closest?.("[data-entry]");
+        var key = call ? "call:" + call : row.getAttribute?.("data-key") || row.getAttribute?.("data-au-row-key");
+        if (!key && row.hasAttribute?.("data-entry")) key = "entry:" + row.getAttribute?.("data-entry");
+        if (!key && entry) key = "entry:" + entry.getAttribute?.("data-entry") + ":" + (row.getAttribute?.("data-reply-seg") || data || "row");
+        if (row.hasAttribute?.("data-do-group")) {
+          var group = row.getAttribute?.("data-do-group"), list = row.parentNode && row.parentNode.parentNode;
           // Inspector identity is shared across fragments; motion belongs to
           // the immutable first entry of each contiguous run.
-          key = row.hasAttribute("data-do-frag") ? "fragment:" + row.getAttribute("data-do-frag") : "group:" + group;
+          key = row.hasAttribute?.("data-do-frag") ? "fragment:" + row.getAttribute?.("data-do-frag") : "group:" + group;
           // The Go anchor changes from live to the first RingTools entry.
           // Its exact child calls retain their identities across that handoff.
           if (list && list.querySelectorAll) list.querySelectorAll(".au-do-child[data-do-id]").forEach(function (li) {
-            if (li.getAttribute("data-do-id") !== group) return;
-            var child = li.querySelector(".au-row[data-call]");
-            if (child && seen.has("call:" + child.getAttribute("data-call"))) play = false;
+            if (li.getAttribute?.("data-do-id") !== group) return;
+            var child = li.querySelector?.(".au-row[data-call]");
+            if (!child) return;
+            var childKey = "call:" + child.getAttribute?.("data-call");
+            if (seen.has(childKey) || (!weakRows && rowState(child)?.key === childKey)) play = false;
           });
         }
         // Only segment zero carries the start. Even a known or stale row
         // identifies its following siblings without changing the pending turn.
-        var live = row.hasAttribute("data-live-seg");
+        var live = row.hasAttribute?.("data-live-seg");
         if (live) {
-          liveStart = row.getAttribute("data-live-start") || liveStart;
-          var liveSegment = row.getAttribute("data-live-seg");
+          liveStart = row.getAttribute?.("data-live-start") || liveStart;
+          var liveSegment = row.getAttribute?.("data-live-seg");
           key = "live:" + liveStart + ":" + liveSegment;
         }
-        // A held outbox row is not a delivered turn. Delivery can reuse its
-        // identity, so process that transition before history deduplication.
-        if (row.matches(".msg.user")) {
-          if (row.classList.contains("held")) { if (key) heldKeys.add(key); }
-          else {
-            if (fresh && pendingStream && (key ? !seen.has(key) || heldKeys.has(key) : !liveNodes.has(row))) {
-              abandonedStart = pendingStream.start;
-              pendingStream = null;
-            }
-            heldKeys.delete(key);
-          }
+        // A held outbox row is not a delivered turn. Delivery can reuse
+        // the key or even the same node after scalar history has rotated.
+        var prior = (!weakRows || !key) && rowState(row);
+        var same = prior && prior.key === key;
+        var known = same || (key && seen.has(key));
+        var user = call == null && row.matches?.(".msg.user");
+        var held = !!(user && row.classList?.contains?.("held"));
+        if (user && !held && fresh && pendingStream &&
+            (!known || heldKeys.has(key) || (same && prior.held))) {
+          abandonedStart = pendingStream.start;
+          pendingStream = null;
         }
+        if ((!weakRows || !key) && (!same || prior.held !== held)) markRow(row, key, held);
         if (key) {
-          if (rememberRow(key, row)) {
-            // Handoff can replace the element while a stroke is in flight.
-            var current = entriesByKey.get(key);
-            if (current) current.row = row;
-            return;
-          }
-        } else {
-          if (liveNodes.has(row)) return;
-          liveNodes.add(row);
+          rememberRow(key, row);
+          if (held) heldKeys.add(key);
+          else heldKeys.delete(key);
+        }
+        if (known) {
+          // Record every replacement before returning, even in flight.
+          var current = entriesByKey.get(key);
+          if (current) current.row = row;
+          return;
         }
         // Row eviction is independent of stream settlement. Keep the start
         // and segment indexes through empty ticks and bind them to one entry
@@ -451,21 +467,21 @@
           }
           if (pendingStream.segments.has(liveSegment)) return;
           pendingStream.segments.add(liveSegment);
-        } else if (fresh && row.hasAttribute("data-reply-h")) {
-          var replyEntry = (entry || row).getAttribute("data-entry");
+        } else if (fresh && row.hasAttribute?.("data-reply-h")) {
+          var replyEntry = (entry || row).getAttribute?.("data-entry");
           if (pendingStream && replyEntry && replyEntry !== settledEntry) {
             settledEntry = replyEntry;
             settledStream = pendingStream;
             pendingStream = null;
           }
           if (settledStream && replyEntry === settledEntry &&
-              settledStream.segments.has(row.getAttribute("data-reply-seg"))) return;
+              settledStream.segments.has(row.getAttribute?.("data-reply-seg"))) return;
         }
-        if (fresh && row.matches && row.matches("summary.au-row, .au-do-head")) turnToolRows++;
+        if (fresh && row.matches?.("summary.au-row, .au-do-head")) turnToolRows++;
         if (!play) return;
-        var kind = data || (row.matches(".wbupdate") ? "wb" : row.matches(".user") ? "user" :
-          row.matches(".fromlead") ? "lead" : row.matches(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :
-          row.matches(".mailline, .mail-notification") ? (row.matches(".sent") ? "send" : "recv") : "tool");
+        var kind = data || (call != null ? "tool" : row.matches?.(".wbupdate") ? "wb" : row.matches?.(".user") ? "user" :
+          row.matches?.(".fromlead") ? "lead" : row.matches?.(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :
+          row.matches?.(".mailline, .mail-notification") ? (row.matches?.(".sent") ? "send" : "recv") : "tool");
         if (entries.size >= MAX_ENTRIES) retireRec(entries.values().next().value);
         var rec = { id: nextEntryId++, row: row, key: key, kind: kind, tool: isToolInk(kind), reveal: null, flash: null, badgeEl: null };
         if (kind === "user" || kind === "lead") {
@@ -478,7 +494,7 @@
         }
         entries.set(rec.id, rec);
         if (key) entriesByKey.set(key, rec);
-        port.post({ type: "arrival", id: rec.id, kind: kind, braid: kind === "wsdo" || row.hasAttribute("data-do-inner") });
+        port.post({ type: "arrival", id: rec.id, kind: kind, braid: kind === "wsdo" || row.hasAttribute?.("data-do-inner") });
       }
 
       function syncEntries(roots, animate) {
@@ -488,9 +504,8 @@
           (typeof ConvoScroll === "undefined" || ConvoScroll.following());
         if (pendingStream) liveStart = pendingStream.start;
         roots.forEach(function (root) {
-          if (!root || !root.querySelectorAll) return;
-          if (root.matches && root.matches(rowSelector)) queueEntry(root, play, animate);
-          root.querySelectorAll(rowSelector).forEach(function (row) { queueEntry(row, play, animate); });
+          if (root?.matches?.(rowSelector) || (!root?.matches && root?.getAttribute?.("data-call"))) queueEntry(root, play, animate);
+          root?.querySelectorAll?.(rowSelector)?.forEach(function (row) { queueEntry(row, play, animate); });
         });
         if (entries.size || wasShown !== convoShown) wake(true);
       }
@@ -628,11 +643,12 @@
         var out = [];
         entries.forEach(function (rec) {
           var row = rec.row;
-          if (!row.isConnected) {
+          if (!row.isConnected || !row.getBoundingClientRect) {
             out.push({ id: rec.id, gone: true, visible: false, left: 0, width: 0, x: 0, y: 0, badge: false, label: "", el: null });
             return;
           }
-          var badge = rec.tool && (row.querySelector(".au-tok:not(:empty)") || row.querySelector(".au-dur:not(:empty)"));
+          var badge = rec.tool && row.querySelector && (row.querySelector(".au-tok:not(:empty)") || row.querySelector(".au-dur:not(:empty)"));
+          if (badge && !badge.getBoundingClientRect) badge = null;
           var rect = (badge || row).getBoundingClientRect();
           var left = rect.left - base.left;
           var top = rect.top - base.top, bottom = top + rect.height;
@@ -1036,7 +1052,8 @@
         seen.clear();
         heldKeys.clear();
         seenCursor = null;
-        liveNodes = new WeakSet();
+        rowIndex = null;
+        rowOwner = {};
         liveStart = settledEntry = "";
         pendingStream = settledStream = abandonedStart = null;
         if (d && d.removeEventListener) {

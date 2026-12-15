@@ -37,6 +37,16 @@ function makeCanvasCtx(log) {
   };
 }
 
+function events(listeners) {
+  return {
+    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+    removeEventListener(ev, fn) {
+      if (listeners[ev]) listeners[ev] = listeners[ev].filter(f => f !== fn);
+    },
+    dispatchEvent(ev) { listeners[ev.type]?.slice().forEach(fn => fn(ev)); }
+  };
+}
+
 function makeFakeElement(tag, opts = {}) {
   const attrs = Object.assign({}, opts.attrs || {});
   const classes = new Set(opts.classes || []);
@@ -105,15 +115,8 @@ function makeFakeElement(tag, opts = {}) {
       next.parentNode = parent;
       el.parentNode = null;
     },
-    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
-    removeEventListener(ev, fn) {
-      if (!listeners[ev]) return;
-      listeners[ev] = listeners[ev].filter(f => f !== fn);
-    },
+    ...events(listeners),
     listenerCount() { return Object.values(listeners).reduce((n, a) => n + a.length, 0); },
-    dispatchEvent(ev) {
-      (listeners[ev.type] || []).slice().forEach(fn => fn(ev));
-    },
     getBoundingClientRect() {
       const r = el._rect;
       return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.left + r.width, bottom: r.top + r.height };
@@ -139,7 +142,6 @@ function makeFakeElement(tag, opts = {}) {
     querySelectorAll(sel) {
       const res = [];
       function matches(node) {
-        if (sel.startsWith('[data-motion-owner="')) return node.getAttribute("data-motion-owner") === sel.slice(20, -2);
         if (sel === ".clive") return node.classList.contains("clive");
         if (sel === ".activity" || sel === ".clive .activity") return node.classList.contains("activity");
         if (sel === ".spin") return node.classList.contains("spin");
@@ -150,12 +152,7 @@ function makeFakeElement(tag, opts = {}) {
           return node.tagName === "SUMMARY" && node.classList.contains("au-row") && node.getAttribute("data-sumi") === "spawn" && !!node.closest(".au-do-child[data-do-id]");
         }
         if (sel === "summary.au-row[data-call]") return node.tagName === "SUMMARY" && node.classList.contains("au-row") && node.hasAttribute("data-call");
-        if (sel === ".d-wsdp-chips") return node.classList.contains("d-wsdp-chips");
-        if (sel === ".d-wsdp-rowchip") return node.classList.contains("d-wsdp-rowchip");
-        if (sel === ".d-wsdp-robots") return node.classList.contains("d-wsdp-robots");
-        if (sel === ".row-content") return node.classList.contains("row-content");
-        if (sel === ".au-tool") return node.classList.contains("au-tool");
-        if (sel === ".au-pv") return node.classList.contains("au-pv");
+        if (/^\.(d-wsdp-(chips|rowchip|robots)|row-content|au-tool|au-pv)$/.test(sel)) return node.classList.contains(sel.slice(1));
         if (sel === "pre.au-call-input") return node.tagName === "PRE" && node.classList.contains("au-call-input");
         if (sel.includes("summary.au-row")) return (node.tagName === "SUMMARY" && node.classList.contains("au-row")) || node.classList.contains("au-do-head");
         if (sel === ".au-tok:not(:empty)") return node.classList.contains("au-tok") && !!node.textContent;
@@ -164,6 +161,7 @@ function makeFakeElement(tag, opts = {}) {
       }
       function walk(node) {
         for (const ch of node.children) {
+          el.onVisit?.(ch);
           if (matches(ch)) res.push(ch);
           walk(ch);
         }
@@ -212,17 +210,10 @@ function createHarness(opts = {}) {
       if (id === "r-convlive") return convlive;
       return null;
     },
-    addEventListener(ev, fn) { (docListeners[ev] ||= []).push(fn); },
-    removeEventListener(ev, fn) {
-      if (!docListeners[ev]) return;
-      docListeners[ev] = docListeners[ev].filter(f => f !== fn);
-    },
+    ...events(docListeners),
     contains(node) {
       for (let n = node; n; n = n.parentNode) if (n === doc || n._connRoot) return true;
       return false;
-    },
-    dispatchEvent(ev) {
-      (docListeners[ev.type] || []).slice().forEach(fn => fn(ev));
     }
   };
   root._connRoot = true;
@@ -280,14 +271,7 @@ function createHarness(opts = {}) {
     cancelAnimationFrame(id) {
       rafQueue.delete(id);
     },
-    addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); },
-    removeEventListener(ev, fn) {
-      if (!winListeners[ev]) return;
-      winListeners[ev] = winListeners[ev].filter(f => f !== fn);
-    },
-    dispatchEvent(ev) {
-      (winListeners[ev.type] || []).slice().forEach(fn => fn(ev));
-    }
+    ...events(winListeners)
   };
 
   const workers = [];
@@ -415,7 +399,7 @@ function createHarness(opts = {}) {
   assert.ok(canvas, "canvas mounted inside .d-conv-motion-overlay");
   canvas._rect = { left: 0, top: 0, width: 520, height: 320 };
 
-  function setLiveDOM({ phase = "idle", tool = "", done = 0, failed = 0, turn = "100", turnTokens = 0, estimated = false, activityAt = nowMs, hasActivity = false, spinTop = 122 }) {
+  function setLiveDOM({ phase = "idle", tool = "", done = 0, failed = 0, turn = "100", turnTokens = 0, estimated = false, activityAt = nowMs, hasActivity = phase !== "idle", spinTop = 122 }) {
     convlive.children.length = 0;
     const clive = makeFakeElement("div", {
       classes: ["conv", "clive"],
@@ -518,34 +502,16 @@ test("classifyTool maps all 5 tool families and falls back unknown tools to file
   t.after(() => h.engine.destroy());
   const { classifyTool } = h.WsConvMotion;
 
-  assert.equal(classifyTool("ws/exec.shell"), "exec");
-  assert.equal(classifyTool("ws/exec.run"), "exec");
-  assert.equal(classifyTool("mcp_ws_exec_shell"), "exec");
-  assert.equal(classifyTool("run_command"), "exec");
-  assert.equal(classifyTool("bash"), "exec");
-
-  assert.equal(classifyTool("ws/tickets.query"), "tickets");
-  assert.equal(classifyTool("ws/tickets.move"), "tickets");
-  assert.equal(classifyTool("ws/whiteboard.write"), "tickets");
-  assert.equal(classifyTool("ws/todo.add"), "tickets");
-  assert.equal(classifyTool("ws/agenda.set"), "tickets");
-  assert.equal(classifyTool("ws/playbook.render"), "tickets");
-
-  assert.equal(classifyTool("ws/agent.spawn"), "agent");
-  assert.equal(classifyTool("ws/mailbox.send"), "agent");
-  assert.equal(classifyTool("mcp_ws_agent_list"), "agent");
-  assert.equal(classifyTool("swarm"), "agent");
-
-  assert.equal(classifyTool("ws/git.commit"), "git");
-  assert.equal(classifyTool("ws/git.diff"), "git");
-  assert.equal(classifyTool("ws/worktree.acquire"), "git");
-  assert.equal(classifyTool("ws/rationale.query"), "git");
-
-  assert.equal(classifyTool("read_file"), "file");
-  assert.equal(classifyTool("edit_file"), "file");
-  assert.equal(classifyTool("grep_search"), "file");
-  assert.equal(classifyTool("custom_unknown_tool"), "file");
-  assert.equal(classifyTool(""), "file");
+  const families = {
+    exec: ["ws/exec.shell", "ws/exec.run", "mcp_ws_exec_shell", "run_command", "bash"],
+    tickets: ["ws/tickets.query", "ws/tickets.move", "ws/whiteboard.write", "ws/todo.add", "ws/agenda.set", "ws/playbook.render"],
+    agent: ["ws/agent.spawn", "ws/mailbox.send", "mcp_ws_agent_list", "swarm"],
+    git: ["ws/git.commit", "ws/git.diff", "ws/worktree.acquire", "ws/rationale.query"],
+    file: ["read_file", "edit_file", "grep_search", "custom_unknown_tool", ""]
+  };
+  for (const [kind, tools] of Object.entries(families)) {
+    for (const tool of tools) assert.equal(classifyTool(tool), kind, tool);
+  }
   h.engine.destroy();
 });
 
@@ -555,19 +521,19 @@ test("state machine transitions idle -> thinking -> pop-in -> sway -> counter-on
   assert.equal(h.rafQueue.size, 0, "idle starts at 0 rAF");
   assert.equal(h.engine.getState().canvasHidden, true);
 
-  h.setLiveDOM({ phase: "thinking", done: 1, failed: 0, turn: "t1", turnTokens: 1000, hasActivity: true });
+  h.setLiveDOM({ phase: "thinking", done: 1, turn: "t1", turnTokens: 1000 });
   assert.equal(h.engine.getState().runnerMode, "thinking");
   assert.equal(h.engine.getState().catId, "thinking");
   assert.equal(h.rafQueue.size, 1, "thinking schedules 1 rAF");
   assert.equal(h.engine.getState().canvasHidden, false);
   h.stepRaf(5, 34);
 
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 0, turn: "t1", turnTokens: 1000, hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "t1", turnTokens: 1000 });
   assert.equal(h.engine.getState().runnerMode, "sway");
   assert.equal(h.engine.getState().catId, "exec");
   h.stepRaf(10, 16);
 
-  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, failed: 0, turn: "t1", turnTokens: 1340, hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, turn: "t1", turnTokens: 1340 });
   assert.equal(h.engine.getState().impacts, 1, "single local ring");
   assert.equal(h.engine.getState().catId, "git", "next tool category active");
   let sawPopup = false;
@@ -578,7 +544,7 @@ test("state machine transitions idle -> thinking -> pop-in -> sway -> counter-on
   assert.equal(sawPopup, false, "no +m popup for counter-only pulses");
   assert.equal(h.engine.getState().impacts, 0, "ring is short-lived (<0.64s)");
 
-  h.setLiveDOM({ phase: "idle", done: 2, failed: 1, turn: "t1", turnTokens: 1520, hasActivity: false });
+  h.setLiveDOM({ phase: "idle", done: 2, failed: 1, turn: "t1", turnTokens: 1520 });
   assert.equal(h.engine.getState().runnerMode, "idle");
   assert.equal(h.engine.getState().impacts, 0, "no ring without a visible anchor");
   h.stepRaf(120, 25);
@@ -589,10 +555,10 @@ test("state machine transitions idle -> thinking -> pop-in -> sway -> counter-on
 test("counter-only deltas emit at most one local ring, only when the anchor is visible", t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "d1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "d1" });
   h.stepRaf(4, 16);
 
-  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 3, failed: 2, turn: "d1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 3, failed: 2, turn: "d1" });
   assert.equal(h.engine.getState().impacts, 1);
   const st = h.engine.getState();
   assert.equal(st.anchorX, 28);
@@ -604,32 +570,32 @@ test("counter-only deltas emit at most one local ring, only when the anchor is v
   h.stepRaf(40, 16);
   assert.equal(h.engine.getState().impacts, 0);
 
-  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 4, failed: 2, turn: "d1", hasActivity: true, spinTop: 900 });
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 4, failed: 2, turn: "d1", spinTop: 900 });
   assert.equal(h.engine.getState().impacts, 0, "offscreen anchor never fires");
-  h.setLiveDOM({ phase: "idle", done: 5, failed: 2, turn: "d1", hasActivity: false });
+  h.setLiveDOM({ phase: "idle", done: 5, failed: 2, turn: "d1" });
   assert.equal(h.engine.getState().impacts, 0, "hidden anchor never fires");
 });
 
 test("turnless snapshots stop being suppressed after the turn goes idle", t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 0, turn: "", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", turn: "" });
   h.stepRaf(3, 16);
   h.addToolRow("call-n1");
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "" });
   assert.equal(h.engine.getState().impacts, 0, "covered by the arrival within the turn");
-  h.setLiveDOM({ phase: "idle", done: 1, turn: "", hasActivity: false });
+  h.setLiveDOM({ phase: "idle", done: 1, turn: "" });
   h.stepRaf(60, 16);
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "", hasActivity: true });
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 2, turn: "", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "" });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 2, turn: "" });
   assert.equal(h.engine.getState().impacts, 1, "next turnless turn pulses again");
 });
 
 test("counter-only pulse respects reduced motion and the animation gate", t => {
   const h = createHarness({ reducedMotion: true });
   t.after(() => h.engine.destroy());
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "r1", hasActivity: true });
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 2, failed: 1, turn: "r1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "r1" });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 2, failed: 1, turn: "r1" });
   assert.equal(h.engine.getState().impacts, 0);
   assert.equal(h.rafQueue.size, 0);
 });
@@ -638,7 +604,7 @@ test("per-call arrivals still flash the tool row's own .au-tok and nothing else"
   const h = createHarness();
   t.after(() => h.engine.destroy());
   const hist = h.addHistoricalTurn();
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 0, turn: "a1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", turn: "a1" });
   h.stepRaf(2, 16);
   const { tok } = h.addToolRow("call-1", "+120");
   assert.deepEqual(Array.from(h.engine.getState().arrivals), ["tool"]);
@@ -657,10 +623,10 @@ test("counter deltas never chase or mutate historical [data-conv-turn] .turn-tok
   const h = createHarness();
   t.after(() => h.engine.destroy());
   const hist = h.addHistoricalTurn(-500);
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "b1", turnTokens: 100, hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "b1", turnTokens: 100 });
   h.stepRaf(3, 16);
-  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, failed: 0, turn: "b1", turnTokens: 300, hasActivity: true });
-  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 3, failed: 1, turn: "b1", turnTokens: 500, hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 2, turn: "b1", turnTokens: 300 });
+  h.setLiveDOM({ phase: "tool", tool: "ws/git.diff", done: 3, failed: 1, turn: "b1", turnTokens: 500 });
   h.stepRaf(80, 16);
   assert.deepEqual(hist.log.adds, [], "no flash/shake classes on historical footers");
   assert.equal(hist.log.rectReads, 0, "historical footer geometry is never measured");
@@ -673,24 +639,24 @@ test("counter deltas never chase or mutate historical [data-conv-turn] .turn-tok
 test("counter deltas do not duplicate-fire once per-call rows were observed this turn", t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 0, turn: "c1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", turn: "c1" });
   h.stepRaf(3, 16);
   h.addToolRow("call-c1");
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c1" });
   assert.equal(h.engine.getState().impacts, 0, "ok delta covered by the arrival");
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, turn: "c1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, turn: "c1" });
   assert.equal(h.engine.getState().impacts, 1);
 
   h.stepRaf(60, 16);
-  h.setLiveDOM({ phase: "thinking", done: 0, turn: "c2", hasActivity: true });
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c2", hasActivity: true });
+  h.setLiveDOM({ phase: "thinking", turn: "c2" });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "c2" });
   assert.equal(h.engine.getState().impacts, 1, "counter-only turn pulses once");
 });
 
 test("0 rAF enforced on 1s hold-to-mute (plain click and early release never mute), Settings OFF, visibilitychange hidden, prefers-reduced-motion, and stale busy state", async t => {
   const h = createHarness();
   t.after(() => h.engine.destroy());
-  const clive = h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "t4", turnTokens: 400, hasActivity: true });
+  const clive = h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "t4", turnTokens: 400 });
   assert.equal(h.rafQueue.size, 1);
   const act = clive.querySelector(".activity");
   const muteBtn = act.querySelector("[data-motion-mute]");
@@ -821,7 +787,7 @@ test("overlay wrapper syncs visibility, observes convoEl via ResizeObserver, and
   assert.ok(overlay, "overlay exists on #grid");
   assert.equal(overlay.hidden, true, "overlay hidden while idle");
 
-  h.setLiveDOM({ phase: "tool", tool: "Read", done: 1, turn: "ro1", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "Read", done: 1, turn: "ro1" });
   assert.equal(overlay.hidden, false, "overlay visible while active");
   assert.equal(h.canvas.hidden, false, "canvas visible while active");
   assert.equal(observed.length, 1, "ResizeObserver attached to #convo when active");
@@ -833,7 +799,7 @@ test("overlay wrapper syncs visibility, observes convoEl via ResizeObserver, and
   h.stepRaf(2, 16);
   assert.equal(h.engine.getState().anchorY, 89, "ResizeObserver invalidates cached geometry for next frame");
 
-  h.setLiveDOM({ phase: "idle", done: 1, turn: "ro1", hasActivity: false });
+  h.setLiveDOM({ phase: "idle", done: 1, turn: "ro1" });
   h.stepRaf(120, 20);
   assert.equal(overlay.hidden, true, "overlay hidden when idle");
   assert.equal(h.canvas.hidden, true, "canvas hidden when idle");
@@ -850,19 +816,19 @@ test("already-stale data-activity-at enters stale immediately with 0 rAF and 0 s
   h.advanceNow(200000);
   const oldActivityAt = h.now() - 120000;
 
-  h.setLiveDOM({ phase: "thinking", done: 0, failed: 0, turn: "s1", activityAt: oldActivityAt, hasActivity: true });
+  h.setLiveDOM({ phase: "thinking", turn: "s1", activityAt: oldActivityAt });
   assert.equal(h.engine.getState().stale, true, "already-stale thinking state must enter stale immediately");
   assert.equal(h.engine.getState().rafActive, false, "already-stale thinking state must not start rAF");
   assert.equal(h.rafQueue.size, 0, "0 rAF frames queued for already-stale thinking state");
   assert.equal(h.timerStats.arms, 0, "stale timer must not be armed when already stale");
 
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 0, turn: "s1", activityAt: oldActivityAt + 1000, hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, turn: "s1", activityAt: oldActivityAt + 1000 });
   assert.equal(h.engine.getState().stale, true, "already-stale tool state must stay stale");
   assert.equal(h.engine.getState().rafActive, false);
   assert.equal(h.rafQueue.size, 0);
   assert.equal(h.timerStats.arms, 0, "stale timer must remain unarmed for already-stale tool phase");
 
-  h.setLiveDOM({ phase: "thinking", done: 1, failed: 0, turn: "s2", activityAt: h.now() - 60000, hasActivity: true });
+  h.setLiveDOM({ phase: "thinking", done: 1, turn: "s2", activityAt: h.now() - 60000 });
   assert.equal(h.engine.getState().stale, false, "partially aged activity is still fresh");
   assert.equal(h.engine.getState().rafActive, true);
   assert.equal(h.timerStats.arms, 1, "partially aged activity arms stale timer once");
@@ -1056,7 +1022,7 @@ for (const phase of ["thinking", "tool"]) {
   test(phase + " sleeps between frames and DOM sync cannot bypass pacing", t => {
     const h = createHarness({ manualTimers: true });
     t.after(() => h.WsConvMotion.unmount());
-    h.setLiveDOM({ phase, tool: "Read", hasActivity: true });
+    h.setLiveDOM({ phase, tool: "Read" });
     h.stepRaf(100, 16);
     const clears = h.canvas._ctxLog.clears;
     const requests = h.rafStats.requests;
@@ -1079,7 +1045,7 @@ for (const phase of ["thinking", "tool"]) {
 
 test("teardown cancels the low-rate timer and queued animation frame", () => {
   const h = createHarness({ manualTimers: true });
-  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.setLiveDOM({ phase: "thinking" });
   h.stepRaf(100, 16);
   assert.equal(h.rafQueue.size, 0);
   assert.ok(h.timers.size > 0);
@@ -1094,7 +1060,7 @@ for (const gate of ["hidden", "disabled", "reduced", "stale"]) {
   test("low-rate timer is cancelled by " + gate, t => {
     const h = createHarness({ manualTimers: true });
     t.after(() => h.WsConvMotion.unmount());
-    h.setLiveDOM({ phase: "thinking", hasActivity: true });
+    h.setLiveDOM({ phase: "thinking" });
     h.stepRaf(100, 16);
     if (gate === "hidden") h.engine.setHidden(true);
     if (gate === "disabled") h.engine.setEnabled(false);
@@ -1110,7 +1076,7 @@ for (const gate of ["hidden", "disabled", "reduced", "stale"]) {
 
 test("teardown cancels a queued initial animation frame", () => {
   const h = createHarness({ manualTimers: true });
-  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.setLiveDOM({ phase: "thinking" });
   assert.equal(h.rafQueue.size, 1);
   h.WsConvMotion.unmount();
   assert.equal(h.rafQueue.size, 0);
@@ -1136,7 +1102,7 @@ test("worker mode: thinking and sway schedule no main-thread frames and read geo
   assert.equal(first.transfer[0], first.message.msg.canvas, "the canvas rides the transfer list");
   assert.equal(h.canvas._transferred, true);
 
-  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.setLiveDOM({ phase: "thinking" });
   const types = workerMessages(w).map(m => m.msg.type);
   assert.ok(types.includes("runner") && types.includes("wake"), "runner and wake go to the worker");
   assert.equal(h.rafStats.requests, 0, "no main-thread frame for thinking");
@@ -1158,7 +1124,7 @@ test("worker mode: thinking and sway schedule no main-thread frames and read geo
   assert.equal(w.posted.length, posted, "no per-frame messages");
   assert.equal(h.timerStats.arms, arms, "no main-thread frame timers");
 
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", hasActivity: true });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell" });
   assert.equal(h.engine.getState().runnerMode, "sway");
   h.flushPhases();
   w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "slow" } });
@@ -1193,7 +1159,7 @@ test("worker mode: a remount transfers its new canvas to the same worker", t => 
 test("worker mode: a runtime worker error continues locally on a fresh canvas", t => {
   const h = createHarness({ worker: true, manualTimers: true });
   t.after(() => h.WsConvMotion.unmount());
-  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.setLiveDOM({ phase: "thinking" });
   h.flushPhases();
   const w = h.workers[0];
   w.emit({ gen: 1, msg: { type: "loop", active: true, rate: "slow" } });
@@ -1242,7 +1208,7 @@ test("worker lease tracks the loop across suspend, resume, idle and unmount", t 
   const lease = h.win.wsActivityLease;
   assert.equal(owner().leases, 1);
   assert.equal(owner().raf, 0);
-  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.setLiveDOM({ phase: "thinking" });
   loop(true);
   h.flushPhases();
   assert.equal(owner().raf, 1);
@@ -1281,7 +1247,7 @@ for (const boundary of ["suspend", "destroy"]) {
     test(`worker geometry cancels on ${boundary} before ${phase}`, t => {
       const { h, loop, messages, owner } = workerProbe(t);
       const lease = h.win.wsActivityLease;
-      h.setLiveDOM({ phase: "thinking", hasActivity: true });
+      h.setLiveDOM({ phase: "thinking" });
       pendingGeometry(h, "read");
       assert.equal(h.canvas._rectReads, 0);
       if (phase === "write") {
@@ -1329,7 +1295,7 @@ for (const boundary of ["suspend", "destroy"]) {
 
 test("worker geometry discards a pending write when a scroll dirties the measurement", t => {
   const { h, loop, messages } = workerProbe(t);
-  h.setLiveDOM({ phase: "thinking", hasActivity: true });
+  h.setLiveDOM({ phase: "thinking" });
   loop(true);
   pendingGeometry(h, "read");
   h.phaseQueue.shift().fn();
@@ -1448,7 +1414,7 @@ test("worker history reuses weak references on reseed and drops superseded and d
 });
 
 test("worker scalar history plateaus while mounted and in-flight replacements survive", t => {
-  const { h, tool, history, messages } = historyProbe(t, false);
+  const { h, tool, history, messages, reply } = historyProbe(t, false);
   const mounted = tool("mounted"), flying = tool("flying");
   h.engine.syncEntries([mounted], false);
   h.engine.syncEntries([flying], true);
@@ -1465,21 +1431,75 @@ test("worker scalar history plateaus while mounted and in-flight replacements su
   assert.ok(sizes.at(-1) <= sizes[8] + 128);
   h.engine.syncEntries([mounted], true);
   const replacement = tool("flying");
-  h.engine.syncEntries([replacement, tool("mounted")], true);
+  const owner = tool("mounted");
+  h.engine.syncEntries([replacement, owner], true);
+  const latest = tool("flying");
+  h.engine.syncEntries([latest], true);
+  for (const old of [mounted, replacement]) h.entriesEl.removeChild(old);
+  h.flushPhases();
+  assert.equal(messages("geometry").at(-1).entries[0].gone, false);
+  reply({ type: "entryRetired", id: messages("arrival")[0].id });
+  h.engine.syncEntries(Array.from({ length: 1024 }, (_, i) => tool("more" + i)), false);
+  assert.ok(!seen.has("call:flying") && !seen.has("call:mounted"));
+  h.engine.syncEntries([owner, latest], true);
   assert.equal(messages("arrival").length, 1, "mounted and active owners never replay");
   for (const value of seen.values()) assert.equal(typeof value, "number");
   h.WsConvMotion.unmount();
   assert.equal(seen.size, 0);
 });
 
-function streamProbe(t) {
-  const { h, messages, reply, history, tool } = historyProbe(t);
+function minimalTool(id) {
+  return { isConnected: true, matches: () => true, querySelectorAll: () => [], getAttribute: k => k === "data-call" ? id : null };
+}
+
+for (const index of [WeakMap, undefined]) {
+  test(`containerless scalar history with ${index?.name || "private marks"}`, t => {
+    const arrivals = [];
+    const port = { post(m) { if (m.type === "arrival") arrivals.push(m.kind); }, dispose() {} };
+    const motion = vm.runInNewContext(adapterOnlySource + ";WsConvMotion", {
+      WeakRef: undefined, WeakSet: undefined, WeakMap: index,
+      WsConvMotionCore: { version: 1, createLocalPort: () => port, isToolInk: () => true }
+    });
+    const e = motion.createEngine({ convoVisible: true, enabled: true });
+    t.after(e.destroy);
+    const rows = Array.from({ length: 640 }, (_, i) => minimalTool(String(i)));
+    e.syncEntries(rows, false);
+    e.syncEntries(rows, true);
+    assert.deepEqual(arrivals, []);
+    const fresh = minimalTool("new");
+    delete fresh.matches;
+    delete fresh.querySelectorAll;
+    e.syncEntries([fresh], true);
+    assert.deepEqual(arrivals, ["tool"]);
+  });
+}
+
+for (const n of [1024, 2048]) {
+  test(`scalar pruning visits no descendants with ${n} mounted tools`, t => {
+    const { h, tool } = historyProbe(t, false);
+    const batch = prefix => Array.from({ length: n }, (_, i) => tool(prefix + i));
+    const old = batch("old");
+    h.engine.syncEntries(old, false);
+    old.forEach(row => h.entriesEl.removeChild(row));
+    const rows = batch("new");
+    let visits = 0;
+    h.convo.onVisit = () => visits++;
+    h.engine.syncEntries(rows.slice(0, 64), false);
+    assert.equal(visits, 0);
+  });
+}
+
+function streamProbe(t, weak = true) {
+  const { h, messages, reply, history, tool } = historyProbe(t, weak);
   const animated = [];
   function lead(attrs) {
     const row = makeFakeElement("div", { classes: ["msg", "fromlead"], attrs });
     row.matches = selector => selector.includes(".fromlead");
+    return h.entriesEl.appendChild(track(row));
+  }
+  function track(row) {
     row.animate = () => { animated.push(row); return { cancel() {} }; };
-    return h.entriesEl.appendChild(row);
+    return row;
   }
   function live(start, segment = "0") {
     return lead({ "data-live-start": start, "data-live-seg": segment, "data-live-h": "A" });
@@ -1510,7 +1530,7 @@ function streamProbe(t) {
     row.matches = selector => selector.includes(".user");
     return row;
   }
-  return { live, final, sync, pruneLive, user };
+  return { live, final, sync, pruneLive, user, track, history, reply, messages };
 }
 
 test("worker history cleanup after settlement keeps a stale revision from stealing the next reply", t => {
@@ -1704,8 +1724,8 @@ test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays sta
   assert.equal(h.engine.pulseSpawnBadge(0), false);
   assert.equal(h.engine.pulseAnchor("ok"), false);
 
-  h.setLiveDOM({ phase: "thinking", hasActivity: true });
-  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1, hasActivity: true });
+  h.setLiveDOM({ phase: "thinking" });
+  h.setLiveDOM({ phase: "tool", tool: "ws/exec.shell", done: 1, failed: 1 });
   h.engine.observe({ phase: "tool", tool: "ws/exec.shell", done: 2, failed: 2, hasActivity: true, hasRows: false });
   assert.equal(h.engine.pulseAnchor("fail"), false);
   h.engine.stepFrame(0.016);
@@ -1718,34 +1738,24 @@ test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays sta
   assert.equal(act.getAttribute("data-motion-fallback"), "1");
   assert.equal(act.getAttribute("data-motion-active"), null);
 
-  const userRow = makeFakeElement("div", { classes: ["msg", "user"], attrs: { "data-entry": "e1" }, ownerDocument: h.doc });
+  function append(parent, tag, classes, attrs, textContent) {
+    return parent.appendChild(makeFakeElement(tag, {
+      classes: classes.split(" "), ownerDocument: h.doc, attrs, textContent
+    }));
+  }
+  const userRow = append(h.entriesEl, "div", "msg user", { "data-entry": "e1" });
   userRow.matches = sel => sel.includes(".msg.user") || sel.includes(".user");
-  h.entriesEl.appendChild(userRow);
   h.engine.syncEntries([h.entriesEl], true);
 
-  const list = makeFakeElement("ul", { classes: ["au-calls"], ownerDocument: h.doc });
-  const head = makeFakeElement("div", { classes: ["conv-row", "au-row", "au-do-head"], attrs: { "data-sumi": "wsdo", "data-do-group": "g1" }, ownerDocument: h.doc });
-  const headTool = makeFakeElement("span", { classes: ["au-tool"], textContent: "ws/do", ownerDocument: h.doc });
-  const headContent = makeFakeElement("span", { classes: ["row-content"], ownerDocument: h.doc });
-  headContent.appendChild(headTool);
-  head.appendChild(headContent);
-  const group = makeFakeElement("li", { classes: ["au-do-group"], attrs: { "data-do-id": "g1" }, ownerDocument: h.doc });
-  group.appendChild(head);
-
-  const childLi = makeFakeElement("li", { classes: ["au-do-child"], attrs: { "data-do-id": "g1" }, ownerDocument: h.doc });
-  const det = makeFakeElement("details", { classes: ["au-call-details"], ownerDocument: h.doc });
-  const row = makeFakeElement("summary", { classes: ["au-row"], attrs: { "data-sumi": "spawn", "data-call": "c1" }, ownerDocument: h.doc });
-  const rowTool = makeFakeElement("span", { classes: ["au-tool"], textContent: "agent.spawn_playbook", ownerDocument: h.doc });
-  const rowContent = makeFakeElement("span", { classes: ["row-content"], ownerDocument: h.doc });
-  rowContent.appendChild(rowTool);
-  row.appendChild(rowContent);
-  const pre = makeFakeElement("pre", { classes: ["au-call-input"], textContent: '{"playbook":"code-review-lite","label":"review","tier":"small"}', ownerDocument: h.doc });
-  det.appendChild(row);
-  det.appendChild(pre);
-  childLi.appendChild(det);
-  list.appendChild(group);
-  list.appendChild(childLi);
-  h.entriesEl.appendChild(list);
+  const list = append(h.entriesEl, "ul", "au-calls");
+  const group = append(list, "li", "au-do-group", { "data-do-id": "g1" });
+  const head = append(group, "div", "conv-row au-row au-do-head", { "data-sumi": "wsdo", "data-do-group": "g1" });
+  append(append(head, "span", "row-content"), "span", "au-tool", {}, "ws/do");
+  const child = append(list, "li", "au-do-child", { "data-do-id": "g1" });
+  const det = append(child, "details", "au-call-details");
+  const row = append(det, "summary", "au-row", { "data-sumi": "spawn", "data-call": "c1" });
+  append(append(row, "span", "row-content"), "span", "au-tool", {}, "agent.spawn_playbook");
+  append(det, "pre", "au-call-input", {}, '{"playbook":"code-review-lite","label":"review","tier":"small"}');
 
   h.convMotionSync("entries", [h.entriesEl]);
   assert.equal(group.getAttribute("data-wsdp-spawn"), "1");
@@ -1770,16 +1780,38 @@ test("no-Node static-canvas fallback: without WsConvMotionCore, canvas stays sta
   assert.equal(h.listenerCount(), 0);
 });
 
-test("held outbox rows preserve split settlement without final replays", t => {
-  const { live, final, sync, user } = streamProbe(t);
-  const zero = live("80"), held = user(true), one = live("", "1");
-  sync([zero], [zero]);
-  sync([held], [zero, held]);
-  sync([zero, one], [zero, held, one]);
-  sync([final("r80"), final("r80", "1")], [zero, held, one]);
-  const next = final("r81");
-  sync([next], [zero, held, one, next]);
-});
+for (const weak of [true, false]) {
+  test(`held outbox survives split and settlement, WeakRef=${weak}`, t => {
+    const { final, sync, track, history, reply, messages } = streamProbe(t, weak);
+    const { convlive, swapLive, parse } = require("./conv-live-harness.cjs").harness({});
+    const seg = i => `<div class="msg fromlead" data-live-seg="${i}" ${i ? "" : 'data-live-start="80"'}><div class="bub"></div></div>`;
+    const bubble = '<div class="msg user held" data-entry="u"></div>';
+    const swap = html => swapLive('<div class="clive">' + html + '</div>');
+    swap(seg(0));
+    const zero = track(convlive.querySelector(".fromlead"));
+    sync([convlive], [zero]);
+    swap(seg(0) + bubble);
+    const held = track(convlive.querySelector(".held"));
+    sync([convlive], [zero, held]);
+    messages("arrival").forEach(({ id }) => reply({ type: "entryRetired", id }));
+    sync(Array.from({ length: 510 }, (_, i) => minimalTool(String(i))), [zero, held], false);
+    assert.ok(held.isEqualNode(parse(bubble)[0]));
+    assert.equal(history("entry:u").size, 512);
+    swap(seg(0) + seg(1) + bubble);
+    assert.equal(convlive.querySelector(".held"), held);
+    const one = track(convlive.querySelectorAll(".fromlead")[1]);
+    const expected = [zero, held, one];
+    sync([convlive], expected);
+    sync([minimalTool("509")], expected); // matches everything, still a tool
+    const children = [0, 1].map(i => `<div class="msg fromlead" data-reply-seg="${i}" data-reply-h="AB"></div>`);
+    const [batch] = parse('<div data-entry="r80">' + children.join("") + '</div>');
+    batch.children.forEach(track);
+    sync([batch], expected);
+    assert.ok(history("entry:r80:0").has("entry:r80:1"));
+    const next = final("r81");
+    sync([next], [...expected, next]);
+  });
+}
 
 for (const reused of [false, true]) {
   test(`delivered turn abandons pruned stream with held key reuse=${reused}`, t => {
