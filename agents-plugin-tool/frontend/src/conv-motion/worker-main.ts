@@ -129,11 +129,12 @@ export function installConvMotionWorker(scope: ConvMotionWorkerScope): ConvMotio
     const emit = (msg: ConvMotionWorkerOutbound["msg"]): void => { scope.postMessage({ gen: g, msg }); };
     // Only this mount's own transferred canvas is ever asked for a context.
     const contextFor = (surface: ConvMotionSurface): ConvMotionContext2D | null => {
-      if (surface !== canvas || typeof canvas.getContext !== "function") return null;
+      if (surface !== canvas) return null;
       if (!ctx) ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Conversation motion worker could not acquire a 2D context");
       return ctx;
     };
-    const core = createConvMotionCore({ emit, contextFor });
+    const core = createConvMotionCore({ emit, contextFor, onImpactCount: count => emit({ type: "impactCount", count }) });
     const runner = createConvMotionRunner({
       scheduler: {
         requestFrame,
@@ -157,8 +158,11 @@ export function installConvMotionWorker(scope: ConvMotionWorkerScope): ConvMotio
       // A new surface (a remount): drop the previous engine and its context.
       teardown();
       gen = g;
-      mount = start(g, msg.canvas as ConvMotionWorkerCanvas);
-      mount.core.handle({ type: "canvas", canvas: mount.canvas, width: msg.width, height: msg.height, dpr: msg.dpr });
+      // Publish only after context acquisition. An exception reaches worker.onerror
+      // and queued wake messages cannot run a loop on a failed mount.
+      const next = start(g, msg.canvas as ConvMotionWorkerCanvas);
+      next.core.handle({ type: "canvas", canvas: next.canvas, width: msg.width, height: msg.height, dpr: msg.dpr });
+      mount = next;
       return;
     }
     const m = mount;

@@ -47,6 +47,27 @@ test("a transferred canvas gets its 2D context inside the worker and is sized th
   assert.equal(canvas.width, 440);
 });
 
+test("a null 2D context throws before mount and queued work cannot start a loop", () => {
+  const { sched, worker, send, posted } = fakeScope();
+  const requests: string[] = [];
+  const canvas = {
+    width: 300, height: 150,
+    getContext(id: string) { requests.push(id); return null; },
+  };
+  assert.throws(() => send(1, { type: "canvas", canvas, width: 0, height: 0, dpr: 1 }), /2D context/);
+  assert.deepEqual(requests, ["2d"]);
+  assert.equal(worker.state().mounted, false);
+  assert.equal(worker.state().runner, null);
+
+  // The adapter can already have posted these when the error reaches the main thread.
+  send(1, { type: "canvas", canvas: null, width: 200, height: 100, dpr: 1 });
+  send(1, { type: "pulse", fail: false });
+  send(1, { type: "wake", urgent: true });
+  assert.equal(worker.state().mounted, false);
+  assert.equal(sched.frames.size + sched.timers.size, 0);
+  assert.deepEqual(posted, []);
+});
+
 test("wake runs the loop on the worker's own frames and replies with its generation", () => {
   const { sched, worker, send, ofGen } = fakeScope();
   const { rec, canvas } = offscreen();
@@ -149,4 +170,62 @@ test("malformed messages are ignored", () => {
   worker.handle({ gen: 1 });
   worker.handle({ gen: 1, msg: { type: "wake", urgent: false } });
   assert.equal(worker.state().mounted, false);
+});
+
+
+test("impact telemetry tags real pulses and landings and posts only count changes", () => {
+  const { worker, send, ofGen } = fakeScope();
+  const { canvas } = offscreen();
+  const counts = () => ofGen(7).filter(m => m.type === "impactCount");
+  send(7, { type: "canvas", canvas, width: 300, height: 200, dpr: 1 });
+  assert.deepEqual(counts(), []);
+  send(7, { type: "arrival", id: 4, kind: "tool", braid: false });
+  send(7, {
+    type: "geometry", anchorX: 30, anchorY: 120, anchorVisible: true,
+    entries: [{ id: 4, gone: false, visible: true, left: 10, width: 200, x: 180, y: 60, badge: true, label: "+246" }],
+    spawnFx: [],
+  });
+  send(7, { type: "frame", dt: 0.3 });
+  assert.deepEqual(counts(), [], "flight does not create an impact");
+  send(7, { type: "frame", dt: 0.2 });
+  assert.ok(ofGen(7).some(m => m.type === "entryLanded" && m.id === 4));
+  assert.equal(worker.state().snapshot?.impacts, 1);
+  send(7, { type: "pulse", fail: false });
+  send(7, { type: "pulse", fail: true });
+  send(7, { type: "frame", dt: 0.01 });
+  assert.equal(worker.state().snapshot?.impacts, 2);
+  assert.deepEqual(counts(), [{ type: "impactCount", count: 1 }, { type: "impactCount", count: 2 }],
+    "replacement pulse and steady frame preserve the count without posting");
+  send(7, { type: "frame", dt: 0.3 });
+  assert.equal(worker.state().snapshot?.impacts, 1, "landing ring retires before the newer pulse");
+  send(7, { type: "frame", dt: 0.2 });
+  assert.equal(worker.state().snapshot?.impacts, 0);
+  send(7, { type: "clear" });
+  assert.deepEqual(counts().map(m => m.count), [1, 2, 1, 0]);
+});
+
+test("impact telemetry clears once and remount disposal retains generation ownership", () => {
+  const { send, posted, worker } = fakeScope();
+  const mount = (gen: number) => send(gen, { type: "canvas", canvas: offscreen().canvas, width: 200, height: 100, dpr: 1 });
+  const counts = () => posted.filter(p => p.msg.type === "impactCount");
+  mount(1);
+  send(1, { type: "pulse", fail: false });
+  send(1, { type: "clear" });
+  send(1, { type: "clear" });
+  send(1, { type: "pulse", fail: false });
+  mount(2);
+  send(1, { type: "pulse", fail: true });
+  send(1, { type: "dispose" });
+  assert.equal(worker.state().snapshot?.impacts, 0);
+  send(2, { type: "pulse", fail: true });
+  send(2, { type: "dispose" });
+  send(2, { type: "pulse", fail: false });
+  assert.deepEqual(counts(), [
+    { gen: 1, msg: { type: "impactCount", count: 1 } },
+    { gen: 1, msg: { type: "impactCount", count: 0 } },
+    { gen: 1, msg: { type: "impactCount", count: 1 } },
+    { gen: 1, msg: { type: "impactCount", count: 0 } },
+    { gen: 2, msg: { type: "impactCount", count: 1 } },
+    { gen: 2, msg: { type: "impactCount", count: 0 } },
+  ]);
 });

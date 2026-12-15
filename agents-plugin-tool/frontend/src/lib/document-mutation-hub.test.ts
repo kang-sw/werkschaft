@@ -73,6 +73,11 @@ class FakeMutationObserver implements DocumentMutationObserverLike {
     this.queuedRecords.push(...records);
   }
 
+  flush(): void {
+    const pending = this.takeRecords();
+    if (pending.length) this.emit(pending);
+  }
+
   emit(records: DocumentMutationRecord[]): void {
     this.callback(records, this);
   }
@@ -366,6 +371,73 @@ test("incompatible version tag or malformed global yields a private hub without 
     assert.equal(winBad[DOCUMENT_MUTATION_HUB_GLOBAL], malformed);
     assert.equal(FakeMutationObserver.instances.length, 1);
   }
+});
+
+test("joining drains only the pre-join batch and leaves callback mutations for both subscribers", () => {
+  FakeMutationObserver.reset();
+  const hub = createDocumentMutationHub(FakeMutationObserver);
+  const observer = FakeMutationObserver.instances[0]!;
+  const root = makeNode("html");
+  const body = makeNode("body", root);
+  const before: DocumentMutationRecord = { type: "childList", target: body };
+  const during: DocumentMutationRecord = { type: "attributes", target: body, attributeName: "data-rid" };
+  const after: DocumentMutationRecord = { type: "childList", target: root };
+  const early: DocumentMutationRecord[][] = [], late: DocumentMutationRecord[][] = [];
+  const options = { childList: true, subtree: true, attributeFilter: ["data-rid"] };
+  const leaveEarly = hub.subscribe<FakeNode, DocumentMutationRecord>({
+    root, options,
+    callback(records) {
+      early.push(records);
+      if (records.includes(before)) {
+        assert.equal(hub.size, 2, "the join is effective before dispatching the old batch");
+        assert.ok(observer.activeObservations.get(root)?.characterData, "merged observation is installed");
+        observer.queueRecords([during]);
+      }
+    },
+  });
+
+  observer.queueRecords([before]);
+  const leaveLate = hub.subscribe({
+    root, options: { ...options, characterData: true },
+    callback: records => late.push(records),
+  });
+  assert.deepEqual(early, [[before]]);
+  assert.deepEqual(late, []);
+  assert.deepEqual(observer.queuedRecords, [during], "subscribe takes just one snapshot");
+
+  observer.queueRecords([after]);
+  observer.flush();
+  observer.flush();
+  assert.deepEqual(early, [[before], [during, after]]);
+  assert.deepEqual(late, [[during, after]]);
+  leaveLate();
+  leaveEarly();
+});
+
+test("a detached card's queued data-max change is filtered while its parent's removal is delivered", () => {
+  FakeMutationObserver.reset();
+  const hub = createDocumentMutationHub(FakeMutationObserver);
+  const observer = FakeMutationObserver.instances[0]!;
+  const root = makeNode("body");
+  const card = makeNode("card", root);
+  const batches: DocumentMutationRecord[][] = [];
+  const unsubscribe = hub.subscribe({
+    root, options: { childList: true, subtree: true, attributeFilter: ["data-max"] },
+    callback: records => batches.push(records),
+  });
+  const attr = { type: "attributes", target: card, attributeName: "data-max" };
+  observer.queueRecords([attr]);
+  observer.flush();
+  assert.deepEqual(batches, [[attr]], "the same target matches while attached");
+
+  observer.queueRecords([attr]);
+  root.children.pop();
+  card.parentNode = null;
+  const removal = { type: "childList", target: root, removedNodes: [card] };
+  observer.queueRecords([removal]);
+  observer.flush();
+  assert.deepEqual(batches, [[attr], [removal]]);
+  unsubscribe();
 });
 
 test("unsubscribe drains pending observer records before disconnect and dispatches only to remaining subscribers", () => {

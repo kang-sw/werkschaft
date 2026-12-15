@@ -20,7 +20,7 @@ export const CONV_MOTION_INBOUND_TYPES = Object.freeze([
 ] as const);
 
 export const CONV_MOTION_OUTBOUND_TYPES = Object.freeze([
-  "loop", "entryLanded", "entryRetired", "spawnFxPlanned", "spawnFxDone",
+  "loop", "entryLanded", "entryRetired", "spawnFxPlanned", "spawnFxDone", "impactCount",
 ] as const);
 
 export type ConvMotionTheme = "dark" | "light";
@@ -114,7 +114,9 @@ export type ConvMotionOutbound =
   | { type: "entryRetired"; id: number }
   /** A spawn flock was planned; firstDur is the first swoop's flight time (s). */
   | { type: "spawnFxPlanned"; id: number; firstDur: number }
-  | { type: "spawnFxDone"; id: number };
+  | { type: "spawnFxDone"; id: number }
+  /** Active rings in this generation. Starts at zero and reports changes only, including retirement. */
+  | { type: "impactCount"; count: number };
 
 export type ConvMotionInboundType = ConvMotionInbound["type"];
 export type ConvMotionOutboundType = ConvMotionOutbound["type"];
