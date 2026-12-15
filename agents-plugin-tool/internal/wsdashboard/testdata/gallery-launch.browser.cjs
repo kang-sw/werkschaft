@@ -9,6 +9,7 @@
 // fixture as TestGalleryBrowser).
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base] = process.argv.slice(2);
 const TID = 't-launch';
 
@@ -370,6 +371,7 @@ async function sceneryAcceptance(browser, done) {
   for (const [mode, render] of runs) {
     const label = mode + ' (' + render + ')';
     const context = await browser.newContext({viewport:{width:1280,height:800}, reducedMotion:mode === 'reduced' ? 'reduce' : 'no-preference'});
+    applyDefaultTimeouts(context);
     await seed(context); await routeTerminal(context, []);
     await context.addInitScript(({unavailable, render}) => {
       if (render === 'main') window.__wsSceneryRenderMode = 'main';
