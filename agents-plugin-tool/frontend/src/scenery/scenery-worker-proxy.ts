@@ -73,6 +73,7 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
   let graceTimer: number | null = null;
   let packSerial = 0, lastPack: ShaderPackSource | null = options.shaderPack ?? null;
   let quarantineHeld = false, reloadSerial: number | null = null;
+  let quarantineReason: 'slow-frames' | 'context-loss' = 'slow-frames', workerReloadPending = false;
   const pendingPacks = new Map<number, (outcome: ShaderPackLoadOutcome | null | Promise<ShaderPackLoadOutcome | null>) => void>();
   const packListeners = new Set<(event: ShaderPackEngineEvent) => void>();
   const cleanup: (() => void)[] = [];
@@ -135,8 +136,16 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
       case 'failed': apply(reply.snapshot); options.onFallback?.(reply.reason); return;
       case 'pack-event':
         apply(reply.snapshot);
-        if (reply.event.type === 'quarantine') quarantineHeld = true;
-        if (reply.event.type === 'committed' && reply.snapshot.stats.pack) quarantineHeld = false;
+        if (reply.event.type === 'quarantine') {
+          quarantineHeld = true;
+          quarantineReason = reply.event.reason;
+          workerReloadPending = false;
+        } else if (reply.event.type === 'committed') {
+          if (reply.snapshot.stats.pack) quarantineHeld = false;
+          workerReloadPending = false;
+        } else if (reply.event.type === 'error') {
+          workerReloadPending = false;
+        }
         emitPack(reply.event);
         return;
       case 'pack-result': {
@@ -216,6 +225,11 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
     pendingPacks.clear();
     const outcome = packSerial && !quarantineHeld ? handle.setShaderPack(lastPack) : null;
     latest?.(outcome);
+    const pendingReload = workerReloadPending && quarantineHeld && lastPack
+      ? { id: lastPack.id, layer: lastPack.layer, rev: lastPack.rev, reason: quarantineReason }
+      : null;
+    workerReloadPending = false;
+    if (pendingReload) emitPack({ type: 'quarantine', ...pendingReload });
   }
 
   function acceptsPointer() {
@@ -325,6 +339,7 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
       const id = ++packSerial;
       // During restore the owner can select a new pack before mountMain.
       if (mode === 'main') return inner && !quarantineHeld ? inner.setShaderPack(source) : Promise.resolve(null);
+      if (!source) workerReloadPending = false;
       const result = new Promise<ShaderPackLoadOutcome | null>(resolve => pendingPacks.set(id, resolve));
       // A source the structured clone cannot carry renders on the main thread instead.
       if (!post({ type: 'shader-pack', id, source })) fallback();
@@ -336,7 +351,9 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
     },
     clearQuarantine() {
       if (mode === 'worker') {
-        if (post({ type: 'clear-quarantine' }) && !lastPack) quarantineHeld = false;
+        if (!lastPack) quarantineHeld = false;
+        else if (quarantineHeld) workerReloadPending = true;
+        if (!post({ type: 'clear-quarantine' })) fallback();
         return;
       }
       if (!inner) return;
@@ -421,6 +438,7 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
       for (const resolve of pendingPacks.values()) resolve(null);
       pendingPacks.clear();
       packListeners.clear();
+      workerReloadPending = false;
       if (previous === 'worker' && worker) {
         const current = worker;
         try { current.worker.postMessage({ type: 'dispose' } satisfies SceneryWorkerCommand); } catch { /* terminate below */ }

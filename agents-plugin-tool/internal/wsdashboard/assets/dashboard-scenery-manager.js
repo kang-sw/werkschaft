@@ -71,7 +71,7 @@
     var reducedQuery = W && W.matchMedia ? W.matchMedia("(prefers-reduced-motion: reduce)") : null;
     var reduced = !!(reducedQuery && reducedQuery.matches), stopReduced = null;
     var mountedGroundId = "meadow", feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
-    var packGeneration = 0, packKey, appliedPack = null, overlay = null, overlayHost = null;
+    var packGeneration = 0, packKey, appliedPack = null, explicitNull = false, overlay = null, overlayHost = null;
     function keyOf(entry) { return entry ? entry.id + ":" + entry.layer + ":" + entry.rev : null; }
     // Pack status overlay: a sibling of the aria-hidden background, never inside it.
     function ensureOverlay() {
@@ -106,7 +106,9 @@
       if (!feed) return;
       ensureOverlay();
       if (!packUnsubscribe) packUnsubscribe = handle.onShaderPackEvent(function (event) {
-        if (event.type === "committed" || event.type === "error" || event.type === "quarantine") appliedPack = keyOf(handle.getStats().pack);
+        if (event.type === "committed" || event.type === "error" || event.type === "quarantine") {
+          appliedPack = explicitNull ? null : keyOf(handle.getStats().pack);
+        }
         if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
         if (!appliedPack) releaseApplied();
         if (overlay) overlay.event(event);
@@ -115,8 +117,8 @@
         if (event.type === "catalog" || event.type === "revision" && event.event.id === mountedGroundId) syncPacks();
         else if (event.type === "error" && overlay) overlay.event(event);
       });
-      if (appliedPack && !releasePack) releasePack = feed.acquire();
       var entry = feed.resolve("gallery", mountedGroundId);
+      if (appliedPack && !releasePack && entry !== null) releasePack = feed.acquire();
       if (entry === undefined) return;
       if (overlay) overlay.track(entry);
       var key = keyOf(entry);
@@ -125,23 +127,27 @@
       var ticket = ++packGeneration, mounted = handle;
       function current() { return !dead && handle === mounted && ticket === packGeneration; }
       if (!entry) {
+        explicitNull = true;
         appliedPack = null; releaseApplied();
         void mounted.setShaderPack(null);
-      } else if (key !== appliedPack) {
-        // Copy the identity: the feed mutates catalog entries on revision events.
-        Promise.resolve(feed.load(Object.assign({}, entry))).then(function (source) {
-          if (!current()) return;
-          if (overlay) overlay.source(source);
-          return mounted.setShaderPack(source);
-        }).then(function (outcome) {
-          if (!current() || !outcome || !outcome.ok) return;
-          appliedPack = keyOf(mounted.getStats().pack);
-          if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
-          if (!appliedPack) releaseApplied();
-        }).catch(function (error) {
-          // Transport failure keeps the committed revision or safe scene.
-          if (current() && overlay) overlay.event(error);
-        });
+      } else {
+        explicitNull = false;
+        if (key !== appliedPack) {
+          // Copy the identity: the feed mutates catalog entries on revision events.
+          Promise.resolve(feed.load(Object.assign({}, entry))).then(function (source) {
+            if (!current()) return;
+            if (overlay) overlay.source(source);
+            return mounted.setShaderPack(source);
+          }).then(function (outcome) {
+            if (!current() || !outcome || !outcome.ok) return;
+            appliedPack = keyOf(mounted.getStats().pack);
+            if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
+            if (!appliedPack) releaseApplied();
+          }).catch(function (error) {
+            // Transport failure keeps the committed revision or safe scene.
+            if (current() && overlay) overlay.event(error);
+          });
+        }
       }
     }
     var contextCreations = 0, mountCount = 0, generation = 0, lastNotice = "", coldSpan = null, stats = null;
@@ -252,7 +258,7 @@
     }
     function fail(reason) {
       failed = true; ready = false; lost = false; generation++; finishSpan();
-      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null;
+      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; explicitNull = false;
       slots.forEach(function (s) {s.on = false;}); selected = null;
       if (handle) handle.dispose(); handle = null; mountedPromise = null; modulePromise = null;
       pendingRecenter = false; resetSent();
@@ -446,7 +452,7 @@
     }
     function dispose() {
       if (dead) return; dead = true; generation++; ready = false; finishSpan();
-      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null;
+      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; explicitNull = false;
       if (handle) handle.dispose(); handle = null; mountedPromise = modulePromise = null;
       pendingRecenter = false; resetSent();
       slots.clear(); removeSurface();
