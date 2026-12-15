@@ -7,7 +7,8 @@
 // pause commands; it never runs a scenery animation frame in worker mode. The
 // worker replies with snapshots on init, on every state transition (ready,
 // context lost/restored, pack committed/error/quarantine) and at a throttled
-// stats cadence (SCENERY_WORKER_STATS_INTERVAL_MS), never once per frame.
+// looping stats cadence (SCENERY_WORKER_STATS_INTERVAL_MS). Static draws
+// publish snapshots immediately.
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
 import type { ShaderPackEngineEvent, ShaderPackLoadOutcome } from '../shader-pack/engine-types.ts';
 import type { SceneryHostStats, SceneryInitStats, SceneryPresentation, WeatherStatePayload } from './types.ts';

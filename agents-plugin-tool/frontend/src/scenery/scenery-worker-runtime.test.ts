@@ -222,6 +222,8 @@ test('real gallery revision quarantines on cost and renders again after Reload',
   f.init();
   f.send({ type: 'presentation', presentation: { visible: true, width: 400, height: 200 } });
   const source = galleryPack();
+  const marker = '0.123457';
+  source.text['out.glsl'] = source.text['out.glsl']!.replace('void main(){', `void main(){float q=${marker};`);
   f.send({ type: 'shader-pack', id: 8, source });
   await waitUntil('pack result', () => !!f.last('pack-result'));
   const result = f.last('pack-result') as Extract<SceneryWorkerReply, { type: 'pack-result' }>;
@@ -239,11 +241,25 @@ test('real gallery revision quarantines on cost and renders again after Reload',
   f.send({ type: 'frame-cost', ms: 0 });
   f.send({ type: 'clear-quarantine' });
   await waitUntil('retained revision recommits', () => committed().length === 2);
-  const before = f.calls.filter(c => c.name === 'drawArrays').length, groundFrames = f.inputs.length;
-  f.advance(SCENERY_WORKER_STATS_INTERVAL_MS); f.frame(14000);
-  assert.ok(f.calls.filter(c => c.name === 'drawArrays').length > before);
-  assert.equal(f.lastSnapshot()!.stats.pack!.rev, source.rev);
-  assert.equal(f.inputs.length, groundFrames, 'the committed pack replaces safe-ground rendering');
-  assert.equal(f.lastSnapshot()!.looping, true);
+  const groundFrames = f.inputs.length;
+  for (let frame = 0; frame < 3; frame++) {
+    const start = f.calls.length;
+    f.advance(SCENERY_WORKER_STATS_INTERVAL_MS); f.frame(14000 + frame * SCENERY_WORKER_STATS_INTERVAL_MS);
+    // Require the marked pack program, so sky bakes cannot satisfy this draw.
+    let marked = false;
+    assert.ok(f.calls.slice(start).some(({ name, args }) => {
+      if (name === 'useProgram') {
+        const program = args[0] as { shaders: { source: string }[] } | null;
+        marked = !!program?.shaders.some(shader => shader.source.includes(marker));
+      }
+      return marked && name === 'drawArrays';
+    }), `the retained gallery pack drew frame ${frame + 1}`);
+    assert.equal(f.lastSnapshot()!.stats.pack!.rev, source.rev);
+    assert.equal(f.inputs.length, groundFrames, 'the committed pack replaces safe-ground rendering');
+    assert.equal(f.lastSnapshot()!.looping, true);
+    assert.equal(f.replies.filter(r => r.type === 'pack-event' && r.event.type === 'quarantine').length, 1,
+      'three recovered pack frames must not trigger a second quarantine');
+    assert.equal(committed().length, 2, 'the same retained revision stays committed');
+  }
   assert.equal(f.types().includes('failed'), false);
 });
