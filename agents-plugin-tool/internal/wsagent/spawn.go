@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -264,77 +265,117 @@ func (c *conv) lastError() string {
 	return c.lastErr
 }
 
-// completeTurn records a settled turn covering mark sends, wakes synchronous
-// waits, updates derived holding state, and notifies any parent. A done turn of
-// an idle worker that still holds unfinished work (background jobs, queued
-// inputs/mail/reports, cutover/compaction continuation, or open children)
-// suppresses child mail without retaining the suppressed body, while terminal
-// failures and interruptions always notify. The loop calls it.
+// A failed terminal checkpoint must keep its original classification. Work
+// arriving while the caller retries belongs to the next turn.
+type terminalSettlementError struct{ error }
+
+func (e *terminalSettlementError) Unwrap() error { return e.error }
+
+// completeTurn runs on the conversation loop. Holding suppresses only interim
+// success. Failures and interruptions still belong to the parent or inline owner.
 func (c *conv) completeTurn(status, errText string, mark uint64) error {
+	return c.finishTurnSettlement(status, errText, mark, false)
+}
+
+// retryTurnSettlement retries a terminalSettlementError with the same open
+// boundary and reply. It must run before a successor can replace either one.
+func (c *conv) retryTurnSettlement(status, errText string, mark uint64) error {
+	return c.finishTurnSettlement(status, errText, mark, true)
+}
+
+func (c *conv) finishTurnSettlement(status, errText string, mark uint64, retry bool) error {
 	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark}
 	if status == TurnDone || status == TurnFailed {
 		res.Message = c.reply
 	}
 	c.refreshHolding()
 	c.mu.Lock()
-	holding := c.holding
+	interim := !retry && status == TurnDone && c.holding && c.rec.Parent != nil
 	c.mu.Unlock()
-	interim := status == TurnDone && holding && c.rec.Parent != nil
+
+	rec := c.record()
+	var key string
+	if rec.Parent != nil {
+		key = childSettlementKey(rec, mark)
+		if store := c.r.opts.ChildMailStore; interim && store != nil {
+			// After a crash the parent may already have answered this result.
+			// Its new mail cannot turn an admitted completion into an interim.
+			admitted, err := store().HasAdmission(key)
+			if err != nil {
+				return err
+			}
+			interim = !admitted
+		}
+	}
+
+	terminal := rec.Parent != nil && !interim
+	var owner *OwnedTurn
+	var claim int32
+	if terminal && c.owned != nil {
+		// Reserve before choosing a delivery path, publish only after commit.
+		// A retry can find the inline reservation from a failed write.
+		owner = c.owned
+		owner.state.CompareAndSwap(ownedWaiting, ownedInline)
+		claim = owner.state.Load()
+	}
+	send := terminal && (owner == nil || claim == ownedAsync)
+	var mail childTurnMail
+	if send {
+		limited := c.usageLimitSettled
+		note := c.noteExhaustion(res)
+		c.usageLimitSettled = limited // consume only with a successful checkpoint
+		mail = c.routeExhaustion(rec, note)
+		if err := mail.admit(c.r, rec, res, key); err != nil {
+			return &terminalSettlementError{err}
+		}
+	}
 	if err := c.commitTurnHolding(res, nil, interim); err != nil {
+		if terminal {
+			return &terminalSettlementError{err}
+		}
 		return err
 	}
-	c.collectionTarget().terminalTurn()
+	c.usageLimitSettled = false
+	if mail.admitted {
+		c.r.finalizeChildMail(key)
+	}
+	member := c.collectionTarget()
+	member.terminalTurn()
 	c.signalSettled()
 	c.endRemoteTurn()
 	c.reply = ""
-	if c.rec.CompanionRole != "" && c.r.opts.OnCompanionTurnEnd != nil {
-		c.r.opts.OnCompanionTurnEnd(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, status, errText)
+	if rec.CompanionRole != "" && c.r.opts.OnCompanionTurnEnd != nil {
+		c.r.opts.OnCompanionTurnEnd(rec.CompanionRole, rec.ReplyID, rec.WSKey, status, errText)
 	}
-	note := c.noteExhaustion(res)
-	parent := c.rec.Parent
-	if parent == nil {
+	if rec.Parent == nil {
 		return nil
 	}
-	emitState := func(kind string) {
-		st := c.state()
-		if !c.replaying {
-			st.Transition = c.transition(kind)
+	if terminal {
+		if owner != nil {
+			c.owned = nil
+			if claim == ownedInline {
+				owner.done <- res
+			}
 		}
-		c.r.emit(st)
+		if !send || mail.target != *rec.Parent {
+			member.noReport()
+		}
+		if send && !mail.admitted {
+			mail.afterCommit(c.r, rec, res, member)
+		}
+		if rec.CloseAfterReport || owner != nil {
+			defer c.closeAfterReportLater()
+		}
 	}
 	kind := "completed"
-	if res.Status == TurnFailed || res.Status == TurnInterrupted {
+	if status == TurnFailed || status == TurnInterrupted {
 		kind = "failed"
 	}
-	if status == TurnDone && holding {
-		emitState(kind)
-		return nil
+	st := c.state()
+	if !c.replaying {
+		st.Transition = c.transition(kind)
 	}
-	closeAsync := false
-	if c.owned != nil {
-		owned := c.owned
-		c.owned = nil
-		switch owned.claim(res) {
-		case ownedInline, ownedCancelled:
-			c.collectionTarget().noReport()
-			emitState(kind)
-			c.closeAfterReportLater()
-			return nil
-		case ownedAsync:
-			closeAsync = true
-		}
-	}
-	if c.rec.CloseAfterReport || closeAsync {
-		defer c.closeAfterReportLater()
-	}
-	rec := c.record()
-	if note == nil || !c.routeExhaustion(res, note) {
-		text := childMailBody(res) + c.r.worktreeNudge(rec)
-		if err := c.r.postChildMail(rec, *parent, text); err != nil {
-			c.collectionTarget().noReport()
-		}
-	}
-	emitState(kind)
+	c.r.emit(st)
 	return nil
 }
 
@@ -455,83 +496,152 @@ func (c *conv) commitTurn(res TurnResult, also func(*Record)) error {
 
 // interim is captured once with the reporting decision before settlement.
 func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim bool) error {
+	if c.rec.Parent != nil && also == nil {
+		return c.checkpointChildTurn(res, interim)
+	}
 	if c.r.durableProcess(c.rec.Backend) {
-		return c.commitDurableTurnHolding(res, also, interim)
+		return c.commitDurableTurn(res, also)
 	}
 	if c.rec.Parent == nil && !c.rec.TurnOpen && also == nil {
 		c.mu.Lock()
-		res.n = c.settled.n + 1
-		c.settled = res
+		c.publishTurn(res, false)
 		c.syncStateLocked()
 		c.mu.Unlock()
 		return nil
 	}
+	now := c.r.now()
 	return c.update(func(rec *Record) {
 		if also != nil {
 			also(rec)
 		}
-		now := c.r.opts.Now()
-		res.n = c.settled.n + 1
-		c.settled = res
-		finishActiveTurn(rec, now.UnixMilli())
-		rec.TurnOpen = false
-		if rec.Parent != nil {
-			rec.LastTurn = turnStamp(res.mark, res.Status)
-			if interim {
-				// Preserve consumed coverage without advertising terminal completion.
-				rec.LastTurn = nil
-				rec.Voided = max(rec.Voided, res.mark)
-				c.voided = max(c.voided, res.mark)
-			}
-			// A settled turn resets the waiting expiry (agent_tools.go).
-			rec.LastActiveAt = now.UTC().Format(time.RFC3339)
-		}
+		stageTurnSettlement(rec, res, now, interim)
+		c.publishTurn(res, interim)
 	})
 }
 
-// routeExhaustion posts or parks a usage-limit exhaustion report when note
-// routes to a valid ancestor. Parks on an all-exhausted hosted lead with a
-// scheduled continuation off the child's loop so the child never blocks on a
-// parent loop.
-func (c *conv) routeExhaustion(res TurnResult, note *wslive.Notice) bool {
-	if note == nil {
-		return false
+func stageTurnSettlement(rec *Record, res TurnResult, now time.Time, interim bool) {
+	finishActiveTurn(rec, now.UnixMilli())
+	rec.TurnOpen = false
+	if rec.Parent == nil {
+		return
 	}
-	rec := c.record()
-	route := c.r.exhaustionRoute(rec)
-	if !route.ok {
-		return false
+	if interim {
+		// Preserve consumed coverage without advertising terminal completion.
+		rec.LastTurn = nil
+		rec.Voided = max(rec.Voided, res.mark)
+	} else {
+		rec.LastTurn = turnStamp(res.mark, res.Status)
 	}
-	text := c.r.exhaustionText(rec, res, *note, route) + c.r.worktreeNudge(rec)
-	if rec.Parent != nil && route.ref != *rec.Parent {
-		c.collectionTarget().noReport()
+	rec.LastActiveAt = now.UTC().Format(time.RFC3339)
+}
+
+// publishTurn runs under mu after the child checkpoint succeeds.
+func (c *conv) publishTurn(res TurnResult, interim bool) {
+	if interim {
+		c.voided = max(c.voided, res.mark)
 	}
-	if route.conv != nil && route.all && route.view.lead && route.view.qc != nil &&
-		route.view.qc.Status == QuotaContinuationScheduled && route.view.qc.ResumeAt > c.r.opts.Now().UnixMilli() {
-		// Resolve loop-owned record state before the asynchronous parent handoff.
-		member := c.collectionTarget()
-		c.r.grantWorkLater(func() {
-			parked := false
-			route.conv.do(func() {
-				if !route.conv.closed && route.conv.parkable() {
-					route.conv.parkReport(text)
-					parked = true
-				}
-			})
-			if parked {
-				member.noReport()
-				return
-			}
-			if err := c.r.postChildMail(rec, route.ref, text); err != nil && rec.Parent != nil && route.ref == *rec.Parent {
-				member.noReport()
+	res.n = c.settled.n + 1
+	c.settled = res
+}
+
+func childSettlementKey(rec Record, mark uint64) string {
+	if rec.TurnOpen {
+		return childTurnKey(rec)
+	}
+	// A failed launch or abandoned standalone cut can follow an already
+	// consumed boundary. Never reuse the open turn's witness.
+	return childAdmissionKey(rec, "terminal", fmt.Sprintf("%d:%d:%d", rec.TurnStartSeq, rec.TurnStartedAt, mark))
+}
+
+// childTurnMail describes the recipient for this call only. A scheduled
+// continuation owns a parked report. All other recipients use the mailbox.
+type childTurnMail struct {
+	target         ParentRef
+	note           *wslive.Notice
+	route          *exhaustRoute
+	park, admitted bool
+}
+
+func (c *conv) routeExhaustion(rec Record, note *wslive.Notice) childTurnMail {
+	m := childTurnMail{target: *rec.Parent}
+	if note != nil {
+		if route := c.r.exhaustionRoute(rec); route.ok {
+			m.target, m.note, m.route = route.ref, note, &route
+			m.park = route.conv != nil && route.all && route.view.lead && route.view.qc != nil &&
+				route.view.qc.Status == QuotaContinuationScheduled && route.view.qc.ResumeAt > c.r.now().UnixMilli()
+		}
+	}
+	return m
+}
+
+func (m *childTurnMail) text(r *Runner, rec Record, res TurnResult) string {
+	if m.note != nil {
+		return r.exhaustionText(rec, res, *m.note, *m.route) + r.worktreeNudge(rec)
+	}
+	return childMailBody(res) + r.worktreeNudge(rec)
+}
+
+func (m *childTurnMail) admit(r *Runner, rec Record, res TurnResult, key string) error {
+	store := r.opts.ChildMailStore
+	durable := r.durableProcess(rec.Backend)
+	if store == nil && (durable || r.opts.ChildMail == nil) {
+		// Callback-only durable runners observe a committed result after
+		// waiters. Local runners may have no mail transport at all.
+		return nil
+	}
+	if m.park {
+		// A quota continuation may have been scheduled since an accepted
+		// delivery failed to checkpoint. Do not also park that report.
+		if store != nil {
+			var err error
+			m.admitted, err = store().HasAdmission(key)
+			return err
+		}
+		return nil
+	}
+	err := r.admitTurnMail(rec, m.target, m.text(r, rec, res), key)
+	m.admitted = err == nil
+	return err
+}
+
+func (r *Runner) admitTurnMail(rec Record, target ParentRef, text, key string) error {
+	err := r.admitChildMail(rec, target, text, key)
+	if err != nil && !r.durableProcess(rec.Backend) {
+		// Durable processes have their own replay owner. Give other callers
+		// one immediate retry without rebuilding the message or the nudge.
+		err = r.admitChildMail(rec, target, text, key)
+	}
+	return err
+}
+
+// afterCommit preserves the callback-only durable observer and the scheduled
+// quota handoff. The child's loop must never block on the parent loop.
+func (m *childTurnMail) afterCommit(r *Runner, rec Record, res TurnResult, member *collectionMember) {
+	if !m.park {
+		if r.opts.ChildMail == nil || r.postChildMail(rec, m.target, m.text(r, rec, res)) != nil {
+			member.noReport()
+		}
+		return
+	}
+	text := m.text(r, rec, res)
+	key := childSettlementKey(rec, res.mark)
+	target, parent := m.target, m.route.conv
+	r.grantWorkLater(func() {
+		parked := false
+		parent.do(func() {
+			if !parent.closed && parent.parkable() {
+				parent.parkReport(text)
+				parked = true
 			}
 		})
-		return true
-	}
-	if err := c.r.postChildMail(rec, route.ref, text); err != nil && rec.Parent != nil && route.ref == *rec.Parent {
-		c.collectionTarget().noReport()
-	}
-	return true
+		// The schedule may have changed while this handoff was queued.
+		// Fall back to the same mailbox and collection as direct routing.
+		if parked || r.admitTurnMail(rec, target, text, key) != nil {
+			member.noReport()
+			return
+		}
+		r.finalizeChildMail(key)
+	})
 }
 
 // worktreeNudge is the unreleased-worktree block for rec's turn report, ""

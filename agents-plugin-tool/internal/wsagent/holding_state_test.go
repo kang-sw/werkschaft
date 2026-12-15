@@ -816,6 +816,10 @@ func TestDerivedHoldingLoopTransitions(t *testing.T) {
 		if m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != "post-compact done" {
 			t.Fatalf("child mail = %+v", m)
 		}
+		// The child checkpoints its result after the mailbox accepts it.
+		if !c.do(func() {}) {
+			t.Fatal("worker loop ended before continuation settlement")
+		}
 		st, err = runner.Get(worker.ID)
 		if err != nil || st.Holding || st.HoldingShell {
 			t.Fatalf("post-continuation State=%+v err=%v", st, err)

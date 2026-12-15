@@ -90,6 +90,7 @@ func TestLeadChildMailCarriesTheWorktreeNudge(t *testing.T) {
 		rep.env.Label != "" || rep.env.Content != "nothing held" || strings.Contains(rep.env.Content, "unreleased") {
 		t.Fatalf("a child holding nothing is nudged: %+v", rep)
 	}
+	h.settledLoop(clean.ID)
 	if rec := h.record(clean.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(clean.ID).Holding {
 		t.Fatalf("clean child durable/holding state = %+v, holding=%v", rec.LastTurn, h.state(clean.ID).Holding)
 	}
@@ -116,6 +117,7 @@ func TestLeadChildMailCarriesTheWorktreeNudge(t *testing.T) {
 		rep.env.Label != "" || rep.env.Content != "still holding"+testNudge {
 		t.Fatalf("the holder's child mail lacks the block: %+v", rep)
 	}
+	h.settledLoop(holder.ID)
 	if rec := h.record(holder.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(holder.ID).Holding {
 		t.Fatalf("holder child durable/holding state = %+v, holding=%v", rec.LastTurn, h.state(holder.ID).Holding)
 	}
@@ -147,6 +149,7 @@ func TestDeliveredChildMailCarriesTheWorktreeNudge(t *testing.T) {
 		childMails[0].env.Content != "child result"+testNudge {
 		t.Fatalf("child mail = %+v", childMails)
 	}
+	h.settledLoop(gc.ID)
 	if rec := h.record(gc.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(gc.ID).Holding {
 		t.Fatalf("grandchild durable/holding state = %+v, holding=%v", rec.LastTurn, h.state(gc.ID).Holding)
 	}
