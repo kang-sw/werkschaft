@@ -631,6 +631,9 @@
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
     },
+    "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
+      "registered_at": "2026-12-15T06:20:35Z"
+    },
     "261215-feat-frontend-whitescreen-crash-detection-and-recovery": {
       "registered_at": "2026-12-15T05:32:09Z"
     },
