@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 )
 
@@ -38,7 +39,7 @@ func projectFSGitMarks(entries []fsEntry, more, repo bool) fsGitMarksAnswer {
 	return a
 }
 
-// Admission deliberately precedes the cache, including readdir and Git trust.
+// Admission deliberately precedes the cache, including the opened handle and Git trust.
 // A previous local reader cannot lend its authorization to another viewer.
 func (d *Daemon) handleFSGitMarks(w http.ResponseWriter, r *http.Request, replyID string) {
 	deny := newDenySet()
@@ -57,22 +58,38 @@ func (d *Daemon) handleFSGitMarks(w http.ResponseWriter, r *http.Request, replyI
 		fsNotFound(w)
 		return
 	}
-	read, err := deny.readViewerDir(r, full)
+	local := localViewer(r)
+	f, err := deny.openViewerDir(full, local)
 	if err != nil {
 		fsNotFound(w)
 		return
 	}
 	a := emptyFSGitMarks()
-	if d.listingGitAllowed(full) {
-		key := fsGitMarksKey{filepath.Clean(full), localViewer(r), session}
-		raw, err := d.fsGitMarks.get(r.Context(), key, func() ([]byte, bool, error) {
-			entries, more, repo, err := listDirEntries(full, read, true)
+	if !d.listingGitAllowed(full) {
+		// Preserve read errors even when there are no Git marks to show.
+		_, err := f.ReadDir(-1)
+		f.Close()
+		if err != nil {
+			fsNotFound(w)
+			return
+		}
+	} else {
+		key := fsGitMarksKey{filepath.Clean(full), local, session}
+		load := func() ([]byte, bool, error) {
+			read, err := f.ReadDir(-1)
+			f.Close()
 			if err != nil {
 				return nil, false, err
 			}
+			// Git uses the path, which may have changed during enumeration.
+			if !d.listingGitAllowed(full) {
+				return nil, false, os.ErrPermission
+			}
+			entries, more, repo := markedDirEntries(full, read, true, nil)
 			raw, err := json.Marshal(projectFSGitMarks(entries, more, repo))
 			return raw, repo, err
-		})
+		}
+		raw, err := d.fsGitMarks.getWithDiscard(r.Context(), key, load, func() { f.Close() })
 		if err != nil {
 			fsNotFound(w)
 			return

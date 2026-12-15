@@ -390,26 +390,7 @@ func listDirEntries(full string, read []os.DirEntry, allowGit bool) (entries []f
 }
 
 func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing *ServerTiming) (entries []fsEntry, more, repo bool, err error) {
-	var marks map[string]string
-	var markDirs, gone map[string]bool
-	if allowGit {
-		started := timing.Start()
-		marks, markDirs, gone = gitMarks(full)
-		timing.End("gitmarks", started, "")
-	}
-	entries = make([]fsEntry, 0, len(read))
-	for _, e := range read {
-		link := e.Type()&fs.ModeSymlink != 0
-		entries = append(entries, fsEntry{Name: e.Name(), Dir: e.IsDir() && !link, Link: link})
-		delete(gone, e.Name())
-	}
-	for name := range gone {
-		entries = append(entries, fsEntry{Name: name, Dir: markDirs[name], Gone: true})
-	}
-	sortEntries(entries)
-	if len(entries) > fsListMax {
-		entries, more = entries[:fsListMax], true
-	}
+	entries, more, repo = markedDirEntries(full, read, allowGit, timing)
 	// Only retained entries need metadata. Info reuses directory data on
 	// Windows and bounds Unix lstat calls to fsListMax without following links.
 	kept := make(map[string]*fsEntry, len(entries))
@@ -430,6 +411,32 @@ func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing 
 				e.Size = &size
 			}
 		}
+	}
+	return entries, more, repo, nil
+}
+
+// markedDirEntries computes the same capped, sorted listing for both routes.
+// Only the full listing needs per-entry file metadata.
+func markedDirEntries(full string, read []os.DirEntry, allowGit bool, timing *ServerTiming) (entries []fsEntry, more, repo bool) {
+	var marks map[string]string
+	var markDirs, gone map[string]bool
+	if allowGit {
+		started := timing.Start()
+		marks, markDirs, gone = gitMarks(full)
+		timing.End("gitmarks", started, "")
+	}
+	entries = make([]fsEntry, 0, len(read))
+	for _, e := range read {
+		link := e.Type()&fs.ModeSymlink != 0
+		entries = append(entries, fsEntry{Name: e.Name(), Dir: e.IsDir() && !link, Link: link})
+		delete(gone, e.Name())
+	}
+	for name := range gone {
+		entries = append(entries, fsEntry{Name: name, Dir: markDirs[name], Gone: true})
+	}
+	sortEntries(entries)
+	if len(entries) > fsListMax {
+		entries, more = entries[:fsListMax], true
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -460,7 +467,7 @@ func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing 
 			e.Status = marks[""]
 		}
 	}
-	return entries, more, repo, nil
+	return entries, more, repo
 }
 
 func sortEntries(entries []fsEntry) {

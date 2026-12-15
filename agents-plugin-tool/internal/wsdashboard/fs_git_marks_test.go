@@ -188,38 +188,99 @@ func TestFSGitMarksCap(t *testing.T) {
 }
 
 func TestFSGitMarksCacheExpiryAndBounds(t *testing.T) {
-	now := time.Unix(100, 0)
-	c := fsGitMarksCache{now: func() time.Time { return now }}
-	var calls int
-	load := func(repo bool) func() ([]byte, bool, error) {
-		return func() ([]byte, bool, error) { calls++; return []byte("value"), repo, nil }
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	var age atomic.Int64
+	c := fsGitMarksCache{now: func() time.Time { return time.Unix(100, age.Load()) }}
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	load := func() ([]byte, bool, error) {
+		n := calls.Add(1)
+		if n == 2 {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
+		}
+		return []byte(fmt.Sprint(n)), true, nil
 	}
-	get := func(key string, repo bool) {
+	key := fsGitMarksKey{full: "repo"}
+	getRepo := func(want string) {
 		t.Helper()
-		if _, err := c.get(context.Background(), fsGitMarksKey{full: key}, load(repo)); err != nil {
-			t.Fatal(err)
+		raw, err := c.get(ctx, key, load)
+		if err != nil || string(raw) != want {
+			t.Fatalf("age %s: got %q, %v, want %q", time.Duration(age.Load()), raw, err, want)
 		}
 	}
-	get("repo", true)
-	get("repo", true)
-	if calls != 1 {
-		t.Fatal(calls)
+	getRepo("1")
+	age.Store(int64(time.Second - 1))
+	getRepo("1")
+	c.mu.Lock()
+	early := c.flights[key] != nil
+	c.mu.Unlock()
+	if early || calls.Load() != 1 {
+		t.Fatal("refresh before one second")
 	}
-	now = now.Add(2 * time.Second)
-	get("repo", true)
-	if calls != 1 {
-		t.Fatal("repo TTL too short")
+
+	age.Store(int64(time.Second))
+	getRepo("1")
+	wstestutil.WaitSignal(t, "background refresh entered", entered)
+	age.Store(int64(3*time.Second - 1))
+	getRepo("1")
+
+	// At exactly three seconds the same flight must supply the answer.
+	age.Store(int64(3 * time.Second))
+	done := make(chan struct{})
+	var hard []byte
+	var hardErr error
+	go func() {
+		defer close(done)
+		hard, hardErr = c.get(ctx, key, load)
+	}()
+	defer func() {
+		cancel()
+		wstestutil.WaitSignal(t, "hard read finished", done)
+	}()
+	wstestutil.Wait(t, "hard read joined refresh", func() (bool, string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		f := c.flights[key]
+		return f != nil && f.waiters == 1, fmt.Sprintf("calls=%d", calls.Load())
+	})
+	close(release)
+	wstestutil.WaitSignal(t, "hard read received refresh", done)
+	if hardErr != nil || string(hard) != "2" || calls.Load() != 2 {
+		t.Fatalf("hard read: %q %v, calls=%d", hard, hardErr, calls.Load())
 	}
-	now = now.Add(time.Second)
-	get("repo", true)
-	if calls != 2 {
-		t.Fatal("repo did not expire")
+	getRepo("2")
+	if c.bytes != len("2") || c.lru.Len() != 1 || len(c.entries) != 1 {
+		t.Fatal("refresh double-counted the original entry")
 	}
-	get("negative", false)
-	now = now.Add(time.Second)
-	get("negative", false)
-	if calls != 4 {
-		t.Fatal("negative did not expire")
+	c.invalidateAll()
+	getRepo("3")
+
+	get := func(name string, repo bool) string {
+		t.Helper()
+		raw, err := c.get(ctx, fsGitMarksKey{full: name}, func() ([]byte, bool, error) {
+			return []byte(fmt.Sprint(calls.Add(1))), repo, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if get("negative", false) != "4" {
+		t.Fatal("negative cold read")
+	}
+	age.Store(int64(4*time.Second - 1))
+	if get("negative", false) != "4" {
+		t.Fatal("negative expired early")
+	}
+	age.Store(int64(4 * time.Second))
+	if get("negative", false) != "5" {
+		t.Fatal("negative did not expire at one second")
 	}
 	for i := 0; i < fsGitMarksMaxEntries+1; i++ {
 		get(fmt.Sprint(i), true)
