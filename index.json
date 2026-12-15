@@ -473,7 +473,14 @@
       "registered_at": "2026-12-15T02:04:11Z"
     },
     "261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks": {
-      "registered_at": "2026-12-15T10:09:17Z"
+      "registered_at": "2026-12-15T10:09:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T20:28:43Z"
+      }
     },
     "261215-feat-electron-perfetto-trace-capture-toggle": {
       "registered_at": "2026-12-15T11:42:53Z"
