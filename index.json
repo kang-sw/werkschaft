@@ -706,6 +706,9 @@
     "261215-bug-ticket-reviewer-design-child-wait-and-handler-supersede": {
       "registered_at": "2026-12-15T03:05:51Z"
     },
+    "261215-bug-whiteboard-morphboard-selection-loss-and-hold-flag": {
+      "registered_at": "2026-12-15T11:43:04Z"
+    },
     "261215-bug-worker-hosted-prompt-mailbox-codemode-hint": {
       "registered_at": "2026-12-14T21:53:14Z",
       "lease": {
