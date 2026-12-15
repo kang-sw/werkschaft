@@ -206,8 +206,6 @@
     function readPass() {
       readQueued = false;
       if (hiddenTab || (!needDiscover && !hosts.size && !undocked.length)) return;
-      attach();
-      if (needDiscover) { needDiscover = false; discover(); }
       var fixes = [];
       var list = dirtyAll ? hosts : dirtyHosts;
       list.forEach(function (v, k) {
@@ -250,6 +248,8 @@
       writeQueued = false;
       if (hiddenTab) return;
       totals.passes++;
+      attach();
+      if (needDiscover) { needDiscover = false; discover(); }
       var fixes = scrollFixes;
       scrollFixes = [];
       fixes.forEach(function (f) { if (f.el.isConnected) f.el.scrollTop = f.top; });
