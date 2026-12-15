@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -154,11 +155,16 @@ func compositeConversation(t *testing.T, dir, id string, n int) {
 //
 // Designated invocation (fails closed on missing prerequisites):
 //
-//	WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright> go test -tags browser -count=1 -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+//	WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright> go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+//
+// The two profiles can outlast go test's default 10m alarm on a loaded host;
+// the script is stopped 30s before the test deadline so its report survives.
 func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
 	node := compositeGatePrereqs(t)
-	if compositeGateRequired() && os.Getenv("WS_COMPOSITE_CALIBRATE") != "" {
-		t.Fatal("WS_COMPOSITE_CALIBRATE disables enforcement and is refused under WS_REQUIRE_BROWSER_GATE=1")
+	for _, name := range []string{"WS_COMPOSITE_CALIBRATE", "WS_COMPOSITE_PROFILES"} {
+		if compositeGateRequired() && os.Getenv(name) != "" {
+			t.Fatalf("%s weakens enforcement and is refused under WS_REQUIRE_BROWSER_GATE=1", name)
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join("testdata", "composite-budget.json"))
 	if err != nil {
@@ -266,10 +272,20 @@ func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
 	t.Cleanup(control.Close)
 
 	// Browser E2E subprocess bound (browser-tagged files own this timeout).
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
+	if dl, ok := t.Deadline(); ok {
+		// Stop the script before the test binary's alarm so its partial
+		// report is still logged instead of lost in a timeout panic.
+		var stop context.CancelFunc
+		ctx, stop = context.WithDeadline(ctx, dl.Add(-30*time.Second))
+		defer stop()
+	}
 	cmd := exec.CommandContext(ctx, node, "testdata/composite-budget.browser.cjs", f.base, control.URL, vrmID)
 	cmd.Env = append(os.Environ(), "WS_COMPOSITE_IDENTITY="+identity)
+	// SIGTERM lets the script print its partial report; where a platform
+	// cannot deliver it, WaitDelay still kills the process.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))

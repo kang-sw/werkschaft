@@ -928,13 +928,25 @@ function writeReport() {
   console.log('COMPOSITE-REPORT ' + text);
 }
 
+// The Go wrapper sends SIGTERM shortly before its test deadline: keep the
+// partial report (finished profiles and checks) instead of dying silently.
+process.on('SIGTERM', () => {
+  failures.push('stopped by SIGTERM (test deadline) before completion');
+  writeReport();
+  console.error('COMPOSITE-BUDGET FAIL (' + failures.length + ')\n  ' + failures.join('\n  '));
+  process.exit(1);
+});
+
 (async () => {
   // Default site isolation: the sandboxed doc frames keep their own renderer
   // and measure() sums every renderer target's counters (3761).
   const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   report.host = hostDescriptor(browser);
   try {
-    for (const name of ['optedOut', 'optedIn']) await runProfile(browser, name);
+    // WS_COMPOSITE_PROFILES narrows a diagnostic run (refused by the Go
+    // wrapper under WS_REQUIRE_BROWSER_GATE=1, like WS_COMPOSITE_CALIBRATE).
+    const only = (process.env.WS_COMPOSITE_PROFILES || '').split(',').filter(Boolean);
+    for (const name of ['optedOut', 'optedIn']) if (!only.length || only.includes(name)) await runProfile(browser, name);
   } finally { await browser.close(); }
   writeReport();
   if (CALIBRATE) { console.log('CALIBRATE: ceilings not enforced'); return; }
