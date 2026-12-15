@@ -413,6 +413,7 @@ function createHarness(opts = {}) {
   // accounting below measures only what the motion engine adds and removes.
   vm.runInNewContext(fs.readFileSync(path.join(assetsDir, "hold-confirm.js"), "utf8"), sandbox);
   const engineListenerBaseline = [...Object.values(docListeners), ...Object.values(winListeners), mqlListeners].reduce((n, a) => n + a.length, 0);
+  Object.assign(sandbox, opts.motionGlobals);
   vm.runInNewContext(opts.noCore ? adapterOnlySource : motionSource, sandbox);
 
   const overlay = grid.children.find(c => c.className === "d-conv-motion-overlay");
@@ -1261,8 +1262,8 @@ test("worker mode: a runtime worker error continues locally on a fresh canvas", 
 });
 
 // Keep delivery independent of the scheduler so even a loop reply can be late.
-function workerProbe(t) {
-  const h = createHarness({ worker: true, manualTimers: true });
+function workerProbe(t, motionGlobals) {
+  const h = createHarness({ worker: true, manualTimers: true, motionGlobals });
   t.after(() => h.WsConvMotion.unmount());
   assert.equal(h.engine.getState().engine, "worker");
   const w = h.workers[0];
@@ -1395,8 +1396,210 @@ test("worker geometry discards a pending write when a scroll dirties the measure
   assert.deepEqual(messages("geometry").map(g => g.anchorY), [99]);
 });
 
+// Locate the adapter's private history by a known inactive key. The active
+// effects map can contain that same key until the worker retires the effect.
+function historyProbe(t, weak = true) {
+  const maps = [];
+  class ObservedMap extends Map {
+    constructor(...args) { super(...args); maps.push(this); }
+  }
+  const cleared = new WeakSet();
+  let created = 0;
+  class RowRef extends WeakRef {
+    constructor(row) { super(row); created++; }
+    deref() { return cleared.has(this) ? undefined : super.deref(); }
+    clear() { cleared.add(this); }
+  }
+  const probe = workerProbe(t, {
+    Map: ObservedMap,
+    WeakRef: weak ? RowRef : undefined,
+    FinalizationRegistry: weak ? FinalizationRegistry : undefined
+  });
+  function history(key) {
+    const candidates = maps.filter(map => map.has(key));
+    assert.equal(candidates.length, 1, "expected one history containing " + key);
+    return candidates[0];
+  }
+  function tool(call) {
+    return probe.h.entriesEl.appendChild(makeFakeElement("summary", {
+      classes: ["au-row"], attrs: { "data-call": call }
+    }));
+  }
+  return { ...probe, history, tool, RowRef, created: () => created };
+}
+
+for (const [total, detached] of [[640, 128], [2048, 2048]]) {
+  test(`worker history holds no strong row references at idle after detaching ${detached} of ${total}`, t => {
+    const { h, history, tool, RowRef, messages, reply, loop } = historyProbe(t);
+    let connectedChecks = 0;
+    const rows = Array.from({ length: total }, (_, i) => {
+      const row = tool(String(i));
+      const connected = Object.getOwnPropertyDescriptor(row, "isConnected").get;
+      Object.defineProperty(row, "isConnected", { get() { connectedChecks++; return connected(); } });
+      return row;
+    });
+    h.engine.syncEntries(rows, false);
+    const seen = history("call:0");
+    assert.equal(seen.size, total);
+    for (const row of rows.slice(0, detached)) h.entriesEl.removeChild(row);
+    const beforeInsert = connectedChecks;
+    const fresh = tool("fresh");
+    h.engine.syncEntries([fresh], true);
+    assert.ok(connectedChecks - beforeInsert <= 4, "one fresh key examines at most four old rows");
+    assert.equal(messages("arrival").length, 1);
+    loop(true);
+    h.flushPhases();
+    reply({ type: "entryRetired", id: messages("arrival")[0].id });
+    loop(false);
+    h.flushPhases();
+    assert.equal(h.phaseQueue.length + h.rafQueue.size + h.timers.size, 0);
+    assert.ok(connectedChecks <= rows.length * 8, "bounded history reads");
+
+    // Keep all targets alive in the fixture. Even the detached rows beyond
+    // the cursor must be reachable from the history only via weak edges.
+    assert.ok(seen.size >= total + 1 - 4, "the cursor cannot remove the whole detached batch");
+    assert.ok(seen.has("call:fresh"));
+    for (const [key, ref] of seen) {
+      assert.equal(typeof key, "string");
+      assert.ok(ref instanceof RowRef, key + " must be weak");
+      assert.deepEqual(Reflect.ownKeys(ref), [], "no strong side fields on " + key);
+      const target = ref.deref();
+      assert.ok(target, key);
+      assert.equal(key, "call:" + target.getAttribute("data-call"));
+      assert.equal(target, key === "call:fresh" ? fresh : rows[target.getAttribute("data-call")], key);
+    }
+  });
+}
+
+test("worker history reuses weak references on reseed and drops superseded and dead references", t => {
+  const { h, tool, history, created, messages } = historyProbe(t);
+  const original = tool("stable");
+  const reseed = () => h.doc.dispatchEvent({ type: "ws-history-page" });
+  for (let i = 0; i < 100; i++) reseed();
+  const seen = history("call:stable");
+  const first = seen.get("call:stable");
+  assert.equal(first.deref(), original);
+  assert.equal(created(), 1);
+  h.entriesEl.removeChild(original);
+  const replacement = tool("stable");
+  for (let i = 0; i < 100; i++) reseed();
+  assert.equal(created(), 2);
+  assert.equal(seen.size, 1);
+  const current = seen.get("call:stable");
+  assert.equal(current.deref(), replacement);
+  first.clear();
+  h.engine.syncEntries(Array.from({ length: 512 }, (_, i) => tool(String(i))), false);
+  assert.equal(seen.get("call:stable"), current, "pruning after old target collection preserves replacement");
+  h.engine.syncEntries([replacement], true);
+  assert.equal(messages("arrival").length, 0);
+  assert.equal(created(), seen.size + 1, "one superseded reference across all reseeds");
+  h.entriesEl.removeChild(replacement);
+  current.clear();
+  h.engine.syncEntries(Array.from({ length: 256 }, (_, i) => tool("next-" + i)), false);
+  assert.equal(seen.has("call:stable"), false);
+  h.WsConvMotion.unmount();
+  assert.equal(seen.size, 0);
+});
+
+test("worker history without weak APIs keeps scalar keys and deduplicates replacements until teardown", t => {
+  const { h, tool, history, messages } = historyProbe(t, false);
+  const rows = Array.from({ length: 640 }, (_, i) => tool(String(i)));
+  h.engine.syncEntries(rows, false);
+  const seen = history("call:0");
+  for (const row of rows) h.entriesEl.removeChild(row);
+  h.engine.syncEntries([tool("0"), tool("639")], true);
+  assert.equal(messages("arrival").length, 0);
+  h.engine.syncEntries([tool("fresh")], true);
+  assert.equal(messages("arrival").length, 1);
+  assert.equal(seen.size, 641);
+  for (const [key, value] of seen) {
+    assert.equal(typeof key, "string");
+    assert.equal(value, null);
+  }
+  h.WsConvMotion.unmount();
+  assert.equal(seen.size, 0);
+});
+
+function streamProbe(t) {
+  const { h, messages, reply, history, tool } = historyProbe(t);
+  const animated = [];
+  function lead(attrs) {
+    const row = makeFakeElement("div", { classes: ["msg", "fromlead"], attrs });
+    row.matches = selector => selector.includes(".fromlead");
+    row.animate = () => { animated.push(row); return { cancel() {} }; };
+    return h.entriesEl.appendChild(row);
+  }
+  function live(start, segment = "0") {
+    return lead({ "data-live-start": start, "data-live-seg": segment, "data-live-h": "A" });
+  }
+  function final(entry, segment = "0") {
+    return lead({ "data-entry": entry, "data-reply-seg": segment, "data-reply-h": "AB" });
+  }
+  function sync(rows, expected, fresh = true) {
+    h.engine.syncEntries(rows, fresh);
+    assert.equal(messages("arrival").length, expected.length, "worker arrivals");
+    assert.equal(animated.length, expected.length, "row reveals");
+    expected.forEach((row, i) => assert.equal(animated[i], row, "revealed row " + i));
+  }
+  function pruneLive(row) {
+    h.entriesEl.removeChild(row);
+    reply({ type: "entryRetired", id: messages("arrival")[0].id });
+    const key = "live:" + row.getAttribute("data-live-start") + ":0";
+    const seen = history(key);
+    const ref = seen.get(key);
+    assert.equal(ref.deref(), row);
+    ref.clear();
+    // The live key was inserted first. Cross the threshold to run the
+    // adapter's own cleanup before the replacement revision arrives.
+    h.engine.syncEntries(Array.from({ length: 512 }, (_, i) => tool(String(i))), false);
+    assert.equal(seen.has(key), false, "stale revision must miss the row cache");
+  }
+  return { live, final, sync, pruneLive };
+}
+
+test("worker history cleanup after settlement keeps a stale revision from stealing the next reply", t => {
+  const { live, final, sync, pruneLive } = streamProbe(t);
+  const original = live("30");
+  sync([original], [original]);
+  sync([final("r30")], [original]);
+  pruneLive(original);
+  sync([live("30")], [original]);
+  const next = final("r31");
+  sync([next], [original, next]);
+});
+
+test("worker history cleanup preserves a pending segment through empty ticks and history reseeding", t => {
+  const { live, final, sync, pruneLive } = streamProbe(t);
+  const original = live("50");
+  sync([original], [original]);
+  pruneLive(original);
+  sync([], [original]);
+  sync([live("older"), final("old-reply")], [original], false);
+  sync([live("50")], [original]);
+  sync([final("r50")], [original]);
+  const next = final("r51");
+  sync([next], [original, next]);
+});
+
+for (const older of ["settled", "abandoned"]) {
+  test(`worker history ignores a pruned ${older} stream while a newer split reply is pending`, t => {
+    const { live, final, sync, pruneLive } = streamProbe(t);
+    const original = live("60");
+    sync([original], [original]);
+    if (older === "settled") sync([final("r60")], [original]);
+    pruneLive(original);
+    const newer = live("61"), split = live("", "1");
+    const expected = [original, newer, split];
+    sync([newer, split], expected);
+    sync([live("60")], expected);
+    sync([final("r61", "1")], expected);
+    const next = final("r62");
+    sync([next], [...expected, next]);
+  });
+}
+
 test("worker burst bounds reads and payloads while preserving keyed handoffs and ignoring late replies", t => {
-  const { h, messages, reply } = workerProbe(t);
+  const { h, messages, reply, history } = historyProbe(t);
   const reads = [];
   let connectedChecks = 0;
   function track(el, label) {
@@ -1447,7 +1650,22 @@ test("worker burst bounds reads and payloads while preserving keyed handoffs and
 
   // No loop, retirement or completion reply until after the first bounded pass.
   checkPass(0);
+  // Prune through the detached in-flight key before its replacement arrives.
+  // The adjacent, inactive key must disappear on the same cursor traversal.
+  const seen = history("call:0");
+  let previous = [tool("inactive")];
+  h.engine.syncEntries(previous, false);
   h.entriesEl.removeChild(rows.at(-1));
+  for (let round = 0; round < 3; round++) {
+    for (const row of previous) h.entriesEl.removeChild(row);
+    const batch = Array.from({ length: 640 }, (_, i) => tool(`batch-${round}-${i}`));
+    h.engine.syncEntries(batch, false);
+    assert.ok(previous.every(row => !seen.has("call:" + row.getAttribute("data-call"))), "inactive rows pruned");
+    assert.equal(seen.get("call:" + (rows.length - 1))?.deref(), rows.at(-1), "detached active row survives pruning");
+    h.engine.syncEntries([rows[0], rows[320], batch[0]], true);
+    assert.equal(messages("arrival").length, rows.length, "mounted keys stay quiet through churn");
+    previous = batch;
+  }
   const replacement = tool(rows.length - 1, "replacement");
   h.engine.syncEntries([tool(0, "history"), replacement, replacement], true);
   assert.equal(messages("arrival").length, rows.length, "neither history nor an in-flight handoff replays");
