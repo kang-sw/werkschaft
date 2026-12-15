@@ -53,6 +53,10 @@ type viewer struct {
 // recorder. Only SSE requests start cancelled so streams stop after the first
 // render. Finite routes must be able to wait on shared work like real clients.
 func serve(d *Daemon, v viewer, method, target, body string) *httptest.ResponseRecorder {
+	return serveWithContext(context.Background(), d, v, method, target, body)
+}
+
+func serveWithContext(parent context.Context, d *Daemon, v viewer, method, target, body string) *httptest.ResponseRecorder {
 	if v.query != "" {
 		sep := "?"
 		if strings.Contains(target, "?") {
@@ -79,7 +83,7 @@ func serve(d *Daemon, v viewer, method, target, body string) *httptest.ResponseR
 		}
 		req.AddCookie(&http.Cookie{Name: localhostCookieName, Value: value})
 	}
-	ctx, cancel := context.WithCancel(req.Context())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	if method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/events") {
 		cancel()
