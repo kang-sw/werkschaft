@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -89,6 +90,11 @@ func (h *harness) asleep(id string) {
 // each of whose turn settled done and mailed its parent, both asleep.
 func settledPair(t *testing.T, h *harness) (a, b string) {
 	t.Helper()
+	return settledPairWithCheckpoint(t, h, nil)
+}
+
+func settledPairWithCheckpoint(t *testing.T, h *harness, hold func(*conv) (<-chan struct{}, func())) (a, b string) {
+	t.Helper()
 	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "medium", Authority: "workdir-write"})
 	b, bp := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "child work", Tier: "small", Authority: "workdir-write"})
 	ca := h.runner.conv(a)
@@ -104,10 +110,28 @@ func settledPair(t *testing.T, h *harness) (a, b string) {
 		return st.Status == StatusIdle && st.Holding && n == 1, fmt.Sprintf("status=%q holding=%v settled=%d", st.Status, st.Holding, n)
 	})
 	firstSettled := settledCount()
+	var entered <-chan struct{}
+	var release func()
+	if hold != nil {
+		entered, release = hold(h.settledLoop(b))
+	}
 	bp.reply("b done")
+	if hold != nil {
+		wstestutil.WaitSignal(t, "b's terminal checkpoint started", entered)
+	}
 	if text := ap.nextSent(t); !strings.Contains(text, "(child) b done") {
 		t.Fatalf("b's child mail turn = %q", text)
 	}
+	if hold != nil {
+		if rec := h.record(b); !rec.TurnOpen || rec.LastTurn != nil {
+			t.Fatalf("b already settled at mail delivery: open=%v stamp=%+v", rec.TurnOpen, rec.LastTurn)
+		}
+		release()
+	}
+	// Mail wakes a before b publishes its terminal turn. An earlier reply
+	// can leave a holding for b and settle the second turn as interim.
+	h.settledLoop(b)
+	requireChildStamp(t, h.record(b), 1, TurnDone)
 	ap.reply("a done")
 	wstestutil.Wait(t, "a's turn settled", func() (bool, string) {
 		n := settledCount()
@@ -124,6 +148,37 @@ func settledPair(t *testing.T, h *harness) (a, b string) {
 	h.asleep(b)
 	h.asleep(a)
 	return a, b
+}
+
+func TestSettledPairWaitsForChildCheckpoint(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, nil)
+	settledPairWithCheckpoint(t, h, func(c *conv) (<-chan struct{}, func()) {
+		entered := make(chan struct{})
+		ctx, release := wstestutil.WaitContext(t)
+		t.Cleanup(func() {
+			// The blocked writer owns wmu until released.
+			release()
+			c.wmu.Lock()
+			c.onPersistRecord = nil
+			c.wmu.Unlock()
+		})
+		c.wmu.Lock()
+		c.onPersistRecord = func(rec Record) error {
+			if rec.LastTurn == nil || rec.LastTurn.Mark != 1 || rec.LastTurn.Result.Status != TurnDone {
+				return nil
+			}
+			c.onPersistRecord = nil
+			close(entered)
+			<-ctx.Done()
+			if ctx.Err() == context.DeadlineExceeded {
+				t.Error("timed out holding b's terminal checkpoint for parent mail")
+			}
+			return nil
+		}
+		c.wmu.Unlock()
+		return entered, release
+	})
 }
 
 func agentRefused(t *testing.T, err error, status int, wants ...string) {
