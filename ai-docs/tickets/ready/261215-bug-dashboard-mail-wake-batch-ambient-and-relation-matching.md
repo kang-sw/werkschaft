@@ -261,3 +261,45 @@ history storage and frontend markup unchanged.
   `go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`.
   Review the implementation diff against (4469) for unchanged envelope,
   wire, store and manifest formats.
+
+### Result (5851fb3770) - 2026-12-16
+
+The dashboard indexes received mail by sender and complete hydrated body,
+then counts claims across the page before replacing any wake. Only a unique
+match in both directions produces a card. The card keeps the wake key,
+position, diagnostics and byte accounting, and retains the mail timestamp
+in `data-at`. A matched peer consumes one batch position and separates
+adjacent nudge runs. Unique system history becomes a hidden keyed marker
+while the original wakes still supply the counted summary.
+
+The shared mailbox helpers remove one known relation line and the trailing
+ambient block for comparison. The MCP manual now covers remote delivery too.
+T0 is unchanged. Both versions format the same envelopes and write the same
+ring fields (`internal/mcp/lead_mail.go:587-631`,
+`internal/mcp/live_snapshot.go:1355-1373`). Reopening rebuilds the projection
+from unchanged records (`internal/wsdashboard/pageview_conversation.go:81-147`,
+`internal/wsdashboard/conversation_mail_wake.go:88-196`). No delivery, debounce,
+wire, store, manifest or frontend markup changes.
+
+Verification on Go 1.23.0
+
+- Focused dashboard `MailWake|BoardNudge`, compact `RestoredMailPairing|Relation`
+  and MCP `MailRelation|FormatMailBatch` passed, including relation parity,
+  rendered markers, hydration changes on a reused cache and ring preservation.
+- Both `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed.
+- An isolated Chromium dashboard showed two two-message nudge summaries
+  separated by one peer card. Seven hidden markers preserved all ten keys.
+  The temporary Go overlay needed `-vet=off` because Go 1.23 vet opened the
+  virtual test path on disk. Regular package checks retained default vet.
+  No live daemon swap or broad browser sweep.
+- The four-package command passed `mcp`, `wscompact` and `wsmailbox`.
+  Only `TestInsightsWatermarkRestartEmptyModifiedAndNoop` failed in
+  `wsdashboard` on its process-wide file counter. A dashboard rerun with
+  Python 3.15 passed that test but `TestDaemonBridgeExcludesLANStreamsAndEnforcesWSFrameCap`
+  received a holder greeting on the HTTP socket. Both passed five consecutive
+  focused runs. The final full dashboard rerun passed in 814.975s without
+  source changes. The three broad runs reported 44, 9 and 9 skips respectively
+  for platform, environment and opt-in cases, with zero warnings.
+- Independent `code-review-lite` and `code-review-performance:medium` found
+  no issues in `4fc07ad4e8..de1e4241a4`. The manual's six literal headers
+  match the shared helper and `git diff --check` passed.
