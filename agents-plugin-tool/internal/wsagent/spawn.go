@@ -370,12 +370,14 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 
 	rec := c.record()
 	var key string
+	var admitted bool
 	if rec.Parent != nil {
 		key = c.r.childSettlementKey(rec, mark)
 		if store := c.r.opts.ChildMailStore; decision == settlementUndecided && interim && store != nil {
 			// After a crash the parent may already have answered this result.
 			// Its new mail cannot turn an admitted completion into an interim.
-			admitted, err := store().HasAdmission(key)
+			var err error
+			admitted, err = store().HasAdmission(key)
 			if err != nil {
 				return err
 			}
@@ -395,7 +397,18 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	}
 	send := terminal && (owner == nil || claim == ownedAsync)
 	var mail childTurnMail
-	if send {
+	if send && decision == settlementTerminal && c.r.opts.ChildMailStore != nil {
+		// Acceptance survives a failed child checkpoint, including a parent
+		// claim. Retry only the checkpoint before retiring that witness.
+		var err error
+		admitted, err = c.r.opts.ChildMailStore().HasAdmission(key)
+		if err != nil {
+			return &terminalSettlementError{err}
+		}
+	}
+	if send && admitted {
+		mail = childTurnMail{target: *rec.Parent, admitted: true}
+	} else if send {
 		limited := c.usageLimitSettled
 		note := c.noteExhaustion(res)
 		c.usageLimitSettled = limited // consume only with a successful checkpoint

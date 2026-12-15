@@ -253,9 +253,14 @@ func TestChildMailAdmissionQueuedInput(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			store := admissionStore(t)
 			mail := newFakeMail()
+			var nudges int
 			h, fallback := agentHarness(t, func(o *Options) {
 				o.heartbeat = time.Hour // Only explicit heartbeat steps can retry.
 				o.Mail = mail
+				o.WorktreeNudge = func(_, _ string) string {
+					nudges++
+					return ""
+				}
 				o.ChildMailStore = func() wsmailbox.Store { return store }
 			})
 			id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "first", Tier: "small", Authority: "read-only"})
@@ -289,6 +294,7 @@ func TestChildMailAdmissionQueuedInput(t *testing.T) {
 			c.do(func() {
 				c.kick()
 				c.heartbeat() // Still failing. Neither route may replace the turn.
+				c.heartbeat() // Persistent failure must not rebuild accepted mail.
 				bypass = c.canKick() || c.settleOrRetry(TurnFailed, "replacement", c.sendCount())
 				if c.pendingSettlement != nil {
 					pending = *c.pendingSettlement
@@ -303,12 +309,22 @@ func TestChildMailAdmissionQueuedInput(t *testing.T) {
 			if got := fallback.list(); len(got) != 0 {
 				t.Fatalf("failed keyed delivery used callback: %+v", got)
 			}
+			wantNudges := 1
+			if nudges != wantNudges {
+				t.Fatalf("failed retries nudges = %d, want %d", nudges, wantNudges)
+			}
 			restore()
 			var result TurnResult
 			c.do(func() {
 				c.heartbeat()
 				result = c.settled
 			})
+			if failure == "enqueue" {
+				wantNudges++ // Admission still needs the complete delivery path.
+			}
+			if nudges != wantNudges {
+				t.Fatalf("successful retry nudges = %d, want %d", nudges, wantNudges)
+			}
 			if result.Status != TurnDone || result.mark != rec.TurnMark || result.Message != "first answer" || result.n != 1 {
 				t.Fatalf("retried settlement = %+v", result)
 			}
