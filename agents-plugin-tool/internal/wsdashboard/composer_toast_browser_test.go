@@ -21,6 +21,8 @@ func composerFunc(t *testing.T, src, name string) string {
 	// reads, as the assembled page does; do not add production fallback guards.
 	var siblings []string
 	switch name {
+	case "steerHeld":
+		siblings = []string{"composerCanSteer"}
 	case "sendMessageNow":
 		siblings = []string{"composerWindowSendError", "hasWindowCapture", "windowCaptureProtectionReady", "boundedCapture", "captureBlock", "captureSingleLine", "captureSegment"}
 	case "restoreHeld":

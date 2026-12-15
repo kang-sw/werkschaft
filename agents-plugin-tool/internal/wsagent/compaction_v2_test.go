@@ -161,18 +161,18 @@ func TestWSLeadAutoCompactionRotates(t *testing.T) {
 }
 
 func TestClaudeWorkerCompactionSteerDecoupledFromItemSteer(t *testing.T) {
-	// 1. Catalog ItemSteer for Claude workers MUST remain GradeUnsupported.
+	// 1. Catalog ItemSteer for Claude workers MUST remain GradeNative.
 	workerCaps := ClaudeCatalog().Resolve(RoleWorker, "2.1.327")
-	if workerCaps.Grade(ItemSteer) != GradeUnsupported {
-		t.Fatalf("Claude worker ItemSteer = %q, want %q", workerCaps.Grade(ItemSteer), GradeUnsupported)
+	if workerCaps.Grade(ItemSteer) != GradeNative {
+		t.Fatalf("Claude worker ItemSteer = %q, want %q", workerCaps.Grade(ItemSteer), GradeNative)
 	}
 	if BuiltinBackendRegistrations()[BackendClaude].Lifecycle.NoWorkerCompactionSteer {
 		t.Fatal("Claude must have NoWorkerCompactionSteer=false for decoupled compaction steers")
 	}
 
 	// 2. Real Claude worker receives Soft-band and Hard-Stage-1 fire-and-forget
-	// steers over stream-json stdin while ItemSteer stays GradeUnsupported and
-	// user/mail steersMail() stays false.
+	// steers over stream-json stdin while ItemSteer stays GradeNative and
+	// user/mail steering shares the same unconfirmed transport.
 	h, id, holder := wsWorkerHarness(t)
 	h.holders.out(holder, `{"type":"system","subtype":"init","session_id":"worker","model":"claude-opus-5-5","permissionMode":"dontAsk","claude_code_version":"2.1.327","slash_commands":["clear","compact","context"]}`)
 	eventually(t, "claude worker caps resolved", func() bool {
@@ -182,12 +182,12 @@ func TestClaudeWorkerCompactionSteerDecoupledFromItemSteer(t *testing.T) {
 	c := h.runner.conv(id)
 	bt := newBatchTracker("t")
 	c.do(func() {
-		if c.caps == nil || c.caps.Grade(ItemSteer) != GradeUnsupported {
-			t.Errorf("live Claude worker caps ItemSteer = %v, want GradeUnsupported", c.caps)
+		if c.caps == nil || c.caps.Grade(ItemSteer) != GradeNative {
+			t.Errorf("live Claude worker caps ItemSteer = %v, want GradeNative", c.caps)
 			return
 		}
-		if c.steersMail() {
-			t.Errorf("Claude worker steersMail() = true, want false (ItemSteer must stay unsupported)")
+		if !c.steersMail() {
+			t.Errorf("Claude worker steersMail() = false, want true")
 		}
 		c.compactAdvisory = wsconfig.Threshold{Tokens: 200_000}
 		c.compactHard = wsconfig.Threshold{Tokens: 500_000}

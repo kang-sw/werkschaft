@@ -34,7 +34,7 @@ import (
 //
 // Inventory of the optional process controls (processControls):
 //   - approval, mode    -> ItemApproval
-//   - steer, reports    -> ItemSteer (reports is the worker steer path)
+//   - steer, reports    -> ItemSteer (reports acknowledges worker steers)
 //   - commands          -> ItemCompaction (the command mapping /compact uses)
 //   - mcp               -> left out: MCP status and reconnect recover the MCP
 //     injection admission condition, which is never graded
@@ -420,8 +420,8 @@ func ClaudeCatalog() *HarnessProfile {
 				Source: "a worker runs in dontAsk (claudeArgs, checkClaudeInit)"},
 			{Item: ItemSteer, Role: RoleLead, Grade: GradeNative,
 				Source: "a user message the running turn takes up (claudeProcess.Steer; conv.steer for leads)"},
-			{Item: ItemSteer, Role: RoleWorker, Grade: GradeUnsupported,
-				Source: "Claude workers expose no recoverable steer path"},
+			{Item: ItemSteer, Role: RoleWorker, Grade: GradeNative,
+				Source: "a user message the running turn takes up via unconfirmed stdin (claudeProcess.Steer; conv.steerWorker)"},
 			{Item: ItemInterrupt, Grade: GradeNative,
 				Source: "the interrupt control request (claudeProcess.Interrupt, Runner.Interrupt)"},
 			{Item: ItemFollowUp, Grade: GradeSubstitute,

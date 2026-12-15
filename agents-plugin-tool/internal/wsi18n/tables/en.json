@@ -7608,6 +7608,7 @@
   "notice.model": "model unavailable",
   "notice.resets": "resets",
   "origin.mail": "mail",
+  "origin.system": "system",
   "origin.terminal": "terminal",
   "origin.whiteboard": "whiteboard",
   "panel.agenda": "Agendas",

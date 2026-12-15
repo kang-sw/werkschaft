@@ -780,6 +780,9 @@ func (d *Daemon) sendMessage(dir, replyID string, req messageRequest, images []d
 			text = joined
 		}
 	}
+	if req.Steer && !d.canSteerInbox(replyID) {
+		req.Steer = false
+	}
 	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, writtenImgs...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst, VoiceInput: req.VoiceInput, Steer: req.Steer}
 	var name string
 	var merged bool
@@ -904,6 +907,17 @@ func heldAnswer(dir string, entry wsinbox.Entry) map[string]any {
 	return out
 }
 
+// canSteerInbox reads fresh metadata, preserving adapter behavior when the
+// runner has no catalog verdict.
+func (d *Daemon) canSteerInbox(replyID string) bool {
+	if host, ok := d.agents.(AgentSessionMetaHost); ok {
+		if meta, found := host.SessionMeta(replyID); found && meta.CanSteer != nil {
+			return *meta.CanSteer
+		}
+	}
+	return true
+}
+
 // inboxWrite performs the cancel, steer, and interrupt routes against the
 // inbox at dir; d.inboxMu is held, so the daemon's own sends, cancels,
 // steers, and interrupts never race each other or the attachment sweep, and
@@ -943,6 +957,9 @@ func (d *Daemon) inboxWrite(dir, replyID, route string, raw []byte, now time.Tim
 				unlock()
 			}
 		}()
+		if !d.canSteerInbox(replyID) {
+			return http.StatusConflict, "mid-turn steering is unsupported"
+		}
 		steered, err := wsinbox.SteerWithAdmission(dir, name, func(entry wsinbox.Entry) error {
 			if req.BoardIncarnation == nil || len(entry.Chips)+len(entry.Topics)+len(entry.Mentions)+len(entry.CloseRequests) == 0 {
 				return nil
@@ -982,6 +999,9 @@ func (d *Daemon) inboxWrite(dir, replyID, route string, raw []byte, now time.Tim
 				unlock()
 			}
 		}()
+		if !d.canSteerInbox(replyID) {
+			return http.StatusConflict, "mid-turn steering is unsupported"
+		}
 		remapped, err := wsinbox.SteerAllRemappedWithAdmission(dir, func(entries []wsinbox.Entry) error {
 			if req.BoardIncarnation == nil {
 				return nil

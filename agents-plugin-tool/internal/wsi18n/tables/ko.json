@@ -7608,6 +7608,7 @@
   "notice.model": "모델을 사용할 수 없음",
   "notice.resets": "초기화:",
   "origin.mail": "메일",
+  "origin.system": "시스템",
   "origin.terminal": "터미널",
   "origin.whiteboard": "화이트보드",
   "panel.agenda": "아젠다",

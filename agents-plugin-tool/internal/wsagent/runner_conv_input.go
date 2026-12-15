@@ -171,9 +171,8 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // steersMail reports whether a mail claimed now reaches the running turn
 // as a steer rather than waiting for the next turn: a turn runs that
 // takes a message mid-turn, and the harness's catalog profile, when it has
-// one and reported, does not grade steer unsupported. A lead steers
-// through its steer handle, a spawned child through the acknowledged
-// steer path (reportSteerer).
+// one and reported, does not grade steer unsupported. The transport
+// selects acknowledged delivery when available, otherwise plain stdin.
 func (c *conv) steersMail() bool {
 	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.turnAlarmCheckOnly {
 		return false
@@ -188,10 +187,8 @@ func (c *conv) steersMail() bool {
 	if c.holdsSteer(ctl) {
 		return false
 	}
-	if c.rec.Lead {
-		return ctl.steer != nil
-	}
-	return ctl.reports != nil
+	st, _ := ctl.steerTransport(c.rec.Lead)
+	return st != nil
 }
 
 // steerMail steers one claimed mail into the running turn when the session
@@ -213,12 +210,13 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		})
 		return queued
 	}
-	if !c.rec.Lead || ctl.confirmSteer {
+	st, confirmed := ctl.steerTransport(c.rec.Lead)
+	if confirmed {
 		return c.steerConfirmedMail(ctl, []ClaimedMail{m}, nil)
 	}
 	text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
 	directed := c.steerWithDirective(text, nil)
-	if err := c.submitMailSteer(ctl.steer, directed); err != nil {
+	if err := c.submitMailSteer(st, directed); err != nil {
 		c.compactionAmbientSettled(false)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 		return false
