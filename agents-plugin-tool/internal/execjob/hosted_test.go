@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // memHostedStore is an in-memory HostedStore.
@@ -583,6 +584,301 @@ func TestHostedSyncEndInsideTheWindow(t *testing.T) {
 	}
 	if row, ok := fx.store.row(v.ID); !ok || row.State != HostedExited || string(row.Tails[StreamCombined]) != "hello\nwarn\n" || row.Notify {
 		t.Fatalf("stored row = %+v", row)
+	}
+}
+
+// These barriers leave only Launch's return-boundary publication able to
+// refresh the observer: admission and the post-spawn wake have already finished.
+func TestHostedSyncPublishesBeforeTerminalSave(t *testing.T) {
+	testHostedSyncPublication(t, false, OriginAgent)
+}
+
+func TestHostedSyncPreservesOverlappingNoticeAdmission(t *testing.T) {
+	for _, origin := range []string{OriginAgent, OriginUser} {
+		t.Run(origin, func(t *testing.T) {
+			testHostedSyncPublication(t, true, origin)
+		})
+	}
+}
+
+func testHostedSyncPublication(t *testing.T, overlap bool, origin string) {
+	t.Helper()
+	fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir()}
+	type snapshot struct {
+		all, agent, user, notices int
+	}
+	var mu sync.Mutex
+	var observed []snapshot
+	var spawned atomic.Bool
+	postSpawn := make(chan struct{}, 1)
+	fx.onRunning = func() {
+		// Serialize the read and cache update just as the runner does.
+		mu.Lock()
+		defer mu.Unlock()
+		observed = append(observed, snapshot{
+			fx.h.RunningOwners()["lead"],
+			fx.h.RunningAgentOwners()["lead"],
+			fx.h.RunningUserOwners()["lead"],
+			len(fx.sessions.noticeList()),
+		})
+		if spawned.Load() {
+			select {
+			case postSpawn <- struct{}{}:
+			default:
+			}
+		}
+	}
+	fx.open(time.Hour)
+	ctx, cancel := wstestutil.WaitContext(t)
+	saveEntered, saveRelease := make(chan struct{}), make(chan struct{})
+	notifyEntered, notifyRelease := make(chan struct{}), make(chan struct{})
+	var saveOnce, notifyOnce, saveEnteredOnce sync.Once
+	releaseSave := func() { saveOnce.Do(func() { close(saveRelease) }) }
+	releaseNotify := func() { notifyOnce.Do(func() { close(notifyRelease) }) }
+	var joins []<-chan struct{}
+	t.Cleanup(func() {
+		releaseSave()
+		releaseNotify()
+		cancel()
+		for _, done := range joins {
+			wstestutil.WaitSignal(t, "fixture goroutine joined", done)
+		}
+		if err := fx.h.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	var background HostedView
+	if overlap {
+		var err error
+		background, err = fx.launch(ctx, nil, HostedLaunch{Async: true, Origin: origin})
+		if err != nil || background.State != HostedRunning {
+			t.Fatalf("async launch = %+v, %v", background, err)
+		}
+	}
+	holder := make(chan string, 1)
+	fx.holders.onSpawn = func(id string) {
+		holder <- id
+		spawned.Store(true)
+	}
+	fx.store.beforePut = func(row HostedJobRow) {
+		if row.Terminal() && !row.Notify {
+			saveEnteredOnce.Do(func() { close(saveEntered) })
+			<-saveRelease
+		}
+	}
+	fx.sessions.beforeNotify = func(string) {
+		close(notifyEntered)
+		<-notifyRelease
+	}
+	type result struct {
+		view HostedView
+		err  error
+		seen []snapshot
+	}
+	var answer result
+	launchDone := make(chan struct{})
+	joins = append(joins, launchDone)
+	go func() {
+		defer close(launchDone)
+		v, err := fx.launch(ctx, nil, HostedLaunch{Origin: OriginAgent})
+		mu.Lock()
+		answer = result{v, err, slices.Clone(observed)}
+		mu.Unlock()
+	}()
+	wstestutil.WaitSignal(t, "post-spawn observer (after admission)", postSpawn)
+	id := <-holder // onSpawn precedes the post-spawn observer.
+	startExit := func(id string) <-chan struct{} {
+		done := make(chan struct{})
+		joins = append(joins, done)
+		go func() {
+			defer close(done)
+			fx.holders.exit(id, 0)
+		}()
+		return done
+	}
+	var asyncDone <-chan struct{}
+	if overlap {
+		asyncDone = startExit(background.HolderID)
+		wstestutil.WaitSignal(t, "initial async notice admission entered", notifyEntered)
+	}
+	mu.Lock()
+	boundary := len(observed)
+	mu.Unlock()
+	syncDone := startExit(id)
+	wstestutil.WaitSignal(t, "synchronous terminal save entered", saveEntered)
+	wstestutil.WaitSignal(t, "synchronous launch returned with save blocked", launchDone)
+	mu.Lock()
+	got := answer
+	mu.Unlock()
+	if got.err != nil || got.view.Outcome != OutcomeDone || !got.view.Terminal() || got.view.Notify {
+		t.Errorf("sync launch = %+v, %v", got.view, got.err)
+	}
+	want := snapshot{}
+	if overlap {
+		want.all = 1
+		if origin == OriginAgent {
+			want.agent = 1
+		} else {
+			want.user = 1
+		}
+	}
+	if len(got.seen) == 0 || got.seen[len(got.seen)-1] != want {
+		t.Errorf("observer at synchronous return = %v; want latest %+v (terminal save still blocked)", got.seen, want)
+	}
+	if overlap {
+		for _, s := range got.seen[boundary:] {
+			if s.all == 0 || s.all != s.agent+s.user || s.notices != 0 {
+				t.Errorf("observer during blocked notice admission = %+v", s)
+			}
+		}
+		releaseNotify()
+		wstestutil.WaitSignal(t, "async exit joined", asyncDone)
+		mu.Lock()
+		after := slices.Clone(observed[boundary:])
+		mu.Unlock()
+		zero := false
+		for _, s := range after {
+			if s.all == 0 {
+				zero = true
+				if s.agent != 0 || s.user != 0 || s.notices != 1 {
+					t.Errorf("zero observer must follow async notice admission: %+v", s)
+				}
+			}
+		}
+		if !zero || len(fx.sessions.noticeList()) != 1 {
+			t.Errorf("after async admission: observations=%+v notices=%+v", after, fx.sessions.noticeList())
+		}
+	}
+	releaseSave()
+	wstestutil.WaitSignal(t, "synchronous exit joined", syncDone)
+	wantNotices := 0
+	if overlap {
+		wantNotices = 1
+	}
+	if notices := fx.sessions.noticeList(); len(notices) != wantNotices || (overlap && notices[0].event != "exec:"+background.ID+":exit") {
+		t.Errorf("completion notices = %+v; want %d async-only notices", notices, wantNotices)
+	}
+}
+
+// Ending inside OnConvert completes the ordinary exit wake before publication.
+// Only the later notice-admission (or Close) wake can clear the observer cache.
+func TestHostedConvertRefreshesObserverAfterPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		stop     bool
+		deferred bool
+		shutdown bool
+	}{
+		{name: "completion"},
+		{name: "deferred-completion", deferred: true},
+		{name: "user-stop", stop: true},
+		{name: "deferred-user-stop", stop: true, deferred: true},
+		{name: "shutdown-unclaimed-hold", shutdown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: t.TempDir()}
+			var mu sync.Mutex
+			type snapshot struct {
+				all, agent, user, attempts int
+			}
+			var observed []snapshot
+			var attempts int
+			var publishing = true
+			fx.onRunning = func() {
+				mu.Lock()
+				defer mu.Unlock()
+				observed = append(observed, snapshot{
+					fx.h.RunningOwners()["lead"],
+					fx.h.RunningAgentOwners()["lead"],
+					fx.h.RunningUserOwners()["lead"],
+					attempts,
+				})
+			}
+			fx.sessions.beforeNotify = func(string) {
+				mu.Lock()
+				defer mu.Unlock()
+				attempts++
+				if publishing {
+					t.Error("notice attempted before ID publication completed")
+				}
+			}
+			if tc.deferred {
+				fx.sessions.outcome = NoticeDeferred
+			}
+			fx.open(time.Hour)
+			t.Cleanup(func() {
+				if err := fx.h.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			drain := make(chan struct{})
+			fx.holders.onSpawn = func(string) { close(drain) }
+			v, err := fx.launch(context.Background(), drain, HostedLaunch{
+				Origin: OriginAgent,
+				OnConvert: func(v HostedView) error {
+					mu.Lock()
+					boundary := len(observed)
+					mu.Unlock()
+					if tc.stop {
+						if _, err := fx.h.StopByUser("lead", v.ID); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						fx.holders.exit(v.HolderID, 0)
+					}
+					terminal, err := fx.h.Get("lead", v.ID)
+					if err != nil || !terminal.Terminal() {
+						t.Fatalf("during publication: job = %+v, %v", terminal, err)
+					}
+					mu.Lock()
+					during := slices.Clone(observed[boundary:])
+					mu.Unlock()
+					if len(during) == 0 {
+						t.Fatal("terminal path did not publish its normal observer wake")
+					}
+					for _, got := range during {
+						if got != (snapshot{all: 1, agent: 1}) {
+							t.Errorf("terminal observer during ID publication = %+v; want one agent contribution and no notice", got)
+						}
+					}
+					if len(fx.sessions.noticeList()) != 0 {
+						t.Error("notice recorded during ID publication")
+					}
+					if tc.shutdown {
+						if err := fx.h.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+					mu.Lock()
+					publishing = false
+					mu.Unlock()
+					return nil
+				},
+			})
+			if err != nil || v.Outcome != OutcomeConverted {
+				t.Fatalf("launch = %+v, %v", v, err)
+			}
+			mu.Lock()
+			got := observed[len(observed)-1]
+			mu.Unlock()
+			wantAttempts := 1
+			if tc.shutdown {
+				wantAttempts = 0
+			}
+			// Deferred notices may legitimately retry before this read on a
+			// loaded host; every attempt must leave the owner cache cleared.
+			validAttempts := got.attempts == wantAttempts || (tc.deferred && got.attempts >= wantAttempts)
+			if got.all != 0 || got.agent != 0 || got.user != 0 || !validAttempts {
+				t.Errorf("final observer = %+v; want zero owners after %d initial notice attempts", got, wantAttempts)
+			}
+			wantNotices := wantAttempts
+			if tc.deferred {
+				wantNotices = 0
+			}
+			if notices := fx.sessions.noticeList(); len(notices) != wantNotices {
+				t.Errorf("notices = %+v; want %d", notices, wantNotices)
+			}
+		})
 	}
 }
 
