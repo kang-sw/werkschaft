@@ -69,8 +69,7 @@ Trace every change (lead reply, reviewer fix, populator correction, or
   `announced` and `technical` item shown that round unless rejected or deferred;
   an unanswered `policy` item stays `[open]`.
 - Correction after `awaiting-confirmation` → apply it.
-- `confirm` → step 6, unless a superseding reviewer verdict changed the outcome
-  before acting on it (return to step 4 first).
+- `confirm` → step 6 unless invalidated under step 4.
 - Anything else → report `blocked`, quoting the reply.
 
 ## Open Decision Queue
@@ -152,14 +151,13 @@ fallback, or start a native prompt with
    - One member → spawn each selected reviewer with ticket path and `relations:`
      table (on `revise` without populator, pass declared frontmatter relations).
      Several → **Batch design review** below, completeness per ticket.
-   - Across single-ticket, initial/delta batch, and `revise` paths, an explicit
-     brief note from a reviewer waiting for delegated children with no verdict
-     keys leaves that review pending—do not act on it, count it as completion,
-     or stamp until the complete verdict arrives (prevents premature failure or
-     stamping on interim output). A subsequent complete verdict from the same
-     reviewer for that review and reviewed body supersedes earlier ones for
-     that review; act on and stamp only the latest complete verdict for that
-     body, preserving delta reversal requirements below.
+   - Across single-ticket, initial/delta batch, and `revise` paths, treat a
+     brief note as a pending wait only when it explicitly states the reviewer
+     is waiting for delegated children and contains no verdict keys. Wait for
+     complete output per the reviewer's format before acting or stamping. Only
+     the latest complete result from the same reviewer for the same round and
+     reviewed body counts, keeping **Batch review boundary** delta reversal
+     requirements for baseline passes.
    - Fix `autonomous` issues unless a policy decision is needed; queue those and
      every `missing` issue, then return to step 2.
    - After fixes → rerun design review with prior findings, or delta design
@@ -173,14 +171,14 @@ fallback, or start a native prompt with
      worker's tier (`xlarge` stays `xlarge`). If the gate resolves design
      `skipped`, spawn `ticket-reviewer-design:<size>` at that size and stamp nothing;
      otherwise stamp design.
-   - If a superseding complete verdict for that reviewed body changes the
-     outcome after stamping or reporting `awaiting-confirmation`—even while
-     awaiting or before acting on `confirm`—return to step 4, resolve or queue
-     the revised issues (step 2 if decisions open), and refresh applicable
-     stamps before reporting `awaiting-confirmation` again (prevents moving
-     tickets with an invalidated review).
+   - Before executing `confirm`, including after stamping or reporting
+     `awaiting-confirmation`, a changed outcome such as revised issues from a
+     superseding complete result invalidates the earlier stamp as authority and
+     any pending confirmation. Resume step 4 at verdict processing, resolve or
+     queue the revised issues, refresh applicable stamps, report
+     `awaiting-confirmation` again, and wait for a fresh `confirm`.
 5. Report `awaiting-confirmation`.
-6. **On `confirm`:**
+6. **On `confirm`:** Proceed only while confirmation remains valid under step 4.
    - `promote`: `{{.McpNamespace}}/tickets.move(stem, to: "ready")` in
      dependency order. If a later move fails, restore earlier moved tickets to
      their prior statuses and report `blocked` (note any failed restore in
@@ -198,11 +196,10 @@ fallback, or start a native prompt with
   `relations:` table, plus `review_eligible_stems` and `context_only_stems`
   (`skipped` design stages are context only; if all skipped, skip dispatch).
 - Initial pass (`review_round: initial`): require one verdict per eligible stem
-  plus a `coherence` verdict (`affected_stems` ⊆ eligible stems). An explicit
-  keyless waiting note leaves the pass pending without consuming a retry;
-  actual malformed or incomplete output → ask the same reviewer once to fix, and
-  a second → `blocked` (this correction retry applies only to malformed initial
-  batch output).
+  plus a `coherence` verdict (`affected_stems` ⊆ eligible stems). Waiting notes
+  leave the initial retry count unchanged. For a malformed or incomplete
+  initial batch report, ask the same reviewer once to fix, then report `blocked`
+  on a second malformed or incomplete report even if the defects differ.
 - A ticket's design verdict combines its own issues and `coherence` issues
   naming it (`Cross-ticket [<affected_stems>]:`); completeness stays separate.
   A coherence block holds all moves until cleared, but only `affected_stems`

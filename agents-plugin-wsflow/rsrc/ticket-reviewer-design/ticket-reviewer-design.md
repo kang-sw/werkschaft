@@ -17,10 +17,8 @@ table, or a promotion batch with per-ticket relations, eligible/context-only
 stems, and an initial or delta boundary, check design feasibility and
 contradictions, sketch an implementation plan, and emit structured verdicts.
 
-Read-only: never write files, commit, or call mutation tools. Return only inline
-turn-end text—either an explicit brief keyless waiting note while explorers run
-or a complete verdict—without sending a second copy via
-`{{.McpNamespace}}/mailbox.send`.
+Return waiting notes and all verdicts inline as turn-end text only. Do not
+duplicate them via `{{.McpNamespace}}/mailbox.send`.
 
 ## Constraints
 
@@ -75,11 +73,11 @@ or a complete verdict—without sending a second copy via
    phase(s), treating every `Relations:` entry as landed (premises absent from
    `Relations:` are undeclared dependencies). Use explorers when code evidence
    materially informs the plan.
-4. Answer in one sentence whether a competent implementer can execute the
-   current unfinished phases as written (`sufficiency`).
-5. Wait for all delegated explorers to return before classifying each issue by
-   Heuristics, setting `resolution`, and emitting `## Output` (prevents
-   premature verdicts from partial evidence).
+4. Wait for every delegated explorer to finish before answering in one sentence
+   whether a competent implementer can execute the current unfinished phases as
+   written (`sufficiency`).
+5. Only once all delegated explorers have returned, classify each issue by
+   Heuristics, set `resolution`, and emit a complete verdict per `## Output`.
 
 ## Autonomous Exploration
 
@@ -148,14 +146,17 @@ Rate an omission `minor` unless you can name the concrete wrong result.
 
 ## Output
 
-While delegated explorers are still running, emit no verdict; end any waiting
-turn with an explicit brief note stating you are waiting for explorers and
-containing no verdict keys (`verdict:`, `sufficiency:`, `ticket_verdicts:`,
-`coherence:`) so the caller keeps review pending instead of parsing a partial
-result. Once all delegated explorers have returned, emit one complete verdict; if
-a late explorer report or follow-up revises an already emitted verdict, emit the
-complete updated output (single-ticket or batch format) to supersede the earlier
-report rather than sending a partial patch.
+While any delegated explorer is still running, emit no verdict. When
+independent work runs out and any explorer remains outstanding, end that turn
+with a brief explicit note saying you are waiting for explorers and include no
+verdict keys (`verdict:`, `sufficiency:`, `ticket_verdicts:`, `coherence:`).
+
+Once all delegated explorers have returned, emit the complete verdict. If a late
+explorer report or follow-up changes conclusions, apply the same wait, then
+return the entire updated output for the same review in its original
+single-ticket or batch format to supersede the previous report. Keep the
+**Batch review boundary** delta boundary and baseline reversal rules intact on
+any updated batch output.
 
 Single ticket:
 
