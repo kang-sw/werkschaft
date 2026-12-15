@@ -662,6 +662,9 @@
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
       "registered_at": "2026-12-15T06:20:35Z"
     },
+    "261215-feat-review-watermark-lines-default-30000": {
+      "registered_at": "2026-12-15T12:23:46Z"
+    },
     "261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters": {
       "registered_at": "2026-12-15T08:07:30Z"
     },
