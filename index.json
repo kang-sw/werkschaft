@@ -716,7 +716,14 @@
       "registered_at": "2026-12-15T10:09:17Z"
     },
     "261215-feat-ephemeral-token-usage-telemetry-and-cache-cell": {
-      "registered_at": "2026-12-15T09:20:07Z"
+      "registered_at": "2026-12-15T09:20:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T10:33:24Z"
+      }
     },
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
       "registered_at": "2026-12-15T06:20:35Z"
