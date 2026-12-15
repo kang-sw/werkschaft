@@ -24,6 +24,7 @@ import (
 
 func directGuardWorker(t *testing.T, guard remoteGuardDeps) *remoteWorkerProcess {
 	t.Helper()
+	setLockTestHomes(t)
 	a, b := net.Pipe()
 	nonce, err := wslockremote.NewNonce()
 	if err != nil {
@@ -52,8 +53,8 @@ func directGuardWorker(t *testing.T, guard remoteGuardDeps) *remoteWorkerProcess
 		if code != 0 {
 			p.err = fmt.Errorf("worker exit %d: %s", code, &diagnostic)
 		}
-		close(p.done)
 		_ = b.Close()
+		close(p.done)
 	}()
 	t.Cleanup(func() { cancel(); _ = client.Close(); wstestutil.WaitSignal(t, "guard worker joined", p.done) })
 	p.control(t, wslockremote.ControlHello)
@@ -125,6 +126,7 @@ func TestRemoteGuardOverrideBypassesPreflight(t *testing.T) {
 }
 
 func TestRemoteGuardRunInFlightFencesImmediately(t *testing.T) {
+	setupSentinelHomeEndpoint(t)
 	clock := newControllerTimerClock(time.Unix(1000, 0))
 	var active atomic.Bool
 	lister := guardListerFunc(func() ([]string, error) {

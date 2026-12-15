@@ -71,19 +71,28 @@ func holdControl(t *testing.T, c *wslockremote.Conn, kind string) wslockremote.C
 }
 
 func TestLockRemoteHoldWorkerDeadline(t *testing.T) {
+	setupSentinelHomeEndpoint(t)
+	setLockTestHomes(t)
 	root := wstestutil.CanonicalTempDir(t)
 	nonce, _ := wslockremote.NewNonce()
 	worker, controller := net.Pipe()
 	clock := newControllerTimerClock(time.Unix(20, 0))
 	done := make(chan int, 1)
+	joined := make(chan struct{})
 	var diagnostic bytes.Buffer
 	go func() {
+		defer close(joined)
 		done <- lockRemoteWorkerWithClock([]string{"--nonce", nonce.String(), "--lock-root", filepath.Join(root, "locks"), "--profile-file", filepath.Join(root, "absent")}, worker, worker, &diagnostic, clock, 0)
 	}()
 	c := wslockremote.NewConn(controller, controller, nonce, wslockremote.ConnOptions{})
-	_ = c.Start(context.Background())
-	defer c.Close()
-	defer worker.Close()
+	t.Cleanup(func() {
+		_ = c.Close()
+		_ = worker.Close()
+		wstestutil.WaitSignal(t, "deadline worker joined", joined)
+	})
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	hello := holdControl(t, c, wslockremote.ControlHello)
 	if !wslockremote.HasFeature(hello.Features, wslockremote.FeatureHold) {
 		t.Fatal(hello)
@@ -99,11 +108,11 @@ func TestLockRemoteHoldWorkerDeadline(t *testing.T) {
 	}
 	timer := clock.waitTimer(t, 7*time.Second)
 	// Fire only the worker's injected lease deadline; keepalive stays healthy.
-	watchdog := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
-	defer watchdog.Stop()
+	watchdog, cancelWatchdog := wstestutil.WaitContext(t)
+	defer cancelWatchdog()
 	select {
 	case timer.ch <- clock.Now().Add(7 * time.Second):
-	case <-watchdog.C:
+	case <-watchdog.Done():
 		t.Fatal("worker not waiting on deadline")
 	}
 	fetching := holdControl(t, c, wslockremote.ControlState)
