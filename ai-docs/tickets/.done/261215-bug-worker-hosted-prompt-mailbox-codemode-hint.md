@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 4adaee87c9c0001f
 sage-review-design-reviewed: 4adaee87c9c0001f
+completed: 2026-12-15
 ---
 
 # Unify Code Mode `ws.mailbox_send` hint in worker hosted-session instructions
