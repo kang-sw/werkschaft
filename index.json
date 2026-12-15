@@ -529,6 +529,9 @@
         }
       }
     },
+    "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
+      "registered_at": "2026-12-15T23:08:47Z"
+    },
     "261216-feat-ci-flaky-test-auto-retry": {
       "registered_at": "2026-12-15T22:10:26Z"
     },
