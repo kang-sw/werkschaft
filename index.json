@@ -636,7 +636,14 @@
       }
     },
     "261215-bug-sweep18-r2-compositor-target-isolation-and-weak-motion-history": {
-      "registered_at": "2026-12-15T09:44:01Z"
+      "registered_at": "2026-12-15T09:44:01Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T09:59:12Z"
+      }
     },
     "261215-bug-sweep19-claude-mcp-recovery-and-worktree-close-hardening": {
       "registered_at": "2026-12-15T02:47:04Z",
