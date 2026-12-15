@@ -221,3 +221,108 @@ test("outboxSync drops optimistic entry A when a full-replace render carries B w
   assert.equal(ctx.outbox.length, 0);
   assert.deepEqual(root.children.map(c => c.getAttribute("data-entry")), ["B"]);
 });
+
+// Keep persistence and transport completion under test control; use the real
+// flush, pump, settle, acknowledgement, promotion and optimistic DOM paths.
+function deliveryHarness(capability) {
+  const h = patchHarness([]), {ctx, cur} = h;
+  if (capability !== undefined) cur.setAttribute("data-can-steer", capability);
+  const posts = [], timers = new Map();
+  Object.assign(ctx, {
+    steerAllBtn: {}, rid: "one", ctext: {value: ""}, cmdSel: null, bselections: [], bmentions: [],
+    closeRequests: [], wpicks: [], wconsoles: [], imgs: [], textRefs: [], textFiles: [],
+    chipList: () => [], topicNotes: () => [], commitOpenMention() {},
+    imgSeq: 0, txtSeq: 0, draftDetached: false, outboxPosting: false,
+    OUTBOX_WAIT: 1, OUTBOX_LINGER: 1,
+    setTimeout(fn) { const token = {}; timers.set(token, fn); return token; },
+    clearTimeout(token) { timers.delete(token); },
+    persistOutbox(done) { done(true); }, prepareDelivery(m, done) { done(m.body); },
+    saveDraft() {}, outboxUnrow() {}, followConvo() {}, boardFlushViewed() {},
+    outboxUnsent: () => ctx.outbox.some(m => !m.acked),
+    post(route, body, done) { posts.push({route, body, done}); },
+    sendMessage(done, opts) {
+      const text = ctx.ctext.value;
+      if (!text) { if (done) done(false); return; }
+      ctx.ctext.value = "";
+      enqueue(text, !!(opts && opts.steer));
+      if (done) done(true);
+    },
+  });
+  vm.runInContext(delivery.slice(delivery.indexOf("  var composerFlush"), delivery.indexOf("  var studioSendPending")), ctx);
+  vm.runInContext(delivery.slice(delivery.indexOf("  function outboxPump("), delivery.indexOf("  function outboxFail(")), ctx);
+  function enqueue(text, steer) {
+    const m = {body: {text, steer}, pics: [], back: {text, chips: [], topics: [], mentions: []}, user: "u", recoveryState: "queued"};
+    ctx.outbox.push(m);
+    ctx.outboxPump();
+    return m;
+  }
+  let sequence = 0;
+  function ack(request, field) {
+    const response = {id: "20261215T120000.000000000Z-" + (++sequence).toString(16).padStart(8, "0")};
+    if (field !== undefined) response.steered = field;
+    request.done(true, response);
+  }
+  return {...h, posts, enqueue, ack};
+}
+for (const capability of [undefined, "1"]) for (const field of [undefined, false, true]) {
+  test("real settle honours steer acknowledgement capability=" + capability + " field=" + field, () => {
+    const {ctx, posts, ack} = deliveryHarness(capability);
+    ctx.ctext.value = "draft";
+    ctx.sendAndSteerAll();
+    assert.deepEqual(posts.map(p => p.route), ["message"]);
+    assert.equal(posts[0].body.steer, true);
+    ack(posts[0], field);
+    const m = ctx.outbox[0];
+    assert.equal(m.acked, true);
+    assert.equal(m.steerDeclined, field === false);
+    assert.equal(!!m.el.querySelector(".steertag"), field === true);
+    assert.equal(!!m.el.querySelector("[data-steer]"), field === undefined);
+    assert.equal(m.el.querySelector("[data-cancel]").getAttribute("data-cancel"), m.id);
+    assert.deepEqual(posts.map(p => p.route), field === undefined ? ["message", "steer-all"] : ["message"]);
+  });
+}
+for (const pending of [false, true]) for (const draft of [false, true]) {
+  test("unsupported real delivery pending=" + pending + " draft=" + draft, () => {
+    const {ctx, cur, posts, enqueue, ack} = deliveryHarness("0");
+    if (pending) enqueue("earlier", false);
+    if (draft) ctx.ctext.value = "draft";
+    ctx.sendAndSteerAll();
+    assert.equal(ctx.composerFlush, null);
+    assert.equal(posts.length, pending || draft ? 1 : 0);
+    if (pending) ack(posts[0], false);
+    if (draft) {
+      const request = posts[posts.length - 1];
+      assert.equal(request.body.text, "draft");
+      assert.equal(request.body.steer, false);
+      ack(request, false);
+      const m = ctx.outbox[ctx.outbox.length - 1];
+      assert.ok(m.el.querySelector(".heldtag"));
+      assert.equal(m.el.querySelector(".steertag"), null);
+      assert.equal(m.el.querySelector("[data-steer]"), null);
+      assert.ok(m.el.querySelector("[data-cancel]"));
+    }
+    const stale = parse('<button data-steer="stale"></button>')[0];
+    ctx.steerHeld(stale);
+    ctx.steerAllHeld({});
+    assert.ok(posts.every(p => p.route === "message"));
+    assert.equal(posts.length, Number(pending) + Number(draft));
+    assert.equal(cur.getAttribute("data-can-steer"), "0");
+  });
+}
+test("supported in-flight delivery settles before promotion and draft acknowledgement", () => {
+  const {ctx, posts, enqueue, ack} = deliveryHarness("1");
+  enqueue("earlier", false);
+  ctx.ctext.value = "later";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(posts.map(p => p.route), ["message"]);
+  ack(posts[0], false);
+  assert.deepEqual(posts.map(p => p.route), ["message", "steer-all"]);
+  assert.equal(ctx.ctext.value, "later");
+  posts[1].done(true, {count: 1});
+  assert.deepEqual(posts.map(p => p.route), ["message", "steer-all", "message"]);
+  assert.equal(posts[2].body.text, "later");
+  assert.equal(posts[2].body.steer, true);
+  ack(posts[2], true);
+  assert.equal(ctx.composerFlush, null);
+  assert.equal(posts.length, 3);
+});

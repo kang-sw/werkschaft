@@ -1,8 +1,7 @@
   // Build the held bubble from the accepted send.
   function outboxBubble(m) {
     var el = doc.createElement("div"), mh = doc.createElement("div"), bub = doc.createElement("div");
-    var clive = doc.querySelector("#r-convlive .clive");
-    var canSteer = !(clive && clive.getAttribute && clive.getAttribute("data-can-steer") === "0");
+    var canSteer = doc.querySelector("#r-convlive .clive")?.getAttribute("data-can-steer") !== "0";
     var steered = canSteer && (m.steered === true || (m.steered === undefined && !!(m.body && m.body.steer)));
     var tpl = doc.querySelector("#heldacts");
     var src = doc.querySelector("#convo .msg .src.wb");

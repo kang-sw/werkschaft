@@ -647,12 +647,16 @@
   // at its next tool call instead of when its turn ends. The convlive
   // region's next swap shows the steer marker in place of the button.
   function steerHeld(btn) {
+    if (!composerCanSteer()) return;
     btn.disabled = true;
     var id = btn.getAttribute("data-steer");
     post("steer", { id: id }, function (ok, res) {
       if (!ok) { btn.disabled = false; noteWarn(wsT("js.steer.fail", res)); return; }
       outboxAdoptSteered(id, res && res.id);
     });
+  }
+  function composerCanSteer() {
+    return doc.querySelector("#r-convlive .clive")?.getAttribute("data-can-steer") !== "0";
   }
   var steerAllBtn = $("convo-steer-all-btn");
   var steerAllLbl = steerAllBtn && steerAllBtn.querySelector ? steerAllBtn.querySelector(".d-convo-steer-all-lbl") : null;
@@ -666,9 +670,7 @@
   var steeringAll = false;
   function syncSteerAll() {
     if (!steerAllBtn) return;
-    var clive = doc && doc.querySelector ? doc.querySelector("#r-convlive .clive") : null;
-    var canSteer = !(clive && clive.getAttribute && clive.getAttribute("data-can-steer") === "0");
-    var count = liveMode && canSteer && doc.querySelectorAll ? doc.querySelectorAll("#r-convlive [data-steer]").length : 0;
+    var count = liveMode && composerCanSteer() ? doc.querySelectorAll("#r-convlive [data-steer]").length : 0;
     if (count < 1) {
       steeringAll = false;
       if (!steerAllBtn.hidden) steerAllBtn.hidden = true;
@@ -685,8 +687,7 @@
     if (steerAllBtn.disabled !== steeringAll) steerAllBtn.disabled = steeringAll;
   }
   function steerAllHeld(btn, onDone) {
-    var clive = doc && doc.querySelector ? doc.querySelector("#r-convlive .clive") : null;
-    if (clive && clive.getAttribute && clive.getAttribute("data-can-steer") === "0") {
+    if (!composerCanSteer()) {
       syncSteerAll();
       if (onDone) onDone(false);
       return;

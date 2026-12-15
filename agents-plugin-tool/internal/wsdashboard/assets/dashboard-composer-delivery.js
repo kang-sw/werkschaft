@@ -209,9 +209,7 @@
     if (composerFlush) return;
     commitOpenMention();
     var draft = composerHasDraft();
-    var clive = doc && doc.querySelector ? doc.querySelector("#r-convlive .clive") : null;
-    var canSteer = !(clive && clive.getAttribute && clive.getAttribute("data-can-steer") === "0");
-    if (!liveMode || !canSteer) { if (draft) sendMessage(); return; }
+    if (!liveMode || !composerCanSteer()) { if (draft) sendMessage(); return; }
     if (!draft && !outboxUnsent()) {
       if (doc.querySelectorAll("#r-convlive [data-steer]").length) steerAllHeld(steerAllBtn);
       return;
@@ -225,9 +223,7 @@
     if (pending.rid !== rid || !liveMode || outbox.some(function (m) { return !m.acked && m.paused; })) {
       cancelComposerFlush(); return;
     }
-    var clive = doc && doc.querySelector ? doc.querySelector("#r-convlive .clive") : null;
-    var canSteer = !(clive && clive.getAttribute && clive.getAttribute("data-can-steer") === "0");
-    if (!canSteer) {
+    if (!composerCanSteer()) {
       if (pending.sending) return;
       var hadDraft = pending.draft;
       cancelComposerFlush();

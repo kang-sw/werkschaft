@@ -68,6 +68,7 @@ function createHarness(opts) {
     liveMode: options.liveMode !== false,
     $: (id) => (id === "convo-steer-all-btn" ? steerAllBtn : id === "r-convlive" ? convlive : null),
     doc: {
+      querySelector: () => ({ getAttribute: () => options.canSteer }),
       querySelectorAll(sel) {
         if (sel === "#r-convlive [data-steer]") return heldNodes.slice();
         return [];
@@ -189,7 +190,7 @@ function flushHarness() {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
     bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
     textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
-    held: 0, heldButton: {}, doc: { querySelectorAll() { return Array(ctx.held).fill(ctx.heldButton); } },
+    held: 0, heldButton: {}, doc: { querySelector: () => null, querySelectorAll() { return Array(ctx.held).fill(ctx.heldButton); } },
     steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
     onSessionReset(fn) { resets.push(fn); },
     outboxUnsent() { return ctx.outbox.some(m => !m.acked); },
@@ -219,6 +220,7 @@ function flushHarness() {
     recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
   });
   vm.createContext(ctx);
+  vm.runInContext(statusSrc.slice(statusSrc.indexOf("  function composerCanSteer("), statusSrc.indexOf("  var steerAllBtn")), ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
   const messageCount = () => calls.filter(c => c.kind === "message").length;
   return { ctx, calls, messageCount, warnings, reset() { resets.forEach(fn => fn()); } };
@@ -293,6 +295,7 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
     recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
   });
   vm.createContext(ctx);
+  vm.runInContext(statusSrc.slice(statusSrc.indexOf("  function composerCanSteer("), statusSrc.indexOf("  var steerAllBtn")), ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var composerFlush"), deliverySrc.indexOf("  var studioSendPending")), ctx);
   vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  function outboxAcked("), deliverySrc.indexOf("  function outboxFail(")), ctx);
 
@@ -493,6 +496,7 @@ for (const outcome of ["saved", "abort", "switch", "exec"]) {
     recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; }
   });
   vm.createContext(ctx);
+  vm.runInContext(statusSrc.slice(statusSrc.indexOf("  function composerCanSteer("), statusSrc.indexOf("  var steerAllBtn")), ctx);
     const wrapper = deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow("))
       .replace('import("/s/companion-rig-studio-author.mjs")', 'Promise.resolve(author)');
     vm.runInContext(wrapper, ctx);
@@ -525,4 +529,18 @@ for (const locale of ["en", "ko"]) {
       assert.match(convoCss, /d-convo-steer-all-kbd[^}]*--wb-muted-fg/);
     });
   }
+}
+
+for (const canSteer of ["0", "1", undefined]) {
+  test("bulk visibility and admission honour capability=" + canSteer, () => {
+    const h = createHarness({canSteer});
+    h.setHeldButtons([{disabled: false}]);
+    h.api.syncSteerAll();
+    assert.equal(h.btn.hidden, canSteer === "0");
+    let accepted;
+    h.api.steerAllHeld(h.btn, ok => { accepted = ok; });
+    assert.equal(h.posts.length, canSteer === "0" ? 0 : 1);
+    if (canSteer === "0") assert.equal(accepted, false);
+    else { h.posts[0].done(true, {count: 0}); assert.equal(accepted, true); }
+  });
 }
