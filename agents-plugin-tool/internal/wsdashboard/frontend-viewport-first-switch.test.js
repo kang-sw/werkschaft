@@ -189,7 +189,7 @@ test('frameNear: the free-canvas window is not near; only the band and anchor +-
 
 // --- 3. virtualIsNearNode / unbounded hydration -------------------------------
 function virtualCtx(over = {}) {
-  const list = Array.from({ length: 20 }, (_, i) => ({ i }));
+  const list = Array.from({ length: 20 }, (_, i) => ({ i, hasAttribute: () => false }));
   // A flow board by default; tests flip `free` to hand the window to the controller.
   const mounted = new Set();
   const ctx = {
@@ -208,7 +208,7 @@ function virtualCtx(over = {}) {
     ...over,
   };
   vm.createContext(ctx);
-  vm.runInContext(extractFunc(virtualSrc, 'virtualIsNearNode'), ctx);
+  vm.runInContext(extractFunc(virtualSrc, 'virtualExcluded') + extractFunc(virtualSrc, 'virtualIsNearNode'), ctx);
   return ctx;
 }
 
@@ -240,7 +240,7 @@ test('virtualIsNearNode keeps the bounded window and exemptions; a free board as
 });
 
 function reconcileCtx(hidden) {
-  const list = Array.from({ length: 12 }, (_, i) => ({ i }));
+  const list = Array.from({ length: 12 }, (_, i) => ({ i, hasAttribute: () => false }));
   const hydrated = [];
   const ctx = {
     list, hydrated, boardLedger: null,
@@ -255,7 +255,7 @@ function reconcileCtx(hidden) {
     boardRevealHidden: () => hidden,
   };
   vm.createContext(ctx);
-  vm.runInContext(extractFunc(virtualSrc, 'virtualIsNearNode') + extractFunc(virtualSrc, 'virtualReconcile'), ctx);
+  vm.runInContext(extractFunc(virtualSrc, 'virtualExcluded') + extractFunc(virtualSrc, 'virtualIsNearNode') + extractFunc(virtualSrc, 'virtualReconcile'), ctx);
   return ctx;
 }
 
