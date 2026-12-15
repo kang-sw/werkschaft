@@ -689,36 +689,10 @@ func TestExecuteSessionMigrationConcurrentAndDestinationInFlightGuards(t *testin
 	h.start()
 
 	src := h.lead(BackendClaude, LeadOptions{Label: "In-Flight Guard"})
-	entered := make(chan string, 1)
-	release := make(chan struct{})
-	stores.onCopyWhiteboard = func(_, dst MigrationSessionRef) error {
-		entered <- dst.ReplyID
-		<-release
-		return nil
-	}
-
-	target1 := t.TempDir()
+	gate := newMigrationGate(t)
+	stores.onCopyWhiteboard = func(_, dst MigrationSessionRef) error { return gate.pause(dst.ReplyID) }
 	target2 := t.TempDir()
-	type migrateResult struct {
-		res wsdashboard.SessionMigrationResult
-		err error
-	}
-	done := make(chan migrateResult, 1)
-	go func() {
-		res, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
-			SourceReplyID: src.ID,
-			Mode:          wsdashboard.MigrationClone,
-			TargetRoot:    target1,
-		})
-		done <- migrateResult{res: res, err: err}
-	}()
-
-	var dstID string
-	select {
-	case dstID = <-entered:
-	case r := <-done:
-		t.Fatalf("first migration finished before hook fired: %+v", r)
-	}
+	dstID := gate.start(t, h, src.ID, wsdashboard.MigrationClone)
 
 	// While first migration is in flight:
 	// 1. Readiness for source reports BlockTransition.
@@ -761,10 +735,9 @@ func TestExecuteSessionMigrationConcurrentAndDestinationInFlightGuards(t *testin
 	}
 
 	// Let the first migration finish.
-	close(release)
-	first := <-done
-	if first.err != nil || first.res.ReplyID != dstID {
-		t.Fatalf("first migration = %+v, want dst=%q", first, dstID)
+	first, err := gate.finish(t)
+	if err != nil || first.ReplyID != dstID {
+		t.Fatalf("first migration = %+v, %v, want dst=%q", first, err, dstID)
 	}
 
 	// After completion, both source and destination are ready again.
@@ -782,34 +755,9 @@ func TestExecuteSessionMigrationMoveAbortsWhenTurnStartsBeforeRetirement(t *test
 	h.start()
 
 	src := h.lead(BackendClaude, LeadOptions{Label: "Racing Turn Source"})
-	paused := make(chan string, 1)
-	release := make(chan struct{})
-	stores.onCopyAttachments = func(_, dst string) error {
-		paused <- dst
-		<-release
-		return nil
-	}
-
-	type migrateResult struct {
-		res wsdashboard.SessionMigrationResult
-		err error
-	}
-	done := make(chan migrateResult, 1)
-	go func() {
-		res, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
-			SourceReplyID: src.ID,
-			Mode:          wsdashboard.MigrationMove,
-			TargetRoot:    t.TempDir(),
-		})
-		done <- migrateResult{res: res, err: err}
-	}()
-
-	var dstID string
-	select {
-	case dstID = <-paused:
-	case r := <-done:
-		t.Fatalf("move finished before hook fired: %+v", r)
-	}
+	gate := newMigrationGate(t)
+	stores.onCopyAttachments = func(_, dst string) error { return gate.pause(dst) }
+	dstID := gate.start(t, h, src.ID, wsdashboard.MigrationMove)
 
 	// Send to the source between the checkpoint and step 6 retirement. The
 	// Move's source hold defers the turn, but the admitted send changes the
@@ -820,9 +768,8 @@ func TestExecuteSessionMigrationMoveAbortsWhenTurnStartsBeforeRetirement(t *test
 	}
 
 	// Release the move; step 6 re-validation inside c.do must abort with BlockTurn.
-	close(release)
-	got := <-done
-	refusal := assertMigrationRefusal(t, "move aborted by racing turn", got.err)
+	_, err := gate.finish(t)
+	refusal := assertMigrationRefusal(t, "move aborted by racing turn", err)
 	if _, ok := findBlocker(refusal.Blockers, wsdashboard.BlockTurn); !ok {
 		t.Fatalf("refusal blockers = %+v, want BlockTurn", refusal.Blockers)
 	}
