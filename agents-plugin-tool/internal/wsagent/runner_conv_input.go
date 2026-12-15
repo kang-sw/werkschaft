@@ -72,12 +72,16 @@ func (c *conv) mailChanged() {
 	// turn that outlived the release. Its release state was settled when it
 	// was loaded, so a claim made before the first holder scan knows it too.
 	released := c.released()
+	if released == "" && !c.mailDebounce.noKick {
+		c.steerQueuedMail()
+	}
 	var held []string
 	for _, m := range mail {
 		// Once a steer fails, the rest waits too, so the batch keeps its
-		// order. A held text keeps Drain's text, without a legend; its
-		// sender is kept beside it, in memory, for a refusal found later.
-		if released != "" || len(held) > 0 || !c.steerMail(m) {
+		// order; also never overtake mail already queued in Record.Mail.
+		// A held text keeps Drain's text, without a legend; its sender is
+		// kept beside it, in memory, for a refusal found later.
+		if released != "" || len(c.rec.Mail) > 0 || len(held) > 0 || !c.steerMail(m) {
 			held = append(held, m.Text)
 			c.holdSender(m.Sender)
 		}
@@ -136,9 +140,7 @@ func (c *conv) tellRefusedWake() {
 
 // holdSender records the sender of one pending message. It runs in the loop.
 func (c *conv) holdSender(sender string) {
-	if sender == "" {
-		return
-	}
+	// Anonymous mail occupies a position too, even after a restart.
 	c.heldSenders = append(c.heldSenders, sender)
 }
 
@@ -154,6 +156,9 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 	dead := c.r.deadBindingRefusal(c.record(), checkout)
 	seen := make(map[string]bool)
 	for _, sender := range senders {
+		if sender == "" {
+			continue
+		}
 		if dead != nil {
 			c.r.tellUndeliverable(sender, c.rec.ReplyID, dead)
 		} else if !seen[sender] {
@@ -168,9 +173,9 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // takes a message mid-turn, and the harness's catalog profile, when it has
 // one and reported, does not grade steer unsupported. A lead steers
 // through its steer handle, a spawned child through the acknowledged
-// report path (reportSteerer) that keeps its report covering the message.
+// steer path (reportSteerer).
 func (c *conv) steersMail() bool {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.compactInternalTurn || c.turnAlarmCheckOnly {
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.turnAlarmCheckOnly {
 		return false
 	}
 	c.mu.Lock()
@@ -194,107 +199,35 @@ func (c *conv) steersMail() bool {
 // leaves it for the next turn. The steer is a submission of its own, so it
 // carries the legend of its own sender (mailLegend). It runs in the loop.
 func (c *conv) steerMail(m ClaimedMail) bool {
-	if !c.steersMail() {
+	if !c.steersMail() || c.released() != "" {
 		return false
 	}
-	text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
 	ctl := controlsFor(c.proc)
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
+		text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
 		queued := false
 		c.admitInput(func() {
 			steer := c.directedSteer(text, nil, 0)
 			steer.Mail = m.Text
 			queued = c.queueDurableSteer(p, steer, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
 		})
-		if queued {
-			c.noteGenuineSteer()
-		}
 		return queued
 	}
-	if c.rec.Lead {
-		clean := text
-		directed := c.steerWithDirective(clean, nil)
-		if ctl.confirmSteer {
-			c.steerSeq++
-			seq := c.steerSeq
-			ambientID := newReportID()
-			c.compactionAmbientSteerQueued(ambientID)
-			steered := steeredReport{
-				Text:      directed,
-				Seq:       seq,
-				Mail:      m.Text,
-				AmbientID: ambientID,
-			}
-			if directed != clean {
-				steered.Clean = clean
-			}
-			c.steered = append(c.steered, steered)
-			if c.steerLive == nil {
-				c.steerLive = map[int][]wslive.Event{}
-			}
-			c.steerLive[seq] = []wslive.Event{*wakeEvent("mail", "mailbox", "", directed).Live}
-			c.saveSteered()
-			var err error
-			if refusedBy := c.admitInput(func() { err = ctl.steer.Steer(directed) }); refusedBy != "" {
-				err = checkoutReleasedRefusal(refusedBy)
-			}
-			if err != nil {
-				c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-				delete(c.steerLive, seq)
-				c.dropAmbientSteer(ambientID)
-				c.saveSteered()
-				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-				return false
-			}
-			c.noteGenuineSteer()
-			c.modelWaitExternalSteered()
-			return true
-		}
-		if err := ctl.steer.Steer(directed); err != nil {
-			c.compactionAmbientSettled(false)
-			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-			return false
-		}
-		c.compactionAmbientSettled(true)
-		c.submittedRemoteMail(m.Text)
-		c.noteGenuineSteer()
-		c.modelWaitExternalSteered()
-		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
-		return true
+	if !c.rec.Lead || ctl.confirmSteer {
+		return c.steerConfirmedMail(ctl, []ClaimedMail{m}, nil)
 	}
-	// Persist before the holder write. The child can accept the steer and
-	// outlive this daemon before its acknowledgement reaches the runner.
-	// Text is the labeled steer the child's taken messages match; Mail
-	// keeps Drain's text for a requeue (steeredReport.requeued).
-	clean := text
-	text = c.steerWithDirective(text, nil)
-	ambientID := newReportID()
-	c.compactionAmbientSteerQueued(ambientID)
-	c.steerSeq++
-	seq := c.steerSeq
-	steered := steeredReport{Text: text, Seq: seq, AmbientID: ambientID}
-	if text != clean {
-		steered.Clean = clean
-	}
-	steered.Mail = m.Text
-	c.steered = append(c.steered, steered)
-	c.saveSteered()
-	var err error
-	if refusedBy := c.admitInput(func() { err = ctl.reports.Steer(text) }); refusedBy != "" {
-		// A release landed after mailChanged's snapshot: the mail is held
-		// and its sender told (mailChanged).
-		err = checkoutReleasedRefusal(refusedBy)
-	}
-	if err != nil {
-		c.dropAmbientSteer(ambientID)
-		c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-		c.saveSteered()
+	text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
+	directed := c.steerWithDirective(text, nil)
+	if err := c.submitMailSteer(ctl.steer, directed); err != nil {
+		c.compactionAmbientSettled(false)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 		return false
 	}
+	c.compactionAmbientSettled(true)
+	c.submittedRemoteMail(m.Text)
 	c.noteGenuineSteer()
-	c.apply(*wakeEvent("mail", "mailbox", "", text).Live)
-	c.changed(false)
+	c.modelWaitExternalSteered()
+	c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 	return true
 }
 
@@ -335,7 +268,9 @@ func (c *conv) inboxChanged() {
 	// An MCP call's end signals the inbox: a milestone that call held goes now.
 	c.steerDeferredMilestone()
 	c.kick()
-	c.releaseHeld()
+	if c.refreshHolding() {
+		c.watched()
+	}
 }
 
 // inboxMutated wakes readers only after an actual inbox mutation.
@@ -451,6 +386,9 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
+	if c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+		return false
+	}
 	if c.proc == nil && !c.r.publicationReady() {
 		return false
 	}
@@ -508,6 +446,11 @@ func (c *conv) deferKickIfUnpublished() bool {
 }
 
 func (c *conv) kick() {
+	if c.pendingSettlement != nil {
+		// The loop leaves this coalesced signal queued until commit.
+		c.signalInbox()
+		return
+	}
 	if err := c.applyGrantLaunch(); err != nil {
 		c.refuseStart(&admissionRefusal{reason: err.Error()})
 		return
@@ -549,6 +492,7 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 			c.releasedCheckout = refused.checkout
 		}
 	})
+	c.refreshHolding()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, refused)
 	c.live.writeSnapshot()
 	c.r.notify(c.rec.ReplyID, c.rec.Root)
@@ -559,10 +503,15 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 	// The senders of mail held since its claim hear the refusal now, also
 	// when the claim's own kick was deferred (the first holder scan).
 	c.tellHeldSenders(refused.checkout, refused.Error())
-	c.releaseHeld()
 }
 
 func (c *conv) kickInput() {
+	// compactIdle itself can fail to settle an abandoned continuation
+	// after canKick has already admitted this pass.
+	if c.pendingSettlement != nil {
+		c.signalInbox()
+		return
+	}
 	// Checked before anything is sent: a released binding gets no
 	// compaction nudge, and no new turn or start below.
 	released := c.released()
@@ -613,14 +562,12 @@ func (c *conv) kickInput() {
 	// Reports parked for a scheduled quota continuation (quota_hop.go) wait
 	// for its turn, or any other input's, and never start one alone.
 	reportsWake := len(reports) > 0 && !c.reportsParked()
-	// A worker fenced after a compaction rotation-cap abort keeps its child
+	// A worker fenced after a compaction rotation-cap abort keeps its queued
 	// reports for the next genuine recovery turn; they wake none
 	// (compaction_cap_fence.go). Durable (Werk) workers are not fenced.
 	fenced := !c.rec.Lead && !durable && c.compactCapAborted != nil
 	if fenced {
-		// Post-abort mail a report hand-off moved into them still wakes, as
-		// claimed mail does: applyCapAbortFence lifts on it.
-		reportsWake = c.capFenceMovedMail(reports)
+		reportsWake = false
 	}
 	if (err != nil || len(held) == 0) && len(mail) == 0 && len(c.rec.Queued) == 0 && !reportsWake && len(pending) == 0 {
 		c.voidCancelled()
@@ -679,7 +626,7 @@ func (c *conv) kickInput() {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: start: %v\n", c.rec.ReplyID, err)
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			return
 		}
 		c.setStatus(func() { c.wakeRefused = false })
@@ -935,7 +882,7 @@ func (c *conv) kickInput() {
 			return
 		}
 		c.prepareTurnGen()
-		c.setStatus(func() { c.turn, c.lastErr = true, "" })
+		c.setStatus(func() { c.turn, c.lastErr, c.holding, c.holdingShell = true, "", false, false })
 		// The admitted turn is a keep-awake member before its send is
 		// tried; a failed send clears turn below, and the loop step's sync
 		// drops it. A refused input never sets turn, so it never joins.
@@ -999,9 +946,6 @@ func (c *conv) kickInput() {
 				rec.PendingCompaction = nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
-			// The open successor supersedes a held turn; the record never
-			// keeps both.
-			rec.HeldTurn = nil
 		})
 	}
 	if err != nil && cmd != nil && cmd.Name == "compact" {
@@ -1046,7 +990,7 @@ func (c *conv) kickInput() {
 			c.sendRetried = true
 			c.signalInbox()
 		} else {
-			c.settleTurn(TurnFailed, c.lastError(), mark)
+			c.settleOrRetry(TurnFailed, c.lastError(), mark)
 		}
 		return
 	}
@@ -1057,7 +1001,7 @@ func (c *conv) kickInput() {
 	}
 	if ordinary {
 		c.clearPendingNote()
-		if genuineExternalInput(inputs, mail) || c.reportsCarryMail(reports) {
+		if genuineExternalInput(inputs, mail) {
 			c.noteGenuineExternalInput()
 		} else {
 			// A notice- or report-only turn keeps the hard-cap latches (only
@@ -1088,14 +1032,9 @@ func (c *conv) kickInput() {
 	c.stopBgGrace()
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()
-	// Under (2892)=a, any successor turn (including one opened by a child
-	// report on a non-collection or collection worker) supersedes a held turn
-	// cleanly without publishing an interim turn done to the parent; only the
-	// final settled turn after children/execs finish reports.
-	if !durable {
-		c.discardCollectionTurn()
-		c.hold(nil)
-	}
+	// Clear derived holding when a turn starts; Turn 2 supersedes any
+	// earlier idle state without retaining an interim held turn.
+	c.refreshHolding()
 	if !heldAgy && !durable {
 		// A held agy worker wrote all of this when its holder accepted
 		// the prompt (above); a second identical write would only cost.
@@ -1116,7 +1055,7 @@ func (c *conv) kickInput() {
 			}
 			recordWorkerInstruction(rec, workerInstruction)
 			if rec.Parent != nil {
-				rec.TurnOpen, rec.HeldTurn = true, nil
+				rec.TurnOpen = true
 			}
 		})
 	}
@@ -1133,9 +1072,9 @@ func (c *conv) kickInput() {
 			}
 		}
 	}
-	if len(mail) > 0 || c.reportsCarryMail(reports) {
-		// The held mail reached a turn: no refusal is owed its senders.
-		c.heldSenders, c.mailDebounce.reportMail = nil, nil
+	if !durable && len(mail) > 0 {
+		// The durable path trims senders at commit, even if submit retries.
+		c.trimHeldSenders()
 	}
 	// Mail shows on the page through the session's mail history, so only
 	// the dashboard's own text is a user entry; a turn of mail alone is
@@ -1182,8 +1121,8 @@ func (c *conv) kickInput() {
 // voidCancelled counts the sends no drain took as voided when kick finds
 // nothing to send with no turn running: every send a drain took went in a
 // turn, so one the inbox no longer holds was cancelled from the page, and
-// no turn will ever cover it. A conversation parent whose done turn waited
-// for this child (openChildOf) is released. It runs in the loop.
+// no turn will ever cover it. A conversation parent whose child lost
+// unsettled work is notified via notifyAbnormalExit. It runs in the loop.
 func (c *conv) voidCancelled() {
 	c.mu.Lock()
 	held, err := wsinbox.Held(c.inbox)
@@ -1193,10 +1132,9 @@ func (c *conv) voidCancelled() {
 		clear(c.deliverySenders)
 		c.syncStateLocked()
 	}
-	parent := c.rec.Parent
 	c.mu.Unlock()
-	if grew && parent != nil && parent.Kind == ParentConversation {
-		c.r.releaseLater(parent.ReplyID)
+	if grew {
+		c.notifyAbnormalExit("cancelled")
 	}
 }
 
@@ -1237,7 +1175,7 @@ func (c *conv) holdPendingProcessStart(err error) bool {
 				c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), false })
 				c.live.writeSnapshot()
 				c.r.notify(c.rec.ReplyID, c.rec.Root)
-				c.settleTurn(TurnFailed, err.Error(), c.sendCount())
+				c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
 			}
 		}
 		return err

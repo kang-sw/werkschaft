@@ -326,6 +326,54 @@ func (s Store) Update(op string, fn func(*Tx) error) error {
 	return err
 }
 
+// updateReplyQueues stages only the reply queues an admission changes.
+// A nil queue deletes that key. The private Tx stages holds and Move charges.
+// Like Update, publish callbacks after the append and notify after unlocking.
+func (s Store) updateReplyQueues(op string, stage func(*Tx, map[string][]Envelope) error) error {
+	var changed string
+	err := s.with(func(in *instance) error {
+		tx := &Tx{in: in}
+		next := make(map[string][]Envelope)
+		if err := stage(tx, next); err != nil {
+			return err
+		}
+		if len(next) == 0 {
+			return nil
+		}
+		live := in.st.Reply.Queues
+		d := &replyDelta{Queues: make(map[string]queueDelta, len(next))}
+		for id, queue := range next {
+			if delta, ok := diffQueue(live[id], queue); ok {
+				d.Queues[id] = delta
+			}
+		}
+		if len(d.Queues) > 0 {
+			rec := &record{Kind: recordTx, Op: op, At: storeNow().Format(time.RFC3339Nano), Reply: d}
+			if err := in.ring.append(rec); err != nil {
+				return err
+			}
+			// The instance owns the map. Readers get copies and staged queues
+			// replace whole slices, so no previous snapshot is mutated.
+			for id := range d.Queues {
+				if len(next[id]) == 0 {
+					delete(live, id)
+				} else {
+					live[id] = next[id]
+				}
+			}
+			in.st.revs.bumpReply(d)
+			in.maybeRotate()
+			changed = in.replyPath
+		}
+		tx.commitHolds()
+		return nil
+	})
+	if changed != "" {
+		wswake.Mailbox.StoreChanged(changed)
+	}
+	return err
+}
+
 // WithLock is Update over the one named store at path.
 func (s Store) WithLock(path string, fn func(*StoreFile) error) error {
 	return s.Update("named", func(tx *Tx) error {
@@ -950,7 +998,7 @@ func (st *state) apply(rec *record) {
 	}
 	if rec.Reply != nil {
 		st.Reply = applyReply(st.Reply, rec.Reply)
-		st.revs.bumpReply(rec.Reply, st.Reply)
+		st.revs.bumpReply(rec.Reply)
 		bumped = true
 	}
 	if len(rec.History) > 0 {

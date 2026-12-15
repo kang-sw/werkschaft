@@ -61,7 +61,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 			if c.replayTurnError != "" {
 				status = TurnFailed
 			}
-			c.settleTurn(status, c.replayTurnError, c.turnMark)
+			c.settleOrRetry(status, c.replayTurnError, c.turnMark)
 		}
 		pending := !completed && (dead.promptOpen || (c.rec.Parent != nil && c.rec.TurnOpen && !c.replayBoundary))
 		c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false

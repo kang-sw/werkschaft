@@ -15,7 +15,10 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fullQuitHolderGate holds the in-process dashboard inside the holder stop
@@ -56,25 +59,32 @@ func TestFullQuitDrainsAdmittedWakeBeforeReturningFence(t *testing.T) {
 	if _, err := h.runner.Send(idle.ID, "wake from the inbox"); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-starting:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the wake never reached the backend's session-identity write")
-	}
+	wstestutil.WaitSignal(t, "the wake reaches the backend's session-identity write", starting)
 	fenced := make(chan func(), 1)
 	go func() { fenced <- h.runner.FenceDurableStarts() }()
-	eventually(t, "durable starts are stopping", h.runner.durableStopping.Load)
+	wstestutil.Wait(t, "fence blocks on durable admission lock", func() (bool, string) {
+		if !h.runner.durableStopping.Load() {
+			return false, "durableStopping still false"
+		}
+		if h.runner.durableAdmissionMu.TryRLock() {
+			h.runner.durableAdmissionMu.RUnlock()
+			return false, "fence has not entered durableAdmissionMu.Lock"
+		}
+		return true, "fence waiting on admission lock"
+	})
 	select {
 	case resume := <-fenced:
 		resume()
 		t.Fatal("the fence returned while an admitted wake was starting")
-	case <-time.After(75 * time.Millisecond):
+	default:
 	}
 	releaseStart()
 	var resume func()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case resume = <-fenced:
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("the fence did not drain the admitted wake")
 	}
 	// The backend start already had permission. Its prompt submission is a
@@ -112,12 +122,21 @@ func TestFullQuitRefusesConcurrentDurableReopen(t *testing.T) {
 	defer release()
 	fenced := make(chan func(), 1)
 	go func() { fenced <- h.runner.FenceDurableStarts() }()
-	eventually(t, "Full Quit has fenced durable starts", h.runner.durableStopping.Load)
+	wstestutil.Wait(t, "Full Quit has fenced durable starts", func() (bool, string) {
+		return h.runner.durableStopping.Load(), "durableStopping still false"
+	})
 	if _, err := h.runner.Reopen(st.ID); !errors.Is(err, errDurableStopping) {
 		t.Errorf("reopen during Full Quit = %v, want a refusal", err)
 	}
 	release()
-	resume := <-fenced
+	var resume func()
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
+	select {
+	case resume = <-fenced:
+	case <-timer.C:
+		t.Fatal("Full Quit fence did not return after admission release")
+	}
 	if sessions := h.runner.DurableSessions(); len(sessions) != 0 {
 		t.Errorf("Full Quit saw an open durable session: %+v", sessions)
 	}
@@ -174,7 +193,7 @@ func TestFullQuitDurableCloseFailureFencesStartsAndWakes(t *testing.T) {
 	}
 	fullQuit := func() (a answer) {
 		ep := d.Endpoint()
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", ep.Port, wsdashboard.FullStopPath), nil)
 		if err != nil {
@@ -193,11 +212,7 @@ func TestFullQuitDurableCloseFailureFencesStartsAndWakes(t *testing.T) {
 	}
 	answerC := make(chan answer, 1)
 	go func() { answerC <- fullQuit() }()
-	select {
-	case <-gate.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the holder stop was not reached")
-	}
+	wstestutil.WaitSignal(t, "the holder stop is reached", gate.entered)
 	if _, err := h.runner.Create("chat", h.root); !errors.Is(err, errDurableStopping) {
 		t.Fatalf("create during Full Quit = %v, want a refusal", err)
 	}
@@ -230,11 +245,7 @@ func TestFullQuitDurableCloseFailureFencesStartsAndWakes(t *testing.T) {
 	if a.err != nil || a.code != http.StatusAccepted || !a.ShuttingDown || len(a.Stopped) != 2 || len(a.Remaining) != 0 {
 		t.Fatalf("successful quit = %+v", a)
 	}
-	select {
-	case <-d.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the daemon did not finish Full Quit")
-	}
+	wstestutil.WaitSignal(t, "the daemon finishes Full Quit", d.Done())
 	if len(reports.list()) != 0 {
 		t.Fatal("Full Quit reported an abandoned worker turn")
 	}
@@ -245,7 +256,7 @@ func TestFullQuitDurableCloseFailureFencesStartsAndWakes(t *testing.T) {
 	}
 	for _, id := range []string{idle.ID, busy.ID} {
 		rec, ok := h.runner.recordOf(id)
-		if !ok || rec.ClosedAt == "" || rec.OpenGen != 1 || rec.TurnOpen || rec.DurableTurn != nil || rec.HeldTurn != nil {
+		if !ok || rec.ClosedAt == "" || rec.OpenGen != 1 || rec.TurnOpen || rec.DurableTurn != nil || rec.LastTurn != nil {
 			t.Fatal("successor did not find the durable close boundary")
 		}
 	}
@@ -280,5 +291,80 @@ func TestFullQuitCountsAnUnavailableDurableProjection(t *testing.T) {
 	}
 	if h.backend.startCount() != 0 {
 		t.Fatal("the compatibility projection started a process")
+	}
+}
+
+func TestDurableCloseNotifiesConversationParentOnlyAfterCommit(t *testing.T) {
+	t.Parallel()
+	var fail atomic.Bool
+	fail.Store(true)
+	var targetID atomic.Pointer[string]
+	h, got, inputs := durableTurnHarness(t, func(rec Record) error {
+		if id := targetID.Load(); rec.ClosedAt != "" && fail.Load() && id != nil && rec.ReplyID == *id {
+			return errors.New("injected durable close failure")
+		}
+		return nil
+	})
+	h.runner.Close()
+	h.config.Mail = newFakeMail()
+	h.start()
+
+	parent := h.create("chat")
+	parentRef := ParentRef{Kind: ParentConversation, ReplyID: parent.ID}
+	child := h.spawn("child work", parentRef)
+	_ = nextDurableInput(t, inputs)
+	childProc := h.backend.waitProc(t, 0)
+	targetID.Store(&child.ID)
+
+	if _, err := h.runner.CloseConversation(child.ID); err == nil {
+		t.Fatal("expected durable close failure")
+	}
+	if c := h.runner.conv(child.ID); c != nil {
+		c.do(func() {})
+	}
+	if notices := got.forRecipient(parent.ID); len(notices) != 0 {
+		t.Fatalf("failed durable close emitted parent notice: %+v", notices)
+	}
+	if rec, ok := h.runner.recordOf(child.ID); !ok || rec.ClosedAt != "" || !rec.TurnOpen {
+		t.Fatalf("failed close altered open record: %+v, ok=%v", rec, ok)
+	}
+
+	fail.Store(false)
+	if _, err := h.runner.CloseConversation(child.ID); err != nil {
+		t.Fatalf("CloseConversation: %v", err)
+	}
+	wstestutil.Wait(t, "closed child process stops", func() (bool, string) {
+		return childProc.isClosed(), "child process still running"
+	})
+	wstestutil.Wait(t, "parent receives durable close notice", func() (bool, string) {
+		return len(got.forRecipient(parent.ID)) == 1, fmt.Sprintf("got %d notices", len(got.forRecipient(parent.ID)))
+	})
+	notice := got.forRecipient(parent.ID)[0]
+	if notice.recipient != parent.ID || notice.env.From != "" || notice.env.ReplyTo != "" ||
+		notice.env.Label != wsmailbox.SystemLabel || !strings.Contains(notice.env.Content, "exited before normal settlement (closed)") ||
+		notice.hold != nil {
+		t.Fatalf("unexpected durable close notice: %+v", notice)
+	}
+	parentWake := nextDurableInput(t, inputs)
+	if !strings.Contains(parentWake.Text, "exited before normal settlement (closed)") {
+		t.Fatalf("parent mailbox wake missed durable close notice: %q", parentWake.Text)
+	}
+
+	settled := h.spawn("settled work", parentRef)
+	settledIn := nextDurableInput(t, inputs)
+	settledProc := h.backend.waitProc(t, 2)
+	settledProc.events <- Event{TurnID: settledIn.ID, Live: &wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true}}
+	settledProc.events <- Event{TurnID: settledIn.ID, TurnEnd: true}
+	wstestutil.Wait(t, "settled child mails parent", func() (bool, string) {
+		return len(got.forRecipient(parent.ID)) == 2, fmt.Sprintf("got %d mails", len(got.forRecipient(parent.ID)))
+	})
+	if _, err := h.runner.CloseConversation(settled.ID); err != nil {
+		t.Fatalf("CloseConversation(settled): %v", err)
+	}
+	if c := h.runner.conv(parent.ID); c != nil {
+		c.do(func() {})
+	}
+	if mails := got.forRecipient(parent.ID); len(mails) != 2 {
+		t.Fatalf("closing already-settled durable child emitted extra notice: %+v", mails)
 	}
 }

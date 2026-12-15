@@ -681,26 +681,24 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 		if rec.Tier != "" {
 			child.Tier = st.Backend + "." + rec.Tier
 		}
-		child.LastReport, activity.AwaitingReport, activity.SettledInterruptError = r.childReportActivity(st, rec)
+		activity.AwaitingReport, activity.SettledInterruptError = r.childReportActivity(st, rec)
 		out = append(out, child)
 	}
 	return out
 }
 
-// childReportActivity is a listed child's last report summary, whether its
-// parent awaits a report from it, and whether its State.Error is a settled
-// interruption's reason. Memory only; shared by AgentList and the subtree
-// active-descendant predicate (subtreeSummary).
-func (r *Runner) childReportActivity(st State, rec Record) (lastReport string, awaiting, settledInterrupt bool) {
-	awaiting = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen || len(rec.PendingReports) > 0
-	if last := rec.LastTurn; last != nil {
-		lastReport = reportSummary(last.Result)
-		awaiting = awaiting || rec.ReportID != "" && rec.ReportID != rec.LastReportedTurn
-		// A settled interruption may leave its reason in State.Error.
-		settledInterrupt = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
-	}
+// childReportActivity reports whether a listed child's parent awaits a report
+// from it, and whether its State.Error is a settled interruption's reason.
+// Memory only; shared by AgentList and the subtree active-descendant predicate
+// (subtreeSummary).
+func (r *Runner) childReportActivity(st State, rec Record) (awaiting, settledInterrupt bool) {
 	if summary, closed := r.closedActivity(st.ID); closed {
-		return summary.lastReport, summary.awaitingReport, summary.settledInterruptError
+		return summary.awaitingReport, summary.settledInterruptError
 	}
-	return lastReport, awaiting, settledInterrupt
+	awaiting = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
+	if last := rec.LastTurn; last != nil {
+		// A settled interruption may leave its reason in State.Error.
+		settledInterrupt = last.Result.Status == TurnInterrupted && st.Error != ""
+	}
+	return awaiting, settledInterrupt
 }

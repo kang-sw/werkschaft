@@ -383,7 +383,9 @@ func (r *Runner) Interrupt(id string) (State, []string, error) {
 		c.cancelQuotaContinuation(false)
 		fencedGen = r.fenceWebResearchInterrupt(id, c.turnGen.Load())
 		c.checkInterrupt()
-		c.releaseHeld()
+		if c.refreshHolding() {
+			c.watched()
+		}
 		return nil
 	})
 	r.stopWebResearchUpTo(id, fencedGen)
@@ -703,7 +705,7 @@ func (r *Runner) setPermissionMode(id, mode string, user bool) (State, error) {
 // closed conversation refuses Send. Open descendants through conversation
 // parents and a lead's hosted
 // children (children.go), close first, deepest first. A conversation parent
-// whose done turn waited for this child's report is released. A
+// holding for this child refreshes its derived holding state. A
 // conversation whose retiring holder could not be ended stays open and
 // fails the close (errHolderNotEnded); a descendant that does stops the
 // cascade before its ancestors close, so closing id again retries it.
@@ -832,7 +834,7 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 			markedExpiring = append(markedExpiring, c)
 		}
 		c.mu.Unlock()
-		plan.incarnations[d] = expiryIncarnation{conv: c, parked: false, gen: newGen, sends: snap.sends, lastTurnID: snap.lastTurnID}
+		plan.incarnations[d] = expiryIncarnation{conv: c, parked: false, gen: newGen, sends: snap.sends, settledN: snap.settledN, lastTurnMark: snap.lastTurnMark}
 		if !c.do(func() {
 			// Consume startConvWith's initial mail signal before running
 			// mailChanged so a resident mailC token does not trip admitsExpiryTree
@@ -945,8 +947,7 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 	}
 	st := expected.state()
 	r.mu.Lock()
-	if r.convs[id] == expected {
-		delete(r.convs, id)
+	if r.removeResidentLocked(expected, closedRec) {
 		if r.escalations != nil {
 			r.escalations.forgetRoot(id)
 		}
@@ -993,12 +994,12 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 	return st, nil
 }
 
-// releaseParent releases the done turn conversation id's conversation
-// parent held for it (releaseHeld), once id closed.
+// releaseParent signals conversation id's conversation parent to refresh its
+// derived holding state once id closed.
 func (r *Runner) releaseParent(id string) {
 	if rec, ok := r.memoryRecordOf(id); ok && rec.Parent != nil && rec.Parent.Kind == ParentConversation {
-		if parent := r.convKnown(rec.Parent.ReplyID); parent != nil {
-			parent.do(parent.releaseHeld)
+		if parent := r.resident(rec.Parent.ReplyID); parent != nil {
+			parent.signalSpawn()
 		}
 	}
 }
@@ -1009,6 +1010,7 @@ func (r *Runner) closeOne(id string) (State, error) {
 }
 
 func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, error) {
+	var closedConv *conv
 	var closedRec Record
 	var commands []wslive.SlashCommand
 	st, err := r.act(id, func(c *conv) error {
@@ -1025,6 +1027,7 @@ func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, err
 				return errExpiryAborted
 			}
 		}
+		closedConv = c
 		closedRec = c.record()
 		commands = c.cachedCommands()
 		return nil
@@ -1033,12 +1036,11 @@ func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, err
 		return st, err
 	}
 	r.mu.Lock()
-	if c, ok := r.convs[id]; ok {
-		delete(r.convs, id)
+	if r.removeResidentLocked(closedConv, closedRec) {
 		if r.escalations != nil {
 			r.escalations.forgetRoot(id)
 		}
-		r.liveOwners.CompareAndDelete(id, c)
+		r.liveOwners.CompareAndDelete(id, closedConv)
 		r.storeHydratedClosedLocked(closedRec, st)
 		r.setClosedCommandsLocked(id, commands, len(commands) > 0)
 	}

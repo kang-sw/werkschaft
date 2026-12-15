@@ -14,8 +14,9 @@ import (
 )
 
 type heldKind struct {
-	message bool
-	exec    bool
+	message      bool
+	exec         bool
+	genuineSteer bool
 }
 
 // refreshHeld reads only this conversation's inbox, never a global listing.
@@ -44,7 +45,7 @@ func (c *conv) refreshHeld() {
 				continue
 			}
 			_, exec := entry.ExecNotice()
-			kind = heldKind{message: !entry.Interrupt, exec: exec}
+			kind = heldKind{message: !entry.Interrupt, exec: exec, genuineSteer: entry.Steer && entry.Command == nil && entry.EventID == "" && entry.Cron == nil && !entry.SystemNotice}
 		}
 		kinds[name] = kind
 		if kind.message {
@@ -70,6 +71,13 @@ func countExecNotices(recs []wsinbox.Record) int {
 func (c *conv) syncHeldSnapshotLocked(recs []wsinbox.Record) {
 	c.held = len(recs)
 	c.heldExec = countExecNotices(recs)
+	// Authoritative reads also discard classifications of consumed names.
+	c.heldKinds = make(map[string]heldKind, len(recs))
+	for _, rec := range recs {
+		entry := rec.Entry
+		_, exec := entry.ExecNotice()
+		c.heldKinds[rec.Name] = heldKind{message: !entry.Interrupt, exec: exec, genuineSteer: entry.Steer && entry.Command == nil && entry.EventID == "" && entry.Cron == nil && !entry.SystemNotice}
+	}
 }
 
 func (c *conv) consumeHeldRecordsLocked(recs []wsinbox.Record) {
@@ -545,8 +553,7 @@ func (c *conv) release() {
 	rec := c.record()
 	st := c.memoryState()
 	c.r.mu.Lock()
-	if c.r.convs[rec.ReplyID] == c {
-		delete(c.r.convs, rec.ReplyID)
+	if c.r.removeResidentLocked(c, rec) {
 		if c.r.escalations != nil {
 			c.r.escalations.forgetRoot(rec.ReplyID)
 		}

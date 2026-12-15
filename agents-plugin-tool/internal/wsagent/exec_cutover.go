@@ -474,11 +474,24 @@ func (c *conv) rejectCutoverPending() {
 
 // oweCutoverInstruction notes that this turn owes its instruction prompt,
 // keyed by the turn's first trigger (a refused request's or an unrequested
-// run's tool call id), so a replay of the same turn owes the same one.
+// run's tool call id), so a replay of the same turn owes the same one. When no
+// instruction can be sent (empty instruction or cap reached), no hold is set
+// so the turn reports normally when it ends.
 func (c *conv) oweCutoverInstruction(trigger string) {
-	if c.cutoverNudge == "" {
-		c.cutoverNudge = trigger
+	if c.cutoverNudge != "" {
+		return
 	}
+	s := c.cutoverSupport()
+	if s == nil || s.Instruction == "" {
+		return
+	}
+	if c.cutoverInstructed >= cutoverInstructionCap {
+		if !c.replaying && c.r != nil && c.r.opts.Log != nil {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: exec cutover instruction not sent again: this process had %d already\n", c.rec.ReplyID, c.cutoverInstructed)
+		}
+		return
+	}
+	c.cutoverNudge = trigger
 }
 
 // unrequestedCommand handles a native process tool that ran with no
@@ -528,13 +541,36 @@ const cutoverEventPrefix = "exec-cutover:"
 // end a refused run_command turn with no reply or model-visible reason.
 const execCutoverContinuation = "Continue and complete the previous turn's task immediately, using `exec_shell` or `exec_run` for commands and `exec_locked` for heavy work. If `run_command` was refused, that refusal interrupted your previous turn; it did not cancel the task. Do not merely acknowledge these rules or wait for new instructions."
 
+// signalSpawn wakes the conversation's loop via a nonblocking coalesced signal
+// on c.spawnC. Safe off-loop and when spawnC is nil.
+func (c *conv) signalSpawn() {
+	if c.spawnC == nil {
+		return
+	}
+	select {
+	case c.spawnC <- struct{}{}:
+	default:
+	}
+}
+
+// clearCutoverHold clears the cutover instruction hold on the loop, refreshes
+// derived holding (notifying watchers and spawn parents on change), and wakes
+// the loop so snapshots and idle/restart checks re-evaluate.
+func (c *conv) clearCutoverHold() {
+	c.cutoverInstructing, c.cutoverQueued = false, false
+	if c.refreshHolding() {
+		c.watched()
+	}
+	c.signalSpawn()
+}
+
 // sendCutoverInstruction delivers the turn's owed instruction once it has
 // ended, through once-only completion admission: its event id names the
 // process holder and the trigger, so a replay of the turn, or a daemon
-// restart in between, finds it admitted. A worker's done report of the
-// turn is held until the turn the instruction starts (cutoverInstructing),
-// so its parent never reads the refused turn's empty reply as its report;
-// an instruction not admitted releases it.
+// restart in between, finds it admitted. A worker's holding state stays on
+// until the turn the instruction starts (cutoverInstructing), so its refused
+// turn's empty reply is not auto-mailed as a completed turn; an instruction
+// not admitted clears the hold and refreshes holding.
 func (c *conv) sendCutoverInstruction() {
 	trigger := c.cutoverNudge
 	c.cutoverNudge = ""
@@ -545,7 +581,7 @@ func (c *conv) sendCutoverInstruction() {
 	}
 	if trigger == "" || s == nil || s.Instruction == "" {
 		if trigger != "" {
-			c.r.releaseLater(c.rec.ReplyID)
+			c.clearCutoverHold()
 		}
 		return
 	}
@@ -573,8 +609,7 @@ func (c *conv) sendCutoverInstruction() {
 			return
 		}
 		c.do(func() {
-			c.cutoverInstructing, c.cutoverQueued = false, false
-			c.releaseHeld()
+			c.clearCutoverHold()
 		})
 	}()
 }
@@ -582,17 +617,15 @@ func (c *conv) sendCutoverInstruction() {
 // cutoverInstructionLeft clears the instruction hold (cutoverInstructing)
 // when recs, entries that just left c's inbox, hold the instruction,
 // whichever way they left: a turn's drain, a steer into the running turn,
-// an interrupt's take-back, or a drop. Its held report is reconsidered;
-// one still held by a running turn settles with that turn. It runs in the
-// loop.
+// an interrupt's take-back, or a drop. Derived holding is refreshed; a
+// running turn settles when it ends. It runs in the loop.
 func (c *conv) cutoverInstructionLeft(recs []wsinbox.Record) {
 	if !c.cutoverInstructing {
 		return
 	}
 	for _, rec := range recs {
 		if strings.HasPrefix(rec.Entry.EventID, cutoverEventPrefix) {
-			c.cutoverInstructing, c.cutoverQueued = false, false
-			c.r.releaseLater(c.rec.ReplyID)
+			c.clearCutoverHold()
 			return
 		}
 	}
@@ -616,6 +649,5 @@ func (c *conv) cutoverInstructionGone() {
 			return
 		}
 	}
-	c.cutoverInstructing, c.cutoverQueued = false, false
-	c.r.releaseLater(c.rec.ReplyID)
+	c.clearCutoverHold()
 }

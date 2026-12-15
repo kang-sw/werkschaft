@@ -3,12 +3,15 @@ package wsagent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -186,5 +189,71 @@ func TestQueuedInboxStateTouchesNoFiles(t *testing.T) {
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
 		t.Fatalf("snapshot made %d file operations", delta)
+	}
+}
+
+func TestQueuedInboxPrepareFailureCompletesTurn(t *testing.T) {
+	t.Parallel()
+	var mailMu sync.Mutex
+	var mails []wsmailbox.Envelope
+	var recipients []string
+	h := newHarness(t, map[string]string{"chat": chatProfile})
+	h.runner.Close()
+	h.config.ChildMail = func(recipient string, env wsmailbox.Envelope, _ *CollectionMailHold) error {
+		mailMu.Lock()
+		recipients = append(recipients, recipient)
+		mails = append(mails, env)
+		mailMu.Unlock()
+		return nil
+	}
+	h.start()
+
+	st, err := h.runner.Spawn(SpawnSpec{
+		Profile: "chat",
+		Root:    h.root,
+		Prompt:  "initial",
+		Parent:  &ParentRef{Kind: ParentLead, ReplyID: "parentreplyid"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := h.backend.waitProc(t, 0)
+	p.nextSent(t)
+	p.reply("first")
+	eventually(t, "initial child mail delivered", func() bool {
+		mailMu.Lock()
+		defer mailMu.Unlock()
+		return len(mails) == 1
+	})
+	if _, err := h.runner.Stop(st.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "child asleep", func() bool {
+		s := h.state(st.ID)
+		return s.Status == StatusIdle && !s.Process
+	})
+
+	h.backend.mu.Lock()
+	h.backend.startErr = errors.New("queued start failure")
+	h.backend.mu.Unlock()
+
+	c := h.runner.conv(st.ID)
+	var prepared bool
+	c.do(func() {
+		c.update(func(rec *Record) { rec.Sends++ })
+		c.setStatus(func() { c.sends++ })
+		prepared = c.prepareDrainedInput(false, []QueuedInput{{Text: "follow-up"}}, nil)
+	})
+	if prepared {
+		t.Fatal("prepareDrainedInput succeeded despite start error")
+	}
+	rec := c.record()
+	if rec.LastTurn == nil || rec.LastTurn.Mark != 2 || rec.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("LastTurn = %+v, want mark=2 status=%q", rec.LastTurn, TurnFailed)
+	}
+	mailMu.Lock()
+	defer mailMu.Unlock()
+	if len(mails) != 2 || recipients[1] != "parentreplyid" || mails[1].From != "" || mails[1].ReplyTo != wsmailbox.ReplyIDPrefix+st.ID || !strings.Contains(mails[1].Content, "queued start failure") {
+		t.Fatalf("mails = %+v recipients = %+v", mails, recipients)
 	}
 }

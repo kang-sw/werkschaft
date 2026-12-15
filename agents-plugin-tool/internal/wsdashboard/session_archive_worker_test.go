@@ -313,7 +313,7 @@ func (r *childTierRuntime) ArchiveDetach(id string) error {
 	return r.archiveRuntimeFake.ArchiveDetach(id)
 }
 
-// A closed child pinned by static input (unread mail, a pending report) is
+// A closed child pinned by static input (unread mail) is
 // Tier 1 only when its parent is closed: under (3789)=a an open or unknown
 // parent leaves it Tier 5 "pending input". When the parent was already
 // evicted (present only as an archived catalog row, not in the hot index),
@@ -337,7 +337,7 @@ func TestArchiveEvictPreservesTier1ParentClosed(t *testing.T) {
 	rt.facts["childhot"] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "parenthot", UnreadMail: 1}
 	// childarch: the parent exists only as an archived catalog row.
 	addEnded("childarch", true)
-	rt.facts["childarch"] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "parentarchived", PendingReports: 1}
+	rt.facts["childarch"] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "parentarchived", UnreadMail: 1}
 	a.idx.Settle()
 	for _, id := range []string{"parenthot", "childhot", "childarch"} {
 		if _, hot := a.idx.PeekSession(id); !hot {

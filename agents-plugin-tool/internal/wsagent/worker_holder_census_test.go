@@ -2,7 +2,9 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // An ordinary (same-harness) held worker that a restarted daemon cannot find
@@ -498,10 +502,21 @@ func TestWorkerHolderRolledBackWhenStartBackendFails(t *testing.T) {
 	}
 	id := agentID(res.Address)
 
-	eventually(t, "failed worker start to settle", func() bool {
-		list := got.list()
-		return len(list) == 1 && list[0].Result.Status == TurnFailed
+	wstestutil.Wait(t, "failed worker start child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
 	})
+	if all := got.list(); len(all) != 1 {
+		t.Fatalf("failed worker start sent %d mails: %+v", len(all), all)
+	}
+	if mail := got.lead()[0]; mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || !strings.Contains(mail.env.Content, "turn "+TurnFailed) || !strings.Contains(mail.env.Content, "simulated open handshake failure") || mail.hold != nil {
+		t.Fatalf("failed worker child mail = %+v", mail)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnFailed || !strings.Contains(res.Error, "simulated open handshake failure") {
+		t.Fatalf("failed worker Wait = %+v, err=%v", res, err)
+	}
 
 	mu.Lock()
 	sawEarly := earlyFound
@@ -517,6 +532,12 @@ func TestWorkerHolderRolledBackWhenStartBackendFails(t *testing.T) {
 	}
 
 	after := h.record(id)
+	if after.TurnOpen || after.LastTurn == nil || after.LastTurn.Result.Status != TurnFailed {
+		t.Fatalf("failed startBackend did not settle durable turn status: %+v", after)
+	}
+	if st := h.state(id); st.Holding {
+		t.Fatalf("failed startBackend left worker holding: %+v", st)
+	}
 	if after.HolderID != "" || after.HostPID != 0 || after.HolderSeq != 0 ||
 		after.HandedOffAt != "" || after.ExecCutoverHolder != "" ||
 		after.MCPToken != "" || after.MCPHolder != "" || after.MCPURL != "" || len(after.MCPEnv) != 0 {

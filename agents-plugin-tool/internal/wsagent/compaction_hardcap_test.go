@@ -112,10 +112,39 @@ func TestHardCapStage2OverflowCeilingRotatesLeadAndResumes(t *testing.T) {
 }
 
 func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T) {
-	h, id, holder := wsWorkerHarnessWith(t, func(reg *BackendRegistration) {
-		reg.Lifecycle.NoWorkerCompactionSteer = true
-		noNativeWorkerCompaction(reg)
+	h := newLeadHarness(t)
+	got := &reports{}
+	h.opts.ChildMail = h.recordChildMail(got)
+	reg := h.opts.Backends[BackendClaude]
+	reg.Catalog = ClaudeCatalog()
+	reg.Lifecycle.NoWorkerCompactionSteer = true
+	noNativeWorkerCompaction(&reg)
+	h.opts.Backends[BackendClaude] = reg
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	for _, kv := range [][2]string{{wsconfig.ItemCompactionWorkerMode, wsconfig.CompactionModeWS}, {"compaction.worker_advisory", "50%|160k"}, {"compaction.worker_hard", "80%|200k"}} {
+		if err := resolver.Set(kv[0], kv[1], wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	NotifyCompactionConfigChanged()
+	h.start()
+	h.globalProfile("compact-worker", `{"backend":"claude"}`)
+	h.holders.setControl("get_context_usage", "", `{"totalTokens":4193,"maxTokens":320000,"rawMaxTokens":320000,"autocompactSource":"env"}`)
+	lead := h.lead(BackendClaude, LeadOptions{})
+	worker, err := h.runner.Spawn(SpawnSpec{
+		Profile:            "compact-worker",
+		PermissionLevel:    PermissionWorkdirWrite,
+		delegatedAuthority: true,
+		Root:               h.root,
+		Prompt:             "initial",
+		Parent:             &ParentRef{Kind: ParentLead, ReplyID: lead.ID},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := worker.ID
+	holder := h.holder(id)
+	eventually(t, "initial turn dispatched", func() bool { return len(h.userInputs(holder)) == 1 })
 	c := h.runner.conv(id)
 	bt := newBatchTracker("t")
 	c.do(func() {
@@ -143,14 +172,18 @@ func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T
 			t.Error("no-steer worker at >=120% did not escalate")
 			return
 		}
+		c.reply = "interim before ceiling"
 		settledBefore := c.settled.n
 		c.summaryReason = wslive.TurnAborted
 		c.endTurn("", false)
 		c.summaryReason = ""
-		if c.settled.n != settledBefore {
-			t.Errorf("premature TurnDone published: settled %d -> %d", settledBefore, c.settled.n)
+		if c.settled.n != settledBefore+1 {
+			t.Errorf("expected settled.n %d -> %d, got %d", settledBefore, settledBefore+1, c.settled.n)
 		}
 	})
+	if len(got.list()) != 0 {
+		t.Fatalf("interim parent mail published while compact pending resume: %+v", got.list())
+	}
 	eventually(t, "worker rotated", func() bool {
 		rec, err := h.readRecord(id)
 		return err == nil && rec.HolderID != "" && rec.HolderID != holder
@@ -160,6 +193,9 @@ func TestHardCapClaudeWorkerCeilingRespectsCompactingAndHoldsReport(t *testing.T
 		in := h.userInputs(next)
 		return len(in) >= 1 && strings.Contains(in[0], "Continue the work that was pending.")
 	})
+	if len(got.list()) != 0 {
+		t.Fatalf("interim parent mail published across rotation: %+v", got.list())
+	}
 	if slices.Contains(h.userInputs(holder), "/compact") {
 		t.Fatal("worker without native compaction support must not send native /compact")
 	}

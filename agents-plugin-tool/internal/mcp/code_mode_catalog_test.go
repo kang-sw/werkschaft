@@ -1036,7 +1036,7 @@ func TestCodeModeCatalogWorkerForwardsRendering(t *testing.T) {
 		if agentSpawn == nil {
 			t.Fatal("agent.spawn missing from review-handler codeModeVisibleTools")
 		}
-		if desc, _ := agentSpawn["description"].(string); !strings.Contains(desc, "Your report waits for children.") {
+		if desc, _ := agentSpawn["description"].(string); !strings.Contains(desc, "Completion mail steers running turns or wakes idle parents when clear or failed.") {
 			t.Fatalf("agentWorkerTool did not adapt agent.spawn description: %q", desc)
 		}
 	})

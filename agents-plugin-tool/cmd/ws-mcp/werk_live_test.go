@@ -20,7 +20,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const (
@@ -86,18 +85,20 @@ func runWerkLiveFixture(t *testing.T, f *werkDaemonFixture, model string, provid
 		"using your session_key, fs_write on the same path with content exactly %q, "+
 		"then exec_shell with cmd exactly %q and your session_key. "+
 		"Pass only path and content to fs_write. Use these three tools once each. Reply briefly after they finish.", werkLivePath, werkLiveAfter, werkLiveCommand), "workdir-write")
-	// A live provider turn that needs longer than the global wait budget
-	// raises it with WS_TEST_WAIT_TIMEOUT.
-	reportTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer reportTimer.Stop()
-	select {
-	case report := <-f.reports:
-		if report.Result.ID != id || report.Result.Status != wsagent.TurnDone {
-			t.Fatalf("worker did not complete its turn (requests %d, last HTTP status %d, tool steps %d)",
-				gate.requests.Load(), gate.status.Load(), gate.steps.Load())
-		}
-	case <-reportTimer.C:
-		t.Fatalf("timed out waiting for the worker report (requests %d, last HTTP status %d, tool steps %d)",
+	mail := awaitWerkFixture(t, f.mails, "worker mail")
+	if mail.recipient != "boundworkertestparent" || mail.env.From != "" || mail.hold != nil || mail.env.ReplyTo != "id:"+id || strings.TrimSpace(mail.env.Content) == "" {
+		t.Fatal("worker mail failed validation")
+	}
+	if provider != nil && mail.env.Content != "fixture completed" {
+		t.Fatal("worker mail did not contain the scripted reply")
+	}
+	rec, err := f.readRecord(&open, id)
+	if err != nil {
+		t.Fatal("could not read the worker record")
+	}
+	last := readWerkLastTurn(t, rec)
+	if last == nil || last.Result.Status != wsagent.TurnDone || rec.Provider != string(wscred.ProviderOpenRouter) {
+		t.Fatalf("worker did not complete on the selected provider (requests %d, last HTTP status %d, tool steps %d)",
 			gate.requests.Load(), gate.status.Load(), gate.steps.Load())
 	}
 	if gate.steps.Load() != 3 {
@@ -117,11 +118,11 @@ func runWerkLiveFixture(t *testing.T, f *werkDaemonFixture, model string, provid
 	}
 	open.daemon.Close()
 	select {
-	case <-f.reports:
-		t.Fatal("the worker reported more than once")
+	case <-f.mails:
+		t.Fatal("the worker delivered mail more than once")
 	default:
 	}
-	t.Logf("model %s made %d Responses requests, read and wrote the file, ran one hosted job, and delivered one report",
+	t.Logf("model %s made %d Responses requests, read and wrote the file, ran one hosted job, and delivered one mail",
 		model, gate.requests.Load())
 }
 

@@ -410,8 +410,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	<-srcConv.done
 	srcState := srcConv.state()
 	r.mu.Lock()
-	if r.convs[sourceID] == srcConv {
-		delete(r.convs, sourceID)
+	if r.removeResidentLocked(srcConv, closedRec) {
 		if r.escalations != nil {
 			r.escalations.forgetRoot(sourceID)
 		}

@@ -1751,10 +1751,13 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 			if _, err := r.Send(id, "queued during summary"); err != nil {
 				t.Fatal(err)
 			}
-			var pending, hold bool
-			c.do(func() { pending = c.summaryPending != nil; hold = c.compactHoldsReport() })
-			if !pending || !hold {
-				t.Fatalf("pending=%v reportHold=%v", pending, hold)
+			c.doT(t, func(failf func(string, ...any)) {
+				if c.summaryPending == nil || !c.compactCommand || !c.cmpActive || c.holding {
+					failf("pending=%v compactCommand=%v cmpActive=%v holding=%v", c.summaryPending != nil, c.compactCommand, c.cmpActive, c.holding)
+				}
+			})
+			if st, err := r.Get(id); err != nil || !st.Compacting || st.Holding {
+				t.Fatalf("status during pooled summary: %+v err=%v", st, err)
 			}
 			starts, _, _ := b.snapshot()
 			sends, _ := before.sent()
@@ -1770,9 +1773,15 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 				t.Fatal("old holder still running during the pooled summary")
 			}
 			close(pool.release)
-			waitWSCompact(t, "one replacement", func() bool { starts, _, _ := b.snapshot(); return len(starts) == 2 })
+			wstestutil.Wait(t, "one replacement", func() (bool, string) {
+				starts, _, _ := b.snapshot()
+				return len(starts) == 2, fmt.Sprintf("starts=%d", len(starts))
+			})
 			replacement := b.latest()
-			waitWSCompact(t, "replacement continuation", func() bool { s, _ := replacement.sent(); return len(s) > 0 })
+			wstestutil.Wait(t, "replacement continuation", func() (bool, string) {
+				s, _ := replacement.sent()
+				return len(s) > 0, fmt.Sprintf("sends=%d", len(s))
+			})
 			_, audits := replacement.audits()
 			if len(audits) != 1 {
 				t.Fatalf("audits=%d", len(audits))
@@ -1792,9 +1801,10 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 				t.Fatalf("kind=%s summary calls=%d want one of %v", kind, calls, want)
 			}
 			replacement.events <- Event{TurnEnd: true}
-			waitWSCompact(t, "queued input reconciled", func() bool {
+			wstestutil.Wait(t, "queued input reconciled", func() (bool, string) {
 				s, _ := replacement.sent()
-				return strings.Contains(strings.Join(s, "\n"), "queued during summary")
+				joined := strings.Join(s, "\n")
+				return strings.Contains(joined, "queued during summary"), joined
 			})
 		})
 	}
@@ -1953,21 +1963,28 @@ func TestPooledSummaryNoResumeHoldsNewInput(t *testing.T) {
 	if _, err := r.Send(id, "fresh after no-resume cut"); err != nil {
 		t.Fatal(err)
 	}
-	c.do(func() {
-		if !c.compactHoldsReport() {
-			t.Error("resume=false lifted hold")
+	c.doT(t, func(failf func(string, ...any)) {
+		if c.summaryPending == nil || !c.compactCommand || !c.cmpActive || c.holding {
+			failf("resume=false lifted compaction state: summaryPending=%v compactCommand=%v cmpActive=%v holding=%v", c.summaryPending != nil, c.compactCommand, c.cmpActive, c.holding)
 		}
 	})
+	if st, err := r.Get(id); err != nil || !st.Compacting || st.Holding {
+		t.Fatalf("status during no-resume summary: %+v err=%v", st, err)
+	}
+	if starts, _, _ := b.snapshot(); len(starts) != 1 {
+		t.Fatalf("no-resume summary started replacement early: starts=%d", len(starts))
+	}
 	if sent, _ := b.latest().sent(); len(sent) != 1 {
 		t.Fatal(sent)
 	}
 	close(pool.release)
-	waitWSCompact(t, "fresh input on replacement", func() bool {
+	wstestutil.Wait(t, "fresh input on replacement", func() (bool, string) {
 		starts, _, _ := b.snapshot()
 		if len(starts) != 2 {
-			return false
+			return false, fmt.Sprintf("starts=%d", len(starts))
 		}
 		sent, _ := b.latest().sent()
-		return strings.Contains(strings.Join(sent, "\n"), "fresh after no-resume cut")
+		joined := strings.Join(sent, "\n")
+		return strings.Contains(joined, "fresh after no-resume cut"), joined
 	})
 }

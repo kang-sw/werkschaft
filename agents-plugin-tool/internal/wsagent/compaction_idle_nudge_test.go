@@ -12,7 +12,9 @@ import (
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -87,6 +89,145 @@ func (f *idleNudgeRig) assertArmed(want bool) {
 	f.h.t.Helper()
 	if got := f.timer() != nil; got != want {
 		f.h.t.Fatalf("armed = %v, want %v", got, want)
+	}
+}
+
+func TestIdleNudgeCompactMail(t *testing.T) {
+	for _, mode := range []string{wsconfig.CompactionModeNative, wsconfig.CompactionModeWS} {
+		t.Run(mode, func(t *testing.T) {
+			h, posted := configureHeldWorkerHarness(t)
+			// Runtime envelopes do not signal resident watches in this fixture.
+			// With timers frozen, only the turn-end flush can wake the parent.
+			mail := newHeldPeekingMail()
+			h.opts.Mail = mail
+			h.opts.Timer = (&leverTimers{}).start
+			reg := h.opts.Backends[BackendClaude]
+			reg.Catalog = ClaudeCatalog()
+			reg.NativeCompaction = fixtureCompaction()
+			h.opts.Backends[BackendClaude] = reg
+			cfg := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+			if err := cfg.Set(wsconfig.ItemCompactionWorkerMode, mode, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			h.start()
+			var pool *controlledSummaryPool
+			var release func()
+			if mode == wsconfig.CompactionModeWS {
+				pool = newControlledSummaryPool()
+				installPooledSummary(t, h.runner, pool)
+				release = releaseSummaryOnce(pool)
+				t.Cleanup(release)
+			}
+
+			parent := h.lead(BackendClaude, LeadOptions{})
+			child, err := h.runner.Spawn(SpawnSpec{
+				Profile: AgentWorkerProfile(BackendClaude), Root: h.root, Prompt: "first task",
+				PermissionLevel: PermissionWorkdirWrite, delegatedAuthority: true,
+				Parent: &ParentRef{Kind: ParentLead, ReplyID: parent.ID},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := h.holder(child.ID)
+			c := h.runner.conv(child.ID)
+			key, parentKey := c.record().WSKey, h.record(parent.ID).WSKey
+			h.mailSettled(parent.ID)
+			h.mailSettled(child.ID)
+			h.holders.out(holder, stateLine(HarnessRunning), initLine("worker", "dontAsk"), replyLine("first", "first answer"), resultLine(), stateLine(HarnessIdle))
+			h.idle(child.ID)
+			h.mailSettled(parent.ID)
+			parentHolder := h.holder(parent.ID)
+			checkParent := func(answers ...string) {
+				t.Helper()
+				h.mailSettled(parent.ID)
+				mails, inputs := posted.list(), h.userInputs(parentHolder)
+				if len(mails) != len(answers) || len(inputs) != len(answers) {
+					t.Fatalf("want one mail and wake per answer %q, got mails=%+v inputs=%q", answers, mails, inputs)
+				}
+				for i, answer := range answers {
+					m := mails[i]
+					if m.recipient != parent.ID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != answer ||
+						strings.Count(inputs[i], "(child) "+answer) != 1 {
+						t.Fatalf("answer %d: mail=%+v wake=%q", i, m, inputs[i])
+					}
+				}
+				if waiting := mail.waiting(parentKey); len(waiting) != 0 || len(h.record(parent.ID).Mail) != 0 {
+					t.Fatalf("parent still has queued mail: %q", waiting)
+				}
+			}
+			checkParent("first answer")
+			h.holders.out(parentHolder, turnLines("lead", "ack", "noted")...)
+			h.idle(parent.ID)
+
+			// Workers receive the standalone advisory on a late usage sample
+			// while idle. The separate idle-duration timer is lead-only.
+			c.do(func() { c.handle(compactionUsage(72000)) })
+			wstestutil.Wait(t, "idle worker advisory", func() (bool, string) {
+				in := h.userInputs(holder)
+				return len(in) >= 2, fmt.Sprintf("inputs=%d", len(in))
+			})
+			c.doT(t, func(failf func(string, ...any)) {
+				if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen {
+					failf("advisory turn=%v internal=%v open=%v", c.turn, c.compactInternalTurn, c.rec.TurnOpen)
+				}
+			})
+			if out := h.runner.Compact(key, "", nil); out.Status != "queued" {
+				t.Fatal(out)
+			}
+			h.holders.out(holder, recoveryWorkerReply("compaction requested")...)
+			if pool != nil {
+				awaitSummaryRequest(t, pool)
+			} else {
+				wstestutil.Wait(t, "native command dispatched", func() (bool, string) {
+					in := h.userInputs(holder)
+					return len(in) == 3 && in[2] == "/compact", fmt.Sprintf("inputs=%d", len(in))
+				})
+			}
+
+			followup := "follow-up begins\n" + strings.Repeat("retain this detail\n", heldMailRestoreByteBudget/16) + "follow-up ends"
+			mail.deliverFrom(key, parent.ID, followup)
+			h.mailSettled(child.ID)
+			c.doT(t, func(failf func(string, ...any)) {
+				if !c.compactCommand || !c.compactResumeInternal || len(c.rec.Mail) != 1 || c.rec.Mail[0] != "(parent) "+followup {
+					failf("follow-up not held during compaction: command=%v internal=%v mail=%q", c.compactCommand, c.compactResumeInternal, c.rec.Mail)
+				}
+			})
+			wantInputs := 4
+			if pool != nil {
+				release()
+				holder = waitHolderSwap(t, h, child.ID, holder)
+				wantInputs = 1
+			} else {
+				compactBoundary(h, child.ID, holder)
+			}
+			h.quiesce(child.ID)
+			inputs := h.userInputs(holder)
+			if len(inputs) != wantInputs {
+				t.Fatalf("expected continuation as input %d, got %q", wantInputs, inputs)
+			}
+			prompt := inputs[wantInputs-1]
+			if !strings.Contains(prompt, "Continue the work that was pending.") ||
+				!strings.Contains(prompt, "<held-mail>\n(parent) "+followup+"\n</held-mail>") ||
+				strings.Count(prompt, "follow-up begins") != 1 {
+				t.Fatalf("missing, truncated or duplicate follow-up in continuation: %q", prompt)
+			}
+			c.doT(t, func(failf func(string, ...any)) {
+				if !c.turn || !c.turnDaemonInternal || c.compactInternalTurn || c.compactResumeInternal || !c.rec.TurnOpen || len(c.rec.Mail) != 0 {
+					failf("continuation turn=%v daemon=%v advisory=%v resumeInternal=%v open=%v mail=%q",
+						c.turn, c.turnDaemonInternal, c.compactInternalTurn, c.compactResumeInternal, c.rec.TurnOpen, c.rec.Mail)
+				}
+			})
+			checkParent("first answer")
+			h.idle(parent.ID)
+
+			h.holders.out(holder, recoveryWorkerReply("follow-up complete")...)
+			h.idle(child.ID) // Join settlement and the synchronous child mail post.
+			checkParent("first answer", "follow-up complete")
+			if h.state(parent.ID).Status != StatusRunning || h.state(child.ID).Holding || h.record(child.ID).TurnOpen ||
+				len(h.userInputs(holder)) != wantInputs || len(mail.waiting(key)) != 0 {
+				t.Fatalf("unexpected state after reply: parent=%+v child=%+v inputs=%d", h.state(parent.ID), h.state(child.ID), len(h.userInputs(holder)))
+			}
+		})
 	}
 }
 
@@ -761,5 +902,56 @@ func TestIdleCompactionNudgePostWakeRechecksPendingWorkAndIdle(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// Exercise the timer-created nudge: ordinary compaction advisories do not
+// set nudgeTurn and cannot expose a stale idle-nudge classification.
+func TestIdleNudgeGenuineSteerPromotion(t *testing.T) {
+	for _, recovery := range []bool{false, true} {
+		for _, genuine := range []bool{false, true} {
+			t.Run(fmt.Sprintf("recovery=%v/genuine=%v", recovery, genuine), func(t *testing.T) {
+				f := newIdleNudgeRig(t)
+				f.end(105_000)
+				f.fire()
+				f.c.doT(t, func(failf func(string, ...any)) {
+					if !f.c.turn || !f.c.compactInternalTurn || !f.c.idleNudge.nudgeTurn || !f.c.idleNudge.latched {
+						failf("timeout did not start an internal idle nudge")
+					}
+				})
+				sendSteerEntry(t, f.h.dir, f.id, wsinbox.Entry{Parts: []string{"mid-turn input"}, SystemNotice: !genuine}, time.Now())
+				f.h.runner.InboxChanged(f.id)
+				// InboxChanged and this loop barrier establish acceptance or deferral.
+				f.c.doT(t, func(failf func(string, ...any)) {
+					c := f.c
+					// Native and ACP session recovery both pass this classification to
+					// sendRestoredSlotContinuation before onIdleCompactionTurnEnd runs.
+					internal := c.compactInternalTurn || c.idleNudge.nudgeTurn
+					if internal == genuine {
+						failf("recovery internal=%v, genuine=%v", internal, genuine)
+						return
+					}
+					if recovery {
+						if err := c.sendRestoredSlotContinuation("resume interrupted work", internal, c.idleNudge.continuationTurn); err != nil {
+							failf("recovery continuation: %v", err)
+							return
+						}
+						if c.compactInternalTurn == genuine {
+							failf("recovery changed reportability: internal=%v", c.compactInternalTurn)
+						}
+					}
+				})
+				if !recovery {
+					f.c.doT(t, func(failf func(string, ...any)) {
+						// Inspect before kick starts the deferred daemon notice.
+						f.c.onIdleCompactionTurnEnd(true, f.c.compactInternalTurn, false, false)
+						n := f.c.idleNudge
+						if n.lastTurnNonReportable == genuine || n.lastTurnInternal == genuine || n.latched == genuine || n.eligibleForIdle != genuine {
+							failf("turn-end classification genuine=%v: %+v", genuine, n)
+						}
+					})
+				}
+			})
+		}
 	}
 }

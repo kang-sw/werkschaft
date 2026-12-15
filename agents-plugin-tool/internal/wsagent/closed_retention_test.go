@@ -15,7 +15,9 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func seedRetentionPayload(rec *Record) {
@@ -25,14 +27,13 @@ func seedRetentionPayload(rec *Record) {
 	rec.Queued = []QueuedInput{{Text: "queued"}}
 	rec.Reports = []string{"report"}
 	rec.Steered = []steeredReport{{Text: "steered"}}
-	rec.PendingReports = []PendingReport{{ID: "pending"}}
 	rec.unknown = map[string]json.RawMessage{"future_retention": json.RawMessage(`{"keep":true}`)}
 }
 
 func assertRetentionPayload(t *testing.T, rec Record) {
 	t.Helper()
-	if rec.ClosedAt == "" || len(rec.Mail)+len(rec.Queued)+len(rec.Reports)+len(rec.Steered)+len(rec.PendingReports) != 0 {
-		t.Fatalf("retirement did not close and drain five queues: %+v", rec)
+	if rec.ClosedAt == "" || len(rec.Mail)+len(rec.Queued)+len(rec.Reports)+len(rec.Steered) != 0 {
+		t.Fatalf("retirement did not close and drain four queues: %+v", rec)
 	}
 	if rec.SessionID != "native-retained" || rec.SessionFile != "/native/session.jsonl" ||
 		rec.AccountSlotID != "slot-a" || rec.PendingAccountSlotID != "slot-b" ||
@@ -81,7 +82,7 @@ func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
 					h.runner.conv(id).update(func(rec *Record) {
 						seedRetentionPayload(rec)
 						// Normal runtime expiry requires an empty Mail queue; leave
-						// Queued, Reports, Steered, and PendingReports intact so
+						// Queued, Reports, and Steered intact so
 						// conv.closeIf must drain them on retirement.
 						rec.Mail = nil
 					})
@@ -97,7 +98,7 @@ func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
 			if !startup {
 				for _, id := range []string{a, b} {
 					rec := h.record(id)
-					if len(rec.Queued) == 0 || len(rec.Reports) == 0 || len(rec.Steered) == 0 || len(rec.PendingReports) == 0 {
+					if len(rec.Queued) == 0 || len(rec.Reports) == 0 || len(rec.Steered) == 0 {
 						t.Fatalf("runtime queues empty before expiry for %s: %+v", id, rec)
 					}
 				}
@@ -108,7 +109,10 @@ func TestClosedRetentionRuntimeAndStartup(t *testing.T) {
 				t.Fatal("quiet subtree did not expire")
 			}
 			for _, id := range []string{a, b} {
-				eventually(t, "retired record", func() bool { return retainedExpired(h, id) })
+				wstestutil.Wait(t, "retired record", func() (bool, string) {
+					expired := retainedExpired(h, id)
+					return expired, fmt.Sprintf("id=%s expired=%v", id, expired)
+				})
 				assertRetentionPayload(t, h.record(id))
 				reg, err := wsdashboard.ReadRegistration(h.dir, id)
 				if err != nil || reg.EndedAt == "" {
@@ -504,15 +508,26 @@ func TestClosedRetentionParkedMailWakeAfterCachePressure(t *testing.T) {
 	t.Parallel()
 	clk := newTestClock()
 	mail := retentionParkedMail{fakeMail: newFakeMail(), parked: newFakeMail()}
-	h, _ := agentHarness(t, func(o *Options) {
+	h, got := agentHarness(t, func(o *Options) {
 		o.Now, o.Mail, o.ParkIdleChildren, o.closedColdCap = clk.Now, mail, true, 3
 	})
 	id, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "park then mail", Tier: "small", Authority: "read-only"})
 	proc.reply("first done")
-	eventually(t, "settled child", func() bool { rec := h.record(id); return rec.LastTurn != nil && !rec.TurnOpen })
+	wstestutil.Wait(t, "settled child", func() (bool, string) {
+		rec := h.record(id)
+		mails := got.lead()
+		return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen && len(mails) == 1,
+			fmt.Sprintf("open=%v lastTurn=%+v mails=%d", rec.TurnOpen, rec.LastTurn, len(mails))
+	})
+	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "first done" {
+		t.Fatalf("first child mail = %+v", rep)
+	}
 	h.asleep(id)
-	eventually(t, "parked mailbox watcher", func() bool {
-		return h.runner.isParked(id) && !h.runner.residentConv(id) && mail.parked.watched(h.keyOf(id))
+	wstestutil.Wait(t, "parked mailbox watcher", func() (bool, string) {
+		parked := h.runner.isParked(id)
+		resident := h.runner.residentConv(id)
+		watched := mail.parked.watched(h.keyOf(id))
+		return parked && !resident && watched, fmt.Sprintf("parked=%v resident=%v watched=%v", parked, resident, watched)
 	})
 	key := h.keyOf(id)
 	clk.advance(25 * time.Hour) // Past the warm window, before the child expiry.
@@ -547,6 +562,15 @@ func TestClosedRetentionParkedMailWakeAfterCachePressure(t *testing.T) {
 		t.Fatalf("mail wake lost parked identity: %+v", rec)
 	}
 	p.reply("mail done")
+	wstestutil.Wait(t, "rehydrated child mail", func() (bool, string) {
+		mails := got.lead()
+		rec := h.record(id)
+		return len(mails) == 2 && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone,
+			fmt.Sprintf("mails=%d open=%v lastTurn=%+v", len(mails), rec.TurnOpen, rec.LastTurn)
+	})
+	if rep := got.lead()[1]; rep.recipient != leadParent.ReplyID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "mail done" {
+		t.Fatalf("second child mail = %+v", rep)
+	}
 }
 
 func writeRetentionSnapshotEvidence(t *testing.T, dir, id, model string, tokens, window int, cmd string) {
@@ -715,7 +739,7 @@ func TestClosedRetentionRuntimeExpiryDrainsAllTransientQueues(t *testing.T) {
 						Backend: BackendClaude, Root: h.root,
 						Parent:    &leadParent,
 						CreatedAt: clk.Now().UTC().Format(time.RFC3339),
-						LastTurn:  &PendingReport{ID: "settled", Mark: 1, Result: TurnResult{ID: id, Status: TurnDone, Message: "done"}},
+						LastTurn:  turnStamp(1, TurnDone),
 					}
 					dir := wsdashboard.SessionDir(h.dir, id)
 					if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -730,9 +754,10 @@ func TestClosedRetentionRuntimeExpiryDrainsAllTransientQueues(t *testing.T) {
 					var p *fakeProc
 					id, p = h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "workdir-write"})
 					p.reply("done")
-					eventually(t, "settled child", func() bool {
+					wstestutil.Wait(t, "settled child", func() (bool, string) {
 						rec := h.record(id)
-						return rec.LastTurn != nil && !rec.TurnOpen
+						return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnDone && !rec.TurnOpen,
+							fmt.Sprintf("open=%v lastTurn=%+v", rec.TurnOpen, rec.LastTurn)
 					})
 					h.asleep(id)
 				}
@@ -754,7 +779,7 @@ func TestClosedRetentionRuntimeExpiryDrainsAllTransientQueues(t *testing.T) {
 				})
 
 				before := c.record()
-				if len(before.Queued) == 0 || len(before.Reports) == 0 || len(before.Steered) == 0 || len(before.PendingReports) == 0 {
+				if len(before.Queued) == 0 || len(before.Reports) == 0 || len(before.Steered) == 0 {
 					t.Fatalf("seeded queues empty before expiry: %+v", before)
 				}
 				if wakeRefused && len(before.Mail) == 0 {
@@ -765,7 +790,10 @@ func TestClosedRetentionRuntimeExpiryDrainsAllTransientQueues(t *testing.T) {
 				if !h.runner.expire(id) {
 					t.Fatalf("runtime expiry (%s) returned false", name)
 				}
-				eventually(t, "retired record", func() bool { return retainedExpired(h, id) })
+				wstestutil.Wait(t, "retired record", func() (bool, string) {
+					expired := retainedExpired(h, id)
+					return expired, fmt.Sprintf("id=%s expired=%v", id, expired)
+				})
 
 				var persisted Record
 				if durable {
