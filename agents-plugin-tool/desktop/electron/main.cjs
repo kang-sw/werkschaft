@@ -26,6 +26,7 @@ const policy = require('./main-policy.cjs');
 const trayMenu = require('./tray-menu.cjs');
 const zoomStore = require('./zoom.cjs');
 const devToolsShortcut = require('./devtools-shortcut.cjs');
+const crash = require('./crash-diagnostics.cjs');
 const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
 
@@ -55,10 +56,9 @@ function optional(name) {
 
 const state = {
   pin: null, // pinned dashboard origin (navigation.rs `dashboard`)
-  main: null, // { window, contents, strip, cards }
+  main: null, // current window host, including its renderer recovery state
   secondaries: new Set(),
   connecting: null,
-  ownConnect: false,
   recoveryDeferred: false,
   pendingNotice: null,
   quitting: false,
@@ -76,6 +76,7 @@ let audioDuck = null;
 let caps = null;
 let showDaemonNotice = null;
 let localPages = null;
+let stopDiagnostics = null;
 // Dashboard developer tools are enabled for every build (set in start()).
 let devTools = false;
 
@@ -83,6 +84,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   log = createShellLog({ directory: paths.logs });
+  stopDiagnostics = crash.installDiagnostics({
+    app, crashReporter: electron.crashReporter, process, paths, log,
+    fatal: () => { state.quitting = true; app.exit(1); },
+  });
   app.on('second-instance', () => restoreMain());
   app.whenReady().then(start).catch((error) => {
     log(`Startup failed: ${error && error.stack ? error.stack : error}`);
@@ -122,7 +127,10 @@ function createMainWindow() {
   const ownTitleStrip = !!(chrome && WebContentsView);
   const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools });
   const window = new BrowserWindow(options);
-  const host = { window, contents: window.webContents, strip: null, cards: null };
+  const host = {
+    window, contents: window.webContents, strip: null, cards: null,
+    crashes: [], crashRecovery: null, reloadPending: false,
+  };
   state.main = host;
   if (bridges) bridges.attachAttention(window);
   if (ownTitleStrip) {
@@ -153,7 +161,7 @@ function createMainWindow() {
     }
   }
 
-  wireContents(host.contents, true);
+  wireContents(window, true);
   bridges?.attachAudioDuck(window);
   window.on('page-title-updated', (event) => event.preventDefault());
   window.on('close', (event) => {
@@ -174,7 +182,11 @@ function createMainWindow() {
     audioDuckRestore('closed');
     if (host.cards) { try { host.cards.closeAll(); } catch {} }
     if (host.strip) { try { host.strip.dispose(); } catch {} }
-    if (state.main === host) state.main = null;
+    if (state.main === host) {
+      invalidateConnection();
+      clearCrashRecovery();
+      state.main = null;
+    }
   });
 
   loadLocal(navigation.CONNECT_VIEW);
@@ -225,7 +237,7 @@ function restoreMain() {
 function openSecondary(url) {
   const window = new BrowserWindow(policy.windowOptions({ main: false, platform: PLATFORM, preload: PRELOAD, icon: ICON, devTools }));
   state.secondaries.add(window);
-  wireContents(window.webContents, false);
+  wireContents(window, false);
   window.on('page-title-updated', (event) => event.preventDefault());
   bridges?.attachAudioDuck(window);
   window.on('closed', () => state.secondaries.delete(window));
@@ -248,7 +260,8 @@ function applyZoom(contents) {
 }
 
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
-function wireContents(contents, isMainWindow) {
+function wireContents(window, isMainWindow) {
+  const contents = window.webContents;
   if (isMainWindow) {
     devToolsShortcut.attach(contents, { platform: PLATFORM });
     contents.on('devtools-opened', () => {
@@ -288,36 +301,77 @@ function wireContents(contents, isMainWindow) {
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
   contents.on('did-finish-load', () => applyZoom(contents));
+  const crashes = isMainWindow ? state.main.crashes : [];
+  const view = isMainWindow ? 'main' : 'secondary';
+  const current = () => alive(window) && alive(contents) &&
+    (isMainWindow ? contents === mainContents() : state.secondaries.has(window));
+  const report = (event, details = {}) => {
+    crash.incident(log, event, { view, processType: 'renderer', id: contents.id, ...details });
+  };
+  for (const event of ['unresponsive', 'responsive']) {
+    window.on(event, () => {
+      if (current()) report(event, { reason: event, exitCode: null });
+    });
+  }
+  window.on('closed', () => { crashes.length = 0; });
+  contents.on('did-fail-load', (_event, errorCode, description, validatedURL, isMainFrame) => {
+    if (!current() || !isMainFrame || errorCode === -3 || !errorCode) return;
+    report('did-fail-load', { errorCode, reason: crash.scrubText(description || '') });
+    if (isMainWindow && policy.loadFailureRecovers({ errorCode, isMainFrame, url: validatedURL, pin: state.pin })) {
+      recover();
+    }
+  });
+  contents.on('render-process-gone', (_event, details) => {
+    if (!current()) return;
+    if (isMainWindow) audioDuckRestore('render-process-gone');
+    report('render-process-gone', crash.loss(details));
+    if (state.quitting || state.finalized) return;
+    if (isMainWindow && state.main.crashRecovery) return;
+    const local = isMainWindow && navigation.destination(urlOf(contents), state.pin) === Destination.Local;
+    const repeated = !local && policy.recordRendererCrash(crashes, Date.now());
+    if (!isMainWindow || local) {
+      if (repeated) return;
+      try { contents.reload(); } catch (error) { log('Renderer reload failed', error); }
+      return;
+    }
+    if (repeated) {
+      invalidateConnection();
+      state.main.crashRecovery = crash.crashPayload(details, paths.crashDumps);
+      if (!updater?.installing) showCrashRecovery();
+      return;
+    }
+    recover({ reload: true });
+  });
   if (!isMainWindow) return;
 
-  contents.on('did-start-navigation', (details, _url, inPlace, mainFrame) => {
+  function clearOnDeparture(url) {
+    if (current() && state.main.crashRecovery && url !== navigation.localView(navigation.CONNECT_VIEW)) {
+      clearCrashRecovery();
+    }
+  }
+  contents.on('did-navigate', (_event, url) => clearOnDeparture(url));
+  contents.on('did-navigate-in-page', (_event, url, mainFrame) => {
+    if (mainFrame) clearOnDeparture(url);
+  });
+  contents.on('did-start-navigation', (details, url, inPlace, mainFrame) => {
     const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : mainFrame;
     const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : inPlace;
-    if (!isMain || same) return;
+    if (!isMain || !current()) return;
+    clearOnDeparture(details?.url || url);
+    if (same) return;
     audioDuckRestore('navigation');
     speechTeardown('navigation');
     if (state.main && state.main.cards) { try { state.main.cards.closeAll(); } catch {} }
   });
   contents.on('did-finish-load', () => {
+    if (!current()) return;
+    clearOnDeparture(urlOf(contents));
     if (!state.pendingNotice) return;
     const url = urlOf(contents);
     if (navigation.destination(url, state.pin) !== Destination.Dashboard) return;
     const notice = state.pendingNotice;
     state.pendingNotice = null;
     presentNotice(contents, notice);
-  });
-  contents.on('did-fail-load', (_event, errorCode, _description, validatedURL, isMainFrame) => {
-    if (policy.loadFailureRecovers({ errorCode, isMainFrame, url: validatedURL, pin: state.pin })) {
-      log(`Dashboard failed to load (${errorCode})`);
-      recover();
-    }
-  });
-  contents.on('render-process-gone', (_event, details) => {
-    audioDuckRestore('render-process-gone');
-    log(`Dashboard renderer gone: ${details && details.reason}`);
-    if (state.quitting) return;
-    if (navigation.destination(urlOf(contents), state.pin) === Destination.Dashboard) recover();
-    else { try { contents.reload(); } catch {} }
   });
 }
 
@@ -356,52 +410,112 @@ function loadLocal(page) {
   contents.loadURL(navigation.localView(page)).catch(() => {});
 }
 
-function connect(intent, { reload = false } = {}) {
-  if (state.connecting) return state.connecting;
-  if (!runtime) return Promise.resolve({ ok: false, error: 'unavailable' });
-  setTitle(policy.MAIN_TITLE_CONNECTING);
-  // An attempt in progress clears the recovery card to its idle state.
-  if (localPages) { try { localPages.showRecovery(null); } catch {} }
-  state.ownConnect = true;
-  const attempt = (async () => {
-    let result;
-    try {
-      result = intent === 'recover' ? await runtime.recover() : await runtime.connect(intent);
-    } catch (error) {
-      showFailure(error);
-      return { ok: false, error: error && error.message ? error.message : String(error) };
-    }
-    attach(result, { reload });
-    return { ok: true };
-  })();
-  state.connecting = attempt;
-  const clear = () => {
-    if (state.connecting !== attempt) return;
-    state.connecting = null;
-    state.ownConnect = false;
-  };
-  attempt.then(clear, clear);
-  return attempt;
+// Keep an invalidated attempt as an updater drain barrier. A fresh Retry
+// must also wait for RuntimeManager to release its single-flight promise.
+function invalidateConnection() {
+  if (state.connecting) state.connecting.cancelled = true;
+  if (state.main) state.main.reloadPending = false;
+  state.recoveryDeferred = false;
+  state.pendingNotice = null;
 }
 
-function recover() {
-  if (state.quitting) return state.connecting;
+function clearCrashRecovery() {
+  const host = state.main;
+  if (!host) return;
+  host.crashes.length = 0;
+  if (!host.crashRecovery) return;
+  host.crashRecovery = null;
+  localPages?.showRecovery(null);
+}
+
+function showCrashRecovery() {
+  setTitle(policy.localTitle(navigation.CONNECT_VIEW));
+  localPages?.showRecovery(state.main.crashRecovery);
+  loadLocal(navigation.CONNECT_VIEW);
+}
+
+function retry(intent = 'connect') {
+  clearCrashRecovery();
+  return connect(intent === 'replace' ? 'replace' : 'connect', { reload: true });
+}
+
+function connectionBlocked() {
+  return state.quitting || state.finalized || !!state.main?.crashRecovery;
+}
+
+function connect(intent, { reload = false } = {}) {
+  if (connectionBlocked() || !runtime) return Promise.resolve({ ok: false, error: 'unavailable' });
+  const host = state.main;
+  if (host && reload) host.reloadPending = true;
   if (updater?.installing) {
     state.recoveryDeferred = true;
-    return state.connecting;
+    return waitForConnection() || Promise.resolve({ ok: false, error: 'installing' });
   }
-  if (state.connecting) return state.connecting;
-  return connect('recover');
+  const previous = state.connecting;
+  if (previous && !previous.cancelled) return previous.promise;
+  const attempt = { cancelled: false };
+  state.connecting = attempt;
+  const current = () => !attempt.cancelled && !connectionBlocked() && host === state.main &&
+    (!host || (mainHandle() && mainContents()));
+  setTitle(policy.MAIN_TITLE_CONNECTING);
+  if (localPages) { try { localPages.showRecovery(null); } catch {} }
+  attempt.promise = (async () => {
+    try {
+      if (previous) await previous.promise;
+      if (!current()) return { ok: false };
+      const result = intent === 'recover' ? await runtime.recover() : await runtime.connect(intent);
+      if (!current()) return { ok: false };
+      if (updater?.installing) {
+        state.recoveryDeferred = true;
+        return { ok: false };
+      }
+      attach(result, { reload: host?.reloadPending });
+      return { ok: true };
+    } catch (error) {
+      if (current()) {
+        if (updater?.installing) state.recoveryDeferred = true;
+        else showFailure(error);
+      }
+      return { ok: false, error: error && error.message ? error.message : String(error) };
+    } finally {
+      if (state.connecting === attempt) state.connecting = null;
+    }
+  })();
+  return attempt.promise;
+}
+
+function recover({ reload = false, reconnect = false } = {}) {
+  if (connectionBlocked()) return waitForConnection();
+  // A renderer loss alone does not spend a daemon recovery slot. After a
+  // drain, however, even a non-null pin can refer to the stopped daemon.
+  if (reload && !reconnect && !state.connecting && !updater?.installing && runtime && mainContents()) {
+    const pin = runtime.pinned();
+    if (pin) {
+      attach({ ...pin, keepDocument: true }, { reload: true });
+      return Promise.resolve({ ok: true });
+    }
+  }
+  return connect('recover', { reload });
 }
 
 function resumeRecovery({ failed, drainAttempted }) {
+  if (!failed) {
+    invalidateConnection();
+    clearCrashRecovery();
+    return;
+  }
+  if (state.quitting || state.finalized) return;
+  if (state.main?.crashRecovery) {
+    if (urlOf(mainContents()) !== navigation.localView(navigation.CONNECT_VIEW)) showCrashRecovery();
+    return;
+  }
   const needed = state.recoveryDeferred || drainAttempted;
   state.recoveryDeferred = false;
-  if (failed && needed) return recover();
+  if (needed) return recover({ reload: state.main?.reloadPending, reconnect: drainAttempted });
 }
 
 function waitForConnection() {
-  return state.connecting;
+  return state.connecting?.promise || null;
 }
 
 function attach(result, { reload = false } = {}) {
@@ -409,16 +523,12 @@ function attach(result, { reload = false } = {}) {
   const notice = policy.connectNotice(result);
   const contents = mainContents();
   if (!contents) return;
+  state.main.reloadPending = false;
   const current = urlOf(contents);
   const onDashboard = navigation.destination(current, state.pin) === Destination.Dashboard;
   const target = result.keepDocument && onDashboard ? current : policy.attachTarget(current, result.url);
-  if (target === current && onDashboard) {
-    if (reload) {
-      state.pendingNotice = notice;
-      setTitle(notice ? notice.title : policy.TITLE);
-      contents.reloadIgnoringCache();
-      return;
-    }
+  const sameDocument = target === current && onDashboard;
+  if (sameDocument && !reload) {
     state.pendingNotice = null;
     if (notice) presentNotice(contents, notice);
     else setTitle(policy.TITLE);
@@ -426,6 +536,14 @@ function attach(result, { reload = false } = {}) {
   }
   state.pendingNotice = notice;
   setTitle(notice ? notice.title : policy.TITLE);
+  if (sameDocument) {
+    try {
+      contents.reloadIgnoringCache();
+      return;
+    } catch (error) {
+      log('Renderer reload failed, loading the dashboard', error);
+    }
+  }
   contents.loadURL(target).catch((error) => {
     // A superseded load (ERR_ABORTED) is not a failure; did-fail-load
     // decides about the rest.
@@ -478,13 +596,14 @@ function menuAction(id, focused) {
       const card = !secondary && state.main?.cards?.focusedContents();
       const contents = secondary ? window.webContents : card || mainContents();
       if (!contents || contents.isDestroyed()) break;
-      if (!secondary && !card && navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard) {
-        connect('connect', { reload: true });
+      if (!secondary && !card && (state.main?.crashRecovery ||
+          navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard)) {
+        retry();
       } else if (id === MENU.FORCE_RELOAD) contents.reloadIgnoringCache();
       else contents.reload();
       break;
     }
-    case MENU.RETRY: connect('connect', { reload: true }); break;
+    case MENU.RETRY: retry(); break;
     case MENU.REPLACE_DAEMON: connect('replace'); break;
     case MENU.COPY_LOGIN: copyLoginLink(); break;
     case MENU.DEVTOOLS:
@@ -668,7 +787,9 @@ async function start() {
     showDaemonNotice = typeof local.showDaemonNotice === 'function' ? local.showDaemonNotice : null;
     localPages = local.installLocalPages({
       ipcMain, getMainWindow: mainHandle, runtime, updater, clipboard, shell, paths, log,
-      onRetry: (intent) => connect(intent === 'replace' ? 'replace' : 'connect'),
+      isCrashRecovery: (contents) => !!contents && !!mainHandle() && contents === mainContents() &&
+        !!state.main.crashRecovery && !state.quitting && !state.finalized,
+      onRetry: retry,
     });
   }
   registerLocalPreload(ses);
@@ -706,13 +827,18 @@ async function start() {
 
   if (runtime) {
     runtime.on('lost', (reason) => {
+      if (!mainContents() || connectionBlocked()) return;
       log(`Connection lost: ${reason}`);
       recover();
     });
     // A pin this window did not ask for (runtime apply, rollback): follow it
     // when the origin moved; the page reconnects on its own otherwise.
     runtime.on('connected', (pin) => {
-      if (state.ownConnect || !pin) return;
+      if (state.connecting || connectionBlocked() || !mainContents() || !pin) return;
+      if (updater?.installing) {
+        state.recoveryDeferred = true;
+        return;
+      }
       const origin = pin.origin || navigation.originOf(pin.url);
       const moved = origin !== state.pin;
       state.pin = origin;
@@ -725,7 +851,7 @@ async function start() {
   createMainWindow();
   if (localPages) { try { localPages.watch(); } catch {} }
   connect('connect').then(() => {
-    if (runtime) {
+    if (runtime && !state.quitting && !state.finalized) {
       runtime.startWatch();
       runtime.startAutoFetch();
     }
@@ -738,6 +864,9 @@ async function start() {
 function finalize() {
   if (state.finalized) return;
   state.finalized = true;
+  invalidateConnection();
+  clearCrashRecovery();
+  stopDiagnostics?.();
   audioDuckRestore('shutdown');
   try { if (audioDuck) audioDuck.shutdown(); } catch {}
   try { if (powerMonitor) powerMonitor.removeListener('suspend', onSuspend); } catch {}
