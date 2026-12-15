@@ -71,7 +71,11 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 				started <- startResult{err: errors.New("ephemeral pool: account slot resolver is unavailable")}
 				return
 			}
-			configDir, err := p.resolveAccountSlot(slot.key.harness, slot.key.accountSlotID)
+			requested := slot.key.accountSlotID
+			if slot.key.implicitDefault {
+				requested = ""
+			}
+			configDir, err := p.resolveAccountSlot(slot.key.harness, requested)
 			if err != nil {
 				started <- startResult{err: err}
 				return
@@ -156,8 +160,23 @@ func (p *EphemeralPool) SupportsHarness(harness string) bool {
 }
 
 func (p *EphemeralPool) resolveSlotKey(spec AcquireSpec) ephemeralSlotKey {
-	if strings.TrimSpace(spec.AccountSlotID) == "" && p.activeAccountSlotID != nil && wscred.SupportedSlotHarness(strings.TrimSpace(spec.Harness)) {
-		spec.AccountSlotID = p.activeAccountSlotID(strings.TrimSpace(spec.Harness))
+	harness := strings.TrimSpace(spec.Harness)
+	omitted := strings.TrimSpace(spec.AccountSlotID) == ""
+	if !wscred.SupportedSlotHarness(harness) {
+		return slotKeyFor(spec)
+	}
+	if omitted && p.activeAccountSlotID != nil {
+		spec.AccountSlotID = p.activeAccountSlotID(harness)
+	}
+	// Only strict defaults need separate warm processes. Named slots always
+	// require the same admission, regardless of how they were selected.
+	if (omitted || spec.implicitDefault) && wscred.NormalizeAccountSlotID(spec.AccountSlotID) == wscred.DefaultAccountSlotID {
+		backend, _ := p.backendFor(harness)
+		a, ok := backend.(strictSlotAdmitter)
+		spec.implicitDefault = ok && a.strictSlotAdmission()
+		if spec.implicitDefault && p.resolveAccountSlot != nil {
+			spec.AccountSlotID = wscred.DefaultAccountSlotID
+		}
 	}
 	return slotKeyFor(spec)
 }

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -112,5 +113,110 @@ func TestClaudeSlotAuthPreflightSupportsMacOSKeychainAndIsolatesSlots(t *testing
 	fk.readErr = errors.New("keychain locked")
 	if err := claudeSlotAuthPreflight(workDir); err == nil || err.Error() != "claude_slot_auth_unreadable" {
 		t.Fatalf("locked Keychain preflight = %v, want claude_slot_auth_unreadable", err)
+	}
+}
+
+const expiredClaudeToken = "expired-fixture-must-stay-private"
+
+func writeExpiredClaudeAuth(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"claudeAiOauth":{"accessToken":"` + expiredClaudeToken + `","expiresAt":1}}`
+	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireClaudeSlotError(t *testing.T, err error, want string) {
+	t.Helper()
+	if err != nil && strings.Contains(err.Error(), expiredClaudeToken) {
+		t.Fatal("slot admission disclosed credential contents")
+	}
+	if err == nil || err.Error() != want {
+		t.Fatalf("slot admission error = %v, want only %q", err, want)
+	}
+}
+
+func TestClaudeSlotDefaultPreflight(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		keychain   bool
+		file, want string
+	}{
+		{"missing", false, "", "claude_slot_unauthenticated"},
+		{"expired", false, "expired", "claude_slot_unauthenticated"},
+		{"valid", false, "valid", ""},
+		{"keychain_without_file", true, "", ""},
+		{"keychain_with_expired_file", true, "expired", "claude_slot_unauthenticated"},
+		{"keychain_with_corrupt_file", true, "corrupt", "claude_slot_auth_corrupt"},
+		{"keychain_with_unreadable_file", true, "unreadable", "claude_slot_auth_unreadable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, ".claude")
+			path := filepath.Join(dir, ".credentials.json")
+			var kc wscred.ClaudeKeychain
+			if tc.keychain {
+				// A hashed item may satisfy a named slot, never a broken default file.
+				kc = &fakeAgentClaudeKeychain{items: map[string][]byte{
+					wscred.ClaudeKeychainServiceName(dir): []byte(`{"claudeAiOauth":{"accessToken":"hashed-only"}}`),
+				}}
+			}
+			t.Cleanup(wscred.SetClaudeKeychainForTest(kc))
+			switch tc.file {
+			case "expired":
+				writeExpiredClaudeAuth(t, dir)
+			case "valid":
+				writeTestClaudeAuth(t, dir, "valid-default")
+			case "corrupt":
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("{"+expiredClaudeToken), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "unreadable":
+				// A directory reliably fails ReadFile across platforms and privileges.
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, backend := range []Backend{BuiltinBackendRegistrations()[BackendClaude].Backend, &claudeSlotTestBackend{}} {
+				regs := BuiltinBackendRegistrations()
+				reg := regs[BackendClaude]
+				reg.Backend = backend
+				regs[BackendClaude] = reg
+				r := &Runner{opts: Options{ExplicitHome: home, Backends: regs}}
+				rec := Record{Backend: BackendClaude}
+				err := r.slotTargetAuthPreflight(rec, wscred.DefaultAccountSlotID)
+				if tc.want != "" {
+					requireClaudeSlotError(t, err, tc.want)
+				} else if err != nil {
+					t.Fatalf("%T default preflight: %v", backend, err)
+				}
+				denied := errors.New("override denied")
+				r.opts.SlotAuthPreflight = func(harness, configDir string) error {
+					if harness != BackendClaude || configDir != dir {
+						t.Fatalf("override got %q, %q", harness, configDir)
+					}
+					return denied
+				}
+				if err := r.slotTargetAuthPreflight(rec, "default"); !errors.Is(err, denied) {
+					t.Fatalf("%T bypassed override: %v", backend, err)
+				}
+			}
+		})
+	}
+	err := ClaudeBackend{}.slotTargetAuthPreflight(Record{}, "default", " ")
+	requireClaudeSlotError(t, err, "claude_slot_home_unresolved")
+}
+
+func TestClaudeSlot2aOAuthRejections(t *testing.T) {
+	for _, message := range []string{"authentication_failed", "Failed to authenticate", "OAuth session expired", "invalid_grant"} {
+		if !isClaude2aTurnRejection(errors.New(message)) {
+			t.Errorf("missed post-resume rejection %q", message)
+		}
 	}
 }

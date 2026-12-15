@@ -176,7 +176,22 @@ func (c *conv) startProcessOnce() error {
 	return c.startWorker(rec, rp.Definition, false)
 }
 
+func (c *conv) startOnSlot(rec Record, def Profile, admitted slotAdmission) error {
+	if rec.Lead {
+		return c.startLeadOnSlot(rec, def, false, admitted)
+	}
+	return c.startWorkerOnSlot(rec, def, false, admitted)
+}
+
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
+	return c.startWorkerOnSlot(rec, def, attach, slotAdmission{})
+}
+
+func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
+	if err != nil {
+		return err
+	}
 	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 	installed := false
 	defer func() {
@@ -298,7 +313,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		Provider:         rec.Provider,
 		Effort:           rec.Effort,
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir: slotDir,
 		SessionID:        rec.SessionID,
 		SessionFile:      rec.SessionFile,
 		Cwd:              rec.Cwd,

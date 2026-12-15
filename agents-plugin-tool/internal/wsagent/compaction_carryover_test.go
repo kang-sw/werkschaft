@@ -480,6 +480,7 @@ func TestCompactionZeroDeltaManualSlashCompactBypassesStage1WithoutPool(t *testi
 
 func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch(t *testing.T) {
 	h := newLeadHarness(t)
+	h.opts.AccountSlots, _ = compactionSlotRegistry(t, BackendClaude)
 	builtin := BuiltinBackendRegistrations()[BackendClaude]
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = builtin.Catalog
@@ -546,26 +547,30 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 		t.Errorf("zero-delta persona refresh replayed dialog:\n%s", cpRefresh)
 	}
 
-	// 2. Account-slot failover rotation with 0 delta (rotate=true, lead=nil, forceRotate=true).
-	c.do(func() {
-		c.compactPending = &compactRequest{resume: true, forceRotate: true, rotate: true, triggerPath: "quota_slot_failover_2b"}
-		c.publishCompaction(false)
-		c.kick()
-	})
-	hFailover := waitHolderSwap(t, h, id, h3)
-	cpFailover := waitFirstInput(t, h, hFailover)
-	h.holders.out(hFailover, initLine("sid-3b", "auto"), resultLine(), stateLine(HarnessIdle))
+	// 2. Manual compaction with a queued slot and no new dialog.
+	if _, err := h.runner.QueueConversationAccountSlot(id, "slot-next"); err != nil {
+		t.Fatal(err)
+	}
+	if res := h.runner.Compact(rec.WSKey, "", nil); res.Status != "queued" {
+		t.Fatalf("compact on queued slot = %+v", res)
+	}
+	hSlot := waitHolderSwap(t, h, id, h3)
+	if slot := h.record(id).AccountSlotID; slot != "slot-next" {
+		t.Fatalf("compaction used slot %q", slot)
+	}
+	cpSlot := waitFirstInput(t, h, hSlot)
+	h.holders.out(hSlot, initLine("sid-3b", "auto"), resultLine(), stateLine(HarnessIdle))
 	h.idle(id)
 	if err := store.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Sticky preference across refresh and switch.", "Unrecorded architecture decision."} {
-		if !strings.Contains(cpFailover, want) {
-			t.Errorf("account-slot failover lost %q:\n%s", want, cpFailover)
+		if !strings.Contains(cpSlot, want) {
+			t.Errorf("account-slot switch lost %q:\n%s", want, cpSlot)
 		}
 	}
-	if strings.Contains(cpFailover, "<dialog>") {
-		t.Errorf("zero-delta account-slot failover replayed dialog:\n%s", cpFailover)
+	if strings.Contains(cpSlot, "<dialog>") {
+		t.Errorf("zero-delta account-slot switch replayed dialog:\n%s", cpSlot)
 	}
 
 	// 3. Harness switch with 0 delta (using switchTestEnv with real audit store).
@@ -588,14 +593,13 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 		t.Fatalf("switch pre-compact = %+v", res)
 	}
 	waitWSCompact(t, "pre-switch compaction rotated", func() bool {
-		return len(env.claude.starts) >= 2 && len(env.claude.latest().auditEvents) >= 1
+		starts, _, _ := env.claude.snapshot()
+		_, events := env.claude.latest().audits()
+		return len(starts) >= 2 && len(events) >= 1
 	})
 	// Forward mock wsCompactProc's committed audit checkpoint into switchStore
 	// (real streamProcess commits directly to the configured wsauditstore.Store).
-	pLatest := env.claude.latest()
-	pLatest.mu.Lock()
-	committed := append([]wsaudit.Envelope(nil), pLatest.auditEvents...)
-	pLatest.mu.Unlock()
+	_, committed := env.claude.latest().audits()
 	for i, ev := range committed {
 		if ev.Seq == 0 {
 			ev.Seq = uint64(i + 1)
@@ -611,7 +615,7 @@ func TestCompactionZeroDeltaPreservesSummaryAcrossPersonaRefreshAndHarnessSwitch
 		t.Fatalf("SwitchHarness: %v", err)
 	}
 	waitWSCompact(t, "codex replacement started", func() bool {
-		return len(env.codex.starts) >= 1
+		return env.codex.latest() != nil
 	})
 	if _, err := env.runner.Send(st.ID, "post-switch check"); err != nil {
 		t.Fatal(err)

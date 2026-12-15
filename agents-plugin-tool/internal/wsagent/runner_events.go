@@ -736,42 +736,6 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		}
 
 	}
-	// For a worker with a staged 429 slot failover, attempt failover before
-	// settling TurnFailed so a successful continuation on a healthy alternate
-	// slot avoids sending a premature exhaustion report to the parent.
-	if !c.rec.Lead && !c.replaying && c.quotaFailoverSlot != "" && !c.turn {
-		c.unsteer(false)
-		wasTurnOpen := c.rec.TurnOpen
-		if c.executeQuotaSlotFailover(false) {
-			if pending := c.summaryPending; pending != nil {
-				afterRotation(pending, func(err error) error {
-					if err != nil || !c.turn {
-						if wasTurnOpen && !c.rec.TurnOpen {
-							c.update(func(rec *Record) { rec.TurnOpen = true })
-						}
-						c.finishEndedTurn(turnErr, ran, compactCommand, wasCompacting)
-					} else {
-						c.wrapHold = false
-						c.flushRecord()
-					}
-					return err
-				})
-				return
-			}
-			if c.turn {
-				c.wrapHold = false
-				c.flushRecord()
-				return
-			}
-		}
-		// Path 2b rotateExternalSession calls sendStandalonePrompt(false, ...)
-		// which clears TurnOpen for held internal workers; if continuation send
-		// then failed, restore TurnOpen so settleTurn still reports TurnFailed
-		// to the parent instead of silently swallowing the interrupted work.
-		if wasTurnOpen && !c.rec.TurnOpen {
-			c.update(func(rec *Record) { rec.TurnOpen = true })
-		}
-	}
 	c.finishEndedTurn(turnErr, ran, compactCommand, wasCompacting)
 }
 
@@ -840,9 +804,6 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	c.applySettings()
 	settingsStopped := hadProc && c.proc == nil
 	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
-	if c.quotaFailoverSlot != "" && !c.turn {
-		c.executeQuotaSlotFailover(true)
-	}
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()
 	c.authRefreshAfterSettingsStop(settingsStopped)
