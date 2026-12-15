@@ -252,8 +252,8 @@
 }
 .au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="wb"]:is(:hover, :focus-visible, .au-cur, .au-sel),
 .au-calls > li > .au-call-details > summary.au-row.au-fail[data-sumi="spawn"]:is(:hover, :focus-visible, .au-cur, .au-sel),
-.au-call-details[open] > summary.au-row.au-fail[data-sumi="wb"],
-.au-call-details[open] > summary.au-row.au-fail[data-sumi="spawn"] {
+.au-calls > li > .au-call-details[open] > summary.au-row.au-fail[data-sumi="wb"],
+.au-calls > li > .au-call-details[open] > summary.au-row.au-fail[data-sumi="spawn"] {
   background: var(--wb-muted);
   --sumi-tool: var(--wb-fail);
 }
