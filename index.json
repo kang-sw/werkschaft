@@ -504,7 +504,14 @@
       "registered_at": "2026-12-14T21:49:20Z"
     },
     "261216-bug-sweep25-chart-patch-splice-and-worktree-probe-filter": {
-      "registered_at": "2026-12-15T21:19:03Z"
+      "registered_at": "2026-12-15T21:19:03Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T21:27:31Z"
+      }
     },
     "261216-bug-v0559-ci-run6-python-probe-anchor-helper-and-asset-id-tests": {
       "registered_at": "2026-12-15T21:09:41Z",
