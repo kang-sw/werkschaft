@@ -30,9 +30,7 @@ func TestCompanionCharacterHideBrowser(t *testing.T) {
 
 func runCompanionWindowModesBrowser(t *testing.T) {
 	t.Helper()
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	if _, err := generatedAssetFrom(nil, companionStageModule); err != nil {
 		t.Fatalf("build the TypeScript frontend before running this browser test: %v", err)
 	}

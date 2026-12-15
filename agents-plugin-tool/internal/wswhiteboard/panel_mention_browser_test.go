@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestPanelMentionTemplateAndBrowser(t *testing.T) {
@@ -32,9 +33,7 @@ func TestPanelMentionTemplateAndBrowser(t *testing.T) {
 	if !strings.Contains(board, `aria-label="note"`) {
 		t.Fatal("localized panel mention aria-label missing")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for panel mention browser test")
-	}
+	wstestutil.RequirePlaywright(t)
 	assets, err := PageAssets()
 	if err != nil {
 		t.Fatal(err)

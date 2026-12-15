@@ -199,8 +199,13 @@ async function newSession(browser, theme, W, H, extra) {
   page.on('requestfailed', r => { if (new URL(r.url()).origin === base) s.errors.push('requestfailed: ' + r.url() + ' ' + (r.failure() || {}).errorText); });
   page.on('response', r => { if (r.status() >= 400 && !(r.status() === 404 && tracker(r.url()))) s.errors.push(`response ${r.status()}: ${r.url()}`); });
   page.on('request', r => {
-    if (new URL(r.url()).pathname.endsWith('/tickets/graph')) s.graphReqs++;
-    if (s.after) s.after.push(r.method() + ' ' + r.url());
+    const url = new URL(r.url());
+    if (url.pathname.endsWith('/tickets/graph')) s.graphReqs++;
+    // dashboard-locks.js polls shell pill telemetry independently of the graph.
+    const shellPill = r.method() === 'GET' && url.origin === base &&
+      url.pathname === '/api/locks/metrics' && url.search === '?scope=pill' &&
+      r.frame() === page.mainFrame();
+    if (s.after && !shellPill) s.after.push(r.method() + ' ' + r.url());
   });
   return s;
 }

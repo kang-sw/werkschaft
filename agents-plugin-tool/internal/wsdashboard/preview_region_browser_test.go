@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestPreviewRegionBrowser drives the preview card region capture overlay in
@@ -21,9 +22,10 @@ import (
 // 360px header. Set WS_PREVIEW_REGION_SHOT_DIR to keep visual captures
 // (never committed).
 func TestPreviewRegionBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium preview region capture acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {

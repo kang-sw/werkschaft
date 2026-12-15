@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestWheelZoomBrowser verifies in headless Chromium that a discrete Ctrl+mouse-wheel notch
@@ -17,15 +19,13 @@ import (
 // notch to 200%, that a smooth trackpad pinch (|deltaY| < 48, deltaMode=0) stays continuous,
 // that interleaved pinch and notch never snap back to a stale fractional accumulator, and that
 // the real sandboxed-iframe bridge (fs_capability.go previewZoomBridgeScript) forwards a notch
-// to the parent as one step. Needs WS_PLAYWRIGHT_MODULE; skips under -short.
+// to the parent as one step. Requires Playwright; skips under -short.
 func TestWheelZoomBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		if realHome, err := os.UserHomeDir(); err == nil && realHome != "" {
 			for _, candidate := range []string{

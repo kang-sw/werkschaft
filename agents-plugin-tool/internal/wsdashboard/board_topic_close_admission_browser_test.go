@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"golang.org/x/net/websocket"
 )
@@ -27,9 +28,7 @@ func TestBoardTopicCloseAdmissionBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for isolated Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	artifacts := os.Getenv("WS_BOARD_CLOSE_ARTIFACTS")
 	if artifacts == "" {
 		artifacts = t.TempDir()

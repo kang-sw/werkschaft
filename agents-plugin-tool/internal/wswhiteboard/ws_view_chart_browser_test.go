@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Chart specs shared by the cases below; each exercises a different Vega-Lite
@@ -31,9 +33,10 @@ const (
 // with throwing Function/eval stubs, and a Remote Chat srcdoc built by the
 // generated remote-chat bundle's own buildViewSrcdoc under VIEW_FRAME_CSP.
 func TestWSViewChartBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	assets, err := loadAssets()
 	if err != nil {
 		t.Fatal(err)

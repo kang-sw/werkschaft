@@ -4,8 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
-let chromium;
-try { ({chromium} = require(process.env.WS_PLAYWRIGHT_MODULE)); } catch { process.exit(77); }
+const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, pack] = process.argv.slice(2);
 const shots = process.env.WS_RIG_STUDIO_QA_SHOTS;
 const key = 'wave2_probe', layoutKey = 'ws.rig-studio.layout.v1';
@@ -164,13 +163,7 @@ async function references(browser) {
   } finally { await ref.close(); }
 }
 (async () => {
-  let browser;
-  try {
-    browser = await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
-  } catch(error) {
-    if (/Executable doesn't exist/.test(String(error))) process.exit(77);
-    throw error;
-  }
+  const browser = await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
   const errors = [], page = await browser.newPage({viewport:{width:1440,height:900},locale:'en-US'});
   page.setDefaultTimeout(process.env.CI ? 60000 : 20000);
   page.on('pageerror',e => errors.push(e.message));

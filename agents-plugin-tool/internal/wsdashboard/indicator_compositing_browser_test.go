@@ -3,8 +3,9 @@
 package wsdashboard
 
 import (
-	"os"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestIndicatorCompositingBrowser traces every infinite stepped indicator in
@@ -14,9 +15,7 @@ func TestIndicatorCompositingBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium indicator compositing acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	runNodeTestSuite(t, "testdata/indicator-compositing.browser.cjs")
 }

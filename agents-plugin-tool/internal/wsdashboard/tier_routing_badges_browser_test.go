@@ -9,20 +9,20 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestTierRoutingBadgesBrowser drives the Global bundle badge editor in
 // headless Chromium against the production settings backend: stage, save,
 // reload, rename, Project-scope display, the lead tier picker, and delete.
 // WS_TIER_ROUTING_SHOTS=<abs dir> saves the captures. Needs
-// WS_PLAYWRIGHT_MODULE.
+// Playwright.
 func TestTierRoutingBadgesBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the tier routing badge Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_TIER_ROUTING_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_TIER_ROUTING_SHOTS must be absolute")

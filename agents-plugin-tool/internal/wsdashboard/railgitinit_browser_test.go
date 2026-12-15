@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Uses only a disposable fixture daemon and cached headless Chromium. The
@@ -19,9 +21,7 @@ func TestGitInitBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for cached Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	f, light := gitInitFixture(t)
 	dark := mkDir(t, filepath.Join(filepath.Dir(light), "dark", "notes"))
 	if _, err := f.d.workspaces.add(dark, false); err != nil {
