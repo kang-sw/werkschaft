@@ -1122,7 +1122,7 @@ func startSlotProcess(t *testing.T, c *conv) error {
 	if !c.do(func() { err = c.startProcess() }) {
 		t.Fatal("conversation ended before launch")
 	}
-	return err
+	return awaitRotation(err)
 }
 
 func TestClaudeSlotColdLaunch(t *testing.T) {

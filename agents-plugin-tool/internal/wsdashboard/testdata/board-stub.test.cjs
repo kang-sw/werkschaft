@@ -1459,11 +1459,13 @@ test('wanted (non-manual) stub bypasses residency pause when ceiling is exhauste
   // Mark t5 as wanted (non-manual) and t6 as wanted with immediate: true.
   const t5 = w.nodes[5], t6 = w.nodes[6], other = w.nodes[7];
   c.virtualIsNearNode = sec => sec === w.nodes[0] || sec === t5 || sec === t6;
-  c.boardStubWant(t5);
+  assert.equal(c.virtualHydrate(t5), false);
   assert.equal(c.stubSt().want.has('t5'), true);
   assert.equal(c.stubSt().manual.has('t5'), false);
   await flush();
-  c.boardStubWant(t6, { immediate: true });
+  assert.equal(c.virtualHydrate(t6, { immediate: true }), false);
+  assert.equal(c.stubSt().wantImmediate.has('t6'), true);
+  assert.equal(c.stubSt().manual.has('t6'), false);
   await flush();
   while (w.calls.frames.length) w.runFrame();
 
@@ -1481,8 +1483,36 @@ test('wanted (non-manual) stub bypasses residency pause when ceiling is exhauste
   assert.deepEqual(t6Call && t6Call.opts, { deferPost: true, immediate: true });
   assert.ok(pacedMounted.includes('t5'), 'non-immediate wanted stub uses paced mount');
   assert.ok(immediateMounted.includes('t6'), 'immediate wanted stub uses immediate mount');
+  assert.equal(pacedMounted.includes('t6'), false, 'navigation never takes the paced path');
   assert.equal(other.getAttribute('data-wb-residency-paused'), '1', 'non-manual non-wanted stub stays paused');
   assert.equal(stub(other) && collapsed(other), true);
+});
+
+test('direct hydration before settle clears immediate intent for a later paced request', async () => {
+  const w = world(['t6'], 0, { raf: true });
+  const c = w.ctx, topic = w.nodes[0], mounts = [];
+  c.mountFrames = sec => mounts.push('immediate:' + c.topicKey(sec));
+  c.mountFramesPaced = sec => mounts.push('paced:' + c.topicKey(sec));
+
+  assert.equal(c.virtualHydrate(topic, { immediate: true }), false);
+  const st = c.stubSt();
+  await st.load;
+  assert.equal(st.wantImmediate.has('t6'), true);
+  assert.equal(st.mount[0], topic, 'body installed, settle frame still queued');
+  assert.equal(c.virtualHydrate(topic, { immediate: true }), true);
+  assert.equal(st.want.has('t6'), false);
+  assert.equal(st.wantImmediate.has('t6'), false, 'direct hydrate consumed the request');
+  assert.deepEqual(mounts, ['immediate:t6']);
+
+  // A new revision misses the cache before the pending mount can clear stale intent.
+  assert.equal(c.virtualCollapse(topic), true);
+  topic.setAttribute('data-th', 'v2');
+  w.server.t6 = 'v2';
+  assert.equal(c.virtualHydrate(topic), false);
+  await st.load;
+  w.runFrame();
+  assert.equal(topic.querySelector('.tdoc').getAttribute('data-rev'), 'v2');
+  assert.deepEqual(mounts, ['immediate:t6', 'paced:t6']);
 });
 
 test('boardStubWait batch preserves wanted bypass when ceiling is exhausted', async () => {

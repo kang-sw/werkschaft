@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 6dde12e035460e3b
 sage-review-design-reviewed: 6dde12e035460e3b
+completed: 2026-12-15
 ---
 
 # Fix Whiteboard Virtualization Residency, Open-Ask Lease Sync, and Panel Freeze Regressions (Sweep 17)
@@ -130,3 +131,13 @@ Run from `agents-plugin-tool/` (using configured `ws/exec.locked` profiles for G
 4. `go test -count=1 -run 'TestGalleryFreezeContainmentCSS|TestBoardTopicSkipKeepsHeadsAndSheets|TestBoardAsksNeverSkippedOrContained|TestDashboardAssetSourceAssembly' ./internal/wsdashboard`
 5. Targeted opt-in browser check (`-tags browser`, with `WS_PLAYWRIGHT_MODULE` + `node`, per `(3807)=a`; `TestPanelFreezeBrowser` is newly added by S17-07, while `TestPanelFreezeContracts`, `TestBoardVirtualizeContracts`, `TestBoardStubContracts`, and `TestFrontendViewportFirstSwitchContracts` are `//go:build browser` Node VM contract wrappers):
    `go test -tags browser -count=1 -run '^(TestPanelFreezeContracts|TestPanelFreezeBrowser|TestBoardVirtualizeContracts|TestBoardStubContracts|TestFrontendViewportFirstSwitchContracts|TestBoardPanelFrameReuseBrowser)$' ./internal/wsdashboard`
+
+### Result (fd13fd49ea) - 2026-12-15
+
+- Board virtualization now tracks resident content across replacement, moves, pruning and reset. Tests cover 500 topics, nested content, docked topics, stubs and ask leases, and bound recounts to the near set plus two. Uncached navigation forwards immediate intent once and later revisions stay paced. Isolated fixtures now provide the production helpers' dependencies.
+- Panel freeze reconciles moves against the final DOM tree, transfers deferred work with live targets and drops detached work. Indexed containers bound visibility and protection updates. Unchanged writes and gallery rail rebuilds no longer schedule freeze passes. Tests exercise independent entries and gallery roots, 101 conversation tabs, 104 hosts, last-ask removal, terminal insertion and repeated detach/reattach.
+- Chromium demonstrated that deactivating a page could reset scrollTop from 938 to 0 before the scheduled read, shifting the reference item from 223 to 1161 px. Temporary protection now keeps departing scrollers rendered through capture. The browser regression confirmed a real skip and restored both 938 and 223 px after thaw. Discovery and attachment stay in the write phase.
+- Verification passed with no skips. The frontend build produced 80 bundles with one existing remote-chat.mjs size advisory. Frontend verify passed typechecking, 4,147 tests and both contract guards. Focused Node runs passed 132 and 45 tests. Dashboard checks passed 7 untagged and 8 browser-tagged tests, including all ticket selectors. Package asset generation checks, wait and platform guards, frontend contract parser and scheduler tests, gofmt and git diff --check passed. No baseline changes. All four watched assets remain below 40,960 bytes.
+- The assembled gallery fixture also failed on the base commit. Supplying its missing scheduler and scrolling element preserved the existing assertions. Browser checks used an isolated daemon. No live daemon swap or unfiltered backend suite was needed.
+- Independent correctness and performance reviews found no Critical or Important issues. One Minor remains. Rolling history or terminal subtree mutations can trigger a full recount of a hydrated topic. The write queue coalesces dirty keys and processes at most 16 per pass without layout reads.
+- No ws tooling surprises were reported.

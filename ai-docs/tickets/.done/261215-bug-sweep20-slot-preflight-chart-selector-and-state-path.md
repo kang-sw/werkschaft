@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c611f28f70939308
 sage-review-completeness-reviewed: c611f28f70939308
+completed: 2026-12-15
 ---
 
 # Sweep 20: Pending Slot Preflight, Chart Selector Row Cap, Lazy State Path Formatting, and Keychain Lock/Test Isolation
@@ -108,6 +109,22 @@ This single pure-T0 ticket closes all five Sweep 20 findings so Sweep 20 can cle
 5. **`S20-I5` — Isolate `lost-auth` regression test from host macOS Keychain:**
    - Update `TestWebResearchDirectPlaybookPinsCheckedSlot/lost-auth` in `agents-plugin-tool/internal/wsagent/web_research_routing_test.go:544-588` to install `t.Cleanup(wscred.SetClaudeKeychainForTest(nil))` (matching `web_research_runner_test.go:189-190`, keeping the fixture serial because the override is process-wide).
    - Require the sanitized `claude_slot_unauthenticated` error (`claude_slots.go:15-19,63-70`) and zero process launches for `lost-auth`, keeping `lost-registry` assertions distinct.
+
+### Result (c3922ce447) - 2026-12-15
+
+- The pending restart checks its pinned Claude identity, home and credentials again before consuming the choice. Tests remove credentials, replace the home and queue a newer choice during a pooled summary. Each refusal preserves the saved binding and pending choice with zero replacement launches. Manual Switch Now keeps its original admission.
+- Creation releases parent admission for credential I/O, checks the parent generation and authority again, and retries at most three total attempts when the selection or registry revision changes. Only the harness active revision is stamped. Serial fake Keychain tests cover parent closure, permission downgrade and registry writes. Web research distinguishes missing auth from missing registry and starts no process on either refusal.
+- Chart validation resolves source formats before counting selected JSON rows. Shared references, lookups, root overrides and unused datasets share the existing generated-row budget. An extra comparison against the installed compiler caught an inherited empty root shifting a generated override to `source_1`. The fixed guard passed all 55 direct Vega-Lite and Vega comparisons.
+- The state encoder formats a depth-bounded stack only on undefined. The 110,006 and 220,006 byte fixtures allocated 8,508,456 and 17,187,928 bytes respectively under Go 1.23.0. The larger fixture allocated 19,146,472 bytes under race against a 29,209,344 byte ceiling. Exact escaping and depth 64/65 cases passed.
+- T0 remains unchanged. Only in-memory checks and diagnostics changed. No protocol, persisted representation, snapshot counter or Go lint changes.
+
+Verification on Go 1.23.0 and Node 25.9.0
+
+- Native, Windows and Linux `go vet ./...` passed. Both static guards passed with zero warnings. The test wait ratchet parsed 4,001 test files.
+- `go test -race -count=1 ./internal/wsagent/... ./internal/wsdo/...` passed with 6,520 passing test and subtest entries, zero changed-test skips, six unrelated skips (two CLI opt-ins, two process helpers and two Python version gates) and two expected warning lines from capped audit fixtures.
+- Frontend build, `npm run --prefix frontend verify`, package generation and `--check` passed. All eight new chart tests ran. The frontend suite passed 4,186 tests with three unrelated opt-in Chromium skips. One existing size warning applied to `remote-chat.mjs`.
+- `git diff --check` and size checks passed. `compaction.go` is 81,219 bytes and `account_slots.go` is 44,770. All other changed source files are below 40,960 bytes.
+- Independent `code-review-lite` (2454ddda-01) and `code-review-performance:medium` (25fcbbf9-01) were clean on `1d01c87e7e..c3922ce447`. Home Main retains the targeted review-handler and full declared suite before merge.
 
 ## Verification
 

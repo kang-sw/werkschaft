@@ -542,6 +542,7 @@ func TestWebResearchRoutingBundleSlots(t *testing.T) {
 }
 
 func TestWebResearchDirectPlaybookPinsCheckedSlot(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
 	for _, scenario := range []string{"named", "default", "lost-auth", "lost-registry"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, caller := webResearchRoutingHarness(t)
@@ -583,8 +584,15 @@ func TestWebResearchDirectPlaybookPinsCheckedSlot(t *testing.T) {
 				Playbook: WebResearchPlaybookStem, Prompt: "research", Authority: "read-only",
 			}, render)
 			if strings.HasPrefix(scenario, "lost-") {
-				if err == nil || h.backend.startCount() != starts {
-					t.Fatalf("lost named credentials redirected: result=%+v err=%v", res, err)
+				want := "claude_slot_unauthenticated"
+				if scenario == "lost-registry" {
+					want = "slot_unauthenticated"
+				}
+				if err == nil || err.Error() != want {
+					t.Errorf("playbook refusal = %v, want %q", err, want)
+				}
+				if n := h.backend.startCount() - starts; n != 0 || res.Address != "" {
+					t.Errorf("refused playbook returned %q and started %d processes", res.Address, n)
 				}
 				return
 			}

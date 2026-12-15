@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 const [base, shotDir] = process.argv.slice(2);
 
@@ -12,7 +13,7 @@ const [base, shotDir] = process.argv.slice(2);
   const browser = await chromium.launch({ headless: true });
   try {
     const ctx = await browser.newContext({ viewport: { width: 380, height: 640 }, colorScheme: 'dark', reducedMotion: 'no-preference' });
-    ctx.setDefaultTimeout(10000);
+    applyDefaultTimeouts(ctx);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -33,36 +34,42 @@ const [base, shotDir] = process.argv.slice(2);
     const frame = await (await page.waitForSelector('#cf')).contentFrame();
     await frame.waitForSelector('#r-convlive .clive .activity');
     await frame.waitForSelector('.d-conv-motion-overlay:not([hidden])');
-    await frame.waitForFunction(() => {
-      const c = document.querySelector('.d-conv-motion-overlay canvas');
-      if (!c || !c.width || !c.height) return false;
-      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-      for (let i = 3; i < d.length; i += 4) if (d[i] > 12) return true;
-      return false;
-    });
-    const m = await frame.evaluate(() => {
+    const painted = await frame.waitForFunction(() => {
+      const state = window.WsConvMotion?.getInstance()?.getState();
+      if (!state?.rafActive) return false;
+      if (state.engine !== 'worker') throw new Error('Expected motion worker, got ' + state.engine);
+      if (state.canvasHidden || state.runnerMode !== 'thinking') return false;
       const r = el => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
       const ov = document.querySelector('.d-conv-motion-overlay');
       const cv = ov.querySelector('canvas');
       const act = document.querySelector('.clive .activity');
       const spin = act.querySelector('.spin');
-      const ctx2 = cv.getContext('2d');
-      const data = ctx2.getImageData(0, 0, cv.width, cv.height).data;
-      const sx = cv.width / cv.getBoundingClientRect().width;
       const ar = spin.getBoundingClientRect();
       const cr = cv.getBoundingClientRect();
+      if (!cv.width || !cv.height || !cr.width || !cr.height) return false;
+      // The worker owns the source context. Read its presented bitmap on a separate surface.
+      const scratch = document.createElement('canvas');
+      scratch.width = cv.width;
+      scratch.height = cv.height;
+      const ctx2 = scratch.getContext('2d');
+      ctx2.drawImage(cv, 0, 0);
+      const data = ctx2.getImageData(0, 0, cv.width, cv.height).data;
+      const sx = cv.width / cr.width, sy = cv.height / cr.height;
       // ink near the spin anchor (+-40 css px)
-      const cx = (ar.x + ar.width / 2 - cr.x) * sx, cy = (ar.y + ar.height / 2 - cr.y) * sx;
+      const cx = (ar.x + ar.width / 2 - cr.x) * sx, cy = (ar.y + ar.height / 2 - cr.y) * sy;
       let total = 0, near = 0;
       for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
         if (data[(y * cv.width + x) * 4 + 3] > 12) {
           total++;
-          if (Math.abs(x - cx) < 40 * sx && Math.abs(y - cy) < 40 * sx) near++;
+          if (Math.abs(x - cx) < 40 * sx && Math.abs(y - cy) < 40 * sy) near++;
         }
       }
-      return { overlay: r(ov), canvas: r(cv), activity: r(act), spin: r(spin), motionActive: act.dataset.motionActive, total, near, text: act.textContent.trim() };
+      if (total <= 20 || near <= 10) return false;
+      return { engine: state.engine, overlay: r(ov), canvas: r(cv), activity: r(act), spin: r(spin), motionActive: act.dataset.motionActive, total, near, text: act.textContent.trim() };
     });
+    const m = await painted.jsonValue();
     console.log(JSON.stringify(m));
+    assert.equal(m.motionActive, '1', 'thinking spinner uses the motion overlay');
     assert.ok(m.overlay.w > 100 && m.overlay.h > 100, 'overlay has real size');
     assert.ok(m.canvas.w > 100 && m.canvas.h > 100, 'canvas has real size');
     assert.ok(m.spin.w > 0 && m.spin.y >= m.overlay.y && m.spin.y + m.spin.h <= m.overlay.y + m.overlay.h, 'spin anchor inside overlay');

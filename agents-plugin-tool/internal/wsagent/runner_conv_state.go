@@ -261,6 +261,9 @@ func (c *conv) update(fn func(rec *Record)) error {
 // writeRecord persists rec via the test hook (when set) and runner store.
 // Caller holds wmu.
 func (c *conv) writeRecord(rec Record) error {
+	if rec.cloneStaged {
+		return nil
+	}
 	if rec.Lead && rec.PendingCompaction != nil && rec.PendingCompaction.Stage == compactStageQueued &&
 		rec.PendingCompaction.RotatedAfterSends != nil && rec.Sends > *rec.PendingCompaction.RotatedAfterSends &&
 		c.r != nil && !c.r.durableProcess(rec.Backend) {
@@ -324,6 +327,9 @@ func (c *conv) setStatus(fn func()) {
 // is.
 func (c *conv) writeRegistration() bool {
 	rec := c.record()
+	if rec.cloneStaged {
+		return false
+	}
 	var previousRow *wsdashboard.Registration
 	if rec.Lead {
 		unlock, previous, ok := c.lockRowRead()

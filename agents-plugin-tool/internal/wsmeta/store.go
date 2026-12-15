@@ -819,6 +819,15 @@ var schema = []string{
 		retired_at INTEGER NOT NULL,
 		reason TEXT NOT NULL DEFAULT 'move'
 	)`,
+	// Incomplete transfers belong to the Move, never to the purgeable
+	// source. Like session_redirects, keep this out of keyedTables.
+	`CREATE TABLE IF NOT EXISTS session_migration_retry (
+		op_id TEXT PRIMARY KEY,
+		src_reply_id TEXT NOT NULL UNIQUE,
+		dst_reply_id TEXT NOT NULL,
+		claimed_mail_json BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
 	// 261212 Phase 2 indexed retention expiry candidates and delete marks; additive schema-1 (T0).
 	`CREATE INDEX IF NOT EXISTS session_archive_catalog_expiry_key ON session_archive_catalog(expiry_basis_at, reply_id, location) WHERE expiry_class != ''`,
 	`CREATE TABLE IF NOT EXISTS session_archive_expiry (

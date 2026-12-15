@@ -2,6 +2,7 @@ package wsmailbox
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -542,7 +543,7 @@ func TestFinalizeAdmissionsClaimedChildAfterFailedAppendAndRotation(t *testing.T
 			t.Fatalf("restored queues = %+v, %v", reply.Queues, err)
 		}
 		for _, key := range append(slices.Clone(wantChildren), remote) {
-			if !admissionWitness(reply.Queues[remoteAdmissionPrefix+key], key) {
+			if !remoteAdmissionWitness(reply.Queues[remoteAdmissionPrefix+key], key) {
 				t.Fatalf("missing restored witness for %s", key)
 			}
 			if fresh, err := store.AdmitOnce(key, "parent", Envelope{Content: key}, nil); err != nil || fresh {
@@ -594,4 +595,49 @@ func TestChildAdmissionsOnlyExactPrivateWitnesses(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(r.Queues, want.Queues) {
 		t.Fatalf("finalized more than the exact witness: %v, %v", r.Queues, err)
 	}
+}
+
+func TestAdmitOnceMoveReservationAndRecoveredPrefix(t *testing.T) {
+	f := newMemFixture(t)
+	f.open()
+	store := f.paths.Store()
+	const op = "src:dst"
+	if err := store.ReserveMoveMail(op, "src", "dst", MaxQueueLen-2); err != nil {
+		t.Fatal(err)
+	}
+	hold := &testQueueHold{held: true}
+	for _, want := range []bool{true, false} {
+		if fresh, err := store.AdmitOnce("first", "dst", Envelope{Content: "one"}, hold); err != nil || fresh != want {
+			t.Fatalf("first admission = %v, %v, want fresh=%v", fresh, err, want)
+		}
+	}
+	if fresh, err := store.AdmitOnce("second", "dst", Envelope{Content: "two"}, nil); err != nil || !fresh {
+		t.Fatalf("last reserved slot = %v, %v", fresh, err)
+	}
+	if fresh, err := store.AdmitOnce("third", "dst", Envelope{Content: "three"}, hold); !errors.Is(err, ErrMoveMailCapacity) || fresh || hold.queued != 1 {
+		t.Fatalf("overflow = %v, %v, hold=%+v", fresh, err, hold)
+	}
+	if found, err := store.HasAdmission("third"); err != nil || found {
+		t.Fatalf("rejected admission left witness = %v, %v", found, err)
+	}
+	checkMigrationClaim(t, store, "", "dst", false, "")
+	if err := store.ReleaseMoveMail(op, "dst"); err != nil {
+		t.Fatal(err)
+	}
+	checkMigrationClaim(t, store, "", "dst", false, "one,two")
+	if hold.removed != 1 {
+		t.Fatalf("removed holds = %d", hold.removed)
+	}
+
+	// A protected prefix can outlive its in-memory Move reservation.
+	if err := store.WithReplyLock(func(r *ReplyStore) error {
+		r.Queues["dst"] = []Envelope{{Content: "old"}, {Content: "suffix"}}
+		return protectPrefix(r.Queues, "dst", 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := store.AdmitOnce("third", "dst", Envelope{Content: "three"}, nil); err != nil || !fresh {
+		t.Fatalf("retry = %v, %v", fresh, err)
+	}
+	checkMigrationClaim(t, store, "", "dst", false, "old,suffix,three")
 }

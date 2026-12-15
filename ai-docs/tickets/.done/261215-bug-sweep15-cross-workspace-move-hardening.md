@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 96ffcbfd32ffbb61
 sage-review-completeness-reviewed: 96ffcbfd32ffbb61
+completed: 2026-12-15
 ---
 
 # Sweep 15: Cross-Workspace Session Move/Clone Durability, Locking, and Test Hardening
@@ -184,3 +185,20 @@ Remediate all 18 Sweep 15 findings across four cohesive verification seams, pres
   - `npm run --prefix agents-plugin-tool/frontend verify`
   - `python3 agents-plugin-tool/scripts/generate-package-assets.py` and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
 - Independent pre-closure review (`code-review-lite` + `code-review-performance:medium`) on the repair branch before recording `### Result` and closing to `.done/`.
+
+### Result (26fb5c1339) - 2026-12-15
+
+The repair range `79829b8a2e..26fb5c1339` addresses all 18 blocking findings.
+
+- **Mail delivery and recovery (C01–C03, C08, P01–P02, T02).** Each Move uses the fresh source/destination pair as its operation ID. The redirect and retry commit together. A private mailbox receipt stores the insertion position across sweeps so recovery can distinguish replay from a second identical message. Cleanup clears durable source claims or verifies purge, then clears the retry, then the receipt. Failed reversal keeps both identities unavailable until healthy startup can finish recovery. Named-owner and redirect reads precede the mailbox transaction, which checks owner and generation before enqueue. A routing change restarts from the original address, up to eight attempts with a 30-second limit per tentative wait. Two passes over 2,048 nonresident IDs made zero cold projection reads.
+- **Lifecycle (C04–C07, C09, T01, T03–T04).** Provisional destinations reject lifecycle changes and input. An uncertain lease blocks Move while allowing safe Clone. Move rechecks background and native work through retirement. Clone validates the source across capture without suspending it. Startup discards incomplete copies before admission. Tests exercise first-restore agenda ordering, crash boundaries, joined concurrency fixtures and JSON-encoded purge paths.
+- **Rail (C10, F01, T05).** Missing explicit targets stay unresolved until a valid selection. Separate buttons prevent a cancelled Move gesture from activating Clone. Only Move binds the 1,500 ms hold controller. Handler tests exercise the actual rail menu and pointer dispatch, with a same-group reorder as a positive control for layout saves.
+
+**Compatibility and limits.** The additive formats remain T0 with schema 1. `wsmeta/store.go:43,824` and `wsmeta/session_migration_retry.go:23–86` add the independent retry table. The v0.55.8 schema and session deletion lists leave it intact (`wsmeta/store.go:43,812`, `wsmeta/live.go:611`). The optional `CloneIncomplete` marker (`wsagent/record.go:356`, `runner_create.go:621`) survives older Record writers through their unknown-field handling (`v0.55.8 wsagent/record.go:351,388`). The receipt uses a non-addressable queue (`wsmailbox/session_migration.go:15–94`) retained by the v0.55.8 ring (`wsmailbox/ring.go:251–265,332–334`). Registration JSON is unchanged. A reproduced 202-to-200 truncation on unchanged legacy import led to `45f7380f1b` (`wsmailbox/legacy.go:407–412`). Ordinary send limits remain. An actual v0.55.8 legacy import can still trim over-limit queues (`legacy.go:461–464`). Receiptless historical transfers cannot establish whether identical claims already arrived.
+
+**Verification.** All commands in the phase verification list passed. Go test counts are top-level passes.
+
+- Clean `gofmt -l` and `git diff --check`, native and Windows `go vet ./...`, 75 static and frontend contract checks, including all three named guards.
+- Race runs passed for mailbox and metadata (271), focused agent (64), full agent (2,754), targeted MCP (370) and dashboard (213). Full agent and targeted MCP first hit Go's default package timeout during unrelated active subtests and passed with `-timeout 90m` and `-timeout 40m` respectively. Full agent skipped six CLI, helper or Python-dependent cases and emitted seven expected compaction diagnostics. MCP emitted one no-matching-tests warning in `toolgen`. The initial timed-out attempts emitted the same seven and one warnings respectively. Other successful checks had zero warnings.
+- Frontend build, typecheck, verify (4,174 passed, three unrelated opt-in browser skips), 53 focused migration tests and package asset generation plus `--check` passed. Isolated Chromium with the generated bundle and fixture responses verified stale-target refusal, short-click suppression, Space hold and release, immediate Clone Enter and no horizontal overflow. No live dashboard swap.
+- Independent `code-review-lite` and `code-review-performance:medium` found no outstanding issues. The performance reviewer corrected source citations without changing the verdict. The review-track sweep and stamp belong to the lead. The deferred minor and baseline findings and rail file split remain outside this ticket.

@@ -9,6 +9,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 3cbf0c872fbf138e
+completed: 2026-12-15
 ---
 
 # Sweep 20 R2: Chart Guard Edge Cases (Whole-Format Signals, Repeat Roots, Unsupported Names/Datasets, Literal Path Quotes) and Off-Lock Pooled Restart Recheck
@@ -144,3 +145,19 @@ Run from `agents-plugin-tool/` (using `ws/exec.locked` without `lane` or `exclus
 6. `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`
 7. File-size check (`wc -c`) confirming `compaction.go < 81,920 B`, `account_slots.go < 81,920 B`, and all touched `< 40,960 B` files stay under `40,960 B`, plus `git diff --check` clean.
 8. Independent `code-review-lite` and `code-review-performance` before recording `### Result` and closing this ticket to `.done/` on `impl/develop/mule-skirt-plank` (leaving the prior `.done/` R1 ticket untouched). Post-repair targeted `review-handler` with the full declared suite is reserved for Home Main.
+
+### Result (092db58f8f) - 2026-12-15
+
+- Browser admission validates formats and names before source merging and validates the root datasets container. The selector preserves literal quotes after dots and escapes. Repeat expansion charges distinct generated roots and shares hoisted data, using a 10,000-node allowance across expanded views and transforms. Unused parent inputs retain their conservative charge. Compiler-backed tests cover source numbering, small overrides and both overflow directions (1d32fa50d0, 15782953c6, a3b9ede133).
+- Strict pending starts with a native session now probe credentials off the conversation loop. The synchronous path carries that result into input admission. The pooled path refreshes it after the summary ladder. Reentry checks the pending rotation, cancellation, session, target, pinned home and full registry revision. A registry write during a probe invalidates the result, even for a label change. The active-slot cursor remains separate. An initially expired choice retains existing current-slot behavior. A refused 2b rotation never launches a fallback (83afcfb52e, 092db58f8f).
+- Serial fake Keychain tests hold the initial or final read and prove that input admission remains free and both closes finish before release. They check the saved and live binding, queue and launch count after cancellation, a newer queue or registry drift. Success controls launch once on the pinned home. The direct test helper awaits completion outside the actor (5d07581430).
+- T0 internal changes only. Manual Switch Now, Go snapshot parity and the closed R1 ticket are unchanged.
+
+#### Verification
+
+- Go 1.23.0 on macOS arm64. `node frontend/build.mjs --install` built 80 bundles, with one existing size warning for remote-chat.mjs (1.1 MB). `npm run --prefix frontend verify` passed both TypeScript builds, 4,192 tests and the Go frontend contracts, with three unrelated skips (alert DOM, telemetry SSE and Remote Chat palette) and zero warnings. All six R2 chart tests passed. Package asset generation and `--check` passed.
+- Native, Windows and Linux `go vet ./...` passed. `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed with 4,001 test files scanned and no new exceptions. These checks emitted zero warnings.
+- The first full race run flagged a direct `in.rec` argument in the actor callback and an intermittent capability notice assertion. The callback now takes the same captured source used for the probe. Both tests passed twice under `-race` in isolation, with no change to the notice test.
+- The next run passed both checks but hit the existing 80 ms startup deadline at `ephemeral_log_test.go:573`. That case passed three times under `-race` in isolation. With `GOFLAGS=-parallel=4` to reduce contention, `go test -json -race -count=1 ./internal/wsagent/...` passed 5,948 test and subtest entries. All five requested files passed with zero skips. Six unrelated skips covered two CLI opt-ins, two subprocess helpers and two Python version gates. Two expected capped audit warnings appeared on each full run. No host credentials were required for the isolated restart probes.
+- `git diff --check` passed. `wc -c` measured compaction.go at 81,399 B, account_slots.go at 45,034 B and account_slot_restart_failover_test.go at 51,314 B. All other changed code and test files are at or below 35,424 B.
+- Independent lite (c46221d8-01) and performance (a2abd9ed-01) reviews both returned clean over 23a9cd16c4..092db58f8f. No open findings. No visual or interaction changes required browser testing. Home Main retains the post-repair review sweep and merge decision.

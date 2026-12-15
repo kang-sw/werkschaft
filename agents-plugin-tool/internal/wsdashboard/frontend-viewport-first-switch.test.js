@@ -189,11 +189,11 @@ test('frameNear: the free-canvas window is not near; only the band and anchor +-
 
 // --- 3. virtualIsNearNode / unbounded hydration -------------------------------
 function virtualCtx(over = {}) {
-  const list = Array.from({ length: 20 }, (_, i) => ({ i }));
+  const list = Array.from({ length: 20 }, (_, i) => ({ i, hasAttribute: () => false }));
   // A flow board by default; tests flip `free` to hand the window to the controller.
   const mounted = new Set();
   const ctx = {
-    list, mounted, free: false,
+    list, mounted, free: false, boardLedger: null,
     BoardViewport: {
       free: () => ctx.free,
       isNear: (n, slots) => (typeof slots === 'number' ? Math.abs(n.i - 10) <= slots : mounted.has(n)),
@@ -204,11 +204,11 @@ function virtualCtx(over = {}) {
     anchorCache: null,
     anchorCurrent: () => list[10],
     virtualIsItemExempt: () => false,
-    virtualDescribeNode: () => ({}),
+    virtualDescribeFlags: () => ({}),
     ...over,
   };
   vm.createContext(ctx);
-  vm.runInContext(extractFunc(virtualSrc, 'virtualIsNearNode'), ctx);
+  vm.runInContext(extractFunc(virtualSrc, 'virtualExcluded') + extractFunc(virtualSrc, 'virtualIsNearNode'), ctx);
   return ctx;
 }
 
@@ -240,22 +240,22 @@ test('virtualIsNearNode keeps the bounded window and exemptions; a free board as
 });
 
 function reconcileCtx(hidden) {
-  const list = Array.from({ length: 12 }, (_, i) => ({ i }));
+  const list = Array.from({ length: 12 }, (_, i) => ({ i, hasAttribute: () => false }));
   const hydrated = [];
   const ctx = {
-    list, hydrated,
+    list, hydrated, boardLedger: null,
     anchorSized: { bounded: false }, virtualInitialized: true, virtualLastBounded: false, virtualLastNearSlots: 2, virtualNearSlots: 2,
     BoardViewport: { free: () => false, bounded: () => false },
     virtualExemptSet: new Set(), virtualExemptDirty: new Set(),
     virtualStore: new Map(list.map(s => [s.i, {}])),
     anchorCards: () => list, anchorCache: null, anchorCurrent: () => list[6],
-    virtualFindTopic: k => list[k], virtualIsItemExempt: () => false, virtualDescribeNode: () => ({}),
+    virtualFindTopic: k => list[k], virtualIsItemExempt: () => false, virtualDescribeFlags: () => ({}),
     virtualHydrate: sec => { hydrated.push(sec.i); return true; }, virtualPrune: () => 0,
     virtualInvalidateCounts() {},
     boardRevealHidden: () => hidden,
   };
   vm.createContext(ctx);
-  vm.runInContext(extractFunc(virtualSrc, 'virtualIsNearNode') + extractFunc(virtualSrc, 'virtualReconcile'), ctx);
+  vm.runInContext(extractFunc(virtualSrc, 'virtualExcluded') + extractFunc(virtualSrc, 'virtualIsNearNode') + extractFunc(virtualSrc, 'virtualReconcile'), ctx);
   return ctx;
 }
 

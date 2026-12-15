@@ -41,16 +41,28 @@ func (s Store) AdmitOnce(key, target string, envelope Envelope, hold QueueHold) 
 	if !IsValidReplyID(target) {
 		return false, fmt.Errorf("wsmailbox: remote admission target must be a local reply ID")
 	}
-	err = s.updateReplyQueues("remote-admission", func(tx *Tx, next map[string][]Envelope) {
+	err = s.updateReplyQueues("remote-admission", func(tx *Tx, next map[string][]Envelope) error {
 		live := tx.in.st.Reply.Queues
 		if len(live[marker]) != 0 {
-			return
+			return nil
 		}
 		// Force enqueue's append onto private storage even with spare capacity.
 		next[target] = slices.Clip(live[target])
-		tx.enqueue(queueSlot{name: target}, &next, envelope, hold)
+		// A Move can protect a prefix even after its live guard is gone.
+		// Stage it with the suffix so admission and the witness commit together.
+		prefix := migrationPrefix + target
+		if len(live[prefix]) != 0 {
+			next[prefix] = slices.Clip(live[prefix])
+		}
+		if err := tx.enqueue(queueSlot{name: target}, &next, envelope, hold); err != nil {
+			return err
+		}
+		if len(live[prefix]) != 0 && len(next[prefix]) == 0 {
+			next[prefix] = nil // restorePrefix removed it from the staged map.
+		}
 		next[marker] = []Envelope{{Content: key}}
 		fresh = true
+		return nil
 	})
 	return fresh && err == nil, err
 }
@@ -64,13 +76,13 @@ func (s Store) HasAdmission(key string) (bool, error) {
 	}
 	var found bool
 	err = s.read(func(in *instance) error {
-		found = admissionWitness(in.st.Reply.Queues[marker], key)
+		found = remoteAdmissionWitness(in.st.Reply.Queues[marker], key)
 		return nil
 	})
 	return found, err
 }
 
-func admissionWitness(queue []Envelope, key string) bool {
+func remoteAdmissionWitness(queue []Envelope, key string) bool {
 	return len(queue) == 1 && queue[0] == (Envelope{Content: key})
 }
 
@@ -81,7 +93,7 @@ func (s Store) ChildAdmissions() ([]string, error) {
 	err := s.read(func(in *instance) error {
 		for marker, queue := range in.st.Reply.Queues {
 			key, ok := strings.CutPrefix(marker, remoteAdmissionPrefix)
-			if ok && childAdmissionKey.MatchString(key) && admissionWitness(queue, key) {
+			if ok && childAdmissionKey.MatchString(key) && remoteAdmissionWitness(queue, key) {
 				keys = append(keys, key)
 			}
 		}
@@ -111,11 +123,12 @@ func (s Store) FinalizeAdmissions(keys []string) error {
 		}
 		markers[i] = marker
 	}
-	return s.updateReplyQueues("remote-finalize", func(tx *Tx, next map[string][]Envelope) {
+	return s.updateReplyQueues("remote-finalize", func(tx *Tx, next map[string][]Envelope) error {
 		for i, marker := range markers {
-			if admissionWitness(tx.in.st.Reply.Queues[marker], keys[i]) {
+			if remoteAdmissionWitness(tx.in.st.Reply.Queues[marker], keys[i]) {
 				next[marker] = nil
 			}
 		}
+		return nil
 	})
 }

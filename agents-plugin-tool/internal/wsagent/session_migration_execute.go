@@ -38,18 +38,19 @@ const migrationSweepTimeout = 30 * time.Second
 //     the source conversation actor, re-check every readiness Move guard
 //     except worktree leases (turn, compaction, holding, transition,
 //     approvals, untransferable mail, open children, exec jobs) and require
-//     the step-3 generation unchanged; record the durable redirect tombstone
-//     (6a), transfer claimed + queued mail and clear rec.Mail + mark
-//     retirement flags (6b), close the source via the normal hosted close
+//     the step-3 generation unchanged. Reserve mail capacity and commit
+//     the claims, retry and redirect together (6a), stage mail and mark
+//     retirement (6b), close the source via the normal hosted close
 //     path re-checking the same guards under wmu+mu (6c), wait for its loop to
 //     stop, run a post-close mail sweep on a detached context (6d), and rename
 //     the destination label if creation had to dedupe it.
 //  7. Roll back on any failure before commit: before (6a) discard the partial
-//     destination; after (6a) forget the redirect, return transferred mail,
-//     restore source flags/mail inside the same actor turn, and discard the
-//     destination. Either way release the source hold, which kicks any input
-//     it deferred.
-//  8. Release the destination hold and return the created destination summary.
+//     destination; after (6a) return transferred mail,
+//     restore the source, forget the redirect and retry, and discard the
+//     destination. Release the source hold only after a successful rollback.
+//     Failed reversal keeps both identities fenced for startup recovery.
+//  8. Release the destination only after durable settlement. A committed
+//     Move with an outstanding sweep returns its held destination.
 func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.SessionMigrationRequest) (wsdashboard.SessionMigrationResult, error) {
 	if r == nil || r.opts.SessionMigration == nil {
 		return wsdashboard.SessionMigrationResult{}, errSessionMigrationDisabled
@@ -85,8 +86,11 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
 		}
 	}
-	committed := false
+	committed, recoveryPending := false, false
 	defer func() {
+		if recoveryPending && !committed {
+			return
+		}
 		// Release the hold before the reservation so a following migration's
 		// hold is never cleared by this one.
 		if heldSrc != nil && !committed {
@@ -97,7 +101,10 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 	// Step 2: Readiness check for the requested mode (excluding our own in-flight
 	// reservation) and same-root validation.
-	readiness, err := r.migrationReadinessExcludingSelf(ctx, sourceID)
+	// Capture the generation before the lease scan. Clone leaves the source
+	// free to run and rejects any interference with the snapshot.
+	var baseline migrationTurnSnap
+	readiness, err := r.evaluateMigrationReadiness(ctx, sourceID, true, &baseline)
 	if err != nil {
 		return wsdashboard.SessionMigrationResult{}, err
 	}
@@ -133,12 +140,17 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if r.sameMigrationRoot(srcRec.Root, targetRoot) {
 		return wsdashboard.SessionMigrationResult{}, badRequest("target_root %q must differ from source root", targetRoot)
 	}
-	checkpoint, turnSnap, err := srcConv.migrationCheckpointSnapshot()
+	checkpoint, turnSnap, err := srcConv.migrationCheckpointSnapshot(&baseline)
 	if err != nil {
 		if errors.Is(err, errClosed) {
 			return wsdashboard.SessionMigrationResult{}, r.closedMigrationRefusal(sourceID)
 		}
 		return wsdashboard.SessionMigrationResult{}, err
+	}
+	if !isMove {
+		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
+			return wsdashboard.SessionMigrationResult{}, err
+		}
 	}
 	srcLabel := readiness.Label
 	if srcLabel == "" {
@@ -147,7 +159,13 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 	// Step 4: Create the idle destination lead, atomically holding its mail/turns
 	// and reserving it in r.migrating until this migration finishes.
+	var stage *CloneStage
+	if !isMove {
+		stage = new(CloneStage)
+		ctx = context.WithValue(ctx, cloneStageKey{}, stage)
+	}
 	dstSt, err := r.createMigratedLead(srcRec, targetRoot, migrationSeed{
+		stage:      stage,
 		checkpoint: checkpoint,
 		notice: MigrationNotice{
 			Mode:          string(req.Mode),
@@ -162,10 +180,19 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		return wsdashboard.SessionMigrationResult{}, err
 	}
 	dstID := dstSt.ID
-	defer r.endSessionMigration(dstID)
+	var routeSource string
+	defer func() {
+		r.finishMigrationRouting(routeSource, dstID, committed)
+		if !recoveryPending {
+			r.endSessionMigration(dstID)
+		}
+	}()
 
 	dstConv := r.resident(dstID)
-	if dstConv == nil {
+	if dstConv == nil || stage != nil && stage.owner != dstConv {
+		if stage != nil {
+			return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, errClosed, r.abortClone(stage))
+		}
 		// Runner started shutting down while publishing the destination.
 		rbErr := r.discardMigratedLead(dstID)
 		return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, errClosed, rbErr)
@@ -175,6 +202,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	dstRef := MigrationSessionRef{ReplyID: dstID, WSKey: dstRec.WSKey, Root: dstRec.Root}
 
 	rollbackDestination := func(cause error, extra ...error) error {
+		if stage != nil {
+			return r.joinRollbackErrors(sourceID, dstID, cause, r.abortClone(stage))
+		}
 		rbErrs := append([]error(nil), extra...)
 		if err := r.discardMigratedLead(dstID); err != nil {
 			rbErrs = append(rbErrs, fmt.Errorf("discard destination lead: %w", err))
@@ -198,6 +228,13 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	}
 
 	if req.Mode == wsdashboard.MigrationClone {
+		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
+			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		}
+		if err := r.commitCloneDestination(ctx, stage, turnSnap); err != nil {
+			return wsdashboard.SessionMigrationResult{}, rollbackDestination(err)
+		}
+		committed = true
 		dstConv.releaseMigrationHold()
 		return wsdashboard.SessionMigrationResult{
 			ReplyID:       dstID,
@@ -228,6 +265,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		actorRBErrs  []error
 	)
 
+	opID := migrationOperationID(sourceID, dstID)
 	ran := srcConv.do(func() {
 		refusal := r.revalidateMoveInActor(srcConv, turnSnap)
 		if refusal != nil {
@@ -235,61 +273,85 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			return
 		}
 
-		var (
-			redirectRecorded bool
-			mailTransferred  bool
-			flagsUpdated     bool
-			claimed          []string
-		)
-		rollbackOnActor := func() {
-			if redirectRecorded {
-				if err := r.forgetSessionRedirect(sourceID); err != nil {
-					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback redirect: %w", err))
-				}
-			}
-			mailRestoredToQueue := false
-			if mailTransferred {
-				if err := r.opts.SessionMigration.TransferMail(context.Background(), dstID, sourceID, nil); err != nil {
-					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback mail transfer: %w", err))
-				} else {
-					mailRestoredToQueue = true
-				}
-			}
-			if flagsUpdated {
-				if err := srcConv.update(func(rec *Record) {
-					rec.RetiredNonRecoverable = false
-					rec.RedirectTo = ""
-					if len(claimed) > 0 && !mailRestoredToQueue {
-						rec.Mail = slices.Clone(claimed)
-					}
-				}); err != nil {
-					actorRBErrs = append(actorRBErrs, fmt.Errorf("rollback source record: %w", err))
-				}
-			}
+		if err := r.checkMigrationDestination(dstConv, dstRef); err != nil {
+			stepErr = err
+			return
 		}
 
-		// 6(a): Durably record the redirect tombstone before transferring mail so
-		// new sends redirect to dst from this instant.
-		if err := r.recordSessionRedirect(sourceID, dstID, r.opts.Now()); err != nil {
+		// 6(a): The preview is advisory. Reserve under the mailbox lock
+		// before publishing any obligation that must roll forward on crash.
+		claimed := slices.Clone(srcConv.record().Mail)
+		routeSource = sourceID
+		r.fenceMigrationSource(sourceID)
+		if err := r.opts.SessionMigration.ReserveMoveMail(ctx, opID, sourceID, dstID, len(claimed)); err != nil {
+			stepErr = moveMailRefusal(err)
+			return
+		}
+		deferRecovery := func(err error) {
+			// Neither identity may run or be discarded until startup
+			// checks the durable outcome of the attempted reversal.
+			recoveryPending = true
+			r.deferMigrationRecovery(sourceID, dstID)
+			actorRBErrs = append(actorRBErrs, fmt.Errorf("move rollback requires restart for recovery: %w", err))
+		}
+		defer func() {
+			if !sourceClosed && !recoveryPending {
+				if err := r.opts.SessionMigration.ReleaseMoveMail(opID, dstID); err != nil {
+					deferRecovery(fmt.Errorf("release aborted mailbox reservation: %w", err))
+				}
+			}
+		}()
+		retry, err := srcConv.beginMoveWithClaims(dstID, claimed)
+		if err != nil {
 			stepErr = fmt.Errorf("record session redirect: %w", err)
 			return
 		}
-		redirectRecorded = true
 
-		// 6(b): Transfer claimed + queued mail to dst, then clear rec.Mail and
-		// stamp retirement flags in the same c.update so close cannot lose or
-		// re-queue claimed mail.
-		claimed = slices.Clone(srcConv.record().Mail)
-		if err := r.opts.SessionMigration.TransferMail(ctx, sourceID, dstID, claimed); err != nil {
-			stepErr = fmt.Errorf("transfer mail: %w", err)
+		mailTransferred := false
+		rollbackOnActor := func() {
+			if !mailTransferred {
+				if err := srcConv.abortUntransferredMove(retry); err != nil {
+					deferRecovery(fmt.Errorf("rollback migration claims: %w", err))
+				}
+				return
+			}
+			// Keep the forward receipt through reversal. If we crash
+			// with mail back on src, recovery sweeps it to dst without
+			// also injecting the stale claimed texts.
+			if err := r.opts.SessionMigration.TransferMail(context.Background(), "", dstID, sourceID, nil); err != nil {
+				deferRecovery(fmt.Errorf("rollback mail transfer: %w", err))
+				return
+			}
+			if err := srcConv.update(func(rec *Record) {
+				rec.RetiredNonRecoverable = false
+				rec.RedirectTo = ""
+				rec.Mail = nil // now in the source queue
+			}); err != nil {
+				deferRecovery(fmt.Errorf("rollback source record: %w", err))
+				return
+			}
+			if err := r.forgetSessionRedirect(sourceID); err != nil {
+				deferRecovery(fmt.Errorf("rollback redirect: %w", err))
+				return
+			}
+			if err := r.opts.SessionMigration.ClearMailReceipt(context.Background(), retry.OpID); err != nil {
+				deferRecovery(fmt.Errorf("rollback receipt: %w", err))
+			}
+		}
+
+		// 6(b): Once the mailbox commits, its receipt guards the claims
+		// through source close and the second sweep.
+		if err := r.opts.SessionMigration.TransferMail(ctx, retry.OpID, sourceID, dstID, claimed); err != nil {
+			stepErr = moveMailRefusal(fmt.Errorf("transfer mail: %w", err))
 			rollbackOnActor()
 			return
 		}
 		mailTransferred = true
-
-		// Mark flagsUpdated before checking update's error because c.update
-		// mutates c.rec in memory before persistRecord runs.
-		flagsUpdated = true
+		if err := r.checkMigrationDestination(dstConv, dstRef); err != nil {
+			stepErr = err
+			rollbackOnActor()
+			return
+		}
 		if err := srcConv.update(func(rec *Record) {
 			rec.Mail = nil
 			rec.RetiredNonRecoverable = true
@@ -302,8 +364,13 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 		// 6(c): Close the source through the normal hosted-lead close path,
 		// atomically re-verifying under wmu+mu that no Send/PageInput raced in.
+		var closeBlockers []wsdashboard.SessionMigrationBlocker
 		closed, closeErr := srcConv.closeIfPermitted(func() bool {
-			return moveStillPermittedLocked(srcConv, turnSnap)
+			if moveStillPermittedLocked(srcConv, turnSnap) {
+				return true
+			}
+			closeBlockers = srcConv.migrationHarnessWorkLocked().appendBlockers(nil, nil, 0)
+			return false
 		})
 		if closeErr != nil {
 			stepErr = fmt.Errorf("close retired source: %w", closeErr)
@@ -311,9 +378,10 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 			return
 		}
 		if !closed {
-			stepErr = &wsdashboard.SessionMigrationRefusal{
-				Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockMail, Count: 1}},
+			if len(closeBlockers) == 0 {
+				closeBlockers = []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockMail, Count: 1}}
 			}
+			stepErr = &wsdashboard.SessionMigrationRefusal{Blockers: closeBlockers}
 			rollbackOnActor()
 			return
 		}
@@ -331,6 +399,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if !sourceClosed {
 		r.rollbackExec(fences, sourceID)
 		r.resumeMu.Unlock()
+		if recoveryPending {
+			return wsdashboard.SessionMigrationResult{}, r.joinRollbackErrors(sourceID, dstID, stepErr, actorRBErrs...)
+		}
 		return wsdashboard.SessionMigrationResult{}, rollbackDestination(stepErr, actorRBErrs...)
 	}
 
@@ -362,10 +433,16 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	// leaving a half-retired source. The sweep uses a detached, bounded context:
 	// a dropped request or route timeout must not skip it.
 	sweepCtx, cancelSweep := context.WithTimeout(context.Background(), migrationSweepTimeout)
-	if err := r.opts.SessionMigration.TransferMail(sweepCtx, sourceID, dstID, nil); err != nil && r.opts.Log != nil {
+	recoveryPending = true
+	if err := r.opts.SessionMigration.TransferMail(sweepCtx, opID, sourceID, dstID, nil); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: post-close migration mail sweep to %s: %v\n", sourceID, dstID, err)
+	} else if r.verifyMoveClose(sourceID, dstID) {
+		recoveryPending = !r.completeMoveTransfer(sweepCtx, opID, dstID)
 	}
 	cancelSweep()
+	if recoveryPending {
+		r.holdMoveRecipient(opID, dstID)
+	}
 
 	// Move label continuity: once the source is closed, restore the source's
 	// label on the destination if creation had to dedupe it.
@@ -373,7 +450,9 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 		r.renameMigratedLeadLabel(dstID, dstRec.Root, srcLabel)
 	}
 
-	dstConv.releaseMigrationHold()
+	if !recoveryPending {
+		dstConv.releaseMigrationHold()
+	}
 	return wsdashboard.SessionMigrationResult{
 		ReplyID:       dstID,
 		Mode:          req.Mode,
@@ -382,11 +461,35 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	}, nil
 }
 
+// The provisional fence excludes lifecycle changes while the source actor
+// commits. Verify the exact published owner again after off-actor work,
+// without holding the runner lock over a conversation lock or store I/O.
+func (r *Runner) checkMigrationDestination(c *conv, dst MigrationSessionRef) error {
+	id := dst.ReplyID
+	r.mu.Lock()
+	_, reserved := r.migrating[id]
+	live := reserved && !r.closing && r.convs[id] == c && r.expiring[id] == nil
+	r.mu.Unlock()
+	c.mu.Lock()
+	owner, _ := r.liveOwners.Load(id)
+	live = live && owner == c && c.migrationHold.Load() && !c.closed && !c.parkedOut && !c.isForeign() &&
+		c.rec.ReplyID == id && c.rec.WSKey == dst.WSKey && c.rec.Root == dst.Root &&
+		c.rec.Lead && c.rec.ClosedAt == "" && !c.rec.handedOff() && !c.rec.RetiredNonRecoverable
+	c.mu.Unlock()
+	if !live || r.stopping.Load() || !r.provisionalMigrationDestination(id) || r.migrationRecoveryPending(id) {
+		return &wsdashboard.SessionMigrationRefusal{Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}}}
+	}
+	return nil
+}
+
 // moveLeaseRefusal re-queries pooled worktree leases held by the Move source
 // and its descendants, answering a BlockWorktree refusal when any exists.
 func (r *Runner) moveLeaseRefusal(ctx context.Context, srcRec Record, sourceID string) (*wsdashboard.SessionMigrationRefusal, error) {
 	keys := r.migrationWorktreeKeys(srcRec, r.DescendantIDs(sourceID))
 	leased, err := r.opts.SessionMigration.LeasedWorktrees(ctx, srcRec.Root, keys)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -410,22 +513,17 @@ func (r *Runner) moveLeaseRefusal(ctx context.Context, srcRec Record, sourceID s
 // BlockTurn when c admitted input or started a turn since snap (the
 // checkpoint). Must run on c's loop without holding r.mu or c.mu.
 func (r *Runner) revalidateMoveInActor(c *conv, snap migrationTurnSnap) (refusal *wsdashboard.SessionMigrationRefusal) {
+	r.mu.Lock()
+	transition := r.convs[c.id] != c || r.expiring[c.id] != nil || r.closing
+	r.mu.Unlock()
 	c.mu.Lock()
 	rec := c.rec
 	loopClosed := c.closed || c.parkedOut || rec.ClosedAt != "" || rec.handedOff()
 	loopRetired := rec.RetiredNonRecoverable
-	convTurn := c.turn
-	convCmpActive := c.cmpActive
-	convHolding := c.holding
-	convStarting := c.starting
-	convHeld := c.held
-	convHeldExec := c.heldExec
-	genChanged := snap.changedLocked(c)
-	var convApprovals []ApprovalRequest
-	if len(c.approvals) > 0 {
-		convApprovals = make([]ApprovalRequest, len(c.approvals))
-		copy(convApprovals, c.approvals)
-	}
+	work := c.migrationHarnessWorkLocked()
+	convHeld, convHeldExec := c.held, c.heldExec
+	convApprovals := slices.Clone(c.approvals)
+	blockers := c.snapshotBlockersLocked(&snap, transition)
 	c.mu.Unlock()
 
 	id := rec.ReplyID
@@ -439,33 +537,6 @@ func (r *Runner) revalidateMoveInActor(c *conv, snap migrationTurnSnap) (refusal
 		return &wsdashboard.SessionMigrationRefusal{Ineligible: wsdashboard.MigrationNotHosted}
 	}
 
-	r.mu.Lock()
-	expiring := r.expiring[id] != nil
-	closing := r.closing
-	r.mu.Unlock()
-
-	// A turn or input since the checkpoint (even one that already settled)
-	// would be missing from the destination's restore checkpoint.
-	loopTurn := convTurn || rec.TurnOpen || rec.DurableTurn != nil || c.wrapHold || c.quotaInjecting || genChanged
-	loopCompacting := convCmpActive || c.compacting || c.compactCommand ||
-		c.compactPending != nil || c.summaryPending != nil ||
-		pendingCompactionInFlight(rec.PendingCompaction)
-	loopHolding := convHolding
-	loopTransition := convStarting || c.replaying || c.spawning || c.expiring || expiring || closing
-
-	var blockers []wsdashboard.SessionMigrationBlocker
-	if loopTurn {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTurn})
-	}
-	if loopCompacting {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockCompacting})
-	}
-	if loopHolding {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockHolding})
-	}
-	if loopTransition {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{Kind: wsdashboard.BlockTransition})
-	}
 	if len(convApprovals) > 0 {
 		items := make([]string, 0, len(convApprovals))
 		for _, a := range convApprovals {
@@ -502,26 +573,7 @@ func (r *Runner) revalidateMoveInActor(c *conv, snap migrationTurnSnap) (refusal
 	}
 
 	descendants := r.DescendantIDs(id)
-	if activeChildren := r.openDescendants(descendants); len(activeChildren) > 0 {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{
-			Kind:  wsdashboard.BlockChildren,
-			Count: len(activeChildren),
-			Items: activeChildren,
-		})
-	}
-
-	execUnbound := r.exec.deferred.Load() && !r.exec.bound.Load()
-	if execCount := r.migrationExecCount(id, descendants); execCount > 0 {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{
-			Kind:  wsdashboard.BlockExec,
-			Count: execCount,
-		})
-	}
-	if execUnbound {
-		blockers = append(blockers, wsdashboard.SessionMigrationBlocker{
-			Kind: wsdashboard.BlockExecUnbound,
-		})
-	}
+	blockers = r.appendMigrationWorkBlockers(blockers, id, descendants, work)
 
 	if len(blockers) > 0 {
 		return &wsdashboard.SessionMigrationRefusal{Blockers: blockers}
@@ -536,14 +588,14 @@ func moveStillPermittedLocked(c *conv, snap migrationTurnSnap) bool {
 	if c.closed || c.parkedOut || c.rec.ClosedAt != "" || c.rec.handedOff() {
 		return false
 	}
-	if c.turn || c.rec.TurnOpen || c.rec.DurableTurn != nil || c.cmpActive || c.holding || c.starting {
+	if c.bgTasks > 0 || c.live.hasRunningNativeAgents() || len(c.snapshotBlockersLocked(&snap, false)) != 0 {
 		return false
 	}
 	if len(c.approvals) > 0 || len(c.rec.Queued) > 0 || len(c.rec.DurableInboxClaims) > 0 ||
 		len(c.rec.DurableSteers) > 0 || len(c.rec.Reports) > 0 || len(c.rec.Steered) > 0 {
 		return false
 	}
-	if c.held > 0 || c.heldExec > 0 || snap.changedLocked(c) || len(c.inboxC) > 0 {
+	if c.held > 0 || c.heldExec > 0 || len(c.inboxC) > 0 {
 		return false
 	}
 	return true

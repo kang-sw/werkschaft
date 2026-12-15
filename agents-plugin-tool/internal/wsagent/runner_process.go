@@ -78,7 +78,11 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 // conversation opened) and starts the backend process, resuming the
 // recorded backend session.
 func (c *conv) startProcess() error {
-	err := c.startProcessOnce()
+	return c.startProcessWithRecovery(nil)
+}
+
+func (c *conv) startProcessWithRecovery(start *pendingRestartAdmission) error {
+	err := c.startProcessAttempt(start)
 	if err == nil {
 		return nil
 	}
@@ -89,10 +93,14 @@ func (c *conv) startProcess() error {
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	return c.startProcessOnce()
+	return c.startProcessAttempt(start)
 }
 
 func (c *conv) startProcessOnce() error {
+	return c.startProcessAttempt(nil)
+}
+
+func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	// A non-durable start after BeginShutdown would only be cancelled: the
 	// input it serves resumes on the next daemon. Durable admission stays
 	// with admitDurableTransition below.
@@ -105,6 +113,11 @@ func (c *conv) startProcessOnce() error {
 	}
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
+	}
+	if start == nil && c.rec.SessionID != "" && c.r.strictSlotAdmission(c.rec.Backend) {
+		if pending := c.pendingAccountSlot(); pending != "" {
+			return c.beginPendingRestart(c.record(), pending)
+		}
 	}
 	// A new process may hold a context that never saw the Brain's last live
 	// context: its next turn carries the full snapshot.
@@ -164,6 +177,9 @@ func (c *conv) startProcessOnce() error {
 		}
 		rec.SessionID = session
 		rec.NativeDiscardedAt = ""
+	}
+	if start != nil {
+		return c.startPendingRestart(rec, rp, start)
 	}
 	if !c.r.durableProcess(rec.Backend) {
 		if handled, err := c.applyPendingAccountSlotOnStart(rec, rp); handled || err != nil {

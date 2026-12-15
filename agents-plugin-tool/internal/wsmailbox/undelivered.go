@@ -106,14 +106,16 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 		postNamed := func(path, name, content string) error {
 			return tx.Enqueue(path, name, Envelope{Label: SystemLabel, Content: content, SentAt: now.UTC().Format(time.RFC3339)}, nil)
 		}
-		postReply := func(replyID, content string) {
-			_ = tx.Enqueue("", replyID, Envelope{Label: SystemLabel, Content: content, SentAt: now.UTC().Format(time.RFC3339)}, nil)
+		postReply := func(replyID, content string) error {
+			return tx.Enqueue("", replyID, Envelope{Label: SystemLabel, Content: content, SentAt: now.UTC().Format(time.RFC3339)}, nil)
 		}
 		if target.Scope == "" {
 			reply := tx.Reply()
 			err := sweepQueues(reply.Queues, now, threshold, func(name string) string { return ReplyIDPrefix + name }, func(sender Address, content string) error {
 				if sender.Kind == AddressReplyID {
-					postReply(sender.ReplyID, content)
+					if err := postReply(sender.ReplyID, content); err != nil {
+						return err
+					}
 				} else if sender.Scope == ScopeMachine {
 					if err := postNamed(s.machine, sender.Name, content); err != nil {
 						return err
@@ -133,7 +135,9 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 		}
 		err = sweepQueues(store.Queues, now, threshold, func(name string) string { return name + "@" + string(target.Scope) }, func(sender Address, content string) error {
 			if sender.Kind == AddressReplyID {
-				postReply(sender.ReplyID, content)
+				if err := postReply(sender.ReplyID, content); err != nil {
+					return err
+				}
 			} else if sender.Scope == target.Scope {
 				if err := postNamed(target.Path, sender.Name, content); err != nil {
 					return err
@@ -271,6 +275,9 @@ func (tx *Tx) undeliveredAge(path string) queueAge {
 		slot := queueSlot{name: name}
 		if path != "" {
 			slot.path = tx.in.key(path)
+		}
+		if tx.in.moveHeld(slot, tx.named[slot.path]) {
+			return sent, true
 		}
 		holds := tx.holds(slot)
 		if i >= len(holds) || holds[i] == nil {

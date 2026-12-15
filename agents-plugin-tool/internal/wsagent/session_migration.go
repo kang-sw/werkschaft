@@ -30,6 +30,8 @@ type MigrationSessionRef struct {
 // Clone alike with an error). Every method is safe to call off the
 // conversation actor and must not call back into the Runner.
 type SessionMigrationStores interface {
+	MoveMailSettlement
+
 	// LeasedWorktrees answers the pooled worktrees of root (the source's
 	// bound root) leased to any of keys (session keys of the source and its
 	// descendants), merging the in-memory child lease registry with an
@@ -47,14 +49,37 @@ type SessionMigrationStores interface {
 	// CopyAgenda copies sessions/<srcKey>/agenda.json to dstKey; a missing
 	// source agenda is a no-op. Other per-key state stays fresh.
 	CopyAgenda(ctx context.Context, srcKey, dstKey string) error
-	// TransferMail atomically moves srcReplyID's pending mail onto
-	// dstReplyID's mailbox queue: claimed (the source Record's older
-	// undelivered claimed Mail texts, parsed back into envelopes) first,
-	// then every still-queued envelope from srcReplyID's queue, preserving
-	// each group's order. An empty claimed slice and empty source queue is
-	// a no-op.
-	TransferMail(ctx context.Context, srcReplyID, dstReplyID string, claimed []string) error
+	// During Clone, the three copy methods write exclusively to
+	// CloneStageFromContext(ctx). Install them only at publication.
+	PublishCloneStores(ctx context.Context, dst MigrationSessionRef) error
+	// TransferMail atomically inserts claimed Record.Mail once per opID,
+	// followed by each sweep's reply and owned named queues in order, ahead
+	// of destination mail. Use the same opID on restart. A blank opID is
+	// a rollback prepend without a receipt. A reserved Move records even an empty sweep.
+	TransferMail(ctx context.Context, opID, srcReplyID, dstReplyID string, claimed []string) error
+	// MailReceiptIDs lists only private migration operation IDs for
+	// startup cleanup after an interrupted receipt deletion.
+	MailReceiptIDs(ctx context.Context) ([]string, error)
+	// ClearMailReceipt forgets a transfer only after both Record.Mail and
+	// its retry obligation have been durably cleared.
+	ClearMailReceipt(ctx context.Context, opID string) error
 	// DiscardDestination removes every copy made for dst (board directory,
 	// attachments, per-key state) during a failed migration's rollback.
 	DiscardDestination(ctx context.Context, dst MigrationSessionRef) error
 }
+
+// A migration creates a fresh destination. Neither reply ID can contain a
+// colon, so this pair also identifies the operation after a restart, even
+// for a Move begun before durable transfer receipts were introduced.
+func migrationOperationID(src, dst string) string {
+	return src + ":" + dst
+}
+
+// MigrationLeaseUncertainError means ownership could not be verified. It blocks
+// Move while leaving Clone's snapshot boundary available.
+type MigrationLeaseUncertainError struct{ Err error }
+
+func (e *MigrationLeaseUncertainError) Error() string {
+	return "worktree lease ownership uncertain: " + e.Err.Error()
+}
+func (e *MigrationLeaseUncertainError) Unwrap() error { return e.Err }

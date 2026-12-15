@@ -1,17 +1,22 @@
-// Node test double for offscreen-canvas-worker.ts: a WorkerHost whose Worker,
+// Node test double for offscreen-worker.ts: an OffscreenWorkerHost whose Worker,
 // Blob, URL and OffscreenCanvas are in-memory fakes that record every call.
 // Tests drive the worker side with `emit` / `fail` and inspect what the main
 // thread posted, which URLs were created and revoked, and whether the worker
 // was terminated. Not used at runtime.
 
-import type { WorkerHost, WorkerPort } from "./offscreen-canvas-worker.ts";
+import type { OffscreenWorkerHost } from "./offscreen-worker.ts";
 
-export interface FakeWorker extends WorkerPort {
+export interface FakeWorker {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  terminate(): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
   readonly url: string;
   readonly options: WorkerOptions | undefined;
   /** Every postMessage as [message, transfer list]. */
   readonly posted: Array<{ message: unknown; transfer: Transferable[] }>;
   terminated: boolean;
+  terminateCalls: number;
   /** Delivers `data` to the main thread as if the worker posted it. */
   emit(data: unknown): void;
   /** Raises an uncaught worker error with `message`. */
@@ -40,9 +45,12 @@ export interface FakeWorkerHostOptions {
   readonly noOffscreen?: boolean;
   /** Make the Worker constructor throw (e.g. CSP refusal). */
   readonly workerThrows?: boolean;
+  /** Reject a transfer list after the sender has already transferred its canvas. */
+  readonly transferPostThrows?: boolean;
+  readonly terminateThrows?: boolean;
 }
 
-export interface FakeWorkerHost extends WorkerHost {
+export interface FakeWorkerHost extends OffscreenWorkerHost {
   readonly workers: FakeWorker[];
   readonly created: string[];
   readonly revoked: string[];
@@ -69,6 +77,7 @@ export function createFakeWorkerHost(options: FakeWorkerHostOptions = {}): FakeW
     readonly options: WorkerOptions | undefined;
     readonly posted: Array<{ message: unknown; transfer: Transferable[] }> = [];
     terminated = false;
+    terminateCalls = 0;
     onmessage: ((event: MessageEvent) => void) | null = null;
     onerror: ((event: ErrorEvent) => void) | null = null;
     constructor(url: string, opts?: WorkerOptions) {
@@ -78,10 +87,15 @@ export function createFakeWorkerHost(options: FakeWorkerHostOptions = {}): FakeW
       workers.push(this);
     }
     postMessage(message: unknown, transfer?: Transferable[]): void {
+      if (options.transferPostThrows && transfer?.length) {
+        throw new DOMException("Transfer list rejected", "DataCloneError");
+      }
       this.posted.push({ message, transfer: transfer ?? [] });
     }
     terminate(): void {
+      this.terminateCalls++;
       this.terminated = true;
+      if (options.terminateThrows) throw new Error("terminate failed");
     }
     emit(data: unknown): void {
       this.onmessage?.({ data } as MessageEvent);
@@ -104,8 +118,9 @@ export function createFakeWorkerHost(options: FakeWorkerHostOptions = {}): FakeW
         revoked.push(url);
       },
     },
-    Blob: FakeBlob as unknown as WorkerHost["Blob"],
-    Worker: options.noWorker ? undefined : Worker,
+    Blob: FakeBlob as unknown as OffscreenWorkerHost["Blob"],
+    Worker: options.noWorker ? undefined : Worker as unknown as OffscreenWorkerHost["Worker"],
+    HTMLCanvasElement: { prototype: { transferControlToOffscreen() {} } },
     OffscreenCanvas: options.noOffscreen ? undefined : OffscreenCanvasFake,
     workers,
     created,

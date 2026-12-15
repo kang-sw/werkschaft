@@ -79,3 +79,17 @@ export function transferCanvas(canvas: HTMLCanvasElement): OffscreenCanvas | nul
     return null;
   }
 }
+
+/**
+ * Replaces `canvas` in the DOM with a fresh element of the same tag carrying
+ * the same attributes (id, class, data-*, aria-*, width/height) and returns
+ * it. Use it when a transferred canvas is stranded, for example after the
+ * worker failed, so a main-thread fallback can call `getContext()`. A detached
+ * canvas yields a detached replacement.
+ */
+export function replaceWithFreshCanvas(canvas: HTMLCanvasElement): HTMLCanvasElement {
+  const fresh = canvas.ownerDocument.createElement("canvas");
+  for (const attr of Array.from(canvas.attributes)) fresh.setAttribute(attr.name, attr.value);
+  canvas.replaceWith(fresh);
+  return fresh;
+}

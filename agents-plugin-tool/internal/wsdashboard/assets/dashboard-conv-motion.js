@@ -21,6 +21,7 @@
     })();
     var DEFAULT_STALE_MS = 90000; // wslive.StaleAfterBeats (3) * HeartbeatInterval (30s)
     var LEASE_OWNER = "conv-motion";
+    var rowSlot = Symbol("motion row");
 
     function classifyTool(name) { return Core ? Core.classifyTool(name) : "file"; }
     function isToolInk(kind) { return Core ? Core.isToolInk(kind) : kind === "tool"; }
@@ -81,8 +82,8 @@
       var loopActive = false;
       var scrollBound = false;
       var convoRO = null;
-      var geomDirty = true;
-      var geomQueued = false;
+      var geomDirty = false;
+      var geomQueued = null;
 
       // Observed live turn tracking
       var seeded = false;
@@ -106,7 +107,9 @@
       var convoShown = isConvoShown();
       // In-flight strokes and flocks by engine id: the DOM side of each
       // (row, reveal animation, flashed badge, spawning group).
-      var entries = new Map(), nextEntryId = 1;
+      // Mirror the core's oldest-first limits before asynchronous retirement.
+      var MAX_ENTRIES = 12, MAX_SPAWNS = 6;
+      var entries = new Map(), entriesByKey = new Map(), nextEntryId = 1;
       var spawns = new Map(), nextSpawnId = 1;
 
       function readTheme() {
@@ -131,7 +134,7 @@
       }
 
       function canAnimate() {
-        return !!port && enabled && !reducedMotion && !hidden && !stale && convoShown;
+        return !!port && enabled && !reducedMotion && !hidden && !leaseSuspended && !stale && convoShown;
       }
 
       // The engine runs in the worker: no main-thread frame hook measures
@@ -144,9 +147,9 @@
         return !!win && typeof win.wsReadPhase === "function" && typeof win.wsWritePhase === "function";
       }
 
-      // Something will animate once the (asynchronous) worker loop starts.
-      function expectsMotion() {
-        return canAnimate() && (runnerMode !== "idle" || entries.size > 0 || spawns.size > 0);
+      // Worker geometry can precede the first asynchronous loop report.
+      function geometryDue() {
+        return canAnimate() && (loopActive || (offThread() && (runnerMode !== "idle" || entries.size > 0 || spawns.size > 0)));
       }
 
       // Theme and pane visibility are re-read on events (mount, live syncs,
@@ -158,6 +161,8 @@
 
       function postGates(force) {
         if (!port) return;
+        // A worker may still have an active loop report in transit.
+        if (!canAnimate() && (loopActive || geomQueued)) applyLoop(false);
         var next = {
           theme: docTheme,
           enabled: enabled,
@@ -206,20 +211,36 @@
       // engine frame (beforeFrame, local mode only). The worker port is used
       // only when the read phase exists, and its loop starts asynchronously,
       // so off-thread a dirty event also queues the read while motion is due.
-      var geomRead = null;
+      function cancelGeometry() {
+        var job = geomQueued;
+        geomQueued = null;
+        geomDirty = false;
+        if (!job) return;
+        job.snapshot = null;
+        if (job.read) job.read.cancel();
+        if (job.write) job.write.cancel();
+      }
+
       function markGeomDirty() {
+        if (!geometryDue()) return;
+        // Coalesce until measurement. A change after it supersedes the
+        // pending write, even if that callback is already in a drain batch.
+        if (geomQueued && geomDirty) return;
+        if (geomQueued) cancelGeometry();
         geomDirty = true;
-        if (!(loopActive || (offThread() && expectsMotion())) || geomQueued || !hasReadPhase()) return;
-        geomQueued = true;
-        win.wsReadPhase(function () {
-          geomRead = readGeometry();
-          win.wsWritePhase(function () {
-            var g = geomRead;
-            geomRead = null;
-            geomQueued = false;
-            if (!geomDirty) return;
-            geomDirty = false;
-            applyGeometry(g);
+        if (!hasReadPhase()) return;
+        var job = geomQueued = {};
+        job.read = win.wsReadPhase(function () {
+          if (geomQueued !== job) return;
+          job.read = null;
+          if (!geometryDue()) { cancelGeometry(); return; }
+          geomDirty = false;
+          job.snapshot = readGeometry();
+          job.write = win.wsWritePhase(function () {
+            if (geomQueued !== job) return;
+            geomQueued = null;
+            if (geometryDue()) applyGeometry(job.snapshot);
+            job.snapshot = null;
           }, { owner: LEASE_OWNER, key: "geometry-post" });
         }, { owner: LEASE_OWNER, key: "geometry" });
       }
@@ -252,7 +273,8 @@
       // one frame source.
       function applyLoop(active) {
         var was = loopActive;
-        loopActive = !!active;
+        loopActive = !!active && canAnimate();
+        if (!loopActive) cancelGeometry();
         if (overlay) overlay.hidden = !loopActive;
         if (canvas) canvas.hidden = !loopActive;
         bindActiveListeners(loopActive);
@@ -261,12 +283,14 @@
       }
 
       function retireRec(rec) {
-        if (rec.reveal) rec.reveal.cancel();
-        if (rec.flash) rec.flash.classList.remove("d-motion-tok-flash");
+        entries.delete(rec.id);
+        if (rec.key) entriesByKey.delete(rec.key);
+        rec.reveal?.cancel?.();
+        rec.flash?.classList?.remove?.("d-motion-tok-flash");
       }
 
       function onPortMessage(msg) {
-        if (!msg) return;
+        if (!msg || !port) return;
         var rec;
         switch (msg.type) {
           case "loop":
@@ -274,20 +298,21 @@
             return;
           case "entryLanded":
             rec = entries.get(msg.id);
-            if (rec && rec.badgeEl && rec.badgeEl.classList) {
+            if (rec && canAnimate() && rec.badgeEl && rec.badgeEl.classList) {
               rec.flash = rec.badgeEl;
-              rec.flash.classList.add("d-motion-tok-flash");
+              rec.flash.classList.add?.("d-motion-tok-flash");
             }
             return;
           case "entryRetired":
             rec = entries.get(msg.id);
-            if (rec) { entries.delete(msg.id); retireRec(rec); }
+            if (rec) retireRec(rec);
             return;
           case "spawnFxPlanned":
             rec = spawns.get(msg.id);
+            if (!rec) return;
             // The badge lands the first swoop; with nothing to fly from it
             // pulses at once.
-            pulseSpawnBadge((rec && rec.hasTarget) || anchor.visible ? Math.round(msg.firstDur * 1000) : 0);
+            pulseBadge(rec.hasTarget || anchor.visible ? Math.round(msg.firstDur * 1000) : 0, rec);
             return;
           case "spawnFxDone":
             spawns.delete(msg.id);
@@ -302,9 +327,8 @@
         cancelSpawnAnims();
         if (port) port.post({ type: "clear" });
         entries.forEach(retireRec);
-        entries.clear();
         spawns.clear();
-        if (!port) applyLoop(false);
+        applyLoop(false);
       }
 
       function isReturnSettling(now) {
@@ -322,79 +346,143 @@
         if (!port) return;
         postGates();
         port.post({ type: "wake", urgent: !!urgent });
-        if (loopActive || (offThread() && expectsMotion())) markGeomDirty();
+        markGeomDirty();
       }
 
       // Revisions move keyed calls between live and completed turns. Seed on
       // mount and remember recent identities even while motion is disabled.
-      var seen = new Map(), liveNodes = new WeakSet(), streamSegments = new Set(), streamStart = "", settledSegments = new Set(), settledEntry = "";
+      var seen = new Map(), heldKeys = new Set(), seenCursor = null;
+      var weakRows = typeof WeakRef === "function";
+      var rowIndex = typeof WeakMap === "function" ? new WeakMap() : null, rowOwner = {};
+      var liveStart = "", pendingStream = null, settledStream = null, settledEntry = "", abandonedStart = null;
       var rowSelector = ".wbupdate, .msg.user, .msg.fromlead, .mailline, .mail-notification, summary.au-row, .au-do-head, .au-hid.au-kind-subagent";
+      // Without WeakRef, keep the last key on the object side of a weak
+      // index. A row can outlive the scalar FIFO or be reused for another
+      // key. Neither the index nor a private mark on a minimal host owns DOM.
+      function rowState(row) {
+        if (rowIndex) return rowIndex.get(row);
+        var mark = row[rowSlot];
+        return mark && mark.owner === rowOwner ? mark : null;
+      }
+
+      function markRow(row, key, held) {
+        var mark = { owner: rowOwner, key: key, held: held };
+        if (rowIndex) rowIndex.set(row, mark);
+        else if (Object.isExtensible(row)) Object.defineProperty(row, rowSlot, { configurable: true, value: mark });
+      }
+
+      // Revisit at most four keys per insertion. Weak references preserve
+      // mounted keys. Scalar history ages out in insertion order, skipping
+      // active strokes in both cases.
+      function pruneSeen() {
+        for (var i = 0; i < 4 && seen.size >= 512; i++) {
+          if (!seenCursor) seenCursor = seen.keys();
+          var item = seenCursor.next();
+          if (item.done) { seenCursor = null; break; }
+          var key = item.value;
+          if (entriesByKey.has(key)) {
+            // A continuously advancing FIFO may never wrap. Requeue active
+            // scalar keys so they can age out after retirement.
+            if (!weakRows) { seen.delete(key); seen.set(key, 1); }
+            continue;
+          }
+          var row = weakRows && seen.get(key).deref();
+          if (!row || row.isConnected === false) {
+            seen.delete(key);
+            heldKeys.delete(key);
+          }
+        }
+      }
+
+      function rememberRow(key, row) {
+        var ref = seen.get(key);
+        if (!ref) pruneSeen();
+        if (!ref || (weakRows && ref.deref() !== row)) seen.set(key, weakRows ? new WeakRef(row) : 1);
+      }
+
       function queueEntry(row, play, fresh) {
-        var call = row.getAttribute("data-call");
-        var data = row.getAttribute("data-sumi");
-        var entry = row.closest && row.closest("[data-entry]");
-        var key = call ? "call:" + call : row.getAttribute("data-key") || row.getAttribute("data-au-row-key");
-        if (!key && row.hasAttribute("data-entry")) key = "entry:" + row.getAttribute("data-entry");
-        if (!key && entry) key = "entry:" + entry.getAttribute("data-entry") + ":" + (row.getAttribute("data-reply-seg") || data || "row");
-        if (row.hasAttribute("data-do-group")) {
-          var group = row.getAttribute("data-do-group"), list = row.parentNode && row.parentNode.parentNode;
+        var call = row.getAttribute?.("data-call");
+        var data = row.getAttribute?.("data-sumi");
+        var entry = row.closest?.("[data-entry]");
+        var key = call ? "call:" + call : row.getAttribute?.("data-key") || row.getAttribute?.("data-au-row-key");
+        if (!key && row.hasAttribute?.("data-entry")) key = "entry:" + row.getAttribute?.("data-entry");
+        if (!key && entry) key = "entry:" + entry.getAttribute?.("data-entry") + ":" + (row.getAttribute?.("data-reply-seg") || data || "row");
+        if (row.hasAttribute?.("data-do-group")) {
+          var group = row.getAttribute?.("data-do-group"), list = row.parentNode && row.parentNode.parentNode;
           // Inspector identity is shared across fragments; motion belongs to
           // the immutable first entry of each contiguous run.
-          key = row.hasAttribute("data-do-frag") ? "fragment:" + row.getAttribute("data-do-frag") : "group:" + group;
+          key = row.hasAttribute?.("data-do-frag") ? "fragment:" + row.getAttribute?.("data-do-frag") : "group:" + group;
           // The Go anchor changes from live to the first RingTools entry.
           // Its exact child calls retain their identities across that handoff.
           if (list && list.querySelectorAll) list.querySelectorAll(".au-do-child[data-do-id]").forEach(function (li) {
-            if (li.getAttribute("data-do-id") !== group) return;
-            var child = li.querySelector(".au-row[data-call]");
-            if (child && seen.has("call:" + child.getAttribute("data-call"))) play = false;
+            if (li.getAttribute?.("data-do-id") !== group) return;
+            var child = li.querySelector?.(".au-row[data-call]");
+            if (!child) return;
+            var childKey = "call:" + child.getAttribute?.("data-call");
+            if (seen.has(childKey) || (!weakRows && rowState(child)?.key === childKey)) play = false;
           });
         }
-        // Content can change on finalization without a matching live snapshot.
-        // Keep observed segment indexes through an empty live tick, then bind
-        // them to exactly one finalized entry (including all its split rows).
-        // History scans seed identities only; only fresh deliveries may settle
-        // or abandon the handoff, even when motion itself is disabled.
-        if (row.hasAttribute("data-live-seg")) {
-          var start = row.getAttribute("data-live-start");
-          if (start && start !== streamStart) { streamSegments.clear(); streamStart = start; }
-          var liveSegment = row.getAttribute("data-live-seg");
-          key = "live:" + streamStart + ":" + liveSegment;
-          if (!seen.has(key)) streamSegments.add(liveSegment);
-        } else if (fresh && row.hasAttribute("data-reply-h") && !seen.has(key)) {
-          var replyEntry = entry && entry.getAttribute("data-entry");
-          if (streamSegments.size && replyEntry !== settledEntry) {
-            settledEntry = replyEntry;
-            settledSegments = new Set(streamSegments);
-            streamSegments.clear();
-          }
-          if (replyEntry && replyEntry === settledEntry &&
-              settledSegments.has(row.getAttribute("data-reply-seg"))) play = false;
-        } else if (fresh && row.matches(".msg.user") && !seen.has(key)) {
-          // A new turn cannot inherit an abandoned streaming handoff.
-          streamSegments.clear();
+        // Only segment zero carries the start. Even a known or stale row
+        // identifies its following siblings without changing the pending turn.
+        var live = row.hasAttribute?.("data-live-seg");
+        if (live) {
+          liveStart = row.getAttribute?.("data-live-start") || liveStart;
+          var liveSegment = row.getAttribute?.("data-live-seg");
+          key = "live:" + liveStart + ":" + liveSegment;
         }
+        // A held outbox row is not a delivered turn. Delivery can reuse
+        // the key or even the same node after scalar history has rotated.
+        var prior = (!weakRows || !key) && rowState(row);
+        var same = prior && prior.key === key;
+        var known = same || (key && seen.has(key));
+        var user = call == null && row.matches?.(".msg.user");
+        var held = !!(user && row.classList?.contains?.("held"));
+        if (user && !held && fresh && pendingStream &&
+            (!known || heldKeys.has(key) || (same && prior.held))) {
+          abandonedStart = pendingStream.start;
+          pendingStream = null;
+        }
+        if ((!weakRows || !key) && (!same || prior.held !== held)) markRow(row, key, held);
         if (key) {
-          if (seen.has(key)) {
-            seen.set(key, row);
-            // Handoff can replace the element while a stroke is in flight.
-            entries.forEach(function (rec) { if (rec.key === key) rec.row = row; });
-            return;
-          }
-          seen.set(key, row);
-          // Retain every mounted identity, even large live tool gaps. Only
-          // detached rows leave the recent tail; mounted rerenders never replay.
-          if (seen.size > 512) seen.forEach(function (node, id) {
-            if (seen.size > 512 && node.isConnected === false) seen.delete(id);
-          });
-        } else {
-          if (liveNodes.has(row)) return;
-          liveNodes.add(row);
+          rememberRow(key, row);
+          if (held) heldKeys.add(key);
+          else heldKeys.delete(key);
         }
-        if (fresh && row.matches && row.matches("summary.au-row, .au-do-head")) turnToolRows++;
+        if (known) {
+          // Record every replacement before returning, even in flight.
+          var current = entriesByKey.get(key);
+          if (current) current.row = row;
+          return;
+        }
+        // Row eviction is independent of stream settlement. Keep the start
+        // and segment indexes through empty ticks and bind them to one entry
+        // even if its final content differs from every streamed snapshot.
+        if (live) {
+          if (liveStart === abandonedStart || (settledStream && liveStart === settledStream.start)) return;
+          if (!pendingStream || liveStart !== pendingStream.start) {
+            // History may seed a live stream on mount but cannot replace one.
+            if (pendingStream && !fresh) return;
+            if (pendingStream) abandonedStart = pendingStream.start;
+            pendingStream = { start: liveStart, segments: new Set() };
+          }
+          if (pendingStream.segments.has(liveSegment)) return;
+          pendingStream.segments.add(liveSegment);
+        } else if (fresh && row.hasAttribute?.("data-reply-h")) {
+          var replyEntry = (entry || row).getAttribute?.("data-entry");
+          if (pendingStream && replyEntry && replyEntry !== settledEntry) {
+            settledEntry = replyEntry;
+            settledStream = pendingStream;
+            pendingStream = null;
+          }
+          if (settledStream && replyEntry === settledEntry &&
+              settledStream.segments.has(row.getAttribute?.("data-reply-seg"))) return;
+        }
+        if (fresh && (call != null || row.matches?.("summary.au-row, .au-do-head"))) turnToolRows++;
         if (!play) return;
-        var kind = data || (row.matches(".wbupdate") ? "wb" : row.matches(".user") ? "user" :
-          row.matches(".fromlead") ? "lead" : row.matches(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :
-          row.matches(".mailline, .mail-notification") ? (row.matches(".sent") ? "send" : "recv") : "tool");
+        var kind = data || (call != null ? "tool" : row.matches?.(".wbupdate") ? "wb" : row.matches?.(".user") ? "user" :
+          row.matches?.(".fromlead") ? "lead" : row.matches?.(".agent-note, .child-report, .au-kind-subagent") ? "spawn" :
+          row.matches?.(".mailline, .mail-notification") ? (row.matches?.(".sent") ? "send" : "recv") : "tool");
+        if (entries.size >= MAX_ENTRIES) retireRec(entries.values().next().value);
         var rec = { id: nextEntryId++, row: row, key: key, kind: kind, tool: isToolInk(kind), reveal: null, flash: null, badgeEl: null };
         if (kind === "user" || kind === "lead") {
           // Clip the paint, never animate the row's measured height.
@@ -405,20 +493,21 @@
           if (typeof ConvoScroll !== "undefined") ConvoScroll.glideToBottom();
         }
         entries.set(rec.id, rec);
-        // The engine caps in-flight strokes and retires the oldest itself.
-        port.post({ type: "arrival", id: rec.id, kind: kind, braid: kind === "wsdo" || row.hasAttribute("data-do-inner") });
+        if (key) entriesByKey.set(key, rec);
+        port.post({ type: "arrival", id: rec.id, kind: kind, braid: kind === "wsdo" || row.hasAttribute?.("data-do-inner") });
       }
 
       function syncEntries(roots, animate) {
+        var wasShown = convoShown;
         refreshDocState();
         var play = animate && canAnimate() && !isReturnSettling(nowFn()) &&
           (typeof ConvoScroll === "undefined" || ConvoScroll.following());
+        if (pendingStream) liveStart = pendingStream.start;
         roots.forEach(function (root) {
-          if (!root || !root.querySelectorAll) return;
-          if (root.matches && root.matches(rowSelector)) queueEntry(root, play, animate);
-          root.querySelectorAll(rowSelector).forEach(function (row) { queueEntry(row, play, animate); });
+          if (root?.matches?.(rowSelector) || (!root?.matches && root?.getAttribute?.("data-call"))) queueEntry(root, play, animate);
+          root?.querySelectorAll?.(rowSelector)?.forEach(function (row) { queueEntry(row, play, animate); });
         });
-        if (entries.size) wake(true);
+        if (entries.size || wasShown !== convoShown) wake(true);
       }
 
       // --- ws/do subagent spawn FX ---
@@ -434,7 +523,7 @@
         if (!enabled) return "motion-off";
         if (reducedMotion) return "reduced-motion";
         if (isAnimationPaused()) return "paused";
-        if (hidden) return "hidden";
+        if (hidden || leaseSuspended) return "hidden";
         if (stale) return "stale";
         if (!convoShown) return "convo-hidden";
         if (!port) return "static";
@@ -455,19 +544,24 @@
         anim.oncancel = drop;
         return anim;
       }
+      function cancelSpawnAnim(anim) {
+        if (!spawnAnims.delete(anim)) return;
+        try { anim.cancel(); } catch (e) { /* already gone */ }
+      }
       function cancelSpawnAnims() {
-        if (!spawnAnims.size) return;
-        var live = Array.from(spawnAnims);
-        spawnAnims.clear();
-        live.forEach(function (a) { try { a.cancel(); } catch (e) { /* already gone */ } });
+        spawnAnims.forEach(cancelSpawnAnim);
       }
       // #sbadge breathes softly as the swoop lands.
       function pulseSpawnBadge(delayMs) {
+        return pulseBadge(delayMs, null);
+      }
+      function pulseBadge(delayMs, fx) {
         if (spawnBlockReason()) return false;
         var badge = d && d.getElementById ? d.getElementById("sbadge") : null;
         if (!badge || badge.hidden) return false;
         var frames = [{ opacity: 1, transform: "scale(1)" }, { opacity: .62, transform: "scale(1.04)", offset: .4 }, { opacity: 1, transform: "scale(1)" }];
-        oneShot(badge, frames, { duration: 1100, delay: Math.max(0, delayMs || 0), easing: "cubic-bezier(.22,1,.36,1)" });
+        var anim = oneShot(badge, frames, { duration: 1100, delay: Math.max(0, delayMs || 0), easing: "cubic-bezier(.22,1,.36,1)" });
+        if (fx) fx.badgePulse = anim;
         return true;
       }
       // Largest launch-ring radius (px); anchors keep this clearance from
@@ -482,7 +576,7 @@
       function pulseSpawnGroup(group) {
         var head = spawnHeadEl(group);
         if (!head) return;
-        oneShot(head, [{ opacity: 1 }, { opacity: .55, offset: .3 }, { opacity: 1 }], { duration: 950, easing: "cubic-bezier(.22,1,.36,1)" });
+        return oneShot(head, [{ opacity: 1 }, { opacity: .55, offset: .3 }, { opacity: 1 }], { duration: 950, easing: "cubic-bezier(.22,1,.36,1)" });
       }
       // Play one spawn effect. target is a spawning ws/do li (grouped or
       // flat); null anchors on the live activity spinner when it is visible
@@ -494,9 +588,16 @@
         if (spawnBlockReason()) return false;
         var count = Math.max(1, Math.min(9, (info && info.count) || 1));
         var id = nextSpawnId++;
-        spawns.set(id, { id: id, el: target || null, hasTarget: !!target });
+        if (spawns.size >= MAX_SPAWNS) {
+          var old = spawns.values().next().value;
+          spawns.delete(old.id);
+          cancelSpawnAnim(old.groupPulse);
+          cancelSpawnAnim(old.badgePulse);
+        }
+        var fx = { id: id, el: target || null, hasTarget: !!target };
+        spawns.set(id, fx);
         spawnFxLastAt = nowFn();
-        if (target) pulseSpawnGroup(target);
+        if (target) fx.groupPulse = pulseSpawnGroup(target);
         port.post({ type: "spawnFx", id: id, count: count, hasTarget: !!target });
         wake(true);
         return true;
@@ -542,11 +643,12 @@
         var out = [];
         entries.forEach(function (rec) {
           var row = rec.row;
-          if (!row.isConnected) {
+          if (!row.isConnected || !row.getBoundingClientRect) {
             out.push({ id: rec.id, gone: true, visible: false, left: 0, width: 0, x: 0, y: 0, badge: false, label: "", el: null });
             return;
           }
-          var badge = rec.tool && (row.querySelector(".au-tok:not(:empty)") || row.querySelector(".au-dur:not(:empty)"));
+          var badge = rec.tool && row.querySelector && (row.querySelector(".au-tok:not(:empty)") || row.querySelector(".au-dur:not(:empty)"));
+          if (badge && !badge.getBoundingClientRect) badge = null;
           var rect = (badge || row).getBoundingClientRect();
           var left = rect.left - base.left;
           var top = rect.top - base.top, bottom = top + rect.height;
@@ -624,7 +726,7 @@
       }
 
       function measureGeometry() {
-        geomDirty = false;
+        cancelGeometry();
         applyGeometry(readGeometry());
       }
 
@@ -936,13 +1038,24 @@
         port.post({ type: "canvas", canvas: null, width: 0, height: 0, dpr: 1 });
         postGates(true);
       }
-      if (lease && typeof lease.sync === "function") lease.sync();
+      // A lease registered while inactive starts suspended without a transition.
+      if (lease && typeof lease.sync === "function" && lease.sync() === false) {
+        leaseSuspended = true;
+        postGates();
+      }
 
       function seedHistory() { syncEntries([convoEl], false); scanSpawns([convoEl], false, null); }
       if (d && d.addEventListener) d.addEventListener("ws-history-page", seedHistory);
       function destroy() {
         clearStaleTimer();
         stopAllMotion();
+        seen.clear();
+        heldKeys.clear();
+        seenCursor = null;
+        rowIndex = null;
+        rowOwner = {};
+        liveStart = settledEntry = "";
+        pendingStream = settledStream = abandonedStart = null;
         if (d && d.removeEventListener) {
           d.removeEventListener("ws-history-page", seedHistory);
           d.removeEventListener("ws-extra-motion", handleExtraMotionEvent);

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -655,7 +656,7 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 	}
 	emptySub := wswake.Mailbox.Subscribe()
 	defer emptySub.Close()
-	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, nil); err != nil {
+	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, nil); err != nil {
 		t.Fatalf("TransferMail empty no-op: %v", err)
 	}
 	revAfterEmpty, err := mbStore.Revisions()
@@ -710,16 +711,18 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 				return
 			default:
 			}
-			var srcLen, dstLen int
+			var srcLen, dstLen, batchLen, receipts int
 			if err := mbStore.WithReplyLock(func(rs *wsmailbox.ReplyStore) error {
 				srcLen = len(rs.Queues[srcReplyID])
 				dstLen = len(rs.Queues[dstReplyID])
+				batchLen = len(rs.Queues["_ws_migration_batch:"+srcReplyID+":"+dstReplyID])
+				receipts = len(rs.Queues["_ws_migration_receipt:"+srcReplyID+":"+dstReplyID])
 				return nil
 			}); err != nil {
 				continue
 			}
-			beforeState := srcLen == 2 && dstLen == 0
-			afterState := srcLen == 0 && dstLen == 4
+			beforeState := srcLen == 2 && dstLen == 0 && batchLen == 0 && receipts == 0
+			afterState := srcLen == 0 && dstLen == 0 && batchLen == 4 && receipts == 1
 			if !beforeState && !afterState {
 				partialObserved = errors.New("observed non-atomic intermediate queue lengths")
 				return
@@ -727,7 +730,7 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 		}
 	}()
 
-	transferErr := stores.TransferMail(ctx, srcReplyID, dstReplyID, claimed)
+	transferErr := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, claimed)
 	close(stopReader)
 	readerWG.Wait()
 	if transferErr != nil {
@@ -749,6 +752,12 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 		t.Fatalf("TransferMail State revision delta = %d, want 1 (single tx)", revAfter.State-revBefore.State)
 	}
 
+	// A standalone transfer installs its own fence until publication.
+	assertMoveFenced(t, mbStore, "", dstReplyID)
+	if err := stores.ClearMailReceipt(ctx, srcReplyID+":"+dstReplyID); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "mailbox wake after publication", sub.Hard())
 	// Verify source queue is empty and destination queue has claimed FIRST,
 	// then queued envelopes, preserving each group's order.
 	var srcRemaining, dstQueue []wsmailbox.Envelope
@@ -978,8 +987,28 @@ func TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead(t *testing.T) {
 	claimed := formatMailBatch(leadMailLabel, leadMailRecvTool, srcKey, []wsmailbox.Envelope{
 		{From: "id:olderone", Content: "claimed-first", SentAt: "2026-12-14T10:58:00Z"},
 	})
-	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, claimed); err != nil {
+	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, claimed); err != nil {
 		t.Fatalf("TransferMail: %v", err)
+	}
+
+	// The post-close sweep repeats the transfer: nothing is left to move.
+	revBefore, err := mbStore.Revisions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stores.TransferMail(ctx, srcReplyID+":"+dstReplyID, srcReplyID, dstReplyID, nil); err != nil {
+		t.Fatalf("sweep TransferMail: %v", err)
+	}
+	revAfter, err := mbStore.Revisions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revAfter.State != revBefore.State {
+		t.Fatalf("empty sweep advanced store revision: %+v -> %+v", revBefore, revAfter)
+	}
+	assertMoveFenced(t, mbStore, "", dstReplyID)
+	if err := stores.ClearMailReceipt(ctx, srcReplyID+":"+dstReplyID); err != nil {
+		t.Fatal(err)
 	}
 
 	readQueues := func() (dst, src []wsmailbox.Envelope, named wsmailbox.StoreFile) {
@@ -1018,22 +1047,6 @@ func TestSessionMigrationTransferMailMovesOwnedNamedInboxAhead(t *testing.T) {
 	}
 	if dst[2].From != "id:peertwo" || dst[3].SentAt != named2.SentAt {
 		t.Fatalf("named envelope metadata mismatch: %+v %+v", dst[2], dst[3])
-	}
-
-	// The post-close sweep repeats the transfer: nothing is left to move.
-	revBefore, err := mbStore.Revisions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stores.TransferMail(ctx, srcReplyID, dstReplyID, nil); err != nil {
-		t.Fatalf("sweep TransferMail: %v", err)
-	}
-	revAfter, err := mbStore.Revisions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if revAfter.State != revBefore.State {
-		t.Fatalf("empty sweep advanced store revision: %+v -> %+v", revBefore, revAfter)
 	}
 }
 
@@ -1101,5 +1114,72 @@ func TestSessionMigrationRewriteWhiteboardArchiveRefusesOversize(t *testing.T) {
 	}
 	if !got["meta.json"] || !got["_mockups/m1.zip"] || len(got) != 2 {
 		t.Fatalf("rewritten members = %v, want meta.json and _mockups/m1.zip", got)
+	}
+}
+
+func TestSessionMigrationLeasedWorktreesUncertain(t *testing.T) {
+	for _, ram := range []bool{false, true} {
+		for _, fault := range []string{"malformed", "missing-owner", "read", "denied", "admin"} {
+			t.Run(fmt.Sprintf("ram=%v/%s", ram, fault), func(t *testing.T) {
+				s, root, base, key := worktreeListServer(t)
+				acq := acquireForTest(t, s, 1, key, base, "impl/test/uncertain")
+				admin := strings.TrimSpace(string(runGitOutput(t, acq.Path, "rev-parse", "--absolute-git-dir")))
+				stores := NewSessionMigrationStores(SessionMigrationStoresOptions{DashboardDir: t.TempDir()})
+				stores.leases = newWorktreeLeaseRegistry()
+				if ram {
+					trackedAdmin := admin
+
+					stores.leases.track(trackedWorktreeLease{Path: acq.Path, AdminDir: trackedAdmin, WorkerKey: acq.WorkerKey, ParentKey: key})
+					if fault == "admin" {
+						stores.leases.mu.Lock()
+						l := stores.leases.byPath[registryPathKey(acq.Path)]
+						l.AdminDir = ""
+						stores.leases.byPath[registryPathKey(acq.Path)] = l
+						stores.leases.mu.Unlock()
+					}
+				}
+				file := filepath.Join(admin, worktreeLeaseFileName)
+				switch fault {
+				case "malformed", "missing-owner":
+					data := []byte("{")
+					if fault == "missing-owner" {
+						data = []byte("{}")
+					}
+					if err := os.WriteFile(file, data, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				case "denied":
+					previous := readTrackedWorktreeFile
+					readTrackedWorktreeFile = func(path string) ([]byte, error) {
+						if path == file {
+							return nil, &os.PathError{Op: "read", Path: path, Err: fs.ErrPermission}
+						}
+						return previous(path)
+					}
+					t.Cleanup(func() { readTrackedWorktreeFile = previous })
+				case "read":
+					if err := os.Remove(file); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(file, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				case "admin":
+					if !ram {
+						if err := os.WriteFile(filepath.Join(acq.Path, ".git"), []byte("broken"), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				_, err := stores.LeasedWorktrees(context.Background(), root, []string{key})
+				var uncertain *wsagent.MigrationLeaseUncertainError
+				if !errors.As(err, &uncertain) {
+					t.Fatalf("error = %v, want uncertainty", err)
+				}
+				if ram && len(stores.leases.owned(key)) != 1 {
+					t.Fatal("uncertain lease evicted")
+				}
+			})
+		}
 	}
 }

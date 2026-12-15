@@ -405,6 +405,11 @@ func reconcileQueues(cur, base, file map[string][]Envelope) map[string][]Envelop
 		names[name] = true
 	}
 	for name := range names {
+		// A Move can combine already accepted queues above MaxQueueLen.
+		// An unchanged export adds no sends and must not trim that mail.
+		if slices.Equal(base[name], file[name]) {
+			continue
+		}
 		q := reconcileQueue(out[name], base[name], file[name])
 		if len(q) == 0 {
 			delete(out, name)

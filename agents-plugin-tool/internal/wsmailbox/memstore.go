@@ -327,14 +327,16 @@ func (s Store) Update(op string, fn func(*Tx) error) error {
 }
 
 // updateReplyQueues stages only the reply queues an admission changes.
-// A nil queue deletes that key. The private Tx carries hold changes only.
+// A nil queue deletes that key. The private Tx stages holds and Move charges.
 // Like Update, publish callbacks after the append and notify after unlocking.
-func (s Store) updateReplyQueues(op string, stage func(*Tx, map[string][]Envelope)) error {
+func (s Store) updateReplyQueues(op string, stage func(*Tx, map[string][]Envelope) error) error {
 	var changed string
 	err := s.with(func(in *instance) error {
 		tx := &Tx{in: in}
 		next := make(map[string][]Envelope)
-		stage(tx, next)
+		if err := stage(tx, next); err != nil {
+			return err
+		}
 		if len(next) == 0 {
 			return nil
 		}
@@ -479,6 +481,7 @@ type Tx struct {
 	listening      map[string]*ListeningMarker
 	queueHolds     map[queueSlot][]QueueHold
 	queueCallbacks []func()
+	charges        map[*moveGuard]int
 	visibility     queueVisibility
 }
 
@@ -565,6 +568,7 @@ type instance struct {
 	loaded     map[string]bool
 	lastStamp  time.Time
 	queueHolds map[queueSlot][]QueueHold
+	moves      map[string]map[moveKey]*moveGuard
 }
 
 // state is the whole mailbox state of one cache root, and the body of a
@@ -1076,8 +1080,8 @@ func (s Store) namedQueue(path, name string, automatic bool) (presence Presence,
 			return err
 		}
 		presence, ok = store.Presence[name]
-		queue = in.visibleQueue(queueSlot{in.key(path), name}, store.Queues[name], automatic)
-		return nil
+		queue, err = in.migrationView(queueSlot{in.key(path), name}, store.Queues, automatic)
+		return err
 	})
 	return presence, ok, queue, err
 }
@@ -1097,8 +1101,9 @@ func (s Store) ReplyQueueAutomatic(id string) ([]Envelope, error) {
 func (s Store) replyQueue(id string, automatic bool) ([]Envelope, error) {
 	var queue []Envelope
 	err := s.read(func(in *instance) error {
-		queue = in.visibleQueue(queueSlot{name: id}, in.st.Reply.Queues[id], automatic)
-		return nil
+		var err error
+		queue, err = in.migrationView(queueSlot{name: id}, in.st.Reply.Queues, automatic)
+		return err
 	})
 	return queue, err
 }

@@ -236,6 +236,8 @@ func migrationReason(lang, code string) string {
 		return wsi18n.T(lang, "js.rail.mig.approvals")
 	case BlockMail:
 		return wsi18n.T(lang, "js.rail.mig.mail")
+	case BlockMailCapacity:
+		return wsi18n.T(lang, "js.rail.mig.mail_capacity")
 	case BlockChildren:
 		return wsi18n.T(lang, "js.rail.mig.children")
 	case BlockExec:

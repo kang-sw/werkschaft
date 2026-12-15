@@ -115,6 +115,7 @@ export const MIGRATION_REASON_KEYS: Readonly<Record<string, string>> = {
   transition: "js.rail.mig.transition",
   approvals: "js.rail.mig.approvals",
   mail: "js.rail.mig.mail",
+  mail_capacity: "js.rail.mig.mail_capacity",
   children: "js.rail.mig.children",
   exec: "js.rail.mig.exec",
   exec_unbound: "js.rail.mig.exec_unbound",
@@ -290,15 +291,24 @@ function pickWorktree(t: MigrationTarget, want: string): string {
   return t.default;
 }
 
-// selectTarget preselects the dialog's target: the wanted workspace (a drop
-// target) even when it is disabled, so its reason shows; else the first
-// enabled workspace in rail order, else the first one. The worktree is the
-// wanted one when it may be picked, else the workspace's default.
+// selectTarget preselects the dialog's target: an explicit drop workspace
+// selects that workspace only (returning empty rather than substituting
+// another workspace when missing from targets or when an explicit worktree
+// targets a plain folder, and leaving worktree empty when an explicit
+// worktree is missing from a repo); an explicit worktree without a workspace
+// also stays unselected rather than falling back. When no explicit drop
+// target was supplied (menu-opened), it selects the first enabled workspace
+// in rail order, else the first one, with its default worktree.
 export function selectTarget(targets: MigrationTarget[], want: Partial<MigrationSelection> = {}): MigrationSelection {
-  const wanted = want.workspace ? findTarget(targets, want.workspace) : null;
-  const t = wanted || targets.find((x) => !x.disabled) || targets[0] || null;
+  if (want.workspace) {
+    const wanted = findTarget(targets, want.workspace);
+    if (!wanted || (want.worktree && !wanted.repo)) return { workspace: "", worktree: "" };
+    return { workspace: wanted.workspace, worktree: pickWorktree(wanted, want.worktree || "") };
+  }
+  if (want.worktree) return { workspace: "", worktree: "" };
+  const t = targets.find((x) => !x.disabled) || targets[0] || null;
   if (!t) return { workspace: "", worktree: "" };
-  return { workspace: t.workspace, worktree: pickWorktree(t, t === wanted ? want.worktree || "" : "") };
+  return { workspace: t.workspace, worktree: pickWorktree(t, "") };
 }
 
 // reselectWorkspace is the selection after the user picks workspace.
@@ -308,11 +318,12 @@ export function reselectWorkspace(targets: MigrationTarget[], workspace: string)
 }
 
 // targetRoot is the target_root the execute route takes for sel: a plain
-// folder's own path, a repository's picked worktree; "" when there is none.
+// folder's own path (only when no explicit worktree is selected), a
+// repository's picked worktree; "" when there is none.
 export function targetRoot(targets: MigrationTarget[], sel: MigrationSelection): string {
   const t = findTarget(targets, sel.workspace);
   if (!t || t.disabled) return "";
-  if (!t.repo) return t.current ? "" : t.default;
+  if (!t.repo) return t.current || sel.worktree ? "" : t.default;
   return worktreeSelectable(t, sel.worktree) ? sel.worktree : "";
 }
 

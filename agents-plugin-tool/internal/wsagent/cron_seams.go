@@ -92,10 +92,13 @@ func (r *Runner) CronHeld(id string) []string {
 func (r *Runner) DeliverCron(id string, mark wsinbox.Cron, prompt string) (accepted bool, err error) {
 	c, err := r.open(id)
 	if err != nil {
-		return false, nil
+		return false, r.migrationAdmissionError(id)
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if err := r.migrationAdmissionError(id); err != nil {
+		return false, err
+	}
 	c.mu.Lock()
 	if c.closed || !c.rec.Lead {
 		c.mu.Unlock()
