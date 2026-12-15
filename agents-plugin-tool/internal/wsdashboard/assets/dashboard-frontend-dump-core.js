@@ -91,5 +91,3 @@ var WsFrontendDump = (function () {
 
   return { run: run, fileName: fileName };
 })();
-
-
