@@ -448,17 +448,7 @@
       "registered_at": "2026-12-14T01:33:34Z"
     },
     "261215-bug-mailbox-recv-empty-json-array": {
-      "registered_at": "2026-12-14T22:56:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T20:57:53Z",
-        "impl": {
-          "branch": "impl/develop/could-pony-primp"
-        }
-      }
+      "registered_at": "2026-12-14T22:56:23Z"
     },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
@@ -468,9 +458,6 @@
     },
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
-    },
-    "261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks": {
-      "registered_at": "2026-12-15T10:09:17Z"
     },
     "261215-feat-electron-perfetto-trace-capture-toggle": {
       "registered_at": "2026-12-15T11:42:53Z"
