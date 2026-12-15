@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {makeEl, makeTopic, loadVirtualWorld} = require('./board-virtualize.test.cjs');
+const {makeEl, makeTopic, loadVirtualWorld} = require('./board-virtualize-harness.cjs');
 function world(nodes) {
   const w = loadVirtualWorld(nodes, true);
   w.ctx.virtualIsNearNode = () => false;
