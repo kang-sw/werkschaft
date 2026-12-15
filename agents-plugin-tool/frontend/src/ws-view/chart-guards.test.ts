@@ -267,3 +267,44 @@ test("log scale bases require finite numeric literals greater than 1 and at most
   assert.equal(sanitize({ ...BAR, data: { values: [row] } }).ok, true);
   assert.equal(sanitize({ ...BAR, data: { name: "d" }, datasets: { d: [row] } }).ok, true);
 });
+
+test("inline row metadata is counted once and compact overflow reaches the row guard", () => {
+  const named = Array.from({ length: 10000 }, (_, x) => x === 0 ? { x, values: { v: 1 } } : { x });
+  const nested = Array.from({ length: 5001 }, (_, x) => ({ x, data: { values: { v: x } } }));
+  for (const [spec, count] of [
+    [{ mark: "point", data: { name: "data" }, datasets: { data: named } }, 10000],
+    [{ mark: "point", data: { values: nested } }, 5001],
+    [{ mark: "point", data: { values: nested.slice(0, 1) } }, 1],
+    [{ mark: "point", data: { name: "data" }, datasets: { data: nested[0] } }, 1]
+  ] as const) {
+    const result = sanitize(spec);
+    assert.ok(result.ok, JSON.stringify(result));
+    assert.equal(result.rows, count);
+  }
+  for (const spec of [
+    { mark: "point", data: { name: "data" }, datasets: { data: [...named, { x: 10000 }] } },
+    { mark: "point", data: { values: Array.from({ length: 10001 }, (_, x) => ({ x })) } }
+  ]) {
+    const json = JSON.stringify(spec);
+    assert.ok(Buffer.byteLength(json, "utf8") < 256 * 1024);
+    const result = sanitize(json);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.reason, /exceed 10000 rows/);
+  }
+});
+
+test("data-named datasets retain URL and nested prototype rejection", () => {
+  for (const spec of [
+    { mark: "point", datasets: { data: { url: "https://example.com/data.json" } } },
+    { mark: "point", data: { url: "https://example.com/data.json" } }
+  ]) {
+    const result = sanitize(spec);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.reason, /url/i);
+  }
+  for (const key of ["__proto__", "constructor", "prototype"]) {
+    const result = sanitize({ mark: "point", data: { values: [{ x: 0, data: { values: { [key]: {} } } }] } });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.reason, /prototype|forbidden|constructor|__proto__/i);
+  }
+});

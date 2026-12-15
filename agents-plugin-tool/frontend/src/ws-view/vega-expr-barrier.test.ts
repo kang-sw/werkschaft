@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { Error as ErrorLevel, View, expressionFunction, parse } from "vega";
 import type { LoggerInterface } from "vega";
 import { expressionInterpreter } from "vega-interpreter";
@@ -265,4 +268,117 @@ test("real interpreter retains ordinary time offsets and bounded quarter sequenc
     const { errors } = await evalSignal(expr);
     assert.deepEqual(errors, []);
   }
+});
+
+test("split preserves explicit null and native limits on real one-row mark data", async () => {
+  for (const [limit, expected] of [
+    ["null", []], ["0", []], ["", ["a", "b", "c"]], ["2", ["a", "b"]]
+  ] as const) {
+    installExpressionBarrier(expressionFunction);
+    const { logger, errors } = captureLogger();
+    const spec = {
+      data: { values: [{ s: "abc" }] }, mark: "point",
+      transform: [
+        { calculate: "split(datum.s, ''" + (limit ? ", " + limit : "") + ")", as: "parts" },
+        { calculate: "length(datum.parts)", as: "count" }
+      ],
+      encoding: { x: { field: "count", type: "quantitative" } }
+    };
+    const runtime = parse(compile(spec as TopLevelSpec).spec, undefined, { ast: true });
+    const view = new View(runtime, { expr: expressionInterpreter, renderer: "none", logger, logLevel: ErrorLevel });
+    try {
+      await view.runAsync();
+      assert.deepEqual(errors, []);
+      type Mark = { marktype?: string; items?: Mark[]; datum: { s: string; parts: string[]; count: number } };
+      const scene = view.scenegraph() as unknown as { root: Mark };
+      const marks = scene.root.items![0]!.items!.find(item => item.marktype === "symbol");
+      assert.ok(marks);
+      assert.equal(marks.items!.length, 1);
+      const datum = marks.items![0]!.datum;
+      assert.equal(datum.s, "abc");
+      assert.deepEqual(datum.parts, expected, limit || "omitted");
+      assert.equal(datum.count, expected.length);
+    } finally {
+      view.finalize();
+    }
+  }
+  const rejected = await evalSignal("split('abc', /b/, null)");
+  assert.equal(rejected.value, undefined);
+  assert.match(rejected.errors.join("\n"), /split\(\) does not accept regular expressions/);
+});
+
+function sentinelTimeBarrier() {
+  let calls = 0;
+  const functions = new Map<string, unknown>();
+  const original = () => { calls++; return []; };
+  installExpressionBarrier((name, fn) => {
+    if (fn === undefined) return functions.get(name) ?? original;
+    functions.set(name, fn);
+    return fn;
+  });
+  return {
+    reject(name: string, args: unknown[]) {
+      const fn = functions.get(name) as (...args: unknown[]) => unknown;
+      assert.throws(() => fn(...args), /generates more than 10000 items/, name + JSON.stringify(args));
+      assert.equal(calls, 0, "preflight must not call the original");
+    }
+  };
+}
+
+test("fractional time sequence overflow is rejected before allocation", () => {
+  const sentinel = sentinelTimeBarrier();
+  for (const name of ["timeSequence", "utcSequence"]) {
+    for (const [start, stop] of [[1.5, 10001.5], [1.9, 10001.1], [-10001.5, -0.5], [-10000, 1e-13]]) {
+      sentinel.reject(name, ["milliseconds", start, stop]);
+    }
+    sentinel.reject(name, ["seconds", 1000.9, 10001000.1]);
+  }
+});
+
+test("aligned time sequence limits retain real dates and empty fractional ranges", async () => {
+  for (const name of ["timeSequence", "utcSequence"]) {
+    for (const [unit, start, stop, first] of [
+      ["milliseconds", 1, 10001, 1],
+      ["milliseconds", 1.5, 10001, 1],
+      ["milliseconds", -10001.5, -1.5, -10001],
+      ["seconds", 1000, 10001000, 1000],
+      ["seconds", 1001.5, 10001001.5, 2000]
+    ] as const) {
+      const expr = name + "(" + JSON.stringify(unit) + ", " + start + ", " + stop + ")";
+      const { value, errors } = await evalSignal(expr);
+      assert.deepEqual(errors, [], expr);
+      assert.ok(Array.isArray(value), expr);
+      assert.equal(value.length, 10000, expr);
+      assert.ok(value.every(item => item instanceof Date), expr);
+      assert.equal(+value[0]!, first, expr);
+    }
+    const { value, errors } = await evalSignal(name + "('milliseconds', -1.5, -1.25)");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(value, []);
+  }
+});
+
+test("Kathmandu historical interval shifts remain bounded in isolation", async () => {
+  if (process.env.WS_CHART_KATHMANDU_CHILD !== "1") {
+    // Node marks test workers in the environment; the child owns its runner.
+    const env: NodeJS.ProcessEnv = { ...process.env, TZ: "Asia/Kathmandu", WS_CHART_KATHMANDU_CHILD: "1" };
+    delete env.NODE_TEST_CONTEXT;
+    const result = await promisify(execFile)(process.execPath, [
+      "--test", "--test-reporter=tap", "--test-name-pattern=^Kathmandu historical interval shifts remain bounded in isolation$",
+      fileURLToPath(import.meta.url)
+    ], { env });
+    assert.equal(result.stderr, "");
+    assert.match(result.stdout, /# pass 1/);
+    return;
+  }
+  assert.equal(process.env.TZ, "Asia/Kathmandu");
+  const sentinel = sentinelTimeBarrier();
+  sentinel.reject("timeSequence", ["hours", 473365799999.5, 509365800000]);
+  sentinel.reject("timeSequence", ["minutes", -1577943796000, -1577343796000]);
+  const { value, errors } = await evalSignal("utcSequence('hours', 473365799999.5, 509365800000)");
+  assert.deepEqual(errors, []);
+  assert.ok(Array.isArray(value));
+  assert.equal(value.length, 10000);
+  assert.ok(value.every(item => item instanceof Date));
+  assert.equal(+value[0]!, 473367600000);
 });
