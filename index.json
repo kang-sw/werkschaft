@@ -558,7 +558,14 @@
       }
     },
     "261215-bug-sweep16-scenery-worker-fallback-and-quiescence": {
-      "registered_at": "2026-12-15T01:30:33Z"
+      "registered_at": "2026-12-15T01:30:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-15T05:41:01Z"
+      }
     },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
       "registered_at": "2026-12-15T01:29:12Z"
