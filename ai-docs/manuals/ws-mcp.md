@@ -1154,9 +1154,11 @@ memory-first store: one restore-ring line per send and no `mailbox.json`
 while the daemon runs, with the usual history and reply-id handling. The
 runner watches every spawned child's mailbox (`Options.Mail`, the daemon's
 `LeadMailbox` in `internal/mcp/lead_mail.go`), awake or asleep, and claims
-what arrives. Each claimed message's body opens with a `[relation:
-parent|child|peer]` line, computed at claim time from the `Record.Parent`
-lineage (no Envelope field); system mail carries none. A running turn takes
+what arrives. Each claimed message's body opens with a `[relation: ...]`
+header (no Envelope field): `parent`, `child`, or `peer` computed at claim
+time from the `Record.Parent` lineage for local senders, or `remote`,
+`remote-owner`, or `remote-room` for remote peer senders; system mail
+carries none. A running turn takes
 the mail as a steer when the harness's catalog profile does not grade steer
 `unsupported` and the process has a steer handle. A child's steered mail
 is held like a steered report, so its turn's report covers it. Otherwise the mail waits in `Record.Mail` for the
