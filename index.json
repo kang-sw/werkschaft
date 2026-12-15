@@ -718,19 +718,6 @@
     "261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks": {
       "registered_at": "2026-12-15T10:09:17Z"
     },
-    "261215-feat-ephemeral-token-usage-telemetry-and-cache-cell": {
-      "registered_at": "2026-12-15T09:20:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T10:34:45Z",
-        "impl": {
-          "branch": "impl/develop/sadly-cloud-prior"
-        }
-      }
-    },
     "261215-feat-filter-unreadable-thinking-and-noop-hook-audit-rows": {
       "registered_at": "2026-12-15T06:20:35Z"
     },
