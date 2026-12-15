@@ -93,7 +93,12 @@ function finiteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
-interface WalkState { rows: number }
+interface WalkState {
+  imputeRows: number;
+  // Keep validated counts on the original objects. Repeat normalization
+  // moves data independently of the view's transforms and encoding.
+  generated: Map<JsonObject, number>;
+}
 
 /**
  * Row count of a {start, stop, step?} sequence (data.sequence, impute keyvals),
@@ -256,7 +261,7 @@ function walkSpec(
     if (own(v, "sequence")) {
       const n = sequenceRows(v.sequence, "data.sequence");
       if (typeof n === "string") return n;
-      st.rows += n;
+      st.generated.set(v, n);
     }
     if (own(v, "graticule")) {
       const err = validateGraticule(v.graticule);
@@ -267,7 +272,7 @@ function walkSpec(
   if (own(v, "keyvals") && isPlainObject(v.keyvals)) {
     const n = sequenceRows(v.keyvals, "impute keyvals");
     if (typeof n === "string") return n;
-    st.rows += n;
+    st.imputeRows += n;
   }
   if (key === "transform" && SAMPLED_TRANSFORMS.some(t => own(v, t))) {
     const err = validateSampledTransform(v);
@@ -312,6 +317,7 @@ function walkSpec(
     if (!nextValues && key === "scale" && k === "base" && (!finiteNumber(child) || child <= 1 || child > 100)) {
       return "scale.base must be a finite number greater than 1 and at most 100";
     }
+    const before = st.imputeRows;
     const err = walkSpec(
       child, depth + 1, k, st,
       inHref || k === "href",
@@ -321,6 +327,9 @@ function walkSpec(
       nextValues
     );
     if (err) return err;
+    if ((k === "transform" || k === "encoding") && st.imputeRows > before) {
+      st.generated.set(v, (st.generated.get(v) ?? 0) + st.imputeRows - before);
+    }
   }
   return null;
 }
@@ -411,12 +420,12 @@ export function validateAndSanitizeChartSpec(raw: string, attrs: Record<string, 
   if (own(spec, "$schema") && (typeof spec.$schema !== "string" || !VEGA_LITE_SCHEMA.test(spec.$schema))) {
     return { ok: false, reason: "$schema must be a Vega-Lite v4-v6 schema URL" };
   }
-  const st: WalkState = { rows: 0 };
+  const st: WalkState = { imputeRows: 0, generated: new Map() };
   const err = walkSpec(spec, 0, "", st, false, false, false, false, false);
   if (err) return { ok: false, reason: err };
-  const inline = chartSourceRows(spec);
-  if (typeof inline === "string") return { ok: false, reason: inline };
-  const rows = st.rows + inline;
+  const sources = chartSourceRows(spec, st.generated, CHART_MAX_ROWS);
+  if (typeof sources === "string") return { ok: false, reason: sources };
+  const rows = st.imputeRows + sources;
   if (rows > CHART_MAX_ROWS) return { ok: false, reason: "inline and generated data exceed " + CHART_MAX_ROWS + " rows" };
   const sizeErr = clampViewSizes(spec, 0) || clampConfigView(spec);
   if (sizeErr) return { ok: false, reason: sizeErr };
