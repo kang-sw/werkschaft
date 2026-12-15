@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 92afd6a95d3ad8a5
 sage-review-completeness-reviewed: 92afd6a95d3ad8a5
+completed: 2026-12-16
 ---
 
 # Enable Claude Worker Mid-Turn Steering and Fix Held-Item Badges & Steer Gating
