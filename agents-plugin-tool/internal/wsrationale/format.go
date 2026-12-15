@@ -32,11 +32,13 @@ func cut(text string, max int) string {
 	if len(text) <= max {
 		return text // byte length bounds rune count
 	}
-	runes := []rune(text)
-	if len(runes) <= max {
-		return text
+	for i := range text {
+		if max == 0 {
+			return text[:i]
+		}
+		max--
 	}
-	return string(runes[:max])
+	return text
 }
 
 // view carries a Result's rendering mode to the per-thread writers. Detail
@@ -94,10 +96,19 @@ func (v *view) shownRecords(th Thread) ([]Record, int) {
 // page remains, and the `omitted:` line is always last and always carries
 // the scanned-commit count, so it is never empty.
 func FormatText(res Result) string {
+	return formatText(res, -1)
+}
+
+// Stop a size probe after the first overflowing line, especially for a
+// commit whose every full-detail bullet names the same long stem list.
+func formatText(res Result, budget int) string {
 	var b strings.Builder
 	v := newView(res)
 	for _, th := range res.Threads {
-		v.writeThread(&b, th)
+		v.writeThread(&b, th, budget)
+		if budget >= 0 && b.Len() > budget {
+			return b.String()
+		}
 	}
 	if res.isSite && res.Site != nil {
 		writeSiteLine(&b, res.Site)
@@ -109,7 +120,7 @@ func FormatText(res Result) string {
 	return b.String()
 }
 
-func (v *view) writeThread(b *strings.Builder, th Thread) {
+func (v *view) writeThread(b *strings.Builder, th Thread, budget int) {
 	header := "(no ticket)"
 	if th.Stem != "" {
 		header = th.Stem
@@ -119,11 +130,14 @@ func (v *view) writeThread(b *strings.Builder, th Thread) {
 	}
 	recs, total := v.shownRecords(th)
 	if len(recs) < total {
-		fmt.Fprintf(b, "thread: %s — %d of %d records\n", header, len(recs), total)
+		fmt.Fprintf(b, "thread: %s — %d records +%d more\n", header, len(recs), total-len(recs))
 	} else {
 		fmt.Fprintf(b, "thread: %s — %d records\n", header, total)
 	}
 	for _, rec := range recs {
+		if budget >= 0 && b.Len() > budget {
+			return
+		}
 		quote := rec.Text
 		if !v.full {
 			quote = cut(quote, compactQuoteCut)
@@ -141,7 +155,11 @@ func (v *view) writeThread(b *strings.Builder, th Thread) {
 	}
 	if paths := v.threadPaths(th); len(paths) > 0 {
 		b.WriteString("  paths: ")
-		b.WriteString(formatThreadPaths(paths))
+		if v.full {
+			b.WriteString(strings.Join(paths, " "))
+		} else {
+			b.WriteString(formatThreadPaths(paths))
+		}
 		b.WriteString("\n")
 	}
 }
@@ -227,6 +245,27 @@ type jsonRecord struct {
 	Stems      []string `json:"stems,omitempty"`
 	OtherStems []string `json:"other_stems,omitempty"`
 	Score      float64  `json:"score"`
+	full       bool
+}
+
+// MarshalJSON keeps the record arrays optional in the shared schema while
+// restoring iterable empty arrays for full-detail callers.
+func (r jsonRecord) MarshalJSON() ([]byte, error) {
+	type wire jsonRecord
+	if !r.full {
+		return json.Marshal(wire(r))
+	}
+	if r.Paths == nil {
+		r.Paths = []string{}
+	}
+	if r.Stems == nil {
+		r.Stems = []string{}
+	}
+	return json.Marshal(struct {
+		wire
+		Paths []string `json:"paths"`
+		Stems []string `json:"stems"`
+	}{wire(r), r.Paths, r.Stems})
 }
 
 type jsonSite struct {
@@ -250,49 +289,9 @@ func JSON(res Result) any {
 		out.Omitted = []string{}
 	}
 	for _, th := range res.Threads {
-		jt := jsonThread{Records: []jsonRecord{}}
-		if th.Stem != "" {
-			jt.Stem = strPtr(th.Stem)
-		}
-		if th.Status != "" {
-			jt.Status = strPtr(th.Status)
-		}
-		if th.Title != "" {
-			jt.Title = strPtr(th.Title)
-		}
-		if paths := v.threadPaths(th); len(paths) > 0 {
-			jt.Paths = paths
-			if len(paths) > maxThreadPaths {
-				jt.Paths = paths[:maxThreadPaths]
-				jt.TotalPaths = len(paths)
-			}
-		}
-		recs, total := v.shownRecords(th)
-		if len(recs) < total {
-			jt.TotalRecords = total
-		}
+		jt, recs := v.jsonHeader(th)
 		for _, rec := range recs {
-			jr := jsonRecord{
-				Kind:       rec.Kind,
-				Pointer:    rec.Pointer(),
-				Date:       rec.Date,
-				Text:       rec.Text,
-				OtherStems: rec.OtherStems,
-				Score:      rec.Score,
-			}
-			if v.full {
-				jr.Paths = rec.Paths
-				jr.Stems = rec.Stems
-				if rec.Kind == "commit" {
-					jr.Provenance = rec.Provenance
-				}
-			} else {
-				jr.Text = cut(jr.Text, compactQuoteCut)
-			}
-			if rec.Kind == "commit" && rec.Subject != "" {
-				jr.Subject = strPtr(rec.Subject)
-			}
-			jt.Records = append(jt.Records, jr)
+			jt.Records = append(jt.Records, v.jsonRecord(rec))
 		}
 		out.Threads = append(out.Threads, jt)
 	}
@@ -308,6 +307,56 @@ func JSON(res Result) any {
 		}
 	}
 	return out
+}
+
+func (v *view) jsonHeader(th Thread) (jsonThread, []Record) {
+	jt := jsonThread{Records: []jsonRecord{}}
+	if th.Stem != "" {
+		jt.Stem = strPtr(th.Stem)
+	}
+	if th.Status != "" {
+		jt.Status = strPtr(th.Status)
+	}
+	if th.Title != "" {
+		jt.Title = strPtr(th.Title)
+	}
+	if paths := v.threadPaths(th); len(paths) > 0 {
+		jt.Paths = paths
+		if len(paths) > maxThreadPaths {
+			jt.Paths = paths[:maxThreadPaths]
+			jt.TotalPaths = len(paths)
+		}
+	}
+	shown, total := v.shownRecords(th)
+	if len(shown) < total {
+		jt.TotalRecords = total
+	}
+	return jt, shown
+}
+
+func (v *view) jsonRecord(rec Record) jsonRecord {
+	jr := jsonRecord{
+		Kind:       rec.Kind,
+		Pointer:    rec.Pointer(),
+		Date:       rec.Date,
+		Text:       rec.Text,
+		OtherStems: rec.OtherStems,
+		Score:      rec.Score,
+	}
+	if v.full {
+		jr.full = true
+		jr.Paths = rec.Paths
+		jr.Stems = rec.Stems
+		if rec.Kind == "commit" {
+			jr.Provenance = rec.Provenance
+		}
+	} else {
+		jr.Text = cut(jr.Text, compactQuoteCut)
+	}
+	if rec.Kind == "commit" && rec.Subject != "" {
+		jr.Subject = strPtr(rec.Subject)
+	}
+	return jr
 }
 
 func strPtr(s string) *string { return &s }
@@ -332,11 +381,20 @@ const (
 // of the page's active sort order at unit boundaries (see unitBounder).
 // Budgets too small for any record return a compact omission shell.
 func FormatTextBounded(res Result, maxBytes int) string {
-	if text := FormatText(res); len(text) <= maxBytes {
+	if text := formatText(res, maxBytes); len(text) <= maxBytes {
 		return text
 	}
-	if text, ok := newUnitBounder(res).bound(maxBytes, FormatText); ok {
-		return text
+	b := newUnitBounder(res)
+	if prefix, ok := b.bound(maxBytes, false); ok {
+		return FormatText(prefix)
+	}
+	if len(b.starts) > 0 {
+		floor := b.summary(b.firstEnd(), 0)
+		floor.Site = nil
+		floor.Omitted = withNote(floor.Omitted, noteTextClipped)
+		if text := FormatText(floor); len(text) <= maxBytes {
+			return text
+		}
 	}
 	if maxBytes >= len("omitted:\n") {
 		return "omitted:\n"
@@ -345,17 +403,13 @@ func FormatTextBounded(res Result, maxBytes int) string {
 }
 
 // FormatJSONBounded trims before serialization; it never slices JSON bytes.
-// Full-detail record text over fullJSONTextCap bytes is clipped first. A
+// Full detail retains verbatim quotes when the whole response fits. A
 // positive budget smaller than the summary object returns valid JSON null or
 // a numeric shell. A zero budget cannot contain any valid JSON value.
 func FormatJSONBounded(res Result, maxBytes int) string {
-	res = clipFullJSONText(res)
-	if text := FormatJSON(res); len(text) <= maxBytes {
-		return text
-	}
 	b := newUnitBounder(res)
-	if text, ok := b.bound(maxBytes, FormatJSON); ok {
-		return text
+	if prefix, ok := b.bound(maxBytes, true); ok {
+		return FormatJSON(prefix)
 	}
 	if text, ok := b.jsonFloor(maxBytes); ok {
 		return text
@@ -371,10 +425,7 @@ func FormatJSONBounded(res Result, maxBytes int) string {
 
 // clipFullJSONText clips full-detail record text over fullJSONTextCap bytes
 // (on a rune boundary, marked with an ellipsis) on copies of the records.
-func clipFullJSONText(res Result) Result {
-	if res.detail != DetailFull {
-		return res
-	}
+func clipFullJSONText(res Result) (Result, bool) {
 	needs := false
 	for _, th := range res.Threads {
 		for _, rec := range th.Records {
@@ -382,7 +433,7 @@ func clipFullJSONText(res Result) Result {
 		}
 	}
 	if !needs {
-		return res
+		return res, false
 	}
 	out := res
 	out.Threads = make([]Thread, len(res.Threads))
@@ -401,7 +452,7 @@ func clipFullJSONText(res Result) Result {
 	}
 	out.Truncated = true
 	out.Omitted = withNote(res.Omitted, noteTextClipped)
-	return out
+	return out, true
 }
 
 // withNote returns a copy of notes with note appended unless already present.
@@ -458,7 +509,18 @@ func newUnitBounder(res Result) *unitBounder {
 	if allZero && !b.timeOrder {
 		groupRanked(b.ordered, at)
 	}
+	// Use the same sequence key for memoized wire sizes before and after
+	// trimming. Never write the derived order into caller-owned records.
+	if allZero && len(b.ordered) > 1 {
+		b.res.Threads = append([]Thread(nil), res.Threads...)
+		for i, th := range res.Threads {
+			b.res.Threads[i].Records = append([]Record(nil), th.Records...)
+		}
+	}
 	for pos, r := range b.ordered {
+		if allZero && len(b.ordered) > 1 {
+			b.res.Threads[r.ti].Records[r.ri].seq = pos
+		}
 		b.rank[r.ti][r.ri] = pos
 		if pos == 0 || !sameGroup(at(r), at(b.ordered[pos-1])) {
 			b.starts = append(b.starts, pos)
@@ -470,18 +532,16 @@ func newUnitBounder(res Result) *unitBounder {
 // build keeps the records ranked below keep, drops emptied threads (thread
 // order is preserved by filtering), and records the trim in the summary:
 // Truncated, the omitted count, and — under order "time" — next_before from
-// the last retained record. A partially kept thread's Paths is reset so the
-// formatter recomputes it from the retained records. edit, when non-nil,
-// rewrites each kept record (clipping).
-func (b *unitBounder) build(keep int, notes []string, edit func(*Record)) Result {
-	out := b.res
-	out.Threads = nil
+// the last retained record. Only retained records contribute metadata.
+func (b *unitBounder) build(keep int) Result {
+	out := b.summary(keep, keep)
 	for ti, th := range b.res.Threads {
+		th.Status, th.Title, th.Paths = "", "", nil
 		var kept []Record
 		for ri, rec := range th.Records {
 			if b.rank[ti][ri] < keep {
-				if edit != nil {
-					edit(&rec)
+				if rec.Kind == "ticket" && rec.Stem == th.Stem {
+					th.Status, th.Title = rec.Status, rec.Subject
 				}
 				kept = append(kept, rec)
 			}
@@ -489,19 +549,29 @@ func (b *unitBounder) build(keep int, notes []string, edit func(*Record)) Result
 		if len(kept) == 0 {
 			continue
 		}
-		if len(kept) != len(th.Records) || edit != nil {
-			th.Paths = nil
-		}
 		th.Records = kept
 		out.Threads = append(out.Threads, th)
 	}
-	out.Truncated = true
-	out.Omitted = append([]string(nil), b.res.Omitted...)
-	if dropped := len(b.ordered) - keep; dropped > 0 {
-		out.Omitted = append(out.Omitted, fmt.Sprintf("%d records omitted by byte budget", dropped))
+	return out
+}
+
+func (b *unitBounder) firstEnd() int {
+	if len(b.starts) > 1 {
+		return b.starts[1]
 	}
-	for _, note := range notes {
-		out.Omitted = withNote(out.Omitted, note)
+	return len(b.ordered)
+}
+
+// summary advances past the last complete emitted or skipped group. A
+// scan cap or clipped quote alone does not imply another page.
+func (b *unitBounder) summary(keep, emitted int) Result {
+	out := b.res
+	out.Threads = nil
+	out.Truncated = true
+	out.NextBefore = ""
+	out.Omitted = append([]string(nil), b.res.Omitted...)
+	if dropped := len(b.ordered) - emitted; dropped > 0 {
+		out.Omitted = append(out.Omitted, fmt.Sprintf("%d records omitted by byte budget", dropped))
 	}
 	if b.timeOrder && keep > 0 && (keep < len(b.ordered) || b.res.NextBefore != "") {
 		last := b.ordered[keep-1]
@@ -510,71 +580,194 @@ func (b *unitBounder) build(keep int, notes []string, edit func(*Record)) Result
 	return out
 }
 
-// bound finds, by binary search over the unit count, the largest unit prefix
-// whose render fits maxBytes: O(log units) renders, never a per-record
-// re-render loop. When not even one unit fits, the first unit is emitted
-// clipped (record text shrunk, then paths/stems dropped) so paging still
-// advances past it. ok is false when nothing fits.
-func (b *unitBounder) bound(maxBytes int, render func(Result) string) (string, bool) {
-	units := len(b.starts)
-	if units == 0 {
-		text := render(b.build(0, nil, nil))
-		return text, len(text) <= maxBytes
+// bound searches whole groups in active order. JSON probes add cached sizes
+// of the wire components and serialize the chosen prefix only once.
+func (b *unitBounder) bound(maxBytes int, asJSON bool) (Result, bool) {
+	size := func(res Result) int { return len(formatText(res, maxBytes)) }
+	if asJSON {
+		size = jsonMeasure(maxBytes)
+		if size(b.res) <= maxBytes {
+			return b.res, true
+		}
+		if b.res.detail == DetailFull {
+			var changed bool
+			b.res, changed = clipFullJSONText(b.res)
+			if changed && size(b.res) <= maxBytes {
+				return b.res, true
+			}
+		}
 	}
-	best, found := "", false
-	for lo, hi := 1, units-1; lo <= hi; {
+	var best Result
+	for lo, hi := 1, len(b.starts)-1; lo <= hi; {
 		mid := (lo + hi) / 2
-		if text := render(b.build(b.starts[mid], nil, nil)); len(text) <= maxBytes {
-			best, found, lo = text, true, mid+1
+		prefix := b.build(b.starts[mid])
+		if size(prefix) <= maxBytes {
+			best, lo = prefix, mid+1
 		} else {
 			hi = mid - 1
 		}
 	}
-	if found {
+	if len(best.Threads) > 0 {
 		return best, true
 	}
-	return b.clipFirst(maxBytes, render)
+	if len(b.starts) == 0 {
+		return Result{}, false
+	}
+	return b.clipFirst(maxBytes, asJSON)
 }
 
-// clipFirst emits only the first unit, shrinking every kept record's text to
-// the largest rune cap that fits (binary search), then additionally dropping
-// record paths/stems/other_stems.
-func (b *unitBounder) clipFirst(maxBytes int, render func(Result) string) (string, bool) {
-	keep := len(b.ordered)
-	if len(b.starts) > 1 {
-		keep = b.starts[1]
+// jsonMeasure sizes empty arrays in their containing envelopes, adding
+// elements and separating commas independently. Stop on overflow so an
+// oversized group never expands every bullet's shared paths into JSON.
+func jsonMeasure(budget int) func(Result) int {
+	type headerKey struct {
+		stem, title, status             string
+		paths                           [maxThreadPaths]string
+		count, totalPaths, totalRecords int
 	}
-	maxRunes := 0
-	for _, r := range b.ordered[:keep] {
-		maxRunes = max(maxRunes, utf8.RuneCountInString(b.res.Threads[r.ti].Records[r.ri].Text))
-	}
-	for _, dropFields := range []bool{false, true} {
-		notes := []string{noteTextClipped}
-		if dropFields {
-			notes = append(notes, noteFieldsClipped)
-		}
-		attempt := func(runeCap int) string {
-			return render(b.build(keep, notes, func(rec *Record) {
-				rec.Text = cut(rec.Text, runeCap)
-				if dropFields {
-					rec.Paths, rec.Stems, rec.OtherStems = nil, nil, nil
+	type recordSize struct{ textLen, bytes int }
+	headers := map[headerKey]int{}
+	records := map[int]recordSize{}
+	return func(res Result) int {
+		v := newView(res)
+		threads := res.Threads
+		res.Threads = nil
+		n := jsonSize(JSON(res))
+		for ti, th := range threads {
+			if ti > 0 {
+				n++ // comma between threads
+			}
+			header, shown := v.jsonHeader(th)
+			key := headerKey{
+				stem: th.Stem, title: th.Title, status: th.Status,
+				count: len(header.Paths), totalPaths: header.TotalPaths, totalRecords: header.TotalRecords,
+			}
+			copy(key.paths[:], header.Paths)
+			if _, ok := headers[key]; !ok {
+				headers[key] = jsonSize(header)
+			}
+			n += headers[key]
+			for ri, rec := range shown {
+				if ri > 0 {
+					n++ // comma between records
 				}
-			}))
-		}
-		best, found := "", false
-		for lo, hi := 0, maxRunes; lo <= hi; {
-			mid := (lo + hi) / 2
-			if text := attempt(mid); len(text) <= maxBytes {
-				best, found, lo = text, true, mid+1
-			} else {
-				hi = mid - 1
+				if n > budget || v.full && len(rec.Text) > budget-n {
+					return budget + 1
+				}
+				// The only content change during prefix search is the
+				// optional 4096-byte text cut after a full page overflows.
+				entry, ok := records[rec.seq]
+				if !ok || entry.textLen != len(rec.Text) {
+					entry = recordSize{len(rec.Text), jsonSize(v.jsonRecord(rec))}
+					records[rec.seq] = entry
+				}
+				n += entry.bytes
 			}
 		}
-		if found {
-			return best, true
+		return n
+	}
+}
+
+func jsonSize(value any) int {
+	data, _ := json.Marshal(value)
+	return len(data)
+}
+
+type clipQuote struct {
+	record *Record
+	text   string
+	ends   []int
+}
+
+// clipFirst keeps the entire first group for counts and continuation, but
+// only displayed quotes participate in fitting. Empty quotes establish the
+// fixed cost before any text is decoded or searched.
+func (b *unitBounder) clipFirst(maxBytes int, asJSON bool) (Result, bool) {
+	res := b.build(b.firstEnd())
+	res.Omitted = withNote(res.Omitted, noteTextClipped)
+	v := newView(res)
+	var quotes []clipQuote
+	for ti := range res.Threads {
+		th := &res.Threads[ti]
+		th.Paths = v.threadPaths(*th)
+		shown, _ := v.shownRecords(*th)
+		visible := map[int]bool{}
+		if len(shown) < len(th.Records) {
+			for _, rec := range shown {
+				visible[rec.seq] = true
+			}
+		}
+		for i := range th.Records {
+			r := &th.Records[i]
+			if len(visible) == 0 || visible[r.seq] {
+				quotes = append(quotes, clipQuote{record: r, text: r.Text})
+				r.Text = ""
+			}
 		}
 	}
-	return "", false
+	for _, dropFields := range []bool{false, true} {
+		if dropFields {
+			res.Omitted = withNote(res.Omitted, noteFieldsClipped)
+			for ti := range res.Threads {
+				th := &res.Threads[ti]
+				th.Paths = []string{}
+				for ri := range th.Records {
+					r := &th.Records[ri]
+					r.Paths, r.Stems, r.OtherStems = nil, nil, nil
+				}
+			}
+		}
+		var base int
+		if asJSON {
+			base = jsonMeasure(maxBytes)(res)
+		} else {
+			base = len(formatText(res, maxBytes))
+		}
+		if base > maxBytes {
+			continue
+		}
+		fitQuotes(quotes, maxBytes-base, asJSON, v.full)
+		return res, true
+	}
+	return Result{}, false
+}
+
+// fitQuotes caches byte boundaries up to the display limit. Probe only
+// the changing string contents, excluding the quotes counted in base.
+func fitQuotes(quotes []clipQuote, budget int, asJSON, full bool) {
+	limit := budget
+	if !full {
+		limit = min(limit, compactQuoteCut)
+	}
+	longest := 0
+	for i := range quotes {
+		q := &quotes[i]
+		q.ends = []int{0}
+		for offset := 0; offset < len(q.text) && offset < budget && len(q.ends) <= limit; {
+			_, width := utf8.DecodeRuneInString(q.text[offset:])
+			offset += width
+			q.ends = append(q.ends, offset)
+		}
+		longest = max(longest, len(q.ends)-1)
+	}
+	fits := func(count int) bool {
+		remaining := budget
+		for _, q := range quotes {
+			n := q.ends[min(count, len(q.ends)-1)]
+			if asJSON {
+				n = jsonSize(q.text[:n]) - 2
+			}
+			remaining -= n
+			if remaining < 0 {
+				return false
+			}
+		}
+		return true
+	}
+	n := sort.Search(longest+1, func(n int) bool { return !fits(n) }) - 1
+	for _, q := range quotes {
+		q.record.Text = q.text[:q.ends[min(n, len(q.ends)-1)]]
+	}
 }
 
 // jsonFloor is the last JSON resort when optional metadata outweighs every
@@ -589,6 +782,8 @@ func (b *unitBounder) jsonFloor(maxBytes int) (string, bool) {
 	rec := th.Records[first.ri]
 	floorRec := Record{Kind: rec.Kind, Hash: rec.Hash, Stem: rec.Stem, Section: rec.Section, Score: rec.Score}
 	floor := Result{
+		detail:         b.res.detail,
+		NextBefore:     b.summary(b.firstEnd(), 1).NextBefore,
 		ScannedCommits: b.res.ScannedCommits,
 		Truncated:      true,
 		Threads:        []Thread{{Stem: th.Stem, Records: []Record{floorRec}}},
@@ -597,17 +792,14 @@ func (b *unitBounder) jsonFloor(maxBytes int) (string, bool) {
 	if total := len(b.ordered); total > 1 {
 		floor.Omitted = append(floor.Omitted, fmt.Sprintf("%d records omitted by byte budget", total-1))
 	}
-	if b.timeOrder && (len(b.ordered) > 1 || b.res.NextBefore != "") {
-		floor.NextBefore = cursorOf(rec)
-	}
 	// The record pointer carries ticket identity even when the cursor or the
 	// thread label is too large for the remaining envelope.
 	for step := 0; step < 3; step++ {
 		switch step {
 		case 1:
-			floor.NextBefore = ""
-		case 2:
 			floor.Threads[0].Stem = ""
+		case 2:
+			floor.NextBefore = ""
 		}
 		if text := FormatJSON(floor); len(text) <= maxBytes {
 			return text, true

@@ -299,7 +299,7 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 		t.Fatalf("limit accounting: %v %q", res.Omitted, res.NextBefore)
 	}
 	text := FormatText(res)
-	if !strings.Contains(text, fmt.Sprintf("thread: %s — 3 of %d records\n", stem, defaultLimit)) {
+	if !strings.Contains(text, fmt.Sprintf("thread: %s — 3 records +9 more\n", stem)) {
 		t.Fatalf("compact header:\n%s", text)
 	}
 	if strings.Contains(text, "provenance:") || strings.Count(text, "\n  2026-") != maxQuotesPerThread {
