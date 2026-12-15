@@ -17,7 +17,7 @@ import type { LayoutTicket } from '../lib/layout-scheduler.ts';
 import { startBlobWorker, transferCanvas } from '../lib/offscreen-worker.ts';
 import type { BlobWorkerHandle } from '../lib/offscreen-worker.ts';
 import { nextReseedSeed, sceneryAttributes, sceneryState } from './scenery-renderer.ts';
-import type { HostOptions } from './scenery-host.ts';
+import type { HostOptions, MainHostOptions } from './scenery-host.ts';
 import type { SceneryWorkerCommand, SceneryWorkerReply, SceneryWorkerSnapshot } from './worker-protocol.ts';
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
 import type { ShaderPackEngineEvent, ShaderPackLoadOutcome } from '../shader-pack/engine-types.ts';
@@ -31,7 +31,7 @@ export interface SceneryWorkerProxyDeps {
   /** Worker script text (bundled worker-source string). */
   source: string;
   /** Main-thread scenery-host mount used for fallback. */
-  mountMain(options: HostOptions): SceneryHostHandle;
+  mountMain(options: MainHostOptions): SceneryHostHandle;
   /** Broadcast weather override new mounts start from. */
   retainedWeather(): WeatherStatePayload | null;
   /** Called once when the outer handle is disposed. */
