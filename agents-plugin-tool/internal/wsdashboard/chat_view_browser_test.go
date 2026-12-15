@@ -22,9 +22,10 @@ import (
 
 // Real session render, sandbox bridge, conversation history, and fragment swaps.
 func TestChatViewProductionBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
@@ -103,9 +104,10 @@ flowchart LR
 // Production hosts relay the visible top into height-sized article documents;
 // maximized documents instead use native sticky inside their own scrollport.
 func TestArticleMathAndStickyHostsBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)

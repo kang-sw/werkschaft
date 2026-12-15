@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type computerUseBrowserHost struct {
@@ -52,9 +53,7 @@ func TestComputerUseBrowserAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser acceptance starts a dashboard listener and Chromium")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())

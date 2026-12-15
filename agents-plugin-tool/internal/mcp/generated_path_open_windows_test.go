@@ -66,6 +66,7 @@ func TestGeneratedPathGrantAndWriteOnLongPath(t *testing.T) {
 	for len(dir) < 270 {
 		dir = filepath.Join(dir, strings.Repeat("g", 40))
 	}
+	dir = filepath.Join(dir, "review-paths")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -142,4 +143,46 @@ func TestPathWriteWindowsSlashVariants(t *testing.T) {
 	}); !toolIsError(t, resp) || !strings.Contains(resp, "not generated for this session key") {
 		t.Fatalf("forward-slash traversal refusal = %s", resp)
 	}
+}
+
+func TestGeneratedPathFileIDWindows(t *testing.T) {
+	if _, err := generatedPathFileID(nil, nil, nil); err == nil {
+		t.Fatal("generatedPathFileID(nil, nil, nil) succeeded, want error")
+	}
+
+	path := filepath.Join(t.TempDir(), "artifact.md")
+	if err := os.WriteFile(path, []byte("probe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := openGeneratedPathGrant(path)
+	if err != nil {
+		t.Fatalf("openGeneratedPathGrant: %v", err)
+	}
+	defer opened.Close()
+
+	want, err := wsstate.StatHandle(opened)
+	if err != nil {
+		t.Fatalf("wsstate.StatHandle: %v", err)
+	}
+	got, err := generatedPathFileID(opened, nil, nil)
+	if err != nil {
+		t.Fatalf("generatedPathFileID(opened, nil, nil): %v", err)
+	}
+	if got != want.ID || got.Index == 0 {
+		t.Fatalf("generatedPathFileID = %+v, want %+v with non-zero Index", got, want.ID)
+	}
+
+	t.Run("zero serial nonzero index", func(t *testing.T) {
+		wantID := wsstate.FileID{Volume: 0, Index: 7}
+		gotID, err := validateWindowsGeneratedPathFileID(wantID)
+		if err != nil || gotID != wantID {
+			t.Fatalf("validateWindowsGeneratedPathFileID(%+v) = %+v, %v; want %+v, nil", wantID, gotID, err, wantID)
+		}
+	})
+
+	t.Run("nonzero serial zero index", func(t *testing.T) {
+		if gotID, err := validateWindowsGeneratedPathFileID(wsstate.FileID{Volume: 1, Index: 0}); err == nil {
+			t.Fatalf("validateWindowsGeneratedPathFileID(Volume:1 Index:0) = %+v, nil; want error", gotID)
+		}
+	})
 }

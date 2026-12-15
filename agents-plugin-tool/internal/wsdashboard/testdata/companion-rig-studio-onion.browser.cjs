@@ -1,17 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
-let chromium;
-try { ({chromium} = require(process.env.WS_PLAYWRIGHT_MODULE)); }
-catch { process.exit(77); }
+const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, pack] = process.argv.slice(2);
 (async () => {
-  let browser;
-  try {
-    browser = await chromium.launch({headless:true, args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
-  } catch (error) {
-    if (/Executable doesn't exist/.test(String(error))) process.exit(77);
-    throw error;
-  }
+  const browser = await chromium.launch({headless:true, args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(process.env.CI ? 60000 : 20000);
   const errors = [];

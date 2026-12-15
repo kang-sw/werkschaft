@@ -4,12 +4,12 @@ package wsdashboard
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestWindowCameraBrowser drives the status-bar window camera (ticket
@@ -28,9 +28,10 @@ import (
 // rejection, and the held recovery UI. Set
 // WS_CAMERA_SHOT_DIR to keep screenshots (never committed).
 func TestWindowCameraBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium window camera acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {

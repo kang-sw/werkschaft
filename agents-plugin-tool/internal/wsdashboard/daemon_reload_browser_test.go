@@ -16,13 +16,16 @@ import (
 	"time"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Exercises the production assets handler and toast surface across real page reloads.
 func TestDaemonReloadToastBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("requires Chromium")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	read := func(name string) string {
 		b, err := os.ReadFile("assets/" + name)
 		if err != nil {
@@ -190,9 +193,10 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
 //   - clearing the framed session's draft triggers the deferred shell reload
 //     automatically and shows the post-reload confirmation toast once.
 func TestDaemonReloadShellBannerAndSkewGuardBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("requires Chromium")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 
 	assets, err := loadDashboardAssets()
 	if err != nil {

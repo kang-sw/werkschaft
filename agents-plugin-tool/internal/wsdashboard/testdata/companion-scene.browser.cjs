@@ -3,15 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { captureReferences } = require('./companion-scene-reference.cjs');
-let chromium;
-try { ({ chromium } = require(process.env.WS_PLAYWRIGHT_MODULE)); }
-catch (error) {
-  if (error.code !== 'MODULE_NOT_FOUND') throw error;
-  console.log('Playwright is absent'); process.exit(77);
-}
-if (!fs.existsSync(chromium.executablePath())) {
-  console.log('Cached Chromium is absent'); process.exit(77);
-}
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, captures] = process.argv.slice(2);
 const scenes = ['colosseum', 'moraine'], tods = ['day', 'golden', 'blue'];
 const summary = {

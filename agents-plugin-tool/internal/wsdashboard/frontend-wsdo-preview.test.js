@@ -6,6 +6,10 @@ const vm = require('node:vm');
 const winSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-window.js', 'utf8');
 const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
 const motionSrc = fs.readFileSync(__dirname + '/assets/dashboard-conv-motion.js', 'utf8');
+// The DOM-free engine bridge (WsConvMotionCore) the adapter drives; the
+// dashboard script loads it before dashboard-conv-motion.js.
+const motionCoreBridge = fs.readFileSync(__dirname + '/assets/generated/conv-motion-classic.mjs', 'utf8');
+const motionCoreSrc = fs.readFileSync(__dirname + '/../../frontend/src/conv-motion/core.ts', 'utf8');
 const mdSrc = fs.readFileSync(__dirname + '/assets/md-parser.js', 'utf8');
 
 // opts.noMd skips md-parser.js so window.WsMdParser stays absent.
@@ -127,7 +131,7 @@ function loadMotion(extra) {
   const { root, byId } = buildDoc();
   const ctx = Object.assign({ Math, Number, String, Array, Object, JSON, Map, Set, RegExp, Date, isFinite, parseInt, document: doc }, extra || {});
   vm.createContext(ctx);
-  vm.runInContext(motionSrc + '\nthis.WsConvMotion = WsConvMotion;', ctx);
+  vm.runInContext(motionCoreBridge + '\n' + motionSrc + '\nthis.WsConvMotion = WsConvMotion;', ctx);
   return { M: ctx.WsConvMotion, root, byId };
 }
 
@@ -462,7 +466,10 @@ test('butterfly flights: randomized per flight, deterministic per seed, unknown 
 
 test('spawn FX never paints a rectangular sweep or an arbitrary fallback point', () => {
   assert.ok(!/drawSpawnSweep|fillRect\(/.test(motionSrc.slice(motionSrc.indexOf('function spawnFX('), motionSrc.indexOf('function findLiveRegion('))), 'no sweep band');
+  // Spawn FX drawing lives in the engine core: no sweep band anywhere there.
+  assert.ok(!/drawSpawnSweep|fillRect\(/.test(motionCoreSrc), 'no sweep band in the engine');
   assert.ok(!/bw \* \.32|bh \* \.7/.test(motionSrc), 'no arbitrary anchor');
+  assert.ok(!/bw \* \.32|bh \* \.7/.test(motionCoreSrc), 'no arbitrary anchor in the engine');
 });
 
 // --- Spawn butterfly rendering and spawn FX lifecycle (engine under a fake

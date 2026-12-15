@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -23,9 +24,7 @@ func TestCenterNavigationBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for cached Playwright")
-	}
+	wstestutil.RequirePlaywright(t)
 	st := &wswhiteboard.State{}
 	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	for n, name := range []string{"stream", "first-pin", "second-pin"} {

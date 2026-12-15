@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -22,9 +23,10 @@ import (
 // path and the client's existing localStorage opt-out differ. No timing ratio is
 // a correctness gate; optional elapsed/heap evidence uses WS_BOARD_JSON_METRICS.
 func TestBoardJSONMetricsBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("requires Chromium and full-page fixture")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

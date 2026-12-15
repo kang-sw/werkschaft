@@ -42,7 +42,7 @@ func dashboardTestControlEnv(key string) bool {
 
 	case
 		"WS_ACCOUNT_SHOTS", "WS_AGPOP_SHOTS", "WS_AGY_BLOCKING_HELPER",
-		"WS_AGY_HELPER_STARTED", "WS_ALERT_HISTORY_SHOTS", "WS_ARTICLE_HOST_ARTIFACTS",
+		"WS_AGY_HELPER_STARTED", "WS_ALERT_HISTORY_SHOTS", "WS_ALLOW_PLAYWRIGHT_SKIP", "WS_ARTICLE_HOST_ARTIFACTS",
 		"WS_AUDIT_BOUND_EXPECT", "WS_AUDIT_BOUND_SHOTS", "WS_AUDIT_P2_SHOTS",
 		"WS_AUDIT_P3_SHOTS", "WS_AUDIT_SHOTS", "WS_AUTO_PERMISSION_SHOTS",
 		"WS_BAND3_BOARDW_SHOTS", "WS_BG_EXEC_SHOTS", "WS_BINARY_PICKER_SHOTS",
@@ -102,8 +102,10 @@ func dashboardTestControlEnv(key string) bool {
 }
 
 func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
-	if !dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") {
-		t.Fatal(`dashboardTestControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	for _, key := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_ALLOW_PLAYWRIGHT_SKIP"} {
+		if !dashboardTestControlEnv(key) {
+			t.Fatalf("dashboardTestControlEnv(%q) = false, want true", key)
+		}
 	}
 	if dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") {
 		t.Fatal(`dashboardTestControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)

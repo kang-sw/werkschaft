@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestAccountSettingsBrowser(t *testing.T) {
@@ -21,9 +22,7 @@ func TestAccountSettingsBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Account in cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_ACCOUNT_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_ACCOUNT_SHOTS must be absolute")

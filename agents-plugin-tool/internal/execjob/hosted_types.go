@@ -93,10 +93,13 @@ type HostedJobRow struct {
 	// HolderID is the job's holder; PID its process.
 	HolderID string
 	PID      int
-	State    string
-	ExitCode *int
-	Signal   *int
-	Error    string
+	// PayloadPID records successful local lock admission, including after exit.
+	// PID remains the holder's process identity for stdin readiness.
+	PayloadPID int
+	State      string
+	ExitCode   *int
+	Signal     *int
+	Error      string
 	// StartedAt and EndedAt are epoch milliseconds; EndedAt is zero while
 	// running.
 	StartedAt int64

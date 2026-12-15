@@ -351,3 +351,26 @@ test("exact-fit output stays byte-identical and compact fallback stays bounded",
     assert.equal(out.rows, 1);
   }
 });
+
+test("history timing renders wait, run, and timestamps across unacquired and started edge cases", () => {
+  const cases: Array<[string, Partial<LockItem>, string[], { enq?: boolean; start?: boolean; fin?: boolean }]> = [
+    ["cancel-absent-started", { outcome: "cancelled", enqueued_at: BASE - 5 * MIN, finished_at: BASE - 2 * MIN, duration_ms: 0 }, ["wait=3m"], { enq: true, fin: true }],
+    ["cancel-zero-started", { outcome: "cancelled", enqueued_at: BASE - 4 * MIN, started_at: 0, finished_at: BASE - 3 * MIN }, ["wait=1m"], { enq: true, fin: true }],
+    ["cancel-zero-wait", { outcome: "cancelled", enqueued_at: BASE - 6 * MIN, started_at: 0, finished_at: BASE - 6 * MIN, duration_ms: 0 }, ["wait=0ms"], { enq: true, fin: true }],
+    ["cancel-no-enqueue", { outcome: "cancelled", started_at: 0, finished_at: BASE - MIN, duration_ms: 0 }, [], { fin: true }],
+    ["reversed-unacquired", { outcome: "cancelled", enqueued_at: BASE - 2 * MIN, started_at: 0, finished_at: BASE - 5 * MIN, duration_ms: 0 }, [], { enq: true, fin: true }],
+    ["reversed-started", { outcome: "pass", enqueued_at: BASE - 2 * MIN, started_at: BASE - 5 * MIN, finished_at: BASE - MIN, duration_ms: 4 * MIN }, ["run=4m"], { enq: true, start: true, fin: true }],
+    ["started-zero-dur-explicit", { outcome: "pass", enqueued_at: BASE - 10 * MIN, started_at: BASE - 8 * MIN, finished_at: BASE - 8 * MIN, duration_ms: 0 }, ["wait=2m", "run=0ms"], { enq: true, start: true, fin: true }],
+    ["started-zero-dur-computed", { outcome: "pass", enqueued_at: BASE - 12 * MIN, started_at: BASE - 11 * MIN, finished_at: BASE - 11 * MIN }, ["wait=1m", "run=0ms"], { enq: true, start: true, fin: true }],
+    ["positive-fallback-dur", { outcome: "pass", enqueued_at: BASE - 20 * MIN, started_at: 0, finished_at: BASE - 17 * MIN, duration_ms: 250 }, ["wait=3m", "run=250ms"], { enq: true, fin: true }],
+  ];
+  for (const [id, item, wantTokens, { enq = false, start = false, fin = false }] of cases) {
+    const out = buildLockTraceDump(makeInput({ view: { history: [{ attempt_id: id, host_id: "local", slot: "default", lane: "default", ...item }] } }));
+    assert.equal(out.rows, 1, id);
+    const timing = out.text.match(/^\s+- timing: (.+)$/m)?.[1] ?? "";
+    assert.deepEqual([...timing.matchAll(/\b(?:wait|run)=[^\s,]+/g)].map((m) => m[0]), wantTokens, id);
+    assert.equal(/\benqueued=/.test(timing), enq, `${id} enqueued`);
+    assert.equal(/\bstarted=/.test(timing), start, `${id} started`);
+    assert.equal(/\bfinished=/.test(timing), fin, `${id} finished`);
+  }
+});

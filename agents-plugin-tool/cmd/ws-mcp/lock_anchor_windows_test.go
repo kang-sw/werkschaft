@@ -41,10 +41,10 @@ func TestLockAnchorInvalidExecutable126(t *testing.T) {
 	}
 	diagnostic := newControllerCapture()
 	domain := uuid.NewString()
-	code := runLockControllerCore(context.Background(), lockControllerOptions{
+	code := runLockControllerCore(context.Background(), isolatedLockOptions(t, lockControllerOptions{
 		Domain: domain, Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
 		Env: []string{}, Cwd: root, Payload: []string{bad}, Stdout: io.Discard, Stderr: diagnostic,
-	}, nil, lockControllerHooks{})
+	}), nil, lockControllerHooks{})
 	if code != 126 || !strings.HasSuffix(diagnostic.String(), wslock.FormatResult(domain, wslock.OutcomeFail, 126, nil)) {
 		t.Fatalf("code=%d stderr=%s", code, diagnostic.String())
 	}

@@ -74,6 +74,7 @@ type lockLifecycleFixture struct {
 	hub                   *holderhub.Hub
 	projection            *wslockview.Projector
 	root, binary, payload string
+	environ               []string
 	unfenceable           atomic.Bool
 	lockFinished          func(execjob.LockFinish)
 }
@@ -84,7 +85,7 @@ func newLockLifecycleFixture(t *testing.T, unfenceable ...bool) *lockLifecycleFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &lockLifecycleFixture{root: t.TempDir(), binary: buildDashboardTestBin(t, ""), payload: payload}
+	f := &lockLifecycleFixture{root: t.TempDir(), binary: buildDashboardTestBin(t, ""), payload: payload, environ: lockTestEnv(t, os.Environ())}
 	f.unfenceable.Store(len(unfenceable) > 0 && unfenceable[0])
 	f.open(t)
 	t.Cleanup(func() {
@@ -135,7 +136,7 @@ func (f *lockLifecycleFixture) detach(t *testing.T) {
 }
 func (f *lockLifecycleFixture) request(mode, sentinel, lane string) execjob.HostedLaunch {
 	return execjob.HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: f.root, Cwd: f.root,
-		Argv: []string{f.payload, "-test.run=^TestHostedLockLifecyclePayload$"}, Environ: append(os.Environ(), "HOSTED_LOCK_PAYLOAD="+mode, "HOSTED_LOCK_SENTINEL="+sentinel),
+		Argv: []string{f.payload, "-test.run=^TestHostedLockLifecyclePayload$"}, Environ: append(append([]string(nil), f.environ...), "HOSTED_LOCK_PAYLOAD="+mode, "HOSTED_LOCK_SENTINEL="+sentinel),
 		StdinOpen: true, Async: true, Lock: &execjob.LockSpec{Lane: lane}}
 }
 func (f *lockLifecycleFixture) launch(t *testing.T, mode, sentinel, lane string) execjob.HostedView {

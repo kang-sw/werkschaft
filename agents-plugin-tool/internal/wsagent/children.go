@@ -464,40 +464,63 @@ func (r *Runner) deliver(id string) {
 	if child == nil {
 		return
 	}
-	rec := child.record()
-	if len(rec.PendingReports) == 0 || rec.Parent == nil || rec.Parent.Kind != ParentConversation {
-		return
-	}
 	ready := func(p PendingReport) bool { return r.collectionReportReady(id, p.ID) }
-	if !slices.ContainsFunc(rec.PendingReports, ready) {
-		return
-	}
-	parent := r.convKnown(rec.Parent.ReplyID)
-	if parent == nil {
-		return
-	}
-	// Read before either loop step: the last handed report carries the
-	// child's unreleased-worktree block, current as of this delivery.
-	nudge := r.worktreeNudge(rec)
-	child.do(func() {
-		if child.closed {
+	// routeExhausted consumes metadata; retain its text across failed admission.
+	texts := map[string]string{}
+	childRetries, parentRetries := 0, 0
+	for child != nil {
+		select {
+		case <-r.quit:
+			return
+		default:
+		}
+		rec := child.record()
+		if len(rec.PendingReports) == 0 || rec.Parent == nil || rec.Parent.Kind != ParentConversation || !slices.ContainsFunc(rec.PendingReports, ready) {
 			return
 		}
-		texts := child.routeExhausted(parent)
-		child.prepareCollectionReports(texts)
-		if !slices.ContainsFunc(child.rec.PendingReports, ready) {
+		parent := r.convKnown(rec.Parent.ReplyID)
+		if parent == nil {
 			return
 		}
-		parent.do(func() {
-			if parent.closed {
+		r.atParkBoundary("reportChild", child)
+		r.atParkBoundary("reportParent", parent)
+		// Read outside either loop; the last report carries this nudge.
+		nudge := r.worktreeNudge(rec)
+		parentRan := true
+		childRan := child.do(func() {
+			if child.closed || child.quitting {
 				return
 			}
-			taken := child.takePendingReports(ready)
-			// The parent's waiting mail (a child's mailbox.send report the
-			// debounce holds) goes in the same wake, ahead of the reports.
-			parent.takeReportsWithMail(child.reportTexts(taken, nudge, func(id string) string { return texts[id] }))
+			for id, text := range child.routeExhausted(parent) {
+				texts[id] = text
+			}
+			child.prepareCollectionReports(texts)
+			if !slices.ContainsFunc(child.rec.PendingReports, ready) {
+				return
+			}
+			parentRan = parent.do(func() {
+				if parent.closed || parent.quitting {
+					return
+				}
+				taken := child.takePendingReports(ready)
+				// Waiting mail goes ahead of the reports in the same wake.
+				parent.takeReportsWithMail(child.reportTexts(taken, nudge, func(id string) string { return texts[id] }))
+			})
 		})
-	})
+		if !childRan && child.isParkedOut() {
+			child = r.retryUnpark(id, childRetries)
+			childRetries++
+			continue
+		}
+		if !parentRan && parent.isParkedOut() {
+			if r.retryUnpark(rec.Parent.ReplyID, parentRetries) == nil {
+				return
+			}
+			parentRetries++
+			continue
+		}
+		return
+	}
 }
 
 // deliverPending hands every open conversation's pending reports to its

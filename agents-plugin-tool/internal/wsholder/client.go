@@ -65,11 +65,12 @@ const (
 
 // ChildStatus is a holder's child: State is "none", "running", or "exited".
 type ChildStatus struct {
-	State    string `json:"state"`
-	PID      int    `json:"pid,omitempty"`
-	Mode     string `json:"mode,omitempty"`
-	ExitCode *int   `json:"exit_code,omitempty"`
-	Signal   *int   `json:"signal,omitempty"`
+	State      string `json:"state"`
+	PID        int    `json:"pid,omitempty"`
+	PayloadPID int    `json:"payload_pid,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	ExitCode   *int   `json:"exit_code,omitempty"`
+	Signal     *int   `json:"signal,omitempty"`
 	// Reason and Detail are an exited child's exit reason and its optional
 	// explanation (a failed launch carries the starter's error as Detail).
 	// StoppedAt is the RFC3339/RFC3339Nano UTC exit timestamp when known.
@@ -86,8 +87,9 @@ type ChildStatus struct {
 // the ring ("output", "exit"), a "gap" (the records From..To-1 have left
 // the ring), or "detached" (a newer attach took over).
 type Event struct {
-	Event string `json:"event"`
-	Seq   uint64 `json:"seq,omitempty"`
+	Event      string `json:"event"`
+	PayloadPID int    `json:"payload_pid,omitempty"`
+	Seq        uint64 `json:"seq,omitempty"`
 	// Stream is "stdout", "stderr", or "pty"; Data is the record's bytes.
 	Stream  string `json:"stream,omitempty"`
 	Data    []byte `json:"data,omitempty"`

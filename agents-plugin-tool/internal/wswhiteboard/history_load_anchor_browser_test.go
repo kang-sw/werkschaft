@@ -11,21 +11,20 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // Loading above a fold keeps the row under it at the same viewport position,
 // in the page scroller and in a nested one, for a top fold and an inner fold,
 // across repeated clicks, also while late images in the loaded rows size.
 // A wheel during that settle window ends the hold, and the hold ends by
-// itself. Needs WS_PLAYWRIGHT_MODULE.
+// itself. Requires Playwright.
 func TestHistoryLoadAnchorBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

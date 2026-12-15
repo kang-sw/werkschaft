@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // companionSMStageTestScript is deliberately legacy: its intents must be
@@ -31,9 +32,7 @@ func TestCompanionStateMachineStageBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy browser fixture")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	wsdevassets.Revert()
 	if name, _ := companionStateMachineAsset(); name == "" {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
@@ -89,9 +88,7 @@ func TestCompanionStateMachineDefaultPackAuthorityBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy browser fixture")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	wsdevassets.Revert()
 	if name, _ := companionStateMachineAsset(); name == "" {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {

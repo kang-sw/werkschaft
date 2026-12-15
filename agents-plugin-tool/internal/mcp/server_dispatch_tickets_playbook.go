@@ -519,7 +519,7 @@ func (s *Server) handlePathGenerate(id json.RawMessage, args, meta map[string]an
 	key, _ := args["session_key"].(string)
 	// A refused grant leaves the reserved files in place: an orphan empty
 	// file is harmless, deleting content another process saved is not.
-	if err := processGeneratedWrites.grant(key, generated); err != nil {
+	if err := s.generatedWrites().grant(key, generated); err != nil {
 		return toolTextResponse(id, "", err)
 	}
 	paths := make([]string, 0, len(generated))
@@ -539,7 +539,7 @@ func (s *Server) handlePathWrite(id json.RawMessage, args, meta map[string]any) 
 	if !pathOK || !contentOK {
 		return toolTextResponse(id, "", fmt.Errorf("path.write: path and content must be strings"))
 	}
-	if err := processGeneratedWrites.write(key, path, content); err != nil {
+	if err := s.generatedWrites().write(key, path, content); err != nil {
 		return toolTextResponse(id, "", err)
 	}
 	return toolTextResponse(id, "wrote "+path+"\n", nil)

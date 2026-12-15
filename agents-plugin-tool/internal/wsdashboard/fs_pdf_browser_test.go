@@ -8,24 +8,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Opt-in, single-attempt new-headless Chromium check. Headless shell has no
+// Single-attempt new-headless Chromium check. Headless shell has no
 // PDF viewer and must never be used as evidence that a PDF rendered.
 func TestFSPDFBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for full-Chromium PDF verification")
-	}
+	wstestutil.RequirePlaywright(t)
 	f := startPageFixture(t, lanMode)
 	local, _ := fsViewers(t, f)
 	writeFile(t, filepath.Join(f.project, "doc.pdf"), pdfBrowserDocument())
@@ -47,9 +46,6 @@ func TestFSPDFBrowser(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("full-Chromium PDF check (one attempt): %v\n%s", err, output)
-	}
-	if strings.HasPrefix(string(output), "SKIP:") {
-		t.Skip(strings.TrimSpace(string(output)))
 	}
 	t.Log(strings.TrimSpace(string(output)))
 }

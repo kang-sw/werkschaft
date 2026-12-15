@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestRailDragReorderBrowser drives the rail's session drag in Chromium
@@ -72,9 +73,7 @@ func TestRailDragLiveBrowser(t *testing.T) {
 // PLAYWRIGHT_BROWSERS_PATH must name cached browsers.
 func railDragFixture(t *testing.T, pageIDs ...string) (string, func(n int)) {
 	t.Helper()
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))

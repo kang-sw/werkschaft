@@ -13,24 +13,14 @@ import (
 	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
-// Uses cached browser dependencies only; no daemon, server or download.
+// Uses cached browser dependencies via requireViewedPerfBrowser; no daemon,
+// server, or download.
 func TestHistoryItemTextWidthBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	playwright, chromium := os.Getenv("WS_VIEWED_PERF_PLAYWRIGHT"), os.Getenv("WS_VIEWED_PERF_CHROMIUM")
-	if playwright == "" || chromium == "" {
-		t.Skip("set WS_VIEWED_PERF_PLAYWRIGHT and WS_VIEWED_PERF_CHROMIUM to cached local paths")
-	}
-	for _, path := range []string{playwright, chromium} {
-		if !filepath.IsAbs(path) {
-			t.Fatalf("browser dependency path must be absolute: %q", path)
-		}
-		if _, err := os.Stat(path); err != nil {
-			t.Skipf("browser dependency unavailable: %v", err)
-		}
-	}
+	requireViewedPerfBrowser(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

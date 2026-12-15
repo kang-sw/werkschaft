@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wsusercmd"
 )
 
@@ -22,6 +23,7 @@ func TestUserCommandClientSuites(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
+	wstestutil.LookupPlaywright(t)
 	runNodeTestSuite(t, "testdata/composer-usercmd-v2.test.cjs")
 	runNodeTestSuite(t, "testdata/composer-usercmd-compact.test.cjs")
 }
@@ -41,9 +43,7 @@ func TestUserCommandBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_USERCMD_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_USERCMD_SHOTS must be absolute")

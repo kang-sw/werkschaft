@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
@@ -15,9 +14,10 @@ import (
 )
 
 func TestBoardItemStatesSSEBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	f := startPageFixture(t)
 	f.src.setPage("livesession", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "same board"), BoardItemStates: map[string]BoardItemState{
 		"7": {State: "open", Class: "policy", Title: "Question"},

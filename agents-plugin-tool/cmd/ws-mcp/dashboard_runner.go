@@ -232,6 +232,15 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		// A spawned child's turn report names the pooled worktrees it
 		// acquired and still holds, from memory when it holds none.
 		WorktreeNudge: mcp.ChildWorktreeNudge,
+		// Cross-workspace Clone/Move inspects and copies external session
+		// stores (boards, attachments, agenda, mailbox queue, worktree leases).
+		SessionMigration: mcp.NewSessionMigrationStores(mcp.SessionMigrationStoresOptions{
+			DashboardDir:   dir,
+			Boards:         boards,
+			Mailbox:        mail,
+			SessionRecords: companion.sessionRecords,
+			Log:            logw,
+		}),
 		// agent.spawn routes role tiers through the packaged playbook
 		// roles' agent.tier_routing graph.
 		TierRoles: mcp.PackagedTierRoles,

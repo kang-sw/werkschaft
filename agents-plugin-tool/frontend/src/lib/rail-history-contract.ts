@@ -26,6 +26,14 @@ export interface RailHistoryRow {
   readonly html?: string;
 }
 
+/** Keyset position of the last raw catalog row a page scanned. */
+export interface RailHistoryBoundary {
+  readonly id: string;
+  readonly bucket: string;
+  readonly activity_ms: number;
+  readonly seq?: number;
+}
+
 /** `GET /rail/history?cursor=<token>&limit=<n>` (empty cursor = first page). */
 export interface RailHistoryPage {
   readonly state: RailHistoryState;
@@ -35,6 +43,12 @@ export interface RailHistoryPage {
   readonly exhausted: boolean;
   /** Archive high-water observed while serving; seeds since-mode catch-up. */
   readonly seq: number;
+  /**
+   * Last raw catalog row scanned, which may lie past `rows.at(-1)` when
+   * pending-hot rows were filtered. Absent when the catalog returned no rows
+   * or from older servers; clients then fall back to `rows.at(-1)`.
+   */
+  readonly end?: RailHistoryBoundary;
 }
 
 /** `GET /rail/history?since=<seq>&limit=<n>`: rows with archive_seq > since. */
