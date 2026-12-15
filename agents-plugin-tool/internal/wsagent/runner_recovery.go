@@ -143,8 +143,13 @@ func (c *conv) clearProcessMCP() {
 	c.mcpLiveOK = nil
 }
 
-// mcpConnected marks server connected in this process.
+// mcpConnected marks a server healthy unless its init tool table is still missing.
 func (c *conv) mcpConnected(server string) {
+	// Transport alone cannot restore an init-evicted tool table or cancel
+	// its deferred restart. Presence and live successes clear this first.
+	if c.mcpInitToolsMissing[server] {
+		return
+	}
 	if c.mcpSeen == nil {
 		c.mcpSeen = map[string]bool{}
 	}
@@ -271,8 +276,7 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mcp status: %v\n", c.rec.ReplyID, err)
 	}
 	for _, s := range status {
-		// Connected transport cannot prove an init-evicted tool table came back.
-		if s.Status == MCPConnected && !c.mcpInitToolsMissing[s.Name] {
+		if s.Status == MCPConnected {
 			c.mcpConnected(s.Name)
 		}
 	}

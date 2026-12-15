@@ -25,7 +25,7 @@ func TestClaudeMCPInitTools(t *testing.T) {
 	missing := Event{MCPCheck: true, MCPRefresh: "ws", MCPToolsMissing: "ws"}
 	present := Event{MCPInitToolsPresent: "ws"}
 	unchanged := []Event{{MCPServers: connected}}
-	listed := []Event{{MCPServers: connected}, present}
+	listed := []Event{present, {MCPServers: connected}}
 	for _, tc := range []struct {
 		name    string
 		spec    StartSpec
