@@ -131,11 +131,15 @@ func (s *compactionAmbientState) delta(key string, active bool, on, off string) 
 const parallelWorktreeInactiveDirective = "Parallel worktree mode is no longer active for this worktree; normal branch switching in this worktree is permitted again."
 
 func (c *conv) compactionAmbientBlock() string {
+	return c.compactionAmbientBlockWithAddress(c.sessionAddressDirective)
+}
+
+func (c *conv) compactionAmbientBlockWithAddress(resolveAddress func() string) string {
 	epoch, _ := c.compactionCount()
 	if c.compactionAmbient.compactions != epoch {
 		c.compactionAmbient = compactionAmbientState{compactions: epoch}
 	}
-	address := c.sessionAddressDirective()
+	address := resolveAddress()
 	if !c.rec.Lead {
 		// Ensure durable steer receipts retain address-only worker directives.
 		if c.compactionAmbient.pending == nil {

@@ -318,12 +318,20 @@ func TestQueuedMailSteerDurableRollbackFailure(t *testing.T) {
 
 func TestQueuedMailSteerBoundedWrites(t *testing.T) {
 	runQueuedMailBackends(t, func(t *testing.T, kind ProcessKind) {
-		flush := func(n int) int {
+		flush := func(n int, refuse bool) int {
 			mail := make([]string, n)
 			for i := range mail {
 				mail[i] = fmt.Sprintf("pending %d", i)
 			}
 			c, p := newQueuedMailWorker(t, kind, mail)
+			resolutions := 0
+			c.r.opts.SessionAddressContext = func(_, _, _ string) (string, string, string) {
+				resolutions++
+				return "repo", "branch", "label"
+			}
+			if refuse {
+				p.onSteer = func(int) error { return errors.New("first steer refused") }
+			}
 			writes := 0
 			observeQueuedMailWrites(c, func(Record) error {
 				writes++
@@ -331,15 +339,28 @@ func TestQueuedMailSteerBoundedWrites(t *testing.T) {
 			})
 			c.steerWorker()
 			rec := queuedMailSnapshot(t, c)
+			if resolutions != 1 {
+				t.Fatalf("address resolutions for %d messages (refuse=%t) = %d, want 1", n, refuse, resolutions)
+			}
+			if refuse {
+				if len(p.attempts) != 1 || !slices.Equal(rec.Mail, mail) {
+					t.Fatalf("refusal attempts=%d remaining=%q, want original FIFO", len(p.attempts), rec.Mail)
+				}
+				return writes
+			}
 			checkQueuedMailJournal(t, rec, mail)
 			if len(p.attempts) != n || len(rec.Mail) != 0 {
 				t.Fatalf("attempts=%d, want %d, remaining=%q", len(p.attempts), n, rec.Mail)
 			}
 			return writes
 		}
-		one, many := flush(1), flush(32)
+		one, many := flush(1, false), flush(32, false)
 		if one != 1 || many != one {
 			t.Fatalf("record writes for 1 and 32 messages = %d and %d, want one each", one, many)
+		}
+		one, many = flush(1, true), flush(32, true)
+		if one != 2 || many != one {
+			t.Fatalf("refused record writes for 1 and 32 messages = %d and %d, want two each", one, many)
 		}
 	})
 }

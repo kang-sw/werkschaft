@@ -59,9 +59,25 @@ func (c *conv) steerQueuedMail() {
 // legend and model-only directives. Receipts can arrive independently.
 func (c *conv) prepareMailSteers(mail []ClaimedMail) []durableSteer {
 	batch := make([]durableSteer, len(mail))
+	// Resolve after the epoch reset, then restore pendingAddress for each
+	// receipt: settling the previous message clears its pending state.
+	var resolved bool
+	var address, pendingAddress string
+	resolveAddress := func() string {
+		if !resolved {
+			address = c.sessionAddressDirective()
+			pendingAddress = c.compactionAmbient.pendingAddress
+			resolved = true
+		}
+		c.compactionAmbient.pendingAddress = pendingAddress
+		return address
+	}
 	for i, m := range mail {
 		text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
-		s := c.directedSteer(text, nil, 0)
+		s := durableSteer{Text: c.steerWithAmbientDirective(text, nil, c.compactionAmbientBlockWithAddress(resolveAddress))}
+		if s.Text != text {
+			s.Clean = text
+		}
 		s.ID, s.Mail = newReportID(), m.Text
 		batch[i] = s
 		// Prune old receipts once. The rest of this batch isn't in the
