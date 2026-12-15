@@ -263,14 +263,13 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				continue
 			}
 			if st.Acked {
-				if g != nil && g.record.Kind == "shard" {
-					h.mu.Lock()
-					if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen {
-						e.status.Acked = true
-						h.retireEntryLocked(e)
-					}
-					h.mu.Unlock()
+				h.mu.Lock()
+				if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen &&
+					(only == nil || e.role == *only) && (g.record.Kind == "shard" || e.needsReattach) {
+					e.status.Acked = true
+					h.retireEntryLocked(e)
 				}
+				h.mu.Unlock()
 				continue
 			}
 			h.mu.Lock()
@@ -539,15 +538,8 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 				h.Scan()
 			}
 			h.mu.Lock()
-			connected := g.clients[role] != nil && g.clients[role].Err() == nil
+			connected := h.roleConnectedLocked(g, role)
 			closed := h.closed || h.generations[g.record.ID] != g
-			for _, e := range h.entries {
-				// A displaced entry belongs to the reclaim loop: a foreign-owned
-				// child must not keep this loop scanning every second.
-				if e.generation == g && e.role == role && e.status.State != "reserved" && e.needsReattach && !e.displaced {
-					connected = false
-				}
-			}
 			h.mu.Unlock()
 			if closed || connected {
 				return
@@ -556,6 +548,22 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 		}
 	}()
 }
+
+// roleConnectedLocked reports whether role recovery has no pending attachments.
+// The caller holds Hub.mu.
+func (h *Hub) roleConnectedLocked(g *generation, role connectionRole) bool {
+	if g.clients[role] == nil || g.clients[role].Err() != nil {
+		return false
+	}
+	for _, e := range h.entries {
+		// Displaced entries belong to the reclaim loop.
+		if e.generation == g && e.role == role && e.status.State != "reserved" && e.needsReattach && !e.displaced {
+			return false
+		}
+	}
+	return true
+}
+
 func translate(ev core.Event) wsholder.Event {
 	v := wsholder.Event{Event: ev.Op, PayloadPID: ev.PayloadPID, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
 		At: ev.At, Anchor: ev.Anchor, Index: ev.Index, Next: ev.Next, Through: ev.Through, Sent: ev.Sent, Dropped: ev.Dropped, Final: ev.Final, LostBefore: ev.LostBefore}
@@ -807,6 +815,7 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		_ = h.persistExit(e)
 	}
 }
+
 type onExitPersistError struct{ err error }
 
 func (e onExitPersistError) Error() string { return e.err.Error() }
