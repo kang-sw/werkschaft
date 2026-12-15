@@ -1,6 +1,7 @@
 package wsrationalecache
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"path/filepath"
@@ -314,6 +315,55 @@ func (m *Manager) refusalKey(dir, head, since string) refusalKey {
 		dir: dir, head: head, since: since,
 		maxHistoryCommits: m.opts.MaxHistoryCommits,
 		maxDBBytes:        m.opts.MaxDBBytes,
+	}
+}
+
+// A trim covers one capped worktree window across all query dates.
+type staleKey struct {
+	dir, root, head, fp, boundary string
+}
+
+func newStaleKey(dir, root, head, fp, boundary string) staleKey {
+	return staleKey{dir: dir, root: normalizeWorktreeRoot(root), head: head, fp: fp, boundary: boundary}
+}
+
+type pendingTrim struct {
+	generation uint64
+	slot       *list.Element
+}
+
+func (m *Manager) markStale(key staleKey) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, exists := m.pendingStale[key]
+	if !exists {
+		if len(m.pendingStale) >= maxNegativeEntries {
+			oldest := m.staleFIFO.Remove(m.staleFIFO.Front()).(staleKey)
+			delete(m.pendingStale, oldest)
+			// The evicted target may have checked refusals for many dates.
+			// Let them retry without scanning the memo under the pool lock.
+			m.checkedRefusals = fifoMap[refusalKey, struct{}]{}
+		}
+		p.slot = m.staleFIFO.PushBack(key)
+	}
+	// A fill may still hold a snapshot from before eviction and reentry.
+	m.staleSeq++
+	p.generation = m.staleSeq
+	m.pendingStale[key] = p
+}
+
+func (m *Manager) staleGeneration(key staleKey) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pendingStale[key].generation
+}
+
+func (m *Manager) clearStale(key staleKey, generation uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.pendingStale[key]; ok && !m.closed && p.generation == generation {
+		m.staleFIFO.Remove(p.slot)
+		delete(m.pendingStale, key)
 	}
 }
 

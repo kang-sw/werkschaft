@@ -106,12 +106,12 @@ func (m *Manager) backfillRunning() bool {
 // Manager's lifetime; a trigger while one runs is dropped (a later query
 // re-triggers). It never blocks the query.
 func (m *Manager) onIncomplete(root string, runner wsgit.StdinStreamRunner) {
-	m.startLazy(root, runner, nil)
+	m.startLazy(root, runner, nil, nil)
 }
 
-// Only a decoded refusal supplies a key. Check it while claiming the slot
-// so a finishing check cannot publish between lookup and admission.
-func (m *Manager) startLazy(root string, runner wsgit.StdinStreamRunner, refusal *refusalKey) {
+// Check both keys while claiming the slot so a finishing fill cannot
+// publish between lookup and admission. Gaps and page pressure pass neither.
+func (m *Manager) startLazy(root string, runner wsgit.StdinStreamRunner, refusal *refusalKey, trim *staleKey) {
 	if !m.lazy.Load() {
 		return
 	}
@@ -119,6 +119,16 @@ func (m *Manager) startLazy(root string, runner wsgit.StdinStreamRunner, refusal
 	if m.closed || m.backfilling {
 		m.mu.Unlock()
 		return
+	}
+	if trim != nil {
+		if _, pending := m.pendingStale[*trim]; pending {
+			// A pending trim is independent of decoded refusal suppression.
+			refusal = nil
+		} else if refusal == nil {
+			// Served capped read with no work outstanding.
+			m.mu.Unlock()
+			return
+		}
 	}
 	if refusal != nil {
 		if _, checked := m.checkedRefusals.get(*refusal); checked {
@@ -220,6 +230,18 @@ func (m *Manager) prepare(ctx context.Context, runner wsgit.StdinStreamRunner, r
 // successful capped check with no repair, trim or reset. An uncapped fill
 // repairs the missing tip even when all its rows were already present.
 func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t backfillTarget) (unchanged bool, err error) {
+	// Both Warm and lazy fills can cover an earlier probe. Snapshot before
+	// lease acquisition and retire only this generation after both releases.
+	var generation uint64
+	if t.truncatedAt > 0 && len(t.order) > 0 {
+		key := newStaleKey(t.dir, t.root, t.head, t.fp, t.order[len(t.order)-1])
+		generation = m.staleGeneration(key)
+		defer func() {
+			if generation != 0 && err == nil && ctx.Err() == nil {
+				m.clearStale(key, generation)
+			}
+		}()
+	}
 	cacheRoot, err := wsstate.CacheRoot(m.opts.State)
 	if err != nil {
 		return false, err
@@ -231,6 +253,7 @@ func (m *Manager) fill(ctx context.Context, runner wsgit.StdinStreamRunner, t ba
 	// A release error remains diagnostic only, but let the next query retry.
 	release := func(kind string, fn func(context.Context) error) {
 		if err := m.releaseLease(kind, fn); err != nil {
+			generation = 0
 			unchanged = false
 		}
 	}

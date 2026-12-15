@@ -41,6 +41,8 @@ type headState struct {
 	// incomplete says more than the caller's limit was missing; nothing was
 	// fetched.
 	incomplete bool
+	// trimKey identifies the capped window even on a read without inserts.
+	trimKey *staleKey
 	// stale says capped delta inserts crossed the trim threshold.
 	stale bool
 }
@@ -70,11 +72,13 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 		if err := ctx.Err(); err != nil {
 			return wsrationale.CommitSet{}, false, err
 		}
-		if st.stale || pagePressure {
+		// A sibling trim can drop an uncapped tip while retaining its
+		// rows. Repair the hint even if this refusal was already checked.
+		if pagePressure || (st.truncatedAt == 0 && !st.complete) {
 			m.onIncomplete(root, runner)
 		} else {
 			key := m.refusalKey(st.dir, st.head, q.Since)
-			m.startLazy(root, runner, &key)
+			m.startLazy(root, runner, &key, st.trimKey)
 		}
 		return wsrationale.CommitSet{}, false, nil
 	}
@@ -90,8 +94,8 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 		m.onIncomplete(root, runner)
 		return wsrationale.CommitSet{}, false, nil
 	}
-	if st.stale {
-		m.onIncomplete(root, runner)
+	if st.trimKey != nil {
+		m.startLazy(root, runner, nil, st.trimKey)
 	}
 	if !st.complete && st.truncatedAt == 0 {
 		// load verified every rev-list OID in its snapshot; the tip is only a
@@ -175,6 +179,10 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		st.incomplete = true
 		return st, release, nil
 	}
+	if st.truncatedAt > 0 && len(st.order) > 0 {
+		key := newStaleKey(dir, root, head, fp, st.order[len(st.order)-1])
+		st.trimKey = &key
+	}
 	if len(missing) > 0 {
 		if err := m.fetchAndInsert(ctx, h, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
 			if errors.Is(err, errResetBusy) || errors.Is(err, ErrRepoTooLarge) {
@@ -193,13 +201,15 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 				return st, release, nil
 			}
 		}
-		if st.truncatedAt > 0 && len(st.order) > 0 {
+		if st.trimKey != nil {
 			p := m.protectedCount(dir, root)
-			stale, err := h.st.staleProbe(ctx, st.order[len(st.order)-1], p+m.opts.TrimBatch)
+			st.stale, err = h.st.staleProbe(ctx, st.trimKey.boundary, p+m.opts.TrimBatch)
 			if err != nil {
 				return fail(err)
 			}
-			st.stale = stale
+			if st.stale {
+				m.markStale(*st.trimKey)
+			}
 		}
 	}
 	return st, release, nil

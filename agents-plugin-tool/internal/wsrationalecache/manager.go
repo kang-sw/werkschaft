@@ -25,6 +25,7 @@
 package wsrationalecache
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"io"
@@ -137,6 +138,11 @@ type Manager struct {
 	// checkedRefusals suppresses only repeated lazy checks after a decoded
 	// payload refusal. A query always retries the actual load.
 	checkedRefusals fifoMap[refusalKey, struct{}]
+	// Pending trims survive dropped lazy triggers. Only active targets
+	// occupy FIFO slots, and each positive probe advances staleSeq.
+	pendingStale map[staleKey]pendingTrim
+	staleFIFO    list.List
+	staleSeq     uint64
 	// resetDirs records clones already reset once during this Manager's
 	// lifetime so the MaxDBBytes valve does not ping-pong across worktrees.
 	resetDirs fifoMap[string, struct{}]
@@ -187,6 +193,7 @@ func NewManager(opts Options) *Manager {
 		failed:          map[string]openFailure{},
 		oversizedMemos:  newFIFOMap[string, struct{}](maxNegativeEntries),
 		checkedRefusals: newFIFOMap[refusalKey, struct{}](maxNegativeEntries),
+		pendingStale:    make(map[staleKey]pendingTrim),
 		resetDirs:       newFIFOMap[string, struct{}](maxNegativeEntries),
 		protectedCounts: newFIFOMap[protectedKey, int](maxNegativeEntries),
 	}
