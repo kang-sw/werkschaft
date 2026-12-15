@@ -24,6 +24,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestFrontendLocksNodeSuite runs the timeline's pure helpers, its idle timer
@@ -448,12 +449,17 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	}
 
 	// multi-box: active-range history, lower/higher out-of-range parallel history,
-	// exclusive legacy run (must not create #3 or #5 rows), and capacity-1 solo#1
-	// out-of-range history with an exclusive span covering solo#1.
+	// exclusive legacy run (must not create #3 or #5 rows), capacity-1 solo#1
+	// out-of-range history with an exclusive span covering solo#1, and unassigned
+	// cancelled waits (plain and legacy-zero exclusive on multi-slot/single-slot lanes).
 	p4ID := uuid.NewString()
 	pExclID := uuid.NewString()
 	s1ID := uuid.NewString()
 	sExclID := uuid.NewString()
+	pCancelID := uuid.NewString()
+	pExclCancelID := uuid.NewString()
+	sCancelID := uuid.NewString()
+	sExclCancelID := uuid.NewString()
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "default", Capacity: 1, Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go vet ./...", StartedAt: ago(55 * time.Minute), FinishedAt: ago(45 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "lite", Capacity: 4, SlotIndex: slot(0), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "npm run typecheck", StartedAt: ago(75 * time.Minute), FinishedAt: ago(62 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "lite", Capacity: 4, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "npm test", StartedAt: ago(135 * time.Minute), FinishedAt: ago(120 * time.Minute)})
@@ -462,23 +468,59 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "parallel", Capacity: 6, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go test ./internal/gamma", StartedAt: ago(185 * time.Minute), FinishedAt: ago(170 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: p4ID, HostID: "multi-box", Lane: "parallel", Capacity: 6, SlotIndex: slot(4), Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "go test ./internal/delta", StartedAt: ago(155 * time.Minute), FinishedAt: ago(140 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: pExclID, HostID: "multi-box", Lane: "parallel", Capacity: 6, SlotIndex: slot(0), Slots: []int{0, 1, 2, 3, 4, 5}, Exclusive: true, Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make dist-full", StartedAt: ago(240 * time.Minute), FinishedAt: ago(225 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: pCancelID, HostID: "multi-box", Lane: "parallel", Capacity: 2, Outcome: wslock.OutcomeCancelled, Command: "go test ./internal/cancel-wait", EnqueuedAt: ago(112 * time.Minute), StartedAt: 0, FinishedAt: ago(110 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: pExclCancelID, HostID: "multi-box", Lane: "parallel", Capacity: 2, SlotIndex: slot(0), Exclusive: true, Outcome: wslock.OutcomeCancelled, Command: "make dist-cancel", EnqueuedAt: ago(102 * time.Minute), StartedAt: 0, FinishedAt: ago(100 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "solo", Capacity: 2, SlotIndex: slot(0), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make release-check", StartedAt: ago(60 * time.Minute), FinishedAt: ago(50 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: s1ID, HostID: "multi-box", Lane: "solo", Capacity: 2, SlotIndex: slot(1), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make legacy-solo", StartedAt: ago(130 * time.Minute), FinishedAt: ago(115 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: sExclID, HostID: "multi-box", Lane: "solo", Capacity: 2, SlotIndex: slot(0), Slots: []int{0, 1}, Exclusive: true, Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make solo-excl", StartedAt: ago(210 * time.Minute), FinishedAt: ago(195 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: sCancelID, HostID: "multi-box", Lane: "solo", Capacity: 1, Outcome: wslock.OutcomeCancelled, Command: "make solo-cancel", EnqueuedAt: ago(82 * time.Minute), StartedAt: 0, FinishedAt: ago(80 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: sExclCancelID, HostID: "multi-box", Lane: "solo", Capacity: 1, SlotIndex: slot(0), Exclusive: true, Outcome: wslock.OutcomeCancelled, Command: "make solo-excl-cancel", EnqueuedAt: ago(72 * time.Minute), StartedAt: 0, FinishedAt: ago(70 * time.Minute)})
 
 	idsJSON, _ := json.Marshal(map[string]string{
-		"p4":    p4ID,
-		"pExcl": pExclID,
-		"s1":    s1ID,
-		"sExcl": sExclID,
+		"p4":          p4ID,
+		"pExcl":       pExclID,
+		"s1":          s1ID,
+		"sExcl":       sExclID,
+		"pCancel":     pCancelID,
+		"pExclCancel": pExclCancelID,
+		"sCancel":     sCancelID,
+		"sExclCancel": sExclCancelID,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/locks-declared-lanes.browser.cjs", f.base, shots, string(idsJSON))
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium declared-lanes test: %v", err)
+	}
+
+	retained := map[string]wslockhistory.Entry{}
+	for _, entry := range h.Snapshot().Entries {
+		retained[entry.AttemptID] = entry
+	}
+	for _, tc := range []struct {
+		id         string
+		wantLegacy bool
+	}{
+		{pCancelID, false},
+		{pExclCancelID, true},
+		{sCancelID, false},
+		{sExclCancelID, true},
+	} {
+		entry, ok := retained[tc.id]
+		if !ok {
+			t.Fatalf("unassigned cancellation %s missing from retained store", tc.id)
+		}
+		if entry.Outcome != wslock.OutcomeCancelled || entry.StartedAt != 0 || len(entry.Slots) != 0 {
+			t.Fatalf("retained cancellation %s mutated: %+v", tc.id, entry)
+		}
+		if tc.wantLegacy && (entry.SlotIndex == nil || *entry.SlotIndex != 0 || !entry.Exclusive) {
+			t.Fatalf("legacy-zero exclusive cancellation %s lost raw evidence: %+v", tc.id, entry)
+		}
+		if !tc.wantLegacy && (entry.SlotIndex != nil || entry.Exclusive) {
+			t.Fatalf("plain cancellation %s unexpected slot/excl evidence: %+v", tc.id, entry)
+		}
 	}
 }

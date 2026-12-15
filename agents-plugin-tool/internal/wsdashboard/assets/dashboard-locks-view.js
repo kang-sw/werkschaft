@@ -638,7 +638,7 @@
   }
 
   function lkHostGroup(v, h, b, ticks, nowPct) {
-    var act = v.active.filter(function (a) { return (h.aliases || [h.id]).indexOf(a.host_id) >= 0; }), hist = v.history.filter(function (x) { return (h.aliases || [h.id]).indexOf(x.host_id) >= 0; });
+    var act = v.active.filter(function (a) { return (h.aliases || [h.id]).indexOf(a.host_id) >= 0; }), hist = v.history.filter(function (x) { return (h.aliases || [h.id]).indexOf(x.host_id) >= 0 && !lkIsQueueOnlyHistory(x); });
     var queued = lkHostQueued(v, h.id), oldest = lkOldest(queued), wait = lkHMS(oldest ? lkSec(b.now - oldest) : 0);
     var gone = !!h.retired, g = lkEl("section", "lk-host-group" + (gone ? " is-retired" : "")), hd = g.appendChild(lkEl("div", "lk-host-hd"));
     g.setAttribute("aria-label", h.name);
@@ -823,6 +823,19 @@
     return !!(sl && sl.slot_index != null && Number(sl.slot_index) >= (Number(sl.capacity) || 1));
   }
   function lkIsTimeout(it) { return !!(it && it.outcome === "timeout"); }
+  function lkIsQueueOnlyHistory(it) {
+    return !!(it &&
+      (it.outcome === "cancelled" || (typeof it.enqueued_at === "number" && it.enqueued_at > 0)) &&
+      typeof it.lane === "string" && it.lane.length > 0 && it.slot === it.lane &&
+      !(typeof it.started_at === "number" && it.started_at > 0) &&
+      it.slot_index == null &&
+      (!Array.isArray(it.slots) || it.slots.length === 0));
+  }
+  function lkHasCompletedWait(it) {
+    return !!(it &&
+      typeof it.enqueued_at === "number" && isFinite(it.enqueued_at) && it.enqueued_at > 0 &&
+      typeof it.finished_at === "number" && isFinite(it.finished_at) && it.finished_at >= it.enqueued_at);
+  }
   function lkSlotLabel(sl) {
     if (sl && sl.slot_index != null && ((sl.capacity || 1) > 1 || lkIsOutOfRange(sl))) return (sl.lane || sl.key) + " · #" + sl.slot_index;
     return sl ? sl.key : "";
@@ -1350,10 +1363,16 @@
       lkLiveWait(lkDCell(gTime, lkT("js.lk.d.f.wait")).appendChild(lkEl("b")), it.enqueued_at);
       lkDTimeout(lkDCell(gTime, lkT("js.lk.d.f.timeout")), 0, cap, false);
     } else {
-      lkDCell(gTime, lkT("js.lk.d.f.ran")).appendChild(lkEl("span", "lk-d-mono", lkClock(it.started_at || it.finished_at, true) + " → " + lkClock(it.finished_at, true)));
-      v = lkDCell(gTime, lkT("js.lk.d.f.dur"));
-      v.appendChild(lkEl("b", null, lkDur(it.duration_ms)));
-      if (cap) v.appendChild(lkEl("span", "lk-d-mute", "· " + lkT("js.lk.d.limit", lkMMSS(cap))));
+      if (lkIsQueueOnlyHistory(it)) {
+        if (lkHasCompletedWait(it)) {
+          lkDCell(gTime, lkT("js.lk.d.f.wait")).appendChild(lkEl("b", null, lkHMS(lkSec(it.finished_at - it.enqueued_at))));
+        }
+      } else {
+        lkDCell(gTime, lkT("js.lk.d.f.ran")).appendChild(lkEl("span", "lk-d-mono", lkClock(it.started_at || it.finished_at, true) + " → " + lkClock(it.finished_at, true)));
+        v = lkDCell(gTime, lkT("js.lk.d.f.dur"));
+        v.appendChild(lkEl("b", null, lkDur(it.duration_ms)));
+        if (cap) v.appendChild(lkEl("span", "lk-d-mute", "· " + lkT("js.lk.d.limit", lkMMSS(cap))));
+      }
       v = lkDCell(gTime, lkT("js.lk.d.f.result"));
       v.appendChild(lkEl("span", "lk-d-chip is-" + tone, lkStatusText(kind, it)));
       var exitChip = lkInspExit(it);

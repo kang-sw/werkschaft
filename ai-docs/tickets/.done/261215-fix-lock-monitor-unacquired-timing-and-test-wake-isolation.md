@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 969378d2b769d14d
 sage-review-completeness-reviewed: 969378d2b769d14d
+completed: 2026-12-15
 ---
 
 # Fix Lock Monitor Unacquired Cancellation Timing, #0 Slot Synthesis, and Test Wake Leakage
@@ -126,3 +127,74 @@ Owner decision `(4400)=a` covers the combined fix and compatibility tier.
    - Run `go test -count=1 -run 'TestExecLocked|TestDoExecLocked|TestExecProbe|TestExecReadOnlyConfine' ./internal/mcp` and `go test -count=1 ./cmd/ws-mcp` (plus targeted `-race` on new/modified tests).
    - Run `node frontend/build.mjs --install && npm run --prefix frontend verify` and `python3 scripts/generate-package-assets.py --check`.
    - After the frontend build, run `go test -tags browser -count=1 -v -run '^TestLocksDeclaredLanesBrowser$' ./internal/wsdashboard` with `WS_PLAYWRIGHT_MODULE` set to the installed Playwright module and `WS_REQUIRE_FRONTEND_BUILD=1`. Verify the test runs without a skip.
+
+### Result (f399025a6d) - 2026-12-15
+
+Controller timing now wins over the Hosted spawn clock in either write order,
+including after SQLite reopen. A cancelled waiter or queued disconnect retains
+its outcome and wait without acquiring a start, duration or slot. Legacy zero
+indices are hidden only in the cancellation view. Partial releases keep their
+recorded slot at capacity one, and genuine starts and explicit slots still win.
+The trace and open inspector show completed waits when timestamps are valid. Grouping and timeline rows
+omit unassigned work while retaining its history for export.
+
+Serial, hosted, native, remote and read-only test fixtures isolate home and
+cache discovery. Remote attempts capture runtime overrides immediately before
+launch and preserve explicit runtime and child environments. Sentinel endpoint
+checks run after worker shutdown. No production discovery change was needed.
+
+T0 remains unchanged. Both versions read entry JSON and the release flag in
+`internal/wslockhistory/store.go:171–205` and upsert by attempt ID
+(`:523–552` at the result commit). Zero start and nil index survive reopen.
+The old writer can still reproduce the original bug during a later merge.
+No schema, wire or migration changes were required.
+
+Verification ran from `agents-plugin-tool/` on macOS.
+
+- `git diff --check` and `gofmt -l` on changed Go files were clean.
+  `go vet ./...`, `GOOS=windows go vet ./...`, `TestTestwaitRatchet`,
+  `TestWindowsTestStaticGuards`, `TestJSTestwaitRatchet` and
+  `python3 scripts/generate-package-assets.py --check` passed.
+- `node frontend/build.mjs --install && npm run --prefix frontend verify`
+  passed with 3,974 passes and three unrelated browser skips (mounted alerts,
+  delayed SSE and Remote Chat palette). One pre-existing 1.1 MB size warning
+  for `remote-chat.mjs`. No lock bundle warnings.
+- `go test -tags browser -count=1 -v -run '^TestLocksDeclaredLanesBrowser$' ./internal/wsdashboard`
+  passed without skips in Chromium, dark and light, with the installed
+  Playwright module and required frontend build. Inspected screenshots of
+  the timeline and selected history with 0:02:05 cancelled and 0:01:05 failed
+  waits. No run fields or fabricated slot appeared.
+- `go test -count=1 -run 'TestExecLocked|TestDoExecLocked|TestExecProbe|TestExecReadOnlyConfine' ./internal/mcp`
+  passed. The bootstrap, layered sync excludes, telemetry, deadline and
+  sentinel checks passed. Windows and Linux guard runtime cases were excluded
+  on macOS. Windows vet covered the guarded code statically.
+- `go test -count=1 ./internal/wslockhistory/... ./internal/wsdashboard/... ./internal/execjob/...`
+  passed history and execjob. The dashboard package reached the 10-minute
+  deadline during TestDevRecoveryReturnTo. TestDevLiveRemintErrors had a
+  deadline-clamped 100 ms wait and passed in isolation.
+  The dedicated `go test -v -count=1 -timeout 60m ./internal/wsdashboard/...`
+  finished in 1546.571s with 7,456 passes including all 109 Lock/ExecHUDLock
+  parents, 29 platform or opt-in skips and one failure. The unrelated
+  `TestInsightsWatermarkRestartEmptyModifiedAndNoop` flaked before the lock
+  tests at `insights_watermark_test.go:82` on a process-wide file I/O counter.
+  Its ring, registration and commit checks had passed. All ten isolated
+  `go test -v -count=10 -run '^TestInsightsWatermarkRestartEmptyModifiedAndNoop$' ./internal/wsdashboard`
+  iterations passed with zero file-open and read deltas. The lead accepted
+  this evidence and stopped further full reruns. No Insights code changed.
+- The default CLI package deadline also clamped the last fixture waits.
+  `go test -v -count=1 -timeout 60m ./cmd/ws-mcp` passed in 883.792s
+  with 1,538 passes and 13 platform, dependency or opt-in skips. Every
+  remote test that failed near the original deadline passed.
+- Targeted `go test -race -v -count=1` passed 109 tests and subtests across
+  wslockhistory, wsdashboard and mcp (timing, projection and read-only payload
+  policy) and 61 in cmd/ws-mcp (155.114s, including bootstrap, sync excludes,
+  native, hosted, deadline, telemetry and sentinel fixtures). Zero skips and
+  zero warnings. Go, static and asset checks emitted zero warnings.
+
+The initial worker lite and performance reviews (`c7548736`, `986245c1`)
+and lead performance review (`d94a81b2`) were clean. Lead lite `3ca6879b`
+found four Important issues. The repair range `fec647c180..f399025a6d`
+addressed late runtime overrides, queued failures, selected wait details
+and remaining worker discovery. Lead delta lite `d94abd64` verified all four
+resolved. Delta performance `baa36c84` was clean. Both reported zero Critical,
+Important or Minor findings.
