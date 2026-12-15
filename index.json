@@ -557,6 +557,9 @@
         }
       }
     },
+    "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
+      "registered_at": "2026-12-15T12:25:01Z"
+    },
     "261215-bug-sweep17-whiteboard-virtual-residency-and-panel-freeze": {
       "registered_at": "2026-12-15T01:29:12Z",
       "lease": {
