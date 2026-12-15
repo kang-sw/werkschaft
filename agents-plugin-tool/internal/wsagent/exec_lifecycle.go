@@ -101,6 +101,11 @@ type execState struct {
 	// close that arrives before waits on it (awaitExecBound).
 	boundMu sync.Mutex
 	boundC  chan struct{}
+
+	// fenceMu serializes paired fence writes with reopen, which runs outside
+	// resumeMu. Take it after resumeMu when held, independently of exec.mu,
+	// and release webResearch.mu before calling the hosted store.
+	fenceMu sync.Mutex
 }
 
 // execBindWait bounds how long an explicit close waits for the hosted exec
@@ -649,19 +654,47 @@ func (c *conv) ownsLiveExec() bool {
 	return c.r.execLive(id) > 0
 }
 
-// fenceExec refuses c's new exec jobs, ahead of an explicit close.
-func (r *Runner) fenceExec(ids []string) {
-	r.fenceWebResearch(ids, true)
+// execFence belongs to one operation under resumeMu. Keep the incarnation
+// here only: a queued deletion can retire it before the operation rolls back.
+type execFence struct {
+	incarnation *conv
+	acquired    bool
+}
+
+// fenceExec blocks new jobs and records which paired fences this operation
+// installed. A prior fence survives even if its owner already left liveOwners.
+func (r *Runner) fenceExec(ids []string) map[string]execFence {
+	r.exec.fenceMu.Lock()
+	defer r.exec.fenceMu.Unlock()
+	fences := r.fenceWebResearch(ids)
 	if src := r.execJobs(); src != nil {
 		for _, id := range ids {
 			src.FenceOwner(id)
 		}
 	}
+	return fences
 }
 
-// unfenceExec lets conversation id own exec jobs again (a revival).
+// rollbackExec runs before releasing resumeMu. Parking can replace a loop
+// without changing ownership of the temporary fence. Committed deletion
+// permanently pins its incarnation and both fences until a genuine reopen.
+func (r *Runner) rollbackExec(fences map[string]execFence, ids ...string) {
+	for _, id := range ids {
+		f := fences[id]
+		if f.acquired && (f.incarnation == nil || !f.incarnation.deletionReleased.Load()) {
+			r.unfenceExec(id)
+		}
+	}
+}
+
+// unfenceExec unconditionally lifts both fences for a genuine reopen or
+// after rollbackExec has verified ownership.
 func (r *Runner) unfenceExec(id string) {
-	r.fenceWebResearch([]string{id}, false)
+	r.exec.fenceMu.Lock()
+	defer r.exec.fenceMu.Unlock()
+	r.webResearch.mu.Lock()
+	delete(r.webResearch.fenced, id)
+	r.webResearch.mu.Unlock()
 	if src := r.execJobs(); src != nil {
 		src.UnfenceOwner(id)
 	}

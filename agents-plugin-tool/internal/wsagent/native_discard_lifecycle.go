@@ -184,3 +184,22 @@ func (r *Runner) finalizeOrphanChildHolders(stopped, present map[string]bool, de
 		}
 	}
 }
+
+const worktreeDiscardCapacity = 2
+
+// acquireWorktreeDiscard runs on the conversation loop before wmu. Shutdown
+// still owes committed deletion closes, so quit does not cancel admission.
+// Deletion admission verified proc == nil and HolderID == "" under c.mu
+// and fenced restarts. Discard markers may become stale when ClosedAt changes.
+func (c *conv) acquireWorktreeDiscard() func() {
+	c.mu.Lock()
+	lead, sessionID, backend := c.rec.Lead, c.rec.SessionID, c.rec.Backend
+	c.mu.Unlock()
+	if lead || sessionID == "" || c.r.nativeDiscarder(backend) == nil || c.r.managedSlotsRoot() == "" {
+		return nil
+	}
+	r := c.r
+	r.worktreeDiscardOnce.Do(func() { r.worktreeDiscardSlots = make(chan struct{}, worktreeDiscardCapacity) })
+	r.worktreeDiscardSlots <- struct{}{}
+	return func() { <-r.worktreeDiscardSlots }
+}

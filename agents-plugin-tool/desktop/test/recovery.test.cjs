@@ -107,6 +107,16 @@ function buildDom() {
   idle.appendChild(node('p', { notice: true, hidden: true }));
   main.appendChild(idle);
 
+  const crash = node('section', { k: 'crash', hidden: true });
+  for (const k of [
+    'cTag', 'cExitPill', 'cTitle', 'cCopy', 'cReason', 'cExitRow', 'cExit',
+    'cDumpsRow', 'cDumpsPath', 'cDumpRow', 'cLatestDump',
+  ]) crash.appendChild(node('span', { k }));
+  const crashHtml = indexHtml.match(/<section [^>]*data-k="crash"[^>]*>([\s\S]*?)<\/section>/)[1];
+  for (const [, act] of crashHtml.matchAll(/data-act="([^"]+)"/g)) crash.appendChild(node('button', { act }));
+  crash.appendChild(node('p', { notice: true, hidden: true }));
+  main.appendChild(crash);
+
   const failure = node('section', { k: 'failure', hidden: true });
   for (const k of [
     'fTag', 'fBundle', 'fReason', 'fCopy', 'fVariant',
@@ -416,7 +426,7 @@ test('__werkschaftRecovery renders readable and unreadable floor-blocked states 
 
 test('__werkschaftRecoveryNotice updates and hides all notice elements', () => {
   const h = createHarness();
-  assert.equal(h.notices.length, 3);
+  assert.equal(h.notices.length, 4);
   for (const n of h.notices) assert.equal(n.hidden, true);
 
   h.ctx.__werkschaftRecoveryNotice('Diagnostics copied to clipboard.');
@@ -665,4 +675,39 @@ test('__werkschaftStartupProgress renders live stages, indeterminate fallback, e
   assert.equal(h.el.idleTitle.textContent, 'Connect to your dashboard');
   assert.equal(h.el.idleCopy.hidden, false);
   assert.equal(h.el.startupProgress.hidden, true);
+});
+
+test('renderer crash recovery replaces daemon diagnostics and hides stale progress and updates', () => {
+  const recovery = {
+    kind: 'renderer-crash-loop', reason: 'oom', exitCode: -9,
+    crashDumpsPath: '~/Crashpad', latestDump: 'last.dmp',
+  };
+  const h = createHarness({ early: { recovery } });
+  const { el } = h;
+  h.subscribed.startupProgress({ stage: 'metadata', seq: 2, total: 7 });
+  h.timers[0].fn();
+  h.attachUpdateBridge();
+  h.emitUpdateStatus({ state: 'phase', phase: { phase: 'available', version: '2.0.0' } });
+  for (const key of ['idle', 'failure', 'blocked', 'diag', 'update', 'startupProgress']) assert.ok(el[key].hidden, key);
+  for (const key of ['crash', 'cExitPill', 'cExitRow', 'cDumpsRow', 'cDumpRow']) assert.equal(el[key].hidden, false, key);
+  assert.match(el.cTitle.textContent, /renderer/i);
+  assert.equal(el.cReason.textContent, 'oom');
+  assert.equal(el.cExit.textContent, '-9');
+  assert.equal(el.cDumpsPath.textContent, '~/Crashpad');
+  assert.equal(el.cLatestDump.textContent, 'last.dmp');
+  for (const button of h.actions.filter(a => a.parentNode === el.crash)) h.dispatchDocClick(button);
+  assert.deepEqual(h.posted.sort(), ['copy-diagnostics', 'open-logs', 'retry']);
+  h.subscribed.recovery({ ...recovery, exitCode: null, latestDump: null });
+  assert.ok(el.cExitPill.hidden);
+  assert.equal(el.cExit.textContent, 'Unavailable');
+  assert.equal(el.cLatestDump.textContent, 'None captured');
+  h.subscribed.recovery(null);
+  assert.equal(el.idle.hidden, false);
+  assert.ok(el.crash.hidden);
+  assert.ok(el.startupProgress.hidden);
+  assert.equal(el.cReason.textContent, '');
+  h.subscribed.recovery({ reason: 'daemon failed', lkg: 'none' });
+  assert.equal(el.failure.hidden, false);
+  assert.equal(el.diag.hidden, false);
+  assert.ok(el.crash.hidden);
 });

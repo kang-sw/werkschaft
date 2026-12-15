@@ -178,8 +178,8 @@ func TestGapOverDeltaLimitIsNotServed(t *testing.T) {
 	}
 	r := &countingRunner{}
 	got, ok, err := m.Source(r).Commits(context.Background(), root, wsrationale.CommitQuery{})
-	if err != nil || ok || got != nil {
-		t.Fatalf("gap > DeltaLimit: got=%d ok=%v err=%v, want not served", len(got), ok, err)
+	if err != nil || ok || got.Commits != nil || got.TruncatedAt != 0 {
+		t.Fatalf("gap > DeltaLimit: got=%d truncatedAt=%d ok=%v err=%v, want not served", len(got.Commits), got.TruncatedAt, ok, err)
 	}
 	if stdins := r.logStdins(); len(stdins) != 0 {
 		t.Fatalf("not-served query fetched %d times", len(stdins))
@@ -233,11 +233,11 @@ func TestConcurrentManagersShareWAL(t *testing.T) {
 					q, w = wsrationale.CommitQuery{Since: "x", SinceUnix: since}, wantSince
 				}
 				got, ok, err := src.Commits(context.Background(), root, q)
-				if err != nil || !ok {
-					errs <- fmt.Errorf("goroutine %d: ok=%v err=%v", g, ok, err)
+				if err != nil || !ok || got.TruncatedAt != 0 {
+					errs <- fmt.Errorf("goroutine %d: ok=%v truncatedAt=%d err=%v", g, ok, got.TruncatedAt, err)
 					return
 				}
-				if strings.Join(hashes(got), ",") != strings.Join(hashes(w), ",") {
+				if strings.Join(hashes(got.Commits), ",") != strings.Join(hashes(w), ",") {
 					errs <- fmt.Errorf("goroutine %d: order mismatch", g)
 					return
 				}
@@ -362,7 +362,7 @@ func TestQueryReadsWhileWriteTransactionOpen(t *testing.T) {
 	wstestutil.WaitSignal(t, "write transaction open", entered)
 
 	served := make(chan struct{})
-	var got []wsrationale.Commit
+	var got wsrationale.CommitSet
 	var ok bool
 	var qerr error
 	go func() {
@@ -370,8 +370,8 @@ func TestQueryReadsWhileWriteTransactionOpen(t *testing.T) {
 		got, ok, qerr = src.Commits(context.Background(), root, wsrationale.CommitQuery{})
 	}()
 	wstestutil.WaitSignal(t, "query served while the write transaction is open", served)
-	if qerr != nil || !ok || !reflect.DeepEqual(got, want) {
-		t.Fatalf("query during write: ok=%v err=%v got %v want %v", ok, qerr, hashes(got), hashes(want))
+	if qerr != nil || !ok || got.TruncatedAt != 0 || !reflect.DeepEqual(got.Commits, want) {
+		t.Fatalf("query during write: ok=%v truncatedAt=%d err=%v got %v want %v", ok, got.TruncatedAt, qerr, hashes(got.Commits), hashes(want))
 	}
 	open()
 	wstestutil.WaitSignal(t, "write transaction committed", writeDone)

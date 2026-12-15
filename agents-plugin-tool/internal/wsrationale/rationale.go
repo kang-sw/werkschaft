@@ -44,8 +44,8 @@ type Options struct {
 	Order       string
 	Limit       int
 
-	// CommitSource, when set, serves pathless queryScan commits (no scan cap)
-	// instead of a git walk; on any failure queryScan falls back to the
+	// CommitSource serves pathless scans and reports a history window via
+	// CommitSet.TruncatedAt. On failure queryScan falls back to the
 	// bounded git scan. Pickaxe, site, and literal-pathspec scans ignore it.
 	CommitSource CommitSource
 }
@@ -232,18 +232,20 @@ func scanSince(opts Options, since string, tickets bool) string {
 	return since
 }
 
+const ctxCheckStride = 256
+
 // queryScan handles default, path, and text-query modes: scan all of HEAD plus
 // every ticket, filter, rank, and group.
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
 	scanFrom := scanSince(opts, since, true)
 	pathspecs := scanPathspecs(opts)
 	var (
-		commits   []rawCommit
-		truncated bool
-		served    bool
+		commits     []rawCommit
+		truncatedAt int
+		served      bool
 	)
 	if opts.CommitSource != nil && len(pathspecs) == 0 {
-		commits, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
+		commits, truncatedAt, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
 	}
 	if !served {
 		// A source that failed because ctx ended must not start the git
@@ -252,7 +254,11 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 			return Result{}, err
 		}
 		var err error
+		var truncated bool
 		commits, truncated, err = scanCommits(ctx, runner, root, "", scanFrom, pathspecs)
+		if truncated {
+			truncatedAt = scanCap
+		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -260,16 +266,22 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	tickets, err := scanTickets(root)
+	tickets, err := scanTickets(ctx, root)
 	if err != nil {
 		return Result{}, err
 	}
-	records := buildRecords(commits, tickets)
-	res := assemble(records, opts, since, until)
+	records, err := buildRecords(ctx, commits, tickets)
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := assemble(ctx, records, opts, since, until)
+	if err != nil {
+		return Result{}, err
+	}
 	res.ScannedCommits = len(commits)
-	res.Truncated = truncated
-	if truncated {
-		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", scanCap))
+	res.Truncated = truncatedAt > 0
+	if res.Truncated {
+		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", truncatedAt))
 	}
 	return res, nil
 }
@@ -280,8 +292,14 @@ func queryPickaxe(ctx context.Context, runner wsgit.Runner, root string, opts Op
 	if err != nil {
 		return Result{}, err
 	}
-	records := buildRecords(commits, nil)
-	res := assemble(records, opts, since, until)
+	records, err := buildRecords(ctx, commits, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := assemble(ctx, records, opts, since, until)
+	if err != nil {
+		return Result{}, err
+	}
 	res.ScannedCommits = len(commits)
 	res.Truncated = truncated
 	if truncated {
@@ -301,8 +319,14 @@ func querySite(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	if err != nil {
 		return Result{}, err
 	}
-	records := buildRecords(commits, nil)
-	res := assemble(records, opts, since, until)
+	records, err := buildRecords(ctx, commits, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	res, err := assemble(ctx, records, opts, since, until)
+	if err != nil {
+		return Result{}, err
+	}
 	res.ScannedCommits = len(commits)
 	res.isSite = true
 
@@ -331,10 +355,18 @@ func querySite(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 // per-stem commit-path unions into ticket records so a ticket record matches a
 // path filter through a commit in its thread. It also copies the ticket title
 // into Record.Subject so the ranking document is uniform.
-func buildRecords(commits []rawCommit, tickets []rawTicket) []Record {
+func buildRecords(ctx context.Context, commits []rawCommit, tickets []rawTicket) ([]Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var commitRecs []Record
 	stemCommitPaths := map[string]map[string]bool{}
-	for _, c := range commits {
+	for i, c := range commits {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		recs := commitRecords(c)
 		commitRecs = append(commitRecs, recs...)
 		for _, stem := range extractStems(c.body) {
@@ -348,23 +380,31 @@ func buildRecords(commits []rawCommit, tickets []rawTicket) []Record {
 	}
 
 	var ticketRecs []Record
-	for _, t := range tickets {
+	for i, t := range tickets {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		recs := ticketRecords(t)
 		extra := stemCommitPaths[t.stem]
 		var merged []string
 		if len(extra) > 0 && len(recs) > 0 {
 			merged = mergePaths(t.paths, extra)
 		}
-		for i := range recs {
-			recs[i].Subject = t.title // ranking document carries the title
+		for j := range recs {
+			recs[j].Subject = t.title // ranking document carries the title
 			if merged != nil {
-				recs[i].Paths = merged
+				recs[j].Paths = merged
 			}
 		}
 		ticketRecs = append(ticketRecs, recs...)
 	}
 
-	return append(commitRecs, ticketRecs...)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return append(commitRecs, ticketRecs...), nil
 }
 
 func mergePaths(existing []string, extra map[string]bool) []string {
@@ -386,16 +426,23 @@ func mergePaths(existing []string, extra map[string]bool) []string {
 // assemble applies every post-scan filter, ranks, caps at limit, and groups the
 // surviving records into ordered threads. It sets Omitted's records-past-limit
 // note and leaves scan-count/truncation to the caller.
-func assemble(records []Record, opts Options, since, until string) Result {
+func assemble(ctx context.Context, records []Record, opts Options, since, until string) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	hasQuery := strings.TrimSpace(opts.Query) != ""
 	var queryTokens []string
 	var stats bm25
 	if hasQuery {
 		queryTokens = tokenize(opts.Query)
 		if len(queryTokens) == 0 {
-			return Result{Threads: []Thread{}}
+			return Result{Threads: []Thread{}}, nil
 		}
-		stats = newBM25(records)
+		var err error
+		stats, err = newBM25(ctx, records)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 
 	kinds := kindSet(opts.Kinds)
@@ -404,7 +451,12 @@ func assemble(records []Record, opts Options, since, until string) Result {
 
 	// Filter.
 	candidates := records[:0:0]
-	for _, rec := range records {
+	for i, rec := range records {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return Result{}, err
+			}
+		}
 		if !kinds[rec.Kind] {
 			continue
 		}
@@ -428,6 +480,9 @@ func assemble(records []Record, opts Options, since, until string) Result {
 		}
 		candidates = append(candidates, rec)
 	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 
 	order := effectiveOrder(opts.Order, opts.Query)
 	sortRecords(candidates, order)
@@ -442,7 +497,10 @@ func assemble(records []Record, opts Options, since, until string) Result {
 	if matched > limit {
 		res.Omitted = append(res.Omitted, fmt.Sprintf("%d records past limit", matched-limit))
 	}
-	return res
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	return res, nil
 }
 
 func effectiveOrder(order, query string) string {

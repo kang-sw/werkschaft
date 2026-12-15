@@ -2,7 +2,7 @@
 description: Summarize the conversation so work can continue after context compaction.
 kind: internal
 delegates: false
-tier: medium
+tier: small
 tier-role: compaction-summary
 ---
 # Compaction Summary

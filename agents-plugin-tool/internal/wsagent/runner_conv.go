@@ -49,7 +49,9 @@ type conv struct {
 	reqs              chan func()
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
-	done   chan struct{}
+	// worktreeCloseC holds a missed deletion request until the loop resumes.
+	worktreeCloseC chan string
+	done           chan struct{}
 	// owned is bound on the loop before the initial spawn send.
 	owned          *OwnedTurn
 	ephemeralClose sync.Once
@@ -57,9 +59,14 @@ type conv struct {
 	// These atomics mirror lock-guarded lifecycle and awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
 	// awakeChildrenLocked) never acquire c.mu.
-	closedMirror   atomic.Bool // a parked loop ended without closing the binding
-	closedOrParked atomic.Bool
-	awakeMirror    atomic.Bool
+	// deletionReleased is permanent for this incarnation after checkout removal.
+	// Rollback paths read it without acquiring conversation or runner locks.
+	deletionReleased atomic.Bool
+	// deletionCloseConsumed is loop-owned, including exhausted persistence batches.
+	deletionCloseConsumed bool
+	closedMirror          atomic.Bool // a parked loop ended without closing the binding
+	closedOrParked        atomic.Bool
+	awakeMirror           atomic.Bool
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
@@ -890,6 +897,8 @@ func (c *conv) loop() {
 			default:
 			}
 			fn()
+		case target := <-c.worktreeCloseC:
+			c.closeDeletedWorktree(target)
 		case <-inboxC:
 			c.inboxChanged()
 		case <-c.mailC:

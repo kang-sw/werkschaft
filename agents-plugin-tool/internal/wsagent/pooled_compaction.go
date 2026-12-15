@@ -30,7 +30,7 @@ func summaryStageSize(stage SupervisorStage) string {
 	if size := wsconfig.NormalizedTier(stage.Size); size != "" {
 		return size
 	}
-	return "medium"
+	return "small"
 }
 
 type summaryTargetKey struct{ harness, ceiling string }

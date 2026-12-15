@@ -21,13 +21,18 @@ import (
 // noShallow is the fingerprint of a clone without a shallow file.
 const noShallow = "none"
 
+const ctxCheckStride = 256
+
 // headState is one synced view of a clone for a resolved HEAD.
 type headState struct {
 	store *store
+	dir   string
 	head  string
 	fp    string
 	// order is `git rev-list <head>`: the result order (parity with git log).
-	order []string
+	order       []string
+	truncatedAt int // zero for full history
+	maxDBBytes  int64
 	// pos is orderIndex(order), built once per call and shared by the
 	// missing-OID scan and the load.
 	pos map[string]int
@@ -36,25 +41,49 @@ type headState struct {
 	// incomplete says more than the caller's limit was missing; nothing was
 	// fetched.
 	incomplete bool
+	// trimKey identifies the capped window even on a read without inserts.
+	trimKey *staleKey
+	// stale says capped delta inserts crossed the trim threshold.
+	stale bool
 }
 
 // commits serves one pathless scan: sync the small delta inline, then load
 // rows in rev-list order. A gap above DeltaLimit reports not-served.
-func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, root string, q wsrationale.CommitQuery) ([]wsrationale.Commit, bool, error) {
+func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, root string, q wsrationale.CommitQuery) (wsrationale.CommitSet, bool, error) {
 	st, release, err := m.syncHead(ctx, runner, root, m.opts.DeltaLimit)
 	if err != nil {
-		return nil, false, err
+		return wsrationale.CommitSet{}, false, err
+	}
+	if release == nil {
+		return wsrationale.CommitSet{}, false, nil
 	}
 	defer release()
 	if st.incomplete {
 		m.onIncomplete(root, runner)
-		return nil, false, nil
+		return wsrationale.CommitSet{}, false, nil
 	}
 	// The committer_ts predicate applies whenever Since is set, even when
 	// its boundary is at or before the epoch (SinceUnix <= 0).
 	out, ok, err := st.store.load(ctx, st, q.Since != "", q.SinceUnix)
+	// A budget refusal says nothing about tip completeness. Real pressure
+	// and stale work remain eligible even for a previously checked scope.
+	pagePressure := errors.Is(err, errPageBound)
+	if pagePressure || errors.Is(err, errLoadBound) {
+		if err := ctx.Err(); err != nil {
+			return wsrationale.CommitSet{}, false, err
+		}
+		// A sibling trim can drop an uncapped tip while retaining its
+		// rows. Repair the hint even if this refusal was already checked.
+		if pagePressure || (st.truncatedAt == 0 && !st.complete) {
+			m.onIncomplete(root, runner)
+		} else {
+			key := m.refusalKey(st.dir, st.head, q.Since)
+			m.startLazy(root, runner, &key, st.trimKey, st.stale)
+		}
+		return wsrationale.CommitSet{}, false, nil
+	}
 	if err != nil {
-		return nil, false, err
+		return wsrationale.CommitSet{}, false, err
 	}
 	if !ok {
 		if st.complete {
@@ -62,16 +91,20 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 				fmt.Fprintf(m.opts.Log, "wsrationalecache: drop stale tip %s: %v\n", st.head, err)
 			}
 		}
-		return nil, false, nil
+		m.onIncomplete(root, runner)
+		return wsrationale.CommitSet{}, false, nil
 	}
-	if !st.complete {
+	if st.trimKey != nil {
+		m.startLazy(root, runner, nil, st.trimKey, st.stale)
+	}
+	if !st.complete && st.truncatedAt == 0 {
 		// load verified every rev-list OID in its snapshot; the tip is only a
 		// fast-path hint, so failing to record it never fails the query.
-		if err := st.store.recordTip(ctx, st.head, st.fp, len(st.order), m.opts.Now()); err != nil {
+		if err := st.store.recordTip(ctx, st.head, st.fp, st.pos, m.opts.Now()); err != nil {
 			fmt.Fprintf(m.opts.Log, "wsrationalecache: record tip %s: %v\n", st.head, err)
 		}
 	}
-	return out, true, nil
+	return wsrationale.CommitSet{Commits: out, TruncatedAt: st.truncatedAt}, true, nil
 }
 
 // syncHead resolves root's HEAD and shallow state, syncs the shallow
@@ -82,6 +115,18 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 	dir, err := wsstate.CloneProjectDir(m.opts.State, root)
 	if err != nil {
 		return headState{}, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return headState{}, nil, err
+	}
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return headState{}, nil, ErrClosed
+	}
+	if m.oversized(dir) {
+		return headState{}, nil, ctx.Err()
 	}
 	head, shallowPath, err := resolveHead(ctx, runner, root)
 	if err != nil {
@@ -100,19 +145,31 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		release()
 		return headState{}, nil, err
 	}
-	st := headState{store: h.st, head: head, fp: fp}
+	st := headState{store: h.st, dir: dir, head: head, fp: fp, maxDBBytes: m.opts.MaxDBBytes}
+	if m.opts.MaxDBBytes > 0 {
+		live, _, err := h.st.pageBytes(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		if live > m.opts.MaxDBBytes {
+			st.incomplete = true
+			return st, release, nil
+		}
+	}
 	if err := h.st.syncShallow(ctx, fp); err != nil {
 		return fail(err)
 	}
-	if st.order, err = revList(ctx, runner, root, head); err != nil {
+	if st.order, st.truncatedAt, err = m.window(ctx, runner, root, head); err != nil {
 		return fail(err)
 	}
 	st.pos = orderIndex(st.order)
-	if st.complete, err = h.st.tipComplete(ctx, head, fp); err != nil {
-		return fail(err)
-	}
-	if st.complete {
-		return st, release, nil
+	if st.truncatedAt == 0 {
+		if st.complete, err = h.st.tipComplete(ctx, head, fp); err != nil {
+			return fail(err)
+		}
+		if st.complete {
+			return st, release, nil
+		}
 	}
 	missing, err := h.st.missing(ctx, st.order, st.pos)
 	if err != nil {
@@ -122,8 +179,40 @@ func (m *Manager) syncHead(ctx context.Context, runner wsgit.StdinStreamRunner, 
 		st.incomplete = true
 		return st, release, nil
 	}
-	if err := h.st.fetchAndInsert(ctx, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
-		return fail(err)
+	if st.truncatedAt > 0 && len(st.order) > 0 {
+		key := newStaleKey(dir, root, head, fp, st.order[len(st.order)-1])
+		st.trimKey = &key
+	}
+	if len(missing) > 0 {
+		if err := m.fetchAndInsert(ctx, h, writeInline, runner, root, fp, missing, m.opts.ChunkSize); err != nil {
+			// A busy cache yields to Git. Preserve caller cancellation even
+			// when the Git runner wraps it on a streamed flush.
+			if ctxErr := ctx.Err(); ctxErr != nil || errors.Is(err, errResetBusy) ||
+				errors.Is(err, errMaintenanceBusy) || errors.Is(err, ErrRepoTooLarge) {
+				return fail(ctxErr)
+			}
+			return fail(err)
+		}
+		if m.opts.MaxDBBytes > 0 {
+			live, _, err := h.st.pageBytes(ctx)
+			if err != nil {
+				return fail(err)
+			}
+			if live > m.opts.MaxDBBytes {
+				st.incomplete = true
+				return st, release, nil
+			}
+		}
+		if st.trimKey != nil {
+			p := m.protectedCount(dir, root)
+			st.stale, err = h.st.staleProbe(ctx, st.trimKey.boundary, p+m.opts.TrimBatch)
+			if err != nil {
+				return fail(err)
+			}
+			if st.stale {
+				m.markStale(*st.trimKey)
+			}
+		}
 	}
 	return st, release, nil
 }
@@ -165,12 +254,45 @@ func shallowFingerprint(path string) (string, error) {
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-// revList streams `git rev-list <head>`; its order is git log's default order.
-func revList(ctx context.Context, runner wsgit.StreamRunner, root, head string) ([]string, error) {
+// window resolves head's rev-list window bounded by MaxHistoryCommits.
+// When history exceeds MaxHistoryCommits, it returns the newest
+// MaxHistoryCommits OIDs and truncatedAt == MaxHistoryCommits; otherwise it
+// returns the full order and truncatedAt == 0.
+func (m *Manager) window(ctx context.Context, runner wsgit.StreamRunner, root, head string) ([]string, int, error) {
+	limit := m.opts.MaxHistoryCommits
+	maxCount := 0
+	if limit > 0 {
+		maxCount = limit + 1
+	}
+	order, err := revList(ctx, runner, root, head, maxCount)
+	if err != nil {
+		return nil, 0, err
+	}
+	if limit > 0 && len(order) > limit {
+		return order[:limit], limit, nil
+	}
+	return order, 0, nil
+}
+
+// revList streams `git rev-list` for head (bounded to maxCount when > 0);
+// its order is git log's default order.
+func revList(ctx context.Context, runner wsgit.StreamRunner, root, head string, maxCount int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	args := []string{"rev-list", head}
+	if maxCount > 0 {
+		args = []string{"rev-list", fmt.Sprintf("--max-count=%d", maxCount), head}
+	}
 	var order []string
 	err := runner.StreamGit(ctx, root, func(rd io.Reader) error {
 		sc := bufio.NewScanner(rd)
-		for sc.Scan() {
+		for n := 0; sc.Scan(); n++ {
+			if n%ctxCheckStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
 			line := strings.TrimSpace(sc.Text())
 			if line == "" {
 				continue
@@ -181,7 +303,7 @@ func revList(ctx context.Context, runner wsgit.StreamRunner, root, head string) 
 			order = append(order, line)
 		}
 		return sc.Err()
-	}, "rev-list", head)
+	}, args...)
 	if err != nil {
 		return nil, err
 	}

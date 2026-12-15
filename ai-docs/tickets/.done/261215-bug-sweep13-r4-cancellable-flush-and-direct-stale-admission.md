@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 209644bf5d065d8f
 sage-review-completeness-reviewed: 209644bf5d065d8f
+completed: 2026-12-15
 ---
 
 # Sweep 13 R4: Cancellable Foreground Flush Serialization, Direct Stale-Probe Admission, and Overflow/Drain Hardening
@@ -110,3 +111,12 @@ Repair both Important regressions and all three minor follow-ups from `/Users/ka
      - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`
    - Run independent pre-closure review (`code-review-lite` + `code-review-performance:medium`), record `### Result`, and close to `.done/` on `impl/develop/salsa-viral-maker`.
    - Post-repair targeted `review-handler` (`Stamp: return`, `Retry: /Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/2102c062-01-findings.md`) runs the declared full suite at the R4 repaired head before closing Sweep 13.
+
+### Result (e72477ccb5) - 2026-12-15
+
+- `aeaa60b7bf` makes writer acquisition cancellable on each store, including auxiliary transactions. Inline flushes yield to a maintenance insert and preserve caller errors. A short mutex protects the owner check and claim together, with a release channel allocated only for contention. Reset still drains admitted batches and excludes new inserts through oversized memo publication.
+- `63243dc91b` carries the query's own positive probe to lazy admission for served and refused loads. The bounded FIFO still holds retry generations. Overflow compacts the refusal ring in order and invalidates only dates for the evicted clone and HEAD.
+- `757822be3d` holds a real SQLite insert before commit to cover both flush sizes with live, canceled and expired callers, plus queued foreground and auxiliary cancellation. `e72477ccb5` verifies that an evicted probe still trims three rows to two with generation zero and no insert, alongside wrapped FIFO order, two-batch reset drain and exact retry generation checks.
+- T0 remains unchanged. R3 and R4 use `manager.go:45-47` for the v2 filename and schema 1. R4 opens and writes the same rows at `store.go:164,212,590` and can refill from Git at `sync.go:187` and `backfill.go:359`. All coordination changes are in memory.
+- `go vet ./...` passed natively on Darwin/arm64 and with `GOOS=windows` and `GOOS=linux`. `go test -race -count=1 ./internal/wsrationalecache/... ./internal/wsrationale/...` passed with 108 and 154 test and subtest passes respectively. `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed without baseline changes. No warnings or skips. `gofmt -l` and `git diff --check` were clean. All eight Go files are below 40,960 bytes, with `limits_test.go` largest at 37,456.
+- Independent `code-review-lite` and `code-review-performance:medium` reviews of `b9701b7b16..e72477ccb5` returned clean with no remaining findings. The full suite and Sweep 13 clearance belong to the subsequent targeted review of the cumulative branch. The unrelated execjob test remains outside R4.

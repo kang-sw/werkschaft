@@ -3,6 +3,11 @@
 // smoke load of main.cjs itself under a stubbed `electron`.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const { LOCAL_CHANNELS, isConnectUrl } = require('../electron/local-pages.cjs');
+const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = require('./e1-fakes.cjs');
+const { MENU } = require('../electron/tray-menu.cjs');
 const Module = require('node:module');
 const path = require('node:path');
 const policy = require('../electron/main-policy.cjs');
@@ -348,28 +353,43 @@ test('main.cjs: a second instance quits at once and creates nothing', () => {
   for (const name of ['before-quit', 'will-quit', 'activate', 'window-all-closed']) assert.ok(events.includes(name), name);
 });
 
-async function startApp({ platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
-  nativeBridges = false, clock = new (require('./e1-fakes.cjs').FakeClock)() } = {}) {
+async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
+  nativeBridges = false, clock = new FakeClock() } = {}) {
   const { EventEmitter } = require('node:events');
-  const { FakeWindow, FakeWebContents, FakeIpcMain } = require('./e1-fakes.cjs');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const { DASHBOARD } = require('../electron/ipc-channels.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
-  const source = require('node:fs').readFileSync(file, 'utf8');
-  const windows = [], exits = [], logs = [];
+  const source = fs.readFileSync(file, 'utf8');
+  const windows = [], exits = [], logs = [], startup = [];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-main-'));
+  ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const mainProcess = Object.assign(new EventEmitter(), {
+    platform, resourcesPath: path.join(root, 'resources'), stderr: { write() {} },
+    versions: { electron: '41.0.1', chrome: '146.0.0' },
+  });
+  const appPaths = new Map();
   let started, exitOptions, cardOptions, appMenu, bridgeOptions;
   const loadCalls = [], restoreReasons = [];
   powerMonitor = powerMonitor || new EventEmitter();
   const hooks = {};
   const app = new EventEmitter();
-  Object.assign(app, { setName() {}, setPath() {}, requestSingleInstanceLock: () => true,
-    whenReady: () => ({ then(fn) { started = Promise.resolve().then(fn); return started; } }),
+  Object.assign(app, { setName() {}, requestSingleInstanceLock: () => true,
+    setPath(key, value) { appPaths.set(key, value); }, getPath: key => appPaths.get(key),
+    whenReady() {
+      startup.push('ready');
+      return { then(fn) { started = Promise.resolve().then(fn); return started; } };
+    },
     isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
   class Window extends FakeWindow {
     constructor(options) {
       const contents = new FakeWebContents(); super(contents); windows.push(this);
       this.options = options;
       this.loaded = [];
+      this.reloads = [];
+      contents.id = windows.length;
+      contents.mainFrame.origin = PIN;
+      contents.reloadIgnoringCache = () => this.reloads.push('force');
+      contents.reload = () => this.reloads.push('normal');
       contents.setZoomFactor = value => { this.zoom = value; };
       contents.getZoomFactor = () => this.zoom || 1;
       contents.loadURL = async url => { this.loaded.push(url); contents.navigate(url); };
@@ -380,7 +400,9 @@ async function startApp({ platform = 'darwin', trayPresent = true, speech = null
     hide() { this.calls.push(['hide']); }
   }
   class Runtime extends EventEmitter {
-    async connect() { return { url: PIN + '/', origin: PIN }; }
+    pin = { url: PIN + '/', origin: PIN };
+    pinned() { return this.pin; }
+    async connect() { return this.pin; }
     async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
     startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
   }
@@ -400,6 +422,9 @@ async function startApp({ platform = 'darwin', trayPresent = true, speech = null
     setBounds(bounds) { this.bounds = bounds; }
   }
   const electron = { app, powerMonitor, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+    crashReporter: { start(options) {
+      startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
+    } },
     Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
     nativeImage: { createEmpty: () => ({}) },
     session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
@@ -410,7 +435,7 @@ async function startApp({ platform = 'darwin', trayPresent = true, speech = null
       loadSpeech(options) { loadCalls.push(['speech', options]); return speech; },
       loadAudioDuck(options) { loadCalls.push(['audioDuck', options]); return audioDuck; },
     },
-    './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths('/test-data') },
+    './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths(root) },
     './runtime-manager.cjs': { RuntimeManager: Runtime },
     './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
     './close.cjs': { createExitController: options => { exitOptions = options; return {}; } },
@@ -431,30 +456,39 @@ async function startApp({ platform = 'darwin', trayPresent = true, speech = null
       return api;
     },
   };
-  const core = new Set(['./frontend-dump-shortcut.cjs', './companion-shortcut.cjs', './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs', './speech-loader.cjs', './window-chrome.cjs']);
+  const core = new Set([
+    './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
+    './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
+    './speech-loader.cjs', './window-chrome.cjs',
+  ]);
   require('node:vm').runInNewContext(source + `
-hooks.state = state; hooks.setConnect = fn => { connect = fn; }; hooks.menuAction = menuAction; hooks.recover = recover; hooks.waitForConnection = waitForConnection; hooks.finalize = finalize;`, {
+Object.assign(hooks, {
+  state, menuAction, recover, waitForConnection, finalize,
+  runtime: () => runtime, pages: () => localPages, setConnect: fn => { connect = fn; },
+});`, {
     hooks,
     require(name) {
       if (Object.hasOwn(stubs, name)) return stubs[name];
       if (name.startsWith('node:') || core.has(name)) return requireFromMain(name);
       throw Object.assign(new Error(`Missing ${name}`), { code: 'MODULE_NOT_FOUND' });
     },
-    __dirname: path.dirname(file), process: { platform, resourcesPath: '/tmp/.mount/app/resources', stderr: { write() {} } },
+    __dirname: path.dirname(file), process: mainProcess, Date: class extends Date { static now() { return clock.now(); } },
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   }, { filename: file });
+  ctx.after(() => hooks.finalize());
   await started;
   await hooks.waitForConnection();
   assert.deepEqual(exits, [], logs.join('\n'));
   assert.equal(windows.length, 1);
   return { windows, Window, exits, logs, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
-    bridgeOptions, loadCalls, powerMonitor, restoreReasons, clock };
+    bridgeOptions, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
+    runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
 
-test('native main window hosts pages, Retry reloads, recovery preserves drafts, and no-tray close stays reachable', async () => {
+test('native main window hosts pages, Retry reloads, recovery preserves drafts, and no-tray close stays reachable', async (ctx) => {
   const { DASHBOARD } = require('../electron/ipc-channels.cjs');
   for (const platform of ['linux', 'win32', 'darwin']) for (const trayPresent of [false, true]) {
-    const { windows, Window, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu } = await startApp({ platform, trayPresent });
+    const { windows, Window, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu } = await startApp(ctx, { platform, trayPresent });
     const window = windows[0], event = { sender: window.webContents, senderFrame: { url: PIN + '/', parent: null } };
     assert.equal(exitOptions.getMainWindow(), window);
     assert.equal(exitOptions.getWindows()[0], window);
@@ -464,7 +498,6 @@ test('native main window hosts pages, Retry reloads, recovery preserves drafts, 
     assert.equal(cardOptions.contentOffset, undefined, 'BrowserCards use the native content origin');
     assert.ok(window.options.webPreferences.preload.endsWith('preload.cjs'));
     assert.equal(window.options.webPreferences.devTools, true, 'packaged non-evaluation main');
-    const { MENU } = require('../electron/tray-menu.cjs');
     const devItems = appMenu.find(m => m.label === 'View').submenu.filter(i => [MENU.DEVTOOLS, MENU.DEVTOOLS_F12].includes(i.id));
     assert.equal(devItems.length, 2);
     assert.deepEqual(devItems.map(i => i.accelerator), [platform === 'darwin' ? 'Cmd+Alt+I' : 'Ctrl+Shift+I', 'F12']);
@@ -544,7 +577,7 @@ test('native main window hosts pages, Retry reloads, recovery preserves drafts, 
     let reloads = 0;
     window.webContents.reloadIgnoringCache = () => { reloads++; };
     const current = window.webContents.getURL();
-    hooks.menuAction(require('../electron/tray-menu.cjs').MENU.RETRY);
+    hooks.menuAction(MENU.RETRY);
     await hooks.waitForConnection();
     assert.equal(reloads, 1, 'explicit Retry reloads the attached dashboard');
     assert.equal(window.webContents.getURL(), current);
@@ -575,9 +608,8 @@ test('local fonts checks stay pinned to the dashboard origin', () => {
   assert.equal(policy.permissionCheckAllowed({ permission: 'unknown', requestingOrigin: PIN, pin: PIN }), false);
 });
 
-test('audio duck teardown restores unconditionally at every main-process lifecycle boundary', async () => {
+test('audio duck teardown restores unconditionally at every main-process lifecycle boundary', async (ctx) => {
   const { DASHBOARD } = require('../electron/ipc-channels.cjs');
-  const { senderEvent } = require('./e1-fakes.cjs');
   const boundaries = [
     ['navigation', s => s.windows[0].webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })],
     ['minimized', s => s.windows[0].emit('minimize')],
@@ -594,7 +626,7 @@ test('audio duck teardown restores unconditionally at every main-process lifecyc
       shutdown: () => calls.push(['shutdown']),
     };
     const powerMonitor = new (require('node:events').EventEmitter)();
-    const s = await startApp({ platform, audioDuck, powerMonitor, nativeBridges: true });
+    const s = await startApp(ctx, { platform, audioDuck, powerMonitor, nativeBridges: true });
     try {
       const event = senderEvent(s.windows[0].webContents);
       const caps = s.ipcMain.sendSync(DASHBOARD.INIT, event).caps;
@@ -629,9 +661,9 @@ test('audio duck teardown restores unconditionally at every main-process lifecyc
   }
 });
 
-test('audio duck lifecycle fallback survives missing bridges and throwing native cleanup', async () => {
+test('audio duck lifecycle fallback survives missing bridges and throwing native cleanup', async (ctx) => {
   const calls = [];
-  const s = await startApp({ audioDuck: {
+  const s = await startApp(ctx, { audioDuck: {
     duck: () => 1,
     restore(...args) { calls.push(['restore', ...args]); throw new Error('device gone'); },
     shutdown() { calls.push(['shutdown']); throw new Error('addon gone'); },
@@ -654,10 +686,9 @@ test('audio duck frame policy admits tracked secondary top frames at the pin onl
 });
 
 
-test('reload menu routes once to the focused document and reconnects local main pages', async () => {
-  const { MENU } = require('../electron/tray-menu.cjs');
+test('reload menu routes once to the focused document and reconnects local main pages', async (ctx) => {
   for (const platform of ['darwin', 'win32', 'linux']) {
-    const t = await startApp({ platform });
+    const t = await startApp(ctx, { platform });
     const main = t.windows[0];
     const secondary = new t.Window({});
     const calls = [];
@@ -697,13 +728,12 @@ test('folder drop capability is available across platforms', () => {
     assert.ok(policy.buildCaps({ platform, shellVersion: '1', apiVersion: 1 }).features.includes('folder-drop.v1'));
 });
 
-test('capture sender shares the tracked top-frame gate without widening other bridges', async () => {
-  const s = await startApp({ nativeBridges: true });
+test('capture sender shares the tracked top-frame gate without widening other bridges', async (ctx) => {
+  const s = await startApp(ctx, { nativeBridges: true });
   const main = s.windows[0];
   main.webContents.navigate(PIN + '/');
   main.openHandler({ url: PIN + '/s/secondary' });
   const secondary = s.windows[1];
-  const { FakeWebContents, senderEvent } = require('./e1-fakes.cjs');
   const gate = s.bridgeOptions;
   for (const win of [main, secondary]) {
     win.webContents.navigate(PIN + '/s/x');
@@ -723,4 +753,371 @@ test('capture sender shares the tracked top-frame gate without widening other br
   main.webContents.destroyed = true;
   assert.equal(gate.isCaptureSender(senderEvent(main.webContents)), false);
   s.hooks.finalize();
+});
+
+const rendererLoss = { reason: 'crashed', exitCode: -9 };
+function crashWindow(window, details = rendererLoss) {
+  window.webContents.emit('render-process-gone', {}, details);
+}
+
+function incidents(logs, event) {
+  return logs.filter(line => line.startsWith('{')).map(line => JSON.parse(line)).filter(row => row.event === event);
+}
+
+function sendBreadcrumb(s, seq, { event = senderEvent(s.contents), message = 'loading', fatal = false } = {}) {
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  s.ipcMain.deliver(DASHBOARD.FRONTEND_BREADCRUMBS, event, {
+    entries: [{ seq, t: s.clock.now(), kind: 'error', message, session: 'demo', tab: 'terminal' }], fatal,
+  });
+}
+
+function crashFiles(s) {
+  const logs = path.join(s.root, 'logs');
+  if (!fs.existsSync(logs)) return [];
+  return fs.readdirSync(logs).filter(file => /^crash-breadcrumbs-\d+\.json$/.test(file))
+    .map(file => JSON.parse(fs.readFileSync(path.join(logs, file), 'utf8')));
+}
+
+test('breadcrumb IPC accepts only the current pinned main frame and both matching document URLs', async ctx => {
+  const s = await startApp(ctx);
+  const { contents, runtime } = s;
+  const frame = contents.mainFrame;
+  const other = 'http://127.0.0.1:39418';
+  const pin = runtime.pin;
+  s.main.openHandler({ url: PIN + '/s/demo' });
+  const reject = (event = senderEvent(contents)) => sendBreadcrumb(s, 1, { event, fatal: true });
+  reject(senderEvent(s.windows[1].webContents));
+  reject(senderEvent(contents, null));
+  reject(senderEvent(contents, { ...frame }));
+  reject(senderEvent(contents, { ...frame, parent: frame }));
+  frame.detached = true;
+  reject();
+  frame.detached = false;
+  frame.origin = other;
+  reject();
+  frame.origin = PIN;
+  frame.url = other + '/';
+  reject();
+  frame.url = PIN + '/';
+  contents.url = other + '/';
+  reject();
+  for (const route of ['/?login=x', '/s/demo?frame=1', '/s/demo/fs/view']) {
+    contents.navigate(PIN + route);
+    reject();
+  }
+  contents.navigate(PIN + '/');
+  runtime.pin = null;
+  reject();
+  runtime.pin = { origin: other, url: other + '/' };
+  reject();
+  runtime.pin = pin;
+  sendBreadcrumb(s, 1, { message: {}, fatal: true });
+  assert.deepEqual(crashFiles(s), []);
+  sendBreadcrumb(s, 1, { fatal: true, message: 'Bearer privateValue' });
+  const rows = crashFiles(s);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].event, 'fatal');
+  assert.equal(rows[0].entries.length, 1);
+  assert.equal(rows[0].entries[0].seq, 1);
+  assert.doesNotMatch(JSON.stringify(rows), /privateValue/);
+});
+
+test('only a committed replacement resets breadcrumb history and admits sequence one again', async ctx => {
+  const s = await startApp(ctx);
+  const url = s.contents.getURL();
+  sendBreadcrumb(s, 1);
+  s.contents.emit('did-start-navigation', { isMainFrame: true, url });
+  s.contents.emit('did-navigate-in-page', {}, url, true);
+  sendBreadcrumb(s, 1, { message: 'replay', fatal: true });
+  assert.deepEqual(crashFiles(s), []);
+  s.main.emit('unresponsive');
+  assert.deepEqual(crashFiles(s)[0].entries.map(e => e.message), ['loading']);
+  s.contents.emit('did-navigate', {}, url);
+  sendBreadcrumb(s, 1, { message: 'replacement', fatal: true });
+  const fatal = crashFiles(s).find(row => row.event === 'fatal');
+  assert.deepEqual(fatal.entries.map(e => e.message), ['replacement']);
+});
+
+test('only the owning view saves each incident with the shared session evidence', async ctx => {
+  const s = await startApp(ctx);
+  const { app, main, contents } = s;
+  sendBreadcrumb(s, 1);
+  main.openHandler({ url: PIN + '/s/demo' });
+  const secondary = s.windows[1];
+  const card = new FakeWebContents('https://user:privateValue@example.test/page?x=privateValue');
+  card.id = 33;
+  for (const owner of [contents, secondary.webContents, card]) app.emit('render-process-gone', {}, owner, rendererLoss);
+  app.emit('child-process-gone', {}, { type: 'GPU', ...rendererLoss });
+  main.emit('responsive');
+  assert.deepEqual(crashFiles(s), []);
+  secondary.emit('unresponsive');
+  secondary.emit('responsive');
+  crashWindow(secondary);
+  s.cardOptions.onRendererIncident(card, { event: 'render-process-gone', view: 'webcard', id: card.id, ...rendererLoss });
+  contents.emit('preload-error', {}, '/preload', new Error('Cookie: sid=privateValue'));
+  crashWindow(main);
+  const rows = crashFiles(s);
+  assert.deepEqual(rows.map(r => [r.view, r.id, r.event, r.url]).sort(), [
+    ['main', contents.id, 'preload-error', PIN + '/'],
+    ['main', contents.id, 'render-process-gone', PIN + '/'],
+    ['secondary', secondary.webContents.id, 'unresponsive', PIN + '/s/demo'],
+    ['secondary', secondary.webContents.id, 'render-process-gone', PIN + '/s/demo'],
+    ['webcard', card.id, 'render-process-gone', 'https://example.test/page'],
+  ].sort());
+  for (const row of rows) {
+    assert.equal(row.entries.length, 1);
+    assert.equal(row.entries[0].session, 'demo');
+    assert.equal(row.entries[0].tab, 'terminal');
+  }
+  assert.doesNotMatch(JSON.stringify([rows, s.logs]), /privateValue/);
+});
+
+function holdRecovery(s) {
+  let resolve, reject, calls = 0;
+  const held = new Promise((yes, no) => { resolve = yes; reject = no; });
+  s.runtime.recover = () => { calls++; return held; };
+  const done = s.hooks.recover();
+  assert.equal(calls, 1);
+  return { resolve, reject, done, calls: () => calls };
+}
+
+test('startup configures local Crashpad before ready and logs process boundaries once', async ctx => {
+  const { root, startup, logs, app, mainProcess, exits } = await startApp(ctx);
+  const { scrubText } = require('../electron/crash-diagnostics.cjs');
+  assert.deepEqual(startup, [{
+    options: { uploadToServer: false, compress: false }, directory: path.join(root, 'Crashpad'), exists: true,
+  }, 'ready']);
+  assert.deepEqual(incidents(logs, 'starting'), [{
+    event: 'starting', version: '1.0.0', electron: '41.0.1', chromium: '146.0.0',
+    userData: scrubText(root), logs: scrubText(path.join(root, 'logs')),
+  }]);
+  app.emit('child-process-gone', {}, { type: 'GPU', name: 'gpu child', serviceName: 'com.gpu', ...rendererLoss });
+  assert.deepEqual(incidents(logs, 'child-process-gone'), [{
+    event: 'child-process-gone', processType: 'GPU', type: 'GPU', serviceName: 'com.gpu', name: 'gpu child', ...rendererLoss,
+  }]);
+  mainProcess.emit('unhandledRejection', new Error('network https://user:privateValue@test.invalid/?token=privateValue'));
+  assert.match(incidents(logs, 'unhandledRejection')[0].message, /network/);
+  assert.deepEqual(exits, []);
+  mainProcess.emit('uncaughtException', new Error('Authorization: Bearer privateValue'));
+  assert.equal(incidents(logs, 'uncaughtException')[0].processType, 'main');
+  assert.doesNotMatch(logs.join('\n'), /privateValue/);
+  assert.deepEqual(exits, [1]);
+  app.emit('will-quit');
+  for (const event of ['child-process-gone', 'render-process-gone']) assert.equal(app.listenerCount(event), 0);
+  for (const event of ['uncaughtException', 'unhandledRejection']) assert.equal(mainProcess.listenerCount(event), 0);
+});
+
+test('a healthy pin bypasses exhausted daemon recovery and counts only window losses in a sliding minute', async ctx => {
+  const { main, app, runtime, contents, clock, logs, root, pages, ipcMain } = await startApp(ctx);
+  let attempts = 0;
+  runtime.recover = async () => { attempts++; throw new Error('recovery budget exhausted'); };
+  contents.navigate(PIN + '/s/draft');
+  fs.writeFileSync(path.join(root, 'Crashpad', 'last.dmp'), '');
+  for (const elapsed of [0, 40_000, 20_001]) {
+    clock.advance(elapsed);
+    app.emit('render-process-gone', {}, contents, rendererLoss);
+    crashWindow(main);
+  }
+  assert.deepEqual(main.reloads, ['force', 'force', 'force'], 'first crash aged out before the third');
+  assert.equal(contents.getURL(), PIN + '/s/draft');
+  assert.equal(attempts, 0);
+  assert.equal(pages.failure(), null);
+  const records = incidents(logs, 'render-process-gone');
+  assert.equal(records.filter(row => !row.view && row.id === contents.id).length, 3);
+  assert.equal(records.filter(row => row.view === 'main' && row.reason === 'crashed' && row.exitCode === -9).length, 3);
+  clock.advance(39_999);
+  crashWindow(main, { reason: 'oom', exitCode: 137 });
+  assert.equal(main.loaded.length, 3);
+  assert.ok(isConnectUrl(contents.getURL()));
+  assert.deepEqual(ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(contents)), { update: null });
+  contents.emit('did-finish-load');
+  assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.RECOVERY).at(-1), {
+    kind: 'renderer-crash-loop', reason: 'oom', exitCode: 137, latestDump: 'last.dmp',
+    crashDumpsPath: require('../electron/crash-diagnostics.cjs').scrubText(path.join(root, 'Crashpad')),
+  });
+  assert.equal(attempts, 0);
+  assert.equal(main.reloads.length, 3);
+});
+
+test('pin loss spends a recovery attempt and overlapping renderer losses force just one attach', async ctx => {
+  const s = await startApp(ctx);
+  const pin = s.runtime.pin;
+  s.runtime.pin = null;
+  let calls = 0, release;
+  s.runtime.recover = () => { calls++; return new Promise(resolve => { release = resolve; }); };
+  crashWindow(s.main);
+  assert.equal(calls, 1);
+  crashWindow(s.main);
+  s.runtime.emit('lost', 'watch');
+  assert.deepEqual(s.main.reloads, []);
+  s.runtime.pin = pin;
+  release({ ...pin, keepDocument: true });
+  await s.hooks.waitForConnection();
+  assert.equal(calls, 1);
+  assert.deepEqual(s.main.reloads, ['force']);
+  s.runtime.recover = async () => ({ ...pin, keepDocument: true });
+  await s.hooks.recover();
+  assert.deepEqual(s.main.reloads, ['force'], 'the next healthy reconnect keeps drafts');
+  assert.equal(s.main.loaded.length, 2);
+});
+
+test('a renderer crash upgrades an existing healthy reconnect to a forced reload', async ctx => {
+  const s = await startApp(ctx);
+  const pending = holdRecovery(s);
+  crashWindow(s.main);
+  assert.deepEqual(s.main.reloads, []);
+  pending.resolve({ ...s.runtime.pin, keepDocument: true });
+  await pending.done;
+  assert.equal(pending.calls(), 1);
+  assert.deepEqual(s.main.reloads, ['force']);
+});
+
+test('escalation fences late success, failure, daemon watch and reload until Retry', async ctx => {
+  for (const fail of [false, true]) {
+    const s = await startApp(ctx);
+    const pending = holdRecovery(s);
+    for (let i = 0; i < 3; i++) crashWindow(s.main);
+    const payload = s.pages.failure();
+    assert.equal(payload.kind, 'renderer-crash-loop');
+    const moved = { origin: 'http://127.0.0.1:39418', url: 'http://127.0.0.1:39418/' };
+    if (fail) pending.reject(new Error('late failure'));
+    else pending.resolve(moved);
+    await pending.done;
+    s.runtime.pin = null;
+    s.runtime.emit('lost', 'watch');
+    s.runtime.emit('connected', moved);
+    s.runtime.emit('startup-progress', { stage: 'starting' });
+    crashWindow(s.main);
+    s.contents.emit('did-finish-load');
+    assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.RECOVERY).at(-1), payload);
+    assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), []);
+    assert.equal(pending.calls(), 1);
+    assert.equal(s.main.loaded.length, 3);
+    assert.ok(isConnectUrl(s.contents.getURL()));
+    assert.deepEqual(s.main.reloads, []);
+  }
+});
+
+test('Retry and menu actions revoke the latch before one fresh load and reset the count', async ctx => {
+  for (const action of ['page', MENU.RETRY, MENU.RELOAD, MENU.FORCE_RELOAD]) {
+    const s = await startApp(ctx);
+    const pending = holdRecovery(s);
+    for (let i = 0; i < 3; i++) crashWindow(s.main);
+    const event = senderEvent(s.contents);
+    assert.ok(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, event));
+    let connects = 0;
+    s.runtime.connect = async () => { connects++; return s.runtime.pin; };
+    if (action === 'page') s.ipcMain.deliver(LOCAL_CHANNELS.ACTION, event, 'retry');
+    else s.hooks.menuAction(action, s.main);
+    assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, event), null, action);
+    assert.equal(s.pages.failure(), null);
+    assert.equal(connects, 0, 'stale single-flight attempt still active');
+    pending.resolve({ origin: 'http://127.0.0.1:1', url: 'http://127.0.0.1:1/' });
+    await s.hooks.waitForConnection();
+    assert.equal(connects, 1, action);
+    assert.deepEqual(s.main.loaded.slice(3), [PIN + '/']);
+    crashWindow(s.main);
+    assert.deepEqual(s.main.reloads, ['force']);
+  }
+});
+
+test('departure and disposal revoke the crash exception, including after a return to the local page', async ctx => {
+  for (const boundary of ['did-start-navigation', 'did-navigate-in-page', 'closed']) {
+    const s = await startApp(ctx);
+    for (let i = 0; i < 3; i++) crashWindow(s.main);
+    const local = s.contents.getURL();
+    const init = () => s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents));
+    assert.ok(init());
+    s.contents.emit('did-navigate-in-page', {}, local + '#frame', false);
+    assert.ok(init());
+    if (boundary === 'closed') s.main.emit('closed');
+    else if (boundary === 'did-start-navigation') s.contents.emit(boundary, { isMainFrame: true, url: PIN + '/' });
+    else s.contents.emit(boundary, {}, local + '#other', true);
+    s.contents.navigate(local);
+    assert.equal(init(), null, boundary);
+    assert.equal(s.pages.failure(), null);
+  }
+});
+
+test('quit and close discard pending reloads and reject late renderer events', async ctx => {
+  for (const boundary of ['quit', 'close']) {
+    const s = await startApp(ctx);
+    const pending = holdRecovery(s);
+    crashWindow(s.main);
+    if (boundary === 'quit') s.app.emit('will-quit');
+    else s.main.emit('closed');
+    pending.resolve(s.runtime.pin);
+    await pending.done;
+    crashWindow(s.main);
+    assert.equal(s.main.loaded.length, 2);
+    assert.deepEqual(s.main.reloads, []);
+  }
+});
+
+test('secondary failures are isolated, stop on the third crash and allow manual reload until close', async ctx => {
+  const { main, windows, app, hooks, logs, runtime } = await startApp(ctx);
+  let attempts = 0;
+  runtime.recover = async () => { attempts++; return runtime.pin; };
+  for (const session of ['a', 'b']) main.openHandler({ url: PIN + '/s/' + session });
+  const [, a, b] = windows;
+  for (const win of [main, a]) {
+    win.emit('unresponsive');
+    win.emit('responsive');
+    assert.deepEqual(win.reloads, []);
+  }
+  for (const event of ['unresponsive', 'responsive']) {
+    assert.deepEqual(incidents(logs, event).map(row => row.view), ['main', 'secondary']);
+  }
+  a.webContents.emit('did-fail-load', {}, -102, 'bad network', PIN + '/', true);
+  assert.equal(incidents(logs, 'did-fail-load')[0].view, 'secondary');
+  const card = { id: 88 };
+  for (let i = 0; i < 3; i++) {
+    app.emit('render-process-gone', {}, card, rendererLoss);
+    app.emit('render-process-gone', {}, a.webContents, rendererLoss);
+    crashWindow(a);
+  }
+  assert.equal(incidents(logs, 'render-process-gone').filter(row => row.view === 'secondary').length, 3);
+  assert.deepEqual(a.reloads, ['normal', 'normal']);
+  assert.equal(attempts, 0);
+  assert.deepEqual(main.reloads, []);
+  crashWindow(b);
+  assert.deepEqual(b.reloads, ['normal']);
+  hooks.menuAction(MENU.RELOAD, a);
+  assert.equal(a.reloads.length, 3);
+  a.emit('closed');
+  assert.equal(hooks.state.secondaries.has(a), false);
+  crashWindow(a);
+  assert.equal(a.reloads.length, 3);
+  main.openHandler({ url: PIN + '/s/a' });
+  crashWindow(windows[3]);
+  assert.deepEqual(windows[3].reloads, ['normal']);
+  crashWindow(main);
+  assert.deepEqual(main.reloads, ['force']);
+});
+
+test('a rejected cache reload falls back to the current dashboard URL once', async ctx => {
+  const s = await startApp(ctx);
+  const url = PIN + '/s/current';
+  s.contents.navigate(url);
+  s.contents.reloadIgnoringCache = () => { throw new Error('renderer is gone'); };
+  crashWindow(s.main);
+  await s.hooks.recover();
+  assert.deepEqual(s.main.loaded.slice(2), [url]);
+});
+
+test('a replacement window starts clean while a disposed window still has work in flight', async ctx => {
+  const s = await startApp(ctx);
+  const pending = holdRecovery(s);
+  for (let i = 0; i < 3; i++) crashWindow(s.main);
+  s.main.emit('closed');
+  s.app.emit('activate');
+  const replacement = s.windows[1];
+  pending.resolve({ origin: 'http://127.0.0.1:1', url: 'http://127.0.0.1:1/' });
+  await s.hooks.waitForConnection();
+  assert.deepEqual(replacement.loaded.slice(1), [PIN + '/']);
+  assert.equal(s.pages.failure(), null);
+  crashWindow(s.main);
+  crashWindow(replacement);
+  assert.deepEqual(s.main.reloads, []);
+  assert.deepEqual(replacement.reloads, ['force']);
 });

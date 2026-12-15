@@ -7426,6 +7426,7 @@
   "js.web.native.badge": "Isolierter Browser",
   "js.web.native.blocked": "Ein Link zu einer lokalen oder privaten Adresse wurde blockiert",
   "js.web.native.blocked_link": "Dieser Linktyp lässt sich im isolierten Browser nicht öffnen",
+  "js.web.native.crashed": "Diese Seite wurde unerwartet beendet. Neu laden öffnet sie wieder.",
   "js.web.native.evicted": "Zum Sparen von Arbeitsspeicher geschlossen. Neu laden zeigt die Seite wieder.",
   "js.web.native.fail": "Der isolierte Browser konnte diese Seite nicht öffnen",
   "js.web.native.forward": "Vorwärts",
@@ -8321,5 +8322,16 @@
   "js.conv.cluster.turns.other": "{0} eingeklappte Turns",
   "js.rail.menu.star": "Zu Favoriten hinzufügen",
   "js.rail.menu.unstar": "Aus Favoriten entfernen",
-  "js.rail.starred": "Favorit"
+  "js.rail.starred": "Favorit",
+  "js.recovery.banner.aria_label": "Dashboard-Wiederherstellung",
+  "js.recovery.banner.dismiss": "Schließen",
+  "js.recovery.banner.dump": "Dump",
+  "js.recovery.banner.dump_busy": "Diagnose-Dump wird vorbereitet…",
+  "js.recovery.banner.dump_denied": "Der Diagnose-Dump ist nur in einem lokalen Hauptfenster verfügbar.",
+  "js.recovery.banner.dump_failed": "Dump fehlgeschlagen: {0}",
+  "js.recovery.banner.dump_saved": "In Downloads gespeichert",
+  "js.recovery.banner.dump_saved_path": "Gespeichert: {0}",
+  "js.recovery.banner.dump_started": "Download gestartet",
+  "js.recovery.banner.reload": "Neu laden",
+  "js.recovery.banner.title": "Ein Anzeigefehler hat die Seite unterbrochen."
 }

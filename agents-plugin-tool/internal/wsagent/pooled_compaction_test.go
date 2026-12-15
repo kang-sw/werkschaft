@@ -19,6 +19,23 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+func TestSummaryStageSize(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ size, want string }{
+		{"", "small"},
+		{"  ", "small"},
+		{"invalid", "small"},
+		{"small", "small"},
+		{"medium", "medium"},
+		{"large", "large"},
+		{"xlarge", "xlarge"},
+	} {
+		if got := summaryStageSize(SupervisorStage{Size: tc.size}); got != tc.want {
+			t.Errorf("summaryStageSize(%q) = %q, want %q", tc.size, got, tc.want)
+		}
+	}
+}
+
 func TestPooledSummaryCeiling(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ tier, want string }{

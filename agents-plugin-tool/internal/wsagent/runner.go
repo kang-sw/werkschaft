@@ -581,7 +581,9 @@ type Runner struct {
 	convs                map[string]*conv
 	closed               map[string]Record
 	grantStartupRecords  map[string]Record // mu; canonical roots for pre-publication grant validation
-	nativeDiscardStartup []Record          // mu; protects not-yet-loaded startup references
+	worktreeDiscardOnce  sync.Once
+	worktreeDiscardSlots chan struct{} // immutable after Once; deletion walks only
+	nativeDiscardStartup []Record      // mu; protects not-yet-loaded startup references
 	closedIndex          map[string]closedSummary
 	closedRev            uint64
 	closedCold           list.List

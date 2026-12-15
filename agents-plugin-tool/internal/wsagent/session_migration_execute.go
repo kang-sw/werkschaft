@@ -218,7 +218,7 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 
 	// Atomically re-validate and retire the source on its actor.
 	r.resumeMu.Lock()
-	r.fenceExec([]string{sourceID})
+	fences := r.fenceExec([]string{sourceID})
 
 	var (
 		sourceClosed bool
@@ -324,12 +324,12 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	})
 
 	if !ran {
-		r.unfenceExec(sourceID)
+		r.rollbackExec(fences, sourceID)
 		r.resumeMu.Unlock()
 		return wsdashboard.SessionMigrationResult{}, rollbackDestination(r.closedMigrationRefusal(sourceID))
 	}
 	if !sourceClosed {
-		r.unfenceExec(sourceID)
+		r.rollbackExec(fences, sourceID)
 		r.resumeMu.Unlock()
 		return wsdashboard.SessionMigrationResult{}, rollbackDestination(stepErr, actorRBErrs...)
 	}

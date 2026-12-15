@@ -54,6 +54,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-scenery-manager.js",
 	"dashboard-frontend-dump-zip.js",
 	"dashboard-frontend-dump-collect.js",
+	"dashboard-frontend-dump-core.js",
 	"dashboard-frontend-dump.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
@@ -474,21 +475,22 @@ type dashboardAssets struct {
 	// tmpl is the default language's template set; tmpls holds one per
 	// language, each parsed with the translation funcs bound to it, since a
 	// parsed set's FuncMap is fixed (templateFor picks).
-	tmpl              *template.Template
-	tmpls             map[string]*template.Template
-	data              pageAssetsData
-	files             map[string]dashboardFile
-	wbFormParts       []scriptPart
-	wbViewerParts     []scriptPart
-	trackerParts      []scriptPart
-	mentionParts      []scriptPart
-	usageParts        []scriptPart
-	overviewParts     []scriptPart
-	cardsParts        []scriptPart
-	filesParts        []scriptPart
-	webParts          []scriptPart
-	tierRoutingCSS    string
-	tierRoutingScript string
+	tmpl               *template.Template
+	tmpls              map[string]*template.Template
+	data               pageAssetsData
+	files              map[string]dashboardFile
+	wbFormParts        []scriptPart
+	wbViewerParts      []scriptPart
+	trackerParts       []scriptPart
+	mentionParts       []scriptPart
+	usageParts         []scriptPart
+	overviewParts      []scriptPart
+	cardsParts         []scriptPart
+	filesParts         []scriptPart
+	webParts           []scriptPart
+	tierRoutingCSS     string
+	recoveryDumpScript string
+	tierRoutingScript  string
 }
 
 type dashboardFile struct {
@@ -522,9 +524,10 @@ type pageAssetsData struct {
 	FrameTermFile       string
 	FrameWebFile        string
 	FrameSelectFile     string
-	// CaptureScript is the early console/error ring (dashboard-frontend-capture.js), inlined
+	// CaptureScript installs the console/error ring before recovery controls and reporting, inlined
 	// first in shell and index heads; FrameCaptureFile is its immutable copy for session frames.
 	CaptureScript           template.JS
+	RecoveryDumpFile        string
 	FrameCaptureFile        string
 	FrameI18nFiles          map[string]string
 	SettingsCSS             template.CSS
@@ -745,6 +748,20 @@ const filesSortGroupModule = "files-sort-group-classic.mjs"
 // classic messenger host fragment.
 const companionLauncherModule = "companion-launcher-classic.mjs"
 
+// recoveryBannerModule exposes the early non-intrusive recovery banner
+// (window.WsFrontendRecoveryBanner) synchronously after dashboard-frontend-capture.js.
+const recoveryBannerModule = "recovery-banner-classic.mjs"
+const frontendRecoveryModule = "frontend-recovery-classic.mjs"
+
+func safeInlineScriptFragment(raw string) string {
+	script := strings.TrimSpace(normalizeInlineScript(raw))
+	if script == "" || strings.Contains(script, "]]>") ||
+		strings.Contains(script, "<!--") || strings.Contains(strings.ToLower(script), "</script") {
+		return ""
+	}
+	return script
+}
+
 // readWithWordNav serves the optional classic frontend bundles from the
 // generated modules and treats a missing build as an empty script, as a
 // checkout without the frontend build ships no other generated module either.
@@ -753,7 +770,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -928,19 +945,36 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	for i, frag := range wbViewerFrags {
 		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
 	}
+	captureScript := get("dashboard-frontend-capture.js")
+	for _, name := range []string{recoveryBannerModule, frontendRecoveryModule} {
+		if part := safeInlineScriptFragment(optional(name)); part != "" {
+			captureScript += "\n;\n" + part
+		}
+	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
-		generation:        snap.Gen,
-		wbFormParts:       wbFormParts,
-		wbViewerParts:     wbViewerParts,
-		trackerParts:      trackerParts,
-		mentionParts:      mentionParts,
-		usageParts:        usageParts,
-		overviewParts:     overviewParts,
-		cardsParts:        cardsParts,
-		filesParts:        filesParts,
-		webParts:          webParts,
-		tierRoutingCSS:    get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
+		generation:     snap.Gen,
+		wbFormParts:    wbFormParts,
+		wbViewerParts:  wbViewerParts,
+		trackerParts:   trackerParts,
+		mentionParts:   mentionParts,
+		usageParts:     usageParts,
+		overviewParts:  overviewParts,
+		cardsParts:     cardsParts,
+		filesParts:     filesParts,
+		webParts:       webParts,
+		tierRoutingCSS: get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
+		recoveryDumpScript: "(function () {\n" + dashboardJoinedScript(get, nil, []string{"dashboard-frontend-dump-zip.js", "dashboard-frontend-dump-collect.js", "dashboard-frontend-dump-core.js"}, "\n;\n") + `
+window.WsRecoveryDump = { run: function () {
+  return Promise.resolve().then(function () {
+    var root = window.document.documentElement;
+    if (window !== window.top || !root || !root.hasAttribute("data-sysopen")) {
+      throw new Error("Frontend dump is not permitted");
+    }
+    return WsFrontendDump.run(window);
+  });
+} };
+})();`,
 		tierRoutingScript: dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS)}, dashboardTierRoutingScriptFiles, "\n;\n"),
 		data: pageAssetsData{
 			CardScrollStoreScript: template.JS(cardScrollStoreScript),
@@ -954,7 +988,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			TrackerCSS:              template.CSS(get("tracker.css") + "\n" + get("ext-chat-drawer.css")),
 			TrackerScript:           template.JS(trackerJoined),
 			MentionScript:           template.JS(mentionJoined),
-			CaptureScript:           template.JS(get("dashboard-frontend-capture.js")),
+			CaptureScript:           template.JS(captureScript),
 			ToastScript:             template.JS(get("toast.js")),
 			ConfirmScript:           template.JS(get("confirm.js")),
 			HoldConfirmScript:       template.JS(get("hold-confirm.js")),

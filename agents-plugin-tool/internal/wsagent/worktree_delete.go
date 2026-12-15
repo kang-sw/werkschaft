@@ -27,7 +27,7 @@ func (r *Runner) SessionExecution(id string) (owned, running bool) {
 // DeleteIdleWorktree reserves against new bindings and holds each resident
 // execution lock across removal. Starts either publish starting first (busy),
 // or see the release fence before acquiring their execution lock. A failed
-// removal leaves every conversation open and unfenced. remove must be a bounded
+// removal lifts only this attempt's fences. remove must be a bounded
 // filesystem operation and must never re-enter runner APIs.
 func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, error) {
 	target := canonicalWorktreePath(path)
@@ -43,9 +43,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 		return true, nil
 	}
 	defer unlockReservation()
-	// Serialize temporary owner fences with explicit close/revive, which use
-	// the same non-counted fences. No conversation lock is held while taking
-	// the hosted store lock: job admission consults conversation state first.
+	// Serialize temporary owner fences with close, expiry and Move. Job
+	// admission consults conversation state first, so take the hosted store
+	// lock outside all conversation locks.
 	r.resumeMu.Lock()
 	defer r.resumeMu.Unlock()
 	convs := r.boundConvs(target)
@@ -57,13 +57,11 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 			ids = append(ids, rec.ReplyID)
 		}
 	}
-	r.fenceExec(ids)
+	fences := r.fenceExec(ids)
 	removed := false
 	defer func() {
 		if !removed {
-			for _, id := range ids {
-				r.unfenceExec(id)
-			}
+			r.rollbackExec(fences, ids...)
 		}
 	}()
 	// Read the source after fencing, rather than trusting the asynchronous
@@ -89,10 +87,6 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 			c.mu.Unlock()
 		}
 	}()
-	fenced := make(map[string]bool)
-	for _, id := range ids {
-		fenced[id] = true
-	}
 	for i := range convs {
 		for retries := 0; ; retries++ {
 			c := convs[i]
@@ -135,10 +129,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				}
 				convs[i] = next
 				// Hosted store locks must be taken outside every c.mu.
-				if !fenced[id] {
-					r.fenceExec([]string{id})
+				if _, ok := fences[id]; !ok {
+					fences[id] = r.fenceExec([]string{id})[id]
 					ids = append(ids, id)
-					fenced[id] = true
 				}
 				if jobs := r.execJobs(); jobs != nil {
 					counts = jobs.RunningOwners()
@@ -192,13 +185,14 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	r.noteCheckoutRelease(target, at)
 	for _, c := range convs {
 		c.releasedCheckout = target
+		c.deletionReleased.Store(true)
 		c.noPark--
 		delete(pinned, c)
 	}
 	unlock()
 	// The admin directory (and its durable marker) was removed by Git. Persist
 	// closure on each record, including leads, before registration purge.
-	for _, candidate := range convs {
+	for i, candidate := range convs {
 		r.atParkBoundary("deleteClose", candidate)
 		current := candidate
 		for retries := 0; ; retries++ {
@@ -209,13 +203,18 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				break
 			}
 			accepted, timedOut, closeErr := waitForWorktreeClose(c.reqs, c.done, r.opts.Timer, func() error {
-				defer c.syncLoopBusy()
-				if !c.closed && !c.quitting && !c.rec.handedOff() {
-					return c.closeDeadBinding(checkoutReleasedRefusal(target))
-				}
+				c.closeDeletedWorktree(target)
 				return nil
 			})
 			if timedOut {
+				// An accepted callback still owns its close after the caller
+				// leaves. Only queue requests the loops haven't received.
+				if !accepted {
+					c.signalWorktreeClose(target)
+				}
+				for _, sibling := range convs[i+1:] {
+					sibling.signalWorktreeClose(target)
+				}
 				return false, closeErr
 			}
 			if !accepted && c.isParkedOut() {
@@ -225,13 +224,41 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				}
 				continue
 			}
-			if closeErr != nil {
-				fmt.Fprintln(r.opts.Log, "close deleted worktree session:", closeErr)
-			}
 			break
 		}
 	}
 	return false, nil
+}
+
+// A pending close already covers this binding. Never wait for a loop or
+// take its locks once the synchronous deadline has expired.
+func (c *conv) signalWorktreeClose(target string) {
+	if c.closedMirror.Load() {
+		return
+	}
+	select {
+	case c.worktreeCloseC <- target:
+	default:
+	}
+}
+
+const worktreeClosePersistAttempts = 3
+
+// Both synchronous and queued closes run on the loop. Report a failed
+// write here even if the caller has already left. The open binding stays
+// fenced until a later explicit close or recovery.
+func (c *conv) closeDeletedWorktree(target string) {
+	defer c.syncLoopBusy()
+	if c.deletionCloseConsumed {
+		return
+	}
+	c.deletionCloseConsumed = true
+	if c.closed || c.rec.handedOff() {
+		return
+	}
+	if err := c.closeDeadBindingWithAttempts(checkoutReleasedRefusal(target), worktreeClosePersistAttempts); err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: close deleted worktree session after %d attempts: %v\n", c.id, worktreeClosePersistAttempts, err)
+	}
 }
 
 // waitForWorktreeClose bounds both admission to a conversation loop and the

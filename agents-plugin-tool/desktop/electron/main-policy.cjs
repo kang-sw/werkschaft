@@ -268,6 +268,14 @@ function loadFailureRecovers({ errorCode, isMainFrame, url, pin }) {
   return navigation.destination(url, pin) === Destination.Dashboard;
 }
 
+// Only the last three losses matter. Each window owns its own history.
+function recordRendererCrash(history, now) {
+  while (history.length && now - history[0] > 60_000) history.shift();
+  history.push(now);
+  if (history.length > 3) history.shift();
+  return history.length === 3;
+}
+
 // The cookie RuntimeManager asks to set ({ url, name, value, maxAge }) as an
 // Electron cookies.set() detail: host-only, HttpOnly, SameSite=Strict.
 function cookieDetails({ url, name, value, maxAge }, now = Date.now()) {
@@ -280,5 +288,5 @@ module.exports = {
   MAIN_TITLE_CONNECTING, TITLE, BASE_FEATURES,
   devToolsAllowed, webPreferences, windowOptions, buildCaps, isDashboardFrame, isAudioDuckFrame, initAnswer, updatePhase,
   permissionAllowed, permissionCheckAllowed, fallbackTitle, noticeTitle, fallbackText, localTitle,
-  connectNotice, failurePage, attachTarget, closeStep, navigationVerdict, loadFailureRecovers, cookieDetails,
+  connectNotice, failurePage, attachTarget, closeStep, navigationVerdict, loadFailureRecovers, recordRendererCrash, cookieDetails,
 };

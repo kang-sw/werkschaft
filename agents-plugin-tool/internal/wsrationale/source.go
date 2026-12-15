@@ -42,18 +42,26 @@ type CommitQuery struct {
 	SinceUnix int64
 }
 
+// CommitSet describes a pathless scan in rev-list order.
+type CommitSet struct {
+	Commits []Commit
+	// TruncatedAt is the history window size before since filtering.
+	// Zero means the source covered the entire history of HEAD.
+	TruncatedAt int
+}
+
 // CommitSource supplies the commits of a pathless queryScan (no pathspec:
 // unfiltered, since-only, and the unsupported-prefix global fallback) from a
 // store other than a fresh git walk.
 type CommitSource interface {
-	// Commits returns every commit reachable from root's HEAD that the
-	// uncached pathless scan selects, in `git rev-list HEAD` order and with no
-	// scan cap. ok=false with a nil error means the source cannot serve now
+	// Commits selects from root's HEAD in rev-list order. A source limited
+	// to a recent window must report TruncatedAt even for filtered scans.
+	// ok=false with a nil error means the source cannot serve now
 	// (for example an incomplete cache). Any error or ok=false makes queryScan
 	// answer through the bounded git scan instead, so a source failure never
 	// fails the query. Implementations honor ctx and never wait on background
 	// work.
-	Commits(ctx context.Context, root string, q CommitQuery) (commits []Commit, ok bool, err error)
+	Commits(ctx context.Context, root string, q CommitQuery) (set CommitSet, ok bool, err error)
 }
 
 // CommitLogArgs returns git log arguments (without revisions or pathspecs)
@@ -161,22 +169,25 @@ func SinceFilterUnix(since string, now time.Time) (int64, error) {
 
 // sourceCommits asks src for a pathless scan's commits, reporting served=false
 // whenever the source cannot answer so the caller runs the bounded git scan.
-func sourceCommits(ctx context.Context, src CommitSource, root, since string) ([]rawCommit, bool) {
+func sourceCommits(ctx context.Context, src CommitSource, root, since string) ([]rawCommit, int, bool) {
 	q := CommitQuery{Since: since}
 	if since != "" {
 		boundary, err := SinceFilterUnix(since, time.Now())
 		if err != nil {
-			return nil, false
+			return nil, 0, false
 		}
 		q.SinceUnix = boundary
 	}
-	commits, ok, err := src.Commits(ctx, root, q)
+	set, ok, err := src.Commits(ctx, root, q)
 	if err != nil || !ok {
-		return nil, false
+		return nil, 0, false
 	}
-	out := make([]rawCommit, len(commits))
-	for i, c := range commits {
+	out := make([]rawCommit, len(set.Commits))
+	for i, c := range set.Commits {
+		if i%ctxCheckStride == 0 && ctx.Err() != nil {
+			return nil, 0, false
+		}
 		out[i] = rawCommit{hash: c.Hash, date: c.Date, subject: c.Subject, body: c.Body, paths: c.Paths}
 	}
-	return out, true
+	return out, set.TruncatedAt, true
 }

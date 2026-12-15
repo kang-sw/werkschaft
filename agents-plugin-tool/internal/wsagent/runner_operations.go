@@ -775,7 +775,7 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 	if r.opts.beforeExpiryCascade != nil {
 		r.opts.beforeExpiryCascade(id)
 	}
-	r.fenceExec(plan.order)
+	fences := r.fenceExec(plan.order)
 	var markedExpiring []*conv
 	clearExpiring := func() {
 		for _, c := range markedExpiring {
@@ -785,9 +785,7 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 		}
 	}
 	abortErr := func(from int, err error) (State, error) {
-		for _, rest := range plan.order[from:] {
-			r.unfenceExec(rest)
-		}
+		r.rollbackExec(fences, plan.order[from:]...)
 		clearExpiring()
 		return State{}, err
 	}
@@ -870,11 +868,7 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 			return abort(i)
 		}
 		if err := r.stopExec(d); err != nil {
-			for _, rest := range plan.order[i:] {
-				r.unfenceExec(rest)
-			}
-			clearExpiring()
-			return State{}, fmt.Errorf("close %s: an exec job did not stop, so it and the sessions above it stay open: %w", d, err)
+			return abortErr(i, fmt.Errorf("close %s: an exec job did not stop, so it and the sessions above it stay open: %w", d, err))
 		}
 		if d == id {
 			break
@@ -887,13 +881,9 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 				return abort(i)
 			}
 			if errors.Is(err, errHolderNotEnded) || errors.Is(err, errDurableClose) {
-				for _, rest := range plan.order[i:] {
-					r.unfenceExec(rest)
-				}
-				clearExpiring()
-				return State{}, err
+				return abortErr(i, err)
 			}
-			r.unfenceExec(d)
+			r.rollbackExec(fences, d)
 		}
 	}
 	if r.opts.beforeExpiryNodeClose != nil {
@@ -901,7 +891,7 @@ func (r *Runner) closeExpiryCascade(id string, plan expiryPlan) (State, error) {
 	}
 	st, err := r.closeOneExpiry(id, true, plan.incarnations[id], plan.checkAge, plan.rootLastActive)
 	if err != nil {
-		r.unfenceExec(id)
+		r.rollbackExec(fences, id)
 		clearExpiring()
 		return st, err
 	}
@@ -960,18 +950,15 @@ func (r *Runner) closeOneExpiry(id string, isRoot bool, snap expiryIncarnation, 
 }
 
 func (r *Runner) closeCascade(id string, order []string) (State, error) {
-	// New exec jobs are refused before anything closes; each conversation's
-	// jobs end (whole process groups, no notice) before it closes, deepest
-	// first. A job that does not stop keeps its conversation and every
-	// ancestor of it open, and lifts their fences: nothing closes over a
-	// job that may still run. A conversation whose close fails keeps
-	// running, so it may own jobs again.
-	r.fenceExec(order)
+	// Fence the whole tree first, then stop each conversation's jobs (whole
+	// process groups, no notice) before closing it, deepest first. A job
+	// that fails to stop keeps its conversation and ancestors open. Roll
+	// back only this cascade's fences. Committed worktree deletion keeps
+	// both fences even if its queued close has already retired the owner.
+	fences := r.fenceExec(order)
 	for i, d := range order {
 		if err := r.stopExec(d); err != nil {
-			for _, rest := range order[i:] {
-				r.unfenceExec(rest)
-			}
+			r.rollbackExec(fences, order[i:]...)
 			return State{}, fmt.Errorf("close %s: an exec job did not stop, so it and the sessions above it stay open: %w", d, err)
 		}
 		if d == id {
@@ -981,17 +968,15 @@ func (r *Runner) closeCascade(id string, order []string) (State, error) {
 			// A descendant whose failed retirement stop left its holder
 			// running refuses the close of every conversation above it.
 			if errors.Is(err, errHolderNotEnded) || errors.Is(err, errDurableClose) {
-				for _, rest := range order[i:] {
-					r.unfenceExec(rest)
-				}
+				r.rollbackExec(fences, order[i:]...)
 				return State{}, err
 			}
-			r.unfenceExec(d)
+			r.rollbackExec(fences, d)
 		}
 	}
 	st, err := r.closeOne(id)
 	if err != nil {
-		r.unfenceExec(id)
+		r.rollbackExec(fences, id)
 		return st, err
 	}
 	r.releaseParent(id)
