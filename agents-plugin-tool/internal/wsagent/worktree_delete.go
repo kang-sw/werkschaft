@@ -72,8 +72,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	if jobs := r.execJobs(); jobs != nil {
 		counts = jobs.RunningOwners()
 	}
+	researchCounts := r.webResearchRunningOwners()
 	for _, id := range ids {
-		if counts[id] > 0 || r.execLive(id) > 0 {
+		if counts[id] > 0 || researchCounts[id] > 0 || r.execLive(id) > 0 {
 			return true, nil
 		}
 	}
@@ -104,11 +105,33 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				return true, nil
 			}
 			if c.parkedOut || owner == parkedOwnerSentinel {
+				gen := c.parkedGen
 				c.mu.Unlock()
 				r.atParkBoundary("deleteRetry", c)
-				next := r.retryUnpark(id, retries)
-				if next == nil {
+				if retries >= maxParkRetries {
 					return false, fmt.Errorf("worktree owner unavailable during deletion: %s", id)
+				}
+				select {
+				case <-r.quit:
+					return false, fmt.Errorf("worktree owner unavailable during deletion: %s", id)
+				default:
+				}
+				// Claim only this loop's handoff; a competing wake, including
+				// one that parks again, must retain its checkout.
+				next := r.unparkIfGen(id, gen)
+				if next == nil {
+					r.mu.Lock()
+					closing := r.closing
+					r.mu.Unlock()
+					select {
+					case <-r.quit:
+						closing = true
+					default:
+					}
+					if closing {
+						return false, fmt.Errorf("worktree owner unavailable during deletion: %s", id)
+					}
+					return true, nil
 				}
 				convs[i] = next
 				// Hosted store locks must be taken outside every c.mu.
@@ -120,7 +143,8 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				if jobs := r.execJobs(); jobs != nil {
 					counts = jobs.RunningOwners()
 				}
-				if counts[id] > 0 || r.execLive(id) > 0 {
+				researchCounts = r.webResearchRunningOwners()
+				if counts[id] > 0 || researchCounts[id] > 0 || r.execLive(id) > 0 {
 					return true, nil
 				}
 				continue
