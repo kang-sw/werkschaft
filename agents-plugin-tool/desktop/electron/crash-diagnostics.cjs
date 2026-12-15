@@ -5,15 +5,20 @@ const { redact } = require('./diagnostics.cjs');
 
 // Ambiguous short names are credentials only in structured assignments or
 // queries. Header lists and complex values still fail closed as a unit.
-const sensitive = /ws_dashboard_localhost|token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier/i;
+const sensitive = /ws_dashboard_(?:localhost|screenshot_render)|token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier/i;
 const shortSensitive = /^(?:session|login|key|link|sig|code|state|otp|private)$/i;
 function scrubText(value) {
   let text = String(value).slice(0, 16_384).replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ')
     .replace(/(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/[^\s"'<>]+|(?:data|blob):[^\s"'<>]+|[?#][^\s"'<>]+/gi,
       (part, index, input) => /^#\d+$/.test(part) && (index === 0 || /\s/.test(input[index - 1])) ? part : '[url]');
-  if (/\bbearer\s+\S|\bbasic\s+\S+\s*$|\bdigest\s+\w+\s*=|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@/i.test(text)) return '[redacted]';
-  for (const match of text.matchAll(/\b(?:basic|digest)\s+([a-z0-9+/=_-]+)/gi)) {
-    if (/[A-Z0-9+/=]/.test(match[1]) || (/^basic/i.test(match[0]) && match[1].length >= 8)) return '[redacted]';
+  if (/\bbearer\s+\S|\bbasic\s+\S+\s*$|\bdigest\s+\w+\s*=|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@|<(?:input|script|style)\b/i.test(text)) return '[redacted]';
+  for (const match of text.matchAll(/\b(basic|digest)\s+([a-z0-9+/=_-]+)/gi)) {
+    const [, scheme, token] = match;
+    if (/[A-Z0-9+/=]/.test(token) ||
+        (/^basic$/i.test(scheme) && (/^[A-Z]/.test(scheme) || token.length >= 8 ||
+          !/^\s+[a-z]/i.test(text.slice(match.index + match[0].length))))) {
+      return '[redacted]';
+    }
   }
   const parts = [];
   let cursor = 0;

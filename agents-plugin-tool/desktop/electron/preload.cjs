@@ -513,8 +513,8 @@ function scrubBreadcrumb(value, max) {
   // credentials. Keep safe surrounding prose for ordinary URL references.
   let text = value.replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ')
     .replace(/(?:[a-z][a-z0-9+.-]{0,30}:)?\/\/[^\s"'<>]+|(?:data|blob):[^\s"'<>]+|[?#][^\s"'<>]+/gi, '[url]');
-  if (/\b(?:bearer|basic|digest)\s+\S|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@/i.test(text) ||
-      /(?:token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier|ws_dashboard_localhost)[\w.-]*\\*["']?\s*[:=]/i.test(text) ||
+  if (/\b(?:bearer|basic|digest)\s+\S|(?:^|[\s"(/])[^\s:@/]+:[^\s@/]+@|<(?:input|script|style)\b/i.test(text) ||
+      /(?:token|secret|passw|pwd|auth|cookie|bearer|credential|signature|ticket|session[-_. ]?(?:key|link)|(?:api|access|private)[-_. ]?key|code_challenge|(?:user|device)_?code|verifier|ws_dashboard_(?:localhost|screenshot_render))[\w.-]*\\*["']?\s*[:=]/i.test(text) ||
       /(?:^|[^a-z0-9])(?:session|login|key|link|sig|code|(?:state|otp|private)(?:[-_. ][\w.-]*)?)\\*["']?\s*[:=]/i.test(text)) return '[redacted]';
   text = text.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]').replace(/[a-f0-9]{32,}/gi, '[hex]');
   return utf8Bytes(text) <= max ? text : '[redacted]';
