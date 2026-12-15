@@ -1,0 +1,90 @@
+{
+  "en": {
+    "js.usage.tm_c_models": "All models",
+    "js.usage.tm_c_clear": "Clear model filter",
+    "js.usage.tm_c_usd": "Cost ($)",
+    "js.usage.tm_c_unpriced": "Unpriced",
+    "js.usage.tm_c_partial": "Partial",
+    "js.usage.tm_c_error": "Heatmap update failed. Showing token history for all models."
+  },
+  "ko": {
+    "js.usage.tm_c_models": "전체 모델",
+    "js.usage.tm_c_clear": "모델 필터 지우기",
+    "js.usage.tm_c_usd": "비용 ($)",
+    "js.usage.tm_c_unpriced": "가격 미상",
+    "js.usage.tm_c_partial": "일부 반영",
+    "js.usage.tm_c_error": "히트맵을 업데이트할 수 없어 전체 모델의 토큰 기록을 표시합니다."
+  },
+  "de": {
+    "js.usage.tm_c_models": "Alle Modelle",
+    "js.usage.tm_c_clear": "Modellfilter löschen",
+    "js.usage.tm_c_usd": "Kosten ($)",
+    "js.usage.tm_c_unpriced": "Ohne Preis",
+    "js.usage.tm_c_partial": "Teilweise",
+    "js.usage.tm_c_error": "Die Heatmap konnte nicht aktualisiert werden. Der Tokenverlauf aller Modelle wird angezeigt."
+  },
+  "es": {
+    "js.usage.tm_c_models": "Todos los modelos",
+    "js.usage.tm_c_clear": "Quitar filtro de modelo",
+    "js.usage.tm_c_usd": "Coste ($)",
+    "js.usage.tm_c_unpriced": "Sin precio",
+    "js.usage.tm_c_partial": "Parcial",
+    "js.usage.tm_c_error": "No se pudo actualizar el mapa de calor. Se muestra el historial de tokens de todos los modelos."
+  },
+  "fr": {
+    "js.usage.tm_c_models": "Tous les modèles",
+    "js.usage.tm_c_clear": "Effacer le filtre de modèle",
+    "js.usage.tm_c_usd": "Coût ($)",
+    "js.usage.tm_c_unpriced": "Sans tarif",
+    "js.usage.tm_c_partial": "Partiel",
+    "js.usage.tm_c_error": "La mise à jour de la carte thermique a échoué. L’historique des jetons de tous les modèles est affiché."
+  },
+  "it": {
+    "js.usage.tm_c_models": "Tutti i modelli",
+    "js.usage.tm_c_clear": "Rimuovi filtro modello",
+    "js.usage.tm_c_usd": "Costo ($)",
+    "js.usage.tm_c_unpriced": "Senza prezzo",
+    "js.usage.tm_c_partial": "Parziale",
+    "js.usage.tm_c_error": "Impossibile aggiornare la mappa di calore. Viene mostrata la cronologia dei token di tutti i modelli."
+  },
+  "ja": {
+    "js.usage.tm_c_models": "すべてのモデル",
+    "js.usage.tm_c_clear": "モデルの絞り込みを解除",
+    "js.usage.tm_c_usd": "費用 ($)",
+    "js.usage.tm_c_unpriced": "価格不明",
+    "js.usage.tm_c_partial": "一部のみ",
+    "js.usage.tm_c_error": "ヒートマップを更新できなかったため、すべてのモデルのトークン履歴を表示しています。"
+  },
+  "pt-BR": {
+    "js.usage.tm_c_models": "Todos os modelos",
+    "js.usage.tm_c_clear": "Limpar filtro de modelo",
+    "js.usage.tm_c_usd": "Custo ($)",
+    "js.usage.tm_c_unpriced": "Sem preço",
+    "js.usage.tm_c_partial": "Parcial",
+    "js.usage.tm_c_error": "Não foi possível atualizar o mapa de calor. Exibindo o histórico de tokens de todos os modelos."
+  },
+  "ru": {
+    "js.usage.tm_c_models": "Все модели",
+    "js.usage.tm_c_clear": "Сбросить фильтр по модели",
+    "js.usage.tm_c_usd": "Стоимость ($)",
+    "js.usage.tm_c_unpriced": "Нет цены",
+    "js.usage.tm_c_partial": "Частично",
+    "js.usage.tm_c_error": "Не удалось обновить тепловую карту. Показана история токенов для всех моделей."
+  },
+  "zh-Hans": {
+    "js.usage.tm_c_models": "所有模型",
+    "js.usage.tm_c_clear": "清除模型筛选",
+    "js.usage.tm_c_usd": "费用 ($)",
+    "js.usage.tm_c_unpriced": "未定价",
+    "js.usage.tm_c_partial": "部分计价",
+    "js.usage.tm_c_error": "热力图更新失败。当前显示所有模型的令牌历史记录。"
+  },
+  "zh-Hant": {
+    "js.usage.tm_c_models": "所有模型",
+    "js.usage.tm_c_clear": "清除模型篩選",
+    "js.usage.tm_c_usd": "費用 ($)",
+    "js.usage.tm_c_unpriced": "未定價",
+    "js.usage.tm_c_partial": "部分計價",
+    "js.usage.tm_c_error": "熱圖更新失敗。目前顯示所有模型的權杖歷程記錄。"
+  }
+}

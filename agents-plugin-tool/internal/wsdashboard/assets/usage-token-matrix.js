@@ -179,10 +179,13 @@
       }
       tmRoster(payload).forEach(function (row) {
         (row.usage.hourly || []).forEach(function (entry) {
-          var cell = offsets[entry[0]];
+          // History keeps its six-field tuple. Heatmap hours additionally
+          // carry pricing, summed through the same repeated-hour fold.
+          var tuple = Array.isArray(entry);
+          var cell = offsets[tuple ? entry[0] : entry.offset];
           if (!cell) return;
           var totals = cell.harnesses[row.def.id] || (cell.harnesses[row.def.id] = tmBlankTotals());
-          var part = { input: entry[1], output: entry[2], cacheRead: entry[3], cacheWrite: entry[4], turns: entry[5] };
+          var part = tuple ? { input: entry[1], output: entry[2], cacheRead: entry[3], cacheWrite: entry[4], turns: entry[5] } : entry;
           tmAddTotals(totals, part);
           tmAddTotals(cell.totals, part);
         });
@@ -223,7 +226,10 @@
         return;
       }
       pendingTokenMode = null;
-      if (view === "telemetry" && keepTelemetry()) {
+      // Keep the live combobox (including focus and IME drafts) across
+      // refreshes. Empty history still gets the normal empty-state teardown.
+      if ((view === "heatmap" && renderedTokenView === view && hasTokenMatrixData()) ||
+          (view === "telemetry" && keepTelemetry())) {
         tokenRenderCleanup.refresh(data.tokenMatrix, now);
         return;
       }
