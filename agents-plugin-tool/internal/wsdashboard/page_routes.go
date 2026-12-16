@@ -179,6 +179,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	// endpoint's method contract even when the handler is not reached.
 	if _, sub, _ := strings.Cut(rest, "/"); sub == "board/overview-agents" && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
+	} else if sub == "board/search" && r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
 	}
 	if !readMethod(w, r) {
 		return
