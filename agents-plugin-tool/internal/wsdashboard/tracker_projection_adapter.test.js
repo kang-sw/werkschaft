@@ -117,6 +117,27 @@ test('newer detail before delta and older detail after delta never render mismat
   assert.equal(c.tkViews.s.items.a.body, 'matching');
 });
 
+test('suspension releases queued visible rows but preserves the open item and explicit waiter', () => {
+  const h = harness(), c = h.c;
+  c.tkTakeProjection('s', answer({ a: row('a'), b: row('b'), c: row('c') }));
+  const adapter = c.tkAdapter;
+  let settled = 0;
+  adapter.detail('s', ['a', 'b', 'c']);
+  adapter.detail('s', ['b'], () => settled++);
+  adapter.releaseDetails('s', 'c');
+  h.flush();
+  assert.deepEqual(h.requests.map(r => new URL(r.path, 'http://test').searchParams.getAll('id').sort()), [['b', 'c']]);
+  assert.equal(settled, 0);
+  h.requests.shift().done(200, { items: { b: bundle('v1', 'waiter'), c: bundle('v1', 'open') } });
+  assert.equal(settled, 1);
+  assert.equal(adapter.detailReady('s', 'c'), true);
+  adapter.detail('s', ['a']);
+  h.flush();
+  assert.equal(h.requests.length, 1);
+  h.requests.shift().done(200, { items: { a: bundle('v1', 'visible again') } });
+  assert.equal(settled, 1);
+});
+
 test('visible ids batch at 100, deduplicate, settle once, ignore retired responses', () => {
   const h = harness(), c = h.c, rows = {};
   for (let i = 0; i < 205; i++) rows['i' + i] = row('i' + i);

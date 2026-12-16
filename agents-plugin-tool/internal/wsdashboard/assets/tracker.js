@@ -92,8 +92,9 @@
 //     list(id, done)       done({ok: true, wikis: [{name, tip, unpushed}]} | err)
 //     pages(id, wiki, done) done({ok: true, pages: [path], commit} | err)
 //     read(id, wiki, path, done)
-//                          done({ok: true, path, content, commit, html} | err);
-//                          html is the page rendered as the view renders a body
+//                          done({ok: true, path, kind, content, commit, html} | err)
+//                          For kind "html", html is sandboxed frame markup from the host.
+//                          The default kind "markdown" uses rendered body markup.
 //     save(id, wiki, req, done)
 //                          req = {base, newWiki, op, path, to, content, commit,
 //                          message, attachments}; done({ok: true, commit, merged,
@@ -160,8 +161,10 @@
 //     action(k, el, h)   -> true when it handled a data-act the renderer does not know
 //     rendered(id, view, h)   called after every render, before the drawer is
 //                        sized (view is null while the store is not loaded)
+//     releaseTabs()      called on final disposal of the managed sheet
 //   h, the helper bag ext functions get: esc, attr, btn, card, fld, fmtTs, fmtSize,
 //     viewing() (true for the store page or a visible, active store host),
+//     viewingTabs() (excludes managed inline detail covering the tabs),
 //     nm, nmo, memberOpts, profileFields, profileText, asciiId, crefHtml,
 //     uiCommand(id, {op, arg, comment}) (a support chat's UI command on store id's view:
 //     search, focus, scope, or view, as the user would; see uiCommand),

@@ -576,7 +576,8 @@
       },
       read: function (id, wiki, path, done) {
         tkFetch(tkUrl(id, "wiki/" + encodeURIComponent(wiki) + "/page?path=" + encodeURIComponent(path)), undefined, function (status, v) {
-          if (status === 200 && typeof v.content === "string") done({ ok: true, path: String(v.path || path), content: v.content, commit: String(v.commit || ""), html: String(v.html || "") });
+          if (status === 200 && typeof v.content === "string") done({ ok: true, path: String(v.path || path), kind: v.kind === "html" ? "html" : "markdown",
+            content: v.content, commit: String(v.commit || ""), html: String(v.html || "") });
           else done({ ok: false, error: tkErrText(status, v), status: status });
         });
       },

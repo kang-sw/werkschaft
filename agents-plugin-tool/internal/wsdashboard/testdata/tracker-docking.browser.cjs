@@ -29,7 +29,7 @@ function projection(store, rev) {
   return { cursor: String(rev), reset: true, feed, items, globals: {
     store: { name: store.id, label: store.label }, itemOrder, now, sync: { online: true, unpushed: [], wikiWarnings: [] },
     viewer: { member: 'me', stream: 'me.pc', isMember: true, admin: true, reach: {}, followers: [] },
-    members: { me: { id: 'me', name: 'Me', leads: [], keys: [], revoked: [], profile: { given: 'Me' } } },
+    members: { me: { id: 'me', name: 'Me', admin: true, leads: [], keys: [], revoked: [], profile: { given: 'Me' } } },
     priority: { names: ['Normal'], default: 0 }, attachments: { max_bytes: 1000000 },
     labels: [], orgs: [], clones: {}, admins: ['me'], rolesProblems: [], heads: {}, stats: { events: 0, commits: 0, flagged: 0, concurrent: 0 },
     my: { badge: feed.map(x => x.key), assignments, given: [], team: [], created: [], received: { pending: [], answered: [], sent: [] },
@@ -75,12 +75,22 @@ function instrument() {
     };
     Object.defineProperty(proto, key, desc);
   }
+  // Keep the socket for replaying messages queued just before suspension.
+  p.streams = [];
+  window.WebSocket = new Proxy(WebSocket, {
+    construct(target, args) {
+      const socket = new target(...args);
+      if (new URL(args[0]).pathname === '/support/north/events') p.streams.push(socket);
+      return socket;
+    },
+  });
   const mount = WsTracker.mount;
   WsTracker.mount = function (adapter, options) {
     const subscribe = adapter.onChange, render = options.onRender;
     adapter.onChange = function (fn) { c.subscribed++; return subscribe.call(this, fn); };
     options.onRender = function (u) { p.unread = u; return render.call(this, u); };
-    return mount.call(this, adapter, options);
+    p.api = mount.call(this, adapter, options);
+    return p.api;
   };
   const install = window.installTrackerDocking;
   window.installTrackerDocking = function (cards, renderer) {
@@ -104,7 +114,15 @@ function instrument() {
 }
 
 async function mockTracker(page) {
-  const state = { rev: 1, available: stores, details: 0 };
+  const state = { rev: 1, available: stores, details: 0, writes: [], verdicts: {} };
+  await page.route('**/support/stores/north', route => route.fulfill({ json: {
+    conversation: { id: 'support', backend: 'alpha', page: '/support/north' },
+  } }));
+  await page.routeWebSocket(/\/support\/north\/events\?/, socket => {
+    // Each new stream starts with overlapping history, never live UI commands.
+    socket.send(JSON.stringify({ event: 'region', data: { name: 'entries', html:
+      '<div class="centries"><div data-entry="01" style="height:1400px">Conversation history</div></div>' } }));
+  });
   await page.addInitScript(() => {
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (...args) {
@@ -118,10 +136,31 @@ async function mockTracker(page) {
     const { rev, available } = state;
     if (!name) {
       await req.frame().evaluate(instrument);
-      return route.fulfill({ json: { rev, stores: available } });
+      return route.fulfill({ json: { rev, stores: available, support: true } });
     }
     if (op === 'delta' && url.searchParams.get('since') === String(rev)) return route.fulfill({ status: 304 });
     if (op === 'summary' || op === 'delta') return route.fulfill({ json: projection(stores.find(s => s.id === name), rev) });
+    if (op === 'dispatch') {
+      const { events } = req.postDataJSON();
+      state.writes.push({ name, events });
+      if (state.hold) await state.hold;
+      const ids = events.map(({ type }) => {
+        const id = 'ev' + Object.keys(state.verdicts).length;
+        state.verdicts[id] = { id, alias: id, type, status: 'applied' };
+        return id;
+      });
+      return route.fulfill({ json: { ids } });
+    }
+    if (op === 'view') return route.fulfill({ json: { view: { events: Object.values(state.verdicts) } } });
+    if (op === 'wiki') {
+      const commit = 'c1';
+      if (url.pathname.endsWith('/pages')) return route.fulfill({ json: { pages: ['guide.html'], commit } });
+      if (!url.pathname.endsWith('/page')) return route.fulfill({ json: { wikis: [{ name: 'docs', tip: commit }] } });
+      const content = "<body><script>document.body.dataset.ready = 'yes'</script>";
+      const html = '<iframe title="docs/guide.html" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcdoc="' +
+        content.replaceAll('<', '&lt;').replaceAll('>', '&gt;') + '"></iframe>';
+      return route.fulfill({ json: { kind: 'html', path: 'guide.html', content, commit, html } });
+    }
     if (op === 'detail') {
       state.details++;
       const items = {};
@@ -140,6 +179,14 @@ async function mockTracker(page) {
 async function exercise(browser, theme) {
   const context = await browser.newContext({ viewport: { width: 2560, height: 960 }, locale: 'en-US',
     colorScheme: theme, reducedMotion: 'reduce' });
+  try {
+    return await exerciseTheme(context, theme);
+  } finally {
+    await context.close();
+  }
+}
+
+async function exerciseTheme(context, theme) {
   applyDefaultTimeouts(context);
   await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
   const page = await context.newPage(), errors = [];
@@ -218,7 +265,8 @@ async function exercise(browser, theme) {
 
   const work = sheet.locator('.tch[data-set="work"]:not(.tclr)');
   const row = list.locator('.irow[data-item="i6"]');
-  const draft = 'Draft for north';
+  const draft = '\nDraft for north';
+  const tab = name => sheet.locator('.ptab[data-tab="' + name + '"]');
   async function checkList() {
     assert.equal(await work.getAttribute('aria-pressed'), 'true');
     assert.equal(await sheet.locator('.ptab[aria-selected=true]').getAttribute('data-tab'), 'items');
@@ -230,14 +278,87 @@ async function exercise(browser, theme) {
     assert.deepEqual(await editor.evaluate(e => [e.value, e === document.activeElement, e.selectionStart,
       e.selectionEnd, e.selectionDirection, __tracker.ui.item]), [draft, true, 2, 8, 'backward', 'i6']);
   }
+  // Activate a real session pane without an outside pointer event completing
+  // an open Tracker menu first.
+  async function hideCard() {
+    assert.ok(await frame.evaluate(() => WsCards.activate(WsCards.docked()[0])));
+    await frame.waitForFunction(() => !__tracker.ui.active);
+    await flush();
+  }
+  async function revealCard(panel) {
+    await frame.evaluate(id => WsCards.showGlobal(id), panel);
+    assert.equal(await active('global'), panel);
+  }
+  async function supportChat() {
+    console.log(theme, 'support stream');
+    const log = sheet.locator('.suplog'), draft = 'Unsent support request';
+    const history = log.locator('[data-entry="01"]');
+    async function streams(total, live) {
+      await frame.waitForFunction(([total, live]) => probe.streams.length >= total &&
+        probe.streams.filter(s => s.readyState === WebSocket.CLOSED).length >= total - live &&
+        probe.streams.filter(s => s.readyState === WebSocket.OPEN).length >= live, [total, live]);
+      assert.equal(await frame.evaluate(() => probe.streams.length), total);
+    }
+    async function focusFrom(stream, item) {
+      await frame.evaluate(([stream, item]) => {
+        const html = '<div class="centries"><div data-entry="01"></div>' +
+          '<div data-entry="02-' + item + '" class="uiline" data-ui-op="focus" data-ui-arg="' + item + '"></div></div>';
+        probe.streams[stream].onmessage(new MessageEvent('message', {
+          data: JSON.stringify({ event: 'region', data: { name: 'entries', html } }),
+        }));
+      }, [stream, item]);
+      await flush();
+    }
+    async function restored() {
+      await frame.waitForFunction(() => document.querySelector('.suplog')?.scrollTop === 120);
+      assert.equal(await sheet.locator('.supcomp textarea').inputValue(), draft);
+      assert.equal(await log.locator('[data-entry="02-i1"]').count(), 0);
+    }
+    await tab('chat').click();
+    await history.waitFor();
+    await streams(1, 1);
+    await sheet.locator('.supcomp .wsc-editor, .supcomp textarea:not(.wsc-backing)').fill(draft);
+    await flush();
+    await log.evaluate(el => { el.scrollTop = 120; });
+    await flush();
+    await restored();
+    // A live UI command opens a detail. The same transport must no longer
+    // act on messages queued when the detail replaced the chat.
+    await focusFrom(0, 'i0');
+    await editor.waitFor();
+    await streams(1, 0);
+    await focusFrom(0, 'i1');
+    assert.equal(await frame.evaluate(() => __tracker.ui.item), 'i0');
+    assert.equal(await zones.locator('.tk-col').count(), 0);
+    await back.click();
+    await streams(2, 1);
+    await restored();
+    await dock.click();
+    const panel = await active('global');
+    await tab('chat').click();
+    await history.waitFor();
+    await restored();
+    const total = await frame.evaluate(() => probe.streams.length);
+    await streams(total, 1);
+    await hideCard();
+    await streams(total, 0);
+    await focusFrom(total - 1, 'i1');
+    assert.equal(await frame.evaluate(() => __tracker.ui.active), false);
+    await revealCard(panel);
+    await streams(total + 1, 1);
+    await focusFrom(total - 1, 'i1');
+    await restored();
+    await tab('items').click();
+    await streams(total + 1, 0);
+    console.log(theme, 'support streams closed', total + 1);
+  }
   console.log(theme, 'open drawer and dock');
   await loc('#tkh-north').click();
   await active('drawer');
   assert.equal(await zones.getAttribute('data-layout'), 'd');
   await capture('drawer-controls', sheet.locator('#tkbody > .tk-title'));
   await work.click();
-  await dock.click();
-  await active('global');
+  await supportChat();
   await width(350);
   await flush();
   await list.evaluate(el => { el.scrollTop = 112; });
@@ -264,12 +385,14 @@ async function exercise(browser, theme) {
     await checkDraft();
     assert.ok(await loc('#tksheet.tk-detail > #tkwin .iwin[role=region]').isVisible());
     assert.equal(await zones.isVisible(), false);
+    assert.equal(await zones.locator('.tk-col').count(), 0);
     for (const control of [back, store, float]) await control.click({ trial: true });
     await capture('detail-' + px);
     await capture('controls-' + px, sheet.locator('#tkbody > .tk-title'));
     const [client, scroll] = await loc('#tkwinbody').evaluate(el => [el.clientWidth, el.scrollWidth]);
     if (scroll > client) errors.push(theme + ' detail ' + client + 'px has scrollWidth ' + scroll);
     await back.click();
+    assert.equal(await zones.locator('.tk-col').count(), 1);
     await checkList();
   }
   await row.press('Enter');
@@ -426,7 +549,18 @@ async function exercise(browser, theme) {
     assert.equal(await loc('#tkh-north .tk-badge').textContent(), '1');
     assert.equal(state.details, details);
     assert.deepEqual(await resources(), { ...idle, dock: 1 });
-    await toggle(false);
+    if (toggle === switchCard) {
+      const title = 'Field notes task 0 v' + state.rev;
+      const [seen] = await Promise.all([
+        page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/tracker/stores/north/seen') &&
+          req.postDataJSON().read?.length),
+        loc('.wstoast.notice').filter({ hasText: title }).click(),
+      ]);
+      assert.deepEqual(seen.postDataJSON().read, ['mention-' + state.rev]);
+      assert.equal(await active('global'), id);
+      assert.equal(await loc('#tksheet.tk-detail #iw-title').textContent(), title);
+      await back.click();
+    } else await toggle(false);
     assert.equal(await active('global'), id);
     await frame.waitForFunction(rev => document.querySelector('.irow[data-item=i0] .title')?.textContent.endsWith('v' + rev), state.rev);
     assert.deepEqual(await resources(), visible);
@@ -473,17 +607,182 @@ async function exercise(browser, theme) {
   assert.equal(await active('global'), id);
   await checkList();
 
-  async function remove(panel) {
-    assert.equal(await frame.evaluate(id => WsCards.removeGlobalPanel(id), panel), true);
+  async function lateComment() {
+    console.log(theme, 'late comment acknowledgement');
+    await row.press('Enter');
+    await checkDraft();
+    let release;
+    state.hold = new Promise(resolve => { release = resolve; });
+    try {
+      const [request] = await Promise.all([
+        page.waitForRequest(r => r.url().endsWith('/tracker/stores/north/dispatch')),
+        sheet.locator('#tkcsend').click(),
+      ]);
+      const [event] = request.postDataJSON().events;
+      assert.deepEqual([event.type, event.payload.item, event.payload.body], ['comment.add', 'i6', draft.trim()]);
+      await store.selectOption('south');
+      assert.equal(await active('global', 'south'), id);
+      assert.equal(await editor.inputValue(), 'Independent south draft');
+      await sheet.locator('[data-act=store-menu]').click();
+      await loc('[data-act=m-s-label]').click();
+      const label = loc('#tkdlg form[data-kind=relabel] input[name=label]');
+      await label.fill('Studio in progress');
+      const field = await label.elementHandle();
+      release();
+      await loc('.wstoast.info').filter({ hasText: 'comment.add' }).waitFor();
+      await flush();
+      assert.deepEqual(await field.evaluate(el => [el.closest('dialog')?.open, el === document.activeElement, el.value]),
+        [true, true, 'Studio in progress']);
+      await label.press('Escape');
+      await loc('#tkdlg').waitFor({ state: 'hidden' });
+      assert.equal(await editor.inputValue(), 'Independent south draft');
+      assert.equal(state.writes.length, 1);
+    } finally {
+      release();
+      state.hold = null;
+    }
+    await store.selectOption('north');
+    assert.equal(await active('global'), id);
+    assert.equal(await editor.inputValue(), '');
+    await back.click();
+  }
+
+  async function settingsOwner(org) {
+    const type = org ? 'roles.org_set' : 'roles.set_priority_levels';
+    console.log(theme, 'catalog change during', type);
+    await tab('org').click();
+    await sheet.locator(org ? '[data-act=org-edit]' : '[data-act=sprio]').click();
+    const dialog = loc(org ? '#tkorged' : '#tkdlg');
+    if (org) await dialog.locator('[data-act=oe-org-new]').click();
+    const input = dialog.locator(org ? '#tk-oe-rn' : 'form[data-kind=sprio] input[name=pname0]');
+    const save = dialog.locator(org ? '[data-act=oe-save]' : 'button[type=submit]');
+    const value = org ? 'Field team' : 'Field priority';
+    await input.fill(value);
+    const field = await input.elementHandle();
+    // Another window updates persistence. Only the catalog stream can
+    // select south here, while the modal still belongs to north.
+    await frame.evaluate(async id => {
+      const response = await fetch('/api/gallery/global-panels', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update', id, data: { store_id: 'south' } }),
+      });
+      if (!response.ok) throw new Error('catalog update ' + response.status);
+    }, id);
+    await frame.waitForFunction(() => __tracker.ui.dockStore === 'south');
+    await flush();
+    assert.deepEqual(await field.evaluate(el => [__tracker.ui.store, __tracker.vs().store.name,
+      el.isConnected && el.closest('dialog').open, el.value]), ['north', 'north', true, value]);
+    const before = state.writes.length;
+    if (org) await input.press('Enter'); // commit the rename to the staged org
+    else {
+      state.available = stores.slice(1);
+      await nudge();
+      await loc('#tkh-north').waitFor({ state: 'detached' });
+      await save.click();
+      await loc('.wstoast.info').filter({ hasText: 'north' }).waitFor();
+      assert.equal(await input.inputValue(), value);
+      assert.equal(state.writes.length, before);
+      state.available = stores;
+      await nudge();
+      await frame.waitForFunction(() => document.querySelector('#tkh-north .hl')?.textContent === 'Field notes');
+    }
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await active('global', 'south'), id);
+    assert.equal(state.writes.length, before + 1);
+    const { name, events } = state.writes[before];
+    assert.deepEqual([name, events.length, events[0].type], ['north', 1, type]);
+    assert.equal(org ? events[0].payload.name : events[0].payload.names[0], value);
+    await store.selectOption('north');
+    assert.equal(await active('global'), id);
+  }
+
+  async function suspendMenu(action, selector, value) {
+    console.log(theme, 'park menu', action);
+    const before = state.writes.length;
+    await row.locator('[data-act=' + action + ']').click();
+    const input = loc(selector);
+    await input.fill(value);
+    await hideCard();
+    assert.equal(await loc('#tkmenu').isVisible(), false);
+    await revealCard(id);
+    assert.equal(await input.inputValue(), value);
+    assert.equal(state.writes.length, before);
+    if (action === 'due') await input.fill('');
+    await input.press('Escape');
+    await loc('#tkmenu').waitFor({ state: 'hidden' });
+  }
+
+  console.log(theme, 'inactive item and notification summary');
+  await hideCard();
+  assert.ok(await frame.evaluate(() => WsTracker.openItem('north', 'i0')));
+  await editor.waitFor();
+  assert.equal(await loc('#tksheet.tk-detail #iw-title').textContent(), 'Field notes task 0 v' + state.rev);
+  await hideCard();
+  await frame.evaluate(() => probe.api.openNotify('north'));
+  await sheet.locator('#card-notify').waitFor();
+  assert.equal(await sheet.evaluate(s => s.classList.contains('tk-detail')), false);
+  await tab('items').click();
+
+  await suspendMenu('mstatus', '#tkmnote', 'Keep this note');
+  await suspendMenu('due', '#tkrd', '2027-01-02');
+  await lateComment();
+  await settingsOwner(false);
+  await settingsOwner(true);
+
+  async function wikiClose() {
+    console.log(theme, 'wide Wiki to narrow Items');
+    await tab('items').click();
+    await float.click();
+    await active('drawer');
+    await sheet.locator('[data-act=wk-mode][data-mode=wiki]').click();
+    const running = frame.frameLocator('#tkframe iframe').locator('body[data-ready=yes]');
+    await running.waitFor({ state: 'attached' });
+    await dock.click();
+    const panel = await active('global');
+    await width(540);
+    await tab('items').click();
+    await row.waitFor();
+    assert.equal(await loc('#tkframe iframe, .wk-fslot').count(), 0);
+    await tab('wiki').click();
+    await running.waitFor({ state: 'attached' });
+    const script = await (await loc('#tkframe iframe').elementHandle()).contentFrame();
+    await hideCard();
+    assert.ok(script.isDetached());
+    assert.equal(await loc('#tkframe iframe').count(), 0);
+    await revealCard(panel);
+    await running.waitFor({ state: 'attached' });
+    await sheet.locator('[data-act=wk-edit]').click();
+    const body = sheet.locator('#wk-ebody');
+    await body.fill('Keep this edit');
+    const original = await body.elementHandle();
+    const before = await frame.evaluate(() => probe.counts.unmounted);
+    async function decide(approve) {
+      await frame.evaluate(id => { probe.removing = WsCards.removeGlobalPanel(id); }, panel);
+      await loc('.ws-confirm ' + (approve ? '.danger' : 'button:not(.danger)')).click();
+      assert.equal(await frame.evaluate(() => probe.removing), approve);
+    }
+    await decide(false);
+    assert.equal(await active('global'), panel);
+    assert.deepEqual(await original.evaluate(el => [el.isConnected, el.value]), [true, 'Keep this edit']);
+    await body.fill('More changes');
+    await decide(true);
+    assert.equal(await frame.evaluate(() => probe.counts.unmounted), before + 1);
+  }
+  async function removed() {
     await flush();
     await catalog(null);
     assert.deepEqual(await resources(), idle);
     assert.equal(await loc('#bgal .gal-global-page').count(), 0);
     assert.equal(await loc('#tkclip > #tksheet').count(), 1);
+    assert.equal(await loc('#tkbody > *, #tkwinbody > *, #tkframe > *, #tkmpop > *, .supchat').count(), 0);
   }
-  await remove(id);
+  await wikiClose();
+  await removed();
   console.log(theme, 'new card via picker');
-  await remove(await pick('south'));
+  const newPanel = await pick('south');
+  assert.equal(await frame.evaluate(id => WsCards.removeGlobalPanel(id), newPanel), true);
+  await removed();
   const c = await frame.evaluate(() => probe.counts);
   assert.deepEqual([c.installed, c.subscribed, c.mounted, c.unmounted, c.peak], [1, 1, 3, 3, 1]);
   assert.equal(c.shown, c.resumed);
@@ -492,7 +791,6 @@ async function exercise(browser, theme) {
   console.log(theme, 'final', c, await resources());
   await original.dispose();
   return errors;
-  await context.close();
 }
 
 (async () => {
