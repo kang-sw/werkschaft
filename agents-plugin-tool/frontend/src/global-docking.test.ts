@@ -669,21 +669,26 @@ for (const mode of ["drawer", "global"] as const) {
     drained();
   });
 
-  for (const { recovery, early, offline, blocked } of [
+  for (const { recovery, early, offline, blocked, replay } of [
     { recovery: "early SSE", early: true },
     { recovery: "fresh GET before late SSE" },
     { recovery: "failed GET before late SSE", offline: true },
     { recovery: "failed GET before read-only SSE", offline: true, blocked: true },
+    { recovery: "replayed equal revision during and after a failed GET", offline: true, replay: true },
   ]) {
     test(mode + " retains its editor after a lost POST response and " + recovery, async t => {
       const { dock, deliver, api, state, shell, ui, intact, drawer, observer } = await editedView(t, mode);
       const body = mode === "drawer" ? drawer() : shell(state.active!);
       const before = api.persisted(), start = api.writes.length;
       const read = api.read;
-      let reads = 0;
+      let reads = 0, rejectRead: (() => void) | undefined, startedRead: (() => void) | undefined;
+      const readEntered = new Promise<void>(start => { startedRead = start; });
       api.read = async () => {
         reads++;
-        if (offline) throw new Error("offline");
+        if (replay) {
+          startedRead!();
+          await new Promise<Snapshot>((_, fail) => { rejectRead = () => fail(new Error("offline")); });
+        } else if (offline) throw new Error("offline");
         return read();
       };
       const hold = api.hold();
@@ -693,10 +698,23 @@ for (const mode of ["drawer", "global"] as const) {
       if (early) deliver(committed);
       assert.deepEqual(state.panels, before);
       hold.fail();
+      if (replay) {
+        await readEntered;
+        deliver({ rev: state.rev, panels: structuredClone(state.panels) });
+        rejectRead!();
+      }
       assert.equal(await move, false);
       intact(body);
       assert.deepEqual(state.panels, before);
       assert.deepEqual(api.persisted(), offline ? committed.panels : before);
+      if (replay) {
+        // A repeated equal-revision replay after the failed GET must not
+        // consume the pending undo before a newer revision arrives.
+        deliver({ rev: state.rev, panels: structuredClone(state.panels) });
+        assert.equal(api.writes.length, start + 1);
+        assert.deepEqual(state.panels, before);
+        intact(body);
+      }
 
       if (!early) {
         assert.equal(reads, 1);
@@ -704,9 +722,8 @@ for (const mode of ["drawer", "global"] as const) {
         // Focus queues behind any late undo, even when permissions prevent it.
         assert.ok(await dock.focusOrCreateGlobal(chat));
       }
-      const expected = [[request.action, request.id]];
-      if (!blocked) expected.push([mode === "drawer" ? "remove" : "add", request.id]);
-      assert.deepEqual(api.writes.slice(start).map(w => [w.action, w.id]), expected);
+      const undo = mode === "drawer" ? { action: "remove", id: request.id } : { action: "add", ...before[0]! };
+      assert.deepEqual(api.writes.slice(start), blocked ? [request] : [request, undo]);
       assert.deepEqual(api.persisted(), blocked ? committed.panels : before);
       assert.deepEqual(state.panels, blocked && mode === "drawer" ? committed.panels : before);
       assert.equal(ui.calls.closing, 0);
@@ -716,6 +733,54 @@ for (const mode of ["drawer", "global"] as const) {
       assert.equal(ui.drawers.size, mode === "drawer" ? 1 : 0);
     });
   }
+}
+
+for (const scenario of ["empty successful GET", "failed GET before late removal", "held removal SSE"] as const) {
+  test("confirmed 404 during Float with " + scenario + " keeps one live drawer owner without compensation", async t => {
+    const { dock, api, deliver, state, shell, ui, intact, drawer, v } = await editedView(t, "global");
+    const id = state.active!, source = shell(id), before = api.persisted();
+    const start = api.writes.length;
+    const hold = api.hold(), read = api.read;
+    let reads = 0;
+    const removed = api.publish([]);
+    api.read = async () => {
+      reads++;
+      if (scenario !== "empty successful GET") throw new Error("offline");
+      return read();
+    };
+    const move = dock.floatGlobal(chat);
+    const request = await hold.entered;
+    if (scenario === "held removal SSE") deliver(removed);
+    hold.fail(404);
+    assert.equal(await move, false);
+    if (scenario === "failed GET before late removal") {
+      assert.equal(source.firstChild?.tagName, "UNAVAILABLE");
+      assert.deepEqual(state.panels, before);
+      assert.deepEqual(api.persisted(), []);
+      assert.deepEqual(api.writes.slice(start), [request]);
+      intact(drawer());
+      deliver(removed);
+    } else if (scenario === "empty successful GET") {
+      deliver(removed);
+    }
+    assert.equal(reads, scenario === "held removal SSE" ? 0 : 1);
+    assert.deepEqual(api.writes.slice(start), [request]);
+    assert.deepEqual(api.persisted(), []);
+    assert.deepEqual(state.panels, []);
+    assert.equal(ui.calls.closing, 0);
+    assert.equal(ui.calls.detach, 1);
+    assert.equal(ui.calls.released, 0);
+    assert.equal(ui.drawers.size, 1);
+    assert.equal(v.disposed, 0);
+    intact(drawer());
+    assert.ok(await dock.focusOrCreateGlobal(chat));
+    assert.equal(v.focused, 2);
+    assert.equal(ui.mounts.length, 1);
+    assert.equal(ui.drawers.size, 1);
+    assert.deepEqual(api.writes.slice(start), [request]);
+    assert.deepEqual(state.panels, []);
+    intact(drawer());
+  });
 }
 
 test("a vetoed remote removal keeps one local editor until an approved close retry", async t => {
