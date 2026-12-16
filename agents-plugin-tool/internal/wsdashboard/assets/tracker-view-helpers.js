@@ -57,13 +57,13 @@
     routeItem: null,      // { store, item } a #/<storeId>/<itemId> link opens once the view holds it
     fresh: {},            // badge keys that were new when the drawer last opened
     loaded: {},           // "store|stream" -> { attachment oid: true } "loaded" by that viewer's clone (simulated, page lifetime)
-    mdraft: [], adraft: [], // composer drafts: member ids picked with @, attachment metadata to post
+    comment: '', mdraft: [], adraft: [], // composer text, member ids picked with @, attachment metadata to post
     item: null, win: false, last: null, replyTo: null,
     winReturn: null,      // selector of the element that opened the item window; focus returns there on close
     aopen: null,          // id of the item whose assignee fold is expanded; the fold resets when another item opens
     tab: {},              // store -> { side: tab key of the tab pane, narrow: tab key of the narrow layout }
     tabSeen: {},          // "store|stream" -> { tab key -> signature last shown }: a hidden tab whose signature moved shows a dot
-    layout: null,         // 'a' | 'd' | 'narrow', from the window width
+    layout: null, width: 0, // last layout and the current host's observed inline size
     cmodes: {}, calMonth: {}, // store -> { card key -> view mode } (display state, stored); card or scope key -> calendar month
     pmodes: {}, closedOpen: {}, // store -> { scope -> view mode } and store -> "recently closed" expanded (display state, stored)
     panel: {},            // store -> { scope, modes: { scope -> view mode }, today: Today chip filter or null, q: search text, closedOpen: "recently closed" expanded, treeOpen: { parent id -> its "closed N" row expanded } } of the Items panel

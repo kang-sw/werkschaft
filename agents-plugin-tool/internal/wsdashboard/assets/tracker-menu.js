@@ -106,16 +106,26 @@
   // At the pointer for a right-click, else under the opener (above it when below does not fit),
   // kept inside the window.
   function placeMenu() {
-    var m = $('tkmenu'), w = m.offsetWidth, h = m.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, x, y;
-    if (MN.pt) { x = MN.pt.x; y = MN.pt.y; if (y + h > Hh - 6) y = Math.max(6, MN.pt.y - h); }
-    else if (MN.rect) {
-      var r = MN.rect;
-      x = r.left; y = r.bottom + 4;
-      if (y + h > Hh - 6) y = r.top - h - 4 >= 6 ? r.top - h - 4 : Math.max(6, Hh - h - 6);
-    } else { x = (W - w) / 2; y = (Hh - h) / 2; }
-    x = Math.max(6, Math.min(x, W - w - 6));
-    m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(Math.max(6, y)) + 'px';
-    placeCap();
+    var menu = MN, cap = $('tkcap');
+    cap.hidden = !capOn();
+    window.wsReadPhase(function () {
+      if (!menu || menu !== MN || document.hidden) return;
+      var m = $('tkmenu'), w = m.offsetWidth, h = m.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, x, y;
+      if (MN.pt) { x = MN.pt.x; y = MN.pt.y; if (y + h > Hh - 6) y = Math.max(6, MN.pt.y - h); }
+      else if (MN.rect) {
+        var r = MN.rect;
+        x = r.left; y = r.bottom + 4;
+        if (y + h > Hh - 6) y = r.top - h - 4 >= 6 ? r.top - h - 4 : Math.max(6, Hh - h - 6);
+      } else { x = (W - w) / 2; y = (Hh - h) / 2; }
+      x = Math.max(6, Math.min(x, W - w - 6));
+      x = Math.round(x); y = Math.round(Math.max(6, y));
+      var pos = !cap.hidden && placeCap(x, y, w, h);
+      window.wsWritePhase(function () {
+        if (menu !== MN || document.hidden) return;
+        m.style.left = x + 'px'; m.style.top = y + 'px';
+        if (pos) { cap.style.left = pos.left; cap.style.top = pos.top; }
+      }, { owner: 'tracker', key: 'menu' });
+    }, { owner: 'tracker', key: 'menu' });
   }
   function mi(act, label, data, o) {
     o = o || {};
@@ -872,14 +882,10 @@
   function capOn() { return !!MN && (MN.kind === 'item' || MN.kind === 'new') && (MN.step === 'due' || MN.step === 'labels'); }
   // The capsule floats just below the menu, above it when below has no room, else over the menu's
   // bottom edge, kept inside the window.
-  function placeCap() {
-    var c = $('tkcap');
-    c.hidden = !capOn();
-    if (c.hidden) return;
-    var mr = $('tkmenu').getBoundingClientRect(), cw = c.offsetWidth, ch = c.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, y = mr.bottom + 6;
-    if (y + ch > Hh - 6) y = mr.top - ch - 6 >= 6 ? mr.top - ch - 6 : Math.max(6, Math.min(Hh - ch - 6, mr.bottom - ch / 2));
-    c.style.left = Math.round(Math.max(6, Math.min(mr.left + (mr.width - cw) / 2, W - cw - 6))) + 'px';
-    c.style.top = Math.round(y) + 'px';
+  function placeCap(left, top, width, height) {
+    var c = $('tkcap'), cw = c.offsetWidth, ch = c.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, y = top + height + 6;
+    if (y + ch > Hh - 6) y = top - ch - 6 >= 6 ? top - ch - 6 : Math.max(6, Math.min(Hh - ch - 6, top + height - ch / 2));
+    return { left: Math.round(Math.max(6, Math.min(left + (width - cw) / 2, W - cw - 6))) + 'px', top: Math.round(y) + 'px' };
   }
   // A click outside the menu and its capsule closes the menu, applying its pick; a click on its
   // opener or the item window's backdrop is spent on that. A refused close keeps the menu and

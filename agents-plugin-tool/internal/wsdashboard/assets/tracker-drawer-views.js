@@ -263,7 +263,7 @@
     return h + '</div><div class="mtools">' + btn('sync', remote ? wsT("js.tk.sync.now") : wsT("js.tk.sync.closebatch"), {}, events ? 'primary' : '') + tools + '</div>';
   }
 
-  // The drawer layout, switched by the window width (layoutOf):
+  // The drawer layout, switched by the mounted sheet or page width (layoutOf):
   //   'a'      the Items panel (about two thirds) and one tab pane on the right holding
   //            Notifications, Support agent, Team, Activity, Data, one tab at a time;
   //   'd'      from about 1600px, three columns: Items | Notifications (always open) |
@@ -288,7 +288,7 @@
     });
   }
   function tabName(k) { return XTAB[k] ? TABS[k] : wsT(TABS[k]); }
-  function layoutOf() { var w = window.innerWidth; return w >= 1600 ? 'd' : w < 1000 ? 'narrow' : 'a'; }
+  function layoutOf() { var w = ui.width; return w >= 1600 ? 'd' : w < 1000 ? 'narrow' : 'a'; }
   function tabState() { return (ui.tab[ui.store] = ui.tab[ui.store] || { side: 'notify', narrow: 'items' }); }
   function tabSig(k, v) {
     if (k === 'items') return VS.my.badge.join(',');
@@ -347,12 +347,19 @@
     var vs = VS;
     // the Items panel holds the items or, under the header's Items | Wiki switch, the wiki
     var MAKE = { items: function (v) { return AD.wiki && wk().mode === 'wiki' ? cardWiki(v, false) : cardPanel(v); }, wiki: function (v) { return cardWiki(v, true); }, notify: cardNotify, org: cardTeam, activity: cardActivity };
-    var h = '<div class="tk-title">' + storeTitleHtml(vs.store) + storeMenuBtn(name) + '<span class="grow"></span>' + dockTools(name) +
+    var title = ui.docking && !ui.page && ui.win ?
+      '<button type="button" class="btn tk-back" data-act="win-close"><svg class="i"><use href="#tki-back"/></svg>' + esc(wsT("js.tk.drawer.back")) + '</button>' :
+      '<span class="tk-store-name">' + storeTitleHtml(vs.store) + '</span>';
+    var h = '<div class="tk-title">' + title + storeMenuBtn(name) + '<span class="grow"></span>' + dockTools(name) +
       // the drawer links to the store page; the page links back to the session view
       (ui.page ? '<button class="btn" data-act="page-back"' + tipAttr(wsT("js.tk.drawer.back.tip")) + '><svg class="i"><use href="#tki-back"/></svg>' + wsT("js.tk.drawer.back") + '</button>' :
         '<a class="btn ib" href="#/' + esc(encodeURIComponent(name)) + '" aria-label="' + wsT("js.tk.drawer.page") + '"' + tipAttr(wsT("js.tk.drawer.page.tip", name)) + '><svg class="i"><use href="#tki-page"/></svg></a>') + '</div>';
     if (!vs.viewer.isMember) h += '<p class="err">' + wsT("js.tk.drawer.notmember", esc(v)) + '</p>';
     var L = ui.layout = layoutOf(), ts = tabState(), specs = {};
+    // The wide panel shares the Items/Wiki switch with the single-column tab strip.
+    if (AD.wiki && L !== 'narrow' && ts.layout === 'narrow' && (ts.narrow === 'items' || ts.narrow === 'wiki')) wk().mode = ts.narrow;
+    if (L !== 'narrow' && ts.layout === 'narrow' && SIDE.indexOf(ts.narrow) >= 0) ts.side = ts.narrow;
+    ts.layout = L;
     function make(k) { return (specs[k] = specs[k] || (MAKE[k] ? MAKE[k](v) : XTAB[k].make(name, VS, H))); }
     if (L === 'narrow') {
       var all = ['items'].concat(AD.wiki ? ['wiki'] : []).concat(SIDE), act = all.indexOf(ts.narrow) >= 0 ? ts.narrow : 'items';

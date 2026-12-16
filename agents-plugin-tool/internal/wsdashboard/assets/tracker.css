@@ -165,10 +165,22 @@
 .tk.tk-drawer.open .tk-dr-clip { height: var(--tkh); visibility: visible; transition: height .18s ease-out, visibility 0s; }
 .tk.tk-drawer:not(.open) .tk-dr-clip *, .tk.tk-drawer:not(.open) .tk-dr-clip *::before, .tk.tk-drawer:not(.open) .tk-dr-clip *::after { animation-play-state: paused !important; }
 .tk .tk-dr-sheet { position: absolute; left: 0; right: 0; bottom: 0; height: var(--tkh); background: var(--wb-bg); border-top: 1px solid var(--wb-muted); display: flex; flex-direction: column; }
-.tk.tk-dr-sheet.tk-global { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; background: var(--wb-bg); }
+.tk.tk-dr-sheet.tk-global { position: relative; max-width: 1600px; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; background: var(--wb-bg); }
 .tk #tk-store-switch { min-width: 0; max-width: 35%; color: var(--wb-fg); background: var(--wb-muted); border: 0; border-radius: 6px; padding: 2px 6px; font: inherit; }
 .tk .tk-dr-body { flex: 1 1 0; min-height: 0; overflow: hidden; padding: 10px; display: flex; flex-direction: column; }
 .tk .tk-dr-body > * { flex: none; }
+.tk.tk-dr-sheet, .tk.tk-spage { container: tracker / inline-size; }
+.tk .tk-store-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tk .tk-title > .btn { flex: none; }
+.tk.tk-detail .tk-dr-body { flex: none; padding-bottom: 0; }
+.tk.tk-detail .tk-zones { display: none; }
+@container tracker (max-width: 560px) {
+  .tk .tk-dr-body { padding: 6px; }
+  .tk .tk-dr-body .tk-title { gap: 4px; flex-wrap: wrap; }
+  .tk .tk-title:has(#tk-store-switch) .tk-store-name { display: none; }
+  .tk .tk-title #tk-store-switch { flex: 1 1 80px; min-width: 70px; max-width: none; }
+  .tk .tk-title:has(#tk-store-switch) > .grow { display: none; }
+}
 
 .tk .tk-handles { position: absolute; top: var(--tk-handle-top, 0px); right: calc(var(--dpad, 16px) + var(--drhw, 0px) + 6px + var(--desktop-caption-inset, 0px) + var(--rc-trigger-inset, 0px)); display: flex; flex-direction: row-reverse; gap: var(--tk-handle-gap, 6px); pointer-events: none; }
 .tk .tk-handle { height: var(--toph, 36px); padding: 2px 10px 0; border: 0; border-radius: 0 0 8px 8px; pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: 7px; background: var(--wb-card); color: var(--wb-muted-fg); box-shadow: var(--wb-shadow-hi); font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; }
@@ -207,7 +219,7 @@ body.tk-paged .tk-drawer { display: none; }
 
 /* drawer content: layout A is the Items panel (about two thirds) and one tab pane;
    D (wide) is Items | Notifications | the tab pane; narrow is one tab pane. the renderer picks
-   the layout from the window width (data-layout). Each column's card fills the column, the
+   the layout from the mounted width (data-layout). Each column's card fills the column, the
    drawer's height, whatever its content: a short list leaves its panel standing full
    height, a long one scrolls inside. */
 .tk .tk-zones { flex: 1 1 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); gap: 10px; }

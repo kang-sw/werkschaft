@@ -84,15 +84,33 @@
   // the pointer or keyboard focus is on (the browser's title waits ~1s).
   var tipFor = null;
   function showTip(el) {
-    var t = $('tktip'), up = el.matches('.kcard, .citem') ? parentTip(el) : '';
-    var parent = (el.closest && el.closest('dialog[open]')) || document.body;
-    if (t.parentNode !== parent) parent.appendChild(t);
-    tipFor = el; t.textContent = el.getAttribute('data-tip') + (up ? '\n' + up : ''); t.hidden = false;
+    var t = $('tktip');
+    tipFor = el;
     trackerActivity();
-    var r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
-    var x = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6)), y = r.bottom + 6;
-    if (y + h > window.innerHeight - 6) y = r.top - h - 6;
-    t.style.left = Math.round(x) + 'px'; t.style.top = Math.round(y) + 'px';
+    function current() { return tipFor === el && el.isConnected && !document.hidden; }
+    function draw(up) {
+      if (!current()) return;
+      var parent = el.closest('dialog[open]') || document.body;
+      if (t.parentNode !== parent) parent.appendChild(t);
+      t.textContent = el.getAttribute('data-tip') + (up ? '\n' + up : '');
+      t.style.visibility = 'hidden'; t.hidden = false;
+      window.wsReadPhase(function () {
+        if (!current()) return;
+        var r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+        var x = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6)), y = r.bottom + 6;
+        if (y + h > window.innerHeight - 6) y = r.top - h - 6;
+        window.wsWritePhase(function () {
+          if (!current()) return;
+          t.style.left = Math.round(x) + 'px'; t.style.top = Math.round(y) + 'px'; t.style.visibility = '';
+        }, { owner: 'tracker', key: 'tip' });
+      }, { owner: 'tracker', key: 'tip' });
+    }
+    if (!el.matches('.kcard, .citem')) { draw(''); return; }
+    window.wsReadPhase(function () {
+      if (!current()) return;
+      var up = parentTip(el);
+      window.wsWritePhase(function () { draw(up); }, { owner: 'tracker', key: 'tip-parent' });
+    }, { owner: 'tracker', key: 'tip-parent' });
   }
   function hideTip() {
     var t = $('tktip');
@@ -134,7 +152,7 @@
   // above when below would leave the open drawer and above has more room.
   function placeMore(row) {
     window.wsReadPhase(function () {
-      if (!row.isConnected || document.hidden || (ui.docking && !viewing())) return;
+      if (!row.isConnected || document.hidden || (ui.docking && (!viewing() || (ui.win && !ui.page)))) return;
       placeShownMore();
     }, { owner: 'tracker', key: 'preview' });
   }

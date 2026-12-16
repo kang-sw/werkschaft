@@ -284,3 +284,14 @@
 .tk .lastact { margin-bottom: 8px; padding: 6px 8px; border-radius: 8px; background: var(--wb-muted); font-size: 12px; }
 
 
+
+/* Keep the item link and menu reachable beside long labels and deep trees. */
+@container tracker (max-width: 560px) {
+  .tk .ir-main { gap: 4px; flex-wrap: wrap; padding-left: calc(4px + min(var(--ind, 0), 5) * 9px); }
+  .tk .ir-main .title { flex: 1 1 50%; }
+  .tk .ir-main .ir-acts { display: inline-flex; }
+  .tk .ptools, .tk .prow2 { gap: 4px; }
+  .tk .ptools { padding: 4px 6px 0; }
+  .tk .prow2 { flex-wrap: wrap; }
+  .tk .prow2 .psearch { flex-basis: 100px; }
+}

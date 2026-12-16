@@ -108,7 +108,7 @@
     var n = +(img.getAttribute('data-tk-retry') || 0);
     if (n >= IMG_RETRIES) return;
     img.setAttribute('data-tk-retry', String(n + 1));
-    var managed = ui.docking && $('tkbody').contains(img);
+    var managed = ui.docking && ($('tksheet').contains(img) || $('tkpage').contains(img));
     if (managed && (!viewing() || imageRetries.has(img))) return;
     var timer = setTimeout(function () {
       if (managed) imageRetries.delete(img);
@@ -128,9 +128,10 @@
   // leases cancels scheduler work, so queued cleanup writes still land.
   var trackerScrollLease = null, trackerDrawerLease = null, trackerWikiLease = null;
   function trackerSurfaceOpen() {
-    return !!((ui.docking ? ui.active : ui.open) || ui.page || ui.win || tipFor || HV || MP || MN);
+    return !!(ui.page || (ui.docking ? ui.active : ui.open || ui.win) || tipFor || HV || MP || MN);
   }
   function trackerActivity() {
+    if (ui.syncWidth) ui.syncWidth();
     if (trackerScrollLease) trackerScrollLease.sync('tracker-surface');
     if (trackerDrawerLease) trackerDrawerLease.sync('tracker-surface');
     if (trackerWikiLease) trackerWikiLease.sync('tracker-surface');
@@ -142,14 +143,14 @@
     trackerScrollLease.addListener(document, 'scroll', trackerScroll, true);
     if (drawerObserver) {
       trackerDrawerLease = L.register({ owner: 'tracker', surface: 'drawer observer',
-        releaseCondition: 'drawer, store page and item window closed | document hidden',
-        isActive: function () { return !!(ui.docking ? ui.open && ui.active : ui.open || ui.page || ui.win); }, onActive: onDrawerActive });
+        releaseCondition: 'drawer closed or covered by store page | document hidden',
+        isActive: function () { return !!(ui.open && !ui.page && (!ui.docking || ui.active)); }, onActive: onDrawerActive });
       drawerTargets.forEach(function (target) { if (target) trackerDrawerLease.observe(drawerObserver, target); });
     }
     // any scroller moving the wiki frame's slot (capture: scroll does not bubble)
     trackerWikiLease = L.register({ owner: 'tracker', surface: 'wiki frame scroll',
       releaseCondition: 'wiki frame has no slot | drawer, store page and item window closed | document hidden',
-      isActive: function () { return !!(WKF.slot && ((ui.docking ? ui.active : ui.open) || ui.page || ui.win)); } });
+      isActive: function () { return !!(WKF.slot && (ui.page || (ui.docking ? ui.active : ui.open || ui.win))); } });
     trackerWikiLease.addListener(window, 'scroll', wkFramePlace, true);
   }
 
@@ -161,12 +162,12 @@
   }
   function trackerScrollRead() {
     var targets = Array.from(trackerScrollTargets); trackerScrollTargets.clear();
-    if (ui.docking && !document.hidden && targets.some(function (t) {
+    if (!document.hidden && (ui.width || (!ui.docking && ui.win)) && targets.some(function (t) {
       return t && t.nodeType === 1 && t.closest('.tk');
     })) readTrackerPositions();
     var menu = MN, close = !document.hidden && menu && menu.kind === 'item' &&
       targets.some(function (target) { return !(target.nodeType === 1 && $('tkmenu').contains(target)); }) && openerMoved();
-    if (!document.hidden && ((ui.docking ? ui.active : ui.open) || ui.page || ui.win)) placeShownMore();
+    if (!document.hidden && (ui.page || (ui.docking ? ui.active : ui.open || ui.win))) placeShownMore();
     if (!document.hidden && MP) mentionScroll();
     window.wsWritePhase(function () {
       if (tipFor) hideTip();
@@ -193,7 +194,7 @@
       // a click outside the menu closes it; a click on its own opener toggles it shut (menuOutside)
       if (menuOutside(e, t)) return;
       if (!own(t)) return;
-      if (t === $('tkwin')) { closeItemWindow(); return; } // the backdrop
+      if (t === $('tkwin') && (!ui.docking || ui.page)) { closeItemWindow(); return; } // the backdrop
       if (t === $('tkorged')) { closeOrgEditor(false); return; } // the org-editor backdrop
       if (t.closest('#tkqs')) { window.WsCommandModalOwner?.trigger('search-button', 'open'); return; }
       var h = t.closest('.tk-handle[data-handle]');
@@ -322,7 +323,12 @@
         else if (k === 'sub-x') closeSub();
         else if (k === 'rib') openMenu({ kind: 'sync' }, a);
         else if (k === 'actf') { var af = a.getAttribute('data-f'); ui.act[af] = !ui.act[af]; render(); }
-        else if (k === 'tab') { tabState()[ui.layout === 'narrow' ? 'narrow' : 'side'] = a.getAttribute('data-tab'); ui.sel = null; render(); }
+        else if (k === 'tab') {
+          var tabs = tabState();
+          tabs.narrow = a.getAttribute('data-tab');
+          if (ui.layout !== 'narrow') tabs.side = tabs.narrow;
+          ui.sel = null; render();
+        }
         else if (k === 'today') {
           var ps = panelState(), set = a.getAttribute('data-set');
           ps.today = ps.today === set ? null : set;
@@ -437,7 +443,8 @@
     document.addEventListener('input', function (e) {
       var t = e.target;
       if (!own(t)) return;
-      if (t.id === 'tknew' && ui.nrow[ui.store]) ui.nrow[ui.store].val = t.value;
+      if (t.id === 'cbox') ui.comment = t.value;
+      else if (t.id === 'tknew' && ui.nrow[ui.store]) ui.nrow[ui.store].val = t.value;
       else if (t.id === 'tkknew' && ui.knew[ui.store]) ui.knew[ui.store].val = t.value;
       else if (t.id === 'tksub' && ui.sub) ui.sub.val = t.value;
       else if (t.id === 'tkned' && ui.ned) ui.ned.val = t.value;
@@ -582,6 +589,7 @@
     document.addEventListener('keydown', function (e) {
       lastInput = 'key';
       var t = e.target, id = t.id, chord = e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing, plain = e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.metaKey && !e.ctrlKey;
+      if (ui.composing || e.isComposing || e.keyCode === 229) return;
       if (MN && menuHas(t)) { menuKey(e); return; }
       // Shift+F10 or the menu key opens the focused row's menu under it
       if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && own(t) && !t.closest('#tkdlg, input, textarea, select')) {
@@ -642,20 +650,19 @@
       }
       // a host that handled this Esc itself (its own menu, say) marks it defaultPrevented
       if (e.key !== 'Escape' || e.defaultPrevented || $('tkdlg').open || $('tkorged').open || ($('tkpm') && $('tkpm').open)) return;
-      if (ui.win) closeItemWindow();
+      if (ui.win && (ui.page || !ui.docking || (viewing() && own(t)))) closeItemWindow();
       else if (viewing() && mselOn()) { e.preventDefault(); mselClear(); render(); }
       else if (ui.open) collapse();
     });
-    // the layout follows the width: re-render when it crosses a breakpoint, else refit
+    // Width belongs to the mounted sheet or page. The window can still
+    // change the drawer's available height without resizing its contents.
     window.addEventListener('resize', function () {
-      if (ui.docking && !viewing() && !ui.win) return;
+      if (document.hidden || !(viewing() || (!ui.docking && ui.win))) return;
       if (MN) closeMenu(false);
-      if (MP) mentionSync();
-      window.wsReadPhase(function () {
-        if (ui.docking && !viewing() && !ui.win) return;
-        if (layoutOf() !== ui.layout) queueTrackerRender();
-        else { if (ui.open) scheduleDrawerHeight(); measure(); wkFramePlace(); }
-      }, { owner: 'tracker', key: 'resize' });
+      if (MP) window.wsReadPhase(function () { if (MP && !document.hidden) mentionScroll(); }, { owner: 'tracker', key: 'mention' });
+      if (ui.open) scheduleDrawerHeight();
+      if (!window.ResizeObserver) queueTrackerRender();
+      measure(); wkFramePlace();
     });
     // Header wrapping and composer resize/display changes need no window resize.
     // Measure outside the observer callback: header padding can itself resize it.
@@ -676,9 +683,9 @@
         });
         if (!changed) return;
         window.wsReadPhase(function () {
-          if (ui.docking && (!ui.open || !ui.active)) return;
+          if (document.hidden || !ui.open || ui.page || (ui.docking && !ui.active)) return;
           measure();
-          if (!ui.page) scheduleDrawerHeight();
+          scheduleDrawerHeight();
           wkFramePlace();
         }, { owner: 'tracker', key: 'drawer-observer' });
       });
@@ -690,7 +697,7 @@
     installTrackerLeases(drawerObserver, drawerTargets, function () {
       drawerSkip = new Set(drawerTargets);
       measure();
-      if (!ui.page) scheduleDrawerHeight();
+      scheduleDrawerHeight();
     });
     // the store page route: reload on #/<storeId> restores the page; back and forward follow the hash
     window.addEventListener('pagehide', function () {
@@ -867,18 +874,22 @@
   // loan the renderer to the full-page route while that route is visible.
   var storeViews = new Map(), paintedStore = null, needsCheck = false, focusStore = null;
   function storeView(id) {
-    if (!storeViews.has(id)) storeViews.set(id, { cards: {}, wiki: {}, top: 0, winTop: 0 });
+    if (!storeViews.has(id)) storeViews.set(id, { cards: {}, wiki: {}, top: 0, winTop: 0, drafts: new Map() });
     return storeViews.get(id);
   }
   function rememberField(field) {
     if (!paintedStore || !field || !field.id || !field.matches('[data-keep], #psearch, #wksearch')) return;
-    storeView(paintedStore).field = [field.id, field.selectionStart, field.selectionEnd];
+    var view = storeView(paintedStore);
+    if (field.id === 'cbox' && ui.win && !ui.itemChanged && !ui.clearDraft && ui.store === paintedStore) ui.comment = field.value;
+    view[$('tkwin').contains(field) ? 'winField' : 'field'] = [field.id, field.selectionStart, field.selectionEnd, field.selectionDirection];
   }
   // Read only in the document scheduler. The store owning the DOM can lag
   // behind ui.store while a switch waits for its write.
   function readTrackerPositions() {
-    if (ui.win && ui.store && !ui.itemChanged) storeView(ui.store).winTop = $('tkwinbody').scrollTop;
-    if (!paintedStore || paintedStore !== ui.store || !viewing()) return;
+    if (paintedStore !== ui.store || document.hidden) return;
+    if (ui.win && ui.store && !ui.itemChanged && !windowHold && (viewing() || !ui.docking)) storeView(ui.store).winTop = $('tkwinbody').scrollTop;
+    if (ui.win && ui.docking && !ui.page) return; // the list is hidden during inline drill-down
+    if (!paintedStore || !viewing()) return;
     var body = $(ui.page ? 'tkpage' : 'tkbody'), view = storeView(paintedStore);
     view.top = body.scrollTop;
     Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) {
@@ -899,49 +910,142 @@
     var anchor = view.anchor, store = ui.store;
     if (!anchor || ui.win) return;
     window.wsReadPhase(function () {
-      if (!viewing() || ui.store !== store || view.anchor !== anchor) return;
+      if (!viewing() || ui.win || document.hidden || ui.store !== store || view.anchor !== anchor) return;
       var c = document.querySelector('#card-items > .cbody');
       var row = c && c.querySelector('[data-rk="' + CSS.escape(anchor.row) + '"]');
       if (!row || c.scrollTop !== anchor.top) return;
       var delta = row.getBoundingClientRect().top - c.getBoundingClientRect().top - anchor.y;
       if (Math.abs(delta) < 1) return;
       window.wsWritePhase(function () {
-        if (viewing() && ui.store === store && c.isConnected && view.anchor === anchor) {
+        if (viewing() && !ui.win && !document.hidden && ui.store === store && c.isConnected && view.anchor === anchor) {
           c.scrollTop = view.cards['card-items'] = anchor.top + delta;
         }
-      }, { owner: 'tracker', key: 'anchor' });
-    }, { owner: 'tracker', key: 'anchor' });
+      }, { owner: 'tracker-view', key: 'anchor' });
+    }, { owner: 'tracker-view', key: 'anchor' });
+  }
+  // The page borrows the same renderer. A new observer on each wake
+  // fences stale deliveries even when a transfer reuses the same sheet.
+  function installTrackerWidth() {
+    var observer = null, target = null;
+    function release() {
+      if (observer) observer.disconnect();
+      if (WKF.ro) WKF.ro.disconnect();
+      observer = target = null;
+      ui.width = 0;
+      paintedStore = null;
+      window.wsLayoutScheduler.cancelOwner('tracker-view');
+    }
+    function observe() {
+      release();
+      target = $(ui.page ? 'tkpage' : 'tksheet');
+      if (!window.ResizeObserver) { queueTrackerRender(); return; }
+      var current = observer = new ResizeObserver(function (entries) {
+        if (observer !== current || !viewing() || document.hidden) return;
+        entries.forEach(function (entry) {
+          if (entry.target !== target) return;
+          var boxes = entry.borderBoxSize, box = boxes && (boxes[0] || boxes);
+          var width = box ? box.inlineSize : entry.contentRect.width;
+          if (width === ui.width) return;
+          var first = !ui.width;
+          ui.width = width;
+          if (!width) return;
+          if (first || layoutOf() !== ui.layout) queueTrackerRender();
+          else if (paintedStore && !ui.composing) restoreTrackerAnchor(storeView(paintedStore));
+        });
+      });
+      observer.observe(target, { box: 'border-box' });
+    }
+    var lease = window.wsActivityLease.register({ owner: 'tracker-view', surface: 'mounted width',
+      releaseCondition: 'store view hidden or closed | document hidden',
+      isActive: viewing, onActive: observe, onSuspend: release });
+    ui.syncWidth = function () {
+      lease.sync('tracker-host');
+      if (target && target !== $(ui.page ? 'tkpage' : 'tksheet')) observe();
+    };
   }
   function queueTrackerRender() {
+    if (!viewing() || ui.composing || document.hidden) return;
     window.wsReadPhase(function () {
-      if (!viewing() || ui.composing) return;
-      if (ui.docking) readTrackerPositions();
+      if (!viewing() || ui.composing || document.hidden) return;
+      if (!window.ResizeObserver) ui.width = $(ui.page ? 'tkpage' : 'tksheet').clientWidth;
+      if (!ui.width) return; // await the current observer's initial snapshot
+      if (layoutOf() === ui.layout) readTrackerPositions();
       var name = ui.store, h = ui.open && !ui.page ? drawerHeightRead() : null;
       window.wsWritePhase(function () {
-        if (!viewing() || name !== ui.store || ui.composing) return;
+        if (!viewing() || name !== ui.store || ui.composing || document.hidden) return;
         if (h !== null && ui.open) applyDrawerHeight(h);
         render();
-      }, { owner: 'tracker', key: 'view' });
-    }, { owner: 'tracker', key: 'view' });
+      }, { owner: 'tracker-view', key: 'view' });
+    }, { owner: 'tracker-view', key: 'view' });
+  }
+  // Only unsent fields survive switching threads. Keep the most recent
+  // reading position separately so visiting rows does not grow the map.
+  function parkThread() {
+    if (!ui.win || !ui.item) return;
+    rememberField(document.activeElement);
+    var view = storeView(ui.store);
+    if (paintedStore === ui.store && !ui.clearDraft && !ui.itemChanged && $('cbox')) ui.comment = $('cbox').value;
+    var sub = ui.sub && ui.sub.rk === 'iw:' + ui.item ? ui.sub : null;
+    var draft = { comment: ui.comment || '', cedit: ui.cedit, replyTo: ui.replyTo,
+      mdraft: ui.mdraft, adraft: ui.adraft, uploads: ui.eatt.cbox, edits: ui.eatt.tkcedit,
+      sub: sub, field: view.winField, top: view.winTop };
+    if (hasThreadDraft(draft)) view.drafts.set(ui.item, draft);
+    else view.drafts.delete(ui.item);
+    if (sub) ui.sub = null;
+    ui.comment = ''; ui.mdraft = []; ui.adraft = []; ui.replyTo = ui.cedit = null;
+    delete ui.eatt.cbox; delete ui.eatt.tkcedit;
+    delete ui.edpv.cbox; delete ui.edpv.tkcedit;
+    windowHold = null;
+  }
+  function hasThreadDraft(draft) {
+    return draft.comment || draft.replyTo || draft.adraft.length || draft.cedit ||
+      (draft.uploads && draft.uploads.length) || (draft.sub && draft.sub.val);
+  }
+  function resumeThread() {
+    var view = storeView(ui.store), draft = view.drafts.get(ui.item);
+    if (view.thread !== ui.item) {
+      view.thread = ui.item; view.winField = null; view.winTop = 0;
+    }
+    if (!draft) return;
+    view.drafts.delete(ui.item);
+    ui.comment = draft.comment; ui.cedit = draft.cedit; ui.replyTo = draft.replyTo;
+    ui.mdraft = draft.mdraft; ui.adraft = draft.adraft;
+    if (draft.uploads) ui.eatt.cbox = draft.uploads;
+    if (draft.edits) ui.eatt.tkcedit = draft.edits;
+    if (draft.sub) ui.sub = draft.sub;
+    view.winField = draft.field; view.winTop = draft.top;
   }
   function changeStore(id) {
     if (ui.store === id) return;
     if (ui.store) {
       keepItemDraft();
+      parkThread();
       storeView(ui.store).state = { kind: ui.kind, status: ui.status, act: ui.act, sel: ui.sel,
+        win: ui.win, item: ui.item, winReturn: ui.winReturn, focus: ui.focus, aopen: ui.aopen,
         sub: ui.sub, ned: ui.ned, edpv: ui.edpv, eatt: ui.eatt, calMonth: ui.calMonth };
     }
     var state = id && storeView(id).state;
     Object.assign(ui, state || { kind: 'all', status: 'open', act: { family: 'all', member: 'all', flagged: false, conc: false },
+      win: false, item: null, winReturn: null, focus: null, aopen: null,
       sel: null, sub: null, ned: null, edpv: {}, eatt: {}, calMonth: {} });
-    ui.store = id; ui.iedit = ui.cedit = ui.item = ui.last = ui.replyTo = null;
-    ui.win = false; ui.itemChanged = true;
+    ui.store = id; ui.iedit = ui.last = null;
+    ui.itemChanged = false; ui.clearDraft = false; windowHold = null;
+    if (ui.win) {
+      ui.iedit = restoreItemDraft(id, ui.item);
+      resumeThread();
+    }
+    paintedStore = null;
+    focusStore = id;
     VS = id ? AD.view(id) : null;
   }
   function stopTrackerView() {
+    rememberField(document.activeElement);
+    if (paintedStore === ui.store && ui.win && !ui.itemChanged && !ui.clearDraft && $('cbox')) ui.comment = $('cbox').value;
+    paintedStore = null;
+    trackerActivity();
     if (detailObserver) detailObserver.disconnect();
     detailObserver = null; detailNodes.clear(); visibleDetails.clear();
-    if (AD.releaseDetails) AD.releaseDetails(ui.store, ui.win && ui.item);
+    if (AD.releaseDetails) AD.releaseDetails(ui.store, null);
     var search = ui.psr[ui.store];
     if (search && search.timer) { clearTimeout(search.timer); search.timer = null; search.wantView = null; }
     wkPause(ui.store);
@@ -956,6 +1060,7 @@
   }
   function startTrackerView() {
     if (!viewing()) return;
+    focusStore = ui.store;
     if (needsCheck) { needsCheck = false; bringUp(ui.store); }
     trackerActivity();
     wkRefresh();
@@ -963,15 +1068,19 @@
   }
   function trackerDockRenderer() {
     var sheet = $('tksheet');
-    sheet.addEventListener('focusout', function (e) { rememberField(e.target); });
-    sheet.addEventListener('compositionstart', function () { ui.composing = true; });
+    function beginComposition() { ui.composing = true; }
     function endComposition() {
+      if (!ui.composing) return;
       ui.composing = false;
       if (ui.pendingRoute) { ui.pendingRoute = false; applyRoute(); }
       else queueTrackerRender();
     }
-    sheet.addEventListener('compositionend', endComposition);
-    sheet.addEventListener('compositioncancel', endComposition);
+    [sheet, $('tkpage'), $('tkwin')].forEach(function (root) {
+      root.addEventListener('focusout', function (e) { rememberField(e.target); });
+      root.addEventListener('compositionstart', beginComposition);
+      root.addEventListener('compositionend', endComposition);
+      root.addEventListener('compositioncancel', endComposition);
+    });
     function chrome(mode, id) {
       var opening = mode === 'drawer' && ui.open !== id;
       ui.host = mode; ui.dockStore = id; ui.open = mode === 'drawer' ? id : null;
@@ -1008,10 +1117,10 @@
         if (!ui.page && active) startTrackerView();
       },
       focus: function () {
-        if (ui.page || ui.win || ui.composing) return;
+        if (ui.page || ui.composing) return;
         if (paintedStore === ui.store && sheet.contains(document.activeElement) && document.activeElement.matches('textarea, input, [contenteditable]')) return;
         focusStore = ui.dockStore;
-        var fold = ui.open && $('tkf-' + ui.open);
+        var fold = !ui.win && ui.open && $('tkf-' + ui.open);
         if (fold && document.activeElement === $('tkh-' + ui.open)) fold.focus({ preventScroll: true });
         else sheet.focus({ preventScroll: true });
         if (viewing()) queueTrackerRender();
@@ -1047,6 +1156,7 @@
       openDialog: openDialog, closeDialog: closeDialog, wrote: wrote, toast: toast,
       refresh: function (forget) { if (forget) ui.last = null; render(); } };
     buildDom();
+    installTrackerWidth();
     listen();
     api = {
       refresh: function () { render(); },
@@ -1101,7 +1211,7 @@
           }
         }
         if (viewing()) wkRefresh();
-        if (renderDue) render(ui.docking && viewing() && !ui.win);
+        if (renderDue) render(viewing());
         openRouteItem();
       }, at - Date.now());
     });

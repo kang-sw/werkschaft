@@ -434,11 +434,11 @@
   // The layer covers the slot's box, clipped to what its scrolling and clipping ancestors show
   // (the drawer's clip while it opens).
   function wkFramePlace() {
-    if (!WKF.slot || !((ui.docking ? ui.active : ui.open) || ui.page || ui.win)) return;
+    if (!WKF.slot || !(ui.page || (ui.docking ? ui.active : ui.open || ui.win))) return;
     window.wsReadPhase(wkFrameRead, { owner: 'tracker', key: 'wiki-frame' });
   }
   function wkFrameRead() {
-    if (!((ui.docking ? ui.active : ui.open) || ui.page || ui.win)) return;
+    if (!(ui.page || (ui.docking ? ui.active : ui.open || ui.win))) return;
     var L = $('tkframe'), s = WKF.slot;
     if (!s || L.hidden) return;
     var r = s.getBoundingClientRect(), t = r.top, l = r.left, b = r.bottom, rt = r.right;
@@ -455,7 +455,7 @@
     }, { owner: 'tracker', key: 'wiki-frame' });
   }
   // The panel shows the wiki: the Items | Wiki switch in the wide layouts, the Wiki tab when narrow.
-  function wkShow() { if (ui.layout === 'narrow') { tabState().narrow = 'wiki'; } else wk().mode = 'wiki'; }
+  function wkShow() { if (ui.layout === 'narrow') { tabState().narrow = 'wiki'; } else wk().mode = tabState().narrow = 'wiki'; }
   // An edit is dirty when its text left where it started: the page's text, the seeded heading of
   // a new page (seed; orig stays '' as the conflict view's merge base), or the refused-save
   // "theirs" text after Edit again.
@@ -552,7 +552,7 @@
   }
   async function wkAct(k, a) {
     var st = wk();
-    if (k === 'wk-mode') { st.mode = a.getAttribute('data-mode'); st.pick = st.more = false; render(); }
+    if (k === 'wk-mode') { st.mode = tabState().narrow = a.getAttribute('data-mode'); st.pick = st.more = false; render(); }
     else if (k === 'wk-pickopen') { st.pick = !st.pick; st.more = false; render(); }
     else if (k === 'wk-pick') {
       var name = a.getAttribute('data-wiki');

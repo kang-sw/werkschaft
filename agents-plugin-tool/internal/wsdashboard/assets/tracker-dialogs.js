@@ -333,7 +333,7 @@
     if (ui.docking) storeViews.forEach(function (view, id) {
       if (!gone(id)) return;
       var wiki = ui.wiki[id], state = view.state;
-      if (ui.nrow[id] || ui.knew[id] || (wiki && (wiki.edit || wiki.creating)) || (state && (state.sub || state.ned))) {
+      if (view.drafts.size || ui.nrow[id] || ui.knew[id] || (wiki && (wiki.edit || wiki.creating)) || (state && (state.sub || state.ned))) {
         drafts.add(id);
         if (wiki) wiki.list = wiki.pages = wiki.doc = null;
       } else storeViews.delete(id);
@@ -504,7 +504,20 @@
         if (crs.length) cp.refs = crs;
         var cas = savedAtts('cbox', cp.body);
         if (cas.length) cp.attachments = cas;
-        put([['comment.add', cp, origin]], function () { ui.clearDraft = true; ui.replyTo = null; ui.mdraft = []; ui.adraft = []; delete ui.eatt.cbox; });
+        var store = ui.store, submitted = box.value, mentions = ui.mdraft;
+        put([['comment.add', cp, origin]], function (results) {
+          if (results.some(function (r) { return r.status !== 'applied'; })) return;
+          // A late acknowledgement belongs to one composer, even across Back or a store switch.
+          var view = storeViews.get(store), parked = view && view.drafts.get(item);
+          if (parked && parked.mdraft === mentions && parked.comment === submitted && parked.replyTo === (cp.reply_to || null)) {
+            parked.comment = ''; parked.replyTo = null; parked.mdraft = []; parked.adraft = []; parked.uploads = null;
+            if (!hasThreadDraft(parked)) view.drafts.delete(item);
+          }
+          if (ui.store !== store || !ui.win || ui.item !== item || ui.mdraft !== mentions || ui.replyTo !== (cp.reply_to || null)) return;
+          var text = paintedStore === store && $('cbox') ? $('cbox').value : windowHold ? windowHold.draft : ui.comment;
+          if (text !== submitted) return;
+          ui.clearDraft = true; ui.comment = ''; ui.replyTo = null; ui.mdraft = []; ui.adraft = []; delete ui.eatt.cbox;
+        });
         break;
       }
     }

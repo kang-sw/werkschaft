@@ -92,6 +92,7 @@ function trackerRenderHarness() {
   const nodes = {
     tkdrawer: makeEl('tkdrawer', ['tk', 'tk-drawer']),
     tkpage: makeEl('tkpage', ['tk', 'tk-spage']),
+    tksheet: makeEl('tksheet'),
     tkbody: makeEl('tkbody'),
     tkwin: makeEl('tkwin', ['tk', 'tk-iwin-back']),
     tkwinbody: makeEl('tkwinbody'),
@@ -117,7 +118,13 @@ function trackerRenderHarness() {
     windowHold: null,
     lastInput: 'pointer',
     renderDue: false,
-    ui: { store: 's1', open: null, page: null, win: false, item: null, sel: null, focus: null, itemChanged: false, clearDraft: false },
+    paintedStore: null,
+    focusStore: null,
+    storeView() { return { cards: {}, wiki: {}, top: 0, winTop: 0 }; },
+    viewing() { return !!ctx.ui.open; },
+    trackerActivity() {},
+    restoreTrackerAnchor() {},
+    ui: { width: 640, store: 's1', open: null, page: null, win: false, item: null, sel: null, focus: null, itemChanged: false, clearDraft: false },
     AD: { view: n => (n === 's1' ? view : null) },
     NK: {},
     syncHandles() {},
@@ -137,12 +144,12 @@ function trackerRenderHarness() {
     drawerHtml() { return '<div class="card"></div>'; },
     placeSub() {},
     placeNew() {},
-    fitDrawer() {},
     wkAfterDraw() {},
     observeDetails() {},
     syncNow(n, push) { syncCalls.push([n, push]); }
   });
-  vm.runInContext(renderSrc + '\n' + collapseSrc, ctx);
+  nodes.tkwin.parentNode = ctx.document.body;
+  vm.runInContext(extractFn(trackerRenderSrc, 'placeItemWindow') + '\n' + renderSrc + '\n' + collapseSrc, ctx);
   return { ctx, nodes, syncCalls };
 }
 
@@ -523,16 +530,30 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   assert.equal(standaloneChatClosed, 1);
 });
 
-test('render applies drawer height before restoring scrollTop without a frame flush', () => {
-  const {ctx,nodes}=trackerRenderHarness();
-  const properties={};let restored=false;
-  ctx.window={innerHeight:700};ctx.O={header:{getBoundingClientRect(){return {bottom:100};}}};
-  nodes.tkdrawer.style={setProperty(k,v){properties[k]=v;}};
-  Object.defineProperty(nodes.tkbody,'scrollTop',{
-    get(){return 42;},
-    set(v){assert.equal(properties['--tkh'],'600px');assert.equal(v,42);restored=true;}
+test('scheduled drawer height precedes scroll restore and render never reads layout', () => {
+  const { ctx, nodes } = trackerRenderHarness();
+  const properties = {}, reads = [], writes = [];
+  let restored = false;
+  ctx.ui.open = 's1';
+  ctx.window = { innerHeight: 700, ResizeObserver: true,
+    wsReadPhase(fn) { reads.push(fn); }, wsWritePhase(fn) { writes.push(fn); } };
+  ctx.O = { header: { getBoundingClientRect() { return { bottom: 100 }; } } };
+  ctx.storeView = () => ({ cards: {}, wiki: {}, top: 42, winTop: 0 });
+  ctx.layoutOf = () => 'narrow';
+  ctx.ui.layout = 'narrow';
+  ctx.readTrackerPositions = () => {};
+  nodes.tkdrawer.style = { setProperty(k, v) { properties[k] = v; } };
+  Object.defineProperty(nodes.tkbody, 'scrollTop', {
+    get() { assert.fail('write phase read scrollTop'); },
+    set(v) { assert.equal(properties['--tkh'], '600px'); assert.equal(v, 42); restored = true; }
   });
-  vm.runInContext(['drawerHeightRead','applyDrawerHeight','fitDrawer'].map(n=>extractFn(trackerRenderSrc,n)).join('\n'),ctx);
-  ctx.ui.open='s1';ctx.render();
-  assert.equal(restored,true);
+  vm.runInContext(['drawerHeightRead', 'applyDrawerHeight'].map(n => extractFn(trackerRenderSrc, n)).join('\n') +
+    extractFn(trackerMountSrc, 'queueTrackerRender'), ctx);
+  ctx.queueTrackerRender();
+  assert.equal(reads.length, 1);
+  reads.shift()();
+  assert.equal(restored, false);
+  assert.equal(writes.length, 1);
+  writes.shift()();
+  assert.equal(restored, true);
 });
