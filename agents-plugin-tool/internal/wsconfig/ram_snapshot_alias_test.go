@@ -438,6 +438,56 @@ func TestRAMSnapshotAliasMissingTarget(t *testing.T) {
 	}
 }
 
+func TestRAMSnapshotAliasDanglingWatchRetries(t *testing.T) {
+	parent := wstestutil.CanonicalTempDir(t)
+	target := filepath.Join(parent, "target")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := snapshotAlias(t, target)
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "config.json")
+	quietSnapshotWatches(t)
+	quietStart := startConfigWatch
+	starts := 0
+	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
+		starts++
+		return quietStart(dir, changed, failed)
+	}
+	t.Cleanup(func() { startConfigWatch = quietStart })
+
+	checkSnapshotValue(t, path, "")
+	initialStarts := starts
+	expire := func() {
+		t.Helper()
+		snapshots.Lock()
+		defer snapshots.Unlock()
+		snap := snapshots.files[path]
+		d := snapshots.dirs[filepath.Dir(path)]
+		if snap == nil || d == nil {
+			t.Fatal("dangling alias snapshot was not admitted")
+		}
+		snap.checked = time.Time{}
+		d.attempted = time.Time{}
+	}
+	for range 2 {
+		expire()
+		checkSnapshotValue(t, path, "")
+	}
+	if starts != initialStarts {
+		t.Fatalf("dangling alias retried native watcher setup: started %d times after initial %d", starts, initialStarts)
+	}
+
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshotFixture(t, filepath.Join(target, "config.json"), "recovered")
+	expire()
+	checkSnapshotValue(t, path, "recovered")
+}
+
 func TestRAMSnapshotAliasMissingMutationIO(t *testing.T) {
 	for _, operation := range []string{"publish", "invalidate"} {
 		t.Run(operation, func(t *testing.T) {
