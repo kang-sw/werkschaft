@@ -266,14 +266,27 @@ func rotationCaptureFixture(prior *wsaudit.Envelope, events ...wsaudit.Envelope)
 	}
 }
 
+func assertRotationAuditLimits(t *testing.T, got wsauditstore.WindowReadLimits) {
+	t.Helper()
+	want := wsauditstore.WindowReadLimits{
+		Kinds: []wsaudit.Kind{
+			wsaudit.KindUser, wsaudit.KindAssistantText, wsaudit.KindSystemReminder,
+			wsaudit.KindToolCall, wsaudit.KindToolResult, wsaudit.KindCompaction, wsaudit.KindSystem,
+		},
+		MaxBytes: 64 << 20,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rotation audit limits = %+v, want %+v", got, want)
+	}
+}
+
 func TestCompactionEvidenceRotationAuditReadsWholeWindow(t *testing.T) {
 	t.Parallel()
 	reader := &evidenceWindowFixture{window: wsauditstore.CompactionWindow{Available: true}}
 	r := &Runner{opts: Options{AuditWindow: reader}}
 	got := r.compactionRotationAudit(context.Background(), "s1")
-	// All kinds, no record cap; only the 64 MiB audit scan ceiling bounds the read.
-	if !got.ok || got.tools.Status != wscompact.EvidenceAvailable || compactionAuditReadBudget != 64<<20 ||
-		reader.limits.MaxBytes != compactionAuditReadBudget || reader.limits.MaxRecords != 0 || reader.limits.Kinds != nil {
+	assertRotationAuditLimits(t, reader.limits)
+	if !got.ok || got.tools.Status != wscompact.EvidenceAvailable {
 		t.Fatal(got, reader.limits)
 	}
 	reader.window.Truncated = true
@@ -300,6 +313,10 @@ func TestCompactionEvidenceFlattenedPassPrompt(t *testing.T) {
 		wsaudit.Envelope{ID: "a-res", Seq: 4, At: at.Add(4 * time.Second), Kind: wsaudit.KindToolResult, Subkind: "exec", CallID: "c1", Out: bigTool + secret},
 		wsaudit.Envelope{ID: "a-hook", Seq: 5, At: at.Add(5 * time.Second), Kind: wsaudit.KindHook, Out: "hook body"},
 		wsaudit.Envelope{ID: "a-asst", Seq: 6, At: at.Add(6 * time.Second), Kind: wsaudit.KindAssistantText, Out: "assistant body"},
+		wsaudit.Envelope{ID: "a-wire", Seq: 7, At: at.Add(7 * time.Second), Kind: wsaudit.KindSystem, Subkind: "request:session/request", Raw: "wire body"},
+		wsaudit.Envelope{ID: "a-inner", Seq: 8, At: at.Add(8 * time.Second), Kind: wsaudit.KindToolCall, In: "inner args", Meta: map[string]any{"parent_tool": "do"}},
+		wsaudit.Envelope{ID: "do/result", Seq: 9, At: at.Add(9 * time.Second), Kind: wsaudit.KindToolResult, Out: "inner preview"},
+		wsaudit.Envelope{ID: "a-summary", Seq: 10, At: at.Add(10 * time.Second), Kind: wsaudit.KindSystem, Subkind: "compact_summary", Out: "summary body"},
 	)
 	ring := []wslive.RingRecord{
 		{Name: "r-pre.json", At: at.Add(-time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingMail, Text: "pre-cut mail"}},
@@ -326,7 +343,12 @@ func TestCompactionEvidenceFlattenedPassPrompt(t *testing.T) {
 	if !strings.HasPrefix(stream, `<prior-compaction-output id="cut-prev">`+"\nprior compaction output text\n") || strings.Contains(stream, "<omitted-range>") {
 		t.Fatal("incorrect prior output or omission notice")
 	}
-	for _, want := range []string{bigTool, bigDialog, "thinking body", `"call_id":"c1"`, "assistant body", "hook body", "ring-only mail body", "ring-only wake body"} {
+	for _, hidden := range []string{"thinking body", "hook body", "wire body", "inner args", "inner preview"} {
+		if strings.Contains(prompt, hidden) {
+			t.Errorf("unexpected audit content in fold prompt: %q", hidden)
+		}
+	}
+	for _, want := range []string{bigTool, bigDialog, `"call_id":"c1"`, `"args":"build"`, "assistant body", "summary body", "ring-only mail body", "ring-only wake body"} {
 		if !strings.Contains(stream, want) {
 			t.Fatalf("missing whole event %.40q", want)
 		}

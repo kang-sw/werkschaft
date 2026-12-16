@@ -306,15 +306,9 @@ func transcriptTool(ev *wsaudit.Envelope) string {
 	return ""
 }
 
-// transcriptAuditText renders one audit envelope exactly as the compaction
-// flattener does (whole, never clipped), so read text matches the stream the
-// summarizer saw.
+// Transcript reads share compaction's renderer but include every retained kind.
 func transcriptAuditText(ev wsaudit.Envelope, sc transcriptScope) string {
-	evs := wscompact.FlattenSpan(wscompact.FlattenInput{Audit: []wsaudit.Envelope{ev}, AuditOK: true, Secrets: sc.secrets}).Events()
-	if len(evs) == 1 {
-		return sc.scrub(evs[0].Text)
-	}
-	return sc.scrub(strings.TrimSpace(ev.In + "\n" + ev.Out))
+	return sc.scrub(wscompact.RenderAuditText(ev, sc.secrets))
 }
 
 // transcriptRingText renders one ring record as the flattener does; a compact
