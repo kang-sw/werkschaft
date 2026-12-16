@@ -530,6 +530,9 @@
         }
       }
     },
+    "261216-epic-global-panel-drawer-docking": {
+      "registered_at": "2026-12-16T05:35:09Z"
+    },
     "261216-feat-ci-flaky-test-auto-retry": {
       "registered_at": "2026-12-15T22:10:26Z",
       "lease": {
