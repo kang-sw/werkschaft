@@ -49,7 +49,8 @@ func TestFoldPoolLiveWindow(t *testing.T) {
 		want   int
 	}{
 		{"window only", nil, 81_920, 81_920},
-		{"window and tokens", &tokens, 1_000_000, 200_000},
+		{"window and tokens", &tokens, 1_000_000, 1_000_000},
+		{"native window only", nil, 1_048_576, 1_048_576},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := wstestutil.WaitContext(t)

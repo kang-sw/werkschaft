@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/werk"
@@ -16,12 +18,14 @@ import (
 // Each test owns its cache, including any ceilings learned from overflow.
 type foldDriverPool struct {
 	werkSummaryPool
-	cache wscompact.WindowCache
+	cache  wscompact.WindowCache
+	probes atomic.Int32
 }
 
 func (p *foldDriverPool) summaryWindowCache() *wscompact.WindowCache { return &p.cache }
 
 func (p *foldDriverPool) probeSummaryWindow(context.Context, AcquireSpec) (int64, error) {
+	p.probes.Add(1)
 	return 0, fmt.Errorf("unexpected probe of observed model")
 }
 
@@ -234,6 +238,130 @@ func foldDriverSpan(t *testing.T, sizes ...int) *wscompact.FlatSpan {
 	return span
 }
 
+func TestSummaryFoldDriverNativeWindow(t *testing.T) {
+	span := foldDriverSpan(t, slices.Repeat([]int{7500}, 90)...)
+	full, _ := span.Render(1)
+	if n := wscompact.EstimateTokens(len(full)); n < 250_000 || n > 300_000 {
+		t.Fatalf("fixture estimates %d tokens", n)
+	}
+	for _, tc := range []struct {
+		name           string
+		tokens, passes int
+		overflow       bool
+	}{
+		{"native", 1_048_576, 1, false},
+		{"fallback", 0, 3, false},
+		{"overflow", 1_000_000, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := externalFoldInput(externalRotationInput{span: span})
+			var accepted strings.Builder
+			calls := 0
+			f := newFoldDriver(foldDriverRequest(BackendAgy), input, tc.tokens, func(_ context.Context, r EphemeralRequest) (string, error) {
+				calls++
+				_, delta := summaryPromptParts(t, r.Prompt)
+				if tc.overflow {
+					if calls == 1 {
+						if delta != full {
+							t.Fatal("native window did not attempt the entire stream")
+						}
+						return "", overflowFixtureError()
+					}
+					if len(delta) != len(full)/2 {
+						t.Fatalf("retry delta=%d want half of %d", len(delta), len(full))
+					}
+				}
+				accepted.WriteString(delta)
+				return fmt.Sprintf(`{"current_work":"merged-%d"}`, calls), nil
+			})
+			result := runSummaryFold(context.Background(), f)
+			attempts := tc.passes
+			if tc.overflow {
+				attempts++
+			}
+			if !result.Accepted || result.Pass != tc.passes || result.Attempts != attempts ||
+				calls != attempts || accepted.String() != full {
+				t.Fatalf("result=%+v calls=%d want %d, accepted=%d want %d chronological bytes", result, calls, attempts, accepted.Len(), len(full))
+			}
+		})
+	}
+}
+
+// Measure the empty final frame with the real encoder, independently of
+// fixedBytes. No hint means the final header is shorter than the intermediate.
+func foldDriverRoom(req EphemeralRequest, input summaryFoldInput) int {
+	body := wscompact.SummaryInput(input.Snapshot, "", "")
+	fixed := len(req.Acquire.SystemPrompt) + len(req.ResponseSchema) + len(foldWindowOpen(1, 1, true)) +
+		len(body) + len(foldWindowClose) + len(summaryRepairSuffix)
+	return wscompact.MaxFoldInputBytes - fixed
+}
+
+func TestSummaryFoldDriverInputLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		records, extra, passes int
+	}{
+		{"exact", 256, 0, 1},
+		{"one byte over", 256, 1, 2},
+		{"fixed only", 0, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := foldDriverRequest(BackendAgy)
+			var input summaryFoldInput
+			input.Snapshot.State = "한<&>\"\\\n\u0001\u2028\u2029\xff"
+			room := foldDriverRoom(req, input)
+			var full string
+			if tc.records == 0 {
+				req.Acquire.SystemPrompt += strings.Repeat("s", room)
+			} else {
+				// Each encoded record also contributes one trailing newline.
+				sizes := slices.Repeat([]int{room/tc.records - 1}, tc.records)
+				sizes[len(sizes)-1] += room%tc.records + tc.extra
+				span := foldDriverSpan(t, sizes...)
+				input.Delta = span.FoldInput()
+				full, _ = span.Render(1)
+				if len(full) != room+tc.extra {
+					t.Fatalf("delta bytes=%d want %d", len(full), room+tc.extra)
+				}
+			}
+
+			var first string
+			var accepted strings.Builder
+			calls := 0
+			f := newFoldDriver(req, input, math.MaxInt32, func(_ context.Context, r EphemeralRequest) (string, error) {
+				calls++
+				size := len(r.Acquire.SystemPrompt) + len(r.ResponseSchema) + len(r.Prompt)
+				if calls == 2 {
+					base, ok := strings.CutSuffix(r.Prompt, summaryRepairSuffix)
+					if !ok || base != first || tc.extra == 0 && size != wscompact.MaxFoldInputBytes {
+						t.Fatalf("repair changed the first window or missed the exact fit, bytes=%d", size)
+					}
+				} else {
+					size += len(summaryRepairSuffix)
+				}
+				if size > wscompact.MaxFoldInputBytes {
+					t.Fatalf("attempt %d exceeded the input limit with repair, bytes=%d", calls, size)
+				}
+				if calls == 1 {
+					first = r.Prompt
+					return "", ErrInvalidJSONResponse
+				}
+				_, delta := summaryPromptParts(t, r.Prompt)
+				if tc.records > 0 && delta == "" {
+					t.Fatal("empty window in a nonempty stream")
+				}
+				accepted.WriteString(delta)
+				return fmt.Sprintf(`{"current_work":"merged-%d"}`, calls), nil
+			})
+			result := runSummaryFold(context.Background(), f)
+			if !result.Accepted || result.Pass != tc.passes || calls != tc.passes+1 ||
+				result.Attempts != calls || accepted.String() != full {
+				t.Fatalf("result=%+v calls=%d accepted=%d want %d bytes in %d windows", result, calls, accepted.Len(), len(full), tc.passes)
+			}
+		})
+	}
+}
+
 func TestSummaryFoldDriverExactPreviewBudget(t *testing.T) {
 	t.Parallel()
 	const tokens = 25_000
@@ -338,6 +466,48 @@ func checkFoldDriverFallback(t *testing.T, r summaryFoldResult, class string, ca
 	t.Helper()
 	if r.Class != class || r.Attempts != calls || r.Pass != 0 || r.Accepted || r.Summary != nil || r.Outcome != "mechanical" {
 		t.Fatalf("expected %s after %d calls with no published progress, got %+v", class, calls, r)
+	}
+}
+
+func TestSummaryFoldDriverFixedOverflow(t *testing.T) {
+	for _, name := range []string{"raw", "escaped"} {
+		t.Run(name, func(t *testing.T) {
+			req := foldDriverRequest(BackendAgy)
+			var input summaryFoldInput
+			if name == "raw" {
+				req.Acquire.SystemPrompt += strings.Repeat("s", foldDriverRoom(req, input)+1)
+			} else {
+				// Raw text fits easily. JSON would expand each byte to six.
+				input.Snapshot.State = strings.Repeat("\x00", wscompact.MaxFoldInputBytes/6+1)
+				if _, n := input.fixedBytes(0); n != wscompact.MaxFoldInputBytes+1 {
+					t.Fatalf("escaped snapshot size did not saturate: %d", n)
+				}
+			}
+			calls := 0
+			f := newFoldDriver(req, input, 0, func(context.Context, EphemeralRequest) (string, error) {
+				calls++
+				return "", nil
+			})
+			checkFoldDriverFallback(t, runSummaryFold(context.Background(), f), "insufficient_budget", 0)
+			if probes := f.Pool.(*foldDriverPool).probes.Load(); probes != 0 || calls != 0 {
+				t.Fatalf("oversized fixed input triggered %d probes and %d calls", probes, calls)
+			}
+		})
+	}
+}
+
+func TestSummaryFoldDriverAttemptLimit(t *testing.T) {
+	req := foldDriverRequest(BackendAgy)
+	room := wscompact.MaxFoldInputBytes - len(req.Acquire.SystemPrompt) - len(req.ResponseSchema) - len(summaryRepairSuffix)
+	prompt := strings.Repeat("x", room+1)
+	f := newFoldDriver(req, summaryFoldInput{}, math.MaxInt32, func(context.Context, EphemeralRequest) (string, error) {
+		t.Fatal("dispatched oversized prompt")
+		return "", nil
+	})
+	for _, suffix := range []string{"", summaryRepairSuffix} {
+		if _, err := f.attempt(context.Background(), prompt+suffix); err != errSummaryFoldBudget {
+			t.Fatalf("repair=%t: got %v, want budget error", suffix != "", err)
+		}
 	}
 }
 

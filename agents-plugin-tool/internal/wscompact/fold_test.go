@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -21,8 +22,15 @@ func TestFoldBudget(t *testing.T) {
 			t.Errorf("%d UTF-8 bytes cost %d tokens, want %d", len(text), got, want)
 		}
 	}
+	if math.MaxInt > math.MaxInt32 && FoldBudget(math.MaxInt, 0) != 0 {
+		t.Error("accepted a window too large for checked token arithmetic")
+	}
 	for _, tc := range []struct{ window, fixed, want int }{
-		{1_000_000, 0, 320_000}, {200_000, 0, 320_000},
+		{1_000_000, 0, 1_720_000}, {1_048_576, 0, 1_805_007},
+		{math.MaxInt32, 0, 2 << 20}, {math.MaxInt32, 123, (2 << 20) - 123},
+		{math.MaxInt32, MaxFoldInputBytes - 1, 1}, {math.MaxInt32, MaxFoldInputBytes, 0},
+		{math.MaxInt32, math.MaxInt, 0}, {math.MaxInt32, -1, 0},
+		{-1, 0, 0}, {0, 0, 0}, {200_000, 0, 320_000},
 		{128_000, 0, 194_000}, {128_001, 1, 193_997},
 		{128_000, len("한국어"), 193_990},
 		{200_000, 319_997, 2}, {200_000, 319_998, 0},
