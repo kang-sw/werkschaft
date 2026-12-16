@@ -150,6 +150,18 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref }}
 
+      - name: Confirm the checkout is the release tag commit
+        if: inputs.tag_sha != ''
+        shell: bash
+        env:
+          TAG_SHA: ${{ inputs.tag_sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [[ "$head" != "$TAG_SHA" ]]; then
+            echo "::error::Checked out $head, but the release tag resolved to $TAG_SHA; the tag moved during this run."
+            exit 1
+          fi
+
       - name: Check out current workflow retry helper
         uses: actions/checkout@v5
         with:
@@ -171,18 +183,6 @@ jobs:
           WS_RUN_STARTED_AT: ${{ needs.retry-budget.outputs.run_started_at }}
           WS_RETRY_INPUT: ${{ needs.retry-budget.outputs.retry_deadline }}
         run: python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 50
-
-      - name: Confirm the checkout is the release tag commit
-        if: inputs.tag_sha != ''
-        shell: bash
-        env:
-          TAG_SHA: ${{ inputs.tag_sha }}
-        run: |
-          head=$(git rev-parse HEAD)
-          if [[ "$head" != "$TAG_SHA" ]]; then
-            echo "::error::Checked out $head, but the release tag resolved to $TAG_SHA; the tag moved during this run."
-            exit 1
-          fi
 
       - uses: actions/setup-node@v6
         with:
