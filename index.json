@@ -495,17 +495,7 @@
       "registered_at": "2026-12-16T00:40:08Z"
     },
     "261216-bug-sqlite-startup-deadline-driver-shielding": {
-      "registered_at": "2026-12-16T02:22:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T03:01:55Z",
-        "impl": {
-          "branch": "impl/develop/briar-zips-swirl"
-        }
-      }
+      "registered_at": "2026-12-16T02:22:45Z"
     },
     "261216-bug-sweep27-ticketmap-camera-and-cold-keychain-owner": {
       "registered_at": "2026-12-16T02:40:37Z",
