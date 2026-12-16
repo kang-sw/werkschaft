@@ -376,6 +376,47 @@ test("picker and rapid opens coalesce by kind and target, including a reloaded d
   assert.equal(reload.api.writes.length, 0);
 });
 
+for (const scenario of ["disabled blur", "replacement focus", "different button"] as const) {
+  test("picker add during " + scenario, async t => {
+    const { doc, entries, register, api, state, ui } = fixture(t);
+    register(tracker("Field"));
+    const entry = [...entries.values()][0]!;
+    const button = new TestElement("button", doc, {
+      "data-launch": scenario === "different button" ? "other" : entry.id,
+      "data-busy": "", disabled: "",
+    });
+    doc.body.appendChild(button);
+    doc.activeElement = button;
+    const results: boolean[] = [];
+    const hold = api.hold();
+    const launch = entry.launch({ done(err, ok) { assert.equal(err, null); results.push(ok); } });
+    const reply = api.commit(await hold.entered);
+    const id = reply.panel!.id;
+    // Disabling the focused launcher can leave focus on body after the POST starts.
+    doc.activeElement = doc.body;
+    if (scenario === "replacement focus") doc.activeElement = doc.body.appendChild(doc.createElement("input"));
+    const focus = doc.activeElement;
+    hold.resolve(reply);
+    await launch;
+
+    if (scenario === "disabled blur") {
+      assert.deepEqual(results, [true]);
+      assert.deepEqual(api.writes.map(w => w.action), ["add"]);
+      assert.deepEqual(api.persisted(), [reply.panel]);
+      assert.deepEqual(state.reveals, [id]);
+      assert.equal(ui.mounts.length, 1);
+      assert.equal(doc.activeElement, ui.mounts[0]!.input);
+    } else {
+      assert.deepEqual(results, [false]);
+      assert.deepEqual(api.writes.map(w => [w.action, w.id]), [["add", id], ["remove", id]]);
+      assert.deepEqual(api.persisted(), []);
+      assert.deepEqual(state.reveals, []);
+      assert.equal(ui.mounts.length, 0);
+      assert.equal(doc.activeElement, focus);
+    }
+  });
+}
+
 test("unavailable and malformed targets retain placeholders and data through picker removal and recovery", async t => {
   const panel = { ...mail, id: "saved", data: { ...mail.data, ...extra } };
   const invalid = { ...mail, id: "invalid", data: { drawer_id: " " } };

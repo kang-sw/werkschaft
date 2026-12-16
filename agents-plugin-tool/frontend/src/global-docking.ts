@@ -276,7 +276,8 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   const queueLimit = 32;
   let tail = Promise.resolve(false), queued = 0;
   let last: { key: string; target?: Target; request: Request } | undefined;
-  function enqueue(key: string, target: Target | undefined, run: (request: Request) => Promise<boolean>): Promise<boolean> {
+  function enqueue(key: string, target: Target | undefined, run: (request: Request) => Promise<boolean>,
+    pickerButton?: Element): Promise<boolean> {
     if (!allowed()) return Promise.resolve(false);
     if (last?.key === key && last.target === target && last.request.current()) return tail;
     if (queued >= queueLimit) return Promise.resolve(false);
@@ -285,14 +286,17 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     const request = {
       current: () => stamp === generation && epoch === bridge.epoch() && allowed()
         && (!target || targets.get(pair(target.spec)) === target),
-      canFocus: () => request.current() && bridge.active() === active && win.document.activeElement === focus,
+      // The launcher disables its button before dispatch. The browser can blur
+      // it to body during the write, but focus on another control takes priority.
+      canFocus: () => request.current() && bridge.active() === active && (win.document.activeElement === focus
+        || (win.document.activeElement === win.document.body && !!pickerButton?.matches("button[disabled][data-busy]"))),
     };
     last = { key, target, request };
     queued++;
     tail = tail.then(async () => {
       if (!request.current()) return false;
       active = bridge.active();
-      focus = win.document.activeElement;
+      focus = pickerButton ?? win.document.activeElement;
       if (!await bridge.ready() || !request.current()) return false;
       reconcile();
       return request.canFocus() && run(request);
@@ -545,7 +549,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     return request.current() && reveal(view);
   }
 
-  function open(spec: DockSpec, mode: Mode, explicit: boolean): Promise<boolean> {
+  function open(spec: DockSpec, mode: Mode, explicit: boolean, pickerButton?: Element): Promise<boolean> {
     const target = valid(spec) && targets.get(pair(spec));
     if (!target || (mode !== "drawer" && mode !== "global")) return Promise.resolve(false);
     const copy = { ...spec, title: spec.title ?? target.spec.title, data: { ...target.spec.data, ...spec.data } } as DockSpec;
@@ -553,7 +557,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     if (!explicit && last?.target === target && !last.key.startsWith("remove") && last.request.current()) return tail;
     const moving = explicit && (mode === "drawer" || owners.has(slot(spec)));
     return enqueue((moving ? "move:" : "open:") + mode + ":" + key, target,
-      request => launch(copy, mode, explicit, request));
+      request => launch(copy, mode, explicit, request), pickerButton);
   }
 
   function removeGlobalPanel(value: DockSpec | string): Promise<boolean> {
@@ -604,7 +608,9 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
         id, kind: spec.kind, label: spec.title || identity(spec), icon: adapter.icon,
         global: true, globalOnly: true, ready,
         async launch(ctx) {
-          const ok = ready() && await open(target.spec, "global", false);
+          const focus = win.document.activeElement;
+          const button = focus?.getAttribute("data-launch") === id ? focus : undefined;
+          const ok = ready() && await open(target.spec, "global", false, button);
           ctx.done(null, ok);
         },
       });
