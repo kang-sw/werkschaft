@@ -121,7 +121,8 @@ func TestPackagedTierGroupOverridesStayInTheirGroup(t *testing.T) {
 
 // The discovery catalog must expose the packaged integration role's routing.
 func TestPackagedIntegrationConfigListReviewRouting(t *testing.T) {
-	f := roleRenderFixture(t)
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", "") // Exercise the embedded package, not the single-role test tree.
+	f := daemonRenderFixture(t)
 	resp := callRaw(t, f, 1, "config.list", map[string]any{"format": "json"})
 	if toolIsError(t, resp) {
 		t.Fatal(toolText(t, resp))
