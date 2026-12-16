@@ -258,6 +258,11 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			t.Fatal("tier filtering", got)
 		}
 		detail, _ = ToolCatalogDetailForTool(agentWorkerTool(generatedToolDefsByNames("agent.spawn")[0]), BriefCatalogOptions{})
+		if !slices.ContainsFunc(detail.Parameters, func(p ToolCatalogParameterDetail) bool {
+			return p.Name == "authority" && strings.Contains(p.Description, "Lead or forwarding worker")
+		}) {
+			t.Fatal("worker adaptation hid the agent.spawn access requirement")
+		}
 		for _, param := range detail.Parameters {
 			if param.Name == "cwd" && !strings.Contains(param.Description, "your own working directory") {
 				t.Fatal("static wording leaked", param)
@@ -871,5 +876,32 @@ func TestTicketReviewAgentSchemaParity(t *testing.T) {
 				t.Fatalf("grant: %s", grant)
 			}
 		})
+	}
+}
+
+// ws/doc overview searches tool prose, not parameter names or descriptions.
+func TestTicketReviewPathDocSearch(t *testing.T) {
+	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+	for _, tc := range []struct{ namespace, query, tools string }{
+		{"tickets", "ownership index", "close move acquire release index_init"},
+		{"tickets", "dangerously_override_lease_status", "close move acquire"},
+		{"tickets", "set_assignee", "create_empty"},
+		{"tickets", "guardrails", "verify"},
+		{"tickets", "sage-review", "create_empty move sage_gate sage_stamp verify"},
+		{"review", "review-watermark", "marker stamp"},
+		{"review", "debt-reset", "stamp"},
+		{"path", "review", "generate"},
+		{"path", "report", "generate"},
+		{"path", "prompt", "generate"},
+		{"path", "ai-docs/.plans/", "generate"},
+		{"path", "SharedDir/docs", "generate"},
+	} {
+		list := docList(t, f.server, f.key, map[string]any{"namespace": tc.namespace, "query": tc.query})
+		for _, tool := range strings.Fields(tc.tools) {
+			name := tc.namespace + "." + tool
+			if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == name }) {
+				t.Errorf("doc query %q no longer finds %s", tc.query, name)
+			}
+		}
 	}
 }

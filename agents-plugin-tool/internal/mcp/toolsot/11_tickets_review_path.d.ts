@@ -2,8 +2,8 @@
 declare namespace ws {
   namespace tickets {
     /**
-     * Discovery is paginated by offset and limit. A lone ticket_stem resolves any status or errors. The return shape shows unfiltered rows. With fields, even required keys can be omitted. Allowed keys are stem, path, status, title, parent, related, plans, skeletons, completed, dropped, result_present, unresolved_phases, phases, matching_snippets, mentions_ticket_stem, route_facts_present, route_facts, hidden, blocked_by, dispatch_blocked, blocked_headings, assignee, assignee_gate, ownership.
-     * @wireDesc Discovery is paginated by offset and limit. A lone ticket_stem resolves any status or errors.
+     * Discovery is paginated by offset and limit. A lone ticket_stem resolves open or archived tickets except wip, or errors. The return shape shows unfiltered rows. With fields, even required keys can be omitted. Allowed keys are stem, path, status, title, parent, related, plans, skeletons, completed, dropped, result_present, unresolved_phases, phases, matching_snippets, mentions_ticket_stem, route_facts_present, route_facts, hidden, blocked_by, dispatch_blocked, blocked_headings, assignee, assignee_gate, ownership.
+     * @wireDesc Discovery is paginated by offset and limit. A lone ticket_stem resolves open or archived tickets except wip, or errors.
      * @returnShape TicketSummary[] | TicketSummary;
      *
      * type TicketSummary = {
@@ -48,7 +48,7 @@ declare namespace ws {
      * };
      * @catalogReturn { stem?: string; path?: string; status?: string; title?: string }[] | { stem?: string; path?: string; status?: string; title?: string }
      * @tier 1
-     * @brief Find tickets. A lone ticket_stem resolves any status.
+     * @brief Find tickets. A lone ticket_stem resolves one ticket except legacy wip.
      */
     function query(args: {
       /**
@@ -66,11 +66,11 @@ declare namespace ws {
       /** Keys to keep. Requires JSON if nonempty. Unknown keys error. Empty keeps all. */
       fields?: Array<string>;
       /**
-       * Discovery also scans .done/.
+       * Include .done/.
        */
       include_done?: boolean;
       /**
-       * Discovery also scans .dropped/.
+       * Include .dropped/.
        */
       include_dropped?: boolean;
       /**
@@ -95,7 +95,7 @@ declare namespace ws {
        */
       query?: string;
       /**
-       * Scan ready, todo, idea, wip, done (.done), dropped (.dropped).
+       * Scan ready, todo, idea or explicit wip. done/.done and dropped/.dropped need their include flags.
        */
       statuses?: Array<string>;
       /**
@@ -113,7 +113,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Stamp the close date in frontmatter and stage the write, git add and move to .done/ or .dropped/ atomically without committing. A lease on another track of this clone only warns. The lease stays with its holder.
+     * Stamp the close date and optional ## Resolution on the ticket. Stage the frontmatter write, git add and git mv to .done/ or .dropped/ atomically without committing. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.
      * @tier 1
      * @brief Stage done or dropped with date and optional resolution. No commit.
      */
@@ -149,7 +149,7 @@ declare namespace ws {
 declare namespace ws {
   namespace review {
     /**
-     * Read the effective review watermark at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:<sha> counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and cannot ship alone. Direct MCP defaults to compact text.
+     * Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:<sha> counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. Direct MCP defaults to compact text.
      * @returnsGo mcp.reviewMarkerJSON
      * @catalogReturn auto
      * @tier 1
@@ -175,7 +175,7 @@ declare namespace ws {
 declare namespace ws {
   namespace review {
     /**
-     * Append a review ledger entry on the configured review track. For immediate sweeps, stamp claimed at the start to advance the sweep cursor only, then record the completed verdict.
+     * Append to the review-watermark ledger on the configured review track. For immediate sweeps, stamp claimed at the start to advance the sweep trigger cursor while leaving the release frontier unchanged. Record the completed verdict with a routed ticket for block or a fix:<40-hex-sha> witness for a repaired pass or concern. A bootstrap with debt-reset requires user approval.
      * @tier 1
      * @brief Record a review claim or verdict over base..head.
      */
@@ -197,7 +197,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Block requires a routed ticket stem. Use fix:<40-hex-sha> for pass/concern repaired by a later commit. Only with user approval, bootstrap with debt-reset accepts unreviewed history even at release. Otherwise optional. Short token only, never a local or cache path.
+       * Required ticket stem for block. Name the later fix commit for a repaired slice. With bootstrap, debt-reset accepts unreviewed history even at release. Otherwise optional. Short token only, never a local or cache path.
        */
       ref?: string;
     }): string;
@@ -207,7 +207,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Stage a status change atomically without committing. Ready rejects epic, research and workset tickets and any ## Open Decision Queue outside fenced code. Ready and epic todo use configured sage review. Actionable todo is ungated. A lease on another track of this clone only warns. The lease stays with its holder.
+     * Stage a ticket status change atomically without committing. Ready rejects epic, research and workset tickets and any ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement use the configured sage-review posture. Actionable todo is ungated. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.
      * @tier 1
      * @brief Atomically stage a move among idea, todo and ready without committing.
      */
@@ -239,7 +239,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Create a dated stub with title and applicable sage-review posture. Returns path and promotion tip. Warns outside sparse checkout where git drops it after commit. Leaves it unstaged and uncommitted.
+     * Create a dated ticket stub with title and applicable sage-review posture. When assignee-aware, set_assignee defaults to the caller's git email. Returns path and promotion tip. Warns outside sparse-checkout scope where git drops it after commit. Leaves it unstaged and uncommitted.
      * @tier 1
      * @brief Create a dated stub with review posture. Fill with tickets.template.
      */
@@ -268,7 +268,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Get the frontmatter and body skeleton at creation time without loading the full ticket conventions.
+     * Get the frontmatter and body skeleton for a ticket type at creation time without loading the full ticket-conventions document.
      * @tier 1
      * @brief Get a fill-in ticket template.
      */
@@ -304,7 +304,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Resolve sage review without spawning reviewers. Research and legacy worksets skip. Actionable todo fails. Ready needs ## Route Facts. Ready and epic todo refuse an existing ## Open Decision Queue before writes. Returns skip, stop_blocked, stop_missing_route_facts, stop_open_decision_queue, ask or run (reviewers and mode).
+     * Resolve the sage-review gate for a ticket landing without spawning reviewers. Epic todo supports design-only review on lead judgment of cross-child drift. Ready runs actionable design and completeness. Research and legacy worksets skip. Actionable todo fails. Ready needs ## Route Facts. Ready and epic todo refuse an existing ## Open Decision Queue before writes. Returns skip, stop_blocked, stop_missing_route_facts, stop_open_decision_queue, ask or run (reviewers and mode).
      * @tier 1
      * @brief Check the review gate without spawning reviewers.
      */
@@ -314,7 +314,7 @@ declare namespace ws {
        */
       stem: string;
       /**
-       * Idea skips. Epic todo runs design only when the lead judges cross-child design has drifted. Ready runs actionable design and completeness.
+       * Idea skips. Epic todo review is discretionary, independent of status changes.
        */
       landing: "idea" | "todo" | "ready";
       /**
@@ -332,7 +332,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Leads only, after review. Replaces tickets.sage_record. Reviewers never call this tool. Aggregate design and completeness verdicts, escalate issues marked resolution: missing, stamp the current content and frontmatter, render any Blocked section from the built-in template and return the posture. Leaves changes unstaged. Commit them and any other edits with ws/git.commit.
+     * Lead-only. Record ticket sage-review verdicts after review. Replaces tickets.sage_record. Reviewers never call this tool. Aggregate design and completeness verdicts, escalate issues marked resolution: missing, stamp the current content and frontmatter, render any Blocked section from the built-in template and return the posture. Leaves changes unstaged. Commit them and any other edits with ws/git.commit.
      * @tier 1
      * @brief Lead only. Stamp review verdicts to detect later edits.
      */
@@ -360,7 +360,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Lease to the branch merge root. Detached HEAD fails. Supply track for rootless impl branches. Refuses tickets already done or dropped on the origin review track. Pull first. Leases held by other emails, clones or tracks require override. Offline, the cached index decides and success is pending. Without the index returns ok. Direct MCP defaults to compact text.
+     * Lease a ticket in the origin ownership index to the current branch's merge root. Detached HEAD fails. Supply track for rootless impl branches. Refuses tickets already in .done/ or .dropped/ on the origin review track. Pull first. Leases held by another email, clone or track require dangerously_override_lease_status. Offline, the cached index decides and success is pending. Without the index returns ok. Direct MCP defaults to compact text.
      * @returnShape { status: "ok"; reports?: string[] } | { status: "acquired" | "takeover" | "refreshed" | "impl_recorded" | "no_change" | "pending"; ticket_stem?: string; owner?: unknown; impl_branch?: string; warnings?: string[]; reports?: string[] }
      * @tier 2
      * @brief Lease on the current track in the origin index. Detached HEAD fails.
@@ -397,7 +397,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Release only your git email and clone's lease on the selected track. Use acquire for takeover. Offline after prior index use, release stays pending. Without the origin index returns ok without validation. Direct MCP defaults to compact text.
+     * Release only your own lease in the origin ticket ownership index. Ownership matches git user.email, clone and track. The current branch's merge root is the default track. Use acquire for takeover. Offline after prior index use, release stays pending. Without the origin index returns ok without validation. Direct MCP defaults to compact text.
      * @returnShape { status: "ok"; reports?: string[] } | { status: "released" | "not_leased" | "no_change" | "pending"; ticket_stem?: string; owner?: unknown; impl_branch?: string; warnings?: string[]; reports?: string[] }
      * @tier 2
      * @brief Release your own ticket lease in the origin index.
@@ -416,7 +416,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Defaults to the branch merge root. Specify another track to release from any checkout.
+       * Specify another track to release from any checkout.
        */
       track?: string;
     }): Record<string, unknown>;
@@ -426,7 +426,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Lead only. Ask the user before initialization. Push one index ref to origin and register every open idea, todo and ready ticket on the origin review track using the user's git credentials. Adopt an existing index if another clone won the race. Check reports initialized, uninitialized (reachable with no index), no-origin or unreachable. Direct MCP defaults to compact text.
+     * Lead-only. Ask the user before initializing the origin ticket ownership index. Push one index ref to origin and register every open idea, todo and ready ticket on the origin review track using the user's git credentials. Adopt an existing index if another clone won the race. Check reports initialized, uninitialized (reachable with no index), no-origin or unreachable. Direct MCP defaults to compact text.
      * @returnShape { state: string; detail?: string; reports?: string[] } | { status: string; registered: number; review_track: string; reports?: string[] }
      * @tier 2
      * @brief Lead only. Check or initialize the shared ticket index.
@@ -451,7 +451,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Run git.commit ticket checks without staging or committing. Checks stem and directory, frontmatter fences, ready review posture, phase and Result headings and close dates. Skips non-ticket paths silently. Warnings never block.
+     * Validate ticket paths using the git.commit ticket-write guardrails without staging or committing. Check stem and status directory, frontmatter fences, ready sage-review posture, phase and Result headings and close dates. Skips non-ticket paths silently. Warnings never block.
      * @returnsGo wsdoc.VerifyResult
      * @catalogReturn auto
      * @tier 1
@@ -477,13 +477,13 @@ declare namespace ws {
 declare namespace ws {
   namespace path {
     /**
-     * Return a bare path or newline-separated paths for multiple stems. Only the generating session can write cache artifacts using its path.write token. Never use fs.write for those artifacts. Each agent generates and returns its own path.
+     * Allocate a review, report or prompt cache artifact, a local plan under ai-docs/.plans/ or a shared clone doc under SharedDir/docs. Return a bare path or newline-separated paths for multiple stems. Only the generating session can write cache artifacts using its path.write token. Never use fs.write for those artifacts. Each agent generates and returns its own path.
      * @tier 2
      * @brief Allocate cache artifacts, local plans or shared clone docs.
      */
     function generate(args: {
       /**
-       * Cache kinds are review, prompt and report. Standalone reports and analyses have their own report directory. Check enum support first on older servers. Use plan for ai-docs/.plans/ and clone for SharedDir/docs/<stem>-<suffix>.md across worktrees, including oversized clone notes from note.write.
+       * Standalone reports and analyses have their own report directory. Check enum support first on older servers. Clone docs use <stem>-<suffix>.md across worktrees, including oversized clone notes from note.write.
        */
       kind: "review" | "report" | "prompt" | "plan" | "clone";
       /**
@@ -501,7 +501,7 @@ declare namespace ws {
 declare namespace ws {
   namespace path {
     /**
-     * Write once under the generating session key. Every attempt consumes the token. Generate a new path to retry. Refuses repository, plan, clone and other sessions' paths.
+     * Write a workflow artifact once under the generating session key. Every attempt consumes the token. Generate a new path to retry. Refuses repository, plan, clone and other sessions' paths.
      * @tier 2
      * @brief Write a cache artifact. Each attempt consumes its path.generate token.
      */

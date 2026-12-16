@@ -3688,7 +3688,7 @@
     "name": "dashboard.inbox_drain"
   },
   {
-    "description": "Discovery is paginated by offset and limit. A lone ticket_stem resolves any status or errors.",
+    "description": "Discovery is paginated by offset and limit. A lone ticket_stem resolves open or archived tickets except wip, or errors.",
     "inputSchema": {
       "properties": {
         "assigned_to_me": {
@@ -3707,11 +3707,11 @@
           "type": "string"
         },
         "include_done": {
-          "description": "Discovery also scans .done/.",
+          "description": "Include .done/.",
           "type": "boolean"
         },
         "include_dropped": {
-          "description": "Discovery also scans .dropped/.",
+          "description": "Include .dropped/.",
           "type": "boolean"
         },
         "limit": {
@@ -3740,7 +3740,7 @@
           "type": "string"
         },
         "statuses": {
-          "description": "Scan ready, todo, idea, wip, done (.done), dropped (.dropped).",
+          "description": "Scan ready, todo, idea or explicit wip. done/.done and dropped/.dropped need their include flags.",
           "items": {
             "type": "string"
           },
@@ -3763,7 +3763,7 @@
     "name": "tickets.query"
   },
   {
-    "description": "Stamp the close date in frontmatter and stage the write, git add and move to .done/ or .dropped/ atomically without committing. A lease on another track of this clone only warns. The lease stays with its holder.",
+    "description": "Stamp the close date and optional ## Resolution on the ticket. Stage the frontmatter write, git add and git mv to .done/ or .dropped/ atomically without committing. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
@@ -3801,7 +3801,7 @@
     "name": "tickets.close"
   },
   {
-    "description": "Read the effective review watermark at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:\u003csha\u003e counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and cannot ship alone. Direct MCP defaults to compact text.",
+    "description": "Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:\u003csha\u003e counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "bootstrap": {
@@ -3825,7 +3825,7 @@
     "name": "review.marker"
   },
   {
-    "description": "Append a review ledger entry on the configured review track. For immediate sweeps, stamp claimed at the start to advance the sweep cursor only, then record the completed verdict.",
+    "description": "Append to the review-watermark ledger on the configured review track. For immediate sweeps, stamp claimed at the start to advance the sweep trigger cursor while leaving the release frontier unchanged. Record the completed verdict with a routed ticket for block or a fix:\u003c40-hex-sha\u003e witness for a repaired pass or concern. A bootstrap with debt-reset requires user approval.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -3837,7 +3837,7 @@
           "type": "string"
         },
         "ref": {
-          "description": "Block requires a routed ticket stem. Use fix:\u003c40-hex-sha\u003e for pass/concern repaired by a later commit. Only with user approval, bootstrap with debt-reset accepts unreviewed history even at release. Otherwise optional. Short token only, never a local or cache path.",
+          "description": "Required ticket stem for block. Name the later fix commit for a repaired slice. With bootstrap, debt-reset accepts unreviewed history even at release. Otherwise optional. Short token only, never a local or cache path.",
           "type": "string"
         },
         "session_key": {
@@ -3868,7 +3868,7 @@
     "name": "review.stamp"
   },
   {
-    "description": "Stage a status change atomically without committing. Ready rejects epic, research and workset tickets and any ## Open Decision Queue outside fenced code. Ready and epic todo use configured sage review. Actionable todo is ungated. A lease on another track of this clone only warns. The lease stays with its holder.",
+    "description": "Stage a ticket status change atomically without committing. Ready rejects epic, research and workset tickets and any ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement use the configured sage-review posture. Actionable todo is ungated. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
@@ -3902,7 +3902,7 @@
     "name": "tickets.move"
   },
   {
-    "description": "Create a dated stub with title and applicable sage-review posture. Returns path and promotion tip. Warns outside sparse checkout where git drops it after commit. Leaves it unstaged and uncommitted.",
+    "description": "Create a dated ticket stub with title and applicable sage-review posture. When assignee-aware, set_assignee defaults to the caller's git email. Returns path and promotion tip. Warns outside sparse-checkout scope where git drops it after commit. Leaves it unstaged and uncommitted.",
     "inputSchema": {
       "properties": {
         "initial_state": {
@@ -3942,7 +3942,7 @@
     "name": "tickets.create_empty"
   },
   {
-    "description": "Get the frontmatter and body skeleton at creation time without loading the full ticket conventions.",
+    "description": "Get the frontmatter and body skeleton for a ticket type at creation time without loading the full ticket-conventions document.",
     "inputSchema": {
       "properties": {
         "type": {
@@ -3999,7 +3999,7 @@
     "name": "tickets.checklist"
   },
   {
-    "description": "Resolve sage review without spawning reviewers. Research and legacy worksets skip. Actionable todo fails. Ready needs ## Route Facts. Ready and epic todo refuse an existing ## Open Decision Queue before writes. Returns skip, stop_blocked, stop_missing_route_facts, stop_open_decision_queue, ask or run (reviewers and mode).",
+    "description": "Resolve the sage-review gate for a ticket landing without spawning reviewers. Epic todo supports design-only review on lead judgment of cross-child drift. Ready runs actionable design and completeness. Research and legacy worksets skip. Actionable todo fails. Ready needs ## Route Facts. Ready and epic todo refuse an existing ## Open Decision Queue before writes. Returns skip, stop_blocked, stop_missing_route_facts, stop_open_decision_queue, ask or run (reviewers and mode).",
     "inputSchema": {
       "properties": {
         "answer": {
@@ -4011,7 +4011,7 @@
           "type": "string"
         },
         "landing": {
-          "description": "Idea skips. Epic todo runs design only when the lead judges cross-child design has drifted. Ready runs actionable design and completeness.",
+          "description": "Idea skips. Epic todo review is discretionary, independent of status changes.",
           "enum": [
             "idea",
             "todo",
@@ -4038,7 +4038,7 @@
     "name": "tickets.sage_gate"
   },
   {
-    "description": "Leads only, after review. Replaces tickets.sage_record. Reviewers never call this tool. Aggregate design and completeness verdicts, escalate issues marked resolution: missing, stamp the current content and frontmatter, render any Blocked section from the built-in template and return the posture. Leaves changes unstaged. Commit them and any other edits with ws/git.commit.",
+    "description": "Lead-only. Record ticket sage-review verdicts after review. Replaces tickets.sage_record. Reviewers never call this tool. Aggregate design and completeness verdicts, escalate issues marked resolution: missing, stamp the current content and frontmatter, render any Blocked section from the built-in template and return the posture. Leaves changes unstaged. Commit them and any other edits with ws/git.commit.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -4077,7 +4077,7 @@
     "name": "tickets.sage_stamp"
   },
   {
-    "description": "Lease to the branch merge root. Detached HEAD fails. Supply track for rootless impl branches. Refuses tickets already done or dropped on the origin review track. Pull first. Leases held by other emails, clones or tracks require override. Offline, the cached index decides and success is pending. Without the index returns ok. Direct MCP defaults to compact text.",
+    "description": "Lease a ticket in the origin ownership index to the current branch's merge root. Detached HEAD fails. Supply track for rootless impl branches. Refuses tickets already in .done/ or .dropped/ on the origin review track. Pull first. Leases held by another email, clone or track require dangerously_override_lease_status. Offline, the cached index decides and success is pending. Without the index returns ok. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
@@ -4114,7 +4114,7 @@
     "name": "tickets.acquire"
   },
   {
-    "description": "Release only your git email and clone's lease on the selected track. Use acquire for takeover. Offline after prior index use, release stays pending. Without the origin index returns ok without validation. Direct MCP defaults to compact text.",
+    "description": "Release only your own lease in the origin ticket ownership index. Ownership matches git user.email, clone and track. The current branch's merge root is the default track. Use acquire for takeover. Offline after prior index use, release stays pending. Without the origin index returns ok without validation. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4130,7 +4130,7 @@
           "type": "string"
         },
         "track": {
-          "description": "Defaults to the branch merge root. Specify another track to release from any checkout.",
+          "description": "Specify another track to release from any checkout.",
           "type": "string"
         }
       },
@@ -4143,7 +4143,7 @@
     "name": "tickets.release"
   },
   {
-    "description": "Lead only. Ask the user before initialization. Push one index ref to origin and register every open idea, todo and ready ticket on the origin review track using the user's git credentials. Adopt an existing index if another clone won the race. Check reports initialized, uninitialized (reachable with no index), no-origin or unreachable. Direct MCP defaults to compact text.",
+    "description": "Lead-only. Ask the user before initializing the origin ticket ownership index. Push one index ref to origin and register every open idea, todo and ready ticket on the origin review track using the user's git credentials. Adopt an existing index if another clone won the race. Check reports initialized, uninitialized (reachable with no index), no-origin or unreachable. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "check": {
@@ -4167,7 +4167,7 @@
     "name": "tickets.index_init"
   },
   {
-    "description": "Run git.commit ticket checks without staging or committing. Checks stem and directory, frontmatter fences, ready review posture, phase and Result headings and close dates. Skips non-ticket paths silently. Warnings never block.",
+    "description": "Validate ticket paths using the git.commit ticket-write guardrails without staging or committing. Check stem and status directory, frontmatter fences, ready sage-review posture, phase and Result headings and close dates. Skips non-ticket paths silently. Warnings never block.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4195,11 +4195,11 @@
     "name": "tickets.verify"
   },
   {
-    "description": "Return a bare path or newline-separated paths for multiple stems. Only the generating session can write cache artifacts using its path.write token. Never use fs.write for those artifacts. Each agent generates and returns its own path.",
+    "description": "Allocate a review, report or prompt cache artifact, a local plan under ai-docs/.plans/ or a shared clone doc under SharedDir/docs. Return a bare path or newline-separated paths for multiple stems. Only the generating session can write cache artifacts using its path.write token. Never use fs.write for those artifacts. Each agent generates and returns its own path.",
     "inputSchema": {
       "properties": {
         "kind": {
-          "description": "Cache kinds are review, prompt and report. Standalone reports and analyses have their own report directory. Check enum support first on older servers. Use plan for ai-docs/.plans/ and clone for SharedDir/docs/\u003cstem\u003e-\u003csuffix\u003e.md across worktrees, including oversized clone notes from note.write.",
+          "description": "Standalone reports and analyses have their own report directory. Check enum support first on older servers. Clone docs use \u003cstem\u003e-\u003csuffix\u003e.md across worktrees, including oversized clone notes from note.write.",
           "enum": [
             "review",
             "report",
@@ -4231,7 +4231,7 @@
     "name": "path.generate"
   },
   {
-    "description": "Write once under the generating session key. Every attempt consumes the token. Generate a new path to retry. Refuses repository, plan, clone and other sessions' paths.",
+    "description": "Write a workflow artifact once under the generating session key. Every attempt consumes the token. Generate a new path to retry. Refuses repository, plan, clone and other sessions' paths.",
     "inputSchema": {
       "properties": {
         "content": {
@@ -6156,11 +6156,11 @@
     "name": "ext.chat.propose_reaction"
   },
   {
-    "description": "Spawn as a lead or forwarding worker. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.",
+    "description": "Spawn a child. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.",
     "inputSchema": {
       "properties": {
         "authority": {
-          "description": "At most your level.",
+          "description": "Lead or forwarding worker only. At most your level.",
           "enum": [
             "read-only",
             "workdir-write",
@@ -6169,7 +6169,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Absolute, or relative to the session's root. Default: the session's root. Excludes worktree.",
+          "description": "Absolute or relative to the session's root (default). Excludes worktree.",
           "type": "string"
         },
         "format": {
@@ -6197,7 +6197,7 @@
           "type": "string"
         },
         "tier": {
-          "description": "agent.tiers lists role:size, bundles, \u003charness\u003e.\u003csize\u003e and @lead.\u003csize\u003e. Bare sizes may fail.",
+          "description": "See agent.tiers for role:size, bundles, \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. Bare sizes may fail.",
           "type": "string"
         },
         "worktree": {

@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace agent {
     /**
-     * Spawn as a lead or forwarding worker. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.
+     * Spawn a child. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.
      * @returnsGo wsagent.AgentSpawnResult
      * @catalogReturn auto
      * @tier 1
@@ -18,15 +18,15 @@ declare namespace ws {
        */
       prompt: string;
       /**
-       * agent.tiers lists role:size, bundles, <harness>.<size> and @lead.<size>. Bare sizes may fail.
+       * See agent.tiers for role:size, bundles, <harness>.<size> or @lead.<size>. Bare sizes may fail.
        */
       tier: string;
       /**
-       * At most your level.
+       * Lead or forwarding worker only. At most your level.
        */
       authority: "read-only" | "workdir-write" | "full";
       /**
-       * Absolute, or relative to the session's root. Default: the session's root. Excludes worktree.
+       * Absolute or relative to the session's root (default). Excludes worktree.
        */
       cwd?: string;
       /**
