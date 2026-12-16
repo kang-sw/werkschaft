@@ -126,6 +126,8 @@
                 attachVoice: function (ta, button, cb) {
                   if (!window.WsVoiceInput?.attachField) return null;
                   return window.WsVoiceInput.attachField(ta, {
+                    // Keep voice actions inside the modal and outside the crop gesture surface.
+                    capsuleParent: popup.getElement(),
                     button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
                     onVoiceCommitted: function (text) { cb.onTranscript({ text: text }); }
                   });

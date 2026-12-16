@@ -445,9 +445,46 @@ async function assertReleased(tab, ...ids) {
   assert.equal(await tab.evaluate(() => !!document.querySelector('iframe.sframe.on').wsCameraApply), false);
 }
 
+// Keep the real field, pointer PTT and span controller. Only the speech
+// controller is simulated, so no microphone or transcription service is used.
+function stubCameraVoice() {
+  if (window !== window.top) return;
+  // Other shell fields can initialize the shared controller before review.
+  Object.defineProperty(window, 'WsVoiceInput', {
+    configurable: true,
+    set(api) {
+      Object.defineProperty(window, 'WsVoiceInput', { configurable: true, writable: true, value: api });
+      api.createController = createController;
+    },
+  });
+  window.__takes = [];
+  function createController(opts) {
+    let state = 'idle';
+    const settled = 'settled words';
+    const change = (next, detail) => { state = next; opts.onStateChange(next, detail); };
+    return {
+      refreshCapabilities() {}, isEligible: () => true, getResolvedBackend: () => ({ id: 'stub' }),
+      getState: () => state, canRetry: () => state === 'error', canKeepSettled: () => state === 'error',
+      getSettledText: () => settled,
+      async start() { change('recording'); opts.onPartial(settled); },
+      stop() {
+        change('transcribing');
+        const error = { code: 'upstream_timeout' };
+        change('error', { error });
+        opts.onError(error);
+      },
+      retry() { change('transcribing', { retry: true }); },
+      keepSettled() { change('idle'); opts.onFinal(settled); },
+      cancel({ discardLast }) { __takes.push(discardLast); change('idle'); },
+      destroy() {},
+    };
+  }
+}
+
 const scenarios = {
   async modal(browser) {
     const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true, instant: true });
+    await tab.addInitScript(stubCameraVoice);
     await exposeCameraDraft(tab);
     await tab.goto(base + '/s/livesession');
     const { frame } = await sessionFrame(tab);
@@ -534,32 +571,55 @@ const scenarios = {
     assert(await undo.isEnabled());
     await tab.keyboard.press('Control+z');
     assert(await undo.isDisabled(), 'undo reaches the drawing over settings');
-    await tab.evaluate(() => {
-      window.__takes = [];
-      WsVoiceInput.attachField = (field, opts) => {
-        if (!field.closest('dialog.wcam-layer:modal')) throw new Error('wrong voice field');
-        let state = 'idle';
-        return {
-          isEligible: () => true, getState: () => state,
-          toggle() { opts.onStateChange(state = 'recording'); },
-          cancel({ discardLast }) { __takes.push(discardLast); opts.onStateChange(state = 'idle'); },
-          destroy() { __takes.push('destroy'); },
-        };
-      };
-    });
+    const crop = await selBox(tab);
+    const voiceFields = () => tab.evaluate(() => document.__wsVoiceFieldHub?.fields.length || 0);
+    const initialFields = await voiceFields();
     await tab.keyboard.press('Enter');
-    await note(tab).locator('.bpc-input:focus').waitFor();
+    const popup = note(tab), field = popup.locator('.bpc-input'), mic = popup.locator('.bpc-mic');
+    const capsule = popup.locator('.cvox-cap[data-floating="1"]');
+    const action = name => capsule.locator('[data-voice-action="' + name + '"]');
+    await popup.locator('.bpc-input:focus').waitFor();
     await tab.keyboard.type('modal note');
-    assert.equal(await note(tab).getAttribute('data-no-voice'), '0');
-    await note(tab).locator('.bpc-mic').click();
-    assert.equal(await note(tab).getAttribute('data-voice'), 'recording');
+    assert.equal(await voiceFields(), initialFields + 1);
+    assert.equal(await popup.getAttribute('data-no-voice'), '0');
+    await mic.hover();
+    await tab.mouse.down();
+    assert.equal(await popup.getAttribute('data-voice'), 'recording');
+    assert(await field.isDisabled());
     await tab.keyboard.press('Escape');
+    await tab.mouse.up();
     assert.deepEqual(await tab.evaluate(() => __takes), [true]);
-    assert.equal(await note(tab).getAttribute('data-voice'), 'idle');
-    assert.equal(await note(tab).locator('.bpc-input').inputValue(), 'modal note');
+    assert.equal(await popup.getAttribute('data-voice'), 'idle');
+    assert(await field.isEnabled());
+    assert.equal(await field.inputValue(), 'modal note');
     await shot(tab, 'modal-settings-note');
+
+    // A real pointer release stops PTT. The second chunk fails after the first settled.
+    await mic.click();
+    assert.equal(await popup.getAttribute('data-voice'), 'error');
+    assert.deepEqual(await capsule.locator('button').evaluateAll(bs => bs.map(b => b.dataset.voiceAction)),
+      ['resend', 'keep-settled', 'dismiss']);
+    await action('resend').click();
+    assert.equal(await popup.getAttribute('data-voice'), 'transcribing');
+    await action('cancel').click();
+    assert.equal(await popup.getAttribute('data-voice'), 'idle');
+    await mic.click();
+    await action('dismiss').click();
+    assert.equal(await field.inputValue(), 'modal note');
+    assert.deepEqual(await tab.evaluate(() => __takes), [true, true, true]);
+
+    await mic.click();
+    await action('keep-settled').hover();
+    await tab.mouse.down();
+    assert.equal(await review(tab).getAttribute('data-drag'), null, 'voice actions must not start a crop');
+    await tab.mouse.up();
+    assert.equal(await field.inputValue(), 'modal note settled words');
+    assert(await capsule.isHidden());
+    assert.deepEqual(await selBox(tab), crop);
     await escape(input);
-    assert.deepEqual(await tab.evaluate(() => __takes), [true, 'destroy']);
+    assert.equal(await tab.locator('.cvox-cap[data-floating="1"]').count(), 0);
+    assert.equal(await voiceFields(), initialFields);
+    assert.equal(await tab.evaluate(() => !!document.__wsVoiceFieldHub?.active), false);
     assert(await settings.locator('#desktop-caps').isVisible(), 'Linux captions return to settings');
     assert.equal(await input.inputValue(), '');
     await assertNoCameraWrites(frame, 'shortcut cancellations');
