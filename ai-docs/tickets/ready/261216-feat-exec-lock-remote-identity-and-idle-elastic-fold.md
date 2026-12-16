@@ -1,5 +1,9 @@
 ---
 title: "원격 실행 락 풀 식별 영속화와 유휴 탄력 슬롯 접기"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: d9d43e87e1c1a19c
+sage-review-completeness-reviewed: d9d43e87e1c1a19c
 ---
 
 # Persist verified remote lock-pool identity and fold idle elastic slots
@@ -8,7 +12,7 @@ title: "원격 실행 락 풀 식별 영속화와 유휴 탄력 슬롯 접기"
 
 Multiple configured profiles can address one remote lock pool. Today the dashboard groups them only after receiving verified queue identity during work; daemon restart loses that in-memory evidence. Idle telemetry connections should establish identity without starting a job. Meanwhile idle elastic capacity occupies many empty timeline rows.
 
-This ticket changes display and identity evidence, not admission, routing, capacity allocation, or remote-host configuration. Legacy unused-lane cleanup was completed out-of-band as an operations step and is excluded.
+This ticket changes display and identity evidence, not admission, routing, capacity allocation, or remote-host configuration. Legacy unused-lane cleanup is excluded from this ticket.
 
 ## Decisions
 
@@ -20,11 +24,27 @@ This ticket changes display and identity evidence, not admission, routing, capac
   **Rejected:** (5090)=b, keeping any slot expanded for all seven days of retained history; (5090)=c, using a separate fixed cutoff disconnected from the selected timeline window.
 - **(5091)=a — Owner confirmed:** Persist verified pool identity (`queue_id` plus declared lanes) in a bounded local cache. Invalidate or refresh it immediately on profile removal, rename, endpoint/root reassignment, or a changed verified `queue_id`; ignore and self-heal stale or corrupt entries through live telemetry/job verification. Do not rewrite timestamps periodically during steady state, and never authorize heuristic merges by endpoint or name alone.
   **Rejected:** (5091)=b, fixed-TTL auto-expiry (for example, seven days) that reverts merged pools without a config or identity change; (5091)=c, memory-only state without disk persistence.
-- **Compatibility: T0/T1 additive.** Phase 1 is T0 display-only folding. Phase 2 adds optional telemetry and lock-view JSON fields and a reconstructible identity cache, targeting T0 where additions are ignored and T1 for display-only missing/default evidence. No protocol/minor boundary, mandatory new CLI flag, history deletion, or T3/T4 change is authorized. The directional evidence and required mixed-version fixtures below constrain implementation; re-audit the actual new readers/writers before release.
+- **Compatibility: T0/T1 additive.** Phase 1 is T0 display-only folding. Phase 2 adds optional telemetry, lock-view and, if needed, wake JSON generation fields and a reconstructible identity cache, targeting T0 where additions are ignored and T1 for display-only missing/default evidence. No protocol/minor boundary, mandatory new CLI flag, history deletion, or T3/T4 change is authorized. The directional evidence and required mixed-version fixtures below constrain implementation; re-audit the actual new readers/writers before release.
   **Rejected:** a protocol-version bump, rejecting old remote workers, or claiming recoverable overwrite merely because a cache exists.
+
+- **(5092) — Technical, auto-confirmed from autonomous design review:** Bind cached identity to a fingerprint of identity-relevant profile fields. Compare it at startup and config reload; restart the profile's stream on change and reject stream/job identity evidence captured under an earlier fingerprint. The fingerprint only invalidates evidence and never establishes shared-pool membership. **Rejected:** name-only binding or accepting late evidence after reassignment, because both can merge unrelated pools after an offline or live edit.
+- **(5093) — Announced, auto-confirmed from autonomous design review:** Preserve freshness per alias and label a shared card live only when every grouped alias has been re-verified; otherwise show last verified (cached). This follows (5031)'s ban on calling unverified cached membership live. Host encounter order must not affect freshness.
+- **(5094) — Technical, auto-confirmed from autonomous design review:** A declaration-bearing legacy wake without queue_id clears both in-memory identity and its durable cache entry. Keep the deliberate projector behavior pinned by queue_identity_test.go:44–48 and 72a0692b6b. Legacy telemetry missing both identity and declarations is a no-op. **Rejected:** retaining a restorable durable identity after an explicit in-memory clear, which would resurrect invalidated membership on restart.
+- **(5095) — Technical, auto-confirmed from autonomous design review:** Compare identity/declarations in RAM; hand off only first verification or a real change outside the metrics mutex, and commit cache changes off the telemetry ingest path. Update the old no-projector comments to describe the new boundary. **Rejected:** projector/cache work on every sample under ingest locks, which violates the existing RAM-only hot path and zero-write contract.
+- **(5096) — Technical, auto-confirmed from autonomous design review:** Open the optional cache with startup cancellation shielding: use the shared internal/wssqlite helper if landed, otherwise the existing wsmeta/wsconvidx pattern. Cache-open failure degrades to no cached evidence while the Locks view and live verification remain available. **Rejected:** disabling the view or passing a short cancellable startup context directly into a new SQLite driver connection; neither is needed for reconstructible evidence.
+
+- **(5097) — Technical, auto-confirmed from autonomous design review:** Identity evidence without a captured fingerprint/generation cannot verify or clear identity unless the daemon independently binds the originating job to the current generation. Fence all evidence before applying (5094), while legacy jobs still run and display normally. Any optional generation field added to wake JSON belongs in the directional T0/T1 audit and fixtures. **Rejected:** treating a missing generation as current, which permits old-controller late wakes to bypass invalidation or erase the new endpoint's identity.
+- **(5098) — Technical, auto-confirmed from autonomous design review:** Compare ingest identity against current projector evidence or reset the ingest memo on every clear, config reload and projector replacement. A same-value frame after a clear is first verification again and must restore identity; subsequent identical frames do not write. **Rejected:** deduplicating solely against an independent last-seen ingest sample, which can indefinitely suppress re-verification after a legitimate clear.
 
 ## Constraints
 
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 - Apply `ai-docs/manuals/shipped-surface-boundary.md`, `release-compatibility.md`, `performance.md`, `testing.md`, `dashboard-style.md`, `frontend-authoring.md`, `live-ui-workflow.md`, and `ws-mcp.md` (all under `ai-docs/manuals/`). Repository-local ticket/manual references must not leak into shipped MCP text.
 - Owner (3909)=a: host-neutral execution and fixtures only. Discover configured offload choices using `ws/config.get` key `exec.lock_profiles`; use `ws/exec.locked` for heavy verification and omit `profile` locally when none is configured. Do not mutate any machine-specific remote configuration.
 - Identity cache is small mutable state (performance Type 2, SQLite discipline): bounded active metadata in RAM, reused active store handles, minimum startup metadata only. Persist only verified identity/declaration changes, one changed-state transaction; identical telemetry, heartbeats, refresh requests and periodic timers must cause **zero cache rewrites/commits**. Re-verification freshness must not turn timestamps into periodic writes. No unrelated history hydration or repeated filesystem reads on metrics/render paths. Measure operations per action, startup reads and memory before/after; do not substitute clean-host timings for scanner-heavy baseline evidence.
@@ -59,6 +79,29 @@ References describe this checkout, not future edit locations. Re-find symbols wi
 - Durable precedent: `internal/wslockhistory/store.go:25–28` defines a 10,000-entry/seven-day history bound; lines 84–97 define RAM snapshots/reused SQLite state; 99–134 open schema 1 and reject newer schemas. Lines 171–185 load JSON entries, and 548 uses named-column upsert. This is precedent, not authorization to use history retention for identity or raise schema version.
 - **Cache compatibility/reopen:** no identity cache writer/reader exists on the above current identity path. The new implementation must cite its actual cache writer, restore reader and old-version non-writer before claiming T0/T1. Keep durable job history and protocol readable by the old binary; old binaries must neither require nor destructively rewrite new cache data. Missing/discarded derived cache is rebuilt from live verified telemetry/jobs, never endpoint heuristics. Do not hide a T3 schema refusal behind “additive.” Add directional old/new fixtures and record exact implementation references in Phase 2 Result.
 
+## Prior Decisions
+
+- 261210-feat-exec-locked-adaptive-elastic-pool (2026-12-10, Resolution): "Adaptive elastic pool engine, single-pool MCP lane hiding, remote/dashboard tier+base_capacity projection, and bundled exec-locked-setup doc landed; both phases have Results." — bearing: constrains
+- eff9031889 (2026-12-11, commit): "Use the resolved lane for the lock directory and entire effective configuration so fallback attempts contend in the declared default pool, including elastic settings" — bearing: constrains
+
+- 72a0692b6b (2026-12-12, commit): "clear stale evidence on retarget or legacy declaration wakes" — bearing: constrains; declaration-only wakes must not retain restorable cached identity.
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Both phases name frontend/src/, internal/wsdashboard/, internal/wsi18n/tables/, internal/wslockview/, internal/wslockremote/ and cmd/ws-mcp/ under agents-plugin-tool/. |
+| scope.surface | cross-module | TelemetryFrame crosses remote worker/controller and dashboard boundaries; lockHostView JSON reaches the frontend. |
+| scope.new_public_symbol | yes | Phase 2 adds exported optional identity/declaration fields to TelemetryFrame; exact field names remain implementation work. |
+| scope.new_type_contract | yes | Phase 2 extends telemetry and lock-view JSON and introduces a durable identity-cache record. |
+| scope.test_surface | existing | agents-plugin-tool/frontend/src/lock-pool.test.ts; frontend/src/lock-view-elastic.test.ts; internal/wsdashboard/testdata/locks-helpers.test.cjs; existing telemetry and projector tests. |
+| complexity.reuse_points | confirmed | groupLockView, poolMetric, lkRetiredFoldRow, DeclaredLane and job QueueID evidence exist at the Verified Source Evidence anchors. |
+| complexity.side_effect_risk | high | Phase 2 adds durable writes, startup restore, profile invalidation and concurrent telemetry/job updates. |
+| risk.correctness | high | Stale identities can group unrelated pools; window and multi-slot boundaries can hide execution history. |
+| risk.fit | moderate | Two sequential phases cross classic JS, strict TypeScript, Go projector/store ownership and eleven locales. |
+| risk.test | high | Requires restart, invalidation, corrupt-cache, mixed-version, zero-write, selected-window and interactive disclosure coverage. |
+| risk.security_or_contract | high | Verified identity must never be inferred from endpoint/name; additive remote JSON and cache downgrade behavior require directional fixtures. |
+
 ## Phases
 
 ### Phase 1: Fold idle elastic rows with localized disclosure
@@ -76,6 +119,14 @@ Phase 2 builds on Phase 1's landed Result and disclosure behavior. Phase 1 does 
 Implement settled (5091)=a: add the bounded reconstructible verified-identity/declaration cache and minimum startup restore, persisting `queue_id` and declared lanes. Invalidate or refresh immediately for profile removal, rename, endpoint/root reassignment, or changed verified queue ID; ignore and self-heal stale or corrupt entries through live telemetry/job verification, with no periodic steady-state timestamp rewrites. Feed optional verified identity/declarations through the dedicated telemetry hello/frame path and existing job evidence path into one coherent projector/cache update. An idle connection must verify without a job. At restart, aliases with the same retained verified queue ID share one card immediately and show last-verified/cached evidence; live telemetry/job verification replaces that indicator with live evidence. Localize that indicator in all 11 tables. Keep connection availability distinct from identity freshness and never synthesize verification from endpoint/profile names.
 
 Handle changed identity/declarations and stale/absent legacy fields without leaking old lane metadata or unbounded state. Persist only actual verified identity/declaration changes; repeated identical samples can update in-memory verification state but not rewrite disk. Keep Go concurrency/store ownership and shutdown cleanup explicit. Freeze additive JSON/UI evidence contracts before splitting FE/BE work.
+
+Implement (5092)–(5098) together with the existing invalidation/freshness contract. Persist the identity-relevant configuration fingerprint alongside verified identity/declarations; carry the captured fingerprint or equivalent generation with each telemetry stream and job evidence producer so stale evidence cannot revalidate a reassigned profile. Extend configured-profile reconciliation beyond the name-only loadLockProfiles / SetConfiguredProfiles path and replace name-only ensureRemotesLocked stream reuse on reassignment. Keep the fingerprint solely an invalidation key. Aggregate per-alias freshness conservatively, independent of groupLockView encounter order, and preserve declaration-only wake clearing in both RAM and durable state while absent legacy telemetry fields remain a no-op. Compare samples in RAM and hand off only first verification or actual changes outside the metrics mutex; keep persistence off ingest and update the hot-path comments. Startup cache failure must leave live verification and the Locks view working, using the landed SQLite shielding helper or existing wsmeta/wsconvidx startup pattern.
+
+Fingerprint coverage includes at least host, user, port, remote_root and remote_bin_path. Before updating or clearing identity, require evidence attributable to the current configuration generation, including legacy-controller wakes with no marker; those jobs remain executable and visible but cannot verify or clear identity without independent daemon attribution. Audit any optional wake generation field in both old/new directions. Reset deduplication on identity clears, configuration reload and projector replacement, or compare against current evidence, so an unchanged live sample can re-establish identity after a clear without per-frame writes.
+
+Add an old-controller fixture with missing generation, including a stale declaration-only wake that cannot clear the new endpoint's identity. Test verified stream → valid declaration-only clear → identical next telemetry frame restoring identity with one cache commit → subsequent identical frames causing zero commits.
+
+Verify offline profile edits before restart, live reassignment with an open old stream, late wakes from old jobs, mixed cached/live aliases in both encounter orders, declaration-only wake followed by restart, old telemetry without either field, and cache-open failure. These fixtures supplement the existing restart, invalidation, mixed-version and zero-write checks below.
 
 Under settled (5091)=a, verify restart before any new job, idle-stream verification, same-queue aliases, distinct queues on similar endpoints, first boot without evidence, changed queue ID/declarations, disconnected cached state, corrupt/missing cache, profile removal/rename, endpoint/root reassignment, configured-profile changes and mixed old/new peers in both directions. Prove unchanged frames produce zero cache commits or periodic timestamp rewrites and view/metrics reads perform no cache filesystem I/O; measure the changed-state path and startup metadata volume.
 
