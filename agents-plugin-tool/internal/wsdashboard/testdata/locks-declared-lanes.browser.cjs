@@ -10,7 +10,8 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 const [base, shots, idsRaw] = process.argv.slice(2);
 const ids = JSON.parse(idsRaw || '{}');
-const VP = { width: 1440, height: 900 };
+// Leave enough space between the sticky ruler and inspector for all six rows in captures.
+const VP = { width: 1440, height: shots ? 1320 : 900 };
 
 function shot(target, name) {
   if (!shots) return Promise.resolve();
