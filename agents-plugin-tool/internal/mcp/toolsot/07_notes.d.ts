@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace note {
     /**
-     * Top-level lead only. Written notes persist within their layer until erased. Use agenda.set for session state. Overwrites preserve visibility but reset omitted priority and expose_to_workers. New keys start visible.
+     * Write persistent notes by layer as a top-level lead. Notes remain until erased. Use agenda.set for session state. Overwrites preserve visibility but reset omitted priority and expose_to_workers. New keys start visible.
      * @returnsGo wsnote.Record[]
      * @catalogReturn auto
      * @tier 1
@@ -36,7 +36,7 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Top-level lead only. Erase matching keys in one layer. With format=json, returns trimmed input keys including missing ones.
+     * Erase matching keys in one layer as a top-level lead. With format=json, returns trimmed input keys including missing ones.
      * @tier 2
      * @brief Delete notes by key from one layer.
      */
@@ -61,7 +61,7 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Top-level lead only. Sets visible=false, freeing workflow_manual space for other notes. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
+     * Mute notes by key as a top-level lead. Sets visible=false, freeing workflow_manual space for other notes. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
      * @tier 2
      * @brief Hide notes from the ambient manual while keeping them readable by note.query.
      */
@@ -86,7 +86,7 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Top-level lead only. Sets visible=true for workflow_manual. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
+     * Unmute notes by key as a top-level lead. Sets visible=true for workflow_manual. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
      * @tier 2
      * @brief Restore notes to the ambient workflow manual.
      */
@@ -111,7 +111,7 @@ declare namespace ws {
 declare namespace ws {
   namespace note {
     /**
-     * Searches full notes including muted bodies and worker exposure flags. Sorts by highest priority, newest written_at, then key. Any layer failure fails the query.
+     * Search notes by key glob and written_at range. Includes muted bodies hidden from workflow_manual and each note's expose_to_workers flag. Sorts by highest priority, newest written_at, then key. Any layer failure fails the query.
      * @returnShape ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; })[] | ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; layer?: string; })[]
      * @catalogReturn { key: string; value: string; visible: boolean }[] | { key: string; value: string; visible: boolean; layer?: string }[]
      * @tier 1

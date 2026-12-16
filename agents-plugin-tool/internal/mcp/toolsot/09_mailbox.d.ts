@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace mailbox {
     /**
-     * Nonblocking. Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach local files with <ws:attach path="..." name="..."/>; held transfers return optional transfer_id and transfer_status fields.
+     * Send without blocking to a slug@scope inbox or id:<reply-id> from recv or lookup_peers. Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach local files with <ws:attach path="..." name="..."/>; held transfers return optional transfer_id and transfer_status fields.
      * @returnShape { to: string; sent_at: string; your_reply_id: string; stamp: string; stamp_value: string; redirected_to?: string; transfer_id?: string; transfer_status?: string } | { to: string[]; cc: string[]; bcc: string[]; sent_at: string; your_reply_id: string; delivered: { address: string; role: string; stamp?: string; stamp_value?: string; redirected_to?: string; transfer_id?: string; transfer_status?: string; error?: string }[]; failed: { address: string; role: string; stamp?: string; stamp_value?: string; redirected_to?: string; transfer_id?: string; transfer_status?: string; error?: string }[] }
      * @catalogReturn { to: string; your_reply_id: string; stamp: string; stamp_value: string } | { to: string[]; your_reply_id: string; delivered: unknown[]; failed: unknown[] }
      * @tier 1
@@ -40,7 +40,7 @@ declare namespace ws {
 declare namespace ws {
   namespace mailbox {
     /**
-     * Nonblocking. Drains all unread mail from the reply channel opened by send or self-lookup and any WS_MAILBOX or WS_MAILBOX_AUTO inbox you currently own. Reply via mailbox.send to the sender slug when reachable or the supplied id:<reply-id>. If one queue fails, mail from the other can still be returned. Empty JSON is [].
+     * Drain all unread mail without blocking. Includes the reply channel opened by send or self-lookup and any WS_MAILBOX or WS_MAILBOX_AUTO inbox you currently own. Reply via mailbox.send to the sender slug when reachable or the supplied id:<reply-id>. If one queue fails, mail from the other can still be returned. Empty JSON is [].
      * @returnsGo wsmailbox.Envelope[]
      * @catalogReturn auto
      * @tier 1
@@ -62,7 +62,7 @@ declare namespace ws {
 declare namespace ws {
   namespace mailbox {
     /**
-     * Self is the active WS_MAILBOX identity or your reply ID (opens the channel). Lists up to 20 named peers by last_seen. Mail queues for offline names until they return. Offline auto-names are omitted and simultaneous conflicts flagged. Up to 20 recent correspondents by last_exchange survive compaction.
+     * List registered peers, correspondents and self. Self is the active WS_MAILBOX identity or your reply ID (opens the channel). Lists up to 20 named peers by last_seen. Mail queues for offline names until they return. Offline auto-names are omitted and simultaneous conflicts flagged. Up to 20 recent correspondents by last_exchange survive compaction.
      * @returnShape { self: { address?: string; auto?: boolean; conflict?: boolean; reply_id?: string }; peers: { address: string; harness?: string; cwd?: string; started_at?: string; last_seen: string; conflict?: boolean }[] | null; correspondents: { relation?: string; address: string; last_exchange: string; harness?: string; cwd?: string }[]; remote_mesh?: { address: string; host_label: string; session_label: string; }[] }
      * @tier 2
      * @brief Find scoped inboxes, cross-scope correspondents and your own address.
@@ -84,7 +84,7 @@ declare namespace ws {
 declare namespace ws {
   namespace mailbox {
     /**
-     * Read-only. Leads see listed root sessions across workspace worktrees. Status is running, idle or stopped. Children see their parent and direct siblings. Excludes self, closed, hidden and unlisted peers. Child rows distinguish parent from sibling. Use mailbox.send with the id:<reply-id> destination.
+     * Find dashboard mailbox destinations without opening a reply channel (read-only). Leads see listed root sessions across workspace worktrees. Status is running, idle or stopped. Children see their parent and direct siblings. Excludes self, closed, hidden and unlisted peers. Child rows distinguish parent from sibling. Use mailbox.send with the id:<reply-id> destination.
      * @returnsGo wsdashboard.SessionPeer[]
      * @tier 2
      * @brief Find dashboard mailbox destinations without opening a reply channel.
@@ -105,7 +105,7 @@ declare namespace ws {
 declare namespace ws {
   namespace mailbox {
     /**
-     * Read-only for this session key. Keeps up to 100 sent and received messages, newest first. Titles use the first sender line truncated at 120 characters.
+     * Browse this session's mailbox history without consuming messages. Filter by counterparty, direction or date. Keeps up to 100 sent and received messages in memory, newest first. Titles use the first sender line truncated at 120 characters.
      * @returnsGo mcp.mailboxHistoryOut[]
      * @catalogReturn auto
      * @tier 1
@@ -151,7 +151,7 @@ declare namespace ws {
 declare namespace ws {
   namespace mailbox {
     /**
-     * Read-only. Retrieves the verbatim body and metadata from this session's history.
+     * Read a verbatim message and metadata from this session's in-memory history without consuming it.
      * @returnsGo mcp.mailboxReadOut
      * @catalogReturn auto
      * @tier 1
@@ -177,7 +177,7 @@ declare namespace ws {
 declare namespace ws {
   namespace mailbox {
     /**
-     * Read-only for the sender and recipients. Shows To and CC with labels when known. Groups expire and are lost on daemon restart. Unknown, expired or foreign IDs all yield "group not found or no longer kept".
+     * List the public audience of group mail as its sender or a recipient. Shows To and CC with labels when known. Groups expire and are lost on daemon restart. Unknown, expired or foreign IDs all yield "group not found or no longer kept".
      * @returnShape { id: string; sender: { address: string; label?: string }; sent_at: string; to: { address: string; label?: string }[]; cc: { address: string; label?: string }[] }
      * @catalogReturn { id: string; sender: Record<string, unknown>; sent_at: string; to: unknown[]; cc: unknown[] }
      * @tier 1

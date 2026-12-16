@@ -24,7 +24,7 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only. Without a range, shows unstaged changes and lists untracked paths. Large direct replies may truncate. In ws/do, narrow paths or range if over budget.
+     * Inspect a read-only Git diff with mode=full for patch content. Without a range, shows unstaged changes and lists untracked paths. Large direct replies may truncate. In ws/do, narrow paths or range if over budget.
      * @returnsGo wsgit.DiffResult
      * @catalogReturn auto
      * @tier 1
@@ -40,7 +40,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Defaults to stat. Use full for patches.
+       * Defaults to stat.
        */
       mode?: "full" | "stat" | "name_only";
       /**
@@ -96,7 +96,7 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only. Lists ## Follow-ups without matching ## Resolves in the same commit walk, as of its end.
+     * List unresolved commit follow-ups as of the range end (read-only). Includes ## Follow-ups without matching ## Resolves in the same walk.
      * @returnsGo wsrationale.FollowupResult
      * @catalogReturn auto
      * @tier 1
@@ -215,7 +215,7 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only. Returns the Git merge-base hash.
+     * Read the Git merge-base hash for two revisions.
      * @returnsGo wsgit.MergeBaseResult
      * @catalogReturn auto
      * @tier 1
@@ -245,7 +245,7 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only. Plan serial merges and independent conflict repairs from local branch snapshots.
+     * Preview serial merges and independent conflict repairs from local branch snapshots without changing branches. Use json for full paths and snapshot OIDs.
      * @returnsGo mcp.mergePlanResult
      * @catalogReturn auto
      * @tier 1
@@ -269,7 +269,7 @@ declare namespace ws {
        */
       check_overlaps?: boolean;
       /**
-       * Use json for full paths and snapshot OIDs. Code Mode fills blank or omitted format with json.
+       * Code Mode fills blank or omitted format with json.
        * @default "text"
        */
       format?: "text" | "json";
@@ -284,8 +284,8 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Lead only. Requires a clean index. Check for policy_blocked or conflict even without a tool error. Unstaged and untracked changes can follow you to the target. A conflict leaves the merge in progress on target and retains the source. Landing stays on target and attempts to delete impl/* or goal/* sources. Clear review debt with a stamp or an approved watermark_override.
-     * @wireDesc Lead only. Clean index. Check outcome. Conflicts stay on target. Tries to delete merged impl/* and goal/* sources. Stamp review debt or use watermark_override. Default --no-ff. Check linear_docs support for non-release docs.
+     * Merge as lead only with a clean index. Check for policy_blocked or conflict even without a tool error. Unstaged and untracked changes can follow you to the target. A conflict leaves the merge in progress on target and retains the source. Landing stays on target and attempts to delete impl/* or goal/* sources. Clear review debt with a stamp or an approved watermark_override.
+     * @wireDesc Merge as lead with a clean index, leaving conflicts on target. Check outcome. Tries to delete merged impl/* and goal/* sources. Stamp review debt or use watermark_override. Default --no-ff. Check linear_docs support for non-release docs.
      * @returnsGo mcp.implMergeResult
      * @catalogReturn auto
      * @tier 1
@@ -370,12 +370,12 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * No leaf or read-only callers. Stage only explicit paths. Unrelated staged changes can block the commit.
+     * Commit explicit paths. Leaf and read-only callers cannot commit. Ticket moves can include both paths. Verified incoming merge changes may join the commit. Unrelated staging blocks it.
      * @wireDesc Commit listed paths. No leaf or read-only callers.
      * @returnsGo wsgit.CommitResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Commit only listed paths with AI Context on the expected branch.
+     * @brief Commit explicit paths with AI Context on the expected branch.
      */
     function commit(args: {
       /**
@@ -440,7 +440,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead or agent with write access, never a leaf. Use instead of raw git worktree add, then release. Reuses an idle match or creates a checkout, resets it and runs hooks. Hook failure quarantines it. Refuses profiles that hide the tracked ticket board. The bound key is for the caller. agent.spawn mints its own child key. Skipped candidates are bounded and user Git locks preserved. Ask the user before acting on stale nudges with worktree.remove.
+     * Lease a pooled checkout instead of raw git worktree add, then release it. Requires a lead or agent with write access, never a leaf. Profiles include full and housekeeping (ai-docs only). Reuses an idle match or creates a checkout, resets it and runs hooks. Hook failure quarantines it. Refuses profiles that hide the tracked ticket board. The bound key is for the caller. agent.spawn mints its own child key. Check up to 32 skipped_candidates for occupants or active_jobs. User Git locks are preserved. Ask the user before acting on stale nudges with worktree.remove.
      * @returnsGo mcp.worktreeAcquireResult
      * @catalogReturn auto
      * @tier 1
@@ -452,7 +452,7 @@ declare namespace ws {
        */
       base: string;
       /**
-       * Match a profile from config.list, e.g. full, housekeeping (ai-docs only) or a custom worktree.profile.NAME.
+       * Pass the profile name, e.g. build for worktree.profile.build in config.list.
        */
       profile: string;
       /**
@@ -474,7 +474,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead or agent with write access, never a leaf. Supply path or key. For a lease, use the worker, acquirer or an ancestor of the acquirer. A root lead may also name the lease key. Owned idle children may close automatically. Running exec jobs block even forced release. Failed pre_release hooks keep the lease. If the profile is missing, nothing is preserved. Otherwise reset --hard and clean -ffdx discard uncommitted and unpreserved ignored files. Detaches HEAD, records preserved size and ends the lease. Checkout and key remain. Prior agents cannot launch, wake or resume there.
+     * Return a checkout by path or key, discarding unpreserved changes. Requires a lead or agent with write access, never a leaf. For a lease, use the worker, acquirer or an ancestor of the acquirer. A root lead may also name the lease key. Owned idle children may close automatically. Running exec jobs block even forced release. Failed pre_release hooks keep the lease. Runs reset --hard and clean -ffdx, discarding uncommitted and unpreserved ignored files. A missing profile preserves nothing. Detaches HEAD, records preserved size and ends the lease. Checkout and key remain. Prior agents cannot launch, wake or resume there.
      * @returnsGo mcp.worktreeReleaseResult
      * @catalogReturn auto
      * @tier 1
@@ -508,7 +508,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead only. Delete a pool checkout by path or key, keeping the branch. Refuses dirty, primary, foreign, busy or user-locked trees, bound agents, recent leases (worktree.nudge_stale_days), branch commits unreachable from other branches or detached commits unreachable from refs. A missing profile skips pre_remove hooks with a notice. Hook failure keeps the tree. Checks can still abort removal after hooks run. Also cleans unregistered pool directories containing only empty directories.
+     * Only leads can delete a pooled checkout by path or key, keeping the branch. Refuses dirty, primary, foreign, busy or user-locked trees, bound agents, recent leases (worktree.nudge_stale_days), branch commits unreachable from other branches or detached commits unreachable from refs. A missing profile skips pre_remove hooks with a notice. Hook failure keeps the tree. Checks can still abort removal after hooks run. Also cleans unregistered pool directories containing only empty directories.
      * @returnsGo mcp.worktreeRemoveResult
      * @catalogReturn auto
      * @tier 1
@@ -538,7 +538,7 @@ declare namespace ws {
 declare namespace ws {
   namespace worktree {
     /**
-     * Lead only, read-only. Lists pool checkouts for worktree.release except primary, foreign and missing directories. Untracked files count as changes. Detached branches, absent leases and missing key times appear as null. Reading leaves key times unchanged. Judge staleness yourself. Unknown occupants or jobs are null. The snapshot never authorizes release or removal. Only clean entries get release nudges.
+     * List pooled checkouts for worktree.release (lead only, read-only). Excludes primary, foreign and missing directories. Untracked files count as changes. Detached branches, absent leases and missing key times appear as null. Reading leaves key times unchanged. Judge staleness yourself. In runtime_snapshot, null occupants or active_jobs mean unknown. This diagnostic never authorizes release or removal. Only clean entries get release nudges.
      * @returnsGo mcp.worktreeListResult
      * @catalogReturn auto
      * @tier 1
