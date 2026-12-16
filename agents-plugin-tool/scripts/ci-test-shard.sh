@@ -70,7 +70,14 @@ if [[ -z "${PYTHON_BIN:-}" ]]; then
   if command -v python3 >/dev/null 2>&1; then PYTHON_BIN=python3; else PYTHON_BIN=python; fi
 fi
 retry_enabled() {
-  [[ "$WS_TEST_MAX_RETRIES" != 0 && -z "${WS_TEST_RETRY_ACTIVE:-}" ]]
+  [[ "$WS_TEST_MAX_RETRIES" != 0 && -z "${WS_TEST_RETRY_ACTIVE:-}" ]] || return 1
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      -list|-list=*|-bench|-bench=*|-fuzz|-fuzz=*|-c|-c=*|-n|-n=*|-h|-help|--help|-args|-exec|-exec=*)
+        return 1 ;;
+    esac
+  done
 }
 
 # Synced checkouts can retain stale gitignored assets from earlier runs, so a
@@ -86,13 +93,6 @@ if [[ "${CI_TEST_SHARD_PREPARED_ASSETS:-}" == 1 ]]; then
     fi
   done
 else
-  if [[ -z "${PYTHON_BIN:-}" ]]; then
-    if command -v python3 >/dev/null 2>&1; then
-      PYTHON_BIN=python3
-    else
-      PYTHON_BIN=python
-    fi
-  fi
   "$PYTHON_BIN" scripts/generate-package-assets.py
   "$PYTHON_BIN" scripts/generate-package-assets.py --check
 fi
@@ -771,7 +771,9 @@ list_pkg_tests() {
 run_go_phase() {
   local rc=0
   log_shard_dir
-  if retry_enabled; then
+  local selective=0
+  if retry_enabled "$@"; then
+    selective=1
     supervise "package tests" "$shard_budget" "$log_dir/packages-driver.log" \
       "$PYTHON_BIN" scripts/ci_go_retry.py --mode go --log "$log_dir/packages.log" \
       --deadline "$shard_deadline" -- "$@" || rc=$?
@@ -782,7 +784,7 @@ run_go_phase() {
   if [[ ! -f "$log_dir/packages.log" ]]; then
     # A watchdog can kill the driver before it decodes its retained events.
     if [[ -f "$log_dir/packages.events.log" ]]; then cat "$log_dir/packages.events.log"; fi
-  elif (( rc == 0 )) && [[ " $* " != *" -v "* && " $* " != *" -v=true "* ]]; then
+  elif (( selective && rc == 0 )) && [[ " $* " != *" -v "* && " $* " != *" -v=true "* && " $* " != *" -json "* && " $* " != *" -json="* ]]; then
     sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$log_dir/packages.log"
   else
     cat "$log_dir/packages.log"
@@ -893,14 +895,14 @@ run_test_batches() {
       echo "ci-test-shard: $pkg batch $batches ($(( ${#batch} + 4 )) B regex)" >&2
       local batch_log="$log_dir/batch-${pkg##*/}-$batches.log"
       rc=0
-      if retry_enabled; then
+      if retry_enabled "${go_args[@]}"; then
         # The existing watchdog caps this entire batch, including retries.
         supervise "$pkg batch $batches" "$watchdog_s" "${batch_log%.log}-driver.log" \
           "$PYTHON_BIN" scripts/ci_go_retry.py --mode binary --package "$pkg" \
           --cwd "$pkg" --log "$batch_log" --deadline "$shard_deadline" -- \
           "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
         cat "${batch_log%.log}-driver.log"
-        if [[ ! -f "$batch_log" ]]; then
+        if [[ ! -s "$batch_log" ]]; then
           if [[ -f "${batch_log%.log}.events.binary.log" ]]; then
             cp "${batch_log%.log}.events.binary.log" "$batch_log"
           else
@@ -914,10 +916,12 @@ run_test_batches() {
         if (( rc != 0 )); then print_failure_summary "$batch_log"; fi
         tail -n 120 "$batch_log"
         if (( rc != 0 )); then grep '^=== RUN' "$batch_log" | tail -n 20 || true; fi
-      else
+      elif retry_enabled "${go_args[@]}"; then
         sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$batch_log"
+      else
+        cat "$batch_log"
       fi
-      if (( SUPERVISE_TIMED_OUT )) || grep -q 'panic: test timed out' "$batch_log"; then
+      if (( SUPERVISE_TIMED_OUT || rc == 124 )) || { (( rc != 0 )) && grep -q 'panic: test timed out' "$batch_log"; }; then
         return 124
       fi
       (( status == 0 )) && status=$rc

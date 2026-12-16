@@ -140,6 +140,14 @@ def main():
     runner = Runner(args.deadline)
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     binary = args.mode == 'binary'
+    # Probes and benchmark/fuzz operations retain their original CLI behavior.
+    non_test = {'-list', '-bench', '-fuzz', '-c', '-n', '-h', '-help',
+                '--help', '-args', '-exec', '-test.list', '-test.bench',
+                '-test.fuzz', '-test.help'}
+    if limit == 0 or any(arg.split('=', 1)[0] in non_test for arg in command[1:]):
+        return runner.run(command, args.log, args.cwd)
+    caller_json = not binary and any(
+        arg == '-json' or arg == '-json=true' for arg in command[2:])
     if binary:
         base = strip_flags(command[1:], ('run', 'count', 'list', 'v'), True)
         pattern = flag(command[1:], '-test.run', '.')
@@ -176,10 +184,15 @@ def main():
             with text.open('rb') as source:
                 converted = runner.run(['go', 'tool', 'test2json', '-t', '-p', args.package], raw, stdin=source)
             if converted != 0:
-                return rc or converted, {}
+                # Conversion shares the deadline, but must never hide the
+                # binary's output when the budget expires before conversion.
+                decoded.write_bytes(text.read_bytes())
+                return 124 if 124 in (rc, converted) else (rc or converted), {}
         else:
             rc = runner.run(command, raw, cwd)
         states = events(raw, decoded)
+        if caller_json and not binary:
+            decoded.write_bytes(raw.read_bytes())
         if binary and rc != 0:
             states.setdefault(args.package, {'tests': {}, 'bad': False})['result'] = 'fail'
         return rc, states
@@ -191,7 +204,10 @@ def main():
     failed = {pkg: state for pkg, state in states.items() if state.get('result') == 'fail'}
     if not failed or any(s['bad'] for s in states.values()):
         return original_rc
-    unresolved = any(s['bad'] for s in states.values())
+    # An incomplete package stream cannot be explained by another package's
+    # recoverable failure (e.g. a truncated stream after a process crash).
+    unresolved = any(s.get('result') not in ('pass', 'fail', 'skip')
+                     for s in states.values())
     summary = args.log.parent / 'retry-summary.log'
 
     def report(message):
@@ -200,17 +216,28 @@ def main():
             output.write(message + '\n')
 
     for number, (pkg, state) in enumerate(sorted(failed.items()), 1):
-        if state['bad']:
+        if not any(action in ('run', 'fail') for action in state['tests'].values()):
+            # Never infer a test failure from TestMain rejecting before RUN or
+            # after all observed tests passed/skipped.
             unresolved = True
             continue
+        # Indexed shards already encode the complete selection in this regex.
+        # Rediscovery can omit a never-started member and conceal lost coverage.
+        exact_names = re.fullmatch(
+            r'\^\(((?:Test|Example|Fuzz)\w*(?:\|(?:Test|Example|Fuzz)\w*)*)\)\$',
+            pattern)
         inventory = args.log.with_name(args.log.stem + '-inventory-%d.log' % number)
-        if binary:
-            discover = command[:1] + base + ['-test.list=.']
-        else:
-            discover = command[:2] + base + ['-list=.', pkg]
-        if runner.run(discover, inventory, args.cwd) != 0:
-            unresolved = True
-            continue
+        if not exact_names:
+            if binary:
+                discover = command[:1] + base + ['-test.list=.']
+            else:
+                discover = command[:2] + base + ['-list=.', pkg]
+            inventory_rc = runner.run(discover, inventory, args.cwd)
+            if inventory_rc == 124:
+                return 124
+            if inventory_rc != 0:
+                unresolved = True
+                continue
         # Go top-level selections use RE2; reject unsupported expressions
         # rather than accepting recovery without provable inventory coverage.
         try:
@@ -220,7 +247,9 @@ def main():
         except re.error:
             unresolved = True
             continue
-        names = {line.strip() for line in inventory.read_text(encoding='utf-8').splitlines()
+        candidates = (exact_names.group(1).split('|') if exact_names else
+                      inventory.read_text(encoding='utf-8').splitlines())
+        names = {line.strip() for line in candidates
                  if re.fullmatch(r'(?:Test|Example|Fuzz)\w*', line.strip())
                  and selected.search(line.strip()) and not skipped.search(line.strip())}
         targets = names - {name for name, action in state['tests'].items() if action in ('pass', 'skip')}
@@ -245,20 +274,26 @@ def main():
                 rc, retried = execute(retry, retry_raw, retry_log, args.cwd)
                 current = retried.get(pkg, {})
                 if any(s['bad'] for s in retried.values()):
-                    unresolved = True
-                    break
+                    # Race/build failures taint the run, not just this target.
+                    return rc or original_rc
                 if (rc == 0 and not current.get('empty') and current.get('result') == 'pass'
-                        and current.get('tests', {}).get(name) == 'pass'):
+                        and current.get('tests', {}).get(name) == 'pass'
+                        and all(s.get('result') in ('pass', 'skip')
+                                for s in retried.values())):
                     report('[ci-test-shard] recovered flake %s %s attempts=%d elapsed=%.2fs' %
                            (pkg, name, attempt + 1, time.monotonic() - started))
                     recovered = True
                     break
                 if rc == 124:
                     return 124
-                if current.get('tests', {}).get(name) == 'pass':
-                    # A passing target cannot explain this package failure.
-                    unresolved = True
-                    break
+                if rc != 0 and (
+                        current.get('tests', {}).get(name) not in ('run', 'fail')
+                        or current.get('result') != 'fail'
+                        or any(other != pkg and s.get('result') != 'pass'
+                               for other, s in retried.items())):
+                    # No failed/unfinished target means this failure is
+                    # independent; a later green attempt cannot clear it.
+                    return rc
             if not recovered:
                 report('[ci-test-shard] exhausted %s %s elapsed=%.2fs' %
                        (pkg, name, time.monotonic() - started))
