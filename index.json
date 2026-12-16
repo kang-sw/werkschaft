@@ -578,17 +578,7 @@
       "registered_at": "2026-12-15T15:36:54Z"
     },
     "261216-feat-session-label-slash-folders": {
-      "registered_at": "2026-12-16T03:57:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T09:04:02Z",
-        "impl": {
-          "branch": "impl/develop/hate-grape-purge"
-        }
-      }
+      "registered_at": "2026-12-16T03:57:38Z"
     },
     "261216-feat-tracker-stage1-global-docking-adapter": {
       "registered_at": "2026-12-16T06:10:57Z"
