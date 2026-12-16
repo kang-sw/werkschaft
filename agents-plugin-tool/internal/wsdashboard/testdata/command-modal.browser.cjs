@@ -41,6 +41,15 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     // The fixture has no scheduled-prompt service.
     await page.route('**/s/*/cron', r => r.fulfill({ json: { jobs: [] } }));
     await page.route('**/api/alerts/history**', r => r.fulfill({ json: { rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] } }));
+    // The shell polls the lock badge and execution HUD even without their services.
+    await page.route('**/api/locks?history=0', r => r.request().method() === 'GET' ? r.fulfill({ json: {
+      rev: 0, can_fence: false, hosts: [], active: [], queued: [], history: [],
+      summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false },
+    } }) : r.continue());
+    await page.route('**/s/*/exec/changes*', r => r.request().method() === 'GET' ? r.fulfill({ json: {
+      cursor: 'empty', reset: true, upserts: [], removed: [], can_control: false,
+      self_running: 0, descendant_running: 0, total_running: 0, total_finished: 0,
+    } }) : r.continue());
     await page.route('**/exec/jobs**', r => r.fulfill({ json: { jobs: [] } }));
     await page.route('**/composer-exec**', r => r.fulfill({ json: { jobs: [], enabled: false } }));
 
