@@ -2,10 +2,10 @@
 declare namespace ws {
   namespace delegation {
     /**
-     * [Deprecated T0 alias] Brain now replies directly to the user in Companion Messenger without a Body relay; returns a structured deprecation notice.
+     * [Deprecated T0 alias] Companion-work lead only. Worker forwarding does not grant access. Returns a structured deprecation notice. Brain replies directly in Companion Messenger without a Body relay.
      * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
-     * @brief [Deprecated T0 alias] Brain now replies directly to the user in Companion Messenger without a Body relay; returns a structured deprecation notice.
+     * @brief [Deprecated T0 alias] Brain now replies directly in Companion Messenger.
      */
     function report(args: {
       /**
@@ -25,7 +25,7 @@ declare namespace ws {
        */
       artifacts?: Array<string>;
       /**
-       * "json" for structured output.
+       * Ignored. Always returns a JSON notice.
        */
       format?: string;
       /**
