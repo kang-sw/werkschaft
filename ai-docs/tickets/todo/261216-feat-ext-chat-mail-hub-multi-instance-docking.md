@@ -1,13 +1,14 @@
 ---
-title: "외부 채팅·메일 허브 분리, 다중 인스턴스 컨트롤러, 좁은 뷰 반응형 및 고정 패널 도킹 어댑터 (Child #3)"
+title: "외부 채팅·메일 허브 분리, 다중 인스턴스 컨트롤러, 좁은 뷰 반응형 및 고정 패널 도킹 어댑터 (Child #3 (`261216-feat-ext-chat-mail-hub-multi-instance-docking`))"
 parent: 261216-epic-global-panel-drawer-docking
+blocked-by: 261216-feat-bgal-global-docking-contract-and-lifecycle
 related:
   261127-feat-ws-pluggable-chat-mail-client: existing shared chat/mail drawer client and views
   261213-feat-frontend-composite-accumulation-budget-gate: hidden-card producer suspension and bounded residency alignment
   261210-feat-electron-ctrl-r-card-routing: soft touchpoint for focused docked card reload routing
 ---
 
-# External Chat/Mail Hub, Per-Target Multi-Instance Controller, Container-Responsive Narrow View, and Global Panel Docking Adapter (Child #3)
+# External Chat/Mail Hub, Per-Target Multi-Instance Controller, Container-Responsive Narrow View, and Global Panel Docking Adapter (Child #3 (`261216-feat-ext-chat-mail-hub-multi-instance-docking`))
 
 ## Background
 
@@ -28,19 +29,20 @@ All decisions below were explicitly confirmed by the owner on the whiteboard (`(
    - Compact docked target (`~540–640px+`): primary docked Chat and Mail view that stays legible and usable without horizontal overflow (respecting readable message/body width while keeping list/folder access one click away).
    - Wide container (`>=780px` / `>=1100px` drawer or fullscreen): preserves the settled compact/split multi-pane layouts (`(103)=a`, `(108)=a`).
    - *Rejected*: Viewport-width media queries; shrinking desktop 3-pane drawers into unreadable columns inside `#bgal`.
-4. **Shared host contract alignment (`(112)=a`, `(116)=a`)**: Implement Extension Chat/Mail docking exclusively through the shared `#bgal` global docking host contract delivered by Child #1 (`registerGlobalKind`, dynamic `gal-launch.js` picker registration, canonical target identity in existing `global_panels.go` `data` JSON, and symmetric visibility/producer-lease hooks), keeping Stage 1 Backend T0 / Overall T1 patch-safe.
-   - *Rejected*: Custom gallery hooks bypassing Child #1's shared contract; backend schema changes in Child #3.
+4. **Shared host contract alignment (`(112)=a`, `(116)=a`)**: Implement Extension Chat/Mail docking exclusively through the shared `#bgal` global docking host contract delivered by Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`) (`registerGlobalKind`, dynamic `gal-launch.js` picker registration, canonical target identity in existing `global_panels.go` `data` JSON, and symmetric visibility/producer-lease hooks), keeping Stage 1 Backend T0 / Overall T1 patch-safe.
+   - *Rejected*: Custom gallery hooks bypassing Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`)'s shared contract; backend schema changes in Child #3 (`261216-feat-ext-chat-mail-hub-multi-instance-docking`).
 
-## Open Decision Queue
 
-Last ID: (121)
+Owner confirmed `(119)..(121)=ok` on 2026-12-16; Office Main Lead confirmed the reserved child stems on 2026-12-16.
 
-- (119) [open] [announced] Track Extension Chat/Mail docking as Child #3 `261216-feat-ext-chat-mail-hub-multi-instance-docking` (`todo/`, `parent: 261216-epic-global-panel-drawer-docking`) on `impl/develop/ticket-global-panel-drawer-docking`, depending on Main Lead's Child #1 shared contract before `ready/` promotion/dispatch.
+- (119) [announced] Track Extension Chat/Mail docking as Child #3 (`261216-feat-ext-chat-mail-hub-multi-instance-docking`) (`todo/`, `parent: 261216-epic-global-panel-drawer-docking`) on `impl/develop/ticket-global-panel-drawer-docking`, depending on Main Lead's Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`) shared contract before `ready/` promotion/dispatch.
   Citation: Owner decision `(118)=a` and squad ownership split locked with Office Main Lead (`2026-12-16`).
-- (120) [open] [technical] Scope live single-owner controller transfer and focus-existing to one dashboard document/window (with canonical persisted `(kind, drawer_id)` deduplication across reloads) over cross-window BroadcastChannel handoff; store target identity inside existing `global_panels.go` `data` JSON (`{drawer_id}`, unchanged schema version → Backend T0 / Overall T1); and bind controller visibility and producer suspension to Child #1's symmetric `shown(handle)` / `hidden(handle)` and producer-lease callbacks.
+- (120) [technical] Scope live single-owner controller transfer and focus-existing to one dashboard document/window (with canonical persisted `(kind, drawer_id)` deduplication across reloads); store target identity inside existing `global_panels.go` `data` JSON (`{drawer_id}`, unchanged schema version → Backend T0 / Overall T1); and bind controller visibility and producer suspension to Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`)'s symmetric `shown(handle)` / `hidden(handle)` and producer-lease callbacks.
   Reason: Live DOM/EventSource/draft controllers cannot transfer across windows without split-brain locks; reusing `data` keeps Stage 1 patch-safe (`global_panels.go:57–64,461–462`); `WsPanelFreeze` alone does not suspend producers (`dashboard-panel-freeze.js:1–18`).
-- (121) [open] [technical] Split `frontend/src/ext-chat-drawer.ts` into one document-level hub (single `/api/ext/chat/events` EventSource, `/drawers` discovery, top handles, Add popover, ownership/focus-existing routing) plus one controller per `drawer_id` (active runtime/workspace/capabilities, tabs, rooms, views, drafts, scroll, async generation/pending refresh flags, ephemeral timers, visibility, container layout, descendant disposal); replace `closest('[open]')` read settlement (`chat-view.ts:221`, `mail-view.ts:35`) with explicit controller visibility (`mounted && visible && !document.hidden`); and preserve settled Round 1 Chat Drawer FE UX (`(96)`, `(102)`–`(105)`) from `impl/develop/fe-ext-chat-drawer-round1`.
+  - Rejected: Cross-window BroadcastChannel handoff — live DOM/EventSource/draft controllers cannot transfer across windows without split-brain locks; schema-version changes — reusing existing data avoids the T3 old-writer refusal; projection-only suspension — WsPanelFreeze alone does not suspend producers.
+- (121) [technical] Split `frontend/src/ext-chat-drawer.ts` into one document-level hub (single `/api/ext/chat/events` EventSource, `/drawers` discovery, top handles, Add popover, ownership/focus-existing routing) plus one controller per `drawer_id` (active runtime/workspace/capabilities, tabs, rooms, views, drafts, scroll, async generation/pending refresh flags, ephemeral timers, visibility, container layout, descendant disposal); replace `closest('[open]')` read settlement (`chat-view.ts:221`, `mail-view.ts:35`) with explicit controller visibility (`mounted && visible && !document.hidden`); and preserve settled Round 1 Chat Drawer FE UX (`(96)`, `(102)`–`(105)`) from `impl/develop/fe-ext-chat-drawer-round1`.
   Reason: Multiple current `DrawerClient` instances duplicate `#ecdrawer`, global listeners, and SSE streams (`ext-chat-drawer.ts:30–47,173`); `closest('[open]')` breaks read settlement when mounted inside a gallery card.
+  - Rejected: Multiple copies of the current DrawerClient — duplicates #ecdrawer, global listeners, and SSE connections; closest('[open]') read settlement — fails inside a global gallery card.
 
 ## Constraints
 
@@ -52,7 +54,7 @@ Last ID: (121)
   - `ai-docs/manuals/release-compatibility.md`
   - `ai-docs/manuals/performance.md`
   - `ai-docs/manuals/testing.md`
-- **Hard Dependency**: Blocked by Child #1 (Shared `#bgal` Global Docking Contract, symmetric `shown`/`hidden` + producer-lease lifecycle, dynamic `+` picker registration, and Dock/Float ownership API). Add exact `blocked-by: <child-1-stem>` in frontmatter once Child #1 is created, before promoting this ticket to `ready/`.
+- **Hard Dependency**: Blocked by Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`) (Shared `#bgal` Global Docking Contract, symmetric `shown`/`hidden` + producer-lease lifecycle, dynamic `+` picker registration, and Dock/Float ownership API). The exact prerequisite is recorded in frontmatter; it must satisfy the ticket convention promotion and dispatch gates.
 - **Branch Coordination**: Coordinate with active Chat Drawer Round 1 FE work (`impl/develop/fe-ext-chat-drawer-round1`, covering settled UX `(96)` merged Contacts & Org tab and `(102)`–`(105)` Slack/Teams layout, unified room list, and 780px/1100px drawer breakpoints) so none of those settled UX behaviors regress when extracting the hub and per-target controllers.
 - **No Backend Schema Bump**: Stage 1 must not bump `global_panels.go` fallback schema version or add non-T0 backend storage fields; persisted identity lives inside `data` JSON (`{drawer_id}`), and unavailable persisted `drawer_id` targets degrade cleanly to non-destructive unavailable placeholders while disappearing from the dynamic `+` picker.
 - **Frontend Authoring & Lifecycle**: Follow `ai-docs/manuals/frontend-authoring.md` strictly — one shared SSE producer per document, bounded caches, clean controller `dispose()` on card unmount, zero lingering timers/listeners/ResizeObservers on hidden or closed cards, and explicit visibility gating so hidden docked cards do not trigger read marks or background DOM churn.
@@ -61,7 +63,7 @@ Last ID: (121)
 ## Prior Art
 
 - `agents-plugin-tool/frontend/src/ext-chat/chat-view.ts` (`chat-view.ts:58–63,228,251`) and `agents-plugin-tool/frontend/src/ext-chat/mail-view.ts` (`mail-view.ts:42–43,87`) already maintain instance-owned pane collections and explicit disposal hooks, providing a clean boundary for per-`drawer_id` controllers.
-- `agents-plugin-tool/internal/wsdashboard/assets/cards-gallery-global.js` (`registerGlobalKind`) and `agents-plugin-tool/internal/wsdashboard/assets/gal-launch.js` (`register(def)` / `unregister(id)`) provide the existing global renderer and dynamic launcher registries that Child #1 extends with symmetric lifecycle and ownership hooks.
+- `agents-plugin-tool/internal/wsdashboard/assets/cards-gallery-global.js` (`registerGlobalKind`) and `agents-plugin-tool/internal/wsdashboard/assets/gal-launch.js` (`register(def)` / `unregister(id)`) provide the existing global renderer and dynamic launcher registries that Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`) extends with symmetric lifecycle and ownership hooks.
 - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-panel-freeze.js` provides projection deferral (`WsPanelFreeze`), which complements (but does not replace) explicit controller visibility and producer leases.
 
 ## Phases
@@ -71,7 +73,7 @@ Last ID: (121)
 **Goals**
 1. Refactor the Extension Chat/Mail frontend (`agents-plugin-tool/frontend/src/ext-chat-drawer.ts`, `frontend/src/ext-chat/*`, and associated extension dashboard CSS) to support simultaneous per-`drawer_id` instances across floating drawer and `#bgal` global docked cards without duplicating SSE streams, DOM IDs, or document listeners.
 2. Implement explicit controller visibility and host-container sizing so read settlement, ephemeral indicators, and refresh projection behave accurately whether hosted in the floating drawer or a `#bgal` card (including unselected/frozen global pages and background tabs).
-3. Register `ext-chat` and `ext-mail` global panel adapters and dynamic `+` picker targets against Child #1's shared contract, supporting:
+3. Register `ext-chat` and `ext-mail` global panel adapters and dynamic `+` picker targets against Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`)'s shared contract, supporting:
    - Bidirectional Dock (floating drawer → `#bgal` global card) and Float/Pop-out (`#bgal` global card → floating drawer) transferring the live controller (preserving unsaved drafts, active selection, and scroll position) with a lightweight serializable fallback snapshot on remount/reload.
    - Single-owner focus-existing: activating a top handle or `+` picker target for an already-docked `drawer_id` reveals and focuses the existing global card rather than mounting a duplicate.
    - Unavailable target degradation: when a previously docked `drawer_id` is disconnected or removed from `/drawers`, remove it from the `+` picker while rendering a clean non-destructive unavailable placeholder on the persisted card (and auto-reconnecting if the service returns).
@@ -106,11 +108,12 @@ interface ExtTargetController {
 }
 ```
 
-*(Note: exact Child #1 host registration signatures align with Child #1's finalized contract once landed; pending technical details `(120)` and `(121)` settle via the Open Decision Queue before `ready/` promotion.)*
+*(Note: exact Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`) host registration signatures align with Child #1 (`261216-feat-bgal-global-docking-contract-and-lifecycle`)'s finalized contract once landed; confirmed decisions `(120)` and `(121)` govern the document boundary, hub/controller split, and visibility lifecycle.)*
 
 **Deferred Scope**
-- Global 2D split pane layout and persistence compatibility (Child #2).
-- Tracker docking and multi-instance isolation (Child #4a / #4b).
+- Global 2D split pane layout and persistence compatibility (Child #2 (`261216-feat-bgal-global-2d-split-layout-and-compat`)).
+- Tracker docking and multi-instance isolation (Child #4a (`261216-feat-tracker-stage1-global-docking-adapter`) / Child #4b (`261216-feat-tracker-stage2-multi-store-docking`)).
+- Cross-track composite verification is owned by Child #5 (`261216-feat-global-docking-cross-track-verification`); the focused adapter verification below remains in this child.
 - Full Mail Extension triage UX (Reply-All, Forward, drafts backend, HTML sanitization pipeline, AI-mail approval flows) and production external email provider adapters (tracked in the Mail Extension workstream).
 
 **Verification**
