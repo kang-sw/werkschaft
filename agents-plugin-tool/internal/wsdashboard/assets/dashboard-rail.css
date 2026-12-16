@@ -262,6 +262,37 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
    column's overlay, with its higher specificity, sits in its own block) */
 @media (max-width: 1599.98px) { .rail .rkids { margin-left: 10px; } }
 .rail .rs.kcol + .rkids { display: none; }
+/* Label folders share the list with real ownership units. Cap indentation
+   so deep paths still leave room for the leaf and session controls. */
+.rail .rsessions > .rlabel-hidden { display: none; }
+.rail .rsessions > :is(.rlabel-folder, .rs, .rkids) {
+  --label-indent: min(calc(var(--label-depth, 0) * 10px), 20%);
+}
+.rail .rsessions > :is(.rlabel-folder, .rs) { margin-inline-start: var(--label-indent); }
+.rail .rsessions > .rkids { margin-inline-start: calc(14px + var(--label-indent)); }
+@media (max-width: 1599.98px) {
+  .rail .rsessions > .rkids { margin-inline-start: calc(10px + var(--label-indent)); }
+}
+.rail .rlabel-folder {
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box;
+  width: calc(100% - var(--label-indent)); min-width: 0; padding: 5px 7px;
+  border: 0; border-radius: 6px; background: transparent; cursor: pointer;
+  color: var(--wb-muted-fg); font: inherit; font-size: 12px; font-weight: 650;
+  text-align: start;
+}
+.rail .rlabel-folder::before {
+  content: ""; flex: none; width: 5px; height: 5px; margin-right: 2px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.rail .rlabel-folder[aria-expanded="true"]::before { transform: translateY(-1px) rotate(45deg); }
+.rail .rlabel-folder:hover { color: var(--wb-fg); background: var(--wb-muted); }
+.rail .rlabel-folder:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.rail .rlabel-folder[aria-expanded="false"].wtcur {
+  color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 10%, transparent);
+}
+.rail .rlabel-name { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rail .rlabel-folder[aria-expanded="false"] > .wt-rollup { display: inline-flex; }
+.rail .rlabel-folder .wt-rollup .i { width: 11px; height: 11px; }
 .rail .rs:not(.kcol) .kap, .rail .rs:not(.kcol) .kidorb { display: none; }
 .rail .rkids .drmsg { display: none; }
 .rail .kidtog { flex: none; display: inline-flex; align-items: center; gap: 0; height: 16px; margin-left: -3px; padding: 0 3px 0 0; border: 0; border-radius: 4px; background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }

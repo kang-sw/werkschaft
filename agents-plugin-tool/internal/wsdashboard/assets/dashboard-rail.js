@@ -205,6 +205,7 @@
     WsRail.marks(r, railSets, rid);
     if (typeof applyRailRemoteMarks === "function") applyRailRemoteMarks();
     railAttention.mark(q(".rs", r), rid, wsT("js.rail.attention"));
+    window.WsLabelFolders?.project(r, rid);
     WsRail.wtRollup(r);
     var selectedPath = location.pathname.indexOf("/w/") === 0 ? decodeURIComponent(location.pathname.slice(3)) : "";
     q(".wthd", r).forEach(function (hd) {
@@ -288,6 +289,7 @@
       changed = true;
     }
     if (changed && WsRail) WsRail.marks(r, railSets, rid);
+    window.WsLabelFolders?.reveal(row);
   }
   function railRevealApply(r, shouldScroll) {
     if (!railRevealState || !r || !WsRail) return;
@@ -351,6 +353,9 @@
     // Carry focus through consecutive swaps that land before the read phase.
     if (railRefocusPending && (!doc.activeElement || doc.activeElement === doc.body)) return railRefocusPending.focus;
     var a = doc.activeElement, row = a && railEl && WsRail && railEl.contains(a) && a.closest ? a.closest(".rs") : null;
+    if (!row && a && railEl && railEl.contains(a) && a.matches(".rlabel-folder")) {
+      return { path: a.dataset.folderPath, group: WsRail.groupKey(a) };
+    }
     if (!row) return null;
     for (var i = 0; i < RAIL_FOCUS.length; i++) if (a.matches(RAIL_FOCUS[i])) return { rid: row.getAttribute("data-rid") || "", sel: RAIL_FOCUS[i] };
     return null;
@@ -363,7 +368,10 @@
     railRefocusClear();
     var a = doc.activeElement, r = region("rail");
     if (!f || !r || (a && a !== doc.body)) return;
-    var row = WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid }), n = row && row.querySelector(f.sel);
+    var row = f.rid && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid });
+    var n = f.path ? q(".rlabel-folder", r).find(function (button) {
+      return button.dataset.folderPath === f.path && WsRail.groupKey(button) === f.group;
+    }) : row && row.querySelector(f.sel);
     if (!n) return;
     var rfocus = n.closest && n.closest(".d-rhover") ? row : null;
     if (rfocus) rfocus.classList.add("d-rfocus");

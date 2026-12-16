@@ -352,10 +352,13 @@
   // none; a child keeps its own group (data-g), and a children's box it
   // leaves empty goes. It returns the undo, which puts every node back.
   function moveRow(item, ref, zone, make) {
+    var restoreOrder = window.WsLabelFolders?.prepareMove(item, ref, zone);
     var undo = [], from = item.parentNode, kids = kidsOf(item), group = rowGroup(item), had = attr(item, "data-g");
     function put(n, box, next) {
       var p = n.parentNode, s = n.nextSibling;
-      undo.push(function () { if (p) { p.insertBefore(n, s); markAttnResync(n); } else if (n.parentNode) n.parentNode.removeChild(n); });
+      // A now-empty folder header may disappear before rollback. The next
+      // projection restores the exact slot and adjacent children by ID.
+      undo.push(function () { if (p) { p.insertBefore(n, s && s.parentNode === p ? s : null); markAttnResync(n); } else if (n.parentNode) n.parentNode.removeChild(n); });
       box.insertBefore(n, next);
       markAttnResync(n);
     }
@@ -379,10 +382,13 @@
     }
     if (from && from !== box && hasClass(from, "rkids") && !from.children.length) {
       var fp = from.parentNode, fs = from.nextSibling;
-      undo.push(function () { fp.insertBefore(from, fs); });
+      undo.push(function () { fp.insertBefore(from, fs && fs.parentNode === fp ? fs : null); });
       fp.removeChild(from);
     }
-    return function () { for (var i = undo.length - 1; i >= 0; i--) undo[i](); };
+    return function () {
+      for (var i = undo.length - 1; i >= 0; i--) undo[i]();
+      if (restoreOrder) restoreOrder();
+    };
   }
   // homeWt is the worktree a session row's own group renders in: a
   // top-level row's own, a child's by its data-g; null in a plain-folder
@@ -914,8 +920,10 @@
     wtRollup(r);
   }
 
-  // Summarize only live rows hidden by a worktree fold; ended lists are separate.
-  function wtRollup(r) {
+  // Folder folds supply their exact ownership rows. Worktree folds still
+  // summarize the entire live section, independent of folder visibility.
+  function wtRollup(r, folder, members) {
+    if (folder) return summarize(folder, members, ":scope > .wt-rollup");
     Array.prototype.forEach.call(r.querySelectorAll(".rwt.wtcur"), function (wt) {
       if (!hasClass(wt, "wtcol")) wt.classList.remove("wtcur");
     });
@@ -924,6 +932,9 @@
       Array.prototype.forEach.call(box ? box.children : [], function (child) {
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
+      summarize(wt, rows, ":scope > .wthd > .wt-rollup");
+    });
+    function summarize(wt, rows, selector) {
       var attn = false, working = false, sub = 0, exec = 0, userExec = 0, cron = 0, cur = false, svg = null, execSVG = null, userExecSVG = null, cronSVG = null, asks = 0, askSVG = null;
       // Listed runner descendants are already included in their ancestor badge.
       var covered = new Set();
@@ -952,7 +963,7 @@
         if (c && !cronSVG) cronSVG = c.querySelector("svg");
       });
       wt.classList.toggle("wtcur", cur);
-      var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
+      var slot = wt.querySelector(selector);
       if (!slot) return;
       // The shell's pre-paint marks runs before i18n loads; translator
       // readiness is part of the cache key so labels fill in once it does.
@@ -1018,7 +1029,7 @@
         slot.setAttribute("title", label); slot.setAttribute("aria-label", label); slot.setAttribute("role", "img");
       }
       slot.setAttribute("data-sig", sig);
-    });
+    }
   }
   // A group's header has two lifecycle buttons, archived
   // ("arch") and ended ("del"). Each opens a floating popup (dashboard-rail-
