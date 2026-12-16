@@ -133,4 +133,27 @@ function abortVerdict(ev) {
   return ev.failureDoc && ev.failureDoc !== ev.requestDoc ? 'cancelled' : 'error';
 }
 
-module.exports = { AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };
+// An applied page spends the automatic fill for the topic revision. A
+// different cursor or limit (including the next page) cannot earn a second
+// automatic fill. Explicit paging still counts as admission for later visits.
+function rangeVerdict(previous, request) {
+  const valid = r => r && typeof r.topic === 'string' && r.topic && typeof r.revision === 'string' && r.revision &&
+    ['before', 'after'].includes(r.direction) && Number.isSafeInteger(r.cursor) && r.cursor >= 0 && Number.isSafeInteger(r.limit) && r.limit > 0;
+  if (!valid(request) || typeof request.explicit !== 'boolean' || typeof request.pressure !== 'boolean' ||
+      (previous !== null && !valid(previous))) throw Error('incomplete range measurement ' + JSON.stringify({ previous, request }));
+  if (request.explicit) return 'explicit';
+  if (!previous || previous.topic !== request.topic) return 'first';
+  if (previous.revision !== request.revision || previous.incarnation !== request.incarnation) return 'stale';
+  return request.pressure ? 'pressure' : 'redundant';
+}
+
+function retentionChecks(first, current) {
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  return ['topic-stream', 'history-gap'].flatMap(cls => ['roots', 'listeners'].map(key => {
+    const limit = first?.[cls]?.[key], observed = current?.[cls]?.[key];
+    return { name: 'retained detached .' + cls + ' ' + key + ' after GC vs cycle 0',
+      ok: valid(limit) && valid(observed) && observed <= limit, observed, limit };
+  }));
+}
+
+module.exports = { rangeVerdict, retentionChecks, AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };

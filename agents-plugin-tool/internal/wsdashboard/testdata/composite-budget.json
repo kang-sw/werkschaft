@@ -142,7 +142,7 @@
       },
       "nonDroppableBytes": 124332
     },
-    "note": "Real lazy history (CB-01) re-calibration on 289a7f71b2: one exclusive run (composite-report-cal-289a7f7) plus diagnostic runs; boardRailForced values 28/21 predate the untraced warm pass, 18/17 are with it. Non-owner ceilings (connectedPeak, boardCache*, nonDroppableBytes, switchForced) are frozen just above the maximum observed since real lazy history landed. Owner-settled ratchets keep their caps: bcolSchedulerFlush, boardRailForced (26), bcolNonDeferredForced, convoScrollForced, retraversalLoading, schedulerReadPassFlush, ambientRefitFlush, optedInFrameMsPerWindow (300, (4986)=a; load-aware follow-up 261216-feat-composite-budget-load-aware-frame-ms). unexplainedNodes/unexplainedGrowth are the (5270)=a interim decrease-only caps (see interimRatchets). One unmeasured warm-up traversal (measurement.warmupCycles) loads lazy history before the measured cycles; connectedPeak observations include the first-traversal cycle of the earlier harness, and plateauTolerance applies to every measured cycle against the first (3754)."
+    "note": "Real lazy history (CB-01) re-calibration on 289a7f71b2: one exclusive run (composite-report-cal-289a7f7) plus diagnostic runs; boardRailForced values 28/21 predate the untraced warm pass, 18/17 are with it. Non-owner ceilings (connectedPeak, boardCache*, nonDroppableBytes, switchForced) are frozen just above the maximum observed since real lazy history landed. Owner-settled ratchets keep their caps: bcolSchedulerFlush, boardRailForced (26), bcolNonDeferredForced, convoScrollForced, schedulerReadPassFlush, ambientRefitFlush, optedInFrameMsPerWindow (300, (4986)=a; load-aware follow-up 261216-feat-composite-budget-load-aware-frame-ms). The observations above predate the restore fix. Decision (5429) requires zero re-traversal loading, at most 12200 unexplained nodes and at most 650 adjacent-cycle growth. One unmeasured warm-up traversal (measurement.warmupCycles) loads lazy history before the measured cycles; connectedPeak observations include the first-traversal cycle of the earlier harness, and plateauTolerance applies to every measured cycle against the first (3754)."
   },
   "fixture": {
     "topics": 12,
@@ -173,15 +173,15 @@
     "connectedPeak": 22000,
     "plateauTolerance": 0.03,
     "templateNodes": 0,
-    "unexplainedNodes": 70000,
-    "unexplainedGrowth": 10000,
+    "unexplainedNodes": 12200,
+    "unexplainedGrowth": 650,
     "docFrames": 2,
     "boardCacheBytes": 950000,
     "boardCacheEntries": 11,
     "conversationCacheBytes": 620000,
     "conversationCacheEntries": 270,
     "nonDroppableBytes": 128000,
-    "retraversalLoading": 8,
+    "retraversalLoading": 0,
     "schedulerReadPassFlush": 1,
     "bcolSchedulerFlush": 32,
     "ambientRefitFlush": 2,
@@ -198,18 +198,5 @@
     "idleTimers": 14,
     "idleRaf": 1,
     "switchForced": 135
-  },
-  "interimRatchets": {
-    "decision": "(5270)=a",
-    "owner": "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak",
-    "note": "Temporary decrease-only caps for the detached-stream leak that real lazy history (CB-01) exposed. They only ever decrease and retire to their targets when the owner ticket lands; every other owner-settled ratchet keeps its original cap.",
-    "unexplainedGrowth": {
-      "cap": 10000,
-      "target": 650
-    },
-    "unexplainedNodes": {
-      "cap": 70000,
-      "target": 12200
-    }
   }
 }

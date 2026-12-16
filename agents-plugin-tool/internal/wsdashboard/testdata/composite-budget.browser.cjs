@@ -17,8 +17,8 @@
 // sha256 of every served script/stylesheet) so a trace location resolves to
 // exact source. WS_COMPOSITE_CALIBRATE=1 prints the report without enforcing
 // (calibration only; the Go test refuses it under WS_REQUIRE_BROWSER_GATE=1).
-// WS_COMPOSITE_INJECT=forced-layout|dom-leak|detached-leak injects a deliberate
-// offender to prove the gate fails.
+// WS_COMPOSITE_INJECT=forced-layout|dom-leak|detached-leak|redundant-range
+// or {topic-stream,history-gap}-{root,listener} injects a deliberate offender.
 'use strict';
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -27,7 +27,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
-const { AMBIENT_REFIT, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { measureRetained, injectRetention } = require('./composite-retention.cjs');
+const { rangeVerdict, retentionChecks, AMBIENT_REFIT, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -317,6 +318,57 @@ const probe = inject => {
   // session swap's history.replaceState) keeps it, a new document has its own.
   const cmp = window.__cmp = { hidden: false, mut: 0, loading: 0, loadingSeen: [], watchLoading: false, leak: [], manual: { board: 0, conversation: 0 },
     doc: Math.random().toString(36).slice(2) + Date.now().toString(36) };
+  // Capture the issuing revision synchronously. Looking up the topic after
+  // the network event can find its replacement. Keep scalar evidence only.
+  const pending = new WeakMap(), filled = cmp.filled = new Map();
+  const dropped = cmp.dropped = new Set();
+  const fetch = window.fetch;
+  function watchFetch(input, init) {
+    const u = new URL(input.url || input, location.href), q = u.searchParams;
+    if (u.pathname === '/s/livesession/topic' && (q.has('before') || q.has('after'))) {
+      const topic = q.get('name'), direction = q.has('before') ? 'before' : 'after';
+      const sec = document.querySelector('#r-board section.topic[data-topic="' + CSS.escape(topic) + '"]');
+      const gap = sec?.querySelector('.history-gap[data-' + direction + '="' + CSS.escape(q.get(direction)) + '"]');
+      // Only the driver's explicit load-older clicks and their handoffs page
+      // by intent. An unrecognized call site is charged as automatic.
+      const explicit = /\bat (rangeLoad|rangeHandoff)\b/.test(new Error().stack);
+      const page = { topic, revision: sec?.getAttribute('data-th'), incarnation: document.documentElement.getAttribute('data-board-incarnation'),
+        direction, cursor: /^\d+$/.test(q.get(direction)) ? Number(q.get(direction)) : null, limit: Number(q.get('limit')), explicit, pressure: dropped.has(topic) };
+      const entry = { url: u.href, page, previous: filled.get(topic) || null, matched: !!gap, admitted: false };
+      cmp.ranges.push(entry);
+      if (gap) pending.set(gap, entry);
+    }
+    return fetch.call(this, input, init);
+  }
+  if (location.pathname === '/s/livesession' && /[?&]frame=1/.test(location.search)) {
+    cmp.ranges = [];
+    window.fetch = watchFetch;
+  }
+  // pageInsert advances the cursor or removes a spent gap. An answer that
+  // never reached the DOM (e.g. a detached flight) cannot spend a fill.
+  const admission = (gap, removed) => {
+    const entry = pending.get(gap);
+    if (!entry) return;
+    const page = entry.page;
+    if (!removed && Number(gap.getAttribute('data-' + page.direction)) === page.cursor) return;
+    pending.delete(gap);
+    entry.admitted = true;
+    filled.set(page.topic, page);
+    dropped.delete(page.topic);
+  };
+  // Observe the cursor independently of data-loading, so a silent refetch
+  // cannot evade the request check by skipping its loading UI.
+  if (cmp.ranges) {
+    const cursors = new MutationObserver(records => {
+      for (const r of records) admission(r.target, false);
+    });
+    cursors.observe(document, { subtree: true, attributes: true, attributeFilter: ['data-before', 'data-after'] });
+    cmp.stopRanges = () => {
+      cursors.disconnect();
+      if (window.fetch === watchFetch) window.fetch = fetch;
+      cmp.ranges = null;
+    };
+  }
   // Each frame holds its own flag (setHidden writes every frame), so sandboxed
   // opaque-origin doc frames never reach across to window.top; a frame created
   // while hidden inherits a same-origin parent's flag.
@@ -339,6 +391,7 @@ const probe = inject => {
     new MutationObserver(recs => {
       cmp.mut += recs.length;
       for (const r of recs) {
+        if (cmp.ranges && r.removedNodes.length) for (const node of r.removedNodes) admission(node, true);
         r.addedNodes.forEach(n => {
           if (n.nodeType !== 1) return;
           const k = manualKind(n);
@@ -699,34 +752,6 @@ function detachedRootsFn() {
   }
   return { total, roots: [...roots.keys()].filter(r => r.nodeType !== 9).length, groups: Object.fromEntries(Object.entries(groups).sort((a, b) => b[1].nodes - a[1].nodes).slice(0, 20)) };
 }
-async function detachedRoots(tab, cdp) {
-  const ctxs = [];
-  const on = e => { if (e.context.auxData && e.context.auxData.isDefault) ctxs.push(e.context); };
-  cdp.on('Runtime.executionContextCreated', on);
-  await cdp.send('Runtime.enable');
-  cdp.off('Runtime.executionContextCreated', on);
-  const tree = await cdp.send('Page.getFrameTree');
-  const frames = [];
-  const walk = n => { frames.push(n.frame); (n.childFrames || []).forEach(walk); };
-  walk(tree.frameTree);
-  const out = {};
-  await cdp.send('HeapProfiler.collectGarbage');
-  for (const f of frames) {
-    const url = String(f.url || '');
-    if (!/\/s\/livesession/.test(url)) continue;
-    const ctx = ctxs.find(c => c.auxData.frameId === f.id);
-    if (!ctx) continue;
-    try {
-      const proto = await cdp.send('Runtime.evaluate', { expression: 'Node.prototype', contextId: ctx.id, objectGroup: 'cmpdiag' });
-      const q = await cdp.send('Runtime.queryObjects', { prototypeObjectId: proto.result.objectId, objectGroup: 'cmpdiag' });
-      const r = await cdp.send('Runtime.callFunctionOn', { objectId: q.objects.objectId, functionDeclaration: detachedRootsFn.toString(), returnByValue: true });
-      out[url.split('/').pop()] = r.exceptionDetails ? String(r.result.description || 'exception').slice(0, 160) : r.result.value;
-    } catch (e) { out[url.split('/').pop()] = String(e.message || e).slice(0, 160); }
-  }
-  await cdp.send('Runtime.releaseObjectGroup', { objectGroup: 'cmpdiag' }).catch(() => {});
-  await cdp.send('Runtime.disable').catch(() => {});
-  return out;
-}
 
 async function trace(cdp, run) {
   const events = [];
@@ -1060,15 +1085,24 @@ function cacheHook() {
     api[k] = L.createByteCache(surface, { name });
     st[k] = { drops: 0, removals: 0, sets: 0 };
   }
+  // Only a real drop excuses the next automatic read for that topic. A
+  // product delete on a cache hit and a different topic's drop do not.
+  const boardKeys = new Set(api.board.keys());
   const sizes = () => Object.fromEntries(Object.keys(api).map(k => [k, api[k].size()]));
   const watch = (fn, own) => function () {
     const had = !!own && api[own].has(String(arguments[0]));
+    if (own === 'board') boardKeys.add(String(arguments[0]));
     const before = sizes();
     const r = fn.apply(this, arguments);
     const after = sizes();
     for (const k of Object.keys(api)) {
       const expect = before[k] + (k === own && !had ? 1 : 0);
-      if (after[k] < expect) st[k].drops += expect - after[k];
+      if (after[k] < expect) {
+        st[k].drops += expect - after[k];
+        if (k === 'board') for (const key of boardKeys) {
+          if (!api.board.has(key)) { boardKeys.delete(key); window.__cmp.dropped.add(key); }
+        }
+      }
     }
     if (own) st[own].sets++;
     return r;
@@ -1076,7 +1110,12 @@ function cacheHook() {
   for (const k of Object.keys(api)) {
     const a = api[k], del = a.delete;
     a.set = watch(a.set, k);
-    a.delete = function (key) { const r = del.call(this, key); if (r) st[k].removals++; return r; };
+    a.delete = function (key) {
+      const r = del.call(this, key);
+      if (r) st[k].removals++;
+      if (k === 'board') boardKeys.delete(String(key));
+      return r;
+    };
   }
   L.configure = watch(L.configure, '');
   window.__cmpCache = st;
@@ -1235,6 +1274,24 @@ async function runProfile(browser, name) {
   // document still standing, even under another URL (a warm swap's
   // history.replaceState), or no document on record, makes it an error.
   const inflight = new Map(), aborted = [];
+  let rangeURLs = [];
+  const readRanges = async (frame, stop = false) => {
+    const entries = await frame.evaluate(stop => {
+      const entries = window.__cmp.ranges.splice(0);
+      if (stop) window.__cmp.stopRanges();
+      return entries;
+    }, stop);
+    // Compare the full multiset, including repeats, with Playwright events.
+    // An uninstrumented request must never look like a clean traversal.
+    assert.deepEqual(entries.map(e => e.url).sort(), rangeURLs.sort(), 'range probe covers every network request');
+    rangeURLs = stop ? null : [];
+    const requests = entries.map(({ page, previous, matched, admitted }) => {
+      const verdict = rangeVerdict(previous, page);
+      assert.ok(matched || verdict === 'redundant', 'missing issuing gap for ' + JSON.stringify(page));
+      return { ...page, admitted, verdict };
+    });
+    return { requests, redundant: requests.filter(r => r.verdict === 'redundant') };
+  };
   const docToken = f => f.evaluate(() => (window.__cmp && window.__cmp.doc) || '');
   const abortEvidence = async (origin, what) => {
     const ev = { detached: false, requestDoc: '', failureDoc: '', contextDestroyed: false };
@@ -1253,7 +1310,9 @@ async function runProfile(browser, name) {
   };
   const topicURL = r => { try { const u = new URL(r.url()); return /^\/s\/[^/]+\/topic$/.test(u.pathname) ? u : null; } catch (e) { return null; } };
   context.on('request', r => {
-    if (!topicURL(r)) return;
+    const u = topicURL(r);
+    if (!u) return;
+    if (rangeURLs && u.pathname === '/s/livesession/topic' && (u.searchParams.has('before') || u.searchParams.has('after'))) rangeURLs.push(u.href);
     let f = null;
     try { f = r.frame(); } catch (e) { /* not a frame request */ }
     inflight.set(r, { f, doc: f ? docToken(f).catch(() => '') : Promise.resolve('') });
@@ -1301,6 +1360,7 @@ async function runProfile(browser, name) {
     let frame = await sessionFrame(tab);
     await frame.waitForSelector('#bcol');
     await frame.waitForSelector('#convo');
+    const traversalDoc = await docToken(frame);
     await settle(tab, frame, name + ' boot');
     if (!report.identity.assets) report.identity.assets = await assets(tab, frame);
     if (optedIn) {
@@ -1359,6 +1419,8 @@ async function runProfile(browser, name) {
     const hooked = await frame.evaluate(cacheHook);
     assert.equal(hooked, '', 'cache hook installs in the session frame');
 
+    await drainHistory(name + ' initial expansion');
+    R.initialRanges = await readRanges(frame);
     // Traversal cycles: peak aggregate connected DOM per cycle (plateau rule).
     // Data caches (3778): the droppable board topic and conversation-entry
     // caches with their bytes and entry peaks, their ledger eviction drops
@@ -1401,11 +1463,21 @@ async function runProfile(browser, name) {
     const warmups = Number.isInteger(M.warmupCycles) && M.warmupCycles >= 1 ? M.warmupCycles : 1;
     let traversalStart = Date.now();
     for (let c = -warmups; c < cycles; c++) {
-      if (c === 0) traversalStart = Date.now();
+      if (c === 0) {
+        const admitted = await frame.evaluate(() => window.__cmp.filled.size);
+        check(name, 'history range admission observed before measurement', admitted > 0, admitted, '>0');
+        traversalStart = Date.now();
+      }
       const cyc = { peak: 0, peakRenderer: 0, steps: 0, legs: [], loading: 0, placeholders: [], unhydrated: [], manualBoard: 0, manualConvo: 0, revisited: 0 };
       const manual0 = c === -warmups ? manualBoot : await frame.evaluate(() => Object.assign({}, window.__cmp.manual));
       await frame.evaluate(c => { window.__cmp.watchLoading = c >= 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; window.__cmp.loadingBy = {}; }, c);
       for (const k of Object.keys(requests)) delete requests[k];
+      // Exercise the request check without mounting a loading state.
+      if (c === 1 && INJECT === 'redundant-range') await frame.evaluate(async () => {
+        const { topic, direction, cursor, limit } = window.__cmp.filled.values().next().value;
+        const query = new URLSearchParams({ name: topic, [direction]: cursor, limit });
+        await window.wbHistoryRange(query.toString());
+      });
       const lazyBefore = new Set(seenLazy);
       seenLazy.clear();
       const sample = async () => {
@@ -1429,22 +1501,31 @@ async function runProfile(browser, name) {
       }
       await post('finish');
       await settle(tab, frame, name + ' cycle ' + c + ' end');
+      await drainHistory(name + ' cycle ' + c);
+      if (INJECT) await frame.evaluate(injectRetention, { inject: INJECT, cycle: c });
       const m = await measure(tab, cdp);
       cyc.peak = Math.max(cyc.peak, m.connected);
       cacheSample(m);
       cyc.settled = m;
-      await Promise.all(bodyReads.splice(0));
+      if (c >= 0 || DIAG) {
+        const session = frameSessions.get(frame);
+        assert.ok(session, 'settled renderer sample includes the session frame');
+        const retained = await measureRetained(session === 'shared' ? cdp : session, traversalDoc, DIAG ? detachedRootsFn : null);
+        if (DIAG) { cyc.detached = { [frame.url().split('/').pop()]: retained.diagnostic }; delete retained.diagnostic; }
+        if (c >= 0) m.retained = retained;
+      }
+      cyc.ranges = await readRanges(frame);
       cyc.lazyMaterialized = [...seenLazy].filter(id => lazyIds.has(id)).length;
       cyc.revisited = [...seenLazy].filter(id => lazyBefore.has(id) && lazyIds.has(id)).length;
       for (const id of lazyBefore) seenLazy.add(id);
-      const lw = await frame.evaluate(() => ({ loading: window.__cmp.loading, seen: window.__cmp.loadingSeen, by: window.__cmp.loadingBy, manual: Object.assign({}, window.__cmp.manual) }));
+      const lw = await frame.evaluate(() => ({ watching: window.__cmp.watchLoading, loading: window.__cmp.loading, seen: window.__cmp.loadingSeen, by: window.__cmp.loadingBy, manual: Object.assign({}, window.__cmp.manual) }));
+      assert.equal(lw.watching, c >= 0, 'loading watch active on measured cycles');
       cyc.loading = lw.loading; cyc.loadingSeen = lw.seen;
       // Manual-load controls mounted at any point of the cycle, per surface.
       cyc.manualMounted = { board: lw.manual.board - manual0.board, conversation: lw.manual.conversation - manual0.conversation };
       if (DIAG) {
         cyc.loadingBy = lw.by;
         cyc.requests = Object.fromEntries(Object.entries(requests).sort((a, b) => b[1] - a[1]).slice(0, 15));
-        cyc.detached = await detachedRoots(tab, cdp);
       }
       cyc.caches = await cacheStats(frame);
       if (c < 0) (R.warmup = R.warmup || []).push(cyc); else R.cycles.push(cyc);
@@ -1479,15 +1560,14 @@ async function runProfile(browser, name) {
       if (i > 0) check(name, `cycle ${i} connected DOM plateau over cycle 0`, cyc.peak <= first.peak * (1 + C.plateauTolerance), cyc.peak, Math.round(first.peak * (1 + C.plateauTolerance)));
       check(name, `cycle ${i} settled ledger transitions = 0`, s.transitions === 0, s.transitions, 0);
       check(name, `cycle ${i} template residency`, s.templates <= C.templateNodes, s.templates, C.templateNodes);
-      // (5270)=a interim decrease-only ratchets, both owned by
-      // 261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak:
-      // with real lazy history, re-traversal retains detached stream roots
-      // (renderer nodes outside connected DOM and the ledger). The interim
-      // caps (composite-budget.json interimRatchets) only ever decrease and
-      // retire to their targets (unexplainedNodes 12200; unexplainedGrowth
-      // 650 under (4940)=a, then flat) when that ticket lands.
-      check(name, `cycle ${i} renderer nodes beyond connected+ledger (interim ratchet)`, s.unexplained <= C.unexplainedNodes, s.unexplained, C.unexplainedNodes);
-      if (i > 0) check(name, `cycle ${i} unexplained node growth per cycle (interim ratchet)`, s.unexplained - R.cycles[i - 1].settled.unexplained <= C.unexplainedGrowth, s.unexplained - R.cycles[i - 1].settled.unexplained, C.unexplainedGrowth);
+      check(name, `cycle ${i} renderer nodes beyond connected+ledger`, Number.isSafeInteger(s.unexplained) && s.unexplained <= C.unexplainedNodes, s.unexplained, C.unexplainedNodes);
+      if (i > 0) {
+        const growth = s.unexplained - R.cycles[i - 1].settled.unexplained;
+        check(name, `cycle ${i} unexplained node growth per cycle`, growth <= C.unexplainedGrowth, growth, C.unexplainedGrowth);
+      }
+      for (const row of retentionChecks(first.settled.retained, s.retained)) {
+        check(name, `cycle ${i} ${row.name}`, row.ok, row.observed, row.limit);
+      }
       check(name, `cycle ${i} doc frames`, s.docFrames <= C.docFrames, s.docFrames, C.docFrames);
       check(name, `cycle ${i} board cache bytes`, s.boardBytes <= C.boardCacheBytes, s.boardBytes, C.boardCacheBytes);
       check(name, `cycle ${i} board cache entries`, s.boardEntries <= C.boardCacheEntries, s.boardEntries, C.boardCacheEntries);
@@ -1499,13 +1579,10 @@ async function runProfile(browser, name) {
       check(name, `cycle ${i} lazily loaded rows revisited`, cyc.revisited > 0, cyc.revisited, '>0');
       check(name, `cycle ${i} no placeholder overlaps the settled viewport`, cyc.placeholders.length === 0, cyc.placeholders, []);
       check(name, `cycle ${i} no dehydrated topic body in the settled viewport`, cyc.unhydrated.length === 0, cyc.unhydrated, []);
-      // (3776) per surface and per cycle; the (4940) loading allowance never
-      // covers a manual-load control.
       check(name, `cycle ${i} no board manual-load control`, cyc.manualBoard === 0 && cyc.manualMounted.board === 0, { settled: cyc.manualBoard, mounted: cyc.manualMounted.board }, 0);
       check(name, `cycle ${i} no conversation manual-load control`, cyc.manualConvo === 0 && cyc.manualMounted.conversation === 0, { settled: cyc.manualConvo, mounted: cyc.manualMounted.conversation }, 0);
-      // (4940)=a decrease-only ratchet (same owner): restored topics refetch
-      // history range pages; retires to 0 with that fix.
-      check(name, `cycle ${i} loading states during re-traversal (ratchet)`, cyc.loading <= C.retraversalLoading, { loading: cyc.loading, seen: cyc.loadingSeen }, C.retraversalLoading);
+      check(name, `cycle ${i} redundant automatic range requests`, cyc.ranges.redundant.length === 0, cyc.ranges.redundant, []);
+      check(name, `cycle ${i} loading states during re-traversal`, cyc.loading === C.retraversalLoading, { loading: cyc.loading, seen: cyc.loadingSeen }, C.retraversalLoading);
     });
 
     // Cache pressure (3778, CB-06): shrink the session frame's cache budget
@@ -1532,6 +1609,8 @@ async function runProfile(browser, name) {
       const manual1 = await frame.evaluate(() => Object.assign({}, window.__cmp.manual));
       await frame.evaluate(() => { window.wsResidencyLedger.resetLimits(); });
       await settle(tab, frame, name + ' pressure released');
+      await drainHistory(name + ' pressure');
+      P.ranges = await readRanges(frame, true);
       P.drops = { board: after.board.drops - before.board.drops, conversation: after.conversation.drops - before.conversation.drops };
       P.removals = { board: after.board.removals - before.board.removals, conversation: after.conversation.removals - before.conversation.removals };
       P.manualMounted = { board: manual1.board - manual0.board, conversation: manual1.conversation - manual0.conversation };
@@ -1845,14 +1924,8 @@ process.on('SIGTERM', () => {
     console.error('COMPOSITE-BUDGET FAIL: composite-budget.json lacks frozen ceilings: ' + missing.join(', '));
     process.exit(1);
   }
-  // (5270)=a interim ratchets: the enforced ceiling is the annotated cap,
-  // and a cap never sits below its retirement target.
-  const interim = Object.entries(B.interimRatchets || {}).filter(([, v]) => v && typeof v === 'object');
-  const drift = interim.filter(([key, v]) => C[key] !== v.cap || !(v.cap >= v.target));
-  if (!CALIBRATE && drift.length) {
-    console.error('COMPOSITE-BUDGET FAIL: interimRatchets disagree with ceilings: ' + drift.map(([key]) => key).join(', '));
-    process.exit(1);
-  }
+  const fixed = { retraversalLoading: 0, unexplainedNodes: 12200, unexplainedGrowth: 650 };
+  for (const [key, limit] of Object.entries(fixed)) assert.equal(C[key], limit, 'frozen composite ceiling ' + key);
   // Default site isolation: the sandboxed doc frames keep their own renderer
   // and measure() sums every renderer target's counters (3761).
   const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
