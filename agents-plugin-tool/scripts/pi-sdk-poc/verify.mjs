@@ -98,7 +98,7 @@ function answer(res, content) {
 }
 
 function serveMcp(slot, req, res, { id, method, params }) {
-  assert.equal(req.headers.authorization, "Bearer " + slot.mcp.token);
+  assert.ok(req.headers.authorization === "Bearer " + slot.mcp.token, "Wrong MCP bearer");
   let result;
   switch (method) {
     case "initialize":
@@ -586,7 +586,7 @@ async function verify(binary, electron) {
             }));
           }
           assert.equal(req.url, "/" + slot.id + "/messages");
-          assert.equal(req.headers.authorization, "Bearer " + slot.key);
+          assert.ok(req.headers.authorization === "Bearer " + slot.key, "Wrong provider bearer");
           const last = JSON.parse(body).context.messages.at(-1);
           if (last.role === "toolResult") {
             assert.ok(last.content[0].text.includes("mcp-" + slot.tag));
@@ -617,34 +617,61 @@ async function verify(binary, electron) {
     }
 
     const routes = await Promise.all(slots.map(proxy));
-    async function check(slot, mode, route, override) {
-      const agentDir = join(dir, "proxy-" + slot.id + (override ? "-override" : ""));
-      fs.mkdirSync(agentDir);
-      fs.writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
-        httpProxy: (override ?? route).url, httpIdleTimeoutMs: 120000, cacheWarming: "off",
+    secrets.push(...routes.map(route => route.url));
+    function proxyHome(name) {
+      const home = join(dir, name);
+      fs.mkdirSync(home);
+      const models = JSON.parse(fs.readFileSync(join(a.agentDir, "models.json")));
+      for (const slot of slots) models.providers[slot.provider].baseUrl = "http://fixture.invalid/" + slot.id;
+      fs.writeFileSync(join(home, "models.json"), JSON.stringify(models));
+      for (const file of ["auth.json", "mcp.json"]) fs.copyFileSync(join(a.agentDir, file), join(home, file));
+      return home;
+    }
+    function configure(home, route) {
+      fs.writeFileSync(join(home, "settings.json"), JSON.stringify({
+        httpProxy: route.url, httpIdleTimeoutMs: 120000, cacheWarming: "off",
         retry: { enabled: false, provider: { maxRetries: 0 } },
       }));
-      const models = JSON.parse(fs.readFileSync(join(slot.agentDir, "models.json")));
-      models.providers[slot.provider].baseUrl = "http://fixture.invalid/" + slot.id;
-      fs.writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
-      fs.copyFileSync(join(slot.agentDir, "auth.json"), join(agentDir, "auth.json"));
-      fs.copyFileSync(join(slot.agentDir, "mcp.json"), join(agentDir, "mcp.json"));
+    }
+    async function checkRoute(host, slot, route, checkLoopback = true) {
       const started = route.requests.length, calls = slot.calls;
-      const host = start(mode, [], {
+      assert.ok(JSON.stringify(await host.turn(slot, "proxy")).includes("proxied-" + slot.tag));
+      assert.equal(slot.calls, calls + 1);
+      if (checkLoopback) {
+        // A normal provider on loopback must bypass the proxy too.
+        await host.rpc(slot, "set_model", { provider: "limitopenai", modelId: "test" });
+        warning(await host.turn(slot, "limit"), 429, "7", "limitopenai");
+      }
+      assert.deepEqual(route.requests.slice(started), Array(2).fill("/" + slot.id + "/messages"));
+    }
+
+    // Mirror the two --mux hosts selected by Go for successive admissions
+    // on one account. Change only settings.json while A stays open.
+    const home = proxyHome("proxy-shared");
+    configure(home, routes[0]);
+    const original = start("--mux", [], { PI_CODING_AGENT_DIR: home });
+    await original.open({ ...a, agentDir: home });
+    await checkRoute(original, a, routes[0], false);
+    configure(home, routes[1]);
+    const fresh = start("--mux", [], { PI_CODING_AGENT_DIR: home });
+    await fresh.open({ ...b, agentDir: home });
+    await Promise.all([checkRoute(fresh, b, routes[1]), checkRoute(original, a, routes[0])]);
+    await Promise.all([original.close(a), fresh.close(b)]);
+    await Promise.all([original.stop(), fresh.stop()]);
+    console.log("PASS same-slot proxy change, original and fresh mux routing with direct authenticated MCP");
+
+    async function dedicatedProxy(slot, route, override) {
+      const agentDir = proxyHome("proxy-" + slot.id);
+      configure(agentDir, override ?? route);
+      const host = start("--stdio", [], {
         PI_CODING_AGENT_DIR: agentDir, ...(override ? { HTTP_PROXY: route.url, NO_PROXY: "example.invalid" } : {}),
       });
       await host.open({ ...slot, agentDir });
-      assert.ok(JSON.stringify(await host.turn(slot, "proxy")).includes("proxied-" + slot.tag));
-      assert.equal(slot.calls, calls + 1);
-      // A normal provider on loopback must bypass the proxy too.
-      await host.rpc(slot, "set_model", { provider: "limitopenai", modelId: "test" });
-      warning(await host.turn(slot, "limit"), 429, "7", "limitopenai");
-      assert.deepEqual(route.requests.slice(started), Array(2).fill("/" + slot.id + "/messages"));
-      if (mode === "--mux") await host.close(slot);
+      await checkRoute(host, slot, route);
       await host.stop();
     }
-    await Promise.all([check(a, "--mux", routes[0]), check(b, "--stdio", routes[1])]);
-    await check(a, "--stdio", routes[0], routes[1]);
+    await dedicatedProxy(b, routes[1]);
+    await dedicatedProxy(a, routes[0], routes[1]);
 
     // Complete a synthetic device flow. The bridge exposes only the user code.
     const agentDir = join(dir, "proxy-login");

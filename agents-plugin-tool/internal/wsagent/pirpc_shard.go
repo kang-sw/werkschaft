@@ -1,19 +1,24 @@
 package wsagent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // Only the runner's standard identity overrides are safe to discard when
@@ -34,13 +39,57 @@ func (PiRPCBackend) requiresShard(spec StartSpec) bool {
 	return true
 }
 
+const pirpcSettingsLimit = 1 << 20
+
+// Pi configures one HTTP dispatcher per host. Sample the fixed slot only
+// for fresh shared launches, before the holder can reuse a host. The SDK
+// still owns settings validation and environment proxy precedence.
+func pirpcSlotHTTPDigest(home string) string {
+	path := filepath.Join(home, "settings.json")
+	// Avoid opening pipes and devices. If we cannot identify the settings,
+	// isolate this admission without rejecting it or logging file contents.
+	info, err := wsstate.Stat(path)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > pirpcSettingsLimit {
+		return uuid.NewString()
+	}
+	file, err := wsstate.OpenReadShared(path)
+	if err != nil {
+		return uuid.NewString()
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, pirpcSettingsLimit+1))
+	if err != nil || len(data) > pirpcSettingsLimit {
+		return uuid.NewString()
+	}
+	// Match Pi's BOM handling and case-sensitive JSON keys. Re-encode just
+	// the two values so formatting and other settings do not split a shard.
+	var settings map[string]any
+	if json.Unmarshal(bytes.TrimPrefix(data, []byte("\uFEFF")), &settings) != nil {
+		return uuid.NewString()
+	}
+	proxy, idle := settings["httpProxy"], settings["httpIdleTimeoutMs"]
+	if proxy == nil && idle == nil {
+		return ""
+	}
+	values, _ := json.Marshal([2]any{proxy, idle})
+	digest := sha256.Sum256(values)
+	return hex.EncodeToString(digest[:])
+}
+
 // The entry's absolute path includes the bundle digest. The final environment
 // includes the absolute account home. Neither the conversation cwd nor the
 // private open line belongs to the shared process or its fingerprint.
-func pirpcShardProfile(cmd *exec.Cmd) string {
+func pirpcShardProfile(cmd *exec.Cmd, home string) string {
 	env := slices.Clone(cmd.Env)
 	slices.Sort(env)
-	sum := sha256.Sum256([]byte(strings.Join(cmd.Args, "\x00") + "\x00\x00" + strings.Join(env, "\x00")))
+	profile := strings.Join(cmd.Args, "\x00") + "\x00\x00" + strings.Join(env, "\x00")
+	if digest := pirpcSlotHTTPDigest(home); digest != "" {
+		profile += "\x00\x00" + digest
+	}
+	sum := sha256.Sum256([]byte(profile))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -80,7 +129,7 @@ func (b PiRPCBackend) launchCommand(ctx context.Context, spec StartSpec, cwd str
 		spec.Holder.shardKey = &wsholder.ShardKey{
 			Harness: BackendPiRPC,
 			Slot:    wscred.NormalizeAccountSlotID(spec.AccountSlotID),
-			Profile: pirpcShardProfile(cmd),
+			Profile: pirpcShardProfile(cmd, spec.AccountConfigDir),
 			CredGen: spec.Holder.credGen,
 		}
 		spec.Holder.shardStartErr = ctx.Err

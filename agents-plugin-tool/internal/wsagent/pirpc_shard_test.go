@@ -2,12 +2,14 @@ package wsagent
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsauditstore"
@@ -50,6 +52,14 @@ func (f *piTestRig) checkLaunch(r Record, mode string) {
 
 func (f *piTestRig) checkPrivacy(records ...Record) {
 	f.t.Helper()
+	f.checkPrivateValues(nil, records...)
+}
+
+func (f *piTestRig) checkPrivateValues(secrets []string, records ...Record) {
+	f.t.Helper()
+	for _, r := range records {
+		secrets = append(secrets, r.MCPToken, r.MCPURL)
+	}
 	ctx, cancel := wstestutil.WaitContext(f.t)
 	defer cancel()
 	check := func(label string, v any) {
@@ -57,8 +67,8 @@ func (f *piTestRig) checkPrivacy(records ...Record) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		for _, r := range records {
-			if bytes.Contains(data, []byte(r.MCPToken)) || bytes.Contains(data, []byte(r.MCPURL)) {
+		for _, secret := range secrets {
+			if bytes.Contains(data, []byte(secret)) {
 				f.t.Fatalf("private Pi credentials leaked into %s", label)
 			}
 		}
@@ -169,6 +179,104 @@ func (f *piTestRig) checkFiles(records []Record) {
 			f.t.Fatal(err)
 		}
 	}
+}
+
+func TestPiRPCShardSlotHTTPSettings(t *testing.T) {
+	f := newPiTestRig(t)
+	home := filepath.Join(f.home, ".pi", "agent")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "settings.json")
+	write := func(settings string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		proxyA    = "http://fixture:proxy-secret-a@proxy-a.invalid"
+		proxyB    = "http://fixture:proxy-secret-b@proxy-b.invalid"
+		settingsA = `{"httpProxy":"` + proxyA + `","httpIdleTimeoutMs":120000}`
+	)
+	write(settingsA)
+	a := f.begin("standard-a")
+	write("\uFEFF" + `{ "theme":"dark", "httpIdleTimeoutMs":120000, "httpProxy":"` + proxyA + `" }`)
+	same := f.begin("standard-same")
+	write(`{"httpProxy":"` + proxyB + `","httpIdleTimeoutMs":120000}`)
+	b := f.begin("standard-b")
+	write(`{"httpProxy":"` + proxyB + `","httpIdleTimeoutMs":0}`)
+	disabled := f.begin("standard-disabled")
+	write(settingsA)
+	reverted := f.begin("standard-reverted")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	absent := f.begin("standard-absent")
+	write(`{"theme":"light","other":{"httpProxy":"ignored"}}`)
+	unrelated := f.begin("standard-unrelated")
+
+	if same.HostPID != a.HostPID || reverted.HostPID != a.HostPID || unrelated.HostPID != absent.HostPID {
+		t.Fatal("equivalent slot HTTP settings did not reuse the original host")
+	}
+	seen := map[int]bool{}
+	for _, r := range []Record{a, b, disabled, absent} {
+		if seen[r.HostPID] {
+			t.Fatal("different slot HTTP settings reused a Pi host")
+		}
+		seen[r.HostPID] = true
+	}
+	f.hub.mu.Lock()
+	keys := slices.Clone(f.hub.keys)
+	f.hub.mu.Unlock()
+	records := []Record{same, b, disabled, reverted, absent, unrelated, a}
+	if len(keys) != len(records) {
+		t.Fatalf("got %d shard admissions for %d leads", len(keys), len(records))
+	}
+	for _, key := range keys {
+		digest, err := hex.DecodeString(key.Profile)
+		if err != nil || len(digest) != 32 || key.Slot != wscred.DefaultAccountSlotID || key.CredGen != 0 {
+			t.Fatal("expected an opaque profile with the original slot and credential generation")
+		}
+	}
+	// Finish A last. Only its original child can complete the in-flight
+	// turn using the private MCP route established before the changes.
+	for _, r := range records {
+		f.checkLaunch(r, "--mux")
+		f.finish(r)
+	}
+	f.checkPrivateValues([]string{"proxy-secret-", "proxy-a.invalid", "proxy-b.invalid"}, records...)
+}
+
+func TestPiRPCShardUnusableSettings(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "settings.json")
+	if pirpcSlotHTTPDigest(home) != "" {
+		t.Fatal("missing settings changed the default profile")
+	}
+	checkIsolated := func() {
+		t.Helper()
+		first := pirpcSlotHTTPDigest(home)
+		if first == "" || first == pirpcSlotHTTPDigest(home) {
+			t.Fatal("unresolved HTTP settings allowed sharing")
+		}
+	}
+	for _, contents := range []string{
+		`{"httpProxy":`,
+		`{"httpProxy":"http://fixture.invalid"}` + strings.Repeat(" ", pirpcSettingsLimit),
+	} {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		checkIsolated()
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checkIsolated()
 }
 
 func TestPiRPCShardGenerationRetryWithoutAgy(t *testing.T) {
