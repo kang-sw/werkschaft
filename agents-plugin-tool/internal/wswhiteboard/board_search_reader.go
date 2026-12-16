@@ -185,7 +185,7 @@ func ScanBoardSearch(ctx context.Context, instance, revision uint64, visit func(
 					var reply boardSearchEntry
 					if err := batch(func(b *BoardDB) error {
 						var err error
-						reply, err = b.boardSearchReplyLocked(raw.embed)
+						reply, err = b.boardSearchReplyLocked(topicIndex, raw.embed)
 						return err
 					}); err != nil {
 						return err
