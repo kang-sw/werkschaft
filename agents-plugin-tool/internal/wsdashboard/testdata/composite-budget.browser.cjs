@@ -1701,6 +1701,13 @@ process.on('SIGTERM', () => {
     for (const name of ['optedOut', 'optedIn']) if (!only.length || only.includes(name)) await runProfile(browser, name);
   } finally { await browser.close(); }
   writeReport();
+  // Calibration reads ceilings off complete profiles only: an aborted
+  // profile measured a partial run, so it fails calibration too.
+  const aborted = Object.entries(report.profiles).filter(([, p]) => p.error).map(([name]) => name);
+  if (CALIBRATE && aborted.length) {
+    console.error('COMPOSITE-BUDGET FAIL: calibration profile aborted: ' + aborted.join(', '));
+    process.exit(1);
+  }
   if (CALIBRATE) { console.log('CALIBRATE: ceilings not enforced'); return; }
   if (failures.length) {
     console.error('COMPOSITE-BUDGET FAIL (' + failures.length + ')\n  ' + failures.join('\n  '));

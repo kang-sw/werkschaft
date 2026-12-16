@@ -615,13 +615,20 @@
   // it would also span every other writer of the same flush (a swap's or a
   // reading restore's scroll) and close by undoing them. The board batch
   // opens and closes around this page's settle instead (pageSettle).
+  // Pages captured in one read phase at one board scroll share a chain: each
+  // settle moves the board by its own page's growth, so the next page of the
+  // chain expects the place the previous settle left, not its capture.
+  var boardChain = null;
   function pageCapture(h, gap) {
     var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement, scroller = inspect && inspect.scroller;
     var b = window.WsBoardScroll, board = !!(scroller && b && b.owns && b.owns(scroller));
     var anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); }) ||
       (inspect.visible(gap) ? gap : null);
+    var top = board ? scroller.scrollTop : null;
+    if (board && !(boardChain && !boardChain.settled && boardChain.scroller === scroller && boardChain.from === top))
+      boardChain = { scroller: scroller, from: top, to: top, settled: false };
     return {
-      inspect: inspect, anchor: anchor, board: board, scrollTop: board ? scroller.scrollTop : null,
+      inspect: inspect, anchor: anchor, board: board, chain: board ? boardChain : null,
       pin: anchor ? kit.pin(anchor) : null, kept: board ? null : kit.keep(h), top: anchor && anchor.getBoundingClientRect().top
     };
   }
@@ -635,12 +642,24 @@
       // Another writer moved the board between capture and settle (a swap
       // restore or a reading-anchor landing): it owns the place now, and a
       // hold measured from the capture would scroll it back.
-      if (!scroller || Math.abs(scroller.scrollTop - held.scrollTop) > 0.5) { pageRelease(held); return; }
+      var chain = held.chain;
+      chain.settled = true;
+      if (!scroller || Math.abs(scroller.scrollTop - chain.to) > 0.5) { pageRelease(held); return; }
       // Unchanged scroll keeps the board's held anchor from its last frame,
       // so closing this batch at once measures exactly this page's growth.
       var kept = kit.keep(h);
       if (kept && kept.apply) kept.apply();
-    } else held.kept.apply();
+      // A landing destination (a reading restore, a jump) owns its offset
+      // through later geometry until user motion: the frame above held it,
+      // including growth the board had not measured before this capture, and
+      // a row hold captured before that frame would drag the board back off
+      // the landed entry. Otherwise the row hold settles this page's residual.
+      var b = window.WsBoardScroll, landing = !!(b && typeof b.destination === 'function' && b.destination());
+      if (held.anchor && !landing) rangeHold(held.anchor, held.top, scroller);
+      chain.to = scroller.scrollTop;
+      return;
+    }
+    held.kept.apply();
     if (held.pin) held.pin.apply();
     if (held.anchor) rangeHold(held.anchor, held.top, scroller);
   }
