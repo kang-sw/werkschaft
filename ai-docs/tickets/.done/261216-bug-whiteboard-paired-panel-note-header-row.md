@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8b88ade0552998f2
 sage-review-design-reviewed: 8b88ade0552998f2
+completed: 2026-12-17
 ---
 
 # Move Whiteboard Paired Reply+Panel Note Slot to a Dedicated Header Row
