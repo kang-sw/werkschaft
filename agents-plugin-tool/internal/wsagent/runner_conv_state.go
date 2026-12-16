@@ -393,6 +393,10 @@ func (c *conv) lastRow() (wsdashboard.Registration, bool) {
 }
 
 func (c *conv) setLastRow(reg wsdashboard.Registration) {
+	// A child can stop or be replaced without the shard PID changing.
+	if proof := c.ownerProof.Load(); proof != nil && !proof.matches(reg) {
+		c.ownerProof.CompareAndSwap(proof, nil)
+	}
 	c.regMu.Lock()
 	c.lastWritten, c.haveWritten = reg, true
 	c.regMu.Unlock()

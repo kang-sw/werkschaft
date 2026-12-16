@@ -244,6 +244,9 @@ var harnessNameAllowlist = func() []nameSite {
 
 	// cmd/ws-mcp
 	add(
+		site("cmd/ws-mcp/holder.go", "agy", 2, classDeclarative, "shard adapter registration and legacy default", "TestParseHolderShardAdapter"),
+		site("cmd/ws-mcp/holder.go", "codex", 1, classDeclarative, "shard adapter registration", "TestParseHolderShardAdapter"),
+		site("cmd/ws-mcp/holder.go", "github.com/kang-sw/devenv/internal/codexshard", 1, classDeclarative, "import of the registered shard adapter", "TestParseHolderShardAdapter"),
 		site("cmd/ws-mcp/hosted_cli.go", "codex-stop-hook", 1, classExternal, "the CLI subcommand Codex's hook configuration invokes", "TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail"),
 		site("cmd/ws-mcp/mailbox.go", "codex-stop-hook", 1, classExternal, "the CLI subcommand Codex's hook configuration invokes", "TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail"),
 		site("cmd/ws-mcp/mailbox.go", "mailbox codex-stop-hook", 1, classExternal, "the CLI subcommand Codex's hook configuration invokes", "TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail"),

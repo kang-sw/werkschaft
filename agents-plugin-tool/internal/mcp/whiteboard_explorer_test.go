@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -114,7 +115,7 @@ func TestWhiteboardExplorerScratchpadDoesNotWidenSurface(t *testing.T) {
 	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
 	t.Setenv(envAllowedTools, "")
 	s := newTestBoardOwner(t, f.root, "test")
-	s.conversation, s.execCutover = "explorerchild", wsagent.BackendCodex
+	s.conversation, s.execCutover = wsmailbox.ReplyID(explorer), wsagent.BackendCodex
 	scratch := wsfs.ScratchBinding{CacheRoot: t.TempDir(), RootReplyID: "explorerparent", ReplyID: s.conversation}
 	s.fileWrites = &FileWriteSession{Root: f.root, Authority: wsfs.AuthorityReadOnly, Scratch: scratch}
 	if !s.scratchWritesAdmitted() || !s.fileWriteTools() {

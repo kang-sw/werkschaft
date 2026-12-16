@@ -8365,5 +8365,7 @@
   "js.recovery.banner.dump_saved_path": "保存しました: {0}",
   "js.recovery.banner.dump_started": "ダウンロードを開始しました",
   "js.recovery.banner.reload": "再読み込み",
-  "js.recovery.banner.title": "表示エラーによりページが中断されました。"
+  "js.recovery.banner.title": "表示エラーによりページが中断されました。",
+  "js.settings.key.codex.app_server_multiplexer.description": "同じアカウントスロットの対象ホストセッションで Codex app-server プロセスを共有します。起動時に適用され、既定では無効です。",
+  "js.settings.key.codex.app_server_multiplexer.label": "Codex app-server マルチプレクサー"
 }

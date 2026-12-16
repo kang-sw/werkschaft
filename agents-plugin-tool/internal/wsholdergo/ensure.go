@@ -35,6 +35,8 @@ func (e *ErrHolderDraining) Error() string {
 type EnsureOptions struct {
 	// InstanceID is the lowercase 32-hex holder ID for a shard only.
 	InstanceID string
+	// ShardAdapter selects an adapter for fresh launches only.
+	ShardAdapter string
 	// PrepareLaunch binds an optional mutable launch path until the child proves
 	// its identity. Both Core and PTY go through this same bootstrap boundary.
 	PrepareLaunch func(context.Context) (ExecutableIdentity, func(), error)
@@ -390,7 +392,13 @@ func NewManager(o EnsureOptions) (*Manager, error) {
 // ShardManager clones the manager's options for the shard namespace.
 // An empty instance creates a discovery-only shard manager.
 func (m *Manager) ShardManager(instance string) (*Manager, error) {
+	return m.ShardManagerFor(instance, "")
+}
+
+// ShardManagerFor selects an adapter for fresh launches.
+func (m *Manager) ShardManagerFor(instance, adapter string) (*Manager, error) {
 	opts := m.opts
+	opts.ShardAdapter = adapter
 	opts.Kind = string(holderShard)
 	opts.InstanceID = instance
 	if opts.PrepareShardLaunch != nil {

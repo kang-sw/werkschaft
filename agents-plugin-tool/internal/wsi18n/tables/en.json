@@ -8365,5 +8365,7 @@
   "js.recovery.banner.dump_saved_path": "Saved: {0}",
   "js.recovery.banner.dump_started": "Download started",
   "js.recovery.banner.reload": "Reload",
-  "js.recovery.banner.title": "A display error interrupted the page."
+  "js.recovery.banner.title": "A display error interrupted the page.",
+  "js.settings.key.codex.app_server_multiplexer.description": "Share one Codex app-server process across eligible hosted sessions on the same account slot. Read at launch; disabled by default.",
+  "js.settings.key.codex.app_server_multiplexer.label": "Codex app-server multiplexer"
 }

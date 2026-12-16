@@ -8365,5 +8365,7 @@
   "js.recovery.banner.dump_saved_path": "Salvo: {0}",
   "js.recovery.banner.dump_started": "Download iniciado",
   "js.recovery.banner.reload": "Recarregar",
-  "js.recovery.banner.title": "Um erro de exibição interrompeu a página."
+  "js.recovery.banner.title": "Um erro de exibição interrompeu a página.",
+  "js.settings.key.codex.app_server_multiplexer.description": "Compartilha um processo app-server do Codex entre sessões hospedadas compatíveis no mesmo slot de conta. Lido na inicialização; desativado por padrão.",
+  "js.settings.key.codex.app_server_multiplexer.label": "Multiplexador app-server do Codex"
 }

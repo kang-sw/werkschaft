@@ -281,6 +281,7 @@ func (c *conv) handOff() error {
 	now := c.r.opts.Now()
 	reg := registration(c.record(), now)
 	reg.Hosted, reg.HostPID, reg.HostStopped = false, 0, false
+	reg.SharedHolderID = ""
 	reg.EndedAt = now.UTC().Format(time.RFC3339)
 	err := wsdashboard.WriteRegistration(c.r.opts.Dir, reg)
 	unlock()

@@ -504,6 +504,9 @@ type Runner struct {
 	credMu  sync.RWMutex
 	credGen map[[2]string]uint64 // harness, normalized slot ID
 
+	shardVersions shardVersionCache
+	shardProfiles shardProfiles
+
 	archiveHooksMu  sync.RWMutex
 	archivePromoter func(context.Context, string) (bool, error)
 	archiveLocator  func(string) []string

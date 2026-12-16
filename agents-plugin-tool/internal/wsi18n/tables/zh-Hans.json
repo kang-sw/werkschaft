@@ -8365,5 +8365,7 @@
   "js.recovery.banner.dump_saved_path": "已保存：{0}",
   "js.recovery.banner.dump_started": "已开始下载",
   "js.recovery.banner.reload": "重新加载",
-  "js.recovery.banner.title": "显示错误中断了页面。"
+  "js.recovery.banner.title": "显示错误中断了页面。",
+  "js.settings.key.codex.app_server_multiplexer.description": "让同一账户槽位中符合条件的托管会话共享一个 Codex app-server 进程。启动时读取；默认关闭。",
+  "js.settings.key.codex.app_server_multiplexer.label": "Codex app-server 多路复用器"
 }

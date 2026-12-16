@@ -38,6 +38,7 @@ func registrationClosedAt(reg Registration, closedAt string) Registration {
 	if closedAt != "" {
 		reg.EndedAt = closedAt
 		reg.HostPID = 0
+		reg.SharedHolderID = ""
 		reg.HostStopped = true
 	}
 	return reg
