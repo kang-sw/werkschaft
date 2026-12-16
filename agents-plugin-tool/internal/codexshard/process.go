@@ -12,7 +12,8 @@ import (
 const (
 	maxChildLine   = 4 << 20
 	maxOutputLines = 1024
-	maxOutputBytes = maxHostLine + 1
+	maxOutputBytes = (16 << 20) + 1
+	maxOutputFrame = maxHostLine + maxIDBytes + 1 // restored ID and newline
 )
 
 // The router transfers immutable, newline-terminated frames. Both queues
@@ -39,6 +40,30 @@ func (q *frames) pop() []byte {
 	return line
 }
 
+// One exceptional reply can coexist with the ordinary backlog. Both count
+// toward the line limit, and partial reads keep the whole frame charged.
+type outputFrames struct {
+	frames
+	largeBytes int
+}
+
+func (q *outputFrames) push(line []byte) bool {
+	if len(line) <= maxOutputBytes {
+		return q.frames.push(line, maxOutputLines, maxOutputBytes+q.largeBytes)
+	}
+	if q.largeBytes != 0 || !q.frames.push(line, maxOutputLines, q.size+maxOutputFrame) {
+		return false
+	}
+	q.largeBytes = len(line)
+	return true
+}
+
+func (q *outputFrames) pop() {
+	if len(q.frames.pop()) > maxOutputBytes {
+		q.largeBytes = 0
+	}
+}
+
 // The host lock protects all virtual state except concurrent Write ordering.
 // Wait observes the final exit through done, independently of stdout draining.
 type process struct {
@@ -48,7 +73,7 @@ type process struct {
 	stdout  childOutput
 	stderr  io.ReadCloser
 	partial []byte
-	output  frames
+	output  outputFrames
 	offset  int
 	ready   *sync.Cond
 	exit    wsholdergo.ExitStatus
@@ -244,7 +269,7 @@ func (out *childOutput) Close() error {
 	p.h.mu.Lock()
 	defer p.h.mu.Unlock()
 	out.closed = true
-	p.output = frames{}
+	p.output = outputFrames{}
 	p.ready.Broadcast()
 	p.stopLocked(wsholdergo.ExitStatus{Code: -1, Reason: "stdout_closed"})
 	return nil

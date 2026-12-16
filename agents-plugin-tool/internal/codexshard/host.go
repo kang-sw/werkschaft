@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	maxHostLine   = 16 << 20
+	// Match wsagent.maxLineBytes for thread/read recovery with includeTurns.
+	maxHostLine   = 64 << 20
 	maxInputBytes = 8 << 20
 	maxInputLines = 64
 	// Keep space for a full shard of declines and unsubscribes even when
@@ -193,7 +194,7 @@ func (h *host) dispatchLocked(routes []route) {
 			}
 			h.inputReady.Signal()
 		} else if p := h.children[r.child]; p != nil {
-			if !p.output.push(r.line, maxOutputLines, maxOutputBytes) {
+			if !p.output.push(r.line) {
 				p.stopLocked(wsholdergo.ExitStatus{Code: -1, Reason: "output_overflow"})
 			} else {
 				p.ready.Signal()
@@ -232,13 +233,39 @@ func (h *host) writeInput(proc wsholdergo.Process) {
 	}
 }
 
+// Borrow the reader's buffer for ordinary lines. Assemble longer lines only
+// for this call so an occasional large reply cannot pin a grown scanner buffer.
+func readHostLine(r *bufio.Reader, limit int) ([]byte, bool) {
+	var buf bytes.Buffer
+	for {
+		part, more, err := r.ReadLine()
+		if err != nil {
+			// A final unterminated line may end exactly on a buffer boundary.
+			return buf.Bytes(), err == io.EOF && buf.Len() != 0
+		}
+		if len(part) > limit-buf.Len() {
+			return nil, false
+		}
+		if !more && buf.Len() == 0 {
+			return part, true
+		}
+		buf.Write(part)
+		if !more {
+			return buf.Bytes(), true
+		}
+	}
+}
+
 func (h *host) readOutput(proc wsholdergo.Process) {
 	defer h.pumps.Done()
-	scanner := bufio.NewScanner(proc.Stdout())
-	scanner.Buffer(make([]byte, 64<<10), maxHostLine+2)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) > maxHostLine {
+	src := &io.LimitedReader{R: proc.Stdout()}
+	reader := bufio.NewReaderSize(src, 64<<10)
+	for {
+		// Fail an unterminated overrun without waiting for another full
+		// fragment. Allow CRLF and count any bytes already read ahead.
+		src.N = int64(maxHostLine + 2 - reader.Buffered())
+		line, ok := readHostLine(reader, maxHostLine)
+		if !ok {
 			break
 		}
 		if len(bytes.TrimSpace(line)) == 0 {

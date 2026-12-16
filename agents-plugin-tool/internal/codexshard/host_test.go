@@ -243,6 +243,57 @@ func TestHostConcurrentChildren(t *testing.T) {
 	}
 }
 
+func TestHostLineLimit(t *testing.T) {
+	// Use a small limit and reader to exercise fragment boundaries cheaply.
+	const limit = 32
+	full := strings.Repeat("a", limit)
+	for _, ending := range []string{"\n", "\r\n", ""} {
+		r := bufio.NewReaderSize(strings.NewReader(full+ending), 16)
+		if line, ok := readHostLine(r, limit); !ok || string(line) != full {
+			t.Fatalf("lost full line with ending %q", ending)
+		}
+		if _, ok := readHostLine(r, limit); ok {
+			t.Fatal("expected EOF")
+		}
+		r = bufio.NewReaderSize(strings.NewReader(full+"x"+ending), 16)
+		if _, ok := readHostLine(r, limit); ok {
+			t.Fatalf("accepted overlong line with ending %q", ending)
+		}
+	}
+}
+
+func TestHostLargeThreadRead(t *testing.T) {
+	f := newServer(t)
+	a, b := f.start(t, "a"), f.start(t, "b")
+	r := f.handshake(t, a, b)
+	for i, p := range []*process{a, b} {
+		send(t, p.Stdin(), `{"method":"thread/start","id":1}`+"\n")
+		open := next(t, f.reader, "thread/start")
+		send(t, f.output, fmt.Sprintf(`{"id":%s,"result":{"thread":{"id":"t%d"}}}`+"\n", open["id"], i))
+		next(t, r[i], "")
+	}
+
+	send(t, b.Stdin(), `{"method":"turn/start","id":2,"params":{"threadId":"t1"}}`+"\n")
+	turn := next(t, f.reader, "turn/start")
+	send(t, a.Stdin(), `{"method":"thread/read","id":"wsc/recover/1/2","params":{"threadId":"t0","includeTurns":true}}`+"\n")
+	read := next(t, f.reader, "thread/read")
+	const payload = 16 << 20
+	send(t, f.output, fmt.Sprintf(`{"id":%s,"result":{"thread":{"id":"t0","turns":[{"text":"`, read["id"]))
+	send(t, f.output, strings.Repeat("z", payload))
+	send(t, f.output, `"}]}}}`+"\r\n")
+
+	// Leave the large reply unread while the sibling finishes its RPC.
+	send(t, f.output, `{"method":"turn/completed","params":{"threadId":"t0"}}`+"\n")
+	send(t, f.output, fmt.Sprintf(`{"id":%s,"result":{"turn":{"id":"sibling"}}}`+"\n", turn["id"]))
+	if m := next(t, r[1], ""); string(m["id"]) != "2" || string(m["result"]) != `{"turn":{"id":"sibling"}}` {
+		t.Fatal("sibling reply lost or misrouted")
+	}
+	if m := next(t, r[0], ""); string(m["id"]) != `"wsc/recover/1/2"` || bytes.Count(m["result"], []byte("z")) != payload {
+		t.Fatal("large thread/read reply truncated or misrouted")
+	}
+	next(t, r[0], "turn/completed")
+}
+
 func TestHostStalledDiagnostics(t *testing.T) {
 	f := newServer(t)
 	r, w := io.Pipe()

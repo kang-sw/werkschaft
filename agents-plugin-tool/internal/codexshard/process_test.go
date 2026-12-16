@@ -46,6 +46,31 @@ func TestVirtualInputFailureIsLocal(t *testing.T) {
 	}
 }
 
+func TestOutputFrameBudget(t *testing.T) {
+	// Exercise the byte limits with slices of one untouched backing array.
+	const largest = (64 << 20) + maxIDBytes + 1
+	frame := make([]byte, largest+1)
+	var q outputFrames
+	if q.push(frame) {
+		t.Fatal("accepted a frame beyond the remapped response limit")
+	}
+	ordinary, large := frame[:(16<<20)+1], frame[:largest]
+	if !q.push(ordinary) || !q.push(large) {
+		t.Fatal("full backlog prevented one maximum-size reply")
+	}
+	if q.push(frame[:1]) {
+		t.Fatal("ordinary backlog exceeded its byte limit")
+	}
+	q.pop()
+	if q.push(large) || !q.push(ordinary) {
+		t.Fatal("draining ordinary bytes released the wrong budget")
+	}
+	q.pop()
+	if !q.push(large) {
+		t.Fatal("draining the large reply did not release its budget")
+	}
+}
+
 func TestVirtualSlowReader(t *testing.T) {
 	f := newServer(t)
 	a, b := f.start(t, "a"), f.start(t, "b")
