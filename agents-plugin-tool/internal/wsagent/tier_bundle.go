@@ -1,11 +1,18 @@
 package wsagent
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
+
+func (r *Runner) leadTierConfig(root string) wsconfig.Options {
+	cfg := r.opts.Config
+	// Both anchors belong to the requested worktree, never the daemon's root.
+	cfg.RepoRoot = canonicalWorktreePath(root)
+	cfg.ProjectRoot = cfg.RepoRoot
+	return cfg
+}
 
 // validLeadTierBundle treats browser provenance as a hint. An invalid or stale
 // claim must never prevent a lead from launching with its chosen settings.
@@ -21,10 +28,7 @@ func (r *Runner) validLeadTierSlot(req leadRequest) (slug, size string) {
 	if req.TierBundle == "" {
 		return "", ""
 	}
-	cfg := r.opts.Config
-	// Both anchors belong to the requested worktree, never the daemon's root.
-	cfg.RepoRoot = filepath.Clean(strings.TrimSpace(req.Root))
-	cfg.ProjectRoot = cfg.RepoRoot
+	cfg := r.leadTierConfig(req.Root)
 	graph, err := r.tierGraph(AgentCaller{Config: cfg})
 	if err != nil || graph.Err() != nil {
 		return "", ""
