@@ -119,6 +119,7 @@
   "fixture": {
     "topics": 12,
     "historyPerTopic": 60,
+    "longTopicHistory": 160,
     "conversationEntries": 400,
     "viewport": {
       "width": 1680,
@@ -142,9 +143,10 @@
   "ceilings": {
     "connectedPeak": 11300,
     "plateauTolerance": 0.03,
+    "warmupGrowth": 0.25,
     "templateNodes": 0,
-    "unexplainedNodes": 12200,
-    "unexplainedGrowth": 650,
+    "unexplainedNodes": 60000,
+    "unexplainedGrowth": 10000,
     "docFrames": 2,
     "boardCacheBytes": 20480,
     "boardCacheEntries": 3,
@@ -168,5 +170,18 @@
     "idleTimers": 14,
     "idleRaf": 1,
     "switchForced": 85
+  },
+  "interimRatchets": {
+    "decision": "(5270)=a",
+    "owner": "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak",
+    "note": "Temporary decrease-only caps for the detached-stream leak that real lazy history (CB-01) exposed. They only ever decrease and retire to their targets when the owner ticket lands; every other owner-settled ratchet keeps its original cap.",
+    "unexplainedGrowth": {
+      "cap": 10000,
+      "target": 650
+    },
+    "unexplainedNodes": {
+      "cap": 60000,
+      "target": 12200
+    }
   }
 }

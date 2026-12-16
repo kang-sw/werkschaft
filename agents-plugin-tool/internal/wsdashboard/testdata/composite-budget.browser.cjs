@@ -60,7 +60,7 @@ const DEFERRED = {
 const NOT_DEFERRED = [path.join(__dirname, '../assets/rail.js')];
 const DEFERRED_BY_PATH = new Map(Object.entries(DEFERRED).map(([rel, abs]) => [abs, rel]));
 // Every frozen ceiling an enforced run reads (composite-budget.json).
-const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'unexplainedNodes', 'unexplainedGrowth', 'docFrames',
+const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'warmupGrowth', 'templateNodes', 'unexplainedNodes', 'unexplainedGrowth', 'docFrames',
   'boardCacheBytes', 'boardCacheEntries', 'conversationCacheBytes', 'conversationCacheEntries', 'nonDroppableBytes', 'retraversalLoading',
   'schedulerReadPassFlush', 'bcolSchedulerFlush', 'ambientRefitFlush', 'boardRailForced', 'bcolNonDeferredForced', 'convoScrollForced', 'maxLayoutMs', 'scrollLayoutMs',
   'hiddenTimers', 'wakeFrames', 'optedInMinRaf', 'optedInMaxFrameMs', 'optedInFrameMsPerWindow', 'idleTimers', 'idleRaf', 'switchForced'];
@@ -1047,6 +1047,25 @@ async function expandHistory(frame) {
   });
 }
 
+// One history past the whiteboard rolling cap (fixture longTopicHistory):
+// after expandHistory's first page, a second explicit load-older page on
+// topic 01 mounts more rows than whiteboardRows, so rolling eviction fills
+// the non-droppable row cache (stream.js rowHTML) the gate checks exercised.
+async function expandLongTopic(frame) {
+  const GAP = '#r-board section.topic[data-topic$=" topic 01"] .history-gap[data-lazy]';
+  await waitUntil('topic 01 first page settles', () => frame.evaluate(sel => { const g = document.querySelector(sel); return !!g && !g.hasAttribute('data-loading'); }, GAP));
+  const before = await frame.evaluate(sel => {
+    const g = document.querySelector(sel);
+    g.querySelector('button[data-load="up"]').click();
+    return +g.getAttribute('data-count');
+  }, GAP);
+  assert.ok(before > 0, 'topic 01 keeps a lazy gap after its first page (fixture longTopicHistory)');
+  await waitUntil('topic 01 second page lands', () => frame.evaluate(([sel, n]) => {
+    const g = document.querySelector(sel);
+    return !g || (!g.hasAttribute('data-loading') && +g.getAttribute('data-count') < n);
+  }, [GAP, before]));
+}
+
 async function runProfile(browser, name) {
   const optedIn = name === 'optedIn';
   const R = report.profiles[name] = { cycles: [] };
@@ -1153,6 +1172,8 @@ async function runProfile(browser, name) {
     const bootIds = new Set(await frame.evaluate(boardEntryIds));
     await expandHistory(frame);
     await settle(tab, frame, name + ' expanded');
+    await expandLongTopic(frame);
+    await settle(tab, frame, name + ' long topic expanded');
     const bcol = await scroller(frame, '#bcol');
     const convo = await scroller(frame, '#convo');
     const hooked = await frame.evaluate(cacheHook);
@@ -1251,23 +1272,31 @@ async function runProfile(browser, name) {
     check(name, 'conversation-entries cache peak entries', caches.conversation.peakEntries <= C.conversationCacheEntries, caches.conversation, C.conversationCacheEntries);
     check(name, 'non-droppable row cache exercised', caches.nonDroppable.peakBytes > 0, caches.nonDroppable, '> 0');
     const first = R.cycles[0];
+    // Cycle 0 is the warm-up: lazy pages land during it, so its peak sits
+    // below a warm cycle's by at most warmupGrowth. Every later cycle stays
+    // within plateauTolerance of the first warm cycle (cycle 1).
+    const warm = R.cycles[Math.min(1, R.cycles.length - 1)];
     R.cycles.forEach((cyc, i) => {
       const s = cyc.settled;
       check(name, `cycle ${i} connected DOM peak under ceiling`, cyc.peak <= C.connectedPeak, cyc.peak, C.connectedPeak);
-      check(name, `cycle ${i} connected DOM plateau`, cyc.peak <= first.peak * (1 + C.plateauTolerance), cyc.peak, Math.round(first.peak * (1 + C.plateauTolerance)));
+      if (i === 1) check(name, 'cycle 1 connected DOM warm-up growth over cycle 0', cyc.peak <= first.peak * (1 + C.warmupGrowth), cyc.peak, Math.round(first.peak * (1 + C.warmupGrowth)));
+      if (i > 1) check(name, `cycle ${i} connected DOM plateau over warm cycle 1`, cyc.peak <= warm.peak * (1 + C.plateauTolerance), cyc.peak, Math.round(warm.peak * (1 + C.plateauTolerance)));
       check(name, `cycle ${i} settled ledger transitions = 0`, s.transitions === 0, s.transitions, 0);
       check(name, `cycle ${i} template residency`, s.templates <= C.templateNodes, s.templates, C.templateNodes);
-      check(name, `cycle ${i} renderer nodes beyond connected+ledger`, s.unexplained <= C.unexplainedNodes, s.unexplained, C.unexplainedNodes);
-      // (4940)=a decrease-only ratchet, owned by
+      // (5270)=a interim decrease-only ratchets, both owned by
       // 261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak:
-      // re-traversal retains detached stream roots, so unexplained nodes grow
-      // per cycle; the ceiling only ever decreases and retires to flat.
-      if (i > 0) check(name, `cycle ${i} unexplained node growth per cycle (ratchet)`, s.unexplained - R.cycles[i - 1].settled.unexplained <= C.unexplainedGrowth, s.unexplained - R.cycles[i - 1].settled.unexplained, C.unexplainedGrowth);
+      // with real lazy history, re-traversal retains detached stream roots
+      // (renderer nodes outside connected DOM and the ledger). The interim
+      // caps (composite-budget.json interimRatchets) only ever decrease and
+      // retire to their targets (unexplainedNodes 12200; unexplainedGrowth
+      // 650 under (4940)=a, then flat) when that ticket lands.
+      check(name, `cycle ${i} renderer nodes beyond connected+ledger (interim ratchet)`, s.unexplained <= C.unexplainedNodes, s.unexplained, C.unexplainedNodes);
+      if (i > 0) check(name, `cycle ${i} unexplained node growth per cycle (interim ratchet)`, s.unexplained - R.cycles[i - 1].settled.unexplained <= C.unexplainedGrowth, s.unexplained - R.cycles[i - 1].settled.unexplained, C.unexplainedGrowth);
       check(name, `cycle ${i} doc frames`, s.docFrames <= C.docFrames, s.docFrames, C.docFrames);
       check(name, `cycle ${i} board cache bytes`, s.boardBytes <= C.boardCacheBytes, s.boardBytes, C.boardCacheBytes);
       check(name, `cycle ${i} board cache entries`, s.boardEntries <= C.boardCacheEntries, s.boardEntries, C.boardCacheEntries);
       check(name, `cycle ${i} non-droppable row cache bounded`, s.nonDroppable <= C.nonDroppableBytes, s.nonDroppable, C.nonDroppableBytes);
-      check(name, `cycle ${i} non-droppable row cache flat`, s.nonDroppable <= first.settled.nonDroppable * (1 + C.plateauTolerance), s.nonDroppable, Math.round(first.settled.nonDroppable * (1 + C.plateauTolerance)));
+      if (i > 1) check(name, `cycle ${i} non-droppable row cache flat over warm cycle 1`, s.nonDroppable <= warm.settled.nonDroppable * (1 + C.plateauTolerance), s.nonDroppable, Math.round(warm.settled.nonDroppable * (1 + C.plateauTolerance)));
       check(name, `cycle ${i} sandboxed topic frames measured`, s.sandboxedDocs >= 1, s.sandboxedDocs, '>=1');
       check(name, `cycle ${i} every traversal leg moved its surface`, cyc.legs.every(l => +l.split(' ').pop() > 0), cyc.legs, 'steps > 0 per leg');
       check(name, `cycle ${i} lazy history rows materialized`, cyc.lazyMaterialized > 0, cyc.lazyMaterialized, '>0');
@@ -1588,6 +1617,14 @@ process.on('SIGTERM', () => {
   const missing = CEILING_KEYS.filter(key => typeof C[key] !== 'number');
   if (!CALIBRATE && missing.length) {
     console.error('COMPOSITE-BUDGET FAIL: composite-budget.json lacks frozen ceilings: ' + missing.join(', '));
+    process.exit(1);
+  }
+  // (5270)=a interim ratchets: the enforced ceiling is the annotated cap,
+  // and a cap never sits below its retirement target.
+  const interim = Object.entries(B.interimRatchets || {}).filter(([, v]) => v && typeof v === 'object');
+  const drift = interim.filter(([key, v]) => C[key] !== v.cap || !(v.cap >= v.target));
+  if (!CALIBRATE && drift.length) {
+    console.error('COMPOSITE-BUDGET FAIL: interimRatchets disagree with ceilings: ' + drift.map(([key]) => key).join(', '));
     process.exit(1);
   }
   // Default site isolation: the sandboxed doc frames keep their own renderer

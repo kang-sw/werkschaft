@@ -90,7 +90,13 @@ func compositeIdentity(t *testing.T) string {
 // and one topic with open asks. Bodies are named after id so the A and B
 // boards never share a card key. It returns the board state, which the page
 // fake's lazy-history routes (topic range, topic history) serve from.
-func compositeBoard(t *testing.T, id string, topics, history int) *wswhiteboard.State {
+//
+// Topic 01 holds longHistory entries instead: automatic fill asks one lazy
+// page per history, so only the driver's explicit load-older clicks on that
+// topic mount more rows than the whiteboard rolling cap (residency-ledger
+// whiteboardRows), and rolling eviction then fills the non-droppable row
+// cache (stream.js rowHTML) the gate must see exercised.
+func compositeBoard(t *testing.T, id string, topics, history, longHistory int) *wswhiteboard.State {
 	t.Helper()
 	// LoadedAt is the board incarnation the range route stamps on each answer.
 	st := &wswhiteboard.State{LoadedAt: "2026-12-01T00:00:00.000Z"}
@@ -103,7 +109,11 @@ func compositeBoard(t *testing.T, id string, topics, history int) *wswhiteboard.
 	}
 	for i := 0; i < topics; i++ {
 		name := fmt.Sprintf("%s topic %02d", id, i)
-		for j := 0; j < history; j++ {
+		n := history
+		if i == 1 && longHistory > 0 {
+			n = longHistory
+		}
+		for j := 0; j < n; j++ {
 			apply(fmt.Sprintf("<wb:topic name=%q><wb:log>%s history %d/%d. Retained context with **formatting**, `code` and a [link](https://example.invalid/%d) for real lazy history.</wb:log></wb:topic>", name, id, i, j, j))
 		}
 		// The panel and asks live in the newest topics so they are inside the
@@ -192,6 +202,7 @@ func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
 		Fixture struct {
 			Topics       int `json:"topics"`
 			History      int `json:"historyPerTopic"`
+			LongHistory  int `json:"longTopicHistory"`
 			Conversation int `json:"conversationEntries"`
 		} `json:"fixture"`
 	}
@@ -269,7 +280,7 @@ func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
 	}
 	f.src.mu.Unlock()
 	for _, id := range []string{"livesession", "livepeer"} {
-		st := compositeBoard(t, id, budget.Fixture.Topics, budget.Fixture.History)
+		st := compositeBoard(t, id, budget.Fixture.Topics, budget.Fixture.History, budget.Fixture.LongHistory)
 		db, err := wswhiteboard.CreateBoardDB(t.TempDir(), st, wswhiteboard.BoardDBOptions{})
 		if err != nil {
 			t.Fatalf("CreateBoardDB(%s): %v", id, err)
