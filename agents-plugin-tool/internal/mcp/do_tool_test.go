@@ -112,6 +112,61 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 	}
 }
 
+// String formats are normalized by handlers. An enum would reject these
+// spellings in Code Mode before the handler can apply its own rules.
+func TestDoCoreFormatCompatibility(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, tc := range []struct {
+		name, format                    string
+		directJSON, innerJSON, rejected bool
+	}{
+		{"doc", "", false, false, false},
+		{"doc", "  JsOn ", true, true, false},
+		{"doc", "invalid", false, false, false},
+		{"runtime.read", "  ", false, true, false},
+		{"runtime.read", "invalid", false, false, false},
+		{"git.resolve_impl_branch", "", false, true, false},
+		{"git.resolve_impl_branch", "  JSON ", true, true, false},
+		{"git.resolve_impl_branch", " TeXT ", false, false, false},
+		{"git.resolve_impl_branch", "invalid", false, false, true},
+	} {
+		t.Run(tc.name+"/"+tc.format, func(t *testing.T) {
+			args := map[string]any{"format": tc.format}
+			switch tc.name {
+			case "doc":
+				args["tier"] = 1
+			case "git.resolve_impl_branch":
+				args["ticket_stem"], args["base"] = "260921-feat-example", "develop"
+			}
+			code := "return typeof ws." + tc.name + "(" + catalogLiteral(args) + ");"
+			if toolDeclaresSessionKey(tc.name) {
+				args["session_key"] = key
+			}
+			direct := callToolOnce(t, s, 1, tc.name, args)
+			inner := runDo(t, s, key, code)
+			if callResponseIsError(t, direct) != tc.rejected || responseIsError(inner) != tc.rejected {
+				t.Fatalf("direct=%s inner=%s", direct, doResponseText(inner))
+			}
+			if tc.rejected {
+				if !strings.Contains(toolText(t, direct), "invalid format") || !strings.Contains(doResponseText(inner), "invalid format") {
+					t.Fatalf("expected handler rejection, got direct=%s inner=%s", direct, doResponseText(inner))
+				}
+				return
+			}
+			if got := toolText(t, direct); json.Valid([]byte(got)) != tc.directJSON {
+				t.Fatalf("direct JSON=%v expected, got %q", tc.directJSON, got)
+			}
+			want := "string"
+			if tc.innerJSON {
+				want = "object"
+			}
+			if got := doValue(t, inner); got != want {
+				t.Fatalf("inner type = %v, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestDoMultiStepAndFormat(t *testing.T) {
 	for _, namespace := range []string{"ws", "wsflow"} {
 		t.Run(namespace, func(t *testing.T) {

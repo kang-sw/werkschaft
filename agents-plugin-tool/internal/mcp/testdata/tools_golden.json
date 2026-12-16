@@ -1,11 +1,11 @@
 [
   {
-    "description": "Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool. Example: ws.doc({ tool: \"ws/path.generate\" }).",
+    "description": "Search visible ws tools or get full documentation and a TypeScript signature with ws.doc({ tool: \"ws/path.generate\" }). Exact lookup ignores search filters and fails for unavailable tools. Compact text by default, including in ws/do. Request json for structured results.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "format": {
-          "description": "\"json\" for structured output; compact text by default.",
+          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "namespace": {
@@ -17,7 +17,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Caller ws session key for visibility and authority filtering.",
+          "description": "Session key for visibility and authority filters. Defaults to the connection identity.",
           "type": "string"
         },
         "tier": {
@@ -71,7 +71,7 @@
     "name": "do"
   },
   {
-    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint.",
+    "description": "Trigger session compaction. The session stops as soon as the call returns while a separate summarizer writes the checkpoint.",
     "inputSchema": {
       "properties": {
         "hint": {
@@ -91,19 +91,19 @@
     "name": "compact"
   },
   {
-    "description": "Call a ws tool by name when it is missing from the client's tool list. No tool: list names. No arguments: show description and schema.",
+    "description": "Call a ws tool by name when it is missing from the client's tool list. Omit tool to list names or arguments for the description and schema. Pass {} to run without arguments.",
     "inputSchema": {
       "properties": {
         "arguments": {
-          "description": "Arguments to pass to the tool.",
+          "description": "Target arguments.",
           "type": "object"
         },
         "session_key": {
-          "description": "Your ws session key for list/schema authority.",
+          "description": "List/schema authority. Fills a blank inner session key if accepted.",
           "type": "string"
         },
         "tool": {
-          "description": "Tool name (canonical or advertised alias).",
+          "description": "Canonical name or advertised alias, except call itself.",
           "type": "string"
         }
       },
@@ -112,7 +112,7 @@
     "name": "call"
   },
   {
-    "description": "Return ws-mcp runtime metadata for compatibility checks.",
+    "description": "Return ws-mcp runtime metadata for compatibility checks. Text skips empty version or source commit fields.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -125,11 +125,11 @@
     "name": "runtime.read"
   },
   {
-    "description": "Return recent in-process MCP debug events as JSONL.",
+    "description": "Read the latest in-process debug events in chronological order, one JSON object per line.",
     "inputSchema": {
       "properties": {
         "limit": {
-          "description": "Maximum number of events to return. Defaults to 80 and is capped.",
+          "description": "Return at most 256 events. Omitted or nonpositive limits default to 80.",
           "type": "integer"
         }
       },
@@ -138,11 +138,11 @@
     "name": "runtime.debug_events"
   },
   {
-    "description": "Return the descendant session-key subtree under a lead session key. Defaults to immediate live children; use depth 0 for the full subtree.",
+    "description": "List descendant session keys for a lead, including live children by default. Leaf and delegate callers are excluded, but both roles can appear in results.",
     "inputSchema": {
       "properties": {
         "depth": {
-          "description": "Maximum descendant depth to return. Defaults to 1; 0 returns the full subtree.",
+          "description": "Maximum descendant depth to return. Defaults to 1. Use 0 for the full subtree.",
           "type": "integer"
         },
         "format": {
@@ -154,7 +154,7 @@
           "type": "boolean"
         },
         "scope": {
-          "description": "Filter descendants by scope. Defaults to any (all scopes).",
+          "description": "Default \"any\" includes all scopes, even leaf keys. Use \"control\" for leads or \"delegate\" for delegates.",
           "enum": [
             "control",
             "delegate",
@@ -212,7 +212,7 @@
     "name": "ferrule"
   },
   {
-    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It survives compaction and resume with the session key; read it back with agenda.list, and clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
+    "description": "Save working context, rationale, next steps and open questions under a key. The agenda survives compaction and resume with that session key. Read with agenda.list and clear finished work with agenda.clear. Use todo for ordered steps and note.write for facts needed in future sessions.",
     "inputSchema": {
       "properties": {
         "key": {
@@ -220,7 +220,7 @@
           "type": "string"
         },
         "merge": {
-          "description": "When true, apply value to the stored blob as an RFC 7396 JSON Merge Patch: a field set to null is removed, an object field merges recursively, and any other value (array, string, number, boolean) replaces the field whole. A missing key or a non-object stored blob is patched as {}. value must be an object. A field cannot be set to a literal null this way; use agenda.clear to remove the whole key. Absent or false replaces the blob.",
+          "description": "By default, replace the blob. Set true to send only changes as an RFC 7396 JSON Merge Patch object. Objects merge recursively, arrays and scalars replace whole fields, and null removes a field. Replace the blob to store a literal null field. Missing or non-object blobs start as {}. Use agenda.clear to remove the key.",
           "type": "boolean"
         },
         "session_key": {
@@ -242,15 +242,15 @@
     "name": "agenda.set"
   },
   {
-    "description": "Remove the session-level agenda blob stored under a key. A missing key is a no-op. Pass all: true instead of key to clear every agenda blob for the session in one call.",
+    "description": "Remove agenda data for this session. A missing key is a no-op.",
     "inputSchema": {
       "properties": {
         "all": {
-          "description": "When true, clear every agenda blob for the session. key is ignored.",
+          "description": "Set true to clear every blob and ignore key. Defaults to false.",
           "type": "boolean"
         },
         "key": {
-          "description": "Agenda blob name to remove. Omit when all: true.",
+          "description": "Required unless all is true.",
           "type": "string"
         },
         "session_key": {
@@ -266,15 +266,15 @@
     "name": "agenda.clear"
   },
   {
-    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.",
+    "description": "By default, show each session agenda key with a one-line summary. For pretty-printed JSON, choose either key or full=true.",
     "inputSchema": {
       "properties": {
         "full": {
-          "description": "When true, return every agenda blob's complete pretty-printed JSON value in sorted key order. Do not combine with key.",
+          "description": "Read all complete values in sorted key order. Defaults to false.",
           "type": "boolean"
         },
         "key": {
-          "description": "Agenda blob name whose complete pretty-printed JSON value to return. A missing key is an error. Do not combine with full.",
+          "description": "Read one complete value. A missing key is an error.",
           "type": "string"
         },
         "session_key": {
@@ -290,23 +290,23 @@
     "name": "agenda.list"
   },
   {
-    "description": "Resolve a ticket's canonical implementation branch before worktree provisioning. Pure name resolution: base is the exact run base/current branch (including goal/* or impl/*); no branch is created, and it does not inspect whether the branch exists or has landed (worktree.acquire and route.resolve_implement decide recreate-or-block). Uses the same merge-root and ticket identity authority as route.resolve_implement.",
+    "description": "Resolve a ticket's canonical branch before provisioning, using the merge root and ticket identity from route.resolve_implement. This checks syntax only and does not inspect whether the branch exists or has landed. worktree.acquire and route.resolve_implement decide whether to recreate or block. Use text or json, ignoring case and outer whitespace. Blank or omitted format gives text directly and JSON in ws/do. Other values fail.",
     "inputSchema": {
       "properties": {
         "base": {
-          "description": "Exact base/current branch for the run; must not be detached.",
+          "description": "Exact run base or current branch, including goal/* or impl/*. Detached HEAD is invalid.",
           "type": "string"
         },
         "format": {
-          "description": "Use json for structured output; default compact text.",
+          "description": "Output format.",
           "type": "string"
         },
         "session_key": {
-          "description": "Caller's ws session key.",
+          "description": "Your ws session key.",
           "type": "string"
         },
         "ticket_stem": {
-          "description": "Ticket identity to derive.",
+          "description": "Nonblank ticket stem.",
           "type": "string"
         }
       },
@@ -320,12 +320,12 @@
     "name": "git.resolve_impl_branch"
   },
   {
-    "description": "Inner step of the ticket-worker playbook; not a direct entry point — params are constructed by that playbook. Resolves normalized implementation facts and observed Git branch state into one deterministic implementation verdict, stores the 'implement' agenda blob, and replaces the todo list with the derived implement checklist.",
+    "description": "The ticket-worker route step determines a verdict from normalized facts and observed Git state, stores the 'implement' agenda blob and replaces the todo checklist. Only use this through that playbook.",
     "inputSchema": {
       "additionalProperties": true,
       "properties": {
         "params": {
-          "description": "Opaque implementation-routing input, constructed by the ticket-worker playbook. Inner step of that playbook; not a direct entry point — see its route step for the full field set.",
+          "description": "Playbook routing input. See the ticket-worker route step for fields. Pass them at the top level or inside params.",
           "type": "object"
         },
         "session_key": {
@@ -341,7 +341,7 @@
     "name": "route.resolve_implement"
   },
   {
-    "description": "Add a pending step to the session's ordered todo checklist with a caller-provided key (unique within the active list) and title. position defaults to \"end\" (append); \"before\"/\"after\" insert relative to ref_key, which is required for those positions and rejected for \"end\". Erased keys are reusable.",
+    "description": "Add a pending step to the session's ordered checklist. Erased keys are reusable.",
     "inputSchema": {
       "properties": {
         "instruction": {
@@ -352,11 +352,11 @@
           ]
         },
         "key": {
-          "description": "Caller-provided item key. Normalized to lowercase; accepts letters, digits, '.', '_', and '-'; leading or trailing whitespace is rejected; unique within the active list after normalization.",
+          "description": "Unique in the active list after lowercasing. Use letters a-z, digits, '.', '_' or '-' with no whitespace.",
           "type": "string"
         },
         "position": {
-          "description": "Where to add the item. Defaults to \"end\" (append). \"before\"/\"after\" require ref_key; \"end\" must not carry one.",
+          "description": "Defaults to end (append).",
           "enum": [
             "end",
             "before",
@@ -365,7 +365,7 @@
           "type": "string"
         },
         "ref_key": {
-          "description": "Existing item key to insert before/after. Required when position is before or after; must be omitted when position is end.",
+          "description": "Existing step key, required for before/after and forbidden for end.",
           "type": "string"
         },
         "session_key": {
@@ -387,7 +387,7 @@
     "name": "todo.add"
   },
   {
-    "description": "Mark a step on the session's ordered todo checklist as pending, wip, done, or defer. Session context and rationale belong in agenda.set, not todo. Successful raw/text output includes a full ordered checkpoint todo rendering with instructions only for adjacent actionable items; compact rows with hidden instructions get an indented ...+ marker.",
+    "description": "Set a step's status and return a full checkpoint todo rendering in order. Text shows instructions only for adjacent actionable items. An indented ...+ marks hidden instructions. Keep context and rationale in agenda.set.",
     "inputSchema": {
       "properties": {
         "key": {
@@ -460,7 +460,7 @@
     "name": "todo.clear"
   },
   {
-    "description": "Show the session's ordered checklist of steps with visible {key} tokens. Session context and rationale belong in agenda.set, not todo. Summary mode (default) shows all pending/wip items plus one adjacent context item on each side of each active block, collapsing the rest to '...'. Full mode shows every item in order.",
+    "description": "Show ordered steps with {key} tokens. Summary keeps pending and wip blocks plus one neighbor on each side, collapsing other rows to '...'. Full shows every step. Keep context and rationale in agenda.set.",
     "inputSchema": {
       "properties": {
         "mode": {
@@ -555,7 +555,7 @@
     "name": "todo.reorder"
   },
   {
-    "description": "Return sorted local API documentation cache domain names under ai-docs/.deps.",
+    "description": "List sorted API documentation domains under ai-docs/.deps. Only non-hidden directories count. A missing cache yields an empty list. Direct calls default to text, ws/do to a JSON array.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1741,7 +1741,7 @@
     "name": "studio.view_attachment"
   },
   {
-    "description": "Return the current ws configuration in one read-only view: the resolved config path and per-scope override resolution (session, project, global, builtin) plus the full tuning-knob catalog (each knob's writer, schema-derived field options, allowed/default scope, harness applicability, and current value). Use this to discover every supported config.tune key and its exact write contract. When session_key is supplied, session-scope overrides are included and annotated.",
+    "description": "Inspect the resolved config path and overrides across session, project, repo, global and builtin scopes. Use this read-only catalog to check config.tune values, field options, writers, harnesses and scope rules before writing.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1749,11 +1749,11 @@
           "type": "string"
         },
         "root_override": {
-          "description": "Optional rsrc root override (test/advanced use); when omitted the shipped rsrc tree is scanned.",
+          "description": "Advanced rsrc root override for tests. Defaults to the shipped tree.",
           "type": "string"
         },
         "session_key": {
-          "description": "Optional lead session key. When supplied, resolved override scopes and session-scope prompt overrides are included in the output.",
+          "description": "Optional session key (lead or child) to include session overrides, including prompts, and repo scope in resolution.",
           "type": "string"
         }
       },
@@ -1762,23 +1762,23 @@
     "name": "config.list"
   },
   {
-    "description": "Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.\u003cname\u003e. scope repo writes .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.",
+    "description": "Leads can write or reset a setting by key. Check config.list for values, scopes and harnesses. Pass strings for scalar knobs, {tier, backend, model, effort} for agents.tier (project or global), and a profile object for worktree.profile.\u003cname\u003e. Harness buckets reject other backends. Route across harnesses via agent.tier_routing, whose project-only bare map redirects bare sizes. Repo scope leaves .ws-workflow/config.json unstaged. Include the reported path in your next git.commit.",
     "inputSchema": {
       "properties": {
         "harness": {
-          "description": "For keys that vary by harness: claude, codex, pi, agy, or *. Defaults to this session's harness.",
+          "description": "For harness-specific keys, e.g. claude, codex, pi, agy or *. Defaults to the session harness.",
           "type": "string"
         },
         "key": {
-          "description": "Knob key, e.g. workflow.prefer_subagent, agents.tier, prompt.\u003cpointId\u003e, worktree.profile.\u003cname\u003e.",
+          "description": "Examples include workflow.prefer_subagent, agents.tier, prompt.\u003cpointId\u003e or worktree.profile.\u003cname\u003e.",
           "type": "string"
         },
         "reset": {
-          "description": "Drop the override to the default; agents.tier takes value {tier}, other keys none.",
+          "description": "Reset to default when supported. Pass {tier} for agents.tier and omit value otherwise.",
           "type": "boolean"
         },
         "scope": {
-          "description": "Storage scope; defaults to the key's declared scope.",
+          "description": "Defaults to the key's declared scope.",
           "enum": [
             "session",
             "project",
@@ -1788,7 +1788,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key; required for lead-authority and prompt.* keys and for scope session.",
+          "description": "Required for lead-authority keys, prompt.* and session scope.",
           "type": "string"
         },
         "value": {
@@ -1800,7 +1800,7 @@
               "type": "object"
             }
           ],
-          "description": "New value (see the description)."
+          "description": "New value as described above."
         }
       },
       "required": [
@@ -1811,7 +1811,7 @@
     "name": "config.tune"
   },
   {
-    "description": "Resolve config keys through session (including parents), project, repo, global and builtin scopes. Supply key or nonempty unique keys. Bulk JSON returns ordered per-key results; errors do not fail siblings. Manifest keys return typed values, falling back to defaults with a warning on invalid values; other keys return strings or unset. Text by default; format=json for structured output.",
+    "description": "Resolve one key or an ordered batch through session (including parents), project, repo, global and builtin scopes. Supply exactly one of key or keys. Bulk JSON isolates errors per key. Invalid typed manifest values fall back to defaults with warnings. Other keys return strings or unset. Direct calls default to text, ws/do to JSON.",
     "inputSchema": {
       "oneOf": [
         {
@@ -1841,11 +1841,11 @@
           "type": "string"
         },
         "key": {
-          "description": "Legacy single config key to read; mutually exclusive with keys.",
+          "description": "Single config key.",
           "type": "string"
         },
         "keys": {
-          "description": "Config keys to resolve independently in request order; mutually exclusive with key. Entries must be nonblank and unique.",
+          "description": "Resolve nonblank, unique keys independently in request order.",
           "items": {
             "type": "string"
           },
@@ -1854,7 +1854,7 @@
           "uniqueItems": true
         },
         "session_key": {
-          "description": "Optional ws session key. When supplied, session-scope values (including those inherited from the session's parent chain) and the session's committed repo scope take part in resolution.",
+          "description": "Includes inherited session overrides and the session's committed repo scope.",
           "type": "string"
         }
       },
@@ -1863,7 +1863,7 @@
     "name": "config.get"
   },
   {
-    "description": "Read-only: resolve a fixed agent tier (small, medium, large, or xlarge) to its {backend, model, effort} under a harness, applying the same fallback chain (harness bucket, then default, then codex) agents.tier/playbook.render use. Reports resolved_from — the bucket that actually answered — so a caller can tell a harness-local hit from a cross-harness fallback. harness defaults to the current session's detected harness (or default when none is detected) when omitted. No session_key required.",
+    "description": "Resolve an agent tier to backend, model and effort without spawning. For ordinary sizes, agents.tier and playbook.render try the harness bucket, then default, then codex. resolved_from identifies the answering bucket or bundle. Routed tiers include a trace. Leads and delegates can call this without a session key.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1871,19 +1871,19 @@
           "type": "string"
         },
         "harness": {
-          "description": "Optional harness selector (e.g. codex, claude, pi). When omitted, defaults to the current session's detected harness, or default when none is known.",
+          "description": "Harness such as codex, claude or pi. Defaults to the detected session harness or default.",
           "type": "string"
         },
         "lead_harness": {
-          "description": "Optional root-lead harness simulation for @lead routing; overrides session_key discovery. Defaults to the caller harness when no root is known.",
+          "description": "Simulate the root harness for @lead, overriding discovery. Falls back to the caller harness if no root is known.",
           "type": "string"
         },
         "session_key": {
-          "description": "Optional ws session key for root-lead harness discovery.",
+          "description": "Optional ws session key for root-lead harness discovery. Unknown keys fail.",
           "type": "string"
         },
         "tier": {
-          "description": "Tier to resolve: small, medium, large, or xlarge; any other agent.spawn tier (a rendered role tier, alias, \u003charness\u003e.\u003ctier\u003e, or bundle) resolves through agent.tier_routing and reports its trace.",
+          "description": "A size (small, medium, large, xlarge) or another agent.spawn tier (role, alias, \u003charness\u003e.\u003csize\u003e, bundle). agent.tier_routing can also redirect bare sizes.",
           "type": "string"
         }
       },
@@ -2504,7 +2504,7 @@
     "name": "worktree.list"
   },
   {
-    "description": "Render the ws project document map and active ticket inventory.",
+    "description": "Map ai-docs and list active tickets for the session worktree, including a count of tickets hidden by sparse checkout when applicable.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -2520,11 +2520,11 @@
     "name": "project_tree"
   },
   {
-    "description": "Read a bundled ws infra document by bare stem or filename.",
+    "description": "Load an infra document or bootstrap template from the bundled resources. Paths and stems containing '..' are rejected.",
     "inputSchema": {
       "properties": {
         "name": {
-          "description": "Infra document stem or filename, for example impl-playbook.",
+          "description": "Bare stem such as impl-playbook, optionally ending in .md.",
           "type": "string"
         }
       },
@@ -2536,11 +2536,11 @@
     "name": "infra.read"
   },
   {
-    "description": "Read a bundled ws convention document by bare stem or filename.",
+    "description": "Load a bundled convention by name. Paths are rejected. The aliases ticket, tickets and ticket-convention select ticket-conventions.",
     "inputSchema": {
       "properties": {
         "name": {
-          "description": "Convention document stem or filename, for example ticket-conventions.",
+          "description": "Bare stem such as ticket-conventions, optionally ending in .md.",
           "type": "string"
         }
       },
@@ -4222,7 +4222,7 @@
     "name": "path.write"
   },
   {
-    "description": "Render and restore the ws workflow primitives manual and session state for a lead session_key. An unresolvable key returns a fail-loud notice and never mints a new key. Lead-only.",
+    "description": "Restore the workflow primitives manual and session state for a lead. An unresolvable key returns a notice and never mints a replacement.",
     "inputSchema": {
       "properties": {
         "root": {
@@ -4242,7 +4242,7 @@
     "name": "workflow_manual"
   },
   {
-    "description": "Return only the Session State section (agenda/todos) for a lead session_key, with no manual reference text. A cheap alternative to workflow_manual for a caller that only needs 'what's my key and current state', costly right after compaction or during lead-revive. An unresolvable key returns the same fail-loud notice as workflow_manual and never mints a new key. Lead-only; workflow_manual itself is unchanged.",
+    "description": "Read just the lead session key, agenda and todos to save context after compaction or during lead revival. An unresolvable key returns the same notice as workflow_manual and never mints a replacement.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -4258,7 +4258,7 @@
     "name": "workflow_state"
   },
   {
-    "description": "Return a playbook's rendered procedure text inline (harness-aware, includes resolved, declared variables substituted). Available in both full and agentless product modes.",
+    "description": "Read a harness-specific playbook inline with includes resolved and declared variables substituted. Available in full and agentless modes.",
     "inputSchema": {
       "properties": {
         "name": {
@@ -4266,7 +4266,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Optional caller's ws session key. When provided, prompt override-points resolve against the session's layered config; omit to render seed defaults.",
+          "description": "Optional caller session key to apply layered prompt overrides. Omit for seed defaults.",
           "type": "string"
         }
       },
@@ -4278,22 +4278,22 @@
     "name": "playbook.read"
   },
   {
-    "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer with a non-blank context.plan_stem reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
+    "description": "Write a temporary playbook in the target worktree. Return its path, recommended tier when specified by the playbook or size, and resolved model and effort. Lead renders embed a new child session key. A plan reservation adds a final plan-path: line.",
     "inputSchema": {
       "properties": {
         "context": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Optional template inputs. Optional plan_stem reserves a plan only for a top-level lead rendering delegate-implementer with a non-blank value.",
+          "description": "Template inputs. A nonblank plan_stem reserves an empty file under ai-docs/.plans/ only for a top-level lead rendering delegate-implementer.",
           "type": "object"
         },
         "name": {
-          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge.",
+          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]. Groups are explore|triage|implement|orchestrate|review|critique|design|ops. Use small|medium|large|xlarge for size, required with a group if the playbook declares no tier.",
           "type": "string"
         },
         "root_override": {
-          "description": "Delegate worktree path: the tmp file and child key bind to its Git worktree root.",
+          "description": "Bind the file and child key to this delegate worktree root. Defaults to the session root.",
           "type": "string"
         },
         "session_key": {

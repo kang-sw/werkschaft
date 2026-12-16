@@ -218,7 +218,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 				t.Fatalf("unexpected parameter %s:\n%s", hidden, rendered)
 			}
 		}
-		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): Record<string, unknown>;") {
+		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): { status: string; reason: string; warnings?: string[] };") {
 			t.Fatalf("expected optional-args compact signature in catalog:\n%s", rendered)
 		}
 		detail, ok := ToolCatalogDetailForTool(compact, BriefCatalogOptions{})
