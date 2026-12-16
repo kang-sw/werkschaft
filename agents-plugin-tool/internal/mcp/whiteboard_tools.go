@@ -248,12 +248,13 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	if sidecar {
 		batch.admit = func() error { return update.admit(s, sublead) }
 		defer update.unlock()
-	} else if sublead == nil {
+	}
+	if sublead == nil || sidecar {
 		batch.stamp = func(ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) error {
-			s.stampFreshBoardInputs(key, ctx, fresh)
+			s.stampFreshBoardInputs(key, update, ctx, fresh)
 			return nil
 		}
-		batch.stampInitial = func(st *wswhiteboard.State, before int) { s.stampBoardInputs(key, st, before) }
+		batch.stampInitial = func(st *wswhiteboard.State, before int) { s.stampInitialInputs(key, update, st, before) }
 	}
 	var observed boardMutationObservation
 	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)

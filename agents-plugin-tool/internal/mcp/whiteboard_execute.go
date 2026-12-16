@@ -33,6 +33,9 @@ type boardExecution struct {
 	mu           sync.Mutex
 	childKey     string
 	sealed       bool
+	warning      *wsagent.BoardSidecarWarning
+	inputs       *boardInputSnapshot
+	answerTimes  map[int]int64
 	items        map[string]*boardIntentEvidence
 	project      func(string, []wswhiteboard.Effect)
 }
@@ -76,9 +79,17 @@ func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
 	return nil
 }
 
+// Sealing ends warning suppression before checkpoint or mail retries.
+// Clearing the pointer also fences a late cancellation of an older call.
+func (p *boardExecution) sealLocked() {
+	p.sealed = true
+	p.warning.Finish()
+	p.warning, p.inputs, p.answerTimes = nil, nil, nil
+}
+
 func (b *WhiteboardStores) releaseExecution(p *boardExecution) {
 	p.mu.Lock()
-	p.sealed = true
+	p.sealLocked()
 	p.mu.Unlock()
 	b.mu.Lock()
 	if b.executions[p.boardKey] == p {
@@ -193,6 +204,7 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	if err := boards.reserveExecution(p); err != nil {
 		return rejected(err)
 	}
+	s.captureBoardInputs(p)
 	release := func() { boards.releaseExecution(p) }
 	turn := wsagent.NewPersistentTurn(async, p.prepare, release)
 	caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
@@ -262,7 +274,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	// Refresh trusted routing from the current hosted lead on every call,
 	// including the first call after its own harness switch.
 	caller.RootLeadHarness = lead.Backend
-	turn.ConfigureBoardSidecar(p.id, p.json, s.resolveBoardExecutorRoute, func(old wsagent.Record) error {
+	turn.ConfigureBoardSidecar(p.id, p.json, p.warning, s.resolveBoardExecutorRoute, func(old wsagent.Record) error {
 		return s.recoverBoardExecutorKey(p.boardKey, lead.BoardSidecarKey, old)
 	}, func(child string) error {
 		if err := ctx.Err(); err != nil {

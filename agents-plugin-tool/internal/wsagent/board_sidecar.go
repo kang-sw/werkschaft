@@ -175,6 +175,10 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	c.rec.BoardSidecarQuota, c.rec.BoardSidecarResetAt = false, 0
 	c.recordDirty = false
 	c.mu.Unlock()
+	// The child loop owns the checkpoint and cannot settle before this
+	// atomic admission. A failed enqueue or checkpoint never gets here.
+	p.warning.Admit()
+	p.warning = nil
 	p.exhausted, p.validate, p.resolve, p.recoverKey = nil, nil, nil, nil
 	owner.bind(func() {
 		c.r.grantWorkLater(func() {

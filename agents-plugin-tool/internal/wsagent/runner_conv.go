@@ -254,6 +254,9 @@ type conv struct {
 	// when wbRevOK (whiteboard_only.go). Loop-owned.
 	wbRev   uint64
 	wbRevOK bool
+	// The loop publishes delivered IDs and their warning together under mu.
+	wbInputIDs []string
+	wbWarning  *BoardSidecarWarning
 
 	// compactOrigin is the origin (wslive.CompactOriginAuto or Manual) of the
 	// compaction ws itself requested, from its dispatch until its end or

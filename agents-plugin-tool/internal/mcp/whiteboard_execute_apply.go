@@ -10,9 +10,10 @@ import (
 // An update is local to one MCP call. Never look up a successor request
 // after waiting for board admission.
 type boardIntentUpdate struct {
-	execution *boardExecution
-	item      *boardIntentEvidence
-	locked    bool
+	execution   *boardExecution
+	item        *boardIntentEvidence
+	locked      bool
+	answerTimes map[int]int64
 }
 
 func (s *Server) boardIntentUpdate(board *subleadBoard, commands string) (*boardIntentUpdate, string, error) {
@@ -65,6 +66,13 @@ func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, pro
 		defer u.unlock()
 		if !u.execution.sealed {
 			u.item.observe(out, committed, problems, err)
+			if committed && u.item.changed {
+				u.execution.warning.Commit()
+			}
+			if committed && u.answerTimes != nil {
+				u.execution.inputs = nil
+				u.execution.answerTimes = u.answerTimes
+			}
 		}
 	}
 }

@@ -907,6 +907,9 @@ func (c *conv) kickInput() {
 	// between it and the send, so the send is admitted against it once more
 	// (admitInput).
 	refusedBy := c.admitInput(func() {
+		if c.rec.Lead && c.rec.BoardSidecarEnabled {
+			c.noteBoardSidecarInputs(inputs)
+		}
 		if durable {
 			text := strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n")
 			if cmd != nil {

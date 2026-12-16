@@ -135,7 +135,7 @@ func (p *boardExecution) result(status string) boardExecuteResult {
 func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.sealed = true
+	p.sealLocked()
 	r := p.result("noop")
 	report, valid := boardIntentObject([]byte(turn.Message))
 	for k := range report {

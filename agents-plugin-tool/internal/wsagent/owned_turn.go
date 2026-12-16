@@ -47,6 +47,7 @@ type OwnedTurn struct {
 type persistentTurn struct {
 	bound      atomic.Bool
 	request    string
+	warning    *BoardSidecarWarning
 	asJSON     bool
 	resolve    func(func(string) (string, error)) error
 	recoverKey func(Record) error
@@ -85,9 +86,10 @@ func NewPersistentTurn(async bool, prepare func(TurnResult) TurnResult, settled 
 
 // ConfigureBoardSidecar attaches the daemon's route and binding checks before
 // admission. Only the request ID, reply format and send coverage survive a restart.
-func (t *OwnedTurn) ConfigureBoardSidecar(request string, asJSON bool, resolve func(func(string) (string, error)) error, recoverKey func(Record) error, validate func(string) error) {
+func (t *OwnedTurn) ConfigureBoardSidecar(request string, asJSON bool, warning *BoardSidecarWarning, resolve func(func(string) (string, error)) error, recoverKey func(Record) error, validate func(string) error) {
 	p := t.persistent
-	p.request, p.asJSON, p.resolve, p.recoverKey, p.validate = request, asJSON, resolve, recoverKey, validate
+	p.request, p.asJSON, p.warning = request, asJSON, warning
+	p.resolve, p.recoverKey, p.validate = resolve, recoverKey, validate
 }
 
 func (t *OwnedTurn) isPersistent() bool { return t != nil && t.persistent != nil }
