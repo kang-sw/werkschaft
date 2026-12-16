@@ -258,7 +258,10 @@
         st.q = q;
         if (res && res.ok) { st.err = ''; st.ids = {}; (res.ids || []).forEach(function (id) { st.ids[id] = true; }); }
         else { st.err = String((res && res.error) || ''); st.ids = null; }
-        if (ui.store === n) render();
+        if (ui.store === n) {
+          if (ui.docking) { if (viewing()) queueTrackerRender(); }
+          else render();
+        }
       });
     }, typed ? SEARCH_DEBOUNCE : 0);
   }

@@ -298,8 +298,12 @@
     return '';
   }
   function tabSeen() { return (ui.tabSeen[seenKey(ui.store)] = ui.tabSeen[seenKey(ui.store)] || {}); }
-  // the store's content is on screen: its drawer is open, or it is the store page
-  function viewing() { return ui.page ? ui.page === ui.store : ui.open === ui.store; }
+  // The route owns the store while it is shown. A mounted gallery sheet
+  // alone is insufficient for painting, fetching details or marking seen.
+  function viewing() {
+    if (ui.page) return ui.page === ui.store;
+    return ui.docking ? ui.active && ui.dockStore === ui.store : !!ui.open && ui.open === ui.store;
+  }
   function tabShown(k, v) { if (viewing()) tabSeen()[k] = tabSig(k, v); }
   // Unread notifications count as new on first sight; every other tab starts as seen.
   // Only an open drawer shows or records anything (a closed one is not being looked at).
@@ -328,11 +332,22 @@
   // repeats the name); storeTitleHtml mutes the id.
   function storeTitle(st) { return st.label && st.label !== st.name ? st.label + ' (' + st.name + ')' : st.name; }
   function storeTitleHtml(st) { return st.label && st.label !== st.name ? '<b>' + esc(st.label) + '</b> <span class="muted">(' + esc(st.name) + ')</span>' : '<b>' + esc(st.name) + '</b>'; }
+  function dockTools(name) {
+    if (!ui.docking || ui.page) return '';
+    var global = ui.host === 'global', label = esc(global ? wsT("js.tk.drawer.float") : wsT("js.tk.drawer.dock"));
+    var storeLabel = esc(wsT("js.tk.drawer.store"));
+    return '<select id="tk-store-switch" aria-label="' + storeLabel + '" title="' + storeLabel + '">' +
+      order.map(function (id) {
+        return '<option value="' + esc(id) + '"' + (id === name ? ' selected' : '') + '>' +
+          esc(vss[id] ? storeTitle(vss[id].store) : id) + '</option>';
+      }).join('') + '</select><button type="button" class="btn" data-act="' + (global ? 'tk-float' : 'tk-dock') +
+      '" title="' + label + '">' + label + '</button>';
+  }
   function drawerHtml(name, v) {
     var vs = VS;
     // the Items panel holds the items or, under the header's Items | Wiki switch, the wiki
     var MAKE = { items: function (v) { return AD.wiki && wk().mode === 'wiki' ? cardWiki(v, false) : cardPanel(v); }, wiki: function (v) { return cardWiki(v, true); }, notify: cardNotify, org: cardTeam, activity: cardActivity };
-    var h = '<div class="tk-title">' + storeTitleHtml(vs.store) + storeMenuBtn(name) + '<span class="grow"></span>' +
+    var h = '<div class="tk-title">' + storeTitleHtml(vs.store) + storeMenuBtn(name) + '<span class="grow"></span>' + dockTools(name) +
       // the drawer links to the store page; the page links back to the session view
       (ui.page ? '<button class="btn" data-act="page-back"' + tipAttr(wsT("js.tk.drawer.back.tip")) + '><svg class="i"><use href="#tki-back"/></svg>' + wsT("js.tk.drawer.back") + '</button>' :
         '<a class="btn ib" href="#/' + esc(encodeURIComponent(name)) + '" aria-label="' + wsT("js.tk.drawer.page") + '"' + tipAttr(wsT("js.tk.drawer.page.tip", name)) + '><svg class="i"><use href="#tki-page"/></svg></a>') + '</div>';

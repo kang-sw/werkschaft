@@ -54,7 +54,7 @@
   function wkDone(st, store, k, fn) {
     return function (res) {
       st[k + 'Busy'] = false;
-      if (ui.wiki[store] !== st) return;
+      if (ui.wiki[store] !== st || (ui.docking && (ui.store !== store || !viewing()))) return;
       fn(res);
       if (st[k + 'Again']) { st[k + 'Again'] = false; if (ui.store === store) wkReread(st, store, k); }
     };
@@ -65,11 +65,24 @@
   // busy meanwhile, so a change signal marks it to run again (wkReread) rather than starting
   // a second one; again() decides what still to read when the wait ends.
   var WK_RETRY_MS = 1000, WK_RETRIES = 5;
+  function wkPause(store) {
+    var st = ui.wiki[store];
+    if (!st) return;
+    ['list', 'pages', 'doc'].forEach(function (k) {
+      if (st[k + 'Timer']) {
+        clearTimeout(st[k + 'Timer']);
+        st[k + 'Timer'] = null;
+        st[k + 'Busy'] = false;
+      }
+      st[k + 'Again'] = false;
+    });
+  }
   function wkRetry(st, store, k, res, again) {
     if (res.ok || res.status !== 503 || (st[k + 'Tries'] || 0) >= WK_RETRIES) { st[k + 'Tries'] = 0; return false; }
     st[k + 'Tries'] = (st[k + 'Tries'] || 0) + 1;
     st[k + 'Busy'] = true;
-    setTimeout(function () {
+    st[k + 'Timer'] = setTimeout(function () {
+      st[k + 'Timer'] = null;
       st[k + 'Busy'] = false;
       if (ui.wiki[store] === st && ui.store === store) again();
     }, WK_RETRY_MS);
@@ -365,7 +378,10 @@
   // wiki: link in any rendered text gets its mark, and the flash runs once.
   function wkAfterDraw(body, scroll) {
     var st = ui.store ? wk() : null;
-    ['wkpage', 'wktree'].forEach(function (k) { if ($(k) && scroll[k] && !(st && st.top && k === 'wkpage')) $(k).scrollTop = scroll[k]; });
+    ['wkpage', 'wktree'].forEach(function (k) { if ($(k)) {
+      if (st && st.top && k === 'wkpage') scroll[k] = 0;
+      if (scroll[k] || ui.docking) $(k).scrollTop = scroll[k] || 0;
+    } });
     wkMarkLinks(body);
     if (st) { st.flash = false; st.top = false; }
   }
@@ -409,7 +425,7 @@
     if (WKF.ro) WKF.ro.disconnect();
     if (slot && window.ResizeObserver) {
       WKF.ro = WKF.ro || new ResizeObserver(wkFramePlace);
-      for (var n = slot; n && n !== document.body; n = n.parentElement) if (n === slot || wkClips(n)) WKF.ro.observe(n);
+      for (var n = slot; n && n !== document.body; n = n.parentElement) WKF.ro.observe(n);
     }
     wkFramePlace();
     trackerActivity(); // every render ends here: the drawer, page and window flags are settled
@@ -418,11 +434,11 @@
   // The layer covers the slot's box, clipped to what its scrolling and clipping ancestors show
   // (the drawer's clip while it opens).
   function wkFramePlace() {
-    if (!WKF.slot || !(ui.open || ui.page || ui.win)) return;
+    if (!WKF.slot || !((ui.docking ? ui.active : ui.open) || ui.page || ui.win)) return;
     window.wsReadPhase(wkFrameRead, { owner: 'tracker', key: 'wiki-frame' });
   }
   function wkFrameRead() {
-    if (!(ui.open || ui.page || ui.win)) return;
+    if (!((ui.docking ? ui.active : ui.open) || ui.page || ui.win)) return;
     var L = $('tkframe'), s = WKF.slot;
     if (!s || L.hidden) return;
     var r = s.getBoundingClientRect(), t = r.top, l = r.left, b = r.bottom, rt = r.right;

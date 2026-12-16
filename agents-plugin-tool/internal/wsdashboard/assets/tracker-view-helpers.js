@@ -49,6 +49,9 @@
   var order = [], vss = {}, EV = {};
   var ui = {
     store: null,          // the store the item window and the dialogs refer to
+    docking: null,        // dashboard adapter, absent in standalone and non-card hosts
+    host: null, dockStore: null, active: false, // core lifecycle mirrors, independent of the page route
+    composing: false,
     open: null,           // the store whose drawer is open, or null
     page: null,           // the store shown full-page by the route #/<storeId>, or null
     routeItem: null,      // { store, item } a #/<storeId>/<itemId> link opens once the view holds it

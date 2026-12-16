@@ -165,6 +165,8 @@
 .tk.tk-drawer.open .tk-dr-clip { height: var(--tkh); visibility: visible; transition: height .18s ease-out, visibility 0s; }
 .tk.tk-drawer:not(.open) .tk-dr-clip *, .tk.tk-drawer:not(.open) .tk-dr-clip *::before, .tk.tk-drawer:not(.open) .tk-dr-clip *::after { animation-play-state: paused !important; }
 .tk .tk-dr-sheet { position: absolute; left: 0; right: 0; bottom: 0; height: var(--tkh); background: var(--wb-bg); border-top: 1px solid var(--wb-muted); display: flex; flex-direction: column; }
+.tk.tk-dr-sheet.tk-global { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; background: var(--wb-bg); }
+.tk #tk-store-switch { min-width: 0; max-width: 35%; color: var(--wb-fg); background: var(--wb-muted); border: 0; border-radius: 6px; padding: 2px 6px; font: inherit; }
 .tk .tk-dr-body { flex: 1 1 0; min-height: 0; overflow: hidden; padding: 10px; display: flex; flex-direction: column; }
 .tk .tk-dr-body > * { flex: none; }
 

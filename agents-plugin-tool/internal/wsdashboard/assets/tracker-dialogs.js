@@ -172,7 +172,10 @@
       var id = res.store || req.id;
       toast(res.creator ? wsT("js.tk.toast.reg.created", esc(id)) : wsT("js.tk.toast.reg.joined", esc(id), esc(req.member)));
       // the adapter answers after its store list holds the new store
-      if (!ui.page && ui.open !== id && (AD.stores() || []).indexOf(id) >= 0) openStore(id);
+      if (!ui.page && ui.open !== id && (AD.stores() || []).indexOf(id) >= 0) {
+        if (ui.docking && order.indexOf(id) < 0) ui.pendingStore = id;
+        else openStore(id);
+      }
     });
   }
 
@@ -211,7 +214,13 @@
   // apply path), then the reload drops its handle.
   function hideStore(id) {
     if (ui.page === id) leavePage();
-    else if (ui.open === id) collapse();
+    else if (ui.docking && ui.dockStore === id) {
+      if (ui.open) {
+        collapse().then(function (closed) { if (closed) hideStore(id); });
+        return;
+      }
+      syncNow(id, true);
+    } else if (ui.open === id) collapse();
     AD.setHidden(id, true, function (res) {
       if (!res || !res.ok) { toast(esc(resError(res))); return; }
       toast(wsT("js.tk.toast.hidden", esc(id)));
@@ -296,7 +305,11 @@
   function dropGone() {
     function gone(n) { return !!n && order.indexOf(n) < 0; }
     var lost = gone(ui.store);
-    if (lost) {
+    if (lost && ui.docking) {
+      if (ui.page) stopTrackerView();
+      changeStore(ui.dockStore && !gone(ui.dockStore) ? ui.dockStore : order[0] || null);
+      paintedStore = null;
+    } else if (lost) {
       keepItemDraft();
       ui.store = order[0] || null;
       ui.item = null; ui.win = false; ui.last = null; ui.sel = null; ui.sub = null; ui.iedit = null; ui.cedit = null; ui.replyTo = null; ui.itemChanged = true;
@@ -314,9 +327,20 @@
       if (fs ? !regKnown(fs) : lost && f.getAttribute('data-kind') !== 'register') closeDialog();
     }
     if (lost) closeOrgEditor(true);
+    // An unavailable target can recover. Keep only unsent work and its
+    // display state, releasing search generations and cached wiki documents.
+    var drafts = new Set();
+    if (ui.docking) storeViews.forEach(function (view, id) {
+      if (!gone(id)) return;
+      var wiki = ui.wiki[id], state = view.state;
+      if (ui.nrow[id] || ui.knew[id] || (wiki && (wiki.edit || wiki.creating)) || (state && (state.sub || state.ned))) {
+        drafts.add(id);
+        if (wiki) wiki.list = wiki.pages = wiki.doc = null;
+      } else storeViews.delete(id);
+    });
     GONE_BY_STORE.forEach(function (k) {
       Object.keys(ui[k]).forEach(function (n) {
-        if (!gone(n)) return;
+        if (!gone(n) || (k !== 'psr' && drafts.has(n))) return;
         if (k === 'psr' && ui.psr[n]) clearTimeout(ui.psr[n].timer);
         delete ui[k][n];
       });

@@ -152,7 +152,8 @@
             if (old.nodeType === 1) {
               Array.prototype.slice.call(old.attributes).forEach(function (x) { if (!fresh.hasAttribute(x.name)) old.removeAttribute(x.name); });
               Array.prototype.forEach.call(fresh.attributes, function (x) { if (old.getAttribute(x.name) !== x.value) old.setAttribute(x.name, x.value); });
-              children(old, fresh);
+              // The support extension owns its live editor and scrollback.
+              if (!old.classList.contains('supslot')) children(old, fresh);
             } else if (old.nodeValue !== fresh.nodeValue) old.nodeValue = fresh.nodeValue;
           }
           if (rowHTML !== null) trackerRowHTML.set(old, rowHTML);
@@ -170,8 +171,9 @@
   var detailObserver = null, detailNodes = new Set(), visibleDetails = new Set();
   function observeDetails(body) {
     if (!AD.detail || !VS || !VS.projection) return;
-    if (!detailObserver && typeof IntersectionObserver === 'function') detailObserver = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) { if (entry.isIntersecting) visibleDetails.add(entry.target); else visibleDetails.delete(entry.target); });
+    if (!detailObserver && typeof IntersectionObserver === 'function') detailObserver = new IntersectionObserver(function (entries, observer) {
+      if (observer !== detailObserver || !viewing()) return;
+      entries.forEach(function (entry) { if (detailNodes.has(entry.target) && entry.isIntersecting) visibleDetails.add(entry.target); else visibleDetails.delete(entry.target); });
       requestVisibleDetails();
     });
     detailNodes.forEach(function (n) { if (!n.isConnected || !body.contains(n)) { if (detailObserver) detailObserver.unobserve(n); detailNodes.delete(n); visibleDetails.delete(n); } });
@@ -193,7 +195,7 @@
     if (X.rendered) X.rendered(name, VS, H);
     if (O.onRender) O.onRender(UNREADS);
   }
-  function render() {
+  function render(scheduleView) {
     renderDue = false;
     syncHandles();
     order.forEach(function (n) { vss[n] = AD.view(n); });
@@ -210,16 +212,20 @@
     }
 
     // the store renders into the store page or the drawer, never both (the card ids are unique)
-    var body = ui.page ? $('tkpage') : $('tkbody'), sb = $('tkwinbody'), top1 = body.scrollTop, top2 = sb.scrollTop;
-    (ui.page ? $('tkbody') : $('tkpage')).innerHTML = '';
+    var body = ui.page ? $('tkpage') : $('tkbody'), sb = $('tkwinbody');
+    var paint = ui.docking ? viewing() && !ui.composing : !!(ui.page || ui.open || ui.win);
+    var view = ui.docking && name ? storeView(name) : null;
+    var top1 = ui.docking ? view && view.top : body.scrollTop, top2 = ui.docking ? view && view.winTop : sb.scrollTop;
+    var other = ui.page ? $('tkbody') : $('tkpage');
+    if (other.firstChild) other.innerHTML = '';
     $('tkpage').hidden = !ui.page; document.body.classList.toggle('tk-paged', !!ui.page);
     if (!VS) { // nothing to show yet: the store is loading, or its view could not be read
       hideTip();
-      body.innerHTML = '<div class="tk-wait">' + esc(name ? AD.error(name) || wsT("js.tk.loading") : wsT("js.tk.nostore")) + '</div>';
+      if (paint || !ui.docking) body.innerHTML = (ui.docking && !ui.page ? '<div class="tk-title">' + dockTools(name) + '</div>' : '') + '<div class="tk-wait">' + esc(name ? AD.error(name) || wsT("js.tk.loading") : wsT("js.tk.nostore")) + '</div>';
       ui.win = false; $('tkwin').hidden = true; sb.innerHTML = ''; setInert(false);
-      if (!ui.page) fitDrawer();
+      if (!ui.page && !ui.docking) fitDrawer();
       afterRender(name);
-      measure();
+      if (!ui.docking) measure();
       wkFrameSync(null);
       return;
     }
@@ -240,7 +246,14 @@
     // With no drawer, store page, or item window open, nothing of the store shows but its
     // handle: the marks above and the host's rendered hook stay current, the drawer is left as
     // it is (the render that opens it draws it), and nothing is measured but the handle row.
-    if (!ui.open && !ui.page && !ui.win) {
+    if (ui.composing || (scheduleView && paint)) {
+      // A hidden document can pause frames between the notification and
+      // paint. Urgent delivery must not wait for that frame.
+      if (O.onRender) O.onRender(UNREADS);
+      if (!ui.composing) queueTrackerRender();
+      return;
+    }
+    if (!paint && !ui.win) {
       hideTip();
       insPar(null); HV = null;
       $('tkwin').hidden = true; setInert(false);
@@ -250,7 +263,7 @@
       else if (MN && mnStale()) closeMenu(false, true);
       ui.itemChanged = false; ui.clearDraft = false;
       afterRender(name);
-      measure();
+      if (!ui.docking) measure();
       wkFrameSync(null);
       return;
     }
@@ -258,34 +271,51 @@
     if (windowHold && (windowHold.store !== name || windowHold.item !== ui.item || ui.itemChanged || ui.clearDraft)) windowHold = null;
     var draft = $('cbox') ? $('cbox').value : windowHold ? windowHold.draft : '';
     // cards scroll inside; keep each card's scroll and the focused row across the re-render
-    var scrolls = {}, fa = document.activeElement, focusRk = fa && fa.closest && body.contains(fa) && fa.closest('[data-rk]');
+    var scrolls = view ? view.cards : {}, fa = document.activeElement;
+    if (view && paintedStore !== name && body.contains(fa)) fa = null;
+    var focusRk = fa && fa.closest && body.contains(fa) && fa.closest('[data-rk]');
     focusRk = focusRk && focusRk.getAttribute('data-rk');
     var focusSearch = fa && (fa.id === 'psearch' || fa.id === 'wksearch') ? [fa.id, fa.selectionStart, fa.selectionEnd] : null;
     // the wiki's page and tree scroll inside the card body; a page just opened starts at the top
-    var wkScroll = {}; ['wkpage', 'wktree'].forEach(function (k) { if ($(k)) wkScroll[k] = $(k).scrollTop; });
+    var wkScroll = view ? view.wiki : {};
+    if (!view) ['wkpage', 'wktree'].forEach(function (k) { if ($(k)) wkScroll[k] = $(k).scrollTop; });
     // an inline input (new item, subtask, in-place edit, the composer) keeps focus and its caret
     var focusKeep = fa && fa.id && fa.hasAttribute('data-keep') ? [fa.id, fa.selectionStart, fa.selectionEnd] : null;
     // an editor's Write / Preview toggle keeps focus too (it has focus while the editor previews)
     var focusTab = fa && fa.classList && fa.classList.contains('tked-tab') ? '.tked-tab[data-ed="' + CSS.escape(fa.getAttribute('data-ed')) + '"][data-mode="' + fa.getAttribute('data-mode') + '"]' : null;
     var focusFk = fa && fa.closest && (body.contains(fa) || sb.contains(fa)) && fa.closest('[data-fk]'); // the fold buttons keep keyboard focus across their re-render
     focusFk = focusFk && focusFk.getAttribute('data-fk');
-    Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) { scrolls[c.parentNode.id] = c.scrollTop; });
+    if (!view) Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) { scrolls[c.parentNode.id] = c.scrollTop; });
     hideTip();
     insPar(null); HV = null;
-    var drawer = drawerHtml(name, v);
-    if (VS.projection) patchTrackerHTML(body, drawer); else body.innerHTML = drawer;
-    placeSub(); placeNew();
-    if (!ui.page) fitDrawer();
-    Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) { if (scrolls[c.parentNode.id]) c.scrollTop = scrolls[c.parentNode.id]; });
-    body.scrollTop = top1;
-    wkAfterDraw(body, wkScroll);
-    if (focusSearch && $(focusSearch[0])) { $(focusSearch[0]).focus({ preventScroll: true }); $(focusSearch[0]).setSelectionRange(focusSearch[1], focusSearch[2]); }
-    var ff = focusFk && lastInput === 'key' && body.querySelector('[data-fk="' + CSS.escape(focusFk) + '"]');
-    if (ff) ff.focus({ preventScroll: true });
-    var fr = focusRk && lastInput === 'key' && body.querySelector('[data-rk="' + CSS.escape(focusRk) + '"]');
-    if (fr) fr.focus({ preventScroll: true });
-    var sr = ui.sel && body.querySelector('[data-rk="' + CSS.escape(ui.sel) + '"]');
-    if (sr) placeMore(sr);
+    if (paint) {
+      var drawer = drawerHtml(name, v);
+      if (VS.projection || ui.docking) patchTrackerHTML(body, drawer); else body.innerHTML = drawer;
+      placeSub(); placeNew();
+      if (!ui.page && !ui.docking) fitDrawer();
+      Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) {
+        var top = scrolls[c.parentNode.id] || 0;
+        if (top || (view && paintedStore !== name)) c.scrollTop = top;
+      });
+      body.scrollTop = top1;
+      wkAfterDraw(body, wkScroll);
+      if (view) {
+        paintedStore = name;
+        restoreTrackerAnchor(view);
+        if (focusStore === name && !ui.win) {
+          focusStore = null;
+          var selected = document.activeElement;
+          if (selected === document.body || $('tksheet').contains(selected) || selected === $('tkf-' + name)) focusKeep = view.field || focusKeep;
+        }
+      }
+      if (focusSearch && $(focusSearch[0])) { $(focusSearch[0]).focus({ preventScroll: true }); $(focusSearch[0]).setSelectionRange(focusSearch[1], focusSearch[2]); }
+      var ff = focusFk && lastInput === 'key' && body.querySelector('[data-fk="' + CSS.escape(focusFk) + '"]');
+      if (ff) ff.focus({ preventScroll: true });
+      var fr = focusRk && lastInput === 'key' && body.querySelector('[data-rk="' + CSS.escape(focusRk) + '"]');
+      if (fr) fr.focus({ preventScroll: true });
+      var sr = ui.sel && body.querySelector('[data-rk="' + CSS.escape(ui.sel) + '"]');
+      if (sr) placeMore(sr);
+    }
     // the item window: one at a time; the rest of the page is inert while it is open
     var open = !!(ui.win && ui.item);
     $('tkwin').hidden = !open;
@@ -305,6 +335,7 @@
       if (VS.projection) patchTrackerHTML(sb, windowBody); else sb.innerHTML = windowBody;
       wkMarkLinks(sb);
       if (!ui.itemChanged && !ui.clearDraft && $('cbox')) $('cbox').value = draft;
+      if (view && ui.itemChanged) view.winTop = 0;
       sb.scrollTop = ui.itemChanged ? 0 : top2;
       // the notification's target: a thin mark stays while the window is open; the flash and the scroll happen once
       var fx = ui.focus && focusTarget(sb, ui.focus.ev);
@@ -329,10 +360,10 @@
       if (mIn) { var mf = $('tkmenu').querySelector('button'); if (mf) mf.focus({ preventScroll: true }); }
     } else if (MN && mnStale()) closeMenu(false, true);
     ui.itemChanged = false; ui.clearDraft = false;
-    observeDetails(body);
+    if (paint) observeDetails(body);
     afterRender(name);
     measure();
-    wkFrameSync(body); // after measure: the drawer hangs where the header ends
+    wkFrameSync(paint ? body : null); // after measure: the drawer hangs where the header ends
   }
 
   // A store comes on screen: the immediate check, then what is new is shown once. What
@@ -346,7 +377,7 @@
       if (now || ui.store !== name || ui.fresh !== shown || !viewing()) return;
       vss[name] = AD.view(name);
       markSeen(name, true);
-      render();
+      if (ui.docking) queueTrackerRender(); else render();
     });
     now = false;
     vss[name] = AD.view(name);
@@ -354,17 +385,22 @@
     shown = ui.fresh;
   }
   // Collapsing the open drawer pushes (the apply path).
-  function collapse() { var n = ui.open; ui.open = null; syncNow(n, true); render(); }
+  function collapse() { if (ui.docking) return ui.docking.close(ui.open); var n = ui.open; ui.open = null; syncNow(n, true); render(); }
   // foldStore is a click on store name's fold button: its open drawer closes as a click on
   // its handle closes it, and keyboard focus goes to that handle, since the button hides.
   function foldStore(name) {
     if (ui.open !== name) return;
     var kb = document.activeElement === $('tkf-' + name);
+    if (ui.docking) {
+      collapse().then(function (closed) { if (closed && kb && $('tkh-' + name)) $('tkh-' + name).focus(); });
+      return;
+    }
     openStore(name);
     if (kb && $('tkh-' + name)) $('tkh-' + name).focus();
   }
   function openStore(name) {
     if (ui.open === name) { collapse(); return; }
+    if (ui.docking) return ui.docking.open(name);
     var opener = $('tkh-' + name), kb = !!opener && document.activeElement === opener;
     if (ui.open) syncNow(ui.open, true); // switching to another store while one is open applies it
     if (ui.store !== name) { keepItemDraft(); ui.iedit = null; ui.item = null; ui.win = false; ui.last = null; ui.itemChanged = true; $('tkbody').scrollTop = 0; }
@@ -391,6 +427,14 @@
     var sv = AD.view(storeId);
     if (!sv || !sv.items[itemId]) return false;
     if (sv.items[itemId].hidden && !showHidden(storeId)) return false;
+    // External notices return acceptance synchronously. A persisted switch
+    // can fail later, so open and acknowledge only after core confirmation.
+    if (ui.docking && !ui.page && ui.dockStore !== storeId) {
+      ui.docking.open(storeId).then(function (ok) {
+        if (ok && !ui.page && ui.dockStore === storeId) openItemWindow(storeId, itemId, opts);
+      });
+      return true;
+    }
     var switching = !ui.win || ui.store !== storeId || ui.item !== itemId;
     if (switching) { keepItemDraft(); ui.iedit = null; }
     if (ui.page && ui.page !== storeId) { history.pushState(null, '', '#/' + encodeURIComponent(storeId)); applyRoute(); } // on a store page: go to the item's store page
@@ -406,6 +450,7 @@
     ui.focus = focus ? { ev: focus, flash: true } : null;
     render();
     $('tkwin').firstElementChild.focus({ preventScroll: true });
+    if (opts && opts.notice) markRead([opts.notice]);
     return true;
   }
   // openNotify(storeId) brings a store's Notify tab up: on its store page when a store page
@@ -418,6 +463,8 @@
     if (ui.page) {
       if (ui.page !== storeId) { history.pushState(null, '', '#/' + encodeURIComponent(storeId)); applyRoute(); }
       else render();
+    } else if (ui.docking) {
+      ui.docking.open(storeId).then(function (ok) { if (ok && viewing() && ui.store === storeId) queueTrackerRender(); });
     } else if (ui.open !== storeId) openStore(storeId);
     else render();
     return true;
@@ -512,6 +559,7 @@
     if (sv.items[r.item] && ui.page === r.store && !openItemWindow(r.store, r.item) && sv.items[r.item].hidden) toast(wsT("js.tk.toast.hiddenitem"));
   }
   function applyRoute() {
+    if (ui.composing) { ui.pendingRoute = true; return; }
     var ri = routeItem();
     if (ri && (AD.stores() || []).indexOf(ri.store) >= 0) {
       ui.routeItem = ri;
@@ -521,7 +569,20 @@
     if (/^#\/./.test(location.hash) && !s) toast(wsT("js.tk.toast.nostore", esc(location.hash.slice(2))));
     if (s !== ui.page) {
       if (ui.page) syncNow(ui.page, true);
-      if (s) {
+      if (ui.docking) {
+        if (ui.open && s) collapse();
+        var next = s || ui.dockStore || ui.store;
+        ui.page = null;
+        var active = ui.active;
+        ui.active = false;
+        stopTrackerView();
+        changeStore(next);
+        paintedStore = null;
+        ui.active = active;
+        ui.page = s;
+        if (s) bringUp(s);
+        else if (ui.active) startTrackerView();
+      } else if (s) {
         if (ui.open) { syncNow(ui.open, true); ui.open = null; }
         if (ui.store !== s) { keepItemDraft(); ui.iedit = null; ui.item = null; ui.win = false; ui.last = null; ui.sel = null; ui.itemChanged = true; }
         ui.store = s;

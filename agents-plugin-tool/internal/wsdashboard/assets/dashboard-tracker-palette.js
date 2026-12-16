@@ -232,7 +232,8 @@
     if (!header || !wrap) return;
     header.classList.add("tk-room");
     if (tkSupport) tkAdapter.ext = supExt();
-    tkApi = window.WsTracker.mount(tkAdapter, { header: header, qsSlot: slot, pageParent: wrap.querySelector(":scope > .dbody") || wrap, storagePrefix: "ws.tracker.", onRender: function (unreads) {
+    tkApi = window.WsTracker.mount(tkAdapter, { header: header, qsSlot: slot,
+      docking: window.WsCards?.focusOrCreateGlobal && window.WsCards.gallery() ? window.WsCards : null, pageParent: wrap.querySelector(":scope > .dbody") || wrap, storagePrefix: "ws.tracker.", onRender: function (unreads) {
       syncSpinnerPhases(doc.getElementById("tkhandles"));
       tlTracker(unreads);
     },

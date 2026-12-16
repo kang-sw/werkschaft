@@ -133,19 +133,15 @@
   // fixed-positioned so a short, content-height card does not clip it: below the row, or
   // above when below would leave the open drawer and above has more room.
   function placeMore(row) {
-    var m = row.querySelector(':scope > .ir-more');
-    if (!m) return;
-    var r = row.getBoundingClientRect(), c = $(ui.page ? 'tkpage' : 'tkclip').getBoundingClientRect(), ind = Number(row.style.getPropertyValue('--ind')) || 0;
-    var left = r.left + 28 + ind * 16;
-    m.style.left = Math.round(left) + 'px'; m.style.width = Math.round(Math.max(220, r.right - 6 - left)) + 'px';
-    var h = m.offsetHeight, lo = Math.min(c.bottom, window.innerHeight) - 4, hi = Math.max(c.top, 0) + 4;
-    var down = r.bottom - 3 + h <= lo || lo - r.bottom >= r.top - hi;
-    m.style.top = Math.round(down ? r.bottom - 3 : r.top + 3 - h) + 'px';
+    window.wsReadPhase(function () {
+      if (!row.isConnected || document.hidden || (ui.docking && !viewing())) return;
+      placeShownMore();
+    }, { owner: 'tracker', key: 'preview' });
   }
   function placeMoreOnScroll(row) {
     var m = row.querySelector(':scope > .ir-more');
     if (!m) return;
-    var r = row.getBoundingClientRect(), c = $(ui.page ? 'tkpage' : 'tkclip').getBoundingClientRect();
+    var r = row.getBoundingClientRect(), c = $(ui.page ? 'tkpage' : ui.host === 'global' ? 'tkbody' : 'tkclip').getBoundingClientRect();
     var ind = Number(row.style.getPropertyValue('--ind')) || 0, left = r.left + 28 + ind * 16;
     // Scroll translates the row without changing the preview's established width.
     var h = m.offsetHeight, lo = Math.min(c.bottom, window.innerHeight) - 4, hi = Math.max(c.top, 0) + 4;

@@ -17,6 +17,8 @@
 //                        whether all ids have detail matching their summary row.
 //                        done runs when matching detail is installed. view(id)
 //                        exposes no mismatched body/comments/events/HTML.
+//   releaseDetails(id, item) -> optional: drop queued visible-row requests
+//                        while retaining the item window and explicit waiters.
 //   detailReady(id, item), detailError(id), retryDetail(id, item)
 //                        optional matching-detail state and explicit retry.
 //   history(id)       -> optional: request global event history for Activity/sync;
@@ -159,6 +161,7 @@
 //     rendered(id, view, h)   called after every render, before the drawer is
 //                        sized (view is null while the store is not loaded)
 //   h, the helper bag ext functions get: esc, attr, btn, card, fld, fmtTs, fmtSize,
+//     viewing() (true for the store page or a visible, active store host),
 //     nm, nmo, memberOpts, profileFields, profileText, asciiId, crefHtml,
 //     uiCommand(id, {op, arg, comment}) (a support chat's UI command on store id's view:
 //     search, focus, scope, or view, as the user would; see uiCommand),
@@ -167,6 +170,11 @@
 //     refresh(forget) (re-render; forget also clears the last-write line)
 //
 // opts:
+//   docking          optional dashboard GlobalDocking. The core owns the
+//                    singleton and moves its live #tksheet between hosts.
+//                    ui.host and ui.dockStore mirror attachment, ui.active
+//                    follows the producer lease. Use viewing() to gate view
+//                    work and queueTrackerRender() after observer snapshots.
 //   header           the page header element; the drawer hangs from its bottom edge
 //   qsSlot           optional element in the header for the search-palette button
 //                    (omitted when searchHost owns the trigger)

@@ -1,4 +1,5 @@
 import type { DockAdapter, DockHandle, DockHost, DockKind, DockPanel, DockSpec, GlobalDocking } from "./lib/global-docking-contract.ts";
+import { installTrackerDocking } from "./lib/tracker-docking.ts";
 import { DockLifecycle } from "./lib/global-docking-lifecycle.ts";
 import { residencyLedgerFor } from "./lib/residency-ledger.ts";
 
@@ -863,4 +864,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   };
 }
 
-if (typeof window !== "undefined") window.createGlobalDocking = createGlobalDocking;
+if (typeof window !== "undefined") {
+  window.createGlobalDocking = createGlobalDocking;
+  window.installTrackerDocking = installTrackerDocking;
+}

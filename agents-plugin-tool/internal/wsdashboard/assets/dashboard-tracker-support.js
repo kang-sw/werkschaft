@@ -129,9 +129,11 @@
     c.log = r.querySelector(".suplog"); c.box = r.querySelector(".centries"); c.live = r.querySelector(".suplive");
     c.ta = cc.ta; c.chip = cc.modelBtn; c.sbadge = cc.subBtn;
     c.log.addEventListener("scroll", function () {
-      if (!c.root.isConnected) return;
-      c.top = c.log.scrollTop;
-      c.stick = c.log.scrollTop + c.log.clientHeight >= c.log.scrollHeight - 24;
+      window.wsReadPhase(function () {
+        if (!supShown(c.root.parentNode)) return;
+        c.top = c.log.scrollTop;
+        c.stick = c.top + c.log.clientHeight >= c.log.scrollHeight - 24;
+      }, { owner: "tracker", key: "support-scroll" });
     });
     // The redraw detaches the root, which may or may not fire focusout; the
     // focus counts as lost only when, after the event, it sits elsewhere
@@ -193,15 +195,28 @@
   }
   function supGrow(c) {
     if (c.ta.classList && c.ta.classList.contains("wsc-backing")) return;
+    if (!supShown(c.root.parentNode)) return;
     c.ta.style.height = "auto";
-    c.ta.style.height = Math.min(c.ta.scrollHeight, 160) + "px";
+    window.wsReadPhase(function () {
+      if (!supShown(c.root.parentNode)) return;
+      var height = Math.min(c.ta.scrollHeight, 160) + "px";
+      window.wsWritePhase(function () {
+        if (supShown(c.root.parentNode)) c.ta.style.height = height;
+      }, { owner: "tracker", key: "support-grow" });
+    }, { owner: "tracker", key: "support-grow" });
   }
-  // supShown reports whether the chat's slot is on screen: in the store page,
-  // or in an open drawer.
+  // Only the renderer can distinguish a parked sheet from the active view.
   function supShown(slot) {
-    if (!slot || !slot.isConnected) return false;
-    var page = $("tkpage"), dr = $("tkdrawer");
-    return !!((page && page.contains(slot)) || (dr && dr.classList.contains("open") && dr.contains(slot)));
+    return !!(slot && slot.isConnected && supH && supH.viewing() && slot.getAttribute("data-store") === supStore);
+  }
+  function supRestoreScroll(c) {
+    window.wsReadPhase(function () {
+      if (!supShown(c.root.parentNode)) return;
+      var top = c.stick ? c.log.scrollHeight : c.top;
+      window.wsWritePhase(function () {
+        if (supShown(c.root.parentNode)) c.log.scrollTop = top;
+      }, { owner: "tracker", key: "support-restore" });
+    }, { owner: "tracker", key: "support-restore" });
   }
   function supRendered(name, view, h) {
     supH = h; supStore = view ? name : null; supView = view;
@@ -210,6 +225,7 @@
       var c = supChats[id];
       if (id !== name || !supShown(slot)) {
         supClose(c);
+        if (id !== name && c.root.parentNode) c.root.remove();
         if (c.pop) supPickerClose(c, true);
         if (c.input) { c.input.closePopups(); c.input.clearMarkdown(); }
       }
@@ -228,7 +244,8 @@
     c.ta.placeholder = wsT(inputMode === "mod" ? "js.sup.hint.mod" : "js.sup.hint.enter");
     if (c.input) c.input.syncMarkdown();
     supCards(c);
-    c.log.scrollTop = c.stick ? c.log.scrollHeight : c.top;
+    supRestoreScroll(c);
+    if (c.drawPending) supDraw(c);
     if (c.focus && c.root.contains(c.focus) && !c.root.contains(doc.activeElement)) {
       var f = (window.WsCapsules && window.WsCapsules.fieldFor && window.WsCapsules.fieldFor(c.focus)) || c.focus;
       var s0 = f.selectionStart, s1 = f.selectionEnd;
@@ -300,7 +317,7 @@
   // past a gap starts the log over, and what that puts back is replayed
   // history, never a live arrival: its ui lines do not act.
   function supRegion(c, name, html, st) {
-    var stick = c.root.isConnected ? c.log.scrollTop + c.log.clientHeight >= c.log.scrollHeight - 24 : c.stick, added = null, reset = false;
+    var stick = c.stick, added = null, reset = false;
     if (name === "entries") {
       var nbox = frag(html).querySelector(".centries");
       if (nbox) {
@@ -319,7 +336,7 @@
     } else return;
     syncSpinnerPhases(name === "entries" ? c.box : c.live);
     supDraw(c);
-    if (stick && c.root.isConnected) { c.log.scrollTop = c.log.scrollHeight; c.stick = true; }
+    if (stick && c.root.isConnected) supRestoreScroll(c);
     if (st && added && !reset) supActUI(c, added, st);
   }
   // supActUI performs, in order, the ui lines (a tracker.ui call: the agent
@@ -374,6 +391,8 @@
     return c.sel || { harness: "", model: "", effort: "" };
   }
   function supDraw(c) {
+    c.drawPending = !supShown(c.root.parentNode);
+    if (c.drawPending) return;
     var empty = !c.box.firstElementChild && !c.live.textContent.trim();
     var e = c.root.querySelector(".supempty");
     e.hidden = !empty;
