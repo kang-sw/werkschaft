@@ -27,17 +27,14 @@ func FoldBudget(windowTokens, fixedBytes int) int {
 		return 0
 	}
 	remaining := MaxFoldInputBytes - fixedBytes
-	// Saturate before multiplying: even valid native telemetry can exceed
-	// the representable byte budget. Narrow only the bounded result.
-	if tokens > math.MaxInt64/5 {
-		return remaining
-	}
+	// validFoldWindow bounds windowTokens*7, so tokens <= MaxInt64/10
+	// and multiplying by five is safe. Narrow only the bounded result.
 	return int(min(tokens*5/2, int64(remaining)))
 }
 
 // validFoldWindow rejects telemetry before narrowing or cache admission.
 func validFoldWindow(window int64) bool {
-	return window > 0 && window <= math.MaxInt64/7 && window <= int64(int(^uint(0)>>1))
+	return window > 0 && window <= math.MaxInt64/7 && window <= math.MaxInt
 }
 
 // FoldInput is an immutable chronological projection of scrubbed records.
@@ -87,6 +84,16 @@ type FoldWindow struct {
 // An empty input has one marker-only window. Invalid starts and budgets that
 // cannot represent every remaining event return false.
 func (in *FoldInput) Next(start, budgetBytes int) (FoldWindow, bool) {
+	return in.next(start, budgetBytes, false)
+}
+
+// NextSingle returns Next's window only when the entire suffix fits. Splits
+// are measured without rendering a stream that the caller would discard.
+func (in *FoldInput) NextSingle(start, budgetBytes int) (FoldWindow, bool) {
+	return in.next(start, budgetBytes, true)
+}
+
+func (in *FoldInput) next(start, budgetBytes int, singleOnly bool) (FoldWindow, bool) {
 	if in == nil {
 		in = &FoldInput{}
 	}
@@ -100,7 +107,7 @@ func (in *FoldInput) Next(start, budgetBytes int) (FoldWindow, bool) {
 	capacity := budgetBytes - len(in.marker)
 	limit := budgetBytes/5*2 + budgetBytes%5*2/5 // floor(40%)
 	minEnd, windows, total := in.plan(start, capacity, limit)
-	if windows == 0 {
+	if windows == 0 || (singleOnly && windows != 1) {
 		return FoldWindow{}, false
 	}
 

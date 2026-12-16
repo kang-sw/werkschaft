@@ -138,10 +138,20 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 	fixed := intermediate
 	var w wscompact.FoldWindow
 	var ok bool
-	if in.Delta.Len()-start > 1 {
+	// A shorter final label can fit a suffix that intermediate framing splits.
+	// Measure that candidate first, without rendering a discarded split. Keep
+	// intermediate preview thresholds when the suffix still needs more passes.
+	finalFixed := final + len(finalOpen)
+	if allowance(finalFixed) > allowance(intermediate) {
+		w, ok = in.Delta.NextSingle(start, allowance(finalFixed))
+		if ok {
+			fixed = finalFixed
+		}
+	}
+	if !ok && in.Delta.Len()-start > 1 {
 		w, ok = plan(fixed)
 	}
-	if !ok || w.End == in.Delta.Len() {
+	if !ok || (w.End == in.Delta.Len() && fixed != finalFixed) {
 		// The final frame may fit by a few bytes even if the intermediate
 		// frame did not. A long hint can instead split the suffix again.
 		fixed = final + len(finalOpen)
