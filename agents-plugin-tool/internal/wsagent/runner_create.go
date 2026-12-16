@@ -371,7 +371,19 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 				return State{}, badRequest("%s: playbook key store unavailable", AgentSpawnPlaybookTool)
 			}
 			var credential PlaybookCredential
-			key, credential, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+			if spawn.owned.isPersistent() && spawn.Playbook == "whiteboard-executor" {
+				private, ok := child.(interface {
+					MintBoardSidecarChild(root, parentKey string) (string, PlaybookCredential, error)
+				})
+				if !ok || spawn.inlinePlaybook.Admit == nil || spawn.inlinePlaybook.Role != "worker" ||
+					spawn.Parent == nil || spawn.Parent.Kind != ParentLead || spawn.Parent.ReplyID != wsmailbox.ReplyID(spawn.policyKey) ||
+					spawn.PermissionLevel != PermissionReadOnly {
+					return State{}, badRequest("private whiteboard executor admission unavailable")
+				}
+				key, credential, err = private.MintBoardSidecarChild(root, spawn.policyKey)
+			} else {
+				key, credential, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+			}
 			playbookCredential = &credential
 		} else if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
 			key, err = child.MintChild(root, spawn.policyKey)

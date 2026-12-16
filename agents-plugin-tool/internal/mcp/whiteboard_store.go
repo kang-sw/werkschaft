@@ -141,6 +141,7 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 // stampInitial, when non-nil, stamps a new board's first State, whose entries
 // are all newer than its before argument.
 type whiteboardBatch struct {
+	admit        func() error // recheck delegated write authority inside the board slot
 	commands     string
 	env          func(*sessionRecord) wswhiteboard.Env
 	stamp        func(wswhiteboard.ApplyInputContext, []wswhiteboard.Entry) error
@@ -162,6 +163,11 @@ func (s *sessionStore) applyWhiteboard(record *sessionRecord, key string, legacy
 	root := record.Root
 	err := s.boards.useLegacy(root, key, legacy, true, func(slot *whiteboardSlot) error {
 		s.retireWhiteboardPages(root)
+		if batch.admit != nil {
+			if err := batch.admit(); err != nil {
+				return err
+			}
+		}
 		env := batch.env(record)
 		if slot.board != nil {
 			var (

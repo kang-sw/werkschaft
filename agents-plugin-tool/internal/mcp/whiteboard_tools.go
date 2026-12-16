@@ -164,21 +164,19 @@ func whiteboardDirtyingTool(name string) bool {
 }
 
 // handleWhiteboardUpdate applies a whiteboard.update call to the board of
-// args' session_key. sublead is non-nil for a marked sub-lead's call, which
-// callTool already rewrote onto its top-level lead's key: Apply then admits
-// status commands only and attributes them (wswhiteboard.Env.StatusAuthor),
-// refusals name the whiteboard-status playbook, and success is one
-// acknowledgement line. A sub-lead write never enables the lead's board knob
-// and never returns the lead directives (the page URL, the applied info). It
-// stamps no user inputs, which the lead's own next entry answers.
+// args' session_key. Dispatch rewrites delegated calls to the owner board.
+// Status sub-leads retain StatusAuthor restrictions. A designated executor
+// writes only for an active intent. Neither path changes the lead's knob
+// or claims inputs from the lead's current inbox.
 func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
 	const tool = "whiteboard.update"
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	sidecar := sublead != nil && sublead.sidecar
 	refusal := func(problems []string) string {
-		if sublead != nil {
+		if sublead != nil && !sidecar {
 			return s.commandRefusal(tool, problems, whiteboardStatusPlaybookName)
 		}
 		return s.whiteboardRefusal(tool, problems)
@@ -200,6 +198,16 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			}))
 		}
 		commands = str
+	}
+	var update *boardIntentUpdate
+	if sidecar {
+		if sublead.boardKey != key {
+			return toolErrorTextResponse(id, "whiteboard executor owner mismatch")
+		}
+		update, commands, err = s.boardIntentUpdate(sublead, commands)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
 	}
 	var sourceResolver, chartResolver func(string) (string, string, func(), error)
 	// A patch can introduce a chart source without a complete tag in commands.
@@ -231,14 +239,16 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				ResolvePanelSource: sourceResolver,
 				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
 			}
-			if sublead != nil {
+			if sublead != nil && !sidecar {
 				env.StatusAuthor = sublead.author
 			}
 			return env
 		},
 	}
-	if sublead == nil {
-		// A sub-lead write stamps no user inputs; the lead's own next entry answers them.
+	if sidecar {
+		batch.admit = func() error { return update.admit(s, sublead) }
+		defer update.unlock()
+	} else if sublead == nil {
 		batch.stamp = func(ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) error {
 			s.stampFreshBoardInputs(key, ctx, fresh)
 			return nil
@@ -247,6 +257,9 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	}
 	var observed boardMutationObservation
 	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)
+	if sidecar {
+		update.finish(outcome, observed.Committed, problems, err)
+	}
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.
 	if observed.Committed {
@@ -280,6 +293,13 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		text += whiteboardFailedRetry(outcome)
 		return toolErrorTextResponse(id, text)
+	}
+	if sidecar {
+		text := whiteboardAcceptedResult(outcome)
+		if len(problems) != 0 {
+			return toolErrorTextResponse(id, text+strings.Join(problems, "\n")+whiteboardFailedRetry(outcome))
+		}
+		return toolTextResponse(id, text, nil)
 	}
 	if sublead != nil {
 		return s.subleadWhiteboardResult(id, outcome, problems)

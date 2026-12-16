@@ -95,6 +95,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 				if !ok {
 					return toolErrorTextResponse(req.ID, "call: arguments must be an object")
 				}
+				if canonicalName == whiteboardExecuteTool && !uniqueBoardIntents(req.Params, true) {
+					return toolErrorTextResponse(req.ID, "whiteboard.execute requires an object of up to 32 unique intents")
+				}
 				outerRaw, _ := params.Arguments["session_key"].(string)
 				outerKey := strings.TrimSpace(outerRaw)
 				innerRaw, innerPresent := arguments["session_key"]
@@ -267,12 +270,24 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			if opts.doInner && entry.companionRole == CompanionRoleRigStudio && params.Name == studioFileDeleteTool {
 				return toolErrorTextResponse(req.ID, "studio.file_delete is destructive; invoke studio.file_delete as a direct MCP tool call, outside ws/do.")
 			}
+			if params.Name == whiteboardExploreTool && entry.parent != "" {
+				// Nested exploration keeps the worker identity (no rewrite).
+				defer func() {
+					redactBoardKey(&resp, keyStr)
+					redactBoardKey(&resp, entry.parent)
+				}()
+			}
 			if sublead != nil {
 				onBoard := make(map[string]any, len(params.Arguments))
 				for name, value := range params.Arguments {
 					onBoard[name] = value
 				}
-				defer func() { redactBoardKey(&resp, sublead.boardKey) }()
+				defer func() {
+					redactBoardKey(&resp, sublead.boardKey)
+					if sublead.sidecar {
+						redactBoardKey(&resp, sublead.callerKey)
+					}
+				}()
 				onBoard["session_key"] = sublead.boardKey
 				params.Arguments = onBoard
 			}
@@ -631,6 +646,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handlePiTool(ctx, req.ID, params.Name, params.Arguments)
 	case "compact":
 		return s.handleCompact(ctx, req.ID, params.Arguments)
+	case whiteboardExecuteTool:
+		if !opts.callInner && !uniqueBoardIntents(req.Params, false) {
+			return toolErrorTextResponse(req.ID, "whiteboard.execute requires an object of up to 32 unique intents")
+		}
+		return s.handleWhiteboardExecute(ctx, req.ID, params.Arguments)
 	case whiteboardExploreTool:
 		return s.handleWhiteboardExplore(ctx, req.ID, params.Arguments)
 	case "agent.grant", "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":

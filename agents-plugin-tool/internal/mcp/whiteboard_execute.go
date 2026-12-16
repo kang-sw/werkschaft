@@ -1,0 +1,270 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+)
+
+const (
+	maxBoardIntents     = 32
+	maxBoardIntentBytes = 24 << 10
+	maxBoardExecutions  = 256
+)
+
+var boardIntentKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
+
+// A reservation spans dispatch, any number of keyed updates and the
+// terminal checkpoint. Only the request mutex is held through board I/O.
+type boardExecution struct {
+	id, boardKey string
+	json         bool
+	mu           sync.Mutex
+	childKey     string
+	sealed       bool
+	items        map[string]*boardIntentEvidence
+}
+
+func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return errWhiteboardDraining
+	}
+	if b.executions[p.boardKey] != nil || len(b.executions) >= maxBoardExecutions {
+		return errors.New("whiteboard executor busy")
+	}
+	if b.executions == nil {
+		b.executions = make(map[string]*boardExecution)
+	}
+	b.executions[p.boardKey] = p
+	return nil
+}
+
+func (b *WhiteboardStores) releaseExecution(p *boardExecution) {
+	p.mu.Lock()
+	p.sealed = true
+	p.mu.Unlock()
+	b.mu.Lock()
+	if b.executions[p.boardKey] == p {
+		delete(b.executions, p.boardKey)
+	}
+	b.mu.Unlock()
+}
+
+// Check direct calls and the call envelope before re-marshalling can
+// collapse duplicate intent names. Script objects already have unique keys.
+func uniqueBoardIntents(params json.RawMessage, envelope bool) bool {
+	var raw struct {
+		Arguments struct {
+			Intents   json.RawMessage `json:"intents"`
+			Arguments struct {
+				Intents json.RawMessage `json:"intents"`
+			} `json:"arguments"`
+		} `json:"arguments"`
+	}
+	if json.Unmarshal(params, &raw) != nil {
+		return false
+	}
+	data := raw.Arguments.Intents
+	if envelope {
+		data = raw.Arguments.Arguments.Intents
+	}
+	_, ok := boardIntentObject(data)
+	return ok
+}
+
+func parseBoardExecution(key string, args map[string]any) (*boardExecution, string, bool, error) {
+	intents, ok := args["intents"].(map[string]any)
+	if !ok || len(intents) == 0 || len(intents) > maxBoardIntents {
+		return nil, "", false, errors.New("intents must be an object with 1 to 32 keys")
+	}
+	async, ok := args["async"].(bool)
+	if _, given := args["async"]; given && !ok {
+		return nil, "", false, errors.New("async must be a boolean")
+	}
+	if f, given := args["format"]; given && f != "" && f != "text" && f != "json" {
+		return nil, "", false, errors.New("format must be text or json")
+	}
+	p := &boardExecution{id: uuid.NewString(), boardKey: key, json: wantsJSON(args), items: make(map[string]*boardIntentEvidence, len(intents))}
+	for k, raw := range intents {
+		instruction, ok := raw.(string)
+		if !boardIntentKey.MatchString(k) || !ok || strings.TrimSpace(instruction) == "" {
+			return nil, "", false, errors.New("use [A-Za-z0-9_-]{1,48} intent keys and one nonblank English instruction per key")
+		}
+		p.items[k] = new(boardIntentEvidence)
+	}
+	payload, err := json.Marshal(intents)
+	if err != nil || len(payload) > maxBoardIntentBytes {
+		return nil, "", false, errors.New("intents must fit in 24 KiB")
+	}
+	return p, "request_id " + p.id + "\nintents " + string(payload), async, nil
+}
+
+func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage, args map[string]any) response {
+	fail := func(err error) response { return toolErrorTextResponse(id, whiteboardExecuteTool+": "+err.Error()) }
+	key, err := sessionStateKey(whiteboardExecuteTool, args)
+	if err != nil {
+		return fail(err)
+	}
+	entry, found := s.lookupSession(key)
+	boards := s.sessions.boards
+	if !found || boards == nil || !s.boardOwner || !s.boardExecuteAllowed(key, entry) || s.workerForwards() {
+		return fail(errors.New("requires an opted-in hosted lead"))
+	}
+	p, prompt, async, err := parseBoardExecution(key, args)
+	if err != nil {
+		return fail(err)
+	}
+	wait, cancel := mergeDone(ctx, s.drainContext())
+	defer cancel()
+	if err := wait.Err(); err != nil {
+		return fail(err)
+	}
+	rejected := func(err error) response {
+		result := p.result("failed")
+		result.Error = p.clean(err.Error())
+		return toolErrorTextResponse(id, result.format(p.json))
+	}
+	if err := boards.reserveExecution(p); err != nil {
+		return rejected(err)
+	}
+	release := func() { boards.releaseExecution(p) }
+	turn := wsagent.NewPersistentTurn(async, p.prepare, release)
+	// Until successful dispatch, failures (including an admission error)
+	// have no child loop to release the reservation.
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			turn.Cancel()
+			release()
+		}
+	}()
+	caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
+	caller.VerifiedBackend = s.agentAdmissionBackend()
+	caller.PolicyKey = key
+	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn); err != nil {
+		return rejected(err)
+	}
+	if wait.Err() != nil {
+		return rejected(wait.Err())
+	}
+	inFlight := func() response {
+		handedOff = true
+		return toolTextResponse(id, p.result("in_flight").format(p.json), nil)
+	}
+	if async {
+		return inFlight()
+	}
+	timer := s.whiteboardExecuteTimer
+	if timer == nil {
+		timer = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTimer(d)
+			return t.C, func() { t.Stop() }
+		}
+	}
+	expired, stop := timer(time.Minute)
+	defer stop()
+	var result wsagent.TurnResult
+	select {
+	case result = <-turn.Done():
+	case <-expired:
+		if wait.Err() != nil {
+			return rejected(wait.Err())
+		}
+		if turn.Detach() {
+			return inFlight()
+		}
+		result = <-turn.Done()
+	case <-wait.Done():
+		return rejected(wait.Err())
+	}
+	if wait.Err() != nil {
+		return rejected(wait.Err())
+	}
+	handedOff = true
+	return toolTextResponse(id, result.Message, nil)
+}
+
+func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.AgentCaller, p *boardExecution, prompt string, turn *wsagent.OwnedTurn) error {
+	lead, ok := s.boardSidecarLead(p.boardKey)
+	if !ok {
+		return errors.New("whiteboard executor is disabled")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if child := lead.BoardSidecarKey; child != "" {
+		p.mu.Lock()
+		p.childKey = child
+		p.mu.Unlock()
+		entry, found, _ := s.sessions.inspect(child)
+		board, valid := s.boardSidecarFor(child, entry)
+		if !found || !valid || board.boardKey != p.boardKey {
+			return errors.New("whiteboard executor binding unavailable")
+		}
+		runner, ok := s.agents.(interface {
+			ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
+		})
+		if !ok {
+			return errors.New("whiteboard executor continuation unavailable")
+		}
+		return runner.ContinueBoardSidecar(caller, child, prompt, turn)
+	}
+	binder, ok := s.agents.(interface {
+		BindBoardSidecar(boardKey, previousKey, childKey string) error
+	})
+	if !ok {
+		return errors.New("whiteboard executor binding unavailable")
+	}
+	render := func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+		pb, err := s.renderAgentPlaybookForExecutor(caller, ref, resolve)
+		if err != nil {
+			return wsagent.AgentPlaybook{}, err
+		}
+		pb.Admit = func(child string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			entry, ok, _ := s.sessions.inspect(child)
+			if !ok || entry.scope != roleLead || entry.parent != p.boardKey || entry.companionRole != "" || child == p.boardKey {
+				return errors.New("invalid whiteboard executor identity")
+			}
+			// The daemon key store installs this before publishing the child.
+			// A private in-process host may supply an unpublished key instead.
+			if owner, marked := s.sessions.readBoardSidecarMarker(child, false); !marked {
+				if err := s.sessions.writeBoardSidecarMarker(child, p.boardKey); err != nil {
+					return err
+				}
+			} else if owner != p.boardKey {
+				return errors.New("invalid whiteboard executor marker")
+			}
+			p.mu.Lock()
+			p.childKey = child
+			p.mu.Unlock()
+			if err := binder.BindBoardSidecar(p.boardKey, lead.BoardSidecarKey, child); err != nil {
+				return err
+			}
+			if _, ok := s.boardSidecarFor(child, entry); !ok {
+				return errors.New("whiteboard executor binding not confirmed")
+			}
+			return nil
+		}
+		return pb, nil
+	}
+	_, err := s.agents.AgentSpawnPlaybook(caller, wsagent.AgentPlaybookSpawnRequest{
+		Playbook: whiteboardExecutorPlaybook, Prompt: prompt, Authority: "read-only", Label: whiteboardExecutorPlaybook, Owned: turn,
+	}, render)
+	if err == nil && p.childKey == "" {
+		return errors.New("whiteboard executor was not admitted")
+	}
+	return err
+}

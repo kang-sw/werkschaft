@@ -1,0 +1,229 @@
+package mcp
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+type boardExecuteResult struct {
+	Status    string                       `json:"status"`
+	RequestID string                       `json:"request_id"`
+	AgentID   string                       `json:"agent_id,omitempty"`
+	Results   map[string]boardIntentResult `json:"results,omitempty"`
+	Error     string                       `json:"error,omitempty"`
+}
+
+type boardIntentResult struct {
+	Status  string   `json:"status"`
+	IDs     []int    `json:"ids,omitempty"`
+	Panels  []string `json:"panels,omitempty"`
+	Entries []string `json:"entries,omitempty"`
+	Error   string   `json:"error,omitempty"`
+}
+
+// Keep only committed identifiers, not the command text, panels or board.
+// Multiple fields of one transition often refer to the same item or entry.
+type boardIntentEvidence struct {
+	boardIntentResult
+	changed         bool
+	ids             map[int]bool
+	panels, entries map[string]bool
+}
+
+func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, problems []string, err error) {
+	switch {
+	case len(problems) != 0:
+		e.Error = truncateRunes(problems[0], 512)
+	case err != nil && committed:
+		e.Error = "board committed with a storage error"
+	case err != nil || !committed:
+		e.Error = "board commitment not confirmed"
+	}
+	if !committed || len(out.Effects)+len(out.IDs) == 0 {
+		return
+	}
+	if !e.changed {
+		e.changed = true
+		e.ids, e.panels, e.entries = make(map[int]bool), make(map[string]bool), make(map[string]bool)
+	}
+	addID := func(id int) {
+		if id > 0 && !e.ids[id] {
+			e.IDs = append(e.IDs, id)
+			e.ids[id] = true
+		}
+	}
+	for _, effect := range out.Effects {
+		addID(effect.ID)
+		if v := effect.PanelID; v != "" && !e.panels[v] {
+			e.Panels = append(e.Panels, v)
+			e.panels[v] = true
+		}
+		if v := effect.EntryID; v != "" && !e.entries[v] {
+			e.Entries = append(e.Entries, v)
+			e.entries[v] = true
+		}
+	}
+	for _, id := range out.IDs {
+		addID(id)
+	}
+}
+
+// Decode the object as a stream because json.Unmarshal silently accepts
+// duplicate identifiers. A report is one object, with no prose or fences.
+func boardIntentObject(raw []byte) (map[string]json.RawMessage, bool) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return nil, false
+	}
+	values := make(map[string]json.RawMessage)
+	for d.More() {
+		token, err := d.Token()
+		k, ok := token.(string)
+		if err != nil || !ok || values[k] != nil || len(values) >= maxBoardIntents {
+			return nil, false
+		}
+		var v json.RawMessage
+		if d.Decode(&v) != nil {
+			return nil, false
+		}
+		values[k] = v
+	}
+	if end, err := d.Token(); err != nil || end != json.Delim('}') {
+		return nil, false
+	}
+	_, err := d.Token()
+	return values, err == io.EOF
+}
+
+func (p *boardExecution) clean(text string) string {
+	for _, key := range []string{p.boardKey, p.childKey} {
+		if key != "" {
+			text = strings.ReplaceAll(text, key, "[redacted]")
+		}
+	}
+	return text
+}
+
+func (p *boardExecution) result(status string) boardExecuteResult {
+	r := boardExecuteResult{Status: status, RequestID: p.id}
+	if p.childKey != "" {
+		r.AgentID = wsmailbox.ReplyIDPrefix + wsmailbox.ReplyID(p.childKey)
+	}
+	return r
+}
+
+// prepare runs on the runner's child loop. Seal writes before taking
+// the snapshot, but leave the reservation in place until checkpoint/settle.
+func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sealed = true
+	r := p.result("noop")
+	report, valid := boardIntentObject([]byte(turn.Message))
+	for k := range report {
+		if p.items[k] == nil {
+			valid = false
+		}
+	}
+	switch {
+	case turn.Status != wsagent.TurnDone:
+		r.Error = "executor turn failed"
+		if turn.Status == wsagent.TurnInterrupted {
+			r.Error = "executor turn interrupted"
+		}
+		if turn.Error != "" {
+			r.Error += " — " + truncateRunes(p.clean(turn.Error), 512)
+		}
+	case !valid:
+		r.Error = "invalid executor report"
+	}
+	r.Results = make(map[string]boardIntentResult, len(p.items))
+	var failed int
+	var anyChange bool
+	for key, e := range p.items {
+		item := e.boardIntentResult
+		anyChange = anyChange || e.changed
+		var verdict string
+		switch {
+		case r.Error != "":
+			item.Error = r.Error
+		case item.Error != "": // An accepted prefix cannot make the rest succeed.
+		case report[key] == nil:
+			item.Error = "missing executor report for intent"
+		case json.Unmarshal(report[key], &verdict) != nil:
+			item.Error = "invalid executor verdict"
+		case verdict == "done" && e.changed:
+			item.Status = "completed"
+		case verdict == "done":
+			item.Error = "no committed change for done"
+		case verdict == "noop" && !e.changed:
+			item.Status = "noop"
+		case verdict == "noop":
+			item.Error = "noop contradicts a committed change"
+		case strings.HasPrefix(verdict, "failed:") && strings.TrimSpace(verdict[len("failed:"):]) != "":
+			item.Error = strings.TrimSpace(verdict[len("failed:"):])
+		default:
+			item.Error = "invalid executor verdict"
+		}
+		if item.Error != "" {
+			item.Error = truncateRunes(p.clean(item.Error), 512)
+			failed++
+			item.Status = "failed"
+			if e.changed {
+				item.Status = "partial"
+			}
+		}
+		r.Results[key] = item
+	}
+	switch {
+	case failed > 0 && (anyChange || failed < len(p.items)):
+		r.Status = "partial"
+	case failed > 0:
+		r.Status = "failed"
+	case anyChange:
+		r.Status = "completed"
+	}
+	turn.Message = p.clean(r.format(p.json))
+	return turn
+}
+
+func (r boardExecuteResult) format(asJSON bool) string {
+	if asJSON {
+		raw, _ := json.Marshal(r)
+		return string(raw)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "status: %s\nrequest_id: %s", r.Status, r.RequestID)
+	if r.AgentID != "" {
+		fmt.Fprintf(&b, "\nagent_id: %s", r.AgentID)
+	}
+	if r.Error != "" {
+		fmt.Fprintf(&b, "\nerror: %s", r.Error)
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Results)) {
+		item := r.Results[k]
+		fmt.Fprintf(&b, "\n%s: %s", k, item.Status)
+		for _, id := range item.IDs {
+			fmt.Fprintf(&b, " %s", wswhiteboard.FormatID(id))
+		}
+		if len(item.Panels) > 0 {
+			fmt.Fprintf(&b, " panels=%s", strings.Join(item.Panels, ","))
+		}
+		if len(item.Entries) > 0 {
+			fmt.Fprintf(&b, " entries=%s", strings.Join(item.Entries, ","))
+		}
+		if item.Error != "" && item.Error != r.Error {
+			fmt.Fprintf(&b, " — %s", strings.Join(strings.Fields(item.Error), " "))
+		}
+	}
+	return b.String()
+}

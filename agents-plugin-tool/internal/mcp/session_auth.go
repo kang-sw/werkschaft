@@ -284,6 +284,10 @@ func (s *sessionStore) mintWithPolicyParent(root string, scope toolRole, parent,
 // mintWithCompanionRole mints a key carrying an optional companion capability
 // marker ("companion-body" or "companion-work").
 func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent, policyParent, companionRole string) (string, error) {
+	return s.mintSession(root, scope, parent, policyParent, companionRole, nil)
+}
+
+func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyParent, companionRole string, beforeClaim func(string) error) (string, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return "", err
@@ -311,7 +315,7 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 		if err != nil {
 			return "", err
 		}
-		claimed, err := s.claimKeyWithPolicyParent(d, candidate, payload, policyParent)
+		claimed, err := s.claimSession(d, candidate, payload, policyParent, beforeClaim)
 		if err != nil {
 			return "", err
 		}

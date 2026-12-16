@@ -460,6 +460,10 @@ func (s *sessionStore) claimKey(d sessionDirs, key string, payload []byte) (bool
 }
 
 func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, payload []byte, policyParent string) (bool, error) {
+	return s.claimSession(d, key, payload, policyParent, nil)
+}
+
+func (s *sessionStore) claimSession(d sessionDirs, key string, payload []byte, policyParent string, beforeClaim func(string) error) (bool, error) {
 	if _, err := wsstate.Lstat(d.legacyPath(key)); !errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -477,6 +481,14 @@ func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, paylo
 	s.policyParent.Delete(key)
 	s.playbookMarker.Delete(key)
 	s.clearLastTouched(key)
+	// Install private identity before key.json can appear in a concurrent
+	// session.children walk, even one rebuilding the index from disk.
+	if beforeClaim != nil {
+		if err := beforeClaim(key); err != nil {
+			os.RemoveAll(dir)
+			return false, err
+		}
+	}
 	unlock, err := s.lockRecord(d, key)
 	if err == nil {
 		if policyParent != "" {

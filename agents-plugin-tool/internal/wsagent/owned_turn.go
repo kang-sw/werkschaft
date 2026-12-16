@@ -162,10 +162,15 @@ func (c *conv) finishPersistentOwner() {
 		t.release()
 		return
 	}
-	res := p.report(TurnResult{ID: c.id, Status: TurnInterrupted, Error: "whiteboard executor stopped", Message: c.reply})
-	if p.checkpointKey == "" && res.Status == TurnDone {
-		res.Status, res.Error = TurnInterrupted, "whiteboard executor stopped before checkpoint"
+	stopped := TurnResult{ID: c.id, Status: TurnInterrupted, Error: "whiteboard executor stopped", Message: c.reply}
+	if p.checkpointKey == "" && p.result != nil && p.result.Status == TurnDone {
+		// An uncheckpointed success was never delivered. Its prepared
+		// message can itself say "completed", so prepare the interruption
+		// as well as changing the runner's status.
+		p.result = nil
+		stopped.Error = "whiteboard executor stopped before checkpoint"
 	}
+	res := p.report(stopped)
 	t.release()
 	if t.claim(res) == ownedAsync && c.closed && c.rec.Parent != nil {
 		_ = c.r.postChildMail(c.record(), *c.rec.Parent, childMailBody(res))
