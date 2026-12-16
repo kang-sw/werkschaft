@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c80c03482bd3617c
 sage-review-completeness-reviewed: c80c03482bd3617c
+completed: 2026-12-17
 ---
 
 # Settle Aborted Child Turns (TurnAborted) as TurnInterrupted and Resume Replayed Owned Continuation Cuts
@@ -125,3 +126,35 @@ Hosted child turns that abort cleanly (user/system interrupt or cancellation wit
      2. **Compaction cut / Stage-2 hard-cap vs external interrupt:** owned `cut` and Stage-2 `hardInt` continuations rotate and resume without premature `TurnInterrupted` settlement/auto-mail, while an external interrupt clearing `compactHardInterrupt` settles `TurnInterrupted`.
      3. **Quiet replay `TurnAborted` settlement across all 3 rejoin paths:** `replayDone`, `processExitedWithoutRecovery`, and `handleACPDeadSession` settle replayed `TurnAborted` (`TurnError == ""`) as `TurnInterrupted` with default error and preserved `c.reply` (never `TurnDone`), and `beginTurn` clears `replayTurnReason` between replayed turns; the daemon-exited `interrupted()` path carries the replayed partial `c.reply`.
      4. **Replayed owned continuation cut (`(4351)=a`):** if a rejoin replay's last task-turn `TurnEnd` is an owned compaction cut and persisted `PendingCompaction`/`compactResume` evidence exists, the continuation restarts through its stage's path and the child turn stays open: `RestoreCompaction` for `running`/`completed`, and for `queued` a real compaction via `compactPending` rather than a bare restore note. No parent auto-mail is sent: no `TurnDone` `"(no final message)"` and no `TurnInterrupted`. The same replay settles `TurnInterrupted` when persisted evidence is missing (Stage-2 `hardInt`) or the holder is dead (`processExitedWithoutRecovery` / `handleACPDeadSession`).
+
+### Result (ad178a6f3e68) - 2026-12-17
+
+- Clean child aborts now settle as `TurnInterrupted` with `turn aborted` in live execution and all three replay exits. Provider errors retain `TurnFailed`. `finishTurnSettlement` preserves partial replies for interrupted turns, including daemon exit, so the existing `childMailBody` renders them through the normal `OwnedTurn` path. The current rotation callback calls `endTurn` directly.
+- Live rejoin reconciles persisted compaction evidence before settlement. A queued cut runs the actual compactor even with no post-cut dialog delta. Running or completed compactions use the existing continuation path. Replay keeps the task outcome across the command turn for failed recovery. The replay boundary and no-boundary guards are unchanged. T0, with no new persisted fields.
+- Accepted crash window from (4351). If a queued resume is persisted and the daemon crashes before processing a user or parent interrupt, replay can resume that work. Only the old daemon's memory recorded whether it issued the cut.
+- Focused abort, compaction, holder restart, watchdog, Werk and mail regressions passed. The initial race run hit the 10-minute timeout and exposed stale expectations in three tests. After updating those assertions, `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 30m -parallel 8 ./internal/wsagent/...` passed in 569.750s. Both `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed, as did `go vet ./...`, `GOOS=windows go vet ./...`, formatting and whitespace checks. Final verification emitted zero warnings.
+- The lead requested independent four-lens review before closure. The ticket remains in `ready/` for that review.
+
+#### Edition (0193e2239cec) - 2026-12-17
+
+- ABORT-01 through ABORT-04. Interrupting a recovered native command now settles the open child once with its partial reply. Direct Stop fails the turn and covers outstanding sends. A queued cut can be acknowledged on either side of replay completion. Older compaction failures cannot invalidate the request. Accepting the continuation advances the replay boundary and clears the handoff together, preserving the task start time and send mark across a second restart. The accepted (4351) window is unchanged.
+- ABORT-M1 through ABORT-M3. Documented both ways to recognize a replayed command and covered automatic zero-delta compaction and duplicate watchdog expiry during an active command.
+- Fourteen focused race tests passed, including cancellation, parking and independent account-slot rotation. Both static guards, native and Windows vet, gofmt and whitespace checks passed. Full race verification remains blocked. After the initial run exposed a rotation regression and a premature parking assertion, the corrected runs hit Apple Git subprocess crashes, a foreign-session migration fixture failure and a timeout in the checkout fixture's Git initialization. All seven affected tests from those runs passed together with `-race -parallel 1`. No Go data race was reported.
+
+#### Edition (04b8bc17ffba) - 2026-12-17
+
+- ABORT-01 and ABORT-M4. A held Agy worker keeps the original task open with its start time and send mark through native command dispatch and continuation acceptance. Held ACP tests cover Interrupt, Stop and successful restore. A synchronized input log survives holder teardown and verifies that cancellation writes only the task and `/compact` on both Agy and Claude.
+- ABORT-02 and ABORT-03. A mapped provider error revokes a queued task resume on either side of replay completion. Independent account-slot rotation remains covered. If the persisted holder cursor lags the accepted continuation, buffered events through `TurnStartSeq` cannot start, answer or end that task. The next real reply settles once.
+- ABORT-05. Clean holder EOF after `CompactEnd` and before command completion retires the handoff and fails the open task once with its partial reply. Tests check parent mail, Wait, send coverage, watchdog idempotence and parking. T0 and the accepted (4351) crash window remain unchanged.
+- The six focused race tests passed in 21.933s. With only Apple Git installed, `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout 30m -parallel 2 ./internal/wsagent/...` passed in 727.003s. Both static guards, native and Windows vet, gofmt and whitespace checks passed with zero warnings. The ticket remains in `ready/` for independent lead review.
+
+#### Edition (d3206a5b90eb) - 2026-12-17
+
+- ABORT-06. A second graceful restart during Agy `/compact` now matches the outstanding ACP prompt using the running command's `AfterSeq`, including the cancellation line when dispatch precedes `LineEnd`. The reportable task retains its own boundary. Bare and usage-prefixed responses disarm the watchdog, send one restore and produce one final success. Existing fields preserve T0.
+- ABORT-M5 and ABORT-M6. The fake clock advances before rejoin to expose timestamp rewrites. A buffered final reply at `TurnStartSeq` with `Replay=false` stays out of the later result and parent mail.
+- The first broad race run timed out starting Git during idle-nudge fixture setup. That test passed alone. The serial race selection passed in 184.533s and the full non-race wsagent suite passed in 373.076s. Both static guards, native and Windows wsagent vet, gofmt and whitespace checks passed with zero warnings.
+
+
+## Resolution (2026-12-17)
+
+Landed turn_aborted/interrupted settlement and replay-boundary fixes through d3206a5b90eb (Edition 94b765f816ad); R1-R3 full 4-lens review cleared ABORT-01..06 and M1..M6 with T0 intact; R3 edge-case ABORT-07 deferred as tracked follow-up per pref.lead-cut-codex-edgecase-loops.

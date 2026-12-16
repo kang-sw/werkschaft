@@ -23,12 +23,23 @@ func (c *conv) processExitedWithoutRecovery() {
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
+		// EOF can truncate a replay in the middle of the command turn.
+		if c.replayAbort != nil {
+			c.recordReplayTurn("", "", true)
+		}
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
+	// CompactEnd can precede the command's TurnEnd. A clean EOF in
+	// between loses the command even though compacting is already false.
+	const lostCommand = "agent process exited during compaction"
+	if !c.replaying && !c.closed && !c.quitting && c.openCutCommand() {
+		c.clearDroppedPendingCompaction()
+		c.abandonStandaloneCut(lostCommand)
+	}
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "agent process exited during compaction"})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: lostCommand})
 	}
 	if c.replaying {
 		c.dropFailedRejoinLeadQueuedCompaction(false)
@@ -54,11 +65,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	if c.replaying && c.rec.Parent != nil {
 		// Apply any completed replayed turn before handling an exited child.
 		if c.rec.TurnOpen && !c.turn && c.replayBoundary {
-			status := TurnDone
-			if c.replayTurnError != "" {
-				status = TurnFailed
-			}
-			c.settleOrRetry(status, c.replayTurnError, c.turnMark)
+			c.settleReplayedTurn()
 		} else {
 			c.interrupted()
 		}
@@ -160,6 +167,7 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 // processEnded settles what ends with a process: its turn, its waiting
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
+	c.clearReplayTurn()
 	failure := c.modelWaitBackoffFailure
 	if c.modelWaitCancelling || c.modelWaitFailErr != "" {
 		failure = c.modelWaitFailure
@@ -355,6 +363,9 @@ func (c *conv) stopProcess(reason string) {
 	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
+	if c.openCutCommand() && !c.closed && !c.quitting {
+		c.abandonStandaloneCut(compactStopProcessText(reason))
+	}
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })
@@ -655,6 +666,8 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Cancel queued intent before interrupting an ordinary turn: its eventual
 	// settlement must not dispatch a self-queued compact or continuation.
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
+	// Remember the reportable task before revoking the command's resume.
+	interruptCut := c.summaryPending == nil && c.openCutCommand()
 	hadCompactIntent := false
 	if c.summaryPending == nil {
 		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
@@ -681,8 +694,13 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Standalone native compaction has no model turn. End its process so
 	// neither a late completion nor a queued continuation can resume work.
 	// Pooled summaries retain their separate cancellation/rollback owner.
-	if !c.turn && c.summaryPending == nil && (c.compacting || c.compactCommand) {
+	if interruptCut || !c.turn && c.summaryPending == nil && (c.compacting || c.compactCommand) {
 		c.stopProcess("")
+		if interruptCut {
+			status, diagnostic := classifyTurnEnd("", wslive.TurnAborted)
+			c.setStatus(func() { c.lastErr = diagnostic })
+			c.settleOrRetry(status, diagnostic, c.turnMark)
+		}
 		return true, nil
 	}
 	if !c.turn || c.proc == nil {

@@ -1294,7 +1294,9 @@ func (c *conv) compactIdle() bool {
 		if req.lead == nil {
 			_, _, hasDelta = c.ringPostCutState()
 		}
-		if req.lead == nil && req.auto && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
+		// A cut still owns unfinished work even when replay rebuilt no
+		// post-cut dialog delta.
+		if req.lead == nil && req.auto && !c.compactCutResume && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
 			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta && req.hint == "" {
 			c.compactPending = nil
 			c.clearQueuedPendingCompaction()
@@ -1422,7 +1424,9 @@ func (c *conv) compactIdle() bool {
 		}
 		if !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume {
 			if c.compacting || c.compactCommand {
-				c.persistWorkerPendingCompaction(compactStageRunning, c.seq)
+				// Dispatch can run inside the cut's TurnEnd, before LineEnd
+				// advances seq. That line cannot answer the new command.
+				c.persistWorkerPendingCompaction(compactStageRunning, max(c.seq, c.lineOpen))
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}
@@ -1485,17 +1489,22 @@ postCompact:
 			c.setStatus(func() { c.lastErr = err.Error() })
 			return false
 		}
-		c.compactCutResume = false
 		c.submittedRemoteMail(mail...)
-		c.update(func(rec *Record) { consumeCompactionMail(rec, mail) })
+		c.update(func(rec *Record) {
+			consumeCompactionMail(rec, mail)
+			// Consume the handoff and skip its holder lines together. The
+			// accepted continuation keeps the task's start time and send mark.
+			if c.compactCutResume && rec.Parent != nil && rec.TurnOpen {
+				rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			}
+			rec.PendingCompaction = nil
+		})
+		c.compactCutResume = false
 		c.trimHeldSenders()
 		c.clearPendingNote()
 		// Post-compaction continuations open normal steerable turns for both leads and workers.
 		c.compactInternalTurn, c.compactResumeInternal = false, false
 		c.turnDaemonInternal = true
-		if c.rec.PendingCompaction != nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
-		}
 		c.markIdleCompactionContinuationTurn()
 		c.beginTurn(false)
 		// A steered notice held through the rotation joins this turn now.
@@ -2027,6 +2036,13 @@ func (c *conv) stopCompactWatchdog() {
 	c.compactC, c.compactStop = nil, nil
 }
 
+// openCutCommand distinguishes a recovered task awaiting its continuation
+// from an ordinary internal command or an already checkpointed live cut.
+func (c *conv) openCutCommand() bool {
+	return c.compactCutResume && c.compactCommand && c.rec.Parent != nil && c.rec.TurnOpen &&
+		!c.compactResumeInternal && !c.r.durableProcess(c.rec.Backend)
+}
+
 // abandonStandaloneCut settles the work held for a self-cut continuation.
 // Durable handoffs retain their separate retry owner.
 func (c *conv) abandonStandaloneCut(reason string) {
@@ -2048,8 +2064,9 @@ func (c *conv) compactTimedOut() {
 		return
 	}
 	teardown := func() {
-		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "compaction timed out"})
+		failed := wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "compaction timed out"}
+		c.compactEvent(failed)
+		c.apply(failed)
 		c.setStatus(func() { c.lastErr = "compaction timed out" })
 		c.stopProcess("compaction_timeout")
 	}
