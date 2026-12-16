@@ -116,6 +116,20 @@ def flag(args, name, default=''):
     return value
 
 
+def selection_supported(args, binary):
+    """Only recover selections whose top-level inventory is provable."""
+    prefix = '-test.' if binary else '-'
+    for arg in args:
+        name = arg.split('=', 1)[0]
+        # Go accepts aliases which strip_flags/flag intentionally do not parse.
+        # Do not silently drop their operands or override them during retries.
+        normalized = name.lstrip('-').removeprefix('test.')
+        if normalized in ('run', 'skip', 'count', 'list'):
+            if name != prefix + normalized:
+                return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('go', 'binary'), required=True)
@@ -173,6 +187,19 @@ def main():
         pattern = flag(base, '-run', '.')
         base = strip_flags(base, ('run', 'count', 'list', 'json', 'v'))
         initial = command + ['-json']
+    skip = flag(command[1:] if binary else command[2:],
+                '-test.skip' if binary else '-skip')
+    supported = selection_supported(command[1:] if binary else command[2:], binary)
+    # testing.splitRegexp treats slash-separated subtest filters and rewrites
+    # whitespace. -list uses a plain Go regexp instead. Until those selections
+    # can be reproduced exactly, retain the original failure.
+    supported = supported and not any(
+        '/' in value or any(c.isspace() for c in value) for value in (pattern, skip))
+    # GOFLAGS can carry selection aliases outside the explicit command.
+    supported = supported and not any(
+        token.split('=', 1)[0].lstrip('-').removeprefix('test.')
+        in ('run', 'skip', 'count', 'list')
+        for token in os.environ.get('GOFLAGS', '').split())
     raw = args.log.with_suffix('.events.log')
     started = time.monotonic()
     def execute(command, raw, decoded, cwd=None):
@@ -202,7 +229,7 @@ def main():
     if original_rc == 0 or limit == 0 or original_rc == 124:
         return original_rc
     failed = {pkg: state for pkg, state in states.items() if state.get('result') == 'fail'}
-    if not failed or any(s['bad'] for s in states.values()):
+    if not supported or not failed or any(s['bad'] for s in states.values()):
         return original_rc
     # An incomplete package stream cannot be explained by another package's
     # recoverable failure (e.g. a truncated stream after a process crash).
@@ -226,32 +253,38 @@ def main():
         exact_names = re.fullmatch(
             r'\^\(((?:Test|Example|Fuzz)\w*(?:\|(?:Test|Example|Fuzz)\w*)*)\)\$',
             pattern)
-        inventory = args.log.with_name(args.log.stem + '-inventory-%d.log' % number)
-        if not exact_names:
+        def discover_names(expression, suffix):
+            inventory = args.log.with_name(
+                args.log.stem + '-inventory-%d%s.log' % (number, suffix))
+            # testing.listTests ignores -run and -skip. Ask Go's regexp engine
+            # directly for each set; never reinterpret RE2 with Python re.
+            discovery_base = strip_flags(base, ('skip',), binary)
             if binary:
-                discover = command[:1] + base + ['-test.list=.']
+                discover = command[:1] + discovery_base + ['-test.list=' + expression]
             else:
-                discover = command[:2] + base + ['-list=.', pkg]
+                discover = command[:2] + discovery_base + ['-list=' + expression, pkg]
             inventory_rc = runner.run(discover, inventory, args.cwd)
+            candidates = inventory.read_text(encoding='utf-8').splitlines()
+            return inventory_rc, {line.strip() for line in candidates
+                                  if re.fullmatch(r'(?:Test|Example|Fuzz)\w*', line.strip())}
+
+        if exact_names:
+            names = set(exact_names.group(1).split('|'))
+        else:
+            inventory_rc, names = discover_names(pattern or '.', '')
             if inventory_rc == 124:
                 return 124
             if inventory_rc != 0:
                 unresolved = True
                 continue
-        # Go top-level selections use RE2; reject unsupported expressions
-        # rather than accepting recovery without provable inventory coverage.
-        try:
-            selected = re.compile(pattern.split('/')[0])
-            skip = flag(command if binary else command[2:], '-test.skip' if binary else '-skip', '(?!)')
-            skipped = re.compile(skip if '/' not in skip else '(?!)')
-        except re.error:
-            unresolved = True
-            continue
-        candidates = (exact_names.group(1).split('|') if exact_names else
-                      inventory.read_text(encoding='utf-8').splitlines())
-        names = {line.strip() for line in candidates
-                 if re.fullmatch(r'(?:Test|Example|Fuzz)\w*', line.strip())
-                 and selected.search(line.strip()) and not skipped.search(line.strip())}
+        if skip:
+            inventory_rc, skipped = discover_names(skip, '-skip')
+            if inventory_rc == 124:
+                return 124
+            if inventory_rc != 0:
+                unresolved = True
+                continue
+            names -= skipped
         targets = names - {name for name, action in state['tests'].items() if action in ('pass', 'skip')}
         if not names or not targets or not set(state['tests']).issubset(names):
             unresolved = True

@@ -816,6 +816,90 @@ sys.exit(code)
 
 @unittest.skipUnless(shutil.which("go"), "Go toolchain required")
 class RealGoShardRetryTest(unittest.TestCase):
+
+    def selection_case(self, flags, expected, batched=False):
+        """Run an interrupted selection against isolated real Go tests."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "scripts/generate-package-assets.py").write_text("# no fixture assets\n")
+            for name in ("ci-test-shard.sh", "ci_go_retry.py"):
+                shutil.copyfile(SCRIPT.with_name(name), root / "scripts" / name)
+            pkg = root / "internal/wsagent"
+            pkg.mkdir(parents=True)
+            (root / "go.mod").write_text("module example\n\ngo 1.23\n")
+            (pkg / "retry_test.go").write_text("""
+package wsagent
+import ("os"; "testing")
+func TestA(t *testing.T) {
+    if _, err := os.Stat("marker"); os.IsNotExist(err) {
+        if err := os.WriteFile("marker", []byte("ready"), 0600); err != nil { t.Fatal(err) }
+        panic("fixture interrupt")
+    }
+}
+func Test1(t *testing.T) {
+    if err := os.WriteFile("first", []byte("covered"), 0600); err != nil { t.Fatal(err) }
+    t.Fatal("persistent selected failure")
+}
+func Test2(t *testing.T) {
+    if err := os.WriteFile("second", []byte("covered"), 0600); err != nil { t.Fatal(err) }
+}
+func TestB(t *testing.T) {}
+""")
+            env = fixture_env(root)
+            env.update(PYTHON_BIN=sys.executable, CI_TEST_SHARD_PREPARED_ASSETS="",
+                       WS_TEST_MAX_RETRIES="1", WS_SHARD_LOG_DIR=str(root / "logs"),
+                       CI_TEST_SHARD_MAX_RUN_BYTES="17" if batched else "10000")
+            selector = ["wsagent", "0", "1"] if batched else ["all"]
+            out = subprocess.run(
+                ["/bin/bash", str(root / "scripts/ci-test-shard.sh")] + selector + flags,
+                cwd=root, env=env, capture_output=True, text=True, timeout=180)
+            if expected:
+                self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+            else:
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            logs = {p.name: p.read_text() for p in (root / "logs").glob("*.log")}
+            return {p.name for p in pkg.iterdir()}, logs, out.stdout + out.stderr
+
+    def test_posix_run_interrupted_selection_keeps_unstarted_failure(self):
+        files, logs, output = self.selection_case(
+            ["-run", "^TestA$|^Test[[:digit:]]$"], expected=1)
+        self.assertIn("first", files)
+        self.assertIn("exhausted example/internal/wsagent Test1", output)
+        self.assertIn("Test1", logs["packages-inventory-1.log"])
+
+    def test_posix_skip_excludes_only_matching_top_level_tests(self):
+        for batched in (False, True):
+            with self.subTest(batched=batched):
+                files, logs, output = self.selection_case(
+                    ["-skip", "^Test[[:digit:]]$"], expected=0, batched=batched)
+                self.assertNotIn("first", files)
+                self.assertNotIn("second", files)
+                self.assertIn("recovered flake", output)
+
+    def test_run_and_skip_keep_unstarted_selected_test(self):
+        files, logs, output = self.selection_case(
+            ["-run=^TestA$|^Test[[:digit:]]$", "-skip=^Test1$"], expected=0)
+        self.assertNotIn("first", files)
+        self.assertIn("second", files)
+        self.assertIn("recovered flake example/internal/wsagent Test2", output)
+
+    def test_ambiguous_selection_flags_and_hierarchies_keep_failure(self):
+        cases = [
+            ["--run", "^TestA$|^Test[[:digit:]]$"],
+            ["-test.run=^TestA$|^Test[[:digit:]]$"],
+            ["--skip=^Test1$"],
+            ["-test.skip", "^Test1$"],
+            ["-run", "^TestA$/child"],
+            ["-skip", "^Test1$/child"],
+            ["-skip", "^Test1$/child|^Test2$"],
+        ]
+        for flags in cases:
+            with self.subTest(flags=flags):
+                files, logs, output = self.selection_case(flags, expected=1)
+                self.assertNotIn("recovered flake", output)
+                self.assertFalse(any("-retry-" in name for name in logs))
+
     def test_real_package_and_batched_interrupted_selection_recover(self):
         for batched in (False, True):
             with self.subTest(batched=batched), tempfile.TemporaryDirectory() as tmp:
