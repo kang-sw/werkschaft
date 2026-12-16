@@ -386,7 +386,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T07:38:18Z"
+        "touched_at": "2026-12-16T07:38:55Z",
+        "impl": {
+          "branch": "impl/develop/kite-crook-atom"
+        }
       }
     },
     "261214-chore-mcp-schema-diet-exec-fs-board-tracker": {
