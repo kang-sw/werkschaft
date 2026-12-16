@@ -59,6 +59,31 @@ const DEFERRED = {
 };
 const NOT_DEFERRED = [path.join(__dirname, '../assets/rail.js')];
 const DEFERRED_BY_PATH = new Map(Object.entries(DEFERRED).map(([rel, abs]) => [abs, rel]));
+// Every frozen ceiling an enforced run reads (composite-budget.json).
+const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'unexplainedNodes', 'unexplainedGrowth', 'docFrames',
+  'boardCacheBytes', 'boardCacheEntries', 'conversationCacheBytes', 'nonDroppableBytes', 'retraversalLoading',
+  'schedulerReadPassFlush', 'bcolSchedulerFlush', 'boardRailForced', 'bcolNonDeferredForced', 'convoScrollForced', 'maxLayoutMs', 'scrollLayoutMs',
+  'hiddenTimers', 'wakeFrames', 'optedInMinRaf', 'optedInMaxFrameMs', 'optedInFrameMsPerWindow', 'idleTimers', 'idleRaf', 'switchForced'];
+// (4936)=a: the deferred gesture file drives its own rAF loop; a forced
+// layout anywhere under that loop's flush/frame belongs to the ratchet even
+// when its top frame is another file.
+const GESTURE_LOOP = { rel: 'wsdashboard/assets/dashboard-board-gesture.js', fns: /^(flush|frame)$/ };
+// Owner-settled non-deferred sites with their own decrease-only ratchet,
+// each scoped to one pure-scroll surface ((4937)=a, (4938)=a). A site matches
+// on its top frame (resolved asset file, or url for srcdoc frames, plus the
+// function name) and on every named caller somewhere below it. Outside its
+// surface a match stays hard.
+const RATCHETS = {
+  bcolNonDeferredForced: { surface: '#bcol', owner: '261215-refactor-board-rail-scroll-scheduler-migration', sites: [
+    { name: 'stream-navigation history height', file: 'wswhiteboard/assets/stream-navigation.js', callers: ['init', 'virtualHydrate'] },
+    { name: 'stream readyHeight', file: 'wswhiteboard/assets/stream.js', top: 'readyHeight', callers: ['fillBatch'] },
+    { name: 'srcdoc card init layout', url: 'about:srcdoc', top: 'layout', callers: ['initBody', 'init'] },
+  ] },
+  convoScrollForced: { surface: '#convo', owner: '261216-refactor-convo-scroll-read-write-phase-split', sites: [
+    { name: 'convo onScroll', file: 'wsdashboard/assets/dashboard-convo-scroll.js', top: 'onScroll', callers: [] },
+    { name: 'convo capture/edge', file: 'wsdashboard/assets/dashboard-convo-scroll.js', top: 'edge', callers: ['capture'] },
+  ] },
+};
 
 // hostDescriptor names the machine a run measured on (3989): the frozen
 // layout-duration ceilings were calibrated on calibration.host.
@@ -119,11 +144,14 @@ async function resolveFrame(tab, fr) {
 // classify splits a trace's script-forced layouts (3986): the scheduler's
 // own read pass (a stack frame inside layout-phase.js flush/run, bundled or
 // not), layouts whose top stack frame resolves to exactly one of the deferred
-// board/rail files (decrease-only ratchet), and hard ones (everything else,
-// including the unattributable).
-async function classify(tab, a) {
-  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, deferred: {}, deferredTotal: 0, writers: {}, hardWriters: {} };
+// board/rail files or whose stack passes through the gesture loop
+// (decrease-only boardRailForced), the owner-settled RATCHETS sites of the
+// traced surface, and hard ones (everything else, including the
+// unattributable).
+async function classify(tab, a, surface) {
+  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, deferred: {}, deferredTotal: 0, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
   for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
+  for (const key of Object.keys(RATCHETS)) out.ratchets[key] = 0;
   const perFlush = new Map();
   for (const f of a.forced) {
     let sched = false;
@@ -144,6 +172,13 @@ async function classify(tab, a) {
     }
     const r = await resolveFrame(tab, f.st[0]);
     if (r.file && DEFERRED_BY_PATH.has(r.file) && !NOT_DEFERRED.includes(r.file)) { out.deferred[DEFERRED_BY_PATH.get(r.file)]++; out.deferredTotal++; continue; }
+    if (await underGestureLoop(tab, f.st)) { out.deferred[GESTURE_LOOP.rel]++; out.deferredTotal++; continue; }
+    const rk = await ratchetOf(tab, f.st, r, surface);
+    if (rk) {
+      out.ratchets[rk.key]++;
+      out.ratchetSites[rk.site] = (out.ratchetSites[rk.site] || 0) + 1;
+      continue;
+    }
     out.hard.push(f.where + (r.src ? ' :: ' + r.src.slice(0, 140) : ''));
     // Per hard site, the writes its forced layouts paid for (diagnostics).
     const site = f.where.split(' < ')[0], hw = out.hardWriters[site] = out.hardWriters[site] || {};
@@ -151,7 +186,37 @@ async function classify(tab, a) {
   }
   out.schedulerFlushes = perFlush.size;
   out.schedulerMaxPerFlush = Math.max(0, ...perFlush.values());
+  out.ratchetTotal = Object.values(out.ratchets).reduce((s, n) => s + n, 0);
   return out;
+}
+
+function relOf(file) { return file ? path.relative(ASSET_ROOT, file).split(path.sep).join('/') : ''; }
+
+// underGestureLoop reports whether a stack passes through the deferred
+// gesture rAF loop (GESTURE_LOOP, (4936)=a).
+async function underGestureLoop(tab, st) {
+  for (const fr of st.slice(1)) {
+    if (!GESTURE_LOOP.fns.test(fr.functionName || '')) continue;
+    if (relOf((await resolveFrame(tab, fr)).file) === GESTURE_LOOP.rel) return true;
+  }
+  return false;
+}
+
+// ratchetOf returns the owner-settled ratchet a forced layout belongs to on
+// this surface, or null (hard).
+async function ratchetOf(tab, st, top, surface) {
+  const fr0 = st[0] || {};
+  const names = st.slice(1).map(fr => fr.functionName || '');
+  for (const [key, rt] of Object.entries(RATCHETS)) {
+    if (rt.surface !== surface) continue;
+    for (const s of rt.sites) {
+      if (s.url ? fr0.url !== s.url : relOf(top.file) !== s.file) continue;
+      if (s.top && fr0.functionName !== s.top) continue;
+      if (!s.callers.every(c => names.includes(c))) continue;
+      return { key, site: s.name };
+    }
+  }
+  return null;
 }
 
 // sitesOf condenses a list of stack strings into per-site counts (the top
@@ -175,7 +240,7 @@ async function callbackSources(tab, a) {
   return out;
 }
 function summary(k) {
-  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred,
+  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred, ratchets: k.ratchets, ratchetSites: k.ratchetSites,
     writers: Object.fromEntries(Object.entries(k.writers).sort((a, b) => b[1] - a[1]).slice(0, 15)),
     hardWriters: Object.fromEntries(Object.entries(k.hardWriters).map(([s, w]) => [s, Object.fromEntries(Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 8))])) };
 }
@@ -967,7 +1032,11 @@ async function runProfile(browser, name) {
       check(name, `cycle ${i} settled ledger transitions = 0`, s.transitions === 0, s.transitions, 0);
       check(name, `cycle ${i} template residency`, s.templates <= C.templateNodes, s.templates, C.templateNodes);
       check(name, `cycle ${i} renderer nodes beyond connected+ledger`, s.unexplained <= C.unexplainedNodes, s.unexplained, C.unexplainedNodes);
-      check(name, `cycle ${i} unexplained nodes flat`, s.unexplained <= first.settled.unexplained * (1 + C.plateauTolerance) + C.unexplainedSlack, s.unexplained, Math.round(first.settled.unexplained * (1 + C.plateauTolerance) + C.unexplainedSlack));
+      // (4940)=a decrease-only ratchet, owned by
+      // 261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak:
+      // re-traversal retains detached stream roots, so unexplained nodes grow
+      // per cycle; the ceiling only ever decreases and retires to flat.
+      if (i > 0) check(name, `cycle ${i} unexplained node growth per cycle (ratchet)`, s.unexplained - R.cycles[i - 1].settled.unexplained <= C.unexplainedGrowth, s.unexplained - R.cycles[i - 1].settled.unexplained, C.unexplainedGrowth);
       check(name, `cycle ${i} doc frames`, s.docFrames <= C.docFrames, s.docFrames, C.docFrames);
       check(name, `cycle ${i} board cache bytes`, s.boardBytes <= C.boardCacheBytes, s.boardBytes, C.boardCacheBytes);
       check(name, `cycle ${i} board cache entries`, s.boardEntries <= C.boardCacheEntries, s.boardEntries, C.boardCacheEntries);
@@ -975,7 +1044,9 @@ async function runProfile(browser, name) {
       check(name, `cycle ${i} non-droppable row cache flat`, s.nonDroppable <= first.settled.nonDroppable * (1 + C.plateauTolerance), s.nonDroppable, Math.round(first.settled.nonDroppable * (1 + C.plateauTolerance)));
       check(name, `cycle ${i} no placeholder overlaps the settled viewport`, cyc.placeholders.length === 0, cyc.placeholders, []);
       check(name, `cycle ${i} no manual-load affordance`, cyc.affordance === 0, cyc.affordance, 0);
-      if (i > 0) check(name, `cycle ${i} no loading state during re-traversal`, cyc.loading === 0, cyc.loadingSeen, []);
+      // (4940)=a decrease-only ratchet (same owner): restored topics refetch
+      // history range pages; retires to 0 with that fix.
+      if (i > 0) check(name, `cycle ${i} loading states during re-traversal (ratchet)`, cyc.loading <= C.retraversalLoading, { loading: cyc.loading, seen: cyc.loadingSeen }, C.retraversalLoading);
     });
 
     // Pure-scroll trace: 0 script-forced layouts in any document.
@@ -1004,11 +1075,20 @@ async function runProfile(browser, name) {
         await wheelBlind(tab, frame, sc, -1, n, D);
       });
       const a = analyze(ev);
-      const k = await classify(tab, a);
+      const k = await classify(tab, a, sc.selector);
       const sum = summary(k);
       R['scroll ' + sc.selector] = Object.assign({ pos, layouts: a.layouts, layoutMs: a.layoutMs, maxLayoutMs: a.maxLayoutMs }, sum);
       check(name, `pure scroll ${sc.selector}: hard script-forced layouts`, k.hard.length === 0, sum.hardSites, 0);
-      check(name, `pure scroll ${sc.selector}: scheduler read-pass flushes`, k.schedulerFlushes <= C.schedulerReadPassFlush, { flushes: k.schedulerFlushes, layouts: k.scheduler.length, maxPerFlush: k.schedulerMaxPerFlush }, C.schedulerReadPassFlush);
+      // (4936)=a: #convo keeps the strict one-flush rule; #bcol carries a
+      // decrease-only ratchet owned by
+      // 261215-refactor-board-rail-scroll-scheduler-migration.
+      const flushCap = sc === bcol ? C.bcolSchedulerFlush : C.schedulerReadPassFlush;
+      check(name, `pure scroll ${sc.selector}: scheduler read-pass flushes${sc === bcol ? ' (ratchet)' : ''}`, k.schedulerFlushes <= flushCap, { flushes: k.schedulerFlushes, layouts: k.scheduler.length, maxPerFlush: k.schedulerMaxPerFlush }, flushCap);
+      // (4937)=a / (4938)=a decrease-only ratchets for owner-settled sites.
+      for (const [key, rt] of Object.entries(RATCHETS)) {
+        if (rt.surface !== sc.selector) continue;
+        check(name, `pure scroll ${sc.selector}: ${key} (ratchet, ${rt.owner})`, k.ratchets[key] <= C[key], k.ratchetSites, C[key]);
+      }
       // Decrease-only ratchet: lower boardRailForced when the deferred files
       // migrate (follow-up 261215-refactor-board-rail-scroll-scheduler-migration).
       check(name, `pure scroll ${sc.selector}: deferred board/rail forced layouts (ratchet)`, k.deferredTotal <= C.boardRailForced, k.deferred, C.boardRailForced);
@@ -1103,7 +1183,9 @@ async function runProfile(browser, name) {
       check(name, 'opted-in visible: max frame callback ms', idle.maxRafMs <= C.optedInMaxFrameMs, idle.maxRafMs, C.optedInMaxFrameMs);
       check(name, 'opted-in visible: frame callback ms per window', idle.rafMs <= C.optedInFrameMsPerWindow, idle.rafMs, C.optedInFrameMsPerWindow);
     } else {
-      check(name, 'opted-out visible idle: rAF callbacks', idle.raf === 0, idle.callbacks, 0);
+      // (4939)=a: one botWatch refit flush from the periodic relative-time
+      // relabel (wsdashboard rail.js) is allowed per window.
+      check(name, 'opted-out visible idle: rAF callbacks', idle.raf <= C.idleRaf, idle.callbacks, C.idleRaf);
       check(name, 'opted-out visible idle: cosmetic lease rAF+timers', idleLease.raf + idleLease.timers === 0, idleLease.owners, {});
       check(name, 'opted-out visible idle: timer callbacks', idle.timers <= C.idleTimers, idle.callbacks, C.idleTimers);
     }
@@ -1130,7 +1212,7 @@ async function runProfile(browser, name) {
     const sw = analyze(switchEvents);
     const swK = await classify(tab, sw);
     R.switch = summary(swK);
-    const swForced = swK.hard.length + swK.deferredTotal;
+    const swForced = swK.hard.length + swK.deferredTotal + swK.ratchetTotal;
     check(name, 'A -> B -> A forced layouts (transition budget)', swForced <= C.switchForced, swForced, C.switchForced);
     const back = await frame.evaluate(() => ({ draft: document.querySelector('#composer .wsc-editor').textContent, docked: window.WsCards.list('panel').filter(c => c.pinned && window.WsCards.isDocked(c.el)).length }));
     check(name, 'draft survives A -> B -> A', back.draft === draft, back.draft, draft);
@@ -1174,6 +1256,13 @@ process.on('SIGTERM', () => {
 });
 
 (async () => {
+  // An enforced run needs every frozen ceiling; a missing key would only
+  // surface as an opaque `<= undefined` failure deep in the run.
+  const missing = CEILING_KEYS.filter(key => typeof C[key] !== 'number');
+  if (!CALIBRATE && missing.length) {
+    console.error('COMPOSITE-BUDGET FAIL: composite-budget.json lacks frozen ceilings: ' + missing.join(', '));
+    process.exit(1);
+  }
   // Default site isolation: the sandboxed doc frames keep their own renderer
   // and measure() sums every renderer target's counters (3761).
   const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
