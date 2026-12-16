@@ -720,6 +720,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
+	if c.replaying && c.rec.BoardSidecarActive != nil && (c.eventSeq == 0 || c.eventSeq > c.rec.TurnStartSeq) {
+		// A replayed lead end skips normal settlement. Ignore historical
+		// ends before the prompt that owns the checkpoint.
+		c.update(func(rec *Record) { rec.BoardSidecarActive = nil })
+	}
 	reason := c.summaryReason
 	recovered := c.compactCut.recovered != nil && c.compactCut.recovered == c.compactPending
 	cut := c.consumeCompactCut(turnErr, quiet)
@@ -810,6 +815,11 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 	if !reportable || c.rec.Parent == nil {
 		reason = ""
 	}
+	// An executor's usage-limit alert can end with a clean abort. Classify
+	// the quota failure before generating a generic abort diagnostic.
+	if reportable && c.owned.isPersistent() && c.usageLimitSettled && turnErr == "" {
+		turnErr = "whiteboard executor usage limit reached"
+	}
 	status, turnErr := classifyTurnEnd(turnErr, reason)
 	// Observers must see the terminal diagnostic in the same emission as
 	// the settled lifecycle, including mapped Pi agent_settled failures.
@@ -823,8 +833,11 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 		c.reply = ""
 		c.watched()
 	} else if reportable {
-		// A replayed internal turn can be running without a reportable
-		// child turn open in the record.
+		// A clean abort has a diagnostic for observers, but the executor
+		// formats its own interruption report from the status alone.
+		if status == TurnInterrupted && c.owned.isPersistent() {
+			turnErr = ""
+		}
 		if !c.settleOrRetry(status, turnErr, c.turnMark) && c.pendingSettlement == nil {
 			return // durable journal recovery owns the next step
 		}

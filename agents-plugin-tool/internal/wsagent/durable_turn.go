@@ -89,9 +89,17 @@ func (c *conv) admitDurableTurnWithMail(text string, rest []QueuedInput, mark ui
 	}
 	stage := func(rec *Record) {
 		rec.DurableTurn, rec.DurableInboxClaims = input, nil
+		if c.owned.isPersistent() {
+			// The live owner alone may submit this request. Keep the normal
+			// journal identity for settlement without a replayable command.
+			notice := *input
+			notice.Text = boardSidecarDispatchNotice
+			rec.DurableTurn = &notice
+		}
 		rec.Queued = rest
 		rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 		c.setPromptBoundary(rec, startedAt, true)
+		rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 		consumeCompactionMail(rec, mails)
 		if reports {
 			rec.Reports = nil
@@ -206,6 +214,9 @@ func (c *conv) resumeDurableTurn() {
 	if checkout := c.released(); checkout != "" {
 		c.refuseStart(checkoutReleasedRefusal(checkout))
 		return
+	}
+	if c.rec.BoardSidecarActive != nil {
+		c.restoreBoardInputs()
 	}
 	if c.proc == nil {
 		if err := c.startProcess(); err != nil {

@@ -278,6 +278,193 @@ func TestLineageChildrenFileIOScalesWithSubtree(t *testing.T) {
 	})
 }
 
+// Count failed opens as well as successful reads. A missing marker is the
+// common case on ordinary lead-scoped workers, even with the feature off.
+func sidecarMarkerIO() int64 {
+	var n int64
+	for site, count := range wsstate.FileIOCounters() {
+		if strings.HasPrefix(site, "file_io_site:mcp/whiteboard_sidecar.go:") {
+			n += count
+		}
+	}
+	return n
+}
+
+func TestLineageChildrenSidecarMarkerIO(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			lineageCacheHome(t)
+			var records *SessionRecordCaches
+			if shared {
+				records = sharedLineageRecords(t)
+			}
+			s, d, index := lineageStore(t, records, time.Hour)
+			root := t.TempDir()
+			const lead = "default-off-lead"
+			writeSessionRecordForTest(t, s, lead, root, roleLead, "")
+			writeSessionRecordForTest(t, s, "worker", root, roleLead, lead)
+			writeSessionRecordForTest(t, s, "sublead", root, roleLead, lead)
+			backdateMtime(t, d.sessions, time.Minute)
+			check := func(want int64) {
+				t.Helper()
+				before := sidecarMarkerIO()
+				total := wsstate.FileIOTotal()
+				assertChildKeys(t, mustChildren(t, s, lead, 0), "sublead", "worker")
+				got := sidecarMarkerIO() - before
+				t.Logf("listing marker operations=%d total=%d", got, wsstate.FileIOTotal()-total)
+				if got != want {
+					t.Errorf("marker operations = %d, want %d", got, want)
+				}
+			}
+			check(2)
+			check(0)
+
+			// Both immutable identities stay private after the binding moves.
+			keys := NewAgentKeyStore()
+			keys.ShareSessionRecords(records)
+			h := &executeHost{}
+			h.lead.WSKey, h.lead.BoardSidecarEnabled = lead, true
+			var previous string
+			for range 2 {
+				child, _, err := keys.MintBoardSidecarChild(root, lead)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := h.BindBoardSidecar(lead, previous, child); err != nil {
+					t.Fatal(err)
+				}
+				writeSessionRecordForTest(t, s, child+"-leaf", root, roleLeaf, child)
+				previous = child
+			}
+			assertChildKeys(t, mustChildren(t, s, lead, 0), "sublead", "worker")
+			if _, ok := lineageEdge(index, previous); !ok {
+				t.Fatal("listing never saw the executor")
+			}
+			if shared {
+				// The daemon serves the next listing on a fresh connection.
+				s, _, _ = lineageStore(t, records, time.Hour)
+			}
+			check(0)
+		})
+	}
+}
+
+func TestLineageChildrenSidecarPublication(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			lineageCacheHome(t)
+			var records *SessionRecordCaches
+			if shared {
+				records = sharedLineageRecords(t)
+			}
+			reader, d, _ := lineageStore(t, records, time.Hour)
+			writer, _, _ := lineageStore(t, records, time.Hour)
+			const lead, key = "lead", "worker"
+			root := t.TempDir()
+			writeSessionRecordForTest(t, reader, lead, root, roleLead, "")
+			payload, err := json.Marshal(sessionKeyRecord{Root: root, Scope: string(roleLead), Parent: lead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := func(before func(string) error) {
+				t.Helper()
+				if ok, err := writer.claimSession(d, key, payload, "", before); err != nil || !ok {
+					t.Fatalf("claim = %v, %v", ok, err)
+				}
+			}
+			claim(nil)
+			assertChildKeys(t, mustChildren(t, reader, lead, 0), key)
+			// A private host can issue after an ordinary key was observed.
+			if err := writer.writeBoardSidecarMarker(key, lead); err != nil {
+				t.Fatal(err)
+			}
+			assertChildKeys(t, mustChildren(t, reader, lead, 0))
+			if owner, marked := reader.boardSidecarBoardKey(key); !marked || owner != lead {
+				t.Fatal("late issuance masked by cached absence")
+			}
+
+			backdateMtime(t, d.partPath(key, partKey), keyRetentionAge+time.Hour)
+			writer.maybePrune()
+			if _, marked := reader.boardSidecarBoardKey(key); marked {
+				t.Fatal("pruned marker remained cached")
+			}
+			claim(nil)
+			assertChildKeys(t, mustChildren(t, reader, lead, 0), key)
+			// Model another process removing the ordinary key. Probe from
+			// the reader at the precise point between mkdir and issuance.
+			if err := os.RemoveAll(d.keyDir(key)); err != nil {
+				t.Fatal(err)
+			}
+			claim(func(child string) error {
+				if _, marked := reader.boardSidecarBoardKey(child); marked {
+					t.Fatal("unpublished child marked before issuance")
+				}
+				before := sidecarMarkerIO()
+				if _, marked := reader.boardSidecarBoardKey(child); marked || sidecarMarkerIO() == before {
+					t.Fatal("unpublished marker miss cached")
+				}
+				return writer.writeBoardSidecarMarker(child, lead)
+			})
+			assertChildKeys(t, mustChildren(t, reader, lead, 0))
+			if owner, marked := reader.boardSidecarBoardKey(key); !marked || owner != lead {
+				t.Fatal("claim-time miss masked the published identity")
+			}
+		})
+	}
+}
+
+func TestLineageChildrenSidecarExternalReclaim(t *testing.T) {
+	lineageCacheHome(t)
+	s, d, _ := lineageStore(t, sharedLineageRecords(t), time.Hour)
+	root := t.TempDir()
+	writeSessionRecordForTest(t, s, "lead", root, roleLead, "")
+	writeSessionRecordForTest(t, s, "worker", root, roleLead, "lead")
+	backdateMtime(t, d.sessions, time.Minute)
+	assertChildKeys(t, mustChildren(t, s, "lead", 0), "worker")
+
+	// Replace the directory as another process would, without notifying
+	// the reader. Even the bytes of key.json are identical.
+	dir := d.keyDir("worker")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A stale shared record must not expose the claim or cache a miss.
+	assertChildKeys(t, mustChildren(t, s, "lead", 0))
+	if err := os.WriteFile(filepath.Join(dir, boardSidecarMarkerName), []byte(`{"child_key":"worker","board_key":"lead"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeSessionRecordForTest(t, s, "worker", root, roleLead, "lead")
+	assertChildKeys(t, mustChildren(t, s, "lead", 0))
+}
+
+func TestLineageChildrenSidecarMarkerRetry(t *testing.T) {
+	lineageCacheHome(t)
+	s, d, _ := lineageStore(t, sharedLineageRecords(t), time.Hour)
+	root := t.TempDir()
+	writeSessionRecordForTest(t, s, "lead", root, roleLead, "")
+	writeSessionRecordForTest(t, s, "worker", root, roleLead, "lead")
+	path := filepath.Join(d.keyDir("worker"), boardSidecarMarkerName)
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	assertChildKeys(t, mustChildren(t, s, "lead", 0))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	assertChildKeys(t, mustChildren(t, s, "lead", 0), "worker")
+	broken, err := s.mint(root, roleLead, "lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.keyDir(broken), boardSidecarMarkerName), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertChildKeys(t, mustChildren(t, s, "lead", 0), "worker")
+}
+
 // The live check stats each unique root once per call, however many
 // children share it.
 func TestLineageLiveStatDedupedPerUniqueRoot(t *testing.T) {

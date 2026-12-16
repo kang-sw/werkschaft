@@ -95,6 +95,8 @@ type LeadOptions struct {
 	// defaults to true for non-companion hosted leads; explicit false turns it
 	// off. Additive T0.
 	WhiteboardFirst *bool
+	// WhiteboardSidecar is opt-in for this interactive lead only.
+	WhiteboardSidecar bool
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	ApprovalStrategy       ApprovalStrategy
@@ -142,6 +144,9 @@ func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, L
 		return "", opts, badRequest("%s", err)
 	}
 	opts.Label = label
+	if opts.WhiteboardSidecar && (opts.CompanionRole != "" || opts.HireRequestID != "" || opts.migrationSeed != nil) {
+		return "", opts, badRequest("whiteboard_sidecar requires an interactive top-level lead")
+	}
 	if opts.CompanionRole == companionRoleRigStudio {
 		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
 		if err != nil {
@@ -330,6 +335,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		return State{}, err
 	}
 	defer releaseAdmission()
+	if spawn != nil && spawn.owned.isPersistent() {
+		// Check the actual admitted account and route before minting a key.
+		candidate := Record{Model: rp.Definition.Model, Provider: rp.Definition.Provider}
+		spawn.apply(&candidate)
+		if err := r.checkBoardSidecarReplacement(spawn.owned.persistent.exhausted, rp.Definition.Backend, candidate.Provider, candidate.Model, storedAccountSlotID(slot.id)); err != nil {
+			return State{}, err
+		}
+	}
 	releaseDurableCreation := func() {}
 	if r.durableProcess(rp.Definition.Backend) {
 		release, err := r.admitDurableTransition()
@@ -371,7 +384,19 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 				return State{}, badRequest("%s: playbook key store unavailable", AgentSpawnPlaybookTool)
 			}
 			var credential PlaybookCredential
-			key, credential, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+			if spawn.owned.isPersistent() && spawn.Playbook == "whiteboard-executor" {
+				private, ok := child.(interface {
+					MintBoardSidecarChild(root, parentKey string) (string, PlaybookCredential, error)
+				})
+				if !ok || spawn.inlinePlaybook.Admit == nil || spawn.inlinePlaybook.Role != "worker" ||
+					spawn.Parent == nil || spawn.Parent.Kind != ParentLead || spawn.Parent.ReplyID != wsmailbox.ReplyID(spawn.policyKey) ||
+					spawn.PermissionLevel != PermissionReadOnly {
+					return State{}, badRequest("private whiteboard executor admission unavailable")
+				}
+				key, credential, err = private.MintBoardSidecarChild(root, spawn.policyKey)
+			} else {
+				key, credential, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+			}
 			playbookCredential = &credential
 		} else if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
 			key, err = child.MintChild(root, spawn.policyKey)
@@ -383,6 +408,11 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		}
 	}
 	if spawn != nil && spawn.inlinePlaybook != nil {
+		if admit := spawn.inlinePlaybook.Admit; admit != nil {
+			if err := admit(key); err != nil {
+				return State{}, fmt.Errorf("admit playbook child: %w", err)
+			}
+		}
 		spawn.SystemPrompt = spawn.inlinePlaybook.Bind(key)
 		if spawn.WebResearchOnly && !webResearchPrompt(spawn.SystemPrompt) {
 			spawn.SystemPrompt = PlaybookWebResearchOnlyMarker + "\n" + spawn.SystemPrompt
@@ -414,6 +444,10 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if lead.TierBundle != "" {
 			rec.TierBundleTier = lead.TierBundleTier
 		}
+		if lead.WhiteboardSidecar && r.isChildRecord(rec) {
+			return State{}, badRequest("whiteboard_sidecar requires a top-level lead")
+		}
+		rec.BoardSidecarEnabled = lead.WhiteboardSidecar
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
@@ -623,11 +657,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	releaseDurableCreation()
 	unlockBound()
 	if spawn != nil {
-		if spawn.owned != nil {
-			c.do(func() { c.owned = spawn.owned })
-			spawn.owned.bind(c.closeAfterReportLater)
-		}
-		return r.spawned(c, spawn.Prompt)
+		return r.spawned(c, spawn.Prompt, spawn.owned)
 	}
 	if rec.ComputerUseAccess {
 		r.prepareComputerUse()

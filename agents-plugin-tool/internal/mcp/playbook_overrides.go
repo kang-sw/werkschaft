@@ -240,6 +240,10 @@ func buildOverrideLookupForOptions(s *Server, sessionKey string, opts wsconfig.O
 		return nil, err
 	}
 	return func(pointId, harness string) (string, bool) {
+		// A stored raw queue override cannot restore a tool the lead lacks.
+		if pointId == "TicketQueueWhiteboard" && s.sidecarLeadPrompt(capturedKey) {
+			return s.namespaced(lineTicketQueueExecute), true
+		}
 		if pointId == "UserPreferenceSection" && haveSlots {
 			return preferences, true
 		}

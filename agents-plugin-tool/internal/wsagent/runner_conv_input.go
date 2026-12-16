@@ -460,6 +460,10 @@ func (c *conv) kick() {
 		return
 	}
 	if c.rec.DurableTurn != nil && c.r.durableProcess(c.rec.Backend) {
+		if c.owned.isPersistent() || c.recoveringBoardSidecar {
+			c.settleOrRetry(TurnInterrupted, "whiteboard executor interrupted", c.rec.TurnMark)
+			return
+		}
 		c.resumeDurableTurn()
 		return
 	}
@@ -501,6 +505,11 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 	// The senders of mail held since its claim hear the refusal now, also
 	// when the claim's own kick was deferred (the first holder scan).
 	c.tellHeldSenders(refused.checkout, refused.Error())
+	// Admission can change after delivery checked it. Do not leave the
+	// caller waiting or replay its failed request on a later wake.
+	if c.owned.isPersistent() && !c.rec.TurnOpen && !c.turn && c.pendingSettlement == nil {
+		c.settleOrRetry(TurnFailed, refused.Error(), c.owned.persistent.inputMark)
+	}
 }
 
 func (c *conv) kickInput() {
@@ -629,6 +638,14 @@ func (c *conv) kickInput() {
 		}
 		c.setStatus(func() { c.wakeRefused = false })
 	}
+	// Cancellation can race a slow start while the loop cannot service
+	// the owner's callback. Withdraw the prompt before the first drain.
+	if c.owned.isPersistent() && c.owned.state.Load() == ownedCancelled && !c.rec.TurnOpen && c.owned.persistent.inputName != "" {
+		c.cancelPersistent(c.owned)
+		if c.pendingSettlement != nil || c.owned != nil {
+			return
+		}
+	}
 	// Preserve Send coverage while keeping non-durable drain I/O off mu.
 	var isolatedCron bool
 	var covered uint64
@@ -692,6 +709,16 @@ func (c *conv) kickInput() {
 	queue := slices.Clone(c.rec.Queued)
 	c.cutoverInstructionLeft(recs)
 	for _, rec := range recs {
+		if c.owned.isPersistent() {
+			c.owned.persistent.trackSteeredInput(rec)
+		}
+		if c.rec.isBoardSidecar() && boardSidecarNotice(rec.Entry.Text()) &&
+			(!c.owned.isPersistent() || rec.Name != c.owned.persistent.inputName) {
+			if orphanClaims[rec.Name] {
+				_ = wsinbox.AcknowledgeClaims(c.inbox, []string{rec.Name})
+			}
+			continue
+		}
 		operator := durable && c.rec.Lead && rec.Entry.Operator
 		var claims []string
 		if orphanClaims[rec.Name] {
@@ -725,9 +752,30 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
+	if c.persistentInputGone(queue, covered) {
+		// Preserve the rest across a checkpoint retry, just as for a failed send.
+		if !durable && len(recs) > 0 {
+			c.update(func(rec *Record) { rec.Queued = queue })
+		}
+		c.refreshHeld()
+		c.settleOrRetry(TurnInterrupted, "cancelled", c.owned.persistent.inputMark)
+		c.signalInbox()
+		return
+	}
 	cmd, inputs, rest := nextTurn(queue)
 	if c.preTurnHardCompaction(cmd, durable, queue, inputs, mail, orphanClaims) {
 		return
+	}
+	// Only the owned input ID receives the literal prompt, as plain text
+	// outside the user envelope. Other inbox entries keep normal composer
+	// semantics. queue itself keeps the inert notice for any retry.
+	if c.owned.isPersistent() {
+		p := c.owned.persistent
+		for i := range inputs {
+			if p.prompt != "" && p.ownsInput(inputs[i]) {
+				inputs[i].Text = p.prompt
+			}
+		}
 	}
 	alarmCheckOnly := cmd == nil && c.alarmCheckPending && len(recs) == 0 && len(pending) == 0 && len(inputs) == 0 && len(rest) == 0 && len(mail) == 0 && len(reports) == 1 && reports[0] == c.alarmCheckReport
 	// A command preempts the pending report; mixed external input also loses
@@ -858,7 +906,11 @@ func (c *conv) kickInput() {
 	// The release check above is a snapshot: a release notice can land
 	// between it and the send, so the send is admitted against it once more
 	// (admitInput).
+	previousInputs, previousWarning := c.wbInputs, c.wbWarning
 	refusedBy := c.admitInput(func() {
+		if c.rec.Lead && c.rec.BoardSidecarEnabled {
+			c.noteBoardSidecarInputs(inputs)
+		}
 		if durable {
 			text := strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n")
 			if cmd != nil {
@@ -898,7 +950,13 @@ func (c *conv) kickInput() {
 			err = c.runCommand(*cmd)
 		}
 	})
-	// A committed durable turn delivers its text on its retry too.
+	// A failed send never started this interaction. A committed durable
+	// turn, on the other hand, delivers the same input on retry.
+	if !committed && (refusedBy != "" || err != nil) && c.wbWarning != previousWarning {
+		c.mu.Lock()
+		c.wbInputs, c.wbWarning = previousInputs, previousWarning
+		c.mu.Unlock()
+	}
 	c.companionLiveSettled(refusedBy == "" && (err == nil || committed))
 	if refusedBy != "" {
 		// Nothing was sent: the input stays queued (persisted above), as a
@@ -916,6 +974,13 @@ func (c *conv) kickInput() {
 			return
 		}
 		c.durableTurnError("start durable turn", err)
+		if c.owned.isPersistent() {
+			if committed {
+				c.stopProcess("")
+			}
+			c.settleOrRetry(TurnFailed, err.Error(), mark)
+			return
+		}
 		if committed {
 			c.stopProcess("")
 			c.retryDurableTurn()
@@ -1028,6 +1093,10 @@ func (c *conv) kickInput() {
 	}
 	c.mu.Unlock()
 	c.stopBgGrace()
+	if c.owned.isPersistent() && slices.ContainsFunc(inputs, c.owned.persistent.ownsInput) {
+		c.owned.persistent.inputName = ""
+		c.owned.persistent.prompt = ""
+	}
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()
 	// Clear derived holding when a turn starts; Turn 2 supersedes any
@@ -1041,6 +1110,7 @@ func (c *conv) kickInput() {
 			rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 			rec.TurnStartedAt = startedAt
 			rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 			if len(mail) > 0 {
 				rec.Mail = nil
 			}
@@ -1124,14 +1194,23 @@ func (c *conv) kickInput() {
 func (c *conv) voidCancelled() {
 	c.mu.Lock()
 	held, err := wsinbox.Held(c.inbox)
-	grew := err == nil && len(held) == 0 && c.sends > max(c.voided, c.settled.mark)
+	previous := max(c.voided, c.settled.mark)
+	grew := err == nil && len(held) == 0 && c.sends > previous
 	if grew {
 		c.voided = c.sends
+		c.syncHeldSnapshotLocked(held)
 		clear(c.deliverySenders)
 		c.syncStateLocked()
 	}
 	c.mu.Unlock()
 	if grew {
+		if c.owned.isPersistent() && !c.rec.TurnOpen && !c.turn {
+			p := c.owned.persistent
+			if p.inputName != "" && p.inputMark > previous && p.inputMark <= c.voided {
+				c.settleOrRetry(TurnInterrupted, "cancelled", p.inputMark)
+				return
+			}
+		}
 		c.notifyAbnormalExit("cancelled")
 	}
 }

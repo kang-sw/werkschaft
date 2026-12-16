@@ -2905,7 +2905,37 @@
     "name": "whiteboard.query"
   },
   {
-    "description": "Top-level lead only. A small read-only explorer reads your board and cited files, returning an English Summary, exact whiteboard.query commands, and Gaps. Prefer over whiteboard.query for broad sweeps; use whiteboard.query for known panel/entry/id fetches. Waits up to wait_sec, then returns async with agent_id; the report arrives by mail. Sync calls block ws/do; call directly or use async: true when batching.",
+    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. Busy requests fail without queuing. Match results by request_id and intent key. Check errors and committed IDs before retrying partial work.",
+    "inputSchema": {
+      "properties": {
+        "async": {
+          "default": false,
+          "description": "Default false waits up to 60 seconds. True or timeout returns in_flight with success or failure delivered by mail.",
+          "type": "boolean"
+        },
+        "format": {
+          "description": "Direct calls default to text with (nn) item IDs. Use \"json\" for structured results with numeric IDs. ws/do defaults to JSON.",
+          "type": "string"
+        },
+        "intents": {
+          "description": "Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions, one item or action per key. Maximum 24 KiB of encoded JSON.",
+          "type": "object"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "intents"
+      ],
+      "type": "object"
+    },
+    "name": "whiteboard.execute"
+  },
+  {
+    "description": "A top-level lead or its executor can delegate broad searches of the board and cited files to a small read-only explorer. The English report includes a summary, exact lookup commands and gaps. Prefer direct reads for known IDs when available. Waits up to wait_sec, then returns async with agent_id and delivers the report by mail. Sync calls block ws/do. Call directly or use async: true when batching.",
     "inputSchema": {
       "properties": {
         "async": {

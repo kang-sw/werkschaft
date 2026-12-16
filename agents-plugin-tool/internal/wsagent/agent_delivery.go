@@ -45,41 +45,7 @@ func (r *Runner) Deliver(id string, d Delivery) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	var refusal error
-	var dead *admissionRefusal
-	checkout := ""
-	if c := target; c != nil {
-		c.mu.Lock()
-		asleep := c.proc == nil && !c.turn
-		rec := c.rec
-		// A running process is checked from memory: its checkouts were
-		// settled when it was loaded, and a release's notice updates them.
-		// A sleeping one is about to start, a cold path, so its markers are
-		// read: a release whose notice never reached this daemon still
-		// refuses the wake and tells the sender.
-		if asleep {
-			checkout = c.releasedOnDiskLocked()
-		} else {
-			checkout = c.releasedLocked()
-		}
-		c.mu.Unlock()
-		dead = r.deadBindingRefusal(rec, checkout)
-		switch {
-		case checkout != "":
-			// Its checkout was released after it was bound: no launch, wake
-			// or resume there, live process or not.
-			refusal = checkoutReleasedRefusal(checkout)
-		case asleep:
-			// Ahead of the profile: its edits never mask a cross-harness refusal.
-			if refusal = r.admitWorkerRecord(rec); refusal == nil {
-				if rp, resolveErr := r.resolve(rec.Profile, rec.Root); resolveErr != nil {
-					refusal = resolveErr
-				} else {
-					_, _, refusal = r.childAdmission(rec, rp.Definition)
-				}
-			}
-		}
-	}
+	checkout, dead, refusal := r.deliveryAdmission(target)
 	sender := d.From
 	if refusal != nil {
 		// The notice below owns this send, even if close wins immediately
@@ -98,6 +64,45 @@ func (r *Runner) Deliver(id string, d Delivery) (State, error) {
 		}
 	}
 	return st, nil
+}
+
+// deliveryAdmission checks a wake before enqueue. Ordinary mail queues on
+// refusal. An owned follow-up must instead fail without leaving input behind.
+func (r *Runner) deliveryAdmission(c *conv) (string, *admissionRefusal, error) {
+	var refusal error
+	var dead *admissionRefusal
+	checkout := ""
+	c.mu.Lock()
+	asleep := c.proc == nil && !c.turn
+	rec := c.rec
+	// A running process is checked from memory: its checkouts were
+	// settled when it was loaded, and a release's notice updates them.
+	// A sleeping one is about to start, a cold path, so its markers are
+	// read: a release whose notice never reached this daemon still
+	// refuses the wake and tells the sender.
+	if asleep {
+		checkout = c.releasedOnDiskLocked()
+	} else {
+		checkout = c.releasedLocked()
+	}
+	c.mu.Unlock()
+	dead = r.deadBindingRefusal(rec, checkout)
+	switch {
+	case checkout != "":
+		// Its checkout was released after it was bound: no launch, wake
+		// or resume there, live process or not.
+		refusal = checkoutReleasedRefusal(checkout)
+	case asleep:
+		// Ahead of the profile: its edits never mask a cross-harness refusal.
+		if refusal = r.admitWorkerRecord(rec); refusal == nil {
+			if rp, resolveErr := r.resolve(rec.Profile, rec.Root); resolveErr != nil {
+				refusal = resolveErr
+			} else {
+				_, _, refusal = r.childAdmission(rec, rp.Definition)
+			}
+		}
+	}
+	return checkout, dead, refusal
 }
 
 // mailRelation is how sender, a reply-id, relates to rec through the
@@ -935,7 +940,7 @@ func (r *Runner) expiredAtStartProtected(open []Record, dead map[string]*admissi
 		if rec.LastTurn != nil {
 			mark = max(mark, rec.LastTurn.Mark)
 		}
-		return !protected[rec.ReplyID] &&
+		return !protected[rec.ReplyID] && rec.BoardSidecarRequest == "" &&
 			(rec.PendingCompaction == nil || !rec.PendingCompaction.Resume) &&
 			rec.DurableTurn == nil && len(rec.DurableSteers)+len(rec.DurableInboxClaims) == 0 &&
 			!hasLegacyChildMailKeys(rec.unknown) && dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&

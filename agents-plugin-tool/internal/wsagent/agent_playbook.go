@@ -16,9 +16,8 @@ type AgentPlaybookSpawnRequest struct {
 	Cwd       string `json:"cwd,omitempty"`
 	Worktree  string `json:"worktree,omitempty"`
 	Label     string `json:"label,omitempty"`
-	// Owned, when set, makes the child's first turn an owned turn: the
-	// in-process caller (whiteboard.explore) races its settle against a wait,
-	// and the runner closes the child after it. Never forwarded or persisted.
+	// Owned gives an in-process caller the first turn's result. Only
+	// ephemeral owners close the child. Never forwarded or persisted.
 	Owned *OwnedTurn `json:"-"`
 }
 
@@ -65,7 +64,9 @@ type PlaybookCredential struct {
 type AgentPlaybook struct {
 	WebResearchOnly bool
 	Role            string
-	Bind            func(key string) string
+	// Admit can reject the minted key before Bind or any launch.
+	Admit func(key string) error
+	Bind  func(key string) string
 }
 
 // PlaybookNoMailboxMarker carries the playbook's opt-out through inline and
@@ -156,30 +157,37 @@ func noRepoContextPrompt(system string) bool {
 }
 
 func playbookProfile(p Profile, system string) Profile {
-	if slices.Contains(strings.Split(system, "\n"), PlaybookNoDelegatesMarker) {
+	lines := strings.Split(system, "\n")
+	if slices.Contains(lines, PlaybookNoDelegatesMarker) {
 		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
 			return name == "agent.spawn" || name == AgentSpawnPlaybookTool || name == "agent.spawn_batch"
 		})
 	}
-	if slices.Contains(strings.Split(system, "\n"), PlaybookNoMailboxMarker) {
+	if slices.Contains(lines, PlaybookNoMailboxMarker) {
 		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
 			return strings.HasPrefix(name, "mailbox.")
 		})
 	}
-	if boardExplorerPrompt(system) {
+	switch {
+	case slices.Contains(lines, PlaybookBoardExplorerMarker):
 		p.WSTools = slices.Clone(BoardExplorerWSTools)
+	case slices.Contains(lines, PlaybookBoardSidecarMarker):
+		p.WSTools = slices.Clone(BoardSidecarWSTools)
 	}
 	return p
 }
 
 // Worker instructions live in a composed file, including on reattach. The
-// narrowed profile preserves explorer isolation without rereading that file.
+// narrowed profile preserves isolation without rereading that file. Both
+// board roles use the explorer's native shell, file and plugin restrictions.
 func boardExplorerSpec(spec StartSpec) bool {
-	return boardExplorerPrompt(spec.SystemPrompt) || slices.Equal(spec.Profile.WSTools, BoardExplorerWSTools)
+	return boardExplorerPrompt(spec.SystemPrompt) || slices.Equal(spec.Profile.WSTools, BoardExplorerWSTools) ||
+		slices.Equal(spec.Profile.WSTools, BoardSidecarWSTools)
 }
 
 func boardExplorerPrompt(system string) bool {
-	return slices.Contains(strings.Split(system, "\n"), PlaybookBoardExplorerMarker)
+	lines := strings.Split(system, "\n")
+	return slices.Contains(lines, PlaybookBoardExplorerMarker) || slices.Contains(lines, PlaybookBoardSidecarMarker)
 }
 
 // AgentPlaybookRenderer resolves the route from playbook metadata, then renders

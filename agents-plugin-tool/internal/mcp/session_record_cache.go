@@ -86,6 +86,9 @@ func (s *sessionStore) recordCache(d sessionDirs) *sessionRecordCache {
 }
 
 type sessionRecordEntry struct {
+	// A marker classification expires with the published key, including on
+	// replacement, eviction or prune. Authorization still checks the binding.
+	sidecar  *boardExplorerCacheEntry
 	data     []byte
 	missing  bool
 	loadedAt time.Time

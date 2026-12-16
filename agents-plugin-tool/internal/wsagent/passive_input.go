@@ -68,10 +68,11 @@ type passiveInput struct {
 	ver          uint64
 	boardNotices []passiveBoardNotice
 
-	advisory       string
-	advisoryVer    uint64
-	advisoryRev    uint64
-	advisoryHasRev bool
+	advisory        string
+	advisoryVer     uint64
+	advisoryRev     uint64
+	advisoryHasRev  bool
+	advisoryWarning *BoardSidecarWarning
 }
 
 // passiveAdvisoryBlockName frames the advisory in a turn's input.
@@ -81,6 +82,10 @@ const passiveAdvisoryBlockName = "ws-advisory"
 // replacing any earlier one. An empty text clears it. When hasRev is true,
 // rev records the board revision the advisory was staged against.
 func (p *passiveInput) putAdvisory(gen uint64, text string, rev uint64, hasRev bool) {
+	p.putBoardAdvisory(gen, text, rev, hasRev, nil)
+}
+
+func (p *passiveInput) putBoardAdvisory(gen uint64, text string, rev uint64, hasRev bool, warning *BoardSidecarWarning) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.selectGenLocked(gen) {
@@ -88,8 +93,9 @@ func (p *passiveInput) putAdvisory(gen uint64, text string, rev uint64, hasRev b
 	}
 	p.ver++
 	p.advisory, p.advisoryVer = strings.TrimSpace(text), p.ver
+	p.advisoryWarning = warning
 	if p.advisory == "" {
-		p.advisoryRev, p.advisoryHasRev = 0, false
+		p.clearAdvisoryLocked()
 		return
 	}
 	p.advisoryRev, p.advisoryHasRev = rev, hasRev
@@ -99,7 +105,12 @@ func (p *passiveInput) putAdvisory(gen uint64, text string, rev uint64, hasRev b
 func (p *passiveInput) clearAdvisory() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.clearAdvisoryLocked()
+}
+
+func (p *passiveInput) clearAdvisoryLocked() {
 	p.advisory = ""
+	p.advisoryWarning = nil
 	p.advisoryRev, p.advisoryHasRev = 0, false
 }
 
@@ -108,7 +119,7 @@ func (p *passiveInput) clearAdvisory() {
 func (p *passiveInput) hasAdvisoryRevision() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.advisory != "" && p.advisoryHasRev
+	return p.advisory != "" && p.advisoryHasRev && p.advisoryWarning == nil
 }
 
 // dropStaleAdvisory clears a staged advisory that recorded a board revision
@@ -120,8 +131,7 @@ func (p *passiveInput) dropStaleAdvisory(rev uint64, hasRev bool) {
 		return
 	}
 	if !hasRev || rev != p.advisoryRev {
-		p.advisory = ""
-		p.advisoryRev, p.advisoryHasRev = 0, false
+		p.clearAdvisoryLocked()
 	}
 }
 
@@ -233,6 +243,12 @@ func (p *passiveInput) boundLocked() {
 // render returns the framed block of the receipts pending under gen and what
 // it took; "" when none. A different generation's receipts are gone.
 func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
+	return p.renderForBoard(gen, "")
+}
+
+// Resolve runner-authored guidance at delivery. An idle mode switch may
+// have happened since staging. Leave receipts and warning ownership intact.
+func (p *passiveInput) renderForBoard(gen uint64, currentAdvisory string) (string, []passiveTake) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.selectGenLocked(gen) {
@@ -252,11 +268,17 @@ func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
 		}
 		b.WriteString(passiveFooter)
 	}
-	if p.advisory != "" {
+	// A suspended warning has no take to acknowledge. A terminal
+	// no-write outcome makes this same slot eligible on the next send.
+	if p.advisory != "" && p.renderAdvisoryLocked() {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "<%s>\n%s\n</%s>", passiveAdvisoryBlockName, strings.ReplaceAll(p.advisory, "</"+passiveAdvisoryBlockName, "<\\/"+passiveAdvisoryBlockName), passiveAdvisoryBlockName)
+		advisory := p.advisory
+		if currentAdvisory != "" && (advisory == whiteboardOnlyAdvisory || advisory == sidecarOnlyAdvisory) {
+			advisory = currentAdvisory
+		}
+		fmt.Fprintf(&b, "<%s>\n%s\n</%s>", passiveAdvisoryBlockName, strings.ReplaceAll(advisory, "</"+passiveAdvisoryBlockName, "<\\/"+passiveAdvisoryBlockName), passiveAdvisoryBlockName)
 		takes = append(takes, passiveTake{ver: p.advisoryVer, advisory: true})
 	}
 	if len(p.boardNotices) > 0 {
@@ -271,6 +293,19 @@ func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
 		b.WriteString(passiveBoardFooter)
 	}
 	return b.String(), takes
+}
+
+func (p *passiveInput) renderAdvisoryLocked() bool {
+	if p.advisoryWarning != nil {
+		switch p.advisoryWarning.state.Load() {
+		case boardPending:
+			return false
+		case boardWritten:
+			p.clearAdvisoryLocked()
+			return false
+		}
+	}
+	return true
 }
 
 // ack drops the receipts a send that succeeded took, unless a newer write
@@ -289,8 +324,7 @@ func (p *passiveInput) ack(takes []passiveTake) {
 		}
 		if t.advisory {
 			if p.advisory != "" && p.advisoryVer == t.ver {
-				p.advisory = ""
-				p.advisoryRev, p.advisoryHasRev = 0, false
+				p.clearAdvisoryLocked()
 			}
 			continue
 		}
@@ -328,7 +362,7 @@ func (p *passiveInput) selectGenLocked(gen uint64) bool {
 	}
 	if gen != p.gen {
 		p.gen, p.items, p.boardNotices = gen, nil, nil
-		p.advisory, p.advisoryRev, p.advisoryHasRev = "", 0, false
+		p.clearAdvisoryLocked()
 	}
 	return true
 }

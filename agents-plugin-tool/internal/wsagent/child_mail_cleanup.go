@@ -129,6 +129,11 @@ func (r *Runner) reconcileChildAdmissions(all []Record, privateLoaded bool) {
 			delete(stale, r.childTurnKey(*rec))
 		}
 		if !rec.TurnOpen {
+			// A provisional executor checkpoint has a terminal stamp but
+			// the matching mail may already have been claimed by the lead.
+			if rec.BoardSidecarRequest != "" && rec.isBoardSidecar() {
+				delete(stale, r.childSettlementKey(*rec, rec.BoardSidecarMark))
+			}
 			r.protectChildTerminals(*rec, stale)
 		}
 	}

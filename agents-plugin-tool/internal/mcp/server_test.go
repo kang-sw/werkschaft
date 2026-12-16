@@ -30,7 +30,7 @@ import (
 // builtin defaults (agent tiers, worktree_pool) never read the developer's
 // ~/.ws/config.json. It is unconditional: an inherited WS_CONFIG_HOME is a
 // real config just the same. Tests that need a config home set their own.
-var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT"}
+var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT", "WS_WHITEBOARD_MEASURE_UPDATES"}
 
 func TestMain(m *testing.M) {
 	if os.Getenv("WS_TEST_INHERITED_ENV_SCRUBBED") != "1" {
@@ -131,6 +131,7 @@ func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
 	configHome := os.Getenv("WS_CONFIG_HOME")
 	env := []string{
 		"WS_TEST_WAIT_TIMEOUT=42s",
+		"WS_WHITEBOARD_MEASURE_UPDATES=3",
 		"WS_TEST_EMBEDDED_PACKAGES=1",
 		"WS_REGEN_FIXTURES=1",
 		"WS_UNRELATED_SCRUB_CHECK=drop",
@@ -141,7 +142,7 @@ func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
 		unset[key] = true
 		return nil
 	}, inheritedWSEnvExemptions...)
-	for _, preserved := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_TEST_EMBEDDED_PACKAGES", "WS_REGEN_FIXTURES", "PATH"} {
+	for _, preserved := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_TEST_EMBEDDED_PACKAGES", "WS_WHITEBOARD_MEASURE_UPDATES", "WS_REGEN_FIXTURES", "PATH"} {
 		if unset[preserved] {
 			t.Fatalf("%s was unexpectedly unset", preserved)
 		}

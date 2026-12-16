@@ -158,12 +158,12 @@ func TestToolsGeneratedFreshness(t *testing.T) {
 	}
 }
 
-const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp"
+const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp"
 
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 175 || len(entries) != len(defs) {
+	if len(defs) != 176 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -189,7 +189,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		}
 	}
 	slices.Sort(gotCore)
-	if len(core) != 48 || !slices.Equal(gotCore, core) {
+	if len(core) != 49 || !slices.Equal(gotCore, core) {
 		t.Fatalf("core whitelist:\ngot %v\nwant %v", gotCore, core)
 	}
 	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
@@ -791,6 +791,40 @@ func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
 		}
 		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
 			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
+		}
+	}
+}
+
+func TestWhiteboardExecutorCatalog(t *testing.T) {
+	t.Parallel()
+
+	defs := generatedToolDefsByNames(whiteboardExecuteTool, whiteboardExploreTool)
+	if len(defs) != 2 {
+		t.Fatalf("executor catalog tools = %d, want 2", len(defs))
+	}
+	for _, tool := range defs {
+		detail, ok := ToolCatalogDetailForTool(tool, BriefCatalogOptions{Namespace: "wsflow"})
+		if !ok {
+			t.Fatal(tool["name"])
+		}
+		doc := formatDocDetail(detail)
+		if strings.Contains(detail.Brief+doc, "whiteboard.query") {
+			t.Errorf("%s directs opted-in leads to a hidden tool", detail.Name)
+		}
+		if detail.Name != whiteboardExecuteTool {
+			continue
+		}
+		wire, surface, err := maxToolSchemaDefinitionSize(tool)
+		if err != nil || wire > toolSchemaByteCap || detail.Tier != ToolTierCore || len(detail.Brief) > 80 {
+			t.Errorf("execute tier %d, brief %d B, wire %d B (%s), %v", detail.Tier, len(detail.Brief), wire, surface, err)
+		}
+		t.Logf("execute brief %d B, largest wire %d B (%s)", len(detail.Brief), wire, surface)
+		assertReturnShapeValue(t, detail.Name, boardExecuteResult{Status: "in_flight", RequestID: "req"})
+		assertReturnShapeValue(t, detail.Name, populatedReturnShapeValue(boardExecuteResult{}))
+		for _, field := range []string{"[A-Za-z0-9_-]{1,48}", "24 KiB", "60 seconds", "in_flight", "partial", "request_id: string", "ids?: number[]", "panels?: string[]", "entries?: string[]"} {
+			if !strings.Contains(doc, field) {
+				t.Errorf("execute doc missing %q", field)
+			}
 		}
 	}
 }

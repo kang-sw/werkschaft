@@ -220,6 +220,7 @@ type sessionStore struct {
 	// subleadCacheEntry); see subleadPlaybook.
 	sublead       sync.Map
 	boardExplorer boardExplorerCache
+	boardSidecar  boardExplorerCache
 	// playbookMarker memoizes immutable render provenance, including absent markers.
 	playbookMarker sync.Map
 	// policyParent memoizes each key's policy-parent marker read (key ->
@@ -283,6 +284,10 @@ func (s *sessionStore) mintWithPolicyParent(root string, scope toolRole, parent,
 // mintWithCompanionRole mints a key carrying an optional companion capability
 // marker ("companion-body" or "companion-work").
 func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent, policyParent, companionRole string) (string, error) {
+	return s.mintSession(root, scope, parent, policyParent, companionRole, nil)
+}
+
+func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyParent, companionRole string, beforeClaim func(string) error) (string, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return "", err
@@ -310,7 +315,7 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 		if err != nil {
 			return "", err
 		}
-		claimed, err := s.claimKeyWithPolicyParent(d, candidate, payload, policyParent)
+		claimed, err := s.claimSession(d, candidate, payload, policyParent, beforeClaim)
 		if err != nil {
 			return "", err
 		}
@@ -535,6 +540,12 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 	if err := lineage.validate(s); err != nil {
 		return nil, err
 	}
+	// A different process can prune and re-claim a name without passing
+	// through this process's marker invalidation. Reuse the membership
+	// stamp already checked by validate, with no extra filesystem work.
+	lineage.mu.Lock()
+	stamp := lineage.stamp
+	lineage.mu.Unlock()
 	// Touch only parentKey's own record: this is a read of parentKey's activity,
 	// not of every other session visited while walking its subtree.
 	s.touch(d, parentKey)
@@ -575,6 +586,13 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 				continue
 			}
 			visited[childKey] = true
+			// session.children returns both key and parent. Omit the private
+			// executor subtree, including predecessors after a rebind.
+			if toolRole(record.Scope) == roleLead {
+				if _, marked := s.lookupBoardSidecar(d, childKey, &stamp); marked {
+					continue
+				}
+			}
 			childDepth := current.depth + 1
 			child := sessionChild{
 				key:    childKey,

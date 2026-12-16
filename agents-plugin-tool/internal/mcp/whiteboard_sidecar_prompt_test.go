@@ -1,0 +1,388 @@
+package mcp
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func checkSidecarText(t *testing.T, source, text string, citation bool) {
+	t.Helper()
+	for _, raw := range []string{"wb:", "whiteboard.update", "whiteboard.query", "whiteboard_update", "whiteboard_query", "<ws:view", "Whiteboard XML Quick-Card", lineDiscussionNoCounter} {
+		if at := strings.Index(text, raw); at >= 0 {
+			t.Errorf("%s retained %q near %q", source, raw, text[max(0, at-35):min(len(text), at+60)])
+		}
+	}
+	lines := 0
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, "ws:wref") {
+			continue
+		}
+		lines++
+		if len(line) != 342 || strings.Count(line, "<ws:wref ") != 6 {
+			t.Errorf("%s citation line (%d bytes): %s", source, len(line), line)
+		}
+		for _, form := range []string{`<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`, `<ws:wref topic="rollout" panel="state"/>`, `<ws:wref p="3">the rollout plan</ws:wref>`} {
+			if !strings.Contains(line, form) {
+				t.Errorf("%s lacks %s", source, form)
+			}
+		}
+	}
+	if lines > 1 || (lines == 1) != citation {
+		t.Errorf("%s: got %d citation lines, want citation=%v", source, lines, citation)
+	}
+}
+
+func checkSidecarCatalog(t *testing.T, text string, on, sanitized bool) {
+	t.Helper()
+	_, board, ok := strings.Cut(text, "namespace whiteboard {")
+	board, _, _ = strings.Cut(board, "\n  }")
+	prefix, explore := "", "ws.whiteboard.explore —"
+	if sanitized {
+		board, prefix, explore, ok = text, "whiteboard_", "ws.whiteboard_explore —", true
+	}
+	if !ok || !strings.Contains(text, explore) || strings.Contains(board, "function "+prefix+"execute(") != on || strings.Contains(board, "function "+prefix+"query(") == on || on && strings.Contains(board, "function "+prefix+"update(") {
+		t.Errorf("board catalog opt-in %v, sanitized %v, explore %v", on, sanitized, strings.Contains(text, explore))
+	}
+}
+
+// Use the actual lead instruction file, including runner addenda. The in-memory
+// holder substitutes for each transport, including Werk's private durable loop.
+func TestWhiteboardSidecarLeadPrompts(t *testing.T) {
+	for _, backend := range []string{wsagent.BackendClaude, wsagent.BackendCodex, wsagent.BackendAgy, wsagent.BackendWerk, wsagent.BackendPiRPC} {
+		t.Run(backend, func(t *testing.T) {
+			f := newExecuteRecovery(t)
+			reg := wsagent.BuiltinBackendRegistrations()[backend]
+			reg.Backend = executeLeadBackend{f.backend}
+			reg.ProcessKind = wsagent.ProcessExternal
+			f.opts.Backends = map[string]wsagent.BackendRegistration{backend: reg}
+			if backend != wsagent.BackendClaude {
+				f.opts.Backends[wsagent.BackendClaude] = f.host.BackendRegistrations()[wsagent.BackendClaude]
+			}
+			f.opts.Holders = lifecycleHolders{}
+			render := func(key string) HostedRender {
+				return HostedRender{Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands, PreferNativeSubagent: reg.PreferNativeSubagent, ResolveLeadSubagent: reg.ResolveLeadSubagent, ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools, Boards: f.boards, Records: f.host.Runner, Conversation: wsmailbox.ReplyID(key)}
+			}
+			f.opts.LeadManual = func(_, dir, key string) (string, error) { return RenderLeadManual(os.Environ(), dir, render(key), key) }
+			f.opts.RestoreBundle = func(_, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
+				return RenderHostedRestoreBundle(os.Environ(), dir, render(key), key, string(cause), children)
+			}
+			f.opts.ReserveWhiteboardSidecarChange = func(key string) (func(), error) { return f.boards.ReserveWhiteboardSidecarChange(key) }
+			f.restart(t)
+			lead, err := f.host.CreateLead(backend, f.root, wsagent.LeadOptions{})
+			if err != nil || lead.WhiteboardSidecar {
+				t.Fatalf("create: %v", err)
+			}
+			key := f.row(t, lead.ID).WSKey
+			s := NewServerWithOptions(ServerOptions{
+				Root: f.root, Version: "test", Harness: backend, BoardOwner: true, Boards: f.boards,
+				Conversation: lead.ID, Agents: f.host, RecordReader: f.host, CallerBinding: f.host.Runner,
+				Env: append(os.Environ(), envHostedSession+"=1", envHostedSessionKey+"="+key),
+			})
+			t.Cleanup(func() { s.Close(); joinDashboardNudges(t, s) })
+			enableCatalogMode(t, s, key)
+			setGlobalConfigForTest(t, s, key, whiteboardKnobKey+".all", "on")
+			graph, err := s.tierGraph(s.sessionConfigOptions(key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			route, err := graph.Resolve(whiteboardExecutorPlaybook+":medium", backend, backend)
+			if err != nil || wsagent.TierRuntimeHarness(route.Harness) != backend || route.Size != "medium" {
+				t.Errorf("executor route: %s %v", route.Trace(), err)
+			}
+			if _, err := f.host.Send(lead.ID, "start"); err != nil {
+				t.Fatal(err)
+			}
+			wstestutil.Wait(t, "lead launch", func() (bool, string) {
+				st, err := f.host.Get(lead.ID)
+				return len(f.backend.snapshot()) > 0 || st.Error != "", fmt.Sprint(st.Status, err)
+			})
+			if len(f.backend.snapshot()) == 0 {
+				st, _ := f.host.Get(lead.ID)
+				t.Fatalf("launch: %s", st.Error)
+			}
+			first := receiveMCPResearch(t, "lead", f.backend.started)
+			wstestutil.WaitSignal(t, "first input", first.proc.inputSent)
+			read := func(start mcpResearchStart) string {
+				t.Helper()
+				b, err := os.ReadFile(start.spec.Instructions)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			before := read(first)
+			sanitized := reg.ToolNameScheme == wsagent.ToolNameSchemeSanitize
+			live := func(on bool) {
+				t.Helper()
+				entry, found := s.lookupSession(key)
+				block, _, _ := s.codeModeCatalog(key, entry, found)
+				checkSidecarCatalog(t, block, on, sanitized)
+				names := discoveryToolNames(s.codeModeDiscoveryTools(key, entry, found))
+				for name, want := range map[string]bool{whiteboardExecuteTool: on, whiteboardExploreTool: true, "whiteboard.query": !on, "whiteboard.update": !on} {
+					_, denial := s.sessionToolAccess(name, key, entry)
+					if names[s.connectionDescriptor().aliases.advertised(name)] != want || (denial == "") != want {
+						t.Errorf("mode %v: %s discovery/access mismatch (denial %q)", on, name, denial)
+					}
+				}
+			}
+			checkSidecarCatalog(t, before, false, sanitized)
+			live(false)
+			_, full, ok := strings.Cut(before, "\n### Whiteboard\n")
+			full, _, _ = strings.Cut(full, "\n## Session Key\n")
+			if !ok || !strings.Contains(full, "<wb:topic") || !strings.Contains(before, "<ws:view") || !strings.Contains(before, "<wb:floor") || strings.Contains(before, "/whiteboard.execute") {
+				t.Fatal("legacy prompt lost board authoring or acquired executor")
+			}
+			first.proc.reply("ready")
+			wstestutil.Wait(t, "idle before activation", func() (bool, string) {
+				st, err := f.host.Get(lead.ID)
+				return err == nil && st.Status == wsagent.StatusIdle, st.Status
+			})
+			// Send is a plain composer message. Restore the initial whiteboard-first
+			// preference so both prompts include the same unrelated settings.
+			if _, err := f.host.SetWhiteboardOnly(lead.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			change := func(on bool) string {
+				t.Helper()
+				st, err := f.host.SetWhiteboardSidecar(lead.ID, on)
+				if err != nil || st.WhiteboardSidecar != on {
+					t.Fatalf("set %v: %v", on, err)
+				}
+				return read(receiveMCPResearch(t, "rotated lead", f.backend.started))
+			}
+			after := change(true)
+			checkSidecarText(t, "instructions", after, true)
+			checkSidecarCatalog(t, after, true, sanitized)
+			live(true)
+			_, guide, ok := strings.Cut(after, "\n## Whiteboard\n")
+			guide, _, _ = strings.Cut(guide, "\n## Session Key\n")
+			if !ok || strings.Count(guide, "\n- ") != 12 || !strings.Contains(guide, "/whiteboard.execute") || !strings.Contains(guide, "/whiteboard.explore") || !strings.Contains(after, "Use the board's returned discussion IDs") {
+				t.Errorf("incorrect guide (%d rules)", strings.Count(guide, "\n- "))
+			}
+			count := func(body string) int {
+				n := 0
+				for _, line := range strings.Split(body, "\n") {
+					if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "#") {
+						n++
+					}
+				}
+				return n
+			}
+			t.Logf("%s prompt bytes %d -> %d (key %d B), board body nonblank nonheading lines %d -> %d, route %s", backend, len(before), len(after), len(key), count(full), count(guide), route.Trace())
+			if len(after) >= len(before) {
+				t.Error("prompt did not shrink")
+			}
+			ticket, err := RenderLeadPlaybook(os.Environ(), f.root, render(key), key, "lead-ticket")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if wsrsrc.LeadSectionHashes(after)["lead-ticket"] != sha256.Sum256([]byte(ticket)) || !f.host.InstalledLeadSection(key, "lead-ticket", ticket) {
+				t.Error("rendered ticket differs from installed section")
+			}
+			for _, cause := range []string{"compaction", "restart"} {
+				bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render(key), key, cause, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkSidecarText(t, cause, bundle, false)
+			}
+			if reverted := change(false); reverted != before {
+				t.Errorf("legacy prompt changed after disable (%d vs %d bytes)", len(reverted), len(before))
+			}
+			live(false)
+		})
+	}
+}
+
+func TestWhiteboardSidecarPlaybooks(t *testing.T) {
+	for _, ns := range []string{"ws", "wsflow"} {
+		t.Run(ns, func(t *testing.T) {
+			f := newExecuteRecovery(t)
+			t.Setenv(envNamespace, ns)
+			s, key := f.server, f.key
+			ordinaryToolInventory(t, s)
+			setGlobalConfigForTest(t, s, key, trackerKnobKey+".all", "on")
+			setGlobalConfigForTest(t, s, key, whiteboardKnobKey+".all", "on")
+			mcpResearchText(t, executeRPC(context.Background(), s, "config.tune", map[string]any{"key": "prompt.TicketQueueWhiteboard", "harness": "*", "scope": "session", "value": "OLD wb:add whiteboard.query", "session_key": key}), false)
+			var xml strings.Builder
+			for i := 0; i < 17; i++ {
+				fmt.Fprintf(&xml, `<wb:topic name="topic-%02d"><wb:log>summary %d</wb:log></wb:topic>`, i, i)
+			}
+			seedLeadBoard(t, s, key, xml.String())
+			render := HostedRender{Harness: wsagent.BackendAgy, ToolNameScheme: wsagent.ToolNameSchemeSanitize, CallFallback: true, PlaybookCommands: true, Records: f.host, Boards: f.boards, Conversation: wsmailbox.ReplyID(key)}
+			// Dashboard commands always use reserved ws. A Codex plugin can use
+			// the package namespace in both references and state links.
+			if ns == "wsflow" {
+				render.Harness = wsagent.BackendCodex
+				render.PlaybookCommands = false
+				render.CallFallback = false
+				render.ToolNameScheme = ""
+			}
+			checkTracker := func(source, text string) {
+				t.Helper()
+				if strings.Count(text, "## Command syntax") != 1 || !strings.Contains(text, "tk:") || !strings.Contains(text, "standard XML") {
+					t.Errorf("%s missing tracker syntax", source)
+				}
+			}
+			for _, name := range []string{workflowManualPlaybookName, "lead-ticket", "lead-mockup", "lead-coauthor-paged-document", whiteboardPlaybookName, whiteboardExecutorPlaybook, whiteboardExplorePlaybook, trackerPlaybookName} {
+				body, err := RenderLeadPlaybook(os.Environ(), f.root, render, key, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkSidecarText(t, name, body, name == workflowManualPlaybookName || strings.HasPrefix(name, "whiteboard"))
+				if name == trackerPlaybookName || name == workflowManualPlaybookName {
+					checkTracker(name, body)
+				}
+				if name != trackerPlaybookName && !strings.Contains(body, ns+"/whiteboard.execute") {
+					t.Errorf("%s missing %s execute guidance", name, ns)
+				}
+				if (name == "lead-ticket" || name == workflowManualPlaybookName) && !strings.Contains(body, "reconcile the queue") {
+					t.Errorf("%s missing queue replacement", name)
+				}
+			}
+			checkState := func(source, text, namespace string) {
+				t.Helper()
+				checkSidecarText(t, source, text, source == "workflow_manual")
+				if strings.Count(text, "- topic-") != 15 || !strings.Contains(text, "+2 more open topics — call "+namespace+"/whiteboard.explore") {
+					t.Errorf("%s missing bounded explore link", source)
+				}
+			}
+			start, err := RenderHostedLeadStartState(os.Environ(), f.root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkState("start", start.Text, ns)
+			manual, err := RenderLeadManual(os.Environ(), f.root, render, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkSidecarText(t, "fallback manual", manual, true)
+			checkTracker("fallback manual", manual)
+			if render.CallFallback && (!strings.Contains(manual, "whiteboard_execute - ") || !strings.Contains(manual, "whiteboard_explore - ")) {
+				t.Error("fallback callable index lacks execute/explore")
+			}
+			for _, cause := range []string{"compaction", "restart"} {
+				if cause == "restart" {
+					f.restart(t)
+					s = f.server
+					render.Boards = f.boards
+					render.Records = f.host
+				}
+				bundle, err := RenderHostedRestoreBundle(os.Environ(), f.root, render, key, cause, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkState(cause, bundle, ns)
+			}
+			for _, name := range []string{"workflow_state", "workflow_manual"} {
+				body := mcpResearchText(t, executeRPC(context.Background(), s, name, map[string]any{"session_key": key}), false)
+				if name == "workflow_manual" {
+					checkTracker(name, body)
+				}
+				checkState(name, body, wsagent.ReservedMCPServer)
+			}
+			// A user's own summary is data, even when it mentions removed commands.
+			const quote = "User quoted whiteboard.update and wb:add"
+			seedLeadBoard(t, s, key, `<wb:topic name="a-quote"><wb:log>`+quote+`</wb:log></wb:topic>`)
+			state := mcpResearchText(t, executeRPC(context.Background(), s, "workflow_state", map[string]any{"session_key": key}), false)
+			if !strings.Contains(state, quote) {
+				t.Error("user summary filtered")
+			}
+		})
+	}
+}
+
+func TestWhiteboardSidecarDetachedToggle(t *testing.T) {
+	f := newExecuteRecovery(t)
+	f.opts.ReserveWhiteboardSidecarChange = func(key string) (func(), error) { return f.boards.ReserveWhiteboardSidecarChange(key) }
+	f.restart(t)
+	s, key := f.server, f.key
+	id := wsmailbox.ReplyID(key)
+	ordinaryToolInventory(t, s)
+	check := func(on bool) {
+		t.Helper()
+		rec, ok := f.host.RecordByReplyID(id)
+		st, err := f.host.Get(id)
+		if !ok || err != nil || st.WhiteboardSidecar != on || rec.BoardSidecarEnabled != on || f.row(t, id).BoardSidecarEnabled != on {
+			t.Fatalf("mode diverged, want %v: %v", on, err)
+		}
+		names := sidecarListed(t, s)
+		if !names[whiteboardExploreTool] || names[whiteboardExecuteTool] != on || names["whiteboard.update"] == on || names["whiteboard.query"] == on || names[whiteboardLoadTool] == on {
+			t.Errorf("wire visibility diverged, mode %v", on)
+		}
+		entry, found := s.lookupSession(key)
+		live, _, _ := s.codeModeCatalog(key, entry, found)
+		checkSidecarCatalog(t, live, on, false)
+		if on {
+			for name, args := range map[string]map[string]any{"whiteboard.update": {"commands": executeCommands}, "whiteboard.query": {}, whiteboardLoadTool: {"path": "absent.zip"}} {
+				args["session_key"] = key
+				if _, denial := s.sessionToolAccess(name, key, entry); denial == "" || !responseIsError(executeRPC(context.Background(), s, name, args)) {
+					t.Fatalf("admitted %s", name)
+				}
+			}
+		} else {
+			if !responseIsError(executeRPC(context.Background(), s, whiteboardExecuteTool, executeArgs())) {
+				t.Fatal("disabled lead executed")
+			}
+			mcpResearchText(t, executeRPC(context.Background(), s, "whiteboard.query", map[string]any{"session_key": key}), false)
+		}
+	}
+	set := func(on bool) {
+		t.Helper()
+		if _, err := f.host.SetWhiteboardSidecar(id, on); err != nil {
+			t.Fatal(err)
+		}
+		check(on)
+	}
+	check(true)
+	set(false)
+	set(true)
+	release, err := f.boards.ReserveWhiteboardSidecarChange(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	result := executeResult(t, f.execute(t, context.Background(), executeArgs()).await(t), true)
+	if !strings.Contains(result.Error, "busy") || len(f.backend.snapshot()) != 0 {
+		t.Fatal("execution crossed mode reservation")
+	}
+	release()
+	args := executeArgs()
+	args["async"] = true
+	call := f.execute(t, context.Background(), args)
+	worker := f.worker(t, call)
+	f.detach(t, call, worker, false)
+	if _, err := f.host.SetWhiteboardSidecar(id, false); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("detached disable: %v", err)
+	}
+	check(true)
+	mcpResearchText(t, worker.update("plan", executeCommands), false)
+	worker.proc.reply(`{"plan":"done"}`)
+	f.awaitSettlement(t, worker)
+	f.bound(t, worker)
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	if on, err := s.bucketedKnobOn(&resolver, key, whiteboardKnobKey); err != nil || on {
+		t.Fatalf("executor re-enabled raw board knob: %v", err)
+	}
+	set(false)
+	if f.row(t, id).BoardSidecarKey != worker.key || len(sidecarListed(t, worker.Server)) != 0 || !responseIsError(worker.update("plan", executeCommands)) {
+		t.Error("inactive executor lost binding or retained write authority")
+	}
+	mcpResearchText(t, executeRPC(context.Background(), s, "whiteboard.update", map[string]any{"session_key": key, "commands": `<wb:topic name="legacy"><wb:log>ok</wb:log></wb:topic>`}), false)
+	if on, err := s.bucketedKnobOn(&resolver, key, whiteboardKnobKey); err != nil || !on {
+		t.Fatalf("legacy update did not activate knob: %v", err)
+	}
+	set(true)
+	if f.row(t, id).BoardSidecarKey != worker.key {
+		t.Fatal("activation replaced binding")
+	}
+}

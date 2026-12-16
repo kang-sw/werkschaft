@@ -69,6 +69,7 @@ func (s *sessionStore) maybePrune() {
 	prunedKeys = append(prunedKeys, pruneLegacyRecords(d.legacy, now)...)
 	for _, key := range prunedKeys {
 		s.boardExplorer.Delete(key)
+		s.invalidateBoardSidecar(key)
 	}
 	if c := s.recordCache(d); c != nil {
 		for _, key := range prunedKeys {

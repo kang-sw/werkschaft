@@ -88,6 +88,24 @@ type Record struct {
 	// daemon keeps it as an unknown member and its next whiteboard message
 	// sets it again.
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
+	// BoardSidecarKey is a private child credential. Only the live, opted-in
+	// lead's binding and the child's immutable marker together grant access.
+	BoardSidecarEnabled bool   `json:"board_sidecar_enabled,omitempty"`
+	BoardSidecarKey     string `json:"board_sidecar_key,omitempty"`
+	// Worker-only dispatch boundary. Keep these additive members top-level
+	// so older record writers retain them. The interruption report contains
+	// only keyed commit evidence, never instructions or authored content.
+	BoardSidecarRequest      string `json:"board_sidecar_request,omitempty"`
+	BoardSidecarMark         uint64 `json:"board_sidecar_mark,omitempty"`
+	BoardSidecarJSON         bool   `json:"board_sidecar_json,omitempty"`
+	BoardSidecarInterruption string `json:"board_sidecar_interruption,omitempty"`
+	// The waiting checkpoint consumes the turn identity before the waiter
+	// decides delivery. Keep the original child mail key until retirement.
+	BoardSidecarAdmissionKey string `json:"board_sidecar_admission_key,omitempty"`
+	// Exhaustion belongs to this record's backend/provider/model. A known
+	// reset allows the same child to recover without changing accounts.
+	BoardSidecarQuota   bool  `json:"board_sidecar_quota,omitempty"`
+	BoardSidecarResetAt int64 `json:"board_sidecar_reset_at,omitempty"`
 	// ConvHistoryAccess opts this lead session into the conv.* conversation
 	// history MCP tools. Additive top-level member (T0).
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
@@ -185,6 +203,11 @@ type Record struct {
 	// messages and commands drained after it wait here across turn ends,
 	// although the inbox already shows them received.
 	Queued []QueuedInput `json:"queued,omitempty"`
+	// BoardSidecarQueue is derived on write and consumed on read. Older
+	// writers preserve unknown top-level members but rebuild each QueuedInput.
+	BoardSidecarQueue json.RawMessage `json:"board_sidecar_queue,omitempty"`
+	// Separate from the queue stamp so older queue writers preserve it.
+	BoardSidecarActive *boardActiveStamp `json:"board_sidecar_active,omitempty"`
 
 	// Parent is the session that spawned the conversation (Runner.Spawn),
 	// to which each of its settled turns is mailed; nil
@@ -398,6 +421,8 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 	}
 	*rec = Record(decoded)
 	rec.unknown = members
+	rec.restoreBoardSidecarQueue()
+	rec.validateBoardActive()
 	return nil
 }
 
@@ -405,6 +430,8 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 // unknown members (other copies of this Record may still use them).
 func (rec Record) MarshalJSON() ([]byte, error) {
 	type plain Record
+	rec.BoardSidecarQueue = rec.boardSidecarQueue()
+	rec.validateBoardActive()
 	raw, err := json.Marshal(plain(rec))
 	if err != nil || len(rec.unknown) == 0 {
 		return raw, err

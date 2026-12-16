@@ -14,7 +14,7 @@ import (
 
 // A board explorer is the read-only leaf child whiteboard.explore spawns
 // from the whiteboard-explore playbook. Its key directory carries a marker
-// naming the spawning top-level lead's key, written by the explore handler's
+// naming the board-owning top-level lead's key, written by the explore handler's
 // playbook Bind right after the child key is minted and before the key is
 // handed out. The marker admits exactly the two explorer tools against that
 // lead's board (whiteboardToolAccess): whiteboard.query as a non-touching
@@ -35,7 +35,7 @@ const (
 
 // boardExplorerMarker is the marker file's shape.
 type boardExplorerMarker struct {
-	// BoardKey is the spawning top-level lead's ws session key.
+	// BoardKey is the board-owning top-level lead's ws session key.
 	BoardKey string `json:"board_key"`
 }
 
@@ -48,8 +48,10 @@ func isBoardExplorerTool(name string) bool {
 // Marker files are type-5 identity blobs, written once before handing out a key.
 // Negative entries are memoized too; transient I/O failures are retried.
 type boardExplorerCacheEntry struct {
-	boardKey string
-	ok       bool
+	generation uint64        // sidecar publication only
+	listing    *lineageStamp // sidecar listing only
+	boardKey   string
+	ok         bool
 }
 
 // Marker identity blobs remain durable; eviction only causes a lazy reread.
@@ -106,7 +108,7 @@ func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 		return err
 	}
 	boardKey = strings.TrimSpace(boardKey)
-	s.boardExplorer.Store(key, boardExplorerCacheEntry{boardKey, boardKey != ""})
+	s.boardExplorer.Store(key, boardExplorerCacheEntry{boardKey: boardKey, ok: boardKey != ""})
 	return nil
 }
 
@@ -125,7 +127,7 @@ func (s *sessionStore) boardExplorerBoardKey(key string) (string, bool) {
 	case err == nil:
 		var marker boardExplorerMarker
 		if json.Unmarshal(data, &marker) == nil && strings.TrimSpace(marker.BoardKey) != "" {
-			entry = boardExplorerCacheEntry{strings.TrimSpace(marker.BoardKey), true}
+			entry = boardExplorerCacheEntry{boardKey: strings.TrimSpace(marker.BoardKey), ok: true}
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return "", false
@@ -139,11 +141,18 @@ func (s *Server) boardExplorerFor(key string, entry sessionEntry) (*subleadBoard
 		return nil, false
 	}
 	boardKey, ok := s.sessions.boardExplorerBoardKey(key)
-	if !ok || boardKey != entry.parent {
+	if !ok {
 		return nil, false
 	}
-	parent, live, _ := s.sessions.inspect(boardKey)
-	if !live || !parent.isTopLevelLead() {
+	parent, live, _ := s.sessions.inspect(entry.parent)
+	if !live {
+		return nil, false
+	}
+	if boardKey == entry.parent {
+		if !parent.isTopLevelLead() {
+			return nil, false
+		}
+	} else if sidecar, ok := s.boardSidecarFor(entry.parent, parent); !ok || sidecar.boardKey != boardKey {
 		return nil, false
 	}
 	return &subleadBoard{callerKey: key, boardKey: boardKey, explorer: true}, true

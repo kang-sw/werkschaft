@@ -22,8 +22,8 @@ var packagedTierGroupMapping = map[string][]string{
 	"ops":         {"ops-runner"},
 }
 
-// The embedded package's roles land on exactly the eight built-in groups, and
-// each group's default chain is the bare size on the caller's harness.
+// Group-routed roles inherit the caller's bare size. The board executor
+// points directly to the lead's medium slot outside those eight groups.
 func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 	rsrc, _ := dashboardTierFixture(t)
 	roles, err := packagedTierRoles(rsrc)
@@ -50,6 +50,10 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 	if len(packagedTierGroupMapping) != 8 || len(packagedTierGroupMapping) != len(wsconfig.TierGroups) || routed != 29 {
 		t.Fatalf("mapping covers %d groups and %d roles, want 8 and 29", len(packagedTierGroupMapping), routed)
 	}
+	if got := parents[whiteboardExecutorPlaybook]; got != "@lead.medium" {
+		t.Fatalf("executor parent = %q, want @lead.medium", got)
+	}
+	routed++
 	for name, parent := range parents {
 		if parent == "" {
 			if !slices.Contains([]string{"compaction-summary", "worker-supervisor-alert", "worker-supervisor-triage", "playbook-web-research"}, name) {
@@ -65,6 +69,12 @@ func TestPackagedTierRolesUseTheEightGroups(t *testing.T) {
 	graph := wsconfig.NewTierGraph(roles, wsconfig.TierRouting{}, nil, nil)
 	if err := graph.Err(); err != nil {
 		t.Fatal(err)
+	}
+	for _, lead := range []string{"claude", "codex"} {
+		res, err := graph.Resolve(whiteboardExecutorPlaybook+":medium", "pi", lead)
+		if err != nil || res.Harness != lead || res.Size != "medium" || res.CallerFallthrough {
+			t.Errorf("executor on lead %s = %+v, %v", lead, res, err)
+		}
 	}
 	for group, members := range packagedTierGroupMapping {
 		for _, name := range members {

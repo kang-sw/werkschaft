@@ -103,7 +103,8 @@ type State struct {
 	// Lead marks a hosted lead session; the fields below are its own.
 	Lead bool `json:"lead,omitempty"`
 	// WhiteboardOnly reports the lead's sticky whiteboard-only mode.
-	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
+	WhiteboardOnly    bool `json:"whiteboard_only,omitempty"`
+	WhiteboardSidecar bool `json:"whiteboard_sidecar,omitempty"`
 	// ConvHistoryAccess is the persisted opt-in flag for conv.* MCP tools.
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
@@ -283,6 +284,7 @@ func closedState(rec Record) State {
 		if rec.ClosedAt != "" {
 			st.Lifecycle = wsdashboard.SessionPendingDeletion
 		}
+		st.WhiteboardSidecar = rec.topLevelInteractiveLead() && rec.BoardSidecarEnabled
 		st.PluginIsolation = leadPluginIsolation(rec.PluginIsolation)
 		st.DashboardControlAccess = rec.DashboardControlAccess
 		st.DashboardControlAccessEffective = rec.DashboardControlAccess

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -13,17 +14,110 @@ import (
 
 // Input stamps are display provenance on immutable entries, not a cursor or
 // another store. The folder transaction already serializes this read/append.
-type boardInputStamp struct {
-	InboxID string   `json:"inbox_id"`
-	SentAt  int64    `json:"sent_at"`
-	Excerpt string   `json:"excerpt"`
-	ChipIDs []string `json:"chip_ids,omitempty"`
+type boardInputStamp = wsagent.BoardInputStamp
+
+// boardInputSnapshot retains only bounded display evidence. The floor
+// includes the names of unreadable deliveries, just as for direct updates.
+type boardInputSnapshot struct {
+	floor  string
+	inputs []boardInputStamp
+}
+
+// Real hosted leads publish the exact deliveries for the turn and steers.
+// A private host without a resident lead can only offer the retained inbox
+// at dispatch. Never query the inbox from an executor apply.
+func (s *Server) captureBoardInputs(p *boardExecution) {
+	var deliveries []*wsagent.BoardSidecarDelivery
+	var resident bool
+	if host, ok := s.agents.(interface {
+		BoardSidecarDeliveries(string) ([]*wsagent.BoardSidecarDelivery, *wsagent.BoardSidecarWarning, bool)
+	}); ok {
+		deliveries, p.warning, resident = host.BoardSidecarDeliveries(p.boardKey)
+	}
+	dir, err := s.sessionInboxDir(p.boardKey)
+	if err != nil {
+		return
+	}
+	if resident {
+		p.inputs = readResidentBoardInputs(deliveries, func(name string) (wsinbox.Record, error) {
+			return wsinbox.ReadDrained(dir, name)
+		})
+		return
+	}
+	names, err := wsinbox.DrainedNames(dir)
+	if err != nil || len(names) == 0 {
+		return
+	}
+	p.inputs = readBoardInputs(dir, names[max(0, len(names)-wsinbox.DrainedCap):], true, nil, "")
+}
+
+func readResidentBoardInputs(deliveries []*wsagent.BoardSidecarDelivery, read func(string) (wsinbox.Record, error)) *boardInputSnapshot {
+	snapshot := &boardInputSnapshot{}
+	sort.Slice(deliveries, func(i, j int) bool { return deliveries[i].ID() < deliveries[j].ID() })
+	for _, delivery := range deliveries {
+		id := delivery.ID()
+		name, ok := wsinbox.NameForID(id)
+		if !ok {
+			continue
+		}
+		snapshot.floor = id
+		input, err := delivery.Stamp(func() (boardInputStamp, error) {
+			r, err := read(name)
+			if err != nil {
+				return boardInputStamp{}, err
+			}
+			return boardInputForEntry(id, r.Entry), nil
+		})
+		if err == nil && input.InboxID != "" {
+			snapshot.inputs = append(snapshot.inputs, input)
+		}
+	}
+	return snapshot
+}
+
+func readBoardInputs(dir string, names []string, active bool, used map[string]bool, floor string) *boardInputSnapshot {
+	snapshot := &boardInputSnapshot{floor: floor}
+	for _, name := range names {
+		id := (wsinbox.Record{Name: name}).ID()
+		snapshot.floor = max(snapshot.floor, id)
+		if !active || id <= floor || used[id] {
+			continue
+		}
+		r, err := wsinbox.ReadDrained(dir, name)
+		if err != nil {
+			continue
+		}
+		if input := boardInputForEntry(id, r.Entry); input.InboxID != "" {
+			snapshot.inputs = append(snapshot.inputs, input)
+		}
+	}
+	return snapshot
+}
+
+func boardInputForEntry(id string, e wsinbox.Entry) boardInputStamp {
+	if wsdashboard.IsAnswerCheckNudge(e) || e.Command != nil || e.Interrupt || e.Cron != nil || e.EventID != "" {
+		return boardInputStamp{}
+	}
+	input := boardInputStamp{InboxID: id, SentAt: e.SentAt, Excerpt: e.Excerpt()}
+	for _, chip := range e.Chips {
+		input.ChipIDs = append(input.ChipIDs, chip.ID)
+		var at int64
+		if chip.Answer != "" || strings.TrimSpace(chip.Note) != "" {
+			at = chip.SentAt
+		}
+		input.ChipTimes = append(input.ChipTimes, at)
+	}
+	return input
 }
 
 // stampBoardInputs stamps st's entries newer than before from the inbox,
 // detaching each touched topic's entries first. BoardDB-backed updates use
 // stampFreshBoardInputs instead.
 func (s *Server) stampBoardInputs(key string, st *wswhiteboard.State, before int) {
+	s.stampInitialInputs(key, nil, st, before)
+}
+
+func (s *Server) stampInitialInputs(key string, update *boardIntentUpdate, st *wswhiteboard.State, before int) {
 	var fresh []*wswhiteboard.Entry
 	used := map[string]bool{}
 	active, floor := false, ""
@@ -55,13 +149,13 @@ func (s *Server) stampBoardInputs(key string, st *wswhiteboard.State, before int
 		b, _ := strconv.Atoi(fresh[j].ID[1:])
 		return a < b
 	})
-	s.stampInputs(key, st.Seq, active, used, floor, fresh)
+	s.stampInputs(key, update, st.Seq, active, used, floor, fresh)
 }
 
 // stampFreshBoardInputs is stampBoardInputs for wswhiteboard.BoardDB.Apply's
 // afterApply hook: fresh is already detached and in entry-ID order, and ctx
 // carries the prior entries' evidence.
-func (s *Server) stampFreshBoardInputs(key string, ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) {
+func (s *Server) stampFreshBoardInputs(key string, update *boardIntentUpdate, ctx wswhiteboard.ApplyInputContext, fresh []wswhiteboard.Entry) {
 	used := map[string]bool{}
 	for _, inputs := range ctx.PriorInputs {
 		markUsedInputs(used, json.RawMessage(inputs))
@@ -70,7 +164,7 @@ func (s *Server) stampFreshBoardInputs(key string, ctx wswhiteboard.ApplyInputCo
 	for i := range fresh {
 		ptrs[i] = &fresh[i]
 	}
-	s.stampInputs(key, ctx.Seq, ctx.PriorHasInputs, used, ctx.PriorFloor, ptrs)
+	s.stampInputs(key, update, ctx.Seq, ctx.PriorHasInputs, used, ctx.PriorFloor, ptrs)
 }
 
 func markUsedInputs(used map[string]bool, raw json.RawMessage) {
@@ -86,58 +180,66 @@ func markUsedInputs(used map[string]bool, raw json.RawMessage) {
 // batch's render sequence and the inbox deliveries newer than the prior
 // entries' floor (active: some prior entry already carries inputs) and not
 // already credited in used.
-func (s *Server) stampInputs(key string, seq int, active bool, used map[string]bool, floor string, fresh []*wswhiteboard.Entry) {
+func (s *Server) stampInputs(key string, update *boardIntentUpdate, seq int, active bool, used map[string]bool, floor string, fresh []*wswhiteboard.Entry) {
 	for _, e := range fresh {
 		e.Seq = seq
 	}
 	if len(fresh) == 0 {
 		return // Eventless batches leave delivery for the next visible response.
 	}
-	dir, err := s.sessionInboxDir(key)
-	if err != nil {
-		return // No guessed provenance when the separately retained inbox is unreadable.
-	}
-	records, err := wsinbox.Drained(dir)
-	if err != nil {
-		return
-	}
-	if !active {
+	var snapshot *boardInputSnapshot
+	if update != nil {
+		snapshot = update.execution.inputs
+	} else {
+		dir, err := s.sessionInboxDir(key)
+		if err != nil {
+			return
+		}
 		names, err := wsinbox.DrainedNames(dir)
 		if err != nil {
 			return
 		}
-		fresh[0].Inputs = json.RawMessage(`[]`)
-		for _, name := range names {
-			if id := (wsinbox.Record{Name: name}).ID(); id > floor {
-				floor = id
-			}
-		}
-		fresh[0].InputsFloor = floor
-		return
+		snapshot = readBoardInputs(dir, names, active, used, floor)
 	}
-	var inputs []boardInputStamp
-	answerTimes := map[int]int64{}
-	for _, r := range records {
-		if r.ID() <= floor || used[r.ID()] || wsdashboard.IsAnswerCheckNudge(r.Entry) || r.Entry.Command != nil || r.Entry.Interrupt || r.Entry.Cron != nil || r.Entry.EventID != "" {
-			continue
+	var answerTimes map[int]int64
+	if snapshot != nil {
+		answerTimes = snapshot.credit(active, used, floor, fresh[0])
+		if update != nil {
+			// Promote these times only if this entry actually commits.
+			update.answerTimes = answerTimes
 		}
-		input := boardInputStamp{InboxID: r.ID(), SentAt: r.Entry.SentAt, Excerpt: r.Entry.Excerpt()}
-		for _, chip := range r.Entry.Chips {
-			input.ChipIDs = append(input.ChipIDs, chip.ID)
-			id, _ := strconv.Atoi(chip.ID)
-			if (chip.Answer != "" || strings.TrimSpace(chip.Note) != "") && chip.SentAt > answerTimes[id] {
-				answerTimes[id] = chip.SentAt
-			}
-		}
-		inputs = append(inputs, input)
+	} else if update != nil {
+		answerTimes = update.execution.answerTimes
 	}
-	if len(inputs) == 0 {
-		return
-	}
-	fresh[0].Inputs, _ = json.Marshal(inputs)
 	for _, e := range fresh {
 		if (wswhiteboard.EntryView{Entry: *e}).OwnerAnswer() {
 			e.AnswerSentAt = answerTimes[e.ItemID]
 		}
 	}
+}
+
+// Credit deliveries once, against the committed board's prior evidence.
+// A later key can answer an item after the first key consumed its stamp.
+func (snapshot *boardInputSnapshot) credit(active bool, used map[string]bool, floor string, first *wswhiteboard.Entry) map[int]int64 {
+	if !active {
+		first.Inputs = json.RawMessage("[]")
+		first.InputsFloor = max(floor, snapshot.floor)
+		return nil
+	}
+	var inputs []boardInputStamp
+	answerTimes := map[int]int64{}
+	for _, input := range snapshot.inputs {
+		if input.InboxID <= floor || used[input.InboxID] {
+			continue
+		}
+		inputs = append(inputs, input)
+		for i, chip := range input.ChipIDs {
+			id, _ := strconv.Atoi(chip)
+			answerTimes[id] = max(answerTimes[id], input.ChipTimes[i])
+		}
+	}
+	if len(inputs) > 0 {
+		first.Inputs, _ = json.Marshal(inputs)
+	}
+	return answerTimes
 }

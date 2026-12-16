@@ -25,6 +25,7 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TS type annotations, `as`, or `interface`); `ws.*` calls are sync (return values/throw; use `try/catch`, not `.catch()`) per the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
+	Board                                                              boardDiscovery
 	Role                                                               toolRole
 	TopLevelLead, WhiteboardAllowed, BoardExplorer                     bool
 	CompanionRole, CompanionPosture                                    string
@@ -116,9 +117,9 @@ func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	s.codeCatalog.mu.Unlock()
 }
 
-// codeModeCapabilityKeys consumes only process environment and memory-backed
-// hosts. In particular it never calls workerForward (endpoint-file recovery),
-// hostedSessionEntry (key-file lookup), or trackerSupport (profile recovery).
+// codeModeCapabilityKeys uses prepared authority except for live board
+// bindings. A designated worker must still have a live parent. Never probe
+// forwarding endpoints or recover tracker profiles on this path.
 func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bool) (codeCatalogKey, codeSurfaceKey) {
 	if !found {
 		entry = sessionEntry{scope: roleLeaf}
@@ -130,6 +131,14 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	explorer := s.codeCatalog.explorer[key]
 	trackerSupportKey := s.codeCatalog.support[key]
 	s.codeCatalog.mu.RUnlock()
+	board := s.boardDiscoveryFor(key, entry)
+	if entry.isTopLevelLead() {
+		whiteboardAllowed = !board.HideRaw
+	}
+	if board.SidecarMarked || board.ExplorerMarked {
+		whiteboardAllowed = board.Sidecar || board.Explorer
+		explorer = board.Explorer
+	}
 	posture := ""
 	if s.companion != nil && entry.companionRole != "" {
 		posture = s.companion.CompanionPosture(key)
@@ -141,7 +150,8 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		}
 	}
 	ck := codeCatalogKey{
-		Role: entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed, BoardExplorer: explorer,
+		Board: board,
+		Role:  entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed, BoardExplorer: explorer,
 		CompanionRole: entry.companionRole, CompanionPosture: posture,
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
@@ -231,13 +241,10 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
 			continue
 		}
-		if ck.BoardExplorer && !isBoardExplorerTool(name) && name != "do" && name != "doc" && name != "call" {
+		if !ck.Board.visible(name) {
 			continue
 		}
-		if name == whiteboardReadReferencedTool && !ck.BoardExplorer {
-			continue
-		}
-		if name == whiteboardExploreTool && (!ck.TopLevelLead || !ck.AgentListed || ck.WorkerForwards) {
+		if name == whiteboardExploreTool && !ck.Board.NestedExplore && (!ck.TopLevelLead || !ck.AgentListed || ck.WorkerForwards) {
 			continue
 		}
 		if isWhiteboardTool(name) && (!ck.WhiteboardAllowed || ck.BoardExplorer && !isBoardExplorerTool(name)) {

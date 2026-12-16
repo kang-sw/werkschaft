@@ -342,7 +342,7 @@ type compactRequest struct {
 // recordWorkerInstruction persists a worker's whole original prompt and
 // latest distinct parent/user instruction on Record alongside existing writes.
 func recordWorkerInstruction(rec *Record, text string) {
-	if rec == nil || rec.Lead {
+	if rec == nil || rec.Lead || rec.isBoardSidecar() {
 		return
 	}
 	trimmed := strings.TrimSpace(text)
@@ -1624,8 +1624,13 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
 		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 	}
-	if err := c.startPooledRotation(req, trigger, in); err != nil {
-		return false, err
+	// Board settings and executor route changes use the local checkpoint.
+	// Executor admission runs before async return or the inline wait timer,
+	// so it must not wait for pooled inference.
+	if req.target == nil || (req.target.boardMode == nil && req.target.sidecar == nil) {
+		if err := c.startPooledRotation(req, trigger, in); err != nil {
+			return false, err
+		}
 	}
 	return c.finishExternalSessionRotation(req, trigger, in)
 }

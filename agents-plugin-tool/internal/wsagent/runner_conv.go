@@ -61,9 +61,11 @@ type conv struct {
 	// worktreeCloseC holds a missed deletion request until the loop resumes.
 	worktreeCloseC chan string
 	done           chan struct{}
-	// owned is bound on the loop before the initial spawn send.
-	owned          *OwnedTurn
-	ephemeralClose sync.Once
+	// owned is bound on the loop before the corresponding send.
+	owned *OwnedTurn
+	// Set only when loading an unfinished dispatch without its live owner.
+	recoveringBoardSidecar bool
+	ephemeralClose         sync.Once
 
 	// These atomics mirror lock-guarded lifecycle and awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
@@ -85,6 +87,9 @@ type conv struct {
 	// Accepted selection while a Brain choice switch stages a provisional rec.
 	// Guarded by mu; internal launch/admission continues to use rec.
 	pendingCompanionChoice *companionChoiceReadback
+	// State retains the committed choice while a replacement lead renders
+	// its manual and discovers tools from the staged record. Guarded by mu.
+	previousBoardMode *bool
 	// Process-local unsent inbox identity and drain transitions, guarded by mu.
 	queuedInboxIDs map[string]bool
 	drainingInbox  int
@@ -249,6 +254,10 @@ type conv struct {
 	// when wbRevOK (whiteboard_only.go). Loop-owned.
 	wbRev   uint64
 	wbRevOK bool
+	// The loop publishes delivered IDs and their warning together under mu.
+	wbHolderMatched bool // attached holder descriptor matches this recovering lead
+	wbInputs        []*BoardSidecarDelivery
+	wbWarning       *BoardSidecarWarning
 
 	// compactOrigin is the origin (wslive.CompactOriginAuto or Manual) of the
 	// compaction ws itself requested, from its dispatch until its end or
@@ -809,6 +818,7 @@ func (c *conv) releaseMigrationHold() {
 func (c *conv) loop() {
 	defer c.r.wg.Done()
 	defer close(c.done)
+	defer c.finishPersistentOwner()
 	defer c.live.closeSlot()
 	// Whatever way the loop ends (close, hand-off, shutdown), this
 	// instance's membership goes with it.
@@ -841,6 +851,7 @@ func (c *conv) loop() {
 	defer beat.Stop()
 	// Settle the predecessor before inbox signals (including nested reports)
 	// can start a genuinely new turn.
+	c.recoverBoardSidecar()
 	if c.r.durableProcess(c.rec.Backend) {
 		if c.rec.DurableTurn == nil && c.requeueSteered() {
 			c.signalInbox()

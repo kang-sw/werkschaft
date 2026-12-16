@@ -251,6 +251,11 @@ func (c *conv) checkReattach() {
 			if !attached {
 				continue
 			}
+			if c.rec.BoardSidecarEnabled && c.rec.topLevelInteractiveLead() {
+				var meta holderSession
+				c.wbHolderMatched = id == c.rec.HolderID && json.Unmarshal(info.Session, &meta) == nil &&
+					meta.Kind == holderKindLead && meta.ReplyID == c.rec.ReplyID && meta.Backend == c.rec.Backend
+			}
 			if !c.rec.Lead {
 				var meta holderSession
 				// A cross-harness retirement stops the holder, so a holder already
@@ -275,6 +280,11 @@ func (c *conv) checkReattach() {
 					})
 					c.recoveryFailed("held process association does not match the worker record")
 					c.crossHarnessRetired()
+					return
+				}
+				if c.recoveringBoardSidecar {
+					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
+					c.recoveryFailed(boardSidecarInterrupted)
 					return
 				}
 				if c.retireDowngradedWorker(hp, true) {
@@ -464,6 +474,16 @@ func (c *conv) replayDone(lost bool) {
 	defer c.clearReplayTurn()
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
+	// A saved boundary alone cannot prove the process is still on that
+	// prompt. Replay can also include its end and a newer harness turn.
+	if c.rec.BoardSidecarActive != nil {
+		if c.wbHolderMatched && c.turn && (!lost || boundary) {
+			c.restoreBoardInputs()
+		} else {
+			c.update(func(rec *Record) { rec.BoardSidecarActive = nil })
+		}
+	}
+	c.wbHolderMatched = false
 	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
 	c.denyReattachedApprovals()
 	if c.heldNativeAutoNeedsRelaunch() {

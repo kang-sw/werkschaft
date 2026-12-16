@@ -54,6 +54,9 @@ func parseAgentPlaybookSpawn(args map[string]any, item bool) (wsagent.AgentPlayb
 		}
 	}
 	ref, err := req.Validate()
+	if err == nil && ref.Stem == whiteboardExecutorPlaybook {
+		err = fmt.Errorf("use whiteboard.execute to launch a board executor")
+	}
 	if err == nil && ref.Stem == whiteboardExplorePlaybook {
 		err = fmt.Errorf("use whiteboard.explore to launch a board explorer")
 	}
@@ -96,7 +99,7 @@ type inlinePlaybookRender struct {
 	role            string
 	webResearchOnly bool
 	topLevelLead    bool
-	boardExplorer   bool   // only whiteboard.explore may set this
+	boardPlaybook   string // only the two dedicated board handlers set this
 	group           string // explicit tier group from the spec; "" keeps the playbook's role
 }
 
@@ -125,10 +128,28 @@ func requirePlaybookSize(name, group, size string) error {
 }
 
 func (s *Server) renderAgentPlaybook(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
-	return s.renderAgentPlaybookForExplorer(caller, ref, resolve, false)
+	return s.renderInlinePlaybook(caller, ref, resolve, "")
 }
 
-func (s *Server) renderAgentPlaybookForExplorer(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error), explorer bool) (wsagent.AgentPlaybook, error) {
+func (s *Server) renderAgentPlaybookForExecutor(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+	if ref.Stem != whiteboardExecutorPlaybook || ref.Group != "" || ref.Size != "" {
+		return wsagent.AgentPlaybook{}, fmt.Errorf("invalid whiteboard executor playbook")
+	}
+	inner, err := s.renderInlinePlaybook(caller, ref, resolve, whiteboardExecutorPlaybook)
+	if err != nil {
+		return wsagent.AgentPlaybook{}, err
+	}
+	if inner.Role != "worker" || inner.WebResearchOnly {
+		return wsagent.AgentPlaybook{}, fmt.Errorf("whiteboard executor requires the worker role")
+	}
+	bind := inner.Bind
+	inner.Bind = func(key string) string {
+		return wsagent.PlaybookBoardSidecarMarker + "\n" + bind(key)
+	}
+	return inner, nil
+}
+
+func (s *Server) renderInlinePlaybook(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error), boardPlaybook string) (wsagent.AgentPlaybook, error) {
 	key := caller.PolicyKey
 	resources, err := s.resolveRsrcRoot("")
 	if err != nil {
@@ -158,7 +179,7 @@ func (s *Server) renderAgentPlaybookForExplorer(caller wsagent.AgentCaller, ref 
 		}
 	}
 	entry, found := s.lookupSession(key)
-	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead(), boardExplorer: explorer}
+	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead(), boardPlaybook: boardPlaybook}
 	body, _, err := renderPlaybookBodyForCaller(s, key, profile, resources, ref.Stem, context,
 		caller.Config, "", "", lang.Value, overrides, ref.Size, false, &inline)
 	if err != nil {
@@ -176,7 +197,10 @@ func (s *Server) renderAgentPlaybookForExplorer(caller wsagent.AgentCaller, ref 
 // Harness overlays may also declare tier metadata. A stable tier on an
 // overlay can reuse the binding already resolved for it.
 func (r *inlinePlaybookRender) loadPlaybook(name, harness, override string, load func(string) (wsrsrc.LoadedPlaybook, error)) (pb wsrsrc.LoadedPlaybook, destination, size string, err error) {
-	if name == whiteboardExplorePlaybook && !r.boardExplorer {
+	if name == whiteboardExecutorPlaybook && r.boardPlaybook != name {
+		return pb, "", "", fmt.Errorf("use whiteboard.execute to launch a board executor")
+	}
+	if name == whiteboardExplorePlaybook && r.boardPlaybook != name {
 		return pb, "", "", fmt.Errorf("use whiteboard.explore to launch a board explorer")
 	}
 	seen := map[string]bool{}

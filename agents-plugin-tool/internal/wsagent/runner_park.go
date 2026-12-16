@@ -44,7 +44,7 @@ func (r *Runner) canPark() bool {
 // steer, or compaction in flight. It reads the record alone.
 func (r *Runner) recordParkable(rec Record) bool {
 	if rec.CloseAfterReport || rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
-		rec.TurnOpen || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil {
+		rec.TurnOpen || rec.BoardSidecarRequest != "" || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil {
 		return false
 	}
 	if r.durableProcess(rec.Backend) {

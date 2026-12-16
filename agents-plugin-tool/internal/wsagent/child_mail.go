@@ -66,6 +66,15 @@ func (r *Runner) admitChildMail(rec Record, parent ParentRef, text, key string) 
 		}
 		return err
 	}
+	// The runner adds turn errors outside the prepared executor message.
+	// Scrub that envelope too, including errors containing a session path.
+	if rec.Playbook == "whiteboard-executor" && rec.PlaybookCredential != nil {
+		for _, secret := range []string{rec.WSKey, rec.PlaybookCredential.SpawnerKey} {
+			if secret != "" {
+				text = strings.ReplaceAll(text, secret, "[redacted]")
+			}
+		}
+	}
 	hold := r.CollectionMail(rec.WSKey, parent.ReplyID)
 	if hold != nil && !hold.BeginPost() {
 		return nil

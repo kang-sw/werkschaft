@@ -103,6 +103,9 @@ func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
 func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	c.mu.Lock()
 	st := closedState(c.rec)
+	if c.previousBoardMode != nil {
+		st.WhiteboardSidecar = *c.previousBoardMode
+	}
 	st.Status, st.ClosedAt = StatusIdle, ""
 	if c.turn {
 		st.Status = StatusRunning

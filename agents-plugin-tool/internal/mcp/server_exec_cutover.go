@@ -40,6 +40,15 @@ func (s *Server) execToolsListed() bool {
 // opt-in conv.* tools are always direct so directTools does not silently strip
 // them behind call.
 func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName string) bool {
+	// Executor profiles omit do/call. A restricted direct list must still
+	// expose their four admitted tools. filteredTools checks live authority.
+	if isBoardSidecarTool(canonicalName) && s.boardSidecarCaller(s.connectionSessionKey()) {
+		if key, entry, ok := s.connectionSessionEntry(); ok {
+			if _, ok := s.boardSidecarFor(key, entry); ok {
+				return true
+			}
+		}
+	}
 	if isBoardExplorerTool(canonicalName) && s.isCodeModeTier0Tool(canonicalName) {
 		return true
 	}

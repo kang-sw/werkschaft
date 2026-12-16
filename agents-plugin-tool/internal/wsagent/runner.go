@@ -345,6 +345,9 @@ type Options struct {
 	// answers at length in plain text earns a one-shot advisory. It must not
 	// perform I/O or open a board, and may be called from any conversation loop.
 	WhiteboardRevision func(root, key string) uint64
+	// ReserveWhiteboardSidecarChange excludes whiteboard.execute for one
+	// lead until release. The reservation must not hold a store lock.
+	ReserveWhiteboardSidecarChange func(key string) (release func(), err error)
 	// QuotaContinuationJitter, when not nil, returns the jitter duration added
 	// past ResetsAt + buffer when scheduling a quota continuation (clamped to
 	// [0, max]). Nil uses bounded random jitter.
