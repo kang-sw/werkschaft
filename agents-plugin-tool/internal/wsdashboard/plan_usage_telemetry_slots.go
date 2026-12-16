@@ -173,6 +173,19 @@ type telemetrySnapshot struct {
 	slots   telemetrySlotSet
 }
 
+type telemetryCredentialSlots struct {
+	codexID, claudeID   string
+	codexRev, claudeRev uint64
+}
+
+func (s *planUsageStore) telemetryCredentialSlots() (slots telemetryCredentialSlots) {
+	if s.accountSlots != nil {
+		slots.codexID, slots.codexRev = s.activeCodexSlotState()
+		slots.claudeID, slots.claudeRev = s.accountSlots.ActiveSlotState(tokenMatrixCanonicalHarnesses[columnClaude])
+	}
+	return slots
+}
+
 // Capture entries and slot choices together. AgY can switch independently of
 // detectGeneration, so a generation check alone cannot protect a later lookup.
 func (s *planUsageStore) telemetrySnapshot(now int64) telemetrySnapshot {
@@ -180,14 +193,20 @@ func (s *planUsageStore) telemetrySnapshot(now int64) telemetrySnapshot {
 	generation := s.detectGeneration
 	s.mu.Unlock()
 
+	// The registry publishes a switch before its callback invalidates usage.
+	// Bracket detection with revisions to catch a switch away and back.
+	before := s.telemetryCredentialSlots()
 	creds := s.entryCredentials()
+	after := s.telemetryCredentialSlots()
 	piSlot := s.telemetryPiSlot()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if now == 0 {
 		now = s.nowTime().UnixMilli()
 	}
-	if generation != s.detectGeneration {
+	mismatch := s.accountSlots != nil && (after.codexID != wscred.NormalizeAccountSlotID(s.gptSlotID) ||
+		after.claudeID != wscred.NormalizeAccountSlotID(s.claudeSlotID))
+	if generation != s.detectGeneration || before != after || mismatch {
 		// Discard stale credentials without repeating disk reads. A missing
 		// slot map suppresses the matrix and rejects exact slot queries.
 		return telemetrySnapshot{now: now, entries: []planUsageEntry{}}
