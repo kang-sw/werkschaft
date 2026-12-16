@@ -86,7 +86,7 @@ async function rootBar(page) {
       '#r-rail .rws:has(.rs[data-rid="mainlead"]) > .wsbar');
 }
 
-async function drag(page, from, selector, mode = 'drop') {
+async function drag(page, from, selector, mode = 'drop', fraction = 0.5) {
   const source = page.locator(row(from) + ' .rid');
   const target = page.locator(selector);
   await source.hover();
@@ -94,8 +94,9 @@ async function drag(page, from, selector, mode = 'drop') {
   assert.ok(s && t, from + ' -> ' + selector);
   await page.mouse.down();
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2 + 9, { steps: 2 });
-  await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 });
+  await page.mouse.move(t.x + t.width / 2, t.y + t.height * fraction, { steps: 6 });
   await page.locator('html.rdragging').waitFor({ state: 'attached' });
+  if (typeof mode === 'function') await mode(target);
   if (mode === 'drop' || mode === 'cancel') await page.locator(selector + '.rdkid').waitFor();
   if (mode === 'invalid') {
     const hint = page.locator('.drhint');
@@ -402,6 +403,209 @@ async function projection(page) {
   assert.ok(await page.evaluate(() => !window.WsLabelFolders));
 }
 
+// railDragFixture has a single active section. Give the projection another
+// workspace with its own identity, rebuilt from the same label after reload.
+async function addWorkspace(page) {
+  await page.locator(row('cirow')).evaluate(source => {
+    const workspace = source.closest('.rws');
+    const other = workspace.cloneNode(false);
+    other.id = 'slash-other';
+    other.dataset.ws += '-other';
+    other.innerHTML = '<div class="wsbody"><div class="rsessions"></div></div>';
+    const copy = source.cloneNode(true);
+    copy.dataset.rid = 'otherreview';
+    other.querySelector('.rsessions').append(copy);
+    workspace.after(other);
+    window.WsLabelFolders.project(other, '');
+  });
+}
+
+async function sections(page) {
+  await seed(page, { cirow: 'shared/review', mainlead: 'keep/task' });
+  const folders = page.locator(folder('shared'));
+  const home = page.locator('#r-rail .rws:not(#slash-other) [data-folder-path="shared"]');
+  const other = page.locator('#slash-other [data-folder-path="shared"]');
+  const keep = page.locator(folder('keep'));
+  async function state(a, b) {
+    assert.equal(await folders.count(), 2);
+    assert.equal(await home.getAttribute('aria-expanded'), String(a));
+    assert.equal(await other.getAttribute('aria-expanded'), String(b));
+    assert.equal(await page.locator(row('cirow')).isVisible(), a);
+    assert.equal(await page.locator(row('otherreview')).isVisible(), b);
+  }
+  await addWorkspace(page);
+  await state(true, true);
+  await other.click();
+  await state(true, false);
+  await open(page);
+  await addWorkspace(page);
+  await state(true, false);
+  await keep.click();
+  await home.click();
+  await state(false, false);
+  // Remove the only member in the original section. Recreating the same
+  // path on reload should retain neither its old header nor its closed bit.
+  await page.locator(row('cirow')).evaluate(node => {
+    node.querySelector('.drren').dataset.label = 'flat';
+    window.WsLabelFolders.project(node.closest('.rws'), '');
+  });
+  assert.equal(await home.count(), 0);
+  await open(page);
+  await addWorkspace(page);
+  await state(true, false);
+  assert.equal(await keep.getAttribute('aria-expanded'), 'false');
+
+  // Exercise the real fold popover with the hidden sources emitted by rfold.
+  await page.locator(row('cirow')).evaluate(source => {
+    const group = source.closest('.rwt, .rws');
+    for (const k of ['arch', 'del']) {
+      const button = group.querySelector('.rfh[data-k="' + k + '"]');
+      button.dataset.count = '1';
+      button.dataset.empty = '0';
+      const list = document.createElement('div');
+      list.className = 'rended';
+      list.dataset.k = k;
+      list.innerHTML = '<div class="rsessions"></div>';
+      const copy = source.cloneNode(true);
+      copy.dataset.rid = 'history' + k;
+      copy.classList.add(k === 'arch' ? 'archived' : 'ended');
+      copy.querySelector('.rid').textContent = copy.querySelector('.drren').dataset.label;
+      list.firstChild.append(copy);
+      source.parentElement.append(list);
+    }
+    window.WsLabelFolders.project(group, '');
+  });
+  const bar = await rootBar(page);
+  for (const k of ['arch', 'del']) {
+    const id = 'history' + k;
+    await checkName(page, id, 'shared/review', 'shared/review');
+    await page.locator(bar + ' .rfh[data-k="' + k + '"]').click();
+    const popup = page.locator('.rfpop');
+    await popup.waitFor();
+    assert.equal(await popup.locator('[data-rid="' + id + '"] .rid').textContent(), 'shared/review');
+    assert.equal(await page.locator('.rfpop .rlabel-folder, .rended .rlabel-folder').count(), 0);
+    await popup.locator('.rfx').click();
+    await popup.waitFor({ state: 'hidden' });
+  }
+}
+
+async function targets(page) {
+  await seed(page, {
+    discuss: 'f/review', mainlead: 'B', cirow: 'f/y', sosterm: 'g/review',
+    execone: 'ordinary', exectwo: 'a//b',
+  });
+  const log = writes(page);
+  const grouped = ['discuss', 'cirow', parent, ...ids.slice(3)];
+  assert.deepEqual(await order(page, true), grouped);
+  for (const [id, name, peer, other] of [
+    ['discuss', 'f/review', 'sosterm', 'g/review'],
+    ['sosterm', 'g/review', 'discuss', 'f/review'],
+  ]) {
+    await page.locator(row(id) + ' .rid').click({ button: 'right' });
+    const menu = page.locator('.lmenu-pop');
+    await menu.waitFor();
+    assert.equal(await menu.locator('.lmenu-id-title').textContent(), name);
+    assert.equal((await menu.locator('.rmsub [title="' + peer + '"]').textContent()).trim(), other);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+  }
+
+  // B cannot appear between the members of f without a rename. Moving y
+  // before review is representable, with the line directly above review.
+  const line = page.locator('.rdrop');
+  await drag(page, parent, row('discuss'), async () => {
+    assert.ok(await page.locator('html.drno .drhint').isVisible());
+    assert.ok(await line.isHidden());
+  }, 0.9);
+  assert.deepEqual(await order(page), ids);
+  assert.deepEqual(await order(page, true), grouped);
+  const saved = page.waitForResponse('**/rail/layout');
+  await drag(page, 'cirow', row('discuss'), async target => {
+    assert.ok(await line.isVisible());
+    const edge = (await target.boundingBox()).y;
+    assert.ok(Math.abs((await line.boundingBox()).y - edge) <= 2);
+  }, 0.1);
+  assert.ok((await (await saved).json()).applied);
+  const moved = ['cirow', 'discuss', parent, ...ids.slice(3)];
+  assert.deepEqual(await order(page, true), moved);
+  await open(page);
+  assert.deepEqual(await order(page), moved);
+  assert.deepEqual(log, [[layout, { op: 'move', rid: 'cirow', before: 'discuss' }]]);
+
+  // Observe the optimistic child before refusing the attach. Undo must
+  // restore the missing folder header and the original projected position.
+  let refuse;
+  const release = new Promise(resolve => { refuse = resolve; });
+  await page.route('**/rail/layout', async route => {
+    await release;
+    await route.fulfill({ status: 409, json: { applied: false, reason: 'level' } });
+  }, { times: 1 });
+  const attach = page.waitForRequest('**/rail/layout');
+  try {
+    await drag(page, 'sosterm', row('discuss'));
+    assert.deepEqual((await attach).postDataJSON(), { op: 'attach', rid: 'sosterm', parent: 'discuss' });
+    await page.locator(row('discuss') + ' + .rkids > .rs[data-rid="sosterm"]').waitFor();
+    await checkName(page, 'sosterm', 'g/review', 'g/review');
+    assert.equal(await page.locator(folder('g')).count(), 0);
+  } finally {
+    refuse();
+  }
+  await page.locator(folder('g')).waitFor();
+  await checkName(page, 'sosterm', 'g/review', 'review');
+  assert.deepEqual(await order(page, true), moved);
+
+  // Ordinary and malformed labels keep the existing background reorder.
+  const bar = await rootBar(page);
+  for (const [id, name] of [['execone', 'ordinary'], ['exectwo', 'a//b']]) {
+    const before = (await order(page))[0];
+    const response = page.waitForResponse('**/rail/layout');
+    await drag(page, id, bar, async () => assert.ok(await line.isVisible()));
+    assert.ok((await (await response).json()).applied);
+    assert.deepEqual(log.at(-1), [layout, { op: 'move', rid: id, before }]);
+    await open(page);
+    assert.equal((await order(page))[0], id);
+    await checkName(page, id, name, name);
+  }
+  await precedence(page, bar);
+  assert.deepEqual(log.map(([url]) => url), [layout, layout, layout, layout]);
+}
+
+async function precedence(page, bar) {
+  // The disposable sessions have no hosted process. Supply its DOM facts
+  // and cancel the real confirmation before it would issue a lifecycle POST.
+  await page.locator(row('sosterm')).evaluate(node => {
+    document.documentElement.setAttribute('data-can-control', '1');
+    document.documentElement.setAttribute('data-sysopen', '1');
+    Object.assign(node.querySelector('.drgrip').dataset, { host: '1', proc: '1' });
+  });
+  for (const k of ['arch', 'del']) {
+    await drag(page, 'sosterm', bar + ' .rfh[data-k="' + k + '"]', async target => {
+      assert.ok(await target.evaluate((el, k) => el.classList.contains('d-rdrop-' + k), k));
+      assert.equal(await page.locator('.rdkid').count(), 0);
+    });
+    const confirm = page.locator('.d-rconf');
+    await confirm.waitFor();
+    assert.equal(await confirm.locator('.spctx').textContent(), 'g/review');
+    assert.equal(await confirm.locator('.d-rconf-danger').count(), Number(k === 'del'));
+    await confirm.locator('.d-rconf-btn').first().click();
+    await confirm.waitFor({ state: 'hidden' });
+  }
+  await addWorkspace(page);
+  await page.evaluate(() => {
+    window.WsRailMigrate.open = ({ rid, label, mode, workspace }) => {
+      window.migration = { rid, label, mode, workspace };
+    };
+  });
+  await drag(page, 'sosterm', '#slash-other .rlabel-folder', async () => {
+    assert.ok(await page.locator('#slash-other.d-rmig-target').isVisible());
+    assert.ok(await page.locator('.drhint.rmig').isVisible());
+  });
+  assert.deepEqual(await page.evaluate(() => window.migration), {
+    rid: 'sosterm', label: 'g/review', mode: 'move',
+    workspace: await page.locator('#slash-other').getAttribute('data-ws'),
+  });
+}
+
 async function main() {
   const browser = await chromium.launch();
   try {
@@ -409,7 +613,7 @@ async function main() {
     applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = { projection, rename, move, keyboard }[scenario] || detach;
+    const run = { projection, rename, move, keyboard, sections, targets }[scenario] || detach;
     await run(page);
     assert.deepEqual(errors, []);
   } finally {

@@ -27,6 +27,14 @@ func TestRailLabelSlashKeyboardBrowser(t *testing.T) {
 	runRailLabelSlash(t, "keyboard")
 }
 
+func TestRailLabelSlashSectionsBrowser(t *testing.T) {
+	runRailLabelSlash(t, "sections")
+}
+
+func TestRailLabelSlashTargetsBrowser(t *testing.T) {
+	runRailLabelSlash(t, "targets")
+}
+
 func TestRailLabelSlashDetachBrowser(t *testing.T) {
 	for _, scenario := range []string{
 		"folder", "root", "label-refused", "detach-refused",
