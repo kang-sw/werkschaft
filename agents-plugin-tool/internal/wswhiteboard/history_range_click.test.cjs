@@ -494,6 +494,33 @@ test('cached partial history restores without another GET or loading until the n
   `);
 });
 
+test('a live gap merges adjacent admitted folds but a restored fold stays split at the next page seam',()=>{
+  restoreCase('restored fold seam',`
+    const foldsOf=()=>sec.querySelectorAll('.history-live > .timeline-row')
+      .filter(r=>r.querySelector('.system-run')).map(foldOf);
+    history.init(sec);await settle();
+    must('initial automatic page',reads(),[before(10)]);
+    ranges[0].resolve(answer(fold(8,9),8,9,7));await settle();
+    must('gap admits the first fold',[bounds(host()),foldsOf()],
+      [[[0,8,7]],[['e8','2','c8','c9','system:e8','e8','',2]]]);
+    older(host());await settle();
+    must('next page uses the narrowed cursor',reads(),[before(10),before(8)]);
+    ranges[1].resolve(answer(fold(6,7),6,7,5));await settle();
+    must('same live gap merges adjacent admitted folds',foldsOf(),
+      [['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
+    collapse();
+    const restored=await hydrate();
+    must('restored fold and gap cursors',[bounds(restored),foldsOf(),reads()],
+      [[[0,6,5]],[['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]],[before(10),before(8)]]);
+    older(restored);await settle();
+    must('explicit page after restore',reads(),[before(10),before(8),before(6)]);
+    ranges[2].resolve(answer(fold(4,5),4,5,3));await settle();
+    must('restored fold stays split at the seam',foldsOf(),
+      [['e4','2','c4','c5','system:e4','e4','',2],
+       ['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
+  `);
+});
+
 for(const miss of ['stale revision','byte pressure']){
   test(miss+' permits a fresh range GET when the cached page is unavailable',()=>{
     restoreCase(miss,`

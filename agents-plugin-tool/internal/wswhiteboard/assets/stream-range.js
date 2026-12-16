@@ -10,17 +10,16 @@
      cursors rather than payloads to fold those rows back into. */
   var rangeSequence = 0, rangeBusy = new Set(), rangeFlights = new WeakMap(), rangeRefused = new WeakSet();
   // Only a fold admitted by this gap can merge across its next page seam.
-  // Scalar identity survives both topic serialization and rolling row HTML,
-  // and a spent gap is no longer retained by the rows it admitted.
+  // The per-gap token is a private node expando, not markup: it carries no
+  // DOM reference and does not survive serialization or cloning, so a
+  // restored or cloned fold stays split at the seam.
   function ownRangeRow(row, gap) {
-    if (!rangeSystem(row)) return;
-    var id = gap.getAttribute('data-wb-range');
-    if (!id) gap.setAttribute('data-wb-range', id = String(++rangeSequence));
-    row.setAttribute('data-wb-range', id);
+    var token = gap._wbRangeToken || (gap._wbRangeToken = ++rangeSequence);
+    row._wbRangeToken = token;
   }
   function ownsRangeRow(gap, row) {
-    var id = gap.getAttribute('data-wb-range');
-    return !!id && !!row && row.getAttribute('data-wb-range') === id;
+    var token = gap._wbRangeToken;
+    return !!token && !!row && row._wbRangeToken === token;
   }
   var ranging = new Map(), RANGE_PAGE = 50, RANGE_ASKS = 2;
   // A collapse releases removed children immediately. A swap can instead

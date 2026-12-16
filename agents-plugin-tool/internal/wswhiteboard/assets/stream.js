@@ -773,7 +773,7 @@
   function shell(gap) {
     var copy = gap.cloneNode(false);
     copy.removeAttribute('data-lazy'); copy.removeAttribute('data-loading');
-    copy.removeAttribute('data-wb-range'); copy.removeAttribute('data-wb-sought');
+    copy.removeAttribute('data-wb-sought');
     Array.from(gap.children).forEach(function (n) { copy.appendChild(n.cloneNode(!n.matches('template[data-history-gap]'))); });
     return copy;
   }
