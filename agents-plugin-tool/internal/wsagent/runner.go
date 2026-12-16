@@ -475,9 +475,9 @@ type Options struct {
 	// AccountSlots is the daemon's in-memory per-harness account slot registry
 	// (D11). Nil uses the implicit default slot for every conversation.
 	AccountSlots *wscred.AccountSlotRegistry
-	// PiRuntime is the shared managed Pi standalone runtime manager bound to
-	// backends implementing piRuntimeBinder. Nil lets each backend construct a
-	// manager on demand.
+	// PiRuntime shares bundled SDK and host readiness across backends that
+	// implement piRuntimeBinder. The daemon supplies a system resolver.
+	// An unbound backend skips host discovery during availability checks.
 	PiRuntime *wspiruntime.Manager
 	// ExplicitHome mirrors DaemonOptions.Home for the D10 home resolver so an
 	// explicit home suppresses inherited CODEX_HOME / CLAUDE_CONFIG_DIR env.
