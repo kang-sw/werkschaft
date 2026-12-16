@@ -7,9 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -33,10 +31,7 @@ func TestWorktreeReleaseOwnedIdleChildren(t *testing.T) {
 			c.mu.Unlock()
 			if mode != "running" {
 				proc.reply("done")
-				wstestutil.Wait(t, "child quiet", func() (bool, string) {
-					rec := h.record(child)
-					return rec.LastTurn != nil && !rec.TurnOpen, "turn not settled"
-				})
+				waitReleaseChildPublished(t, h, child)
 				if mode == "waiting" || mode == "foreign_waiting" || mode == "parked" {
 					h.asleep(child)
 				}
@@ -68,22 +63,37 @@ func TestWorktreeReleaseOwnedIdleChildren(t *testing.T) {
 	}
 }
 
-// releaseIdleFixture leaves a token-bearing parent active outside the checkout
-// and its child quiet within it.
-func releaseIdleFixture(t *testing.T, configure func(*Options)) (*harness, string, string, *fakeProc) {
+func waitReleaseChildPublished(t *testing.T, h *harness, child string) {
+	t.Helper()
+	c := h.runner.conv(child)
+	wstestutil.Wait(t, "child checkpoint persisted and published", func() (bool, string) {
+		rec := h.record(child)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return rec.LastTurn != nil && !rec.TurnOpen && c.sends > 0 && c.settled.mark == c.sends,
+			"terminal record or send coverage missing"
+	})
+}
+
+// Only the child occupies the checkout. Its token-bearing parent runs elsewhere.
+func releaseRunningFixture(t *testing.T, configure func(*Options)) (*harness, string, string, *fakeProc, *fakeProc) {
+	t.Helper()
 	h, _ := agentHarness(t, configure)
-	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+	parent, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	child, p := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
 	outside := canonicalWorktreePath(t.TempDir())
 	c := h.runner.conv(parent)
 	c.mu.Lock()
 	c.canonRoot, c.canonCwd = outside, outside
 	c.mu.Unlock()
+	return h, parent, child, ap, p
+}
+
+func releaseIdleFixture(t *testing.T, configure func(*Options)) (*harness, string, string, *fakeProc) {
+	t.Helper()
+	h, parent, child, _, p := releaseRunningFixture(t, configure)
 	p.reply("done")
-	wstestutil.Wait(t, "quiet child", func() (bool, string) {
-		rec := h.record(child)
-		return rec.LastTurn != nil && !rec.TurnOpen, "turn not settled"
-	})
+	waitReleaseChildPublished(t, h, child)
 	return h, parent, child, p
 }
 
@@ -126,6 +136,19 @@ func TestWorktreeReleaseBackgroundTaskSentinels(t *testing.T) {
 	}
 }
 
+func releaseIdleRequest(t *testing.T, h *harness, token string) *http.Request {
+	t.Helper()
+	if token == "" {
+		t.Fatal("missing fixture token")
+	}
+	body, _ := json.Marshal(map[string]any{"worktree": h.root, "close_owned_idle": true})
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:12345"+RoutePrefix+"/"+tokenRoute+"/worktree.children", bytes.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
 func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
 	for _, mode := range []string{"idle", "waiting", "running", "foreign"} {
 		t.Run(mode, func(t *testing.T) {
@@ -147,14 +170,7 @@ func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
 			if mode == "foreign" {
 				token = h.backend.start(h.backend.startCount() - 1).WSMCP.Env[EnvPiToken]
 			}
-			if token == "" {
-				t.Fatal("missing fixture token")
-			}
-			body, _ := json.Marshal(map[string]any{"worktree": h.root, "close_owned_idle": true})
-			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:12345"+RoutePrefix+"/"+tokenRoute+"/worktree.children", bytes.NewReader(body))
-			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("Content-Type", "application/json")
+			req := releaseIdleRequest(t, h, token)
 			response := httptest.NewRecorder()
 			h.runner.Handler().ServeHTTP(response, req)
 			var answer struct {
@@ -178,48 +194,34 @@ func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
 func TestWorktreeReleaseQuietCloseRaces(t *testing.T) {
 	for _, mode := range []string{"wake", "self_close"} {
 		t.Run(mode, func(t *testing.T) {
-			entered, resume := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			unblock := func() { once.Do(func() { close(resume) }) }
-			t.Cleanup(unblock)
-			h, parent, child, p := releaseIdleFixture(t, func(o *Options) {
-				o.beforeWorktreeIdleClose = func(string) { close(entered); <-resume }
+			entered, hold, resume := releaseBarrier(t)
+			defer resume()
+			h, parent, child, _, p := releaseRunningFixture(t, func(o *Options) {
+				o.beforeWorktreeIdleClose = func(string) { hold() }
 			})
-			result := make(chan error, 1)
-			key := h.record(parent).WSKey
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				result <- h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, key)
-			}()
-			t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "release joined", done) })
+			writing, publish := blockReleaseCheckpoint(t, h.runner.conv(child))
+			defer publish()
+			p.reply("done")
+			wstestutil.WaitSignal(t, "checkpoint blocked", writing)
+			wait := startChildRelease(t, h, parent)
+			publish()
 			wstestutil.WaitSignal(t, "closure passed initial validation", entered)
 			if mode == "wake" {
 				if _, err := h.runner.Send(child, "wake at close boundary"); err != nil {
-					unblock()
 					t.Fatal(err)
 				}
 				p.nextSent(t)
-			} else {
-				if _, err := h.runner.CloseConversation(child); err != nil {
-					unblock()
-					t.Fatal(err)
-				}
+			} else if _, err := h.runner.CloseConversation(child); err != nil {
+				t.Fatal(err)
 			}
-			unblock()
-			timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
-			defer timer.Stop()
-			select {
-			case err := <-result:
-				if mode == "wake" {
-					if err == nil || !strings.Contains(err.Error(), "active") || h.record(child).ClosedAt != "" || p.isClosed() {
-						t.Fatalf("active turn interrupted: %v", err)
-					}
-				} else if err != nil || h.record(child).ClosedAt == "" {
-					t.Fatalf("self-close failed release: %v", err)
+			resume()
+			err := wait.result(t)
+			if mode == "wake" {
+				if err == nil || !strings.Contains(err.Error(), "became active") || h.record(child).ClosedAt != "" || p.isClosed() {
+					t.Fatalf("active turn interrupted: %v", err)
 				}
-			case <-timer.C:
-				t.Fatal("close did not complete")
+			} else if err != nil || h.record(child).ClosedAt == "" {
+				t.Fatalf("self-close failed release: %v", err)
 			}
 		})
 	}
