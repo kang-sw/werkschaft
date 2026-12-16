@@ -527,7 +527,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T11:27:17Z"
+        "touched_at": "2026-12-16T11:28:13Z",
+        "impl": {
+          "branch": "impl/develop/slam-niece-mocha"
+        }
       }
     },
     "261216-feat-composite-budget-load-aware-frame-ms": {
