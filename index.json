@@ -498,6 +498,9 @@
     "261216-bug-scenery-main-thread-webgl-init-and-tier-stall": {
       "registered_at": "2026-12-16T12:28:04Z"
     },
+    "261216-bug-session-switch-fresh-read-hydration-503": {
+      "registered_at": "2026-12-16T12:28:11Z"
+    },
     "261216-bug-sweep28-wsconfig-alias-probe-lock": {
       "registered_at": "2026-12-16T11:06:28Z",
       "lease": {
