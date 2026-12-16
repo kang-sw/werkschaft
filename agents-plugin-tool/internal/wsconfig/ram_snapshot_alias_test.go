@@ -580,6 +580,7 @@ func TestRAMSnapshotAliasMissingMutationIO(t *testing.T) {
 		})
 	}
 }
+
 func TestRAMSnapshotAliasReplacedDirectDirectory(t *testing.T) {
 	for _, operation := range []string{"publish", "invalidate"} {
 		t.Run(operation, func(t *testing.T) {
@@ -614,8 +615,7 @@ func TestRAMSnapshotAliasReplacedDirectDirectory(t *testing.T) {
 				t.Fatal("A has no native failure callback")
 			}
 			failed := aFailed
-			mutateSnapshot(t, b, operation)
-			checkSnapshotValue(t, b, "new")
+			NotifyChanged(b)
 			moved := filepath.Join(parent, "moved-A")
 			if err := os.Rename(aDir, moved); err != nil {
 				t.Fatal(err)
@@ -626,6 +626,10 @@ func TestRAMSnapshotAliasReplacedDirectDirectory(t *testing.T) {
 			before := wsstate.FileIOCounters()
 			mutateSnapshot(t, b, operation)
 			after := wsstate.FileIOCounters()
+			if delta := after["file_io_eval_symlinks"] - before["file_io_eval_symlinks"]; delta != 0 {
+				t.Errorf("warm B mutation: symlink resolutions = %d, want 0", delta)
+			}
+			checkSnapshotValue(t, b, "new")
 			limit := int64(3)
 			if operation == "invalidate" {
 				limit = 1
