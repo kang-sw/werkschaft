@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import { buildSync } from "esbuild";
+import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
 import type { GlobalDockingBridge } from "./global-docking.ts";
 import type { DockAdapter, DockSpec } from "./lib/global-docking-contract.ts";
 import { activityLeaseFor } from "./lib/activity-lease.ts";
@@ -150,11 +151,19 @@ function renderer(doc: Page) {
       v.input.parentNode?.removeChild(v.input);
     },
   };
+  function holdClose() {
+    let resolve!: (ok: boolean) => void;
+    const decision = new Promise<boolean>(done => { resolve = done; });
+    const entered = new Promise<void>(start => {
+      adapter.closing = () => { calls.closing++; start(); return decision; };
+    });
+    return { entered, resolve };
+  }
   function pulse() {
     for (const v of subscribers) v.urgent++;
     for (const job of jobs) job();
   }
-  return { adapter, mounts, drawers, flags, calls, selections, jobs, subscribers, pulse };
+  return { adapter, mounts, drawers, flags, calls, selections, jobs, subscribers, pulse, holdClose };
 }
 
 // The server can commit and broadcast a snapshot while its POST reply is in flight.
@@ -225,13 +234,29 @@ function fixture(t: TestContext, initial: Panel[] = []) {
         this as unknown as IntersectionObserver);
     }
   }
+  type Change = { target: TestElement; addedNodes?: TestElement[]; removedNodes?: TestElement[] };
+  const mutations = new Map<Node, (...changes: Change[]) => void>();
+  class Changes {
+    callback: MutationCallback;
+    root!: Node;
+    constructor(callback: MutationCallback) { this.callback = callback; }
+    observe(root: Node, options: MutationObserverInit) {
+      if (!options.childList || !options.subtree) return;
+      this.root = root;
+      mutations.set(root, (...changes) => {
+        const records = changes.map(change => ({ type: "childList", addedNodes: [], removedNodes: [], ...change }));
+        this.callback(records as unknown as MutationRecord[], this as unknown as MutationObserver);
+      });
+    }
+    disconnect() { mutations.delete(this.root); }
+  }
   const picker: Picker = {
     register(entry) { entries.set(entry.id, entry); },
     unregister(id) { entries.delete(id); },
   };
   const log = { error(...args: unknown[]) { errors.push(args); } };
   const win = {
-    document: doc.doc, IntersectionObserver: Observer, WsGalLaunch: picker, crypto,
+    document: doc.doc, IntersectionObserver: Observer, MutationObserver: Changes, WsGalLaunch: picker, crypto,
     console: log,
   } as unknown as Window;
   runInNewContext(scripts.join("\n"), { window: win, crypto, console: log });
@@ -320,7 +345,11 @@ function fixture(t: TestContext, initial: Panel[] = []) {
     assert.equal(observers.size, 0);
     assert.equal(listenerCount(doc), baseline);
     assert.equal(activity.snapshot().totals.leases, 0);
-    assert.equal(ledger.snapshot().protectedResidency.leaseCount, 0);
+    assert.equal(mutations.size, 0);
+    const { connectedNodes, protectedResidency } = ledger.snapshot();
+    assert.equal(connectedNodes.total, 0);
+    assert.equal(protectedResidency.nodes, 0);
+    assert.equal(protectedResidency.leaseCount, 0);
     for (const v of ui.mounts) {
       assert.equal(v.disposed, 1);
       assert.equal(v.input.parentNode, null);
@@ -336,7 +365,7 @@ function fixture(t: TestContext, initial: Panel[] = []) {
     assert.equal(entries.size, 0);
     drained();
   });
-  return { doc, entries, observers, activity, ledger, api, ui, state, shells, shell, dock,
+  return { doc, entries, observers, mutations, activity, ledger, api, ui, state, shells, shell, dock,
     register, observer, activate, deliver, drained };
 }
 
@@ -546,6 +575,7 @@ async function editedView(t: TestContext, initial: "drawer" | "global") {
     assert.equal(f.ui.mounts.length, 1);
     assert.ok(f.ui.subscribers.has(v));
     assert.equal(v.disposed, 0);
+    assert.equal(body.parentNode, f.doc.body);
     assert.equal(body.firstChild, root);
     assert.equal(body.children.length, 1);
     assert.equal(f.doc.activeElement, root);
@@ -634,25 +664,141 @@ for (const mode of ["drawer", "global"] as const) {
     drained();
   });
 
-  test(mode + " remains the original owner if the POST response is lost after SSE", async t => {
-    const { dock, deliver, api, state, shell, ui, intact, drawer, observer } = await editedView(t, mode);
-    const body = mode === "drawer" ? drawer() : shell(state.active!);
-    const before = api.persisted();
-    const hold = api.hold();
-    const move = mode === "drawer" ? dock.dockGlobal(chat) : dock.floatGlobal(chat);
-    const request = await hold.entered;
-    deliver(api.commit(request));
-    assert.deepEqual(state.panels, before);
+  for (const { recovery, early, offline, blocked } of [
+    { recovery: "early SSE", early: true },
+    { recovery: "fresh GET before late SSE" },
+    { recovery: "failed GET before late SSE", offline: true },
+    { recovery: "failed GET before read-only SSE", offline: true, blocked: true },
+  ]) {
+    test(mode + " retains its editor after a lost POST response and " + recovery, async t => {
+      const { dock, deliver, api, state, shell, ui, intact, drawer, observer } = await editedView(t, mode);
+      const body = mode === "drawer" ? drawer() : shell(state.active!);
+      const before = api.persisted(), start = api.writes.length;
+      const read = api.read;
+      let reads = 0;
+      api.read = async () => {
+        reads++;
+        if (offline) throw new Error("offline");
+        return read();
+      };
+      const hold = api.hold();
+      const move = mode === "drawer" ? dock.dockGlobal(chat) : dock.floatGlobal(chat);
+      const request = await hold.entered;
+      const committed = api.commit(request);
+      if (early) deliver(committed);
+      assert.deepEqual(state.panels, before);
+      hold.fail();
+      assert.equal(await move, false);
+      intact(body);
+      assert.deepEqual(state.panels, before);
+      assert.deepEqual(api.persisted(), offline ? committed.panels : before);
+
+      if (!early) {
+        assert.equal(reads, 1);
+        deliver(blocked ? { ...committed, writable: false } : committed);
+        // Focus queues behind any late undo, even when permissions prevent it.
+        assert.ok(await dock.focusOrCreateGlobal(chat));
+      }
+      const expected = [[request.action, request.id]];
+      if (!blocked) expected.push([mode === "drawer" ? "remove" : "add", request.id]);
+      assert.deepEqual(api.writes.slice(start).map(w => [w.action, w.id]), expected);
+      assert.deepEqual(api.persisted(), blocked ? committed.panels : before);
+      assert.deepEqual(state.panels, blocked && mode === "drawer" ? committed.panels : before);
+      assert.equal(ui.calls.closing, 0);
+      intact(body);
+      observer().emit(true);
+      assert.equal(ui.jobs.size, 1);
+      assert.equal(ui.drawers.size, mode === "drawer" ? 1 : 0);
+    });
+  }
+}
+
+test("a vetoed remote removal keeps one local editor until an approved close retry", async t => {
+  const { dock, api, deliver, ui, state, intact, shell, drained } = await editedView(t, "global");
+  const id = state.active!, body = shell(id);
+  const other = { ...mail, id: "other" };
+  ui.flags.close = false;
+  deliver(api.publish([]));
+  assert.ok(await dock.focusOrCreateGlobal(chat));
+  deliver(api.publish([other]));
+  intact(body);
+  assert.equal(ui.calls.closing, 1);
+  assert.deepEqual(state.panels.map(p => p.id), [other.id, id]);
+
+  ui.flags.close = true;
+  assert.ok(await dock.removeGlobalPanel(id));
+  assert.equal(ui.calls.closing, 2);
+  assert.deepEqual(state.panels, [other]);
+  assert.deepEqual(api.persisted(), [other]);
+  assert.equal(api.writes.length, 1, "only the initial add");
+  drained();
+});
+
+test("remote removal waits for IME and one close approval across repeated snapshots", async t => {
+  const { dock, api, deliver, ui, state, shell, intact, v, drained } = await editedView(t, "global");
+  const body = shell(state.active!), close = ui.holdClose();
+  v.input.emit("compositionstart");
+  deliver(api.publish([]));
+  assert.equal(ui.calls.closing, 0);
+  intact(body);
+  v.input.emit("compositionend");
+  await close.entered;
+  deliver(api.publish([]));
+  assert.equal(await dock.removeGlobalPanel(chat), false);
+  intact(body);
+  close.resolve(true);
+  await waitUntil("approved local shell dismissed", () => state.panels.length === 0);
+  assert.equal(ui.calls.closing, 1);
+  assert.equal(api.writes.length, 1);
+  drained();
+});
+
+test("late close approval for Tracker A cannot remove B from the same shell", async t => {
+  const a = tracker("A"), b = tracker("B"), id = "tracker";
+  const { register, dock, ui, api, deliver, shell } = fixture(t, [{ ...a, id }]);
+  [a, b].forEach(register);
+  const view = ui.mounts[0]!, close = ui.holdClose();
+  const removal = dock.removeGlobalPanel(id);
+  await close.entered;
+  assert.equal(view.store, "A");
+  deliver(api.publish([{ ...b, id }]));
+  assert.equal(view.store, "B");
+  close.resolve(true);
+  assert.equal(await removal, false);
+  assert.deepEqual(api.writes, []);
+  assert.equal(shell(id).firstChild, view.input);
+  assert.equal(view.disposed, 0);
+});
+
+test("Dock detach veto restores the existing shell placeholder without writing", async t => {
+  const { dock, api, deliver, ui, drawer, intact, shell } = await editedView(t, "drawer");
+  const body = drawer(), panel = { ...chat, id: "existing" };
+  deliver(api.publish([panel]));
+  ui.flags.cancel = true;
+  assert.equal(await dock.dockGlobal(chat), false);
+  assert.equal(ui.calls.detach, 1);
+  assert.equal(shell(panel.id).firstChild?.tagName, "UNAVAILABLE");
+  assert.deepEqual(api.writes, []);
+  intact(body);
+});
+
+for (const event of ["compositionend", "compositioncancel"]) {
+  test("failed Float waits for " + event + " before moving the editor back", async t => {
+    const { dock, api, ui, drawer, intact, shell, state, v } = await editedView(t, "global");
+    const original = shell(state.active!), hold = api.hold();
+    const move = dock.floatGlobal(chat);
+    await hold.entered;
+    const temporary = drawer();
+    v.input.emit("compositionstart");
     hold.fail();
     assert.equal(await move, false);
-    assert.deepEqual(api.writes.slice(-2).map(w => [w.action, w.id]),
-      [[request.action, request.id], [mode === "drawer" ? "remove" : "add", request.id]]);
-    assert.deepEqual(api.persisted(), before);
-    assert.deepEqual(state.panels, before);
-    intact(body);
-    observer().emit(true);
-    assert.equal(ui.jobs.size, 1);
-    assert.equal(ui.drawers.size, mode === "drawer" ? 1 : 0);
+    intact(temporary);
+    assert.equal(ui.calls.released, 0);
+    v.input.emit(event);
+    intact(original);
+    assert.equal(ui.calls.released, 1);
+    assert.equal(ui.drawers.size, 0);
+    assert.deepEqual(state.panels, api.persisted());
   });
 }
 
@@ -867,6 +1013,72 @@ test("registry pause precedes activation, stale IO cannot wake hidden work, urge
   ui.pulse();
   assert.deepEqual([first.urgent, second.urgent], [5, 5]);
 });
+
+test("one docking owner accounts for nested edits, host moves and inactive session reset", async t => {
+  const { dock, ledger, activity, doc, mutations, v, activate, state, drained } = await editedView(t, "drawer");
+  const emit = mutations.get(v.root)!;
+  const owner = ledger.leasesFor()[0]!.owner;
+  function counted(nodes: number) {
+    const { connectedNodes, protectedResidency: protectedDOM } = ledger.snapshot();
+    assert.equal(connectedNodes.other, nodes);
+    assert.equal(ledger.surfaceItemNodes("other", owner), nodes);
+    assert.equal(protectedDOM.nodes, nodes);
+    assert.equal(protectedDOM.bySurface.other?.owners, 1);
+    assert.equal(protectedDOM.leaseCount, 3);
+    assert.ok(protectedDOM.leases.every(l => l.owner === owner && l.nodes === nodes));
+  }
+
+  counted(1);
+  const branch = doc.createElement("div");
+  branch.appendChild(doc.createElement("span"));
+  v.input.appendChild(branch);
+  const leaf = branch.appendChild(doc.createElement("span"));
+  emit({ target: v.input, addedNodes: [branch] }, { target: branch, addedNodes: [leaf] });
+  counted(4);
+  assert.ok(await dock.dockGlobal(chat));
+  counted(4);
+  activate(null);
+  state.epoch++;
+  dock.suspend();
+  activity.resetSession();
+  ledger.resetSession();
+  dock.reconcile();
+  counted(4);
+
+  // A descendant moves back into the editor before the removal batch is delivered.
+  v.input.removeChild(branch);
+  v.input.appendChild(leaf);
+  emit({ target: v.input, removedNodes: [branch] }, { target: branch, removedNodes: [leaf] },
+    { target: v.input, addedNodes: [leaf] });
+  counted(2);
+  assert.ok(await dock.floatGlobal(chat));
+  counted(2);
+  dock.dispose();
+  drained();
+});
+
+for (const via of ["activation", "launch"]) {
+  test("exhausted residency defers a cold shell until explicit " + via, async t => {
+    const { ledger, register, ui, dock, activate, shell, state, api } =
+      fixture(t, [{ ...chat, id: "chat" }, { ...mail, id: "mail" }]);
+    ledger.configure({ connectedNodes: 1 });
+    activate("chat");
+    register(chat);
+    assert.ok(ledger.exhaustionState().protectedNodes);
+    register(mail);
+    assert.equal(ui.mounts.length, 1);
+    assert.equal(shell("mail").firstChild?.tagName, "UNAVAILABLE");
+
+    if (via === "activation") activate("mail");
+    else assert.ok(await dock.focusOrCreateGlobal(mail));
+    assert.equal(state.active, "mail");
+    assert.equal(ui.mounts.length, 2);
+    assert.equal(shell("chat").firstChild, ui.mounts[0]!.input);
+    assert.equal(shell("mail").firstChild, ui.mounts[1]!.input);
+    assert.equal(ledger.snapshot().protectedResidency.nodes, 2);
+    assert.deepEqual(api.writes, []);
+  });
+}
 
 test("repeated session changes, Dock, Float and close keep DOM, listeners, producers and leases bounded", async t => {
   const { dock, register, ledger, activity, state, doc, ui, observer, observers, drained } = fixture(t);
