@@ -86,6 +86,12 @@ func releaseRunningFixture(t *testing.T, configure func(*Options)) (*harness, st
 	c.mu.Lock()
 	c.canonRoot, c.canonCwd = outside, outside
 	c.mu.Unlock()
+	// startMailWatch signals once at startup. Let the loop take that signal
+	// before blocking its checkpoint or staging mail without a wake.
+	worker := h.runner.conv(child)
+	wstestutil.Wait(t, "child startup mail signal consumed", func() (bool, string) {
+		return len(worker.mailC) == 0, "initial mailbox check pending"
+	})
 	return h, parent, child, ap, p
 }
 
@@ -191,8 +197,43 @@ func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
 	}
 }
 
+func queueReleaseMail(t *testing.T, h *harness, child string) {
+	t.Helper()
+	c := h.runner.conv(child)
+	rec := c.record()
+	// Return skips the resident watcher. Claim on the loop without starting a turn.
+	if err := h.config.Mail.Return(rec.Root, rec.WSKey, []string{"queued mail"}); err != nil {
+		t.Fatal(err)
+	}
+	if !c.do(c.claimMailNoKick) {
+		t.Fatal("child exited before claiming mail")
+	}
+	requireReleaseMailQueued(t, c)
+}
+
+func requireReleaseMailQueued(t *testing.T, c *conv) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.turn || c.settling != nil || c.sends != 1 || c.settled.mark != c.sends ||
+		c.mailWaitingLocked() || len(c.rec.Mail) != 1 || c.rec.Mail[0] != "queued mail" {
+		t.Fatalf("want only queued mail: closed=%v turn=%v settling=%p sends=%d settled=%d waiting=%v mail=%q",
+			c.closed, c.turn, c.settling, c.sends, c.settled.mark, c.mailWaitingLocked(), c.rec.Mail)
+	}
+}
+
+func TestWorktreeReleaseQueuedMail(t *testing.T) {
+	h, parent, child, p := releaseIdleFixture(t, nil)
+	queueReleaseMail(t, h, child)
+	err := h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, h.record(parent).WSKey)
+	if err == nil || !strings.Contains(err.Error(), "is active (record_mail=1)") || p.isClosed() {
+		t.Fatalf("expected active refusal for queued mail: %v", err)
+	}
+	requireReleaseMailQueued(t, h.runner.conv(child))
+}
+
 func TestWorktreeReleaseQuietCloseRaces(t *testing.T) {
-	for _, mode := range []string{"wake", "self_close"} {
+	for _, mode := range []string{"wake", "queued_mail", "self_close"} {
 		t.Run(mode, func(t *testing.T) {
 			entered, hold, resume := releaseBarrier(t)
 			defer resume()
@@ -211,14 +252,19 @@ func TestWorktreeReleaseQuietCloseRaces(t *testing.T) {
 					t.Fatal(err)
 				}
 				p.nextSent(t)
+			} else if mode == "queued_mail" {
+				queueReleaseMail(t, h, child)
 			} else if _, err := h.runner.CloseConversation(child); err != nil {
 				t.Fatal(err)
 			}
 			resume()
 			err := wait.result(t)
-			if mode == "wake" {
+			if mode != "self_close" {
 				if err == nil || !strings.Contains(err.Error(), "became active") || h.record(child).ClosedAt != "" || p.isClosed() {
-					t.Fatalf("active turn interrupted: %v", err)
+					t.Fatalf("expected active refusal at close: %v", err)
+				}
+				if mode == "queued_mail" {
+					requireReleaseMailQueued(t, h.runner.conv(child))
 				}
 			} else if err != nil || h.record(child).ClosedAt == "" {
 				t.Fatalf("self-close failed release: %v", err)

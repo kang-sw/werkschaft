@@ -55,8 +55,7 @@ func blockReleaseCheckpoint(t *testing.T, c *conv) (<-chan struct{}, func()) {
 	return entered, release
 }
 
-// Only the settlement select consults Done. Err checks before it still
-// delegate to the live request context.
+// Observe Done without changing the request's cancellation channel.
 type releaseContext struct {
 	context.Context
 	onWait func()
@@ -79,7 +78,7 @@ func (w *settlementWait) result(t *testing.T) error {
 	return w.err
 }
 
-func startSettlementWait(t *testing.T, run func(context.Context) error) *settlementWait {
+func startSettlementWait(t *testing.T, armed func() bool, run func(context.Context) error) *settlementWait {
 	t.Helper()
 	ctx, cancel := wstestutil.WaitContext(t)
 	waiting := make(chan struct{})
@@ -90,7 +89,12 @@ func startSettlementWait(t *testing.T, run func(context.Context) error) *settlem
 	})
 	go func() {
 		defer close(w.done)
-		w.err = run(releaseContext{ctx, sync.OnceFunc(func() { close(waiting) })})
+		signal := sync.OnceFunc(func() { close(waiting) })
+		w.err = run(releaseContext{ctx, func() {
+			if armed == nil || armed() {
+				signal()
+			}
+		}})
 	}()
 	select {
 	case <-waiting:
@@ -105,7 +109,7 @@ func startSettlementWait(t *testing.T, run func(context.Context) error) *settlem
 func startChildRelease(t *testing.T, h *harness, parent string) *settlementWait {
 	t.Helper()
 	key := h.record(parent).WSKey
-	return startSettlementWait(t, func(ctx context.Context) error {
+	return startSettlementWait(t, nil, func(ctx context.Context) error {
 		return h.runner.CloseIdleWorktreeChildren(ctx, h.root, key)
 	})
 }
@@ -140,6 +144,9 @@ func TestWorktreeReleaseSettlementPublication(t *testing.T) {
 		t.Fatalf("already persisted at mail delivery: open=%v stamp=%+v", rec.TurnOpen, rec.LastTurn)
 	}
 	attempt := releaseAttempt(t, c)
+	c.mu.Lock()
+	c.bgTasks = -1 // Unknown counts must still wait for settlement.
+	c.mu.Unlock()
 	wait := startChildRelease(t, h, parent)
 
 	// checkpointChildTurn already owns wmu. Let it persist the staged record
@@ -178,7 +185,15 @@ func TestWorktreeReleaseSettlementPublication(t *testing.T) {
 func TestWorktreeReleaseSettlementCancellation(t *testing.T) {
 	for _, mode := range []string{"direct", "token"} {
 		t.Run(mode, func(t *testing.T) {
-			h, parent, child, _, p := releaseRunningFixture(t, nil)
+			// serveToken checks Done while waiting for rejoin, before idle validation.
+			var quiet atomic.Bool
+			h, parent, child, _, p := releaseRunningFixture(t, func(o *Options) {
+				o.parkRace = func(point string, _ *conv) {
+					if point == "quiet" {
+						quiet.Store(true)
+					}
+				}
+			})
 			c := h.runner.conv(child)
 			writing, publish := blockReleaseCheckpoint(t, c)
 			defer publish()
@@ -189,7 +204,7 @@ func TestWorktreeReleaseSettlementCancellation(t *testing.T) {
 			response := httptest.NewRecorder()
 			if mode == "token" {
 				req := releaseIdleRequest(t, h, h.token(0))
-				wait = startSettlementWait(t, func(ctx context.Context) error {
+				wait = startSettlementWait(t, quiet.Load, func(ctx context.Context) error {
 					h.runner.Handler().ServeHTTP(response, req.WithContext(ctx))
 					return nil
 				})
@@ -220,7 +235,7 @@ func TestWorktreeReleaseSettlementCancellation(t *testing.T) {
 func TestWorktreeReleaseSettlementLoopExit(t *testing.T) {
 	c := &conv{done: make(chan struct{})}
 	attempt := &settlementAttempt{mark: 1, done: make(chan struct{})}
-	wait := startSettlementWait(t, func(ctx context.Context) error {
+	wait := startSettlementWait(t, nil, func(ctx context.Context) error {
 		return c.waitForSettlementAttempt(ctx, attempt)
 	})
 	close(c.done)
