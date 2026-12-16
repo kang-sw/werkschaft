@@ -30,7 +30,7 @@ type FlatEvent struct {
 // FlattenInput supplies the post-cut audit and ring sources for FlattenSpan.
 type FlattenInput struct {
 	PriorCut *wsaudit.Envelope   // leading KindCompaction envelope from CurrentWindow (nil = session start)
-	Audit    []wsaudit.Envelope  // post-cut audit events, any kinds (KindCompaction entries inside are kept as events)
+	Audit    []wsaudit.Envelope  // post-cut candidates, filtered for model visibility before rendering
 	AuditOK  bool                // false when audit is disabled/unavailable
 	Ring     []wslive.RingRecord // full ring records (flattener selects post-cut itself via the last RingCompact marker)
 	Secrets  []string            // session WSKey + other configured secrets; Scrub applied to every text
@@ -67,8 +67,10 @@ type OmittedRange struct {
 	Count       int       `json:"count,omitempty"`
 }
 
-// FlattenSpan merges post-cut audit events with post-cut ring-only kinds in chronological order
-// (stable: At, then source order). When AuditOK is false it falls back to ALL post-cut ring kinds
+// FlattenSpan merges model-visible post-cut audit events with ring-only kinds
+// in chronological order (stable by At, then source order). It keeps outer tool
+// calls and results whole and excludes inner ws/do previews and control traffic.
+// When AuditOK is false it falls back to ALL post-cut ring kinds
 // (user/reply/tools/turn/mail/wake/...) so the delta is never empty merely because audit is off.
 // Ring kinds that duplicate captured audit kinds (tools, turn, compact, permission_denied) are
 // dropped when AuditOK is true. Ring user/reply are dropped only if the audit capture policy
@@ -97,6 +99,9 @@ func FlattenSpan(in FlattenInput) *FlatSpan {
 
 	if in.AuditOK {
 		for _, ev := range in.Audit {
+			if !auditModelVisible(ev) {
+				continue
+			}
 			events = append(events, flattenAuditEnvelope(ev, in.Secrets))
 		}
 	}
@@ -399,6 +404,31 @@ type flatAuditJSON struct {
 	Truncated  bool           `json:"truncated,omitempty"`
 	Redacted   bool           `json:"redacted,omitempty"`
 	Meta       map[string]any `json:"meta,omitempty"`
+}
+
+// auditModelVisible selects evidence for pooled compaction. ModelSeen tracks
+// the compaction cut, so it cannot distinguish wire traffic from context.
+func auditModelVisible(ev wsaudit.Envelope) bool {
+	if parent, _ := ev.Meta["parent_tool"].(string); parent == "do" || strings.HasPrefix(ev.ID, "do/") {
+		return false
+	}
+	switch ev.Kind {
+	case wsaudit.KindUser, wsaudit.KindAssistantText, wsaudit.KindSystemReminder,
+		wsaudit.KindToolCall, wsaudit.KindToolResult, wsaudit.KindCompaction:
+		return true
+	case wsaudit.KindSystem:
+		switch ev.Subkind {
+		case "compact_summary", "synthetic_user", "local_command":
+			return true
+		}
+	}
+	return false
+}
+
+// RenderAuditText renders one whole, scrubbed transcript record regardless
+// of whether it contributes to pooled compaction.
+func RenderAuditText(ev wsaudit.Envelope, secrets []string) string {
+	return flattenAuditEnvelope(ev, secrets).event.Text
 }
 
 func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {

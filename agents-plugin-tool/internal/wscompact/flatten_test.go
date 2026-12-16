@@ -59,19 +59,15 @@ func TestFlattenSpanChronologicalMergeAndTieBreakStability(t *testing.T) {
 		// t0: audit before ring
 		{FlatSourceAudit, "a-user", string(wsaudit.KindUser)},
 		{FlatSourceRing, "r-mail.json", wslive.RingMail},
-		// t1: audit (a-think, a-call) then ring (r-wake, r-cmd)
-		{FlatSourceAudit, "a-think", string(wsaudit.KindThinking)},
+		// t1: audit (a-call) then ring (r-wake, r-cmd)
 		{FlatSourceAudit, "a-call", string(wsaudit.KindToolCall)},
 		{FlatSourceRing, "r-wake.json", wslive.RingWake},
 		{FlatSourceRing, "r-cmd.json", wslive.RingCommand},
-		// t2: audit (a-res, a-hook, a-rem, a-sys) then ring (r-card)
+		// t2: audit (a-res, a-rem) then ring (r-card)
 		{FlatSourceAudit, "a-res", string(wsaudit.KindToolResult)},
-		{FlatSourceAudit, "a-hook", string(wsaudit.KindHook)},
 		{FlatSourceAudit, "a-rem", string(wsaudit.KindSystemReminder)},
-		{FlatSourceAudit, "a-sys", string(wsaudit.KindSystem)},
 		{FlatSourceRing, "r-card.json", wslive.RingCard},
-		// t3: audit (a-sub, a-asst) then ring (r-ui, r-wb)
-		{FlatSourceAudit, "a-sub", string(wsaudit.KindSubagent)},
+		// t3: audit (a-asst) then ring (r-ui, r-wb)
 		{FlatSourceAudit, "a-asst", string(wsaudit.KindAssistantText)},
 		{FlatSourceRing, "r-ui.json", wslive.RingUI},
 		{FlatSourceRing, "r-wb.json", wslive.RingWhiteboardEffects},
@@ -108,6 +104,54 @@ func TestFlattenSpanChronologicalMergeAndTieBreakStability(t *testing.T) {
 	rows := transcriptRows(t, stream)
 	if len(rows) != len(wantOrder) {
 		t.Fatalf("parsed %d rows from stream, want %d\nstream:\n%s", len(rows), len(wantOrder), stream)
+	}
+}
+
+func TestFlattenSpanModelSeenAuditFilter(t *testing.T) {
+	large := strings.Repeat("r", 80<<10) + "outer result end"
+	inner := map[string]any{"parent_tool": "do"}
+	span := FlattenSpan(FlattenInput{
+		AuditOK: true,
+		Audit: []wsaudit.Envelope{
+			{ID: "user", Kind: wsaudit.KindUser, In: "user text"},
+			{ID: "assistant", Kind: wsaudit.KindAssistantText, Out: "assistant text"},
+			{ID: "reminder", Kind: wsaudit.KindSystemReminder, Out: "reminder text"},
+			{ID: "outer-call", Kind: wsaudit.KindToolCall, Subkind: "do", In: "outer script"},
+			{ID: "inner-call", Kind: wsaudit.KindToolCall, Meta: inner, In: "hidden args"},
+			{ID: "inner-result", Kind: wsaudit.KindToolResult, Meta: inner, Out: "hidden preview"},
+			{ID: "do/call", Kind: wsaudit.KindToolCall, In: "hidden args"},
+			{ID: "do/result", Kind: wsaudit.KindToolResult, Out: "hidden preview"},
+			{ID: "outer-result", Kind: wsaudit.KindToolResult, Subkind: "do", Out: large},
+			{ID: "native", Kind: wsaudit.KindToolResult, Meta: map[string]any{"parent_tool": "other"}, Out: "native result"},
+			{ID: "cut", Kind: wsaudit.KindCompaction, Out: "checkpoint"},
+			{ID: "summary", Kind: wsaudit.KindSystem, Subkind: "compact_summary", Out: "summary text"},
+			{ID: "synthetic", Kind: wsaudit.KindSystem, Subkind: "synthetic_user", Out: "synthetic text"},
+			{ID: "local", Kind: wsaudit.KindSystem, Subkind: "local_command", Out: "command text"},
+			{ID: "request", Kind: wsaudit.KindSystem, Subkind: "request:session/request"},
+			{ID: "update", Kind: wsaudit.KindSystem, Subkind: "available_commands_update"},
+			{ID: "loss", Kind: wsaudit.KindSystem, Subkind: "audit_loss"},
+			{ID: "status", Kind: wsaudit.KindSystem, Subkind: "status", ModelSeen: true},
+			{ID: "raw", Kind: wsaudit.KindSystem},
+			{ID: "hook", Kind: wsaudit.KindHook, ModelSeen: true},
+			{ID: "sub", Kind: wsaudit.KindSubagent},
+			{ID: "think", Kind: wsaudit.KindThinking},
+			{ID: "other", Kind: wsaudit.KindOther},
+			{ID: "unknown", Kind: "future"},
+		},
+	})
+	want := []string{"user", "assistant", "reminder", "outer-call", "outer-result", "native", "cut", "summary", "synthetic", "local"}
+	got := span.Events()
+	if len(got) != len(want) {
+		t.Fatalf("got %d events, want %d", len(got), len(want))
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Errorf("event %d = %q, want %q", i, got[i].ID, id)
+		}
+	}
+	stream, _ := span.Render(1)
+	if !strings.Contains(stream, large) || !strings.Contains(stream, "outer script") || strings.Contains(stream, "hidden") {
+		t.Fatal("expected whole outer ws/do call and result without inner previews")
 	}
 }
 
@@ -349,6 +393,10 @@ func TestFlattenSpanNoLegacyCapsOrPerRecordClipping(t *testing.T) {
 	audit = append(audit,
 		wsaudit.Envelope{ID: "ev-dialog", Seq: 601, At: fixedFlatTime(601), Kind: wsaudit.KindUser, Out: largeDialog},
 		wsaudit.Envelope{ID: "ev-result", Seq: 602, At: fixedFlatTime(602), Kind: wsaudit.KindToolResult, Subkind: "Bash", CallID: "c-602", Out: largeToolResult},
+		wsaudit.Envelope{ID: "hook", Kind: wsaudit.KindHook, Out: "hidden hook"},
+		wsaudit.Envelope{ID: "thinking", Kind: wsaudit.KindThinking, Out: "hidden thought"},
+		wsaudit.Envelope{ID: "do/call", Kind: wsaudit.KindToolCall, In: "hidden call"},
+		wsaudit.Envelope{ID: "do/result", Kind: wsaudit.KindToolResult, Out: "hidden result"},
 	)
 
 	span := FlattenSpan(FlattenInput{
@@ -358,7 +406,7 @@ func TestFlattenSpanNoLegacyCapsOrPerRecordClipping(t *testing.T) {
 	})
 
 	if len(span.Events()) != 602 {
-		t.Fatalf("expected all 602 events preserved without cap, got %d", len(span.Events()))
+		t.Fatalf("expected all 602 visible events preserved without cap, got %d", len(span.Events()))
 	}
 	if span.PriorOutput() != largePrior {
 		t.Fatalf("PriorOutput() len = %d, want %d", len(span.PriorOutput()), len(largePrior))
@@ -366,6 +414,9 @@ func TestFlattenSpanNoLegacyCapsOrPerRecordClipping(t *testing.T) {
 	stream, omitted := span.Render(1)
 	if omitted != nil {
 		t.Fatalf("Render(1) omitted = %+v, want nil", omitted)
+	}
+	if strings.Contains(stream, "hidden") {
+		t.Fatal("hidden events entered the uncapped stream")
 	}
 	if !strings.Contains(stream, largeDialog) {
 		t.Fatal("dialog >16 KiB was clipped")
@@ -391,7 +442,8 @@ func TestFlattenSpanScrubAndFramingEscape(t *testing.T) {
 			{ID: "u1", Seq: 1, At: fixedFlatTime(1), Kind: wsaudit.KindUser, Out: injection},
 			{ID: "tc1", Seq: 2, At: fixedFlatTime(2), Kind: wsaudit.KindToolCall, Subkind: "Bash", CallID: "c1", In: injection},
 			{ID: "tr1", Seq: 3, At: fixedFlatTime(3), Kind: wsaudit.KindToolResult, Subkind: "Bash", CallID: "c1", Out: injection, Meta: map[string]any{"stderr": secret}},
-			{ID: "hk1", Seq: 4, At: fixedFlatTime(4), Kind: wsaudit.KindHook, Subkind: "Stop", Out: injection, Meta: map[string]any{"detail": injection}},
+			{ID: "hk1", Seq: 4, At: fixedFlatTime(4), Kind: wsaudit.KindHook, Subkind: "Stop", Out: "hidden hook"},
+			{ID: "rem1", Seq: 5, At: fixedFlatTime(5), Kind: wsaudit.KindSystemReminder, Out: injection, Meta: map[string]any{"detail": injection}},
 		},
 		Ring: []wslive.RingRecord{
 			{Name: "m1.json", At: fixedFlatTime(5), RingEntry: wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: "peer-" + secret, Title: "title-" + secret, Text: injection}},
@@ -408,6 +460,9 @@ func TestFlattenSpanScrubAndFramingEscape(t *testing.T) {
 		t.Fatalf("secret leaked in PriorOutput: %q", span.PriorOutput())
 	}
 	stream, _ := span.Render(1)
+	if strings.Contains(stream, "hidden hook") || !strings.Contains(stream, `"detail":"payload`) {
+		t.Fatalf("expected reminder metadata without the hook:\n%s", stream)
+	}
 	if strings.Contains(stream, secret) {
 		t.Fatalf("secret leaked in rendered stream:\n%s", stream)
 	}
