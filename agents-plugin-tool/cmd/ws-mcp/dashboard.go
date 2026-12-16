@@ -282,7 +282,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			}
 		}
 	}
-	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
+	piRuntime := wspiruntime.NewManager(wspiruntime.SystemOptions())
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
