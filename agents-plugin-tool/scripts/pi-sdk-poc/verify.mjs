@@ -557,9 +557,121 @@ async function verify(binary, electron) {
     console.log("PASS dedicated lead isolation, choices, thinking updates, ephemeral reset and one-shot");
   }
 
+  async function proxies() {
+    // Pi tunnels HTTP over CONNECT. Terminate the tunnel here and serve
+    // synthetic destinations in process, without DNS or upstream sockets.
+    const device = randomUUID(), access = randomUUID(), refresh = randomUUID();
+    secrets.push(device, access, refresh);
+    async function proxy(slot) {
+      const requests = [];
+      const origin = createServer(async (req, res) => {
+        try {
+          let body = "";
+          for await (const chunk of req) body += chunk;
+          const raw = JSON.stringify(req.headers) + body;
+          assert.ok(slots.every(s => !raw.includes(s.mcp.token) && !raw.includes(s.mcp.url)));
+          requests.push(req.url);
+          if (req.url === "/api/oauth/device_authorization") {
+            return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+              device_code: device, user_code: "TEST-CODE", interval: 1, expires_in: 900,
+              verification_uri: "https://fixture.invalid/device",
+              verification_uri_complete: "https://fixture.invalid/device/TEST-CODE",
+            }));
+          }
+          if (req.url === "/api/oauth/token") {
+            assert.ok(new URLSearchParams(body).get("device_code") === device);
+            return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+              access_token: access, refresh_token: refresh, expires_in: 3600,
+            }));
+          }
+          assert.equal(req.url, "/" + slot.id + "/messages");
+          assert.equal(req.headers.authorization, "Bearer " + slot.key);
+          const last = JSON.parse(body).context.messages.at(-1);
+          if (last.role === "toolResult") {
+            assert.ok(last.content[0].text.includes("mcp-" + slot.tag));
+            answer(res, "proxied-" + slot.tag);
+          } else answer(res, [["mcp__ws__echo", { tag: slot.tag }]]);
+        } catch (error) {
+          res.writeHead(500).end();
+          fail(error);
+        }
+      });
+      const server = createServer((_req, res) => {
+        res.writeHead(400).end();
+        fail(Error("Unexpected untunnelled request"));
+      });
+      server.on("connect", (req, socket, head) => {
+        if (req.url !== "fixture.invalid:80" || req.headers.authorization) {
+          socket.destroy();
+          return fail(Error("Unexpected proxy destination or authorization"));
+        }
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length) socket.unshift(head);
+        origin.emit("connection", socket);
+      });
+      servers.push(server, origin);
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      return { url: "http://127.0.0.1:" + server.address().port, requests };
+    }
+
+    const routes = await Promise.all(slots.map(proxy));
+    async function check(slot, mode, route, override) {
+      const agentDir = join(dir, "proxy-" + slot.id + (override ? "-override" : ""));
+      fs.mkdirSync(agentDir);
+      fs.writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
+        httpProxy: (override ?? route).url, httpIdleTimeoutMs: 120000, cacheWarming: "off",
+        retry: { enabled: false, provider: { maxRetries: 0 } },
+      }));
+      const models = JSON.parse(fs.readFileSync(join(slot.agentDir, "models.json")));
+      models.providers[slot.provider].baseUrl = "http://fixture.invalid/" + slot.id;
+      fs.writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+      fs.copyFileSync(join(slot.agentDir, "auth.json"), join(agentDir, "auth.json"));
+      fs.copyFileSync(join(slot.agentDir, "mcp.json"), join(agentDir, "mcp.json"));
+      const started = route.requests.length, calls = slot.calls;
+      const host = start(mode, [], {
+        PI_CODING_AGENT_DIR: agentDir, ...(override ? { HTTP_PROXY: route.url, NO_PROXY: "example.invalid" } : {}),
+      });
+      await host.open({ ...slot, agentDir });
+      assert.ok(JSON.stringify(await host.turn(slot, "proxy")).includes("proxied-" + slot.tag));
+      assert.equal(slot.calls, calls + 1);
+      // A normal provider on loopback must bypass the proxy too.
+      await host.rpc(slot, "set_model", { provider: "limitopenai", modelId: "test" });
+      warning(await host.turn(slot, "limit"), 429, "7", "limitopenai");
+      assert.deepEqual(route.requests.slice(started), Array(2).fill("/" + slot.id + "/messages"));
+      if (mode === "--mux") await host.close(slot);
+      await host.stop();
+    }
+    await Promise.all([check(a, "--mux", routes[0]), check(b, "--stdio", routes[1])]);
+    await check(a, "--stdio", routes[0], routes[1]);
+
+    // Complete a synthetic device flow. The bridge exposes only the user code.
+    const agentDir = join(dir, "proxy-login");
+    fs.mkdirSync(agentDir);
+    fs.writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ httpProxy: routes[1].url }));
+    const login = start("--login", [], {
+      PI_CODING_AGENT_DIR: agentDir, WS_PI_LOGIN_ACTION: "login", WS_PI_LOGIN_METHOD: "oauth",
+      WS_PI_LOGIN_PROVIDER: "kimi-coding", KIMI_CODE_OAUTH_HOST: "http://fixture.invalid",
+    });
+    for (const type of ["hello", "event", "done"]) {
+      const { message } = await login.next(a);
+      assert.ok(message.startsWith("WSLOGIN "));
+      const event = JSON.parse(message.slice("WSLOGIN ".length));
+      assert.equal(event.type, type);
+      if (type === "event") assert.deepEqual(event.event, {
+        type: "device_code", userCode: "TEST-CODE", verificationUri: "https://fixture.invalid/device/TEST-CODE",
+        intervalSeconds: 1, expiresInSeconds: 900,
+      });
+      if (type === "done") assert.deepEqual(event.providers, [{ providerId: "kimi-coding", type: "oauth" }]);
+    }
+    await login.stop();
+    assert.deepEqual(routes[1].requests.slice(-2), ["/api/oauth/device_authorization", "/api/oauth/token"]);
+    console.log("PASS isolated slot proxies, environment precedence, direct private MCP and native OAuth device login");
+  }
+
   async function subprocesses() {
-    // Configure only local executables. Pi probes npm root synchronously
-    // before installing a missing package. Both must use the session cwd.
+    // Configure only local executables. The legacy root lookup and the
+    // subsequent install both need the session cwd.
     fs.writeFileSync(join(a.agentDir, "settings.json"), JSON.stringify({
       npmCommand: [binary, "./fixture.cjs"], packages: ["npm:fixture"],
     }));
@@ -585,8 +697,14 @@ async function verify(binary, electron) {
           const input = fs.fstatSync(0);
           if (input.isSocket() || input.isFIFO()) process.exit(1);
           fs.writeFileSync(mode, process.cwd());
-          if (mode === "root") console.log(process.cwd());
-          else {
+          if (mode === "root") {
+            console.error("${noise}");
+            if (fs.existsSync("gate")) {
+              const watcher = fs.watch("gate", () => watcher.close());
+              fs.writeFileSync("probe.pid", String(process.pid));
+              if (fs.readFileSync("gate", "utf8") === "overflow") process.stdout.write("x".repeat(1024 * 1024 + 1));
+            } else console.log(process.cwd());
+          } else {
             console.log("${noise}");
             console.error("${noise}");
           }
@@ -611,6 +729,40 @@ async function verify(binary, electron) {
       await host.stop();
     }
     console.log("PASS package probe, install and stdio MCP cwd, environment and RPC descriptors");
+
+    // A valid legacy package must still avoid a managed install.
+    fs.mkdirSync(join(a.cwd, "fixture"));
+    fs.writeFileSync(join(a.cwd, "fixture/package.json"), JSON.stringify({ name: "fixture", version: "1.0.0" }));
+    const host = start("--mux");
+    await host.open(a);
+    assert.ok(fs.existsSync(join(a.cwd, "root")) && !fs.existsSync(join(a.cwd, "install")));
+    const gate = join(b.cwd, "gate"), pidFile = join(b.cwd, "probe.pid");
+    for (const kind of ["hold", "overflow"]) {
+      fs.writeFileSync(gate, kind);
+      try {
+        host.send(b, "open", openLine(b));
+        host.command(b, "get_state");
+        await waitUntil("package probe entered", () => fs.existsSync(pidFile) && fs.statSync(pidFile).size > 0);
+        const pid = Number(fs.readFileSync(pidFile, "utf8"));
+        assert.ok(Number.isSafeInteger(pid) && pid > 0);
+        if (kind === "hold") {
+          assert.equal((await host.rpc(a, "get_state")).model.provider, a.provider);
+          await host.close(a);
+          process.kill(pid, 0); // B is still blocked when A finishes closing.
+          await host.close(b);
+        } else {
+          assert.equal((await host.next(b, "stderr")).line, "Pi RPC session failed");
+          assert.equal((await host.next(b, "exit")).code, 1);
+        }
+        assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+        assert.ok(!fs.existsSync(join(b.cwd, "install")));
+        fs.unlinkSync(pidFile);
+      } finally {
+        fs.writeFileSync(gate, "release");
+      }
+    }
+    await host.stop();
+    console.log("PASS legacy global discovery, sibling RPC and close during gated lookup, cancellation and output cap reaping");
   }
 
   async function login(action, cancel = false) {
@@ -664,6 +816,7 @@ async function verify(binary, electron) {
     console.log("PASS WASM loading, opening UI response, malformed provider headers");
     await shared();
     await dedicated();
+    await proxies();
     await subprocesses();
     const pty = start("--pty", ["--version"]);
     assert.equal(await pty.next(a), "1.5.2");

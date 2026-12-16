@@ -1,10 +1,14 @@
 // Built into the host. Credentials live only in the per-open transport closure.
+import { Agent } from "undici";
 import { StreamableHttpTransport } from "@earendil-works/pi-mcp";
 import { createMcpExtension } from "@earendil-works/pi-coding-agent";
 import { loadMcpConfig } from "./node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/config.js";
 import { createDefaultTransport } from "./node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/runtime.js";
 
 const clientName = "ws-pi-rpc-bridge";
+// Always use a direct connection for the private endpoint, independent of
+// proxy settings and hostname. Share only the pool, never the auth headers.
+const direct = new Agent({ allowH2: false, connections: 8, maxOrigins: 64 });
 
 // Pi 1.5.2 hardcodes "pi" in McpServerConnection.connectOnce. Limit the
 // initialize correction to this connection, including on reconnect.
@@ -55,7 +59,7 @@ export function createBridge(agentDir, { url, token }) {
         // The private route is fixed. Never forward credentials on a redirect
         // or include an HTTP error body in a Pi diagnostic.
         async fetch(input, init) {
-          const response = await fetch(input, { ...init, redirect: "error" });
+          const response = await fetch(input, { ...init, dispatcher: direct, redirect: "error" });
           if (response.ok) return response;
           await response.body?.cancel();
           return new Response(null, { status: response.status });

@@ -42,13 +42,54 @@ function adaptModule(file, replacements) {
   fs.writeFileSync(path, code);
 }
 
-// The resolver and cwd polyfill require block replacements. Check the exact
-// upstream inputs before editing either dependency in the temporary install.
+// Check the exact upstream inputs before replacing whole blocks in the temporary install.
 function patchPinned(file, expected, patch) {
   const path = join(modules, file);
   const code = fs.readFileSync(path, "utf8");
   assert.equal(sha256(code), expected, file + " needs re-audit");
   fs.writeFileSync(path, patch(code));
+}
+
+// Follow all callers through the CLI list command. The global lookup must
+// stay lazy (only a missing user package), including pnpm list and Bun bin.
+function adaptPackageProbes() {
+  patchPinned(join(sdk, "dist/core/package-manager.js"),
+    "4f80709eed43d5b0eaaa99ff690d3695445e506d76247444e61569fe7eb3cd4a",
+    code => {
+      // The digest pins every caller, including both sides of installMissing.
+      for (const name of ["getPnpmGlobalPackagePath", "getGlobalNpmRoot", "getLegacyGlobalNpmInstallPath",
+        "getNpmInstallPath", "getInstalledPath", "listConfiguredPackages"]) {
+        code = code.replace("    " + name + "(", "    async " + name + "(")
+          .replaceAll("this." + name + "(", "await this." + name + "(");
+      }
+      return code.replace(/    runCommandSync\(command, args\) \{[^]*?\n    \}/, "");
+    });
+  adapt("core/package-manager.js", [
+    ['import { spawnProcess, spawnProcessSync } from "../utils/child-process.js";',
+      `import { spawnProcess } from "../utils/child-process.js";
+import { probePackageCommand, ProbeLimit } from "../../../../../package-probe.mjs";`],
+    ["this.settingsManager = options.settingsManager;",
+      "this.settingsManager = options.settingsManager; this.probeSignal = options.probeSignal;"],
+    ["runNpmCommandSync(args) {", "probeNpmCommand(args) {"],
+    ["return this.runCommandSync(npmCommand.command, [...npmCommand.args, ...args]);",
+      "return probePackageCommand(npmCommand.command, [...npmCommand.args, ...args], this.cwd, getEnv(), this.probeSignal, NETWORK_TIMEOUT_MS);"],
+    ...['["pm", "bin", "-g"]', '["root", "-g"]', '["list", "-g", "--depth", "0", "--json"]']
+      .map(args => [`this.runNpmCommandSync(${args})`, `(await this.probeNpmCommand(${args}))`]),
+    [`join(await this.getGlobalNpmRoot(), source.name);
+        }
+        catch {`,
+      `join(await this.getGlobalNpmRoot(), source.name);
+        }
+        catch (error) {
+            this.probeSignal?.throwIfAborted();
+            if (error instanceof ProbeLimit) throw error;`],
+  ]);
+  adapt("package-manager-cli.js", [
+    ["packageManager.listConfiguredPackages()", "await packageManager.listConfiguredPackages()"],
+  ]);
+  adapt("core/resource-loader.js", [
+    ["new DefaultPackageManager({", "new DefaultPackageManager({ probeSignal: options.probeSignal,"],
+  ]);
 }
 
 function adaptSubprocesses() {
@@ -74,9 +115,9 @@ function adaptSubprocesses() {
   adaptModule("@earendil-works/pi-mcp/dist/transports/stdio.js", [
     ["const child = crossSpawn(", scrub + "\n        const child = crossSpawn("],
   ]);
-  // Git uses explicit checkout directories. Other operations, including the
-  // synchronous npm root probe, default to the session. File descriptors
-  // bypass our JS output guard, so only the interactive CLI can inherit them.
+  adaptPackageProbes();
+  // Git uses explicit checkout directories. Other operations default to the
+  // session. Only the interactive CLI can inherit our file descriptors.
   adapt("core/package-manager.js", [
     ["function getEnv() {", `function getEnv() {
     const env = { ...packageEnv() };
@@ -88,13 +129,23 @@ function packageEnv() {`],
       'cwd: options?.cwd ?? this.cwd,\n            stdio: process.argv[2] === "--pty" && !isStdoutTakenOver() ? "inherit" : "ignore",'],
     ['cwd: options?.cwd,\n            stdio: ["ignore", "pipe", "pipe"],',
       'cwd: options?.cwd ?? this.cwd,\n            stdio: ["ignore", "pipe", "pipe"],'],
-    ["const result = spawnProcessSync(command, args, {",
-      "const result = spawnProcessSync(command, args, {\n            cwd: this.cwd,"],
   ]);
 }
 
 function adaptSdk() {
   adaptSubprocesses();
+  // Both lookups receive canonical URL hosts. NO_PROXY has no portable
+  // notation for 127/8, and appending entries can invalidate a bare "*".
+  // Keep the caller's exclusions intact, including for WebSocket providers.
+  const loopback = /^(?:localhost\.?|127(?:\.\d+){3}|::1|::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4})$/i;
+  adaptModule("undici/lib/dispatcher/env-http-proxy-agent.js", [
+    ["#shouldProxy (hostname, port) {", `#shouldProxy (hostname, port) {
+    if (${loopback}.test(hostname)) return false`],
+  ]);
+  adaptModule("@earendil-works/pi-ai/dist/utils/node-http-proxy.js", [
+    ["function shouldProxyHostname(hostname, port, env) {", `function shouldProxyHostname(hostname, port, env) {
+    if (${loopback}.test(stripBrackets(hostname))) return false;`],
+  ]);
   adapt("main.js", [["function buildSessionOptions(", "export function buildSessionOptions("]]);
   adapt("modes/rpc/rpc-mode.js", [
     ["runRpcMode(runtimeHost)", "runRpcMode(runtimeHost, channel)"],
@@ -149,7 +200,7 @@ try {
   assert.equal(pkg.version, dependencies[sdk]);
   const esbuild = createRequire(join(root, "package.json"))("esbuild");
   adaptSdk();
-  for (const file of [entry, "rpc-session.mjs"]) fs.copyFileSync(join(source, file), join(root, file));
+  for (const file of [entry, "rpc-session.mjs", "package-probe.mjs"]) fs.copyFileSync(join(source, file), join(root, file));
   for (const file of ["pirpc_bridge.mjs", "pi_login_bridge.mjs"]) fs.copyFileSync(join(runtime, file), join(root, file));
   const result = await esbuild.build({
     absWorkingDir: root, entryPoints: [entry], outfile: "bundle.mjs",

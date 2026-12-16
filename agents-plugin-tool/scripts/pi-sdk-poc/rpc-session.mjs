@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { parseArgs } from "./node_modules/@earendil-works/pi-coding-agent/dist/cli/args.js";
 import { buildSessionOptions } from "./node_modules/@earendil-works/pi-coding-agent/dist/main.js";
+import { applyHttpProxySettings, configureHttpDispatcher } from "./node_modules/@earendil-works/pi-coding-agent/dist/core/http-dispatcher.js";
 import { resolveModelScope } from "./node_modules/@earendil-works/pi-coding-agent/dist/core/model-resolver.js";
 import { runRpcMode } from "./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js";
 import { createBridge, observeProviderErrors } from "./pirpc_bridge.mjs";
@@ -49,9 +50,20 @@ function validate({ type, cwd, agentDir, args, mcp }, shared) {
   return parsed;
 }
 
-async function createRuntime(cwd, agentDir, parsed, extensions) {
+// A host has exactly one validated agentDir. Establish Pi's process-wide
+// defaults once, before model discovery or login can start any requests.
+let httpReady = false;
+function configureSlotHttp(settings) {
+  if (httpReady) return;
+  applyHttpProxySettings(settings.getGlobalSettings().httpProxy);
+  configureHttpDispatcher(settings.getHttpIdleTimeoutMs());
+  httpReady = true;
+}
+
+async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal) {
   const settings = () => SettingsManager.create(cwd, agentDir, { projectTrusted: parsed.projectTrustOverride });
   const initialSettings = settings();
+  configureSlotHttp(initialSettings);
   const dir = parsed.sessionDir ?? initialSettings.getSessionDir();
   const sessionManager = await history(parsed, cwd, dir ? resolve(cwd, dir) : undefined);
   async function create(target) {
@@ -59,6 +71,7 @@ async function createRuntime(cwd, agentDir, parsed, extensions) {
     const services = await createAgentSessionServices({
       cwd, agentDir, settingsManager,
       resourceLoaderOptions: {
+        probeSignal,
         noExtensions: parsed.noExtensions, noSkills: parsed.noSkills,
         noPromptTemplates: parsed.noPromptTemplates, noThemes: parsed.noThemes,
         noContextFiles: parsed.noContextFiles, appendSystemPrompt: parsed.appendSystemPrompt,
@@ -95,7 +108,7 @@ const commands = new Set([
 export async function openSession(frame, channel, shared) {
   const parsed = validate(frame, shared);
   const { cwd, agentDir, mcp } = frame;
-  const runtime = await createRuntime(cwd, agentDir, parsed, mcp ? createBridge(agentDir, mcp) : []);
+  const runtime = await createRuntime(cwd, agentDir, parsed, mcp ? createBridge(agentDir, mcp) : [], channel.probes.signal);
   try {
     const handle = await runRpcMode(runtime, channel);
     return {

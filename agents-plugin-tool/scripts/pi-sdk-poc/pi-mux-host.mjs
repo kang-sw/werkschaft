@@ -20,6 +20,10 @@ Object.assign(process.env, { PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0" });
 const hostCwd = process.cwd();
 const { getQuickJSWasmPath, setEmbeddedQuickJSWasmPath } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/config.js");
 setEmbeddedQuickJSWasmPath(join(import.meta.dirname, "quickjs.wasm"));
+// The default OAuth loader imports sibling source files by variable name.
+// Register Pi's literal imports so login and refresh work from the bundle.
+const { registerLazyOAuthFlows } = await import("@earendil-works/pi-ai/lazy-oauth");
+registerLazyOAuthFlows();
 const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
 const { nativeLogin, openSession, SessionNotFound } = await import("./rpc-session.mjs");
 
@@ -44,6 +48,7 @@ class Child {
   buffered = 0;
   queue = Promise.resolve();
   dialogs = new Map();
+  probes = new AbortController();
 
   constructor(id) {
     this.id = id;
@@ -127,6 +132,7 @@ class Child {
     this.closing = Promise.resolve().then(async () => {
       if (message) output(this.id, "stderr", { line: message });
       try {
+        this.probes.abort();
         this.cancelDialogs();
         await this.session?.abort();
         await this.queue;
