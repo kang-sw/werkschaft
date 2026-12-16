@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a1370c5deb20a993
 sage-review-completeness-reviewed: a1370c5deb20a993
+completed: 2026-12-16
 ---
 
 # CI Soak Run 2: Split `stream.js`, Retire Obsolete `switch-hotfix` Check, and Close Node-Suite Verify Gate
@@ -103,3 +104,35 @@ The lead reported that CI Soak Run 2 (`https://github.com/kang-sw/werkschaft/act
   - `go test -tags browser -run 'TestFrontendLoafPhase4Contracts|TestSwitchHotfixClient|TestTicketMapModel|TestSessionSwapCancelFallback|TestBoardScrollUpdateBoundaryContracts' ./internal/wsdashboard` passes.
   - Untagged `go test ./internal/wswhiteboard ./internal/wsdashboard ./internal/frontendcontract ./internal/wstestutil` passes, including `TestPageSource*`, `TestHistoryReadyHeightAcceptsZeroHeightRows`, `wsdashboard/jank_sourcemap_test.go`, `TestTestwaitRatchet` (`agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98`), and `TestBrowserTagGuard`.
   - Record pre-split and post-split SHA-256 values for the assembled stream and the actual frame executable body (`a.files[a.data.FrameScriptFile].body`, `jank_sourcemap_test.go:155`) in `### Result`. Verify equality for each pair separately and confirm the new map range. At `13c1990b7e`, `readAssetSource('wswhiteboard', 'stream.js')` returns 233,354 UTF-8 bytes with SHA-256 `217e4befbc3ba6176a6a9374731a3181cd3ff72dcea427c192d70582e6fe22e9`. Compare against the implementation base if it has advanced.
+
+### Result (2184553feb) - 2026-12-16
+
+- Split the shared stream at line 742 into 40,380 B and 19,518 B LF fragments. The original cap stays at 59,392 B and the new file uses the default 40,960 B cap. The raw `payload`, `refresh` and `shell` slices still match the base. `stream-navigation.js` is unchanged.
+- Retired the obsolete buffered ticket-map test and both stale orphans, including the single frozen wait entry. The existing mounted ticket-map tests cover cancellation and reactivation. The three migrated slices use `between` with four isolated boundary and diagnostic checks.
+- `npm run verify` now includes an explicit manifest in `frontend/test-node-suites.mjs`. An independent comparison of executable Go references, cross-package calls and the ticket-map glob against `npm run test:node -- --list` matched all 177 paths (171 dashboard and six whiteboard). The manifest records the complete selection. Keep it aligned with wrapper changes as documented in `frontend-authoring.md`. The runner preserves the topic status filter, removes the Playwright module variable from children and excludes the two browser-only suites and picker fixture.
+
+#### Executable and map parity
+
+A temporary package-local Go test overlay read the actual `a.files[a.data.FrameScriptFile].body`. Node read `readAssetSource('wswhiteboard', 'stream.js')`. The two raw fragments also concatenate byte for byte to the file at `c849aa92d7`.
+
+| Executable | Bytes | SHA-256 before | SHA-256 after |
+| --- | ---: | --- | --- |
+| Assembled stream | 233354 | `217e4befbc3ba6176a6a9374731a3181cd3ff72dcea427c192d70582e6fe22e9` | `217e4befbc3ba6176a6a9374731a3181cd3ff72dcea427c192d70582e6fe22e9` |
+| Served frame | 3284422 | `bb8b46e92b52c59b4c3b99760e7b7437fb73b2d88e52af6f00fbebbd06b5db05` | `bb8b46e92b52c59b4c3b99760e7b7437fb73b2d88e52af6f00fbebbd06b5db05` |
+
+Frame ranges 12 and 13 cover UTF-16 offsets [303901, 344281) and [344281, 363799), lines 7667–8407 and 8408–8748. Both slices matched their sources. MapID changed from `e651da52c0d3e4263ed0cf53` to `5862348c2927e4ca6281fe96` and the map resource from `dashboard-b94f031f2b7c40f099af69b2.js` to `dashboard-e54797b655564eee82b2ba62.js`. Rejoining the adjacent ranges and their line deltas and omitting MapID yielded the same SHA-256 on both sides, `e651da52c0d3e4263ed0cf530328026419c59db190c2bc4f946408199513796d`. T0 holds because the ordered fragments reassemble without separators and the dashboard derives its own map for each build (`wswhiteboard/render_assets.go:45–54,276–286`, `wsdashboard/frame_assets.go:133–171`). No shared store or protocol changed.
+
+#### Verification
+
+- Node v25.9.0 reproduced the two original failures (16 passed, two failed). `node frontend/build.mjs --install` built 82 bundles with one pre-existing size warning per build for `remote-chat.mjs`. `python3 scripts/generate-package-assets.py` passed without a tracked delta.
+- `npm run --prefix frontend verify` passed typechecking, 4,270 existing tests, 2,211 Node checks and the Go contracts with Playwright configured. With the module and NODE_PATH unset, `npm run --prefix frontend test:node` produced the same Node result. Only the three optional Chromium cases skipped in each run. A temporary missing `SH_SWAP_MS_ABSENT` marker made verify exit 1 with the expected diagnostic. The original file was restored byte for byte.
+- The exact five browser-tagged Go checks in the plan passed with zero skips after restoration. `go test -count=1 -timeout 20m -v ./internal/wswhiteboard ./internal/wsdashboard ./internal/frontendcontract ./internal/wstestutil` passed (4,737 top-level passes, 31 unrelated skips), including page assembly, zero-height history rows, frame ranges and line starts, wait ratchets and browser-tag guards. No test warnings.
+- Additional Playwright coverage used the local Playwright 1.65.2 and Chromium 1255 installation. Panel navigation, the mixed composer suite and standalone latest-log checks passed. The additional tagged run passed 12 of 15 wrappers and skipped none.
+
+#### Unresolved
+
+The lead accepted three extra Chromium fixture failures as outside this ticket. Base stream and assembly inputs from `c849aa92d7` reproduced them in this worktree. `TestBoardScrollUpdateBoundaryBrowser` lacks `trackRolling` at bootstrap (28 failures, plus 22 in the separately run bounce script). `TestBoardSnapDeck0512Browser` had the same eight failures including detached search and navigation expectations. `TestHistoryRangeStickyFocusBrowser` lacks `window.wsReadPhase`. No runtime workaround was added.
+
+#### Review
+
+Full review of `c849aa92d7..2184553feb` covered all 15 implementation, test and manual files. Correctness, fit, test and performance reviewers reported no Critical or Important findings. One minor test observation remains. The static manifest requires manual updates for newly wrapped suites and ticket-map glob additions. The independent audit verified the current selection, and the manual documents future maintenance.

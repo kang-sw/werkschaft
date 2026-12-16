@@ -1013,7 +1013,6 @@ internal/wsdashboard/testdata/file-card-scroll.browser.cjs	(top)	set-default-tim
 internal/wsdashboard/testdata/file-card-scroll.browser.cjs	bounded	set-timeout	setTimeout(20000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/file-card-state.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(1100)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/file-card-state.browser.cjs	capture	wait-for-timeout	page.waitForTimeout(100)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/files-explorer.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/files-sort-group.browser.cjs	expectRows	playwright-timeout	page.waitForFunction({timeout:10000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/folder-sheet-dock.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/frontend-dump.browser.cjs	(top)	playwright-timeout	bpage.waitForEvent({timeout:20000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
