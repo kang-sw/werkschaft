@@ -260,6 +260,14 @@ func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
+	var preReview string
+	if raw, present := args["pre_review"]; present {
+		var ok bool
+		preReview, ok = raw.(string)
+		if !ok || (preReview != "full" && preReview != "lite" && preReview != "skip") {
+			return toolTextResponse(id, "", fmt.Errorf("git.merge: pre_review must be full, lite, or skip"))
+		}
+	}
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -314,6 +322,9 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		if trailer := p.Trailer(); trailer != "" {
 			trailers = []string{trailer}
 		}
+	}
+	if preReview != "" {
+		trailers = append(trailers, "Pre-Review: "+preReview)
 	}
 	result, err := mergeImplBranch(ctx, root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),

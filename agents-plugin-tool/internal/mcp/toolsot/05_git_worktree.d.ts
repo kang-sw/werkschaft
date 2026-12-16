@@ -270,14 +270,16 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Clean index. Conflicts retain target; deletes impl/*, goal/* sources. Review debt: stamp or watermark_override.
+     * Clean index; conflicts keep target; deletes impl/*, goal/*. Debt: stamp or watermark_override.
      * @returnsGo mcp.implMergeResult
      * @tier 1
      * @brief Land reviewed branches (lead).
      */
     function merge(args: {
-      /** --no-ff (default) or non-release linear docs. Discover support. */
+      /** --no-ff default; non-release linear docs; discover. */
       strategy?: "merge" | "linear_docs";
+      /** Pre-Review. */
+      pre_review?: "full" | "lite" | "skip";
       /**
        * Title.
        */
@@ -287,7 +289,7 @@ declare namespace ws {
        */
       ai_context: Array<string>;
       /**
-       * Your ws session key.
+       * Session key.
        */
       session_key: string;
       /**
@@ -307,20 +309,20 @@ declare namespace ws {
        */
       expected_target_oid?: string;
       /**
-       * "json" for structured output.
+       * "json".
        */
       format?: string;
       /**
-       * Nonempty user-approved reason.
+       * User-approved, nonempty.
        */
       reason?: string;
       /**
-       * main/master approval + both OIDs; separate watermark gate.
+       * main/master: approval + both OIDs; separate debt gate.
        * @default false
        */
       release_target_override?: boolean;
       /**
-       * Target; default impl root.
+       * Target (impl root default).
        */
       target?: string;
       /**
@@ -328,7 +330,7 @@ declare namespace ws {
        */
       updated_tickets?: Array<string>;
       /**
-       * User approval for one merge; reason + both OIDs.
+       * One merge: user approval + reason + both OIDs.
        * @default false
        */
       watermark_override?: boolean;
