@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -199,9 +200,12 @@ type holderChild struct {
 	// daemon replaced during that window finds the process in the record
 	// instead of sweeping it as an orphan (LeadSpec.Spawned for workers).
 	spawned func(id string, pid int)
-	// shardEnabled records whether the opt-in ACP multiplexer setting is
+	// shardEnabled records whether the opt-in multiplexer setting is
 	// enabled for this launch.
-	shardEnabled bool
+	shardEnabled  bool
+	shardVersions *shardVersionCache
+	shardLog      io.Writer
+	shardProfiles *shardProfiles
 	// credGen starts at the runner's sample. A backend that queues shard
 	// admission can resample after waiting, leaving the original sample
 	// on the conversation for conservative auth refresh detection.
