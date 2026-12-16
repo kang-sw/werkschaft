@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Selective Go retries. Logs are blobs retained with the shard artifacts."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+
+class Runner:
+    def __init__(self, deadline):
+        self.deadline = deadline
+        self.child = None
+        signal.signal(signal.SIGTERM, self.interrupt)
+        signal.signal(signal.SIGINT, self.interrupt)
+
+    def stop(self):
+        if self.child is not None:
+            if os.name == 'posix':
+                try:
+                    os.killpg(self.child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            elif self.child.poll() is None:
+                subprocess.run(['taskkill', '/F', '/T', '/PID', str(self.child.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.child.wait()
+            self.child = None
+
+    def interrupt(self, signum, _frame):
+        self.stop()
+        raise SystemExit(128 + signum)
+
+    def run(self, command, log, cwd=None, stdin=None):
+        remaining = self.deadline - time.time()
+        if remaining <= 0:
+            log.write_text('RETRY DEADLINE EXCEEDED\n', encoding='utf-8')
+            return 124
+        env = dict(os.environ, WS_TEST_RETRY_ACTIVE='1')
+        with log.open('w', encoding='utf-8') as output:
+            self.child = subprocess.Popen(command, cwd=cwd, env=env, stdout=output,
+                                          stderr=subprocess.STDOUT, stdin=stdin,
+                                          start_new_session=(os.name == 'posix'))
+            try:
+                rc = self.child.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                self.stop()
+                output.write('RETRY DEADLINE EXCEEDED\n')
+                return 124
+            finally:
+                # Reap descendants retaining handles even after the command exits.
+                self.stop()
+        return rc
+
+
+def events(raw, decoded):
+    packages = {}
+    with raw.open(encoding='utf-8', errors='replace') as source, decoded.open('w', encoding='utf-8') as output:
+        for line in source:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                output.write(line)
+                # Build diagnostics may be outside the JSON stream.
+                if 'DATA RACE' in line or '[build failed]' in line:
+                    packages.setdefault('', {'tests': {}, 'bad': True})
+                continue
+            if not isinstance(event, dict):
+                output.write(line)
+                continue
+            text = event.get('Output', '')
+            output.write(text)
+            pkg = event.get('Package', '')
+            state = packages.setdefault(pkg, {'tests': {}, 'bad': False})
+            if '[no tests to run]' in text or 'warning: no tests to run' in text:
+                state['empty'] = True
+            if 'DATA RACE' in text or '[build failed]' in text or event.get('Action') == 'build-fail':
+                state['bad'] = True
+            name = event.get('Test', '')
+            action = event.get('Action')
+            if name and '/' not in name and action in ('run', 'pass', 'fail', 'skip'):
+                state['tests'][name] = action
+            elif not name and action in ('pass', 'fail', 'skip'):
+                state['result'] = action
+    return packages
+
+
+def strip_flags(args, names, binary=False):
+    result = []
+    index = 0
+    prefix = '-test.' if binary else '-'
+    while index < len(args):
+        arg = args[index]
+        name = arg.split('=', 1)[0]
+        if name in [prefix + n for n in names]:
+            if '=' not in arg and name not in (prefix + 'json', prefix + 'v'):
+                index += 1
+        else:
+            result.append(arg)
+        index += 1
+    return result
+
+
+def flag(args, name, default=''):
+    value = default
+    for index, arg in enumerate(args):
+        if arg == name and index + 1 < len(args):
+            value = args[index + 1]
+        elif arg.startswith(name + '='):
+            value = arg.split('=', 1)[1]
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mode', choices=('go', 'binary'), required=True)
+    parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--deadline', type=float, required=True)
+    parser.add_argument('--package')
+    parser.add_argument('--cwd')
+    parser.add_argument('command', nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    limit = os.environ.get('WS_TEST_MAX_RETRIES', '5')
+    if not limit.isdigit() or not math.isfinite(args.deadline):
+        parser.error('retry count must be nonnegative and deadline must be finite')
+    limit = int(limit)
+    if os.environ.get('WS_TEST_RETRY_ACTIVE'):
+        limit = 0
+    deadline = args.deadline
+    supplied = os.environ.get('WS_TEST_RETRY_DEADLINE')
+    if supplied:
+        if not supplied.isdigit():
+            parser.error('WS_TEST_RETRY_DEADLINE must be absolute Unix epoch seconds')
+        deadline = min(deadline, int(supplied))
+    runner = Runner(args.deadline)
+    command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    binary = args.mode == 'binary'
+    if binary:
+        base = strip_flags(command[1:], ('run', 'count', 'list', 'v'), True)
+        pattern = flag(command[1:], '-test.run', '.')
+        initial = command + ['-test.v=test2json']
+    else:
+        # Packages are supplied explicitly by the shard runner. Remove only
+        # those positional operands, leaving values of flags intact.
+        values = {'-timeout', '-tags', '-run', '-skip', '-count', '-parallel', '-cpu',
+                  '-shuffle', '-coverprofile', '-vet', '-p', '-list', '-bench',
+                  '-benchtime', '-fuzz', '-fuzztime', '-fuzzminimizetime',
+                  '-blockprofile', '-blockprofilerate', '-cpuprofile', '-memprofile',
+                  '-memprofilerate', '-mutexprofile', '-mutexprofilefraction',
+                  '-outputdir', '-trace', '-args', '-asmflags', '-buildmode',
+                  '-compiler', '-gccgoflags', '-gcflags', '-ldflags', '-mod',
+                  '-modfile', '-overlay', '-pkgdir', '-toolexec', '-coverpkg',
+                  '-covermode', '-o', '-exec', '-buildvcs'}
+        base = []
+        take_value = False
+        for arg in command[2:]:
+            if take_value or arg.startswith('-'):
+                base.append(arg)
+            take_value = arg in values and '=' not in arg and not take_value
+        pattern = flag(base, '-run', '.')
+        base = strip_flags(base, ('run', 'count', 'list', 'json', 'v'))
+        initial = command + ['-json']
+    raw = args.log.with_suffix('.events.log')
+    started = time.monotonic()
+    def execute(command, raw, decoded, cwd=None):
+        if binary:
+            text = raw.with_suffix('.binary.log')
+            rc = runner.run(command, text, cwd)
+            # test2json maps binary errors to exit 1. Convert captured output
+            # through stdin instead, retaining the actual test binary status.
+            with text.open('rb') as source:
+                converted = runner.run(['go', 'tool', 'test2json', '-t', '-p', args.package], raw, stdin=source)
+            if converted != 0:
+                return rc or converted, {}
+        else:
+            rc = runner.run(command, raw, cwd)
+        states = events(raw, decoded)
+        if binary and rc != 0:
+            states.setdefault(args.package, {'tests': {}, 'bad': False})['result'] = 'fail'
+        return rc, states
+
+    original_rc, states = execute(initial, raw, args.log, args.cwd)
+    runner.deadline = deadline
+    if original_rc == 0 or limit == 0 or original_rc == 124:
+        return original_rc
+    failed = {pkg: state for pkg, state in states.items() if state.get('result') == 'fail'}
+    if not failed or any(s['bad'] for s in states.values()):
+        return original_rc
+    unresolved = any(s['bad'] for s in states.values())
+    summary = args.log.parent / 'retry-summary.log'
+
+    def report(message):
+        print(message, flush=True)
+        with summary.open('a', encoding='utf-8') as output:
+            output.write(message + '\n')
+
+    for number, (pkg, state) in enumerate(sorted(failed.items()), 1):
+        if state['bad']:
+            unresolved = True
+            continue
+        inventory = args.log.with_name(args.log.stem + '-inventory-%d.log' % number)
+        if binary:
+            discover = command[:1] + base + ['-test.list=.']
+        else:
+            discover = command[:2] + base + ['-list=.', pkg]
+        if runner.run(discover, inventory, args.cwd) != 0:
+            unresolved = True
+            continue
+        # Go top-level selections use RE2; reject unsupported expressions
+        # rather than accepting recovery without provable inventory coverage.
+        try:
+            selected = re.compile(pattern.split('/')[0])
+            skip = flag(command if binary else command[2:], '-test.skip' if binary else '-skip', '(?!)')
+            skipped = re.compile(skip if '/' not in skip else '(?!)')
+        except re.error:
+            unresolved = True
+            continue
+        names = {line.strip() for line in inventory.read_text(encoding='utf-8').splitlines()
+                 if re.fullmatch(r'(?:Test|Example|Fuzz)\w*', line.strip())
+                 and selected.search(line.strip()) and not skipped.search(line.strip())}
+        targets = names - {name for name, action in state['tests'].items() if action in ('pass', 'skip')}
+        if not names or not targets or not set(state['tests']).issubset(names):
+            unresolved = True
+            continue
+        for test_number, name in enumerate(sorted(targets), 1):
+            recovered = False
+            for attempt in range(1, limit + 1):
+                retry_log = args.log.with_name('%s-retry-%d-%d-%d.log' %
+                                               (args.log.stem, number, test_number, attempt))
+                exact = '^' + re.escape(name) + '$'
+                if '/' in pattern:
+                    exact += '/' + pattern.split('/', 1)[1]
+                if binary:
+                    retry = command[:1] + base + [
+                        '-test.count=1', '-test.run=' + exact, '-test.v=test2json']
+                else:
+                    retry = command[:2] + base + ['-count=1', '-run=' + exact, '-json', pkg]
+                report('[ci-test-shard] retry %s %s attempt=%d/%d' % (pkg, name, attempt, limit))
+                retry_raw = retry_log.with_suffix('.events.log')
+                rc, retried = execute(retry, retry_raw, retry_log, args.cwd)
+                current = retried.get(pkg, {})
+                if any(s['bad'] for s in retried.values()):
+                    unresolved = True
+                    break
+                if (rc == 0 and not current.get('empty') and current.get('result') == 'pass'
+                        and current.get('tests', {}).get(name) == 'pass'):
+                    report('[ci-test-shard] recovered flake %s %s attempts=%d elapsed=%.2fs' %
+                           (pkg, name, attempt + 1, time.monotonic() - started))
+                    recovered = True
+                    break
+                if rc == 124:
+                    return 124
+                if current.get('tests', {}).get(name) == 'pass':
+                    # A passing target cannot explain this package failure.
+                    unresolved = True
+                    break
+            if not recovered:
+                report('[ci-test-shard] exhausted %s %s elapsed=%.2fs' %
+                       (pkg, name, time.monotonic() - started))
+                unresolved = True
+    return original_rc if unresolved else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

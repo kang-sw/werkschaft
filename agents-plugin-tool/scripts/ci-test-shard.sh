@@ -57,6 +57,22 @@ trap 'rm -rf "$phase_tmp"' EXIT
 log_dir="${WS_SHARD_LOG_DIR:-$phase_tmp}"
 mkdir -p "$log_dir"
 
+# Validate retry controls even on a green run. CI supplies an absolute epoch;
+# the helper clamps it against this shard's already-running watchdog.
+WS_TEST_MAX_RETRIES="${WS_TEST_MAX_RETRIES:-5}"
+if [[ ! "$WS_TEST_MAX_RETRIES" =~ ^[0-9]+$ ||
+      ( -n "${WS_TEST_RETRY_DEADLINE:-}" && ! "$WS_TEST_RETRY_DEADLINE" =~ ^[0-9]+$ ) ]]; then
+  echo "invalid retry count or absolute retry deadline" >&2
+  exit 2
+fi
+export WS_TEST_MAX_RETRIES
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+  if command -v python3 >/dev/null 2>&1; then PYTHON_BIN=python3; else PYTHON_BIN=python; fi
+fi
+retry_enabled() {
+  [[ "$WS_TEST_MAX_RETRIES" != 0 && -z "${WS_TEST_RETRY_ACTIVE:-}" ]]
+}
+
 # Synced checkouts can retain stale gitignored assets from earlier runs, so a
 # standalone run generates them on the test host before Go embeds them;
 # unchanged assets write nothing. CI shards that downloaded the assets the
@@ -640,6 +656,14 @@ print_failure_summary() {
 
 # File-backed output prevents descendants retaining stdout from blocking us.
 # Timeout cleanup never waits for a stuck child or for taskkill.
+kill_descendants() {
+  local parent="$1" child
+  for child in $(ps -eo pid=,ppid= | awk -v parent="$parent" '$2 == parent {print $1}'); do
+    kill_descendants "$child"
+    kill -KILL "$child" 2>/dev/null || true
+  done
+}
+
 supervise() {
   local label="$1" budget="$2" output="$3"
   shift 3
@@ -666,6 +690,8 @@ supervise() {
         read -r winpid <"/proc/$pid/winpid" || true
         taskkill //F //T //PID "$winpid" </dev/null >/dev/null 2>&1 &
       fi
+      kill_descendants "$pid"
+      kill -TERM "$pid" 2>/dev/null || true
       kill -KILL "$pid" 2>/dev/null || true
       print_failure_summary "$output" >&2
       tail -n 120 "$output" >&2
@@ -745,10 +771,24 @@ list_pkg_tests() {
 run_go_phase() {
   local rc=0
   log_shard_dir
-  supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
-  cat "$log_dir/packages.log"
+  if retry_enabled; then
+    supervise "package tests" "$shard_budget" "$log_dir/packages-driver.log" \
+      "$PYTHON_BIN" scripts/ci_go_retry.py --mode go --log "$log_dir/packages.log" \
+      --deadline "$shard_deadline" -- "$@" || rc=$?
+    cat "$log_dir/packages-driver.log"
+  else
+    supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
+  fi
+  if [[ ! -f "$log_dir/packages.log" ]]; then
+    # A watchdog can kill the driver before it decodes its retained events.
+    if [[ -f "$log_dir/packages.events.log" ]]; then cat "$log_dir/packages.events.log"; fi
+  elif (( rc == 0 )) && [[ " $* " != *" -v "* && " $* " != *" -v=true "* ]]; then
+    sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$log_dir/packages.log"
+  else
+    cat "$log_dir/packages.log"
+  fi
   if (( rc != 0 )); then
-    print_failure_summary "$log_dir/packages.log"
+    if [[ -f "$log_dir/packages.log" ]]; then print_failure_summary "$log_dir/packages.log"; fi
     if [[ -s "$log_dir/packages.log" ]] && grep -qE '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log"; then
       echo "[ci-test-shard] failing tests/packages (last 40):"
       grep -E '^[[:space:]]*--- FAIL:|^FAIL([[:space:]]|$)' "$log_dir/packages.log" | tail -n 40 || true
@@ -853,7 +893,23 @@ run_test_batches() {
       echo "ci-test-shard: $pkg batch $batches ($(( ${#batch} + 4 )) B regex)" >&2
       local batch_log="$log_dir/batch-${pkg##*/}-$batches.log"
       rc=0
-      supervise "$pkg batch $batches" "$watchdog_s" "$batch_log" run_binary "$pkg" "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
+      if retry_enabled; then
+        # The existing watchdog caps this entire batch, including retries.
+        supervise "$pkg batch $batches" "$watchdog_s" "${batch_log%.log}-driver.log" \
+          "$PYTHON_BIN" scripts/ci_go_retry.py --mode binary --package "$pkg" \
+          --cwd "$pkg" --log "$batch_log" --deadline "$shard_deadline" -- \
+          "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
+        cat "${batch_log%.log}-driver.log"
+        if [[ ! -f "$batch_log" ]]; then
+          if [[ -f "${batch_log%.log}.events.binary.log" ]]; then
+            cp "${batch_log%.log}.events.binary.log" "$batch_log"
+          else
+            : >"$batch_log"
+          fi
+        fi
+      else
+        supervise "$pkg batch $batches" "$watchdog_s" "$batch_log" run_binary "$pkg" "$bin" "${test_args[@]}" -test.run="^($batch)\$" || rc=$?
+      fi
       if (( rc != 0 || verbose )); then
         if (( rc != 0 )); then print_failure_summary "$batch_log"; fi
         tail -n 120 "$batch_log"
