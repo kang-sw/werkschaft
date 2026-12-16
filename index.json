@@ -399,7 +399,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T08:40:46Z"
+        "touched_at": "2026-12-16T08:41:32Z",
+        "impl": {
+          "branch": "impl/develop/pod-stand-thorn"
+        }
       }
     },
     "261214-chore-mcp-schema-diet-studio-daemon-session": {
