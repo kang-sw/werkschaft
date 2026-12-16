@@ -521,7 +521,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T08:42:45Z"
+        "touched_at": "2026-12-16T08:43:21Z",
+        "impl": {
+          "branch": "impl/develop/sulk-doozy-nutty"
+        }
       }
     },
     "261216-epic-global-panel-drawer-docking": {
