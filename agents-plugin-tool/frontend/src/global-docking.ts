@@ -1,5 +1,6 @@
 import type { DockAdapter, DockHandle, DockHost, DockKind, DockPanel, DockSpec, GlobalDocking } from "./lib/global-docking-contract.ts";
 import { DockLifecycle } from "./lib/global-docking-lifecycle.ts";
+import { residencyLedgerFor } from "./lib/residency-ledger.ts";
 
 // The gallery owns the catalog and the keyed page shells, including shells
 // for unrelated kinds. Only validated custom records reach adapters.
@@ -150,6 +151,8 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   const adapters = new Map<DockKind, Adapter>();
   const targets = new Map<string, Target>();
   const owners = new Map<string, Live>();
+  const ledger = residencyLedgerFor(win);
+  const deferred = new Map<string, DockPanel>();
   const galleryLimit = 32;
   let availableSlots = galleryLimit;
   let disposed = false, suspended = false, generation = 0;
@@ -180,8 +183,23 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     }
   }
 
+  // Only canonical, available shells without a live owner can be deferred.
+  // An explicit open or page activation admits that one shell immediately.
+  function mountDeferred(id: string): Live | undefined {
+    const panel = deferred.get(id);
+    if (!panel || !allowed() || availableSlots <= 0 || owners.has(slot(panel))) return;
+    deferred.delete(id);
+    const body = bridge.body(id);
+    if (!body) return;
+    const view = mount(adapters.get(panel.kind)!, { mode: "global", body, panel }, panel);
+    if (view) availableSlots--;
+    else bridge.placeholder(id);
+    return view;
+  }
+
   function syncVisibility(): void {
     const enabled = allowed(), active = enabled ? bridge.active() : null;
+    if (active) mountDeferred(active);
     for (const view of owners.values()) {
       if (view.host.mode === "drawer") {
         const { body } = view.host;
@@ -293,6 +311,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     if (disposed) return;
     if (bridge.allowed()) suspended = false;
     const enabled = allowed(), chosen = catalog();
+    deferred.clear();
     // Vetoed editors occupy a normal gallery slot. Do not accumulate
     // another full gallery of live owners on every remote replacement.
     let capacity = galleryLimit;
@@ -321,11 +340,11 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
           if (available && select(view, panel)) view.host.panel = panel;
           continue;
         }
-        const body = available && capacity > 0 && bridge.body(panel.id);
-        if (body && !view && mount(adapters.get(panel.kind)!, { mode: "global", body, panel }, panel)) {
-          capacity--;
+        if (available && capacity > 0 && !view) {
+          deferred.set(panel.id, panel);
           continue;
         }
+        const body = available && capacity > 0 && bridge.body(panel.id);
         if (body && view?.pendingDock === panel.id) {
           if (!view.life.canTransfer()) afterComposition(view);
           else {
@@ -341,7 +360,13 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       bridge.placeholder(panel.id);
     }
     availableSlots = capacity;
+    // Restore retained counts after a session reset and admit the visible
+    // page before spending any remaining budget on inactive pages.
     syncVisibility();
+    for (const id of deferred.keys()) {
+      if (availableSlots > 0 && (!ledger || ledger.canAutoExpand("other", 1))) mountDeferred(id);
+      else bridge.placeholder(id);
+    }
   }
 
   // One document queue also serializes changes that identify a shell by id
@@ -593,7 +618,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       const panel = catalog().get(slot(spec));
       if (!panel || panel.id !== id || pair(panel) !== pair(spec) || !request.canFocus() || !writable()) return false;
       if (!view) {
-        const mounted = owners.get(slot(spec));
+        const mounted = owners.get(slot(spec)) ?? mountDeferred(id);
         success = !!mounted && reveal(mounted);
       } else {
         const body = bridge.body(id);
@@ -626,9 +651,9 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   }
 
   async function launch(spec: DockSpec, mode: Mode, explicit: boolean, request: Request): Promise<boolean> {
-    let view = owners.get(slot(spec));
-    if (view && (explicit || pair(view.spec) !== pair(spec))) view.uncertain = undefined;
     const panel = catalog().get(slot(spec));
+    let view = owners.get(slot(spec)) ?? (panel && mountDeferred(panel.id));
+    if (view && (explicit || pair(view.spec) !== pair(spec))) view.uncertain = undefined;
     if (!view && !panel) {
       if (spec.kind === "tracker" && bridge.panels().some(p => p.kind === "tracker")) return false;
       if (mode === "global") return dock(spec, request);
@@ -662,7 +687,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
         const accepted = !snap.failed && request.current() && owners.get(slot(spec)) === view && (!view || select(view, next));
         if (accepted) {
           bridge.apply(snap);
-          view = owners.get(slot(spec));
+          view = owners.get(slot(spec)) ?? mountDeferred(id);
           if (view && pair(view.spec) === pair(spec)) {
             if (!request.canFocus()) return false;
             return explicit && mode === "drawer" ? float(view, spec, request) : reveal(view);
@@ -704,7 +729,10 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       const panel = byId ? bridge.panels().find(p => p.id === value && handles(p.kind)) : catalog().get(slot(value));
       if (byId && (!panel || (target && (!valid(panel) || pair(panel) !== pair(target.spec))))) return false;
       const view = byId ? panel && valid(panel) && owners.get(slot(panel)) : owners.get(slot(value));
-      if (!byId && (!view || pair(view.spec) !== pair(value))) return false;
+      if (!byId) {
+        const current = view ? view.spec : panel && deferred.get(panel.id);
+        if (!current || pair(current) !== pair(value)) return false;
+      }
       const live = view && (!byId || (view.host.mode === "global" && view.host.panel.id === value)) ? view : undefined;
       if (live?.host.mode !== "drawer" && !writable()) return false;
       if (live?.closing) return false;
@@ -808,6 +836,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       suspend();
       for (const target of targets.values()) target.unregister();
       for (const view of owners.values()) destroy(view);
+      deferred.clear();
       adapters.clear();
     },
   };

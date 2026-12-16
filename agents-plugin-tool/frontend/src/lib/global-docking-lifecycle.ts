@@ -4,6 +4,7 @@ import { residencyLedgerFor, type WsResidencyLedgerGlobal } from "./residency-le
 
 type VisibilityWindow = Window & {
   IntersectionObserver?: typeof IntersectionObserver;
+  MutationObserver?: typeof MutationObserver;
   wsTopVisible?: () => boolean;
 };
 
@@ -15,6 +16,33 @@ let lifecycleSeq = 0;
 
 function isNodeInside(root: Node, node: Node | null | undefined): boolean {
   return Boolean(node && (root === node || root.contains(node)));
+}
+
+// The first mutation of each edge gives its original parent. Partition the
+// final subtrees at those edges so moves cost no walk and nested edits count
+// once, even if a removed subtree changed before observer delivery.
+function nodeDelta(root: HTMLElement, records: MutationRecord[]): number {
+  const before = new Map<Node, Node | null>();
+  for (const record of records) {
+    for (const node of record.removedNodes) if (!before.has(node)) before.set(node, record.target);
+    for (const node of record.addedNodes) if (!before.has(node)) before.set(node, null);
+  }
+  let delta = 0;
+  for (const [node, original] of before) {
+    let parent = original;
+    while (parent && parent !== root) parent = before.has(parent) ? before.get(parent)! : parent.parentNode;
+    const inside = root.contains(node);
+    if (inside === (parent === root)) continue;
+    const stack = [node];
+    while (stack.length) {
+      const current = stack.pop()!;
+      if (current.nodeType !== 11) delta += inside ? 1 : -1;
+      const content = (current as HTMLTemplateElement).content;
+      if (content?.nodeType === 11) stack.push(content);
+      for (const child of current.childNodes) if (!before.has(child)) stack.push(child);
+    }
+  }
+  return delta;
 }
 
 function hasActiveInputSelection(el: Element): boolean {
@@ -71,8 +99,8 @@ export class DockLifecycle<H extends DockHandle = DockHandle> {
   private readonly leaseRegistry: ActivityLeaseRegistry | null;
 
   private activityLease: ActivityLeaseHandle | null = null;
-  private lastProtectionKey = "";
-  private hasSelectionLease = false;
+  private reasons: ResidencyReason[] = [];
+  private nodes = 0;
 
   private observer: IntersectionObserver | null = null;
   private observerEpoch = 0;
@@ -101,6 +129,7 @@ export class DockLifecycle<H extends DockHandle = DockHandle> {
 
     this.focused = isNodeInside(this.handle.root, this.doc.activeElement);
     this.attachListeners();
+    if (this.ledger) this.trackNodes(this.ledger);
     this.syncProtection();
 
     if (this.leaseRegistry) {
@@ -123,6 +152,11 @@ export class DockLifecycle<H extends DockHandle = DockHandle> {
    */
   setActive(active: boolean): void {
     if (this.disposed) return;
+    // Session reset keeps persistent leases but clears surface keys, even
+    // for retained views whose activity never changes during remount.
+    if (this.ledger && !this.ledger.surfaceItemNodes(RES_SURFACE, this.owner)) {
+      this.ledger.setSurfaceItemNodes(RES_SURFACE, this.owner, this.nodes);
+    }
     const next = Boolean(active);
     if (next === this.intentActive) return;
     this.intentActive = next;
@@ -151,8 +185,7 @@ export class DockLifecycle<H extends DockHandle = DockHandle> {
     this.intentActive = false;
     this.composing = false;
     this.focused = false;
-    this.hasSelectionLease = false;
-    this.lastProtectionKey = "";
+    this.reasons = [];
 
     this.endObservation();
 
@@ -178,11 +211,32 @@ export class DockLifecycle<H extends DockHandle = DockHandle> {
 
     if (this.ledger) {
       try {
+        this.ledger.deleteSurfaceItemNodes(RES_SURFACE, this.owner);
         this.ledger.disposeOwner(this.owner);
       } catch (err) {
         this.reportError(err);
       }
     }
+  }
+
+  // Structural bookkeeping follows the retained root across hosts. It
+  // never wakes a renderer or schedules work while the view is hidden.
+  private trackNodes(ledger: WsResidencyLedgerGlobal): void {
+    const root = this.handle.root;
+    this.nodes = ledger.countDomNodes(root);
+    ledger.setSurfaceItemNodes(RES_SURFACE, this.owner, this.nodes);
+    const Observer = (this.win as VisibilityWindow).MutationObserver;
+    if (!Observer) return;
+    const changes = new Observer(records => {
+      if (this.disposed) return;
+      const delta = nodeDelta(root, records);
+      if (!delta) return;
+      this.nodes += delta;
+      ledger.setSurfaceItemNodes(RES_SURFACE, this.owner, this.nodes);
+      this.publishLeases();
+    });
+    changes.observe(root, { childList: true, subtree: true });
+    this.cleanups.push(() => changes.disconnect());
   }
 
   private attachListeners(): void {
@@ -229,7 +283,7 @@ export class DockLifecycle<H extends DockHandle = DockHandle> {
 
     this.listen(this.doc, "selectionchange", () => {
       if (this.disposed) return;
-      if (!this.intentActive && !this.focused && !this.composing && !this.hasSelectionLease) return;
+      if (!this.intentActive && !this.focused && !this.composing && !this.reasons.includes("selection")) return;
       this.syncProtection();
     });
   }
@@ -412,25 +466,25 @@ export class DockLifecycle<H extends DockHandle = DockHandle> {
   }
 
   private syncProtection(blurringTarget?: Node | null): void {
-    const ledger = this.ledger;
-    if (!ledger || this.disposed) return;
+    if (!this.ledger || this.disposed) return;
 
     const reasons: ResidencyReason[] = ["docked"];
     if (this.composing || this.focused) reasons.push("focus-ime");
-    const hasSelection = this.hasSelectionInside(blurringTarget);
-    if (hasSelection) reasons.push("selection");
+    if (this.hasSelectionInside(blurringTarget)) reasons.push("selection");
 
-    const key = reasons.join("|");
-    if (key === this.lastProtectionKey) return;
+    if (reasons.join("|") === this.reasons.join("|")) return;
+    this.reasons = reasons;
+    this.publishLeases();
+  }
 
+  private publishLeases(): void {
+    if (!this.ledger || this.disposed) return;
     try {
-      ledger.syncOwnerLeases(
+      this.ledger.syncOwnerLeases(
         this.owner,
         RES_SURFACE,
-        reasons.map((reason) => ({ reason, persistent: true })),
+        this.reasons.map(reason => ({ reason, nodes: this.nodes, persistent: true })),
       );
-      this.lastProtectionKey = key;
-      this.hasSelectionLease = hasSelection;
     } catch (err) {
       this.reportError(err);
     }
