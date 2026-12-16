@@ -137,3 +137,48 @@ All four repairs are bounded autonomous immediate-sweep bug fixes under `### Imm
    - `go test -race -count=3 ./internal/mcp -run '^(TestDashboardInboxDrainNudgesOnlyAfterClaiming|TestSummaryIngressTracksAbandonedLegacyAndActualDeferredWrite|TestHostedExecDetachedProcessIsOutsideTheGuarantee|TestWhiteboardNudgePreciseTimerAndPokeWithoutPages|TestWhiteboardStoresTrySweepDirSerializesAdmission|TestWhiteboardRetirementDrainOrderingAndDedup|TestWorktreeAcquireProcessHelper|TestWorktreeAcquireConcurrentProcesses|TestWorktreeAcquireLockTimeoutAndCancellation|TestWorktreeAcquireScanReleasesRepoTransactionAndSerializesClaims|TestWorktreeAcquireGateHook|TestWorktreeAcquireSlowHookRetainsReservation|TestWorktreeHookHelperProcess|TestWorktreeHookTimeoutFails|TestWorktreeMutationInvalidatesIdentityAndParallelAliases|TestWorktreeListHandlerPropagatesContext|TestWorktreeReleaseContentionBeforeGitDiscovery|TestPoolTrashSweep|TestMailboxRemote)'` (using Go 1.23.12 toolchain if Go 1.26 Darwin TSan flakes appear).
    - `go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` and `go test -count=1 ./internal/frontendcontract -run '^TestJSTestwaitRatchet$'`.
    - Obtain one clean independent `code-review-lite` pass on the complete diff before closing the ticket and reporting `done` + `next: merge`.
+
+### Result (9cb34ed35c) - 2026-12-16
+
+- View D keeps the applied slot, family and reset timestamp together. Refresh keeps at most one additional selected clock alongside the live option. Selecting the replacement issues one query. A missing live clock stays disabled. A response that spans a clock change supplies the actual reset via its start time plus five hours.
+- History now captures usage entries and an owned slot map under one lock. The Codex/Werk and independent AgY switch tests reproduced both mismatches before the fix and passed afterward. A generation change during credential detection discards that poll's entries and matrix without extra file reads. The next poll takes a fresh snapshot. The RAM-only projection and cached Codex history tests passed. Moving entry and quota helpers into `plan_usage_entries.go` reduced `plan_usage.go` to 39,553 bytes. All changed Go and JS files are under 40,960 bytes.
+- The MCP tests use shared waits, ordered handoffs and deliberate short expiry. The detached Python child acknowledges a signal after the parent job stops. The parallel mailbox test closes only the owning handle and verifies the sibling's registered instance by identity. The fixes remain T0 with unchanged storage and wire formats.
+
+#### Verification
+
+- Formatting and diff checks passed. Native and Windows amd64 vet passed for wsdashboard, mcp and wstestutil. The requested Go 1.23.12 race filters passed three times with 312 dashboard and 78 MCP top-level passes, zero skips. TestTestwaitRatchet, TestWindowsTestStaticGuards and TestJSTestwaitRatchet passed with no new or stale baseline entries.
+- Frontend build, verify, asset parity and both focused Node suites passed. The 3 Chromium tests skipped among 4,270 frontend tests passed separately with Playwright enabled. All 27 focused Node tests passed. One existing size warning for remote-chat.mjs, zero other warnings.
+- TestUsageTokenMatrixBrowser passed in isolated Chromium. Compared `telemetry-reset-applied-refresh.png`, `telemetry-reset-replacement.png` and `telemetry-reset-missing.png` against the Approved Visual Contract (4672) in `261215-feat-telemetry-custom-range-reset-window-and-heatmap-filters` — match. The Gemini result retained 2,000 tokens across refresh, changed to 1,000 on selection and stayed at 1,000 after the live clock disappeared. The closed control truncates long labels, with the full time available in its title and menu. No live daemon swap or unfiltered browser sweep.
+- Independent code-review-lite and performance reviews of `c5970c728b..9cb34ed35c` were clean across all 24 files. S26-M1 through S26-M9 remain outside this ticket.
+
+#### Removed testwait baseline entries
+
+Each line identifies the file under `internal/mcp/`, test, expression and occurrence number. The 22 removals in `5c85aa8908` count toward `261214-refactor-legacy-go-testwait-baseline-burndown`. No rows were added.
+
+Removed from `internal-mcp-01.tsv`
+
+- `dashboard_inbox_test.go` · `TestDashboardInboxDrainNudgesOnlyAfterClaiming` · `time.Sleep(100 * time.Millisecond)` · `1`
+- `dashboard_inbox_test.go` · `TestDashboardInboxDrainNudgesOnlyAfterClaiming` · `time.Sleep(250 * time.Millisecond)` · `1`
+- `server_exec_hosted_unix_test.go` · `TestHostedExecDetachedProcessIsOutsideTheGuarantee` · `time.Sleep(300 * time.Millisecond)` · `1`
+- `whiteboard_retirement_test.go` · `TestWhiteboardStoresTrySweepDirSerializesAdmission` · `time.After(100 * time.Millisecond)` · `1`
+- `worktree_hooks_test.go` · `TestWorktreeHookHelperProcess` · `time.Sleep(30 * time.Second)` · `1`
+
+Removed from `internal-mcp-2612-01.tsv`
+
+- `intake_order_test.go` · `TestSummaryIngressTracksAbandonedLegacyAndActualDeferredWrite` · `time.After(2 * time.Second)` · `1`
+- `whiteboard_nudges_test.go` · `TestWhiteboardNudgePreciseTimerAndPokeWithoutPages` · `time.After(5 * time.Second)` · `1`
+- `whiteboard_nudges_test.go` · `TestWhiteboardNudgePreciseTimerAndPokeWithoutPages` · `time.After(5 * time.Second)` · `2`
+- `whiteboard_retirement_test.go` · `TestWhiteboardRetirementDrainOrderingAndDedup` · `context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))` · `1`
+- `whiteboard_retirement_test.go` · `TestWhiteboardRetirementDrainOrderingAndDedup` · `wstestutil.Deadline(t, 10*time.Second)` · `1`
+- `whiteboard_retirement_test.go` · `TestWhiteboardStoresTrySweepDirSerializesAdmission` · `time.After(5 * time.Second)` · `1`
+- `worktree_acquire_concurrent_test.go` · `TestWorktreeAcquireConcurrentProcesses` · `context.WithTimeout(context.Background(), time.Second)` · `1`
+- `worktree_acquire_concurrent_test.go` · `TestWorktreeAcquireLockTimeoutAndCancellation` · `context.WithTimeout(context.Background(), 100*time.Millisecond)` · `1`
+- `worktree_acquire_concurrent_test.go` · `TestWorktreeAcquireProcessHelper` · `context.WithTimeout(context.Background(), 20*time.Second)` · `1`
+- `worktree_acquire_lock_test.go` · `TestWorktreeAcquireScanReleasesRepoTransactionAndSerializesClaims` · `context.WithDeadline(ctx, wstestutil.Deadline(t, 5*time.Second))` · `1`
+- `worktree_acquire_lock_test.go` · `TestWorktreeAcquireScanReleasesRepoTransactionAndSerializesClaims` · `wstestutil.Deadline(t, 5*time.Second)` · `1`
+- `worktree_acquire_safety_test.go` · `TestWorktreeAcquireGateHook` · `context.WithTimeout(context.Background(), 15*time.Second)` · `1`
+- `worktree_identity_invalidation_test.go` · `TestWorktreeMutationInvalidatesIdentityAndParallelAliases` · `context.WithTimeout(context.Background(), 30*time.Second)` · `1`
+- `worktree_list_parallel_test.go` · `TestWorktreeListHandlerPropagatesContext` · `context.WithDeadline(context.Background(), time.Unix(1, 0))` · `1`
+- `worktree_release_lock_test.go` · `TestWorktreeReleaseContentionBeforeGitDiscovery` · `context.WithTimeout(context.Background(), wstestutil.Deadline(t, time.Second).Sub(time.Now()))` · `1`
+- `worktree_release_lock_test.go` · `TestWorktreeReleaseContentionBeforeGitDiscovery` · `wstestutil.Deadline(t, time.Second)` · `1`
+- `worktree_trash_test.go` · `TestPoolTrashSweep` · `time.After(30 * time.Second)` · `1`
