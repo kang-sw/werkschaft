@@ -193,6 +193,8 @@ test("camera guard markers block their own targets and restore success after rev
 
   h.setCameraKey(true);
   assert.equal((await h.request("ui.open_settings", {})).error, "denied", "host wsCameraKey guard blocks settings");
+  const route = { path: "/settings?section=general" };
+  assert.equal((await h.request("ui.navigate", route)).error, "denied");
   h.setCameraKey(false);
 
   h.setCameraLayer(true);
@@ -203,6 +205,7 @@ test("camera guard markers block their own targets and restore success after rev
   assert.equal(settings.error, undefined);
   assert.deepEqual(settings.payload, { ok: true, action: "open_settings", route: "/settings?section=general" });
   assert.equal(h.calls.settings.length, 1);
+  assert.equal((await h.request("ui.navigate", route)).payload.ok, true);
 
   const search = await h.request("ui.select_panel", { panel: "search" });
   assert.equal(search.error, undefined);

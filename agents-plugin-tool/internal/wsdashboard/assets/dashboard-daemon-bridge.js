@@ -706,8 +706,13 @@
         await postDaemonBridgeReply(req, null, "invalid_request");
         return;
       }
+      var openSettings = navPath.indexOf("/settings") === 0 && typeof shOpenSettings === "function";
+      if (openSettings && dcCameraReviewOpen()) {
+        await postDaemonBridgeReply(req, null, "denied");
+        return;
+      }
       dcInvalidateShellRefs();
-      if (navPath.indexOf("/settings") === 0 && typeof shOpenSettings === "function") {
+      if (openSettings) {
         shOpenSettings(new URL(navPath, location.origin));
       } else {
         if (typeof shCloseSettings === "function" && shSettingsEntry) shCloseSettings();
