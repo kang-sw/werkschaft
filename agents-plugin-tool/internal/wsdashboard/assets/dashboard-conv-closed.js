@@ -35,11 +35,12 @@
   // it. Resolves whether the topic is on the board.
   function loadClosedTopic(name, attempt, retried) {
     if (boardTopicPresent(name)) return Promise.resolve(true);
-    var session = rid, images = boardImageStamp();
+    var session = rid, images = boardImageStamp(), gen = boardSwapGen;
     return boardTopicFetch(name, attempt).then(function (t) {
-      if (!t || attempt.cancelled || session !== rid) return false;
+      if (attempt.cancelled || session !== rid) return false;
       if (boardTopicPresent(name)) return true;
-      if (images !== boardImageStamp()) return retried ? false : loadClosedTopic(name, attempt, true);
+      if (gen !== boardSwapGen || images !== boardImageStamp()) return retried ? false : loadClosedTopic(name, attempt, true);
+      if (!t) return false;
       var more = boardQ("button.closed-more[data-closed-next]")[0];
       var parsed = frag(t.html || ""), sec = parsed.firstElementChild;
       if (!more || !sec || parsed.childNodes.length !== 1 || topicKey(sec) !== name || !sec.classList.contains("closed")) return false;

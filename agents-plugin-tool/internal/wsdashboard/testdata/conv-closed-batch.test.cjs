@@ -133,12 +133,12 @@ test('replacement unloaded jump waits for cancelled loader with one persistent c
   }
 });
 
-test('bridge selects a single closed topic beyond cap without paging or moving cursor', async () => {
-  const f = fixture(), c = f.c, holds = new Set(), focus = [];
+function closedBridge() {
+  const f = fixture(), c = f.c, holds = new Set(), focus = [], notices = [];
   let releaseCount = 0;
   Object.assign(c, {AbortController, effectJumpEpoch:0, live:false, tkApi:null,
     sessionCurrent:() => () => true, cancelBoardJump() {}, onSessionReset() {},
-    region:() => f.board, toast: key => assert.fail(key), wsT:key => key,
+    region:() => f.board, toast: key => notices.push(key), wsT:key => key,
     boardTopicFetch:async name => ({name,html:topic(name)}),
     boardStubTarget:async name => f.q('section.topic[data-topic]').find(n => n.getAttribute('data-topic') === name)
   });
@@ -155,11 +155,43 @@ test('bridge selects a single closed topic beyond cap without paging or moving c
   const {readAssetSource} = require('./asset-source.cjs');
   const source = readAssetSource('wsdashboard','dashboard-tracker-palette.js');
   vm.runInContext(source.slice(source.indexOf('  function paletteText('),source.indexOf('  function tkMount(')), c);
-  await f.h.window.WsBoardPaletteBridge.pick({kind:'board-entry',topic:'past-cap',entry:'e7657'}, {origin:'click'});
+  const pick = () => f.h.window.WsBoardPaletteBridge.pick({kind:'board-entry',topic:'past-cap',entry:'e7657'}, {origin:'click'});
+  return {f,c,holds,focus,notices,pick,releases:() => releaseCount};
+}
+
+test('bridge selects a single closed topic beyond cap without paging or moving cursor', async () => {
+  const {f,c,holds,focus,notices,pick,releases} = closedBridge();
+  await pick();
+  assert.deepEqual(notices,[]);
   assert.deepEqual(focus,['e7657']);
   assert.equal(f.requests.length,0, 'no closed-page traversal');
   assert.equal(f.q('section.topic').length,2, 'exactly one owner added');
   assert.equal(f.btn.getAttribute('data-closed-next'),'30');
   assert.equal(c.boardLone['past-cap'],true);
-  assert.equal(releaseCount,1); assert.equal(holds.size,0);
+  assert.equal(releases(),1); assert.equal(holds.size,0);
+});
+
+for (const change of ['stable','generation','images']) test('closed pick retries one stale generation then sees '+change, async () => {
+  const {f,c,holds,focus,notices,pick,releases} = closedBridge();
+  const reads = [];
+  c.boardTopicFetch = async name => {
+    reads.push(name);
+    if (reads.length === 1 || change === 'generation') c.boardSwapGen++;
+    else if (change === 'images') f.stamp('two');
+    return {name,html:topic(name).replace('<section','<section data-th="v'+reads.length+'"')};
+  };
+  await pick();
+  assert.deepEqual(reads,['past-cap','past-cap']);
+  assert.equal(releases(),1); assert.equal(holds.size,0);
+  if (change === 'stable') {
+    assert.equal(c.boardPaged['past-cap'].getAttribute('data-th'),'v2');
+    assert.deepEqual(focus,['e7657']);
+    assert.deepEqual(notices,[]);
+  } else {
+    assert.equal(f.q('.closed-page').length,0);
+    assert.deepEqual(Object.keys(c.boardPaged),[]);
+    assert.deepEqual(Object.keys(c.boardLone),[]);
+    assert.deepEqual(focus,[]);
+    assert.deepEqual(notices,['js.whiteboard.jump.missing']);
+  }
 });

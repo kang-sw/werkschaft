@@ -30,7 +30,7 @@
       if (!topic || !text || drafts[id]) return;
       drafts[id] = true;
       var title = paletteText(item && item.querySelector(".title, .wb-hmain > b, .wb-hmain > a, .stext > b"));
-      rows.push({ group: 4, kind: "board-answer", topic: topic, id: id, title: text, hint: label(topic) + (title ? " · " + title : "") });
+      rows.push({ group: 4, kind: "board-answer", draft: true, topic: topic, id: id, title: text, hint: label(topic) + (title ? " · " + title : "") });
     }
     chipList().forEach(function (c) { draft(String(c.id), c.topic || paletteNavTopic(answerNav(c)), c.answer || "", c.note || ""); });
     if (window.WsBoardNotes) window.WsBoardNotes.entries("item:").forEach(function (n) {
@@ -39,7 +39,7 @@
     // A note on a topic or a panel opens its topic, or that panel.
     topicNoteEntries().forEach(function (n) {
       var row = { group: 2, kind: "board-body", topic: n.boardTopic, title: n.value.trim(), hint: label(n.boardTopic) };
-      if (n.kind === "panel") row.panel = n.id;
+      if (n.kind === "panel") { row.panel = n.id; row.draft = true; }
       rows.push(row);
     });
     return rows;
@@ -105,6 +105,23 @@
   }
   onSessionReset(paletteCancel);
   window.addEventListener("pagehide", paletteCancel);
+  // Only a selected draft missing from local history needs this lookup.
+  // Jump results include partial IDs and other topics. Send only the ID.
+  function paletteDraftAnchor(row, signal) {
+    var panel = row.kind === "board-panel", id = panel ? row.panel : row.id;
+    if (!(panel ? /^p[1-9][0-9]*$/ : /^[1-9][0-9]*$/).test(id)) return Promise.resolve(null);
+    return fetch("/s/" + encodeURIComponent(rid) + "/board/search?mode=jump&q=" + encodeURIComponent(id), {
+      credentials: "same-origin", cache: "no-store", signal: signal
+    }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (data) {
+      if (!data || data.complete !== true || !Array.isArray(data.results)) return null;
+      return data.results.find(function (hit) {
+        if (!hit || hit.topic !== row.topic) return false;
+        return panel ? hit.kind === "board-panel" && hit.panel === id : hit.kind === "board-item" && hit.id === id;
+      });
+    }).catch(function () { return null; });
+  }
   // palettePick opens a palette row. o.keep scrolls and flashes the target
   // behind the open palette, which keeps the focus; o.origin ("click" or
   // "keyboard") decides what history may load to reach it (seekPalette).
@@ -160,6 +177,7 @@
       // History owns disclosure, flash and viewport landing. In particular,
       // scrollIntoView would scroll its clipped box and break bottom anchoring.
       return window.wbHistory.seekPalette(owner, seek, {
+        resolveAnchor: row.draft && !row.entry && !row.settled ? paletteDraftAnchor : null,
         current: current, origin: o && o.origin === "click" ? "click" : "keyboard", signal: nav.controller ? nav.controller.signal : undefined
       }).then(function (node) {
         if (!current()) return;

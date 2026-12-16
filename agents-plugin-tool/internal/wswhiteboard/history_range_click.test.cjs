@@ -158,6 +158,104 @@ function noFull(){must('no full history',requests.map(r=>r.query),[]);}
 `;
 function paletteCase(name,body){runCase(name,'(async function(){'+palettePrelude+body+'\nnoFull();done();');}
 
+// Run the dashboard's draft collector and pick against the real history host.
+const draftBridge = `
+const {readAssetSource}=require('../wsdashboard/testdata/asset-source.cjs');
+const lookups=[], notices=[], holds=new Set(), focused=[];
+E.prototype.focus=function(){focused.push(this.id);};
+window.WsBoardVirtual={holdTarget(name){holds.add(name);return ()=>holds.delete(name);}};
+require('node:vm').runInNewContext(readAssetSource('wsdashboard','dashboard-tracker-palette.js'),{
+  window, doc:document, rid:'session', framed:false, live:false, effectJumpEpoch:0, AbortController,
+  region:()=>root, q:()=>[], boardTopicSection:topicOf, boardItem:()=>null,
+  chipList:()=>[{topic:'a',id:42,answer:'private answer'}],
+  topicNoteEntries:()=>[{kind:'panel',boardTopic:'a',id:'p1',value:'private panel note'}],
+  sessionCurrent:()=>()=>true, onSessionReset(){}, cancelBoardJump(){},
+  loadClosedTopic:async()=>true, boardStubTarget:async name=>topicOf(name),
+  toast:key=>notices.push(key), wsT:key=>key,
+  fetch:(url,opts)=>new Promise(resolve=>lookups.push({url,signal:opts.signal,
+    reply:(results,complete=true)=>resolve({ok:true,json:async()=>({complete,results})})}))
+});
+const bridge=window.WsBoardPaletteBridge;
+const anchor={topic:'a',entry:'e70',visibleAfter:30};
+const panelHit={...anchor,kind:'board-panel',panel:'p1'};
+const itemHit={...anchor,kind:'board-item',id:'42',settled:true};
+async function lookup(){
+  await waitUntil('draft anchor lookup',()=>lookups.length>0);
+  must('selected topic held',Array.from(holds),['a']);
+  return lookups[0];
+}
+`;
+
+for(const panel of [true,false]) test('off-tail private '+(panel?'panel note':'answer')+' resolves only its exact jump ID',()=>{
+  paletteCase('draft anchor',draftBridge+`
+    const [h]=setup(0,100,99);
+    const panel=${panel};
+    const draft=bridge.rows().find(r=>r.title===(panel?'private panel note':'private answer'));
+    must('no lookup on collection',lookups.length,0);
+    const hit=panel?panelHit:itemHit;
+    const pending=bridge.pick(draft,{origin:'keyboard'});
+    const request=await lookup();
+    must('only the public ID',request.url,'/s/session/board/search?mode=jump&q='+(panel?'p1':'42'));
+    request.reply([{...hit,topic:'other',entry:'e6'},{...hit,panel:'p11',id:'421',entry:'e7'},
+      {...hit,kind:'board-entry',entry:'e8'},hit]);
+    await reply(0,answer(panel?panelRow(70,'p1',false):itemRow(70,42),70,70,69));
+    await pending;
+    must('one lookup',lookups.length,1);
+    must('bounded cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50']);
+    must('visibleAfter',bounds(h),[[0,70,69],[70,100,29]]);
+    must('focus',focused,[panel?'p1':'item-42']);
+    must('released',[holds.size,api.seeks(),notices],[0,0,[]]);
+  `);
+});
+
+test('mounted drafts and unanchored daemon answers need no lookup',()=>{
+  paletteCase('local first',draftBridge+`
+    setup(0,100,99,panelRow(100,'p1',false));
+    await bridge.pick(bridge.rows().find(r=>r.panel));
+    await bridge.pick({kind:'board-answer',topic:'a',id:'42',settled:true,score:1});
+    must('local target focused',focused,['p1']);
+    must('no extra requests',[lookups.length,ranges.length],[0,0]);
+    must('unanchored keyboard result',notices,['js.whiteboard.jump.itemmissing']);
+  `);
+});
+
+test('superseding a draft lookup aborts it and drops late hits',()=>{
+  paletteCase('superseded',draftBridge+`
+    setup(0,100,99,panelRow(100,'p1',false));
+    const rows=bridge.rows();
+    const pending=bridge.pick(rows.find(r=>r.id),{origin:'click'});
+    const request=await lookup();
+    await bridge.pick(rows.find(r=>r.panel));
+    must('cancelled',[request.signal.aborted,holds.size],[true,0]);
+    request.reply([itemHit]);
+    await pending;
+    must('only newer pick lands',[focused,ranges.length,notices,api.seeks()],[['p1'],0,[],0]);
+  `);
+});
+
+test('incomplete draft lookup cannot authorize a historical click',()=>{
+  paletteCase('incomplete',draftBridge+`
+    setup(0,100,99);
+    const pending=bridge.pick(bridge.rows().find(r=>r.id),{origin:'click'});
+    (await lookup()).reply([itemHit],false);
+    await pending;
+    must('unavailable',[focused,ranges.length,notices],[[],0,['js.whiteboard.jump.itemmissing']]);
+  `);
+});
+
+test('settled draft answer without a transition permits one explicit click fallback',()=>{
+  runCase('draft fallback','(async function(){'+palettePrelude+draftBridge+`
+    setup(0,10,9);
+    const pending=bridge.pick(bridge.rows().find(r=>r.id),{origin:'click'});
+    (await lookup()).reply([{kind:'board-item',topic:'a',id:'42',settled:true}]);
+    await waitUntil('settled draft fallback',()=>requests.length>0);
+    requests[0].resolve([{name:'a',html:full('a',itemRow(2,42)+row(10))}]);
+    await pending;
+    must('only one owner read',requests.map(r=>r.query),['name=a']);
+    must('settled target',[focused,ranges.length,notices],[['item-42'],0,[]]);
+    done();`);
+});
+
 for(const kind of ['board-item','board-answer']){
   test('palette Enter seeks settled '+kind+' beyond tail',()=>{
     paletteCase(kind,`

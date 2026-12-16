@@ -370,7 +370,8 @@
   function hydrateTopic(section, opt) { return hydrateSections([section], opt); }
   /* seekPalette lands one board search hit inside its mounted topic section
      and resolves the landed element, or null when the target is unavailable
-     or the pick went stale. Order: what the page already holds, one bounded
+     or the pick went stale. Order: what the page already holds, an optional
+     resolveAnchor lookup for a missing draft target, one bounded
      page cut into the lazy gap holding row.entry (seekRange), then, only for
      a historical target (anchored by an entry, or row.settled) an explicit
      click still cannot mount, the owning topic's whole history; a lazy panel
@@ -415,7 +416,7 @@
   function seekPalette(owner, row, options) {
     options = options || {};
     var epoch = historyEpoch, signal = options.signal, seek = { row: null }, waited = false;
-    var ids = seekIds(row), at = /^e([1-9][0-9]*)$/.exec(row && row.entry || '');
+    var ids = seekIds(row), at;
     function live() {
       return epoch === historyEpoch && !(signal && signal.aborted) && (!options.current || !!options.current()) && !!owner && owner.isConnected !== false;
     }
@@ -442,6 +443,16 @@
     if (signal) signal.addEventListener('abort', release);
     return Promise.resolve().then(function () {
       var node = live() ? locate() : null;
+      if (node || !options.resolveAnchor || !live()) return node;
+      waited = true;
+      return options.resolveAnchor(row, signal).then(function (hit) {
+        if (!hit || !live()) return null;
+        row = hit;
+        ids = seekIds(row);
+        return locate();
+      });
+    }).then(function (node) {
+      at = /^e([1-9][0-9]*)$/.exec(row.entry || '');
       if (node || !at || !live()) return node;
       waited = true;
       return seekRange(owner, +at[1], row.visibleAfter, ids, live, locate, true);

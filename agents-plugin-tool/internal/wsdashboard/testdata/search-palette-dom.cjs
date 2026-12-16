@@ -70,7 +70,7 @@ module.exports = function renderedEntries(source, fixture) {
   const q = (selector, node = root) => node.querySelectorAll(selector);
   root.createElement = tag => { assert.equal(tag, 'template'); return new Node({ tag }); };
   const ctx = vm.createContext({ q, framed: false, doc: root, region: () => root, chipList: () => [], topicNoteEntries: () => [] , window: {} });
-  const start = source.indexOf('  function paletteText('), end = source.indexOf('  // paletteNavTopic', start);
+  const start = source.indexOf('  function paletteText('), end = source.indexOf('  function paletteNavTopic(', start);
   assert(start >= 0 && end > start);
   vm.runInContext(source.slice(start, end), ctx);
   const pages = q('template[data-history-gap]');
