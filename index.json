@@ -453,9 +453,6 @@
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
     },
-    "261216-bug-desktop-capture-overlay-outer-shell-top-layer": {
-      "registered_at": "2026-12-16T11:09:28Z"
-    },
     "261216-bug-electron-reload-will-prevent-unload-and-draft-guard": {
       "registered_at": "2026-12-16T12:53:01Z"
     },
