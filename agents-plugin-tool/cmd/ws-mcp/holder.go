@@ -14,13 +14,14 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/acpshard"
+	"github.com/kang-sw/devenv/internal/pishard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
 type holderArguments struct {
-	kind, cacheDir, instanceID string
-	idle, unconsumed           time.Duration
+	kind, cacheDir, instanceID, shardAdapter string
+	idle, unconsumed                         time.Duration
 }
 
 func validLowerHex(s string, n int) bool {
@@ -33,7 +34,7 @@ func validLowerHex(s string, n int) bool {
 
 func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) {
 	usage := func() {
-		fmt.Fprintln(stderr, "Usage: ws-mcp holder serve --kind=core|pty|shard --cache-dir=<absolute-path> [--instance-id=<32-hex>] [--idle-grace=10m] [--unconsumed-grace=24h]\nCore, PTY, and shard are independent multiplexed holders.")
+		fmt.Fprintln(stderr, "Usage: ws-mcp holder serve --kind=core|pty|shard --cache-dir=<absolute-path> [--instance-id=<32-hex>] [--shard-adapter=framed] [--idle-grace=10m] [--unconsumed-grace=24h]\nCore, PTY, and shard are independent multiplexed holders.")
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		usage()
@@ -49,6 +50,7 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 	kind := fs.String("kind", "", "required holder kind: core, pty, or shard")
 	cache := fs.String("cache-dir", "", "required absolute cache root")
 	instanceID := fs.String("instance-id", "", "required 32-lowercase-hex holder ID for shard only")
+	adapter := fs.String("shard-adapter", "", "optional framed adapter for shard only")
 	idle := fs.Duration("idle-grace", wsholdergo.DefaultIdleGrace, "positive empty-holder idle grace")
 	unconsumed := fs.Duration("unconsumed-grace", wsholdergo.DefaultUnconsumedGrace, "positive unconsumed-result retention, at least idle grace")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -64,15 +66,20 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 		return holderArguments{}, 2, errors.New("--kind is required and must be core, pty, or shard")
 	}
 	explicit := false
-	instanceSet := false
+	instanceSet, adapterSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "unconsumed-grace":
 			explicit = true
 		case "instance-id":
 			instanceSet = true
+		case "shard-adapter":
+			adapterSet = true
 		}
 	})
+	if adapterSet && (*kind != "shard" || *adapter != wsholdergo.ShardAdapterFramed) {
+		return holderArguments{}, 2, errors.New("--shard-adapter must be framed and is only supported for shard")
+	}
 	if *kind == "shard" {
 		if !validLowerHex(*instanceID, 32) {
 			return holderArguments{}, 2, errors.New("--instance-id is required for shard and must be 32 lowercase hex")
@@ -92,7 +99,7 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 	if !explicit {
 		*unconsumed = max(*unconsumed, *idle)
 	}
-	return holderArguments{kind: *kind, cacheDir: *cache, instanceID: *instanceID, idle: *idle, unconsumed: *unconsumed}, 0, nil
+	return holderArguments{kind: *kind, cacheDir: *cache, instanceID: *instanceID, shardAdapter: *adapter, idle: *idle, unconsumed: *unconsumed}, 0, nil
 }
 func holderMain(args []string, stderr io.Writer) int {
 	bootstrap := wsholdergo.BootstrapFromEnvironment()
@@ -123,7 +130,11 @@ func holderMain(args []string, stderr io.Writer) int {
 		locks := verifiedHolderLockStarter()
 		starter, executable = locks, locks.identity
 	case "shard":
-		starter = acpshard.New(wsholdergo.NativeStarter(), filepath.Join(o.cacheDir, "holders-go", "shards"), stderr)
+		newShard := acpshard.New
+		if o.shardAdapter == wsholdergo.ShardAdapterFramed {
+			newShard = pishard.New
+		}
+		starter = newShard(wsholdergo.NativeStarter(), filepath.Join(o.cacheDir, "holders-go", "shards"), stderr)
 	}
 	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Executable: executable, InstanceID: o.instanceID, Starter: starter, Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
 	if err != nil {
