@@ -518,7 +518,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T09:40:54Z"
+        "touched_at": "2026-12-16T09:43:26Z",
+        "impl": {
+          "branch": "impl/develop/yelp-slimy-bonus"
+        }
       }
     },
     "261216-bug-worktree-release-settlement-barrier": {
@@ -590,9 +593,6 @@
           "branch": "impl/develop/hate-grape-purge"
         }
       }
-    },
-    "261216-feat-tier-routing-ui-rework": {
-      "registered_at": "2026-12-16T02:53:17Z"
     },
     "261216-feat-tracker-stage1-global-docking-adapter": {
       "registered_at": "2026-12-16T06:10:57Z"
