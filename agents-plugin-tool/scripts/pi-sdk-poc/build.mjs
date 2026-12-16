@@ -29,7 +29,11 @@ const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 // event serialization and model selection, but leave process I/O, shutdown and
 // signals to the shard. Fail closed when an SDK upgrade moves a splice.
 function adapt(file, replacements) {
-  const path = join(modules, sdk, "dist", file);
+  adaptModule(join(sdk, "dist", file), replacements);
+}
+
+function adaptModule(file, replacements) {
+  const path = join(modules, file);
   let code = fs.readFileSync(path, "utf8");
   for (const [before, after] of replacements) {
     assert.equal(code.split(before).length, 2, file + " needs re-audit: " + before);
@@ -38,7 +42,59 @@ function adapt(file, replacements) {
   fs.writeFileSync(path, code);
 }
 
+// The resolver and cwd polyfill require block replacements. Check the exact
+// upstream inputs before editing either dependency in the temporary install.
+function patchPinned(file, expected, patch) {
+  const path = join(modules, file);
+  const code = fs.readFileSync(path, "utf8");
+  assert.equal(sha256(code), expected, file + " needs re-audit");
+  fs.writeFileSync(path, patch(code));
+}
+
+function adaptSubprocesses() {
+  patchPinned("cross-spawn/lib/util/resolveCommand.js",
+    "e525fe739aba01cf5eee6473df449cdda93df6266effa8eae0fcfb9a4e6c5de6",
+    () => fs.readFileSync(join(source, "resolve-command.cjs")));
+  // Pass the resolved path through cross-spawn's existing cmd/shim escaping.
+  // Otherwise Windows performs a second lookup with different search rules.
+  adaptModule("cross-spawn/lib/parse.js", [
+    ["const commandFile = detectShebang(parsed);",
+      "const commandFile = detectShebang(parsed); if (commandFile) parsed.command = commandFile;"],
+  ]);
+  // graceful-fs installs a pre-Node-12 process-wide cwd cache and invalidator.
+  patchPinned("graceful-fs/polyfills.js",
+    "66ea1687ed5edf39d67296d26edccc8da695d9a869303a78d0e580cd770aca27",
+    code => code.replace(/var origCwd[^]*?var platform/, "var platform")
+      .replace(/process\.cwd = function[^]*?module\.exports/, "module.exports"));
+
+  // Keep the slot home and native login controls out of child environments.
+  const scrub = `for (const key of Object.keys(env)) {
+        if (/^(PI_CODING_AGENT_DIR$|WS_(PI_LOGIN_|MCP_|HOSTED_))/i.test(key)) delete env[key];
+    }`;
+  adaptModule("@earendil-works/pi-mcp/dist/transports/stdio.js", [
+    ["const child = crossSpawn(", scrub + "\n        const child = crossSpawn("],
+  ]);
+  // Git uses explicit checkout directories. Other operations, including the
+  // synchronous npm root probe, default to the session. File descriptors
+  // bypass our JS output guard, so only the interactive CLI can inherit them.
+  adapt("core/package-manager.js", [
+    ["function getEnv() {", `function getEnv() {
+    const env = { ...packageEnv() };
+    ${scrub}
+    return env;
+}
+function packageEnv() {`],
+    ['cwd: options?.cwd,\n            stdio: isStdoutTakenOver() ? ["ignore", 2, 2] : "inherit",',
+      'cwd: options?.cwd ?? this.cwd,\n            stdio: process.argv[2] === "--pty" && !isStdoutTakenOver() ? "inherit" : "ignore",'],
+    ['cwd: options?.cwd,\n            stdio: ["ignore", "pipe", "pipe"],',
+      'cwd: options?.cwd ?? this.cwd,\n            stdio: ["ignore", "pipe", "pipe"],'],
+    ["const result = spawnProcessSync(command, args, {",
+      "const result = spawnProcessSync(command, args, {\n            cwd: this.cwd,"],
+  ]);
+}
+
 function adaptSdk() {
+  adaptSubprocesses();
   adapt("main.js", [["function buildSessionOptions(", "export function buildSessionOptions("]]);
   adapt("modes/rpc/rpc-mode.js", [
     ["runRpcMode(runtimeHost)", "runRpcMode(runtimeHost, channel)"],
@@ -113,6 +169,7 @@ try {
   }
 
   const js = result.outputFiles[0].contents;
+  assert.ok(!result.outputFiles[0].text.includes("process.chdir"), "Unexpected process.chdir in SDK");
 
   const files = new Map([[entry, js]]);
   for (const [file, expected] of Object.entries(audit.wasmSha256)) {

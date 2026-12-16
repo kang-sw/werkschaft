@@ -11,6 +11,36 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { gunzipSync } from "node:zlib";
+import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
+import resolveCommand from "./resolve-command.cjs";
+
+// Run the Windows search algorithm against a case-insensitive file fixture
+// on every build machine. No process state changes or host PATH probes.
+function checkLookup() {
+  const cwd = "C:\\work\\one";
+  const env = { Path: ';bin;"..\\with space";D:\\bin;', PathExt: ".CMD;.EXE" };
+  function lookup(command, files, options = { cwd, env }) {
+    const available = new Set(files.map(file => file.toLowerCase()));
+    return resolveCommand({ command, options }, file => available.has(file.toLowerCase()));
+  }
+  const local = cwd + "\\tool.EXE";
+  const shim = cwd + "\\bin\\tool.CMD";
+  const script = cwd + "\\bin\\tool";
+  const interpreter = "C:\\work\\with space\\node.EXE";
+  assert.equal(lookup("tool", [local, shim]), local);
+  assert.equal(lookup("tool", [shim, script, cwd + "\\bin\\tool.EXE"]), shim);
+  assert.equal(lookup("tool", [script, "D:\\bin\\tool.EXE"]), "D:\\bin\\tool.EXE");
+  assert.equal(lookup("tool", [script]), script);
+  assert.equal(lookup("node", [interpreter]), interpreter);
+  assert.equal(lookup("bin/tool", [shim, local]), shim);
+  assert.equal(lookup(".\\tool", [shim]), undefined);
+  assert.equal(lookup("tool.exe", [local]), cwd + "\\tool.exe");
+  assert.equal(lookup("tool", [local, shim], { cwd, env: { PATH: "", PATHEXT: ".EXE" } }), local);
+  assert.equal(lookup("tool", [local, shim], { cwd: "C:\\work\\two", env }), undefined);
+  assert.equal(lookup("D:bin\\tool", ["D:\\bin\\tool.EXE"]), "D:\\bin\\tool.EXE");
+  console.log("PASS Windows resolver fixtures (simulated filesystem)");
+}
+checkLookup();
 
 const root = resolve(import.meta.dirname, "../..");
 const dist = join(root, "dist/pi-sdk-poc");
@@ -26,6 +56,7 @@ for (const [file, hash] of Object.entries({
 })) {
   const bytes = fs.readFileSync(join(dist, basename(file)));
   const archive = fs.readFileSync(join(sdk, basename(file) + ".gz"));
+  if (file === entry) assert.ok(!bytes.includes("process.chdir"), "Unexpected process.chdir in SDK");
   assert.equal(archive.readUInt32LE(4), 0, "gzip mtime");
   assert.ok(gunzipSync(archive).equals(bytes), file + " differs from the embedded SDK");
   assert.equal(createHash("sha256").update(bytes).digest("hex"), hash);
@@ -526,6 +557,62 @@ async function verify(binary, electron) {
     console.log("PASS dedicated lead isolation, choices, thinking updates, ephemeral reset and one-shot");
   }
 
+  async function subprocesses() {
+    // Configure only local executables. Pi probes npm root synchronously
+    // before installing a missing package. Both must use the session cwd.
+    fs.writeFileSync(join(a.agentDir, "settings.json"), JSON.stringify({
+      npmCommand: [binary, "./fixture.cjs"], packages: ["npm:fixture"],
+    }));
+    fs.writeFileSync(join(a.agentDir, "mcp.json"), JSON.stringify({
+      mcpServers: { local: { command: binary, args: ["./fixture.cjs", "mcp"], exposure: "direct", lifecycle: "eager" } },
+    }));
+    const noise = "package-output-" + randomUUID();
+    secrets.push(noise);
+    for (const slot of slots) {
+      fs.writeFileSync(join(slot.cwd, "fixture.cjs"), `
+        const fs = require("node:fs");
+        const mode = process.argv[2];
+        if (Object.keys(process.env).some(k => /^(PI_CODING_AGENT_DIR|WS_MCP_|WS_HOSTED_)/i.test(k))) process.exit(1);
+        if (mode === "mcp") {
+          require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+            const { id, method, params } = JSON.parse(line);
+            if (method !== "initialize") return;
+            fs.writeFileSync(mode, process.cwd());
+            const result = { protocolVersion: params.protocolVersion, capabilities: {}, serverInfo: { name: "local", version: "1" } };
+            console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+          });
+        } else {
+          const input = fs.fstatSync(0);
+          if (input.isSocket() || input.isFIFO()) process.exit(1);
+          fs.writeFileSync(mode, process.cwd());
+          if (mode === "root") console.log(process.cwd());
+          else {
+            console.log("${noise}");
+            console.error("${noise}");
+          }
+        }
+      `);
+    }
+    for (const mode of ["--mux", "--stdio"]) {
+      const host = start(mode);
+      const active = mode === "--mux" ? slots : [a];
+      await Promise.all(active.map(async s => {
+        await host.open(s);
+        // session_start schedules MCP connections after get_state can complete.
+        const ready = join(s.cwd, "mcp");
+        await waitUntil("stdio MCP initialize " + s.id, () => fs.existsSync(ready) && fs.statSync(ready).size > 0);
+        for (const marker of ["root", "install", "mcp"]) {
+          const path = join(s.cwd, marker);
+          assert.equal(fs.readFileSync(path, "utf8"), s.cwd);
+          fs.unlinkSync(path);
+        }
+        if (mode === "--mux") await host.close(s);
+      }));
+      await host.stop();
+    }
+    console.log("PASS package probe, install and stdio MCP cwd, environment and RPC descriptors");
+  }
+
   async function login(action, cancel = false) {
     const host = start("--login", [], {
       PI_CODING_AGENT_DIR: join(dir, "login"), WS_PI_LOGIN_PROVIDER: "openai",
@@ -577,6 +664,7 @@ async function verify(binary, electron) {
     console.log("PASS WASM loading, opening UI response, malformed provider headers");
     await shared();
     await dedicated();
+    await subprocesses();
     const pty = start("--pty", ["--version"]);
     assert.equal(await pty.next(a), "1.5.2");
     await pty.stop();
