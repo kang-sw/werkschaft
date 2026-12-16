@@ -219,6 +219,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		wakes = newLockWakes(opts, "")
 	}
 	defer wakes.close()
+	wakes.bindProfile(profile)
+	profileFingerprint := profile.IdentityFingerprint()
 	var telemetry *lockRemoteTelemetryForwarder
 	if remoteTelemetryRun(start) {
 		telemetryFactory := deps.Telemetry
@@ -873,7 +875,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				wakes.remote("released", m)
 				return portable
 			case wslockremote.ControlTelemetry:
-				if telemetry != nil {
+				if telemetry != nil && m.Telemetry != nil {
+					m.Telemetry.ProfileFingerprint = profileFingerprint
 					telemetry.offer(m.Telemetry)
 				}
 			default:

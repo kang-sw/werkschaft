@@ -154,6 +154,14 @@ func (w *lockWakes) event(e wslock.Event) {
 	}
 }
 
+// bindProfile captures the configuration actually used to dial this attempt.
+// Remote controls never supply or replace this generation.
+func (w *lockWakes) bindProfile(profile wslockremote.Profile) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.body.ProfileFingerprint = profile.IdentityFingerprint()
+}
+
 func (w *lockWakes) publishLocked(event string) {
 	if w.closed || w.final {
 		return
