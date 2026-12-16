@@ -4,7 +4,7 @@ declare namespace ws {
     /**
      * Lead-only. Read the `whiteboard` playbook (ws/playbook.read) before first use; it defines the commands.
      * @tier 0
-     * @brief Update board panels and questions with XML. Send large views directly.
+     * @brief Send XML for panels and asks. Submit large views directly.
      */
     function update(args: {
       /**
@@ -22,7 +22,8 @@ declare namespace ws {
 declare namespace ws {
   namespace whiteboard {
     /**
-     * Lead-only, read-only. Read the `whiteboard` playbook (ws/playbook.read) before first use; it defines the payload.
+     * Lead-only, read-only. Read the `whiteboard` playbook (ws/playbook.read) before first use. Choose item filters, stream selectors or a direct panel/entry read. Use whiteboard.explore for broad searches.
+     * @wireDesc Lead-only. Read the `whiteboard` playbook (ws/playbook.read) first. The payload overrides flat filters. Item queries default to open for topics and page 20 items (max 100). See ws/doc for filters and limits.
      * @tier 1
      * @brief Read board topics, panels, logs and asks.
      */
@@ -32,31 +33,99 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Defined by the whiteboard playbook.
+       * Query object from the whiteboard playbook. Overrides all flat filters. In ws/do, omit unused flat arguments because preflight still validates them.
+       * @wireOmit
        */
       payload?: object;
-      /** Optional flat query fields; when payload is present, payload wins. */
+      /**
+       * Topic name or nonempty list of names. Without item selectors, discover topics and recent entries.
+       * @wireOmit
+       */
       topic?: string | Array<string>;
+      /**
+       * Case-insensitive substring. Item queries search titles, options, rationales and answers.
+       * @wireOmit
+       */
       text?: string;
+      /**
+       * Include current topic content at any item depth. Default false.
+       * @wireOmit
+       */
       body?: boolean;
+      /**
+       * Include closed topics. Defaults on for targeted queries (topic, text or item IDs).
+       * @wireOmit
+       */
       closed?: boolean;
+      /**
+       * Stream selector for logs, panel versions or both. Never combine stream selectors with item filters.
+       * @wireOmit
+       */
       entries?: "log" | "panel" | "all";
+      /**
+       * Stream entries strictly after an RFC3339 time or an existing eN entry ID.
+       * @wireOmit
+       */
       since?: string;
+      /**
+       * Most recent matching entries per topic. Positive, default 10.
+       * @wireOmit
+       */
       last?: int;
+      /**
+       * Select agent or system logs. Incompatible with entries: "panel".
+       * @wireOmit
+       */
       kind?: "agent" | "system";
+      /**
+       * Verbatim latest panel by pN or exact version by eN. Only topic may accompany a direct read.
+       * @wireOmit
+       */
       panel?: string;
+      /**
+       * Verbatim log or reply by eN. Only topic may accompany a direct read.
+       * @wireOmit
+       */
       entry?: string;
+      /**
+       * One numeric item ID. Combined with ids by union. Includes settled items by default.
+       * @wireOmit
+       */
       id?: int;
+      /**
+       * Nonempty list of numeric item IDs. Includes settled items by default.
+       * @wireOmit
+       */
       ids?: Array<int>;
-      /** Topic items default open. */
-      status?: string | Array<string>;
+      /**
+       * Exact item status or nonempty list. Defaults to open for topic or untargeted item queries, all for IDs or standalone text.
+       * @wireOmit
+       */
+      status?: ("open" | "answered" | "assumed" | "commented" | "withdrawn" | "superseded") | Array<"open" | "answered" | "assumed" | "commented" | "withdrawn" | "superseded">;
+      /**
+       * Use topics for counts, items for titles, summary for open details and settled summaries, full for details selected by fields (default all). Defaults to summary with topic or IDs, otherwise items.
+       * @wireOmit
+       */
       depth?: "topics" | "items" | "summary" | "full";
-      fields?: Array<string>;
-      /** Item page start; default 0. */
+      /**
+       * Nonempty selection of details at full depth. Implies full when depth is omitted.
+       * @wireOmit
+       */
+      fields?: Array<"options" | "recommendation" | "rationale" | "answer" | "answered_at" | "answer_quote" | "links">;
+      /**
+       * Skip this many items in ascending ID order, default 0.
+       * @wireOmit
+       */
       offset?: int;
-      /** Default 20, max 100. */
+      /**
+       * Items per page, default 20, maximum 100.
+       * @wireOmit
+       */
       limit?: int;
-      /** Default 16384 (1024..65536); panel/entry uncapped. */
+      /**
+       * Direct output budget including footers, default 16384 (1024..65536). Omit for uncapped panel or entry reads. In ws/do set explicitly to allow a truncated page.
+       * @wireOmit
+       */
       max_bytes?: int;
     }): string;
   }
@@ -68,7 +137,7 @@ declare namespace ws {
      * Top-level lead only. A small read-only explorer reads your board and cited files, returning an English Summary, exact whiteboard.query commands, and Gaps. Prefer over whiteboard.query for broad sweeps; use whiteboard.query for known panel/entry/id fetches. Waits up to wait_sec, then returns async with agent_id; the report arrives by mail. Sync calls block ws/do; call directly or use async: true when batching.
      * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
      * @tier 2
-     * @brief Read-only broad board searches; prefer over whiteboard.query.
+     * @brief Delegate broad board searches. Use whiteboard.query for known IDs.
      */
     function explore(args: {
       /**
@@ -91,9 +160,7 @@ declare namespace ws {
        * Return status async at once; the report arrives by mail.
        */
       async?: boolean;
-      /**
-       * "json" for the structured result; text when omitted.
-       */
+      /** Direct MCP accepts "json" or "" (default text). Explicit "text" is invalid. In ws/do a blank or omitted format selects JSON. */
       format?: string;
     }): Record<string, unknown>;
   }
@@ -103,8 +170,9 @@ declare namespace ws {
   namespace whiteboard {
     /**
      * Board explorer only. Read a verbatim board-cited file (topics, panels, log, items, linked tickets) or a file under a cited mockup index.html directory. Images return image content; other files return UTF-8 text.
+     * @returnShape { path: string; content: string; offset: number; byte_offset: number; lines_returned: number; truncated: boolean; next_offset?: number; next_byte_offset?: number } | { path: string; mime_type: string; bytes: number }
      * @tier 1
-     * @brief Read a board-cited file; explorer only.
+     * @brief Explorer only. Read a cited file.
      */
     function read_referenced(args: {
       /**
@@ -124,12 +192,10 @@ declare namespace ws {
        */
       byte_offset?: int;
       /**
-       * Text bytes per call; default 16384, max 65536 (2000 lines max).
+       * Direct text bytes per call, default 16384, max 65536 (2000 lines max). In ws/do set explicitly to allow a truncated slice.
        */
       max_bytes?: int;
-      /**
-       * "json" for content plus cursor fields; text when omitted.
-       */
+      /** Omit or use "" or "text" for text, including in ws/do. Set "json" for text and cursors or image metadata alongside the image block. */
       format?: string;
     }): string;
   }
@@ -140,7 +206,7 @@ declare namespace ws {
     /**
      * Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.
      * @tier 2
-     * @brief Load a board zip; inspect with whiteboard.query.
+     * @brief Restore a board zip with backup. Inspect the result with whiteboard.query.
      */
     function load(args: {
       /**
@@ -160,7 +226,7 @@ declare namespace ws {
     /**
      * For a top-level lead, or a store's support conversation, whose writes go to its own store only. Read the `tracker` playbook (ws/playbook.read) before first use; it defines the commands.
      * @tier 2
-     * @brief Apply tracker events to an authorized store; support conversations write only their own store.
+     * @brief Apply events as a top-level lead or as support for your own store only.
      */
     function update(args: {
       /**
@@ -179,18 +245,108 @@ declare namespace ws {
   namespace tracker {
     /**
      * Read-only; for a top-level lead, or a store's support conversation. Read the `tracker` playbook (ws/playbook.read) before first use; it defines the payload.
-     * @returnShape { stores: { id: string; label: string; member: string; remote: string | null; hidden?: boolean; sync?: { online: boolean; syncedAt: string | null; upstream: number; unpushed: ({ open: boolean; ts: string; events: (string)[] | null; })[] | null; error?: string; wikiWarnings?: (string)[]; }; today?: { work: (string)[] | null; pending: (string)[] | null; confirms: (string)[] | null; }; error?: string }[]; profiles: { version: number; last: number; profiles: ({ org: string; family: string; given: string; })[] | null; } } | { viewer: { member: string; stream: string; name: string; profile: { org: string; family: string; given: string; } | null; admin: boolean; lead: string | null; followers: (string)[] | null; reach: Record<string, number> | null; isMember: boolean; }; priority: { names: (string)[] | null; default: number; }; attachments: { max_bytes: number; }; labels: ({ id: string; name: string; color: string; })[] | null; orgs: ({ id: string; name: string; head: string; removed: string | null; })[] | null; members: Record<string, { id: string; name: string; profile: { org: string; family: string; given: string; }; avatar: string; leads: (string)[] | null; keys: (string)[] | null; revoked: ({ key: string; by: string; })[] | null; removed: string | null; joined: string | null; admin: boolean; children: (string)[] | null; depth: number | null; role: string; }> | null; admins: (string)[] | null; rolesProblems: (string)[] | null; items: Record<string, { id: string; alias: string; kind: string; title: string; body: string; bodyRev: (string)[] | null; project: string; labels: (string)[] | null; due: string | null; start?: string; priority: number; priorityLevel: number; priorityName: string; parent: string | null; children: (string)[] | null; author: string; ts: string; hidden: boolean; canUnhide?: boolean; edited: { id: string; ts: string; } | null; status: string | null; counted: boolean; rollup: { total: number; counts: Record<string, number> | null; blocked: (string)[] | null; }; lastActivity: string; started: string | null; assignments: (string)[] | null; pending: (string)[] | null; thread: (string)[] | null; concurrent: number; depth: number; chain: (string)[] | null; mentions: (string)[] | null; attachments: ({ oid: string; name: string; size: number; mime: string; })[] | null; refs: (string)[] | null; backrefs: (string)[] | null; open: { id: string; by: string; scope: string; ts: string; } | null; claimable: boolean; requests: (string)[] | null; cc: (string)[] | null; ccSources: Record<string, { personal: boolean; orgs: (string)[] | null; }> | null; orgCC: ({ org: string; added: (string)[] | null; })[] | null; ccExcluded?: (string)[]; }> | null; itemOrder: (string)[] | null; assignments: Record<string, { id: string; item: string; to: string; by: string; sender: string; completion: string; state: string; forced: boolean; status: string; note: string | null; noteBy: string | null; via: string; ts: string; inherited: boolean; ruleLevels: number | null; rule: string | null; ruleRequest: boolean; fallback: boolean; handoffOf: string | null; handoffFrom: string | null; handoffNote: string | null; answerNote: string | null; restored: { id: string; ts: string; } | null; restores: string | null; accepted: { id: string; ts: string; } | null; leadAtAccept: string | null; ended: { id: string; type: string; ts: string; by: string; } | null; depth: number | null; statusOrigin: string | null; statusBy: string | null; lastUpdate: string; stale: boolean; }> | null; requests: Record<string, { id: string; item: string; by: string; assignee: string; assignment: string | null; state: string; note: string | null; answerNote: string | null; ts: string; ended: { id: string; type: string; ts: string; by: string; } | null; }> | null; rules: Record<string, { id: string; item: string; via: string; by: string; root: string; assignRoot: string; org: string | null; includeRoot: boolean; levels: number | null; completion: string; state: string; request: string | null; ended: string | null; ts: string; }> | null; comments: Record<string, { id: string; item: string; author: string; body: string; reply_to: string | null; ts: string; edited: { id: string; ts: string; } | null; hidden: string | null; canUnhide?: boolean; mentions: (string)[] | null; attachments: ({ oid: string; name: string; size: number; mime: string; })[] | null; refs: (string)[] | null; }> | null; events: ({ id: string; alias: string; stream: string; member: string; seq: number; ts: string; type: string; origin: string; payload: unknown; status: string; reason: string | null; ignored: boolean; markers: ({ kind: string; field: string; other: string; otherMember: string | null; winner: string; mine: string | null; theirs: string | null; })[] | null; superseded: ({ field: string; by: string; why: string; })[] | null; thread: string | null; parentThread: string | null; })[] | null; notices: (unknown)[] | null; my: { assignments: (string)[] | null; today: { work: (string)[] | null; pending: (string)[] | null; confirms: (string)[] | null; }; received: { pending: (string)[] | null; answered: (string)[] | null; sent: (string)[] | null; }; given: (string)[] | null; created: (string)[] | null; team: ({ id: string; depth: number; outside: boolean; open: (string)[] | null; pending: (string)[] | null; waiting: (string)[] | null; counts: Record<string, number> | null; load: number; stale: number; overdue: number; fallback: number; last: string | null; })[] | null; requests: { incoming: (string)[] | null; outgoing: (string)[] | null; }; badge: (string)[] | null; related: { cc: (string)[] | null; mentioned: (string)[] | null; closed: (string)[] | null; }; ccNotices: ({ key: string; type: string; item: string; event: string; by: string; to: string | null; status: string | null; ts: string; })[] | null; }; stats: { events: number; commits: number; flagged: number; concurrent: number; }; heads: Record<string, number> | null; now: string; store: { name: string; label: string; remote: string | null; }; sync: { online: boolean; syncedAt: string | null; upstream: number; unpushed: ({ open: boolean; ts: string; events: (string)[] | null; })[] | null; error?: string; wikiWarnings?: (string)[]; }; clones: Record<string, ({ stream: string; online: boolean | null; unpushed: number; })[] | null> | null; }
+     * @returnShape StoreDirectory | StoreView;
+     * type Strings = string[] | null;
+     * type StoreDirectory = {
+     *   stores: StoreSummary[]; profiles: { version: number; last: number; profiles: Profile[] | null; }
+     * };
+     * type StoreView = {
+     *   viewer: Viewer; priority: { names: Strings; default: number; };
+     *   attachments: { max_bytes: number; }; labels: { id: string; name: string; color: string; }[] | null;
+     *   orgs: { id: string; name: string; head: string; removed: string | null; }[] | null;
+     *   members: Record<string, Member> | null; admins: Strings; rolesProblems: Strings;
+     *   items: Record<string, Item> | null; itemOrder: Strings;
+     *   assignments: Record<string, Assignment> | null; requests: Record<string, Request> | null;
+     *   rules: Record<string, Rule> | null; comments: Record<string, Comment> | null;
+     *   events: Event[] | null; notices: unknown[] | null; my: PersonalView; stats: { events: number;
+     *   commits: number; flagged: number; concurrent: number; }; heads: Record<string, number> | null; now: string;
+     *   store: { name: string; label: string; remote: string | null; }; sync: TrackerSync;
+     *   clones: Record<string, { stream: string; online: boolean | null; unpushed: number; }[] | null> | null
+     * };
+     * type TrackerSync = {
+     *   online: boolean; syncedAt: string | null; upstream: number; unpushed: { open: boolean; ts: string;
+     *   events: Strings; }[] | null; error?: string; wikiWarnings?: string[]
+     * };
+     * type Today = { work: Strings; pending: Strings; confirms: Strings; };
+     * type Profile = { org: string; family: string; given: string; };
+     * type Stamp = { id: string; ts: string; };
+     * type Attachment = { oid: string; name: string; size: number; mime: string; };
+     * type EndEvent = { id: string; type: string; ts: string; by: string; };
+     * type StoreSummary = {
+     *   id: string; label: string; member: string; remote: string | null; hidden?: boolean; sync?: TrackerSync;
+     *   today?: Today; error?: string
+     * };
+     * type Viewer = {
+     *   member: string; stream: string; name: string; profile: Profile | null; admin: boolean;
+     *   lead: string | null; followers: Strings; reach: Record<string, number> | null; isMember: boolean
+     * };
+     * type Member = {
+     *   id: string; name: string; profile: Profile; avatar: string; leads: Strings;
+     *   keys: Strings; revoked: { key: string; by: string; }[] | null; removed: string | null;
+     *   joined: string | null; admin: boolean; children: Strings; depth: number | null; role: string
+     * };
+     * type Item = {
+     *   id: string; alias: string; kind: string; title: string; body: string; bodyRev: Strings;
+     *   project: string; labels: Strings; due: string | null; start?: string; priority: number;
+     *   priorityLevel: number; priorityName: string; parent: string | null; children: Strings; author: string;
+     *   ts: string; hidden: boolean; canUnhide?: boolean; edited: Stamp | null; status: string | null;
+     *   counted: boolean; rollup: { total: number; counts: Record<string, number> | null; blocked: Strings; };
+     *   lastActivity: string; started: string | null; assignments: Strings; pending: Strings;
+     *   thread: Strings; concurrent: number; depth: number; chain: Strings; mentions: Strings;
+     *   attachments: Attachment[] | null; refs: Strings; backrefs: Strings; open: { id: string;
+     *   by: string; scope: string; ts: string; } | null; claimable: boolean; requests: Strings;
+     *   cc: Strings; ccSources: Record<string, { personal: boolean; orgs: Strings; }> | null;
+     *   orgCC: { org: string; added: Strings; }[] | null; ccExcluded?: string[]
+     * };
+     * type Assignment = {
+     *   id: string; item: string; to: string; by: string; sender: string; completion: string; state: string;
+     *   forced: boolean; status: string; note: string | null; noteBy: string | null; via: string; ts: string;
+     *   inherited: boolean; ruleLevels: number | null; rule: string | null; ruleRequest: boolean; fallback: boolean;
+     *   handoffOf: string | null; handoffFrom: string | null; handoffNote: string | null; answerNote: string | null;
+     *   restored: Stamp | null; restores: string | null; accepted: Stamp | null;
+     *   leadAtAccept: string | null; ended: EndEvent | null; depth: number | null; statusOrigin: string | null;
+     *   statusBy: string | null; lastUpdate: string; stale: boolean
+     * };
+     * type Request = {
+     *   id: string; item: string; by: string; assignee: string; assignment: string | null; state: string;
+     *   note: string | null; answerNote: string | null; ts: string; ended: EndEvent | null
+     * };
+     * type Rule = {
+     *   id: string; item: string; via: string; by: string; root: string; assignRoot: string; org: string | null;
+     *   includeRoot: boolean; levels: number | null; completion: string; state: string; request: string | null;
+     *   ended: string | null; ts: string
+     * };
+     * type Comment = {
+     *   id: string; item: string; author: string; body: string; reply_to: string | null; ts: string;
+     *   edited: Stamp | null; hidden: string | null; canUnhide?: boolean; mentions: Strings;
+     *   attachments: Attachment[] | null; refs: Strings
+     * };
+     * type Event = {
+     *   id: string; alias: string; stream: string; member: string; seq: number; ts: string; type: string;
+     *   origin: string; payload: unknown; status: string; reason: string | null; ignored: boolean;
+     *   markers: { kind: string; field: string; other: string; otherMember: string | null; winner: string;
+     *   mine: string | null; theirs: string | null; }[] | null; superseded: { field: string; by: string;
+     *   why: string; }[] | null; thread: string | null; parentThread: string | null
+     * };
+     * type PersonalView = {
+     *   assignments: Strings; today: Today; received: { pending: Strings;
+     *   answered: Strings; sent: Strings; }; given: Strings; created: Strings;
+     *   team: { id: string; depth: number; outside: boolean; open: Strings; pending: Strings;
+     *   waiting: Strings; counts: Record<string, number> | null; load: number; stale: number; overdue: number;
+     *   fallback: number; last: string | null; }[] | null; requests: { incoming: Strings;
+     *   outgoing: Strings; }; badge: Strings; related: { cc: Strings; mentioned: Strings;
+     *   closed: Strings; }; ccNotices: { key: string; type: string; item: string; event: string; by: string;
+     *   to: string | null; status: string | null; ts: string; }[] | null
+     * };
      * @tier 2
-     * @brief Search an authorized tracker store; top-level leads and the store's support conversation only.
+     * @brief Inspect stores and items as a top-level lead or store support.
      */
     function query(args: {
       /**
        * Your ws session key.
        */
       session_key: string;
-      /**
-       * "json" for the store's whole view state; text when omitted.
-       */
+      /** Use "json" for the store list or whole store view, "text" for prose. Omitted or empty selects text directly and JSON in ws/do. */
       format?: string;
       /**
        * Defined by the tracker playbook.
@@ -203,10 +359,10 @@ declare namespace ws {
 declare namespace ws {
   namespace wiki {
     /**
-     * Read tracker wikis (Markdown or .html) and history; top-level lead or store support only. Use read's commit as wiki.update base. Link: [text](wiki:<name>/<path>). Text by default.
+     * Read Markdown or .html tracker wikis and history as a top-level lead or store support. Use the read commit as wiki.update base. Link with [text](wiki:<name>/<path>).
      * @returnShape { store: string; wikis: { name: string; tip: string; unpushed: boolean }[] } | { wiki: string; commit: string; pages: string[] } | { wiki: string; path: string; kind: string; commit: string; content: string } | { wiki: string; commit: string; total: number; matches: { path: string; line: number; text: string }[] } | { wiki: string; path: string; commits: { oid: string; short: string; time: string; author: string; verified: boolean; signer?: string; unverified?: string; subject: string; message: string; parents: string[] }[] } | { wiki: string; path: string; from: string; to: string; patch: string } | { points: { wiki: string; oid: string; time: string; subject: string }[] }
      * @tier 2
-     * @brief Search and inspect an authorized tracker store; read-only, top-level leads and its support conversation only.
+     * @brief Search an authorized wiki or inspect page history. Top-level lead or store support only.
      */
     function query(args: {
       /**
@@ -218,17 +374,16 @@ declare namespace ws {
        */
       store: string;
       /**
-       * list wikis; pages in wiki; read page and commit; search lines (case-insensitive literal); history commits; diff path in to; recovery replaced tips.
+       * List wikis, list pages, read a page and commit, search literal lines ignoring case, inspect history, diff a path at to, or list replaced tips for recovery.
        * @enumRef wikiQueryOps
+       * @wireOmit
        */
       op: "list" | "pages" | "read" | "search" | "history" | "diff" | "recovery";
       /**
        * Read at this commit instead of the tip.
        */
       commit?: string;
-      /**
-       * "json" for structured output.
-       */
+      /** Use "json" (trimmed, case-insensitive) for structured output, other strings for text. Blank or omitted gives text directly and JSON in ws/do. */
       format?: string;
       /**
        * diff: from commit; defaults to parent of to.
@@ -261,10 +416,10 @@ declare namespace ws {
 declare namespace ws {
   namespace wiki {
     /**
-     * Save a signed wiki edit (top-level lead or store support). Overlap with saves after base is refused with both texts and tip; others merge. Result gives next base.
+     * Signed edits for top-level leads or store support. Conflicts since base return both texts and tip. Other edits merge and return the next base.
      * @returnShape { wiki: string; op: string; path: string; commit: string; merged: boolean; created: boolean; images: { oid: string; name?: string }[]; warnings: { ref: string; kind: string; detail: string }[] }
      * @tier 2
-     * @brief Apply tracker events to an authorized store; support conversations write only their own store.
+     * @brief Write, rename, delete or restore pages as a top-level lead or support for your own store.
      */
     function update(args: {
       /**
@@ -273,6 +428,7 @@ declare namespace ws {
       session_key: string;
       /**
        * Tracker store ID.
+       * @wireOmit
        */
       store: string;
       /**
@@ -280,8 +436,9 @@ declare namespace ws {
        */
       wiki: string;
       /**
-       * Page operation.
+       * Choose how to change the page.
        * @enumRef wikiUpdateOps
+       * @wireOmit
        */
       op: "write" | "rename" | "delete" | "restore";
       /**
@@ -293,16 +450,14 @@ declare namespace ws {
        */
       base?: string;
       /**
-       * restore: source commit.
+       * Source commit for restore.
        */
       commit?: string;
       /**
        * write: whole page.
        */
       content?: string;
-      /**
-       * "json" for structured output.
-       */
+      /** Use "json" (trimmed, case-insensitive) for structured output, other strings for text. Blank or omitted gives text directly and JSON in ws/do. */
       format?: string;
       /**
        * write: PNG/JPEG/GIF/WebP; link ![alt](attachment:sha256).
@@ -319,6 +474,7 @@ declare namespace ws {
       }>;
       /**
        * Commit message.
+       * @wireOmit
        */
       message?: string;
       /**
@@ -338,11 +494,11 @@ declare namespace ws {
     /**
      * Show one item of your store as a card in your store's chat; the user can open it. For a store's support conversation only. An item of another store comes back as text, with no card.
      * @tier 2
-     * @brief Show one item of your store as a card in your store's chat; the user can open it.
+     * @brief Store support conversation only. Show an item card in chat or text for another store.
      */
     function show(args: {
       /**
-       * Caller's ws session key.
+       * Your ws session key.
        */
       session_key: string;
       /**
@@ -356,39 +512,36 @@ declare namespace ws {
 declare namespace ws {
   namespace tracker {
     /**
-     * Move the user's tracker view of your store, as the user could: search types a query into the Items search box, which takes the search grammar of tracker.query's q (the tracker playbook spells it out) and lists the current scope's matching items, so find the items with tracker.query q first; focus opens an item's window, at one of its thread's comments when comment is given, scope switches the Items scope, and view switches the Items view mode. For a store's support conversation only. The view moves only while the user has your chat open; on a narrow screen a search, scope, or view switch hides the chat and any later command is lost, so send UI commands as the last step of your reply, with at most one search, scope, or view among them. It never writes and never leaves your store.
+     * For a store's support conversation only. This moves the user's view within your store while your chat is open and never writes data.
+     * Search fills the Items search box and lists matches in the current scope. First find items with tracker.query q (see the tracker playbook for syntax). Focus opens the item window at the specified comment if supplied.
+     * Send UI commands last. On narrow screens search, scope and view hide chat and later commands are lost, so use at most one of those operations.
+     * @wireDesc For a store's support conversation only. Changes only your store's view while the chat is open. Find IDs with tracker.query. Send UI commands last with at most one search, scope or view. On narrow screens these hide chat and later commands are lost.
      * @tier 2
-     * @brief Search, focus, or switch the user's tracker view. Find items with tracker.query before focusing them.
+     * @brief Store support conversation only. Search, focus or switch views. Find IDs with tracker.query.
      */
     function ui(args: {
       /**
-       * Caller's ws session key.
+       * Your ws session key.
        */
       session_key: string;
       /**
-       * The operation.
+       * Search the current Items scope, focus an item or comment, switch scope or change the Items view.
        * @enumRef wslive.UIOps
        */
       op: "search" | "focus" | "scope" | "view";
-      /**
-       * focus only, optional: a comment on that item's thread, its ID as tracker.query prints it among the item's comments.
-       */
+      /** Optional for focus only. Use a tracker.query comment ID from the item thread. */
       comment?: string;
-      /**
-       * focus only, and required for it: an item of your store, its ID as tracker.query prints it, such as maya.pc-5.
-       */
+      /** Required only for focus. Use your store's tracker.query item ID (e.g. maya.pc-5). */
       item?: string;
       /**
-       * view only, and required for it. The all scope's tree is list; received and related offer list alone.
+       * Required only for view. The all tree uses list. Received and related allow list only.
        * @enumRef wslive.UIViewModes
        */
       mode?: "list" | "kanban" | "gantt" | "calendar";
-      /**
-       * search only, and required for it: the search box text, one line, in tracker.query's q grammar.
-       */
+      /** Required only for search. One line in tracker.query q syntax. */
       query?: string;
       /**
-       * scope only, and required for it. given is the set tracker.query's scope calls assigned.
+       * Required only for scope. Given means assigned in tracker.query.
        * @enumRef wslive.UIScopes
        */
       scope?: "mine" | "related" | "received" | "given" | "team" | "all";
@@ -399,13 +552,14 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.
+     * Read-only Git search over the user's local repositories covers log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.
+     * @wireDesc Read-only local Git search. Omit repo to list allowed roots. For file contents use show with HEAD:path/to/file. Only allowlisted flags with attached values are accepted. Refusals list valid flags.
      * @tier 2
-     * @brief Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files.
+     * @brief Search local Git history and tracked files read-only. Omit repo to list allowed roots.
      */
     function search(args: {
       /**
-       * Caller's ws session key.
+       * Your ws session key.
        */
       session_key: string;
       /**

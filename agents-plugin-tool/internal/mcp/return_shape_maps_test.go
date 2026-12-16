@@ -9,6 +9,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 type returnShapeSamples struct {
@@ -86,6 +87,7 @@ func (s *returnShapeSamples) value(name string, v any, expected ...int) {
 func (s *returnShapeSamples) finish() {
 	s.t.Helper()
 	names := []string{
+		"fs.read", "fs.grep", "fs.list", "fs.glob", "fs.edit", "fs.write", whiteboardReadReferencedTool,
 		"runtime.read", "session.children", "git.resolve_impl_branch", "studio.view_attachment",
 		"mailbox.lookup_peers", "mailbox.recipients", "session.request_hire",
 		"memo.add", "memo.edit", "memo.delete", "daemon.tabs",
@@ -105,8 +107,8 @@ func (s *returnShapeSamples) finish() {
 			}
 		}
 	}
-	if len(s.seen) != 26 {
-		s.t.Errorf("explicit contract tool coverage=%d, want 26", len(s.seen))
+	if len(s.seen) != 33 {
+		s.t.Errorf("explicit contract tool coverage=%d, want 33", len(s.seen))
 	}
 }
 func TestReturnShapeExplicitContracts(t *testing.T) {
@@ -116,6 +118,7 @@ func TestReturnShapeExplicitContracts(t *testing.T) {
 		run  func(*testing.T, *returnShapeSamples)
 	}{
 		{"base", returnShapeBaseHandlers},
+		{"files", returnShapeFileHandlers},
 		{"config_notes", returnShapeConfigNoteHandlers},
 		{"mailbox", returnShapeMailboxHandlers},
 		{"memo_hiring", returnShapeMemoHireHandlers},
@@ -278,5 +281,61 @@ func returnShapeStudioChatHandlers(t *testing.T, samples *returnShapeSamples) {
 			t.Fatalf("%s: %s", name, txt)
 		}
 		samples.raw(name, txt)
+	}
+}
+
+func returnShapeFileHandlers(t *testing.T, samples *returnShapeSamples) {
+	fx := newParallelFSFixture(t, "codex")
+	mustWrite(t, fx.root, "sample.txt", "before\nneedle\nafter\n")
+	mustWrite(t, fx.root, "sample.png", string(studioTestPNG(t)))
+	for branch, path := range []string{"sample.txt", "sample.png"} {
+		samples.response("fs.read", fsImageCall(t, fx, map[string]any{
+			"path": path, "format": "json", "max_bytes": 3,
+		}), branch)
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"fs.list", map[string]any{"path": "."}},
+		{"fs.glob", map[string]any{"pattern": "*.txt"}},
+		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "context_lines": 1}},
+		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "mode": "count"}},
+	} {
+		tc.args["format"] = "json"
+		raw, failed := fx.call(tc.name, tc.args)
+		if failed {
+			t.Fatal(raw)
+		}
+		samples.raw(tc.name, raw)
+	}
+
+	s, _, binding := doFileServer(t)
+	binding.Approve = func(context.Context, FileWriteCall) error { return nil }
+	binding.Record = func(context.Context, FileWriteCall) error { return nil }
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"fs.write", map[string]any{"path": "new.txt", "content": "new"}},
+		{"fs.edit", map[string]any{"path": "seed", "edits": []any{map[string]any{"oldText": "old", "newText": "new"}}}},
+	} {
+		tc.args["format"] = "json"
+		raw, failed := rawCorrelatedToolCall(t, s, tc.name, tc.name, tc.args)
+		if failed {
+			t.Fatal(raw)
+		}
+		samples.raw(tc.name, raw)
+	}
+
+	f := newWhiteboardFixture(t)
+	key := mintBoardExplorer(t, f)
+	mustWrite(t, f.root, "sample.txt", "sample text")
+	mustWrite(t, f.root, "sample.png", string(studioTestPNG(t)))
+	seedReferencedState(t, f, &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{{Body: "sample.txt sample.png"}}})
+	for branch, path := range []string{"sample.txt", "sample.png"} {
+		samples.response(whiteboardReadReferencedTool, referencedCall(t, f, key, map[string]any{
+			"path": path, "format": "json", "max_bytes": 3,
+		}), branch)
 	}
 }

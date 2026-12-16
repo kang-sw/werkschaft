@@ -579,7 +579,7 @@
     "inputSchema": {
       "properties": {
         "args": {
-          "description": "Optional argv arguments.",
+          "description": "Arguments after argv0, passed literally.",
           "items": {
             "type": "string"
           },
@@ -673,7 +673,7 @@
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Job deadline seconds; 0 disables.",
+          "description": "Job deadline seconds, 0 disables.",
           "type": "integer"
         },
         "working_dir": {
@@ -743,7 +743,7 @@
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Job deadline seconds; 0 disables (no inheritance).",
+          "description": "Job deadline seconds, 0 disables (no inheritance).",
           "type": "integer"
         }
       },
@@ -756,7 +756,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Light:exec.shell/run. cmd=Bash(any OS) XOR exe+args. profile=exec.lock_profiles(ws/config.get); req:sync_*,fetch_*,hold(remote slot,local run;no sync/fetch/job_breakaway). fetch_dest:fetch_paths. Root-rel paths. eta=Go dur. timeout_sec:0..604800(0 off); max_bytes:4096(max 65536). exclusive=all slots(bench/OOM); priority=user first; job_breakaway=Win.",
+    "description": "Heavy jobs only. Use exec.shell or exec.run for light work. Choose cmd (Bash on any OS) or exe with args. SSH profile (exec.lock_profiles) required for sync, fetch or hold (remote slot, local run). Pass sync_dirs to upload changes. Hold forbids sync, fetch and job_breakaway. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -898,7 +898,7 @@
           "type": "integer"
         },
         "context_lines": {
-          "description": "Optional context lines before/after each match (0..20, default 0; requires pattern).",
+          "description": "Context lines before/after each match (0..20, default 0; requires pattern).",
           "type": "integer"
         },
         "exec_id": {
@@ -906,11 +906,11 @@
           "type": "string"
         },
         "from_byte": {
-          "description": "Optional 0-based absolute byte offset (\u003e= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.",
+          "description": "0-based absolute byte offset (\u003e= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.",
           "type": "integer"
         },
         "pattern": {
-          "description": "Optional RE2 regex to search retained output lines (full retained buffer, or forward from from_byte). Omit for raw tail/slice.",
+          "description": "RE2 regex to search retained output lines (full retained buffer, or forward from from_byte). Omit for raw tail/slice.",
           "type": "string"
         },
         "session_key": {
@@ -927,7 +927,7 @@
     "name": "exec.tail"
   },
   {
-    "description": "List this conversation's running and recent exec jobs.",
+    "description": "List this conversation's running and recent jobs. Use an exec_id with exec.tail to read output.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -973,15 +973,15 @@
     "name": "exec.write"
   },
   {
-    "description": "Read text or a local PNG/JPEG/GIF/WebP image with matching extension and magic bytes. Images return an MCP image block plus path, mime_type, bytes and sha256 metadata; format: \"json\" makes the metadata a JSON object. Images are capped at 10 MiB; Claude and Pi use the Anthropic provider limit of 5 MiB base64 (3932160 raw bytes). Image pagination arguments (offset, limit, byte_offset, max_bytes) are ignored. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Other binary files are refused in either format.",
+    "description": "Read numbered text (4 KiB directly) or PNG/JPEG/GIF/WebP with metadata (10 MiB, provider limits apply). Use JSON for exact UTF-8, SHA-256 and cursors. See ws/doc for limits and resume rules.",
     "inputSchema": {
       "properties": {
         "byte_offset": {
-          "description": "Ignored for images. Text JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).",
+          "description": "For text JSON only, ignored for images. Byte position within line offset, default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).",
           "type": "integer"
         },
         "format": {
-          "description": "Default text. Images return metadata {path, mime_type, bytes, sha256} plus an MCP image block. Text JSON returns {path, content, offset, byte_offset, lines_returned, total_lines, truncated, next_offset?, next_byte_offset?, sha256}. path is absolute. A trailing newline adds no line. next_offset appears iff truncated; next_byte_offset appears only for an intra-line split, relative to that line's start. Direct MCP: JSON text; ws/do: object.",
+          "description": "Defaults to text even in ws/do. Set format: \"json\". Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -989,15 +989,14 @@
           "type": "string"
         },
         "limit": {
-          "description": "Ignored for images. How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.",
+          "description": "Lines to return. Ignored for images. Direct text defaults to 200, max 2000. In ws/do the default is all lines. JSON has no line limit by default. A positive limit caps lines touched without the 2000 clamp.",
           "type": "integer"
         },
         "max_bytes": {
-          "description": "Ignored for images. Text JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.",
           "type": "integer"
         },
         "offset": {
-          "description": "Ignored for images. How many lines to skip before the first returned line. Defaults to 0.",
+          "description": "Lines to skip, default 0. Ignored for images.",
           "type": "integer"
         },
         "path": {
@@ -1018,7 +1017,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Search text (RE2), skipping binaries and .git dirs. Legacy: path:line:text, max 100 matches/4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed.",
+    "description": "Skip binaries and .git. Direct text up to 100 matches/4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1028,7 +1027,6 @@
           "type": "integer"
         },
         "case_insensitive": {
-          "description": "Default false.",
           "type": "boolean"
         },
         "context_lines": {
@@ -1036,7 +1034,7 @@
           "type": "integer"
         },
         "format": {
-          "description": "Default text (4 KiB). JSON: { root: string, mode: \"content\" | \"files\" | \"count\", matches?: { path: string, line: number, text: string, before?: { line: number, text: string }[], after?: { line: number, text: string }[] }[], files?: { path: string, count?: number }[], truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. root=session root; paths relative beneath it, absolute otherwise. next_offset only when more records exist; scan caps may truncate without continuation. scan_* only on scan stops; frontier is slash-relative to search path; counters include ignore reads. Line text cut at 4096 bytes on UTF-8 boundary, noted. Direct MCP: JSON text; ws/do: object.",
+          "description": "Defaults to text even in ws/do. Set format: \"json\". Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1044,7 +1042,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Without /: basename; with /: search-root-relative. Supports **, {a,b}, commas, !exclusions.",
+          "description": "Without / match basenames, with / match from the search root. Supports **, {a,b}, commas, !exclusions.",
           "type": "string"
         },
         "limit": {
@@ -1052,7 +1050,6 @@
           "type": "integer"
         },
         "literal": {
-          "description": "Default false.",
           "type": "boolean"
         },
         "mode": {
@@ -1065,7 +1062,6 @@
           "type": "string"
         },
         "offset": {
-          "description": "Default 0; skips matching lines in content mode, matching files otherwise.",
           "type": "integer"
         },
         "path": {
@@ -1077,7 +1073,6 @@
           "type": "string"
         },
         "respect_gitignore": {
-          "description": "Default true. Prunes ignored directories; negation cannot re-include their children.",
           "type": "boolean"
         },
         "session_key": {
@@ -1095,11 +1090,11 @@
     "name": "fs.grep"
   },
   {
-    "description": "Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 25 seconds or 100000 entries; ignore reads also consume the file/byte caps, and unreadable or \u003e1 MiB ignore files are skipped.",
+    "description": "Find files, dirs and symlinks sorted by relative path. Skips .git and never follows directory links. Direct text up to 4 KiB. Scan caps can truncate JSON without next_offset. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array\u003c{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. Direct MCP: JSON text; ws/do: object.",
+          "description": "Defaults to text even in ws/do. Set format: \"json\". Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1140,11 +1135,11 @@
     "name": "fs.glob"
   },
   {
-    "description": "List a directory's entries, sorted; glob filters names. Default text marks directories with / and symlinks with @, returning at most 500 entries and 4 KiB. Explicit JSON returns structured entries, bounded by the 10000-entry directory scan cap.",
+    "description": "List a directory's entries, sorted; glob filters names. Text marks directories with / and symlinks with @. Direct text returns at most 500 entries and 4 KiB. In ws/do the call budget replaces those limits. Explicit JSON returns structured entries, bounded by the 10000-entry directory scan cap. JSON paths are absolute, names unmarked. Non-directory size and mtime use Lstat (RFC3339 UTC), describing the link itself for symlinks. truncated reflects the scan cap alone.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Defaults to text. format: \"json\" returns a JSON object string { path: string, entries: Array\u003c{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }\u003e, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply. Direct MCP: JSON text; ws/do: object.",
+          "description": "Defaults to text even in ws/do. Set format: \"json\". Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1177,6 +1172,7 @@
     "inputSchema": {
       "properties": {
         "edits": {
+          "description": "Match all edits against the original file. Matches must not overlap.",
           "items": {
             "properties": {
               "newText": {
@@ -1184,7 +1180,7 @@
                 "type": "string"
               },
               "oldText": {
-                "description": "Text to replace, occurring exactly once in the original file.",
+                "description": "Exact original text, unique unless replace_all is set.",
                 "type": "string"
               },
               "replace_all": {
@@ -1206,7 +1202,7 @@
           "type": "string"
         },
         "format": {
-          "description": "Defaults to text. format: \"json\" returns a JSON object string { path, changed, replacements, sha256, diff }.",
+          "description": "Defaults to text even in ws/do. Set format: \"json\". Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1239,7 +1235,7 @@
           "type": "string"
         },
         "format": {
-          "description": "Defaults to text. format: \"json\" returns a JSON object string { path, created, bytes, sha256 }.",
+          "description": "Defaults to text even in ws/do. Set format: \"json\". Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1292,7 +1288,7 @@
     "name": "web.research"
   },
   {
-    "description": "Return lifecycle status and stream sizes for a durable exec job.",
+    "description": "Get lifecycle status and stream sizes without fetching the output. Use exec.result for the terminal preview.",
     "inputSchema": {
       "properties": {
         "exec_key": {
@@ -1313,7 +1309,7 @@
     "name": "exec.status"
   },
   {
-    "description": "Return terminal exec job metadata and at most the fixed 4096-byte inline output budget; positive timeout_seconds waits for completion.",
+    "description": "A positive timeout_seconds waits for completion. Use exec.raw.read to page through output beyond the fixed 4096-byte inline limit.",
     "inputSchema": {
       "properties": {
         "exec_key": {
@@ -1325,7 +1321,7 @@
           "type": "string"
         },
         "timeout_seconds": {
-          "description": "Maximum seconds to wait for a running job to become terminal. Omit or set 0 for non-blocking behavior.",
+          "description": "Maximum wait in seconds, including fractions. Omit or use zero for a nonblocking check.",
           "type": "number"
         }
       },
@@ -2792,7 +2788,7 @@
     "name": "whiteboard.update"
   },
   {
-    "description": "Lead-only, read-only. Read the `whiteboard` playbook (ws/playbook.read) before first use; it defines the payload.",
+    "description": "Lead-only. Read the `whiteboard` playbook (ws/playbook.read) first. The payload overrides flat filters. Item queries default to open for topics and page 20 items (max 100). See ws/doc for filters and limits.",
     "inputSchema": {
       "properties": {
         "body": {
@@ -2823,6 +2819,15 @@
         },
         "fields": {
           "items": {
+            "enum": [
+              "options",
+              "recommendation",
+              "rationale",
+              "answer",
+              "answered_at",
+              "answer_quote",
+              "links"
+            ],
             "type": "string"
           },
           "type": "array"
@@ -2847,22 +2852,18 @@
           "type": "integer"
         },
         "limit": {
-          "description": "Default 20, max 100.",
           "type": "integer"
         },
         "max_bytes": {
-          "description": "Default 16384 (1024..65536); panel/entry uncapped.",
           "type": "integer"
         },
         "offset": {
-          "description": "Item page start; default 0.",
           "type": "integer"
         },
         "panel": {
           "type": "string"
         },
         "payload": {
-          "description": "Defined by the whiteboard playbook.",
           "type": "object"
         },
         "session_key": {
@@ -2875,16 +2876,31 @@
         "status": {
           "anyOf": [
             {
+              "enum": [
+                "open",
+                "answered",
+                "assumed",
+                "commented",
+                "withdrawn",
+                "superseded"
+              ],
               "type": "string"
             },
             {
               "items": {
+                "enum": [
+                  "open",
+                  "answered",
+                  "assumed",
+                  "commented",
+                  "withdrawn",
+                  "superseded"
+                ],
                 "type": "string"
               },
               "type": "array"
             }
-          ],
-          "description": "Topic items default open."
+          ]
         },
         "text": {
           "type": "string"
@@ -2900,8 +2916,7 @@
               },
               "type": "array"
             }
-          ],
-          "description": "Optional flat query fields; when payload is present, payload wins."
+          ]
         }
       },
       "required": [
@@ -2920,7 +2935,7 @@
           "type": "boolean"
         },
         "format": {
-          "description": "\"json\" for the structured result; text when omitted.",
+          "description": "Direct MCP accepts \"json\" or \"\" (default text). Explicit \"text\" is invalid. In ws/do a blank or omitted format selects JSON.",
           "type": "string"
         },
         "prompt": {
@@ -2957,11 +2972,11 @@
           "type": "integer"
         },
         "format": {
-          "description": "\"json\" for content plus cursor fields; text when omitted.",
+          "description": "Omit or use \"\" or \"text\" for text, including in ws/do. Set \"json\" for text and cursors or image metadata alongside the image block.",
           "type": "string"
         },
         "max_bytes": {
-          "description": "Text bytes per call; default 16384, max 65536 (2000 lines max).",
+          "description": "Direct text bytes per call, default 16384, max 65536 (2000 lines max). In ws/do set explicitly to allow a truncated slice.",
           "type": "integer"
         },
         "offset": {
@@ -3031,7 +3046,7 @@
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for the store's whole view state; text when omitted.",
+          "description": "Use \"json\" for the store list or whole store view, \"text\" for prose. Omitted or empty selects text directly and JSON in ws/do.",
           "type": "string"
         },
         "payload": {
@@ -3051,7 +3066,7 @@
     "name": "tracker.query"
   },
   {
-    "description": "Read tracker wikis (Markdown or .html) and history; top-level lead or store support only. Use read's commit as wiki.update base. Link: [text](wiki:\u003cname\u003e/\u003cpath\u003e). Text by default.",
+    "description": "Read Markdown or .html tracker wikis and history as a top-level lead or store support. Use the read commit as wiki.update base. Link with [text](wiki:\u003cname\u003e/\u003cpath\u003e).",
     "inputSchema": {
       "properties": {
         "commit": {
@@ -3059,7 +3074,7 @@
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Use \"json\" (trimmed, case-insensitive) for structured output, other strings for text. Blank or omitted gives text directly and JSON in ws/do.",
           "type": "string"
         },
         "from": {
@@ -3071,7 +3086,6 @@
           "type": "integer"
         },
         "op": {
-          "description": "list wikis; pages in wiki; read page and commit; search lines (case-insensitive literal); history commits; diff path in to; recovery replaced tips.",
           "enum": [
             "list",
             "pages",
@@ -3118,7 +3132,7 @@
     "name": "wiki.query"
   },
   {
-    "description": "Save a signed wiki edit (top-level lead or store support). Overlap with saves after base is refused with both texts and tip; others merge. Result gives next base.",
+    "description": "Signed edits for top-level leads or store support. Conflicts since base return both texts and tip. Other edits merge and return the next base.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -3126,7 +3140,7 @@
           "type": "string"
         },
         "commit": {
-          "description": "restore: source commit.",
+          "description": "Source commit for restore.",
           "type": "string"
         },
         "content": {
@@ -3134,7 +3148,7 @@
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Use \"json\" (trimmed, case-insensitive) for structured output, other strings for text. Blank or omitted gives text directly and JSON in ws/do.",
           "type": "string"
         },
         "images": {
@@ -3158,7 +3172,6 @@
           "type": "array"
         },
         "message": {
-          "description": "Commit message.",
           "type": "string"
         },
         "new_wiki": {
@@ -3166,7 +3179,6 @@
           "type": "boolean"
         },
         "op": {
-          "description": "Page operation.",
           "enum": [
             "write",
             "rename",
@@ -3184,7 +3196,6 @@
           "type": "string"
         },
         "store": {
-          "description": "Tracker store ID.",
           "type": "string"
         },
         "to": {
@@ -3216,7 +3227,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Caller's ws session key.",
+          "description": "Your ws session key.",
           "type": "string"
         }
       },
@@ -3229,19 +3240,19 @@
     "name": "tracker.show"
   },
   {
-    "description": "Move the user's tracker view of your store, as the user could: search types a query into the Items search box, which takes the search grammar of tracker.query's q (the tracker playbook spells it out) and lists the current scope's matching items, so find the items with tracker.query q first; focus opens an item's window, at one of its thread's comments when comment is given, scope switches the Items scope, and view switches the Items view mode. For a store's support conversation only. The view moves only while the user has your chat open; on a narrow screen a search, scope, or view switch hides the chat and any later command is lost, so send UI commands as the last step of your reply, with at most one search, scope, or view among them. It never writes and never leaves your store.",
+    "description": "For a store's support conversation only. Changes only your store's view while the chat is open. Find IDs with tracker.query. Send UI commands last with at most one search, scope or view. On narrow screens these hide chat and later commands are lost.",
     "inputSchema": {
       "properties": {
         "comment": {
-          "description": "focus only, optional: a comment on that item's thread, its ID as tracker.query prints it among the item's comments.",
+          "description": "Optional for focus only. Use a tracker.query comment ID from the item thread.",
           "type": "string"
         },
         "item": {
-          "description": "focus only, and required for it: an item of your store, its ID as tracker.query prints it, such as maya.pc-5.",
+          "description": "Required only for focus. Use your store's tracker.query item ID (e.g. maya.pc-5).",
           "type": "string"
         },
         "mode": {
-          "description": "view only, and required for it. The all scope's tree is list; received and related offer list alone.",
+          "description": "Required only for view. The all tree uses list. Received and related allow list only.",
           "enum": [
             "list",
             "kanban",
@@ -3251,7 +3262,7 @@
           "type": "string"
         },
         "op": {
-          "description": "The operation.",
+          "description": "Search the current Items scope, focus an item or comment, switch scope or change the Items view.",
           "enum": [
             "search",
             "focus",
@@ -3261,11 +3272,11 @@
           "type": "string"
         },
         "query": {
-          "description": "search only, and required for it: the search box text, one line, in tracker.query's q grammar.",
+          "description": "Required only for search. One line in tracker.query q syntax.",
           "type": "string"
         },
         "scope": {
-          "description": "scope only, and required for it. given is the set tracker.query's scope calls assigned.",
+          "description": "Required only for scope. Given means assigned in tracker.query.",
           "enum": [
             "mine",
             "related",
@@ -3277,7 +3288,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Caller's ws session key.",
+          "description": "Your ws session key.",
           "type": "string"
         }
       },
@@ -3290,7 +3301,7 @@
     "name": "tracker.ui"
   },
   {
-    "description": "Read-only git search over the user's local repositories: log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.",
+    "description": "Read-only local Git search. Omit repo to list allowed roots. For file contents use show with HEAD:path/to/file. Only allowlisted flags with attached values are accepted. Refusals list valid flags.",
     "inputSchema": {
       "properties": {
         "command": {
@@ -3334,7 +3345,7 @@
           "type": "array"
         },
         "session_key": {
-          "description": "Caller's ws session key.",
+          "description": "Your ws session key.",
           "type": "string"
         }
       },
