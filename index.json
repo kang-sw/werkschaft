@@ -380,7 +380,14 @@
       "registered_at": "2026-12-14T08:23:10Z"
     },
     "261214-chore-mcp-schema-diet-core-config-workflow": {
-      "registered_at": "2026-12-14T08:22:44Z"
+      "registered_at": "2026-12-14T08:22:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T07:38:18Z"
+      }
     },
     "261214-chore-mcp-schema-diet-exec-fs-board-tracker": {
       "registered_at": "2026-12-14T08:22:38Z",
