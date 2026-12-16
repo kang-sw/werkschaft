@@ -592,18 +592,25 @@
     if (!lp || typeof lp.readPhase !== 'function' || typeof lp.postWriteRead !== 'function') {
       var held = pageCapture(h, gap);
       pageInsert(h, gap, up, res, rows, added);
-      pageSettle(held, h);
+      var hold = pageSettle(held, h);
+      if (hold) hold();
       return added;
     }
     return new Promise(function (resolve) {
       function live() { return gap.isConnected && gap.closest('.wb-history') === h && lazy(gap) && rangeIdentity(gap) === state; }
+      // The promise settles from a write step: the read passes only measure.
       lp.readPhase(function () {
-        if (!live()) { resolve(undefined); return; }
+        if (!live()) { lp.writePhase(function () { resolve(undefined); }); return; }
         var held = pageCapture(h, gap);
         lp.writePhase(function () {
           if (!live()) { pageRelease(held); resolve(undefined); return; }
           pageInsert(h, gap, up, res, rows, added);
-          lp.postWriteRead(function () { pageSettle(held, h); resolve(added); });
+          // A scroll move the settle found lands in this flush's trailing
+          // write round, before paint.
+          lp.postWriteRead(function () {
+            var hold = pageSettle(held, h);
+            lp.writePhase(function () { if (hold) hold(); resolve(added); });
+          });
         });
       });
       if (forced) lp.flush();
@@ -657,11 +664,11 @@
       var b = window.WsBoardScroll, landing = !!(b && typeof b.destination === 'function' && b.destination());
       if (held.anchor && !landing) rangeHold(held.anchor, held.top, scroller);
       chain.to = scroller.scrollTop;
-      return;
+      return null;
     }
     held.kept.apply();
     if (held.pin) held.pin.apply();
-    if (held.anchor) rangeHold(held.anchor, held.top, scroller);
+    return held.anchor ? rangeHold(held.anchor, held.top, scroller) : null;
   }
   function pageInsert(h, gap, up, res, rows, added) {
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), parent = gap.parentElement;
@@ -695,17 +702,28 @@
   // entry (none at the top) and a board-only page scrolls the document, not
   // the #bcol keep and pin address. Scroll the element that does scroll by
   // the anchor's residual move, through the board's own writer when it owns it.
+  // Any other scroller's move comes back as a write for the caller (the
+  // scheduler's trailing write round). Settles of one flush all read before
+  // those writes land, so each moves its scroller by its residual past the moves
+  // already owed to it: together they equal settling one page at a time.
+  var holdOwed = new Map();
   function rangeHold(anchor, top, scroller) {
     var d = anchor.isConnected ? anchor.getBoundingClientRect().top - top : 0, doc = document.scrollingElement || document.documentElement, s;
-    if (!(Math.abs(d) >= 0.5)) return;
+    if (!(Math.abs(d) >= 0.5) && !holdOwed.size) return null;
     if (scroller && scroller.scrollHeight > scroller.clientHeight) {
       s = scroller;
     } else {
       for (s = anchor.parentElement; s && s !== doc; s = s.parentElement)
-        if (s.scrollHeight > s.clientHeight && /auto|scroll|overlay/.test(getComputedStyle(s).overflowY)) break;
+        if (s.scrollHeight > s.clientHeight && /auto|scroll|overlay/.test(window.getComputedStyle(s).overflowY)) break;
       s = s || doc;
     }
     var b = window.WsBoardScroll;
-    if (b && b.owns && b.owns(s) && b.set) b.set(s.scrollTop + d, 'geometry', { force: true });
-    else s.scrollTop += d;
+    if (b && b.owns && b.owns(s) && b.set) {
+      if (Math.abs(d) >= 0.5) b.set(s.scrollTop + d, 'geometry', { force: true });
+      return null;
+    }
+    var owed = holdOwed.get(s) || 0, rest = d - owed;
+    if (!(Math.abs(rest) >= 0.5)) return null;
+    holdOwed.set(s, d);
+    return function () { holdOwed.delete(s); s.scrollTop += rest; };
   }

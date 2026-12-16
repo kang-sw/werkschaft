@@ -118,21 +118,24 @@ test('rangeHold uses scrolling injected scroller without getComputedStyle and fa
   var realParent={scrollHeight:900,clientHeight:400,scrollTop:10,_oy:'auto',parentElement:doc};
   var injected={scrollHeight:1000,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
   var anchor={isConnected:true,parentElement:realParent,getBoundingClientRect:function(){return {top:120};}};
-  api.rangeHold(anchor,100,injected);
+  // rangeHold returns the scroll move for the caller's write step (null when
+  // nothing moves or the board writer took it).
+  function hold(a,t,s){var w=api.rangeHold(a,t,s);if(w)w();return w;}
+  hold(anchor,100,injected);
   check('cache hit skips getComputedStyle and scrolls injected',[styleCalls,injected.scrollTop,realParent.scrollTop],[0,70,10]);
   var ownerSet=null;
   window.WsBoardScroll={owns:function(el){return el===injected;},set:function(v,reason,opt){ownerSet=[v,reason,opt];}};
-  api.rangeHold(anchor,100,injected);
+  hold(anchor,100,injected);
   check('WsBoardScroll owner routing preserved',[styleCalls,ownerSet],[0,[90,'geometry',{force:true}]]);
   window.WsBoardScroll=null;
   var nonScrolling={scrollHeight:400,clientHeight:400,scrollTop:50,_oy:'auto',parentElement:doc};
   styleCalls=0;
-  api.rangeHold(anchor,100,nonScrolling);
+  hold(anchor,100,nonScrolling);
   check('non-scrolling injected falls back to parent walk',[styleCalls>0,nonScrolling.scrollTop,realParent.scrollTop],[true,50,30]);
   var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
   var docAnchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
   styleCalls=0;
-  api.rangeHold(docAnchor,100,bcol);
+  hold(docAnchor,100,bcol);
   check('board-only non-scrolling bcol falls back to document',[styleCalls,bcol.scrollTop,doc.scrollTop],[0,0,35]);
   done();`);
 });
