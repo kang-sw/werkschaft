@@ -491,7 +491,14 @@
       "registered_at": "2026-12-16T00:40:08Z"
     },
     "261216-bug-ci-soak-run1-windows-shard-fixtures-and-diagnostics": {
-      "registered_at": "2026-12-15T23:08:39Z"
+      "registered_at": "2026-12-15T23:08:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T00:47:31Z"
+      }
     },
     "261216-bug-sweep26-telemetry-snapshot-and-mcp-parallel-tests": {
       "registered_at": "2026-12-15T23:33:49Z",
