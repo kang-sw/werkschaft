@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"io/fs"
@@ -276,6 +277,19 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	if name == whiteboardPlaybookName || name == trackerPlaybookName {
 		if body, err = appendCommandSyntax(rsrcRoot, body); err != nil {
 			return "", err
+		}
+	}
+	// Executors have no convention.read tool. Serve the same view grammar
+	// as the full lead prompt with their board reference.
+	if name == whiteboardPlaybookName && s.boardSidecarCaller(keyStr) {
+		if entry, found := s.lookupSession(keyStr); found {
+			if _, ok := s.boardSidecarFor(keyStr, entry); ok {
+				views, err := wsdoc.ReadConvention("ws-view")
+				if err != nil {
+					return "", err
+				}
+				body += "\n\n" + strings.TrimSpace(views)
+			}
 		}
 	}
 	// Only an authenticated hosted top-level lead with a positively matched
