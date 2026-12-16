@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e7fbc4c2ed2c72c6
 sage-review-completeness-reviewed: e7fbc4c2ed2c72c6
+completed: 2026-12-17
 ---
 
 # Pi SDK `wsholdergo` Virtual-Stdio Shard Integration, `pi-rpc` Internal Cutover, and Bun Downloader Retirement
@@ -156,3 +157,91 @@ Because we control `pi-mux-host.mjs`'s outer NDJSON envelope (`{"vchild":"<id>",
   - Out-of-shard `RunOneShot`, `EphemeralPool`, and OAuth login paths (`await rt.listCredentials()`, PTY cancellation, OpenAI device ID), malformed provider-header 429/529 warning handling across provider paths, and T0 `account-slots.json` / `Record.Backend = "pi-rpc"` / `retired_pi_tiers.go` preservation.
 - `go test -race` across `./internal/wspiruntime/...`, `./internal/wsholdergo/...`, `./internal/holderhub/...`, `./internal/wsagent/...`, `./internal/wsdashboard/...`, and `./cmd/ws-mcp/...`, plus `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
 - Independent `code-review-lite` and `code-review-performance`.
+
+### Result (867ab99f0b) - 2026-12-17
+
+The first review candidate was `867ab99f0b`. The final code head is
+`a007c2b7ed10157df461d7f240705c1c283a42f7` on net base
+`2dbe57d48d58b158bd66e31dba2a00bb4a75ac77`. Forward merge `c315293d02`
+integrated the Codex app-server multiplexer. Both
+`codex.app_server_multiplexer` and `agy.acp_multiplexer` still default to
+`false`. Neither was enabled during acceptance.
+
+Eligible Pi leads and workers now share a framed SDK host. Custom lead
+environments, login, one-shot, ephemeral and probe processes stay isolated.
+The embedded SDK replaces the Bun downloader. Desktop persists a validated
+Electron path and the resolver can fall back to Node 22.19 or newer. Both
+legacy install endpoints report readiness. Private open frames carry MCP
+credentials. A failed handshake revokes access and preserves the exact holder
+until disposal is confirmed. Lead and worker tests showed a sibling finishing
+during cleanup and exactly one resume after release.
+
+**Owner decisions**
+
+- `(5334)=a` accepts authenticated Go stand-in recovery tests, five isolated
+  Codex/Pi loopback scenarios and the opt-in AGY harness for develop. Live
+  AGY validation remains scheduled for post-merge Canary.
+- `(5410)=a` accepts the manual downgrade risk in
+  `ai-docs/manuals/release-compatibility.md:167`, Row 61. Forward compatibility
+  remains T0. Pre-shard binaries cannot rejoin or stop virtual children,
+  which can outlive idle grace indefinitely. A manual mid-turn downgrade on
+  a fresh SDK-only cache to an older shard-aware binary without legacy Pi
+  can fail worker rejoin and permanently lose the capability and MCP bearer.
+  Reopening the new binary cannot restore that token. Disclose both cases in
+  the release notes.
+
+**Verification**
+
+Split Go 1.23.12 race runs on macOS arm64 counted tests and subtests.
+Fractions exclude skips. Unchanged packages retain their earlier results.
+
+| Scope | Passed / executed | Skipped |
+|---|---:|---:|
+| `pishard` | 14/14 | 0 |
+| `wspiruntime` | 39/39 | 0 |
+| `holderhub` | 184/184 | 0 |
+| `wsholdergo` | 337/337 | 0 |
+| `wsdashboard` Pi selector | 75/75 | 0 |
+| `cmd/ws-mcp` targeted | 47/47 | 0 |
+| `cmd/ws-mcp` full | 1597/1598 | 11 |
+| `wsagent` full at final code head | 6638/6638 | 6 |
+
+The full CLI run failed only in the unrelated
+`TestHostedRemoteLockedWakeLifecycle` fixture, fixed separately in
+`20997ba266`. An earlier full dashboard run encountered the unrelated
+`TestInsightsPageTouchesNoFiles` global I/O counter flake. The Pi selector
+passed. No data races were reported. The final agent suite emitted 33 expected
+compaction diagnostics and no other warnings. The other listed runs emitted
+zero warnings. Build, vet, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`
+and `TestJSTestwaitRatchet` passed. All five embedded SDK files matched the
+build. Node 25.9.0 and Electron 45.3.2 RunAsNode (Node 24.22.2) passed the
+SDK checks.
+
+The final isolated `-race -tags browser,timing` run passed `TestPiMixedReload`
+5/5 and the Desktop legacy publication probe (7/7 including the parent, zero
+skips or warnings). Times below are milliseconds from reload to reattach,
+first turn and second turn. Surviving processes kept their holders and PIDs.
+
+| Scenario | Codex | Pi |
+|---|---|---|
+| Legacy baseline | 95.86 / 113.05 / 134.86 | Absent |
+| Crash | 100.20 / 122.22 / 143.66 | Holder retired |
+| Discovery stalled until 157.38 ms | 115.96 / 135.60 / 157.34 | 168.41 / 180.17 / 202.24 |
+| Malformed frame | 112.14 / 135.26 / 156.25 | Holder retired |
+| Drain | 121.32 / 131.95 / 153.40 | 122.39 / 165.12 / 189.11 |
+
+**Review and follow-ups**
+
+The lead's independent `full` correctness, fit, test and performance review
+cleared `2dbe57d48d58..a007c2b7ed` with zero Critical or Important findings
+(`review-paths/8faaaeaa-01-findings.md`). The final suite results above
+arrived after review. Deferred Minor items cover failed switch rollback
+(`PI-SWITCH-01`), shared environment validation (`PI-FIT-02`), logout
+cancellation, probe invalidation, compaction disposal and adapter help
+(`PI-TEST-01..04`), and census scans and archive retry cost
+(`PI-PERF-02..03`).
+
+
+## Resolution (2026-12-17)
+
+The bundled Pi SDK and framed shard host replace the Bun downloader. Full review cleared a007c2b7ed. Live AGY Canary validation and the Row 61 release-note disclosure remain follow-ups.
