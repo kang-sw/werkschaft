@@ -163,3 +163,19 @@ closure, merge or release inclusion, run `TestAgyShard*`,
 `TestShardBootDrainSurvivingChildAndFromSeqReplay` and
 `TestShardReconnectTargetsLiveEndpoint` on native Windows and confirm clean
 temporary directory removal with no lock or access-denied errors.
+
+#### Edition (198e0e8436) - 2026-12-16
+
+**Native Windows verification passed.** Office PC cleared the C2 gate under
+(4586) on a clean, isolated checkout of
+`198e0e84361d08895c05a8b12eec4b662d49cddc` using Go 1.26.3 on Windows 11
+(`windows/amd64`, `MINGW64_NT-10.0-26300`). All four `go test -count=1`
+commands ran locally under `ws/exec.locked` without CGO or `-race`. Each
+exited 0 on the first attempt, with no flakes or reruns.
+
+| Package | Native Windows results | Package time |
+|---|---|---:|
+| `./internal/wsagent` | `TestAgyShardDefaultAndOptInCallThrough` (1.49s), `TestAgyShardBypasses` (2.56s) and `TestAgyShardPerSlotWakeSerialization` (0.12s) passed | 2.620s |
+| `./internal/holderhub` | C1 `TestShardBootDrainSurvivingChildAndFromSeqReplay` (1.32s) and C2 `TestShardReconnectTargetsLiveEndpoint` (1.03s) passed | 3.546s |
+| `./internal/holderhub` | Full package passed with zero `owner.lock` contention and zero `TempDir` access-denied errors | 65.332s |
+| `./cmd/ws-mcp` | `TestCompanionBrainPersonaDriftPropagatesWithoutHandoff` (0.88s) and `TestCompanionBrainPersonaChangeHookRotatesLiveBrainMechanically` (0.99s) passed | 2.015s |
