@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0e787cbfb663aea2
 sage-review-completeness-reviewed: 0e787cbfb663aea2
+completed: 2026-12-17
 ---
 
 # Filter Non-Model-Seen Audit Records from Compaction `<fold-window>` (P0 Hotfix)
@@ -130,3 +131,15 @@ Codebase investigation traced the bloat to three non-model-seen audit streams en
   - `go test -race ./internal/wscompact/... ./internal/wsagent/... ./internal/wsauditstore/...` (verify all compaction, flatten, Werk span, and off-actor evidence tests pass).
   - `go test ./internal/mcp/... -run 'TestDo.*Audit|TestDo.*Parent'` (verify raw `ws/do` inner audit capture forensics remain intact).
   - `GOOS=windows go vet ./...` and static wait/Windows test guards (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
+
+### Result (988759dfad) - 2026-12-17
+
+External rotation and Werk now narrow the shared window read and filter audit records before rendering. Outer calls and results stay whole. The prior cut, partial-evidence markers, ring fallback and deterministic tool evidence are unchanged. Wire system and inner tool records still count toward the 64 MiB ceiling before filtering.
+
+Caller mapping found that `wsdashboard/transcript_host.go` also used `FlattenSpan` for individual audit records. The lead approved a narrow scope extension to that caller and its regression test. `wscompact.RenderAuditText` exposes the existing single-record renderer to preserve scrubbed JSON and cursor offsets even for excluded records. The byte-for-byte transcript fixture passed before and after the caller change. This remains T0 in both directions. Capture, the envelope schema and stored data are unchanged.
+
+- Focused flatten, external rotation, Werk and evidence tests passed, including whole 80 KiB results. Dashboard `-race -run '^TestTranscript'` passed.
+- Full `-race` passed for wscompact and wsauditstore. The first wsagent run hit the 10-minute package deadline and a fake CLI timeout. All three affected tests passed twice in isolation under `-race`, and `go test -race -parallel 8 -timeout 30m -count=1 ./internal/wsagent/...` passed in 467.751s. The failed run logged two expected capped-checkpoint fixture warnings.
+- Windows vet, both static guards, all seven matching MCP audit and parent tests, gofmt and diff checks passed. One verbose Go warning reported no matching tests in mcp/toolgen.
+- Full independent review of `cde1fd3502..988759dfad` found no Critical or Important issues. Two minor notes remain. The off-actor fixture ends on a hidden hook, leaving an inclusive visible boundary untested there. Comments in `pooled_compaction.go` and `pooled_compaction_test.go` still describe every audit kind.
+- The eight-file patch passed `git apply --check --cached` against an isolated index at `origin/main` (`0d7d6e01fb79`). The release lead owns the actual cherry-pick, release verification and live canary.
