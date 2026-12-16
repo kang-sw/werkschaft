@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f52ed4c0dd142010
 sage-review-completeness-reviewed: f52ed4c0dd142010
+completed: 2026-12-17
 ---
 
 # Shared global docking contract and lifecycle for #bgal
@@ -120,3 +121,27 @@ Acceptance and verification:
 - Run frontend build (`node frontend/build.mjs --install`), `npm run --prefix frontend verify`, generated asset parity (`python3 scripts/generate-package-assets.py`), `go test ./internal/frontendcontract/...`, and affected short unit/VM/Go tests from `agents-plugin-tool/`. Use the configured execution/offload profile through `exec.locked`; no machine-specific profile in the ticket.
 - Follow the live UI workflow for visual checks at narrow ~350–540px and ~640px container widths, global/session switching, keyboard focus, both themes, and Dock/Float. Prepare/build before any owner-authorized live-source swap. Use only targeted browser cases needed for these lifecycle/identity contracts; omit broad unfiltered browser sweeps, recording omissions. New tests use unified condition-based waits and inherited harness budgets.
 - Record source-backed final compatibility evidence and the published cross-track contract in the implementation Result. Stage 2 cross-track verification remains `261216-feat-global-docking-cross-track-verification` (pending 261216-feat-global-docking-cross-track-verification).
+
+### Result (1486495207) - 2026-12-17
+
+Stage 1 gives each dashboard document one owner registry. A warm session change suspends renderer leases and retains the live handles. History and remote mounts conceal managed views. Regaining visibility starts one lease after fresh intersection. Unavailable targets leave persisted shells intact. Each live root contributes a keyed node count to the shared residency ledger across transfers and session resets. When the budget is exhausted, inactive cards wait for activation, an explicit launch or a later reconciliation with room.
+
+#### Adapter handoff
+
+Use `agents-plugin-tool/frontend/src/lib/global-docking-contract.ts` and the working notebook example in `agents-plugin-tool/internal/wsdashboard/testdata/global-docking-fixture.js`.
+
+- Call `WsCards.registerGlobalKind(kind, adapter)` once per document, then `WsCards.registerGlobalTarget(spec)` for each available pair. Invoke the returned unregister function on withdrawal. Chat and Mail use separate kinds `ext-chat` and `ext-mail` with `data.drawer_id`. Tracker uses `data.store_id` and one card. Its `selectStore` saves and restores each store’s transient view.
+- `focusOrCreateGlobal(spec, initial?)` reuses the owner. `createGlobalPanel` and `dockGlobal` request a global host. `floatGlobal` requests a drawer. `removeGlobalPanel(specOrId)` closes explicitly after any `closing` guard. Approval for one Tracker store cannot close a newly selected store.
+- Mount suspended. Supply a dedicated drawer body with a release callback. Synchronous `detach` returns the same handle or false to veto. `attach` accepts either destination, including the original host for rollback. The core coordinates persistence, focus, selection and rollback. The adapter keeps drafts, subviews and scroll anchors. Pair `shown` with `hidden`, start renderer work only in `resume` and return its complete stop callback. Keep shared semantic ingestion independent. `unmount` is final teardown.
+- Boolean operations resolve false on refusal, stale work, cancellation or failure. Composition blocks transfer and delays rollback. A remote removal keeps the editor local during a close guard or after a veto. The next approved local close dismisses it without a write.
+- A held event can revoke writes immediately. After a lost POST reply, recovery checks a fresh catalog or the next newer revision. Replaying the original revision leaves recovery pending. Compensation checks write permission and the exact panel ID. A confirmed HTTP 4xx rejection never triggers compensation. If another window removed the source, a failed Float can leave the live editor in its drawer. An interrupted Dock can adopt a persisted shell on an allowed remount without stealing focus. An adapter veto requires an explicit retry.
+
+#### Compatibility and verification
+
+Backend T0, Overall T1. Under `agents-plugin-tool/internal/wsdashboard/`, unchanged `global_panels.go:31,57–65,737–766,1010–1080` accepts target identity in raw custom data at schema 1. The baseline backend preserves it across metadata updates and reopen through `:179–184,212–238,276–300,396–410,456–479,1083–1164` in SQLite and fallback files. No migration or reconstruction is required. At `115fc30197`, `assets/cards-gallery-global.js:356–375,421–449` displays unknown kinds as unavailable without rewriting the record. Registering the new adapter restores it. The guard at `testdata/auxiliary-deferral.test.cjs:95` is unchanged.
+
+- At `074ea656bb`, `node frontend/build.mjs --install` built 86 bundles. Package asset generation and `--check`, `npm run --prefix frontend verify` (6,626 passed, three unrelated optional Chromium skips), `go test -count=1 ./internal/frontendcontract/...`, both static wait and Windows guards and affected non-short dashboard tests passed. The 43 docking VM tests include 24 complete cycles. Two admission tests reproduced the startup order failure before the controller began looking up the ledger at reconciliation. Eight storage cases passed across both backends.
+- `TestGlobalDockingBrowser`, `TestGalleryGlobalPanelsBrowser` and `TestCardsConversationCrossZone` passed. Chromium verified both themes at measured 350, 540 and 640 px, keyboard launch, global and session switching, A/B/A remount, selection, draft and scroll through Dock and Float, IME refusal, availability recovery and teardown. Capture inspection confirmed the corrected local unavailable notice. An unknown widget retained nested data across reload without automatic writes. Warm Files made zero extra directory listings and explicit refresh still fetched. The disposable fixture reported six expected 404s for optional ticket graph and Tracker store probes.
+- The launcher fixture now waits for the scheduled scenery OFF write before asserting visibility. `TestGalleryLaunchBrowser` passed in 272.20 seconds with zero idle callbacks. This test-only change at `1486495207` left the renderer and timeouts unchanged. Final checks emitted zero warnings. No live-source swap, unfiltered browser sweep or backend race sweep was needed for this frontend contract.
+
+Full review covered `115fc30197..4a229461a9` in Round 1 and `4a229461a9..02779c8ed9` in Round 2 across correctness, fit, tests and performance. The worker inspected and verified the final fixes in `02779c8ed9..1486495207` for startup order, revision replay, HTTP refusal handling and launcher fixture timing. No Critical or Important findings remain. No third review ran. Informational suggestions concern frame visibility reuse, the global picker type, picker rebuilds and optional asset test helpers.
