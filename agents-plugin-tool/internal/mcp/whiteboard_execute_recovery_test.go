@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -441,8 +442,25 @@ func TestBoardIntentRecoveryBound(t *testing.T) {
 	}
 }
 
+type boardSummaryPool struct{ calls atomic.Int32 }
+
+func (*boardSummaryPool) SupportsHarness(string) bool { return true }
+
+func (p *boardSummaryPool) Execute(context.Context, wsagent.EphemeralRequest) (string, error) {
+	p.calls.Add(1)
+	return `{"current_work":"board plan","next_step":"continue"}`, nil
+}
+
 func TestWhiteboardExecuteRecoveryRotation(t *testing.T) {
 	f := newExecuteRecovery(t)
+	pool := &boardSummaryPool{}
+	f.host.SetCompactionSummary(wsagent.CompactionSummaryWiring{
+		Pool: pool, Stage: wsagent.SupervisorStage{
+			Role: wsagent.CompactionSummaryRole, Size: "medium", SystemPrompt: "Summarize the history.",
+			Schema: json.RawMessage(`{"type":"object"}`),
+		},
+	})
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemCompactionSummaryMode, wsconfig.CompactionSummaryPooled)
 	ctx := context.Background()
 	call := f.execute(t, ctx, executeArgs())
 	w := f.worker(t, call)
@@ -460,7 +478,7 @@ func TestWhiteboardExecuteRecoveryRotation(t *testing.T) {
 			}
 			wstestutil.Wait(t, "worker checkpoint published", func() (bool, string) {
 				rec, ok := f.host.RecordByReplyID(w.id)
-				return ok && rec.PendingCompaction != nil, fmt.Sprintf("present=%v", ok)
+				return ok && rec.PendingCompaction != nil && rec.PendingCompaction.Note != "", fmt.Sprintf("present=%v", ok)
 			})
 		} else {
 			resolver := f.server.sessionResolver(f.key, builtinConfigDefaults())
@@ -469,8 +487,17 @@ func TestWhiteboardExecuteRecoveryRotation(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// Ordinary compaction above must exercise the pool. A route change
+		// must deliver the next input without another inference at admission.
+		before := pool.calls.Load()
+		if before == 0 {
+			t.Fatal("ordinary worker compaction did not use the summary pool")
+		}
 		call = f.execute(t, ctx, executeArgs())
 		f.continued(t, w, call)
+		if n := pool.calls.Load() - before; n != 0 {
+			t.Errorf("route %q started %d pooled summaries during dispatch", step.route, n)
+		}
 		rec := f.bound(t, w)
 		if rec.Backend != step.backend || rec.Tier != step.tier || rec.RootLeadHarness != wsagent.BackendClaude || !strings.Contains(w.proc.sent()[0], `<ws-restore cause="compaction">`) {
 			t.Fatalf("route %q: backend=%s tier=%s root=%s input=%q", step.route, rec.Backend, rec.Tier, rec.RootLeadHarness, w.proc.sent())

@@ -1615,10 +1615,10 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
 		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 	}
-	// A settings change uses the local checkpoint. Keep retirement,
-	// prompt staging and launch in one loop action without starting
-	// inference or leaving a pending rotation behind.
-	if req.target == nil || req.target.boardMode == nil {
+	// Board settings and executor route changes use the local checkpoint.
+	// Executor admission runs before async return or the inline wait timer,
+	// so it must not wait for pooled inference.
+	if req.target == nil || (req.target.boardMode == nil && req.target.sidecar == nil) {
 		if err := c.startPooledRotation(req, trigger, in); err != nil {
 			return false, err
 		}
