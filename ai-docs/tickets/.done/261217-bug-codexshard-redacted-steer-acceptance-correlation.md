@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 1314946f360f901d
+completed: 2026-12-17
 ---
 
 # Fix redacted steer acceptance correlation on opt-in Codex shards
