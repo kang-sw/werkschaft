@@ -437,7 +437,14 @@
       "registered_at": "2026-12-16T12:28:11Z"
     },
     "261216-bug-wsagent-ephemeral-pool-containment-and-bounds": {
-      "registered_at": "2026-12-16T11:09:11Z"
+      "registered_at": "2026-12-16T11:09:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T23:51:21Z"
+      }
     },
     "261216-bug-wsagent-void-cancelled-steer-drain-false-notice": {
       "registered_at": "2026-12-16T10:10:15Z"
