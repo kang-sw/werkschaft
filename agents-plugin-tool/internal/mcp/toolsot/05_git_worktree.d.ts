@@ -215,7 +215,7 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read the Git merge-base hash for two revisions.
+     * Read the Git merge-base hash for two revisions (read-only).
      * @returnsGo wsgit.MergeBaseResult
      * @catalogReturn auto
      * @tier 1
@@ -245,7 +245,7 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Preview serial merges and independent conflict repairs from local branch snapshots without changing branches. Use json for full paths and snapshot OIDs.
+     * Preview serial merges and independent conflict repairs from local branch snapshots (read-only). Use json for full paths and snapshot OIDs.
      * @returnsGo mcp.mergePlanResult
      * @catalogReturn auto
      * @tier 1

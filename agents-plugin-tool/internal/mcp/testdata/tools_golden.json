@@ -2118,7 +2118,7 @@
     "name": "rationale.query"
   },
   {
-    "description": "Read the Git merge-base hash for two revisions.",
+    "description": "Read the Git merge-base hash for two revisions (read-only).",
     "inputSchema": {
       "properties": {
         "base": {
@@ -2148,7 +2148,7 @@
     "name": "git.merge_base"
   },
   {
-    "description": "Preview serial merges and independent conflict repairs from local branch snapshots without changing branches. Use json for full paths and snapshot OIDs.",
+    "description": "Preview serial merges and independent conflict repairs from local branch snapshots (read-only). Use json for full paths and snapshot OIDs.",
     "inputSchema": {
       "properties": {
         "branches": {
@@ -3337,7 +3337,7 @@
     "name": "git.search"
   },
   {
-    "description": "Send without blocking to a slug@scope inbox or id:\u003creply-id\u003e from recv or lookup_peers. Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach local files with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
+    "description": "Send to a slug@scope inbox or id:\u003creply-id\u003e from recv or lookup_peers (nonblocking). Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach local files with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
     "inputSchema": {
       "properties": {
         "bcc": {
@@ -3391,7 +3391,7 @@
     "name": "mailbox.send"
   },
   {
-    "description": "Drain all unread mail without blocking. Includes the reply channel opened by send or self-lookup and any WS_MAILBOX or WS_MAILBOX_AUTO inbox you currently own. Reply via mailbox.send to the sender slug when reachable or the supplied id:\u003creply-id\u003e. If one queue fails, mail from the other can still be returned. Empty JSON is [].",
+    "description": "Drain all unread mail (nonblocking). Includes the reply channel opened by send or self-lookup and any WS_MAILBOX or WS_MAILBOX_AUTO inbox you currently own. Reply via mailbox.send to the sender slug when reachable or the supplied id:\u003creply-id\u003e. If one queue fails, mail from the other can still be returned. Empty JSON is [].",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3460,7 +3460,7 @@
     "name": "mailbox.workspace_peers"
   },
   {
-    "description": "Browse this session's mailbox history without consuming messages. Filter by counterparty, direction or date. Keeps up to 100 sent and received messages in memory, newest first. Titles use the first sender line truncated at 120 characters.",
+    "description": "Browse this session's mailbox history without consuming messages (read-only). Filter by counterparty, direction or date. Keeps up to 100 sent and received messages in memory, newest first. Titles use the first sender line truncated at 120 characters.",
     "inputSchema": {
       "properties": {
         "body": {
@@ -3509,7 +3509,7 @@
     "name": "mailbox.history"
   },
   {
-    "description": "Read a verbatim message and metadata from this session's in-memory history without consuming it.",
+    "description": "Read a verbatim message body and metadata from this session's in-memory history (read-only).",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3534,7 +3534,7 @@
     "name": "mailbox.read"
   },
   {
-    "description": "List the public audience of group mail as its sender or a recipient. Shows To and CC with labels when known. Groups expire and are lost on daemon restart. Unknown, expired or foreign IDs all yield \"group not found or no longer kept\".",
+    "description": "List the public audience of group mail as its sender or a recipient (read-only). Shows To and CC with labels when known. Groups expire and are lost on daemon restart. Unknown, expired or foreign IDs all yield \"group not found or no longer kept\".",
     "inputSchema": {
       "properties": {
         "format": {

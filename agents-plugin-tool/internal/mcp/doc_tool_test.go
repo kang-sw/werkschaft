@@ -1205,6 +1205,8 @@ func TestDocCapabilityKeywords(t *testing.T) {
 	for _, tc := range []struct{ query, tool string }{
 		{"patch", "git.diff"},
 		{"snapshot OIDs", "git.merge_plan"},
+		{"read-only", "git.merge_base"},
+		{"read-only", "git.merge_plan"},
 		{"housekeeping", "worktree.acquire"},
 		{"active_jobs", "worktree.acquire"},
 		{"runtime_snapshot", "worktree.list"},
@@ -1216,6 +1218,12 @@ func TestDocCapabilityKeywords(t *testing.T) {
 		{"lookup_peers", "mailbox.send"},
 		{"group mail", "mailbox.recipients"},
 		{"counterparty", "mailbox.history"},
+		{"nonblocking", "mailbox.send"},
+		{"nonblocking", "mailbox.recv"},
+		{"body", "mailbox.read"},
+		{"read-only", "mailbox.history"},
+		{"read-only", "mailbox.read"},
+		{"read-only", "mailbox.recipients"},
 	} {
 		t.Run(tc.tool+"/"+tc.query, func(t *testing.T) {
 			ns, _, _ := strings.Cut(tc.tool, ".")
