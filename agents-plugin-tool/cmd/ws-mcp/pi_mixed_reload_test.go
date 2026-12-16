@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -44,6 +46,71 @@ import (
 var mixedLive = struct{ mode, codex, node, agy, slot, agyAddr string }{
 	os.Getenv("WS_PI_MIXED_RELOAD"), os.Getenv("WS_PI_MIXED_CODEX"), os.Getenv("WS_PI_MIXED_NODE"),
 	os.Getenv("WS_ACP_SHARD_LIVE_AGY"), os.Getenv("WS_ACP_SHARD_LIVE_SLOT"), os.Getenv("WS_PI_MIXED_AGY_ADDR"),
+}
+
+// Exercise the real publication barrier with a recovered Codex lead, but
+// no provider, Electron, Node or live holder process.
+func TestPiDesktopProbeAllowsLegacyPublication(t *testing.T) {
+	home := wstestutil.CanonicalTempDir(t)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", "")
+	dir := filepath.Join(home, "dashboard")
+	start := func(m *wspiruntime.Manager) (*wsagent.Runner, *wsdashboard.Daemon) {
+		t.Helper()
+		keys := mcp.NewAgentKeyStore()
+		h := wsholdertest.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName)})
+		r := wsagent.NewRunner(wsagent.Options{Dir: dir, ExplicitHome: home, Keys: keys, LeadKeys: keys,
+			Holders: h, WSMCP: agentDaemonMCP, Backends: wsagent.BuiltinBackendRegistrations(), PiRuntime: m, Log: io.Discard})
+		d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: home, Port: 0,
+			Version: version, Agents: r, Holders: h, Harnesses: r.DashboardHarnesses(), PiRuntime: m, Log: io.Discard})
+		if err != nil {
+			h.Close()
+			t.Fatal(err)
+		}
+		t.Cleanup(d.Close)
+		return r, d
+	}
+	first, old := start(nil)
+	lead, err := first.CreateLead(wsagent.BackendCodex, t.TempDir(), wsagent.LeadOptions{WhiteboardFirst: new(bool)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	desktop, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", desktop)
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	ctx, cancel := wstestutil.WaitContext(t)
+	t.Cleanup(cancel)
+	opts := wspiruntime.Options{CacheRoot: home, Probe: func(_ context.Context, path string, electron bool) (string, error) {
+		if path != desktop || !electron {
+			return "", os.ErrInvalid
+		}
+		close(entered)
+		select {
+		case <-release:
+			return "24.22.2", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}}
+	m, stop := wspiruntime.NewDaemonManager(opts)
+	t.Cleanup(stop)
+	defer unblock()
+	wstestutil.WaitSignal(t, "background Desktop probe", entered)
+	next, d := start(m)
+	if ctx.Err() != nil {
+		t.Fatal("daemon publication waited for the Desktop gate to expire")
+	}
+	if rec, ok := next.RecordByReplyID(lead.ID); !ok || rec.Backend != wsagent.BackendCodex || rec.ClosedAt != "" || d.Endpoint().Port <= 0 {
+		t.Fatal("daemon did not publish with the recovered Codex lead")
+	}
+	unblock()
 }
 
 func TestPiMixedReload(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -327,6 +328,90 @@ func TestDesktopPathPersistsBeforeFirstRequest(t *testing.T) {
 	}
 	requireReady(t, got, node, false)
 	requireReady(t, NewManager(opts).Status(), node, false)
+}
+
+func TestDaemonDesktopProbe(t *testing.T) {
+	for _, scenario := range []string{"idle", "launch", "fallback", "expired failure", "shutdown"} {
+		t.Run(scenario, func(t *testing.T) {
+			opts, node := nodeFixture(t)
+			desktop := fixtureHost(t)
+			t.Setenv(desktopBinaryEnv, desktop)
+			entered, release := make(chan struct{}), make(chan struct{})
+			probe := opts.Probe
+			var calls atomic.Int32
+			opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+				if path != desktop || !electron {
+					return probe(ctx, path, electron)
+				}
+				if calls.Add(1) == 1 {
+					close(entered)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return "", ctx.Err()
+					}
+				}
+				if scenario == "fallback" || scenario == "expired failure" && calls.Load() == 1 {
+					return "", os.ErrPermission
+				}
+				return "24.22.2", nil
+			}
+			m, stop := NewDaemonManager(opts)
+			t.Cleanup(stop)
+			wstestutil.WaitSignal(t, "Desktop version probe entered", entered)
+			p := m.startup
+			hint := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk", desktopPathFile)
+			if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected Desktop hint before validation: %v", err)
+			}
+			if scenario == "shutdown" {
+				stop()
+				select {
+				case <-p.done:
+				default:
+					t.Fatal("shutdown returned before joining the probe")
+				}
+				if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("canceled probe persisted a hint: %v", err)
+				}
+				return
+			}
+			if scenario == "expired failure" {
+				close(release)
+				wstestutil.WaitSignal(t, "failed startup probe", p.done)
+				p.retryAfter = time.Time{}
+				requireReady(t, m.Status(), desktop, true)
+				return
+			}
+			if scenario == "idle" {
+				close(release)
+				wstestutil.WaitSignal(t, "idle Desktop hint persisted", p.done)
+				if string(readFixture(t, hint)) != desktop {
+					t.Fatal("incorrect Desktop hint")
+				}
+				t.Setenv(desktopBinaryEnv, "")
+				requireReady(t, NewManager(opts).Status(), desktop, true)
+				return
+			}
+			done := make(chan struct{})
+			var st RuntimeStatus
+			var err error
+			go func() {
+				defer close(done)
+				st, err = m.Resolve()
+			}()
+			close(release)
+			wstestutil.WaitSignal(t, "launch shared the startup probe", done)
+			if err != nil || calls.Load() != 1 {
+				t.Fatalf("launch err=%v, Desktop probe count=%d", err, calls.Load())
+			}
+			if scenario == "fallback" {
+				requireReady(t, st, node, false)
+			} else {
+				requireReady(t, st, desktop, true)
+			}
+		})
+	}
 }
 
 func TestDesktopInvalidHintFallsBackToNode(t *testing.T) {

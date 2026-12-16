@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -135,6 +137,131 @@ func TestSDKConcurrentColdManagers(t *testing.T) {
 	files, err := os.ReadDir(filepath.Dir(dir))
 	if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(dir) {
 		t.Fatalf("expected one published SDK and no staging files: %v, %v", files, err)
+	}
+}
+
+func TestSDKVerificationIO(t *testing.T) {
+	opts, node := nodeFixture(t)
+	m := NewManager(opts)
+	opens := make(map[string]int)
+	m.openAsset = func(path string) (*os.File, error) {
+		opens[filepath.Base(path)]++
+		return os.Open(path)
+	}
+	st := m.Status()
+	requireReady(t, st, node, false)
+	check := func(phase string, want map[string]int) {
+		t.Helper()
+		if !maps.Equal(opens, want) {
+			t.Fatalf("%s asset opens = %v, want %v", phase, opens, want)
+		}
+		clear(opens)
+	}
+	all := map[string]int{sdkEntry: 1, "package.json": 1, "NOTICES.txt": 1, "quickjs.wasm": 1, "photon_rs_bg.wasm": 1}
+	check("cold", all)
+
+	launch := func() {
+		t.Helper()
+		start, done := make(chan struct{}), make(chan struct{})
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if got, err := m.Resolve(); err != nil || got != st {
+					t.Errorf("resolve: %+v, %v", got, err)
+				}
+			}()
+		}
+		close(start)
+		go func() { wg.Wait(); close(done) }()
+		wstestutil.WaitSignal(t, "eight Pi admissions", done)
+	}
+	launch()
+	check("eight warm launches", nil)
+	m.expires = time.Time{}
+	if m.Status() != st {
+		t.Fatal("expired status lost readiness")
+	}
+	check("expired status", nil)
+
+	// Replace one file with another inode of identical size, mode and mtime.
+	path := filepath.Join(st.InstallDir, "package.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := readFixture(t, path)
+	bad := bytes.Clone(want)
+	bad[0] ^= 1
+	tmp := path + ".replacement"
+	if err := os.WriteFile(tmp, bad, info.Mode()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(st.InstallDir, "quickjs.wasm")); err != nil {
+		t.Fatal(err)
+	}
+	launch()
+	check("changed and missing file repairs", map[string]int{"package.json": 2, "quickjs.wasm": 1})
+	if !bytes.Equal(readFixture(t, path), want) {
+		t.Fatal("same-size replacement survived repair")
+	}
+	m.Invalidate()
+	requireReady(t, m.Status(), node, false)
+	check("explicit invalidation", all)
+}
+
+func TestSDKRejectsChangeDuringVerification(t *testing.T) {
+	opts, node := nodeFixture(t)
+	m := NewManager(opts)
+	st := m.Status()
+	requireReady(t, st, node, false)
+	m.Invalidate()
+	m.openAsset = func(path string) (*os.File, error) {
+		if filepath.Base(path) == "package.json" {
+			// The entry was verified first. A later stat must not bless
+			// the replacement using the old file's digest.
+			if err := os.Remove(st.EntryPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return os.Open(path)
+	}
+	requireUnavailable(t, m, "changed during verification")
+	m.openAsset = os.Open
+	if got, err := m.Resolve(); got != st || err != nil {
+		t.Fatalf("retry: %+v, %v", got, err)
+	}
+}
+
+func TestSDKWarmSymlinkRepair(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires Windows privileges")
+	}
+	opts, node := nodeFixture(t)
+	m := NewManager(opts)
+	st := m.Status()
+	requireReady(t, st, node, false)
+	outside := filepath.Join(opts.CacheRoot, "original")
+	if err := os.Rename(st.EntryPath, outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, st.EntryPath); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.Resolve(); err != nil || got != st {
+		t.Fatalf("repair symlink: %+v, %v", got, err)
+	}
+	info, err := os.Lstat(st.EntryPath)
+	if err != nil || !info.Mode().IsRegular() || !bytes.Equal(readFixture(t, st.EntryPath), readFixture(t, outside)) {
+		t.Fatalf("SDK entry was redirected: %v, %v", info, err)
 	}
 }
 

@@ -57,10 +57,45 @@ type validatedHost struct {
 	info     os.FileInfo
 }
 
+type desktopProbe struct {
+	path       string
+	done       chan struct{}
+	root       string
+	info       os.FileInfo
+	valid      bool
+	retryAfter time.Time
+}
+
+// Share a recent failure with the first request so it can fall back
+// immediately. A changed executable always gets a fresh probe.
+func (p *desktopProbe) matches(root, path string) bool {
+	<-p.done
+	if p.path != path || p.root != root || p.info == nil || !p.valid && !time.Now().Before(p.retryAfter) {
+		return false
+	}
+	info := hostInfo(path)
+	return info != nil && sameFile(p.info, info)
+}
+
+func (m *Manager) selectDesktop(root, path string) bool {
+	p := m.startup
+	m.startup = nil
+	if p != nil && p.matches(root, path) {
+		if p.valid {
+			m.host = validatedHost{path: path, electron: true, info: p.info}
+		}
+		return p.valid
+	}
+	if path == "" || !m.validateHost(path, true) {
+		return false
+	}
+	rememberDesktop(root, path)
+	return true
+}
+
 func (m *Manager) selectHost(root string) bool {
 	desktop := os.Getenv(desktopBinaryEnv)
-	if desktop != "" && m.validateHost(desktop, true) {
-		rememberDesktop(root, desktop)
+	if m.selectDesktop(root, desktop) {
 		return true
 	}
 	if path := readDesktop(root); path != "" && path != desktop && m.validateHost(path, true) {
@@ -75,29 +110,41 @@ func (m *Manager) selectHost(root string) bool {
 	return false
 }
 
-func (m *Manager) validateHost(path string, electron bool) bool {
+func hostInfo(path string) os.FileInfo {
 	if !filepath.IsAbs(path) || len(path) > maxPathBytes || strings.ContainsAny(path, "\r\n\x00") {
-		return false
+		return nil
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0) {
+		return nil
+	}
+	return info
+}
+
+func (m *Manager) validateHost(path string, electron bool) bool {
+	info := hostInfo(path)
+	if info == nil {
 		return false
 	}
 	if m.host.path == path && m.host.electron == electron && sameFile(m.host.info, info) {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	if !m.probeVersion(context.Background(), path, electron, info) {
+		return false
+	}
+	m.host = validatedHost{path: path, electron: electron, info: info}
+	return true
+}
+
+func (m *Manager) probeVersion(parent context.Context, path string, electron bool, info os.FileInfo) bool {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	version, err := m.opts.Probe(ctx, path, electron)
 	if err != nil || ctx.Err() != nil || !supportedNode(version) {
 		return false
 	}
 	after, err := os.Stat(path)
-	if err != nil || !sameFile(info, after) {
-		return false
-	}
-	m.host = validatedHost{path: path, electron: electron, info: after}
-	return true
+	return err == nil && sameFile(info, after)
 }
 
 func sameFile(a, b os.FileInfo) bool {

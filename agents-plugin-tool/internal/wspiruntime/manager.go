@@ -16,6 +16,8 @@ import (
 
 const PinnedVersion = "1.5.2"
 
+const statusTTL = 30 * time.Second
+
 // Options requires an explicit Probe before any process can run. A nil
 // LookPath disables system Node discovery. The daemon uses SystemOptions.
 type Options struct {
@@ -47,24 +49,59 @@ type RuntimeStatus struct {
 }
 
 type Manager struct {
-	opts Options
+	opts      Options
+	openAsset func(string) (*os.File, error)
 
-	mu      sync.Mutex
-	status  RuntimeStatus
-	expires time.Time
-	host    validatedHost
+	mu       sync.Mutex
+	status   RuntimeStatus
+	expires  time.Time
+	host     validatedHost
+	verified sdkVerification
+	startup  *desktopProbe
 }
 
 func NewManager(opts Options) *Manager {
-	m := &Manager{opts: opts}
-	// Desktop may close before the first Pi request. Remember only a
-	// validated host here and defer all SDK work until Pi is queried.
+	m := &Manager{opts: opts, openAsset: os.Open}
 	if path := os.Getenv(desktopBinaryEnv); path != "" && opts.Probe != nil {
 		if root, err := m.root(); err == nil && m.validateHost(path, true) {
 			rememberDesktop(root, path)
 		}
 	}
 	return m
+}
+
+// NewDaemonManager remembers the Desktop host even without a Pi request.
+// Only Pi resolution waits for the probe. Stop cancels and joins it before
+// the daemon releases ownership of the cache.
+func NewDaemonManager(opts Options) (m *Manager, stop func()) {
+	m = &Manager{opts: opts, openAsset: os.Open}
+	path := os.Getenv(desktopBinaryEnv)
+	if path == "" || opts.Probe == nil {
+		return m, func() {}
+	}
+	p := &desktopProbe{path: path, done: make(chan struct{})}
+	m.startup = p
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		defer close(p.done)
+		defer cancel()
+		root, err := m.root()
+		if err != nil {
+			return
+		}
+		p.root = root
+		p.info = hostInfo(path)
+		if p.info != nil && m.probeVersion(ctx, path, true, p.info) {
+			rememberDesktop(root, path)
+			p.valid = true
+		} else {
+			p.retryAfter = time.Now().Add(statusTTL)
+		}
+	}()
+	return m, func() {
+		cancel()
+		<-p.done
+	}
 }
 
 func (m *Manager) root() (string, error) {
@@ -102,6 +139,8 @@ func (m *Manager) Invalidate() {
 	defer m.mu.Unlock()
 	m.expires = time.Time{}
 	m.host = validatedHost{}
+	m.verified = sdkVerification{}
+	m.startup = nil
 }
 
 func (m *Manager) refresh() RuntimeStatus {
@@ -112,7 +151,7 @@ func (m *Manager) refresh() RuntimeStatus {
 		st.Installed = true
 	}
 	m.status = st
-	m.expires = time.Now().Add(30 * time.Second)
+	m.expires = time.Now().Add(statusTTL)
 	return st
 }
 
@@ -127,7 +166,7 @@ func (m *Manager) resolve(st *RuntimeStatus) error {
 	if !m.selectHost(root) {
 		return errNoHost
 	}
-	dir, err := ensureSDK(root)
+	dir, err := m.ensureSDK(root)
 	if err != nil {
 		return fmt.Errorf("prepare bundled Pi SDK in %s (check cache permissions and free space): %w", root, err)
 	}

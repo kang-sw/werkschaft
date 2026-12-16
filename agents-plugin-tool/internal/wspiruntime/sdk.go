@@ -74,19 +74,52 @@ func inflate(name string, dst io.Writer) (int64, error) {
 	return n, nil
 }
 
-func (a sdkAsset) valid(path string) bool {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != a.size {
+// Keep one content address per manager. The directory includes the absolute
+// cache root and manifest digest. Files follow the embedded manifest order.
+type sdkVerification struct {
+	dir   string
+	files []os.FileInfo
+}
+
+func (v sdkVerification) matches(dir string, manifest sdkManifest) bool {
+	root := filepath.Dir(dir)
+	if v.dir != dir || !plainDir(filepath.Dir(root)) || !plainDir(root) || !plainDir(dir) {
 		return false
 	}
-	f, err := os.Open(path)
+	for i, asset := range manifest.assets {
+		info, err := os.Lstat(filepath.Join(dir, asset.name))
+		if err != nil || !sameFile(v.files[i], info) {
+			return false
+		}
+	}
+	return true
+}
+
+// Bind the digest to the open file, never to a later stat of its path.
+// The final manifest check also catches a rename during another file's read.
+func (a sdkAsset) verify(path string, info os.FileInfo, open func(string) (*os.File, error)) os.FileInfo {
+	if info == nil || !info.Mode().IsRegular() || info.Size() != a.size {
+		return nil
+	}
+	f, err := open(path)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer f.Close()
+	before, err := f.Stat()
+	if err != nil || !sameFile(info, before) {
+		return nil
+	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, a.size+1))
-	return err == nil && n == a.size && bytes.Equal(h.Sum(nil), a.digest)
+	if err != nil || n != a.size || !bytes.Equal(h.Sum(nil), a.digest) {
+		return nil
+	}
+	after, err := f.Stat()
+	if err != nil || !sameFile(before, after) {
+		return nil
+	}
+	return after
 }
 
 func (a sdkAsset) write(w io.Writer) error {
@@ -119,12 +152,17 @@ func prepareRoot(root string) error {
 // Leave prior content addresses in place for holders surviving an upgrade.
 var extractionMu sync.Mutex
 
-func ensureSDK(root string) (string, error) {
+func (m *Manager) ensureSDK(root string) (string, error) {
 	manifest, err := embeddedSDK()
 	if err != nil {
 		return "", err
 	}
 	dir := filepath.Join(root, manifest.id)
+	if m.verified.matches(dir, manifest) {
+		return dir, nil
+	}
+	previous := m.verified
+	m.verified = sdkVerification{}
 	extractionMu.Lock()
 	defer extractionMu.Unlock()
 	if err := prepareRoot(root); err != nil {
@@ -133,9 +171,7 @@ func ensureSDK(root string) (string, error) {
 	info, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if err := manifest.publish(root, dir); err == nil {
-			return dir, nil
-		} else if !plainDir(dir) { // Another process may have won publication.
+		if err := manifest.publish(root, dir); err != nil && !plainDir(dir) { // Another process may have won publication.
 			return "", err
 		}
 	case err != nil:
@@ -143,14 +179,33 @@ func ensureSDK(root string) (string, error) {
 	case !info.IsDir():
 		return "", fmt.Errorf("invalid SDK directory %s", dir)
 	}
-	for _, asset := range manifest.assets {
+	next := sdkVerification{dir: dir, files: make([]os.FileInfo, len(manifest.assets))}
+	for i, asset := range manifest.assets {
 		path := filepath.Join(dir, asset.name)
-		if !asset.valid(path) {
+		info, err := os.Lstat(path)
+		if err == nil && previous.dir == dir && sameFile(previous.files[i], info) {
+			next.files[i] = previous.files[i]
+			continue
+		}
+		next.files[i] = asset.verify(path, info, m.openAsset)
+		if next.files[i] == nil {
 			if err := atomicWrite(path, asset.write); err != nil {
 				return "", err
 			}
+			info, err = os.Lstat(path)
+			if err != nil {
+				return "", err
+			}
+			next.files[i] = asset.verify(path, info, m.openAsset)
+			if next.files[i] == nil {
+				return "", fmt.Errorf("cannot verify repaired asset %s", asset.name)
+			}
 		}
 	}
+	if !next.matches(dir, manifest) {
+		return "", errors.New("SDK changed during verification")
+	}
+	m.verified = next
 	return dir, nil
 }
 
