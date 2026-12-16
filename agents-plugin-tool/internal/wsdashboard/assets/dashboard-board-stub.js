@@ -630,16 +630,61 @@
     try { run = drain(); } catch (e) { run = Promise.reject(e); }
     return run.then(finish, finish);
   }
-  if (window.WsBoardVirtual) {
-    var stubLazySearch = window.WsBoardVirtual.hydrateLazySearch;
-    // Search reads collapsed bodies (searchRoots): stubs fill first.
-    window.WsBoardVirtual.hydrateLazySearch = function () {
-      return boardStubSearch().then(function (n) {
-        return stubLazySearch().then(function (m) { return n + (m || 0); });
-      });
-    };
-    window.WsBoardVirtual.loadStubs = boardStubLoadAll;
+  // --- one topic for a guarded jump ------------------------------------------
+  // attempt is {cancelled, controller}; a cancelled one installs nothing.
+  var STUB_TARGET_TRIES = 3, STUB_TARGET_LAG_MS = 400;
+  function boardTopicSection(name) {
+    return boardQ("section.topic[data-topic]").filter(function (n) {
+      return n.getAttribute("data-topic") === name && !n.hasAttribute("data-overview-placeholder");
+    })[0] || null;
   }
+  // boardTopicFetch reads the named topic alone, apart from the stub batches.
+  // It resolves {name, hash, html}, or null when the topic is gone, the read
+  // failed or the attempt ended.
+  function boardTopicFetch(name, attempt) {
+    if (!window.fetch || attempt.cancelled) return Promise.resolve(null);
+    return fetch("/s/" + rid + "/board/topics?name=" + encodeURIComponent(name), {
+      credentials: "same-origin", signal: attempt.controller ? attempt.controller.signal : undefined
+    }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (ans) {
+      return (ans && ans.topics || []).filter(function (t) { return t && t.name === name; })[0] || null;
+    }).catch(function () { return null; });
+  }
+  // boardStubTarget resolves the named topic's section with its body mounted,
+  // or null. A stub or evicted body loads by itself: no other stub joins the
+  // request. The caller holds the topic (virtualHoldTarget) meanwhile.
+  function boardStubTarget(name, attempt) {
+    var st = stubSession(), gen = st.gen, tries = 0;
+    function mounted() {
+      var sec = boardTopicSection(name);
+      if (sec && sec.hasAttribute("data-wb-virtual")) virtualHydrate(sec, { immediate: true, manual: true });
+      return sec && !sec.hasAttribute("data-wb-virtual") && !sec.hasAttribute("data-wb-stub") ? sec : null;
+    }
+    function fill(t) {
+      var asks = [st.want, st.manual, st.wantImmediate];
+      asks.forEach(function (set) { set.add(name); });
+      try { if (t) stubFillList([t]); else stubFlush(name); }
+      finally { asks.forEach(function (set) { set.delete(name); }); }
+      return mounted();
+    }
+    function step() {
+      if (!stubAttemptAlive(st, gen, attempt)) return null;
+      var sec = mounted() || (st.queued.has(name) ? fill() : null);
+      if (sec || !boardStubFind(name) || tries++ >= STUB_TARGET_TRIES) return sec;
+      return boardTopicFetch(name, attempt).then(function (t) {
+        if (!t || !stubAttemptAlive(st, gen, attempt)) return null;
+        var stub = boardStubFind(name);
+        if (!stub || stub.getAttribute("data-th") === t.hash) return stub ? fill(t) : mounted();
+        // The answer and the page are one render apart: the stream closes
+        // the gap, so read again shortly.
+        return new Promise(function (resolve) { setTimeout(resolve, STUB_TARGET_LAG_MS); }).then(step);
+      });
+    }
+    return Promise.resolve(step());
+  }
+  if (window.WsBoardVirtual) window.WsBoardVirtual.loadStubs = boardStubLoadAll;
   // connected(true) (dashboard-stream.js) is the stream's (re)open; the
   // fragments share one scope, so chaining it here keeps the stream file as is.
   if (typeof connected === "function") {

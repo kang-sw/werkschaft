@@ -387,14 +387,27 @@
       btn.setAttribute("aria-hidden", show ? "false" : "true");
       btn.tabIndex = show ? 0 : -1;
     }
+    // btnWanted only reads; setBtn is its write.
+    function btnWanted() {
+      if (mode === FOLLOW || pendingReadTop !== null || !shown()) return false;
+      return convo.scrollHeight - convo.clientHeight > REARM && gap() > NEAR;
+    }
     function syncBtn() {
       if (!btn || !convo) return;
-      if (mode === FOLLOW || pendingReadTop !== null || !shown()) { setBtn(false); return; }
-      setBtn(convo.scrollHeight - convo.clientHeight > REARM && gap() > NEAR);
+      setBtn(btnWanted());
     }
+    // Scroll-driven: read in the layout scheduler's read pass and toggle in
+    // its write pass, so a scroll never forces a layout of its own.
     function queueBtn() {
       if (!btn || !convo || btnFrame) return;
-      btnFrame = raf(function () { btnFrame = 0; syncBtn(); });
+      btnFrame = -1;
+      readPhase(function () {
+        if (btnFrame !== -1) return;
+        btnFrame = 0;
+        if (!btn || !convo) return;
+        var show = btnWanted();
+        writePhase(function () { if (btn) setBtn(show); });
+      });
     }
     // --- events ---------------------------------------------------------------
     function onScroll() {

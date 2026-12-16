@@ -1171,7 +1171,7 @@ test('JSON retry listeners admit board, dock, popup and reply targets, with dire
 function lazyStageHarness() {
   const { makeEl } = makeDom(), reads = {}, writes = {};
   const ctx = vm.createContext({ window: { WsCards: { docked: () => [] } }, doc: { activeElement: null },
-    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {}, boardRelease: false,
+    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {}, boardLone: Object.create(null), boardRelease: false,
     boardAdmitUserCloses() {}, boardGuards: () => [], boardRenderBlockers: () => [],
     boardExposed: () => true, editing: () => false, boardSeen: {},
     topicSeen: n => n.getAttribute('data-th'), topicKey: n => n.getAttribute('data-topic'),

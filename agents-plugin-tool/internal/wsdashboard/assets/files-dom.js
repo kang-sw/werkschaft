@@ -481,8 +481,9 @@
     },
     // shown is called each time the pane comes into view: the first time
     // it loads the root (a changed root kept for the session, if this
-    // browser may use one), later it restores the scroll and refreshes.
-    shown: function () {
+    // browser may use one), later it restores the scroll and refreshes
+    // unless opts.refresh === false (warm session resume).
+    shown: function (opts) {
       if (destroyed) return;
       paneVisible = true;
       searchPaused = false;
@@ -497,10 +498,19 @@
         } else newTab(h.location || { root: local() ? load(ROOT_KEY + rid) || "" : "", dir: "" });
         return;
       }
-      if (!ui.tree.hidden) ui.tree.scrollTop = treeTop;
-      else ui.hits.scrollTop = hitsTop;
+      if (!ui.tree.hidden) {
+        ui.tree.scrollTop = treeTop;
+        if (viewMode === "column") {
+          ui.directory.scrollLeft = columnLeft;
+          Array.prototype.forEach.call(ui.directory.querySelectorAll(".fcolumn[data-column]"), function (col) {
+            col.scrollTop = +columnScroll[col.getAttribute("data-column")] || 0;
+          });
+        } else ui.directory.scrollTop = contentTop;
+      } else ui.hits.scrollTop = hitsTop;
       if (query().trim() && !searchResult) search(true);
-      refresh();
+      if (!opts || opts.refresh !== false) refresh();
+      else if (!lists[""]) loadRoot(true);
+      else hydrateMarks();
     },
     // A dismissed preview surface also retires this owner's pending preflight.
     cancelPreview: function () { previewAttempt++; },
@@ -859,7 +869,7 @@
     return {
       card: card,
       explorer: function () { return entry.explorer; },
-      shown: function () { if (entry.explorer) entry.explorer.shown(); },
+      shown: function (opts) { if (entry.explorer) entry.explorer.shown(opts); },
       hidden: function () { if (entry.explorer) entry.explorer.hidden(); },
       update: function (data) { return updateGlobal(card, data); },
       unmount: function () { return unmountGlobal(card); }

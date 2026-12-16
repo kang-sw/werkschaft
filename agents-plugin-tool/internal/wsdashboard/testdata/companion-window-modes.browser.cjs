@@ -273,6 +273,30 @@ async function cycle(page, scene, label) {
 async function checkCharacterHide(page) {
   for (const mode of MODES) {
     await apply(page, 'meadow', mode);
+    await page.waitForFunction(() => !document.querySelector('.ws-companion-stage-overlay').hidden);
+    // Click in one task: no actionability auto-scroll or later layout can mask
+    // a stale overlay. Capture scroll events across both hide and restore.
+    const immediate = await page.evaluate(() => {
+      let scrolls = 0;
+      const onScroll = () => { scrolls++; };
+      document.addEventListener('scroll', onScroll, true);
+      try {
+        document.querySelector('.ws-companion-character').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+        const hide = [...document.querySelectorAll('.ws-companion-menu button')]
+          .find(button => /^(Hide|숨기기)$/.test(button.textContent.trim()));
+        hide.click();
+        const overlay = document.querySelector('.ws-companion-stage-overlay');
+        const hidden = overlay.hidden;
+        const characterHidden = WsCompanion.debugStage().characterHidden;
+        document.querySelector('.ws-companion-restore-btn').click();
+        return { hidden, characterHidden, shown: !overlay.hidden,
+          restored: !WsCompanion.debugStage().characterHidden, scrolls };
+      } finally {
+        document.removeEventListener('scroll', onScroll, true);
+      }
+    });
+    assert.deepEqual(immediate, { hidden: true, characterHidden: true, shown: true, restored: true, scrolls: 0 },
+      mode + ' hide and restore update the overlay synchronously without scrolling');
     await page.locator('.ws-companion-character').dispatchEvent('contextmenu');
     await page.locator('.ws-companion-menu button').filter({hasText: /^(Hide|숨기기)$/}).click();
     await page.waitForFunction(() => WsCompanion.debugStage().characterHidden);
@@ -478,6 +502,12 @@ function ready(page) {
     await page.addInitScript(instrument);
     await page.route('**/api/companion/agents', route => route.fulfill({ json: { resolved_agents: {} } }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [], rev: 0 } }));
+    // This companion fixture has no lock service; match the empty locksView.
+    await page.route('**/api/locks?*', route => route.fulfill({ json: {
+      rev: 0, can_fence: false,
+      summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false },
+      hosts: [], active: [], queued: [], history: [],
+    } }));
     await page.goto(base + '/s/alpha01');
     await ready(page);
 

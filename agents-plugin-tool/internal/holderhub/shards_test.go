@@ -319,6 +319,56 @@ func TestShardLifetimeReplacement(t *testing.T) {
 	checkIsolation()
 }
 
+func TestShardProfileDrainKeepsReplacementAndSibling(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	h := newRealShardHub(t, root, func(wsholder.Descriptor, wsholder.Exit) error { return nil })
+	sink := newShardRecorderSink()
+	h.AddSink(sink)
+	launch := func(profile string) (string, int) {
+		t.Helper()
+		key := wsholder.ShardKey{Harness: "agy", Slot: "slot-a", Profile: profile}
+		id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := h.Spawn(id, shardACPSpawnSpec(t, root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, st.PID
+	}
+
+	old, oldPID := launch("old")
+	h.mu.Lock()
+	oldGen := h.entries[old].generation.record.ID
+	h.mu.Unlock()
+	_, sibling := launch("sibling")
+	h.DrainShardProfile("agy", "slot-a", "old")
+	_, fresh := launch("new")
+	// A second root observes the same reload after the replacement started.
+	h.DrainShardProfile("agy", "slot-a", "old")
+	if _, got := launch("new"); got != fresh || fresh == oldPID {
+		t.Fatalf("replacement PID=%d, second launch=%d, old=%d", fresh, got, oldPID)
+	}
+	if _, got := launch("sibling"); got != sibling {
+		t.Fatalf("sibling PID changed from %d to %d", sibling, got)
+	}
+	if h.ownsShard(oldGen) {
+		t.Fatal("superseded profile still accepts launches")
+	}
+	sendJSONRPC(t, h, old, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
+	sink.waitOutput(t, h, old, `"protocolVersion":1`)
+
+	// Forced auth refresh must still fence both reusable profiles.
+	h.DrainShards("agy", "slot-a", 0)
+	h.mu.Lock()
+	remaining := len(h.shardSlots[shardSlotKey{harness: "agy", slot: "slot-a"}])
+	h.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("forced refresh left %d indexed shards", remaining)
+	}
+}
+
 func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	t.Setenv(shardFixtureModeEnv, "native")
 	root := wstestutil.CanonicalTempDir(t)

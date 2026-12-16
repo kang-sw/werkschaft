@@ -10,7 +10,8 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 const [base, shots, idsRaw] = process.argv.slice(2);
 const ids = JSON.parse(idsRaw || '{}');
-const VP = { width: 1440, height: 900 };
+// Leave enough space between the sticky ruler and inspector for all six rows in captures.
+const VP = { width: 1440, height: shots ? 1320 : 900 };
 
 function shot(target, name) {
   if (!shots) return Promise.resolve();
@@ -302,9 +303,27 @@ async function runTheme(browser, theme) {
     await page.keyboard.press('Escape');
 
     // (d) Idle remote host declaring elastic default (capacity 6, base_capacity 2).
+    const elasticCard = page.locator('.lk-host-group[data-host="elastic-box"]');
+    const elasticButton = elasticCard.locator('button[data-lk-elastic-fold]');
+    const elasticRows = elasticCard.locator('.lk-elastic-rows');
+    await elasticButton.waitFor();
+    assert.equal(await elasticButton.getAttribute('aria-expanded'), 'false', tag);
+    assert.match(await elasticButton.innerText(), /4/, tag + ': actual hidden count');
+    assert.equal(await elasticRows.getAttribute('id'), await elasticButton.getAttribute('aria-controls'), tag);
+    assert.equal(await elasticRows.getAttribute('role'), 'group', tag);
+    assert.ok(await elasticRows.getAttribute('aria-label'), tag);
+    assert.equal(await elasticRows.locator('.lk-slot-row').count(), 0, tag + ': no collapsed row DOM');
+    assert.equal(await elasticCard.locator('.lk-slot-row').count(), 2, tag + ': base rows stay mounted');
+    await shot(elasticCard, `declared-lanes-${theme}-elastic-collapsed`);
+    await elasticButton.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('[data-lk-elastic-fold="elastic-box"]').getAttribute('aria-expanded') === 'true');
+    assert.equal(await elasticRows.locator('.lk-slot-row').count(), 4, tag + ': expand mounts four rows');
+    assert.equal(await elasticButton.evaluate(b => document.activeElement === b), true, tag + ': focus retained');
+    await shot(elasticCard, `declared-lanes-${theme}-elastic-expanded`);
     const elastic = await page.evaluate(() => {
       const host = document.querySelector('.lk-host-group[data-host="elastic-box"]');
-      const rows = [...host.querySelectorAll('.lk-slots-col > .lk-slot-row')];
+      const rows = [...host.querySelectorAll('.lk-slot-row')];
       return {
         fold: host.querySelectorAll('.lk-retired-fold').length,
         running: host.querySelectorAll('.lk-bar.is-running').length,
@@ -330,6 +349,26 @@ async function runTheme(browser, theme) {
     assert.ok(elastic.rows.every(r => r.lane === 'default' && r.tone === '0'), `${tag}: elastic default rows carry default lane tone 0`);
     assert.deepEqual(elastic.rows.map(r => r.elasticBadge), [false, false, true, true, true, true], `${tag}: elastic badges mark slots >= base`);
     assert.deepEqual(elastic.rows.map(r => r.alt), [false, true, false, true, false, true], `${tag}: elastic rows alternate cleanly`);
+
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => document.querySelector('[data-lk-elastic-fold="elastic-box"]').getAttribute('aria-expanded') === 'false');
+    assert.equal(await elasticRows.locator('.lk-slot-row').count(), 0, tag + ': collapse removes row DOM');
+    assert.equal(await elasticButton.evaluate(b => document.activeElement === b), true, tag + ': collapse keeps focus');
+    assert.equal(await page.locator('.lk-host-group[data-host="multi-box"] button[data-lk-elastic-fold]').count(), 0, tag + ': static lanes have no empty elastic disclosure');
+
+    // History outside the initial 9h window protects its row only in a wider view.
+    await page.locator('[data-window-hours="24"]').click();
+    const oldBar = elasticCard.locator(`.lk-bar[data-lk-id="${ids.elasticOld}"]`);
+    await oldBar.waitFor();
+    assert.match(await elasticButton.innerText(), /3/, tag + ': wider window protects one elastic row');
+    assert.equal(await elasticCard.locator('.lk-slot-row').count(), 3, tag + ': protected row is mounted');
+    await oldBar.click();
+    await page.locator(`.lk-detail[data-lk-id="${ids.elasticOld}"]`).waitFor();
+    await page.locator('[data-window-hours="9"]').click();
+    await page.waitForFunction(() => document.querySelector('.lk-host-group[data-host="elastic-box"] .lk-slot-row[data-slot="default#2"]') === null);
+    assert.match(await elasticButton.innerText(), /4/, tag + ': narrower window folds the old row again');
+    await page.keyboard.press('Escape');
+    assert.equal(await elasticButton.evaluate(b => document.activeElement === b), true, tag + ': detail close restores disclosure focus');
 
     // Capture visual sanity screenshots for dark + light themes.
     if (shots) {

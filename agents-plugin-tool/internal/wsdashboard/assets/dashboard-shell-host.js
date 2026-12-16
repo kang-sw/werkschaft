@@ -176,6 +176,7 @@
     if (!shSettingsEntry) url = window.WsShell.settingsMerge(url, shSettingsView());
     var dest = window.WsShell.settingsFrame(url, location.origin);
     if (!dest) return false;
+    if (window.wsCameraKey) return true;
     var same = shSettingsEntry && window.WsShell.settingsSame(shSettingsEntry.href, dest.href);
     if (location.pathname === "/settings" && !window.WsShell.settingsSame(location.pathname + location.search + location.hash, dest.href)) {
       history.replaceState(history.state, "", dest.href);
@@ -559,6 +560,9 @@
     shStart(f, push);
   }
   function shStart(f, push, from) {
+    // The selection moves now; ws-shell-route follows once the target shows.
+    // Work bound to the session being left ends here, not at that swap.
+    if (f.rid !== rid) doc.dispatchEvent(new CustomEvent("ws-shell-select", { detail: { rid: f.rid } }));
     window.WsSceneryManager?.beginSwap();
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
@@ -803,8 +807,8 @@
         }
         if (!fRid) fRid = root.getAttribute("data-rid") || "";
         if (!fLabel && fRid) {
-          var row = doc.querySelector('.rs[data-rid="' + fRid + '"] .rid');
-          fLabel = (row && row.textContent.trim()) || fRid;
+          var row = doc.querySelector('.rs[data-rid="' + fRid + '"]');
+          fLabel = (typeof railName === "function" ? railName(row) : row?.querySelector(".rid")?.textContent.trim()) || fRid;
         }
         return { rid: fRid, label: fLabel, win: fWin };
       },

@@ -80,6 +80,10 @@
       }
       return null;
     }
+    return landTarget(node, opts);
+  }
+  // Disclose, flash and scroll to a mounted target.
+  function landTarget(node, opts) {
     openTarget(node, opts);
     var panel = node.matches('.wb-entry.panel') ? node.querySelector('.entry-panel') : node.matches('.entry-panel') ? node : null;
     if (panel && !(opts && opts.quiet)) { setPanelOpen(panel, true); if (panelState) panelState.opened(panel); }
@@ -746,7 +750,7 @@
     var own = !batch;
     batch = batch || rollBatch();
     if (batch.palette === undefined) batch.palette = paletteOpen();
-    if (batch.palette || rowProtection(row).length) return null;
+    if (batch.palette || rowProtection(row, batch.sel).length) return null;
     var key = row.getAttribute('data-row'), token = 'history-row:' + (++rollingSequence);
     var html = row.outerHTML;
     if (typeof html !== 'string') return null;

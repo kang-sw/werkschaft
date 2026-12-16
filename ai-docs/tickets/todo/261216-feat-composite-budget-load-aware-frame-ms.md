@@ -52,6 +52,17 @@ Last ID: (4436)
   - `ai-docs/manuals/shipped-surface-boundary.md`
   - `ai-docs/manuals/release-compatibility.md`
 
+## Post-Merge Observations (261213 landing)
+
+Factual context recorded after the prerequisite landed; these are observations and follow-ups, not new decisions.
+
+- Prerequisite `261213-feat-frontend-composite-accumulation-budget-gate` landed on `develop` at `b8a5e518f01e664811780d2ae2f5e3051395ab36`: 243/243 enforced checks PASS, 4/4 negative controls FAIL, and the 4-lens review (`d9767fc6-01-findings.md`) is clear.
+- Observed load-sensitive / headroom follow-ups from that merge:
+  - Load-sensitive opted-out visible idle bottom-bar refit rAF (2/1 at host load 11–12).
+  - Opted-in renderer-beyond ~5% headroom (`66,598 / 70,000`).
+  - Minor M19 listener-level abort/drain coverage follow-up (`composite-classify.test.cjs:145`).
+  - `size_soft_limit` advisory on `wswhiteboard/assets/stream-view.js` (41.1 KiB) — informational advisory from the landing review.
+
 ## Phases
 
 ### Phase 1: Add host load observability and load-aware `optedInFrameMsPerWindow` handling

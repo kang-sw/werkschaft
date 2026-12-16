@@ -424,7 +424,6 @@ func (d *Daemon) Close() {
 		d.accountSignIn.stop()
 		d.slotSignIn.stop()
 		d.harnessAuth.stop()
-		d.piRuntimeState.stop()
 		d.piLogin.stop()
 		d.piNative.stop(d)
 		// The composer's runs and background loop end with the stop (a

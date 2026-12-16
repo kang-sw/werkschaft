@@ -149,6 +149,27 @@ func TestReplyPairSSRHeaderContract(t *testing.T) {
 		if head.Data != "button" || head.Parent.FirstChild != head || head.NextSibling == nil {
 			t.Fatal("disclosure must lead the panel with tools as next sibling")
 		}
+		tools := head.NextSibling
+		slot := tools.NextSibling
+		if slot == nil || slot.NextSibling == nil {
+			t.Fatal("paired note slot must sit between tools and reply band")
+		}
+		hasAttr := func(n *xhtml.Node, key, substr string) bool {
+			for _, a := range n.Attr {
+				if a.Key == key && (substr == "" || strings.Contains(" "+a.Val+" ", " "+substr+" ")) {
+					return true
+				}
+			}
+			return false
+		}
+		if !hasAttr(tools, "class", "entry-panel-tools") || !hasAttr(slot, "data-panel-note-slot", "") || !hasAttr(slot.NextSibling, "class", "wb-pair-reply") {
+			t.Fatalf("unexpected paired header siblings: tools=%s slot=%s next=%s", tools.Data, slot.Data, slot.NextSibling.Data)
+		}
+		for c := tools.FirstChild; c != nil; c = c.NextSibling {
+			if hasAttr(c, "data-panel-note-slot", "") {
+				t.Fatal("note slot must not remain inside .entry-panel-tools")
+			}
+		}
 		var walk func(*xhtml.Node)
 		walk = func(n *xhtml.Node) {
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -176,9 +197,27 @@ func TestReplyPairSSRHeaderContract(t *testing.T) {
 	if !strings.Contains(out, `class="entry-panel msg"`) || !strings.Contains(out, `class="entry-panel-head" aria-expanded="false"`) || strings.Contains(out, "entry-body") || strings.Contains(out, " data-open") {
 		t.Fatal("message-only pair exposes a disclosure body")
 	}
+	msgHeads := pairNodes(t, out, "class", "entry-panel-head")
+	if len(msgHeads) != 1 || msgHeads[0].NextSibling == nil || msgHeads[0].NextSibling.NextSibling == nil {
+		t.Fatal("message-only pair missing tools/note-slot siblings")
+	}
+	msgSlot := msgHeads[0].NextSibling.NextSibling
+	hasSlot := false
+	for _, a := range msgSlot.Attr {
+		if a.Key == "data-panel-note-slot" {
+			hasSlot = true
+		}
+	}
+	if !hasSlot {
+		t.Fatal("message-only pair missing sibling [data-panel-note-slot]")
+	}
 	_, plain := pairMarkup(t, []Entry{pairingPanel("e2", "p1", "analysis", 1)}, "en")
 	if !strings.Contains(plain, `<details class="entry-panel" data-key="entry:e2" id="p1" open><summary>`) || strings.Contains(plain, "entry-panel-head") {
 		t.Fatal("unpaired native details changed")
+	}
+	plainSum := pairNodes(t, plain, "data-panel-note-slot", "")
+	if len(plainSum) != 1 || plainSum[0].Parent == nil || plainSum[0].Parent.Data != "summary" {
+		t.Fatal("unpaired panel must keep [data-panel-note-slot] inside <summary>")
 	}
 }
 

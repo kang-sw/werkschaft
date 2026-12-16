@@ -45,7 +45,7 @@ func TestReplyPairBrowser(t *testing.T) {
 			// arrival must take the target= path.
 			fetch = `<script>window.wbQueries=[];window.wbHistoryFetch=function(q){window.wbQueries.push(q);if(q.indexOf('name=')===0&&location.search.indexOf('hold')>=0)return new Promise(function(){});return fetch('/topic?'+q).then(function(r){return r.json();});};</script>`
 		}
-		return `<!DOCTYPE html><html><head><style>` + string(assets.CSS) + `</style></head><body>` + string(assets.Sprite) + `<main>` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside>` + fetch + `<script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
+		return `<!DOCTYPE html><html><head><style>` + string(assets.CSS) + `</style></head><body>` + string(assets.Sprite) + `<main id="bcol">` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside>` + fetch + `<script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
 	}
 	eager, lazy := page(false), page(true)
 	wstestutil.RequirePlaywright(t)
@@ -235,7 +235,7 @@ func TestReplyPairCrossTopicChipBrowser(t *testing.T) {
 		if lazy {
 			fetch = `<script>window.wbQueries=[];window.wbHistoryFetch=function(q){window.wbQueries.push(q);if(q.indexOf('name=')===0&&location.search.indexOf('hold')>=0)return new Promise(function(){});return fetch('/topic?'+q).then(function(r){return r.json();});};</script>`
 		}
-		return `<!DOCTYPE html><html><head><style>` + string(assets.CSS) + `</style></head><body>` + string(assets.Sprite) + `<main>` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside>` + fetch + `<script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
+		return `<!DOCTYPE html><html><head><style>` + string(assets.CSS) + `</style></head><body>` + string(assets.Sprite) + `<main id="bcol">` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside>` + fetch + `<script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
 	}
 	eager, lazy := page(false), page(true)
 	lazyView := replyPairBrowserView(st, true)

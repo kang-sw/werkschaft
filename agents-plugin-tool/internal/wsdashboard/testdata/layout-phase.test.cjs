@@ -389,3 +389,23 @@ test('a newer accepted generation retires older work queued in every phase slot'
   assert.deepEqual(log.slice(4),['r4'],'a generation accepted mid-flush supersedes queued older writes');
   assert.equal(tick(),0);
 });
+
+test('pending() reports live queued work, the frame, holds and flushing without changing them', () => {
+  const { api, window, tick } = load(), s = window.wsLayoutScheduler;
+  const pending = () => JSON.parse(JSON.stringify(s.pending())); // VM-realm object
+  const idle = { reads: 0, writes: 0, postReads: 0, trailingWrites: 0, frame: false, holds: 0, flushing: false };
+  assert.deepEqual(pending(), idle);
+  const release = s.holdFrames();
+  const r = api.wsReadPhase(() => {});
+  api.wsWritePhase(() => {});
+  assert.deepEqual(pending(), { ...idle, reads: 1, writes: 1, holds: 1 }, 'a held queue schedules no frame');
+  r.cancel();
+  assert.equal(pending().reads, 0, 'a cancelled step is not pending work');
+  release();
+  assert.deepEqual(pending(), { ...idle, writes: 1, frame: true });
+  let inside;
+  api.wsReadPhase(() => { inside = s.pending(); });
+  tick();
+  assert.equal(inside.flushing, true, 'a reader sees the flush in progress');
+  assert.deepEqual(pending(), idle, 'one frame drains the queues');
+});

@@ -61,9 +61,6 @@ internal/wsagent/permission_runner_test.go	TestPermissionConcurrentParentLowerin
 internal/wsagent/permission_runner_test.go	TestPermissionNativeParentLoweringWaitsForAdmission	time.After(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/permission_store_test.go	TestPermissionStoreRoundTrip	time.Sleep(time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/permission_store_test.go	TestPermissionStoreRoundTrip	time.Sleep(time.Millisecond)	2	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsagent/pirpc_oneshot_test.go	pirpcOneShotStandin	time.Sleep(time.Minute)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
-internal/wsagent/pirpc_test.go	pirpcStandin	time.Sleep(30 * time.Second)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
-internal/wsagent/pirpc_test.go	pirpcStandin	time.Sleep(30 * time.Second)	2	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.
 internal/wsagent/restore_bundle_test.go	TestRestartRestoreSleepingSessionWaitsForWake	time.Sleep(60 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/runner_test.go	TestIdleTimeoutZeroNeverExits	time.Sleep(1200 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/runner_test.go	TestInterruptTakesBackHeldAndStopsTurn	time.After(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.

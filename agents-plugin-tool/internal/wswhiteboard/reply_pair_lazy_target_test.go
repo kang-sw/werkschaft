@@ -18,6 +18,7 @@ type replyPairBrowserIDs struct {
 	Second  string `json:"second"`
 	ToNotes string `json:"toNotes"`
 	Ghost   string `json:"ghost"`
+	Msg     string `json:"msg"`
 }
 
 // replyPairBrowserState is one topic whose early unpaired "notes" panel and
@@ -42,6 +43,8 @@ func replyPairBrowserState(t *testing.T) (*State, replyPairBrowserIDs) {
 		`<wb:reply panel="analysis" about="이번 버전에서 무엇이 바뀌었나요?">단계 1을 마쳤고 단계 2를 진행합니다.</wb:reply>`+
 		`<wb:reply panel="analysis">같은 패널에 대한 두 번째 응답입니다.</wb:reply>`+
 		`<wb:reply panel="notes">이전 노트를 다시 참고하세요.</wb:reply>`+
+		`<wb:panel name="msgonly" recap="메시지 전용 짝 패널 제목입니다"></wb:panel>`+
+		`<wb:reply panel="msgonly">본문 없는 짝 패널 응답입니다.</wb:reply>`+
 		`<wb:log>마지막 로그</wb:log></wb:topic>`)
 	var at time.Time
 	for i, commands := range steps {
@@ -79,9 +82,11 @@ func replyPairBrowserState(t *testing.T) (*State, replyPairBrowserIDs) {
 			ids.ToNotes = e.ID
 		case e.IsReply() && e.ForPanel == "ghost":
 			ids.Ghost = e.ID
+		case e.Kind == EntryPanel && e.PanelName == "msgonly":
+			ids.Msg = e.ID
 		}
 	}
-	for name, id := range map[string]string{"notes": ids.Notes, "v1": ids.V1, "v2": ids.V2, "panel": ids.Panel, "r1": ids.R1, "r2": ids.R2, "second": ids.Second, "toNotes": ids.ToNotes, "ghost": ids.Ghost} {
+	for name, id := range map[string]string{"notes": ids.Notes, "v1": ids.V1, "v2": ids.V2, "panel": ids.Panel, "r1": ids.R1, "r2": ids.R2, "second": ids.Second, "toNotes": ids.ToNotes, "ghost": ids.Ghost, "msg": ids.Msg} {
 		if id == "" {
 			t.Fatalf("fixture lacks %s: %+v", name, ids)
 		}

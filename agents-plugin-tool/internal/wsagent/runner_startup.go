@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -127,8 +128,8 @@ func (r *Runner) Start(notify func(replyID, project string)) {
 	r.startWithServing(notify, nil)
 }
 
-// StartForPublication waits for held-session recovery before the daemon
-// publishes its endpoint. Deferred processless kicks run once it accepts requests.
+// StartForPublication waits for non-shard recovery before publication.
+// Shard recovery can continue while the daemon accepts requests.
 func (r *Runner) StartForPublication(notify func(replyID, project string), serving <-chan struct{}) {
 	r.startWithServing(notify, serving)
 	rejoinPhase := wsstate.BeginStartupPhase()
@@ -411,22 +412,99 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	go func() {
 		defer r.wg.Done()
 		scanPhase := wsstate.BeginStartupPhase()
-		r.opts.Holders.Scan()
+		host, split := r.opts.Holders.(startupHolderHost)
+		var shardsDone <-chan struct{}
+		if split {
+			shardsDone = host.ScanForRunnerStartup()
+		} else {
+			r.opts.Holders.Scan()
+		}
 		scanPhase.Log(r.opts.Log, "agents", "Holders.Scan")
 		r.markScanned()
-		stillRecovering := r.holdersScanned(retiredPiHolders)
-		// An incomplete scan or failed stop/write leaves the dead binding
-		// pending. Let the next startup retry it without a duplicate notice.
-		for id, send := range heldNotices {
-			r.mu.Lock()
-			binding, pending := r.deadBindings[id]
-			r.mu.Unlock()
-			if !pending || binding.closurePersisted {
-				send()
-			}
+		var stillRecovering map[string]bool
+		if shardsDone == nil {
+			stillRecovering = r.holdersScanned(retiredPiHolders)
+		} else {
+			stillRecovering = r.reconcileHolders(retiredPiHolders, host.ListForStartup(false), nonShardStartup)
 		}
+		r.sendHeldNotices(heldNotices)
 		r.finishMCPRejoinWithActive(stillRecovering)
+
+		// Stay in the joined startup goroutine. A partial pass can restore
+		// attached workers, but cannot settle absent children. Retry only
+		// shard discovery, with backoff for inaccessible generations.
+		for delay := time.Second; shardsDone != nil; delay = min(delay*2, 30*time.Second) {
+			select {
+			case <-r.quit:
+				return
+			case <-shardsDone:
+			}
+			inventory := host.ListForStartup(true)
+			r.reconcileHolders(retiredPiHolders, inventory, shardStartup)
+			r.sendHeldNotices(heldNotices)
+			if !inventory.Incomplete {
+				return
+			}
+			retry, stop := r.opts.Timer(delay)
+			select {
+			case <-r.quit:
+				stop()
+				return
+			case <-retry:
+				stop()
+			}
+			shardsDone = host.ScanShardsForStartup()
+		}
 	}()
+}
+
+// The Hub can partition startup by holder namespace. Keep the single
+// Scan/List contract for legacy managers without independent discovery.
+type startupHolderHost interface {
+	ScanForRunnerStartup() <-chan struct{}
+	ScanShardsForStartup() <-chan struct{}
+	ListForStartup(shards bool) wsholder.Listing
+}
+
+type startupScope uint8
+
+const (
+	allStartup startupScope = iota
+	nonShardStartup
+	shardStartup
+)
+
+func (scope startupScope) covers(id string) bool {
+	return scope == allStartup || (scope == shardStartup) == strings.HasPrefix(id, "gs-")
+}
+
+// Keep exit retries and absence checks in the holder's own namespace.
+// In particular, a Core retirement must not wait on a shard acknowledgement.
+func holderInventory(host HolderHost, id string) wsholder.Listing {
+	if split, ok := host.(startupHolderHost); ok {
+		return split.ListForStartup(shardStartup.covers(id))
+	}
+	return host.List()
+}
+
+// Publication only waits for the non-shard scan. A shard can still be
+// missing from the index during its first pass and subsequent retries.
+func (r *Runner) holderScanDone(id string) bool {
+	return r.scanDone() && (!shardStartup.covers(id) || !holderInventory(r.opts.Holders, id).Incomplete)
+}
+
+// Failed stops and writes leave the binding pending. Each completed
+// namespace can release its notices once, independently of the other.
+func (r *Runner) sendHeldNotices(notices map[string]func()) {
+	for id, send := range notices {
+		r.mu.Lock()
+		binding, pending := r.deadBindings[id]
+		r.mu.Unlock()
+		if !pending || binding.closurePersisted {
+			delete(notices, id)
+			send()
+		}
+	}
 }
 
 func (r *Runner) startupReady() bool {
@@ -644,12 +722,15 @@ func (r *Runner) markScanned() {
 // record.
 // Retained name check: retained holder descriptors (TestRetiredPiRealHolderSurvivesStartup).
 func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]bool {
+	return r.reconcileHolders(retiredPiHolders, r.opts.Holders.List(), allStartup)
+}
+
+func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory wsholder.Listing, scope startupScope) map[string]bool {
 	// Listed before the conversations are taken and asked: a conversation
 	// opened after the listing launched no holder in it, and a holder a
 	// start launched meanwhile is in its record by the time the
 	// conversation's loop answers.
-	deadHolders := r.deadHolderRecords()
-	inventory := r.opts.Holders.List()
+	deadHolders := slices.DeleteFunc(r.deadHolderRecords(), func(rec Record) bool { return !scope.covers(rec.HolderID) })
 	listed := inventory.Holders
 	r.mu.Lock()
 	convs := make([]*conv, 0, len(r.convs))
@@ -660,8 +741,25 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 	owned := map[string]bool{}
 	stillRecovering := map[string]bool{}
 	for _, c := range convs {
+		if scope != allStartup {
+			rec := c.record()
+			if !scope.covers(rec.HolderID) {
+				if scope == nonShardStartup {
+					// Keep pending MCP recovery until the shard's own
+					// ownership check, even across endpoint publication.
+					stillRecovering[rec.ReplyID] = true
+				}
+				continue
+			}
+		}
 		c.do(func() {
 			c.checkReattach()
+			if scope == shardStartup && inventory.Incomplete {
+				if id := c.rec.HolderID; id != "" {
+					owned[id] = true
+				}
+				return
+			}
 			if c.hidden {
 				c.requestStop("")
 				if err := c.retireHolder(); err != nil {
@@ -719,6 +817,21 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 		if (meta.Kind != holderKindLead && meta.Kind != holderKindAgentWorker) || owned[info.ID] || r.holders.isRejected(info.ID) {
 			continue
 		}
+		if scope == shardStartup {
+			// Publication can admit a new shard while discovery runs. Its
+			// reservation is visible before Spawn records the holder ID.
+			// Ask that conversation on its loop, after the launch settles.
+			r.mu.Lock()
+			owner := r.convs[meta.ReplyID]
+			r.mu.Unlock()
+			if owner != nil {
+				var claimed bool
+				owner.do(func() { claimed = owner.rec.HolderID == info.ID })
+				if claimed {
+					continue
+				}
+			}
+		}
 		// An unresolved Move withheld this record from admission. It
 		// still owns its holder until a healthy startup can reconcile it.
 		if r.migrationRecoveryPending(meta.ReplyID) {
@@ -731,6 +844,17 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 			stopped[info.ID] = true
 		}
 	}
+	// The native-session finalizer considers every closed child. Absence
+	// in this pass proves nothing about holders in the other namespace.
+	if scope != allStartup && !inventory.Incomplete {
+		r.mu.Lock()
+		for _, summary := range r.closedIndex {
+			if !scope.covers(summary.holderID) {
+				present[summary.holderID] = true
+			}
+		}
+		r.mu.Unlock()
+	}
 	r.finalizeOrphanChildHolders(stopped, present, deadHolders, !inventory.Incomplete)
 	return stillRecovering
 }
@@ -740,10 +864,9 @@ func (meta holderSession) retiredPi() bool {
 	return meta.Kind == holderKindPiWorker || meta.Backend == BackendPi
 }
 
-// scanDone reports whether the holder manager's first scan of this daemon
-// returned. Before it the manager lists only the holders attached so far,
-// so a holder a record names that is missing from the listing may still
-// run: nothing may take it for gone, or start a second process beside it.
+// scanDone reports completion of the initial non-shard scan. Shard
+// absence additionally requires a complete shard listing. Until then,
+// a missing holder may still run and must not be replaced.
 func (r *Runner) scanDone() bool {
 	select {
 	case <-r.scanned:

@@ -169,7 +169,19 @@ func TestFSCutoverAdapterFlagsAndWorkerInit(t *testing.T) {
 						}
 					}
 				}
-				piArgs := pirpcArgs(spec, "")
+				// Exercise the flags delivered to both SDK modes through private stdin.
+				spec.AccountConfigDir = t.TempDir()
+				spec.MCPSession = &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "fixture-token"}
+				piFlags := func() []string {
+					t.Helper()
+					raw, err := pirpcOpenLine(spec, spec.Root)
+					var open piFixtureOpen
+					if err != nil || json.Unmarshal(raw, &open) != nil || !open.valid(spec.AccountConfigDir) || open.MCP == nil {
+						t.Fatal("invalid private Pi launch")
+					}
+					return open.Args
+				}
+				piArgs := piFlags()
 				excluded, _ := flagValue(piArgs, "--exclude-tools")
 				names := strings.Split(excluded, ",")
 				for _, name := range pirpcNativeFSTools {
@@ -181,9 +193,9 @@ func TestFSCutoverAdapterFlagsAndWorkerInit(t *testing.T) {
 					t.Fatalf("Pi lost exec decision: %s", excluded)
 				}
 				spec.PermissionLevel = PermissionReadOnly
-				ro := pirpcArgs(spec, "")
+				ro := piFlags()
 				if !slices.Contains(ro, "-nbt") || slices.Contains(ro, "--exclude-tools") {
-					t.Fatalf("read-only Pi launch changed: %v", ro)
+					t.Fatal("read-only Pi launch changed")
 				}
 			}
 		}

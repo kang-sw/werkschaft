@@ -107,4 +107,5 @@
 
 /* The rail and memo entrance share a full-window clickable scrim. Withdraw
    native dragging for the whole overlay lifetime, including wide memo mode. */
+:root:has(dialog[data-wcam-layer][open]) .tb-drag,
 :root.rail-open .tb-drag { visibility: hidden; pointer-events: none; }

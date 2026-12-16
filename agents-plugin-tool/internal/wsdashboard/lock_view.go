@@ -166,14 +166,15 @@ type lockSlotView struct {
 // the host has no active or queued attempt. Every slot row of a retired host is
 // retired too. Local never retires.
 type lockHostView struct {
-	QueueID       string         `json:"queue_id,omitempty"`
-	CapacityKnown bool           `json:"capacity_known,omitempty"`
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Domain        string         `json:"domain"`
-	Status        string         `json:"status"`
-	Retired       bool           `json:"retired,omitempty"`
-	Slots         []lockSlotView `json:"slots"`
+	QueueVerifiedLive bool           `json:"queue_verified_live,omitempty"`
+	QueueID           string         `json:"queue_id,omitempty"`
+	CapacityKnown     bool           `json:"capacity_known,omitempty"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	Domain            string         `json:"domain"`
+	Status            string         `json:"status"`
+	Retired           bool           `json:"retired,omitempty"`
+	Slots             []lockSlotView `json:"slots"`
 }
 type lockSummaryView struct {
 	Active       int  `json:"active"`
@@ -292,6 +293,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 		if id == "local" {
 			h.Name = "Local"
 			h.Domain = "local"
+			h.QueueVerifiedLive = true
 			h.Status = "online"
 		}
 		hosts[id] = h
@@ -423,6 +425,7 @@ func (d *Daemon) locksViewWithHistory(s wslockview.State, err error, includeHist
 	for _, g := range s.Remote {
 		h := host(g.Profile)
 		h.QueueID = g.QueueID
+		h.QueueVerifiedLive = g.QueueVerifiedLive
 		if len(g.Attempts) > 0 {
 			currentHosts[h.ID] = true
 		}

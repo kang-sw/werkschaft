@@ -420,7 +420,113 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   -timeout 7m` (owner decision `(3910)=b`). Because the `lite` job has
   `timeout-minutes: 25`, raising the step to `8m` would push the worst case
   (setup `~0.4m` + `ci-test-shard.sh lite all` `<=14m` + python `~0.5m` + race
-  compile `~2.2m` + `8m`) to `~25.2m`, whereas `-timeout 7m` fits at `~24.2m`.
+  compile `~2.2m` + `8m`) to `~25.2m`. The retry-runner fixtures add about
+  `1m` on Linux, so no worst-case fit is claimed for `-timeout 7m`; keep the
+  `7m` step cap and the `25`-minute job cap.
+
+### CI automatic test retries
+
+Owner directive 2026-12-16: a failing test is retried automatically, and a test
+that passes on any attempt counts as passed. Retries are a CI/runner layer
+(compatibility tier `T0`); they change no shipped binary. They do not excuse a
+flaky test: keep applying the wait and escape rules above to every new or
+modified test, and never add `TestTestwaitRatchet` baseline rows to absorb one.
+
+- **Count and disable switch:** `WS_TEST_MAX_RETRIES` is the number of retries
+  after the initial run, so the default `5` allows up to 6 attempts. Retrying
+  stops at the first pass. `0` disables retries (use it for local flake
+  debugging, where a retry would hide the intermittent failure). Any other
+  non-integer value is a configuration error: `ci-test-shard.sh` and
+  `ci_retry.py` exit `2`. Every Go retry keeps `-race`, build tags, working
+  directory and `-count=1`; never use `-count=5`, which requires all runs to
+  pass. The local review-sweep commands under Commands and lanes inherit the
+  default of `5`.
+- **Go shards (`ci-test-shard.sh` with `scripts/ci_go_retry.py`):** retries are
+  selective and top-level. The runner records the failed or unfinished top-level
+  tests of each failing package, then reruns only those tests, in whole-package
+  mode with `go test -json -count=1 -run '^Name$'` and in batched mode with the
+  already compiled test binary (`-test.run`, converted with
+  `go tool test2json -t -p <pkg>` so the binary's exit status is preserved).
+  The original shard selection is unchanged. A test recovers only on an explicit
+  `PASS` event for that test with a passing package result; `SKIP` and
+  `[no tests to run]` never recover it. Subtest results do not count.
+  Never retried, the shard stays red:
+  - compilation or build failures (`[build failed]`, `build-fail`) and any
+    `DATA RACE` report, in the original run or in a retry;
+  - a failing package with no identifiable failed or unfinished top-level test
+    (for example `TestMain` failing after every test passed), even when another
+    package recovers;
+  - an interrupted selection whose coverage cannot be proven. Selected tests
+    that never started (for example after an early panic) count as unfinished
+    and must also run and pass. Indexed shards use their exact selection regex;
+    other selections use a `go test -list` or `-test.list` inventory, and an
+    unparsable pattern or empty inventory keeps the failure.
+  Probe and non-test invocations (`-list`, `-bench`, `-fuzz`, `-c`, `-n`, `-h`,
+  `-help`, `-args`, `-exec`) are not retried.
+- **Other CI test steps (`scripts/ci_retry.py run <label> -- <command>`):** the
+  wrapper reruns the whole command and passes on the first green attempt. It
+  covers the prep `npm verify` and Python steps, the lite Python tests and
+  targeted `-race` run, the Desktop `npm test`, Python and `cargo test` steps,
+  the pages `node --test` step, the Tauri `npm test` and Electron smoke steps,
+  and the native Windows smoke steps in the release and canary workflows. A Go
+  command must carry `-json`. After a failed Go attempt, the wrapper retries
+  only while every failure is attributed to a test, never after a build failure
+  or `DATA RACE`, and it accepts a green exit only once every earlier failed or
+  unfinished top-level test has an explicit `PASS`. `ci-test-shard.sh` itself
+  must not receive `WS_TEST_RETRY_ACTIVE=1` when invoked directly; `ci_retry.py`
+  and `ci_go_retry.py` set it in the children they start, so a retried command
+  never retries again inside itself and attempts do not multiply. Do not add
+  retries inside Go-wrapped Node suites.
+- **Deadlines:** retries share one absolute cutoff and never extend a budget.
+  Each job runs `ci_retry.py deadline --job-minutes <N>` (its `timeout-minutes`)
+  and exports `WS_TEST_RETRY_DEADLINE`, a Unix-seconds epoch, as the earliest
+  of: the originating run's `run_started_at` plus 30 minutes, the optional
+  `retry_deadline` input, and the job start plus `N` minutes. The job-start
+  clamp is per job; the value passed on to dependent jobs and reusable
+  workflows (the `retry_deadline` output) omits it. Inputs named `retry_deadline`
+  exist on `ws-mcp-ci.yml` (`workflow_dispatch` and `workflow_call`),
+  `ws-canary.yml` (`workflow_dispatch`) and `werkschaft-tauri-build.yml`
+  (`workflow_call`); `ws-canary.yml` passes its value to CI and Tauri and
+  `ws-mcp-release.yml` passes its own to Tauri. Without an input, as for pull
+  request and tag triggers, the cutoff derives from the originating run start
+  (a reusable workflow reads its caller's run). A supplied value can only
+  shorten the window. The Go shard additionally stays within its own
+  `WS_SHARD_DEADLINE_SEC` (`840` in the CI matrix, `2400` in the review sweep)
+  and batch watchdog; the earliest bound wins, so a shorter job, step or shard
+  bound always beats the remaining retry count. The 40-minute Desktop and
+  50-minute Tauri jobs keep their outer timeouts but retry only inside the same
+  30-minute run window. The first attempt is not cut short by the retry
+  cutoff. An attempt still running at expiry is killed with its process tree
+  (exit `124`) and the step fails. Once the deadline has passed, no further
+  attempt starts. Without `WS_TEST_RETRY_DEADLINE` (a local run), `ci_retry.py`
+  allows 30 minutes from its start and the shard uses only its own shard
+  deadline. Releases carry the cycle deadline from targeted preflight through
+  manual dispatch (see `ai-docs/ship/ws.md` § Pre-Final-Gate CI).
+- **Flake summaries and logs:** a recovered flake stays visible although the
+  run turns green, and every retry log is uploaded even on success (the upload
+  steps use `if: always()`). Each attempt writes its own file, so the original
+  failing output survives a recovery.
+  - Console and summary lines: `[ci-test-shard] retry <pkg> <Test> attempt=<n>/<max>`,
+    `[ci-test-shard] recovered flake <pkg> <Test> attempts=<n> elapsed=<s>`
+    (`attempts` counts the initial run) or `exhausted <pkg> <Test>`, and
+    `[ci-retry] <label>: PASS|recovered flake; attempts=<n>; elapsed=<s>` or
+    `FAILED (exit=<code>)`.
+  - Shard files live in `WS_SHARD_LOG_DIR` (`$RUNNER_TEMP/ci-shard-logs` in CI;
+    set it to keep a local copy): the existing `packages.log`, `shard.log` and
+    batch logs, plus `*-retry-*.log` per-test attempt logs, `*.events.log`
+    event streams and `retry-summary.log`. The `ci-shard-logs-<os>-<shard>`
+    artifact uploads `ci-shard-logs/*.log`.
+  - Wrapper files live in `$RUNNER_TEMP/ci-retry-logs/` (the system temp
+    directory when `RUNNER_TEMP` is unset): `<label>-<id>-attempt-<n>.log`
+    and, on success, `<label>-<id>-summary.log`. They upload as
+    `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite`,
+    `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`,
+    `ws-mcp-ci-long-windows` and the matching artifacts of the other
+    workflows.
+- **Runner fixtures:** `scripts/test_ci_test_shard.py` and
+  `scripts/test_ci_retry.py` run in the lite job through `ci_retry.py`, and
+  `internal/wsrsrc/ci_contract_test.go` locks the workflow wiring. Change the
+  scripts, workflows, fixtures and this section together.
 
 ### Heavy `-race` runs and macOS TSan flakes
 
@@ -602,6 +708,35 @@ outside this Go AST guard's reach. CI and review-sweep shard lanes include
 `browser` tests in both full and lite selectors (`scripts/ci-test-shard.sh`) to
 preserve module-wide coverage.
 
+### Composite accumulation budget gate
+
+`TestCompositeAccumulationBudgetBrowser` is the composite long-lived frontend
+budget gate. Its contract and recalibration rules are in
+[frontend-authoring.md](frontend-authoring.md) section 7; its frozen ceilings
+live in `internal/wsdashboard/testdata/composite-budget.json`. Run it only when
+a ticket verifies that budget. Use `ws/exec.locked` with `exclusive: true`.
+If `ws/config.get(key: "exec.lock_profiles")` names a calibration host, pass
+that profile. Otherwise omit `profile`. Never pass a hardcoded machine name.
+
+```sh
+WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
+  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+```
+
+Pass `-timeout 25m`: a full run outlasts Go's 10-minute default, and the
+test clamps its browser subprocess to the test deadline so a partial report
+still prints. The `wsdashboard` `TestMain` scrubs `WS_*` variables that are
+not on its allowlist (`fixture_env_test.go`). A new gate control variable
+must be added to that allowlist; otherwise the gate silently ignores it.
+
+`WS_REQUIRE_BROWSER_GATE=1` turns the usual prerequisite skips (no
+`WS_PLAYWRIGHT_MODULE`, no `node`, `-short`) into failures, so a designated
+gate run cannot silently pass. It is an opt-in, single-test run and is not a
+licence for unfiltered browser sweeps. CI has no `WS_PLAYWRIGHT_MODULE` and
+skips it. The layout-duration ceilings are absolute: the report prints the
+current host next to the recorded `calibration.host`, so compare the two
+before treating a duration overrun as a regression.
+
 ### Routine per-ticket frontend verification (fast-verification first)
 
 Per owner decision `(3807)=a` (2026-12-13), routine frontend changes targeting
@@ -621,7 +756,7 @@ verification (~2–5 min):
 - **No routine unfiltered browser sweeps:** Do NOT run unfiltered
   `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
   sweeps per ticket (45–60 min runtime, pre-existing environment-broken baseline
-  tests, heavy `w5090` contention).
+  tests, heavy shared exec-pool contention).
 - **Targeted `-tags browser -run <specific>` is opt-in only:** Run targeted
   browser tests only when a ticket explicitly verifies a quantitative
   runtime/protocol/budget contract or reproduces a specific browser bug. Never

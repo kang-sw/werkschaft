@@ -183,7 +183,7 @@ func lockDownload(ctx context.Context, base, asset string, rts ...*lockRuntime) 
 		return "", "", err
 	}
 	expected := ""
-	// Same plain shasum manifest trust root and matching rules as wspiruntime.
+	// Accept both text and binary SHA256SUMS entries, with or without a leading ./ prefix.
 	for _, line := range strings.Split(string(sums), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 {

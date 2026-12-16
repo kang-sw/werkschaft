@@ -48,15 +48,16 @@ type commandModalFixture struct {
 	controlServer                               *httptest.Server
 	mailCount                                   atomic.Int64
 	digestError                                 atomic.Bool
+	beforeServe                                 []func(*wsdashboard.Daemon)
 }
 
-func newCommandModalFixture(t *testing.T) *commandModalFixture {
+func newCommandModalFixture(t *testing.T, beforeServe ...func(*wsdashboard.Daemon)) *commandModalFixture {
 	t.Helper()
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
-	f := &commandModalFixture{root: t.TempDir(), dir: t.TempDir()}
+	f := &commandModalFixture{root: t.TempDir(), dir: t.TempDir(), beforeServe: beforeServe}
 	f.source = newCommandModalBoardSource(t)
 	// A plain project avoids invoking Git while keeping the real root resolver.
 	if err := os.WriteFile(filepath.Join(f.root, "README.md"), []byte("Command modal fixture\n"), 0600); err != nil {
@@ -169,6 +170,9 @@ func (f *commandModalFixture) start(t *testing.T, port int) {
 			f.store, snap = store, snapshot
 		},
 		OnAgentsReady: func(d *wsdashboard.Daemon) {
+			for _, initialize := range f.beforeServe {
+				initialize(d)
+			}
 			f.manager = wsagent.NewMiniManager(f.runner, f.store, commandModalResolve)
 			if err := f.manager.LoadFromSnapshot(snap); err != nil {
 				t.Fatal(err)
@@ -608,6 +612,11 @@ type commandModalBoardSource struct {
 	db         *wswhiteboard.BoardDB
 }
 
+// Limit the initial closed page to avoid reloading evicted neighbors while
+// scrolling. Keep the archive alone on the next page so viewport tail reads
+// can also be checked against the selected topic.
+const modalClosedPage = 2
+
 func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
 	t.Helper()
 	s := &commandModalBoardSource{state: wswhiteboard.State{Seq: 100, Counter: 2542, EntrySeq: 8000, PanelCounter: 2,
@@ -627,7 +636,8 @@ func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
 		wswhiteboard.Entry{ID: "e99", Kind: wswhiteboard.EntrySystem, ItemID: 2542, Text: "Item {{2542}} answered [policy]: Preserved", At: at, Seq: 2},
 		wswhiteboard.Entry{ID: "e100", Kind: wswhiteboard.EntryPanel, PanelID: "p1", PanelName: "LegacyPanel", Recap: "LegacyPanel", Text: "LegacyPanel ancient panel context.", At: at, Seq: 3},
 		wswhiteboard.Entry{ID: "e101", Kind: wswhiteboard.EntryAgent, Recap: "AncientEntry", Text: "AncientEntry old lookup history.", At: at, Seq: 4})
-	for i := 0; i < wswhiteboard.DisplayTail+20; i++ {
+	// Leave item 2542 beyond both the served tail and automatic viewport fill.
+	for i := 0; i < 3*wswhiteboard.DisplayTail; i++ {
 		old.Entries = append(old.Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", 102+i), Kind: wswhiteboard.EntryAgent,
 			Text: fmt.Sprintf("Archive continuation %d.", i), At: at, Seq: 5 + i})
 	}
@@ -645,7 +655,7 @@ func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
 			Title: "item2542 Older archive decision", Status: wswhiteboard.StatusAnswered, Answer: "Preserved", Settled: 2, Changed: 2},
 	}
 	s.state.ClosedTopics = append(s.state.ClosedTopics, "ClosedArchive")
-	for i := 0; i < wswhiteboard.ClosedCap+5; i++ {
+	for i := 0; i < modalClosedPage; i++ {
 		name := fmt.Sprintf("Closed filler %02d", i)
 		s.state.Topics = append(s.state.Topics, wswhiteboard.TopicDoc{Name: name, Changed: i + 3,
 			Entries: []wswhiteboard.Entry{{ID: fmt.Sprintf("e%d", 7800+i), Kind: wswhiteboard.EntryAgent, Text: name, At: at, Seq: i + 3}}})
@@ -670,6 +680,30 @@ func (s *commandModalBoardSource) owns(reg wsdashboard.Registration) bool {
 	owner, _ := s.owner.Load().(string)
 	return reg.ReplyID == owner && owner != ""
 }
+
+// The fixture owns one immutable board for the entire daemon lifetime. Use
+// the same held DB for the production search scan and lazy topic reads.
+func (s *commandModalBoardSource) ReadBoardSearch(ctx context.Context, reg wsdashboard.Registration, mode, query string) ([]byte, error) {
+	response := wswhiteboard.BoardSearchResponse{Complete: true, Results: []wswhiteboard.BoardSearchHit{}}
+	if s.owns(reg) {
+		revision := s.db.Revision()
+		search := wswhiteboard.NewBoardSearch(mode, query)
+		visit := func(read func(*wswhiteboard.BoardDB)) bool {
+			read(s.db)
+			return true
+		}
+		if err := wswhiteboard.ScanBoardSearch(ctx, s.db.Instance(), revision, visit, search); err != nil {
+			return nil, err
+		}
+		hits, err := search.Results(ctx)
+		if err != nil {
+			return nil, err
+		}
+		response.Revision, response.Results = int(revision), hits
+	}
+	return json.Marshal(response)
+}
+
 func (s *commandModalBoardSource) ReadSession(reg wsdashboard.Registration) (wsdashboard.SessionData, bool, error) {
 	return wsdashboard.SessionData{HasBoard: s.owns(reg), Fingerprint: "command-modal-board-v1"}, true, nil
 }
@@ -678,6 +712,12 @@ func (s *commandModalBoardSource) ReadPage(reg wsdashboard.Registration) (wsdash
 		return wsdashboard.PageContent{}, true, nil
 	}
 	view := wswhiteboard.BuildProjectedView(s.projection, wswhiteboard.ViewInput{ReplyID: reg.ReplyID, LazyHistory: true})
+	if extra := view.ClosedNext - modalClosedPage; extra > 0 {
+		end := len(view.Topics) - extra
+		view.DeferredTopics = append(view.Topics[end:], view.DeferredTopics...)
+		view.Topics = view.Topics[:end]
+		view.ClosedNext, view.ClosedMore = modalClosedPage, view.ClosedMore+extra
+	}
 	regions, units, err := wswhiteboard.RenderUnits(view, nil)
 	return wsdashboard.PageContent{HasBoard: true, Seq: s.state.Seq, BoardIncarnation: s.state.LoadedAt, Board: regions,
 		BoardUnits: wsdashboard.NewBoardUnits(units), BoardTargets: wsdashboard.ProjectedBoardNavigation(s.projection),

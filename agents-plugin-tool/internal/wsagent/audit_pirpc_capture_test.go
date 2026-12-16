@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // piAuditChild stands in for the process a streamProcess drives: it keeps
@@ -47,11 +47,7 @@ func piAuditCapture(t *testing.T, class wsaudit.SessionClass, sessionToken strin
 		p.feed([]byte(line), 0, false)
 	}
 	p.closeAudit()
-	select {
-	case <-p.audit.done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("capture did not drain")
-	}
+	wstestutil.WaitSignal(t, "Pi audit drain", p.audit.done)
 	return sink.events()
 }
 

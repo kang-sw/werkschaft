@@ -269,10 +269,13 @@ func adapterPresent(snap *wslive.Snapshot, now time.Time) bool {
 	return snap != nil && snap.Adapter != "" && !snap.Stale(now)
 }
 
-// harnessRunning uses the hosted harness PID, not the holder heartbeat. A
-// terminal session has only its registration heartbeat as a liveness signal.
+// A shared PID cannot establish that a particular child runs. The index
+// projects the runner's in-memory heartbeat onto its registration.
 func harnessRunning(reg Registration, now time.Time) bool {
 	if reg.Hosted {
+		if reg.SharedHolderID != "" {
+			return !reg.HostStopped && reg.HostPID > 0 && reg.Live(now)
+		}
 		return !reg.HostStopped && reg.HostPID > 0 && processAlive(reg.HostPID)
 	}
 	return reg.Live(now)

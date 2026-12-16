@@ -27,21 +27,32 @@ func (c *conv) lockSummaryWriter() (func(), bool) {
 		unlock()
 		return nil, false
 	}
-	if row == nil || !row.Hosted || row.HostPID != rec.HostPID || row.Harness != rec.Backend {
+	want := rec.summaryHost()
+	if row == nil || !want.matches(*row) {
 		c.ownerProof.Store(nil)
 		release()
 		unlock()
 		return nil, false
 	}
-	c.ownerProof.Store(&hostedOwnerProof{hostPID: rec.HostPID, backend: rec.Backend})
+	c.ownerProof.Store(&want)
 	return func() { release(); unlock() }, true
 }
 
 // hostedOwnerProof is the hosted row identity lockSummaryWriter last proved
 // under the registration lock.
 type hostedOwnerProof struct {
-	hostPID int
-	backend string
+	hostPID        int
+	backend        string
+	sharedHolderID string
+}
+
+func (rec *Record) summaryHost() hostedOwnerProof {
+	return hostedOwnerProof{hostPID: rec.HostPID, backend: rec.Backend, sharedHolderID: rec.SharedHolderID()}
+}
+
+func (p hostedOwnerProof) matches(row wsdashboard.Registration) bool {
+	return row.Hosted && row.HostPID == p.hostPID && row.Harness == p.backend &&
+		row.SharedHolderID == p.sharedHolderID && (p.sharedHolderID == "" || !row.HostStopped && row.EndedAt == "")
 }
 
 // lockSummaryWriterRAM is lockSummaryWriter for a publish that only reaches
@@ -53,30 +64,23 @@ type hostedOwnerProof struct {
 // the heartbeat (isForeign). With no proof yet, or one that no longer names
 // this record's process, it falls back to lockSummaryWriter once.
 //
-// The publish holds only while the record's process runs. A terminal login
-// takes a hosted row only once the row's process is gone
-// (Registration.HostMayRun), which can happen before this daemon consumes
-// the process's exit, and the registration still names that process until
-// then; so a process asked of the OS (Options.Alive: a signal probe, no
-// file) that no longer runs refuses the publish, with or without a proof,
-// ends the proof, and nothing reaches the slot until a file-fenced write
-// proves the row again. The probe runs again once the locks are held,
-// right before the caller publishes: the summary lock can wait behind a
-// heartbeat sweep's registration I/O, long enough for the process to end
-// and a terminal to take the row. What remains is the window between that
-// last probe and the publish under the same lock, which is accepted: no
-// probe short of a fence the terminal's login takes too closes it.
+// A terminal can take the row before the loop consumes the last queued
+// event. Probe the process and, for shared hosts, its specific child before
+// locking and again after any wait behind another writer. Exit ends the
+// proof without a file read. The window from the final probe to publication
+// remains because terminal login does not take the summary lock.
 func (c *conv) lockSummaryWriterRAM() (func(), bool) {
 	rec := c.record()
 	if !rec.Lead || c.isForeign() {
 		return nil, false
 	}
-	if c.hostGone(rec.HostPID) {
+	want := rec.summaryHost()
+	if c.hostGone(want) {
 		return nil, false
 	}
 	var release func()
 	var owned bool
-	if proof := c.ownerProof.Load(); proof == nil || proof.hostPID <= 0 || proof.hostPID != rec.HostPID || proof.backend != rec.Backend {
+	if proof := c.ownerProof.Load(); proof == nil || proof.hostPID <= 0 || *proof != want {
 		release, owned = c.lockSummaryWriter()
 	} else {
 		release, owned = c.r.lockSummaryOwner(rec.ReplyID, c)
@@ -84,24 +88,48 @@ func (c *conv) lockSummaryWriterRAM() (func(), bool) {
 	if !owned {
 		return nil, false
 	}
-	if c.hostGone(rec.HostPID) {
+	if c.hostGone(want) {
 		release()
 		return nil, false
 	}
 	return release, true
 }
 
-// hostGone reports whether the hosted process pid no longer runs and, when
-// it does not, ends the RAM publish proof that names it. A pid of 0 or less
-// names no process to ask about.
-func (c *conv) hostGone(pid int) bool {
-	if pid <= 0 || c.r.opts.Alive(pid) {
+// The stream observes exit before the loop drains queued events. Reading
+// its exit signal neither consumes an event nor asks the holder for status.
+func (p *streamProcess) sharedChildRunning(id string) bool {
+	if p.holder == nil || p.holder.id != id {
 		return false
 	}
-	if proof := c.ownerProof.Load(); proof != nil && proof.hostPID == pid {
-		c.ownerProof.CompareAndSwap(proof, nil)
+	select {
+	case <-p.exited:
+		return false
+	default:
+		return true
 	}
-	return true
+}
+
+// hostGone invalidates the proof on process exit or virtual child change.
+// A sibling can keep the OS process alive across multiple child generations.
+func (c *conv) hostGone(want hostedOwnerProof) bool {
+	running := want.hostPID <= 0 || c.r.opts.Alive(want.hostPID)
+	if running && (want.sharedHolderID != "" || want.hostPID <= 0) {
+		c.mu.Lock()
+		// Once releaseHolder clears both IDs a stopped child must not
+		// regain a proof through the PID-less (durable process) fallback.
+		running = !c.closed && c.proc != nil && c.rec.summaryHost() == want
+		if running && want.sharedHolderID != "" {
+			child, ok := c.proc.(interface{ sharedChildRunning(string) bool })
+			running = ok && child.sharedChildRunning(want.sharedHolderID)
+		}
+		c.mu.Unlock()
+	}
+	if !running {
+		if proof := c.ownerProof.Load(); proof != nil && *proof == want {
+			c.ownerProof.CompareAndSwap(proof, nil)
+		}
+	}
+	return !running
 }
 
 // lockSummaryOwner pins replyID's summary owner to want: it takes the

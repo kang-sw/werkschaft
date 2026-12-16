@@ -78,7 +78,8 @@ func (d *Daemon) handleLockTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Only configured remote hosts can allocate a ring. Never consult config
-	// files, lock state, or the projector on this frequent machine-only path.
+	// files or lock snapshots on this frequent machine-only path. Identity
+	// evidence is handed to the RAM projector outside the metrics mutex.
 	configured := false
 	if profiles := d.lockProfiles.Load(); profiles != nil {
 		for _, profile := range *profiles {
@@ -96,6 +97,7 @@ func (d *Daemon) handleLockTelemetry(w http.ResponseWriter, r *http.Request) {
 		lockError(w, http.StatusServiceUnavailable, "unavailable", "")
 		return
 	}
+	d.observeLockIdentity(body.Profile, body.Frame, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -110,7 +112,8 @@ func (m *lockMetricsManager) ingestRemote(body LockTelemetryBody) bool {
 }
 
 // Both the machine ingestion route and the modal stream publish through this
-// receive-time path; neither source touches wakes, history, or the projector.
+// receive-time path. Identity handoff follows outside the metrics mutex;
+// neither ingestion source performs filesystem I/O or a projection refresh.
 func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) {
 	now := m.clock.now()
 	h := m.hosts[body.Profile]

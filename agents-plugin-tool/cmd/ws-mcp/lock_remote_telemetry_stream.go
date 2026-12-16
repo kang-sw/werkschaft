@@ -153,12 +153,14 @@ func attemptRemoteTelemetry(ctx context.Context, p wslockremote.Profile, opts lo
 	if miss, err = remoteTelemetryHello(p, opts, hello); err != nil {
 		return miss, err
 	}
+	fingerprint := p.IdentityFingerprint()
 	for {
 		m, e := receive()
 		if e != nil {
 			return false, e
 		}
 		if m.Type == wslockremote.ControlTelemetry && m.Telemetry != nil {
+			m.Telemetry.ProfileFingerprint = fingerprint
 			frame(*m.Telemetry)
 		}
 	}

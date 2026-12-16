@@ -22,7 +22,7 @@ assert(listener.includes('e.detail.removed'));
     await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
     await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'board-popup-composer.js') });
     const setup = `
-      var ctext = document.getElementById('ctext'), chips = {}, chipOrder = [], bselections = [], syncingInline = false, restoringInlineBack = false;
+      var doc = document, ctext = document.getElementById('ctext'), chips = {}, chipOrder = [], bselections = [], syncingInline = false, restoringInlineBack = false;
       var q = (s, root) => Array.from(root.querySelectorAll(s));
       var boardItem = id => document.querySelector('.card[data-id="' + id + '"]');
       var boardQ = s => Array.from(document.querySelectorAll('#board ' + s));
@@ -67,13 +67,29 @@ assert(listener.includes('e.detail.removed'));
     });
     await page.evaluate(() => {
       ctext.value = 'before after'; ctext.focus(); ctext.setSelectionRange(7, 7);
-      document.getElementById('other').focus();
       putChip({ id: '51', answer: 'a', note: '' });
     });
     let state = await page.evaluate(() => ({ text: ctext.value, ranges: ctext.wsc.ordered(), boardA: document.querySelector('[data-opt="a"]').getAttribute('aria-pressed') }));
-    assert.equal(state.text, 'before (51)=a after');
+    assert.equal(state.text, 'before (51)=a after', 'focused composer inserts at the caret');
     assert.equal(state.ranges[0].kind, 'answer');
     await page.evaluate(() => {
+      ctext.focus(); ctext.setSelectionRange(0, 0);
+      document.getElementById('other').focus();
+      putChip({ id: '52', answer: 'a', note: '' });
+      putChip({ id: '53', answer: 'b', note: '' });
+    });
+    state = await page.evaluate(() => ({ text: ctext.value, rows: ctext.wsc.ordered() }));
+    assert.equal(state.text.trim(), 'before (51)=a after (52)=a (53)=b', 'unfocused answer clicks append in click order despite a stale caret');
+    assert.deepEqual(state.rows.filter(r => r.kind === 'answer').map(r => r.key), ['51', '52', '53']);
+    await page.evaluate(() => {
+      putChip({ id: '52', answer: 'b', note: '' });
+    });
+    state = await page.evaluate(() => ({ text: ctext.value, rows: ctext.wsc.ordered() }));
+    assert.equal(state.text.trim(), 'before (51)=a after (52)=b (53)=b', 'same-key update replaces the capsule in place');
+    assert.deepEqual(state.rows.filter(r => r.kind === 'answer').map(r => r.key), ['51', '52', '53'], 'same-key update keeps order without duplicating');
+    await page.evaluate(() => {
+      ctext.wsc.remove('answer', '52');
+      ctext.wsc.remove('answer', '53');
       putChip({ id: '51', answer: 'b', note: '' });
       addPanelMention({ topic: 'topic-a', panel: 'p3', recap: 'Recap' });
       addTicketMention({ stem: '261120-feat-example', title: 'Example', status: 'ready', path: 'ready/261120-feat-example.md' });

@@ -282,7 +282,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			}
 		}
 	}
-	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
+	piRuntime, stopPiProbe := wspiruntime.NewDaemonManager(wspiruntime.SystemOptions())
 	remoteMail := newRemoteMailbox(logw)
 	remoteBridge := newRemoteBridge(logw)
 	companionHooks.remote = remoteMail
@@ -372,6 +372,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		fmt.Fprintln(logw, "dashboard: settings catalog unavailable:", packageErr)
 	}
 	if (hooks.admission != nil && !hooks.admission()) || (*preflight && !wsdashboard.AwaitDesktopPreflight(os.Stdin, os.Stdout)) {
+		stopPiProbe()
 		closePool()
 		closeTracker()
 		return 0
@@ -539,6 +540,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			})
 			// Terminate cached ephemeral processes and prune temp dirs before
 			// releasing the singleton lock.
+			run(stopPiProbe)
 			run(closePool)
 			run(companion.Close)
 			wg.Wait()
@@ -551,6 +553,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		},
 	})
 	if err != nil {
+		stopPiProbe()
 		closeDoStates()
 		_ = remoteBridge.close()
 		_ = remoteMail.close()

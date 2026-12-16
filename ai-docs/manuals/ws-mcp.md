@@ -3419,3 +3419,18 @@ When editing `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`, catalog rendering
   which reloads the manual primitives and restores the agenda/todo Session State.
   Do not call `ws.ferrule` to "re-enter" — it is non-idempotent and mints a new key,
   orphaning the prior state.
+
+### Debugging Live Dashboard APIs with an Owner-Provided Login URL
+
+Daemon state and cache directories (`<cache-root>/dashboard/`, `<cache-root>/sessions/`, etc.) are intentionally protected from `ws/agent.grant` and direct subagent file reads. When the owner explicitly shares a localhost dashboard `?login=<token>` URL during live debugging (for example, `http://127.0.0.1:<port>/s/<reply-id>?login=<token>`), inspect live daemon state through the authenticated dashboard HTTP API instead of attempting cache grants:
+
+1. **Delegate via `ops-runner:small`** (`authority: "workdir-write"`).
+2. **Authenticate with a temporary cookie jar and remove it in the same command:**
+   ```bash
+   ck=$(mktemp /tmp/ws-dash-ck.XXXXXX)
+   trap 'rm -f "$ck"' EXIT
+   curl -sS -c "$ck" -L -o /dev/null '<owner-provided-login-url>'
+   curl -sS -b "$ck" 'http://127.0.0.1:<port>/api/ephemeral/calls'
+   ```
+   (Common read-only debug endpoints include `/api/ephemeral/calls`, `/api/ephemeral/calls/<id>`, `/health`, and other dashboard JSON routes defined under `agents-plugin-tool/internal/wsdashboard/`.)
+3. **Strict token hygiene:** Never echo, log, commit, or paste the `?login=<token>` query value or session cookie bytes into chat, whiteboard entries, tickets, or repository files. Always clean up the cookie jar via `trap` in the same shell invocation.

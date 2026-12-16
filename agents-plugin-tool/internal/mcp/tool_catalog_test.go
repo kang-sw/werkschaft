@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -218,7 +219,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 				t.Fatalf("unexpected parameter %s:\n%s", hidden, rendered)
 			}
 		}
-		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): Record<string, unknown>;") {
+		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): { status: string; reason: string; warnings?: string[] };") {
 			t.Fatalf("expected optional-args compact signature in catalog:\n%s", rendered)
 		}
 		detail, ok := ToolCatalogDetailForTool(compact, BriefCatalogOptions{})
@@ -257,6 +258,11 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			t.Fatal("tier filtering", got)
 		}
 		detail, _ = ToolCatalogDetailForTool(agentWorkerTool(generatedToolDefsByNames("agent.spawn")[0]), BriefCatalogOptions{})
+		if !slices.ContainsFunc(detail.Parameters, func(p ToolCatalogParameterDetail) bool {
+			return p.Name == "authority" && strings.Contains(p.Description, "Lead or forwarding worker")
+		}) {
+			t.Fatal("worker adaptation hid the agent.spawn access requirement")
+		}
 		for _, param := range detail.Parameters {
 			if param.Name == "cwd" && !strings.Contains(param.Description, "your own working directory") {
 				t.Fatal("static wording leaked", param)
@@ -753,8 +759,14 @@ func TestTicketsQueryCatalogSignature(t *testing.T) {
 		}
 	}
 	rendered := RenderBriefCatalog(queryTools, BriefCatalogOptions{Tiers: []ToolTier{ToolTierCore}, Aliases: map[string]string{"tickets.query": "tickets_query"}})
-	if !strings.Contains(rendered, "function tickets_query(") || !strings.Contains(rendered, "): Record<string, unknown>[] | Record<string, unknown>;") {
+	// fields can omit even the identity keys on either result branch.
+	const row = "{ stem?: string; path?: string; status?: string; title?: string }"
+	if !strings.Contains(rendered, "function tickets_query(") || !strings.Contains(rendered, "): "+row+"[] | "+row+";") {
 		t.Fatal(rendered)
+	}
+	detail, ok := ToolCatalogDetailForTool(queryTools[0], BriefCatalogOptions{})
+	if !ok || !strings.Contains(formatDocDetail(detail), strings.Join(ticketQueryAllowedFields, ", ")) {
+		t.Fatal("tickets.query detail must list all selectable fields")
 	}
 }
 
@@ -779,6 +791,117 @@ func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
 		}
 		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
 			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
+		}
+	}
+}
+
+// Exercise real dispatch twice. Each transport gets its own repository so a
+// previous stamp or staged ticket cannot turn a successful write into a no-op.
+func TestTicketReviewAgentSchemaParity(t *testing.T) {
+	for _, transport := range []string{"direct", "do"} {
+		t.Run(transport, func(t *testing.T) {
+			f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+			mustWrite(t, f.root, "AGENTS.md", "# AGENTS.md\n\n## Workflow\n\n### Review Policy\nreview-track: develop\n")
+			runGit(t, f.root, "add", "AGENTS.md")
+			runGit(t, f.root, "commit", "-m", "seed")
+			runGit(t, f.root, "branch", "-M", "develop")
+			head := strings.TrimSpace(string(runGitOutput(t, f.root, "rev-parse", "HEAD")))
+			call := func(name string, args map[string]any, wantErr string) string {
+				t.Helper()
+				var resp response
+				if transport == "do" {
+					resp = runDo(t, f.server, f.key, "return ws."+name+"("+catalogLiteral(args)+");")
+					if wantErr != "" {
+						wantErr = "expected enum"
+					}
+				} else {
+					if toolDeclaresSessionKey(name) {
+						args["session_key"] = f.key
+					}
+					resp = f.server.callTool(context.Background(), doRequest(json.RawMessage("1"), name, args, nil))
+				}
+				out := doResponseText(resp)
+				if responseIsError(resp) != (wantErr != "") || !strings.Contains(out, wantErr) || out == "" {
+					t.Fatalf("%s: want error %q, got %q", name, wantErr, out)
+				}
+				return out
+			}
+
+			for _, name := range []string{"tickets.template", "tickets.checklist"} {
+				for _, kind := range []string{"feat", "bug", "refactor", "chore", "research", "epic", " feat "} {
+					args := map[string]any{"type": kind}
+					if name == "tickets.checklist" {
+						args["phase"] = "intent"
+					}
+					wantErr := ""
+					if kind == " feat " {
+						wantErr = "unknown ticket type"
+					}
+					call(name, args, wantErr)
+				}
+			}
+			for _, verdict := range []string{"pass", " pass "} {
+				wantErr := ""
+				if verdict != "pass" {
+					wantErr = "unknown verdict"
+				}
+				call("review.stamp", map[string]any{"base": head, "head": head, "verdict": verdict}, wantErr)
+			}
+
+			call("tickets.create_empty", map[string]any{"stem": "feat-contract", "initial_state": " idea "}, "")
+			rows := call("tickets.query", map[string]any{"format": " Json ", "fields": []string{"stem"}, "statuses": []string{"idea", "wip", ".done", ".dropped"}}, "")
+			var tickets []struct{ Stem string }
+			if err := json.Unmarshal([]byte(rows), &tickets); err != nil || len(tickets) != 1 || !strings.HasSuffix(tickets[0].Stem, "-feat-contract") {
+				t.Fatalf("projected tickets: %s (%v)", rows, err)
+			}
+			stem := tickets[0].Stem
+			call("tickets.move", map[string]any{"stem": stem, "to": " todo "}, "")
+			call("tickets.close", map[string]any{"stem": stem, "status": " dropped "}, "")
+
+			if transport == "do" {
+				summary := call("agent.list", map[string]any{"format": " "}, "")
+				if !strings.Contains(summary, `"active"`) {
+					t.Fatalf("blank format must inject compact JSON: %s", summary)
+				}
+			}
+			array := call("agent.list", map[string]any{"format": " Json "}, "")
+			if !strings.HasPrefix(strings.TrimSpace(array), "[") {
+				t.Fatalf("explicit JSON must return the full array: %s", array)
+			}
+			grant := call("agent.grant", map[string]any{
+				"address": "id:kid", "authority": "", "format": " JSON ",
+				"extra_paths": []any{map[string]any{"path": f.root, "access": "read"}},
+			}, "")
+			if !json.Valid([]byte(grant)) || !strings.Contains(grant, "id:kid") {
+				t.Fatalf("grant: %s", grant)
+			}
+		})
+	}
+}
+
+// ws/doc overview searches tool prose, not parameter names or descriptions.
+func TestTicketReviewPathDocSearch(t *testing.T) {
+	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+	for _, tc := range []struct{ namespace, query, tools string }{
+		{"tickets", "ownership index", "close move acquire release index_init"},
+		{"tickets", "dangerously_override_lease_status", "close move acquire"},
+		{"tickets", "set_assignee", "create_empty"},
+		{"tickets", "guardrails", "verify"},
+		{"tickets", "sage-review", "create_empty move sage_gate sage_stamp verify"},
+		{"review", "review-watermark", "marker stamp"},
+		{"review", "debt-reset", "stamp"},
+		{"path", "review", "generate"},
+		{"path", "report", "generate"},
+		{"path", "prompt", "generate"},
+		{"path", "ai-docs/.plans/", "generate"},
+		{"path", "SharedDir/docs", "generate"},
+	} {
+		list := docList(t, f.server, f.key, map[string]any{"namespace": tc.namespace, "query": tc.query})
+		for _, tool := range strings.Fields(tc.tools) {
+			name := tc.namespace + "." + tool
+			if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == name }) {
+				t.Errorf("doc query %q no longer finds %s", tc.query, name)
+			}
 		}
 	}
 }

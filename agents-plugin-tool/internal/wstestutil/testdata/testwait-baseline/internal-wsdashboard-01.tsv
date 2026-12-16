@@ -1,10 +1,6 @@
 # path	function	call	occurrence	category	owner	rationale
 internal/wsdashboard/access_secret_windows_test.go	TestPersistedSecretWindowsSharingViolationAndAccessDenied	time.Sleep(30 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsdashboard/access_test.go	TestLANTokenIsNotAShutdownCredential	time.After(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsdashboard/account_pi_native_login_test.go	TestPiNativeHelperProcess	time.Sleep(time.Hour)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsdashboard/account_pi_native_login_test.go	TestPiNativeHelperProcess	time.Sleep(300 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsdashboard/account_pi_native_login_test.go	TestPiNativeHelperProcess	time.Sleep(time.Hour)	2	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsdashboard/account_pi_native_login_test.go	TestPiNativeLogoutTimeout	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsdashboard/account_pi_native_review_test.go	TestPiNativeHelper2Process	time.Sleep(time.Hour)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsdashboard/account_pi_native_review_test.go	TestPiNativeHelper2Process	time.Sleep(time.Hour)	2	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsdashboard/account_pi_native_review_test.go	waitNativeIdle	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.

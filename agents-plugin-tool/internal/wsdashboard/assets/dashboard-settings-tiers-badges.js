@@ -426,53 +426,86 @@
     sync(bodyEl, host, state);
   }
 
+  // ---- tier badge chip: the row shows one painted badge; its settings open in
+  // a popover inside the dialog (state.badgePop, at most one at a time).
   function syncSlot(rowEl, host, state, size) {
-    const editor = rowEl && state && state.badgeEditor && rowEl.querySelector(".bm-tier-badge-editor");
-    if (!editor) return;
-    const B = BB(), entry = ensureTierEntry(state, size), isCustom = entry.mode === "custom";
-    const preview = editor.querySelector(".bm-tier-badge-preview");
-    const modeSel = editor.querySelector(".bm-tier-badge-mode");
-    const color = editor.querySelector(".bm-tier-badge-color");
-    const err = editor.querySelector(".bm-tier-badge-err");
-
+    const chip = rowEl && state && state.badgeEditor && rowEl.querySelector(".bm-tier-badge-chip");
+    if (!chip) return;
+    const entry = ensureTierEntry(state, size);
     const slug = String(state.draftName || state.originalName || "").trim();
     const harness = (state.slots && state.slots[size] && state.slots[size].harness) || "";
-    if (preview) {
-      preview.setAttribute("data-h", harness);
-      paint(preview, slug, harness, resolveModalSlotBadge(host, state, size, harness), size);
-    }
-    if (modeSel) {
-      if (modeSel.value !== entry.mode) modeSel.value = entry.mode;
-      modeSel.disabled = Boolean(state.readOnly);
-    }
-    if (color) {
-      color.hidden = !isCustom;
-      color.disabled = Boolean(state.readOnly);
-      if (B && B.validColor(entry.color)) {
-        const lower = String(entry.color).toLowerCase();
-        if (color.value !== lower) color.value = lower;
-      }
-    }
-    const msg = isCustom ? (tierErrors(state)[size] || "") : "";
-    if (color) color.classList.toggle("is-invalid", isCustom && Boolean(msg));
-    if (err) {
-      err.textContent = msg;
-      err.hidden = !msg;
-    }
+    const preview = chip.querySelector(".bm-tier-badge-preview");
+    preview.setAttribute("data-h", harness);
+    paint(preview, slug, harness, resolveModalSlotBadge(host, state, size, harness), size);
+    const msg = tierErrors(state)[size] || "";
+    chip.classList.toggle("is-invalid", Boolean(msg));
     if (msg) rowEl.classList.add("is-invalid-row");
+    if (state.badgePop && state.badgePop.size === size) syncPopover(state.badgePop, entry, msg);
   }
 
-  function mountSlot(rowEl, host, state, size, onChange) {
-    if (!rowEl || !state) return;
+  function syncPopover(pop, entry, msg) {
+    const B = BB();
+    if (pop.modeSel.value !== entry.mode) pop.modeSel.value = entry.mode;
+    pop.color.hidden = entry.mode !== "custom";
+    if (B && B.validColor(entry.color)) {
+      const lower = String(entry.color).toLowerCase();
+      if (pop.color.value !== lower) pop.color.value = lower;
+    }
+    pop.color.classList.toggle("is-invalid", Boolean(msg));
+    pop.err.textContent = msg;
+    pop.err.hidden = !msg;
+  }
+
+  // closePopover reports whether one was open, so Escape can stop at it.
+  function closePopover(state, restoreFocus) {
+    const pop = state && state.badgePop;
+    if (!pop) return false;
+    state.badgePop = null;
+    pop.dialog.removeEventListener("pointerdown", pop.onOutside, true);
+    pop.el.remove();
+    pop.chip.setAttribute("aria-expanded", "false");
+    if (restoreFocus && pop.chip.isConnected) pop.chip.focus();
+    return true;
+  }
+
+  function mountSlot(leadEl, host, state, size, onChange) {
+    if (!leadEl || !state) return;
     if (!state.badgeSeeded) seedModal(host, state);
-    if (!state.badgeEditor || state.mode !== "multi" || !state.slots || !state.slots[size]) return;
-    const B = BB(), entry = ensureTierEntry(state, size), sh = tierShort(size);
-    const box = el("div", "bm-tier-badge-editor");
-    box.setAttribute("role", "group");
+    const slot = state.mode === "multi" && state.slots ? state.slots[size] : null;
+    if (!slot) return;
+    const preview = el("span", "hb sm bm-tier-badge-preview");
+    if (!state.badgeEditor) {
+      const h = slot.harness || "";
+      preview.setAttribute("data-h", h);
+      preview.setAttribute("title", h);
+      preview.setAttribute("aria-label", h);
+      if (!state.legacy) decorate(preview, host.S, state.originalName, h, size);
+      leadEl.append(preview);
+      return;
+    }
+    const chip = el("button", "bm-tier-badge-chip");
+    chip.type = "button";
+    chip.setAttribute("aria-label", tr("js.settings.tier_routing.badge.mode.label") + " " + tierShort(size));
+    chip.setAttribute("aria-haspopup", "dialog");
+    chip.setAttribute("aria-expanded", "false");
+    chip.append(preview);
+    chip.addEventListener("click", function () {
+      const same = Boolean(state.badgePop && state.badgePop.chip === chip);
+      closePopover(state, same);
+      if (!same) openPopover(chip, state, size, onChange);
+    });
+    leadEl.append(chip);
+  }
+
+  function openPopover(chip, state, size, onChange) {
+    const B = BB(), entry = ensureTierEntry(state, size), sh = tierShort(size), dialog = chip.closest("dialog");
+    if (!dialog) return;
+    const box = el("div", "bm-tier-badge-pop");
+    box.dataset.size = size;
+    box.setAttribute("role", "dialog");
     box.setAttribute("aria-label", tr("js.settings.tier_routing.badge.mode.label") + " " + sh);
 
     const lbl = el("span", "bm-tier-badge-lbl", tr("js.settings.tier_routing.badge.mode.label"));
-    const preview = el("span", "hb sm bm-tier-badge-preview");
 
     const modeSel = el("select", "sel bm-tier-badge-mode");
     modeSel.setAttribute("aria-label", tr("js.settings.tier_routing.badge.mode.label") + " " + sh);
@@ -513,10 +546,33 @@
     }
     color.addEventListener("input", onColorChange);
     color.addEventListener("change", onColorChange);
+    // Tabbing past either end leaves the popover through its chip.
+    box.addEventListener("keydown", function (e) {
+      if (e.key !== "Tab" || e.target !== (e.shiftKey || color.hidden ? modeSel : color)) return;
+      e.preventDefault();
+      closePopover(state, true);
+    });
 
-    box.append(lbl, preview, modeSel, color, err);
-    rowEl.append(box);
-    syncSlot(rowEl, host, state, size);
+    const row = el("div", "bm-tier-badge-ctl");
+    row.append(modeSel, color);
+    box.append(lbl, row, err);
+    // Inside the open <dialog>, so it stays in the top layer.
+    dialog.append(box);
+    const anchor = chip.getBoundingClientRect(), popRect = box.getBoundingClientRect();
+    const below = anchor.bottom + 6;
+    const left = Math.max(12, Math.min(anchor.left, window.innerWidth - popRect.width - 12));
+    const top = below + popRect.height <= window.innerHeight - 12 ? below : Math.max(12, anchor.top - popRect.height - 6);
+    box.style.left = Math.round(left) + "px";
+    box.style.top = Math.round(top) + "px";
+
+    function onOutside(e) {
+      if (!box.contains(e.target) && !chip.contains(e.target)) closePopover(state, true);
+    }
+    dialog.addEventListener("pointerdown", onOutside, true);
+    state.badgePop = { size: size, el: box, chip: chip, dialog: dialog, onOutside: onOutside, modeSel: modeSel, color: color, err: err };
+    chip.setAttribute("aria-expanded", "true");
+    syncPopover(state.badgePop, entry, tierErrors(state)[size] || "");
+    modeSel.focus();
   }
 
   // sync refreshes the editor's preview, validation and swatch state after any
@@ -551,7 +607,7 @@
   window.WsTierBadges = {
     seed: seed, reconcile: reconcile, dirty: dirty, saveBody: saveBody, saveTierBody: saveTierBody, stage: stage,
     lookup: lookup, isHarness: isHarness, decorate: decorate, decorateModal: decorateModal, refCarrier: refCarrier, syncRef: syncRef,
-    mount: mount, mountSlot: mountSlot, sync: sync, editorOk: editorOk, firstError: firstError,
+    mount: mount, mountSlot: mountSlot, closePopover: closePopover, sync: sync, editorOk: editorOk, firstError: firstError,
     take: take, takeTiers: takeTiers, clearTierSlot: clearTierSlot, clearAllTierSlots: clearAllTierSlots, suggest: suggest
   };
 })();

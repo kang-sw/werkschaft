@@ -112,7 +112,7 @@ func TestParkRaceWorktreeQuiet(t *testing.T) {
 			}
 		}
 	}
-	if err := h.runner.CloseIdleWorktreeChildren(wt, key); err != nil {
+	if err := h.runner.CloseIdleWorktreeChildren(context.Background(), wt, key); err != nil {
 		t.Fatal(err)
 	}
 	if !hit {

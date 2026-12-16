@@ -31,8 +31,9 @@ func TestLockViewDeclaredLaneFallbackRows(t *testing.T) {
 		Lane: "default", RequestedLane: "heavy", LaneFallback: true,
 		Capacity: 6, BaseCapacity: 2, SlotIndex: &idx,
 	})
+	identityProfiles(d, map[string]string{"builder": "fixture-generation"})
 	activeID := uuid.NewString()
-	if err := p.Wake(wslockview.WakeMeta{
+	if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation",
 		Domain: activeID, Profile: "builder", Lane: "default", Event: "running",
 		Details: wslockview.Details{RequestedLane: "heavy", LaneFallback: true},
 		Remote:  []byte(`{"state":"running","lane":"default","requested_lane":"heavy","lane_fallback":true,"capacity":6,"base_capacity":2,"slot":1,"slots":[1],"declared_lanes":{"default":{"capacity":6,"base_capacity":2},"lite":{"capacity":4}}}`),

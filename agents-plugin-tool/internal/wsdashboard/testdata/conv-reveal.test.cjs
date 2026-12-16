@@ -111,13 +111,14 @@ function makeRailEnv(opts = {}) {
   c1.appendChild(new El('a', 'rl', 'Kid 1'));
   c1.appendChild(new El('div', 'drtail'));
 
-  const toggledWs = [], toggledKids = [], navs = [], timers = [];
+  const toggledWs = [], toggledKids = [], navs = [], timers = [], folderReveals = [];
   const doc = {
     hidden: !!opts.hidden,
     hasFocus: () => opts.hasFocus !== false
   };
   const ctx = {
     doc, rid: 'other', shell: false, memoPad: null, railSets: {},
+    window: { WsLabelFolders: { reveal: row => folderReveals.push(row) } },
     region: name => name === 'rail' ? rail : null,
     q: (sel, root) => (root || rail).querySelectorAll(sel),
     mk: (tag, cls, text) => new El(tag, cls, text),
@@ -141,7 +142,7 @@ function makeRailEnv(opts = {}) {
   };
   vm.createContext(ctx);
   vm.runInContext(revealBlock[0].replace(/\n  \/\/ railFocus is what holds$/, '') + '\nthis.api = { railReveal, railRevealApply, railRevealClear };', ctx);
-  return { ctx, rail, ws, parentRow, childRow, toggledWs, toggledKids, navs, timers };
+  return { ctx, rail, ws, parentRow, childRow, toggledWs, toggledKids, navs, timers, folderReveals };
 }
 
 test('railReveal expands collapsed ancestors, pulses row, mounts jump badge, and survives swap', () => {
@@ -151,6 +152,7 @@ test('railReveal expands collapsed ancestors, pulses row, mounts jump badge, and
   assert.equal(env.parentRow.classList.contains('kcol'), false, 'parent expanded');
   assert.deepEqual(env.toggledWs, ['proj1']);
   assert.deepEqual(env.toggledKids, ['lead1']);
+  assert.deepEqual(env.folderReveals, [env.childRow], 'folder reveal receives the target row');
   assert.equal(env.childRow.classList.contains('conv-reveal-pulse'), true);
   const badge = env.childRow.querySelector('.conv-reveal-jump');
   assert.ok(badge, 'jump badge mounted');
@@ -164,6 +166,7 @@ test('railReveal expands collapsed ancestors, pulses row, mounts jump badge, and
   env.childRow.classList.remove('conv-reveal-pulse');
   badge.remove();
   env.ctx.api.railRevealApply(env.rail, false);
+  assert.deepEqual(env.folderReveals, [env.childRow, env.childRow], 'swap reapplies folder reveal');
   assert.equal(env.childRow.classList.contains('conv-reveal-pulse'), true);
   assert.ok(env.childRow.querySelector('.conv-reveal-jump'), 'badge re-mounted after swap');
 

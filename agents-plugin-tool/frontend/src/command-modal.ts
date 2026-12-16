@@ -5,6 +5,8 @@
 // user command cards (WsUcmdCard) with zero copied visual variants.
 
 import {
+  compareQuickMatches,
+  mergeRanked,
   parseCommandInput,
   rankQuickMatches,
   stepKeyNavigation,
@@ -17,8 +19,12 @@ import {
   type RankedQuickMatch,
 } from "./lib/command-modal-state.ts";
 import {
-  createBoardIndexCache,
+  boardHitToQuickMatch,
+  boardHitToResult,
   buildQuickMatchCandidates,
+  compareBoardResults,
+  normalizeBoardRows,
+  queryBoardSearch,
   queryHelpPrefix,
   queryCommandsPrefix,
   queryBoardPrefix,
@@ -29,7 +35,8 @@ import {
   queryTrackerAndAudit,
   createMiniChatClient,
   type BoardIndexRow,
-  type BoardPaletteBridge,
+  type BoardPickOrigin,
+  type BoardSearchMode,
   type CommandResultItem,
   type CoreActionItem,
   type MiniChatState,
@@ -38,7 +45,15 @@ import {
   type UcmdItem,
 } from "./lib/command-modal-adapters.ts";
 import {
+  QUICK_WINDOW,
+  RESULT_WINDOW,
   createModalShell,
+  createResultWindowObserver,
+  redrawKeepingFocus,
+  revealRow,
+  setNotice,
+  setRowSelected,
+  windowStart,
   renderQuickStrip,
   renderPrefixResults,
   renderWelcome,
@@ -47,6 +62,8 @@ import {
   renderDigestConfirmed,
   renderHarnessPicker,
   type ModalElements,
+  type ResultWindow,
+  type ResultWindowObserver,
 } from "./lib/command-modal-render.ts";
 import {
   buildCoreActions,
@@ -63,6 +80,20 @@ import {
   type WsInputInstance,
 } from "./lib/command-modal-host.ts";
 
+// The daemon half of the current quick, `@` or `:` query. A repeat of the same
+// key starts from the hits already on screen, so an incomplete or failed answer
+// never empties the list.
+interface BoardSearch {
+  readonly key: string;
+  readonly lead: string;
+  readonly mode: BoardSearchMode;
+  readonly query: string;
+  quick: readonly RankedQuickMatch[];
+  items: readonly CommandResultItem[];
+  pending: boolean;
+  notice: "" | "updated" | "error";
+}
+
 export function installCommandModal(win: HostWindow = window as unknown as HostWindow): void {
   const doc = win.document;
   if (!doc || !doc.documentElement) return;
@@ -74,7 +105,6 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   const tr = getTr(win);
   const fetchFn = win.fetch.bind(win);
   const miniClient = createMiniChatClient(fetchFn);
-  const boardCache = createBoardIndexCache();
   const queryTracker = createQueryTracker();
   const draftStore = createDraftStore(safeLocalStorage(win));
   const bridgeHold = createBridgeEventHold();
@@ -111,8 +141,20 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let ucmdLeadRid = "";
 
   let selectedIndex = -1;
+  // Identity behind selectedIndex, so a selection survives arriving results.
+  let selectedId = "";
   let quickMatches: RankedQuickMatch[] = [];
+  let quickStart = 0;
+  let quickRows: readonly HTMLElement[] = [];
   let prefixItems: CommandResultItem[] = [];
+  let resultStart = 0;
+  let resultView: ResultWindow | null = null;
+  let resultObserver: ResultWindowObserver | null = null;
+  let prefixState: { prefix: PrefixKey; loading: boolean; errorText: string; emptyText: string } | null = null;
+  let board: BoardSearch | null = null;
+  // Enter pressed before the board answered: open its first result on arrival.
+  let enterPending = false;
+  let localRows: readonly BoardIndexRow[] | null = null;
   let asyncTimer: number | null = null;
   let localTimer: number | null = null;
   let localSeq = 0;
@@ -445,7 +487,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       if (leadRid !== activeLeadRid) return;
       cachedUcmds = Array.isArray(data?.commands) ? data.commands : [];
       ucmdLeadRid = leadRid;
-      if (openState) handleInputChange();
+      refreshLocalMatches();
     } catch {
       // Leave cached list empty on failure.
     }
@@ -789,21 +831,22 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
   }
 
-  function executeBoardPick(row: BoardIndexRow): void {
-    // Keep detached hits until pick synchronously hydrates its target. Closing
-    // first still restores modal focus before the landing takes focus.
-    const searchBridge = paletteSearchBridge;
-    paletteSearchBridge = null;
-    close();
-    try {
-      if (row.kind === "session" && row.href) {
-        navigateTo(row.href);
-        return;
-      }
-      activeSessionWin?.WsBoardPaletteBridge?.pick(row, { keep: false });
-    } finally {
-      searchBridge?.endSearch?.();
+  function executeBoardPick(row: BoardIndexRow, origin: BoardPickOrigin): void {
+    if (row.kind === "session" && row.href) {
+      close();
+      navigateTo(row.href);
+      return;
     }
+    const lead = resolveLeadFromDOM(win);
+    if (lead.rid !== activeLeadRid) {
+      // The row belongs to a session that is no longer shown.
+      showForLead();
+      return;
+    }
+    // Closing first restores focus before the landing takes it. The bridge owns
+    // the navigation from here, including loading a target that is not mounted.
+    close();
+    void lead.win?.WsBoardPaletteBridge?.pick(row, { keep: false, origin });
   }
 
   function navigateTo(href: string, entryId?: string): void {
@@ -845,23 +888,106 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     else bridge.edit(item);
   }
 
-  function renderQuickMatches(): void {
-    if (!els) return;
-    const ids = quickMatches.map(m => m.id);
-    renderQuickStrip(els, quickMatches, selectedIndex, (index) => {
-      if (!openState || composing || parseCommandInput(inputValue()).mode !== "hybrid") return;
-      const id = ids[index];
-      flushLocal();
-      const current = quickMatches.findIndex(m => m.id === id);
-      if (current >= 0) executeQuickMatch(current);
-    }, win.WsUcmdCard);
+  function select(index: number, items: readonly { readonly id: string }[]): void {
+    selectedIndex = index;
+    selectedId = items[index]?.id ?? "";
   }
 
-  function executeQuickMatch(index: number): void {
+  function reselect(items: readonly { readonly id: string }[]): void {
+    select(selectedId ? items.findIndex((item) => item.id === selectedId) : -1, items);
+  }
+
+  // Rail sessions and unsent drafts, read once per open.
+  function readLocalRows(): readonly BoardIndexRow[] {
+    if (localRows) return localRows;
+    const bridge = activeSessionWin?.WsBoardPaletteBridge;
+    if (!bridge) return emptyBoardRows;
+    const rows = normalizeBoardRows(bridge.rows());
+    localRows = rows.length ? rows : emptyBoardRows;
+    return localRows;
+  }
+
+  function boardNotice(count: number): string {
+    if (board?.notice === "updated") return tr("js.cq.board.updated");
+    if (board?.notice === "error") return tr("js.cq.error");
+    return board?.pending && count > 0 ? tr("js.cq.loading") : "";
+  }
+
+  function retryBoardSearch(): void {
+    if (!openState || composing) return;
+    if (pendingLocal) flushLocal();
+    else runSearch(parseCommandInput(inputValue()));
+    focusInput();
+  }
+
+  function clearQuickMatches(): void {
+    quickMatches = [];
+    quickRows = [];
+    quickSignature = "";
+    els?.quickList.replaceChildren();
+    if (els) els.quickStrip.hidden = true;
+  }
+
+  function showQuickMatches(query: string): void {
+    settingsCache ??= defaultSettingsSpecs(tr, win);
+    coreCache ??= buildCoreActions(tr);
+    const rows = readLocalRows();
+    if (!candidateCache || candidateRows !== rows || candidateCommands !== cachedUcmds) {
+      candidateCache = buildQuickMatchCandidates(rows, cachedUcmds, settingsCache, coreCache).map(c => ({
+        ...c,
+        preparedSearch: { title: c.title.toLocaleLowerCase(), extra: (c.searchText || c.subtitle || "").toLocaleLowerCase() },
+      }));
+      candidateRows = rows;
+      candidateCommands = cachedUcmds;
+    }
+    const local = rankQuickMatches(query, candidateCache, Infinity);
+    quickMatches = board ? mergeRanked(local, board.quick, compareQuickMatches) : local;
+    reselect(quickMatches);
+    renderQuickMatches();
+  }
+
+  function renderQuickMatches(): void {
+    if (!els) return;
+    const strip = els;
+    quickStart = windowStart(quickStart, selectedIndex, quickMatches.length, QUICK_WINDOW);
+    const start = quickStart;
+    const shown = quickMatches.slice(start, start + QUICK_WINDOW);
+    const signature = JSON.stringify([start, quickMatches.length, shown.map((m) => [m.id, m.title, m.subtitle])]);
+    if (signature === quickSignature) {
+      quickRows.forEach((row, offset) => setRowSelected(row, start + offset === selectedIndex));
+    } else {
+      quickSignature = signature;
+      redrawKeepingFocus(doc, () => {
+        quickRows = renderQuickStrip(strip, quickMatches, start, selectedIndex, (index, origin) => {
+          if (!openState || composing || parseCommandInput(inputValue()).mode !== "hybrid") return;
+          const id = shown[index - start]?.id;
+          flushLocal();
+          const current = quickMatches.findIndex(m => m.id === id);
+          if (current >= 0) executeQuickMatch(current, origin);
+        }, win.WsUcmdCard);
+      }, () => quickRows, focusInput);
+    }
+    const notice = boardNotice(quickMatches.length);
+    setNotice(strip.quickNotice, notice, Boolean(board?.notice));
+    strip.quickStrip.hidden = quickMatches.length === 0 && !notice;
+  }
+
+  function pageQuickMatches(): void {
+    if (!openState || composing) return;
+    if (pendingLocal) {
+      flushLocal();
+      return;
+    }
+    quickStart = quickStart + QUICK_WINDOW < quickMatches.length ? quickStart + QUICK_WINDOW : 0;
+    select(-1, quickMatches);
+    renderQuickMatches();
+  }
+
+  function executeQuickMatch(index: number, origin: BoardPickOrigin): void {
     const m = quickMatches[index];
     if (!m) return;
     if (m.kind.startsWith("board-") || m.kind === "session") {
-      executeBoardPick(m.payload as BoardIndexRow);
+      executeBoardPick(m.payload as BoardIndexRow, origin);
     } else if (m.kind === "setting") {
       executeSetting(m.payload as SettingsActionSpec);
     } else if (m.kind === "command") {
@@ -871,7 +997,18 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
   }
 
-  function executePrefixResult(index: number): void {
+  // Enter or Send in prefix mode: the selected result, else the first one. The
+  // first board result is known only once the daemon has answered.
+  function submitPrefix(): void {
+    flushLocal();
+    if (selectedIndex < 0 && board?.pending) {
+      enterPending = true;
+      return;
+    }
+    executePrefixResult(Math.max(0, selectedIndex), "keyboard");
+  }
+
+  function executePrefixResult(index: number, origin: BoardPickOrigin): void {
     flushLocal();
     const item = prefixItems[index];
     if (!item) return;
@@ -882,7 +1019,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       return;
     }
     if (item.boardRow) {
-      executeBoardPick(item.boardRow);
+      executeBoardPick(item.boardRow, origin);
       return;
     }
     if (item.ucmd) {
@@ -929,8 +1066,16 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function renderCurrentPrefix(prefix: PrefixKey, loading: boolean, errorText: string, emptyText: string): void {
-    if (!els) return;
     if (!loading) loadingPrefix = null;
+    prefixState = { prefix, loading, errorText, emptyText };
+    drawPrefixResults(true);
+  }
+
+  function drawPrefixResults(reveal: boolean): void {
+    if (!els || !prefixState) return;
+    const stage = els;
+    const state = prefixState;
+    resultStart = windowStart(resultStart, reveal ? selectedIndex : -1, prefixItems.length, RESULT_WINDOW, RESULT_WINDOW / 2);
     const ids = prefixItems.map(item => item.id);
     const activateCommand = (action: "run" | "ask" | "edit", command: UcmdItem) => {
       if (!openState || composing) return;
@@ -938,26 +1083,141 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       const current = prefixItems.find(item => item.ucmd?.id === command.id)?.ucmd;
       if (current) executeUcmd(action, current);
     };
-    renderPrefixResults(els, {
-      prefix,
-      items: prefixItems,
-      selectedIndex,
-      loading,
-      errorText,
-      emptyText,
-      tr,
-      ucmdCard: win.WsUcmdCard ?? null,
-      onPick: (i) => {
-        if (!openState || composing) return;
-        const id = ids[i];
-        flushLocal();
-        const current = prefixItems.findIndex(item => item.id === id);
-        if (current >= 0) executePrefixResult(current);
-      },
-      onUcmdRun: (u) => activateCommand("run", u),
-      onUcmdAsk: (u) => activateCommand("ask", u),
-      onUcmdEdit: (u) => activateCommand("edit", u),
-    });
+    redrawKeepingFocus(doc, () => {
+      resultView = renderPrefixResults(stage, {
+        ...state,
+        items: prefixItems,
+        start: resultStart,
+        selectedIndex,
+        reveal,
+        rowPitch: resultObserver?.pitch(),
+        tr,
+        ucmdCard: win.WsUcmdCard ?? null,
+        onPick: (i, origin) => {
+          if (!openState || composing) return;
+          const id = ids[i];
+          flushLocal();
+          const current = prefixItems.findIndex(item => item.id === id);
+          if (current >= 0) executePrefixResult(current, origin);
+        },
+        onUcmdRun: (u) => activateCommand("run", u),
+        onUcmdAsk: (u) => activateCommand("ask", u),
+        onUcmdEdit: (u) => activateCommand("edit", u),
+      });
+    }, () => resultView?.rows ?? [], focusInput);
+    setNotice(stage.prefixNotice, boardNotice(prefixItems.length), Boolean(board?.notice));
+    if (resultView) resultObserver?.watch(resultView, prefixItems.length);
+  }
+
+  function shiftResultWindow(start: number): void {
+    // Rows of a superseded query stay visible while typing but no longer scroll.
+    if (!openState || prefixItems.length === 0) return;
+    resultStart = start;
+    drawPrefixResults(false);
+  }
+
+  function moveResultSelection(index: number): void {
+    select(index, prefixItems);
+    const view = resultView;
+    if (!view || index >= view.start + view.rows.length || (index >= 0 && index < view.start)) {
+      drawPrefixResults(true);
+      return;
+    }
+    view.rows.forEach((row, offset) => setRowSelected(row, view.start + offset === index));
+    revealRow(view.rows[index - view.start]);
+  }
+
+  function showCommandResults(query: string): void {
+    prefixItems = queryCommandsPrefix(query, cachedUcmds, settingsCache ??= defaultSettingsSpecs(tr, win), coreCache ??= buildCoreActions(tr));
+    reselect(prefixItems);
+    renderCurrentPrefix(">", false, "", tr("js.cq.empty.results"));
+  }
+
+  function showBoardResults(prefix: "@" | ":", query: string): void {
+    const rows = readLocalRows();
+    const local = prefix === "@" ? queryBoardPrefix(query, rows) : queryJumpPrefix(query, rows);
+    prefixItems = board ? mergeRanked(local, board.items, compareBoardResults) : local;
+    reselect(prefixItems);
+    const loading = Boolean(board?.pending) && prefixItems.length === 0;
+    const emptyText = !activeLeadRid ? tr("js.cq.empty.lead") : board?.notice ? "" : tr("js.cq.empty.results");
+    renderCurrentPrefix(prefix, loading, "", emptyText);
+  }
+
+  // Re-ranks browser-side candidates without restarting the board search.
+  function refreshLocalMatches(): void {
+    if (!openState || composing || pendingLocal) return;
+    const parsed = parseCommandInput(inputValue());
+    if (parsed.mode === "hybrid" && parsed.query) showQuickMatches(parsed.query);
+    else if (parsed.prefix === ">") showCommandResults(parsed.query);
+  }
+
+  function clearAsyncTimer(): void {
+    if (asyncTimer !== null) win.clearTimeout(asyncTimer);
+    asyncTimer = null;
+  }
+
+  function boardModeOf(parsed: ReturnType<typeof parseCommandInput>): BoardSearchMode | null {
+    if (!activeLeadRid) return null;
+    if (parsed.mode === "hybrid") return parsed.query ? "quick" : null;
+    if (parsed.prefix === "@") return "board";
+    return parsed.prefix === ":" ? "jump" : null;
+  }
+
+  function startBoardSearch(parsed: ReturnType<typeof parseCommandInput>): void {
+    const mode = boardModeOf(parsed);
+    if (!mode) {
+      board = null;
+      return;
+    }
+    const key = `${activeLeadRid}\n${mode}\n${parsed.query}`;
+    const shown = board?.key === key ? board : null;
+    const search: BoardSearch = {
+      key,
+      lead: activeLeadRid,
+      mode,
+      query: parsed.query,
+      quick: shown?.quick ?? [],
+      items: shown?.items ?? [],
+      pending: true,
+      notice: "",
+    };
+    board = search;
+    clearAsyncTimer();
+    const token = queryTracker.begin();
+    asyncTimer = win.setTimeout(() => {
+      asyncTimer = null;
+      if (token.isCurrent()) void runBoardSearch(search, token);
+    }, 110);
+  }
+
+  async function runBoardSearch(
+    search: BoardSearch,
+    token: { signal: AbortSignal; isCurrent(): boolean },
+  ): Promise<void> {
+    let notice: BoardSearch["notice"] = "";
+    try {
+      const res = await queryBoardSearch(search.lead, search.mode, search.query, fetchFn, token.signal);
+      if (!token.isCurrent() || board !== search) return;
+      if (!res.complete) notice = "updated";
+      else if (search.mode === "quick") search.quick = res.results.map(boardHitToQuickMatch);
+      else search.items = res.results.map((hit) => boardHitToResult(search.mode === "board" ? "@" : ":", hit));
+    } catch {
+      if (!token.isCurrent() || board !== search) return;
+      notice = "error";
+    }
+    if (resolveLeadFromDOM(win).rid !== activeLeadRid) {
+      // The shell switched sessions behind the modal: rebind to the new lead.
+      showForLead();
+      return;
+    }
+    search.pending = false;
+    search.notice = notice;
+    const pick = enterPending && !notice;
+    enterPending = false;
+    if (search.mode === "quick") showQuickMatches(search.query);
+    else showBoardResults(search.mode === "board" ? "@" : ":", search.query);
+    if (notice) announce(boardNotice(0));
+    else if (pick) executePrefixResult(Math.max(0, selectedIndex), "keyboard");
   }
 
   function handleInputChange(skipDraftSave = false): void {
@@ -965,11 +1225,14 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const raw = inputValue();
     if (!skipDraftSave) scheduleDraft(raw);
     cancelLocal();
-    if (asyncTimer !== null) win.clearTimeout(asyncTimer);
-    asyncTimer = null;
+    clearAsyncTimer();
     queryTracker.cancel();
     const parsed = parseCommandInput(raw);
     selectedIndex = -1;
+    selectedId = "";
+    quickStart = 0;
+    resultStart = 0;
+    enterPending = false;
     // Rows remain visible during debounce, but cannot activate an older query.
     prefixItems = [];
     els.quickStrip.querySelectorAll(".is-sel").forEach((node) => node.classList.remove("is-sel"));
@@ -982,7 +1245,9 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const local = parsed.mode === "hybrid" || ["?", ">", "@", ":"].includes(parsed.prefix || "");
     const seq = localSeq;
     const work = () => {
-      if (openState && !composing) runSearch(parsed);
+      if (!openState || composing || !els) return;
+      els.resultList.scrollTop = 0;
+      runSearch(parsed);
     };
     if (local) pendingLocal = work;
     localTimer = win.setTimeout(() => {
@@ -997,41 +1262,17 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
   function runSearch(parsed: ReturnType<typeof parseCommandInput>): void {
     if (!els) return;
+    startBoardSearch(parsed);
     // Non-destructive mode switching: hide chat stage when prefix is active,
     // keeping the mini-session iframe mounted and live.
     if (parsed.mode === "hybrid") {
       els.chatStage.hidden = false;
       els.prefixStage.hidden = true;
       prefixItems = [];
-
-      if (!parsed.query) {
-        quickMatches = [];
-        quickSignature = "";
-        els.quickList.replaceChildren();
-        els.quickStrip.hidden = true;
-        loadingPrefix = null;
-        return;
-      }
-      const rows = boardCache.get(activeLeadRid);
-      const boardRows = rows.length ? rows : emptyBoardRows;
-      settingsCache ??= defaultSettingsSpecs(tr, win);
-      coreCache ??= buildCoreActions(tr);
-      if (!candidateCache || candidateRows !== boardRows || candidateCommands !== cachedUcmds) {
-        candidateCache = buildQuickMatchCandidates(boardRows, cachedUcmds, settingsCache, coreCache).map(c => ({
-          ...c,
-          preparedSearch: { title: c.title.toLocaleLowerCase(), extra: (c.searchText || c.subtitle || "").toLocaleLowerCase() },
-        }));
-        candidateRows = boardRows;
-        candidateCommands = cachedUcmds;
-      }
-      quickMatches = parsed.query ? rankQuickMatches(parsed.query, candidateCache, 4) : [];
-      const signature = JSON.stringify(quickMatches.map((m) => [m.id, m.title, m.subtitle]));
-      if (signature !== quickSignature) {
-        quickSignature = signature;
-        renderQuickMatches();
-      }
-      els.quickStrip.hidden = quickMatches.length === 0;
+      resultObserver?.disconnect();
       loadingPrefix = null;
+      if (parsed.query) showQuickMatches(parsed.query);
+      else clearQuickMatches();
       return;
     }
 
@@ -1050,20 +1291,11 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       return;
     }
     if (prefix === ">") {
-      prefixItems = queryCommandsPrefix(q, cachedUcmds, settingsCache ??= defaultSettingsSpecs(tr, win), coreCache ??= buildCoreActions(tr));
-      renderCurrentPrefix(prefix, false, "", tr("js.cq.empty.results"));
+      showCommandResults(q);
       return;
     }
-    if (prefix === "@") {
-      const rows = boardCache.get(activeLeadRid);
-      prefixItems = queryBoardPrefix(q, rows);
-      renderCurrentPrefix(prefix, false, "", activeLeadRid ? tr("js.cq.empty.results") : tr("js.cq.empty.lead"));
-      return;
-    }
-    if (prefix === ":") {
-      const rows = boardCache.get(activeLeadRid);
-      prefixItems = queryJumpPrefix(q, rows);
-      renderCurrentPrefix(prefix, false, "", activeLeadRid ? tr("js.cq.empty.results") : tr("js.cq.empty.lead"));
+    if (prefix === "@" || prefix === ":") {
+      showBoardResults(prefix, q);
       return;
     }
 
@@ -1114,7 +1346,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       }
       if (!token.isCurrent()) return;
       prefixItems = items;
-      selectedIndex = -1;
+      select(-1, prefixItems);
       renderCurrentPrefix(prefix, false, "", tr("js.cq.empty.results"));
     } catch (err) {
       if (!token.isCurrent()) return;
@@ -1143,6 +1375,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   function ensureMounted(): void {
     if (els) return;
     els = createModalShell(doc, tr);
+    resultObserver = createResultWindowObserver(win, els.resultList, shiftResultWindow);
+    els.quickNotice.addEventListener("click", retryBoardSearch);
+    els.prefixNotice.addEventListener("click", retryBoardSearch);
+    els.quickMore.addEventListener("click", pageQuickMatches);
 
     els.closeBtn.addEventListener("click", () => close());
     els.resetBtn.addEventListener("click", () => void resetMiniChat());
@@ -1196,10 +1432,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         onSend: () => {
           const parsed = parseCommandInput(inputValue());
           if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
-          else {
-            flushLocal();
-            if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
-          }
+          else submitPrefix();
         },
         onStop: () => void stopMiniRun(),
         onPick: () => {
@@ -1217,34 +1450,45 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           handleEscape();
           return true;
         }
-        if (ev.key === "ArrowDown" || ev.key === "ArrowUp" || (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey)) {
-          if (ev.key === "ArrowDown" || ev.key === "ArrowUp" ||
-            (ev.key === "Enter" && parseCommandInput(inputValue()).mode === "prefix")) flushLocal();
-          const parsed = parseCommandInput(inputValue());
-          const count = parsed.mode === "hybrid" ? quickMatches.length : prefixItems.length;
-          const out = stepKeyNavigation({
-            mode: parsed.mode,
-            selectedIndex,
-            itemCount: count,
-            key: ev.key,
-            text: parsed.query,
-          });
-          if (!out.handled) return;
+        const parsed = parseCommandInput(inputValue());
+        const hybrid = parsed.mode === "hybrid";
+        const enter = ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+        const move = ev.key === "ArrowDown" || ev.key === "ArrowUp" || (!hybrid && (ev.key === "PageDown" || ev.key === "PageUp"));
+        if (!enter && !move) return;
+        if (enter && !hybrid) {
           ev.preventDefault();
           ev.stopPropagation();
-          selectedIndex = out.selectedIndex;
-          if (out.action === "move") {
-            if (parsed.mode === "hybrid") renderQuickMatches();
-            else renderCurrentPrefix(parsed.prefix as PrefixKey, false, "", tr("js.cq.empty.results"));
-          } else if (out.action === "submit-chat") {
-            void submitChatPrompt(out.text);
-          } else if (out.action === "pick-quick") {
-            executeQuickMatch(out.index);
-          } else if (out.action === "pick-result") {
-            executePrefixResult(out.index);
-          }
+          submitPrefix();
           return true;
         }
+        if (move) {
+          flushLocal();
+          enterPending = false;
+        }
+        const out = stepKeyNavigation({
+          mode: parsed.mode,
+          // The first ArrowDown enters the page of the strip that is on screen.
+          selectedIndex: hybrid && selectedIndex < 0 && ev.key === "ArrowDown" ? quickStart - 1 : selectedIndex,
+          itemCount: hybrid ? quickMatches.length : prefixItems.length,
+          key: ev.key,
+          text: parsed.query,
+        });
+        if (!out.handled) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (out.action === "move") {
+          if (hybrid) {
+            select(out.selectedIndex, quickMatches);
+            renderQuickMatches();
+          } else {
+            moveResultSelection(out.selectedIndex);
+          }
+        } else if (out.action === "submit-chat") {
+          void submitChatPrompt(out.text);
+        } else if (out.action === "pick-quick") {
+          executeQuickMatch(out.index, "keyboard");
+        }
+        return true;
       };
 
       composer.ta.addEventListener("compositionstart", () => { composing = true; cancelLocal(); queryTracker.cancel(); });
@@ -1259,10 +1503,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           onSubmit: () => {
             const parsed = parseCommandInput(inputValue());
             if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
-            else {
-              flushLocal();
-              if (prefixItems.length > 0) executePrefixResult(selectedIndex >= 0 ? selectedIndex : 0);
-            }
+            else submitPrefix();
           },
         });
       } else {
@@ -1272,12 +1513,16 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
   }
 
-  let paletteSearchBridge: BoardPaletteBridge | null = null;
-
   function syncLeadContext(): void {
     const resolved = resolveLeadFromDOM(win);
     const changed = resolved.rid !== activeLeadRid;
-    if (changed) flushDraft();
+    if (changed) {
+      flushDraft();
+      // A jump still loading in the session being left must not land later.
+      activeSessionWin?.WsBoardPaletteBridge?.cancelNavigation?.();
+      board = null;
+      localRows = null;
+    }
     activeLeadRid = resolved.rid;
     activeLeadLabel = resolved.label || resolved.rid;
     activeSessionWin = resolved.win;
@@ -1310,6 +1555,12 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function open(initialPrefix?: PrefixKey): void {
+    if (doc.querySelector("dialog[data-wcam-layer][open]")) return;
+    showForLead(initialPrefix);
+  }
+
+  // An already open palette still follows session changes under review.
+  function showForLead(initialPrefix?: PrefixKey): void {
     ensureMounted();
     if (!els) return;
     if (!openState) {
@@ -1318,6 +1569,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     settingsCache = null;
     coreCache = null;
     candidateCache = null;
+    localRows = null;
     quickSignature = "";
     syncLeadContext();
     miniStateGen++;
@@ -1332,16 +1584,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       setInputValue(initialPrefix);
     }
 
-    // Active Obligation #1: run full-history board hydration once per open per
-    // lead/epoch, updating quick matches / @ / : as older pages finish loading.
-    if (activeLeadRid && activeSessionWin?.WsBoardPaletteBridge) {
-      const lead = activeLeadRid;
-      paletteSearchBridge = activeSessionWin.WsBoardPaletteBridge;
-      paletteSearchBridge.beginSearch?.();
-      void boardCache.ensureHydrated(lead, activeSessionWin.WsBoardPaletteBridge, () => {
-        if (openState && lead === activeLeadRid) handleInputChange();
-      });
-    }
+    // Opening loads no board data: quick, `@` and `:` queries ask the daemon,
+    // which searches the whole board history.
     if (activeLeadRid) {
       void refreshMiniStateForLead(activeLeadRid);
       void loadUcmdsForLead(activeLeadRid);
@@ -1360,17 +1604,22 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     composing = false;
     miniStateGen++;
     openState = false;
-    paletteSearchBridge?.endSearch?.();
-    paletteSearchBridge = null;
-    boardCache.invalidate();
+    board = null;
+    enterPending = false;
     bridgeHold.clear();
     closePicker();
     closeDigestPreview();
     queryTracker.cancel();
-    if (asyncTimer !== null) {
-      win.clearTimeout(asyncTimer);
-      asyncTimer = null;
-    }
+    clearAsyncTimer();
+    // A closed modal retains no result rows.
+    resultObserver?.disconnect();
+    resultView = null;
+    prefixItems = [];
+    els.resultList.replaceChildren();
+    clearQuickMatches();
+    localRows = null;
+    candidateCache = null;
+    candidateRows = null;
     els.backdrop.hidden = true;
     doc.documentElement.removeAttribute("data-cq-open");
 
@@ -1388,13 +1637,33 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function toggle(): void {
+    if (doc.querySelector("dialog[data-wcam-layer][open]")) return;
     if (openState) close();
-    else open();
+    else showForLead();
   }
 
   function isOpen(): boolean {
     return openState;
   }
+
+  // A session switch ends the pending search and any jump still loading in the
+  // session being left, whether or not the modal is open. The selection event
+  // precedes the shown route, so an open modal rebinds only on the latter.
+  let leaving = false;
+  function leaveSession(): void {
+    leaving = true;
+    activeSessionWin?.WsBoardPaletteBridge?.cancelNavigation?.();
+    cancelLocal();
+    clearAsyncTimer();
+    queryTracker.cancel();
+  }
+  doc.addEventListener("ws-shell-select", leaveSession);
+  doc.addEventListener("ws-shell-route", () => {
+    if (!leaving && resolveLeadFromDOM(win).rid === activeLeadRid) return;
+    if (!leaving) leaveSession();
+    leaving = false;
+    if (openState) showForLead();
+  });
 
   const api = {
     mount: ensureMounted,

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -199,9 +201,12 @@ type holderChild struct {
 	// daemon replaced during that window finds the process in the record
 	// instead of sweeping it as an orphan (LeadSpec.Spawned for workers).
 	spawned func(id string, pid int)
-	// shardEnabled records whether the opt-in ACP multiplexer setting is
+	// shardEnabled records whether the opt-in multiplexer setting is
 	// enabled for this launch.
-	shardEnabled bool
+	shardEnabled  bool
+	shardVersions *shardVersionCache
+	shardLog      io.Writer
+	shardProfiles *shardProfiles
 	// credGen starts at the runner's sample. A backend that queues shard
 	// admission can resample after waiting, leaving the original sample
 	// on the conversation for conservative auth refresh detection.
@@ -423,6 +428,37 @@ func (h *holderChild) kill() {
 	go func(id string) { _ = h.host.Stop(id) }(h.id)
 }
 
+func inventoryHasHolder(inventory wsholder.Listing, id string) bool {
+	return slices.ContainsFunc(inventory.Holders, func(info wsholder.Info) bool { return info.ID == id })
+}
+
+// A shard can disappear from the index between a listing and Stop.
+// ErrUnknownHolderIncomplete wraps ErrUnknownHolder, so preserve it before
+// applying the legacy rule that an unknown holder is already gone.
+func stopHolder(host HolderHost, id string) error {
+	err := host.Stop(id)
+	if err == nil {
+		return nil
+	}
+	shard := shardStartup.covers(id)
+	if shard && errors.Is(err, wsholder.ErrUnknownHolderIncomplete) {
+		return err
+	}
+	if !errors.Is(err, wsholder.ErrUnknownHolder) {
+		return err
+	}
+	if shard {
+		inventory := holderInventory(host, id)
+		if inventory.Incomplete {
+			return wsholder.ErrUnknownHolderIncomplete
+		}
+		if inventoryHasHolder(inventory, id) {
+			return err
+		}
+	}
+	return nil
+}
+
 // stop closes the child's input, waits closeGrace for it to exit on its
 // own, then ends the holder, which terminates and finally kills the child.
 // An input the holder refuses (it is gone, as after kill, or detached)
@@ -439,7 +475,7 @@ func (h *holderChild) stop(exited <-chan struct{}) {
 			}
 		}
 	}
-	if err := h.host.Stop(h.id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := stopHolder(h.host, h.id); err != nil {
 		h.mu.Lock()
 		h.stopErr = err
 		h.mu.Unlock()
@@ -583,12 +619,18 @@ func (p *streamProcess) ReplayUntil(first, target uint64) {
 // StopError is why the holder could not be ended by Close, nil when it
 // ended (or the process is the daemon's own child).
 func (p *streamProcess) StopError() error {
-	if p.holder == nil {
+	return p.holder.stopError()
+}
+
+// A failed handshake returns no process, but StartSpec still names the
+// exact child the backend tried to stop.
+func (h *holderChild) stopError() error {
+	if h == nil {
 		return nil
 	}
-	p.holder.mu.Lock()
-	defer p.holder.mu.Unlock()
-	return p.holder.stopErr
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.stopErr
 }
 
 // holderProcess is what the runner reads from a process under a holder;

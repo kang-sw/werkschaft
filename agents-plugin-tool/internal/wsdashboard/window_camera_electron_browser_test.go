@@ -26,10 +26,12 @@ var cameraElectronEnv = map[string]string{
 
 // Run from agents-plugin-tool after building frontend and installing desktop:
 //
-//	WS_ELECTRON_ACCEPTANCE=1 go test -tags browser -count=1 -timeout 6m \
+//	WS_REQUIRE_FRONTEND_BUILD=1 WS_ELECTRON_ACCEPTANCE=1 go test -tags browser -count=1 -timeout 6m \
 //	  ./internal/wsdashboard -run '^TestWindowCameraElectronAcceptance$' -v
 //
 // WS_ELECTRON_EVIDENCE optionally selects the parent of fresh evidence folders.
+// Exercises real shortcut entry, shell review and pinned Apply with the current
+// preload, then the arm-only preload and the historical rect-capture peers.
 // This starts only an isolated page fixture, never the installed Desktop/daemon.
 func TestWindowCameraElectronAcceptance(t *testing.T) {
 	if cameraElectronEnv["WS_ELECTRON_ACCEPTANCE"] != "1" {
@@ -61,7 +63,8 @@ func TestWindowCameraElectronAcceptance(t *testing.T) {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
 	out, err := cmd.CombinedOutput()
-	t.Log(string(out))
+	// Even a failed navigation can include the one-use login URL.
+	t.Log(strings.ReplaceAll(string(out), link, "[fixture login]"))
 	if err != nil {
 		t.Fatalf("real Electron window camera acceptance: %v", err)
 	}

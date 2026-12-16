@@ -358,13 +358,25 @@ func (c *conv) retryTurnSettlement(status, errText string, mark uint64) error {
 	return c.finishTurnSettlement(status, errText, mark, settlementTerminal)
 }
 
-func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decision settlementDecision) error {
+func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decision settlementDecision) (settlementErr error) {
 	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark}
 	if status == TurnDone || status == TurnFailed {
 		res.Message = c.reply
 	}
 	c.refreshHolding()
 	c.mu.Lock()
+	if c.rec.Parent != nil {
+		// Mail admission can wake the parent before the checkpoint. Each
+		// retry gets its own outcome, even when it covers the same sends.
+		c.settling = &settlementAttempt{mark: mark, done: make(chan struct{})}
+		defer func() {
+			if settlementErr != nil {
+				c.mu.Lock()
+				c.finishSettlementAttemptLocked(settlementErr)
+				c.mu.Unlock()
+			}
+		}()
+	}
 	interim := decision == settlementInterim || (decision == settlementUndecided && status == TurnDone && c.holding && c.rec.Parent != nil)
 	c.mu.Unlock()
 
@@ -643,6 +655,16 @@ func (c *conv) publishTurn(res TurnResult, interim bool) {
 	}
 	res.n = c.settled.n + 1
 	c.settled = res
+	c.finishSettlementAttemptLocked(nil)
+}
+
+// The conversation loop owns a single attempt through admission and publication.
+func (c *conv) finishSettlementAttemptLocked(err error) {
+	if attempt := c.settling; attempt != nil {
+		c.settling = nil
+		attempt.err = err
+		close(attempt.done)
+	}
 }
 
 func (r *Runner) childSettlementKey(rec Record, mark uint64) string {

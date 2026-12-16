@@ -471,9 +471,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	if err != nil {
 		c.r.revokeToken(rec.ReplyID)
 		if spawned {
-			// The process the row named early is gone (the backend closed
-			// it); the deferred write says stopped.
-			c.update(func(rec *Record) { rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0 })
+			c.rollbackHolderStart(spec.Holder)
 		}
 		return err
 	}
@@ -567,13 +565,17 @@ func (c *conv) retireHolder() error {
 	if id == "" {
 		return nil
 	}
-	for _, info := range c.r.opts.Holders.List().Holders {
-		if info.ID != id {
-			continue
-		}
-		if err := c.r.opts.Holders.Stop(id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	shard := shardStartup.covers(id)
+	if shard && !c.r.scanDone() {
+		return wsholder.ErrUnknownHolderIncomplete
+	}
+	inventory := holderInventory(c.r.opts.Holders, id)
+	if inventoryHasHolder(inventory, id) {
+		if err := stopHolder(c.r.opts.Holders, id); err != nil {
 			return fmt.Errorf("the session's previous process could not be ended (holder %s): %w", id, err)
 		}
+	} else if shard && inventory.Incomplete {
+		return wsholder.ErrUnknownHolderIncomplete
 	}
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0

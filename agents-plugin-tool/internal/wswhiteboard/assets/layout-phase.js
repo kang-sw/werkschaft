@@ -214,6 +214,12 @@ var wsLayoutInstance = (function (win) {
       owners.forEach(function (keys) { keyCount += keys.size; });
       return { owners: owners.size, keys: keyCount };
     },
+    // Read-only diagnostic for settle predicates: live queued steps per phase
+    // slot, the scheduled frame, holds and an in-progress flush.
+    pending: function () {
+      var live = function (list) { var n = 0; for (var i = 0; i < list.length; i++) if (list[i].active) n++; return n; };
+      return { reads: live(reads), writes: live(writes), postReads: live(postReads), trailingWrites: live(trailingWrites), frame: !!frame, holds: holds, flushing: flushing };
+    },
     phase: function () { return phase; },
     flush: flush,
     violations: violations

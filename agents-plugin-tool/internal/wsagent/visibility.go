@@ -19,6 +19,27 @@ func (r *Runner) SetHidden(id string, hidden bool) (State, error) {
 	return r.act(id, func(c *conv) error { return c.setHidden(hidden) })
 }
 
+// After initial publication an attached shard can confirm its own stop.
+// Only a complete shard inventory can establish that a missing ID is gone.
+func (r *Runner) canArchiveHolder(id string) bool {
+	if !r.scanDone() {
+		return false
+	}
+	if !shardStartup.covers(id) {
+		return true
+	}
+	inventory := holderInventory(r.opts.Holders, id)
+	if !inventory.Incomplete {
+		return true
+	}
+	for _, info := range inventory.Holders {
+		if info.ID == id && info.Attached {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *conv) setHidden(hidden bool) error {
 	if !hidden {
 		if err := c.r.retiredByMoveError(c.rec.ReplyID, &c.rec); err != nil {
@@ -28,7 +49,7 @@ func (c *conv) setHidden(hidden bool) error {
 	if !c.rec.Lead {
 		return badRequest("archive applies to a hosted lead session only")
 	}
-	if hidden && c.rec.HolderID != "" && !c.r.scanDone() {
+	if hidden && c.rec.HolderID != "" && !c.r.canArchiveHolder(c.rec.HolderID) {
 		return conflict("the session is rejoining its holder; archive again after the holder scan")
 	}
 	unlock, ok := c.lockRow()

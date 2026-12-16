@@ -65,6 +65,9 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 	args := []string{"holder", "serve", "--kind=" + string(k), "--cache-dir=" + root, "--idle-grace=" + idle.String(), "--unconsumed-grace=" + unconsumed.String()}
 	if k.isShard() {
 		args = append(args, "--instance-id="+o.InstanceID)
+		if o.ShardAdapter != "" {
+			args = append(args, "--shard-adapter="+o.ShardAdapter)
+		}
 	}
 	release := func() {}
 	if o.PrepareLaunch != nil {

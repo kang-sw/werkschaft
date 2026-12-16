@@ -218,20 +218,27 @@
   // the column's box, cut to the window. A hidden column (another tab)
   // keeps the last box and moves the gallery off the window instead, so
   // its panes keep their sizes and scroll offsets.
-  var galFrame = 0, galNarrow = false;
+  // The box is read in the layout scheduler's read pass and applied in its
+  // write pass, so a scroll never forces a layout of its own (frontend-
+  // authoring.md section 7); galFrame is the queued read, if any.
+  var galFrame = null, galNarrow = false, GAL_JOB = { owner: "board-gallery", key: "place" };
   function placeGallery() {
-    galFrame = 0;
+    galFrame = null;
     var g = window.WsCards && window.WsCards.gallery && window.WsCards.gallery(), col = $("bcol") || cardBoard;
     if (!g || !galNarrow || !col) return;
     var r = col.getBoundingClientRect(), top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
-    if (!(r.width > 0) || bottom <= top) { g.setAttribute("data-away", ""); return; }
-    g.removeAttribute("data-away");
-    g.style.setProperty("--gal-left", r.left + "px");
-    g.style.setProperty("--gal-top", top + "px");
-    g.style.setProperty("--gal-width", r.width + "px");
-    g.style.setProperty("--gal-height", (bottom - top) + "px");
+    wsWritePhase(function () {
+      if (!galNarrow) return;
+      if (!(r.width > 0) || bottom <= top) { g.setAttribute("data-away", ""); return; }
+      g.removeAttribute("data-away");
+      g.style.setProperty("--gal-left", r.left + "px");
+      g.style.setProperty("--gal-top", top + "px");
+      g.style.setProperty("--gal-width", r.width + "px");
+      g.style.setProperty("--gal-height", (bottom - top) + "px");
+    }, GAL_JOB);
   }
-  function queueGallery() { if (galNarrow && !galFrame) galFrame = requestAnimationFrame(placeGallery); }
+  function queueGallery() { if (galNarrow && !galFrame) galFrame = wsReadPhase(placeGallery, GAL_JOB); }
+  function cancelGallery() { galFrame = null; window.wsLayoutScheduler.cancelOwner(GAL_JOB.owner); }
 
   if (cardBoard) {
     var dbody = cardBoard.closest(".dbody");
@@ -342,7 +349,7 @@
           galNarrow = mode === "narrow";
           if (galNarrow) queueGallery();
           else {
-            if (galFrame) { cancelAnimationFrame(galFrame); galFrame = 0; }
+            cancelGallery();
             var g = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
             if (g) {
               g.removeAttribute("data-away");
@@ -468,8 +475,7 @@
     if (window.WsFilesDnd && window.WsFilesDnd.nativeConsume) window.WsFilesDnd.nativeConsume();
     if (filesSheet) { filesSheet.el.hidden = true; filesSheet.el.removeAttribute("data-docked"); }
     root.removeAttribute("data-file-preview"); filePreviewBack = null;
-    if (galFrame) cancelAnimationFrame(galFrame);
-    galFrame = 0; galNarrow = false;
+    cancelGallery(); galNarrow = false;
   }
   boardBoxes().forEach(watchBoard);
   function capturePreviewFocus(root) {

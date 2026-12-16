@@ -277,6 +277,14 @@ func (c *conv) releaseHolder(proc Process) {
 		// restored transport while the archived holder is still unscanned.
 		return
 	}
+	// Close uses stopHolder, which already rejects unknown shard IDs
+	// without complete evidence. A successful stop of this exact child
+	// remains conclusive after it disappears from a partial inventory.
+	if shardStartup.covers(c.rec.HolderID) {
+		if id, _, held := hp.HolderInfo(); !held || id != c.rec.HolderID {
+			return
+		}
+	}
 	if err := hp.StopError(); err != nil {
 		c.setStatus(func() { c.lastErr = "end the session's process: " + err.Error() })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: stop holder %s: %v\n", c.rec.ReplyID, c.rec.HolderID, err)
