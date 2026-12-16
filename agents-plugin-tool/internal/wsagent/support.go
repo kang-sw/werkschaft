@@ -73,6 +73,12 @@ type ChoiceLister interface {
 	Choices(ctx context.Context) ([]ModelChoice, []string, error)
 }
 
+// bundledRuntimeLister reports readiness for backends that require both
+// a host and an entry script. A direct command override has no entry script.
+type bundledRuntimeLister interface {
+	bundledRuntime() (host, entry, reason string)
+}
+
 // observedChoiceLister preserves the original age of a persistent success.
 // Failure ages still begin when the listing ends, as for any ChoiceLister.
 type observedChoiceLister interface {
@@ -425,6 +431,11 @@ func choiceExecutableError(lister ChoiceLister) string {
 }
 
 func choiceExecutableErrorFor(lister ChoiceLister, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) string {
+	if bundled, ok := lister.(bundledRuntimeLister); ok {
+		if _, entry, why := bundled.bundledRuntime(); why != "" || entry != "" {
+			return why
+		}
+	}
 	if lookup == nil {
 		lookup = lookPath
 	}
