@@ -853,7 +853,13 @@ func (s *planUsageStore) usageDetection(keychain, fresh bool, generation uint64)
 	s.mu.Lock()
 	m := s.detected
 	probing := s.probing
+	forcedPending := s.detectionRefreshPending
 	s.mu.Unlock()
+	// Pending projections may reuse unchanged warm bodies, but retain the old
+	// generation so this memo cannot authorize worker decisions or publication.
+	if !keychain && !fresh && forcedPending && cacheable && m.present && m.ok && m.stats == stats {
+		return m
+	}
 	if !fresh && cacheable && m.matches(stats, generation) {
 		return m
 	}

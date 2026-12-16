@@ -600,3 +600,60 @@ func TestPlanUsageColdKeychainSingleOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanUsageWarmForcedProjectionReusesCredentialBodies(t *testing.T) {
+	s := usageTestStore(t)
+	claude := filepath.Join(s.home, ".claude", ".credentials.json")
+	codex := filepath.Join(s.home, ".codex", "auth.json")
+	usageWrite(t, claude, `{"claudeAiOauth":{"subscriptionType":"max"}}`)
+	usageWrite(t, codex, `{"auth_mode":"chatgpt","tokens":{}}`)
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	var reads atomic.Int32
+	s.readFile = func(path string) ([]byte, error) {
+		if path == claude || path == codex {
+			if reads.Add(1) == 3 {
+				close(entered)
+				<-release
+			}
+		}
+		return os.ReadFile(path)
+	}
+	warm := s.projectedDetection()
+	if !warm.ok || warm.plan != "max" || !warm.codex || reads.Load() != 2 {
+		t.Fatalf("warm detection=%+v reads=%d", warm, reads.Load())
+	}
+	s.gpt = planUsageEntry{Harness: "codex", Windows: []planUsageWindow{{Kind: "seven_day", Percent: 37}}}
+	var done chan struct{}
+	t.Cleanup(func() {
+		unblock()
+		if done != nil {
+			wstestutil.WaitSignal(t, "warm forced HTTP joined", done)
+		}
+		waitUsageProbes(t, s)
+		s.close(context.Background())
+	})
+	s.refresh(context.Background(), true)
+	wstestutil.WaitSignal(t, "warm forced worker read entered", entered)
+	w := httptest.NewRecorder()
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		(&Daemon{planUsage: s}).handlePlanUsage(w, coldUsageRequest(context.Background(), true))
+	}()
+	wstestutil.WaitSignal(t, "warm forced projection returned before release", done)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"percent":37`) {
+		t.Fatalf("cached response: %d %s", w.Code, w.Body)
+	}
+	if got := reads.Load(); got != 3 {
+		t.Fatalf("credential reads=%d, want 3 (two warm plus blocked worker; zero projection reads)", got)
+	}
+	s.mu.Lock()
+	memo, generation := s.detected, s.detectGeneration
+	s.mu.Unlock()
+	if memo != warm || memo.generation == generation {
+		t.Fatal("projection published old credentials as current")
+	}
+	unblock()
+	waitUsageProbes(t, s)
+}
