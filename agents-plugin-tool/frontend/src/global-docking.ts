@@ -151,7 +151,6 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   const adapters = new Map<DockKind, Adapter>();
   const targets = new Map<string, Target>();
   const owners = new Map<string, Live>();
-  const ledger = residencyLedgerFor(win);
   const deferred = new Map<string, DockPanel>();
   const galleryLimit = 32;
   let availableSlots = galleryLimit;
@@ -363,6 +362,8 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     // Restore retained counts after a session reset and admit the visible
     // page before spending any remaining budget on inactive pages.
     syncVisibility();
+    // The residency registry installs after this controller is constructed.
+    const ledger = residencyLedgerFor(win);
     for (const id of deferred.keys()) {
       if (availableSlots > 0 && (!ledger || ledger.canAutoExpand("other", 1))) mountDeferred(id);
       else bridge.placeholder(id);

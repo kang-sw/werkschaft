@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 import { buildSync } from "esbuild";
 import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
 import type { GlobalDockingBridge } from "./global-docking.ts";
@@ -17,11 +17,11 @@ type Picker = NonNullable<Window["WsGalLaunch"]>;
 type Entry = Parameters<Picker["register"]>[0];
 
 const scripts = ["activity-lease", "residency-ledger"].map(name =>
-  readFileSync(new URL("../../internal/wswhiteboard/assets/" + name + ".js", import.meta.url), "utf8"));
-scripts.push(buildSync({
+  readFileSync(new URL("../../internal/wswhiteboard/assets/" + name + ".js", import.meta.url), "utf8")).join("\n");
+const dockingBundle = buildSync({
   absWorkingDir: import.meta.dirname, entryPoints: ["global-docking.ts"],
   bundle: true, write: false, format: "iife",
-}).outputFiles[0]!.text);
+}).outputFiles[0]!.text;
 
 const chat = { kind: "ext-chat", data: { drawer_id: "service/1" }, title: "Chat" } as const;
 const mail = { kind: "ext-mail", data: { drawer_id: "service/1" }, title: "Mail" } as const;
@@ -259,10 +259,9 @@ function fixture(t: TestContext, initial: Panel[] = []) {
     document: doc.doc, IntersectionObserver: Observer, MutationObserver: Changes, WsGalLaunch: picker, crypto,
     console: log,
   } as unknown as Window;
-  runInNewContext(scripts.join("\n"), { window: win, crypto, console: log });
-  const activity = activityLeaseFor(win)!;
-  const ledger = residencyLedgerFor(win)!;
-  const baseline = listenerCount(doc);
+  (win as unknown as { window: Window }).window = win;
+  const context = createContext(win as unknown as Record<string, unknown>);
+  runInContext(dockingBundle, context);
   const api = server(initial);
   const ui = renderer(doc);
   const state = {
@@ -322,6 +321,12 @@ function fixture(t: TestContext, initial: Panel[] = []) {
   for (const kind of ["tracker", "ext-chat", "ext-mail"] as const) {
     assert.ok(dock.registerGlobalKind(kind, ui.adapter));
   }
+  // Production loads the docking controller before the document-level residency
+  // and activity registries install, then delivers the initial snapshot.
+  runInContext(scripts, context);
+  const activity = activityLeaseFor(win)!;
+  const ledger = residencyLedgerFor(win)!;
+  const baseline = listenerCount(doc);
   deliver({ rev: 0, panels: initial });
 
   function register(spec: DockSpec) {
