@@ -1,4 +1,6 @@
 import { labelFolderDisclosure, parseLabel, projectLabelFolders } from "./rail-label-folders.ts";
+import { labelDrag } from "./rail-label-drag.ts";
+import { commitLabelDrop } from "./rail-label-commit.ts";
 
 // Direct children are the drop and focus targets. Only admitted worktrees
 // and plain workspace lists participate, never the nested .rended lists.
@@ -211,7 +213,11 @@ function createView(rail: Rail, win: Window) {
     render(box, "");
   }
 
-  return { serverRows, reconcile, prepareMove, project, reveal, toggle };
+  function drag(item: HTMLElement, box: HTMLElement) {
+    return labelDrag(item, box, serverRows);
+  }
+
+  return { serverRows, reconcile, prepareMove, project, reveal, toggle, drag, commitLabelDrop };
 }
 
 export function mountLabelFolders(doc: Document, win: Window): void {

@@ -687,6 +687,37 @@
     var list = $("rlist"), body = list && WsRail.legacyImport(railStore, list.hasAttribute("data-layout-empty"));
     if (body) layoutPost(body, function (status, v) { WsRail.legacyDone(railStore, v); });
   }
+  function rdLabelError(label) {
+    return label.includes('"') ? wsT("js.session.label.no_double_quotes") : wsT("js.label.fail", Array.from(label).length + " > 64");
+  }
+  function railLabelDrop(item, request) {
+    if (railSaving || railEditing()) return;
+    railSaving++;
+    window.WsLabelFolders.commitLabelDrop(request, {
+      timeout: LAYOUT_WAIT, post: railPost, layout: layoutPost,
+      message: wsT, refusal: WsRail.layoutRefusal, toast: toast,
+      generation: function (gen) { railMinGen = Math.max(railMinGen, gen); },
+      retain: railGate.retain,
+      apply: function (label, op) {
+        if (op) {
+          var ref = WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: op.after || op.before });
+          if (ref) {
+            WsRail.moveRow(item, ref, op.after ? "after" : "before");
+            item.removeAttribute("data-g");
+          }
+        }
+        railSetLabel(item, label);
+      },
+      reconcile: function (html) {
+        railGate.forget();
+        railRendered = null;
+        swap("rail", "reconcile:" + Date.now(), html);
+      }
+    }).catch(function () {
+      railGate.forget();
+      toast(wsT("js.rail.layout.invalid"));
+    }).finally(function () { railSaving--; railRelease(); });
+  }
   // Both editors and folder drops land the server's label before projection.
   function railSetLabel(row, label) {
     var id = row.getAttribute("data-rid"), pen = row.querySelector(".drren");

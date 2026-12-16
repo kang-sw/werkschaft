@@ -337,6 +337,11 @@
   function dropNoop(item, z) {
     var o = z && z.op;
     if (!o) return true;
+    if (typeof z.noop === "boolean") return z.noop;
+    if (o.op === "move" && !hasClass(item.parentNode, "rkids")) {
+      var plan = window.WsLabelFolders?.drag(item, item.parentNode)?.reorder(z.ref, z.zone === "after");
+      if (plan) return !!(plan.noop || plan.refusal);
+    }
     var rows = rowsIn(item.parentNode), i = rows.indexOf(item);
     if (o.op === "attach" && !o.before && !o.after) {
       return hasClass(item.parentNode, "rkids") && attr(item.parentNode, "data-parent") === o.parent && i === rows.length - 1;
@@ -596,12 +601,11 @@
     if (!squadEligible(row) || squadLeader(row)) return null;
     var parent = row.parentNode;
     if (!parent || hasClass(parent, "rkids")) return null;
-    var first = activeTopRows(parent)[0] || null;
+    var first = (window.WsLabelFolders?.serverRows(parent) || activeTopRows(parent))[0] || null;
     if (!first || first === row) return null;
     var rid = attr(row, "data-rid") || "", firstId = attr(first, "data-rid") || "";
     if (!rid || !firstId || rid === firstId) return null;
     var z = { zone: "before", ref: firstId, op: { op: "move", rid: rid, before: firstId } };
-    if (dropNoop(row, z)) return null;
     return z;
   }
   // shows it before that group's first live row). It answers
@@ -617,6 +621,8 @@
     if (!d.live) return { refusal: "ended" };
     var rows = liveRows(item.parentNode), i = rows.indexOf(item), t;
     if (dir === "up" || dir === "down") {
+      var planner = !d.parent && window.WsLabelFolders?.drag(item, item.parentNode);
+      if (planner) return planner.key(dir === "up" ? -1 : 1);
       t = rows[dir === "up" ? i - 1 : i + 1];
       if (!t) return null;
       var tf = rowFacts(t);
@@ -698,6 +704,7 @@
         held = null;
         return s;
       },
+      retain: function (matches) { if (held && !matches(held.html)) held = null; },
       forget: function () { held = null; }
     };
   }

@@ -286,6 +286,10 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 }
 .rail .rlabel-folder[aria-expanded="true"]::before { transform: translateY(-1px) rotate(45deg); }
 .rail .rlabel-folder:hover { color: var(--wb-fg); background: var(--wb-muted); }
+.rail :is(.rlabel-folder, .wthd, .wsbar, .rsessions).rdkid {
+  background: color-mix(in srgb, var(--wb-primary) 15%, transparent);
+  color: var(--wb-primary);
+}
 .rail .rlabel-folder:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
 .rail .rlabel-folder[aria-expanded="false"].wtcur {
   color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 10%, transparent);
