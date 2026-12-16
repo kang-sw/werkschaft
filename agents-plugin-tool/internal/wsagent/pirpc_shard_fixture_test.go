@@ -142,6 +142,13 @@ func servePiTestHost(mode string) bool {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 6*pirpcMaxLine+4096)
 	out := json.NewEncoder(os.Stdout)
+	dispose := func(child string) bool {
+		delete(sessions, child)
+		return out.Encode(map[string]any{"vchild": child, "stream": "exit", "code": 0}) == nil
+	}
+	// Hold one exact virtual child without blocking the host's frame loop.
+	var gated string
+	var closing bool
 	for in.Scan() {
 		var frame struct{ VChild, Stream, Line string }
 		if mux {
@@ -149,8 +156,11 @@ func servePiTestHost(mode string) bool {
 				return false
 			}
 			if frame.Stream == "close" {
-				delete(sessions, frame.VChild)
-				if out.Encode(map[string]any{"vchild": frame.VChild, "stream": "exit", "code": 0}) != nil {
+				if frame.VChild == gated {
+					closing = true
+					continue
+				}
+				if !dispose(frame.VChild) {
 					return false
 				}
 				continue
@@ -186,6 +196,20 @@ func servePiTestHost(mode string) bool {
 		}
 		data := map[string]any{}
 		switch req.Type {
+		case "test_hold_disposal":
+			gated = frame.VChild
+		case "test_release_disposal":
+			// Only acknowledge a real close. Early test cleanup can disarm
+			// the gate before close arrives.
+			child := gated
+			gated = ""
+			if !closing {
+				continue
+			}
+			closing = false
+			if !dispose(child) {
+				return false
+			}
 		case "get_state":
 			data["sessionId"], data["isStreaming"] = "sdk-"+s.id, s.streaming
 		case "get_available_models":
@@ -329,6 +353,7 @@ func (h *piTestHub) Spawn(id string, s wsholder.SpawnSpec) (wsholder.ChildStatus
 type piTestFirst struct {
 	auth           [sha256.Size]byte
 	cwd, dir, next string
+	resume         string
 }
 
 func (h *piTestHub) Input(id string, data []byte, eof bool) error {
@@ -340,6 +365,7 @@ func (h *piTestHub) Input(id string, data []byte, eof bool) error {
 			if !seen && frame.MCP != nil && frame.Type == "open" {
 				first.cwd = frame.Cwd
 				first.dir, _ = flagValue(frame.Args, "--session-dir")
+				first.resume, _ = flagValue(frame.Args, "--session")
 				first.auth = piFixtureAuth(frame.MCP.URL, frame.MCP.Token)
 			} else {
 				first.next = frame.Type

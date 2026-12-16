@@ -4,18 +4,21 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -178,6 +181,88 @@ func (f *piTestRig) checkFiles(records []Record) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
+	}
+}
+
+func TestPiRPCShardArchivePendingDisposal(t *testing.T) {
+	f := newPiTestRig(t)
+	a := f.begin("standard-a")
+	b := f.begin("standard-b")
+	if a.HostPID != b.HostPID || a.HolderID == b.HolderID {
+		t.Fatal("expected two distinct Pi leads on one host")
+	}
+	id := a.ReplyID
+	release := sync.OnceFunc(func() {
+		if err := f.hub.Input(b.HolderID, []byte("{\"type\":\"test_release_disposal\"}\n"), false); err != nil {
+			t.Errorf("release Pi disposal via sibling: %v", err)
+		}
+	})
+	t.Cleanup(release)
+	if err := f.hub.Input(a.HolderID, []byte("{\"type\":\"test_hold_disposal\"}\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "Pi SDK armed disposal gate", func() (bool, string) {
+		_, out := f.hub.capture(a.HolderID)
+		return strings.Contains(out, "test_hold_disposal"), a.HolderID
+	})
+
+	_, err := f.runner.SetHidden(id, true)
+	var wire *core.Error
+	if !errors.As(err, &wire) || wire.Code != "cleanup_pending" {
+		t.Fatalf("archive with unconfirmed SDK disposal: %v", err)
+	}
+	if hidden, err := wsdashboard.ReadSessionHidden(f.dir, id); err != nil || hidden || f.state(id).Hidden || f.record(id).HolderID != a.HolderID {
+		t.Fatalf("failed archive lost visibility or the original holder (hidden=%v err=%v)", hidden, err)
+	}
+
+	// Even a fresh generation must respect the original conversation's
+	// holder. Send queues the input, then the loop attempts the actual start.
+	f.runner.AccountSignedIn(BackendPiRPC, "")
+	if st, err := f.runner.SetHidden(id, false); err != nil || st.Hidden {
+		t.Fatalf("restore during cleanup: hidden=%v err=%v", st.Hidden, err)
+	}
+	f.send(id, "resume once")
+	st := f.state(id)
+	if st.Process || st.Held != 1 || !strings.Contains(st.Error, a.HolderID) || !strings.Contains(st.Error, "cleanup_pending") {
+		t.Fatalf("resend during cleanup: process=%v held=%d err=%q", st.Process, st.Held, st.Error)
+	}
+	f.finish(b)
+	f.hub.mu.Lock()
+	attempts := len(f.hub.keys)
+	f.hub.mu.Unlock()
+	if attempts != 2 || f.record(id).HolderID != a.HolderID || !inventoryHasHolder(f.hub.Snapshot(), a.HolderID) {
+		t.Fatalf("pending disposal lost holder %s or allowed a replacement (%d shard launches)", a.HolderID, attempts)
+	}
+
+	// The sibling acknowledges release only after the SDK emits the held
+	// exit. Wait for the Hub to consume and acknowledge that exact child.
+	release()
+	wstestutil.Wait(t, "Pi SDK disposal and holder exit acknowledgement", func() (bool, string) {
+		_, out := f.hub.capture(b.HolderID)
+		return strings.Contains(out, "test_release_disposal") && !inventoryHasHolder(f.hub.Snapshot(), a.HolderID), a.HolderID
+	})
+	if st, err := f.runner.SetHidden(id, true); err != nil || !st.Hidden || f.record(id).HolderID != "" {
+		t.Fatalf("archive retry after disposal: hidden=%v err=%v", st.Hidden, err)
+	}
+	if _, err := f.runner.SetHidden(id, false); err != nil {
+		t.Fatal(err)
+	}
+	// The one queued resend should now run without another Send.
+	holder := f.holder(id)
+	wstestutil.Wait(t, "resumed Pi turn", func() (bool, string) {
+		_, out := f.hub.capture(holder)
+		return strings.Contains(out, "turn_start"), holder
+	})
+	next := f.record(id)
+	if holder == a.HolderID || next.HostPID == a.HostPID || next.SessionID != a.SessionID {
+		t.Fatal("expected the same Pi session on a new shard")
+	}
+	f.checkLaunch(next, "--mux")
+	f.finish(next)
+	f.hub.mu.Lock()
+	defer f.hub.mu.Unlock()
+	if len(f.hub.keys) != 3 || f.hub.keys[2].CredGen != 1 || len(f.hub.spawn) != 3 || f.hub.first[holder].resume != a.SessionID {
+		t.Fatal("expected exactly one replacement resuming the original Pi session on generation 1")
 	}
 }
 
