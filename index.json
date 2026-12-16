@@ -480,6 +480,9 @@
     "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak": {
       "registered_at": "2026-12-16T00:40:08Z"
     },
+    "261216-bug-ci-soak-run2-stream-split-and-node-verify-gate": {
+      "registered_at": "2026-12-16T02:22:36Z"
+    },
     "261216-bug-compaction-fold-native-window-and-empty-guard": {
       "registered_at": "2026-12-16T00:59:57Z",
       "lease": {
