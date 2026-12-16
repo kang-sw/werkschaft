@@ -30,9 +30,16 @@ func (c *conv) processExitedWithoutRecovery() {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
+	// CompactEnd can precede the command's TurnEnd. A clean EOF in
+	// between loses the command even though compacting is already false.
+	const lostCommand = "agent process exited during compaction"
+	if !c.replaying && !c.closed && !c.quitting && c.openCutCommand() {
+		c.clearDroppedPendingCompaction()
+		c.abandonStandaloneCut(lostCommand)
+	}
 	if c.compacting {
 		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "agent process exited during compaction"})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: lostCommand})
 	}
 	if c.replaying {
 		c.dropFailedRejoinLeadQueuedCompaction(false)

@@ -412,7 +412,10 @@ func (c *conv) clearReplayTurn() {
 func (c *conv) settleReplayedTurn() {
 	// A terminal abort (including a provider failure) must not leave
 	// another continuation for the replay tail's kick.
-	if c.replayTurnReason == wslive.TurnAborted {
+	pc := c.rec.PendingCompaction
+	failedQueuedTask := c.replayTurnError != "" && pc != nil && pc.Stage == compactStageQueued && pc.Resume &&
+		c.compactPending != nil && c.compactPending.resume
+	if c.replayTurnReason == wslive.TurnAborted || failedQueuedTask {
 		c.dropTaskContinuation()
 	}
 	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)

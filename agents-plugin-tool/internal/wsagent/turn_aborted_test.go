@@ -1,8 +1,11 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -82,10 +85,128 @@ func TestReplayedAbortSupersededByNextTask(t *testing.T) {
 	nativeAutoChildMail(t, r, c, got, "later reply", "", TurnDone)
 }
 
+// Stop deletes a fake holder's history. Keep all task and command writes
+// across restart and teardown, including any unexpected restore.
+func captureCutPrompts(h *leadHarness) func() []string {
+	var mu sync.Mutex
+	var prompts []string
+	h.holders.mu.Lock()
+	h.holders.onInput = func(_ string, data []byte, _ bool) {
+		var in struct {
+			Type, Method string
+			Message      struct{ Content string }
+			Params       struct{ Prompt []struct{ Text string } }
+		}
+		if json.Unmarshal(data, &in) != nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case in.Type == "user":
+			prompts = append(prompts, in.Message.Content)
+		case in.Method == "session/prompt":
+			for _, part := range in.Params.Prompt {
+				prompts = append(prompts, part.Text)
+			}
+		}
+	}
+	h.holders.mu.Unlock()
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(prompts)
+	}
+}
+
+func assertCutEnded(t *testing.T, h *leadHarness, got *reports, id string, inputs func() []string, status, diagnostic string) {
+	t.Helper()
+	h.quiesce(id)
+	c := h.runner.conv(id)
+	rec := h.record(id)
+	if rec.LastTurn == nil || rec.LastTurn.Mark != rec.Sends || rec.Sends != 1 || !h.runner.recordParkable(rec) || len(got.list()) != 1 {
+		t.Fatalf("cancelled task: open=%v pending=%+v last=%+v sends=%d holder=%q mail=%v", rec.TurnOpen, rec.PendingCompaction, rec.LastTurn, rec.Sends, rec.HolderID, got.list())
+	}
+	waitParkEligible(t, c)
+	c.doT(t, func(failf func(string, ...any)) {
+		c.compactTimedOut()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.keepsAwakeLocked() || c.compactPending != nil || c.compactC != nil ||
+			c.compactCutResume || c.compactResume || c.settled.n != 1 {
+			failf("cancelled worker still active or settled incorrectly: %+v", c.settled)
+		}
+	})
+	if in := inputs(); len(in) != 2 || !strings.Contains(in[0], "work") || in[1] != "/compact" {
+		t.Fatalf("expected only the task and command: %q", in)
+	}
+	nativeAutoChildMail(t, h.runner, c, got, "partial", diagnostic, status)
+}
+
+func TestHeldAgyQueuedCutRestart(t *testing.T) {
+	for _, path := range []string{"interrupt", "stop", "resume"} {
+		t.Run(path, func(t *testing.T) {
+			h, got := workerRecoveryHarness(t, BackendAgy)
+			resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+			if err := resolver.Set(wsconfig.ItemCompactionWorkerMode+".agy", wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			NotifyCompactionConfigChanged()
+			inputs := captureCutPrompts(h)
+			id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+			prompt := agyPromptIDs(h, holder)[0]
+			task := h.record(id)
+			if res := h.runner.Compact(task.WSKey, "", nil); res.Status != "queued" {
+				t.Fatal(res)
+			}
+			h.runner.Close()
+			h.holders.restart()
+			h.holders.out(holder, string(agyChunkLine("partial")), jsonLine(map[string]any{
+				"jsonrpc": "2.0", "id": prompt, "result": map[string]any{"stopReason": "cancelled"},
+			}))
+			h.startAt("http://127.0.0.1:1")
+			wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+			waitRejoinedReplayFinished(t, h, id, "queued ACP compaction replay")
+			checkTask := func() {
+				t.Helper()
+				rec := h.record(id)
+				if !rec.TurnOpen || rec.TurnStartedAt != task.TurnStartedAt || rec.TurnMark != task.TurnMark || rec.Sends != task.Sends || len(got.list()) != 0 {
+					t.Fatalf("lost original task: open=%v started=%d->%d mark=%d->%d sends=%d mail=%v", rec.TurnOpen, task.TurnStartedAt, rec.TurnStartedAt, task.TurnMark, rec.TurnMark, rec.Sends, got.list())
+				}
+			}
+			if in := inputs(); len(in) != 2 || in[1] != "/compact" {
+				t.Fatalf("expected ACP command, inputs=%q pending=%+v mail=%v", in, h.record(id).PendingCompaction, got.list())
+			}
+			checkTask()
+			switch path {
+			case "interrupt":
+				if _, _, err := h.runner.Interrupt(id); err != nil {
+					t.Fatal(err)
+				}
+				assertCutEnded(t, h, got, id, inputs, TurnInterrupted, "turn aborted")
+			case "stop":
+				if _, err := h.runner.Stop(id); err != nil {
+					t.Fatal(err)
+				}
+				assertCutEnded(t, h, got, id, inputs, TurnFailed, "agent process stopped during compaction")
+			case "resume":
+				h.holders.out(holder, agyPromptDoneLine(agyPromptIDs(h, holder)[1]))
+				waitHolderSeqApplied(t, h, id, holder)
+				checkTask()
+				if in := inputs(); len(in) != 3 || !strings.Contains(in[2], "Continue the work") || h.record(id).PendingCompaction != nil {
+					t.Fatalf("expected one ACP continuation: %q", in)
+				}
+				h.holders.out(holder, string(agyChunkLine("finished")), agyPromptDoneLine(agyPromptIDs(h, holder)[2]))
+				nativeAutoChildMail(t, h.runner, h.runner.conv(id), got, "finished", "", TurnDone)
+			}
+		})
+	}
+}
+
 // The holder can report the interrupted tool turn after the daemon exits,
 // before any daemon has dispatched the queued /compact.
 func TestQueuedCutAcrossHolderRestart(t *testing.T) {
-	for _, path := range []string{"during replay", "after replay", "earlier failure", "second restart", "interrupt", "interrupt command turn", "stop", "cancel before ack", "provider error"} {
+	for _, path := range []string{"during replay", "after replay", "earlier failure", "second restart", "lagging cursor", "interrupt", "interrupt command turn", "stop", "cancel before ack", "provider error before replay done", "provider error after replay done", "clean EOF"} {
 		t.Run(path, func(t *testing.T) {
 			testQueuedCutRestart(t, path)
 		})
@@ -105,6 +226,7 @@ func testQueuedCutRestart(t *testing.T, path string) {
 	}
 	NotifyCompactionConfigChanged()
 	h.start()
+	inputs := captureCutPrompts(h)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 	if path == "earlier failure" {
 		h.holders.out(holder, `{"type":"system","compact_result":"failed","compact_error":"older command"}`)
@@ -122,9 +244,13 @@ func testQueuedCutRestart(t *testing.T, path string) {
 	}
 	h.runner.Close()
 	h.holders.restart()
-	late := path == "after replay" || path == "cancel before ack" || path == "provider error"
+	late := path == "after replay" || path == "cancel before ack" || path == "provider error after replay done" || path == "clean EOF"
+	result := cutAbort
+	if strings.HasPrefix(path, "provider error") {
+		result = `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"provider disconnected"}`
+	}
 	if !late {
-		h.holders.out(holder, cutAbort, stateLine(HarnessIdle))
+		h.holders.out(holder, result, stateLine(HarnessIdle))
 	}
 	h.start()
 	wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
@@ -136,29 +262,42 @@ func testQueuedCutRestart(t *testing.T, path string) {
 				t.Fatal(err)
 			}
 		}
-		if path == "provider error" {
-			c.do(func() {
-				c.handle(Event{TurnEnd: true, TurnReason: wslive.TurnAborted, TurnError: "provider disconnected"})
-			})
-		} else {
-			h.holders.out(holder, cutAbort, stateLine(HarnessIdle))
-			waitHolderSeqApplied(t, h, id, holder)
+		h.holders.out(holder, result, stateLine(HarnessIdle))
+		waitHolderSeqApplied(t, h, id, holder)
+	}
+	if path == "cancel before ack" || result != cutAbort {
+		status, diagnostic := TurnInterrupted, "turn aborted"
+		if result != cutAbort {
+			status, diagnostic = TurnFailed, "provider disconnected"
 		}
-		if path != "after replay" {
-			status, diagnostic := TurnInterrupted, "turn aborted"
-			if path == "provider error" {
-				status, diagnostic = TurnFailed, "provider disconnected"
+		h.quiesce(id)
+		c.doT(t, func(failf func(string, ...any)) {
+			if c.compactPending != nil || c.compactCommand || c.compactCutResume || c.compactResume || c.settled.n != 1 {
+				failf("terminal task still owns a continuation or settled incorrectly: %+v", c.settled)
 			}
-			h.quiesce(id)
-			if in := h.userInputs(holder); len(in) != 1 || h.record(id).PendingCompaction != nil || len(got.list()) != 1 {
-				t.Fatalf("terminal abort still resumed or lost its result: inputs=%q mail=%v", in, got.list())
-			}
-			nativeAutoChildMail(t, h.runner, c, got, "partial", diagnostic, status)
-			return
+		})
+		if in := inputs(); len(in) != 1 || h.record(id).PendingCompaction != nil || len(got.list()) != 1 {
+			t.Fatalf("terminal task resumed or lost its result: inputs=%q mail=%v", in, got.list())
 		}
+		nativeAutoChildMail(t, h.runner, c, got, "partial", diagnostic, status)
+		return
 	}
 	if in := h.userInputs(holder); len(in) != 2 || in[1] != "/compact" || !h.record(id).TurnOpen || len(got.list()) != 0 {
 		t.Fatalf("expected a single compaction before restore: inputs=%q open=%v mail=%v", in, h.record(id).TurnOpen, got.list())
+	}
+	if path == "clean EOF" {
+		h.holders.out(holder, `{"type":"system","subtype":"status","status":"compacting"}`, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}`)
+		waitHolderSeqApplied(t, h, id, holder)
+		if pc := h.record(id).PendingCompaction; pc == nil || pc.Stage != compactStageCompleted {
+			t.Fatalf("expected completed handoff before clean exit: %+v", pc)
+		}
+		h.holders.exit(holder, 0)
+		wstestutil.Wait(t, "holder exit applied", func() (bool, string) {
+			rec := h.record(id)
+			return rec.HolderID == "", rec.HolderID
+		})
+		assertCutEnded(t, h, got, id, inputs, TurnFailed, "agent process exited during compaction")
+		return
 	}
 	if path == "interrupt" || path == "interrupt command turn" || path == "stop" {
 		if path == "interrupt command turn" {
@@ -176,34 +315,31 @@ func testQueuedCutRestart(t *testing.T, path string) {
 		} else if _, _, err := h.runner.Interrupt(id); err != nil {
 			t.Fatal(err)
 		}
-		h.quiesce(id)
-		rec := h.record(id)
-		if rec.TurnOpen || rec.PendingCompaction != nil || !h.runner.recordParkable(rec) || len(got.list()) != 1 || len(h.userInputs(holder)) > 2 {
-			t.Fatalf("cancelled task: open=%v pending=%+v last=%+v sends=%d holder=%q mail=%v", rec.TurnOpen, rec.PendingCompaction, rec.LastTurn, rec.Sends, rec.HolderID, got.list())
-		}
-		waitParkEligible(t, c)
-		c.doT(t, func(failf func(string, ...any)) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.keepsAwakeLocked() || c.compactPending != nil ||
-				c.compactCutResume || c.compactResume || c.settled.n != 1 {
-				failf("cancelled worker still active or settled incorrectly: %+v", c.settled)
-			}
-		})
-		nativeAutoChildMail(t, h.runner, c, got, "partial", diagnostic, status)
+		assertCutEnded(t, h, got, id, inputs, status, diagnostic)
 		return
 	}
 	before := h.record(id)
 	// compactBoundary emits start, end and result before the idle status.
 	resultSeq := uint64(h.holders.records(holder)) + 3
 	compactBoundary(h, id, holder)
-	if path == "second restart" {
+	if path == "second restart" || path == "lagging cursor" {
 		rec := h.record(id)
 		if rec.PendingCompaction != nil || !rec.TurnOpen || rec.TurnStartSeq < resultSeq ||
 			rec.TurnStartedAt != before.TurnStartedAt || rec.TurnMark != before.TurnMark || rec.Sends != before.Sends {
 			t.Fatalf("handoff: seq=%d->%d mark=%d->%d open=%v pending=%+v", before.TurnStartSeq, rec.TurnStartSeq, before.TurnMark, rec.TurnMark, rec.TurnOpen, rec.PendingCompaction)
 		}
-		h.restart()
+		if path == "lagging cursor" {
+			// Crash after saving the handoff but before LineEnd flushes the cursor.
+			h.runner.Close()
+			h.holders.restart()
+			rewriteRecord(t, h, id, func(rec *Record) { rec.HolderSeq = rec.TurnStartSeq - 1 })
+			if disk := h.record(id); disk.HolderSeq >= disk.TurnStartSeq || disk.PendingCompaction != nil {
+				t.Fatalf("unexpected cursor=%d boundary=%d handoff=%+v", disk.HolderSeq, disk.TurnStartSeq, disk.PendingCompaction)
+			}
+			h.start()
+		} else {
+			h.restart()
+		}
 		wstestutil.WaitSignal(t, "second holder scan", h.runner.rejoined)
 		waitRejoinedReplayFinished(t, h, id, "accepted continuation replay")
 		if !h.record(id).TurnOpen {

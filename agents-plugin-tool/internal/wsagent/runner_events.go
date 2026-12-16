@@ -46,6 +46,10 @@ func (c *conv) handle(ev Event) {
 		c.confirmNativeSession()
 	}
 	quiet := ev.Replay
+	// A continuation can be accepted while the command's last holder
+	// line is still open. On rejoin that line is buffered as live output.
+	// Keep its other effects, but it cannot start, answer or end this task.
+	beforeTask := c.rec.Parent != nil && (quiet || c.replaying && ev.Seq != 0) && ev.Seq <= c.rec.TurnStartSeq
 	if !quiet && ev.compactCommandDone && c.summaryPending == nil {
 		c.compactCommand = false
 		c.stopCompactWatchdog()
@@ -123,7 +127,7 @@ func (c *conv) handle(ev Event) {
 			c.holdForLever(false)
 		}
 		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !c.openCutCommand() &&
-			!(quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq) {
+			!beforeTask {
 			c.accumulateFinalReply(ev.Live.Text)
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
@@ -210,7 +214,7 @@ func (c *conv) handle(ev Event) {
 		c.notifyProcessCrash()
 	case ev.TurnStart:
 		c.summaryStart(ev)
-		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
+		if beforeTask {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
@@ -220,7 +224,7 @@ func (c *conv) handle(ev Event) {
 		if !c.replaying {
 			c.cancelFoldedTurn()
 		}
-		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
+		if beforeTask {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying

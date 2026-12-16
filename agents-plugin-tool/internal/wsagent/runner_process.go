@@ -70,6 +70,12 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	if err != nil || !heldAgy {
 		return err
 	}
+	// A recovered cut already has an open parent task. Its command
+	// must preserve that boundary, and accepting the continuation moves
+	// just the sequence when compactIdle consumes the handoff.
+	if c.compactCutResume && c.rec.TurnOpen {
+		return nil
+	}
 	c.update(func(rec *Record) { c.setPromptBoundary(rec, startedAt, reportable) })
 	return nil
 }
