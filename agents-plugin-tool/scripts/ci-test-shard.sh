@@ -916,12 +916,11 @@ run_test_batches() {
         if (( rc != 0 )); then print_failure_summary "$batch_log"; fi
         tail -n 120 "$batch_log"
         if (( rc != 0 )); then grep '^=== RUN' "$batch_log" | tail -n 20 || true; fi
-      elif retry_enabled "${go_args[@]}"; then
-        sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$batch_log"
       else
-        cat "$batch_log"
+        sed '/^=== /d; /^--- /d; /^[[:space:]]/d' "$batch_log"
       fi
-      if (( SUPERVISE_TIMED_OUT || rc == 124 )) || { (( rc != 0 )) && grep -q 'panic: test timed out' "$batch_log"; }; then
+      # Exit 124 alone may come from the binary. Only a confirmed timeout stops later batches.
+      if (( SUPERVISE_TIMED_OUT )) || { (( rc != 0 )) && grep -q 'panic: test timed out' "$batch_log"; }; then
         return 124
       fi
       (( status == 0 )) && status=$rc
