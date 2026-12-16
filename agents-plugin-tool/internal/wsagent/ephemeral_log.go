@@ -77,6 +77,20 @@ type EphemeralCallBody struct {
 	Redactions    int    `json:"redactions"`
 }
 
+// EphemeralFoldDiagnostics describes one attempted projection. FixedBytes
+// includes repair space even on the first attempt. No prompt text is retained.
+type EphemeralFoldDiagnostics struct {
+	ObservedWindow  int    `json:"observed_window"`
+	EffectiveWindow int    `json:"effective_window"`
+	Source          string `json:"source"`
+	FixedBytes      int    `json:"fixed_bytes"`
+	DeltaBytes      int    `json:"delta_bytes"`
+	DeltaBudget     int    `json:"delta_budget"`
+	Pass            int    `json:"pass"`
+	Attempt         int    `json:"attempt"`
+	Validation      string `json:"validation,omitempty"`
+}
+
 // EphemeralCallSummary is one row returned by List.
 type EphemeralCallSummary struct {
 	ID        string              `json:"id"`

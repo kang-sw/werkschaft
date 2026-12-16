@@ -94,6 +94,12 @@ type AcquireSpec struct {
 
 // EphemeralRequest is one lightweight call executed by EphemeralPool.
 type EphemeralRequest struct {
+	// Per-call hooks run synchronously in Execute, never on the reused slot.
+	// Validation must complete before the terminal audit transition.
+	validateReply func(string) error
+	fold          *EphemeralFoldDiagnostics
+	captureUsage  func(*EphemeralCallUsage)
+
 	Acquire        AcquireSpec
 	Prompt         string
 	ResponseSchema json.RawMessage      // optional structured JSON output contract
