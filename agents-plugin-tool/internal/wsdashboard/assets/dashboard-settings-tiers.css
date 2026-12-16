@@ -106,9 +106,12 @@
 .tr-card .tr-mode button { height: 22px; padding: 0 8px; font-family: inherit; font-size: 11.5px; }
 .tr-card .tr-mode button:disabled { opacity: .45; cursor: not-allowed; background: transparent; }
 .tr-card .tr-mode button[aria-pressed="true"]:disabled { opacity: 1; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
-.tr-card .erow { display: flex; flex-direction: column; gap: 5px; }
+/* Column 1 is the size badge; column 2 stacks the mode control over its Tier or Concrete body. */
+.tr-card .erow { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 5px 6px; min-width: 0; }
 .tr-card .erow + .erow { margin-top: 2px; }
-.tr-card .erow-hd { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tr-card .erow-hd { display: contents; }
+.tr-card .erow-hd .tr-mode { justify-self: start; }
+.tr-card .erow > :not(.erow-hd) { grid-column: 2; }
 .tr-card .tr-row-msg { margin: 0; font-size: 11.5px; color: var(--wb-warn-ink); }
 .tr-card .tr-row-msg.bad { color: var(--wb-fail); }
 .tr-card .tr-row-msg[hidden] { display: none; }

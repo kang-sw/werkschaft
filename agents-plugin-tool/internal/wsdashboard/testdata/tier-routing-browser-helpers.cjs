@@ -97,7 +97,8 @@ async function checkPointerModes(ctx) {
     }
     await theme('light');
   };
-  // Every size select shows its longest label whole, and no row is wider than the panel.
+  // Every size select shows its longest label whole, no row is wider than the
+  // panel, and a size row's body starts where its mode control does.
   const assertFits = async label => {
     const bad = await panel.evaluate(el => {
       const out = [];
@@ -111,9 +112,17 @@ async function checkPointerModes(ctx) {
       }
       const right = el.getBoundingClientRect().right;
       for (const n of el.querySelectorAll('.insp-body *')) if (n.getBoundingClientRect().right > right + 1) out.push({ cls: n.className, right: n.getBoundingClientRect().right, panel: right });
+      for (const row of el.querySelectorAll('[data-exception]')) {
+        const left = row.querySelector('.tr-mode').getBoundingClientRect().left, badge = row.querySelector('.sz').getBoundingClientRect().right;
+        for (const part of row.children) {
+          if (part.classList.contains('erow-hd') || part.hidden) continue;
+          const at = part.getBoundingClientRect().left;
+          if (Math.abs(at - left) > 0.5 || at < badge) out.push({ size: row.dataset.exception, cls: part.className, left: at, mode: left, badge });
+        }
+      }
       return out;
     });
-    assert.deepEqual(bad, [], label + ': nothing in the inspector is clipped');
+    assert.deepEqual(bad, [], label + ': nothing in the inspector is clipped or out of line');
   };
 
   await openEditor('[data-node=lead-explore]');
