@@ -471,6 +471,7 @@
     scrollerFirst.forEach(function (h, scroller) { kept.set(scroller, kit.keep(h, scroller ? { scroller: scroller } : undefined)); });
     if (panelState) fresh.forEach(function (h) { h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore); });
     visibleFresh.forEach(function (h) {
+      if (h._wbCachedHeightPending) return;
       h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height);
       if (typeof recordLastHeight === 'function' && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
     });
@@ -478,7 +479,8 @@
     // Offscreen histories can arm their visibility watch without geometry.
     fresh.forEach(function (h) {
       h._wbHistoryFilling = true;
-      if (topicVisible(h, snap)) resume(h); else fillLater(h);
+      if (topicVisible(h, snap)) resume(h);
+      else { h._wbCachedHeightPending = false; fillLater(h); }
     });
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);

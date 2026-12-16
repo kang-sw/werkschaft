@@ -389,8 +389,12 @@ function collapse(){
   must('scalar cache admitted',ctx.boardBodyCache.has('a'),true);
   must('stream removed',host(),null);
 }
-async function hydrate(){
+function hydrateNow(){
   must('hydrate scalar body',ctx.virtualHydrate(sec,{fromReconcile:true}),true);
+  return host();
+}
+async function hydrate(){
+  hydrateNow();
   await settle();
   return host();
 }
@@ -419,6 +423,56 @@ async function settle(){
 }
 `;
 function restoreCase(name,body){runCase(name,'(async function(){'+restorePrelude+body+'\nmust("no warnings",warnings,[]);done();');}
+
+test('serialized history measures once in the rolling read and cancels on collapse',()=>{
+  restoreCase('cached live height',`
+    const phases=[],rect=E.prototype.getBoundingClientRect;
+    let height=80;
+    E.prototype.getBoundingClientRect=function(){
+      if(!this.matches('.history-live'))return rect.call(this);
+      phases.push(window.wsLayoutScheduler.phase());
+      return {top:0,bottom:height,height};
+    };
+    gapOf(host()).remove();
+    history.init(sec);
+    must('cold boot measures synchronously',[phases.splice(0),host()._wbHistoryHeight],[[''],80]);
+    await settle();
+    for(const pixels of [125,177]){
+      collapse();
+      const h=hydrateNow(),row=h.querySelector('.timeline-row');
+      must('row restored without reading the live rect',[row?.getAttribute('data-row'),phases],['e10',[]]);
+      height=pixels-0.25;
+      window.wsLayoutScheduler.flush();
+      must('fresh rounded sample',[phases.splice(0),h._wbHistoryHeight],[['read'],pixels]);
+      history.init(sec);
+      await settle();
+      must('no repeat measure or row replacement',[phases,h.querySelector('.timeline-row')===row],[[],true]);
+    }
+    const lazy=replaceStream();
+    await settle();
+    must('next placeholder reserves the last complete height',lazy.querySelector('.history-live').style.minHeight,'177px');
+    ranges[0].resolve(answer(lrows(8,9),8,9,7));await settle();
+    phases.length=0;
+    collapse();
+    const partial=hydrateNow();
+    must('no synchronous read on a partial hit',phases,[]);
+    height=211;
+    await settle();
+    must('partial page measured once',[phases.splice(0),partial._wbHistoryHeight,reads()],[['read'],211,[before(10)]]);
+    collapse();
+    hydrateNow();
+    must('one coalesced host read',window.wsLayoutScheduler.pending().reads,1);
+    collapse();
+    must('collapse cancels the host read',window.wsLayoutScheduler.pending().reads,0);
+    await settle();
+    must('no detached measurement',phases,[]);
+    await hydrate();
+    const next=replaceStream();
+    await settle();
+    must('partial height leaves the complete reservation intact',next.querySelector('.history-live').style.minHeight,'177px');
+    ranges[1].resolve(null);await settle();
+  `);
+});
 
 test('cached partial history restores without another GET or loading until the next click',()=>{
   restoreCase('cached partial',`

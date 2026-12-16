@@ -991,8 +991,10 @@
             cached.segments.forEach(function (seg) {
               tpl.innerHTML = seg.html;
               if (boardLedger) boardLedger.beginTransition(transition, tpl);
-              if (ranges) tpl.content.querySelectorAll(".wb-history").forEach(function (host) {
-                host._wbRangeSettled = ranges.get(host.getAttribute("data-history"));
+              tpl.content.querySelectorAll(".wb-history").forEach(function (host) {
+                // Only serialized segments defer height sampling. A fresh stub still binds cold.
+                host._wbCachedHeightPending = true;
+                if (ranges) host._wbRangeSettled = ranges.get(host.getAttribute("data-history"));
               });
               vpSlice.call(tpl.content.childNodes || []).forEach(function (n) { s.insertBefore(n, keptNodes[seg.beforeKeptIndex] || null); });
             });

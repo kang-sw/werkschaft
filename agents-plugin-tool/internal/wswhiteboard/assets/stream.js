@@ -218,6 +218,12 @@
     }
     var view = rollingView(h), cap = rowLedger ? rowLedger.limits().whiteboardRows : 80, palette = paletteOpen();
     var live = h.querySelector('.history-live'), seq = [], near = !opt.force && !opt.offscreenTopic;
+    // Sample each restored host once, after the board has inserted all its segments.
+    if (near && live && h._wbCachedHeightPending) {
+      h._wbCachedHeightPending = false;
+      h._wbHistoryHeight = Math.ceil(live.getBoundingClientRect().height);
+      if (!h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
+    }
     Array.from(live ? live.children : []).forEach(function (n) {
       if (n.matches('.timeline-row')) seq.push({ node: n, at: seq.length });
       else if (near && isSpacer(n)) nearTokens(n, view, seq);
@@ -370,7 +376,7 @@
     // Both watches observe the topic, which may outlive this history.
     dropWatch(h._wbFoldWatch); dropWatch(h._wbFillWatch);
     h._wbFoldWatch = h._wbFillWatch = null;
-    h._wbHistoryBound = h._wbHistoryOut = h._wbRevealed = false;
+    h._wbHistoryBound = h._wbHistoryOut = h._wbRevealed = h._wbCachedHeightPending = false;
     if (h._wbHistoryFoldRetry) window.clearTimeout(h._wbHistoryFoldRetry);
     if (h._wbHistoryNotify) window.cancelAnimationFrame(h._wbHistoryNotify);
     h._wbHistoryFoldRetry = h._wbHistoryNotify = 0;
