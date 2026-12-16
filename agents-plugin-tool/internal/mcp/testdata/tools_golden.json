@@ -1017,7 +1017,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Skip binaries and .git. Direct text up to 100 matches/4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.",
+    "description": "Skip binaries and .git. Direct text defaults to 100 matches (max 1000) within 4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -2788,7 +2788,7 @@
     "name": "whiteboard.update"
   },
   {
-    "description": "Lead-only. Read the `whiteboard` playbook (ws/playbook.read) first. The payload overrides flat filters. Item queries default to open for topics and page 20 items (max 100). See ws/doc for filters and limits.",
+    "description": "Lead-only. Read the `whiteboard` playbook (ws/playbook.read) first. The payload overrides flat filters. Item queries default to open for topics and page 20 items (max 100). Leads can use ws/doc for filters and limits.",
     "inputSchema": {
       "properties": {
         "body": {
@@ -3066,7 +3066,7 @@
     "name": "tracker.query"
   },
   {
-    "description": "Read Markdown or .html tracker wikis and history as a top-level lead or store support. Use the read commit as wiki.update base. Link with [text](wiki:\u003cname\u003e/\u003cpath\u003e).",
+    "description": "Read Markdown or .html tracker wikis and history as a top-level lead or store support. Recovery lists replaced tips. Use the read commit as wiki.update base. Link with [text](wiki:\u003cname\u003e/\u003cpath\u003e).",
     "inputSchema": {
       "properties": {
         "commit": {
@@ -3102,7 +3102,7 @@
           "type": "string"
         },
         "query": {
-          "description": "search: the text to find.",
+          "description": "search: literal text to find, ignoring case.",
           "type": "string"
         },
         "session_key": {
@@ -3301,7 +3301,7 @@
     "name": "tracker.ui"
   },
   {
-    "description": "Read-only local Git search. Omit repo to list allowed roots. For file contents use show with HEAD:path/to/file. Only allowlisted flags with attached values are accepted. Refusals list valid flags.",
+    "description": "Read-only local Git search. Omit repo to list project roots from non-agent dashboard sessions seen in the last 180 days plus agent.git_search_roots. Read files with show and HEAD:path/to/file. Refused flags list allowed ones.",
     "inputSchema": {
       "properties": {
         "command": {
@@ -3334,7 +3334,7 @@
           "type": "string"
         },
         "repo": {
-          "description": "Absolute path of a readable root, or of a directory inside one. Omit it to list the readable roots; the call then does nothing else.",
+          "description": "Absolute path of a listed root or directory inside one. Omit to list roots only.",
           "type": "string"
         },
         "revisions": {

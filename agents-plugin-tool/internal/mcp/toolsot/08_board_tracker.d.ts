@@ -23,7 +23,7 @@ declare namespace ws {
   namespace whiteboard {
     /**
      * Lead-only, read-only. Read the `whiteboard` playbook (ws/playbook.read) before first use. Choose item filters, stream selectors or a direct panel/entry read. Use whiteboard.explore for broad searches.
-     * @wireDesc Lead-only. Read the `whiteboard` playbook (ws/playbook.read) first. The payload overrides flat filters. Item queries default to open for topics and page 20 items (max 100). See ws/doc for filters and limits.
+     * @wireDesc Lead-only. Read the `whiteboard` playbook (ws/playbook.read) first. The payload overrides flat filters. Item queries default to open for topics and page 20 items (max 100). Leads can use ws/doc for filters and limits.
      * @tier 1
      * @brief Read board topics, panels, logs and asks.
      */
@@ -359,7 +359,7 @@ declare namespace ws {
 declare namespace ws {
   namespace wiki {
     /**
-     * Read Markdown or .html tracker wikis and history as a top-level lead or store support. Use the read commit as wiki.update base. Link with [text](wiki:<name>/<path>).
+     * Read Markdown or .html tracker wikis and history as a top-level lead or store support. Recovery lists replaced tips. Use the read commit as wiki.update base. Link with [text](wiki:<name>/<path>).
      * @returnShape { store: string; wikis: { name: string; tip: string; unpushed: boolean }[] } | { wiki: string; commit: string; pages: string[] } | { wiki: string; path: string; kind: string; commit: string; content: string } | { wiki: string; commit: string; total: number; matches: { path: string; line: number; text: string }[] } | { wiki: string; path: string; commits: { oid: string; short: string; time: string; author: string; verified: boolean; signer?: string; unverified?: string; subject: string; message: string; parents: string[] }[] } | { wiki: string; path: string; from: string; to: string; patch: string } | { points: { wiki: string; oid: string; time: string; subject: string }[] }
      * @tier 2
      * @brief Search an authorized wiki or inspect page history. Top-level lead or store support only.
@@ -398,7 +398,7 @@ declare namespace ws {
        */
       path?: string;
       /**
-       * search: the text to find.
+       * search: literal text to find, ignoring case.
        */
       query?: string;
       /**
@@ -552,8 +552,8 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Read-only Git search over the user's local repositories covers log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (the project roots of the sessions the dashboard saw on this machine in the last 7 days, plus the agent.git_search_roots config knob), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.
-     * @wireDesc Read-only local Git search. Omit repo to list allowed roots. For file contents use show with HEAD:path/to/file. Only allowlisted flags with attached values are accepted. Refusals list valid flags.
+     * Read-only Git search over the user's local repositories covers log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (project roots of non-agent sessions the local dashboard saw in the last 180 days, plus agent.git_search_roots), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.
+     * @wireDesc Read-only local Git search. Omit repo to list project roots from non-agent dashboard sessions seen in the last 180 days plus agent.git_search_roots. Read files with show and HEAD:path/to/file. Refused flags list allowed ones.
      * @tier 2
      * @brief Search local Git history and tracked files read-only. Omit repo to list allowed roots.
      */
@@ -580,7 +580,7 @@ declare namespace ws {
        */
       pattern?: string;
       /**
-       * Absolute path of a readable root, or of a directory inside one. Omit it to list the readable roots; the call then does nothing else.
+       * Absolute path of a listed root or directory inside one. Omit to list roots only.
        */
       repo?: string;
       /**
