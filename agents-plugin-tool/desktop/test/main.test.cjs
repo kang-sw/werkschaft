@@ -970,3 +970,63 @@ test('a replacement window starts clean while a disposed window still has work i
   assert.deepEqual(s.main.reloads, []);
   assert.deepEqual(replacement.reloads, ['force']);
 });
+
+test('trace native wiring works with legacy dashboard and recovery document and cleans handlers on exit', async t => {
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  const { FakeNotification } = require('./e1-fakes.cjs');
+  const starts = [], stopped = [];
+  const s = await startApp(t, { platform: 'win32', nativeBridges: true,
+    contentTracing: {
+      async startRecording(config) { starts.push(config); },
+      async stopRecording(output) { stopped.push(output); fs.writeFileSync(output, 'trace'); },
+    } });
+  // An old dashboard need not subscribe to status for the native title to work.
+  const event = senderEvent(s.contents);
+  const status = () => s.ipcMain.invoke(DASHBOARD.TRACE_STATE, event);
+  let resolvePhase;
+  // A status event is the causal barrier for asynchronous shortcut/menu toggles.
+  const originalSend = s.contents.send.bind(s.contents);
+  s.contents.send = (channel, payload) => {
+    originalSend(channel, payload);
+    if (channel === DASHBOARD.TRACE_CHANGED && resolvePhase && payload.phase === 'recording') resolvePhase();
+  };
+  const recording = new Promise(r => { resolvePhase = r; });
+  s.contents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: 'F9', control: true });
+  await recording;
+  assert.equal((await status()).phase, 'recording');
+  assert.match(s.main.title, /Perfetto trace recording/);
+  assert.ok(FakeNotification.created.some(n => /Perfetto/.test(n.options.title)));
+  s.contents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: 'F9', control: true, isAutoRepeat: true });
+  assert.equal(stopped.length, 0);
+
+  let titleBarrier;
+  const setTitle = s.main.setTitle.bind(s.main);
+  s.main.setTitle = title => { setTitle(title); titleBarrier?.(title); };
+  const titleUntil = predicate => new Promise(resolve => { titleBarrier = title => { if (predicate(title)) resolve(); }; });
+  const press = contents => {
+    contents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: 'F9', control: true });
+    contents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: 'F9', control: true, isAutoRepeat: true });
+    contents.emit('before-input-event', { preventDefault() {} }, { type: 'keyUp', key: 'F9', control: true });
+  };
+  const stripStopped = titleUntil(title => !title.includes('Perfetto'));
+  press(s.views[0].webContents);
+  await stripStopped;
+  assert.equal(stopped.length, 1);
+  assert.equal(s.clipboardTexts.length, 1);
+  const card = new FakeWebContents('https://example.test/');
+  s.cardOptions.onTraceInput(card);
+  const cardStarted = titleUntil(title => title.includes('Perfetto trace recording'));
+  press(card); await cardStarted;
+  assert.equal(starts.length, 2);
+  s.contents.navigate('file:///recovery.html');
+  assert.match(s.main.title, /Perfetto trace recording/);
+  const beforeExitListeners = s.contents.listenerCount('before-input-event');
+
+  s.hooks.finalize();
+  // Finalize synchronously invalidates publication before the discard resolves.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(starts.length, 2);
+  assert.equal(stopped.length, 2);
+  assert.equal(s.clipboardTexts.length, 1, 'exit discards the second recording');
+  assert.equal(s.contents.listenerCount('before-input-event'), beforeExitListeners - 1);
+});

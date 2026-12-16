@@ -751,3 +751,26 @@ test('dashboard preload rejects a local crash handshake and relays only identifi
   assert.deepEqual(plain(states), [{ ...crash, id: 'card' }]);
   assert.equal(h.exposed.werkschaftLocal, undefined);
 });
+
+test('trace bridge is capability gated, activation gated and unsubscribes snapshots', async () => {
+  for (const features of [[], ['trace-capture.v1']]) {
+    const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, features } },
+      invoke: () => Promise.resolve({ phase: 'recording', revision: 2 }) });
+    const api = h.exposed.werkschaftDesktop.traceCapture;
+    if (!features.length) { assert.equal(api, undefined); continue; }
+    assert.ok(Object.isFrozen(api));
+    assert.equal((await api.state()).revision, 2);
+    h.activation.isActive = false;
+    assert.equal(await api.toggle(), null);
+    assert.equal(h.invoked.filter(([c]) => c === DASHBOARD.TRACE_TOGGLE).length, 0);
+    h.activation.isActive = true;
+    assert.equal((await api.toggle()).phase, 'recording');
+    const seen = [];
+    api.onChange(() => { throw Error('listener'); });
+    const off = api.onChange(s => seen.push(s));
+    h.emit(DASHBOARD.TRACE_CHANGED, { phase: 'idle', revision: 3 });
+    assert.deepEqual(plain(seen), [{ phase: 'idle', revision: 3 }]);
+    off(); h.emit(DASHBOARD.TRACE_CHANGED, { phase: 'recording', revision: 4 });
+    assert.equal(seen.length, 1);
+  }
+});
