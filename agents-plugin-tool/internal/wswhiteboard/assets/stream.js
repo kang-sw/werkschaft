@@ -348,6 +348,23 @@
     rollingHosts.set(h, { rows: new Map(), leased: new Set(), touched: new Set(), dirty: new Set(), watches: new Map(), anchors: new Set(), held: false });
     queueRolling(h);
   }
+  function observeHistory(h) {
+    if (typeof ResizeObserver !== 'undefined') {
+      var observer = new ResizeObserver(function (entries) {
+        if (h._wbHistoryObserver !== observer) return;
+        if (h.isConnected === false) { releasePending(h); return; }
+        var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
+        if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
+        h._wbLiveW = w;
+        queueRolling(h);
+        if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
+        resume(h);
+      });
+      observer.observe(h.querySelector('.history-live'));
+      h._wbHistoryObserver = observer;
+    }
+    arm(h);
+  }
   function collapsedTopics() {
     return new Set(Array.from(document.querySelectorAll('section.topic[data-wb-virtual]')).map(function (n) { return n.getAttribute('data-topic'); }));
   }
