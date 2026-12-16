@@ -2054,3 +2054,22 @@ test('telemetry rings keep prototype-named physical hosts isolated and ignore in
     assert.ok(Object.hasOwn(env.lkSeriesSources, id));
   });
 });
+
+test('elastic hidden rows resolve shared aliases and coexist with independent retired folds', () => {
+  const view = { hosts: [{
+    id: 'pool', aliases: ['a', 'b'],
+    slots: [{ key: 'base' }, { key: 'elastic' }, { key: 'retired', retired: true }],
+  }] };
+  const idle = { pool: new Set(['elastic']) };
+  for (const alias of ['pool', 'a', 'b']) {
+    assert.equal(ctx.lkIsSlotHidden(view, {}, alias, 'base', {}, idle), false);
+    assert.equal(ctx.lkIsSlotHidden(view, {}, alias, 'elastic', {}, idle), true);
+    assert.equal(ctx.lkIsSlotHidden(view, {}, alias, 'elastic', { pool: true }, idle), false);
+    assert.equal(ctx.lkIsSlotHidden(view, { pool: true }, alias, 'elastic', {}, idle), true);
+    assert.equal(ctx.lkIsSlotHidden(view, {}, alias, 'retired', { pool: true }, idle), true);
+    assert.equal(ctx.lkIsSlotHidden(view, { pool: true }, alias, 'retired', {}, idle), false);
+    assert.equal(ctx.lkIsSlotHidden(view, {}, alias, null, {}, idle), false);
+    assert.equal(ctx.lkIsSlotHidden(view, {}, alias, 'elastic', {}, { pool: new Set() }), false);
+  }
+  assert.equal(ctx.lkIsSlotHidden(view, {}, 'unrelated', 'elastic', {}, idle), false);
+});

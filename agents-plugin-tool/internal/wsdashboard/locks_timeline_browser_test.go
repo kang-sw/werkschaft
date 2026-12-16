@@ -382,7 +382,17 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	previousAssets := wsdevassets.Current().Root
+	t.Cleanup(func() { wsdevassets.Swap(previousAssets) })
 	wsdevassets.Revert()
+	if shots != "" {
+		// This test process owns the source mount; no external daemon is touched.
+		source, err := wsdevassets.Open(filepath.Join("..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wsdevassets.Swap(source)
+	}
 
 	f := startComposerFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
