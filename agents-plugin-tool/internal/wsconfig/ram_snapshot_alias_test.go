@@ -404,7 +404,11 @@ func TestRAMSnapshotAliasMissingTarget(t *testing.T) {
 				events := quietSnapshotWatches(t)
 				withNotifyCanonicalClock(t)
 				checkSnapshotValue(t, reader, "")
-				pinSnapshotLeases(t, filepath.Dir(reader))
+				if readerKind == "missing-canonical" {
+					pinSnapshotLeases(t, filepath.Dir(reader))
+				} else {
+					pinSnapshotLeases(t)
+				}
 
 				// Withhold the parent's creation event. The mutation alone must
 				// refresh the admitted empty reader without admitting the writer.
@@ -431,5 +435,65 @@ func TestRAMSnapshotAliasMissingTarget(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRAMSnapshotAliasMissingMutationIO(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		t.Run(operation, func(t *testing.T) {
+			root := wstestutil.CanonicalTempDir(t)
+			writer := filepath.Join(root, "config.json")
+			quietSnapshotWatches(t)
+			withNotifyCanonicalClock(t)
+			writeSnapshotFixture(t, writer, "old")
+			checkSnapshotValue(t, writer, "old")
+			canonicalNotifyKey(root)
+			pinSnapshotLeases(t, root)
+			mutate := func(value string) {
+				t.Helper()
+				if operation == "invalidate" {
+					writeSnapshotFixture(t, writer, value)
+					InvalidatePath(writer)
+					return
+				}
+				_, err := updateConfigFile(writer, func(cfg *Config) error {
+					cfg.Overrides["x"] = value
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			measure := func(value string) map[string]int64 {
+				t.Helper()
+				before := wsstate.FileIOCounters()
+				mutate(value)
+				after := wsstate.FileIOCounters()
+				delta := make(map[string]int64)
+				for _, key := range []string{"file_io_stat", "file_io_eval_symlinks", "file_io_total"} {
+					delta[key] = after[key] - before[key]
+				}
+				checkSnapshotValue(t, writer, value)
+				return delta
+			}
+			mutate("warmup")
+			checkSnapshotValue(t, writer, "warmup")
+			before := measure("first")
+			for range 32 {
+				target := wstestutil.CanonicalTempDir(t)
+				link := snapshotAlias(t, target)
+				missing := filepath.Join(link, ".ws-workflow", "config.json")
+				checkSnapshotValue(t, missing, "")
+				canonicalNotifyKey(filepath.Dir(missing))
+			}
+			// Alias readers use fallback revalidation; pin it without requiring
+			// healthy native watches on these unresolved optional directories.
+			pinSnapshotLeases(t, root)
+			after := measure("second")
+			t.Logf("mutation I/O with 0 versus 32 missing configs under symlinked roots: before=%v after=%v", before, after)
+			if after["file_io_eval_symlinks"] > before["file_io_eval_symlinks"] {
+				t.Errorf("symlink resolutions grew with unrelated missing alias configs: %d -> %d", before["file_io_eval_symlinks"], after["file_io_eval_symlinks"])
+			}
+		})
 	}
 }
