@@ -392,19 +392,6 @@
         }
       }
     },
-    "261214-chore-mcp-schema-diet-exec-fs-board-tracker": {
-      "registered_at": "2026-12-14T08:22:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T07:38:45Z",
-        "impl": {
-          "branch": "impl/develop/dares-city-thee"
-        }
-      }
-    },
     "261214-chore-mcp-schema-diet-git-worktree-notes-mailbox": {
       "registered_at": "2026-12-14T08:22:50Z"
     },
@@ -570,7 +557,14 @@
       "registered_at": "2026-12-16T04:32:49Z"
     },
     "261216-feat-whiteboard-sidecar-agent": {
-      "registered_at": "2026-12-16T05:31:29Z"
+      "registered_at": "2026-12-16T05:31:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T08:39:41Z"
+      }
     },
     "261216-refactor-convo-scroll-read-write-phase-split": {
       "registered_at": "2026-12-16T00:40:15Z"
