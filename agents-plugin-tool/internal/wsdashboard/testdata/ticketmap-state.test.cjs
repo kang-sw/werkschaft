@@ -304,6 +304,12 @@ test('Ctrl+B waits for a selected offscreen dock to slide into view and then foc
   w.reset();
 });
 
+function expectedFitCam(w) {
+  const probe = w.win.__tmapc, { W, H } = probe.stats();
+  const bounds = w.tm.geom.bounds(probe.base().map(([x, y]) => ({ x, y })), () => true);
+  return plain(w.tm.geom.fitCam(bounds, W, H, 64, 54, 1.6));
+}
+
 test('one derive and layout per current hash, replaced on content change and released on reset', async () => {
   const w = mapWorld(), { tm, requests, counts, byId } = w;
   await w.drain();
@@ -324,6 +330,16 @@ test('one derive and layout per current hash, replaced on content change and rel
   assert.equal(byId('tmrefresh').disabled, false);
   assert.deepEqual(counts, { derive: 1, layout: 1 });
 
+  // Frame a real selection first so camFor is populated; losing camFor on
+  // graph replacement would recenter onto node 2 instead of keeping setCam.
+  const probe = w.win.__tmapc;
+  tm.select(2);
+  await w.drain();
+  const framedCam = plain(tm.S.cam);
+  probe.setCam({ x: 123, y: 456, k: 1.7 });
+  assert.notDeepEqual(framedCam, { x: 123, y: 456, k: 1.7 });
+  assert.deepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
+
   const changed = payload();
   changed.nodes[0].preview = 'Only the preview changed';
   w.click(byId('tmrefresh'));
@@ -333,23 +349,131 @@ test('one derive and layout per current hash, replaced on content change and rel
   assert.notEqual(tm.data().settled, baseline);
   assert.equal(tm.data().nodes[0].preview, changed.nodes[0].preview);
   assert.deepEqual(counts, { derive: 2, layout: 2 });
+  assert.equal(tm.S.sel, 2);
+  assert.deepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
+  assert.equal(byId('tmworld').getAttribute('transform'), 'matrix(1.7,0,0,1.7,123,456)');
+
   w.click(byId('tmrefresh'));
   requests[3].reply(payload());
   await w.drain();
   assert.notEqual(tm.data(), graph, 'returning to the original hash misses the one-entry cache');
   assert.deepEqual(counts, { derive: 3, layout: 3 });
+  assert.equal(tm.S.sel, 2);
+  assert.deepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
 
-  const probe = w.win.__tmapc, world = byId('tmworld');
+  const world = byId('tmworld');
   w.reset();
   assert.equal(tm.data(), null);
+  assert.deepEqual(plain(tm.S.cam), { x: 0, y: 0, k: 1 });
   assert.equal(world.parentNode, null);
   assert.equal(probe.pos().length, 0);
   assert.equal(probe.base().length, 0);
   assert.equal(probe.stats().W, 0);
   assert.equal(w.frames.size, 0);
+  assert.equal(w.win.wsLayoutScheduler.residency().keys, 0);
   w.boot();
   await w.drain();
   requests[4].reply(payload());
   await w.drain();
   assert.deepEqual(counts, { derive: 4, layout: 4 });
+  assert.notDeepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+});
+
+test('queued explicit Fit overrides preserved camera on same-stem Refresh', async () => {
+  const w = mapWorld(), { tm, requests, counts, byId } = w;
+  await w.drain();
+  requests[0].reply(payload());
+  await w.drain();
+  tm.select(2);
+  await w.drain();
+  w.win.__tmapc.setCam({ x: 123, y: 456, k: 1.7 });
+
+  const changed = payload();
+  changed.nodes[0].preview = 'Preview changed while Fit queued';
+  w.click(byId('tmrefresh'));
+  requests[1].reply(changed);
+  await w.drain(() => counts.layout === 2);
+  w.click(byId('tmzfit'));
+  assert.deepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
+  await w.drain();
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+  assert.notDeepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
+});
+
+test('new or reordered stems refit instead of preserving the old camera', async () => {
+  const w = mapWorld(), { tm, requests, byId } = w;
+  await w.drain();
+  requests[0].reply(payload());
+  await w.drain();
+  const probe = w.win.__tmapc;
+
+  probe.setCam({ x: 123, y: 456, k: 1.7 });
+  const added = payload();
+  added.nodes.push({
+    stem: '260106-feat-new', status: 'ready', cluster: 0, title: 'New ticket',
+    kw: [], preview: '', path: 'ai-docs/tickets/ready/260106-feat-new.md'
+  });
+  w.click(byId('tmrefresh'));
+  requests[1].reply(added);
+  await w.drain();
+  assert.notDeepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+
+  probe.setCam({ x: 123, y: 456, k: 1.7 });
+  const reordered = payload();
+  const swap = idx => (idx === 0 ? 1 : idx === 1 ? 0 : idx);
+  [reordered.nodes[0], reordered.nodes[1]] = [reordered.nodes[1], reordered.nodes[0]];
+  reordered.edges = reordered.edges.map(([a, b, rel, note, tag]) => [swap(a), swap(b), rel, note, tag]);
+  reordered.sim = reordered.sim.map(([a, b, s, terms, men]) => [swap(a), swap(b), s, terms, men]);
+  w.click(byId('tmrefresh'));
+  requests[2].reply(reordered);
+  await w.drain();
+  assert.notDeepEqual(plain(tm.S.cam), { x: 123, y: 456, k: 1.7 });
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+});
+
+test('camera reset (1:1 and session reset/re-open) and teardown release graph state', async () => {
+  const w = mapWorld(), { tm, requests, byId } = w;
+  await w.drain();
+  requests[0].reply(payload());
+  await w.drain();
+  const probe = w.win.__tmapc, { W, H } = probe.stats();
+
+  probe.setCam({ x: 123, y: 456, k: 1.7 });
+  w.click(byId('tmz100'));
+  await w.drain();
+  assert.deepEqual(plain(tm.S.cam), plain(tm.geom.zoomAt({ x: 123, y: 456, k: 1.7 }, W / 2, H / 2, 1)));
+
+  // Hide and re-open preserves the interactive camera across suspension.
+  w.visibility(true);
+  await w.drain();
+  const camBeforeReopen = plain(tm.S.cam);
+  w.visibility(false);
+  await w.drain();
+  assert.deepEqual(plain(tm.S.cam), camBeforeReopen);
+
+  // Teardown zeroes S.cam and releases world/frames; re-open after reset refits.
+  const world = byId('tmworld');
+  w.reset();
+  assert.equal(tm.data(), null);
+  assert.deepEqual(plain(tm.S.cam), { x: 0, y: 0, k: 1 });
+  assert.equal(world.parentNode, null);
+  assert.equal(probe.pos().length, 0);
+  assert.equal(probe.base().length, 0);
+  assert.equal(probe.stats().W, 0);
+  assert.equal(w.frames.size, 0);
+  assert.equal(w.win.wsLayoutScheduler.residency().keys, 0);
+
+  w.boot();
+  await w.drain();
+  requests[1].reply(payload());
+  await w.drain();
+  assert.notDeepEqual(plain(tm.S.cam), camBeforeReopen);
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+
+  w.reset();
+  assert.deepEqual(plain(tm.S.cam), { x: 0, y: 0, k: 1 });
+  assert.equal(w.frames.size, 0);
+  assert.equal(w.win.wsLayoutScheduler.residency().keys, 0);
 });
