@@ -356,6 +356,9 @@ func (c *conv) stopProcess(reason string) {
 	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
+	if c.openCutCommand() && !c.closed && !c.quitting {
+		c.abandonStandaloneCut(compactStopProcessText(reason))
+	}
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })
@@ -656,6 +659,8 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Cancel queued intent before interrupting an ordinary turn: its eventual
 	// settlement must not dispatch a self-queued compact or continuation.
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
+	// Remember the reportable task before revoking the command's resume.
+	interruptCut := c.summaryPending == nil && c.openCutCommand()
 	hadCompactIntent := false
 	if c.summaryPending == nil {
 		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
@@ -682,8 +687,13 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Standalone native compaction has no model turn. End its process so
 	// neither a late completion nor a queued continuation can resume work.
 	// Pooled summaries retain their separate cancellation/rollback owner.
-	if !c.turn && c.summaryPending == nil && (c.compacting || c.compactCommand) {
+	if interruptCut || !c.turn && c.summaryPending == nil && (c.compacting || c.compactCommand) {
 		c.stopProcess("")
+		if interruptCut {
+			status, diagnostic := classifyTurnEnd("", wslive.TurnAborted)
+			c.setStatus(func() { c.lastErr = diagnostic })
+			c.settleOrRetry(status, diagnostic, c.turnMark)
+		}
 		return true, nil
 	}
 	if !c.turn || c.proc == nil {

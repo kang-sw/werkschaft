@@ -122,11 +122,9 @@ func (c *conv) handle(ev Event) {
 			// until it ends.
 			c.holdForLever(false)
 		}
-		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !(quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq) {
+		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !c.openCutCommand() &&
+			!(quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq) {
 			c.accumulateFinalReply(ev.Live.Text)
-		}
-		if c.replayAbort != nil && ev.Live.Kind == wslive.KindCompact {
-			c.replayAbort.compaction = true
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
 			c.replayCompactionSeq(*ev.Live, ev.Seq)
@@ -624,7 +622,12 @@ func (c *conv) beginTurn(quiet bool) {
 	if c.replaying && c.replayTurnReason == wslive.TurnAborted {
 		c.replayAbort = &replayedAbort{reply: c.reply, err: c.replayTurnError}
 	}
-	c.reply, c.replayTurnError, c.replayTurnReason = "", "", ""
+	// A native command turn borrows the open task's lifetime. Its
+	// cancellation still owes the parent the pre-cut reply.
+	if !c.openCutCommand() {
+		c.reply = ""
+	}
+	c.replayTurnError, c.replayTurnReason = "", ""
 	if !quiet && !c.replaying && !c.wrapHold {
 		c.snapshotBoardRevision()
 	} else {
@@ -714,6 +717,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
 	reason := c.summaryReason
+	recovered := c.compactCut.recovered != nil && c.compactCut.recovered == c.compactPending
 	cut := c.consumeCompactCut(turnErr, quiet)
 	if cut {
 		// Cancellation diagnostics acknowledge our own cut, not a failed task.
@@ -765,7 +769,17 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		}
 
 	}
-	c.finishEndedTurn(turnErr, reason, ran, compactCommand, wasCompacting)
+	// A cut acknowledged just after replay has the same open task as
+	// one acknowledged during replay. Skip even the interim checkpoint.
+	keepOpen := recovered && cut && turnErr == ""
+	// A failed task can still have an independent account-slot rotation.
+	// Revoke only a terminal abort or the failed recovered continuation.
+	if !c.replaying && c.rec.Parent != nil && c.rec.TurnOpen && !compactCommand &&
+		(reason == wslive.TurnAborted || recovered && turnErr != "") &&
+		c.compactPending != nil && c.compactPending.resume && !c.r.durableProcess(c.rec.Backend) {
+		c.dropTaskContinuation()
+	}
+	c.finishEndedTurn(turnErr, reason, ran, compactCommand, wasCompacting, keepOpen)
 }
 
 func classifyTurnEnd(turnErr, reason string) (string, string) {
@@ -778,7 +792,7 @@ func classifyTurnEnd(turnErr, reason string) (string, string) {
 	return TurnDone, ""
 }
 
-func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasCompacting bool) {
+func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasCompacting, keepOpen bool) {
 	wasCompactInternal := c.compactInternalTurn
 	wasAlarmCheckOnly := c.turnAlarmCheckOnly
 	wasDaemonInternal := !wasAlarmCheckOnly && (wasCompactInternal || compactCommand || wasCompacting || c.turnDaemonInternal)
@@ -788,7 +802,7 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 	c.alarmNudgeSuppressed = wasAlarmCheckOnly
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
-	reportable := ran && !c.replaying && !compactCommand && !wasCompactInternal && (c.rec.Parent == nil || c.rec.TurnOpen)
+	reportable := ran && !keepOpen && !c.replaying && !compactCommand && !wasCompactInternal && (c.rec.Parent == nil || c.rec.TurnOpen)
 	if !reportable || c.rec.Parent == nil {
 		reason = ""
 	}

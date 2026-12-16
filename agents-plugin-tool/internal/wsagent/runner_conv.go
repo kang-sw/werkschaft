@@ -329,8 +329,10 @@ type conv struct {
 	compactPostRotationNoShrink                int
 	compactNativeFallbackPercent               int
 	compactContinueAtIdle, compactIdleInternal bool
-	replayOpenedCompaction                     bool // only a start beyond the restored command frontier
-	replayCompactEnded, replayCompactFailed    bool
+	// Replay can identify the command by a start beyond its dispatch
+	// frontier or by a confirming command response after the task cut.
+	replayOpenedCompaction                  bool
+	replayCompactEnded, replayCompactFailed bool
 
 	// compactFailHold latches a compaction attempt that failed or aborted
 	// (native /compact CommandError, CompactFailed, or an abort before start):

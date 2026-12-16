@@ -77,6 +77,9 @@ func (p *werkLoop) afterToolBatch(ctx context.Context) bool {
 type compactTurnCut struct {
 	attempted bool
 	issued    *compactRequest
+	// A rejoined queued request may still be awaiting the old daemon's
+	// cut acknowledgement. It does not confer interrupt authority.
+	recovered *compactRequest
 }
 
 func (c *conv) allowsCompactCut() bool {
@@ -157,6 +160,9 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 
 func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 	req := c.compactCut.issued
+	if req == nil && turnErr == "" {
+		req = c.compactCut.recovered
+	}
 	if c.compactCut.attempted || c.compactPending != nil && c.compactPending.selfQueued {
 		c.armCompactBoundary(false)
 	}

@@ -413,11 +413,7 @@ func (c *conv) settleReplayedTurn() {
 	// A terminal abort (including a provider failure) must not leave
 	// another continuation for the replay tail's kick.
 	if c.replayTurnReason == wslive.TurnAborted {
-		if c.compactPending != nil && c.compactPending.resume {
-			c.compactPending = nil
-		}
-		c.compactResume, c.compactResumeInternal = false, false
-		c.clearPendingCompactionResume()
+		c.dropTaskContinuation()
 	}
 	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)
 	if errText != "" {
@@ -426,12 +422,20 @@ func (c *conv) settleReplayedTurn() {
 	c.settleOrRetry(status, errText, c.turnMark)
 }
 
+func (c *conv) dropTaskContinuation() {
+	if c.compactPending != nil && c.compactPending.resume {
+		c.compactPending = nil
+	}
+	c.compactResume, c.compactResumeInternal = false, false
+	c.clearPendingCompactionResume()
+}
+
 // Reconciliation has already applied any replayed command outcome. Only a
 // live holder with a runnable continuation can own an aborted task. A queued
 // request must run the compactor before a restore can be delivered.
-func (c *conv) resumeReplayedCut() bool {
+func (c *conv) hasReplayContinuation() bool {
 	pc := c.rec.PendingCompaction
-	if c.replayTurnReason != wslive.TurnAborted || c.replayTurnError != "" || pc == nil || !pc.Resume ||
+	if pc == nil || !pc.Resume ||
 		c.proc == nil || deadACPFailure(c.proc) != nil || c.released() != "" {
 		return false
 	}
@@ -479,7 +483,7 @@ func (c *conv) replayDone(lost bool) {
 			// The command spans replay completion. Restore its failure
 			// owner too, so a watchdog timeout can settle the task.
 			c.recordReplayTurn("", "", true)
-			c.compactCutResume = c.resumeReplayedCut()
+			c.compactCutResume = c.replayTurnError == "" && c.hasReplayContinuation()
 		}
 		if c.rec.TurnOpen && !c.turn {
 			if !lost && !boundary {
@@ -495,13 +499,19 @@ func (c *conv) replayDone(lost bool) {
 				reply := c.reply
 				c.beginTurn(true)
 				c.reply = reply
-			} else if c.resumeReplayedCut() {
+			} else if c.replayTurnReason == wslive.TurnAborted && c.replayTurnError == "" && c.hasReplayContinuation() {
 				// Leave TurnOpen intact. The normal kick below owns queued
 				// work, and a running command still has its watchdog.
 				c.compactCutResume = true
 			} else {
 				c.settleReplayedTurn()
 			}
+		}
+		// The holder snapshot may precede the old interrupt's response.
+		// Match only this restored request until the next task boundary.
+		if c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
+			c.rec.PendingCompaction.Stage == compactStageQueued && c.hasReplayContinuation() {
+			c.compactCut.recovered = c.compactPending
 		}
 		c.unsteer(true)
 		if c.refreshHolding() {
