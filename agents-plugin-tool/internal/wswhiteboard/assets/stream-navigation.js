@@ -746,7 +746,7 @@
     var own = !batch;
     batch = batch || rollBatch();
     if (batch.palette === undefined) batch.palette = paletteOpen();
-    if (batch.palette || rowProtection(row).length) return null;
+    if (batch.palette || rowProtection(row, batch.sel).length) return null;
     var key = row.getAttribute('data-row'), token = 'history-row:' + (++rollingSequence);
     var html = row.outerHTML;
     if (typeof html !== 'string') return null;
