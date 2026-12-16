@@ -60,11 +60,11 @@ type host struct {
 	pid                         int
 	identity                    [32]byte
 
-	input             frames
-	inputReady, space *sync.Cond
-	written, reported chan struct{}
-	pumps             sync.WaitGroup
-	killed            bool // owned by failure cleanup, then successive CloseHost attempts
+	input                         frames
+	inputReady, space             *sync.Cond
+	written, stdoutDone, reported chan struct{}
+	pumps                         sync.WaitGroup
+	killed                        bool // owned by failure cleanup, then successive CloseHost attempts
 }
 
 func (h *host) SetDrain(drain func()) {
@@ -159,6 +159,7 @@ func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (wsholdergo.Pr
 		}
 		// Even if CloseHost raced Start it must join this exact process.
 		h.proc, h.pid, h.identity = proc, proc.PID(), id
+		h.stdoutDone = make(chan struct{})
 		h.reported = make(chan struct{})
 		h.pumps.Add(4)
 		go h.writeInput(proc)
@@ -183,18 +184,27 @@ func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (wsholdergo.Pr
 
 func (h *host) dispatchLocked(routes []route) {
 	for _, r := range routes {
-		if h.stopped {
-			return
-		}
 		if r.child == "" {
+			if h.stopped {
+				continue // No control writes while draining a failed host.
+			}
 			if !h.input.push(r.line, maxInputLines+controlLines, maxInputBytes+controlBytes) {
 				// Losing a control frame would desynchronize router and server.
 				h.failLocked("host_stdin_overflow", -1)
 				return
 			}
 			h.inputReady.Signal()
-		} else if p := h.children[r.child]; p != nil {
+		} else if p := h.children[r.child]; p != nil && !p.stdout.closed {
+			if h.stopped && h.router.children[p.id] == nil {
+				continue
+			}
 			if !p.output.push(r.line) {
+				if h.stopped {
+					// Drop subsequent frames after a gap, but leave exit
+					// publication to the failure owner.
+					h.router.stop(p.id)
+					continue
+				}
 				p.stopLocked(wsholdergo.ExitStatus{Code: -1, Reason: "output_overflow"})
 			} else {
 				p.ready.Signal()
@@ -258,6 +268,7 @@ func readHostLine(r *bufio.Reader, limit int) ([]byte, bool) {
 
 func (h *host) readOutput(proc wsholdergo.Process) {
 	defer h.pumps.Done()
+	defer close(h.stdoutDone)
 	src := &io.LimitedReader{R: proc.Stdout()}
 	reader := bufio.NewReaderSize(src, 64<<10)
 	for {
@@ -272,19 +283,20 @@ func (h *host) readOutput(proc wsholdergo.Process) {
 			continue
 		}
 		h.mu.Lock()
-		if !h.stopped {
-			routes, err := h.router.fromHost(line)
-			if err != nil {
-				h.failLocked("host_protocol_error", -1)
-			} else {
-				h.dispatchLocked(routes)
-			}
-		}
-		stopped := h.stopped
-		h.mu.Unlock()
-		if stopped {
+		// A failed host rejects input immediately, but its router remains
+		// available for buffered replies until finishLocked publishes exits.
+		if h.router == nil {
+			h.mu.Unlock()
 			return
 		}
+		routes, err := h.router.fromHost(line)
+		if err != nil {
+			h.failLocked("host_protocol_error", -1)
+			h.mu.Unlock()
+			return
+		}
+		h.dispatchLocked(routes)
+		h.mu.Unlock()
 	}
 	// EOF without Wait is also fatal. A live root with no output pipe
 	// can never finish any outstanding request.
@@ -319,7 +331,7 @@ func (h *host) stopLocked() {
 	h.space.Broadcast()
 }
 
-// Fence all virtual operations immediately. Only the first failure owns
+// Fence admissions and input immediately. Only the first failure owns
 // publication, even if Stop, EOF or CloseHost races the drain callback.
 func (h *host) failLocked(reason string, code int) {
 	if h.stopped {
@@ -337,10 +349,23 @@ func (h *host) failLocked(reason string, code int) {
 		if drain != nil {
 			drain()
 		}
+		// Wait and a broken stdin can both precede the last stdout read.
+		// Signal descendants now, but keep the reader open for buffered
+		// frames. Bound inherited pipes as in the dedicated holder. Neither
+		// a blocked stdin write nor diagnostics participates in this wait.
+		err := h.killTree()
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-h.stdoutDone:
+		case <-timer.C:
+		}
+		timer.Stop()
 		h.mu.Lock()
 		h.finishLocked(reason, code)
 		h.mu.Unlock()
-		_ = h.kill()
+		if err == nil {
+			h.closePipes()
+		}
 	}()
 }
 
@@ -353,21 +378,21 @@ func (h *host) finishLocked(reason string, code int) {
 
 // Kill the entire tree even after root exit. Signal before closing stdin:
 // a synchronous pipe close can itself wait for a stalled native write.
-func (h *host) kill() error {
-	if h.killed {
-		return nil
-	}
+func (h *host) killTree() error {
 	if err := h.proc.SignalTree("KILL"); err != nil {
 		return err
 	}
 	h.killed = true
+	return nil
+}
+
+func (h *host) closePipes() {
 	h.mu.Lock()
 	h.input = frames{}
 	h.mu.Unlock()
 	_ = h.proc.Stdin().Close()
 	_ = h.proc.Stdout().Close()
 	_ = h.proc.Stderr().Close()
-	return nil
 }
 
 func (h *host) CloseHost() error {
@@ -381,6 +406,9 @@ func (h *host) CloseHost() error {
 	h.cleaning = make(chan struct{})
 	h.stopLocked()
 	starting, failing := h.starting, h.failing
+	if failing == nil {
+		h.finishLocked("host_closed", -1)
+	}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -394,10 +422,6 @@ func (h *host) CloseHost() error {
 	}
 	if failing != nil {
 		<-failing
-	} else {
-		h.mu.Lock()
-		h.finishLocked("host_closed", -1)
-		h.mu.Unlock()
 	}
 	if h.proc != nil {
 		if err := h.closeProcess(failing == nil); err != nil {
@@ -426,8 +450,11 @@ func (h *host) closeProcess(flush bool) error {
 		}
 		timer.Stop()
 	}
-	if err := h.kill(); err != nil {
-		return err
+	if !h.killed {
+		if err := h.killTree(); err != nil {
+			return err
+		}
+		h.closePipes()
 	}
 	h.pumps.Wait()
 	if err := h.proc.Close(); err != nil {

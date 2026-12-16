@@ -23,7 +23,8 @@ type fakeServer struct {
 	spec                         wsholdergo.SpawnSpec
 	launch                       wsholdergo.SpawnSpec
 	in                           *io.PipeWriter
-	out, stderr                  *io.PipeReader
+	out                          io.ReadCloser
+	stderr                       *io.PipeReader
 	input                        *io.PipeReader
 	reader                       *bufio.Reader
 	output, diagnostics          *io.PipeWriter
@@ -343,6 +344,103 @@ func TestHostLaunchValidation(t *testing.T) {
 	s.Argv[0] = "other"
 	if _, err := f.h.Start(context.Background(), s); err == nil {
 		t.Fatal("mixed binaries")
+	}
+}
+
+// Hold a complete frame in the physical reader after it leaves the pipe.
+type gatedStdout struct {
+	io.ReadCloser
+	buffered, release chan struct{}
+}
+
+func (r *gatedStdout) Read(dst []byte) (int, error) {
+	n, err := r.ReadCloser.Read(dst)
+	if bytes.Contains(dst[:n], []byte("turn/completed")) {
+		close(r.buffered)
+		<-r.release
+	}
+	return n, err
+}
+
+func TestHostDrainsBufferedCompletion(t *testing.T) {
+	for _, first := range []string{"wait", "stdin"} {
+		t.Run(first, func(t *testing.T) {
+			f := newServer(t)
+			gate := &gatedStdout{f.out, make(chan struct{}), make(chan struct{})}
+			f.out = gate
+			release := sync.OnceFunc(func() { close(gate.release) })
+			t.Cleanup(release)
+			draining := make(chan struct{})
+			f.h.SetDrain(func() { close(draining) })
+			a, b := f.start(t, "a"), f.start(t, "b")
+			r := f.handshake(t, a, b)
+			send(t, a.Stdin(), `{"method":"thread/start","id":1}`+"\n")
+			open := next(t, f.reader, "thread/start")
+			send(t, f.output, fmt.Sprintf(`{"id":%s,"result":{"thread":{"id":"A"}}}`+"\n", open["id"]))
+			next(t, r[0], "")
+
+			// Leave a physical write in flight so EPIPE can race Wait.
+			send(t, b.Stdin(), `{"method":"model/list","id":2}`+"\n")
+			if err := await(t, "physical write started", func() error {
+				_, err := f.input.Read(make([]byte, 1))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			send(t, f.output, `{"method":"turn/completed","params":{"threadId":"A"}}`+"\n")
+			wstestutil.WaitSignal(t, "completion buffered", gate.buffered)
+			_ = f.output.Close()
+			wantReason := "host_exited"
+			if first == "wait" {
+				f.exit()
+			} else {
+				wantReason = "host_stdin_failed"
+				_ = f.input.Close()
+			}
+			wstestutil.WaitSignal(t, "drain requested before stdout EOF", draining)
+			_ = f.input.Close()
+			wstestutil.WaitSignal(t, "stdin failure handled", f.h.written)
+			s := f.spec
+			s.ChildID = "late"
+			if _, err := f.h.Start(context.Background(), s); !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("late admission = %v", err)
+			}
+			if _, err := io.WriteString(a.Stdin(), "x"); !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("late input = %v", err)
+			}
+
+			closed := make(chan struct{})
+			var closeErr error
+			go func() { closeErr = f.h.CloseHost(); close(closed) }()
+			wstestutil.Wait(t, "concurrent CloseHost joining failure", func() (bool, string) {
+				f.h.mu.Lock()
+				defer f.h.mu.Unlock()
+				return f.h.cleaning != nil, "cleanup has not started"
+			})
+			for _, p := range []*process{a, b} {
+				select {
+				case <-p.done:
+					t.Fatal("exit published before buffered completion")
+				default:
+				}
+			}
+			release()
+			for _, p := range []*process{a, b} {
+				if exit := await(t, "failed virtual exit", p.Wait); exit.Code != -1 || exit.Reason != wantReason {
+					t.Fatalf("exit = %+v, want failure %s", exit, wantReason)
+				}
+			}
+			next(t, r[0], "turn/completed")
+			for _, reader := range r {
+				if err := await(t, "virtual EOF", func() error { _, err := reader.ReadByte(); return err }); err != io.EOF {
+					t.Fatalf("unexpected trailing output or missing EOF: %v", err)
+				}
+			}
+			wstestutil.WaitSignal(t, "host joined", closed)
+			if closeErr != nil || f.waits.Load() != 1 || f.kills.Load() != 1 || f.closes.Load() != 1 {
+				t.Fatalf("expected one shared cleanup, CloseHost = %v", closeErr)
+			}
+		})
 	}
 }
 
