@@ -183,6 +183,9 @@ test('matching hydration discards its staged payload when a range page narrows t
   h.window.historyKit.keep=function(){const k=keep.apply(this,arguments);k.visible=()=>false;return k;};
   h.window.phase4.apply(host,gap,true,'large',h.window.phase4.identity(gap),
     {topic:'large',rows_html:makeRowsRange(151,200,1),first_seq:151,last_seq:200,remaining:150},false);
+  // A range answer lands through the layout session's read/write phases; run
+  // them as the next frame would, before the hydration's next idle slice.
+  h.window.wsLayoutScheduler.flush();
   assert.equal(gap.getAttribute('data-count'),'150');
   while(await h.stepOneIdleSlice()){}
   assert.equal(await p,0);
