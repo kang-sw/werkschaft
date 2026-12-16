@@ -366,7 +366,7 @@ func TestWaitSignalOrLeavesResultAfterSignal(t *testing.T) {
 			} else {
 				signal <- struct{}{}
 			}
-			result := make(chan error)
+			result := make(chan error, 1)
 
 			got, early := WaitSignalOr(t, "fixture callback", signal, result)
 			if early || got != nil {
@@ -374,7 +374,7 @@ func TestWaitSignalOrLeavesResultAfterSignal(t *testing.T) {
 			}
 
 			want := errors.New("fixture callback failed")
-			go func() { result <- want }()
+			result <- want
 			if gotLater := <-result; gotLater != want {
 				t.Fatalf("result after signal = %v, want %v", gotLater, want)
 			}
