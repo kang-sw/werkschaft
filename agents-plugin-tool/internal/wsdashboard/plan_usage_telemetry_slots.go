@@ -109,7 +109,7 @@ func (s *planUsageStore) telemetrySlotsLocked(entries []planUsageEntry, piSlot s
 		h := normalizeTokenMatrixHarness(entry.Harness)
 		if entry.Werk != nil && entry.Werk.clientID != "" {
 			k := telemetryKey(tokenMatrixCanonicalHarnesses[columnWerk], entry.Werk.clientID)
-			// Only entries()'s exact workspace match sets Unified.
+			// Only an exact workspace match in entriesLocked sets Unified.
 			if entry.Harness == codexOpenAIUnifiedHarness && entry.Werk.Unified {
 				slots.unifiedWerk = k
 				slots.choices[telemetryKey(h, s.gptSlotID)].Unified = true
@@ -166,20 +166,42 @@ func (slots *telemetrySlotSet) sorted() []telemetrySlot {
 	return out
 }
 
-func (s *planUsageStore) resolveTelemetrySlot(id string, now int64) (slotKey, slotKey, *telemetrySlot) {
-	// Credential detection happens outside the usage lock. A concurrent
-	// account switch would pair the outgoing identity with the new slot.
+// The caller owns the slot map and adds historical ledger choices to it.
+type telemetrySnapshot struct {
+	now     int64
+	entries []planUsageEntry
+	slots   telemetrySlotSet
+}
+
+// Capture entries and slot choices together. AgY can switch independently of
+// detectGeneration, so a generation check alone cannot protect a later lookup.
+func (s *planUsageStore) telemetrySnapshot(now int64) telemetrySnapshot {
 	s.mu.Lock()
 	generation := s.detectGeneration
 	s.mu.Unlock()
-	entries := s.entries()
+
+	creds := s.entryCredentials()
 	piSlot := s.telemetryPiSlot()
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now == 0 {
+		now = s.nowTime().UnixMilli()
+	}
 	if generation != s.detectGeneration {
-		s.mu.Unlock()
+		// Discard stale credentials without repeating disk reads. A missing
+		// slot map suppresses the matrix and rejects exact slot queries.
+		return telemetrySnapshot{now: now, entries: []planUsageEntry{}}
+	}
+	entries := s.entriesLocked(creds, now)
+	return telemetrySnapshot{now: now, entries: entries, slots: s.telemetrySlotsLocked(entries, piSlot, now)}
+}
+
+func (s *planUsageStore) resolveTelemetrySlot(id string, now int64) (slotKey, slotKey, *telemetrySlot) {
+	slots := s.telemetrySnapshot(now).slots
+	if slots.choices == nil {
 		return slotKey{}, slotKey{}, nil
 	}
-	slots := s.telemetrySlotsLocked(entries, piSlot, now)
+	s.mu.Lock()
 	cutoff := harnessTokenRetentionCutoffMs(now)
 	for _, b := range s.tokenBuckets {
 		if h := activeTokenBucketHarness(b, cutoff); h != "" {
