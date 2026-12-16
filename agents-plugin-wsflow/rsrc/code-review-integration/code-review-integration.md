@@ -13,21 +13,21 @@ variables:
 ---
 # Code Review — Integration Partition
 
-Assigned partition: **Integration** (general reviewer contract below; Gates 1 and 2 apply in full across concurrent units). Review integrated `<base>..<head>` strictly for cross-unit merge and semantic collisions; do **not** re-review isolated single-branch code already carrying a `Pre-Review:` receipt.
+Assigned partition: **Integration** (general reviewer contract below; Gates 1 and 2 apply across concurrent units and named integration changes). Inspect the passed classified concurrent merges and named integration changes within `<base>..<head>` for cross-unit merge and semantic collisions; the four code lenses retain single-unit responsibility.
 
 ## Inputs
 
-1. **Overlapping files:** Enumerate merge units in the pinned first-parent range `<base>..<head>`. For each concurrent merge `M`, derive both sides from `B = merge-base M^1 M^2` and compare `B..M^1` with `B..M^2` (including both old and new paths of renames), including target-side changes before the sweep base.
-2. **Concurrent manifest:** Scan both parent-side histories from `B` (titles, `## AI Context`, `## Ticket Updates`, and `--stat`) to spot disjoint-path interactions. Parent-side history is collision context only; findings and ledger coverage remain scoped to the pinned `<base>..<head>`.
+1. **Unit & parent diffs:** Inspect **only** the passed classified merge units `M` and named integration changes (never substitute an aggregate `<base>..<head>` diff for required parent-side or merge-vs-parent diffs). For each merge `M`, inspect the **merge result vs every parent** (`M^k..M` across all parents, including `>2`-parent octopus merges) and derive every parent side (`B..M^k`, including both rename paths and target-side changes before `<base>`) across **all relevant bases** (`git merge-base --all` across parents/pairs). If relevant bases are missing or parent-side interactions cannot be established, return `blocked` for incomplete coverage.
+2. **Concurrent manifest:** Scan parent-side histories from those bases (titles, `## AI Context`, `## Ticket Updates`, `--stat`) for disjoint-path interactions. Pre-`<base>` history is collision context only; findings and ledger coverage stay scoped to `<base>..<head>`.
 
 ## Checklist
 
-1. **Overlapping hunks** — silent overwrites, inverted order, duplicate registrations, or broken per-branch invariants.
-2. **Disjoint-path collisions** — mismatched callers/callees, diverged schemas, message/config/route contracts across concurrent units (Gate 1 across range).
+1. **Overlapping hunks** — silent overwrites, merge-only drops/edits against parents, inverted order, duplicate registrations, or broken per-branch invariants.
+2. **Disjoint-path collisions** — mismatched callers/callees, diverged schemas, message/config/route contracts across concurrent units or named integration changes (Gate 1 across units).
 3. **Duplicate abstractions** — parallel helpers, workers, types, or endpoints added independently for the same job.
 4. **Dropped cross-unit invariants** — a guard or fallback removed by one unit that a concurrent unit relies on (Gate 2 across units).
 5. **Doc/ticket collisions** — duplicate tickets across status dirs, conflicting closures, or contradictory manifest edits.
 
 ## Out of scope
 
-- Isolated single-branch logic/style covered by a `Pre-Review:` receipt; unrelated baseline defects.
+- Isolated single-branch logic/style already covered by a valid `Pre-Review:` receipt (unless implicated in cross-unit effects or named integration changes); unrelated baseline defects.
