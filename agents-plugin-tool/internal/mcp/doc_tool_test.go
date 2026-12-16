@@ -485,6 +485,33 @@ func TestDocVisibleTransformations(t *testing.T) {
 	}
 }
 
+// Search uses tool-level prose. A term moved into a parameter or return
+// shape is still visible in exact lookup but no longer helps find the tool.
+func TestDocCoreDiscoveryTerms(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"lead-only", []string{bootstrapToolName, "workflow_manual", "workflow_state", "config.tune"}},
+		{"plan_stem", []string{"playbook.render"}},
+		{"RFC 7396", []string{"agenda.set"}},
+		{"defer", []string{"todo.check"}},
+		{"tuning", []string{"config.list"}},
+		{"knob", []string{"config.list"}},
+		{"xlarge", []string{"config.resolve_agent"}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			list := docList(t, s, key, map[string]any{"query": tc.query})
+			for _, name := range tc.want {
+				if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == name }) {
+					t.Errorf("search for %q missed %s", tc.query, name)
+				}
+			}
+		})
+	}
+}
+
 func TestDocFerruleObscurityAndNamespace(t *testing.T) {
 	for _, ns := range []string{"ws", "wsflow"} {
 		t.Run(ns, func(t *testing.T) {

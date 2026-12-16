@@ -1,7 +1,7 @@
 // Full wire descriptions and schema metadata; edit here, then run go generate.
 declare namespace ws {
   /**
-   * Search visible ws tools or get full documentation and a TypeScript signature with ws.doc({ tool: "ws/path.generate" }). Exact lookup ignores search filters and fails for unavailable tools. Compact text by default, including in ws/do. Request json for structured results.
+   * Search visible ws tools or fetch lossless documentation and a TypeScript signature with ws.doc({ tool: "ws/path.generate" }). Exact lookup ignores search filters and fails for unavailable tools. Compact text by default, including in ws/do. Request json for structured results.
    * @returnShape { count: number; filters: { query?: string; namespace?: string; tier?: 0 | 1 | 2 }; tools: { name: string; canonical_name: string; tier: 0 | 1 | 2; brief: string; return_type: string }[] }
    * | { name: string; canonical_name: string; tier: 0 | 1 | 2; brief: string; description: string; signature: string; return_type: string; parameters: { name: string; type: string; required: boolean; description: string; schema: Record<string, unknown> }[]; input_schema: Record<string, unknown>; returns?: string }
    * | { description: string }
@@ -123,7 +123,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * List descendant session keys for a lead, including live children by default. Leaf and delegate callers are excluded, but both roles can appear in results.
+     * List a lead's descendant session keys, defaulting to immediate live children. Use depth 0 for the full subtree. Leaf and delegate callers are excluded, but both roles can appear in results.
      * @returnShape { session_key: string; depth: number; children: { key: string; scope: string; parent: string; depth: number; live: boolean; root: string; note?: string }[] }
      * @tier 2
      * @brief List a lead's live children by default. Use depth=0 for all levels.
@@ -187,7 +187,7 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * Save working context, rationale, next steps and open questions under a key. The agenda survives compaction and resume with that session key. Read with agenda.list and clear finished work with agenda.clear. Use todo for ordered steps and note.write for facts needed in future sessions.
+     * Upsert a session agenda blob or apply an RFC 7396 JSON Merge Patch. This working memory keeps context, rationale, next steps and pending questions across compaction and resume with the same key. Read with agenda.list and clear finished work with agenda.clear. Use todo for the ordered checklist and note.write for durable facts.
      * @tier 1
      * @brief Save context or apply JSON Merge Patch. Use note.write for durable facts.
      */
@@ -205,7 +205,7 @@ declare namespace ws {
        */
       value: object;
       /**
-       * By default, replace the blob. Set true to send only changes as an RFC 7396 JSON Merge Patch object. Objects merge recursively, arrays and scalars replace whole fields, and null removes a field. Replace the blob to store a literal null field. Missing or non-object blobs start as {}. Use agenda.clear to remove the key.
+       * By default, replace the blob. Set true to send only changes as a patch object. Objects merge recursively, arrays and scalars replace whole fields, and null removes a field. Replace the blob to store a literal null field. Missing or non-object blobs start as {}. Use agenda.clear to remove the key.
        */
       merge?: boolean;
     }): string;
@@ -215,7 +215,7 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * Remove agenda data for this session. A missing key is a no-op.
+     * Remove one session agenda blob or clear every blob. A missing key is a no-op.
      * @tier 1
      * @brief Clear one agenda key, or all keys with all=true. Missing keys are a no-op.
      */
@@ -239,9 +239,9 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * By default, show each session agenda key with a one-line summary. For pretty-printed JSON, choose either key or full=true.
+     * List session agenda keys with one-line summaries by default. Choose either key for one bare JSON value or full=true for Markdown with a JSON block per key. Empty lists return text. A missing key is an error.
      * @tier 1
-     * @brief List agenda summaries. Pass key or full=true for complete JSON.
+     * @brief List summaries. key reads JSON, full=true shows JSON per Markdown section.
      */
     function list(args: {
       /**
@@ -249,11 +249,11 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Read all complete values in sorted key order. Defaults to false.
+       * Show all values in sorted key order. Defaults to false.
        */
       full?: boolean;
       /**
-       * Read one complete value. A missing key is an error.
+       * Pretty-print this blob alone.
        */
       key?: string;
     }): string;
@@ -293,9 +293,9 @@ declare namespace ws {
 declare namespace ws {
   namespace route {
     /**
-     * The ticket-worker route step determines a verdict from normalized facts and observed Git state, stores the 'implement' agenda blob and replaces the todo checklist. Only use this through that playbook.
+     * Only the ticket-worker playbook should call this step to store the 'implement' agenda blob and replace the todo checklist. The playbook supplies params. Normalized routing facts and observed Git branch state determine one implementation verdict.
      * @tier 2
-     * @brief Resolve ticket-worker routing and replace the implement agenda and checklist.
+     * @brief Ticket-worker only. Resolve routing, store the verdict and replace the checklist.
      * @additionalProperties true
      */
     function resolve_implement(args: {
@@ -314,7 +314,7 @@ declare namespace ws {
 declare namespace ws {
   namespace todo {
     /**
-     * Add a pending step to the session's ordered checklist. Erased keys are reusable.
+     * Add a pending step to the session checklist with a unique key and title. Erased keys are reusable.
      * @tier 1
      * @brief Add a unique step. Before/after need ref_key, end forbids it. Reuse erased keys.
      */
@@ -336,7 +336,7 @@ declare namespace ws {
        */
       instruction?: string | null;
       /**
-       * Defaults to end (append).
+       * Defaults to "end" (append).
        */
       position?: "end" | "before" | "after";
       /**
@@ -350,7 +350,7 @@ declare namespace ws {
 declare namespace ws {
   namespace todo {
     /**
-     * Set a step's status and return a full checkpoint todo rendering in order. Text shows instructions only for adjacent actionable items. An indented ...+ marks hidden instructions. Keep context and rationale in agenda.set.
+     * Set a checklist step to pending, wip, done or defer and return a full checkpoint todo rendering in order. Text shows instructions only for adjacent actionable items. An indented ...+ marks hidden instructions. Keep context and rationale in agenda.set.
      * @tier 1
      * @brief Set step status and return a checkpoint. Keep context in agenda.
      */
@@ -414,7 +414,7 @@ declare namespace ws {
 declare namespace ws {
   namespace todo {
     /**
-     * Show ordered steps with {key} tokens. Summary keeps pending and wip blocks plus one neighbor on each side, collapsing other rows to '...'. Full shows every step. Keep context and rationale in agenda.set.
+     * Show the session checklist with visible {key} tokens. Summary (default) keeps pending and wip blocks plus one neighbor on each side, collapsing other rows to '...'. Full shows every step. Keep context and rationale in agenda.set.
      * @tier 1
      * @brief Show ordered steps and keys. Summary folds inactive ranges, full shows all.
      */

@@ -276,7 +276,7 @@ func TestDocReturnShapeJSONThroughHandler(t *testing.T) {
 	t.Setenv(envAllowedTools, "")
 	s := newCallTestServer(t.TempDir())
 	defer s.Close()
-	for _, name := range []string{"git.status", "doc"} {
+	for _, name := range []string{"git.status", "doc", "do"} {
 		var got map[string]any
 		docJSON(t, s, "", map[string]any{"tool": name}, &got)
 		meta, _ := ToolCatalogMetadata(name)
@@ -284,14 +284,16 @@ func TestDocReturnShapeJSONThroughHandler(t *testing.T) {
 			t.Fatalf("%s returns mismatch: %v", name, shape)
 		}
 	}
-	overview := docList(t, s, "", nil)
-	raw, err := json.Marshal(overview)
-	if err != nil {
-		t.Fatal(err)
+	meta, _ := ToolCatalogMetadata("doc")
+	for _, fragment := range []string{"count: number", "tools: {", "parameters: {", "returns?: string", "| { description: string }"} {
+		if !strings.Contains(meta.ReturnShape, fragment) {
+			t.Errorf("doc JSON union missing %q", fragment)
+		}
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		t.Fatal(err)
+	docJSON(t, s, "", nil, &payload)
+	if len(payload["tools"].([]any)) == 0 {
+		t.Fatal("empty overview")
 	}
 	keys := make([]string, 0, len(payload))
 	for key := range payload {

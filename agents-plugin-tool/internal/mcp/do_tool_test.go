@@ -167,6 +167,51 @@ func TestDoCoreFormatCompatibility(t *testing.T) {
 	}
 }
 
+func TestDoCorePaddedJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+	}{
+		{"session.children", "children"},
+		{bootstrapToolName, "session_key"},
+		{"api.list", ""},
+		{"config.list", "knobs"},
+		{"config.get", "scope"},
+		{"config.resolve_agent", "resolved_from"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, key := doTestServer(t)
+			args := map[string]any{"format": " JsON "}
+			switch tc.name {
+			case bootstrapToolName:
+				args["root"], args["capability"] = t.TempDir(), "leaf"
+			case "config.get":
+				args["key"] = "workflow.lang"
+			case "config.resolve_agent":
+				args["tier"], args["harness"] = "small", "codex"
+			}
+			call := "ws." + tc.name + "(" + catalogLiteral(args) + ")"
+			if toolDeclaresSessionKey(tc.name) {
+				args["session_key"] = key
+			}
+			direct := callToolOnce(t, s, 1, tc.name, args)
+			var out map[string]any
+			text := toolText(t, direct)
+			if tc.name == "api.list" {
+				if strings.TrimSpace(text) != "[]" || doValue(t, runDo(t, s, key, "return Array.isArray("+call+");")) != true {
+					t.Fatal("expected an empty domain array")
+				}
+				return
+			}
+			if err := json.Unmarshal([]byte(text), &out); err != nil || out[tc.field] == nil {
+				t.Fatalf("expected JSON with %s, got %.200s", tc.field, text)
+			}
+			if doValue(t, runDo(t, s, key, "return "+call+"."+tc.field+" != null;")) != true {
+				t.Fatalf("inner JSON missing %s", tc.field)
+			}
+		})
+	}
+}
+
 func TestDoMultiStepAndFormat(t *testing.T) {
 	for _, namespace := range []string{"ws", "wsflow"} {
 		t.Run(namespace, func(t *testing.T) {

@@ -2,10 +2,10 @@
 declare namespace ws {
   namespace config {
     /**
-     * Inspect the resolved config path and overrides across session, project, repo, global and builtin scopes. Use this read-only catalog to check config.tune values, field options, writers, harnesses and scope rules before writing.
+     * Inspect the resolved configuration path, overrides and read-only tuning-knob catalog. Check config.tune writers, field options, current values, harnesses and allowed/default scopes. Supply session_key to include session overrides and repo scope alongside project, global and builtin values.
      * @returnsGo mcp.configListView
      * @tier 2
-     * @brief Inspect resolved settings and discover how to write each supported key.
+     * @brief Inspect resolved settings and the tuning catalog before writing a key.
      */
     function list(args: {
       /**
@@ -17,7 +17,7 @@ declare namespace ws {
        */
       root_override?: string;
       /**
-       * Optional session key (lead or child) to include session overrides, including prompts, and repo scope in resolution.
+       * Optional lead or child key for session values, including prompt overrides, and repo resolution.
        */
       session_key?: string;
     }): Record<string, unknown>;
@@ -65,7 +65,7 @@ declare namespace ws {
 declare namespace ws {
   namespace config {
     /**
-     * Resolve one key or an ordered batch through session (including parents), project, repo, global and builtin scopes. Supply exactly one of key or keys. Bulk JSON isolates errors per key. Invalid typed manifest values fall back to defaults with warnings. Other keys return strings or unset. Direct calls default to text, ws/do to JSON.
+     * Resolve one key or an ordered batch through session (including parents), project, repo, global and builtin scopes. Supply key or nonempty unique keys, never both. Bulk JSON isolates per-key errors. Manifest keys return typed values, falling back to defaults with warnings on invalid data. Other scalar keys return strings or unset. Profiles can return objects. Direct calls default to text, ws/do to JSON.
      * @returnShape { key: string; value: unknown; scope: string; warnings?: string[] } | { mode: "resolved-v1"; results: ({ key: string; ok: true; value: unknown; scope: string; warnings?: string[] } | { key: string; ok: false; error: { message: string } })[] }
      * @tier 2
      * @brief Read one key or an ordered batch with scope provenance. Choose key or keys.
@@ -97,7 +97,7 @@ declare namespace ws {
 declare namespace ws {
   namespace config {
     /**
-     * Resolve an agent tier to backend, model and effort without spawning. For ordinary sizes, agents.tier and playbook.render try the harness bucket, then default, then codex. resolved_from identifies the answering bucket or bundle. Routed tiers include a trace. Leads and delegates can call this without a session key.
+     * Resolve a tier (small, medium, large or xlarge) to backend, model and effort without spawning. For ordinary sizes, agents.tier and playbook.render try the detected harness bucket, then default, then codex. resolved_from identifies the answering bucket or bundle. Routed tiers include a trace. Leads and delegates can use this read-only lookup without session_key.
      * @returnsGo mcp.resolveAgentTierResult
      * @catalogReturn auto
      * @tier 1
@@ -105,7 +105,7 @@ declare namespace ws {
      */
     function resolve_agent(args: {
       /**
-       * A size (small, medium, large, xlarge) or another agent.spawn tier (role, alias, <harness>.<size>, bundle). agent.tier_routing can also redirect bare sizes.
+       * A size or another agent.spawn tier (role, alias, <harness>.<size>, bundle). agent.tier_routing can also redirect bare sizes.
        */
       tier: string;
       /**

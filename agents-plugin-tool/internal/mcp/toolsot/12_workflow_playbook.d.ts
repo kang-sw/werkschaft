@@ -1,7 +1,7 @@
 // Full wire descriptions and schema metadata; edit here, then run go generate.
 declare namespace ws {
   /**
-   * Restore the workflow primitives manual and session state for a lead. An unresolvable key returns a notice and never mints a replacement.
+   * Restore the workflow primitives manual and session state for a lead session_key. Lead-only. An unresolvable key returns a notice and never mints a replacement.
    * @tier 1
    * @brief Lead manual and state. Invalid keys fail. ws/workflow_state skips prose.
    */
@@ -19,7 +19,7 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Read just the lead session key, agenda and todos to save context after compaction or during lead revival. An unresolvable key returns the same notice as workflow_manual and never mints a replacement.
+   * Restore the agenda and todos for a lead session_key without manual text. Lead-only. Use workflow_manual for the Session Key section. An unresolvable key returns a notice and never mints a replacement. After compaction, use lead-revive if state is missing.
    * @tier 1
    * @brief Restore only the lead agenda and checklist. Invalid keys fail loudly.
    */
@@ -34,7 +34,7 @@ declare namespace ws {
 declare namespace ws {
   namespace playbook {
     /**
-     * Read a harness-specific playbook inline with includes resolved and declared variables substituted. Available in full and agentless modes.
+     * Read a harness-specific playbook procedure inline with includes resolved and declared variables substituted. Available in full and agentless modes.
      * @tier 1
      * @brief Read a rendered playbook inline. A key selects layered prompt overrides.
      */
@@ -54,9 +54,9 @@ declare namespace ws {
 declare namespace ws {
   namespace playbook {
     /**
-     * Write a temporary playbook in the target worktree. Return its path, recommended tier when specified by the playbook or size, and resolved model and effort. Lead renders embed a new child session key. A plan reservation adds a final plan-path: line.
+     * Return the worktree's cached prompt path, recommended tier when specified and config-resolved model and effort. Lead renders embed a new child session key. For a top-level lead rendering delegate-implementer, nonblank context.plan_stem reserves an empty file under ai-docs/.plans/ and adds a final plan-path: line.
      * @tier 1
-     * @brief Render a worktree file with tier, model and effort. Leads mint a child key.
+     * @brief Return cached prompt path, tier, model and effort. Leads mint a child key.
      */
     function render(args: {
       /**
@@ -64,10 +64,10 @@ declare namespace ws {
        */
       name: string;
       /**
-       * Bind the file and child key to this delegate worktree root. Defaults to the session root.
+       * Select the delegate worktree for the prompt cache and child key. Defaults to the session root.
        */
       root_override?: string;
-      /** Template inputs. A nonblank plan_stem reserves an empty file under ai-docs/.plans/ only for a top-level lead rendering delegate-implementer. */
+      /** Template inputs, including plan_stem for eligible plan reservations. */
       context?: Record<string, string>;
       /**
        * Your ws session key.

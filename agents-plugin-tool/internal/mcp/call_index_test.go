@@ -61,6 +61,23 @@ func TestCallIndexMatchesConnectionDiscovery(t *testing.T) {
 			if direct != (name == "doc" || name == "call" || name == "todo_list" || name == "workflow_manual") {
 				t.Fatalf("%s: wrong direct marker on %s", source, name)
 			}
+			// Fallback callers see only the first sentence.
+			switch name {
+			case "todo_check":
+				for _, status := range []string{"pending", "wip", "done", "defer"} {
+					if !strings.Contains(description, status) {
+						t.Fatalf("%s: todo_check missing %s in %q", source, status, description)
+					}
+				}
+			case "route_resolve_implement":
+				if !strings.Contains(description, "Only the ticket-worker playbook") || !strings.Contains(description, "replace the todo checklist") {
+					t.Fatalf("%s: routing restriction or side effect missing in %q", source, description)
+				}
+			case "config_list":
+				if !strings.Contains(description, "tuning-knob catalog") {
+					t.Fatalf("%s: config catalog missing in %q", source, description)
+				}
+			}
 			indexed = append(indexed, name)
 		}
 		if got := strings.Join(indexed, "\n"); got != names {
