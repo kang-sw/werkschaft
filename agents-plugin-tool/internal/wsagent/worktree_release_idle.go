@@ -12,6 +12,9 @@ import (
 // The release caller holds the checkout spawn reservation and exec fence.
 // No cascade is used: descendants in other checkouts remain untouched.
 func (r *Runner) CloseIdleWorktreeChildren(ctx context.Context, worktree, callerKey string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	owned := map[string]bool{}
 	for _, id := range r.DescendantIDs(wsmailbox.ReplyID(callerKey)) {
 		owned[id] = true
@@ -39,7 +42,12 @@ func (r *Runner) CloseIdleWorktreeChildren(ctx context.Context, worktree, caller
 	}
 	for _, id := range ids {
 		c := r.conv(id)
-		for retries := 0; ; retries++ {
+		waited := false
+		parkRetries := 0
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if c == nil {
 				if r.worktreeReleaseChildClosed(id) {
 					break
@@ -50,7 +58,26 @@ func (r *Runner) CloseIdleWorktreeChildren(ctx context.Context, worktree, caller
 			c.mu.Lock()
 			if c.parkedOut {
 				c.mu.Unlock()
-				c = r.retryUnpark(id, retries)
+				c = r.retryUnpark(id, parkRetries)
+				parkRetries++
+				continue
+			}
+			// Only the checkpoint already covering all sends can make this
+			// occupant quiet. Never follow a new turn or a heartbeat retry.
+			attempt := c.settling
+			if !waited && !c.closed && !c.turn && c.bgTasks <= 0 &&
+				c.sends > max(c.settled.mark, c.voided) && attempt != nil && attempt.mark >= c.sends {
+				c.mu.Unlock()
+				if err := c.waitForSettlementAttempt(ctx, attempt); err != nil {
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return ctxErr
+					}
+					if r.worktreeReleaseChildClosed(id) {
+						break
+					}
+					return fmt.Errorf("worktree.release: occupant %s settlement failed: %w", id, err)
+				}
+				waited = true
 				continue
 			}
 			ok := quiet(c)
@@ -110,10 +137,18 @@ func (r *Runner) CloseIdleWorktreeChildren(ctx context.Context, worktree, caller
 		if r.opts.beforeWorktreeIdleClose != nil {
 			r.opts.beforeWorktreeIdleClose(id)
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if r.worktreeReleaseChildClosed(id) {
 			continue
 		}
-		if _, err := r.closeOneWhen(id, quiet); err != nil {
+		if _, err := r.closeOneWhen(id, func(c *conv) bool {
+			return quiet(c) && ctx.Err() == nil
+		}); err != nil {
+			if err == errExpiryAborted && ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if r.worktreeReleaseChildClosed(id) {
 				continue
 			}
@@ -122,6 +157,24 @@ func (r *Runner) CloseIdleWorktreeChildren(ctx context.Context, worktree, caller
 		r.releaseParent(id)
 	}
 	return nil
+}
+
+// Wait outside both conversation locks. A child can park and exit its loop
+// immediately after publication, in which case the attempt's outcome wins.
+func (c *conv) waitForSettlementAttempt(ctx context.Context, attempt *settlementAttempt) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-attempt.done:
+		return attempt.err
+	case <-c.done:
+		select {
+		case <-attempt.done:
+			return attempt.err
+		default:
+			return errDaemonDetached
+		}
+	}
 }
 
 // worktreeReleaseChildClosed observes completed close bookkeeping, after the
