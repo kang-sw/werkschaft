@@ -497,7 +497,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T00:47:31Z"
+        "touched_at": "2026-12-16T00:48:08Z",
+        "impl": {
+          "branch": "impl/develop/basin-awoke-gout"
+        }
       }
     },
     "261216-bug-sweep26-telemetry-snapshot-and-mcp-parallel-tests": {
