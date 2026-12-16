@@ -497,17 +497,7 @@
       "registered_at": "2026-12-16T00:59:57Z"
     },
     "261216-bug-sweep26-telemetry-snapshot-and-mcp-parallel-tests": {
-      "registered_at": "2026-12-15T23:33:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-15T23:54:22Z",
-        "impl": {
-          "branch": "impl/develop/urban-gear-sank"
-        }
-      }
+      "registered_at": "2026-12-15T23:33:49Z"
     },
     "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
       "registered_at": "2026-12-15T23:08:47Z"
