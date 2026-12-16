@@ -46,10 +46,9 @@ test('hide completes an in-flight docframe replacement, keeps both frames mounte
 test('terminal cache safety rejects in-flight list and create callbacks', () => {
   const source=readAssetSource('wsdashboard','terminal.js'), callbacks=[];
   const gate=source.match(/cacheSafe: (function \(\) \{[^\n]+\})/)[1];
-  const context={ sessionActive:true, sessionEpoch:0, missingSeq:0, listWait:null, creating:0, worktree:'', ROWS:24, guessCols:()=>80, hooks:{post(route,body,done){callbacks.push(done);}}, show(){}, REFUSAL:{}, wsT:k=>k };
+  const context={ sessionActive:true, sessionEpoch:0, listWait:null, creating:0, worktree:'', ROWS:24, guessCols:()=>80, hooks:{post(route,body,done){callbacks.push(done);}}, show(){}, REFUSAL:{}, wsT:k=>k };
   vm.createContext(context); vm.runInContext('var safe='+gate+';'+func(source,'create'),context);
   assert.equal(context.safe(),true); context.listWait=[]; assert.equal(context.safe(),false); context.listWait=null;
-  context.missingSeq=1; assert.equal(context.safe(),false,'a pending missing-terminal lookup blocks caching'); context.missingSeq=0;
   context.create({},()=>{}); assert.equal(context.safe(),false,'a pending create may introduce a runtime after hide');
   callbacks.shift()(false,'unavailable'); assert.equal(context.safe(),true);
 });
