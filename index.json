@@ -490,14 +490,8 @@
     "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak": {
       "registered_at": "2026-12-16T00:40:08Z"
     },
-    "261216-bug-ci-soak-run1-windows-shard-fixtures-and-diagnostics": {
-      "registered_at": "2026-12-15T23:08:39Z"
-    },
     "261216-bug-compaction-fold-native-window-and-empty-guard": {
       "registered_at": "2026-12-16T00:59:57Z"
-    },
-    "261216-bug-sweep26-telemetry-snapshot-and-mcp-parallel-tests": {
-      "registered_at": "2026-12-15T23:33:49Z"
     },
     "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
       "registered_at": "2026-12-15T23:08:47Z"
