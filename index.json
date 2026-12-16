@@ -379,19 +379,6 @@
     "261214-chore-mcp-schema-diet-companion-conv-final-lock": {
       "registered_at": "2026-12-14T08:23:10Z"
     },
-    "261214-chore-mcp-schema-diet-core-config-workflow": {
-      "registered_at": "2026-12-14T08:22:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T07:38:55Z",
-        "impl": {
-          "branch": "impl/develop/kite-crook-atom"
-        }
-      }
-    },
     "261214-chore-mcp-schema-diet-git-worktree-notes-mailbox": {
       "registered_at": "2026-12-14T08:22:50Z",
       "lease": {
@@ -406,7 +393,14 @@
       }
     },
     "261214-chore-mcp-schema-diet-studio-daemon-session": {
-      "registered_at": "2026-12-14T08:23:04Z"
+      "registered_at": "2026-12-14T08:23:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T10:56:47Z"
+      }
     },
     "261214-chore-pi-sdk-ui-label-and-runtime-copy-cleanup": {
       "registered_at": "2026-12-14T13:17:43Z"
