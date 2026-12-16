@@ -703,7 +703,8 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 	if c.r.durableProcess(c.rec.Backend) {
 		return c.commitDurableTurn(res, also)
 	}
-	if c.rec.Parent == nil && !c.rec.TurnOpen && also == nil && c.rec.BoardSidecarActive == nil {
+	liveSettlement := c.rec.Parent == nil && !c.rec.TurnOpen && also == nil
+	if liveSettlement && c.rec.BoardSidecarActive == nil {
 		c.mu.Lock()
 		c.publishTurn(res, false)
 		c.syncStateLocked()
@@ -711,13 +712,19 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 		return nil
 	}
 	now := c.r.now()
-	return c.update(func(rec *Record) {
+	err := c.update(func(rec *Record) {
 		if also != nil {
 			also(rec)
 		}
 		stageTurnSettlement(rec, res, now, interim)
 		c.publishTurn(res, interim)
 	})
+	if liveSettlement {
+		// The root turn is already published and has no journal to replay.
+		// update leaves a failed stamp retirement dirty for the next flush.
+		return nil
+	}
+	return err
 }
 
 func stageTurnSettlement(rec *Record, res TurnResult, now time.Time, interim bool) {

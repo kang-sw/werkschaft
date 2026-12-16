@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func newBoardSidecarLead(t *testing.T) (*conv, *uint64) {
@@ -229,6 +230,71 @@ func TestBoardSidecarQueuedInputScope(t *testing.T) {
 	rec.Queued[0].User = true
 	rec.Queued = append(rec.Queued, make([]QueuedInput, wsinbox.DrainedCap)...)
 	assertOmitted(rec)
+}
+
+func TestBoardSidecarActiveWriteFailureReleasesHeldInput(t *testing.T) {
+	c, p := newBoardSteerLead(t, "plain")
+	c.rec.HolderID, c.rec.TurnOpen, c.turn = "held", false, false
+
+	// Drive the loop synchronously, consuming each page send's only wake.
+	send := func(text string) string {
+		t.Helper()
+		name, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{
+			Parts: []string{text}, User: true, WhiteboardFirst: true,
+		}, c.r.opts.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.r.InboxChanged(c.id)
+		wstestutil.WaitSignal(t, "page send", c.inboxC)
+		c.inboxChanged()
+		return (wsinbox.Record{Name: name}).ID()
+	}
+	first := send("first question")
+	next := send("held follow-up")
+	saved := queuedMailSnapshot(t, c)
+	if !c.turn || saved.TurnOpen || saved.BoardSidecarActive == nil || !slices.Equal(saved.BoardSidecarActive.IDs, []string{first}) {
+		t.Fatalf("missing holder-backed first turn: open=%v stamp=%+v", saved.TurnOpen, saved.BoardSidecarActive)
+	}
+	if c.held != 1 || len(c.inboxC) != 0 || !strings.Contains(p.prompt, "first question") {
+		t.Fatalf("follow-up must be held with no wake left: held=%d prompt=%q", c.held, p.prompt)
+	}
+
+	failed := false
+	c.onPersistRecord = func(rec Record) error {
+		if !failed && rec.BoardSidecarActive == nil {
+			failed = true
+			return errors.New("failed to retire active board inputs")
+		}
+		return nil
+	}
+	settled := c.settleC
+	var callbacks int
+	var successor chan struct{}
+	c.r.opts.OnLeadTurnSettled = func(id string, snap LeadTurnSnapshot) {
+		callbacks++
+		successor = c.settleC
+		if id != c.id || snap.TurnReply != longReply {
+			t.Errorf("unexpected settlement for %q: %+v", id, snap)
+		}
+	}
+	c.reply = longReply
+	c.endTurn("", false)
+
+	if !failed {
+		t.Fatal("active stamp retirement never attempted")
+	}
+	if !c.turn || c.held != 0 || !strings.Contains(p.prompt, "held follow-up") || strings.Count(p.prompt, sidecarOnlyAdvisory) != 1 {
+		t.Fatalf("turn end must submit the follow-up with one warning: held=%d callbacks=%d prompt=%q", c.held, callbacks, p.prompt)
+	}
+	wstestutil.WaitSignal(t, "first turn settlement", settled)
+	saved = queuedMailSnapshot(t, c)
+	if c.recordDirty || saved.BoardSidecarActive == nil || !slices.Equal(saved.BoardSidecarActive.IDs, []string{next}) {
+		t.Fatalf("stale delivery after retry: dirty=%v stamp=%+v", c.recordDirty, saved.BoardSidecarActive)
+	}
+	if callbacks != 1 || c.settled.n != 1 || c.settleC != successor || c.pendingSettlement != nil {
+		t.Fatalf("expected one completed settlement: callbacks=%d settled=%d pending=%+v", callbacks, c.settled.n, c.pendingSettlement)
+	}
 }
 
 func TestBoardSidecarWarningAfterLeadTurn(t *testing.T) {
