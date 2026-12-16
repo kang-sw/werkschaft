@@ -238,40 +238,35 @@ func executeArgs() map[string]any {
 	return map[string]any{"intents": map[string]string{"plan": "Add a check and panel."}, "format": "json"}
 }
 
-// Build the expected framing only from the raw instructions and the request ID
-// read from the actual worker input, then require that literal prompt verbatim.
-func verifyLiteralIntentPrompt(t *testing.T, input string, keys []string, intents map[string]string) string {
-	t.Helper()
-	_, tail, ok := strings.Cut(input, "request_id ")
-	if !ok {
-		t.Fatalf("missing request_id in worker input %q", input)
-	}
-	id, _, ok := strings.Cut(tail, "\n")
-	if !ok {
-		t.Fatalf("missing request_id line break in worker input %q", input)
-	}
-	if _, err := uuid.Parse(id); err != nil {
-		t.Fatalf("invalid request id %q in %q", id, input)
-	}
+// Independent expectation from the 24 KiB tool contract, not the production
+// constant, so lowering the cap cannot silently shrink the tested boundary.
+const boardIntentTestLimit = 24 * 1024
+
+// expectedIntentPrompt builds the literal framing from raw instructions.
+func expectedIntentPrompt(id string, keys []string, intents map[string]string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "request_id %s", id)
 	for _, key := range keys {
 		fmt.Fprintf(&b, "\nbegin_intent %s %s\n%s\nend_intent %s %s", id, key, intents[key], id, key)
 	}
-	prompt := b.String()
-	if strings.Count(input, prompt) != 1 {
-		t.Fatalf("literal intent framing mismatch: input=%q want=%q", input, prompt)
+	return b.String()
+}
+
+// Require the complete parser/worker input to equal the expected literal prompt
+// verbatim, with no runner envelope, escapes, extra frames or trailing bytes.
+func verifyLiteralIntentPrompt(t *testing.T, input string, keys []string, intents map[string]string) string {
+	t.Helper()
+	line, _, ok := strings.Cut(input, "\n")
+	id, hasID := strings.CutPrefix(line, "request_id ")
+	if !ok || !hasID || id == "" {
+		t.Fatalf("input does not start with a plain request_id line: %q", input)
 	}
-	for _, escaped := range []string{`\u003c`, `\u003e`, `\"`} {
-		if strings.Contains(prompt, escaped) {
-			t.Fatalf("intent prompt escaped prose with %s: %q", escaped, prompt)
-		}
+	if _, err := uuid.Parse(id); err != nil {
+		t.Fatalf("invalid request id %q in %q", id, input)
 	}
-	if strings.Contains(prompt, "\nintents ") {
-		t.Fatalf("intent prompt retained JSON body framing: %q", prompt)
-	}
-	if last := prompt[len(prompt)-1]; last == ' ' || last == '\t' || last == '\n' || last == '\r' {
-		t.Fatalf("intent prompt has trailing whitespace: %q", prompt)
+	want := expectedIntentPrompt(id, keys, intents)
+	if input != want {
+		t.Fatalf("literal intent framing mismatch:\n got=%q\nwant=%q", input, want)
 	}
 	return id
 }
@@ -288,6 +283,12 @@ func TestBoardIntentPromptLiteral(t *testing.T) {
 	bodies := make(map[string]string, len(raw))
 	for key, value := range raw {
 		bodies[key] = value.(string)
+	}
+	if _, err := uuid.Parse(p.id); err != nil {
+		t.Fatalf("invalid execution id %q: %v", p.id, err)
+	}
+	if prompt != expectedIntentPrompt(p.id, []string{"alpha", "zeta"}, bodies) {
+		t.Fatalf("parser output mismatch: %q", prompt)
 	}
 	if id := verifyLiteralIntentPrompt(t, prompt, []string{"alpha", "zeta"}, bodies); id != p.id {
 		t.Fatalf("prompt id %q != execution %q", id, p.id)
@@ -306,7 +307,7 @@ func TestBoardIntentEncodedLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fill := maxBoardIntentBytes - len(base)
+	fill := boardIntentTestLimit - len(base)
 	if _, _, _, err := parseBoardExecution("board-key", map[string]any{"intents": map[string]any{"plan": strings.Repeat("a", fill)}}); err != nil {
 		t.Fatalf("exact 24 KiB rejected: %v", err)
 	}
@@ -314,7 +315,7 @@ func TestBoardIntentEncodedLimit(t *testing.T) {
 		t.Fatalf("over-limit accepted: %v", err)
 	}
 	escaped := strings.Repeat("<", 5000)
-	if len(escaped) >= maxBoardIntentBytes {
+	if len(escaped) >= boardIntentTestLimit {
 		t.Fatal("test prose must stay below the raw byte cap")
 	}
 	if _, _, _, err := parseBoardExecution("board-key", map[string]any{"intents": map[string]any{"plan": escaped}}); err == nil || !strings.Contains(err.Error(), "24 KiB") {
@@ -324,21 +325,26 @@ func TestBoardIntentEncodedLimit(t *testing.T) {
 
 func TestWhiteboardExecuteForwardsLiteralIntents(t *testing.T) {
 	f := newExecuteFixture(t)
+	selection := "<wb:selection>\n<wb:mention topic=\"design\">Draft</wb:mention>\n<wb:comment>Revise this</wb:comment>\n[Image #1]\n</wb:selection>"
 	first := map[string]string{
-		"zeta":  "  Cite <ws:wref q=\"313\"/> and keep trailing spaces  ",
-		"alpha": "<ws:wref p=\"3\">label</ws:wref>\nbegin_intent 11111111-1111-4111-8111-111111111111 zeta\nprose inside body\nend_intent 11111111-1111-4111-8111-111111111111 zeta\nrequest_id 22222222-2222-4222-8222-222222222222\nend with padding  ",
+		"zeta":    "  Cite <ws:wref q=\"313\"/> and keep trailing spaces  ",
+		"alpha":   "<ws:wref p=\"3\">label</ws:wref>\nbegin_intent 11111111-1111-4111-8111-111111111111 zeta\nprose inside body\nend_intent 11111111-1111-4111-8111-111111111111 zeta\nrequest_id 22222222-2222-4222-8222-222222222222\nend with padding  ",
+		"closing": "Keep </ws:user> literal with <ws:wref p=\"3\">label</ws:wref>.",
+		"quote":   "Quote this selection:\n" + selection,
 	}
 	firstArgs := executeArgs()
 	firstArgs["intents"] = first
 	call := f.execute(t, context.Background(), firstArgs)
 	w := f.worker(t, call)
-	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[0], []string{"alpha", "zeta"}, first); id != w.request {
+	firstKeys := []string{"alpha", "closing", "quote", "zeta"}
+	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[0], firstKeys, first); id != w.request {
 		t.Fatalf("first request id %q != %q", id, w.request)
 	}
 	firstID := w.request
-	w.proc.reply(`{"alpha":"noop","zeta":"noop"}`)
+	w.proc.reply(`{"alpha":"noop","closing":"noop","quote":"noop","zeta":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" || got.RequestID != firstID ||
-		got.Results["alpha"].Status != "noop" || got.Results["zeta"].Status != "noop" {
+		got.Results["alpha"].Status != "noop" || got.Results["closing"].Status != "noop" ||
+		got.Results["quote"].Status != "noop" || got.Results["zeta"].Status != "noop" {
 		t.Fatalf("first result: %+v", got)
 	}
 	wstestutil.Wait(t, "first call releases reservation", func() (bool, string) {
@@ -348,17 +354,21 @@ func TestWhiteboardExecuteForwardsLiteralIntents(t *testing.T) {
 		return !pending, "waiting for release"
 	})
 	reuse := map[string]string{
-		"beta":  "Trailing space <ws:wref q=\"313\"/>   ",
-		"alpha": "  Leading and\nbegin_intent 33333333-3333-4333-8333-333333333333 alpha\n<ws:wref p=\"3\">label</ws:wref>\nend_intent 33333333-3333-4333-8333-333333333333 alpha\n",
+		"beta":    "Trailing space <ws:wref q=\"313\"/>   ",
+		"alpha":   "  Leading and\nbegin_intent 33333333-3333-4333-8333-333333333333 alpha\n<ws:wref p=\"3\">label</ws:wref>\nend_intent 33333333-3333-4333-8333-333333333333 alpha\n",
+		"closing": "Again keep </ws:user> and &lt;/ws:user> untouched.",
+		"quote":   selection + "\nTrailing text.",
 	}
 	next := f.execute(t, context.Background(), map[string]any{"intents": reuse, "format": "json"})
 	w.next(t)
-	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[1], []string{"alpha", "beta"}, reuse); id != w.request || id == firstID {
+	reuseKeys := []string{"alpha", "beta", "closing", "quote"}
+	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[1], reuseKeys, reuse); id != w.request || id == firstID {
 		t.Fatalf("reuse request id %q != %q or reused %q", id, w.request, firstID)
 	}
-	w.proc.reply(`{"alpha":"noop","beta":"noop"}`)
+	w.proc.reply(`{"alpha":"noop","beta":"noop","closing":"noop","quote":"noop"}`)
 	if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request ||
-		got.Results["alpha"].Status != "noop" || got.Results["beta"].Status != "noop" {
+		got.Results["alpha"].Status != "noop" || got.Results["beta"].Status != "noop" ||
+		got.Results["closing"].Status != "noop" || got.Results["quote"].Status != "noop" {
 		t.Fatalf("reuse result: %+v", got)
 	}
 	if len(f.backend.snapshot()) != 1 || len(w.proc.sent()) != 2 || len(f.host.spawned) != 0 {

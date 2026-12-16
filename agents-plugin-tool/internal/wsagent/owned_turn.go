@@ -45,7 +45,11 @@ type OwnedTurn struct {
 // persistentTurn belongs to the conversation loop. Keep the prepared result
 // and delivery progress across checkpoint retries without touching Record.
 type persistentTurn struct {
-	bound         atomic.Bool
+	bound atomic.Bool
+	// prompt is the literal owned dispatch kept in memory until delivery or
+	// withdrawal. The inbox holds only an inert notice, so raw intent bodies
+	// never enter composer parsing or survive for replay.
+	prompt        string
 	inputName     string
 	inputMark     uint64
 	prepare       func(TurnResult) TurnResult
@@ -87,6 +91,7 @@ func (p *persistentTurn) report(res TurnResult) TurnResult {
 
 func (t *OwnedTurn) release() {
 	t.cancel.Store(nil)
+	t.persistent.prompt = ""
 	if f := t.persistent.settled; f != nil {
 		t.persistent.settled = nil
 		f()

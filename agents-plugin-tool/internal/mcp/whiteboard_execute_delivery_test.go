@@ -242,6 +242,21 @@ func TestWhiteboardExecuteCancelAfterCommit(t *testing.T) {
 	f.checkDelivery(t, w, 0)
 }
 
+// The inbox holds only the inert dispatch notice before the owned prompt is
+// delivered: no intent frame, raw body, or request ID can be parsed there.
+func assertInertDispatch(t *testing.T, held []wsinbox.Record, prompt string) {
+	t.Helper()
+	if len(held) != 1 || len(held[0].Entry.Parts) != 1 {
+		t.Fatalf("held dispatch = %+v", held)
+	}
+	notice := held[0].Entry.Parts[0]
+	text := held[0].Entry.Text()
+	if len(notice) > 80 || !strings.Contains(notice, "dispatch") || strings.Contains(text, prompt) ||
+		strings.Contains(text, "request_id ") || strings.Contains(text, "begin_intent ") || strings.Contains(text, "<wb:selection>") {
+		t.Fatalf("held dispatch is not an inert notice: %+v", held[0].Entry)
+	}
+}
+
 func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
 	for _, mode := range []string{"cancel", "interrupt", "waiter", "steered waiter"} {
 		t.Run(mode, func(t *testing.T) {
@@ -260,9 +275,10 @@ func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
 			w := &executeWorker{mcpResearchStart: start, spawn: spawn, id: strings.TrimPrefix(spawn.res.Address, "id:")}
 			inbox := wsinbox.Dir(start.spec.Dir)
 			held, err := wsinbox.Held(inbox)
-			if err != nil || len(held) != 1 || !strings.Contains(held[0].Entry.Text(), spawn.req.Prompt) {
-				t.Fatalf("held dispatch = %+v, %v", held, err)
+			if err != nil {
+				t.Fatal(err)
 			}
+			assertInertDispatch(t, held, spawn.req.Prompt)
 			if mode == "steered waiter" {
 				if _, err := wsinbox.SteerWithAdmission(inbox, held[0].Name, nil); err != nil {
 					t.Fatal(err)
@@ -386,20 +402,27 @@ func TestWhiteboardExecuteStartupSteer(t *testing.T) {
 	release := sync.OnceFunc(func() { close(gate) })
 	defer release()
 	f.backend.startGate = gate
-	call := f.execute(t, context.Background(), executeArgs())
+	plan := "Add a check and panel.\n<wb:selection>\n<wb:mention topic=\"design\">Draft</wb:mention>\n<wb:comment>Revise this</wb:comment>\n[Image #1]\n</wb:selection>\nKeep </ws:user> literal."
+	args := executeArgs()
+	args["intents"] = map[string]string{"plan": plan}
+	call := f.execute(t, context.Background(), args)
 	start := receiveMCPResearch(t, "executor entering start", f.backend.started)
 	spawn := receiveMCPResearch(t, "executor dispatch", f.host.spawned)
 	w := &executeWorker{mcpResearchStart: start, spawn: spawn, id: strings.TrimPrefix(spawn.res.Address, "id:")}
 	inbox := wsinbox.Dir(start.spec.Dir)
 	held, err := wsinbox.Held(inbox)
-	if err != nil || len(held) != 1 {
-		t.Fatalf("held dispatch = %+v, %v", held, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	assertInertDispatch(t, held, spawn.req.Prompt)
 	if _, err := wsinbox.SteerWithAdmission(inbox, held[0].Name, nil); err != nil {
 		t.Fatal(err)
 	}
 	release()
 	w.next(t)
+	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[0], []string{"plan"}, map[string]string{"plan": plan}); id != w.request {
+		t.Fatalf("steered launch request id %q != %q", id, w.request)
+	}
 	w.key = start.spec.WSMCP.Env[wsagent.EnvAgentSessionKey]
 	w.Server = f.connect(t, w.id, start.spec.WSMCP.Env, false)
 	mcpResearchText(t, w.update("plan", executeCommands), false)
@@ -418,6 +441,9 @@ func TestWhiteboardExecuteStartupSteer(t *testing.T) {
 	next := f.execute(t, context.Background(), executeArgs())
 	previous := w.request
 	w.next(t)
+	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[1], []string{"plan"}, map[string]string{"plan": "Add a check and panel."}); id != w.request || id == previous {
+		t.Fatalf("steered follow-up request id %q != %q or reused %q", id, w.request, previous)
+	}
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request || got.RequestID == previous {
 		t.Fatal(got)

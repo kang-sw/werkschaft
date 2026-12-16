@@ -755,6 +755,17 @@ func (c *conv) kickInput() {
 	if c.preTurnHardCompaction(cmd, durable, queue, inputs, mail, orphanClaims) {
 		return
 	}
+	// Only the owned input ID receives the literal prompt, as plain text
+	// outside the user envelope. Other inbox entries keep normal composer
+	// semantics. queue itself keeps the inert notice for any retry.
+	if c.owned.isPersistent() {
+		p := c.owned.persistent
+		for i := range inputs {
+			if p.prompt != "" && p.ownsInput(inputs[i]) {
+				inputs[i].Text = p.prompt
+			}
+		}
+	}
 	alarmCheckOnly := cmd == nil && c.alarmCheckPending && len(recs) == 0 && len(pending) == 0 && len(inputs) == 0 && len(rest) == 0 && len(mail) == 0 && len(reports) == 1 && reports[0] == c.alarmCheckReport
 	// A command preempts the pending report; mixed external input also loses
 	// alarm-only provenance. Failed sends may retry as ordinary activity.
@@ -1056,6 +1067,7 @@ func (c *conv) kickInput() {
 	c.stopBgGrace()
 	if c.owned.isPersistent() && slices.ContainsFunc(inputs, c.owned.persistent.ownsInput) {
 		c.owned.persistent.inputName = ""
+		c.owned.persistent.prompt = ""
 	}
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()

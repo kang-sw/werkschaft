@@ -17,6 +17,11 @@ const PlaybookBoardSidecarMarker = "<!-- ws:playbook board-sidecar=true -->"
 // BoardSidecarWSTools is the executor’s complete ws tool surface.
 var BoardSidecarWSTools = []string{"whiteboard.update", "whiteboard.query", "whiteboard.explore", "playbook.read"}
 
+// boardSidecarDispatchNotice is the inert inbox entry for an owned dispatch.
+// The literal prompt stays in persistentTurn until this entry's owned ID is
+// delivered; no intent body or replayable frame enters the normal inbox.
+const boardSidecarDispatchNotice = "Whiteboard executor dispatch notice."
+
 // ErrBoardSidecarUnavailable identifies a missing or closed conversation.
 // Busy, mismatched and temporarily inaccessible children retain their binding.
 var ErrBoardSidecarUnavailable = errors.New("whiteboard executor is closed or missing")
@@ -79,10 +84,12 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 		return conflict("whiteboard executor is busy")
 	}
 	c.owned = owner
+	owner.persistent.prompt = prompt
 	owner.persistent.inputMark = c.sends + 1
-	name, err := c.enqueueInputLocked(prompt, false, false, sender, false)
+	name, err := c.enqueueInputLocked(boardSidecarDispatchNotice, false, false, sender, false)
 	if err != nil {
 		c.owned = nil
+		owner.persistent.prompt = ""
 		return err
 	}
 	owner.persistent.inputName = name
@@ -142,6 +149,7 @@ func (c *conv) persistentInputGone(queue []QueuedInput, covered uint64) bool {
 func (c *conv) withdrawPersistentInput() bool {
 	p := c.owned.persistent
 	if p.inputName == "" {
+		p.prompt = ""
 		return false
 	}
 	id := (wsinbox.Record{Name: p.inputName}).ID()
@@ -181,5 +189,6 @@ func (c *conv) withdrawPersistentInput() bool {
 	delete(c.deliverySenders, p.inputMark)
 	c.mu.Unlock()
 	p.inputName = ""
+	p.prompt = ""
 	return true
 }
