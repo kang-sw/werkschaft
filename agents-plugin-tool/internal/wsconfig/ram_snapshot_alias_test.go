@@ -379,3 +379,57 @@ func TestRAMSnapshotAliasMutationIO(t *testing.T) {
 		})
 	}
 }
+
+func TestRAMSnapshotAliasMissingTarget(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		for _, readerKind := range []string{"dangling-alias", "missing-canonical"} {
+			t.Run(operation+"/"+readerKind, func(t *testing.T) {
+				parent := wstestutil.CanonicalTempDir(t)
+				dir := filepath.Join(parent, "target")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				// Create while the target exists so Windows records a directory
+				// symlink, then remove only the empty target before admission.
+				link := snapshotAlias(t, dir)
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+				real := filepath.Join(dir, "config.json")
+				alias := filepath.Join(link, "config.json")
+				reader, writer := alias, real
+				if readerKind == "missing-canonical" {
+					reader, writer = real, alias
+				}
+				events := quietSnapshotWatches(t)
+				withNotifyCanonicalClock(t)
+				checkSnapshotValue(t, reader, "")
+				pinSnapshotLeases(t, filepath.Dir(reader))
+
+				// Withhold the parent's creation event. The mutation alone must
+				// refresh the admitted empty reader without admitting the writer.
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				writeSnapshotFixture(t, real, "old")
+				mutateSnapshot(t, writer, operation)
+				checkSnapshotValue(t, reader, "new")
+				snapshots.Lock()
+				admitted := snapshots.files[writer] != nil
+				snapshots.Unlock()
+				if admitted {
+					t.Errorf("admitted absent writer spelling %q", writer)
+				}
+				if readerKind == "missing-canonical" {
+					changed := events[dir]
+					if changed == nil {
+						t.Fatal("mutation did not re-arm a direct watch on the new directory")
+					}
+					writeSnapshotFixture(t, real, "external")
+					changed("config.json")
+					checkSnapshotValue(t, reader, "external")
+				}
+			})
+		}
+	}
+}
