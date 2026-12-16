@@ -1,6 +1,12 @@
 package wscompact
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
+
+// MaxFoldInputBytes bounds serialized fold input, including fixed content.
+const MaxFoldInputBytes = 2 << 20
 
 // EstimateTokens rounds UTF-8 bytes / 2.5 up without overflowing on large inputs.
 func EstimateTokens(bytes int) int {
@@ -13,9 +19,22 @@ func EstimateTokens(bytes int) int {
 // FoldBudget returns the delta byte allowance after the caller's fixed prompt
 // (including the current prior, framing and any hint) and the output reserve.
 func FoldBudget(windowTokens, fixedBytes int) int {
-	window := min(max(0, windowTokens), 200_000)
-	tokens := window*7/10 - 12_000 - EstimateTokens(fixedBytes)
-	return max(0, tokens) * 5 / 2
+	if !validFoldWindow(int64(windowTokens)) || fixedBytes < 0 || fixedBytes >= MaxFoldInputBytes {
+		return 0
+	}
+	tokens := int64(windowTokens)*7/10 - 12_000 - int64(EstimateTokens(fixedBytes))
+	if tokens <= 0 {
+		return 0
+	}
+	remaining := MaxFoldInputBytes - fixedBytes
+	// validFoldWindow bounds windowTokens*7, so tokens <= MaxInt64/10
+	// and multiplying by five is safe. Narrow only the bounded result.
+	return int(min(tokens*5/2, int64(remaining)))
+}
+
+// validFoldWindow rejects telemetry before narrowing or cache admission.
+func validFoldWindow(window int64) bool {
+	return window > 0 && window <= math.MaxInt64/7 && window <= math.MaxInt
 }
 
 // FoldInput is an immutable chronological projection of scrubbed records.
@@ -65,6 +84,16 @@ type FoldWindow struct {
 // An empty input has one marker-only window. Invalid starts and budgets that
 // cannot represent every remaining event return false.
 func (in *FoldInput) Next(start, budgetBytes int) (FoldWindow, bool) {
+	return in.next(start, budgetBytes, false)
+}
+
+// NextSingle returns Next's window only when the entire suffix fits. Splits
+// are measured without rendering a stream that the caller would discard.
+func (in *FoldInput) NextSingle(start, budgetBytes int) (FoldWindow, bool) {
+	return in.next(start, budgetBytes, true)
+}
+
+func (in *FoldInput) next(start, budgetBytes int, singleOnly bool) (FoldWindow, bool) {
 	if in == nil {
 		in = &FoldInput{}
 	}
@@ -78,7 +107,7 @@ func (in *FoldInput) Next(start, budgetBytes int) (FoldWindow, bool) {
 	capacity := budgetBytes - len(in.marker)
 	limit := budgetBytes/5*2 + budgetBytes%5*2/5 // floor(40%)
 	minEnd, windows, total := in.plan(start, capacity, limit)
-	if windows == 0 {
+	if windows == 0 || (singleOnly && windows != 1) {
 		return FoldWindow{}, false
 	}
 

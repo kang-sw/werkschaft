@@ -144,6 +144,18 @@ Update existing 200K-clamp test expectations (`internal/wscompact/fold_test.go`,
 
 Run `go test -race ./internal/wscompact/... ./internal/wsagent/...` under `agents-plugin-tool/` via `ws/exec.locked`. Record the independent result and hand off for the first merge and daemon reload. Keep the ticket open.
 
+### Result (dd36f7498041) - 2026-12-16
+
+Phase 1 only. Native discovery now retains the latest valid capacity independently of a learned overflow ceiling. The local fold input limit includes system prompt, schema, framed snapshot, seed, delta, hint and one repair. Escaped snapshot strings are sized in place before JSON serialization or discovery. Actual requests are checked before pool dispatch. Overflow retries halve the failed delta at the same cursor.
+
+The driver fixture preserved the complete stream (270,036 estimated tokens) in one native window, three AGY fallback windows and two halves after provider overflow. The no-hint boundary regression first failed at dca2b80c3ff2 because the intermediate header was seven bytes longer. With dd36f7498041 the repaired final request fits at 2,097,152 bytes, and one extra byte forces a split. Oversized raw and JSON-expanded fixed inputs reach neither discovery nor dispatch.
+
+T0 remains unchanged. The external checkpoint writer and reader still use compaction_summary (wsagent/compaction.go:1656, wsagent/compaction_carryover.go:50), and Werk preserves structured_summary (werk/compaction.go:133,237–248). The cache is in memory. No change to response ceilings, session triggers, prompts, validation, state projection or diagnostics. Phase 2 remains required before v0.55.10.
+
+Independent `code-review-lite` and `code-review-performance:medium` reviews passed on `988f50ac5a..dd36f7498041`. Go 1.23.0 focused fold tests, the MCP summary anchor check, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed via local `ws/exec.locked`. `gofmt -l` and `git diff --check` were clean. `compaction.go` stayed at 81,248 bytes.
+
+`go test -race ./internal/wscompact/... ./internal/wsagent/... -v` passed under the same lock and toolchain with 3,059 top-level passes and six skips. The two audit cases skipped under Python 3.9 passed separately under race with Python 3.15. Two opt-in live probes and two subprocess helpers remained skipped. All 33 warning lines were expected fixture output (26 post-rotation, five compaction floor, two capped carryover). No race or compiler warnings. Retain this ticket in ready/ for the Phase 1 merge and daemon reload before Phase 2.
+
 ### Phase 2: Strict fold acceptance, prompt and probe alignment, final-only state and diagnostics
 
 Depends on Phase 1 landing. Preserve its memory and overflow bounds across both projections and repair attempts.

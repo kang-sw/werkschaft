@@ -4,7 +4,31 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
+
+// SummaryTextBytes counts a snapshot string as encoded by SummaryInput,
+// excluding quotes. Stop at the first byte over the fold limit without
+// materializing the JSON (Encoder buffers a whole value before writing).
+func SummaryTextBytes(s string) int {
+	if len(s) > MaxFoldInputBytes {
+		return MaxFoldInputBytes + 1
+	}
+	n := 0
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError && size == 1 {
+			n += 6 // encoding/json replaces each invalid byte with \ufffd.
+		} else {
+			n += encodedTextRune(r)
+		}
+		if n > MaxFoldInputBytes {
+			return MaxFoldInputBytes + 1
+		}
+		s = s[size:]
+	}
+	return n
+}
 
 // SummaryInput keeps the historical transcript outside the JSON snapshot so
 // XML dialog is raw and tool strings are JSON-escaped exactly once. Block

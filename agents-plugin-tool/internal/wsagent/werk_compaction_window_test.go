@@ -133,8 +133,8 @@ func TestFoldWerkRemoteMetadata(t *testing.T) {
 		httpCalls int32
 	}{
 		{string(wscred.ProviderOpenAI), 93_000, 0},
-		{string(wscred.ProviderOpenRouter), 200_000, 1},
-		{"", 200_000, 1},
+		{string(wscred.ProviderOpenRouter), 1_000_000, 1},
+		{"", 1_000_000, 1},
 		{"unknown", 128_000, 1},
 	} {
 		spec := AcquireSpec{Harness: BackendWerk, Provider: tc.provider, Model: "small"}
