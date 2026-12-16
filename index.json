@@ -549,7 +549,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T20:30:17Z"
+        "touched_at": "2026-12-16T20:30:47Z",
+        "impl": {
+          "branch": "impl/develop/wing-truck-qualm"
+        }
       }
     }
   }
