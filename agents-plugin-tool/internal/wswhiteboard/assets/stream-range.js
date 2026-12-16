@@ -596,23 +596,52 @@
     });
     if (rows.length) rangeMerge(gap, up ? rows[rows.length - 1] : seam, up ? seam : rows[0], up);
     var first = res.first_seq, last = res.last_seq, count = (+gap.getAttribute('data-count') || 0) - added;
-    // A split's counts are short by the rows that arrived after its search.
-    // Going negative proves it, so the gap stays until its cursors run out.
-    if (count < 0 && rangeSought.has(gap)) count = 1;
-    if (typeof first !== 'number' || typeof last !== 'number' || !(res.remaining > 0) || (up ? first <= after : last >= before) || count <= 0) {
-      var older = gap.previousElementSibling, newer = gap.nextElementSibling;
-      gap.remove();
-      rangeMerge(gap, older, newer, false);
-    } else {
+    var spent = typeof first !== 'number' || typeof last !== 'number' || !(res.remaining > 0) || (up ? first <= after : last >= before);
+    // A split's counts are an estimate (seekRange): at zero with cursor room
+    // left, a one-row read decides whether the gap goes.
+    var check = !spent && count <= 0 && rangeSought.has(gap);
+    if (spent || count <= 0 && !check) rangeDrop(gap);
+    else {
       gap.setAttribute(up ? 'data-before' : 'data-after', up ? first : last);
       if (rows.length) gap.setAttribute(up ? 'data-to' : 'data-from', '');
-      rangeCount(gap, count);
+      rangeCount(gap, Math.max(1, count));
     }
     if (rows.length) admitted(h);
     kept.apply();
     if (pin) pin.apply();
     if (anchor) rangeHold(anchor, top, inspect && inspect.scroller);
-    return added;
+    return check ? rangeCheck(h, gap, up, name, explicit) : added;
+  }
+  function rangeDrop(gap) {
+    var older = gap.previousElementSibling, newer = gap.nextElementSibling;
+    gap.remove();
+    rangeMerge(gap, older, newer, false);
+  }
+  // One row from the gap's own cursor; the page's flight stays busy until it
+  // settles. A failed or outdated answer keeps the gap: never lose rows.
+  function rangeProbe(name, up, cursor) {
+    return 'name=' + encodeURIComponent(name) + (up ? '&before=' : '&after=') + cursor + '&limit=1';
+  }
+  function rangeCheck(h, gap, up, name, explicit) {
+    var state = rangeIdentity(gap);
+    return rangeRead(rangeProbe(name, up, rangeCursor(gap, up ? 'data-before' : 'data-after'))).then(function (res) {
+      return resume(h, function () {
+        if (!gap.isConnected || !lazy(gap) || rangeIdentity(gap) !== state || rangeMore(gap, up, name, res)) return;
+        var kept = kit.keep(h);
+        rangeDrop(gap);
+        kept.apply();
+      }, explicit);
+    });
+  }
+  // Whether a probe leaves anything renderable before gap's far edge. Ending
+  // inside the gap without a row means the server's scan budget ran out, so
+  // more may follow unless no stored record is left.
+  function rangeMore(gap, up, name, res) {
+    var live = document.documentElement.getAttribute('data-board-incarnation');
+    if (!res || res.topic !== name || live !== null && res.incarnation !== live) return true;
+    var edge = up ? res.first_seq : res.last_seq;
+    if (typeof edge !== 'number' || (up ? edge <= rangeCursor(gap, 'data-after') : edge >= rangeCursor(gap, 'data-before'))) return false;
+    return res.remaining > 0 || /class="timeline-row"/.test(res.rows_html || '');
   }
   function rangeCount(gap, count) {
     gap.setAttribute('data-count', count);
@@ -630,7 +659,11 @@
      another, each with its own exclusive cursors, so both sides page on
      without omission or overlap. remaining counts hidden records, so the
      newer count comes from the hit's visibleAfter less the rows already
-     below the gap. A side with nothing renderable gets no gap. */
+     below the gap. That is an estimate once the board moved on: rows that
+     arrived since the search make it low, rows the search saw and the page
+     has not rendered yet make it high. So a side that counts to zero with
+     cursor room left goes only after a one-row read finds it empty, here and
+     on later pages (rangeCheck). */
   var rangeSought = new WeakSet();
   function seekGap(root, seq) {
     return Array.from(root.querySelectorAll('.history-gap[data-lazy]')).find(function (g) {
@@ -638,15 +671,14 @@
       return after >= 0 && after < seq && seq < rangeCursor(g, 'data-before');
     }) || null;
   }
-  // seekRange resolves locate()'s node once the page is in. One read, plus a
-  // one-row probe when the count says nothing newer but the cursors have room
-  // (rows that arrived after the search would otherwise hide history).
+  // seekRange resolves locate()'s node once the page is in: one read, plus
+  // at most one probe per side.
   function seekRange(owner, seq, visibleAfter, ids, live, locate, retry) {
     var name = owner.getAttribute('data-topic'), gap = bounded() && name ? seekGap(owner, seq) : null;
     if (!gap) return Promise.resolve(null);
-    var h = gap.closest('.wb-history'), state = rangeIdentity(gap);
+    var h = gap.closest('.wb-history'), state = rangeIdentity(gap), more = {};
     function ask(query, act) {
-      return rangeRead('name=' + encodeURIComponent(name) + query).then(function (res) {
+      return rangeRead(query).then(function (res) {
         if (!live()) return null;
         return resume(h, function () {
           if (!live()) return null;
@@ -656,20 +688,17 @@
         }, true);
       });
     }
-    return ask('&before=' + (seq + 1) + '&limit=' + RANGE_PAGE, function (res) {
-      var cut = seekCut(h, gap, seq, visibleAfter, name, ids, res);
-      if (cut && cut.unsure) return ask('&after=' + seq + '&limit=1', function (next) {
-        // The row at the gap's lower edge is renderable, so a probe ending
-        // above it found a newer row or ran out of scan budget before one.
-        var more = !next || next.topic !== name || typeof next.last_seq !== 'number' || next.last_seq < rangeCursor(gap, 'data-before');
-        cut = seekCut(h, gap, seq, visibleAfter, name, ids, res);
-        if (cut && more) { cut.newer = 1; cut.older = Math.max(0, cut.older - 1); }
-        if (cut) seekSplit(h, gap, seq, cut);
-        return locate();
+    function place(res) {
+      var cut = seekCut(h, gap, seq, visibleAfter, name, ids, res, more);
+      var side = !cut ? '' : cut.down && !cut.newer && more.newer === undefined ? 'newer' : cut.up && !cut.older && more.older === undefined ? 'older' : '';
+      if (side) return ask(rangeProbe(name, side === 'older', side === 'older' ? cut.first : seq), function (next) {
+        more[side] = rangeMore(gap, side === 'older', name, next);
+        return place(res);
       });
       if (cut) seekSplit(h, gap, seq, cut);
       return locate();
-    });
+    }
+    return ask('name=' + encodeURIComponent(name) + '&before=' + (seq + 1) + '&limit=' + RANGE_PAGE, place);
   }
   // Renderable rows the history holds below gap. A held row whose
   // authoritative copy still sits in a lazy gap is in that gap's count.
@@ -683,8 +712,8 @@
     return sum;
   }
   // The answer's rows and both sides' counts, or null when it does not hold
-  // the target or cannot be cut in with correct counts.
-  function seekCut(h, gap, seq, visibleAfter, name, ids, res) {
+  // the target or no count can be derived. more holds the probed sides.
+  function seekCut(h, gap, seq, visibleAfter, name, ids, res, more) {
     var live = document.documentElement.getAttribute('data-board-incarnation');
     if (!res || res.topic !== name || live !== null && res.incarnation !== live || typeof res.first_seq !== 'number') return null;
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), tpl = document.createElement('template');
@@ -698,7 +727,8 @@
       if (typeof visibleAfter !== 'number' || !(visibleAfter >= 0)) return null;
       newer = Math.min(newer, Math.max(0, visibleAfter - seekBelow(h, gap)));
     }
-    return { rows: rows, first: res.first_seq, newer: newer, older: up ? Math.max(0, left - newer) : 0, unsure: up && down && !newer };
+    if (more.newer) newer = Math.max(1, newer);
+    return { rows: rows, first: res.first_seq, up: up, down: down, newer: newer, older: up ? Math.max(more.older ? 1 : 0, left - newer) : 0 };
   }
   function seekSplit(h, gap, seq, cut) {
     var parent = gap.parentElement, above = gap.previousElementSibling, below = gap.nextElementSibling, rows = cut.rows, kept = kit.keep(h);

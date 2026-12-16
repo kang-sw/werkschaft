@@ -96,11 +96,12 @@
      and resolves the landed element, or null when the target is unavailable
      or the pick went stale. Order: what the page already holds, one bounded
      page cut into the lazy gap holding row.entry (seekRange), then, only for
-     a target an explicit click still cannot mount, the owning topic's whole
-     history; a lazy panel body takes one entry= read. options.current and
-     options.signal are asked before every install, so a superseded seek
-     writes nothing. The caller owns mounting, pinning and unfolding the
-     topic, focus, and the unavailable notice. */
+     a historical target (anchored by an entry, or row.settled) an explicit
+     click still cannot mount, the owning topic's whole history; a lazy panel
+     body takes one entry= read. options.current and options.signal are asked
+     before every install, so a superseded seek writes nothing. The caller
+     owns mounting, pinning and unfolding the topic, focus, and the
+     unavailable notice. */
   var seeks = new Set();
   function seekProtected(row) {
     var held = false;
@@ -169,7 +170,8 @@
       waited = true;
       return seekRange(owner, +at[1], row.visibleAfter, ids, live, locate, true);
     }).then(function (node) {
-      if (node || options.origin !== 'click' || !live() || !lazyIn(owner)) return node;
+      // An unanchored item that is not settled is open, never in history.
+      if (node || options.origin !== 'click' || !(at || row.settled === true) || !live() || !lazyIn(owner)) return node;
       waited = true;
       return hydrateTopic(owner, { immediate: true, current: live }).then(function () { return settle(locate); });
     }).then(function (node) {
