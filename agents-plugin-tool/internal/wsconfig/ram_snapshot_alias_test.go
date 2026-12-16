@@ -1,6 +1,7 @@
 package wsconfig
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -290,6 +291,91 @@ func TestRAMSnapshotAliasRetargetDuringPublication(t *testing.T) {
 			checkSnapshotValue(t, a, wantA)
 			checkSnapshotValue(t, b, wantB)
 			checkSnapshotValue(t, alias, wantB)
+		})
+	}
+}
+
+// Mutation cost must depend on matching aliases, not every absent optional
+// config sharing the basename. Quiet watches suppress native delivery.
+func TestRAMSnapshotAliasMutationIO(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		t.Run(operation, func(t *testing.T) {
+			root := wstestutil.CanonicalTempDir(t)
+			quietSnapshotWatches(t)
+			withNotifyCanonicalClock(t)
+			writer := filepath.Join(root, "config.json")
+			writeSnapshotFixture(t, writer, "old")
+			checkSnapshotValue(t, writer, "old")
+			canonicalNotifyKey(root)
+			pinSnapshotLeases(t, root)
+
+			mutate := func(path, value string) {
+				t.Helper()
+				if operation == "invalidate" {
+					writeSnapshotFixture(t, path, value)
+					InvalidatePath(path)
+					return
+				}
+				_, err := updateConfigFile(path, func(cfg *Config) error {
+					if cfg.Overrides == nil {
+						cfg.Overrides = make(map[string]string)
+					}
+					cfg.Overrides["x"] = value
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			measure := func(value string) map[string]int64 {
+				t.Helper()
+				before := wsstate.FileIOCounters()
+				mutate(writer, value)
+				after := wsstate.FileIOCounters()
+				delta := make(map[string]int64)
+				for _, key := range []string{"file_io_stat", "file_io_eval_symlinks", "file_io_total"} {
+					delta[key] = after[key] - before[key]
+				}
+				checkSnapshotValue(t, writer, value)
+				return delta
+			}
+			// Warm writer notification routing as well as its canonical hint.
+			mutate(writer, "warmup")
+			checkSnapshotValue(t, writer, "warmup")
+			before := measure("first")
+			for i := range 32 {
+				parent := filepath.Join(root, fmt.Sprintf("other%d", i))
+				if err := os.Mkdir(parent, 0700); err != nil {
+					t.Fatal(err)
+				}
+				dir := filepath.Join(parent, ".ws-workflow")
+				path := filepath.Join(dir, "config.json")
+				checkSnapshotValue(t, path, "")
+				canonicalNotifyKey(dir)
+				pinSnapshotLeases(t, dir)
+				snapshots.Lock()
+				id := snapshots.dirs[dir].watchedID
+				snapshots.Unlock()
+				if id != (wsstate.FileID{}) {
+					t.Fatalf("absent directory unexpectedly has a direct watch: %s", dir)
+				}
+			}
+			after := measure("second")
+			t.Logf("mutation I/O with 0 versus 32 unrelated absent configs: before=%v after=%v", before, after)
+			for _, key := range []string{"file_io_stat", "file_io_eval_symlinks", "file_io_total"} {
+				if after[key] > before[key] {
+					t.Errorf("%s grew with unrelated absent configs: %d -> %d", key, before[key], after[key])
+				}
+			}
+
+			// Creation must be visible before the parent watch event arrives.
+			dir := filepath.Join(root, "other0", ".ws-workflow")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			created := filepath.Join(dir, "config.json")
+			mutate(created, "created")
+			checkSnapshotValue(t, created, "created")
 		})
 	}
 }
