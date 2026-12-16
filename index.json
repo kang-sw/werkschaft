@@ -393,7 +393,14 @@
       }
     },
     "261214-chore-mcp-schema-diet-git-worktree-notes-mailbox": {
-      "registered_at": "2026-12-14T08:22:50Z"
+      "registered_at": "2026-12-14T08:22:50Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T08:40:46Z"
+      }
     },
     "261214-chore-mcp-schema-diet-studio-daemon-session": {
       "registered_at": "2026-12-14T08:23:04Z"
