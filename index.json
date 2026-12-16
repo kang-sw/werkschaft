@@ -408,19 +408,6 @@
     "261214-chore-mcp-schema-diet-studio-daemon-session": {
       "registered_at": "2026-12-14T08:23:04Z"
     },
-    "261214-chore-mcp-schema-diet-tickets-review-agents": {
-      "registered_at": "2026-12-14T08:22:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T08:41:30Z",
-        "impl": {
-          "branch": "impl/develop/limit-deed-onto"
-        }
-      }
-    },
     "261214-chore-pi-sdk-ui-label-and-runtime-copy-cleanup": {
       "registered_at": "2026-12-14T13:17:43Z"
     },
