@@ -549,7 +549,7 @@ func TestRenderGoldenShippedPhase4Delegates(t *testing.T) {
 	mintRoot := "/work/tree-p4"
 
 	names := []string{
-		"code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test", "code-review-lite",
+		"code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test", "code-review-integration", "code-review-lite",
 		"reference-discovery",
 		"ticket-reviewer-design", "ticket-reviewer-completeness",
 	}
@@ -589,7 +589,7 @@ func TestRenderGoldenShippedReviewPartitionIncludesBase(t *testing.T) {
 	t.Parallel()
 
 	rsrcRoot := shippedRsrcRootForTest()
-	for _, name := range []string{"code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test", "code-review-lite"} {
+	for _, name := range []string{"code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test", "code-review-integration", "code-review-lite"} {
 		t.Run(name, func(t *testing.T) {
 			s := newTestServerWithHarness(t, "claude")
 			body, _, err := renderPlaybookBody(s, os.DirFS(rsrcRoot), name, nil, wsconfig.Options{CacheHome: t.TempDir()}, "", "", "", nil, "")

@@ -5510,6 +5510,7 @@
   "js.textref.title": "прикреплённый текст #{0} · {1} · {2} строк",
   "js.tiers.playbook.code-review-correctness.description": "Review logic, error handling, concurrency, and edge cases for correctness.",
   "js.tiers.playbook.code-review-fit.description": "Review how changes fit project conventions, architecture, and existing patterns.",
+  "js.tiers.playbook.code-review-integration.description": "Проверка интегрированных диапазонов на конфликты слияния и семантические коллизии между единицами.",
   "js.tiers.playbook.code-review-lite.description": "Review correctness and test integrity together for a bounded change.",
   "js.tiers.playbook.code-review-performance.description": "Проверяет производительность, нагрузку CPU/GPU в простое, границы памяти, всплески ввода-вывода и регрессии масштабирования.",
   "js.tiers.playbook.code-review-test.description": "Review test coverage, assertions, fixtures, and regression protection.",
