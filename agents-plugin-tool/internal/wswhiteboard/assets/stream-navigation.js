@@ -522,7 +522,23 @@
         load(h, gap, direction, null, true);
       });
     });
-    fresh.forEach(observeHistory);
+    fresh.forEach(function (h) {
+      if (typeof ResizeObserver !== 'undefined') {
+        var observer = new ResizeObserver(function (entries) {
+          if (h._wbHistoryObserver !== observer) return;
+          if (h.isConnected === false) { releasePending(h); return; }
+          var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
+          if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
+          h._wbLiveW = w;
+          queueRolling(h);
+          if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
+          resume(h);
+        });
+        observer.observe(h.querySelector('.history-live'));
+        h._wbHistoryObserver = observer;
+      }
+      arm(h);
+    });
   }
   // Auto-fold: once the whole topic card has left the viewport after an
   // owner load, release unprotected rows into scalar spacers. onOut fires only on
@@ -802,23 +818,6 @@
     }
     if (own) flushBatch(batch);
     return rows;
-  }
-  function trackWatch(handle) {
-    if (!handle) return handle;
-    activeWatches.add(handle);
-    return handle;
-  }
-  function dropWatch(handle) {
-    if (!handle) return;
-    activeWatches.delete(handle);
-    if (kit && kit.unwatch) kit.unwatch(handle);
-  }
-  function sweepHistory() {
-    rollingSweep();
-    Array.from(activeWatches).forEach(function (handle) {
-      if (!handle || !handle.node || handle.node.isConnected === false) dropWatch(handle);
-    });
-    if (kit && kit.sweep) kit.sweep();
   }
   function topicKeyOf(h) {
     if (!h || !h.getAttribute) return '';
