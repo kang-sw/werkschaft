@@ -52,7 +52,12 @@ declare global {
 }
 
 type Adapter = DockAdapter<DockHandle>;
-type Live = { adapter: Adapter; handle: DockHandle; life: DockLifecycle; host: DockHost; spec: DockSpec };
+type Live = {
+  adapter: Adapter; handle: DockHandle; life: DockLifecycle; host: DockHost; spec: DockSpec;
+  restoreDrawer?: () => void;
+  cancelCompositionWait?: () => void;
+  pendingDock?: string;
+};
 type Mode = DockHost["mode"];
 type Target = { spec: DockSpec; unregister(): void };
 type Request = { current(): boolean; canFocus(): boolean };
@@ -80,6 +85,13 @@ function pair(spec: DockSpec): string {
 // a second controller, even when the two requests name different hosts.
 function slot(spec: DockSpec): string {
   return spec.kind === "tracker" ? spec.kind : pair(spec);
+}
+
+// A dropped POST response may leave only the SSE snapshot. A caller-supplied
+// id lets rollback distinguish this add from another window's matching card.
+function newPanelId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return "gp-" + Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function pickerId(spec: DockSpec): string {
@@ -136,8 +148,10 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
 
   function destroy(view: Live): void {
     owners.delete(slot(view.spec));
+    view.cancelCompositionWait?.();
     view.life.dispose();
     cleanup(() => view.adapter.unmount(view.handle));
+    view.restoreDrawer?.();
     release(view.host);
   }
 
@@ -159,8 +173,41 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   function syncVisibility(): void {
     const enabled = allowed(), active = enabled ? bridge.active() : null;
     for (const view of owners.values()) {
-      view.life.setActive(enabled && (view.host.mode === "drawer" || view.host.panel.id === active));
+      if (view.host.mode === "drawer") {
+        const { body } = view.host;
+        if (enabled) view.restoreDrawer?.();
+        else if (!view.restoreDrawer) {
+          const { hidden, inert } = body, display = body.style.display;
+          body.hidden = body.inert = true;
+          body.style.display = "none";
+          view.restoreDrawer = () => {
+            body.hidden = hidden;
+            body.inert = inert;
+            body.style.display = display;
+            view.restoreDrawer = undefined;
+          };
+        }
+      }
+      view.life.setActive(enabled && (view.host.mode === "drawer" ? !view.host.body.hidden : view.host.panel.id === active));
     }
+  }
+
+  // Re-read the catalog after the edit finishes. Several SSE updates can
+  // arrive during one composition, and only the latest store should win.
+  function afterComposition(view: Live): void {
+    if (view.cancelCompositionWait) return;
+    const { root } = view.handle;
+    const resume = () => {
+      view.cancelCompositionWait?.();
+      if (allowed() && owners.get(slot(view.spec)) === view) reconcile();
+    };
+    root.addEventListener("compositionend", resume, true);
+    root.addEventListener("compositioncancel", resume, true);
+    view.cancelCompositionWait = () => {
+      root.removeEventListener("compositionend", resume, true);
+      root.removeEventListener("compositioncancel", resume, true);
+      view.cancelCompositionWait = undefined;
+    };
   }
 
   function select(view: Live, spec: DockSpec): boolean {
@@ -187,30 +234,35 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   function reconcile(): void {
     if (disposed) return;
     if (bridge.allowed()) suspended = false;
-    if (!allowed()) {
-      syncVisibility();
-      const live = new Set<string>();
-      for (const { host } of owners.values()) if (host.mode === "global") live.add(host.panel.id);
-      for (const p of bridge.panels()) if (handles(p.kind) && !live.has(p.id)) bridge.placeholder(p.id);
-      return;
-    }
-    const chosen = catalog();
+    const enabled = allowed(), chosen = catalog();
     for (const [key, view] of owners) {
       const panel = chosen.get(key);
       if (view.host.mode === "drawer") {
         if (!targets.has(pair(view.spec))) destroy(view);
-      } else if (!panel || panel.id !== view.host.panel.id || !targets.has(pair(panel))) {
+        else if (view.pendingDock !== panel?.id) view.pendingDock = undefined;
+      } else if (!panel || panel.id !== view.host.panel.id || bridge.body(panel.id) !== view.host.body) {
         destroy(view);
-      }
+      } else if (enabled && pair(view.spec) !== pair(panel) && !view.life.canTransfer()) {
+        afterComposition(view);
+      } else if (!targets.has(pair(panel))) destroy(view);
     }
     for (const panel of bridge.panels()) {
       if (!handles(panel.kind)) continue;
-      if (valid(panel) && chosen.get(slot(panel))?.id === panel.id && targets.has(pair(panel))) {
-        const body = bridge.body(panel.id), view = owners.get(slot(panel));
-        if (body && !view && mount(adapters.get(panel.kind)!, { mode: "global", body, panel }, panel)) continue;
-        if (body && view?.host.mode === "global") {
-          if (select(view, panel)) view.host.panel = panel;
+      if (valid(panel) && chosen.get(slot(panel))?.id === panel.id) {
+        const view = owners.get(slot(panel)), available = enabled && targets.has(pair(panel));
+        if (view?.host.mode === "global") {
+          if (available && select(view, panel)) view.host.panel = panel;
           continue;
+        }
+        const body = available && bridge.body(panel.id);
+        if (body && !view && mount(adapters.get(panel.kind)!, { mode: "global", body, panel }, panel)) continue;
+        if (body && view?.pendingDock === panel.id) {
+          if (!view.life.canTransfer()) afterComposition(view);
+          else {
+            view.pendingDock = undefined;
+            body.replaceChildren();
+            if (transfer(view, { mode: "global", panel, body }, panel)) continue;
+          }
         }
       }
       bridge.placeholder(panel.id);
@@ -263,7 +315,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     return pending.held;
   }
 
-  async function write(payload: Mutation): Promise<Snapshot> {
+  async function write(payload: Mutation): Promise<Snapshot & { failed?: boolean }> {
     const before = payload.action !== "add" && bridge.panels().find(p => p.id === payload.id);
     pending = {
       affects(panels) {
@@ -280,9 +332,9 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       return pending.readOnly ? { ...result, writable: false } : result;
     } catch (error) {
       const held = pending.held && pending.latest;
-      pending = undefined;
-      if (held && !disposed) bridge.apply(held);
-      throw error;
+      // Keep the source shell intact until the caller can compensate.
+      if (!held) throw error;
+      return { ...held, failed: true, writable: pending.readOnly ? false : held.writable };
     } finally {
       pending = undefined;
     }
@@ -300,6 +352,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   // the subtree. Give it the source back, then ensure the root is reachable.
   function restoreSource(view: Live, source: DockHost, spec: DockSpec): void {
     view.life.setActive(false);
+    if (view.host !== source) view.restoreDrawer?.();
     view.host = source;
     cleanup(() => view.adapter.attach(view.handle, source));
     moveRoot(source.body, view.handle.root);
@@ -307,22 +360,28 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     syncVisibility();
   }
 
-  function transfer(view: Live, destination: DockHost, spec: DockSpec, request: Request): boolean {
+  // Reconciliation of an already committed move must not activate a page
+  // or restore the previous session's focus.
+  function transfer(view: Live, destination: DockHost, spec: DockSpec, request?: Request): boolean {
     const source = view.host, previous = view.spec;
-    const restore = captureFocus(view.handle.root);
+    const current = () => owners.get(slot(previous)) === view && (request ? request.current() : allowed());
+    const restore = request && captureFocus(view.handle.root);
     view.life.setActive(false);
     try {
-      if (!request.current() || !view.life.canTransfer()) return false;
+      if (!current() || !view.life.canTransfer()) return false;
       if (view.adapter.detach(view.handle, source) !== view.handle) {
         if (!source.body.contains(view.handle.root)) restoreSource(view, source, previous);
         return false;
       }
+      if (!current()) throw new Error("Transfer cancelled");
       view.adapter.attach(view.handle, destination);
+      if (!current()) throw new Error("Transfer cancelled");
       moveRoot(destination.body, view.handle.root);
       view.host = destination;
-      if (!request.current() || !select(view, spec) || !reveal(view, restore) || !request.current()) {
+      if (!current() || !select(view, spec) || (request && !reveal(view, restore)) || !current()) {
         throw new Error("Transfer cancelled");
       }
+      if (source.mode === "drawer") view.restoreDrawer?.();
       release(source);
       return true;
     } catch {
@@ -332,13 +391,13 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       if (view.host === source) {
         release(destination);
         syncVisibility();
-        if (restore && request.current()) cleanup(restore);
+        if (restore && current()) cleanup(restore);
       }
     }
   }
 
   async function float(view: Live, spec: DockSpec, request: Request): Promise<boolean> {
-    const source = view.host, previous = view.spec;
+    const source = view.host;
     if (source.mode !== "global" || !writable() || !view.life.canTransfer()) return false;
     const destination = view.adapter.drawer(spec);
     if (!destination || !transfer(view, destination, spec, request)) return false;
@@ -353,7 +412,8 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
         if (!disposed) bridge.apply(snap);
         return false;
       }
-      if (!request.current() && writable() && snap.writable !== false) {
+      if ((snap.failed || !request.current()) && writable() && snap.writable !== false
+          && !snap.panels.some(p => valid(p) && slot(p) === slot(panel))) {
         try {
           const restored = await write({ action: "add", id: panel.id, kind: panel.kind,
             data: panel.data, title: panel.title, source_workspace: (panel as Panel).source_workspace });
@@ -365,14 +425,16 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       }
       committed = true;
       if (!disposed) bridge.apply(snap);
-      return request.current();
+      return !snap.failed && request.current();
     } finally {
       if (!committed && owners.get(slot(spec)) === view) {
         const restore = captureFocus(view.handle.root);
-        if (bridge.body(panel.id) === source.body && bridge.panels().some(p => p.id === panel.id)) {
+        const current = catalog().get(slot(panel));
+        if (current?.id === panel.id && bridge.body(panel.id) === source.body && targets.has(pair(current))) {
           // Remove only the inert fallback installed by an intervening paint.
           source.body.replaceChildren();
-          restoreSource(view, source, previous);
+          source.panel = current;
+          restoreSource(view, source, current);
           release(destination);
           if (request.current() && restore) cleanup(restore);
         }
@@ -385,11 +447,13 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     const existing = catalog().get(slot(spec));
     if (existing && pair(existing) !== pair(spec)) return false;
     const data = { ...view?.spec.data, ...spec.data };
-    const snap = existing ? undefined : await write({ action: "add", kind: spec.kind, data, title: spec.title });
-    const id = existing?.id ?? snap?.panel?.id;
-    if (!id || disposed) return false;
-    let success = false;
+    const requestedId = existing?.id ?? newPanelId();
+    const snap = existing ? undefined : await write({ action: "add", id: requestedId, kind: spec.kind, data, title: spec.title });
+    const id = snap?.failed ? requestedId : snap?.panel?.id ?? requestedId;
+    if (disposed) return false;
+    let success = false, attempted = false;
     try {
+      if (snap?.failed) return false;
       if (snap && request.canFocus()) bridge.apply(snap);
       const panel = catalog().get(slot(spec));
       if (!panel || panel.id !== id || pair(panel) !== pair(spec) || !request.canFocus() || !writable()) return false;
@@ -400,6 +464,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
         const body = bridge.body(id);
         if (!body || !view.life.canTransfer() || owners.get(slot(spec)) !== view) return false;
         body.replaceChildren();
+        attempted = true;
         success = transfer(view, { mode: "global", panel, body }, panel, request);
       }
       return success;
@@ -407,12 +472,16 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       // Undo only the exact shell this request added. A pre-existing record
       // (for example from another window) is never removed as compensation.
       if (!success && snap) {
+        const added = (p: Panel) => p.id === id && valid(p) && pair(p) === pair(spec);
         let recovery = snap;
         try {
-          if (writable() && snap.writable !== false && snap.panels.some(p => p.id === id && valid(p) && pair(p) === pair(spec))) {
+          if (writable() && snap.writable !== false && snap.panels.some(added)) {
             recovery = await write({ action: "remove", id });
           }
         } finally {
+          // A stale add can survive a restricted or failed rollback. Adopt
+          // that shell once on remount, without retrying an adapter veto.
+          if (view && !attempted && !request.current() && recovery.panels.some(added)) view.pendingDock = id;
           if (!disposed) bridge.apply(recovery);
         }
       }
@@ -420,9 +489,10 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   }
 
   async function launch(spec: DockSpec, mode: Mode, explicit: boolean, request: Request): Promise<boolean> {
-    const view = owners.get(slot(spec)), panel = catalog().get(slot(spec));
-    if (!view) {
-      if (panel || (spec.kind === "tracker" && bridge.panels().some(p => p.kind === "tracker"))) return false;
+    let view = owners.get(slot(spec));
+    const panel = catalog().get(slot(spec));
+    if (!view && !panel) {
+      if (spec.kind === "tracker" && bridge.panels().some(p => p.kind === "tracker")) return false;
       if (mode === "global") return dock(spec, request);
       const adapter = adapters.get(spec.kind)!, host = adapter.drawer(spec);
       if (!host) return false;
@@ -431,35 +501,46 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       try { return reveal(mounted); }
       catch { destroy(mounted); return false; }
     }
-    if (explicit && mode !== view.host.mode) {
+    if (view && explicit && mode !== view.host.mode) {
       return mode === "drawer" ? float(view, spec, request) : dock(spec, request, view);
     }
-    if (pair(view.spec) !== pair(spec)) {
-      if (spec.kind !== "tracker" || !view.life.canTransfer()) return false;
-      if (view.host.mode === "global") {
-        if (!writable() || !panel) return false;
+    if (!view || pair(view.spec) !== pair(spec)) {
+      if (spec.kind !== "tracker" || (view && !view.life.canTransfer())) return false;
+      if (view?.host.mode === "drawer") {
+        if (!select(view, spec)) return false;
+      } else {
+        // An unavailable store still occupies the singleton. Update its
+        // record in place and let reconciliation mount the requested store.
+        if (!writable() || !panel || pair(panel) === pair(spec) || (!view && targets.has(pair(panel)))) return false;
         const id = panel.id, store_id = spec.data.store_id;
         const snap = await write({ action: "update", id, data: { ...panel.data, store_id } });
         if (disposed) return false;
         const next = snap.panels.find(p => p.id === id);
-        if (next && valid(next) && pair(next) === pair(spec)) {
-          if (!request.current() || owners.get(slot(spec)) !== view || !select(view, next)) {
-            if (writable() && snap.writable !== false) {
-              try {
-                const undo = await write({ action: "update", id, data: { ...next.data, store_id: identity(panel) } });
-                if (!disposed) bridge.apply(undo);
-                return false;
-              } catch {
-                // Reconcile the confirmed server state if undo also failed.
-              }
-            }
-            bridge.apply(snap);
-            return false;
+        if (!next || !valid(next) || pair(next) !== pair(spec)) {
+          bridge.apply(snap);
+          return false;
+        }
+        const accepted = !snap.failed && request.current() && owners.get(slot(spec)) === view && (!view || select(view, next));
+        if (accepted) {
+          bridge.apply(snap);
+          view = owners.get(slot(spec));
+          if (view && pair(view.spec) === pair(spec)) {
+            if (!request.canFocus()) return false;
+            return explicit && mode === "drawer" ? float(view, spec, request) : reveal(view);
           }
         }
-        bridge.apply(snap);
-        if (!request.canFocus() || owners.get(slot(spec)) !== view || pair(view.spec) !== pair(spec)) return false;
-      } else if (!select(view, spec)) return false;
+        if (writable() && snap.writable !== false) {
+          try {
+            const undo = await write({ action: "update", id, data: { ...next.data, store_id: identity(panel) } });
+            if (!disposed) bridge.apply(undo);
+            return false;
+          } catch {
+            // Reconcile the confirmed server state if undo also failed.
+          }
+        }
+        if (!accepted && !disposed) bridge.apply(snap);
+        return false;
+      }
     }
     return request.current() && reveal(view);
   }
@@ -498,7 +579,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       if (!panel || !writable() || !bridge.panels().some(p => p.id === panel.id)) return false;
       const snap = await write({ action: "remove", id: panel.id });
       if (!disposed) bridge.apply(snap);
-      return request.current() && !snap.panels.some(p => p.id === panel.id);
+      return !snap.failed && request.current() && !snap.panels.some(p => p.id === panel.id);
     });
   }
 
