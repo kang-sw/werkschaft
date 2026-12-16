@@ -48,15 +48,16 @@ type commandModalFixture struct {
 	controlServer                               *httptest.Server
 	mailCount                                   atomic.Int64
 	digestError                                 atomic.Bool
+	beforeServe                                 []func(*wsdashboard.Daemon)
 }
 
-func newCommandModalFixture(t *testing.T) *commandModalFixture {
+func newCommandModalFixture(t *testing.T, beforeServe ...func(*wsdashboard.Daemon)) *commandModalFixture {
 	t.Helper()
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
-	f := &commandModalFixture{root: t.TempDir(), dir: t.TempDir()}
+	f := &commandModalFixture{root: t.TempDir(), dir: t.TempDir(), beforeServe: beforeServe}
 	f.source = newCommandModalBoardSource(t)
 	// A plain project avoids invoking Git while keeping the real root resolver.
 	if err := os.WriteFile(filepath.Join(f.root, "README.md"), []byte("Command modal fixture\n"), 0600); err != nil {
@@ -169,6 +170,9 @@ func (f *commandModalFixture) start(t *testing.T, port int) {
 			f.store, snap = store, snapshot
 		},
 		OnAgentsReady: func(d *wsdashboard.Daemon) {
+			for _, initialize := range f.beforeServe {
+				initialize(d)
+			}
 			f.manager = wsagent.NewMiniManager(f.runner, f.store, commandModalResolve)
 			if err := f.manager.LoadFromSnapshot(snap); err != nil {
 				t.Fatal(err)

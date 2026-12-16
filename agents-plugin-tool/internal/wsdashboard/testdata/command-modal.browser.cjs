@@ -38,10 +38,8 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     // mini lifecycle, board history and transcripts always reach the daemon.
     await page.route('**/support/choices', r => r.fulfill({ json: { choices: [] } }));
     await page.route('**/alarms', r => r.fulfill({ json: { alarms: [] } }));
+    // The fixture has no scheduled-prompt service.
     await page.route('**/s/*/cron', r => r.fulfill({ json: { jobs: [] } }));
-    // Keep the periodic lock pill poll out of the process-wide I/O bucket.
-    await page.route(url => url.pathname === '/api/locks/metrics' && url.searchParams.get('scope') === 'pill',
-      r => r.fulfill({ json: { locks: [] } }));
     await page.route('**/api/alerts/history**', r => r.fulfill({ json: { rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] } }));
     await page.route('**/exec/jobs**', r => r.fulfill({ json: { jobs: [] } }));
     await page.route('**/composer-exec**', r => r.fulfill({ json: { jobs: [], enabled: false } }));
