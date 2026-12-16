@@ -269,8 +269,8 @@ test('palette stale counts reaching zero probe both sides before removal',()=>{
     must('zero estimates retain both sides',bounds(h),[[0,5,1],[5,10,1]]);
     var sides=h.querySelectorAll('.history-gap[data-lazy]');
     var nextSide=1,next=api.page(h,sides[1],false,50,null,true);
-    await reply(3,answer(row(6),6,6,0));
-    await reply(4,answer(row(7),7,7,0));await idle(sides[nextSide]);
+    await reply(3,answer(row(6),6,6,3));
+    await reply(4,answer(row(7),7,7,2));await idle(sides[nextSide]);
     must('page zero still retains room',bounds(h),[[0,5,1],[6,10,1]]);
     next=api.page(h,sides[1],false,50,null,true);
     await reply(5,answer(lrows(7,9),7,9,0));await idle(sides[nextSide]);
