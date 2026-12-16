@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 693d9d45b72082f3
 sage-review-completeness-reviewed: 693d9d45b72082f3
+completed: 2026-12-16
 ---
 
 # Tier routing settings UI rework (1-row bundle slots with drag-insert, per-size exception switch, concrete harness mode)
