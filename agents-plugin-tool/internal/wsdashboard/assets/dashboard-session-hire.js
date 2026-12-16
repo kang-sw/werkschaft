@@ -31,7 +31,9 @@
     return rail.querySelector('.rs[data-rid="' + key + '"]');
   }
   function hireName(rid) {
-    var row = hireRow(rid), nm = row && row.querySelector(".rid");
+    var row = hireRow(rid);
+    if (typeof railName === "function") return railName(row) || rid || "";
+    var nm = row && row.querySelector(".rid");
     return (nm && nm.textContent) || rid || "";
   }
   function hireFind(id) {
@@ -340,7 +342,11 @@
     M.label.spellcheck = false;
     M.label.setAttribute("autocomplete", "off");
     M.label.placeholder = wsT("js.hire.label.placeholder");
-    M.label.addEventListener("input", function () { M.touched = true; M.form = hireFormRead(); });
+    M.label.addEventListener("input", function (e) {
+      M.touched = true;
+      M.form = hireFormRead();
+      if (!e.isComposing) hireLabelValid(M.label, true);
+    });
     var ws = body.appendChild(mk("div", "d-hire-sec"));
     ws.appendChild(mk("div", "d-hire-lbl", wsT("js.hire.worktree")));
     var wt = ws.appendChild(mk("div", "d-hire-wt"));
@@ -444,6 +450,7 @@
     M.touched = d ? d.touched : false;
     M.why.value = d ? d.why : "";
     M.label.value = M.form.label;
+    M.label.setAttribute("aria-invalid", String(M.label.value.includes("/")));
   }
   function hireModalStep(delta) {
     var M = hire.modal, pg = HIRE_MODEL.pager(M.index + delta, hire.list.length);
@@ -593,9 +600,16 @@
       else hireFail(status, v, text);
     });
   }
+  // Approval creates a new child, including when the label was prefilled.
+  function hireLabelValid(input, typing) {
+    var invalid = input.value.includes("/");
+    if (invalid && (!typing || input.getAttribute("aria-invalid") !== "true")) toast(wsT("js.label.fail", "🚫 /"));
+    input.setAttribute("aria-invalid", String(invalid));
+    return !invalid;
+  }
   function hireApprove() {
     var M = hire.modal;
-    if (!M || !M.p) return;
+    if (!M || !M.p || !hireLabelValid(M.label)) return;
     var body = HIRE_MODEL.launchBody(hireFormRead());
     hireSend("approve", body, function (v) { toast(wsT("js.hire.created", body.label || (v && v.label) || (v && v.session) || "")); });
   }

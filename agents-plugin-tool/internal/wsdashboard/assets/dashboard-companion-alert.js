@@ -53,8 +53,9 @@
   // rowTitle reads a rail row's human label (a renamed session's label span,
   // else its reply id), or the raw label text from a structured rail snapshot.
   function rowTitle(row, rid) {
-    const node = row?.querySelector?.(".rl .rid") || row?.querySelector?.(".rid");
-    return cleanTitle(typeof row === "string" ? row : node?.textContent, rid, TOOLTIP_MAX);
+    const title = typeof row === "string" ? row : window.WsRail?.fullName?.(row)
+      || row?.querySelector?.(".rl .rid")?.textContent || row?.querySelector?.(".rid")?.textContent;
+    return cleanTitle(title, rid, TOOLTIP_MAX);
   }
 
   function reasonLabel(reason) {

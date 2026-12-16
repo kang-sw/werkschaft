@@ -803,8 +803,8 @@
         }
         if (!fRid) fRid = root.getAttribute("data-rid") || "";
         if (!fLabel && fRid) {
-          var row = doc.querySelector('.rs[data-rid="' + fRid + '"] .rid');
-          fLabel = (row && row.textContent.trim()) || fRid;
+          var row = doc.querySelector('.rs[data-rid="' + fRid + '"]');
+          fLabel = (typeof railName === "function" ? railName(row) : row?.querySelector(".rid")?.textContent.trim()) || fRid;
         }
         return { rid: fRid, label: fLabel, win: fWin };
       },
