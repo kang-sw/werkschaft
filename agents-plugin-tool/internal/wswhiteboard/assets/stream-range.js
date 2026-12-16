@@ -592,7 +592,7 @@
     if (!lp || typeof lp.readPhase !== 'function' || typeof lp.postWriteRead !== 'function') {
       var held = pageCapture(h, gap);
       pageInsert(h, gap, up, res, rows, added);
-      pageSettle(held);
+      pageSettle(held, h);
       return added;
     }
     return new Promise(function (resolve) {
@@ -603,27 +603,46 @@
         lp.writePhase(function () {
           if (!live()) { pageRelease(held); resolve(undefined); return; }
           pageInsert(h, gap, up, res, rows, added);
-          lp.postWriteRead(function () { pageSettle(held); resolve(added); });
+          lp.postWriteRead(function () { pageSettle(held, h); resolve(added); });
         });
       });
       if (forced) lp.flush();
     });
   }
   // Hold the first row the reader saw (the gap when no row shows) in place.
+  // The board's keep is one center-anchor batch that suppresses its frames
+  // until it closes, so it is not opened here: held open across the phases
+  // it would also span every other writer of the same flush (a swap's or a
+  // reading restore's scroll) and close by undoing them. The board batch
+  // opens and closes around this page's settle instead (pageSettle).
   function pageCapture(h, gap) {
-    var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement;
+    var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement, scroller = inspect && inspect.scroller;
+    var b = window.WsBoardScroll, board = !!(scroller && b && b.owns && b.owns(scroller));
     var anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); }) ||
       (inspect.visible(gap) ? gap : null);
-    return { inspect: inspect, anchor: anchor, pin: anchor ? kit.pin(anchor) : null, kept: kit.keep(h), top: anchor && anchor.getBoundingClientRect().top };
+    return {
+      inspect: inspect, anchor: anchor, board: board, scrollTop: board ? scroller.scrollTop : null,
+      pin: anchor ? kit.pin(anchor) : null, kept: board ? null : kit.keep(h), top: anchor && anchor.getBoundingClientRect().top
+    };
   }
   function pageRelease(held) {
     if (held.kept && held.kept.end) held.kept.end();
     if (held.pin && held.pin.end) held.pin.end();
   }
-  function pageSettle(held) {
-    held.kept.apply();
+  function pageSettle(held, h) {
+    var scroller = held.inspect && held.inspect.scroller;
+    if (held.board) {
+      // Another writer moved the board between capture and settle (a swap
+      // restore or a reading-anchor landing): it owns the place now, and a
+      // hold measured from the capture would scroll it back.
+      if (!scroller || Math.abs(scroller.scrollTop - held.scrollTop) > 0.5) { pageRelease(held); return; }
+      // Unchanged scroll keeps the board's held anchor from its last frame,
+      // so closing this batch at once measures exactly this page's growth.
+      var kept = kit.keep(h);
+      if (kept && kept.apply) kept.apply();
+    } else held.kept.apply();
     if (held.pin) held.pin.apply();
-    if (held.anchor) rangeHold(held.anchor, held.top, held.inspect && held.inspect.scroller);
+    if (held.anchor) rangeHold(held.anchor, held.top, scroller);
   }
   function pageInsert(h, gap, up, res, rows, added) {
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), parent = gap.parentElement;
