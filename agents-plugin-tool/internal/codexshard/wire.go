@@ -142,12 +142,14 @@ func (p *privacy) remember(config json.RawMessage) error {
 	return nil
 }
 
-// Structural keys and embedded credential assignments are private. The
-// same words in an explanation or a source file are ordinary content.
+// Structural keys and explicit Bearer credential echoes are private. The
+// same words in an explanation or a source file are ordinary content, so
+// free-text masking requires the unambiguous Bearer scheme; remembered
+// credential values are masked separately wherever they appear.
 var (
 	headerMarker   = regexp.MustCompile(`(?i)http[_-]?headers|authorization`)
 	headerField    = regexp.MustCompile(`(?i)(^|\.)(http[_-]?headers|authorization)$`)
-	embeddedHeader = regexp.MustCompile(`(?i)["']?authorization["']?\s*[:=]\s*["']?(?:bearer\s+)?[^"'\s,;}]+["']?`)
+	embeddedBearer = regexp.MustCompile(`(?i)["']?authorization["']?\s*[:=]\s*["']?bearer\s+[^"'\s,;}]+["']?`)
 	maskedBearer   = regexp.MustCompile(`(?i)bearer\s+\[redacted\]`)
 )
 
@@ -158,7 +160,7 @@ func (p *privacy) containsToken(s string) bool {
 // IDs and methods must never be rewritten. Reject a credential used as
 // routing metadata rather than forwarding it or guessing another identity.
 func (p *privacy) unsafeIdentity(s string) bool {
-	return p.containsToken(s) || embeddedHeader.MatchString(s)
+	return p.containsToken(s) || embeddedBearer.MatchString(s)
 }
 
 // Scrub host echoes before caching or routing. Decode escaped text as well,
@@ -200,7 +202,7 @@ func (p *privacy) clean(v any) (any, bool) {
 	changed := false
 	switch x := v.(type) {
 	case string:
-		clean := embeddedHeader.ReplaceAllString(x, "[redacted]")
+		clean := embeddedBearer.ReplaceAllString(x, "[redacted]")
 		if p.mask != nil {
 			clean = p.mask.Replace(clean)
 			clean = maskedBearer.ReplaceAllString(clean, "[redacted]")

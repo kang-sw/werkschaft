@@ -417,7 +417,10 @@ func TestRouterPrivateMetadataAndPublicText(t *testing.T) {
 	const prose = "Check authorization and http_headers before sending the Bearer token."
 	for _, tc := range []struct{ input, want string }{
 		{prose, prose},
+		{"Check authorization: denied on staging", "Check authorization: denied on staging"},
+		{"authorization=denied on staging", "authorization=denied on staging"},
 		{prose + " Authorization: Bearer private-value end", prose + " [redacted] end"},
+		{prose + " Authorization: Bearer unrelated-token end", prose + " [redacted] end"},
 		{prose + " private-value", prose + " [redacted]"},
 	} {
 		m := f.one(f.host(fmt.Sprintf(`{"method":"item/agentMessage/delta","params":{"threadId":"A","delta":%q}}`, tc.input)), "a", "item/agentMessage/delta")

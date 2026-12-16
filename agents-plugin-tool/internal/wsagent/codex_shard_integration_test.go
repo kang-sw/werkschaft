@@ -227,6 +227,50 @@ func TestCodexShardRunnerLeadWorker(t *testing.T) {
 	}
 }
 
+func TestCodexShardRunnerWorkerSteerEcho(t *testing.T) {
+	f := newCodexShardHarness(t)
+	worker := f.startWorker()
+	holder := worker.HolderID
+	const prose = "Check authorization: denied on staging"
+	const steered = "(parent) " + prose
+	eventually(t, "the worker mailbox watch", func() bool { return f.mail.watched(worker.WSKey) })
+	f.mail.deliverFrom(worker.WSKey, leadParent.ReplyID, prose)
+	eventually(t, "the Codex worker steer write", func() bool {
+		return len(f.host.acpInputs(holder, "turn/steer")) == 1
+	})
+	calls := f.host.acpInputs(holder, "turn/steer")
+	var req struct {
+		Input []struct{ Type, Text string } `json:"input"`
+	}
+	if len(calls) != 1 || json.Unmarshal(calls[0], &req) != nil || len(req.Input) != 1 ||
+		req.Input[0].Type != "text" || req.Input[0].Text != steered {
+		t.Fatalf("worker steer input = %s, want %q", calls, steered)
+	}
+	eventually(t, "the persisted worker steer", func() bool {
+		rec, err := f.readRecord(worker.ReplyID)
+		return err == nil && len(rec.Steered) == 1 && rec.Steered[0].Text == steered
+	})
+	f.host.out(holder, codexSyntheticNotification("item/started", map[string]any{
+		"threadId": worker.SessionID,
+		"turnId":   "turn-" + holder,
+		"item": map[string]any{
+			"id": "steered-user", "type": "userMessage",
+			"content": []any{map[string]any{"type": "text", "text": steered}},
+		},
+	}))
+	eventually(t, "the worker steer taken once unaltered", func() bool {
+		rec, err := f.readRecord(worker.ReplyID)
+		return err == nil && rec.SteerAnswers == 1 && len(rec.Steered) == 0 &&
+			rec.Drained == rec.Sends && len(rec.Reports) == 0
+	})
+	if calls := f.host.acpInputs(holder, "turn/steer"); len(calls) != 1 {
+		t.Fatalf("worker steer writes = %d, want 1", len(calls))
+	}
+	if starts := f.host.acpInputs(holder, "turn/start"); len(starts) != 1 {
+		t.Fatalf("worker turns = %d, want 1", len(starts))
+	}
+}
+
 func (f *codexShardHarness) replacement(old Record, method string) Record {
 	f.t.Helper()
 	eventually(f.t, "replacement thread admitted", func() bool {
