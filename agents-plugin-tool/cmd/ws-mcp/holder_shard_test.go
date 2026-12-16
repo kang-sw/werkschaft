@@ -699,3 +699,34 @@ func TestHolderShardDirectStderrDiagnosticsRouting(t *testing.T) {
 		t.Fatalf("direct shard waitErr=%v stderr=%q", waitErr, stderr.String())
 	}
 }
+
+func TestParseHolderShardAdapter(t *testing.T) {
+	for _, adapter := range []string{"agy", "codex", "", "unknown"} {
+		t.Run(adapter, func(t *testing.T) {
+			args := []string{"serve", "--kind=shard", "--cache-dir=" + t.TempDir(), "--instance-id=" + strings.Repeat("a", 32), "--shard-adapter=" + adapter}
+			got, code, err := parseHolder(args, io.Discard)
+			valid := adapter == "agy" || adapter == "codex"
+			if valid && (err != nil || code != 0 || got.shardAdapter != adapter) {
+				t.Fatalf("parse: %+v %d %v", got, code, err)
+			}
+			if !valid && (err == nil || code != 2) {
+				t.Fatalf("accepted invalid adapter: %d %v", code, err)
+			}
+		})
+	}
+	for _, kind := range []string{"core", "pty"} {
+		_, code, err := parseHolder([]string{"serve", "--kind=" + kind, "--cache-dir=" + t.TempDir(), "--shard-adapter="}, io.Discard)
+		if err == nil || code != 2 {
+			t.Fatal("accepted non-shard adapter")
+		}
+	}
+	got, _, err := parseHolder([]string{"serve", "--kind=shard", "--cache-dir=" + t.TempDir(), "--instance-id=" + strings.Repeat("a", 32)}, io.Discard)
+	if err != nil || got.shardAdapter != "agy" {
+		t.Fatalf("legacy adapter: %+v %v", got, err)
+	}
+	for _, key := range []string{"agy", "codex"} {
+		if shardAdapterFactories[key](wsholdergo.NativeStarter(), t.TempDir(), io.Discard) == nil {
+			t.Fatalf("nil factory: %s", key)
+		}
+	}
+}

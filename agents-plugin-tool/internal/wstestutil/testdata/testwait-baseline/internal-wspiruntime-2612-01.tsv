@@ -1,2 +1,1 @@
 # path	function	call	occurrence	category	owner	rationale
-internal/wspiruntime/login_bridge_test.go	runBridgeHarness	time.After(15 * time.Second)	1	B	261214-refactor-legacy-go-testwait-baseline-burndown	Frozen by the 261214 unified wait ratchet: time.After timer (any duration); migrate to wstestutil.Wait/WaitSignal/WaitContext, or ShortTimeoutTimer/fake clock for timeout-error paths.

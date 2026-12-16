@@ -1,7 +1,8 @@
+//go:build browser
+
 package wspiruntime
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -9,74 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
-
-func TestLoginBridgePathContentHashedAndIdempotent(t *testing.T) {
-	m := NewManager(Options{CacheRoot: t.TempDir()})
-	p1, err := m.LoginBridgePath()
-	if err != nil {
-		t.Fatalf("LoginBridgePath 1: %v", err)
-	}
-	p2, err := m.LoginBridgePath()
-	if err != nil || p1 != p2 {
-		t.Fatalf("LoginBridgePath not idempotent: %q vs %q (%v)", p1, p2, err)
-	}
-	base := filepath.Base(p1)
-	if !strings.HasPrefix(base, "login-bridge-") || !strings.HasSuffix(base, ".mjs") ||
-		len(base) != len("login-bridge-")+16+len(".mjs") {
-		t.Fatalf("unexpected content-hashed filename: %q", base)
-	}
-	raw, err := os.ReadFile(p1)
-	if err != nil || !bytes.Equal(raw, LoginBridgeSource()) {
-		t.Fatalf("extracted bridge differs from embedded source (%v)", err)
-	}
-	// A truncated file is rewritten by a fresh manager.
-	if err := os.WriteFile(p1, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m2 := NewManager(Options{CacheRoot: filepath.Dir(filepath.Dir(filepath.Dir(p1)))})
-	if _, err := m2.LoginBridgePath(); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(p1); !bytes.Equal(raw, LoginBridgeSource()) {
-		t.Fatal("stale bridge file was not rewritten")
-	}
-	// Independent of the MCP bridge source.
-	if bytes.Equal(LoginBridgeSource(), BridgeSource()) {
-		t.Fatal("login bridge must be a separate extension")
-	}
-}
-
-func TestLoginBridgeSourceContract(t *testing.T) {
-	src := string(LoginBridgeSource())
-	if n := len(src); n < 1500 || n > 8<<10 {
-		t.Fatalf("login bridge size %d outside 1.5-8 KiB", n)
-	}
-	for _, needle := range []string{
-		"WSLOGIN ", "setTimeout", "session_start", "prompt_cancel", "listCredentials",
-		"type: \"done\"", "type: \"hello\"", "WS_PI_LOGIN_ACTION", "WS_PI_LOGIN_PROVIDER",
-		"WS_PI_LOGIN_METHOD", "AbortController", "signal.aborted", "ctx.ui.input", "ctx.ui.notify",
-	} {
-		if !strings.Contains(src, needle) {
-			t.Errorf("login bridge missing %q", needle)
-		}
-	}
-	// Pi persists credentials itself; the bridge must never write auth.json.
-	for _, banned := range []string{"writeFile", "appendFile", "node:fs", "createWriteStream"} {
-		if strings.Contains(src, banned) {
-			t.Errorf("login bridge must not contain %q", banned)
-		}
-	}
-	// session_start must return synchronously: no async handler.
-	i := strings.Index(src, `pi.on("session_start"`)
-	if i < 0 {
-		t.Fatal("no session_start handler")
-	}
-	if handler := src[i : i+160]; strings.Contains(handler, "async") || strings.Contains(handler, "await") {
-		t.Fatalf("session_start handler must not be async/await: %q", handler)
-	}
-}
 
 // bridgeHarness drives the bridge under node with a fake Pi runtime. The
 // bridge path is imported as a file: URL; a bare Windows path (C:\...) is read
@@ -90,30 +26,33 @@ let handler;
 mod.default({ on: (n, h) => { if (n === "session_start") handler = h; } });
 const realExit = process.exit.bind(process);
 process.exit = (c) => { console.log(JSON.stringify({ exit: c, frames })); realExit(c); };
-const inputs = [];
+
 const ctx = {
   ui: {
     notify: (m) => frames.push(m),
     input: (title, ph, opts) => new Promise((res) => {
-      inputs.push(title);
       frames.push("INPUT " + title);
       if (opts && opts.signal) opts.signal.addEventListener("abort", () => res(undefined), { once: true });
-      if (scenario === "cancel") setTimeout(() => res(undefined), 30);
-      else if (scenario === "apikey") setTimeout(() => res("sk-very-secret"), 30);
-      else if (scenario === "empty") setTimeout(() => res(""), 30);
+      if (scenario === "cancel") res(undefined);
+      else if (scenario === "apikey") res("sk-very-secret");
+      else if (scenario === "empty") res("");
     }),
   },
   modelRegistry: { runtime: {
     getProviders: () => [{ id: "openai" }, { id: "anthropic" }],
-    listCredentials: () => [{ providerId: "openai", type: "api_key", key: "sk-leak-check" }],
+    listCredentials: async () => [{ providerId: "openai", type: "api_key", key: "sk-leak-check" }],
     logout: async () => {},
-    login: async (id, method, inter) => {
+    login: async (id, method, inter, options) => {
+      const device = options.getDeviceId();
+      if (device !== options.getDeviceId() || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(device)) {
+        throw Error("invalid OpenAI device id");
+      }
       inter.notify({ type: "progress", message: "starting" });
       if (scenario === "race") {
         const ac = new AbortController();
         const p = inter.prompt({ type: "manual_code", message: "paste", signal: ac.signal });
         const pend = p.catch((e) => "rejected:" + e.message);
-        setTimeout(() => ac.abort(), 40);
+        ac.abort();
         const r = await pend;
         inter.notify({ type: "progress", message: "Exchanging " + r });
         return { type: "oauth" };
@@ -137,50 +76,35 @@ func runBridgeHarness(t *testing.T, scenario string, env ...string) (exit int, f
 	if err := os.WriteFile(harness, []byte(bridgeHarness), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(Options{CacheRoot: t.TempDir()})
-	bridge, err := m.LoginBridgePath()
+	bridge, err := filepath.Abs("pi_login_bridge.mjs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, harness, bridge, scenario)
-	cmd.Env = append(os.Environ(), env...)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, harness, bridge, scenario)
+	cmd.Dir = dir
+	cmd.Env = append([]string{"HOME=" + dir, "USERPROFILE=" + dir, "PI_CODING_AGENT_DIR=" + dir}, env...)
 	stdin, err := cmd.StdinPipe() // held open: stdin EOF is a cancel
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stdin.Close()
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	waited := make(chan struct{})
-	var line string
-	go func() {
-		defer close(waited)
-		sc := bufio.NewScanner(stdout)
-		sc.Buffer(make([]byte, 0, 1<<16), 1<<20)
-		for sc.Scan() {
-			line = sc.Text()
-		}
-		_ = cmd.Wait()
-	}()
-	select {
-	case <-waited:
-	case <-time.After(15 * time.Second):
-		_ = cmd.Process.Kill()
-		t.Fatal("bridge harness timed out")
+	line, err := cmd.Output()
+	if ctx.Err() != nil || (err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1)) {
+		t.Fatalf("bridge harness: %v, context: %v, stderr: %s", err, ctx.Err(), stderr.String())
 	}
 	var res struct {
 		Exit   int      `json:"exit"`
 		Frames []string `json:"frames"`
 	}
-	if err := json.Unmarshal([]byte(line), &res); err != nil {
+	if err := json.Unmarshal(line, &res); err != nil {
 		t.Fatalf("harness output %q: %v; stderr: %s", line, err, stderr.String())
+	}
+	if len(res.Frames) == 0 || res.Exit != cmd.ProcessState.ExitCode() {
+		t.Fatalf("invalid harness result for exit %d: %s", cmd.ProcessState.ExitCode(), line)
 	}
 	return res.Exit, res.Frames
 }

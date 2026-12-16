@@ -119,7 +119,7 @@ export class FakeElement {
     this.listeners.set(type, list);
   }
 
-  dispatchEvent(ev: { type: string; target?: unknown; key?: string; preventDefault?: () => void; stopPropagation?: () => void }): boolean {
+  dispatchEvent(ev: { type: string; target?: unknown; key?: string; detail?: number; preventDefault?: () => void; stopPropagation?: () => void }): boolean {
     const eventObj = {
       preventDefault: () => {},
       stopPropagation: () => {},
@@ -134,7 +134,7 @@ export class FakeElement {
 
   click(): void {
     if (this.disabled) return;
-    this.dispatchEvent({ type: "click", target: this });
+    this.dispatchEvent({ type: "click", target: this, detail: 0 });
   }
 
   focus(): void {
@@ -186,12 +186,24 @@ export class FakeDocument {
   documentElement: FakeElement;
   body: FakeElement;
   activeElement: FakeElement | null = null;
+  listeners = new Map<string, Array<(ev: unknown) => void>>();
 
   constructor(leadRid: string) {
     this.documentElement = new FakeElement(this, "html");
     this.documentElement.setAttribute("data-rid", leadRid);
     this.body = new FakeElement(this, "body");
     this.documentElement.append(this.body);
+  }
+
+  addEventListener(type: string, fn: (ev: unknown) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  dispatchEvent(ev: Parameters<FakeElement["dispatchEvent"]>[0]): boolean {
+    for (const fn of this.listeners.get(ev.type) ?? []) fn({ target: this, ...ev });
+    return true;
   }
 
   createElement(tag: string): FakeElement {

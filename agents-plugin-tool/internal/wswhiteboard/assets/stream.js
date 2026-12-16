@@ -84,7 +84,7 @@
     if (row.querySelector('.wb-asks, .card.ask:not(.done):not(.answered), .card[data-kind="ask"]:not(.done):not(.answered), [data-status="open"], [data-ask-open]')) reasons.push('open-ask');
     if (row.querySelector('.xterm, .tm-host')) reasons.push('terminal');
     var host = row.closest('.wb-history');
-    if (foldProtected(row) || host && (host._wbHistoryPending || []).some(function (op) { return op.row === row; })) reasons.push('nav-transaction');
+    if (foldProtected(row) || seekProtected(row) || host && (host._wbHistoryPending || []).some(function (op) { return op.row === row; })) reasons.push('nav-transaction');
     return reasons;
   }
   // A row's leases re-sync only when its reasons or node count changed.

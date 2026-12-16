@@ -30,6 +30,7 @@ type WhiteboardStores struct {
 	once           sync.Once
 	err            error
 
+	search        boardSearchCache
 	idle          time.Duration
 	options       wswhiteboard.BoardDBOptions
 	changed       func(root, key string)
@@ -357,6 +358,7 @@ func (s *WhiteboardStores) Close() error {
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.closed = true
+		s.search.close()
 		slots := s.slots
 		s.slots = nil
 		for _, slot := range slots {

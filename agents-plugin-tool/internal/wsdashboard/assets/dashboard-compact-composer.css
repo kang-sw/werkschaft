@@ -22,7 +22,7 @@
   flex: none;
   box-sizing: border-box;
   margin: 6px 8px 8px;
-  padding: 9px 9px 7px;
+  padding: 13px 9px 7px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -43,8 +43,11 @@
 .ccomp .cc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; min-width: 0; }
 .ccomp .cc-well { position: relative; display: flex; align-items: center; min-width: 0; background: var(--cc-well); border-radius: 10px; padding: 2px 10px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent); transition: box-shadow .12s ease; }
 .ccomp .cc-well:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 72%, transparent); }
-.ccomp .cc-input, .ccomp .cc-well .wsc-editor { flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; border: 0; border-radius: 0; background: transparent; color: var(--wb-fg); font-family: var(--wb-sans, system-ui, sans-serif); font-size: 13px; line-height: 20px; padding: 5px 0; min-height: 30px; max-height: 88px; resize: none; outline: none; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
-.ccomp .cc-input { overflow-y: hidden; }
+.ccomp .cc-row .cc-well :is(.cc-input, .wsc-editor, .cc-size-mirror) { flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; border: 0; border-radius: 0; background: transparent; color: var(--wb-fg); font-family: var(--wb-sans, system-ui, sans-serif); font-size: 13px; line-height: 20px; padding: 5px 0; min-height: 30px; max-height: 88px; resize: none; outline: none; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+.ccomp .cc-input { field-sizing: content; }
+.ccomp .cc-well:has(> .cc-size-mirror) { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+.ccomp .cc-well > :is(.cc-input, .cc-size-mirror) { grid-area: 1 / 1; }
+.ccomp .cc-well .cc-size-mirror { visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; }
 .ccomp .cc-input::placeholder { color: var(--wb-muted-fg); }
 .ccomp .cc-input:focus { outline: none; }
 .ccomp .cc-input:disabled { opacity: .6; }
@@ -121,19 +124,24 @@
   position: relative;
   flex: none;
   margin: 6px 8px 8px;
-  padding: 9px 9px 7px;
+  padding: 13px 9px 7px;
   gap: 5px;
   border-radius: 12px;
   background: var(--cc-card);
   box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--cc-rim);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "row row" "foot ctx";
+  grid-template-areas: var(--cc-images,) var(--cc-chips,) "row row" "foot ctx";
   contain: style;
 }
+/* Only allocate populated rows. Empty tracks would keep a gap and could
+   capture auto-placed siblings that normally follow the footer. */
+:root[data-compact="1"] .composer:has(> .cimgs:not(:empty)) { --cc-images: "images images"; }
+:root[data-compact="1"] .composer:has(> .cchips:not(:empty)) { --cc-chips: "chips chips"; }
+:root[data-compact="1"] .composer > .cimgs { grid-area: images; }
+:root[data-compact="1"] .composer > .cchips { grid-area: chips; }
 :root[data-compact="1"] .composer > .crow { grid-area: row; }
 :root[data-compact="1"] .composer > .cfoot { grid-area: foot; min-width: 0; padding-top: 0; flex-wrap: nowrap; overflow: hidden; align-items: center; height: 24px; gap: 3px; }
-:root[data-compact="1"] .composer > .cimgs, :root[data-compact="1"] .composer > .cchips { grid-column: 1 / -1; }
 /* The ctx region is an inline-size container on the session page, which makes
    its intrinsic width 0 and leaves the auto column empty: the ring then spills
    past the card's right edge. Here it is a plain content-sized cell that never

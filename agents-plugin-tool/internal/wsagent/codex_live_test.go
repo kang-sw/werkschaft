@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -231,26 +232,37 @@ func TestCodexInstalledAcceptance(t *testing.T) {
 // codexLiveCapture observes the real holder wire, not environment/credentials.
 type codexLiveCapture struct {
 	*wsholdertest.Host
-	mu    sync.Mutex
-	lines []string
+	mu      sync.Mutex
+	lines   []string
+	invalid bool
 }
 
 func (c *codexLiveCapture) Input(id string, data []byte, eof bool) error {
-	c.mu.Lock()
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		if line != "" {
-			c.lines = append(c.lines, ">> "+line)
-		}
-	}
-	c.mu.Unlock()
+	c.record(">> ", data)
 	return c.Host.Input(id, data, eof)
 }
 
 func (c *codexLiveCapture) HolderEvent(_ string, event wsholder.Event) {
 	if event.Event == "output" && event.Stream == "stdout" {
-		c.mu.Lock()
-		c.lines = append(c.lines, strings.TrimSpace(string(event.Data)))
-		c.mu.Unlock()
+		c.record("", event.Data)
+	}
+}
+
+// Strip thread credentials before buffering either direction. Never keep
+// an undecodable fragment or include it in a test failure.
+func (c *codexLiveCapture) record(prefix string, data []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line == "" {
+			continue
+		}
+		clean, err := sanitizeCodexCapture(prefix + line)
+		if err != nil {
+			c.invalid = true
+			continue
+		}
+		c.lines = append(c.lines, strings.TrimSuffix(clean, "\n"))
 	}
 }
 
@@ -258,6 +270,9 @@ func (c *codexLiveCapture) save(t *testing.T, path string, replacements map[stri
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.invalid {
+		t.Fatal("invalid Codex frame, refusing to save capture")
+	}
 	text := strings.Join(c.lines, "\n") + "\n"
 	for from, to := range replacements {
 		if from != "" {
@@ -306,10 +321,19 @@ func sanitizeCodexCapture(text string) (string, error) {
 	return out.String(), nil
 }
 
-func sanitizeCodexCaptureValue(value any) {
+// Account for dotted config overrides and diagnostic strings containing
+// serialized headers as well as the ordinary nested JSON representation.
+var codexCaptureHeader = regexp.MustCompile(`(?i)(^|\.)(http[_-]?headers|authorization)(\.|$)`)
+var codexCaptureCredential = regexp.MustCompile(`(?i)\bbearer\s+|\b(http[_-]?headers|authorization)["']?\s*[:=]`)
+
+func sanitizeCodexCaptureValue(value any) any {
 	switch value := value.(type) {
 	case map[string]any:
 		for key, child := range value {
+			if codexCaptureHeader.MatchString(key) || codexCaptureCredential.MatchString(key) {
+				delete(value, key)
+				continue
+			}
 			normalized := strings.ToLower(strings.ReplaceAll(key, "_", ""))
 			switch normalized {
 			case "cwd", "hostname", "accountid", "email", "installationid", "environmentid", "projectid",
@@ -329,14 +353,19 @@ func sanitizeCodexCaptureValue(value any) {
 			case "useragent":
 				value[key] = "synthetic-agent"
 			default:
-				sanitizeCodexCaptureValue(child)
+				value[key] = sanitizeCodexCaptureValue(child)
 			}
 		}
 	case []any:
-		for _, child := range value {
-			sanitizeCodexCaptureValue(child)
+		for i, child := range value {
+			value[i] = sanitizeCodexCaptureValue(child)
+		}
+	case string:
+		if codexCaptureCredential.MatchString(value) {
+			return "<redacted>"
 		}
 	}
+	return value
 }
 
 // Count the actual Codex process's descendant stdio ws-mcp launchers, not

@@ -49,7 +49,11 @@ type Hub struct {
 	attachGeneration func(context.Context, core.Record) (*core.Client, error)
 	dialRole         func(context.Context, core.Endpoint) (*core.Client, error)
 	generations      map[string]*generation
-	shardScan        uint64 // completed fallback scans, protected by mu
+	shardScanMu      sync.Mutex // independent discovery, reconnect and retirement
+	shardScan        uint64     // completed shard scans, protected by mu
+	shardScanDone    chan struct{}
+	shardScanning    bool
+	shardIncomplete  bool
 	// drainOnly marks legacy namespaces and foreign shards under mu.
 	drainOnly        map[string]bool
 	entries          map[string]*entry
@@ -62,6 +66,7 @@ type Hub struct {
 	done             chan struct{}
 	wg               sync.WaitGroup
 	retireWake       chan struct{}
+	shardRetireWake  chan struct{}
 	// attachForResync is a test seam for failing resync attach without closing
 	// the shared client connection. Nil uses h.attach(..., true).
 	attachForResync func(context.Context, *entry, *core.Client, uint64) error
@@ -177,25 +182,27 @@ func New(o Options) *Hub {
 		}
 	}
 	h := &Hub{
-		opts:           o,
-		shardDiscovery: shardDiscovery,
-		shardBoot:      newShardBootNonce(),
-		retireWake:     make(chan struct{}, 1),
-		generations:    map[string]*generation{},
-		drainOnly:      map[string]bool{},
-		entries:        map[string]*entry{},
-		rawIDs:         map[string]string{},
-		shards:         map[wsholder.ShardKey]*shardBucket{},
-		shardSlots:     map[shardSlotKey]map[*shardInstance]struct{}{},
-		shardByID:      map[string]*shardInstance{},
-		shardFloor:     map[shardSlotKey]uint64{},
-		ctx:            ctx,
-		cancel:         cancel,
-		done:           make(chan struct{}),
+		opts:            o,
+		shardDiscovery:  shardDiscovery,
+		shardBoot:       newShardBootNonce(),
+		retireWake:      make(chan struct{}, 1),
+		shardRetireWake: make(chan struct{}, 1),
+		generations:     map[string]*generation{},
+		drainOnly:       map[string]bool{},
+		entries:         map[string]*entry{},
+		rawIDs:          map[string]string{},
+		shards:          map[wsholder.ShardKey]*shardBucket{},
+		shardSlots:      map[shardSlotKey]map[*shardInstance]struct{}{},
+		shardByID:       map[string]*shardInstance{},
+		shardFloor:      map[shardSlotKey]uint64{},
+		ctx:             ctx,
+		cancel:          cancel,
+		done:            make(chan struct{}),
 	}
 	h.drained = sync.NewCond(&h.mu)
-	h.wg.Add(1)
-	go h.retirementWorker()
+	h.wg.Add(2)
+	go h.retirementWorker(h.retireWake, false)
+	go h.retirementWorker(h.shardRetireWake, true)
 	return h
 }
 
@@ -257,6 +264,7 @@ func (h *Hub) Run() {
 	if closed {
 		return
 	}
+	h.ScanShardsForStartup()
 	budget := h.opts.InitialScanTimeout
 	if budget <= 0 {
 		budget = 10 * time.Second
@@ -339,6 +347,8 @@ func (h *Hub) Close() {
 	h.mu.Unlock()
 	h.scanMu.Lock()
 	h.scanMu.Unlock()
+	h.shardScanMu.Lock()
+	h.shardScanMu.Unlock()
 	h.ensureMu.Lock()
 	h.ensureMu.Unlock()
 	h.closeShards()
@@ -744,7 +754,7 @@ func signalNumber(name string) *int {
 	return nil
 }
 
-// Lock order: lifecycleMu -> scanMu -> generation.setupMu -> mu; selection
+// Lock order: lifecycleMu -> (scanMu or shardScanMu) -> generation.setupMu -> mu; selection
 // takes ensureMu (Hub.ensureMu for Core/PTY or shardInstance.ensureMu for
 // shards) -> generation.setupMu -> mu, then mu for registration.
 // Retirement never takes ensureMu/setupMu. client.eventMu -> mu remains unchanged. Never wait for

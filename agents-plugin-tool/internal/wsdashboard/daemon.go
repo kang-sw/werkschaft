@@ -246,11 +246,11 @@ type DaemonOptions struct {
 	// SlotAuthPreflight optionally validates a newly logged-in harness slot
 	// directory before registering it (D14). Nil falls back to wscred.SlotAuthReady.
 	SlotAuthPreflight func(harness, configDir string) error
-	// PiRuntime is the shared managed Pi runtime manager. Nil leaves managed
-	// Pi runtime and PTY login routes unavailable.
+	// PiRuntime resolves the bundled SDK and its host. Nil leaves the
+	// runtime and login routes unavailable.
 	PiRuntime *wspiruntime.Manager
-	// OnPiRuntimeChanged runs after managed Pi runtime install/uninstall or
-	// Pi account slot mutations so cached model choices invalidate immediately.
+	// OnPiRuntimeChanged runs after Pi account slot mutations
+	// so cached model choices invalidate immediately.
 	OnPiRuntimeChanged func()
 	// AgentRecordValidator validates legacy agent.json captures during the
 	// one-time SQLite metadata cutover (wsmeta.StoreAgentRecord). Production
@@ -339,7 +339,7 @@ type DaemonOptions struct {
 	piLoginIdleTimeout time.Duration
 	// piLoginDisconnectGrace overrides the WebSocket disconnect grace period in tests.
 	piLoginDisconnectGrace time.Duration
-	// piLoginCommand replaces the managed Pi binary/args for PTY login in tests.
+	// piLoginCommand replaces the SDK host and arguments for PTY login in tests.
 	piLoginCommand func(provider string) (string, []string, error)
 	// CacheGC overrides the cache GC bounds; nil reads the WS_CACHE_GC*
 	// environment once at start (CacheGCConfigFromEnv).
@@ -600,8 +600,6 @@ type Daemon struct {
 	harnessAuthTimeout        time.Duration
 	piRuntime                 *wspiruntime.Manager
 	onPiRuntimeChanged        func()
-	piRuntimeState            piRuntimeController
-	piRuntimeInstall          func(context.Context, wspiruntime.ProgressFunc) error
 	piLogin                   piLoginController
 	piNative                  piNativeController
 	piLoginTimeout            time.Duration
@@ -654,23 +652,28 @@ type Daemon struct {
 	// execHUD is the job HUD's service (SetExecJobs); execRev the revision of
 	// the hosted exec job set the streams send as the opaque execjobs event
 	// (ExecJobsChanged bumps it).
-	execHUD              atomic.Pointer[ExecJobsService]
-	execRev              atomic.Int64
-	lockService          atomic.Pointer[LockService]
-	lockServiceMu        sync.Mutex
-	lockServiceCh        chan struct{}
-	lockHistory          atomic.Pointer[wslockhistory.Store]
-	lockHistoryOpenMu    sync.Mutex
-	lockHistoryOpen      func() (*wslockhistory.Store, error)
-	lockHistoryAttempted bool
-	lockHistoryClosed    bool
-	lockHistoryMu        sync.Mutex
-	lockProfiles         atomic.Pointer[[]string]
-	lockTransferTune     lockTransferTuneState
-	localLockLanes       localLockLaneCache
-	lockHistoryLanes     lockHistoryLaneCache
-	trackerData          atomic.Int64
-	trackerAnswers       trackerAnswers
+	execHUD                 atomic.Pointer[ExecJobsService]
+	execRev                 atomic.Int64
+	lockService             atomic.Pointer[LockService]
+	lockServiceMu           sync.Mutex
+	lockServiceCh           chan struct{}
+	lockHistory             atomic.Pointer[wslockhistory.Store]
+	lockHistoryOpenMu       sync.Mutex
+	lockHistoryOpen         func() (*wslockhistory.Store, error)
+	lockHistoryAttempted    bool
+	lockHistoryClosed       bool
+	lockHistoryMu           sync.Mutex
+	lockProfiles            atomic.Pointer[[]string]
+	lockProfileLoadMu       sync.Mutex
+	lockIdentityMu          sync.Mutex
+	lockProfileFingerprints atomic.Pointer[map[string]string]
+	lockIdentityEpoch       atomic.Uint64
+	lockIdentityMemos       map[string]*lockIdentityMemo
+	lockTransferTune        lockTransferTuneState
+	localLockLanes          localLockLaneCache
+	lockHistoryLanes        lockHistoryLaneCache
+	trackerData             atomic.Int64
+	trackerAnswers          trackerAnswers
 	// entries caches rendered conversation entries per session.
 	entries *entryCache
 	// entryFiles caches the parsed drained entries per session (ring entries

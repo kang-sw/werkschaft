@@ -2,14 +2,15 @@
 declare namespace ws {
   namespace daemon {
     /**
-     * Issue an authenticated local loopback HTTP request to the dashboard daemon itself (opted-in top-level hosted leads only). GET and HEAD execute immediately; all other HTTP verbs block up to 120s behind a 1-click user confirmation banner in the active local dashboard shell tab. Credential-bearing routes, auth routes, /settings, /shutdown, /api/daemon/bridge-reply, and /api/daemon/grants* are always forbidden.
+     * Hosted top-level leads only (opted-in or companion-work). Send authenticated local loopback HTTP requests to the dashboard daemon. GET and HEAD run immediately. Other verbs wait up to 120s for the 1-click confirmation banner in the active local dashboard shell tab unless already approved. Credential-bearing and auth routes, /settings, /shutdown, /api/daemon/bridge-reply and /api/daemon/grants* are forbidden.
      * @returnsGo wsdashboard.DaemonCurlResponse
+     * @wireDesc Hosted top-level leads only (opted-in or companion-work). Authenticated dashboard loopback. GET/HEAD run immediately. Other verbs require approval (120s). Credential, auth, settings, shutdown, bridge-reply and grant routes blocked. See ws/doc for limits.
      * @tier 2
-     * @brief Send an authenticated loopback request to this dashboard; opted-in hosted leads only.
+     * @brief Send an authenticated loopback HTTP request to the local dashboard.
      */
     function curl(args: {
       /**
-       * HTTP method (e.g. GET, HEAD, POST, PUT, PATCH, DELETE). GET and HEAD run immediately; all other methods require 1-click confirmation.
+       * HTTP verb (e.g. GET, HEAD, POST, PUT, PATCH, DELETE). No controls. Trimmed and uppercased, 1..16 A-Z letters.
        */
       method: string;
       /**
@@ -17,11 +18,11 @@ declare namespace ws {
        */
       path: string;
       /**
-       * Optional request body (POST-class methods only; max 256 KiB; rejected for GET and HEAD).
+       * Max 256 KiB. Forbidden for GET and HEAD.
        */
       body?: string;
       /**
-       * Optional request headers. Only Accept and Content-Type are allowed; all other headers are rejected.
+       * Only Accept and Content-Type are allowed.
        */
       headers?: Record<string, string>;
       /**
@@ -33,7 +34,7 @@ declare namespace ws {
        */
       session_key?: string;
       /**
-       * Optional explicit local dashboard tab ID for routing a confirmation banner.
+       * Local tab ID for the confirmation banner.
        */
       tab_id?: string;
     }): Record<string, unknown>;
@@ -43,10 +44,10 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * List connected local dashboard shell tabs ordered from most recently focused visible tab first (opted-in top-level hosted leads only). Runs immediately without confirmation.
+     * Hosted top-level leads only (opted-in, companion-body or companion-work). Return connected dashboard shell tabs with the most recently focused visible tab first. Runs immediately without confirmation.
      * @returnShape { tabs: { tab_id: string; visible: boolean; focused: boolean; last_focused_at: number; active_route?: string; active_reply_id?: string; capabilities: { native_capture: boolean; confirm_banner: boolean; }; view?: string; project?: string; }[] | null }
      * @tier 2
-     * @brief List connected dashboard tabs, most recently focused first; opted-in hosted leads only.
+     * @brief List local dashboard tabs in focus order.
      */
     function tabs(args: {
       /**
@@ -60,10 +61,10 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * Capture a bounded semantic/accessibility DOM snapshot of the targeted local dashboard tab (most recently focused visible tab by default, or explicit tab_id). Includes active route, framed session, modal state, stable data-ws-* attributes, and ephemeral ref handles bound to snapshot generation (invalidated by the next snapshot or navigation). Hard caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks password/secret inputs and credentials.
+     * Hosted top-level leads only (opted-in, companion-body or companion-work). Capture a bounded accessibility snapshot with active route, framed session, modal state and stable data-ws-* attributes. Omit tab_id for the most recently focused visible tab. Ephemeral ref handles are bound to the snapshot generation and expire on navigation or the next snapshot. Caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks credentials and password/secret inputs.
      * @returnsGo wsdashboard.DaemonDOMSnapshot
      * @tier 2
-     * @brief Read a bounded semantic snapshot of a dashboard tab; defaults to the last focused visible tab.
+     * @brief Inspect a local dashboard tab's semantic DOM and get temporary refs.
      */
     function dom(args: {
       /**
@@ -71,7 +72,7 @@ declare namespace ws {
        */
       interactive_only?: boolean;
       /**
-       * Optional node limit clamped to [1, 1500].
+       * Positive node limit capped at 1500.
        */
       max_nodes?: int;
       /**
@@ -83,7 +84,7 @@ declare namespace ws {
        */
       session_key?: string;
       /**
-       * Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).
+       * Local dashboard tab ID. Defaults to the most recently focused visible tab.
        */
       tab_id?: string;
     }): Record<string, unknown>;
@@ -93,70 +94,85 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * Drive strictly allowlisted semantic UI actions in the targeted local dashboard tab (zero arbitrary JS eval). Non-destructive actions (navigate, focus_session, open_settings, select_panel) run immediately; mutating actions (click_ref, fill_ref) validate snapshot generation/ref and block up to 120s behind the top-level shell 1-click user confirmation banner.
+     * Hosted top-level leads only (opted-in or companion-work). Run semantic actions in a local dashboard tab without arbitrary JS evaluation. Non-destructive actions navigate, focus_session, open_settings and select_panel run immediately. Mutating actions click_ref and fill_ref validate the active snapshot generation and ref, then wait up to 120s for the top-level shell's 1-click confirmation banner unless already approved.
      * @returnsGo wsdashboard.DaemonUIResponse
+     * @wireDesc Hosted top-level leads only (opted-in or companion-work). Local UI. navigate takes path, focus_session takes reply_id, select_panel takes panel. open_settings accepts section and scope. click_ref/fill_ref require a fresh daemon.dom ref and approval (120s). See ws/doc.
      * @tier 2
-     * @brief Drive allowlisted UI actions in a local tab.
+     * @brief Drive allowlisted dashboard UI actions.
      */
     function ui(args: {
       /**
        * Allowlisted semantic UI action.
+       * @wireOmit
        */
       action: "navigate" | "focus_session" | "open_settings" | "select_panel" | "click_ref" | "fill_ref";
       /**
        * For focus_session: optional conversation entry ID to reveal (#entry=<entry_id>).
+       * @wireOmit
        */
       entry_id?: string;
       /**
        * Optional snapshot generation to assert against the tab's active snapshot.
+       * @wireOmit
        */
       generation?: int;
       /**
        * For select_panel: semantic dashboard panel to focus or open.
+       * @wireOmit
        */
       panel?: "convo" | "conversation" | "board" | "files" | "term" | "terminal" | "git" | "overview" | "ticketmap" | "rail" | "search";
       /**
        * For navigate: daemon-relative path starting with '/' (e.g. '/', '/s/<reply_id>', '/s/<reply_id>#entry=<key>', '/settings').
+       * @wireOmit
        */
       path?: string;
       /**
        * For click_ref / fill_ref: ephemeral ref handle from the active daemon.dom snapshot.
+       * @wireOmit
        */
       ref?: string;
       /**
        * For focus_session: session reply ID to focus.
+       * @wireOmit
        */
       reply_id?: string;
       /**
        * For open_settings: optional config scope.
+       * @wireOmit
        */
       scope?: "global" | "project" | "repo" | "session";
       /**
        * For open_settings: optional settings section.
+       * @wireOmit
        */
       section?: "workflow" | "appearance" | "scenery" | "prompts" | "agents" | "tiers" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters";
       /**
        * For open_settings: optional session reply ID context.
+       * @wireOmit
        */
       session?: string;
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key?: string;
       /**
-       * Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).
+       * Local dashboard tab ID. Defaults to the most recently focused visible tab.
+       * @wireOmit
        */
       tab_id?: string;
       /**
        * For open_settings: optional scope target.
+       * @wireOmit
        */
       target?: string;
       /**
-       * For fill_ref: text value to fill into the referenced input (max 64 KiB; masked in confirmation summary for sensitive inputs).
+       * For fill_ref: input text up to 64 KiB. Sensitive inputs are masked in the confirmation summary.
        */
       value?: string;
       /**
        * For open_settings: optional worktree context.
+       * @wireOmit
        */
       worktree?: string;
     }): Record<string, unknown>;
@@ -166,10 +182,10 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * Capture visual state of the targeted local dashboard tab (most recently focused visible tab by default, or explicit tab_id). Runs immediately without confirmation. Staged selection: Tier A native desktop WebView PNG (mode='native', live=true) written under the daemon's per-session cache directory (max 8 MiB, never inlined); else Tier B optional headless Playwright route render (mode='route_render', live=false) when configured at runtime; else Tier C honest dom_fallback (mode='dom_fallback', live=false, reason='screenshot_unavailable') with a bounded daemon.dom snapshot.
+     * Hosted top-level leads only (opted-in or companion-work). Capture local visual state immediately without confirmation. Omit tab_id for the most recently focused visible tab. Prefer a live native desktop WebView PNG (mode=native, live=true, per-session daemon cache, max 8 MiB, never inlined). Otherwise try a configured headless Playwright route render (mode=route_render, live=false), then a bounded daemon.dom snapshot (mode=dom_fallback, live=false, reason=screenshot_unavailable).
      * @returnsGo wsdashboard.DaemonScreenshotResponse
      * @tier 2
-     * @brief Capture a dashboard tab's visual state; defaults to the most recently focused visible tab.
+     * @brief Capture a dashboard tab image or fall back to a DOM snapshot.
      */
     function screenshot(args: {
       /**
@@ -177,7 +193,7 @@ declare namespace ws {
        */
       session_key?: string;
       /**
-       * Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).
+       * Local dashboard tab ID. Defaults to the most recently focused visible tab.
        */
       tab_id?: string;
     }): Record<string, unknown>;
@@ -187,10 +203,10 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * Request scoped timed auto-approval (1-30m) for multi-step dashboard control workflows in one confirmation (opted-in top-level leads and companion-work only). Fast-passes when active session grants already cover all scopes for the requested duration.
+     * Hosted top-level leads only (opted-in or companion-work). One scoped owner confirmation covers multi-step dashboard control workflows for 1-30 minutes. Skip confirmation if active session grants already cover every scope for the duration.
      * @returnsGo wsdashboard.DaemonPermissionResult
      * @tier 2
-     * @brief Request timed scoped dashboard auto-approval in one owner confirmation; leads or companion-work only.
+     * @brief Request timed dashboard auto-approval for exact scopes.
      */
     function request_permission(args: {
       /**
@@ -219,148 +235,111 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * Draw a non-mutating guide highlight (spotlight, pulse, or ring with an optional short comment) over one element in the targeted local dashboard tab, or clear highlights. Runs immediately without confirmation; changes no product state. Target by daemon.dom ref, CSS selector, or visible text. Optional hybrid-guide fields run as 0ms client reflexes with no model wait: after_click_message (bubble after the user clicks the target), off_target_message (micro-bubble at the cursor when they click elsewhere), next_prep_message (shown while you prepare the next step), finish_label (final-step Finish button), and steps[] (a static multi-step script the client advances with a Next button; control returns to you only for a click step, a finished script, or a dismissal, via ws/daemon.monitor events guide_step and guide_finished). Default output is one compact line; pass format=json for the structured object.
+     * Hosted top-level leads only (opted-in, companion-body or companion-work). Overlay a spotlight, pulse or ring with an optional guide comment on a local dashboard element by daemon.dom ref, CSS selector or visible text. No confirmation or product state change. The client advances a static multi-step script via the Next button without model waits (0ms). For hybrid-guide feedback, combine click bubbles (after_click_message, off_target_message) with next_prep_message or a final-step finish_label. Subscribe via ws/daemon.monitor to guide_step and guide_finished events for handoff on a click step, script completion or dismissal.
      * @returnsGo wsdashboard.DaemonHighlightResponse
+     * @wireDesc Hosted top-level leads only. Show a highlight via target or steps, or clear. See ws/doc.
      * @tier 2
-     * @brief Show or clear an element highlight with an optional guide comment; does not change the target.
+     * @brief Show or clear a non-mutating dashboard guide highlight.
      */
     function highlight(args: {
       /**
-       * show draws or replaces a highlight slot; clear removes one slot; clear_all removes every highlight.
+       * show draws or replaces a slot using target or steps. clear removes one slot by id. clear_all removes all slots and forbids id. Only show takes guide fields.
+       * @wireOmit
        */
       action: "show" | "clear" | "clear_all";
       /**
-       * For show: bubble shown at 0ms when the user clicks the highlighted target (at most 280 characters, plain text).
+       * Immediate bubble on a target click (plain text, max 280 characters).
+       * @wireOmit
        */
       after_click_message?: string;
       /**
-       * For show: optional guide text shown beside the highlight (at most 280 characters; rendered as plain text).
+       * Guide text beside a single highlight (plain text, max 280 characters).
+       * @wireOmit
        */
       comment?: string;
       /**
-       * For show: label of the prominent Finish button; marks the (last) step as final (at most 40 characters).
+       * Finish button label (max 40 characters). Marks the last step final.
+       * @wireOmit
        */
       finish_label?: string;
       /**
-       * "json" for the structured result; default is one compact text line.
+       * Trimmed, case-insensitive "text" or "json". Direct default one text line, Code Mode default JSON.
+       * @wireOmit
        */
       format?: string;
       /**
-       * Highlight slot id (letters, digits, '_' or '-', at most 32), default "default". Not accepted with clear_all.
+       * Slot id, 1..32 ASCII letters, digits, underscores or hyphens. Default "default".
+       * @wireOmit
        */
       id?: string;
       /**
-       * For show: next shows a Next button (default for steps[]); click waits for the user to click the target, then hands control back to you (default for a single highlight).
+       * next shows a Next button (default for scripts). click waits for a target click and returns control to you (default for one highlight).
+       * @wireOmit
        */
       interaction?: "next" | "click";
       /**
-       * For show: mark this (last) step final, so it shows the Finish button with a localized default label.
+       * Show Finish on the last step with a localized default label.
+       * @wireOmit
        */
       is_final?: boolean;
       /**
-       * For show: Next button label (at most 40 characters; localized default).
+       * Next button label, max 40 characters. Localized default.
+       * @wireOmit
        */
       next_label?: string;
       /**
-       * For show: message with a working pulse while you prepare the next step after a click or Next (at most 280 characters, plain text).
+       * Working pulse after a click or Next while you prepare the next step (plain text, max 280 characters).
+       * @wireOmit
        */
       next_prep_message?: string;
       /**
-       * For show: micro-bubble shown at the cursor when the user clicks outside the target and guide controls (at most 280 characters, plain text).
+       * Cursor bubble for clicks outside the target and guide controls (plain text, max 280 characters).
+       * @wireOmit
        */
       off_target_message?: string;
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key?: string;
       /**
-       * For show: static step script (at most 12) in place of target and comment. Top-level interaction, next_label, after_click_message, off_target_message, next_prep_message, and style are defaults for steps that omit them; finish_label and is_final close the last step. Each step: one of target or ref/selector/text, message (alias label), style, interaction, next_label, after_click_message, off_target_message, next_prep_message, and (last step only) finish_label or is_final.
+       * Static script of 1..12 steps instead of target and comment. Each step needs target (same rules below) or exactly one shorthand ref, selector or text. Guide message (alias label) is plain text up to 280 characters. Top-level defaults apply to style, interaction, next_label, after_click_message, off_target_message and next_prep_message. The same character limits apply per step. Only the last step takes finish_label or is_final, including top-level defaults.
+       * @wireOmit
        */
       steps?: Array<{
-        /**
-         * Bubble after the target click.
-         */
         after_click_message?: string;
-        /**
-         * Finish button label (last step only).
-         */
         finish_label?: string;
-        /**
-         * next (Next button, 0ms) or click (user clicks the target; control returns to you).
-         */
         interaction?: "next" | "click";
-        /**
-         * Mark the last step final.
-         */
         is_final?: boolean;
-        /**
-         * Alias of message.
-         */
         label?: string;
-        /**
-         * Guide text for this step (at most 280 characters).
-         */
         message?: string;
-        /**
-         * Next button label.
-         */
         next_label?: string;
-        /**
-         * Working message while you prepare the next step.
-         */
         next_prep_message?: string;
-        /**
-         * Cursor bubble for a click elsewhere.
-         */
         off_target_message?: string;
-        /**
-         * Shorthand for target.ref.
-         */
         ref?: string;
-        /**
-         * Shorthand for target.selector.
-         */
         selector?: string;
-        /**
-         * Overlay style for this step.
-         */
         style?: "spotlight" | "pulse" | "ring";
-        /**
-         * Exactly one of ref, selector, or text (as the top-level target).
-         */
         target?: object;
-        /**
-         * Shorthand for target.text.
-         */
         text?: string;
       }>;
       /**
-       * For show: overlay style, default spotlight.
+       * Overlay style, default spotlight.
+       * @wireOmit
        */
       style?: "spotlight" | "pulse" | "ring";
       /**
-       * Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).
+       * Local dashboard tab ID. Defaults to the most recently focused visible tab.
+       * @wireOmit
        */
       tab_id?: string;
       /**
-       * For show: exactly one of ref, selector, or text.
+       * Exactly one of ref (ephemeral handle from the active daemon.dom snapshot), selector (CSS, max 256 bytes, no controls) or text (visible text or accessible name, max 200 characters). Optional positive snapshot generation applies only to ref.
+       * @wireOmit
        */
       target?: {
-        /**
-         * Optional snapshot generation to assert (ref targets only).
-         */
         generation?: int;
-        /**
-         * Ephemeral ref handle from the active daemon.dom snapshot.
-         */
         ref?: string;
-        /**
-         * CSS selector (at most 256 bytes).
-         */
         selector?: string;
-        /**
-         * Visible text or accessible name (at most 200 characters).
-         */
         text?: string;
       };
     }): Record<string, unknown>;
@@ -370,26 +349,26 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * Start, stop, or inspect an opt-in, time-limited subscription to structural local dashboard UI events (debounced, max 12 deliveries per minute, delivered as system messages). Never carries typed text. One monitor per session; start replaces it. format=json for structured output.
+     * Hosted top-level leads only (opted-in, companion-body or companion-work). Start, stop or inspect an opt-in, time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session. Starting a new one replaces it.
      * @returnsGo wsdashboard.DaemonMonitorStatus
      * @tier 2
-     * @brief Monitor structural dashboard UI events for a bounded time; excludes typed text, max 12 deliveries/min.
+     * @brief Monitor structural dashboard UI events without typed text.
      */
     function monitor(args: {
       /**
-       * start (or replace), stop, or status.
+       * Only start takes event, timing and card options.
        */
       action: "start" | "stop" | "status";
       /**
-       * For start: batch ms, default 400 (300-2000).
+       * Batch window, 300..2000 ms (default 400).
        */
       debounce_ms?: int;
       /**
-       * For start: events to receive (default the first six; guide_* are opt-in).
+       * Default first six. Opt in to guide_step and guide_finished.
        */
       events?: Array<"tab_switched" | "section_changed" | "modal_opened" | "modal_closed" | "route_changed" | "highlight_clicked" | "guide_step" | "guide_finished">;
       /**
-       * "json" for structured output.
+       * Trimmed, case-insensitive "text" or "json". Direct default one text line, Code Mode default JSON.
        */
       format?: string;
       /**
@@ -397,15 +376,15 @@ declare namespace ws {
        */
       session_key?: string;
       /**
-       * For start: optional start-card subtitle (max 200 chars).
+       * Start-card subtitle, max 200 characters.
        */
       subtitle?: string;
       /**
-       * For start: short name (max 120 chars) shown on a start card, then as the badge. No secrets.
+       * Start card and badge name, max 120 characters. No secrets.
        */
       title?: string;
       /**
-       * For start: seconds, default 600 (60-900).
+       * 60..900 seconds (default 600).
        */
       ttl_sec?: int;
     }): Record<string, unknown>;

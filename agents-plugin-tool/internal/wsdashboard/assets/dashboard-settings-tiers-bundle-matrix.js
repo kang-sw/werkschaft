@@ -86,7 +86,7 @@
     const S = host.S, view = S.view, project = S.scope === "project";
     const bundles = legacy
       ? (view.bundles || []).filter(function (b) { return b.legacy_project; })
-      : (view.global_bundles || view.bundles || []);
+      : M.visibleBundles(view.global_bundles || view.bundles || []);
     const pendingRename = !legacy && S.scopes && S.scopes.global ? S.scopes.global.pendingRename : null;
 
     hideRefsTip(host.root);

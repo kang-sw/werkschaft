@@ -11,6 +11,15 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+// settlementAttempt belongs to one child checkpoint, including its mail
+// admission. The loop installs and clears it under mu. Closing done publishes
+// err to waiters even if a retry has already started for the same mark.
+type settlementAttempt struct {
+	mark uint64
+	done chan struct{}
+	err  error
+}
+
 // conv is one open conversation. Its loop goroutine owns the process and
 // every conversation write but Send's inbox write; the runner heartbeat
 // sweep may refresh only this conversation's registration heartbeat. Other
@@ -690,6 +699,8 @@ type conv struct {
 	reply        string
 	quitting     bool
 	kickDeferred atomic.Bool
+
+	settling *settlementAttempt // under mu, nil between attempts
 
 	pendingSettlement *settlementRetry // loop-owned, never persisted
 

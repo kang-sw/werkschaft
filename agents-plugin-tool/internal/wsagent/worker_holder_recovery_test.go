@@ -653,8 +653,6 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 			opened = &rec
 		}
 	}
-	recordWritten.Store(&observe)
-	t.Cleanup(func() { recordWritten.Store(nil) })
 
 	completeRecoveryWorker(t, h, BackendAgy, parentHolder)
 	wstestutil.Wait(t, "the parent final settled while holding for its child", func() (bool, string) {
@@ -668,6 +666,8 @@ func agyHeldFinalAndSuccessor(t *testing.T, viaReport bool) {
 	if mails := got.list(); len(mails) != 0 {
 		t.Fatalf("parent Turn 1 mailed while holding for child: %+v", mails)
 	}
+	recordWritten.Store(&observe)
+	t.Cleanup(func() { recordWritten.Store(nil) })
 	if !viaReport {
 		h.send(parent, "follow-up")
 	} else {

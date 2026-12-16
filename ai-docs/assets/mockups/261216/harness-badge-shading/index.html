@@ -1,0 +1,2183 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Werkschaft 하네스 뱃지 음영·그라데이션 비교 매트릭스 (S0–S7)</title>
+<style>
+  /* ==========================================================================
+     1. Werkschaft Canonical Surface & Typography Tokens (dashboard-style.md)
+     ========================================================================== */
+  :root,
+  :root[data-theme="dark"] {
+    --wb-bg: #141518;
+    --wb-card: #1e2024;
+    --wb-muted: #2b2d32;
+    --wb-well: #16181c;
+    --wb-topic: #2a2d33;
+    --wb-on-topic: #e4e5e8;
+    --wb-hover: #25272c;
+    --wb-fg: #e7e7e4;
+    --wb-muted-fg: #a2a6ad;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-fail: #f0797e;
+    --ring-perm: #eab308;
+    --sq-gold: #f5c451;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+    --hb-sh-a: .36;
+    --hb-sh-b: .18;
+    --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --hb-font: ui-rounded, "SF Pro Rounded", "Nunito", "Arial Rounded MT Bold", system-ui, sans-serif;
+    --wb-radius: 12px;
+    color-scheme: dark;
+  }
+
+  :root[data-theme="light"] {
+    --wb-bg: #f4f5f7;
+    --wb-card: #ffffff;
+    --wb-muted: #eceef2;
+    --wb-well: #eceef2;
+    --wb-topic: #e3e4e8;
+    --wb-on-topic: #181a1f;
+    --wb-hover: #e5e8ee;
+    --wb-fg: #181a1f;
+    --wb-muted-fg: #5f646b;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 13%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 5%, transparent);
+    --wb-primary: #2b62d9;
+    --wb-primary-fg: #ffffff;
+    --wb-ok: #1d7348;
+    --wb-warn: #c27a00;
+    --wb-fail: #c0262d;
+    --ring-perm: #d97706;
+    --sq-gold: #d97706;
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+    --hb-sh-a: .16;
+    --hb-sh-b: .08;
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--wb-bg);
+    color: var(--wb-fg);
+    font: 400 13.5px/1.5 var(--wb-sans);
+    -webkit-font-smoothing: antialiased;
+    padding-bottom: 56px;
+  }
+
+  button, input {
+    font: inherit;
+    color: inherit;
+  }
+
+  /* ==========================================================================
+     2. Pure CSS Single-Color Badge Shading System (S0..S7)
+        Every variation derives ALL highlights, midtones, shadows, rims & glows
+        purely from a SINGLE `--hb-bg` hex and `--hb-fg` (#ffffff | #111318).
+     ========================================================================== */
+  .hb-base {
+    --hb-bg: #4d6bfe;
+    --hb-fg: #ffffff;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    box-sizing: border-box;
+    font-family: var(--hb-font);
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    color: var(--hb-fg);
+    background: var(--hb-bg);
+    user-select: none;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+
+  /* S0: 현행 플랫 (Current Flat) */
+  [data-shade="S0"] {
+    background: var(--hb-bg);
+    color: var(--hb-fg);
+    box-shadow: none;
+    text-shadow: none;
+  }
+
+  /* S1: 투톤 음영 (Two-Tone Shadow Only) — no top highlight */
+  [data-shade="S1"] {
+    background: linear-gradient(
+      165deg,
+      var(--hb-bg) 16%,
+      color-mix(in oklch, var(--hb-bg) 76%, #000) 100%
+    );
+    color: var(--hb-fg);
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+      0 2px 5px rgb(0 0 0 / var(--hb-sh-b));
+  }
+
+  /* S2: 쓰리톤 소프트 베벨 (Three-Tone Highlight + Shadow) */
+  [data-shade="S2"] {
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklch, var(--hb-bg) 82%, #fff) 0%,
+      var(--hb-bg) 48%,
+      color-mix(in oklch, var(--hb-bg) 74%, #000) 100%
+    );
+    color: var(--hb-fg);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / .26),
+      inset 0 -1px 0 rgb(0 0 0 / .24),
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+      0 2px 5px rgb(0 0 0 / var(--hb-sh-b));
+  }
+
+  /* S3: 셀 셰이드 2단 (Cel-Shaded 2-Step) */
+  [data-shade="S3"] {
+    background: linear-gradient(
+      140deg,
+      color-mix(in oklch, var(--hb-bg) 94%, #fff) 0% 54%,
+      color-mix(in oklch, var(--hb-bg) 73%, #000) 54.4% 100%
+    );
+    color: var(--hb-fg);
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+      0 1.5px 4px rgb(0 0 0 / var(--hb-sh-b));
+  }
+
+  /* S4: 셀 셰이드 3단 (Cel-Shaded 3-Step) */
+  [data-shade="S4"] {
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklch, var(--hb-bg) 72%, #fff) 0% 19%,
+      var(--hb-bg) 19.4% 70%,
+      color-mix(in oklch, var(--hb-bg) 70%, #000) 70.4% 100%
+    );
+    color: var(--hb-fg);
+    box-shadow:
+      inset 0 0 0 0.75px rgb(0 0 0 / .20),
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
+  }
+
+  /* S5: 사선 광택 / 에나멜 (Diagonal Gloss / Enamel) */
+  [data-shade="S5"] {
+    background: linear-gradient(
+      135deg,
+      color-mix(in oklch, var(--hb-bg) 70%, #fff) 0%,
+      color-mix(in oklch, var(--hb-bg) 88%, #fff) 28%,
+      var(--hb-bg) 52%,
+      color-mix(in oklch, var(--hb-bg) 78%, #000) 100%
+    );
+    color: var(--hb-fg);
+    box-shadow:
+      inset 0 0 0 1px rgb(0 0 0 / .22),
+      inset 0 1px 0 rgb(255 255 255 / .24),
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
+  }
+
+  /* S6: 이너 림 + 토널 글로우 (Inner Rim + Tonal Glow) */
+  [data-shade="S6"] {
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklch, var(--hb-bg) 88%, #fff) 0%,
+      var(--hb-bg) 52%,
+      color-mix(in oklch, var(--hb-bg) 84%, #000) 100%
+    );
+    color: var(--hb-fg);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklch, var(--hb-bg) 70%, var(--hb-fg)),
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+      0 2px 8px -1px color-mix(in oklch, var(--hb-bg) 40%, transparent);
+  }
+
+  /* S7: 매트 새틴 (Matte Satin) */
+  [data-shade="S7"] {
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklch, var(--hb-bg) 92%, #fff) 0%,
+      color-mix(in oklch, var(--hb-bg) 95%, #111318) 50%,
+      color-mix(in oklch, var(--hb-bg) 82%, #111318) 100%
+    );
+    color: var(--hb-fg);
+    text-shadow: 0 0.75px 0 oklch(from var(--hb-fg) calc(1 - l) 0 0 / .22);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / .12),
+      inset 0 -1px 0 rgb(0 0 0 / .16),
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
+  }
+
+  /* Canonical Badge Shapes & Sizes */
+  .hb-rect-19 { width: 19px; height: 12px; border-radius: 3.5px; font-size: 8px; }
+  .hb-rect-24 { width: 24px; height: 15px; border-radius: 4.5px; font-size: 10px; }
+  .hb-rect-32 { width: 32px; height: 20px; border-radius: 5.5px; font-size: 12px; }
+  .hb-rect-44 { width: 44px; height: 26px; border-radius: 7px; font-size: 15px; }
+
+  .hb-sq-17 { width: 17px; height: 17px; border-radius: 4.5px; font-size: 9px; }
+  .hb-sq-24 { width: 24px; height: 24px; border-radius: 6px; font-size: 11px; }
+  .hb-sq-32 { width: 32px; height: 32px; border-radius: 9px; font-size: 13px; }
+  .hb-sq-44 { width: 44px; height: 44px; border-radius: 11px; font-size: 18px; }
+
+  .hb-pill-15 { min-width: 22px; height: 15px; padding: 0 4.5px; border-radius: 4px; font-size: 9.5px; }
+  .hb-pill-20 { min-width: 28px; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; }
+  .hb-pill-26 { min-width: 36px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; }
+
+  /* ==========================================================================
+     3. Sticky Top Interactive Toolbar
+     ========================================================================== */
+  .toolbar-wrap {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--wb-bg) 86%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    padding: 12px 20px 10px;
+    box-shadow: 0 6px 18px rgb(0 0 0 / .22);
+  }
+
+  .toolbar-inner {
+    max-width: 1480px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .tb-row-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+
+  .brand-block {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-right: auto;
+    min-width: 0;
+  }
+
+  .brand-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--wb-fg);
+  }
+
+  .brand-sub {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+  }
+
+  .theme-btn {
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .12s, color .12s;
+  }
+
+  .theme-btn:hover { color: var(--wb-fg); }
+  .theme-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+  }
+
+  /* Style Selector Pills */
+  .style-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .style-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    border-radius: 999px;
+    padding: 4px 10px 4px 7px;
+    background: var(--wb-card);
+    color: var(--wb-muted-fg);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: var(--wb-shadow);
+    transition: background .12s, color .12s, transform .08s;
+  }
+
+  .style-pill:hover {
+    background: var(--wb-hover);
+    color: var(--wb-fg);
+  }
+
+  .style-pill[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent), var(--wb-shadow);
+  }
+
+  .style-pill .pill-code {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+  }
+
+  .style-pill[aria-pressed="true"] .pill-code {
+    background: var(--wb-primary);
+    color: var(--wb-primary-fg);
+  }
+
+  /* Live Custom Badge Tester + 8-Style Strip */
+  .tester-panel {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    padding: 10px 12px;
+    box-shadow: var(--wb-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .tester-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+
+  .ctrl-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .ctrl-label {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .03em;
+    color: var(--wb-muted-fg);
+  }
+
+  .well-input {
+    border: 0;
+    border-radius: 7px;
+    background: var(--wb-well);
+    color: var(--wb-fg);
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    outline: none;
+  }
+
+  .well-input:focus-visible {
+    outline: 1.5px solid var(--wb-primary);
+  }
+
+  .well-input.mono { font-family: var(--wb-mono); width: 82px; text-transform: lowercase; }
+  .well-input.char2 { font-family: var(--hb-font); font-weight: 800; width: 46px; text-align: center; }
+  .well-input.label-in { width: 116px; }
+
+  .color-picker-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .color-picker-btn::-webkit-color-swatch-wrapper { padding: 0; }
+  .color-picker-btn::-webkit-color-swatch { border: 0; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--wb-line); }
+
+  .swatch-bar {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .swatch {
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 6px;
+    padding: 0;
+    cursor: pointer;
+    position: relative;
+    box-shadow: inset 0 0 0 1px rgb(127 127 127 / .28);
+    transition: transform .1s, box-shadow .1s;
+  }
+
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.active {
+    box-shadow: 0 0 0 2px var(--wb-card), 0 0 0 3.5px var(--wb-primary);
+  }
+
+  .wcag-pill {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--wb-well);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+  }
+
+  .wcag-ink-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgb(127 127 127 / .4);
+  }
+
+  .tester-strip {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .strip-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: 9px;
+    background: var(--wb-well);
+    cursor: pointer;
+    border: 0;
+    text-align: left;
+    transition: background .12s, box-shadow .12s;
+  }
+
+  .strip-tile:hover { background: var(--wb-muted); }
+  .strip-tile.active {
+    background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-well));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent);
+  }
+
+  .strip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+
+  .strip-head .s-en {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .strip-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-height: 22px;
+  }
+
+  /* ==========================================================================
+     4. Main Page Layout & Section Cards
+     ========================================================================== */
+  .main-wrap {
+    max-width: 1480px;
+    margin: 18px auto 0;
+    padding: 0 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .section-card {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    overflow: hidden;
+    overflow: clip;
+  }
+
+  .section-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 13px 16px;
+    background: var(--wb-topic);
+    color: var(--wb-on-topic);
+  }
+
+  .section-hd-title {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .section-hd h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+
+  .section-hd .en-sub {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  .section-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .chip-btn {
+    border: 0;
+    border-radius: 999px;
+    padding: 4px 10px;
+    background: var(--wb-card);
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: var(--wb-shadow);
+    transition: background .12s, color .12s;
+  }
+
+  .chip-btn:hover { color: var(--wb-fg); background: var(--wb-hover); }
+  .chip-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+    color: var(--wb-primary);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 50%, transparent);
+  }
+
+  /* CSS Recipe Inspector Bar */
+  .recipe-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    flex-wrap: wrap;
+  }
+
+  .recipe-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 240px;
+  }
+
+  .recipe-title {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--wb-fg);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .recipe-desc {
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+  }
+
+  .recipe-code {
+    flex: 1 1 420px;
+    margin: 0;
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: var(--wb-well);
+    font: 500 11px/1.45 var(--wb-mono);
+    color: var(--wb-fg);
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* ==========================================================================
+     5. Matrix Tables (Section 1 & Section 2)
+     ========================================================================== */
+  .matrix-scroll {
+    overflow-x: auto;
+    padding: 6px 12px 14px;
+  }
+
+  .matrix-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0 4px;
+    min-width: 980px;
+  }
+
+  .matrix-table thead th {
+    padding: 8px 6px 6px;
+    text-align: center;
+    vertical-align: bottom;
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--wb-muted-fg);
+    border-bottom: 1px solid var(--wb-line);
+  }
+
+  .matrix-table thead th:first-child {
+    text-align: left;
+    padding-left: 10px;
+    width: 195px;
+    min-width: 180px;
+  }
+
+  .col-hd-btn {
+    border: 0;
+    background: transparent;
+    border-radius: 7px;
+    padding: 4px 6px;
+    cursor: pointer;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    width: 100%;
+    transition: background .12s;
+  }
+
+  .col-hd-btn:hover { background: var(--wb-wash); }
+  .col-hd-btn.active {
+    background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
+    color: var(--wb-primary);
+  }
+
+  .col-hd-id {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--wb-primary);
+  }
+
+  .col-hd-ko {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+
+  .col-hd-en {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  .group-row td {
+    padding: 10px 10px 4px;
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--wb-primary);
+  }
+
+  .data-row td {
+    background: var(--wb-well);
+    padding: 10px 6px;
+    text-align: center;
+    vertical-align: middle;
+  }
+
+  .data-row td:first-child {
+    text-align: left;
+    padding-left: 12px;
+    border-radius: 8px 0 0 8px;
+  }
+
+  .data-row td:last-child {
+    border-radius: 0 8px 8px 0;
+  }
+
+  .data-row:hover td {
+    background: var(--wb-muted);
+  }
+
+  .data-row td.col-active {
+    background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-well));
+  }
+
+  .data-row:hover td.col-active {
+    background: color-mix(in srgb, var(--wb-primary) 15%, var(--wb-muted));
+  }
+
+  .row-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .row-title {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-fg);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .row-sub {
+    font: 600 10.5px/1.3 var(--wb-mono);
+    color: var(--wb-muted-fg);
+  }
+
+  .cell-stack {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .cell-tri {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  /* Stress Grid Specifics */
+  .stress-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    flex: none;
+    box-shadow: inset 0 0 0 1px rgb(127 127 127 / .3);
+  }
+
+  .stress-cell {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .stress-top {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* ==========================================================================
+     6. Section 3: Real-World Werkschaft UI Context Preview
+     ========================================================================== */
+  .preview-body {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .preview-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .preview-columns.split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .preview-col {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .preview-col-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 12px;
+    border-radius: 8px;
+    background: var(--wb-well);
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  .preview-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .preview-columns.split .preview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ctx-card {
+    background: var(--wb-well);
+    border-radius: 11px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .ctx-hd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ctx-hd h3 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+
+  .ctx-hd span {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  /* (a) Authentic Left Session Rail Replica */
+  .mock-rail {
+    background: var(--wb-card);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--wb-shadow);
+  }
+
+  .mock-wsbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 11px;
+    min-height: 27px;
+    background: var(--wb-topic);
+    color: var(--wb-on-topic);
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  .mock-wsbar .ct {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: rgb(127 127 127 / .26);
+  }
+
+  .mock-rsessions {
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mock-rs {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 8px 5px 10px;
+    border-radius: 6px;
+    min-width: 0;
+  }
+
+  .mock-rs:hover {
+    background: var(--wb-wash);
+  }
+
+  .mock-rs.cur {
+    background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+  }
+
+  .mock-rs.cur::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 5px;
+    bottom: 5px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--wb-primary);
+  }
+
+  .mock-rs.attn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    background: var(--ring-perm);
+    opacity: .14;
+    pointer-events: none;
+  }
+
+  .mock-rs.stopped .hb-base { opacity: .55; }
+  .mock-rs.stopped .mock-rid { color: var(--wb-muted-fg); }
+
+  .hiw {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .hbr {
+    position: absolute;
+    inset: -3px;
+    border-radius: 7px;
+    pointer-events: none;
+    color: var(--wb-primary);
+    background: conic-gradient(currentColor 0 100deg, color-mix(in srgb, currentColor 22%, transparent) 100deg);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
+    animation: ws-spin 1s linear infinite;
+  }
+
+  .hbr.perm {
+    color: var(--ring-perm);
+  }
+
+  @keyframes ws-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .hbr { animation: none; } }
+
+  .sq-ov {
+    position: absolute;
+    top: -4.5px;
+    left: -4.5px;
+    z-index: 3;
+    width: 11px;
+    height: 10px;
+    color: var(--sq-gold);
+    filter: drop-shadow(0 1px 1.2px rgb(0 0 0 / .5));
+    transform: rotate(-11deg);
+  }
+
+  .mock-rs-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mock-s1 {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .mock-rid {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--wb-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mock-rs.cur .mock-rid { color: var(--wb-fg); }
+
+  .mock-when {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+    flex: none;
+  }
+
+  .mock-s2 {
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* (b) Agent Tree Nested Rows */
+  .mock-rkids {
+    margin-left: 16px;
+    padding-left: 8px;
+    border-left: 1px solid var(--wb-line);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mock-kid {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    min-width: 0;
+  }
+
+  .mock-kid:hover { background: var(--wb-wash); }
+
+  .mock-kid-name {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mock-kid-role {
+    font-family: var(--wb-mono);
+    font-size: 10px;
+    color: var(--wb-muted-fg);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--wb-muted);
+    margin-left: auto;
+    flex: none;
+  }
+
+  /* (c) Composer Harness Selector & Popover */
+  .mock-composer {
+    background: var(--wb-card);
+    border-radius: 11px;
+    padding: 10px;
+    box-shadow: var(--wb-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mock-cwell {
+    background: var(--wb-well);
+    border-radius: 9px;
+    padding: 9px 10px 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mock-cplaceholder {
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+
+  .mock-cbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .harness-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 22px;
+    padding: 2px 7px 2px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--wb-wash);
+    color: var(--wb-fg);
+    font: 600 11px/1.2 var(--wb-sans);
+  }
+
+  .mock-send-btn {
+    border: 0;
+    border-radius: 7px;
+    padding: 4px 10px;
+    background: var(--wb-primary);
+    color: var(--wb-primary-fg);
+    font-size: 11px;
+    font-weight: 800;
+  }
+
+  .mock-popover {
+    background: var(--wb-card);
+    border-radius: 10px;
+    padding: 6px;
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .mock-pop-opt {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 7px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wb-fg);
+  }
+
+  .mock-pop-opt.on {
+    background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+    color: var(--wb-primary);
+    font-weight: 700;
+  }
+
+  /* (d) Token Usage Table */
+  .mock-up-card {
+    background: var(--wb-card);
+    border-radius: 10px;
+    padding: 8px 10px;
+    box-shadow: var(--wb-shadow);
+    overflow-x: auto;
+  }
+
+  .up-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .up-tbl th {
+    text-align: left;
+    padding: 4px 6px 6px;
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: .03em;
+    color: var(--wb-muted-fg);
+    border-bottom: 1px solid var(--wb-line);
+  }
+
+  .up-tbl th.num, .up-tbl td.num { text-align: right; }
+
+  .up-tbl td {
+    padding: 6px 6px;
+    border-bottom: 1px solid color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    vertical-align: middle;
+  }
+
+  .up-tbl tr:last-child td { border-bottom: 0; }
+  .up-tbl tr:hover td { background: var(--wb-wash); }
+
+  .up-harness-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 700;
+  }
+
+  .up-mono {
+    font-family: var(--wb-mono);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .up-bar {
+    height: 6px;
+    width: 72px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    overflow: hidden;
+    display: inline-flex;
+    vertical-align: middle;
+  }
+
+  .up-bar i { display: block; height: 100%; }
+
+  /* Responsive */
+  @media (max-width: 1180px) {
+    .tester-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .preview-grid { grid-template-columns: minmax(0, 1fr); }
+    .preview-columns.split { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 680px) {
+    .toolbar-wrap { padding: 10px 12px; }
+    .main-wrap { padding: 0 12px; }
+    .tester-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+
+  <!-- ======================================================================
+       STICKY INTERACTIVE TOOLBAR + LIVE CUSTOM BADGE TESTER
+       ====================================================================== -->
+  <header class="toolbar-wrap">
+    <div class="toolbar-inner">
+      <div class="tb-row-top">
+        <div class="brand-block">
+          <h1 class="brand-title">하네스 뱃지 음영·그라데이션 비교 매트릭스</h1>
+          <span class="brand-sub">Pure CSS Single-Color Derivation (`--hb-bg` + `--hb-fg` via `oklch`) · S0–S7</span>
+        </div>
+
+        <div class="theme-toggle" role="group" aria-label="Surface theme toggle">
+          <button type="button" class="theme-btn" id="btn-dark" aria-pressed="true">다크 Dark (#141518)</button>
+          <button type="button" class="theme-btn" id="btn-light" aria-pressed="false">라이트 Light (#f4f5f7)</button>
+        </div>
+      </div>
+
+      <!-- Style Selector Pills -->
+      <div class="style-pills" id="style-pills" role="radiogroup" aria-label="Select active shading style"></div>
+
+      <!-- Live Custom Badge Tester -->
+      <div class="tester-panel">
+        <div class="tester-controls">
+          <div class="ctrl-group">
+            <span class="ctrl-label">커스텀 색상 HEX</span>
+            <input type="color" id="tester-color-picker" class="color-picker-btn" value="#4d6bfe" aria-label="Custom badge color picker">
+            <input type="text" id="tester-hex-input" class="well-input mono" value="#4d6bfe" maxlength="7" aria-label="Custom badge hex value">
+          </div>
+
+          <div class="ctrl-group">
+            <span class="ctrl-label">2자 모노그램</span>
+            <input type="text" id="tester-mono-input" class="well-input char2" value="DS" maxlength="2" aria-label="Custom 2-char monogram">
+          </div>
+
+          <div class="ctrl-group">
+            <span class="ctrl-label">라벨</span>
+            <input type="text" id="tester-label-input" class="well-input label-in" value="DeepSeek" maxlength="20" aria-label="Custom badge label">
+          </div>
+
+          <div class="ctrl-group">
+            <span class="ctrl-label">프리셋</span>
+            <div class="swatch-bar" id="tester-swatches"></div>
+          </div>
+
+          <div class="wcag-pill" id="tester-wcag">
+            <span class="wcag-ink-dot" id="tester-ink-dot"></span>
+            <span id="tester-wcag-text">WCAG 4.7:1 · #ffffff</span>
+          </div>
+        </div>
+
+        <!-- 8-Style Live Strip -->
+        <div class="tester-strip" id="tester-strip"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-wrap">
+
+    <!-- Active Style CSS Recipe Bar -->
+    <section class="recipe-bar" aria-label="Active CSS recipe">
+      <div class="recipe-meta">
+        <div class="recipe-title">
+          <span id="recipe-badge-sample" class="hb-base hb-rect-24" data-shade="S2">DS</span>
+          <span id="recipe-name">S2. 쓰리톤 소프트 베벨 (Three-Tone Highlight + Shadow)</span>
+        </div>
+        <div class="recipe-desc" id="recipe-desc"></div>
+      </div>
+      <pre class="recipe-code" id="recipe-code"></pre>
+      <button type="button" class="chip-btn" id="copy-css-btn">CSS 복사</button>
+    </section>
+
+    <!-- ====================================================================
+         SECTION 1: SHAPE x SIZE MATRIX (ALL 8 STYLES S0..S7)
+         ==================================================================== -->
+    <section class="section-card">
+      <div class="section-hd">
+        <div class="section-hd-title">
+          <h2>1. 형태 × 크기 매트릭스 (Shape × Size Matrix)</h2>
+          <span class="en-sub">Rectangular (.hb) · Square (.hud-emblem / .acc-mono-ic) · Wide Text Pill (.up-hb & Chips) across S0–S7</span>
+        </div>
+        <div class="section-actions">
+          <div class="swatch-bar" id="matrix-swatches" aria-label="Matrix color palette"></div>
+          <button type="button" class="chip-btn" id="btn-sync-tester" aria-pressed="false">테스터 색상 동기화</button>
+          <button type="button" class="chip-btn" id="btn-tri-mode" aria-pressed="false">3색 동시 비교 (DS·MI·GR)</button>
+        </div>
+      </div>
+      <div class="matrix-scroll">
+        <table class="matrix-table" id="shape-matrix-table"></table>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         SECTION 2: COLOR STRESS-TEST GRID (BUILT-IN 5 + CUSTOM 8 x S0..S7)
+         ==================================================================== -->
+    <section class="section-card">
+      <div class="section-hd">
+        <div class="section-hd-title">
+          <h2>2. 색상 스트레스 테스트 그리드 (Color Stress-Test Grid)</h2>
+          <span class="en-sub">Built-in 5 + Custom 8 × Styles S0–S7 — 24×15 (.hb), 19×12 (.hb.sm), 24×24 Square & Text Pill</span>
+        </div>
+        <div class="section-actions" id="stress-filter-bar">
+          <button type="button" class="chip-btn" data-filter="all" aria-pressed="true">전체 13종</button>
+          <button type="button" class="chip-btn" data-filter="custom" aria-pressed="false">커스텀 8종</button>
+          <button type="button" class="chip-btn" data-filter="edge" aria-pressed="false">극단 명도·네온 (Pi·Co·MI·LL·GR)</button>
+        </div>
+      </div>
+      <div class="matrix-scroll">
+        <table class="matrix-table" id="stress-matrix-table"></table>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         SECTION 3: REAL-WORLD WERKSCHAFT UI CONTEXT PREVIEW
+         ==================================================================== -->
+    <section class="section-card">
+      <div class="section-hd">
+        <div class="section-hd-title">
+          <h2>3. 실제 Werkschaft UI 컨텍스트 프리뷰 (Real-World UI Context Preview)</h2>
+          <span class="en-sub">Live-swappable S0–S7 applied to Session Rail, Agent Tree, Composer Harness Selector & Token Usage Table</span>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="chip-btn" id="btn-split-compare" aria-pressed="true">S0 플랫과 나란히 비교 (Compare vs S0)</button>
+        </div>
+      </div>
+      <div class="preview-body">
+        <div class="preview-columns split" id="preview-columns"></div>
+      </div>
+    </section>
+
+  </main>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ------------------------------------------------------------------------
+     1. Canonical Shading Catalog (S0..S7) & Color Presets
+     ------------------------------------------------------------------------ */
+  const STYLES = [
+    {
+      id: "S0",
+      ko: "현행 플랫",
+      en: "Current Flat",
+      desc: "단색 background: var(--hb-bg), box-shadow: none (비교 기준선)",
+      css: [
+        "background: var(--hb-bg);",
+        "color: var(--hb-fg);",
+        "box-shadow: none;"
+      ].join("\n")
+    },
+    {
+      id: "S1",
+      ko: "투톤 음영",
+      en: "Two-Tone Shadow Only",
+      desc: "상단 하이라이트 없이 하단/우하단만 차분하게 어두워지는 절제된 음영 + 소프트 그림자",
+      css: [
+        "background: linear-gradient(165deg, var(--hb-bg) 16%, color-mix(in oklch, var(--hb-bg) 76%, #000) 100%);",
+        "color: var(--hb-fg);",
+        "box-shadow: 0 1px 2px rgb(0 0 0 / .36), 0 2px 5px rgb(0 0 0 / .18);"
+      ].join("\n")
+    },
+    {
+      id: "S2",
+      ko: "쓰리톤 소프트 베벨",
+      en: "Three-Tone Soft Bevel",
+      desc: "상단 하이라이트 → 미드톤 → 하단 섀도 + 1px 상단 인셋 스페큘러 (촉각적 키캡 질감)",
+      css: [
+        "background: linear-gradient(180deg, color-mix(in oklch, var(--hb-bg) 82%, #fff) 0%, var(--hb-bg) 48%, color-mix(in oklch, var(--hb-bg) 74%, #000) 100%);",
+        "color: var(--hb-fg);",
+        "box-shadow: inset 0 1px 0 rgb(255 255 255 / .26), inset 0 -1px 0 rgb(0 0 0 / .24), 0 1px 2px rgb(0 0 0 / .36), 0 2px 5px rgb(0 0 0 / .18);"
+      ].join("\n")
+    },
+    {
+      id: "S3",
+      ko: "셀 셰이드 2단",
+      en: "Cel-Shaded 2-Step",
+      desc: "140° 사선 하드 스톱 2단 분할 — 19×12px 초소형에서도 경계가 뭉개지지 않고 선명",
+      css: [
+        "background: linear-gradient(140deg, color-mix(in oklch, var(--hb-bg) 94%, #fff) 0% 54%, color-mix(in oklch, var(--hb-bg) 73%, #000) 54.4% 100%);",
+        "color: var(--hb-fg);",
+        "box-shadow: 0 1px 2px rgb(0 0 0 / .36), 0 1.5px 4px rgb(0 0 0 / .18);"
+      ].join("\n")
+    },
+    {
+      id: "S4",
+      ko: "셀 셰이드 3단",
+      en: "Cel-Shaded 3-Step",
+      desc: "얇은 상단 하이라이트 띠 + 미드톤 바디 + 하단 하드컷 섀도 밴드 (에나멜 배지 명료도)",
+      css: [
+        "background: linear-gradient(180deg, color-mix(in oklch, var(--hb-bg) 72%, #fff) 0% 19%, var(--hb-bg) 19.4% 70%, color-mix(in oklch, var(--hb-bg) 70%, #000) 70.4% 100%);",
+        "color: var(--hb-fg);",
+        "box-shadow: inset 0 0 0 0.75px rgb(0 0 0 / .20), 0 1px 2px rgb(0 0 0 / .36);"
+      ].join("\n")
+    },
+    {
+      id: "S5",
+      ko: "사선 광택 / 에나멜",
+      en: "Diagonal Gloss / Enamel",
+      desc: "135° 사선 스페큘러 광택 + 어두운 이너 림(rgb(0 0 0 / .22)) + 마이크로 드롭 섀도",
+      css: [
+        "background: linear-gradient(135deg, color-mix(in oklch, var(--hb-bg) 70%, #fff) 0%, color-mix(in oklch, var(--hb-bg) 88%, #fff) 28%, var(--hb-bg) 52%, color-mix(in oklch, var(--hb-bg) 78%, #000) 100%);",
+        "color: var(--hb-fg);",
+        "box-shadow: inset 0 0 0 1px rgb(0 0 0 / .22), inset 0 1px 0 rgb(255 255 255 / .24), 0 1px 2px rgb(0 0 0 / .36);"
+      ].join("\n")
+    },
+    {
+      id: "S6",
+      ko: "이너 림 + 토널 글로우",
+      en: "Inner Rim + Tonal Glow",
+      desc: "완만한 상하 깊이감 + 색상 조화 반투명 이너 림 + 보더리스 토널 앰비언트 글로우",
+      css: [
+        "background: linear-gradient(180deg, color-mix(in oklch, var(--hb-bg) 88%, #fff) 0%, var(--hb-bg) 52%, color-mix(in oklch, var(--hb-bg) 84%, #000) 100%);",
+        "color: var(--hb-fg);",
+        "box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--hb-bg) 70%, var(--hb-fg)), 0 1px 2px rgb(0 0 0 / .36), 0 2px 8px -1px color-mix(in oklch, var(--hb-bg) 40%, transparent);"
+      ].join("\n")
+    },
+    {
+      id: "S7",
+      ko: "매트 새틴",
+      en: "Matte Satin",
+      desc: "미세한 채도 조화 수직 그라데이션 + 미세 잉크 음영으로 앰버·라임·화이트 눈부심 억제",
+      css: [
+        "background: linear-gradient(180deg, color-mix(in oklch, var(--hb-bg) 92%, #fff) 0%, color-mix(in oklch, var(--hb-bg) 95%, #111318) 50%, color-mix(in oklch, var(--hb-bg) 82%, #111318) 100%);",
+        "color: var(--hb-fg);",
+        "text-shadow: 0 0.75px 0 oklch(from var(--hb-fg) calc(1 - l) 0 0 / .22);",
+        "box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), inset 0 -1px 0 rgb(0 0 0 / .16), 0 1px 2px rgb(0 0 0 / .36);"
+      ].join("\n")
+    }
+  ];
+
+  const PALETTE_SWATCHES = [
+    { mono: "DS", label: "DeepSeek", color: "#4d6bfe" },
+    { mono: "MI", label: "Mistral", color: "#f59e0b" },
+    { mono: "GR", label: "Grok", color: "#27272a" },
+    { mono: "LL", label: "Llama", color: "#a3e635" },
+    { mono: "Co", label: "Codex", color: "#f2f2f2" },
+    { mono: "Pi", label: "Pi", color: "#0b0b0c" },
+    { mono: "KR", label: "Rose", color: "#e11d48" },
+    { mono: "GL", label: "GLM", color: "#14b8a6" },
+    { mono: "Q3", label: "Qwen", color: "#7c3aed" }
+  ];
+
+  const HARNESS_STRESS = [
+    /* Built-in 5 */
+    { group: "builtin", mono: "Wk", name: "Werkschaft", color: "#2f6f5e", edge: false },
+    { group: "builtin", mono: "Pi", name: "Pi", color: "#0b0b0c", edge: true },
+    { group: "builtin", mono: "Cl", name: "Claude", color: "#d97757", edge: false },
+    { group: "builtin", mono: "Co", name: "Codex", color: "#f2f2f2", edge: true },
+    { group: "builtin", mono: "Ag", name: "Antigravity", color: "#3b7be8", edge: false },
+    /* Custom 8 */
+    { group: "custom", mono: "DS", name: "DeepSeek", color: "#4d6bfe", edge: false },
+    { group: "custom", mono: "OR", name: "OpenRouter", color: "#5b5bd6", edge: false },
+    { group: "custom", mono: "Q3", name: "Qwen", color: "#7c3aed", edge: false },
+    { group: "custom", mono: "MI", name: "Mistral", color: "#f59e0b", edge: true },
+    { group: "custom", mono: "GL", name: "GLM", color: "#14b8a6", edge: false },
+    { group: "custom", mono: "GR", name: "Grok", color: "#27272a", edge: true },
+    { group: "custom", mono: "LL", name: "Llama", color: "#a3e635", edge: true },
+    { group: "custom", mono: "KR", name: "Rose", color: "#e11d48", edge: false }
+  ];
+
+  /* ------------------------------------------------------------------------
+     2. WCAG 2.x Contrast Math (matches frontend/src/bundle-badge.ts)
+     ------------------------------------------------------------------------ */
+  function validHex(hex) {
+    return typeof hex === "string" && /^#[0-9a-fA-F]{6}$/.test(hex.trim());
+  }
+
+  function channelLum(hex2) {
+    const c = parseInt(hex2, 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  function luminance(hex) {
+    if (!validHex(hex)) return 0;
+    const h = hex.trim();
+    return 0.2126 * channelLum(h.slice(1, 3)) +
+           0.7152 * channelLum(h.slice(3, 5)) +
+           0.0722 * channelLum(h.slice(5, 7));
+  }
+
+  function contrastRatio(a, b) {
+    const la = luminance(a);
+    const lb = luminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  function foregroundInk(bgHex) {
+    if (!validHex(bgHex)) return "#ffffff";
+    const whiteContrast = 1.05 / (luminance(bgHex) + 0.05);
+    return whiteContrast >= 4.5 ? "#ffffff" : "#111318";
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  /* ------------------------------------------------------------------------
+     3. Interactive State
+     ------------------------------------------------------------------------ */
+  const state = {
+    theme: "dark",
+    activeStyle: "S2",
+    testerColor: "#4d6bfe",
+    testerMono: "DS",
+    testerLabel: "DeepSeek",
+    matrixColor: "#4d6bfe",
+    matrixMono: "DS",
+    matrixLabel: "DeepSeek",
+    matrixSyncTester: false,
+    matrixTriMode: false,
+    stressFilter: "all",
+    splitCompare: true
+  };
+
+  /* ------------------------------------------------------------------------
+     4. Badge HTML Builder
+     ------------------------------------------------------------------------ */
+  function badgeStyleAttr(hex) {
+    const fg = foregroundInk(hex);
+    return `--hb-bg:${escapeHtml(hex)};--hb-fg:${fg};`;
+  }
+
+  function renderBadge(shapeClass, shadeId, text, colorHex) {
+    return `<span class="hb-base ${shapeClass}" data-shade="${shadeId}" style="${badgeStyleAttr(colorHex)}">${escapeHtml(text)}</span>`;
+  }
+
+  /* ------------------------------------------------------------------------
+     5. Render Toolbar, Pills, Tester & Recipe
+     ------------------------------------------------------------------------ */
+  function renderStylePills() {
+    const root = document.getElementById("style-pills");
+    root.innerHTML = STYLES.map((s) => {
+      const pressed = state.activeStyle === s.id;
+      return `<button type="button" class="style-pill" data-select-style="${s.id}" aria-pressed="${pressed}">
+        <span class="pill-code">${s.id}</span>
+        <span>${s.ko}</span>
+      </button>`;
+    }).join("");
+  }
+
+  function renderTesterSwatches() {
+    const root = document.getElementById("tester-swatches");
+    root.innerHTML = PALETTE_SWATCHES.map((sw) => {
+      const active = state.testerColor.toLowerCase() === sw.color.toLowerCase();
+      return `<button type="button" class="swatch ${active ? "active" : ""}" style="background:${sw.color}" data-tester-swatch="${sw.color}" data-mono="${sw.mono}" data-label="${sw.label}" title="${sw.label} (${sw.color})"></button>`;
+    }).join("");
+  }
+
+  function renderTesterStrip() {
+    const fg = foregroundInk(state.testerColor);
+    const ratio = contrastRatio(state.testerColor, fg).toFixed(1);
+    document.getElementById("tester-ink-dot").style.background = fg;
+    document.getElementById("tester-wcag-text").textContent = `WCAG ${ratio}:1 · ${fg}`;
+
+    const mono = state.testerMono || "DS";
+    const label = state.testerLabel || "DeepSeek";
+    const hex = state.testerColor;
+
+    const strip = document.getElementById("tester-strip");
+    strip.innerHTML = STYLES.map((s) => {
+      const active = state.activeStyle === s.id;
+      return `<button type="button" class="strip-tile ${active ? "active" : ""}" data-select-style="${s.id}">
+        <div class="strip-head">
+          <span>${s.id} · ${s.ko}</span>
+          <span class="s-en">${s.en}</span>
+        </div>
+        <div class="strip-badges">
+          ${renderBadge("hb-rect-24", s.id, mono, hex)}
+          ${renderBadge("hb-rect-19", s.id, mono, hex)}
+          ${renderBadge("hb-sq-17", s.id, mono, hex)}
+          ${renderBadge("hb-sq-32", s.id, mono, hex)}
+          ${renderBadge("hb-pill-15", s.id, label, hex)}
+        </div>
+      </button>`;
+    }).join("");
+  }
+
+  function renderRecipeBar() {
+    const st = STYLES.find((x) => x.id === state.activeStyle) || STYLES[0];
+    const sample = document.getElementById("recipe-badge-sample");
+    sample.setAttribute("data-shade", st.id);
+    sample.setAttribute("style", badgeStyleAttr(state.testerColor));
+    sample.textContent = state.testerMono || "DS";
+
+    document.getElementById("recipe-name").textContent = `${st.id}. ${st.ko} (${st.en})`;
+    document.getElementById("recipe-desc").textContent = st.desc;
+    document.getElementById("recipe-code").textContent = st.css;
+  }
+
+  /* ------------------------------------------------------------------------
+     6. Render Section 1: Shape × Size Matrix
+     ------------------------------------------------------------------------ */
+  const SHAPE_ROWS = [
+    { group: "직사각형 2자 배지 (Rectangular 2-char .hb)" },
+    { label: "19×12 초소형", sub: ".hb.sm · 8px · r3.5", cls: "hb-rect-19", kind: "mono" },
+    { label: "24×15 기본형", sub: ".hb default · 10px · r4.5", cls: "hb-rect-24", kind: "mono" },
+    { label: "32×20 중형", sub: "32×20 · 12px · r5.5", cls: "hb-rect-32", kind: "mono" },
+    { label: "44×26 대형", sub: "44×26 · 15px · r7", cls: "hb-rect-44", kind: "mono" },
+
+    { group: "정사각형 엠블럼 / 아이콘 (Square .hud-emblem / .acc-mono-ic)" },
+    { label: "17×17 HUD 엠블럼", sub: ".hud-emblem · 9px · r4.5", cls: "hb-sq-17", kind: "mono" },
+    { label: "24×24 컴팩트 아이콘", sub: "24×24 · 11px · r6", cls: "hb-sq-24", kind: "mono" },
+    { label: "32×32 설정 아이콘", sub: ".acc-mono-ic · 13px · r9", cls: "hb-sq-32", kind: "mono" },
+    { label: "44×44 히어로 카드", sub: "44×44 · 18px · r11", cls: "hb-sq-44", kind: "mono" },
+
+    { group: "와이드 텍스트 / 필 (.up-hb & Chips)" },
+    { label: "15px 컴팩트 테이블", sub: ".up-hb · 9.5px · r4", cls: "hb-pill-15", kind: "pill-compact" },
+    { label: "20px 인라인 필", sub: "h20px · 11px · pill", cls: "hb-pill-20", kind: "pill-mid" },
+    { label: "26px 라지 칩", sub: "h26px · 12.5px · pill", cls: "hb-pill-26", kind: "pill-wide" }
+  ];
+
+  function renderMatrixPaletteBar() {
+    const root = document.getElementById("matrix-swatches");
+    const activeHex = state.matrixSyncTester ? state.testerColor : state.matrixColor;
+    root.innerHTML = PALETTE_SWATCHES.map((sw) => {
+      const active = !state.matrixTriMode && activeHex.toLowerCase() === sw.color.toLowerCase();
+      return `<button type="button" class="swatch ${active ? "active" : ""}" style="background:${sw.color}" data-matrix-swatch="${sw.color}" data-mono="${sw.mono}" data-label="${sw.label}" title="${sw.label} (${sw.color})"></button>`;
+    }).join("");
+  }
+
+  function renderTableHead(firstColTitle) {
+    return `<thead><tr>
+      <th>${firstColTitle}</th>
+      ${STYLES.map((s) => {
+        const active = state.activeStyle === s.id;
+        return `<th>
+          <button type="button" class="col-hd-btn ${active ? "active" : ""}" data-select-style="${s.id}">
+            <span class="col-hd-id">${s.id}</span>
+            <span class="col-hd-ko">${s.ko}</span>
+            <span class="col-hd-en">${s.en}</span>
+          </button>
+        </th>`;
+      }).join("")}
+    </tr></thead>`;
+  }
+
+  function renderShapeMatrix() {
+    renderMatrixPaletteBar();
+    const syncBtn = document.getElementById("btn-sync-tester");
+    const triBtn = document.getElementById("btn-tri-mode");
+    syncBtn.setAttribute("aria-pressed", String(state.matrixSyncTester));
+    triBtn.setAttribute("aria-pressed", String(state.matrixTriMode));
+
+    const hex = state.matrixSyncTester ? state.testerColor : state.matrixColor;
+    const mono = state.matrixSyncTester ? (state.testerMono || "DS") : state.matrixMono;
+    const label = state.matrixSyncTester ? (state.testerLabel || "DeepSeek") : state.matrixLabel;
+
+    const triColors = [
+      { mono: "DS", label: "DeepSeek", color: "#4d6bfe" },
+      { mono: "MI", label: "Mistral", color: "#f59e0b" },
+      { mono: "GR", label: "Grok", color: "#27272a" }
+    ];
+
+    const bodyRows = SHAPE_ROWS.map((row) => {
+      if (row.group) {
+        return `<tr class="group-row"><td colspan="9">${row.group}</td></tr>`;
+      }
+      const cells = STYLES.map((s) => {
+        const colCls = state.activeStyle === s.id ? "col-active" : "";
+        let inner = "";
+        if (state.matrixTriMode) {
+          if (row.kind === "mono") {
+            inner = `<div class="cell-tri">${triColors.map((c) => renderBadge(row.cls, s.id, c.mono, c.color)).join("")}</div>`;
+          } else {
+            inner = `<div class="cell-stack">${triColors.slice(0, 2).map((c) => renderBadge(row.cls, s.id, c.label, c.color)).join("")}</div>`;
+          }
+        } else {
+          if (row.kind === "mono") {
+            inner = renderBadge(row.cls, s.id, mono, hex);
+          } else if (row.kind === "pill-compact") {
+            inner = `<div class="cell-stack">
+              ${renderBadge(row.cls, s.id, label, hex)}
+              ${renderBadge(row.cls, s.id, "OR", "#5b5bd6")}
+            </div>`;
+          } else if (row.kind === "pill-mid") {
+            inner = `<div class="cell-stack">
+              ${renderBadge(row.cls, s.id, label, hex)}
+              ${renderBadge(row.cls, s.id, "커스텀", hex)}
+            </div>`;
+          } else {
+            inner = `<div class="cell-stack">
+              ${renderBadge(row.cls, s.id, `${label} V4`, hex)}
+            </div>`;
+          }
+        }
+        return `<td class="${colCls}">${inner}</td>`;
+      }).join("");
+
+      return `<tr class="data-row">
+        <td>
+          <div class="row-meta">
+            <div class="row-title">${row.label}</div>
+            <div class="row-sub">${row.sub}</div>
+          </div>
+        </td>
+        ${cells}
+      </tr>`;
+    }).join("");
+
+    document.getElementById("shape-matrix-table").innerHTML =
+      renderTableHead("형태 / 규격 (Shape × Size)") + `<tbody>${bodyRows}</tbody>`;
+  }
+
+  /* ------------------------------------------------------------------------
+     7. Render Section 2: Color Stress-Test Grid
+     ------------------------------------------------------------------------ */
+  function renderStressMatrix() {
+    document.querySelectorAll("#stress-filter-bar .chip-btn").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.filter === state.stressFilter));
+    });
+
+    let items = HARNESS_STRESS;
+    if (state.stressFilter === "custom") {
+      items = items.filter((i) => i.group === "custom");
+    } else if (state.stressFilter === "edge") {
+      items = items.filter((i) => i.edge);
+    }
+
+    const groups = [
+      { key: "builtin", title: "기본 내장 5종 (Built-in 5: Wk · Pi · Cl · Co · Ag)" },
+      { key: "custom", title: "커스텀 8종 (Custom 8: DeepSeek · OpenRouter · Qwen · Mistral · GLM · Grok · Llama · Rose)" }
+    ];
+
+    let rowsHtml = "";
+    groups.forEach((g) => {
+      const list = items.filter((i) => i.group === g.key);
+      if (!list.length) return;
+      rowsHtml += `<tr class="group-row"><td colspan="9">${g.title}</td></tr>`;
+      rowsHtml += list.map((item) => {
+        const fg = foregroundInk(item.color);
+        const cr = contrastRatio(item.color, fg).toFixed(1);
+        const cells = STYLES.map((s) => {
+          const colCls = state.activeStyle === s.id ? "col-active" : "";
+          return `<td class="${colCls}">
+            <div class="stress-cell">
+              <div class="stress-top">
+                ${renderBadge("hb-rect-24", s.id, item.mono, item.color)}
+                ${renderBadge("hb-rect-19", s.id, item.mono, item.color)}
+                ${renderBadge("hb-sq-24", s.id, item.mono, item.color)}
+              </div>
+              ${renderBadge("hb-pill-15", s.id, item.name, item.color)}
+            </div>
+          </td>`;
+        }).join("");
+
+        return `<tr class="data-row">
+          <td>
+            <div class="row-meta">
+              <div class="row-title">
+                <span class="stress-swatch" style="background:${item.color}"></span>
+                <span>${item.mono} · ${item.name}</span>
+              </div>
+              <div class="row-sub">${item.color} · ${fg} (${cr}:1)</div>
+            </div>
+          </td>
+          ${cells}
+        </tr>`;
+      }).join("");
+    });
+
+    document.getElementById("stress-matrix-table").innerHTML =
+      renderTableHead("하네스 / 색상 (WCAG FG)") + `<tbody>${rowsHtml}</tbody>`;
+  }
+
+  /* ------------------------------------------------------------------------
+     8. Render Section 3: Real-World Werkschaft UI Context Preview
+     ------------------------------------------------------------------------ */
+  function crownSvg() {
+    return `<svg class="sq-ov" viewBox="0 0 12 10" aria-hidden="true"><path fill="currentColor" d="M1 8.5L0.5 2.5L4 5L6 1L8 5L11.5 2.5L11 8.5Z"/></svg>`;
+  }
+
+  function renderPreviewColumn(shadeId, tagText) {
+    const customHex = state.testerColor;
+    const customMono = state.testerMono || "DS";
+    const customLabel = state.testerLabel || "DeepSeek";
+
+    /* (a) Session Rail Rows */
+    const railRows = [
+      { cls: "cur", mono: customMono, color: customHex, title: `${customLabel} · badge-shading-lead`, time: "방금", msg: "커스텀 하네스 음영 토큰 CSS 검증 중...", spin: true, crown: true },
+      { cls: "attn", mono: "MI", color: "#f59e0b", title: "Mistral · patch-release-gate", time: "2분 전", msg: "승인 대기: deploy-canary.sh 실행 요청", perm: true },
+      { cls: "", mono: "LL", color: "#a3e635", title: "Llama · neon-contrast-check", time: "7분 전", msg: "라이트/다크 카드 경계 대비 점검 완료" },
+      { cls: "", mono: "GR", color: "#27272a", title: "Grok · dark-surface-audit", time: "14분 전", msg: "다크 캔버스 위 엣지 시인성 확인" },
+      { cls: "", mono: "Wk", color: "#2f6f5e", title: "Werkschaft · main-coordinator", time: "21분 전", msg: "서브에이전트 3개 병렬 할당됨" },
+      { cls: "stopped", mono: "Pi", color: "#0b0b0c", title: "Pi · archived-session", time: "1시간 전", msg: "" }
+    ];
+
+    const railHtml = `
+      <div class="ctx-card">
+        <div class="ctx-hd">
+          <h3>(a) 좌측 세션 레일 행 (Left Session Rail)</h3>
+          <span>.hb 24×15 · active / ring / attn / stopped 0.55</span>
+        </div>
+        <div class="mock-rail">
+          <div class="mock-wsbar">
+            <span>devenv · agent-lip-alto</span>
+            <span class="ct">6</span>
+          </div>
+          <div class="mock-rsessions">
+            ${railRows.map((r) => `
+              <div class="mock-rs ${r.cls}">
+                <span class="hiw">
+                  ${r.crown ? crownSvg() : ""}
+                  ${renderBadge("hb-rect-24", shadeId, r.mono, r.color)}
+                  ${r.spin ? `<span class="hbr" aria-hidden="true"></span>` : ""}
+                  ${r.perm ? `<span class="hbr perm" aria-hidden="true"></span>` : ""}
+                </span>
+                <div class="mock-rs-body">
+                  <div class="mock-s1">
+                    <span class="mock-rid">${escapeHtml(r.title)}</span>
+                    <span class="mock-when">${r.time}</span>
+                  </div>
+                  ${r.msg ? `<div class="mock-s2">${escapeHtml(r.msg)}</div>` : ""}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>`;
+
+    /* (b) Agent Tree Nested Rows */
+    const treeKids = [
+      { mono: customMono, color: customHex, name: `${customLabel} CSS Researcher`, role: "explore" },
+      { mono: "Q3", color: "#7c3aed", name: "Qwen OkLCH Validator", role: "verify" },
+      { mono: "GL", color: "#14b8a6", name: "GLM Snapshot Auditor", role: "read-only" },
+      { mono: "MI", color: "#f59e0b", name: "Mistral Contrast Probe", role: "worker" },
+      { mono: "Co", color: "#f2f2f2", name: "Codex Light-Mode Diff", role: "worker" }
+    ];
+
+    const treeHtml = `
+      <div class="ctx-card">
+        <div class="ctx-hd">
+          <h3>(b) 에이전트 트리 중첩 행 (Agent Tree)</h3>
+          <span>.hb.sm 19×12 · 좁은 서브에이전트 뱃지</span>
+        </div>
+        <div class="mock-rail">
+          <div class="mock-rsessions">
+            <div class="mock-rs cur">
+              <span class="hiw">
+                ${crownSvg()}
+                ${renderBadge("hb-rect-24", shadeId, "Wk", "#2f6f5e")}
+                <span class="hbr" aria-hidden="true"></span>
+              </span>
+              <div class="mock-rs-body">
+                <div class="mock-s1">
+                  <span class="mock-rid">lead-harness-matrix</span>
+                  <span class="mock-when">5 children</span>
+                </div>
+              </div>
+            </div>
+            <div class="mock-rkids">
+              ${treeKids.map((k) => `
+                <div class="mock-kid">
+                  ${renderBadge("hb-rect-19", shadeId, k.mono, k.color)}
+                  <span class="mock-kid-name">${escapeHtml(k.name)}</span>
+                  <span class="mock-kid-role">${k.role}</span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    /* (c) Composer Harness Selector */
+    const selectorOpts = [
+      { mono: customMono, color: customHex, name: `${customLabel} Reasoner`, on: true },
+      { mono: "OR", color: "#5b5bd6", name: "OpenRouter Auto", on: false },
+      { mono: "MI", color: "#f59e0b", name: "Mistral Large", on: false },
+      { mono: "Cl", color: "#d97757", name: "Claude Opus", on: false },
+      { mono: "Co", color: "#f2f2f2", name: "Codex High", on: false },
+      { mono: "Pi", color: "#0b0b0c", name: "Pi RPC Local", on: false }
+    ];
+
+    const composerHtml = `
+      <div class="ctx-card">
+        <div class="ctx-hd">
+          <h3>(c) 컴포저 하네스 셀렉터 (Composer Selector)</h3>
+          <span>.hud-emblem.hb 17×17 + Popover</span>
+        </div>
+        <div class="mock-composer">
+          <div class="mock-cwell">
+            <div class="mock-cplaceholder">메시지를 입력하거나 @파일을 멘션하세요...</div>
+            <div class="mock-cbar">
+              <span class="harness-trigger">
+                ${renderBadge("hb-sq-17", shadeId, customMono, customHex)}
+                <span>${escapeHtml(customLabel)} · high</span>
+                <span>▾</span>
+              </span>
+              <span class="mock-send-btn">전송</span>
+            </div>
+          </div>
+          <div class="mock-popover">
+            ${selectorOpts.map((o) => `
+              <div class="mock-pop-opt ${o.on ? "on" : ""}">
+                ${renderBadge("hb-sq-17", shadeId, o.mono, o.color)}
+                <span>${escapeHtml(o.name)}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>`;
+
+    /* (d) Token Usage Table */
+    const usageRows = [
+      { label: customLabel, color: customHex, model: "deepseek-r1", tokens: "1.42M", cost: "$2.18", pct: 84 },
+      { label: "Pi", color: "#0b0b0c", model: "pi-rpc-local", tokens: "980K", cost: "$0.00", pct: 62 },
+      { label: "OpenRouter", color: "#5b5bd6", model: "or/auto-router", tokens: "740K", cost: "$1.64", pct: 48 },
+      { label: "Claude", color: "#d97757", model: "claude-opus-4", tokens: "612K", cost: "$4.90", pct: 41 },
+      { label: "Codex", color: "#f2f2f2", model: "gpt-5.3-codex", tokens: "505K", cost: "$1.85", pct: 33 },
+      { label: "Mistral", color: "#f59e0b", model: "mistral-large", tokens: "290K", cost: "$0.72", pct: 21 }
+    ];
+
+    const usageHtml = `
+      <div class="ctx-card">
+        <div class="ctx-hd">
+          <h3>(d) 토큰 사용량 테이블 (Token Usage Table)</h3>
+          <span>.up-hb 15px 텍스트 필</span>
+        </div>
+        <div class="mock-up-card">
+          <table class="up-tbl">
+            <thead>
+              <tr>
+                <th>하네스</th>
+                <th>주요 모델</th>
+                <th class="num">토큰</th>
+                <th class="num">비용</th>
+                <th class="num">비중</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${usageRows.map((u) => `
+                <tr>
+                  <td>
+                    <div class="up-harness-cell">
+                      ${renderBadge("hb-pill-15", shadeId, u.label, u.color)}
+                    </div>
+                  </td>
+                  <td class="up-mono" style="color:var(--wb-muted-fg)">${escapeHtml(u.model)}</td>
+                  <td class="num up-mono">${u.tokens}</td>
+                  <td class="num up-mono">${u.cost}</td>
+                  <td class="num">
+                    <span class="up-bar"><i style="width:${u.pct}%;background:${u.color}"></i></span>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+    const st = STYLES.find((x) => x.id === shadeId) || STYLES[0];
+    return `
+      <div class="preview-col">
+        <div class="preview-col-banner">
+          <span>${tagText} — ${st.id}. ${st.ko} (${st.en})</span>
+          ${renderBadge("hb-pill-20", shadeId, customLabel, customHex)}
+        </div>
+        <div class="preview-grid">
+          ${railHtml}
+          ${treeHtml}
+          ${composerHtml}
+          ${usageHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPreviewSection() {
+    const splitBtn = document.getElementById("btn-split-compare");
+    splitBtn.setAttribute("aria-pressed", String(state.splitCompare));
+    const container = document.getElementById("preview-columns");
+    container.classList.toggle("split", state.splitCompare);
+
+    if (state.splitCompare) {
+      const targetStyle = state.activeStyle === "S0" ? "S2" : state.activeStyle;
+      container.innerHTML =
+        renderPreviewColumn("S0", "Before (기준선)") +
+        renderPreviewColumn(targetStyle, "After (제안 음영)");
+    } else {
+      container.innerHTML = renderPreviewColumn(state.activeStyle, "적용 중");
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     9. Full Sync & Event Wiring
+     ------------------------------------------------------------------------ */
+  function renderAll() {
+    document.documentElement.setAttribute("data-theme", state.theme);
+    document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+
+    renderStylePills();
+    renderTesterSwatches();
+    renderTesterStrip();
+    renderRecipeBar();
+    renderShapeMatrix();
+    renderStressMatrix();
+    renderPreviewSection();
+  }
+
+  function selectStyle(styleId) {
+    if (!STYLES.some((s) => s.id === styleId)) return;
+    state.activeStyle = styleId;
+    renderAll();
+  }
+
+  document.addEventListener("click", (e) => {
+    const styleBtn = e.target.closest("[data-select-style]");
+    if (styleBtn) {
+      selectStyle(styleBtn.dataset.selectStyle);
+      return;
+    }
+
+    const testerSw = e.target.closest("[data-tester-swatch]");
+    if (testerSw) {
+      state.testerColor = testerSw.dataset.testerSwatch;
+      state.testerMono = testerSw.dataset.mono;
+      state.testerLabel = testerSw.dataset.label;
+      document.getElementById("tester-color-picker").value = state.testerColor;
+      document.getElementById("tester-hex-input").value = state.testerColor;
+      document.getElementById("tester-mono-input").value = state.testerMono;
+      document.getElementById("tester-label-input").value = state.testerLabel;
+      renderAll();
+      return;
+    }
+
+    const matrixSw = e.target.closest("[data-matrix-swatch]");
+    if (matrixSw) {
+      state.matrixSyncTester = false;
+      state.matrixTriMode = false;
+      state.matrixColor = matrixSw.dataset.matrixSwatch;
+      state.matrixMono = matrixSw.dataset.mono;
+      state.matrixLabel = matrixSw.dataset.label;
+      renderShapeMatrix();
+      return;
+    }
+
+    const filterBtn = e.target.closest("#stress-filter-bar .chip-btn");
+    if (filterBtn) {
+      state.stressFilter = filterBtn.dataset.filter;
+      renderStressMatrix();
+      return;
+    }
+  });
+
+  document.getElementById("btn-dark").addEventListener("click", () => {
+    state.theme = "dark";
+    renderAll();
+  });
+
+  document.getElementById("btn-light").addEventListener("click", () => {
+    state.theme = "light";
+    renderAll();
+  });
+
+  document.getElementById("tester-color-picker").addEventListener("input", (e) => {
+    const val = e.target.value;
+    state.testerColor = val;
+    document.getElementById("tester-hex-input").value = val;
+    renderTesterSwatches();
+    renderTesterStrip();
+    renderRecipeBar();
+    if (state.matrixSyncTester) renderShapeMatrix();
+    renderPreviewSection();
+  });
+
+  document.getElementById("tester-hex-input").addEventListener("input", (e) => {
+    const raw = e.target.value.trim();
+    const normalized = raw.startsWith("#") ? raw : "#" + raw;
+    if (validHex(normalized)) {
+      state.testerColor = normalized.toLowerCase();
+      document.getElementById("tester-color-picker").value = state.testerColor;
+      renderTesterSwatches();
+      renderTesterStrip();
+      renderRecipeBar();
+      if (state.matrixSyncTester) renderShapeMatrix();
+      renderPreviewSection();
+    }
+  });
+
+  document.getElementById("tester-mono-input").addEventListener("input", (e) => {
+    state.testerMono = e.target.value.slice(0, 2);
+    renderTesterStrip();
+    renderRecipeBar();
+    if (state.matrixSyncTester) renderShapeMatrix();
+    renderPreviewSection();
+  });
+
+  document.getElementById("tester-label-input").addEventListener("input", (e) => {
+    state.testerLabel = e.target.value;
+    renderTesterStrip();
+    if (state.matrixSyncTester) renderShapeMatrix();
+    renderPreviewSection();
+  });
+
+  document.getElementById("btn-sync-tester").addEventListener("click", () => {
+    state.matrixSyncTester = !state.matrixSyncTester;
+    if (state.matrixSyncTester) state.matrixTriMode = false;
+    renderShapeMatrix();
+  });
+
+  document.getElementById("btn-tri-mode").addEventListener("click", () => {
+    state.matrixTriMode = !state.matrixTriMode;
+    if (state.matrixTriMode) state.matrixSyncTester = false;
+    renderShapeMatrix();
+  });
+
+  document.getElementById("btn-split-compare").addEventListener("click", () => {
+    state.splitCompare = !state.splitCompare;
+    renderPreviewSection();
+  });
+
+  document.getElementById("copy-css-btn").addEventListener("click", () => {
+    const st = STYLES.find((x) => x.id === state.activeStyle) || STYLES[0];
+    const btn = document.getElementById("copy-css-btn");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(st.css).then(() => {
+        btn.textContent = "복사됨 ✓";
+        setTimeout(() => { btn.textContent = "CSS 복사"; }, 1400);
+      }).catch(() => {
+        btn.textContent = "복사 실패";
+        setTimeout(() => { btn.textContent = "CSS 복사"; }, 1400);
+      });
+    }
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

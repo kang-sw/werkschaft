@@ -31,6 +31,9 @@ function environment(pending) {
   populate();
   if (pending) { Object.assign(oldNodes, nodes); delete nodes.p33; delete nodes['item-44']; }
   context = vm.createContext({ assert, events,
+    paletteNav: null, AbortController, sessionCurrent: () => () => true,
+    region: () => ({}), loadClosedTopic: () => Promise.resolve(true),
+    boardStubTarget: () => Promise.resolve(nodes['topic-aa']),
     BoardViewport: { beginUpdate() { return {}; }, commitUpdate() {} },
     boardNoteMeta: topic => ({ kind: "topic", topic, key: "topic:" + topic }), window: { wbPill: {}, WsCards: null },
     doc: { body: { classList: { contains: () => false } } }, root: { getAttribute: () => null },
@@ -49,11 +52,20 @@ function environment(pending) {
     loadClosed() { throw Error('applied topic must exist before closed-page lookup'); },
     go() { throw Error('not a session navigation'); }
   });
-  vm.runInContext(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'palettePick', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
+  vm.runInContext(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardFlushViewed', 'boardJump', 'effectTopic', 'effectJump', 'paletteCancel', 'paletteEnd', 'palettePick', 'paletteLand', 'focusTopicNote'].map(name => func(dashboard, name)).join('') + '\nboardPendingBadge();', context);
   context.window.wbHistory = { loadTarget(root, id) {
     assert.equal(Object.keys(context.boardPending).length, 0, 'apply before materialization');
     events.push('load:' + id); if (nodes[id]) nodes[id].scrollIntoView(); return nodes[id] || null;
   } };
+  context.window.wbHistory.seekPalette = async (owner, row) => {
+    const id = row.entry || row.panel || 'item-' + row.id;
+    assert.equal(Object.keys(context.boardPending).length, 0, 'apply before seek');
+    events.push('load:' + id);
+    const target = nodes[id];
+    if (target) context.window.wbHistory.navigate(target);
+    return target;
+  };
+  context.window.wbHistory.navigate = n => n.scrollIntoView();
   return { context, nodes, oldNodes, events };
 }
 
@@ -78,10 +90,10 @@ test('invalid board navigation and session palette navigation do not apply updat
   assert.equal(context.window.wbPill.pending, 1);
 });
 
-for (const pending of [false, true]) test('palette and topic-note navigation use the same apply hook, pending=' + pending, () => {
+for (const pending of [false, true]) test('palette and topic-note navigation use the same apply hook, pending=' + pending, async () => {
   for (const entry of ['palette', 'note']) {
     const { context, nodes, events } = environment(pending);
-    if (entry === 'palette') context.palettePick({ kind: 'board-topic', topic: 'topic' });
+    if (entry === 'palette') await context.palettePick({ kind: 'board-topic', topic: 'topic' });
     else {
       context.topicNote = () => ({ hidden: false, closest: () => nodes['topic-aa'], focus() { events.push('note'); } });
       context.focusTopicNote('topic');
@@ -92,7 +104,7 @@ for (const pending of [false, true]) test('palette and topic-note navigation use
   }
 });
 
-for (const entry of ['fragment', 'effect', 'palette']) test(entry + ' delegates its resolved target to board navigation after selecting the board', () => {
+for (const entry of ['fragment', 'effect', 'palette']) test(entry + ' delegates its resolved target to board navigation after selecting the board', async () => {
   const { context, nodes, events } = environment(false);
   context.grid = {}; context.live = true;
   context.tabShown = () => false;
@@ -100,19 +112,19 @@ for (const entry of ['fragment', 'effect', 'palette']) test(entry + ' delegates 
   context.window.wbHistory.navigate = node => { events.push('navigate:' + node.id); return node; };
   if (entry === 'fragment') context.boardJump('topic-aa');
   else if (entry === 'effect') context.effectJump('topic-aa', 'topic-aa');
-  else context.palettePick({ kind: 'board-item', topic: 'topic', id: '44' });
+  else await context.palettePick({ kind: 'board-item', topic: 'topic', id: '44' });
   const id = entry === 'palette' ? 'item-44' : 'topic-aa';
   assert.ok(events.includes('navigate:' + id));
   assert.ok(!events.includes('scroll:' + id), 'the helper owns landing geometry');
   if (entry !== 'fragment') assert.ok(events.indexOf('tab:board') < events.indexOf('navigate:' + id));
 });
 
-test('palette retained entry relies on history materialization and preserves palette focus', () => {
+test('palette retained entry relies on history materialization and preserves palette focus', async () => {
   const { context, events } = environment(false);
   context.window.wbHistory.navigate = node => { events.push('navigate:' + node.id); return node; };
-  context.palettePick({ kind: 'board-entry', topic: 'topic', entry: 'p33' }, { keep: true });
+  await context.palettePick({ kind: 'board-entry', topic: 'topic', entry: 'p33' }, { keep: true });
   assert.ok(events.includes('load:p33'));
-  assert.ok(!events.includes('navigate:p33'), 'loadTarget already navigates');
+  assert.ok(events.includes('navigate:p33'), 'seekPalette owns navigation');
   assert.ok(!events.includes('focus:p33'));
 });
 
@@ -230,22 +242,26 @@ test('automatic history restoration does not acknowledge pending updates', () =>
   context.document = {}; context.valid = () => true;
   context.materialize = () => { events.push('materialize'); return nodes.p33; };
   context.openTarget = () => {}; context.panelState = null; context.navigate = n => n.scrollIntoView();
-  vm.runInContext(func(readAssetSource('wswhiteboard', 'stream.js'), 'loadTarget'), context);
+  vm.runInContext(func(readAssetSource('wswhiteboard', 'stream.js'), 'landTarget') + func(readAssetSource('wswhiteboard', 'stream.js'), 'loadTarget'), context);
   context.loadTarget(nodes['topic-aa'], 'p33');
   assert.deepEqual(events, ['materialize', 'scroll:p33']);
   assert.equal(context.window.wbPill.pending, 1);
 });
 
-for (const entry of ['palette', 'effect', 'fragment']) test('Overview defers explicit ' + entry + ' navigation, then applies before lookup', () => {
-  const { context, nodes, events } = environment(true), callbacks = [];
+for (const entry of ['palette', 'effect', 'fragment']) test('Overview defers explicit ' + entry + ' navigation, then applies before lookup', async () => {
+  const { context, events } = environment(true), callbacks = [];
   let holding = true;
-  context.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn), pick: () => false };
-  if (entry === 'palette') context.palettePick({ kind: 'board-topic', topic: 'topic' });
+  context.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn),
+    exit: (target, done) => callbacks.push(done), pick: () => false };
+  let picked;
+  if (entry === 'palette') picked = context.palettePick({ kind: 'board-topic', topic: 'topic' });
   else if (entry === 'effect') context.effectJump('topic-aa', 'p33');
-  else assert.equal(context.boardJump('p33'), true, 'deferred fragments are handled, not native-scroll fallthrough');
-  assert.deepEqual(events, []);
+  else assert.equal(context.boardJump('p33'), true);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(callbacks.length, 1);
+  assert.ok(!events.some(e => e.startsWith('scroll:')));
   holding = false; callbacks.shift()();
+  await picked;
   assert.equal(events[0], 'apply');
   assert.ok(events.includes('scroll:' + (entry === 'palette' ? 'topic-aa' : 'p33')));
   assert.equal(context.window.wbPill.pending, 0);

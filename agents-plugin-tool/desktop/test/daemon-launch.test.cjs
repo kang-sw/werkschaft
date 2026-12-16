@@ -72,7 +72,7 @@ test('launchCandidate: the daemon-start command line and environment', async () 
   const clock = autoClock();
   const { spawn, calls } = recorder([() => ({ code: 0 })]);
   const env = { PATH: '/bin', WS_HOSTED_SESSION: '1', WS_HOSTED_SESSION_KEY: 'k', WS_HOSTED_SESSION_ROW: 'r', WS_MCP_HARNESS_PID: '9',
-    WS_MCP_PROJECT_ROOT: '/p', WS_MCP_DASHBOARD_DEV_SOURCE: 'x', WS_RSRC_DEV_CHECKOUT: 'y' };
+    WS_MCP_PROJECT_ROOT: '/p', WS_MCP_DASHBOARD_DEV_SOURCE: 'x', WS_RSRC_DEV_CHECKOUT: 'y', WS_DESKTOP_ELECTRON_BINARY: '/stale' };
   let spawnedCount = 0;
   const identity = { pid: 1, port: 2, started_at: 's', token_sha256: 't', version: '0.50.0' };
   const result = await launch.launchCandidate({ candidate, cache: '/cache', identity, replace: true, platform: 'darwin', env, spawn,
@@ -86,6 +86,7 @@ test('launchCandidate: the daemon-start command line and environment', async () 
   assert.equal(call.options.windowsHide, true);
   assert.deepEqual(call.options.stdio, ['pipe', 'pipe', 'pipe']);
   assert.deepEqual(call.options.env, {
+    WS_DESKTOP_ELECTRON_BINARY: process.execPath,
     PATH: '/bin', WS_CACHE_HOME: '/cache', WS_RSRC_ROOT: path.join(candidate.root, 'rsrc'), WS_SKILLS_ROOT: path.join(candidate.root, 'skills'),
     WS_MCP_CONFIG_MANIFESTS: candidate.configManifests.join(';'), WS_MCP_RUNTIME_BINARY: candidate.binary,
     WS_MCP_RUNTIME_DIR: candidate.root, CLAUDE_PLUGIN_ROOT: candidate.root, WS_MCP_DAEMON_JOB_LIFETIME: '0', WS_MCP_DAEMON_START_SERVE: '1',
@@ -114,7 +115,7 @@ test('launchCandidate on Windows: independent lifetime, then the breakaway retry
     () => ({ code: 5, stderr: 'starting\r\nWS_DAEMON_BREAKAWAY_DENIED=5\r\n' }),
     () => ({ code: 0 }),
   ]);
-  const env = { Path: 'C:\\bin', ws_hosted_session_key: 'scrubbed case-insensitively' };
+  const env = { Path: 'C:\\bin', ws_hosted_session_key: 'scrubbed case-insensitively', ws_desktop_electron_binary: 'stale.exe' };
   const result = await launch.launchCandidate({ candidate: local, cache: root, platform: 'win32', env, spawn, timers: clock.timers, now: clock.now, log: m => logs.push(m) });
   assert.equal(calls.length, 2);
   assert.equal(calls[0].binary, own, 'a missing canonical uses the package starter');
@@ -124,6 +125,10 @@ test('launchCandidate on Windows: independent lifetime, then the breakaway retry
   assert.equal(calls[0].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '0');
   assert.equal(calls[1].options.env.WS_MCP_DAEMON_JOB_LIFETIME, '1');
   assert.equal('ws_hosted_session_key' in calls[0].options.env, false);
+  for (const { options } of calls) {
+    assert.equal('ws_desktop_electron_binary' in options.env, false);
+    assert.equal(options.env.WS_DESKTOP_ELECTRON_BINARY, process.execPath);
+  }
   assert.equal(result.started, true);
   assert.equal(result.spawned, true);
   assert.match(logs[0], /WS_DAEMON_BREAKAWAY_DENIED=5/);

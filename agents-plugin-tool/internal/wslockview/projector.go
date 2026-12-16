@@ -19,21 +19,22 @@ import (
 // WakeMeta carries controller transition details joined to observed records by domain.
 type WakeMeta struct {
 	Details
-	Domain       string          `json:"domain"`
-	Lane         string          `json:"lane"`
-	Event        string          `json:"event"`
-	PID          int             `json:"pid,omitempty"`
-	ETA          string          `json:"eta,omitempty"`
-	Profile      string          `json:"profile,omitempty"`
-	Notice       string          `json:"notice,omitempty"`
-	Tier         string          `json:"tier,omitempty"`
-	BaseCapacity int             `json:"base_capacity,omitempty"`
-	Capacity     int             `json:"capacity,omitempty"`
-	Slot         int             `json:"slot,omitempty"`
-	Slots        []int           `json:"slots,omitempty"`
-	Exclusive    bool            `json:"exclusive,omitempty"`
-	Priority     string          `json:"priority,omitempty"`
-	Remote       json.RawMessage `json:"remote,omitempty"`
+	Domain             string          `json:"domain"`
+	Lane               string          `json:"lane"`
+	Event              string          `json:"event"`
+	PID                int             `json:"pid,omitempty"`
+	ETA                string          `json:"eta,omitempty"`
+	Profile            string          `json:"profile,omitempty"`
+	ProfileFingerprint string          `json:"profile_fingerprint,omitempty"`
+	Notice             string          `json:"notice,omitempty"`
+	Tier               string          `json:"tier,omitempty"`
+	BaseCapacity       int             `json:"base_capacity,omitempty"`
+	Capacity           int             `json:"capacity,omitempty"`
+	Slot               int             `json:"slot,omitempty"`
+	Slots              []int           `json:"slots,omitempty"`
+	Exclusive          bool            `json:"exclusive,omitempty"`
+	Priority           string          `json:"priority,omitempty"`
+	Remote             json.RawMessage `json:"remote,omitempty"`
 }
 
 // Attempt joins protocol metadata with hosted ownership and controller wake details.
@@ -78,10 +79,15 @@ type observer interface {
 
 // Projector owns a memory-only view and held root and lane observer handles.
 // Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
-// work runs. Concurrent calls are serialized, and Close releases all handles.
+// snapshot work runs. An optional cache writer persists only identity deltas.
+// Concurrent calls are serialized, and Close drains and releases all handles.
 type Projector struct {
 	queueID             string
 	remoteQueueIDs      map[string]string
+	profileFingerprints map[string]string
+	remoteIdentityLive  map[string]bool
+	identityCache       *identityCache
+	identityRestore     map[string]identityRecord
 	remoteCapacityKnown map[string]bool
 	declaredLanes       map[string]map[string]wslock.DeclaredLane
 	configuredProfiles  map[string]bool
@@ -139,8 +145,12 @@ func New(root string) (*Projector, error) {
 // Close releases the held root and lane observers. Repeated calls are harmless.
 func (p *Projector) Close() error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		cache := p.identityCache
+		p.mu.Unlock()
+		if cache != nil {
+			return cache.close()
+		}
 		return nil
 	}
 	p.closed = true
@@ -152,7 +162,13 @@ func (p *Projector) Close() error {
 	for _, l := range p.lanes {
 		err = errors.Join(err, l.Close())
 	}
-	return errors.Join(err, p.directory.Close())
+	err = errors.Join(err, p.directory.Close())
+	cache := p.identityCache
+	p.mu.Unlock()
+	if cache != nil {
+		err = errors.Join(err, cache.close())
+	}
+	return err
 }
 
 // Track records hosted job and owner-session metadata, then refreshes the view.
@@ -235,74 +251,14 @@ func (p *Projector) Wake(meta WakeMeta) error {
 	}
 	meta.Remote = append(json.RawMessage(nil), meta.Remote...)
 
-	if meta.Profile != "" && (p.configuredProfiles == nil || p.configuredProfiles[meta.Profile]) {
+	if p.acceptIdentity(meta.Profile, meta.ProfileFingerprint) {
 		var evidence struct {
 			QueueID       string                         `json:"queue_id"`
 			DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes"`
-		}
-		if json.Unmarshal(meta.Remote, &evidence) == nil {
-			if evidence.QueueID != "" || evidence.DeclaredLanes != nil {
-				if p.remoteQueueIDs == nil {
-					p.remoteQueueIDs = map[string]string{}
-				}
-				if p.remoteQueueIDs[meta.Profile] != evidence.QueueID {
-					delete(p.declaredLanes, meta.Profile)
-					delete(p.remoteCapacityKnown, meta.Profile)
-				}
-				if evidence.QueueID == "" {
-					delete(p.remoteQueueIDs, meta.Profile)
-				} else {
-					p.remoteQueueIDs[meta.Profile] = evidence.QueueID
-				}
-			}
-		}
-	}
-
-	if meta.Profile != "" && (p.configuredProfiles == nil || p.configuredProfiles[meta.Profile]) {
-		var details struct {
-			DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes"`
 			CapacityKnown *bool                          `json:"capacity_known"`
 		}
-		if json.Unmarshal(meta.Remote, &details) == nil {
-			var table map[string]wslock.DeclaredLane
-			if len(details.DeclaredLanes) > 0 {
-				table = map[string]wslock.DeclaredLane{}
-				for name, d := range details.DeclaredLanes {
-					if norm, err := wslock.NormalizeLane(name); err == nil && d.Capacity > 0 {
-						// Preserve legacy numeric clamping, without treating a clamp as proof.
-						if !d.KnownCapacity() {
-							known := false
-							d.CapacityKnown = &known
-						} else if d.CapacityKnown == nil && details.CapacityKnown != nil && !*details.CapacityKnown {
-							known := false
-							d.CapacityKnown = &known
-						}
-						d.Capacity = min(d.Capacity, wslock.MaxLaneSlots)
-						table[norm] = d
-					}
-				}
-			} else if details.CapacityKnown != nil && !*details.CapacityKnown {
-				// An explicit false partial wake may downgrade retained legacy evidence,
-				// but never overrides a lane-specific true/false declaration.
-				table = wslock.CloneDeclaredLanes(p.declaredLanes[meta.Profile])
-				for name, d := range table {
-					if d.CapacityKnown == nil {
-						known := false
-						d.CapacityKnown = &known
-						table[name] = d
-					}
-				}
-			}
-			if table != nil {
-				if p.declaredLanes == nil {
-					p.declaredLanes = map[string]map[string]wslock.DeclaredLane{}
-				}
-				p.declaredLanes[meta.Profile] = table
-				if p.remoteCapacityKnown == nil {
-					p.remoteCapacityKnown = map[string]bool{}
-				}
-				p.remoteCapacityKnown[meta.Profile] = wslock.DeclaredCapacityKnown(table)
-			}
+		if json.Unmarshal(meta.Remote, &evidence) == nil {
+			p.applyRemoteIdentity(meta.Profile, meta.ProfileFingerprint, evidence.QueueID, evidence.DeclaredLanes, evidence.CapacityKnown, true)
 		}
 	}
 	if meta.Profile != "" && TerminalWake(meta.Event) {
@@ -622,32 +578,28 @@ func (p *Projector) refresh() error {
 	return nil
 }
 
-// SetConfiguredProfiles prunes retained declarations when remote configuration changes.
+// SetConfiguredProfiles prunes removed profiles; fingerprints remain the identity authority.
 func (p *Projector) SetConfiguredProfiles(names []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.publishHUD()
+	if p.closed {
+		return
+	}
 	p.configuredProfiles = map[string]bool{}
 	for _, name := range names {
 		p.configuredProfiles[name] = true
 	}
-	dropped := false
+	for name := range p.profileFingerprints {
+		if !p.configuredProfiles[name] {
+			delete(p.profileFingerprints, name)
+			p.clearRemoteIdentity(name)
+		}
+	}
 	for name := range p.remoteQueueIDs {
 		if !p.configuredProfiles[name] {
-			delete(p.remoteQueueIDs, name)
-			delete(p.remoteCapacityKnown, name)
-			dropped = true
+			p.clearRemoteIdentity(name)
 		}
 	}
-	for name := range p.declaredLanes {
-		if !p.configuredProfiles[name] {
-			delete(p.declaredLanes, name)
-			delete(p.remoteQueueIDs, name)
-			delete(p.remoteCapacityKnown, name)
-			dropped = true
-		}
-	}
-	if dropped && !p.closed {
-		p.lastErr = p.refresh()
-	}
+	p.publishRemoteIdentity()
 }

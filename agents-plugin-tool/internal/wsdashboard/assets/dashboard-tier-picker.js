@@ -187,7 +187,14 @@
   // manual selection when the user edits any of the three fields.
   function leadTierPicker(box, usable, fill) {
     var T = { name: "", busy: false, note: "" };
-    function tiers() { return supChoices && Array.isArray(supChoices.tiers) ? supChoices.tiers : []; }
+    function isPinToken(name) {
+      var pins = typeof window !== "undefined" ? window.WsTierPins : null;
+      return !!(pins && typeof pins.isPinToken === "function" && pins.isPinToken(name));
+    }
+    function tiers() {
+      var list = supChoices && Array.isArray(supChoices.tiers) ? supChoices.tiers : [];
+      return list.filter(function (t) { return !isPinToken(t && t.name); });
+    }
     function find(name) { return tiers().filter(function (t) { return t.name === name; })[0]; }
     function shown(t) { return [t.harness, t.provider, t.model, t.effort].filter(Boolean).join(" · "); }
     function why(t) { return t.error || (usable(t) ? "" : wsT("js.lead.tier.off", t.harness || "")); }

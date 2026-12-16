@@ -770,7 +770,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != bundleBadgeModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != authRefreshModule && name != convMotionCoreModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -901,6 +901,10 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if tbErr != nil {
 		return nil, tbErr
 	}
+	tierPinsJS, tpErr := readWithWordNavFor(snap, read)(tierPinsModule)
+	if tpErr != nil {
+		return nil, tpErr
+	}
 	companionLauncherJS, clErr := readWithWordNavFor(snap, read)(companionLauncherModule)
 	if clErr != nil {
 		return nil, clErr
@@ -975,7 +979,7 @@ window.WsRecoveryDump = { run: function () {
   });
 } };
 })();`,
-		tierRoutingScript: dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS)}, dashboardTierRoutingScriptFiles, "\n;\n"),
+		tierRoutingScript: dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS), tierPinsModule: string(tierPinsJS)}, dashboardTierRoutingScriptFiles, "\n;\n"),
 		data: pageAssetsData{
 			CardScrollStoreScript: template.JS(cardScrollStoreScript),
 
@@ -1027,7 +1031,7 @@ window.WsRecoveryDump = { run: function () {
 			HarnessInstructionsFile: settingsHarnessInstructionsName,
 			ExtChatFile:             extChatName,
 			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
-			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS), harnessBinaryPickerModule: harnessBinaryPickerScript, "dashboard-settings-extras.js": optional("dashboard-settings-extras.js")}, dashboardSettingsScriptFiles, "\n;\n")),
+			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS), tierPinsModule: string(tierPinsJS), harnessBinaryPickerModule: harnessBinaryPickerScript, "dashboard-settings-extras.js": optional("dashboard-settings-extras.js")}, dashboardSettingsScriptFiles, "\n;\n")),
 			SettingsCatalog:         template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:          template.JS(overviewJoined),
 			CardsScript:             template.JS(cardsJoined),

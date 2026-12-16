@@ -29,7 +29,7 @@ const compactionAuditReadBudget = 64 << 20
 const compactionAuditReadTimeout = 2 * time.Minute
 
 // compactionAuditCapture is one current-window audit read: the leading prior
-// cut and post-cut events of every kind, plus the derived tool evidence used
+// cut and selected post-cut events, plus the derived tool evidence used
 // by the deterministic fallback and failed-tool checkpoint section.
 type compactionAuditCapture struct {
 	tools  wscompact.ToolEvidenceSet
@@ -50,10 +50,17 @@ func compactionToolEvidenceLimits() wsauditstore.WindowReadLimits {
 	}
 }
 
-// compactionRotationAudit reads every post-cut kind for the unified flattener,
-// bounded only by compactionAuditReadBudget.
+// compactionRotationAudit reads only kinds that can contribute to a fold.
+// FlattenSpan filters system subkinds and inner ws/do records after the
+// store applies the byte budget. The prior cut is selected independently.
 func (r *Runner) compactionRotationAudit(ctx context.Context, session string) compactionAuditCapture {
-	return r.readCompactionAudit(ctx, session, wsauditstore.WindowReadLimits{MaxBytes: compactionAuditReadBudget})
+	return r.readCompactionAudit(ctx, session, wsauditstore.WindowReadLimits{
+		Kinds: []wsaudit.Kind{
+			wsaudit.KindUser, wsaudit.KindAssistantText, wsaudit.KindSystemReminder,
+			wsaudit.KindToolCall, wsaudit.KindToolResult, wsaudit.KindCompaction, wsaudit.KindSystem,
+		},
+		MaxBytes: compactionAuditReadBudget,
+	})
 }
 
 func (r *Runner) readCompactionAudit(ctx context.Context, session string, lim wsauditstore.WindowReadLimits) compactionAuditCapture {
@@ -232,7 +239,7 @@ func flushCompactionCapture(ctx context.Context, proc Process) error {
 }
 
 // flattenRotationAudit is the unclipped view every pooled summary pass reads:
-// the prior cut, every post-cut audit kind and the ring-only kinds.
+// the prior cut, model-visible post-cut audit events and ring-only kinds.
 func flattenRotationAudit(audit compactionAuditCapture, ring []wslive.RingRecord, secret string) *wscompact.FlatSpan {
 	return wscompact.FlattenSpan(wscompact.FlattenInput{
 		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,

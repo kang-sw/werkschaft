@@ -24,7 +24,8 @@
   function vpBindSec(s) { if (window.wbBindBoard) window.wbBindBoard(s); else if (window.wbForm) window.wbForm(); }
 
   var boardLedger = window.wsResidencyLedger, virtualComposing = null;
-  var virtualSearchParsed = new Map(), virtualPaletteLease = null;
+  // Topics held by a pending single-target jump (virtualHoldTarget), by count.
+  var virtualTargets = new Map();
   var virtualTransitionNodes = new Map();
   // Topics whose last lease sync held focus-ime: typing inside their focused
   // editor cannot change any topic's lease, so keystrokes skip the rescan.
@@ -241,7 +242,7 @@
   }
   function virtualCacheProtected(k) {
     var sec = virtualFindTopic(k);
-    return virtualSearchActive || (sec && (virtualIsItemExempt(virtualDescribeFlags(sec), sec) || virtualHasAskItem(sec))) ||
+    return virtualTargets.has(k) || (sec && (virtualIsItemExempt(virtualDescribeFlags(sec), sec) || virtualHasAskItem(sec))) ||
       (typeof stubState !== "undefined" && stubState && stubState.want.has(k));
   }
   var boardBodyCache = boardLedger ? boardLedger.createByteCache("board", {
@@ -263,8 +264,7 @@
       disclosureState: snap && snap.openDetails, draftState: snap && snap.answers,
       history: scalarHistory(snap && snap.history), hasStashed: false, stashed: null, children: null,
       wbUpdateMeta: typeof wbUpdateExtractScalarMeta === "function" ? wbUpdateExtractScalarMeta(roots) : null,
-      ids: ids, nodeCount: count, hasLazyGap: roots.some(virtualNodeHasLazyGap),
-      hasAskItem: roots.some(virtualHasAskItem), hasProtectedBody: false });
+      ids: ids, nodeCount: count, hasAskItem: roots.some(virtualHasAskItem), hasProtectedBody: false });
   }
   function virtualHasSelection(s) {
     var sel = window.getSelection && window.getSelection();
@@ -347,7 +347,27 @@
   function virtualOverview(n) {
     return !!(n.hasAttribute("data-overview-live") || (n.closest && n.closest(".overview-preview-stage")));
   }
-  function virtualLanding(key) { return typeof boardLandingHoldsKey === "function" && boardLandingHoldsKey(key); }
+  function virtualLanding(key) {
+    return typeof key === "string" && key.indexOf("t:") === 0 && virtualTargets.has(key.slice(2)) ||
+      typeof boardLandingHoldsKey === "function" && boardLandingHoldsKey(key);
+  }
+  // virtualHoldTarget keeps topic k's body resident while an async jump loads
+  // and lands it, and returns its release. Every other topic stays evictable.
+  // The jump owns the load: a held stub never joins the batch loader.
+  function virtualHoldTarget(k) {
+    var held = virtualTargets, done = false;
+    held.set(k, (held.get(k) || 0) + 1);
+    virtualMarkExemptDirty(virtualFindTopic(k));
+    return function () {
+      if (done) return;
+      done = true;
+      var left = held.get(k) - 1;
+      if (left > 0) held.set(k, left); else held.delete(k);
+      if (left > 0 || held !== virtualTargets) return;
+      virtualMarkExemptDirty(virtualFindTopic(k));
+      virtualReclaim();
+    };
+  }
   function virtualCountCurrent(n, k, st) {
     return st && st.ref.deref() === n && (!st.structural || virtualCountDirty.has(k)) && st.rev === n.getAttribute("data-th") &&
       st.collapsed === n.hasAttribute("data-wb-virtual") && st.docked === virtualDocked(n) &&
@@ -459,7 +479,7 @@
     }
   }
   function virtualIsItemExempt(it, node) {
-    return !it || !it.isTopic || (node && node === virtualHydrating) || !!(it.docked || it.overviewLive || it.maximized || it.hasTerminal || it.hasActiveEdit || it.hasSelection);
+    return !it || !it.isTopic || (node && node === virtualHydrating) || !!(it.docked || it.overviewLive || it.maximized || it.hasTerminal || it.hasActiveEdit || it.hasSelection || it.held);
   }
   function virtualHasActiveEdit(s) {
     if (!s) return false;
@@ -497,7 +517,7 @@
     var k = topicKey(n);
     if (k === null) return { key: anchorId(n), isTopic: false };
     return {
-      key: "t:" + k, isTopic: true, collapsed: n.hasAttribute("data-wb-virtual"),
+      key: "t:" + k, isTopic: true, collapsed: n.hasAttribute("data-wb-virtual"), held: virtualTargets.has(k),
       docked: virtualDocked(n), overviewLive: virtualOverview(n),
       maximized: !!(n.hasAttribute("data-max") || n.hasAttribute("data-has-panel-max") || (n.querySelector && n.querySelector("[data-max]"))),
       hasTerminal: !!(n.querySelector && n.querySelector(".xterm, .tm-host")),
@@ -586,34 +606,21 @@
   }
   // Map insertion order is recency: collapse, stream stash and fetched stub install.
   // Protected and in-use bodies have a separate allowance from the idle LRU.
-  var virtualSearchActive = false, VIRTUAL_IDLE_BODIES = 20;
-  function virtualBeginSearch() {
-    virtualSearchActive = true;
-    if (boardLedger && !virtualPaletteLease) virtualPaletteLease = boardLedger.acquireLease({ id: "board:palette", owner: "palette", surface: "board", reason: "palette" });
-  }
-  function virtualEndSearch() {
-    if (!virtualSearchActive) return;
-    virtualSearchActive = false;
-    virtualSearchParsed.forEach(function (_, k) { if (boardLedger) boardLedger.endTransition("board:palette:" + k); });
-    virtualSearchParsed.clear();
-    if (virtualPaletteLease) virtualPaletteLease.release();
-    virtualPaletteLease = null;
-    virtualReclaim();
-  }
+  var VIRTUAL_IDLE_BODIES = 20;
   function virtualStorePut(k, rec) {
     virtualStore.delete(k); virtualStore.set(k, rec);
     virtualReclaim(k);
   }
-  function virtualSearchPending() {
-    return virtualSearchActive || (typeof boardJump === "function" && boardJump.attempt && boardJump.attempt.stubPending);
+  function virtualJumpPending() {
+    return !!(typeof boardJump === "function" && boardJump.attempt && boardJump.attempt.stubPending);
   }
   function virtualReclaim(inserted) {
-    // Keep demand-loaded bodies searchable through the synchronous jump retry.
-    if (virtualStore.size <= VIRTUAL_IDLE_BODIES || virtualSearchPending()) return;
+    // Keep demand-loaded bodies findable through the synchronous jump retry.
+    if (virtualStore.size <= VIRTUAL_IDLE_BODIES || virtualJumpPending()) return;
     var eligible = [];
     for (var pair of virtualStore) {
       var key = pair[0], r = pair[1], sec = virtualFindTopic(key);
-      if (typeof boardLandingHoldsKey === "function" && boardLandingHoldsKey("t:" + key)) continue;
+      if (virtualLanding("t:" + key)) continue;
       var roots = (r.children || []).concat(r.stashed ? [r.stashed] : []);
       if (!sec || !sec.hasAttribute("data-wb-virtual") || virtualIsNearNode(sec) ||
           (typeof stubState !== "undefined" && stubState && (stubState.want.has(key) || stubState.mount.indexOf(sec) >= 0)) || virtualIsItemExempt(virtualDescribeFlags(sec), sec) || virtualHasAskItem(sec) ||
@@ -680,7 +687,7 @@
     // Cold excluded bodies have no recency yet. Beyond the idle allowance
     // go straight to the demand stub, without serializing, indexing or
     // scanning the entire cache once per discarded body.
-    var discard = o && o.excluded && virtualStore.size >= VIRTUAL_IDLE_BODIES && !virtualSearchPending();
+    var discard = o && o.excluded && virtualStore.size >= VIRTUAL_IDLE_BODIES && !virtualJumpPending();
     var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], kept = 0;
     for (var i = 0; i < raw.length; i++) {
       var n = raw[i];
@@ -923,7 +930,7 @@
       if (rec) virtualEvict(k);
       boardBodyCache.delete(k);
       s.setAttribute("data-wb-stub", "1");
-      if (!flow && typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual), immediate: !!(o && o.immediate) });
+      if (!flow && !virtualTargets.has(k) && typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual), immediate: !!(o && o.immediate) });
       return false;
     }
     var upd = !(o && o.fromReconcile) && !s.hasAttribute("data-overview-live") && !BoardScroll.applying() ? BoardScroll.beginUpdate("hydrate") : null;
@@ -1016,9 +1023,6 @@
     for (var i = 0; i < ts.length; i++) if (ts[i].content && virtualNodeContainsId(ts[i].content, id)) return true;
     return false;
   }
-  function virtualNodeHasLazyGap(n) {
-    return !!(n && (n.nodeType === 1 || n.nodeType === 11) && ((n.nodeType === 1 && n.hasAttribute && n.hasAttribute("data-lazy")) || (n.querySelector && n.querySelector("[data-lazy]"))));
-  }
   function virtualFindTopic(k) {
     if (k === null || k === undefined) return null;
     var b = typeof region === "function" ? region("board") : null;
@@ -1046,42 +1050,11 @@
   function virtualSearchRoots(t) {
     var k = typeof t === "string" ? t : topicKey(t), r = k !== null && k !== undefined ? virtualStore.get(k) : null;
     if (!r) return [];
-    if (virtualSearchParsed.has(k)) return virtualSearchParsed.get(k);
     var cached = boardBodyCache.get(k);
     if (!cached) return [];
     var tpl = doc.createElement("template");
     tpl.innerHTML = cached.isFullSection ? cached.html : cached.segments.map(function (seg) { return seg.html; }).join("");
-    var roots = vpSlice.call(tpl.content.childNodes || []);
-    if (virtualSearchActive) {
-      virtualSearchParsed.set(k, roots);
-      if (boardLedger) boardLedger.beginTransition("board:palette:" + k, roots);
-    }
-    return roots;
-  }
-
-  function virtualHydrateLazySearch() {
-    if (!virtualStore.size || !window.wbHistory || typeof window.wbHistory.hydrateDetached !== "function") return Promise.resolve(0);
-    var ns = [];
-    virtualStore.forEach(function (r, k) {
-      if (r.hasLazyGap) { ns.push(k); return; }
-      if (r.stashed && virtualNodeHasLazyGap(r.stashed)) { ns.push(k); return; }
-      if (r.children) for (var i = 0; i < r.children.length; i++) if (virtualNodeHasLazyGap(r.children[i])) { ns.push(k); return; }
-    });
-    return ns.length ? window.wbHistory.hydrateDetached(virtualSearchRoots, ns).then(function (count) {
-      if (!virtualSearchActive) return count;
-      ns.forEach(function (k) {
-        var roots = virtualSearchParsed.get(k), rec = virtualStore.get(k), cached = boardBodyCache.get(k);
-        if (!roots || !rec || !cached) return;
-        var meta = virtualScalarMeta(k, roots, rec, virtualFindTopic(k));
-        rec.ids = meta.ids; rec.hasLazyGap = meta.hasLazyGap; rec.wbUpdateMeta = meta.wbUpdateMeta;
-        if (cached.isFullSection) cached.html = roots.map(function (n) { return n.outerHTML; }).join("");
-        else if (roots.length === cached.segments.length) cached.segments.forEach(function (seg, i) { seg.html = roots[i].outerHTML; });
-        boardBodyCache.set(k, cached, { owner: "topic:" + k });
-        if (boardLedger) boardLedger.beginTransition("board:palette:" + k, roots);
-        vpInvVirtual(k);
-      });
-      return count;
-    }) : Promise.resolve(0);
+    return vpSlice.call(tpl.content.childNodes || []);
   }
   function virtualDrainSteps(steps) {
     var next;
@@ -1168,7 +1141,7 @@
       if (!d.isTopic) { virtualExemptSet.delete(n); continue; }
       if (virtualIsItemExempt(d, n)) {
         if (boardLedger) virtualSyncLeases(n, d);
-        if (!d.docked && !d.overviewLive && !d.maximized && !d.hasTerminal && window.wbHistory && typeof window.wbHistory.evictOffscreen === "function") window.wbHistory.evictOffscreen(n, { offscreenTopic: true, force: true });
+        if (!d.held && !d.docked && !d.overviewLive && !d.maximized && !d.hasTerminal && window.wbHistory && typeof window.wbHistory.evictOffscreen === "function") window.wbHistory.evictOffscreen(n, { offscreenTopic: true, force: true });
         virtualExemptSet.add(n);
         if (n.getAttribute && n.getAttribute("data-wb-offwindow") === "hidden" && typeof BoardViewportDOM !== "undefined" && BoardViewportDOM.hide) BoardViewportDOM.hide(n, true);
         if (d.collapsed) plan.push({ n: n, hyd: true });
@@ -1317,7 +1290,7 @@
   function virtualReset() {
     anchorCache = null; anchorUserScroll = 0;
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
-    virtualEndSearch();
+    virtualTargets = new Map();
     Array.from(virtualTransitionNodes.keys()).forEach(virtualDrainTransition);
     virtualComposing = null; virtualSelectionKeys.clear(); virtualLastEditor = null; virtualCountQueued = virtualHasRemovals = false;
     if (virtualCountObserver) virtualCountObserver.disconnect();
@@ -1334,8 +1307,7 @@
     nearSlots: function (n) { if (typeof n === "number" && n >= 0) { virtualNearSlots = Math.floor(n); virtualReconcile({ full: true }); } return virtualNearSlots; },
     isExempt: virtualIsItemExempt, isNear: virtualIsNearNode, hydrate: virtualHydrate, hydrateForTarget: virtualHydrateForTarget,
     collapse: virtualCollapse, reconcile: virtualReconcile, markExemptDirty: virtualMarkExemptDirty, prune: virtualPrune,
-    beginSearch: virtualBeginSearch, endSearch: virtualEndSearch,
-    searchRoots: virtualSearchRoots, detachedNodes: virtualSearchRoots, hydrateLazySearch: virtualHydrateLazySearch,
+    holdTarget: virtualHoldTarget, searchRoots: virtualSearchRoots, detachedNodes: virtualSearchRoots,
     stats: function () { return Object.assign({}, virtualStats); },
     resetStats: function () { virtualStats.describes = virtualStats.prunes = virtualStats.fullReconciles = virtualStats.deltaReconciles = virtualStats.slotVisits = virtualStats.frameIndexes = 0; },
     hasStashed: function (k) { var r = virtualStore.get(k); return !!(r && (r.hasStashed || r.stashed)); },

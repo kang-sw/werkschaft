@@ -183,27 +183,23 @@ test('virtualStore LRU preserves ask and item-exempt records, including protecte
   assert.ok(ctx.virtualStore.has('safe1'));
 });
 
-test('palette close reclaims oldest unprotected records and preserves protected overflow', () => {
+test('target holds protect only the selected record and release idempotently', () => {
   const nodes = Array.from({length: 24}, (_, i) => makeTopic('search' + i, {withAsk: i === 0}));
   const {ctx} = loadVirtualWorld(nodes);
   ctx.virtualIsNearNode = () => false;
-  ctx.WsBoardVirtual.beginSearch();
-  for (const n of nodes) ctx.virtualCollapse(n);
+  const release = ctx.WsBoardVirtual.holdTarget('search2');
   nodes[1].setAttribute('data-test-docked', '1');
-  assert.equal(ctx.virtualStore.size, 24);
-  ctx.WsBoardVirtual.endSearch();
-  assert.equal(ctx.virtualStore.size, 22, '20 idle records plus two protected records');
-  assert.ok(ctx.virtualStore.has('search0'), 'ask-held body survives close');
-  assert.ok(ctx.virtualStore.has('search1'), 'item-exempt body survives close');
-  assert.ok(ctx.virtualEvictedMeta.has('search2'), 'oldest eligible body is reclaimed');
-
-  ctx.WsBoardVirtual.beginSearch();
+  for (const n of nodes) ctx.virtualCollapse(n);
+  assert.equal(nodes[2].hasAttribute('data-wb-virtual'), false, 'selected target remains mounted during pressure');
+  assert.ok(ctx.virtualEvictedMeta.has('search3'), 'unrelated oldest record is reclaimed during navigation');
+  release(); release();
+  assert.ok(ctx.virtualStore.has('search0'), 'ask-held body survives');
+  assert.equal(nodes[1].hasAttribute('data-wb-virtual'), false, 'docked body remains live');
   for (const n of nodes) {
     n.setAttribute('data-test-docked', '1');
     ctx.virtualInstallStub(n.getAttribute('data-topic'), makeTopic(n.getAttribute('data-topic')));
   }
-  ctx.WsBoardVirtual.endSearch();
-  assert.equal(ctx.virtualStore.size, 24, 'close never evicts protected overflow');
+  assert.equal(ctx.virtualStore.size, 24, 'protected overflow survives');
 });
 
 

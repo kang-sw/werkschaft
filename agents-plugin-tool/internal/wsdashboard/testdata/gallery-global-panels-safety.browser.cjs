@@ -6,6 +6,7 @@
 // - F3: Stale initial GET snapshot does not overwrite newer live SSE global-panel state
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 
 function deferred() {
   let resolve;
@@ -337,6 +338,94 @@ async function runSafetyScenarios(env) {
     await ctx1.close();
     await prepCtx.close();
   }
+
+  await runWarmGlobalFilesScenario(env);
+}
+
+async function runWarmGlobalFilesScenario(env) {
+  const {
+    browser, base, projectDir, newCtx, openShell, swapToSession,
+    clearDaemonState, apiPost, gDot, gPage, passed
+  } = env;
+
+  const ctx = await newCtx(browser);
+  applyDefaultTimeouts(ctx);
+  const { tab, page, errors } = await openShell(ctx, base, 'livesession');
+  const fsListReqs = [];
+  const fsListResps = [];
+  tab.on('request', req => {
+    const u = new URL(req.url());
+    if (u.pathname === '/s/host0/fs/list') fsListReqs.push(u.pathname + u.search);
+  });
+  tab.on('response', res => {
+    const u = new URL(res.url());
+    if (u.pathname === '/s/host0/fs/list') fsListResps.push({ status: res.status(), url: u.pathname + u.search });
+  });
+
+  await clearDaemonState(page);
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-sysopen')), true, 'S7 local viewer required');
+
+  const added = await apiPost(page, {
+    action: 'add',
+    kind: 'explorer',
+    title: 'Warm Files',
+    data: { root: projectDir, dir: '' }
+  });
+  assert.equal(added.status, 200);
+  const expId = added.body.panel.id;
+  await gDot(page, expId).waitFor({ state: 'attached' });
+
+  await gDot(page, expId).click();
+  const expPage = gPage(page, expId);
+  await expPage.locator('.fentry[data-entry="hello.txt"]').waitFor({ state: 'visible' });
+  await waitUntil('S7 initial /s/host0/fs/list settled', () => ({
+    ok: fsListReqs.length >= 1 && fsListResps.length === fsListReqs.length && fsListResps.every(r => r.status === 200),
+    detail: JSON.stringify({ reqs: fsListReqs.length, resps: fsListResps.length })
+  }));
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.equal(await page.evaluate(id => window.WsCards.activeGlobal() === id, expId), true, 'S7 global explorer active on livesession');
+  await page.evaluate(id => {
+    window.__warmFilesPane = document.querySelector(`.gal-global-page[data-global="${id}"] .fpane`);
+  }, expId);
+  const countAfterA = fsListReqs.length;
+
+  for (const rid of ['livepeer', 'livesession']) {
+    await swapToSession(tab, page, rid);
+    await waitUntil('S7 warm swap to ' + rid + ' settled', async () => {
+      const state = await page.evaluate(({ id, wantRid }) => {
+        const gal = document.getElementById('bgal');
+        const pane = document.querySelector(`.gal-global-page[data-global="${id}"][data-active] .fpane`);
+        return {
+          rid: window.WsSessionState && window.WsSessionState().rid,
+          wantRid,
+          bound: !!(window.WsCards && window.WsCards.bound()),
+          hold: !!(gal && (gal.inert || gal.hasAttribute('data-session-hold'))),
+          active: window.WsCards && window.WsCards.activeGlobal(),
+          samePane: !!(pane && pane === window.__warmFilesPane),
+          hasEntry: !!(pane && pane.querySelector('.fentry[data-entry="hello.txt"]'))
+        };
+      }, { id: expId, wantRid: rid });
+      return {
+        ok: state.rid === rid && state.bound && !state.hold && state.active === expId && state.samePane && state.hasEntry,
+        detail: JSON.stringify(state)
+      };
+    });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(fsListReqs.length, countAfterA, `S7 warm swap to ${rid} must not issue /s/host0/fs/list`);
+  }
+
+  const refreshBtn = expPage.getByRole('button', { name: 'Refresh' });
+  await refreshBtn.waitFor({ state: 'visible' });
+  await refreshBtn.click();
+  await waitUntil('S7 user Refresh button triggers /s/host0/fs/list', () => ({
+    ok: fsListReqs.length === countAfterA + 1 && fsListResps.length === fsListReqs.length && fsListResps.at(-1).status === 200,
+    detail: JSON.stringify({ reqs: fsListReqs.length, resps: fsListResps.length })
+  }));
+
+  await clearDaemonState(page);
+  assert.deepEqual(errors, [], 'S7 zero errors');
+  passed.push('S7. Unchanged warm local global Files A/B/A skips /s/host0/fs/list while user Refresh still fetches');
+  await ctx.close();
 }
 
 module.exports = { runSafetyScenarios };

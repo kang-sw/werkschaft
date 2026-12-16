@@ -9,13 +9,25 @@ import (
 
 func TestCodexCaptureScrubsPrivateMetadata(t *testing.T) {
 	t.Parallel()
-	capture := &codexLiveCapture{lines: []string{
-		`>> {"id":"client-id","method":"thread/start","params":{"cwd":"/example/private-work","threadId":"opaque-thread"}}`,
+	capture := &codexLiveCapture{}
+	for _, line := range []string{
+		`>> {"id":"client-id","method":"thread/start","params":{"cwd":"/example/private-work","threadId":"opaque-thread","config":{"mcp_servers":{"ws":{"http_headers":{"Authorization":"Bearer private-token","X-Probe":"private-header"},"required":true}}}}}`,
 		`{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"machine.private.invalid","installationId":"installation-identity"}}`,
 		`{"method":"account/updated","params":{"authMode":"private-auth","planType":"private-plan","account_id":"private-account","email":"owner@example.invalid"}}`,
 		`{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":88,"resetsAt":1111111111,"windowDurationMins":300},"credits":{"hasCredits":true,"balance":"private-balance"},"availableAccessPrograms":{"private-program":true},"planType":"private-plan"}}}`,
 		`{"result":{"userAgent":"private-machine","codexHome":"/example/private-home","data":[{"path":"/example/private-file","hostname":"machine.private.invalid","sourcePath":"/example/private-source","environmentId":"private-environment","projectId":"private-project","runtimeWorkspaceRoots":["/example/private-work"],"gitInfo":{"originUrl":"private-origin"},"instructionSources":["private-instructions"],"model":"synthetic-model"}]}}`,
-	}}
+		`>> {"method":"thread/resume","params":{"config":{"mcp_servers":{"ws":{"HtTp_HeAdErS":{"X-Key":"private-key"}}},"mcp_servers.other.httpHeaders.Authorization":"private-dotted"}}}`,
+		`{"result":{"data":[{"aUtHoRiZaTiOn":"private-auth-value","nested":["ok",["trace bEaReR\tprivate-echo",{"detail":"Authorization: Bearer private-detail"}]]},{"Bearer private-key":"hidden","message":"{\"authorization\":\"private-embedded\"}"}]}}`,
+	} {
+		if input, ok := strings.CutPrefix(line, ">> "); ok {
+			capture.record(">> ", []byte(input))
+		} else {
+			capture.record("", []byte(line))
+		}
+	}
+	if buffered := strings.ToLower(strings.Join(capture.lines, "\n")); strings.Contains(buffered, "private-") || strings.Contains(buffered, "bearer") {
+		t.Fatal("capture buffered private metadata")
+	}
 	path := t.TempDir() + "/capture.jsonl"
 	capture.save(t, path, nil)
 	raw, err := os.ReadFile(path)
@@ -28,7 +40,7 @@ func TestCodexCaptureScrubsPrivateMetadata(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 5 || !strings.HasPrefix(lines[0], ">> ") {
+	if len(lines) != 7 || !strings.HasPrefix(lines[5], ">> ") || !strings.HasPrefix(lines[0], ">> ") {
 		t.Fatal("sanitization changed line order or client-line direction")
 	}
 	for _, line := range lines {
@@ -42,6 +54,9 @@ func TestCodexCaptureScrubsPrivateMetadata(t *testing.T) {
 	_ = json.Unmarshal([]byte(strings.TrimPrefix(lines[0], ">> ")), &first)
 	if rawString(first.ID) != "client-id" || jsonAt(first.Params, "threadId") != "opaque-thread" {
 		t.Fatal("sanitization must preserve opaque protocol correlation ids")
+	}
+	if jsonAt(first.Params, "config", "mcp_servers", "ws", "required") != true {
+		t.Fatal("sanitization removed non-private MCP configuration")
 	}
 	var limits codexWire
 	_ = json.Unmarshal([]byte(lines[3]), &limits)
@@ -83,6 +98,9 @@ func assertCodexCapturePrivacy(t *testing.T, value any) {
 	switch value := value.(type) {
 	case map[string]any:
 		for key, child := range value {
+			if codexCaptureHeader.MatchString(key) || codexCaptureCredential.MatchString(key) {
+				t.Error("capture retained an authentication field")
+			}
 			switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
 			case "cwd", "hostname", "accountid", "email", "installationid", "environmentid", "projectid",
 				"codexhome", "runtimeworkspaceroots", "sourcepath", "path", "gitinfo", "instructionsources",
@@ -120,6 +138,9 @@ func assertCodexCapturePrivacy(t *testing.T, value any) {
 			assertCodexCapturePrivacy(t, child)
 		}
 	case string:
+		if codexCaptureCredential.MatchString(value) {
+			t.Error("capture retained an authentication credential")
+		}
 		if strings.Contains(value, "@") || strings.Contains(value, ".local") || strings.Contains(value, "/Users/") {
 			t.Error("capture contains an email, local hostname or user home")
 		}

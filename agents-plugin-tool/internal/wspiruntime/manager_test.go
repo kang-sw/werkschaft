@@ -1,908 +1,820 @@
 package wspiruntime
 
 import (
-	"archive/tar"
-	"archive/zip"
-	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestResolveAssetPinnedTable(t *testing.T) {
-	cases := []struct {
-		goos, goarch string
-		filename     string
-		sha256       string
-		kind         ArchiveKind
-		bin          string
-		topPrefix    string
+// Neither lookup nor probe runs an executable, even with Desktop installed.
+func nodeFixture(t *testing.T) (Options, string) {
+	t.Helper()
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", "")
+	node, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Options{
+		CacheRoot: wstestutil.CanonicalTempDir(t),
+		LookPath: func(name string) (string, error) {
+			if name != "node" {
+				t.Errorf("unexpected host lookup %q", name)
+				return "", os.ErrNotExist
+			}
+			return node, nil
+		},
+		Probe: func(ctx context.Context, path string, electron bool) (string, error) {
+			if path != node || electron {
+				t.Errorf("unexpected probe %q, electron=%t", path, electron)
+				return "", os.ErrInvalid
+			}
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("unbounded version probe")
+			}
+			return "22.19.0\n", nil
+		},
+	}, node
+}
+
+func fixtureHost(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fake host.exe")
+	if err := os.WriteFile(path, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func requireReady(t *testing.T, st RuntimeStatus, binary string, electron bool) {
+	t.Helper()
+	if !st.Installed || st.Installing || st.Error != "" || st.Version != "1.5.2" ||
+		st.BinaryPath != binary || st.Electron != electron || !filepath.IsAbs(st.InstallDir) ||
+		st.EntryPath != filepath.Join(st.InstallDir, "pi-mux-host.mjs") {
+		t.Fatalf("readiness for %q (electron=%t): %+v", binary, electron, st)
+	}
+}
+
+func requireUnavailable(t *testing.T, m *Manager, hints ...string) {
+	t.Helper()
+	st, err := m.Resolve()
+	if err == nil || st.Error == "" || err.Error() != st.Error || st.Installed || st.Installing ||
+		st.EntryPath != "" || st.BinaryPath != "" || st != m.Status() {
+		t.Fatalf("expected unavailable runtime, got %+v, err=%v", st, err)
+	}
+	for _, hint := range hints {
+		if !strings.Contains(st.Error, hint) {
+			t.Errorf("missing %q in %q", hint, st.Error)
+		}
+	}
+}
+
+func TestNodeVersionFloor(t *testing.T) {
+	for _, version := range []string{"v22.19.0", "22.19.1\n", "23.0.0", "24.22.2", "25.9.0"} {
+		if !supportedNode(version) {
+			t.Errorf("rejected supported Node %q", version)
+		}
+	}
+	for _, version := range []string{"", "21.99.99", "v22.18.99", "22.19", "22.19.0.0",
+		"22.19.-1", "22.19.0-rc.1", "022.19.0", "v23.01.0", "23.0.00", "23.0.4294967296",
+		"Electron 45.3.2", "undefined", "22.19.0\n24.22.2", "24.22.2\x00"} {
+		if supportedNode(version) {
+			t.Errorf("accepted invalid Node %q", version)
+		}
+	}
+}
+
+func TestVersionProbeOutputBound(t *testing.T) {
+	var output versionBuffer
+	if _, err := output.Write([]byte("22.19.0")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := output.Write(make([]byte, 64)); err == nil {
+		t.Error("accepted oversized version output split over two writes")
+	}
+}
+
+func TestManagerRequiresValidatedHost(t *testing.T) {
+	for _, tc := range []struct {
+		name, version string
+		err           error
 	}{
-		{"darwin", "arm64", "pi-darwin-arm64.tar.gz", "56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b", ArchiveTarGz, "pi", "pi"},
-		{"darwin", "amd64", "pi-darwin-x64.tar.gz", "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50", ArchiveTarGz, "pi", "pi"},
-		{"darwin", "x64", "pi-darwin-x64.tar.gz", "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50", ArchiveTarGz, "pi", "pi"},
-		{"linux", "amd64", "pi-linux-x64.tar.gz", "811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5", ArchiveTarGz, "pi", "pi"},
-		{"linux", "arm64", "pi-linux-arm64.tar.gz", "42805cd5615952fcbbfc9c56b04f8feb84395134952e169a6cdc8d7676975666", ArchiveTarGz, "pi", "pi"},
-		{"windows", "amd64", "pi-windows-x64.zip", "e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8", ArchiveZip, "pi.exe", ""},
-		{"windows", "arm64", "pi-windows-arm64.zip", "e83404bc5a6003ac950683edd9b6cf499dac91ec890d8439a8c32528de534a77", ArchiveZip, "pi.exe", ""},
-	}
-	for _, tc := range cases {
-		spec, err := ResolveAsset(tc.goos, tc.goarch)
-		if err != nil {
-			t.Fatalf("ResolveAsset(%s, %s): %v", tc.goos, tc.goarch, err)
-		}
-		if spec.Filename != tc.filename || spec.SHA256 != tc.sha256 || spec.ArchiveKind != tc.kind || spec.BinaryName != tc.bin || spec.TopPrefix != tc.topPrefix {
-			t.Errorf("ResolveAsset(%s, %s) = %+v", tc.goos, tc.goarch, spec)
-		}
-	}
-	if _, err := ResolveAsset("freebsd", "amd64"); err == nil {
-		t.Fatal("expected unsupported platform error for freebsd/amd64")
-	}
-}
-
-type tarEntry struct {
-	name     string
-	typeflag byte
-	mode     int64
-	body     string
-	linkname string
-}
-
-func buildTarGz(t *testing.T, entries []tarEntry) ([]byte, string) {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for _, e := range entries {
-		tf := e.typeflag
-		if tf == 0 {
-			tf = tar.TypeReg
-		}
-		mode := e.mode
-		if mode == 0 {
-			if tf == tar.TypeDir {
-				mode = 0o755
-			} else {
-				mode = 0o644
-			}
-		}
-		hdr := &tar.Header{
-			Name:     e.name,
-			Typeflag: tf,
-			Mode:     mode,
-			Size:     int64(len(e.body)),
-			Linkname: e.linkname,
-		}
-		if tf != tar.TypeReg {
-			hdr.Size = 0
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatalf("tar header %s: %v", e.name, err)
-		}
-		if tf == tar.TypeReg {
-			if _, err := tw.Write([]byte(e.body)); err != nil {
-				t.Fatalf("tar body %s: %v", e.name, err)
-			}
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatalf("tar close: %v", err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatalf("gzip close: %v", err)
-	}
-	sum := sha256.Sum256(buf.Bytes())
-	return buf.Bytes(), hex.EncodeToString(sum[:])
-}
-
-type zipEntry struct {
-	name string
-	mode os.FileMode
-	body string
-	dir  bool
-}
-
-func buildZip(t *testing.T, entries []zipEntry) ([]byte, string) {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, e := range entries {
-		hdr := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
-		mode := e.mode
-		if mode == 0 {
-			if e.dir {
-				mode = os.ModeDir | 0o755
-			} else {
-				mode = 0o644
-			}
-		}
-		hdr.SetMode(mode)
-		w, err := zw.CreateHeader(hdr)
-		if err != nil {
-			t.Fatalf("zip create %s: %v", e.name, err)
-		}
-		if !e.dir {
-			if _, err := w.Write([]byte(e.body)); err != nil {
-				t.Fatalf("zip write %s: %v", e.name, err)
-			}
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("zip close: %v", err)
-	}
-	sum := sha256.Sum256(buf.Bytes())
-	return buf.Bytes(), hex.EncodeToString(sum[:])
-}
-
-func standardTarPayload(t *testing.T, marker string) ([]byte, string) {
-	t.Helper()
-	return buildTarGz(t, []tarEntry{
-		{name: "pi/", typeflag: tar.TypeDir, mode: 0o755},
-		{name: "pi/pi", typeflag: tar.TypeReg, mode: 0o755, body: "#!/bin/sh\necho " + marker + "\n"},
-		{name: "pi/package.json", body: `{"name":"pi","version":"1.5.2","marker":"` + marker + `"}`},
-		{name: "pi/photon_rs_bg.wasm", body: "WASM-BYTES"},
-		{name: "pi/theme/", typeflag: tar.TypeDir},
-		{name: "pi/theme/dark.json", body: `{"name":"dark"}`},
-		{name: "pi/export-html/", typeflag: tar.TypeDir},
-		{name: "pi/export-html/index.html", body: "<html></html>"},
-		{name: "pi/assets/", typeflag: tar.TypeDir},
-		{name: "pi/assets/icon.txt", body: "icon"},
-		{name: "pi/native/", typeflag: tar.TypeDir},
-		{name: "pi/native/addon.node", body: "addon"},
-	})
-}
-
-func newTestManager(t *testing.T, cacheRoot, baseURL, goos, goarch string, spec AssetSpec) *Manager {
-	t.Helper()
-	m := NewManager(Options{
-		CacheRoot: cacheRoot,
-		BaseURL:   baseURL,
-		GOOS:      goos,
-		GOARCH:    goarch,
-	})
-	m.resolveAsset = func(string, string) (AssetSpec, error) {
-		return spec, nil
-	}
-	return m
-}
-
-func TestInstallTarGzPreservesAssetsAndAtomicReady(t *testing.T) {
-	archive, digest := standardTarPayload(t, "v1")
-	spec := AssetSpec{
-		GOOS:        "darwin",
-		GOARCH:      "arm64",
-		Filename:    "pi-darwin-arm64.tar.gz",
-		SHA256:      digest,
-		ArchiveKind: ArchiveTarGz,
-		BinaryName:  "pi",
-		TopPrefix:   "pi",
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(digest + "  " + spec.Filename + "\n"))
-		case "/" + spec.Filename:
-			_, _ = w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	cacheRoot := t.TempDir()
-	resolvedCacheRoot, err := filepath.EvalSymlinks(cacheRoot)
-	if err != nil {
-		resolvedCacheRoot = cacheRoot
-	}
-	m := newTestManager(t, cacheRoot, srv.URL, "darwin", "arm64", spec)
-
-	// Deterministic BinaryPath before install.
-	wantBin := filepath.Join(resolvedCacheRoot, "runtimes", "pi", "v1.5.2-darwin-arm64", "pi")
-	if got := m.BinaryPath(); got != wantBin {
-		t.Fatalf("BinaryPath() = %q, want %q", got, wantBin)
-	}
-	if st := m.Status(); st.Installed {
-		t.Fatalf("expected uninstalled before Install, got %+v", st)
-	}
-
-	// Verify .ws-ready already exists inside stagingDir at the moment of rename.
-	readySeenBeforeSwap := false
-	m.renameDir = func(oldpath, newpath string) error {
-		if strings.Contains(filepath.Base(oldpath), ".tmp-") && newpath == m.InstallDir() {
-			if _, err := os.Stat(filepath.Join(oldpath, readyMarkerName)); err != nil {
-				t.Errorf(".ws-ready missing in stagingDir before swap: %v", err)
-			} else {
-				readySeenBeforeSwap = true
-			}
-		}
-		return os.Rename(oldpath, newpath)
-	}
-
-	var progressCalls atomic.Int32
-	if err := m.Install(context.Background(), func(Progress) { progressCalls.Add(1) }); err != nil {
-		t.Fatalf("Install: %v", err)
-	}
-	if !readySeenBeforeSwap {
-		t.Fatal("expected swap hook to observe .ws-ready in stagingDir")
-	}
-	if progressCalls.Load() == 0 {
-		t.Fatal("expected progress callback invocations")
-	}
-
-	st := m.Status()
-	if !st.Installed || st.Version != PinnedVersion || st.BinaryPath != wantBin {
-		t.Fatalf("unexpected status after install: %+v", st)
-	}
-
-	// Verify binary permissions and sibling assets.
-	binInfo, err := os.Stat(wantBin)
-	if err != nil {
-		t.Fatalf("stat binary: %v", err)
-	}
-	if runtime.GOOS != "windows" && binInfo.Mode().Perm()&0o111 == 0 {
-		t.Errorf("binary mode %o is not executable", binInfo.Mode().Perm())
-	}
-	for _, rel := range []string{
-		"package.json",
-		"photon_rs_bg.wasm",
-		"theme/dark.json",
-		"export-html/index.html",
-		"assets/icon.txt",
-		"native/addon.node",
-		readyMarkerName,
+		{"below floor", "v22.18.9", nil},
+		{"junk", "Node v25.9.0", nil},
+		{"command failed", "25.9.0", errors.New("private probe diagnostics")},
+		{"timeout", "25.9.0", context.DeadlineExceeded},
 	} {
-		if _, err := os.Stat(filepath.Join(m.InstallDir(), filepath.FromSlash(rel))); err != nil {
-			t.Errorf("expected sibling asset %s: %v", rel, err)
-		}
-	}
-}
-
-func TestInstallZipPreservesAssets(t *testing.T) {
-	// Upstream v1.5.2 Windows .zip archives are flat at the archive root (no "pi/" wrapper).
-	archive, digest := buildZip(t, []zipEntry{
-		{name: "pi.exe", mode: 0o755, body: "MZ-FAKE-PE"},
-		{name: "package.json", body: `{"name":"pi"}`},
-		{name: "photon_rs_bg.wasm", body: "WASM"},
-		{name: "theme/", dir: true},
-		{name: "theme/light.json", body: `{}`},
-		{name: "export-html/", dir: true},
-		{name: "export-html/template.html", body: "<html></html>"},
-		{name: "assets/", dir: true},
-		{name: "assets/icon.txt", body: "icon"},
-		{name: "native/", dir: true},
-		{name: "native/addon.node", body: "dll"},
-	})
-	spec := AssetSpec{
-		GOOS:        "windows",
-		GOARCH:      "amd64",
-		Filename:    "pi-windows-x64.zip",
-		SHA256:      digest,
-		ArchiveKind: ArchiveZip,
-		BinaryName:  "pi.exe",
-		TopPrefix:   "",
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(digest + " *" + spec.Filename + "\n"))
-		case "/" + spec.Filename:
-			_, _ = w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	cacheRoot := t.TempDir()
-	m := newTestManager(t, cacheRoot, srv.URL, "windows", "amd64", spec)
-	if err := m.Install(context.Background(), nil); err != nil {
-		t.Fatalf("zip Install: %v", err)
-	}
-	if !strings.HasSuffix(m.BinaryPath(), "pi.exe") {
-		t.Fatalf("BinaryPath = %q, want pi.exe suffix", m.BinaryPath())
-	}
-	for _, rel := range []string{
-		"pi.exe",
-		"package.json",
-		"photon_rs_bg.wasm",
-		"theme/light.json",
-		"export-html/template.html",
-		"assets/icon.txt",
-		"native/addon.node",
-		readyMarkerName,
-	} {
-		if _, err := os.Stat(filepath.Join(m.InstallDir(), filepath.FromSlash(rel))); err != nil {
-			t.Errorf("missing extracted zip file %s: %v", rel, err)
-		}
-	}
-}
-
-func TestReinstallOverPopulatedDirAndRollbackOnSwapFailure(t *testing.T) {
-	v1Archive, v1Digest := standardTarPayload(t, "v1")
-	v2Archive, v2Digest := standardTarPayload(t, "v2")
-
-	var currentArchive []byte
-	var currentDigest string
-	var mu sync.Mutex
-	setPayload := func(a []byte, d string) {
-		mu.Lock()
-		currentArchive, currentDigest = a, d
-		mu.Unlock()
-	}
-	setPayload(v1Archive, v1Digest)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		a, d := currentArchive, currentDigest
-		mu.Unlock()
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(d + "  pi-darwin-arm64.tar.gz\n"))
-		case "/pi-darwin-arm64.tar.gz":
-			_, _ = w.Write(a)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	cacheRoot := t.TempDir()
-	m := NewManager(Options{CacheRoot: cacheRoot, BaseURL: srv.URL, GOOS: "darwin", GOARCH: "arm64"})
-	m.resolveAsset = func(string, string) (AssetSpec, error) {
-		mu.Lock()
-		d := currentDigest
-		mu.Unlock()
-		return AssetSpec{
-			GOOS: "darwin", GOARCH: "arm64",
-			Filename: "pi-darwin-arm64.tar.gz", SHA256: d,
-			ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
-		}, nil
-	}
-
-	if err := m.Install(context.Background(), nil); err != nil {
-		t.Fatalf("v1 Install: %v", err)
-	}
-	// Plant stale leftovers to confirm cleanup after successful reinstall.
-	staleTmp := m.InstallDir() + ".tmp-stale"
-	staleOld := m.InstallDir() + ".old-stale"
-	_ = os.MkdirAll(staleTmp, 0o755)
-	_ = os.MkdirAll(staleOld, 0o755)
-
-	// Reinstall v2 with swap failure -> must roll back to v1 cleanly.
-	setPayload(v2Archive, v2Digest)
-	m.renameDir = func(oldpath, newpath string) error {
-		if strings.Contains(filepath.Base(oldpath), ".tmp-") && newpath == m.InstallDir() {
-			return errors.New("simulated swap rename failure")
-		}
-		return os.Rename(oldpath, newpath)
-	}
-	if err := m.Install(context.Background(), nil); err == nil {
-		t.Fatal("expected swap failure")
-	}
-	raw, err := os.ReadFile(filepath.Join(m.InstallDir(), "package.json"))
-	if err != nil {
-		t.Fatalf("rollback lost installDir: %v", err)
-	}
-	if !strings.Contains(string(raw), `"marker":"v1"`) {
-		t.Fatalf("expected v1 after rollback, got %s", raw)
-	}
-
-	// Now allow swap -> v2 replaces v1 and cleans up .old-* and stale .tmp-*.
-	m.renameDir = nil
-	if err := m.Install(context.Background(), nil); err != nil {
-		t.Fatalf("v2 reinstall: %v", err)
-	}
-	raw, err = os.ReadFile(filepath.Join(m.InstallDir(), "package.json"))
-	if err != nil {
-		t.Fatalf("read v2 package.json: %v", err)
-	}
-	if !strings.Contains(string(raw), `"marker":"v2"`) {
-		t.Fatalf("expected v2 after reinstall, got %s", raw)
-	}
-	entries, _ := os.ReadDir(filepath.Dir(m.InstallDir()))
-	for _, e := range entries {
-		if strings.Contains(e.Name(), ".tmp-") || strings.Contains(e.Name(), ".old-") {
-			t.Errorf("leftover temp/backup entry remained: %s", e.Name())
-		}
-	}
-}
-
-func TestSHA256MismatchRejection(t *testing.T) {
-	archive, digest := standardTarPayload(t, "good")
-	badDigest := strings.Repeat("a", 64)
-	spec := AssetSpec{
-		GOOS: "linux", GOARCH: "amd64",
-		Filename: "pi-linux-x64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
-	}
-
-	t.Run("tampered SHA256SUMS", func(t *testing.T) {
-		var archiveHits atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/SHA256SUMS" {
-				_, _ = w.Write([]byte(badDigest + "  " + spec.Filename + "\n"))
-				return
+		t.Run(tc.name, func(t *testing.T) {
+			opts, _ := nodeFixture(t)
+			opts.Probe = func(context.Context, string, bool) (string, error) {
+				return tc.version, tc.err
 			}
-			archiveHits.Add(1)
-			_, _ = w.Write(archive)
-		}))
-		defer srv.Close()
-
-		m := newTestManager(t, t.TempDir(), srv.URL, "linux", "amd64", spec)
-		if err := m.Install(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "mismatch") {
-			t.Fatalf("expected SHA256SUMS mismatch error, got %v", err)
-		}
-		if archiveHits.Load() != 0 {
-			t.Fatalf("archive should not have been downloaded on SHA256SUMS mismatch (hits=%d)", archiveHits.Load())
-		}
-	})
-
-	t.Run("tampered archive bytes", func(t *testing.T) {
-		tampered := append([]byte(nil), archive...)
-		tampered[len(tampered)-1] ^= 0xff
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/SHA256SUMS" {
-				_, _ = w.Write([]byte(digest + "  " + spec.Filename + "\n"))
-				return
-			}
-			_, _ = w.Write(tampered)
-		}))
-		defer srv.Close()
-
-		m := newTestManager(t, t.TempDir(), srv.URL, "linux", "amd64", spec)
-		if err := m.Install(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
-			t.Fatalf("expected archive SHA-256 mismatch error, got %v", err)
-		}
-		if m.Status().Installed {
-			t.Fatal("tampered install should not mark runtime installed")
-		}
-	})
-
-	t.Run("non-200 status", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "boom", http.StatusBadGateway)
-		}))
-		defer srv.Close()
-
-		m := newTestManager(t, t.TempDir(), srv.URL, "linux", "amd64", spec)
-		if err := m.Install(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "502") {
-			t.Fatalf("expected HTTP 502 error, got %v", err)
-		}
-	})
-}
-
-func TestArchivePathTraversalAndSymlinkEscapeRejected(t *testing.T) {
-	tarCases := []struct {
-		name    string
-		entries []tarEntry
-	}{
-		{"dotdot", []tarEntry{{name: "pi/../../evil.txt", body: "x"}}},
-		{"outside prefix", []tarEntry{{name: "other/evil.txt", body: "x"}}},
-		{"absolute path", []tarEntry{{name: "/etc/passwd", body: "x"}}},
-		{"drive prefix", []tarEntry{{name: "C:/Windows/evil.dll", body: "x"}}},
-		{"escaping symlink", []tarEntry{
-			{name: "pi/pi", body: "ok", mode: 0o755},
-			{name: "pi/link", typeflag: tar.TypeSymlink, linkname: "../../outside"},
-		}},
-		{"absolute symlink", []tarEntry{
-			{name: "pi/pi", body: "ok", mode: 0o755},
-			{name: "pi/link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd"},
-		}},
-		{"escaping hardlink", []tarEntry{
-			{name: "pi/pi", body: "ok", mode: 0o755},
-			{name: "pi/hl", typeflag: tar.TypeLink, linkname: "../outside"},
-		}},
-		{"chained symlink dir traversal", []tarEntry{
-			{name: "pi/pi", body: "ok", mode: 0o755},
-			{name: "pi/a/b/s1", typeflag: tar.TypeSymlink, linkname: ".."},
-			{name: "pi/a/b/s1/s2", typeflag: tar.TypeSymlink, linkname: "../.."},
-			{name: "pi/a/b/s1/s2/evil.txt", body: "pwned"},
-		}},
-		{"forward-referenced chained symlink escape", []tarEntry{
-			{name: "pi/pi", body: "ok", mode: 0o755},
-			{name: "pi/x/y/z/s2", typeflag: tar.TypeSymlink, linkname: "s1/../.."},
-			{name: "pi/x/y/z/s1", typeflag: tar.TypeSymlink, linkname: "../.."},
-		}},
-		{"hardlink via symlink parent", []tarEntry{
-			{name: "pi/pi", body: "ok", mode: 0o755},
-			{name: "pi/a/real.txt", body: "real"},
-			{name: "pi/a/b/s1", typeflag: tar.TypeSymlink, linkname: ".."},
-			{name: "pi/hl", typeflag: tar.TypeLink, linkname: "pi/a/b/s1/real.txt"},
-		}},
-		{"special fifo node", []tarEntry{
-			{name: "pi/pipe", typeflag: tar.TypeFifo},
-		}},
-	}
-	for _, tc := range tarCases {
-		t.Run("tar/"+tc.name, func(t *testing.T) {
-			data, _ := buildTarGz(t, tc.entries)
-			tmp := t.TempDir()
-			arch := filepath.Join(tmp, "bad.tar.gz")
-			if err := os.WriteFile(arch, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			staging := filepath.Join(tmp, "stage")
-			if err := os.MkdirAll(staging, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := extractArchive(arch, ArchiveTarGz, "pi", staging, "pi"); err == nil {
-				t.Fatalf("expected error for unsafe tar case %s", tc.name)
-			}
-		})
-	}
-
-	zipCases := []struct {
-		name      string
-		topPrefix string
-		entries   []zipEntry
-	}{
-		// Prefixed ("pi/") rejection cases.
-		{"prefixed/outside prefix", "pi", []zipEntry{{name: "pi.exe", body: "x"}}},
-		{"prefixed/dotdot", "pi", []zipEntry{{name: "pi/../../evil.txt", body: "x"}}},
-		{"prefixed/absolute", "pi", []zipEntry{{name: "/etc/evil", body: "x"}}},
-		{"prefixed/drive prefix", "pi", []zipEntry{{name: "C:\\evil.exe", body: "x"}}},
-		{"prefixed/escaping symlink", "pi", []zipEntry{
-			{name: "pi/pi.exe", body: "ok"},
-			{name: "pi/link", mode: os.ModeSymlink | 0o777, body: "../../outside"},
-		}},
-		{"prefixed/chained symlink dir traversal", "pi", []zipEntry{
-			{name: "pi/pi.exe", body: "ok"},
-			{name: "pi/a/b/s1", mode: os.ModeSymlink | 0o777, body: ".."},
-			{name: "pi/a/b/s1/s2", mode: os.ModeSymlink | 0o777, body: "../.."},
-			{name: "pi/a/b/s1/s2/evil.txt", body: "pwned"},
-		}},
-		{"prefixed/forward-referenced chained symlink escape", "pi", []zipEntry{
-			{name: "pi/pi.exe", body: "ok"},
-			{name: "pi/x/y/z/s2", mode: os.ModeSymlink | 0o777, body: "s1/../.."},
-			{name: "pi/x/y/z/s1", mode: os.ModeSymlink | 0o777, body: "../.."},
-		}},
-		// Flat ("") rejection cases matching Windows zip layout.
-		{"flat/dotdot", "", []zipEntry{{name: "../evil.txt", body: "x"}}},
-		{"flat/nested dotdot", "", []zipEntry{{name: "theme/../../evil.txt", body: "x"}}},
-		{"flat/absolute slash", "", []zipEntry{{name: "/etc/evil", body: "x"}}},
-		{"flat/absolute backslash", "", []zipEntry{{name: `\Windows\evil.dll`, body: "x"}}},
-		{"flat/drive abs", "", []zipEntry{{name: `C:\evil.exe`, body: "x"}}},
-		{"flat/drive rel", "", []zipEntry{{name: "C:evil.exe", body: "x"}}},
-		{"flat/nested drive rel", "", []zipEntry{{name: "theme/C:evil.exe", body: "x"}}},
-		{"flat/nul byte", "", []zipEntry{{name: "pi\x00.exe", body: "x"}}},
-		{"flat/missing binary", "", []zipEntry{{name: "package.json", body: "{}"}}},
-		{"flat/escaping symlink", "", []zipEntry{
-			{name: "pi.exe", body: "ok"},
-			{name: "link", mode: os.ModeSymlink | 0o777, body: "../../outside"},
-		}},
-		{"flat/drive symlink", "", []zipEntry{
-			{name: "pi.exe", body: "ok"},
-			{name: "link", mode: os.ModeSymlink | 0o777, body: `C:\Windows\System32\cmd.exe`},
-		}},
-		{"flat/chained symlink dir traversal", "", []zipEntry{
-			{name: "pi.exe", body: "ok"},
-			{name: "a/b/s1", mode: os.ModeSymlink | 0o777, body: ".."},
-			{name: "a/b/s1/s2", mode: os.ModeSymlink | 0o777, body: "../.."},
-			{name: "a/b/s1/s2/evil.txt", body: "pwned"},
-		}},
-		{"flat/forward-referenced chained symlink escape", "", []zipEntry{
-			{name: "pi.exe", body: "ok"},
-			{name: "x/y/z/s2", mode: os.ModeSymlink | 0o777, body: "s1/../.."},
-			{name: "x/y/z/s1", mode: os.ModeSymlink | 0o777, body: "../.."},
-		}},
-	}
-	for _, tc := range zipCases {
-		t.Run("zip/"+tc.name, func(t *testing.T) {
-			data, _ := buildZip(t, tc.entries)
-			tmp := t.TempDir()
-			arch := filepath.Join(tmp, "bad.zip")
-			if err := os.WriteFile(arch, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			staging := filepath.Join(tmp, "stage")
-			if err := os.MkdirAll(staging, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := extractArchive(arch, ArchiveZip, tc.topPrefix, staging, "pi.exe"); err == nil {
-				t.Fatalf("expected error for unsafe zip case %s", tc.name)
+			m := NewManager(opts)
+			requireUnavailable(t, m, "Node", "22.19", "Desktop", "PATH")
+			if strings.Contains(m.Status().Error, "private probe diagnostics") {
+				t.Fatal("raw process error escaped into public status")
 			}
 		})
 	}
 }
 
-func TestSingleFlightConcurrentInstall(t *testing.T) {
-	archive, digest := standardTarPayload(t, "sf")
-	spec := AssetSpec{
-		GOOS: "darwin", GOARCH: "arm64",
-		Filename: "pi-darwin-arm64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
+func TestManagerNoImplicitHostOrStandaloneFallback(t *testing.T) {
+	opts, node := nodeFixture(t)
+	legacy := filepath.Join(opts.CacheRoot, "runtimes", "pi", "v1.5.2-"+runtime.GOOS+"-"+runtime.GOARCH)
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
 	}
-
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var archiveDownloads atomic.Int32
-	var startOnce sync.Once
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(digest + "  " + spec.Filename + "\n"))
-		case "/" + spec.Filename:
-			archiveDownloads.Add(1)
-			startOnce.Do(func() { close(started) })
-			<-release
-			_, _ = w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	m := newTestManager(t, t.TempDir(), srv.URL, "darwin", "arm64", spec)
-
-	const callers = 5
-	errs := make([]error, callers)
-	var wg sync.WaitGroup
-	wg.Add(callers)
-	for i := 0; i < callers; i++ {
-		go func(idx int) {
-			defer wg.Done()
-			errs[idx] = m.Install(context.Background(), nil)
-		}(i)
+	name := "pi"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
+	if err := os.WriteFile(filepath.Join(legacy, name), []byte("legacy"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Match the former .ws-ready validation so an old install would have
+	// passed its original availability check on each supported platform.
+	legacyDigest := map[string]string{
+		"darwin/arm64":  "56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b",
+		"darwin/amd64":  "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50",
+		"linux/amd64":   "811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5",
+		"linux/arm64":   "42805cd5615952fcbbfc9c56b04f8feb84395134952e169a6cdc8d7676975666",
+		"windows/amd64": "e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8",
+		"windows/arm64": "e83404bc5a6003ac950683edd9b6cf499dac91ec890d8439a8c32528de534a77",
+	}[runtime.GOOS+"/"+runtime.GOARCH]
+	marker, err := json.Marshal(map[string]string{
+		"version": "1.5.2", "goos": runtime.GOOS, "goarch": runtime.GOARCH, "sha256": legacyDigest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, ".ws-ready"), marker, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A valid legacy install cannot stand in for a missing SDK or host.
+	sdk := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk")
+	if err := os.WriteFile(sdk, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireUnavailable(t, NewManager(opts), "Pi SDK", "cache")
+	if err := os.Remove(sdk); err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, NewManager(opts).Status(), node, false)
+	withoutNode := opts
+	withoutNode.LookPath = nil
+	requireUnavailable(t, NewManager(withoutNode), "22.19", "Desktop")
+	opts.Probe = nil
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", node)
+	requireUnavailable(t, NewManager(opts), "22.19", "Desktop")
 
-	<-started
-	if st := m.Status(); !st.Installing {
-		t.Errorf("expected Status().Installing == true during in-flight install, got %+v", st)
-	}
-	close(release)
-	wg.Wait()
-
-	for i, err := range errs {
-		if err != nil {
-			t.Errorf("caller %d error: %v", i, err)
-		}
-	}
-	if got := archiveDownloads.Load(); got != 1 {
-		t.Fatalf("archive downloaded %d times across %d concurrent callers, want 1", got, callers)
-	}
-	if st := m.Status(); !st.Installed || st.Installing {
-		t.Fatalf("unexpected post-install status: %+v", st)
+	// Older daemons still use their own executable and readiness marker.
+	if string(readFixture(t, filepath.Join(legacy, name))) != "legacy" ||
+		string(readFixture(t, filepath.Join(legacy, ".ws-ready"))) != string(marker) {
+		t.Fatal("SDK resolution modified the legacy install")
 	}
 }
 
-func TestSingleFlightWaiterCancellationAllowsNewInstall(t *testing.T) {
-	archive, digest := standardTarPayload(t, "cancel-recover")
-	spec := AssetSpec{
-		GOOS: "darwin", GOARCH: "arm64",
-		Filename: "pi-darwin-arm64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
+func TestManagerRejectsUnusableHostBeforeProbe(t *testing.T) {
+	opts, _ := nodeFixture(t)
+	opts.Probe = func(context.Context, string, bool) (string, error) {
+		t.Fatal("probed an unusable host")
+		return "", os.ErrInvalid
 	}
+	paths := []string{"relative", opts.CacheRoot, filepath.Join(opts.CacheRoot, "missing")}
+	if runtime.GOOS != "windows" {
+		file := fixtureHost(t)
+		if err := os.Chmod(file, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, file)
+	}
+	for _, path := range paths {
+		opts.LookPath = func(string) (string, error) { return path, nil }
+		requireUnavailable(t, NewManager(opts), "22.19")
+	}
+}
 
-	firstEntered := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	var shaHits atomic.Int32
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			if shaHits.Add(1) == 1 {
-				close(firstEntered)
-				<-releaseFirst
+func TestManagerHostReplacement(t *testing.T) {
+	opts, _ := nodeFixture(t)
+	path := fixtureHost(t)
+	opts.LookPath = func(string) (string, error) { return path, nil }
+	probes := 0
+	opts.Probe = func(context.Context, string, bool) (string, error) {
+		probes++
+		switch probes {
+		case 2:
+			// A valid probe of the old file cannot authorize its replacement.
+			if err := os.WriteFile(path, []byte("replaced during probe"), 0o700); err != nil {
+				t.Fatal(err)
 			}
-			_, _ = w.Write([]byte(digest + "  " + spec.Filename + "\n"))
-		case "/" + spec.Filename:
-			_, _ = w.Write(archive)
-		default:
-			http.NotFound(w, r)
+		case 3:
+			return "20.0.0", nil
 		}
-	}))
-	defer srv.Close()
-
-	m := newTestManager(t, t.TempDir(), srv.URL, "darwin", "arm64", spec)
-	// Delay teardown of the first cancelled install so caller 2 arrives while
-	// caller 1's executeInstall is still unwinding.
-	teardownEntered := make(chan struct{})
-	releaseTeardown := make(chan struct{})
-	var firstTeardownOnce sync.Once
-	m.removeAll = func(path string) error {
-		firstTeardownOnce.Do(func() {
-			close(teardownEntered)
-			<-releaseTeardown
-		})
-		return os.RemoveAll(path)
+		return "24.22.2", nil
 	}
-
-	ctx1, cancel1 := context.WithCancel(context.Background())
-	err1Ch := make(chan error, 1)
-	go func() {
-		err1Ch <- m.Install(ctx1, nil)
-	}()
-
-	<-firstEntered
-	cancel1()
-	if err1 := <-err1Ch; !errors.Is(err1, context.Canceled) {
-		t.Fatalf("caller 1 error = %v, want context.Canceled", err1)
+	m := NewManager(opts)
+	requireReady(t, m.Status(), path, false)
+	if err := os.WriteFile(path, []byte("changed host"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-
-	// Start caller 2 while caller 1's server handler / teardown is still active.
-	err2Ch := make(chan error, 1)
-	go func() {
-		err2Ch <- m.Install(context.Background(), nil)
-	}()
-
-	close(releaseFirst)
-	// Caller 1 may fail before staging dir removal; unblock teardown if reached.
-	select {
-	case <-teardownEntered:
-		close(releaseTeardown)
-	default:
-		close(releaseTeardown)
-	}
-
-	if err2 := <-err2Ch; err2 != nil {
-		t.Fatalf("caller 2 failed after caller 1 cancelled: %v", err2)
-	}
-	if st := m.Status(); !st.Installed || st.Installing {
-		t.Fatalf("post-recovery status = %+v, want installed", st)
-	}
-}
-
-func TestInMemoryReadinessCacheAndUninstall(t *testing.T) {
-	archive, digest := standardTarPayload(t, "cache")
-	spec := AssetSpec{
-		GOOS: "darwin", GOARCH: "arm64",
-		Filename: "pi-darwin-arm64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
-	}
-	var httpHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpHits.Add(1)
-		switch r.URL.Path {
-		case "/SHA256SUMS":
-			_, _ = w.Write([]byte(digest + "  " + spec.Filename + "\n"))
-		case "/" + spec.Filename:
-			_, _ = w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	m := newTestManager(t, t.TempDir(), srv.URL, "darwin", "arm64", spec)
-	var diskProbes atomic.Int32
-	m.statHook = func() { diskProbes.Add(1) }
-
-	// Repeated Status calls before install must probe disk only once.
-	for i := 0; i < 5; i++ {
-		if m.Status().Installed {
-			t.Fatal("expected uninstalled")
-		}
-	}
-	if got := diskProbes.Load(); got != 1 {
-		t.Fatalf("disk probes = %d, want 1", got)
-	}
-
-	if err := m.EnsureInstalled(context.Background(), nil); err != nil {
-		t.Fatalf("EnsureInstalled: %v", err)
-	}
-	hitsAfterInstall := httpHits.Load()
-
-	// EnsureInstalled and Status must both serve from memory without extra probes or downloads.
-	for i := 0; i < 5; i++ {
-		if err := m.EnsureInstalled(context.Background(), nil); err != nil {
-			t.Fatalf("EnsureInstalled repeat: %v", err)
-		}
-		if !m.Status().Installed {
-			t.Fatal("expected installed from cache")
-		}
-	}
-	if httpHits.Load() != hitsAfterInstall {
-		t.Fatalf("EnsureInstalled hit HTTP again (%d -> %d)", hitsAfterInstall, httpHits.Load())
-	}
-	if diskProbes.Load() != 1 {
-		t.Fatalf("Status after install probed disk again (probes=%d)", diskProbes.Load())
-	}
-
-	// Extract bridge so we also verify Uninstall removes bridge files.
-	bridgePath, err := m.BridgePath()
-	if err != nil {
-		t.Fatalf("BridgePath: %v", err)
-	}
-	if _, err := os.Stat(bridgePath); err != nil {
-		t.Fatalf("bridge missing: %v", err)
-	}
-	loginBridge, err := m.LoginBridgePath()
-	if err != nil {
-		t.Fatalf("LoginBridgePath: %v", err)
-	}
-	if _, err := os.Stat(loginBridge); err != nil {
-		t.Fatalf("login bridge missing: %v", err)
-	}
-
-	// Uninstall removes installDir + bridge and resets in-memory cache cleanly.
-	if err := m.Uninstall(context.Background()); err != nil {
-		t.Fatalf("Uninstall: %v", err)
-	}
-	if st := m.Status(); st.Installed {
-		t.Fatalf("expected uninstalled after Uninstall, got %+v", st)
-	}
-	if diskProbes.Load() != 1 {
-		t.Fatalf("Status after Uninstall should use updated cache without disk probe (probes=%d)", diskProbes.Load())
-	}
-	if _, err := os.Stat(m.InstallDir()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("installDir still exists after Uninstall: %v", err)
-	}
-	if _, err := os.Stat(bridgePath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("bridge file still exists after Uninstall: %v", err)
-	}
-	if _, err := os.Stat(loginBridge); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("login bridge file still exists after Uninstall: %v", err)
-	}
-	m.mu.Lock()
-	memo := m.bridgePath + m.loginBridgePath
-	m.mu.Unlock()
-	if memo != "" {
-		t.Fatalf("bridge path memos not cleared after Uninstall: %q", memo)
-	}
-	// A later request re-extracts the login bridge instead of returning a stale path.
-	if p, err := m.LoginBridgePath(); err != nil {
-		t.Fatalf("LoginBridgePath after Uninstall: %v", err)
-	} else if _, err := os.Stat(p); err != nil {
-		t.Fatalf("login bridge not re-extracted: %v", err)
-	}
-
-	// Explicit Invalidate forces one fresh disk probe.
+	requireUnavailable(t, m, "22.19")
+	requireUnavailable(t, m, "22.19")
 	m.Invalidate()
-	_ = m.Status()
-	if diskProbes.Load() != 2 {
-		t.Fatalf("expected 2 disk probes after Invalidate, got %d", diskProbes.Load())
+	requireReady(t, m.Status(), path, false)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	requireUnavailable(t, m, "22.19")
+}
+
+func TestManagerStatusAndLaunchCache(t *testing.T) {
+	opts, node := nodeFixture(t)
+	lookup, probe := opts.LookPath, opts.Probe
+	lookups, probes := 0, 0
+	available := false
+	opts.LookPath = func(name string) (string, error) {
+		lookups++
+		if !available {
+			return "", os.ErrNotExist
+		}
+		return lookup(name)
+	}
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		probes++
+		return probe(ctx, path, electron)
+	}
+	m := NewManager(opts)
+	st := m.Status()
+	available = true
+	if st.Installed || st.Error == "" || m.Status() != st || lookups != 1 {
+		t.Fatalf("negative cache: %+v, lookups=%d", st, lookups)
+	}
+	// Expire the cached failure without a wall-clock wait.
+	m.expires = time.Time{}
+	st = m.Status()
+	requireReady(t, st, node, false)
+	if m.Status() != st || lookups != 2 || probes != 1 {
+		t.Fatalf("hot cache: lookups=%d, probes=%d", lookups, probes)
+	}
+	if got, err := m.Resolve(); err != nil || got != st || lookups != 3 || probes != 1 {
+		t.Fatalf("launch with unchanged host: %+v err=%v lookups=%d probes=%d", got, err, lookups, probes)
+	}
+	m.Invalidate()
+	if m.Status() != st || probes != 2 {
+		t.Fatalf("Invalidate failed to refresh host, probes=%d", probes)
+	}
+	available = false
+	requireUnavailable(t, m, "22.19")
+	available = true
+	if got, err := m.Resolve(); err != nil || got != st || m.Status() != st {
+		t.Fatalf("launch did not refresh cached failure: %+v, %v", got, err)
 	}
 }
 
-func TestBridgePathContentHashedAndIdempotent(t *testing.T) {
-	m := NewManager(Options{CacheRoot: t.TempDir()})
-	p1, err := m.BridgePath()
+func TestDesktopPathPersistsBeforeFirstRequest(t *testing.T) {
+	opts, node := nodeFixture(t)
+	desktop := fixtureHost(t)
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", desktop)
+	probe := opts.Probe
+	desktopProbes := 0
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		if path == desktop && electron {
+			desktopProbes++
+			return "24.22.2", nil
+		}
+		return probe(ctx, path, electron)
+	}
+	NewManager(opts)
+	root := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk")
+	files, err := os.ReadDir(root)
+	if err != nil || len(files) != 1 || files[0].Name() != "electron-path" {
+		t.Fatalf("expected only the validated Desktop hint before first use, got %v, %v", files, err)
+	}
+	if got := string(readFixture(t, filepath.Join(root, "electron-path"))); got != desktop {
+		t.Fatalf("persisted Electron path = %q", got)
+	}
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", "")
+	m := NewManager(opts)
+	st := m.Status()
+	requireReady(t, st, desktop, true)
+	if desktopProbes != 2 {
+		t.Fatalf("expected validation on startup and restart, got %d probes", desktopProbes)
+	}
+	raw, err := json.Marshal(st)
 	if err != nil {
-		t.Fatalf("BridgePath 1: %v", err)
+		t.Fatal(err)
 	}
-	p2, err := m.BridgePath()
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 5 ||
+		fields["installed"] != true || fields["installing"] != false || fields["binary_path"] != desktop ||
+		fields["install_dir"] != st.InstallDir || fields["version"] != st.Version {
+		t.Fatalf("unexpected account API readiness fields: %s (%v)", raw, err)
+	}
+	if err := os.Remove(desktop); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Resolve()
 	if err != nil {
-		t.Fatalf("BridgePath 2: %v", err)
+		t.Fatal(err)
 	}
-	if p1 != p2 {
-		t.Fatalf("BridgePath changed: %q vs %q", p1, p2)
+	requireReady(t, got, node, false)
+	requireReady(t, NewManager(opts).Status(), node, false)
+}
+
+func TestDaemonDesktopProbe(t *testing.T) {
+	for _, scenario := range []string{"idle", "launch", "fallback", "expired failure", "shutdown"} {
+		t.Run(scenario, func(t *testing.T) {
+			opts, node := nodeFixture(t)
+			desktop := fixtureHost(t)
+			t.Setenv(desktopBinaryEnv, desktop)
+			entered, release := make(chan struct{}), make(chan struct{})
+			probe := opts.Probe
+			var calls atomic.Int32
+			opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+				if path != desktop || !electron {
+					return probe(ctx, path, electron)
+				}
+				if calls.Add(1) == 1 {
+					close(entered)
+					select {
+					case <-release:
+					case <-ctx.Done():
+						return "", ctx.Err()
+					}
+				}
+				if scenario == "fallback" || scenario == "expired failure" && calls.Load() == 1 {
+					return "", os.ErrPermission
+				}
+				return "24.22.2", nil
+			}
+			m, stop := NewDaemonManager(opts)
+			t.Cleanup(stop)
+			wstestutil.WaitSignal(t, "Desktop version probe entered", entered)
+			p := m.startup
+			hint := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk", desktopPathFile)
+			if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected Desktop hint before validation: %v", err)
+			}
+			if scenario == "shutdown" {
+				stop()
+				select {
+				case <-p.done:
+				default:
+					t.Fatal("shutdown returned before joining the probe")
+				}
+				if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("canceled probe persisted a hint: %v", err)
+				}
+				return
+			}
+			if scenario == "expired failure" {
+				close(release)
+				wstestutil.WaitSignal(t, "failed startup probe", p.done)
+				p.retryAfter = time.Time{}
+				requireReady(t, m.Status(), desktop, true)
+				return
+			}
+			if scenario == "idle" {
+				close(release)
+				wstestutil.WaitSignal(t, "idle Desktop hint persisted", p.done)
+				if string(readFixture(t, hint)) != desktop {
+					t.Fatal("incorrect Desktop hint")
+				}
+				t.Setenv(desktopBinaryEnv, "")
+				requireReady(t, NewManager(opts).Status(), desktop, true)
+				return
+			}
+			done := make(chan struct{})
+			var st RuntimeStatus
+			var err error
+			go func() {
+				defer close(done)
+				st, err = m.Resolve()
+			}()
+			close(release)
+			wstestutil.WaitSignal(t, "launch shared the startup probe", done)
+			if err != nil || calls.Load() != 1 {
+				t.Fatalf("launch err=%v, Desktop probe count=%d", err, calls.Load())
+			}
+			if scenario == "fallback" {
+				requireReady(t, st, node, false)
+			} else {
+				requireReady(t, st, desktop, true)
+			}
+		})
 	}
-	base := filepath.Base(p1)
-	if !strings.HasPrefix(base, "bridge-") || !strings.HasSuffix(base, ".mjs") || len(base) != len("bridge-")+16+len(".mjs") {
-		t.Fatalf("unexpected content-hashed bridge filename: %q", base)
+}
+
+func TestDesktopInvalidHintFallsBackToNode(t *testing.T) {
+	opts, node := nodeFixture(t)
+	desktop := fixtureHost(t)
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", desktop)
+	probe := opts.Probe
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		if path == desktop && electron {
+			return "21.5.0", nil
+		}
+		return probe(ctx, path, electron)
 	}
-	raw, err := os.ReadFile(p1)
-	if err != nil {
-		t.Fatalf("read extracted bridge: %v", err)
+	requireReady(t, NewManager(opts).Status(), node, false)
+	hint := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk", "electron-path")
+	if _, err := os.Stat(hint); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid Desktop path was persisted: %v", err)
 	}
-	if !bytes.Equal(raw, BridgeSource()) {
-		t.Fatal("extracted bridge content differs from embedded source")
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", "")
+	if err := os.WriteFile(hint, []byte(desktop), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	src := string(raw)
-	for _, needle := range []string{
-		"WS_MCP_SESSION_URL",
-		"WS_MCP_SESSION_TOKEN",
-		"ws-pi-rpc-bridge",
-		"after_provider_response",
-		"provider_response",
-		"registerMcpServer",
-	} {
-		if !strings.Contains(src, needle) {
-			t.Errorf("bridge source missing %q", needle)
+	// An executable can remain on disk after a Desktop update but fail
+	// to run as Node. Fall back even when the path itself is valid.
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		if path == desktop && electron {
+			return "", os.ErrPermission
+		}
+		return probe(ctx, path, electron)
+	}
+	requireReady(t, NewManager(opts).Status(), node, false)
+	opts.Probe = probe
+	for _, bad := range []string{"relative", desktop + "\n", strings.Repeat("a", 32769)} {
+		if err := os.WriteFile(hint, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		requireReady(t, NewManager(opts).Status(), node, false)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.WriteFile(hint, []byte(desktop), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(hint, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		requireReady(t, NewManager(opts).Status(), node, false)
+	}
+}
+
+func TestRuntimeEnv(t *testing.T) {
+	keep := []string{"PATH=/tools", "PI_CODING_AGENT_DIR=/slot", "WS_PI_LOGIN_ACTION=login",
+		"WS_PI_LOGIN_METHOD=oauth", "WS_PI_LOGIN_PROVIDER=openai", "CUSTOM=a=b"}
+	input := slices.Clone(keep)
+	for _, key := range []string{"WS_DESKTOP_ELECTRON_BINARY", "ELECTRON_RUN_AS_NODE", "electron_run_as_node",
+		"ELECTRON_NO_ASAR", "PI_OFFLINE", "WS_HOSTED_SESSION", "Ws_Hosted_Session_Key", "WS_HOSTED_SESSION_ROW",
+		"WS_MCP_SESSION_URL", "WS_MCP_SESSION_TOKEN", "ws_mcp_other", "Node_Options", "NODE_PATH",
+		"NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", "NODE_ICU_DATA", "NODE_REPL_EXTERNAL_MODULE",
+		"NODE_COMPILE_CACHE", "NODE_V8_COVERAGE", "NODE_REDIRECT_WARNINGS", "NODE_DEBUG", "NODE_DEBUG_NATIVE",
+		"OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+		"DYLD_INSERT_LIBRARIES"} {
+		input = append(input, key+"=inherited")
+	}
+	for _, electron := range []bool{false, true} {
+		want := slices.Clone(keep)
+		if electron {
+			want = append(want, "ELECTRON_RUN_AS_NODE=1")
+		}
+		st := RuntimeStatus{Electron: electron}
+		if got := st.Env(input); !slices.Equal(got, want) || !slices.Equal(st.Env(got), want) {
+			t.Errorf("electron=%t: env=%q, want %q", electron, got, want)
 		}
 	}
+}
+
+func TestDesktopFailedProbeCache(t *testing.T) {
+	opts, node := nodeFixture(t)
+	desktop := fixtureHost(t)
+	t.Setenv(desktopBinaryEnv, desktop)
+	base := opts.Probe
+	broken := true
+	desktopProbes, nodeProbes := 0, 0
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		if path == desktop && electron {
+			desktopProbes++
+			if broken {
+				return "", os.ErrPermission
+			}
+			return "24.22.2", nil
+		}
+		if path == node && !electron {
+			nodeProbes++
+		}
+		return base(ctx, path, electron)
+	}
+	// The ordinary constructor probes once and caches the failure.
+	m := NewManager(opts)
+	if desktopProbes != 1 {
+		t.Fatalf("constructor Desktop probes = %d, want 1", desktopProbes)
+	}
+	requireReady(t, m.Status(), node, false)
+	// A status refresh and repeated launches reuse the cached failure.
+	m.expires = time.Time{}
+	requireReady(t, m.Status(), node, false)
+	got, err := m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, node, false)
+	if desktopProbes != 1 || nodeProbes != 1 {
+		t.Fatalf("unchanged fallback probed again: Desktop=%d Node=%d", desktopProbes, nodeProbes)
+	}
+	// A changed executable gets a fresh probe, and the valid host stays cached.
+	broken = false
+	if err := os.WriteFile(desktop, []byte("replacement desktop binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err = m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, desktop, true)
+	got, err = m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, desktop, true)
+	if desktopProbes != 2 {
+		t.Fatalf("replacement Desktop probes = %d, want 2", desktopProbes)
+	}
+	// Invalidate clears the valid host and forces a fresh probe.
+	broken = true
+	m.Invalidate()
+	requireReady(t, m.Status(), node, false)
+	if desktopProbes != 3 {
+		t.Fatalf("invalidation Desktop probes = %d, want 3", desktopProbes)
+	}
+	// Expire only the cached failure TTL to force another probe.
+	m.mu.Lock()
+	if len(m.failed) != 1 {
+		m.mu.Unlock()
+		t.Fatalf("failed Desktop cache = %d entries, want 1", len(m.failed))
+	}
+	m.failed[0].retryAfter = time.Time{}
+	m.mu.Unlock()
+	got, err = m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, node, false)
+	if desktopProbes != 4 {
+		t.Fatalf("expired failure Desktop probes = %d, want 4", desktopProbes)
+	}
+}
+
+func TestDesktopFailedProbeReprobeOnFileChange(t *testing.T) {
+	for _, tc := range []string{"size", "identity", "mode"} {
+		t.Run(tc, func(t *testing.T) {
+			if tc == "mode" && runtime.GOOS == "windows" {
+				t.Skip("executable mode bits are not used on Windows")
+			}
+			opts, node := nodeFixture(t)
+			desktop := fixtureHost(t)
+			t.Setenv(desktopBinaryEnv, desktop)
+			base := opts.Probe
+			broken := true
+			probes := 0
+			opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+				if path == desktop && electron {
+					probes++
+					if broken {
+						return "", os.ErrPermission
+					}
+					return "24.22.2", nil
+				}
+				return base(ctx, path, electron)
+			}
+			m := NewManager(opts)
+			got, err := m.Resolve()
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireReady(t, got, node, false)
+			if probes != 1 {
+				t.Fatalf("initial Desktop probes = %d, want 1", probes)
+			}
+			broken = false
+			switch tc {
+			case "size":
+				if err := os.WriteFile(desktop, []byte("replacement desktop binary"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "identity":
+				info, err := os.Stat(desktop)
+				if err != nil {
+					t.Fatal(err)
+				}
+				replacement := desktop + ".new"
+				if err := os.WriteFile(replacement, []byte("fixture"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(replacement, desktop); err != nil {
+					t.Fatal(err)
+				}
+			case "mode":
+				if err := os.Chmod(desktop, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err = m.Resolve()
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireReady(t, got, desktop, true)
+			if probes != 2 {
+				t.Fatalf("%s change Desktop probes = %d, want 2", tc, probes)
+			}
+		})
+	}
+}
+
+func TestDesktopFailedProbeMultipleCandidates(t *testing.T) {
+	opts, node := nodeFixture(t)
+	desktopEnv := fixtureHost(t)
+	desktopPersisted := fixtureHost(t)
+	t.Setenv(desktopBinaryEnv, desktopEnv)
+	root := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, desktopPathFile), []byte(desktopPersisted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := opts.Probe
+	broken := map[string]bool{desktopEnv: true, desktopPersisted: true}
+	probes := map[string]int{}
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		if electron {
+			probes[path]++
+			if broken[path] {
+				return "", os.ErrPermission
+			}
+			return "24.22.2", nil
+		}
+		return base(ctx, path, electron)
+	}
+	m := NewManager(opts)
+	if probes[desktopEnv] != 1 {
+		t.Fatalf("constructor env Desktop probes = %d, want 1", probes[desktopEnv])
+	}
+	requireReady(t, m.Status(), node, false)
+	if probes[desktopEnv] != 1 || probes[desktopPersisted] != 1 {
+		t.Fatalf("candidate probes = %v, want one each", probes)
+	}
+	// Repeat Resolve and refresh do not reprobe either unchanged broken binary.
+	if _, err := m.Resolve(); err != nil {
+		t.Fatal(err)
+	}
+	m.expires = time.Time{}
+	requireReady(t, m.Status(), node, false)
+	if probes[desktopEnv] != 1 || probes[desktopPersisted] != 1 {
+		t.Fatalf("repeat candidate probes = %v, want one each", probes)
+	}
+	// Replacing the persisted binary reprobes it and selects Desktop.
+	broken[desktopPersisted] = false
+	if err := os.WriteFile(desktopPersisted, []byte("replacement persisted binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, desktopPersisted, true)
+	if _, err := m.Resolve(); err != nil {
+		t.Fatal(err)
+	}
+	if probes[desktopPersisted] != 2 {
+		t.Fatalf("replacement persisted probes = %d, want 2", probes[desktopPersisted])
+	}
+	// Memory stays bounded as the environment path changes across broken files.
+	for i := 0; i < 4; i++ {
+		next := fixtureHost(t)
+		broken[next] = true
+		t.Setenv(desktopBinaryEnv, next)
+		if _, err := m.Resolve(); err != nil {
+			t.Fatal(err)
+		}
+		if probes[next] != 1 {
+			t.Fatalf("new candidate %q probes = %d, want 1", next, probes[next])
+		}
+		m.mu.Lock()
+		n := len(m.failed)
+		m.mu.Unlock()
+		if n > maxDesktopFailures {
+			t.Fatalf("failed Desktop cache grew to %d entries", n)
+		}
+	}
+}
+
+func TestDaemonDesktopFailedProbeCache(t *testing.T) {
+	t.Run("unchanged fallback", func(t *testing.T) {
+		opts, node := nodeFixture(t)
+		desktop := fixtureHost(t)
+		t.Setenv(desktopBinaryEnv, desktop)
+		base := opts.Probe
+		var probes atomic.Int32
+		opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+			if path == desktop && electron {
+				probes.Add(1)
+				return "", os.ErrPermission
+			}
+			return base(ctx, path, electron)
+		}
+		m, stop := NewDaemonManager(opts)
+		t.Cleanup(stop)
+		p := m.startup
+		if p == nil {
+			t.Fatal("missing startup probe")
+		}
+		wstestutil.WaitSignal(t, "failed Desktop startup probe", p.done)
+		if probes.Load() != 1 {
+			t.Fatalf("startup Desktop probes = %d, want 1", probes.Load())
+		}
+		hint := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk", desktopPathFile)
+		if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed startup probe persisted a hint: %v", err)
+		}
+		got, err := m.Resolve()
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireReady(t, got, node, false)
+		m.expires = time.Time{}
+		requireReady(t, m.Status(), node, false)
+		if _, err := m.Resolve(); err != nil {
+			t.Fatal(err)
+		}
+		if probes.Load() != 1 {
+			t.Fatalf("repeat Resolve/Status reprobed failed Desktop: %d", probes.Load())
+		}
+		m.mu.Lock()
+		if len(m.failed) != 1 {
+			m.mu.Unlock()
+			t.Fatalf("failed Desktop cache = %d entries, want 1", len(m.failed))
+		}
+		m.failed[0].retryAfter = time.Time{}
+		m.mu.Unlock()
+		if _, err := m.Resolve(); err != nil {
+			t.Fatal(err)
+		}
+		if probes.Load() != 2 {
+			t.Fatalf("expired failure Desktop probes = %d, want 2", probes.Load())
+		}
+	})
+	t.Run("invalidated startup probe", func(t *testing.T) {
+		opts, _ := nodeFixture(t)
+		desktop := fixtureHost(t)
+		t.Setenv(desktopBinaryEnv, desktop)
+		base := opts.Probe
+		entered := make(chan struct{})
+		var probes atomic.Int32
+		var valid atomic.Bool
+		opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+			if path == desktop && electron {
+				if probes.Add(1) == 1 {
+					close(entered)
+					<-ctx.Done()
+					return "", ctx.Err()
+				}
+				if !valid.Load() {
+					return "", os.ErrPermission
+				}
+				return "24.22.2", nil
+			}
+			return base(ctx, path, electron)
+		}
+		m, stop := NewDaemonManager(opts)
+		t.Cleanup(stop)
+		p := m.startup
+		wstestutil.WaitSignal(t, "Desktop startup probe entered", entered)
+		m.Invalidate()
+		select {
+		case <-p.done:
+		default:
+			t.Fatal("Invalidate returned before joining the startup probe")
+		}
+		hint := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk", desktopPathFile)
+		if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("invalidated startup probe persisted a hint: %v", err)
+		}
+		if len(m.failed) != 0 {
+			t.Fatalf("invalidated startup probe cached a failure: %d", len(m.failed))
+		}
+		valid.Store(true)
+		got, err := m.Resolve()
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireReady(t, got, desktop, true)
+		if probes.Load() != 2 {
+			t.Fatalf("post-invalidation Desktop probes = %d, want 2", probes.Load())
+		}
+	})
 }

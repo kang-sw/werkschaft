@@ -48,6 +48,12 @@ const (
 // Windows cmd-shim unwrap).
 type oneShotExecutable interface{ Executable() string }
 
+// oneShotLauncher resolves a runtime-specific command and its environment
+// together when a backend needs more than the registered CLI executable.
+type oneShotLauncher interface {
+	oneShotCommand(ctx context.Context, args, env []string) (*exec.Cmd, error)
+}
+
 // oneShotEnvBinder is implemented by a backend whose one-shot child needs the
 // daemon's per-account state bound into its environment (the active account
 // slot's credential home); it runs after the registration's Env scrub.
@@ -133,29 +139,39 @@ func runOneShotFor(ctx context.Context, reg BackendRegistration, harness, model,
 	if !ok {
 		return "", fmt.Errorf("%w: %q has no executable", ErrNoOneShot, harness)
 	}
-	command, pre, resolvedBinary, err := registeredHarnessCommandFor(exe.Executable(), harness, lookup, resolver)
-	if err != nil {
-		return "", fmt.Errorf("%s one-shot: %w", harness, err)
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, command, append(pre, reg.OneShot.Args(model, effort)...)...)
-	// A neutral directory: no project files, instructions, or git state.
-	cmd.Dir = os.TempDir()
+	args := reg.OneShot.Args(model, effort)
 	env := os.Environ()
 	if reg.OneShot.Env != nil {
-		cmd.Env = reg.OneShot.Env(env)
+		env = reg.OneShot.Env(env)
 	} else {
-		cmd.Env = wsharnessenv.Drop(env)
+		env = wsharnessenv.Drop(env)
 	}
 	if b, ok := reg.Backend.(oneShotEnvBinder); ok {
-		cmd.Env = b.bindOneShotEnv(cmd.Env)
+		env = b.bindOneShotEnv(env)
 	}
-	cmd.Env = harnessBinaryEnvironmentFor(cmd.Env, resolvedBinary, resolver)
+	var cmd *exec.Cmd
+	if launcher, ok := reg.Backend.(oneShotLauncher); ok {
+		var err error
+		cmd, err = launcher.oneShotCommand(ctx, args, env)
+		if err != nil {
+			return "", fmt.Errorf("%s one-shot: %w", harness, err)
+		}
+	} else {
+		command, pre, resolvedBinary, err := registeredHarnessCommandFor(exe.Executable(), harness, lookup, resolver)
+		if err != nil {
+			return "", fmt.Errorf("%s one-shot: %w", harness, err)
+		}
+		cmd = exec.CommandContext(ctx, command, append(pre, args...)...)
+		cmd.Env = harnessBinaryEnvironmentFor(env, resolvedBinary, resolver)
+	}
+	// A neutral directory: no project files, instructions, or git state.
+	cmd.Dir = os.TempDir()
 	cmd.Stdin = strings.NewReader(prompt)
 	configureOneShotCmd(cmd)
 	cmd.Cancel = func() error {

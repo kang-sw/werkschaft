@@ -77,14 +77,14 @@ func (h *Hub) drainScannedShard(ctx context.Context, g *generation, c *core.Clie
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err != nil && c.Err() == nil {
-		h.incomplete = true
+		h.shardIncomplete = true
 		h.retryShardLocked(g, c)
 	} else if err == nil {
 		g.shard.cancelRetry()
 	}
 }
 
-// Scans and passive retirement serialize on scanMu. Unsupported peers keep
+// Scans and passive retirement serialize on shardScanMu. Unsupported peers keep
 // their existing reattachment behavior and need no Drain retries.
 func (h *Hub) drainForeignShard(ctx context.Context, g *generation, c *core.Client) error {
 	h.mu.Lock()
@@ -106,7 +106,7 @@ func (h *Hub) drainForeignShard(ctx context.Context, g *generation, c *core.Clie
 	return nil
 }
 
-// The caller holds scanMu and claimed g.retiring. Only a current, empty
+// The caller holds shardScanMu and claimed g.retiring. Only a current, empty
 // inventory keeps that claim through Shutdown. A live or unacknowledged
 // child is a successful observation, so wait for its own next change.
 func (h *Hub) shardReadyForShutdown(ctx context.Context, g *generation, c *core.Client, revision uint64, err error) bool {

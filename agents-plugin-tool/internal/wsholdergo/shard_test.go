@@ -1395,3 +1395,63 @@ func TestShardManagerRetiredObserverAndFailClosed(t *testing.T) {
 		t.Fatal("ShardRetired dialed sibling listener")
 	}
 }
+
+func TestShardManagerAdapter(t *testing.T) {
+	parent := &Manager{opts: EnsureOptions{CacheDir: t.TempDir()}}
+	for _, adapter := range []string{"agy", "codex"} {
+		mgr, err := parent.ShardManagerFor(strings.Repeat("a", 32), adapter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mgr.opts.ShardAdapter != adapter || mgr.opts.Kind != "shard" || mgr.opts.InstanceID != strings.Repeat("a", 32) {
+			t.Fatalf("options: %+v", mgr.opts)
+		}
+	}
+	legacy, err := parent.ShardManager("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.opts.ShardAdapter != "" || parent.opts.ShardAdapter != "" {
+		t.Fatal("adapter leaked")
+	}
+}
+
+// This child exits before bootstrap; the parent checks the actual executable argv.
+func init() {
+	if path := os.Getenv("WS_TEST_SHARD_ADAPTER_ARGV"); path != "" && len(os.Args) > 1 && os.Args[1] == "holder" {
+		if err := os.WriteFile(path, []byte(strings.Join(os.Args[1:], "\n")), 0600); err != nil {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+}
+
+func TestShardAdapterBootstrapPropagation(t *testing.T) {
+	for _, adapter := range []string{"", "agy", "codex"} {
+		t.Run(adapter, func(t *testing.T) {
+			root := t.TempDir()
+			capture := filepath.Join(root, "argv")
+			t.Setenv("WS_TEST_SHARD_ADAPTER_ARGV", capture)
+			executable, err := CurrentExecutableIdentity(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = launchCore(integrationContext(t), filepath.Join(root, "holders-go", "shards"), EnsureOptions{Kind: "shard", InstanceID: strings.Repeat("a", 32), ShardAdapter: adapter, Executable: executable})
+			if err == nil {
+				t.Fatal("capture child unexpectedly bootstrapped")
+			}
+			data, err := os.ReadFile(capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := string(data)
+			if adapter == "" {
+				if strings.Contains(args, "--shard-adapter") {
+					t.Fatalf("legacy argv: %s", args)
+				}
+			} else if !strings.Contains(args, "--shard-adapter="+adapter+"\n") && !strings.HasSuffix(args, "--shard-adapter="+adapter) {
+				t.Fatalf("missing adapter: %s", args)
+			}
+		})
+	}
+}

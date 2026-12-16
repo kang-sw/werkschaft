@@ -453,12 +453,22 @@
       });
       inst.agPop.replaceChildren.apply(inst.agPop, nodes);
     };
-    // grow sizes a plain textarea (30..88px); a WsInput editor is sized by CSS.
+    // A restored draft must not pin subsequent typing to a pixel height.
+    // Without native field sizing, mirror the raw field in the same grid
+    // cell so wrapping and shrinking need no synchronous layout reads.
+    var sizeMirror;
     inst.grow = function () {
-      if (ta.classList && ta.classList.contains("wsc-backing")) return;
-      ta.style.height = "auto";
-      var nat = ta.scrollHeight || 30;
-      ta.style.height = Math.min(88, Math.max(30, nat)) + "px";
+      if (disposed || ta.classList.contains("wsc-backing")) return;
+      if (ta.style.height) ta.style.height = "";
+      if (win.CSS && win.CSS.supports("field-sizing", "content")) return;
+      if (!sizeMirror) {
+        sizeMirror = mk(doc, "span", "cc-size-mirror");
+        sizeMirror.setAttribute("aria-hidden", "true");
+        well.append(sizeMirror);
+        on(ta, "input", inst.grow);
+      }
+      // Keep a final empty line after a trailing newline.
+      sizeMirror.textContent = ta.value + " ";
     };
 
     // --- refit: tier, effort word, suffix-ellipsis model -------------------
