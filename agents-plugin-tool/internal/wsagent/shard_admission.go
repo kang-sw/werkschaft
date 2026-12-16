@@ -46,6 +46,10 @@ func leadEnvOnlyStandard(env map[string]string) bool {
 	return true
 }
 
+type shardProfileDrainer interface {
+	DrainShardProfile(harness, slot, profile string)
+}
+
 // Track only enabled launches. The root scopes change detection, never
 // sharing. An always-off repo must not recycle another repo's pool.
 type shardProfiles struct {
@@ -78,7 +82,12 @@ func (p *shardProfiles) observe(host wsholder.ShardHost, root, harness, slot, pr
 	}
 	p.mu.Unlock()
 	if previous != "" && previous != profile {
-		host.DrainShards(harness, slot, 0)
+		// Another root may already be using the replacement in this slot.
+		if d, ok := host.(shardProfileDrainer); ok {
+			d.DrainShardProfile(harness, slot, previous)
+		} else {
+			host.DrainShards(harness, slot, 0)
+		}
 	}
 }
 

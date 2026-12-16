@@ -140,6 +140,78 @@ func TestCodexShardProfileAndThreadAuth(t *testing.T) {
 	}
 }
 
+type codexProfileHolders struct {
+	*shardFakeHolders
+}
+
+func (f *codexProfileHolders) DrainShardProfile(harness, slot, profile string) {
+	f.shardMu.Lock()
+	defer f.shardMu.Unlock()
+	for k := range f.shardBuckets {
+		if k.Harness == harness && k.Slot == slot && k.Profile == profile {
+			delete(f.shardBuckets, k)
+		}
+	}
+}
+
+func TestCodexShardReloadSharedRoots(t *testing.T) {
+	host := &codexProfileHolders{newShardFakeHolders(t)}
+	t.Cleanup(host.drain)
+	var profiles shardProfiles
+	versions := &shardVersionCache{probe: func(context.Context, []string, []string, string) string {
+		return "codex-cli 0.177.1"
+	}}
+	home, first, second, independent := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	exe, other := filepath.Join(t.TempDir(), "fixture.exe"), fakeCodexCommand(t)
+	replace := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(exe, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launch := func(root, binary string) int {
+		t.Helper()
+		h := &holderChild{host: host, shardEnabled: true, shardProfiles: &profiles, shardVersions: versions}
+		spec := StartSpec{Root: root, Holder: h, AccountConfigDir: home, MCPSession: &MCPSession{Token: "private"}}
+		cmd := exec.Command(binary, "app-server")
+		cmd.Env = codexEnv(spec)
+		release, err := prepareCodexShard(context.Background(), spec, cmd, binary)
+		if err != nil || release == nil {
+			t.Fatalf("shard preparation failed: %v", err)
+		}
+		defer release()
+		id, err := host.LaunchShard(wsholder.LaunchSpec{}, *h.shardKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := host.Spawn(id, wsholder.SpawnSpec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.PID
+	}
+
+	replace("v1")
+	old := launch(first, exe)
+	if launch(second, exe) != old {
+		t.Fatal("roots did not share the initial shard")
+	}
+	separate := launch(independent, other)
+	replace("v2 replacement")
+	fresh := launch(first, exe)
+	if got := launch(second, exe); fresh == old || got != fresh {
+		t.Fatalf("reload PIDs: old=%d first=%d second=%d, want one replacement", old, fresh, got)
+	}
+	if got := launch(independent, other); got != separate {
+		t.Fatalf("unrelated binary changed PID from %d to %d", separate, got)
+	}
+	host.shardMu.Lock()
+	defer host.shardMu.Unlock()
+	if len(host.shardBuckets) != 2 {
+		t.Fatalf("got %d reusable profiles, want replacement and unrelated binary", len(host.shardBuckets))
+	}
+}
+
 func TestCodexShardReloadAndDrain(t *testing.T) {
 	cfg := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), RepoRoot: t.TempDir()}
 	keys := &ambientKeyStore{value: "true"}
