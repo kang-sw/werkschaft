@@ -184,6 +184,153 @@ func (f *piTestRig) checkFiles(records []Record) {
 	}
 }
 
+func (f *piTestRig) disposalRelease(sibling Record) func(string) {
+	f.t.Helper()
+	t := f.t
+	release := sync.OnceFunc(func() {
+		if err := f.hub.Input(sibling.HolderID, []byte("{\"type\":\"test_release_disposal\"}\n"), false); err != nil {
+			t.Errorf("release Pi disposal via sibling: %v", err)
+		}
+	})
+	t.Cleanup(release)
+	return func(holder string) {
+		t.Helper()
+		release()
+		wstestutil.Wait(t, "Pi SDK disposal and holder exit acknowledgement", func() (bool, string) {
+			_, out := f.hub.capture(sibling.HolderID)
+			return strings.Contains(out, "test_release_disposal") && !inventoryHasHolder(f.hub.Snapshot(), holder), holder
+		})
+	}
+}
+
+func TestPiRPCShardLeadFailedResumePendingDisposal(t *testing.T) {
+	testPiRPCShardFailedResume(t, "standard")
+}
+
+func TestPiRPCShardWorkerFailedResumePendingDisposal(t *testing.T) {
+	testPiRPCShardFailedResume(t, "worker")
+}
+
+func testPiRPCShardFailedResume(t *testing.T, role string) {
+	f := newPiTestRig(t)
+	original := f.begin(role)
+	sibling := f.begin("sibling")
+	id := original.ReplyID
+	f.finish(original)
+	if st, err := f.runner.Stop(id); err != nil || st.Process || f.record(id).HolderID != "" {
+		t.Fatalf("stop before cold resume: process=%v err=%v", st.Process, err)
+	}
+
+	release := f.disposalRelease(sibling)
+	arm := jsonLine(map[string]string{"type": "test_fail_resume", "session": original.SessionID})
+	if err := f.hub.Input(sibling.HolderID, []byte(arm+"\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.Wait(t, "Pi SDK armed failed resume", func() (bool, string) {
+		_, out := f.hub.capture(sibling.HolderID)
+		return strings.Contains(out, "test_fail_resume"), sibling.HolderID
+	})
+
+	// Snapshot the actual attempt before rollback. Leads publish their
+	// recovery tuple only on success, so use the live token for both roles.
+	c := f.runner.conv(id)
+	var failed Record
+	var revoked <-chan struct{}
+	f.hub.mu.Lock()
+	f.hub.afterStop = func(holder string, err error) {
+		failed = c.record()
+		var wire *core.Error
+		if !errors.As(err, &wire) || wire.Code != "cleanup_pending" || holder != failed.HolderID {
+			t.Errorf("failed resume stopped %s, recorded %s: %v", holder, failed.HolderID, err)
+		}
+		f.runner.mu.Lock()
+		failed.MCPToken = f.runner.mcpTokenOf[id]
+		f.runner.mu.Unlock()
+		failed.MCPURL = f.runner.mcpURL()
+		hello, void, ok := f.runner.ResolveMCPToken(failed.MCPToken)
+		if !ok || hello.Conversation != id || hello.OwnerPID != sibling.HostPID {
+			t.Error("failed resume did not bind its own MCP bearer on the sibling host")
+		}
+		revoked = void
+		if !original.Lead {
+			if owner, _, err := f.runner.tokenHolder(failed.Capability); err != nil || owner != c {
+				t.Error("resuming worker lacked its own capability")
+			}
+		}
+	}
+	f.hub.mu.Unlock()
+	f.send(id, "resume once")
+	st := f.state(id)
+	if !strings.Contains(st.Error, "get_state") || !strings.Contains(st.Error, "fixture SDK bind failed") {
+		t.Fatalf("expected the controlled Pi handshake failure, got %q", st.Error)
+	}
+	holder := failed.HolderID
+	f.hub.mu.Lock()
+	first := f.hub.first[holder]
+	f.hub.mu.Unlock()
+	if holder == "" || holder == original.HolderID || holder == sibling.HolderID || failed.HostPID != sibling.HostPID ||
+		first.resume != original.SessionID || first.next != "get_state" || first.auth != piFixtureAuth(failed.MCPURL, failed.MCPToken) || revoked == nil {
+		t.Fatal("failed attempt did not privately open the original session on a distinct shared child")
+	}
+	wstestutil.WaitSignal(t, "failed resume MCP bearer revoked", revoked)
+	f.checkRoute(failed, http.StatusUnauthorized)
+	if !original.Lead {
+		if _, _, err := f.runner.tokenHolder(failed.Capability); !errors.Is(err, errBadToken) {
+			t.Fatal("failed worker capability still accepted")
+		}
+	}
+
+	checkPending := func() {
+		t.Helper()
+		rec := f.record(id)
+		st := f.state(id)
+		f.hub.mu.Lock()
+		launches, spawns := len(f.hub.keys), len(f.hub.spawn)
+		f.hub.mu.Unlock()
+		if st.Process || st.Held != 1 || launches != 3 || spawns != 3 || rec.HolderID != holder || rec.HostPID != failed.HostPID ||
+			rec.SessionID != original.SessionID || !inventoryHasHolder(f.hub.Snapshot(), holder) {
+			t.Fatalf("pending %s: recorded=%s process=%v held=%d launches=%d spawns=%d", holder, rec.HolderID, st.Process, st.Held, launches, spawns)
+		}
+		if worker, mcp := startTokens(f.runner, id); worker || mcp || rec.Capability != "" || rec.MCPToken != "" || rec.MCPURL != "" || rec.MCPEnv != nil || rec.MCPHolder != "" {
+			t.Fatal("failed resume retained live or saved credentials")
+		}
+	}
+	checkPending()
+	// Retry the one held input through the same conversation loop.
+	c.signalInbox()
+	f.quiesce(id)
+	if err := f.state(id).Error; !strings.Contains(err, holder) || !strings.Contains(err, "cleanup_pending") {
+		t.Fatalf("retry did not encounter the original pending stop: %q", err)
+	}
+	f.finish(sibling)
+	checkPending()
+
+	release(holder)
+	c.signalInbox()
+	f.quiesce(id)
+	next := f.record(id)
+	f.hub.mu.Lock()
+	launches, spawns := len(f.hub.keys), len(f.hub.spawn)
+	resume := f.hub.first[next.HolderID].resume
+	f.hub.mu.Unlock()
+	if launches != 4 || spawns != 4 || next.HolderID == holder || resume != original.SessionID || next.SessionID != original.SessionID || next.MCPToken == failed.MCPToken {
+		t.Fatalf("expected one fresh resume of %s, got %d launches and %d spawns", original.SessionID, launches, spawns)
+	}
+	f.checkLaunch(next, "--mux")
+	wstestutil.Wait(t, "resumed Pi prompt", func() (bool, string) {
+		_, out := f.hub.capture(next.HolderID)
+		return strings.Contains(out, "turn_start"), next.HolderID
+	})
+	if err := f.hub.Input(next.HolderID, []byte("{\"type\":\"steer\",\"id\":\"finish\"}\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	f.idle(id)
+	_, out := f.hub.capture(next.HolderID)
+	if strings.Count(out, "turn_start") != 1 || !strings.Contains(out, "agent_settled") || f.state(id).Held != 0 {
+		t.Fatal("held input did not complete exactly once after disposal")
+	}
+}
+
 func TestPiRPCShardArchivePendingDisposal(t *testing.T) {
 	f := newPiTestRig(t)
 	a := f.begin("standard-a")
@@ -192,12 +339,7 @@ func TestPiRPCShardArchivePendingDisposal(t *testing.T) {
 		t.Fatal("expected two distinct Pi leads on one host")
 	}
 	id := a.ReplyID
-	release := sync.OnceFunc(func() {
-		if err := f.hub.Input(b.HolderID, []byte("{\"type\":\"test_release_disposal\"}\n"), false); err != nil {
-			t.Errorf("release Pi disposal via sibling: %v", err)
-		}
-	})
-	t.Cleanup(release)
+	release := f.disposalRelease(b)
 	if err := f.hub.Input(a.HolderID, []byte("{\"type\":\"test_hold_disposal\"}\n"), false); err != nil {
 		t.Fatal(err)
 	}
@@ -236,11 +378,7 @@ func TestPiRPCShardArchivePendingDisposal(t *testing.T) {
 
 	// The sibling acknowledges release only after the SDK emits the held
 	// exit. Wait for the Hub to consume and acknowledge that exact child.
-	release()
-	wstestutil.Wait(t, "Pi SDK disposal and holder exit acknowledgement", func() (bool, string) {
-		_, out := f.hub.capture(b.HolderID)
-		return strings.Contains(out, "test_release_disposal") && !inventoryHasHolder(f.hub.Snapshot(), a.HolderID), a.HolderID
-	})
+	release(a.HolderID)
 	if st, err := f.runner.SetHidden(id, true); err != nil || !st.Hidden || f.record(id).HolderID != "" {
 		t.Fatalf("archive retry after disposal: hidden=%v err=%v", st.Hidden, err)
 	}

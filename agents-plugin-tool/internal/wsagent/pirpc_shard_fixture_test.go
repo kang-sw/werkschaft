@@ -147,7 +147,7 @@ func servePiTestHost(mode string) bool {
 		return out.Encode(map[string]any{"vchild": child, "stream": "exit", "code": 0}) == nil
 	}
 	// Hold one exact virtual child without blocking the host's frame loop.
-	var gated string
+	var gated, failResume string
 	var closing bool
 	for in.Scan() {
 		var frame struct{ VChild, Stream, Line string }
@@ -190,19 +190,21 @@ func servePiTestHost(mode string) bool {
 				os.Exit(5)
 			}
 		}
-		var req struct{ ID, Type string }
+		var req struct{ ID, Type, Session string }
 		if json.Unmarshal([]byte(frame.Line), &req) != nil || req.Type == "open" {
 			return false
 		}
 		data := map[string]any{}
 		switch req.Type {
+		case "test_fail_resume":
+			failResume = req.Session
 		case "test_hold_disposal":
 			gated = frame.VChild
 		case "test_release_disposal":
 			// Only acknowledge a real close. Early test cleanup can disarm
 			// the gate before close arrives.
 			child := gated
-			gated = ""
+			gated, failResume = "", ""
 			if !closing {
 				continue
 			}
@@ -211,6 +213,13 @@ func servePiTestHost(mode string) bool {
 				return false
 			}
 		case "get_state":
+			// Fail only the requested resume, after piTestOpen accepted the
+			// private setup. Keep reading frames while disposal is pending.
+			if resume, _ := flagValue(s.open.Args, "--session"); failResume != "" && resume == failResume {
+				gated, failResume = frame.VChild, ""
+				emit(map[string]any{"id": req.ID, "command": req.Type, "type": "response", "success": false, "error": "fixture SDK bind failed"})
+				continue
+			}
 			data["sessionId"], data["isStreaming"] = "sdk-"+s.id, s.streaming
 		case "get_available_models":
 			data["models"] = []any{}
@@ -322,12 +331,26 @@ func (b piTestBackend) Start(ctx context.Context, s StartSpec) (Process, error) 
 
 type piTestHub struct {
 	*holderhub.Hub
-	mu     sync.Mutex
-	keys   []wsholder.ShardKey
-	first  map[string]piTestFirst
-	spawn  map[string]wsholder.SpawnSpec
-	output map[string]string
-	signIn func()
+	mu        sync.Mutex
+	keys      []wsholder.ShardKey
+	first     map[string]piTestFirst
+	spawn     map[string]wsholder.SpawnSpec
+	output    map[string]string
+	signIn    func()
+	afterStop func(string, error)
+}
+
+// Observe the first real stop result before the runner rolls back the launch.
+func (h *piTestHub) Stop(id string) error {
+	err := h.Hub.Stop(id)
+	h.mu.Lock()
+	observe := h.afterStop
+	h.afterStop = nil
+	h.mu.Unlock()
+	if observe != nil {
+		observe(id, err)
+	}
+	return err
 }
 
 func (h *piTestHub) LaunchShard(s wsholder.LaunchSpec, k wsholder.ShardKey) (string, error) {
