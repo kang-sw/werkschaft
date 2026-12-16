@@ -1891,7 +1891,7 @@
     "name": "config.resolve_agent"
   },
   {
-    "description": "Return read-only Git branch and worktree status. Defaults to compact text; use format=json for structured output.",
+    "description": "Read-only Git branch and worktree status with cached ticket ownership and caller leases when available.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1911,7 +1911,7 @@
     "name": "git.status"
   },
   {
-    "description": "Return read-only Git diff output. Defaults to stat text; use mode=full for patch content or format=json for structured output.",
+    "description": "Read-only. Without a range, shows unstaged changes and lists untracked paths. Large direct replies may truncate. In ws/do, narrow paths or range if over budget.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1919,7 +1919,7 @@
           "type": "string"
         },
         "mode": {
-          "description": "Diff mode. Defaults to stat.",
+          "description": "Defaults to stat. Use full for patches.",
           "enum": [
             "full",
             "stat",
@@ -1928,14 +1928,14 @@
           "type": "string"
         },
         "paths": {
-          "description": "Optional path filters appended after --.",
+          "description": "Path filters after --.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "range": {
-          "description": "Optional revision range.",
+          "description": "Revision or range. HEAD compares the working tree with the last commit.",
           "type": "string"
         },
         "session_key": {
@@ -1951,7 +1951,7 @@
     "name": "git.diff"
   },
   {
-    "description": "Return a bounded read-only Git commit log. Defaults to text blocks; use format=json for structured output.",
+    "description": "Read-only commit history from HEAD by default. Includes local provenance when available.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1959,15 +1959,15 @@
           "type": "string"
         },
         "include_body": {
-          "description": "Include commit body text.",
+          "description": "Include commit bodies (default false).",
           "type": "boolean"
         },
         "limit": {
-          "description": "Maximum commits to return. Defaults to 20 and is capped at 100.",
+          "description": "Defaults to 20 for missing or nonpositive values. Maximum 100.",
           "type": "integer"
         },
         "paths": {
-          "description": "Optional path filters appended after --.",
+          "description": "Path filters after --.",
           "items": {
             "type": "string"
           },
@@ -1990,11 +1990,11 @@
     "name": "git.log"
   },
   {
-    "description": "Read-only. List open (unresolved) commit-anchored follow-ups: ## Follow-ups entries no commit in the same walk resolves under ## Resolves. Walks commit bodies over range, or the full history from HEAD when range is omitted; openness is evaluated as of the range's end. Each row carries id, level, category, content, and the carrying commit's SHA and date. Defaults to compact text; use format=json for structured output.",
+    "description": "Read-only. Lists ## Follow-ups without matching ## Resolves in the same commit walk, as of its end.",
     "inputSchema": {
       "properties": {
         "category": {
-          "description": "Optional category filter. Omitted: every category.",
+          "description": "Defaults to all categories.",
           "enum": [
             "review"
           ],
@@ -2005,7 +2005,7 @@
           "type": "string"
         },
         "min_level": {
-          "description": "Optional lowest level to include (minor \u003c important \u003c critical). Omitted: every level.",
+          "description": "Inclusive minimum in ascending severity order. Defaults to all levels.",
           "enum": [
             "minor",
             "important",
@@ -2014,7 +2014,7 @@
           "type": "string"
         },
         "range": {
-          "description": "Optional revision range (e.g. \u003cstart\u003e..HEAD). Omitted: full history from HEAD.",
+          "description": "Revision range (e.g. \u003cstart\u003e..HEAD). Defaults to all history from HEAD.",
           "type": "string"
         },
         "session_key": {
@@ -2030,15 +2030,15 @@
     "name": "git.followups"
   },
   {
-    "description": "Search rationale and ticket decisions.",
+    "description": "Search rationale and decisions. Use at most one of paths, site or pickaxe. See ws/doc.",
     "inputSchema": {
       "properties": {
         "before": {
-          "description": "YYYY-MM-DD or a next_before cursor; older records only.",
+          "description": "Older than YYYY-MM-DD or a next_before cursor.",
           "type": "string"
         },
         "detail": {
-          "description": "full: all records, paths, provenance.",
+          "description": "Default compact. Full includes all page records, paths and provenance.",
           "enum": [
             "compact",
             "full"
@@ -2046,7 +2046,6 @@
           "type": "string"
         },
         "exclude_stem": {
-          "description": "Exclude stem.",
           "type": "string"
         },
         "format": {
@@ -2054,22 +2053,19 @@
           "type": "string"
         },
         "kinds": {
-          "description": "commit, ticket. Default both.",
+          "description": "commit, ticket (both by default).",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "limit": {
-          "description": "Default 12, max 100.",
           "type": "integer"
         },
         "occurrence": {
-          "description": "Regex match; default 1.",
           "type": "integer"
         },
         "order": {
-          "description": "Default: relevance with query, else time.",
           "enum": [
             "relevance",
             "time"
@@ -2100,11 +2096,10 @@
           "type": "string"
         },
         "site": {
-          "description": "path:/regex/,+N or path#Lstart-Lend.",
+          "description": "path:/regex/,+N (default +10) or path#Lstart-Lend.",
           "type": "string"
         },
         "stems": {
-          "description": "These ticket threads only.",
           "items": {
             "type": "string"
           },
@@ -2123,7 +2118,7 @@
     "name": "rationale.query"
   },
   {
-    "description": "Return the read-only Git merge-base hash for two revisions. Defaults to text; use format=json for structured output.",
+    "description": "Read-only. Returns the Git merge-base hash.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -2153,7 +2148,7 @@
     "name": "git.merge_base"
   },
   {
-    "description": "Plan serial Git integration and independent conflict repairs from local branch snapshots. Read-only. Defaults to text; use format=json for full paths and snapshot OIDs.",
+    "description": "Read-only. Plan serial merges and independent conflict repairs from local branch snapshots.",
     "inputSchema": {
       "properties": {
         "branches": {
@@ -2173,6 +2168,7 @@
         },
         "format": {
           "default": "text",
+          "description": "Use json for full paths and snapshot OIDs. Code Mode fills blank or omitted format with json.",
           "enum": [
             "text",
             "json"
@@ -2184,7 +2180,7 @@
           "type": "string"
         },
         "target": {
-          "description": "Local target branch. Defaults to the current branch.",
+          "description": "Local target branch. Defaults to the current branch. Required on detached HEAD.",
           "type": "string"
         }
       },
@@ -2197,38 +2193,33 @@
     "name": "git.merge_plan"
   },
   {
-    "description": "Clean index; conflicts keep target; deletes impl/*, goal/*. Debt: stamp or watermark_override.",
+    "description": "Lead only. Clean index. Check outcome. Conflicts stay on target. Tries to delete merged impl/* and goal/* sources. Stamp review debt or use watermark_override. Default --no-ff. Check linear_docs support for non-release docs.",
     "inputSchema": {
       "properties": {
         "ai_context": {
-          "description": "Rationale.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "branch": {
-          "description": "Source (default HEAD).",
+          "description": "Source defaults to current branch.",
           "type": "string"
         },
         "description": {
-          "description": "Body.",
           "type": "string"
         },
         "expected_source_oid": {
-          "description": "Refusal source_oid.",
           "type": "string"
         },
         "expected_target_oid": {
-          "description": "Refusal target_oid.",
           "type": "string"
         },
         "format": {
-          "description": "\"json\".",
+          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "pre_review": {
-          "description": "Pre-Review.",
           "enum": [
             "full",
             "lite",
@@ -2237,12 +2228,11 @@
           "type": "string"
         },
         "reason": {
-          "description": "User-approved, nonempty.",
           "type": "string"
         },
         "release_target_override": {
           "default": false,
-          "description": "main/master: approval + both OIDs; separate debt gate.",
+          "description": "main/master only. User approval and both refusal OIDs. Separate debt gate.",
           "type": "boolean"
         },
         "session_key": {
@@ -2250,7 +2240,6 @@
           "type": "string"
         },
         "strategy": {
-          "description": "--no-ff default; non-release linear docs; discover.",
           "enum": [
             "merge",
             "linear_docs"
@@ -2258,15 +2247,13 @@
           "type": "string"
         },
         "target": {
-          "description": "Target (impl root default).",
+          "description": "Must match impl root. Required otherwise.",
           "type": "string"
         },
         "title": {
-          "description": "Title.",
           "type": "string"
         },
         "updated_tickets": {
-          "description": "Tickets.",
           "items": {
             "type": "string"
           },
@@ -2274,7 +2261,7 @@
         },
         "watermark_override": {
           "default": false,
-          "description": "One merge: user approval + reason + both OIDs.",
+          "description": "One merge. User approval, nonblank reason and both refusal OIDs.",
           "type": "boolean"
         }
       },
@@ -2288,30 +2275,28 @@
     "name": "git.merge"
   },
   {
-    "description": "Commit explicit paths.",
+    "description": "Commit listed paths. No leaf or read-only callers.",
     "inputSchema": {
       "properties": {
         "ai_context": {
-          "description": "AI Context list.",
+          "description": "One or more nonblank lines.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "description": {
-          "description": "Body before AI Context.",
           "type": "string"
         },
         "expected_branch": {
-          "description": "Expected branch from memory, not HEAD; refuses mismatch or detached HEAD.",
+          "description": "From memory, never copy HEAD. Rejects mismatch or detached HEAD.",
           "type": "string"
         },
         "followups": {
-          "description": "Root lead only; workers omit/report to lead; ownerless work; IDs in order.",
+          "description": "Root lead only for ownerless work. Workers omit and report to lead. IDs follow input order.",
           "items": {
             "properties": {
               "category": {
-                "description": "Category.",
                 "enum": [
                   "review"
                 ],
@@ -2322,7 +2307,6 @@
                 "type": "string"
               },
               "level": {
-                "description": "Ascending severity.",
                 "enum": [
                   "minor",
                   "important",
@@ -2345,14 +2329,14 @@
           "type": "string"
         },
         "paths": {
-          "description": "Stage only these paths.",
+          "description": "At least one path.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "resolves": {
-          "description": "IDs to resolve; unknown IDs warn.",
+          "description": "IDs to resolve. Unknown IDs warn.",
           "items": {
             "type": "string"
           },
@@ -2363,11 +2347,10 @@
           "type": "string"
         },
         "title": {
-          "description": "Title.",
           "type": "string"
         },
         "updated_tickets": {
-          "description": "Omit to detect staged moves and Result/Edition headings.",
+          "description": "Omit to infer staged moves and Result/Edition headings. [] disables inference.",
           "items": {
             "type": "string"
           },
@@ -2386,11 +2369,11 @@
     "name": "git.commit"
   },
   {
-    "description": "Lead or agent (not leaf/read-only). Lease pooled profile checkout: reuse idle or create, check out target_branch (created on base if absent), reset, run hooks, mint caller-scoped bound key; agent.spawn mints child key. Use instead of raw git worktree add; release afterward. Refuses hiding tracked ticket board. Hook failure quarantines and fails. Stale nudges need user judgment (worktree.remove). Bounded skipped_candidates give path, reason, detail, occupants, active_jobs; locked preserves user Git locks. Profiles: full, housekeeping (ai-docs only), worktree.profile.NAME (config.list). Text default.",
+    "description": "Lead or agent with write access, never a leaf. Use instead of raw git worktree add, then release. Reuses an idle match or creates a checkout, resets it and runs hooks. Hook failure quarantines it. Refuses profiles that hide the tracked ticket board. The bound key is for the caller. agent.spawn mints its own child key. Skipped candidates are bounded and user Git locks preserved. Ask the user before acting on stale nudges with worktree.remove.",
     "inputSchema": {
       "properties": {
         "base": {
-          "description": "Commit-ish the branch is created on.",
+          "description": "Commit-ish for a new target branch.",
           "type": "string"
         },
         "format": {
@@ -2398,7 +2381,7 @@
           "type": "string"
         },
         "profile": {
-          "description": "Profile from config.list (e.g. full, housekeeping); reuse requires a match.",
+          "description": "Match a profile from config.list, e.g. full, housekeeping (ai-docs only) or a custom worktree.profile.NAME.",
           "type": "string"
         },
         "session_key": {
@@ -2406,7 +2389,7 @@
           "type": "string"
         },
         "target_branch": {
-          "description": "Create if absent and check out. If omitted, base must be a local branch unused by other worktrees.",
+          "description": "Check out this branch, creating it on base if absent. Omit only if base is an unused local branch.",
           "type": "string"
         }
       },
@@ -2420,11 +2403,11 @@
     "name": "worktree.acquire"
   },
   {
-    "description": "Lead or agent (not leaf/read-only). Return by path or worker key: pre_release hooks, reset --hard, clean -ffdx (discard uncommitted and unpreserved ignored files), detach HEAD, record preserved size, remove lease. Hook failure keeps lease. Keeps tree and key. Caller must be lease worker, acquirer or acquirer ancestor; path suffices. Refuses foreign leases, dirty unleased trees or children bound since last release unless forced. Pre-release agents cannot launch, wake or resume there. Text default.",
+    "description": "Lead or agent with write access, never a leaf. Supply path or key. For a lease, use the worker, acquirer or an ancestor of the acquirer. A root lead may also name the lease key. Owned idle children may close automatically. Running exec jobs block even forced release. Failed pre_release hooks keep the lease. If the profile is missing, nothing is preserved. Otherwise reset --hard and clean -ffdx discard uncommitted and unpreserved ignored files. Detaches HEAD, records preserved size and ends the lease. Checkout and key remain. Prior agents cannot launch, wake or resume there.",
     "inputSchema": {
       "properties": {
         "force": {
-          "description": "Root lead only. Release another holder's lease, a dirty unleased worktree, or one with bound child agents (their turns are interrupted). Confirm the owner and children are gone or agreed first; uncommitted work is discarded.",
+          "description": "Root lead only. Override a foreign lease, dirty unleased tree or children bound since last release. Interrupts their turns. Confirm owner and children are gone or agree first.",
           "type": "boolean"
         },
         "format": {
@@ -2432,11 +2415,11 @@
           "type": "string"
         },
         "key": {
-          "description": "A worker session key bound to the worktree to release. Provide path or key. Names the worktree; authority only for a root lead.",
+          "description": "Bound worker key. Only a root lead may use it as authority.",
           "type": "string"
         },
         "path": {
-          "description": "Absolute worktree path to release. Provide path or key.",
+          "description": "Absolute checkout path. Takes precedence over key.",
           "type": "string"
         },
         "session_key": {
@@ -2452,7 +2435,7 @@
     "name": "worktree.release"
   },
   {
-    "description": "Lead-only. Delete pooled checkout; keep branch. Refuses dirty trees, branch commits unreachable from other branches, detached commits unreachable from refs, primary/foreign trees, recent leases (worktree.nudge_stale_days), bound agents, busy reservations and user Git locks. Runs pre_remove hooks outside repo locks; failure keeps tree, missing profile skips with note. Rechecks occupancy, status, commits, lease and native lock under transaction/reservation; moves to .trash, unregisters lease/profile, clears quarantine, deletes files asynchronously. Failed move changes nothing. Recovers stale ws-provisioning locks only under exclusive reservation. Post-hook abort reports hooks ran but removal failed. Also cleans unregistered pool dirs containing only empty dirs. Returns path, profile, kept branch and hook argv/scope/exit codes. Text default; format=json for structure.",
+    "description": "Lead only. Delete a pool checkout by path or key, keeping the branch. Refuses dirty, primary, foreign, busy or user-locked trees, bound agents, recent leases (worktree.nudge_stale_days), branch commits unreachable from other branches or detached commits unreachable from refs. A missing profile skips pre_remove hooks with a notice. Hook failure keeps the tree. Checks can still abort removal after hooks run. Also cleans unregistered pool directories containing only empty directories.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2460,11 +2443,11 @@
           "type": "string"
         },
         "key": {
-          "description": "A worker session key bound to the worktree to remove. Provide path or key.",
+          "description": "Bound worker session key.",
           "type": "string"
         },
         "path": {
-          "description": "Absolute worktree path to remove. Provide path or key.",
+          "description": "Absolute checkout path. Takes precedence over key.",
           "type": "string"
         },
         "session_key": {
@@ -2480,7 +2463,7 @@
     "name": "worktree.remove"
   },
   {
-    "description": "Lead-only, read-only. List pooled checkouts accepted by worktree.release; exclude primary/foreign/missing dirs. Reports path, branch (null if detached), dirt including untracked files, HEAD time, newest dirty-path mtime and acquire lease (worker_key, parent_key, acquired_at, key mtimes; missing key null; absent lease null). Reads keys without refreshing mtimes. runtime_snapshot adds observed_at, occupants/active_jobs (null if unknown), provisioning_reserved, optional provisioning metadata and warnings; no extra reads for ordinary entries. Snapshot is diagnostic, never release/removal authority. Reader judges liveness/staleness. Clean entries get release nudge; dirty entries do not. Text default; format=json for structure.",
+    "description": "Lead only, read-only. Lists pool checkouts for worktree.release except primary, foreign and missing directories. Untracked files count as changes. Detached branches, absent leases and missing key times appear as null. Reading leaves key times unchanged. Judge staleness yourself. Unknown occupants or jobs are null. The snapshot never authorizes release or removal. Only clean entries get release nudges.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2548,7 +2531,7 @@
     "name": "convention.read"
   },
   {
-    "description": "Write notes to worktree (ephemeral), clone (project, untracked), machine, or repo (git-tracked) layer. Clone and machine require a reason. Notes persist until erased; session state belongs in agenda.set. Each key is overwritten including priority and expose_to_workers (omitted writes false); higher priority surfaces first.",
+    "description": "Top-level lead only. Written notes persist within their layer until erased. Use agenda.set for session state. Overwrites preserve visibility but reset omitted priority and expose_to_workers. New keys start visible.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2556,7 +2539,7 @@
           "type": "string"
         },
         "layer": {
-          "description": "Layer: worktree by default; clone or machine only for facts needed across worktrees or projects; repo is git-tracked under ai-docs/ws-notes/.",
+          "description": "Prefer ephemeral worktree notes. Clone shares untracked notes across project worktrees. Machine spans projects. Repo tracks ai-docs/ws-notes/ in Git.",
           "enum": [
             "worktree",
             "clone",
@@ -2566,14 +2549,14 @@
           "type": "string"
         },
         "notes": {
-          "description": "Notes to write, each {\"key\": string, \"value\": string, \"priority\": integer, \"expose_to_workers\": boolean}. priority defaults to 0 (larger surfaces first); expose_to_workers defaults to false (omitted writes false, even on overwrite) and injects the visible note into spawned workers' instructions.",
+          "description": "One or more objects. Each needs a nonblank string key and a string value (may be empty). Optional integer priority defaults to 0 (higher first). Boolean expose_to_workers defaults to false and injects visible notes into worker instructions. No other fields.",
           "items": {
             "type": "object"
           },
           "type": "array"
         },
         "reason": {
-          "description": "Required when layer is \"clone\" or \"machine\", rejected as missing when empty: why a session in another worktree (clone) or another project (machine) would fail without this note. Checked only; not stored.",
+          "description": "For clone or machine, explain why another worktree or project would fail without this note. Must be nonblank. Checked only, never stored.",
           "type": "string"
         },
         "session_key": {
@@ -2591,7 +2574,7 @@
     "name": "note.write"
   },
   {
-    "description": "Erase notes by key from the machine, worktree, clone, or repo note layer.",
+    "description": "Top-level lead only. Erase matching keys in one layer. With format=json, returns trimmed input keys including missing ones.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2599,14 +2582,13 @@
           "type": "string"
         },
         "keys": {
-          "description": "Note keys to erase. A missing key is a no-op.",
+          "description": "One or more nonblank keys to erase. Missing keys are ignored.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "layer": {
-          "description": "Which layer to erase from: \"machine\", \"worktree\", \"clone\", or \"repo\".",
           "enum": [
             "machine",
             "worktree",
@@ -2630,7 +2612,7 @@
     "name": "note.erase"
   },
   {
-    "description": "Mute notes by key on the machine, worktree, clone, or repo note layer: sets visible=false so they are excluded from the workflow_manual ambient Notes block and its cap budget (a muted note frees a slot for a previously elided visible note), but note.query still returns them unchanged. Idempotent (muting an already-muted key is a no-op) and never restamps written_at.",
+    "description": "Top-level lead only. Sets visible=false, freeing workflow_manual space for other notes. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2638,14 +2620,13 @@
           "type": "string"
         },
         "keys": {
-          "description": "Note keys to mute. A missing key is a no-op.",
+          "description": "One or more nonblank keys to mute. Missing keys are ignored.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "layer": {
-          "description": "Which layer to mute on: \"machine\", \"worktree\", \"clone\", or \"repo\".",
           "enum": [
             "machine",
             "worktree",
@@ -2669,7 +2650,7 @@
     "name": "note.mute"
   },
   {
-    "description": "Unmute notes by key on the machine, worktree, clone, or repo note layer: sets visible=true, restoring them to the workflow_manual ambient Notes block. Idempotent (unmuting an already-visible key is a no-op) and never restamps written_at.",
+    "description": "Top-level lead only. Sets visible=true for workflow_manual. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2677,14 +2658,13 @@
           "type": "string"
         },
         "keys": {
-          "description": "Note keys to unmute. A missing key is a no-op.",
+          "description": "One or more nonblank keys to unmute. Missing keys are ignored.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "layer": {
-          "description": "Which layer to unmute on: \"machine\", \"worktree\", \"clone\", or \"repo\".",
           "enum": [
             "machine",
             "worktree",
@@ -2708,7 +2688,7 @@
     "name": "note.unmute"
   },
   {
-    "description": "Query notes by key glob and written_at range, including bodies hidden by workflow_manual and each note's expose_to_workers worker-exposure flag. A single layer returns untagged records; an array or omitted layer returns layer-tagged records. Ordered by descending priority, newest written_at, then key.",
+    "description": "Searches full notes including muted bodies and worker exposure flags. Sorts by highest priority, newest written_at, then key. Any layer failure fails the query.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -2716,11 +2696,11 @@
           "type": "string"
         },
         "from": {
-          "description": "Optional inclusive lower bound on written_at (RFC3339 or a date prefix such as \"2026-08-01\").",
+          "description": "Inclusive written_at lower bound (RFC3339 or YYYY-MM-DD).",
           "type": "string"
         },
         "glob": {
-          "description": "Optional key glob (path.Match syntax, e.g. \"ticket.*\"). Omit or \"*\" to match every key.",
+          "description": "Key glob (path.Match, e.g. ticket.*). Omit or use * for all.",
           "type": "string"
         },
         "layer": {
@@ -2749,14 +2729,14 @@
               "type": "array"
             }
           ],
-          "description": "Layer name or array; omit to search all. A single string returns untagged records; array or omission tags each layer."
+          "description": "One string gives untagged rows. A nonempty array (even one layer) or omission (all layers) tags rows by layer."
         },
         "session_key": {
           "description": "Your ws session key.",
           "type": "string"
         },
         "then": {
-          "description": "Optional inclusive upper bound on written_at (RFC3339 or a date prefix).",
+          "description": "Inclusive written_at upper bound (RFC3339 or YYYY-MM-DD).",
           "type": "string"
         }
       },
@@ -3357,25 +3337,25 @@
     "name": "git.search"
   },
   {
-    "description": "Send without blocking to slug@scope (machine/worktree/clone inbox) or id:\u003creply-id\u003e from recv/lookup_peers. Every send opens your reply channel for mailbox.recv. Top-level leads prepend a peer-lead authority note. Array to, cc or bcc sends individual copies: authority note, group id/public count, then unchanged content. mailbox.recipients lists To/CC, never BCC; receipts list delivered/failed recipients. Remote sends attach local files with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
+    "description": "Nonblocking. Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach local files with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
     "inputSchema": {
       "properties": {
         "bcc": {
-          "description": "Hidden recipients: no copy names them.",
+          "description": "Hidden from all copies.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "cc": {
-          "description": "Public copy recipients: every copy names them.",
+          "description": "Public copy recipients.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "content": {
-          "description": "Message body.",
+          "description": "Nonblank body.",
           "type": "string"
         },
         "format": {
@@ -3398,7 +3378,7 @@
               "type": "array"
             }
           ],
-          "description": "Recipient address, or an array of them."
+          "description": "At least one slug@machine, slug@worktree, slug@clone or id:\u003creply-id\u003e from recv or lookup_peers."
         }
       },
       "required": [
@@ -3411,7 +3391,7 @@
     "name": "mailbox.send"
   },
   {
-    "description": "Drain and return every unread message addressed to the caller: both this session's own reply-id queue (always, once opened by a prior mailbox.send or self-lookup) and, when this session currently holds the owner binding for the process's active WS_MAILBOX/WS_MAILBOX_AUTO named inbox, that inbox's queue too. Each returned message carries the sender's return handle (its own slug when reachable, otherwise an id:\u003creply-id\u003e) to reply to with mailbox.send. Non-blocking: returns immediately, empty when there is nothing unread.",
+    "description": "Nonblocking. Drains all unread mail from the reply channel opened by send or self-lookup and any WS_MAILBOX or WS_MAILBOX_AUTO inbox you currently own. Reply via mailbox.send to the sender slug when reachable or the supplied id:\u003creply-id\u003e. If one queue fails, mail from the other can still be returned. Empty JSON is [].",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3431,7 +3411,7 @@
     "name": "mailbox.recv"
   },
   {
-    "description": "List registered peers in one scope, this session's correspondents across scopes, and self. Self is the active WS_MAILBOX identity or the session reply-id (opening its return channel). Peers are up to 20 named inboxes by last_seen, including offline ones (mail to them queues until a session with that name returns); offline auto-minted names are omitted and simultaneous name conflicts marked. Correspondents are up to 20 by last_exchange, with harness/cwd when known; this list survives compaction.",
+    "description": "Self is the active WS_MAILBOX identity or your reply ID (opens the channel). Lists up to 20 named peers by last_seen. Mail queues for offline names until they return. Offline auto-names are omitted and simultaneous conflicts flagged. Up to 20 recent correspondents by last_exchange survive compaction.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3439,7 +3419,6 @@
           "type": "string"
         },
         "scope": {
-          "description": "Which scope to list: \"machine\", \"worktree\", or \"clone\".",
           "enum": [
             "machine",
             "worktree",
@@ -3461,7 +3440,7 @@
     "name": "mailbox.lookup_peers"
   },
   {
-    "description": "Discover mailbox destinations from the dashboard daemon. Leads see listed root sessions in their workspace across worktrees; child agents see their parent and direct siblings. Excludes self and closed, hidden or unlisted peers. Rows contain mailbox (id:\u003creply-id\u003e), label, worktree, branch, harness and status (running/idle/stopped); child results also contain role (parent/sibling). Read-only; does not open a reply channel. Use mailbox.send to message a destination.",
+    "description": "Read-only. Leads see listed root sessions across workspace worktrees. Status is running, idle or stopped. Children see their parent and direct siblings. Excludes self, closed, hidden and unlisted peers. Child rows distinguish parent from sibling. Use mailbox.send with the id:\u003creply-id\u003e destination.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3481,7 +3460,7 @@
     "name": "mailbox.workspace_peers"
   },
   {
-    "description": "Read-only: list recent messages this session (its session key) sent or received via mailbox.send/recv (up to 100 kept in RAM, newest first) without consuming anything. Returns id, direction (recv/sent), counterparty, time, and title (first sender line, cut at 120 chars). Optional direction, peer, since, offset, and limit (default 10) filters apply.",
+    "description": "Read-only for this session key. Keeps up to 100 sent and received messages, newest first. Titles use the first sender line truncated at 120 characters.",
     "inputSchema": {
       "properties": {
         "body": {
@@ -3489,7 +3468,7 @@
           "type": "boolean"
         },
         "direction": {
-          "description": "Filter: \"recv\", \"sent\", or \"all\" (default).",
+          "description": "Defaults to all.",
           "enum": [
             "recv",
             "sent",
@@ -3502,11 +3481,11 @@
           "type": "string"
         },
         "limit": {
-          "description": "Max entries (default 10; \u003c1 uses default).",
+          "description": "Page size. Missing or nonpositive uses 10.",
           "type": "integer"
         },
         "offset": {
-          "description": "Skip first N matching entries (default 0).",
+          "description": "Skip this many matches (nonnegative, default 0).",
           "type": "integer"
         },
         "peer": {
@@ -3530,7 +3509,7 @@
     "name": "mailbox.history"
   },
   {
-    "description": "Read-only: read one message's full verbatim body and metadata from this session's in-memory mailbox history by exact id or unambiguous id prefix (without consuming or mutating state).",
+    "description": "Read-only. Retrieves the verbatim body and metadata from this session's history.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3538,7 +3517,7 @@
           "type": "string"
         },
         "id": {
-          "description": "Message id (full or unambiguous prefix) from mailbox.history or restore.",
+          "description": "Message ID or unique prefix from mailbox.history or restore.",
           "type": "string"
         },
         "session_key": {
@@ -3555,7 +3534,7 @@
     "name": "mailbox.read"
   },
   {
-    "description": "Read-only: list the public audience of a group mail. A copy of a mail sent to several recipients opens with a \"group mail \u003cid\u003e\" line; pass that id. Returns the sender, the sent time, and the To and CC addresses, each with a display label when known; BCC recipients are never listed. Only the sender and the mail's own recipients can read a group. Groups are kept in memory for a bounded window and lost when the daemon restarts; an unknown, expired, or foreign id answers \"group not found or no longer kept\".",
+    "description": "Read-only for the sender and recipients. Shows To and CC with labels when known. Groups expire and are lost on daemon restart. Unknown, expired or foreign IDs all yield \"group not found or no longer kept\".",
     "inputSchema": {
       "properties": {
         "format": {
@@ -3563,7 +3542,7 @@
           "type": "string"
         },
         "id": {
-          "description": "Group id from the mail's group line, such as g-0123456789abcdef-7.",
+          "description": "From the group mail \u003cid\u003e line, e.g. g-0123456789abcdef-7.",
           "type": "string"
         },
         "session_key": {

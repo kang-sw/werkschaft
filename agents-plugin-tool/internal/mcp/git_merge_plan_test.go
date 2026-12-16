@@ -405,3 +405,53 @@ func TestGitMergePlanValidationAndStructuredPaths(t *testing.T) {
 		t.Fatalf("unavailable Git: %+v, %v", result, err)
 	}
 }
+
+// Most Git tools use wantsJSON, but merge_plan has a closed format enum.
+// Code Mode fills blank formats before validating the argument.
+func TestGitFormatDirectAndCodeMode(t *testing.T) {
+	f := newMergePlanFixture(t, map[string]string{"base": "base\n"})
+	f.branch("source", map[string]string{"file": "source\n"})
+	s := newCallTestServerWithEnv(f.root, parallelMailboxEnv(t))
+	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(f.root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, format := range []string{"json", "text", "JSON", " json ", ""} {
+		t.Run(fmt.Sprintf("format=%q", format), func(t *testing.T) {
+			text, failed := callExecTool(t, s, key, "git.status", map[string]any{"format": format})
+			if failed || json.Valid([]byte(text)) != (format != "" && format != "text") {
+				t.Fatalf("direct status: %s", text)
+			}
+			wantType := "object"
+			if format == "text" {
+				wantType = "string"
+			}
+			code := fmt.Sprintf("return typeof ws.git.status({format:%q})", format)
+			if got := doValue(t, runDo(t, s, key, code)); got != wantType {
+				t.Fatalf("Code Mode status type = %v", got)
+			}
+
+			text, failed = callExecTool(t, s, key, "git.merge_plan", map[string]any{
+				"target": "develop", "branches": []string{"source"}, "format": format,
+			})
+			invalid := format != "text" && format != "json"
+			if failed != invalid || (failed && !strings.Contains(text, "format")) {
+				t.Fatalf("direct merge_plan error=%v: %s", failed, text)
+			}
+			if !failed && json.Valid([]byte(text)) != (format == "json") {
+				t.Fatalf("direct merge_plan: %s", text)
+			}
+			code = fmt.Sprintf(`return typeof ws.git.merge_plan({target:"develop",branches:["source"],format:%q})`, format)
+			resp := runDo(t, s, key, code)
+			if invalid && format != "" {
+				if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "expected enum") {
+					t.Fatalf("expected preflight rejection, got %s", doResponseText(resp))
+				}
+			} else if got := doValue(t, resp); got != wantType {
+				t.Fatalf("Code Mode merge_plan type = %v", got)
+			}
+		})
+	}
+}
