@@ -495,6 +495,9 @@
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
     },
+    "261216-bug-sweep28-wsconfig-alias-probe-lock": {
+      "registered_at": "2026-12-16T11:06:28Z"
+    },
     "261216-bug-worktree-release-settlement-barrier": {
       "registered_at": "2026-12-16T08:08:14Z",
       "lease": {
