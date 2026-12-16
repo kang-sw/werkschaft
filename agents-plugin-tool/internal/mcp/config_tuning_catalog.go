@@ -581,10 +581,14 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		})
 	}
 
-	for _, k := range []declaredConfigKey{computerUsePathKey, computerUseMirrorKey} {
+	for _, k := range []declaredConfigKey{computerUsePathKey, computerUseMirrorKey, codexAppServerMultiplexerKey} {
+		kind := "computer_use"
+		if k.Key == wsconfig.ItemCodexAppServerMultiplexer {
+			kind = "hosted"
+		}
 		entry := k.entry()
 		appendKnob(entry, tuningKnob{
-			ID: entry.Key, Kind: "computer_use", Description: k.Description,
+			ID: entry.Key, Kind: kind, Description: k.Description,
 			Writer:         tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
 			Reset:          &tuningWriter{Tool: entry.ResetTool, FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}},
 			SelectorFields: entry.SelectorFields, ValueFields: entry.ValueFields,

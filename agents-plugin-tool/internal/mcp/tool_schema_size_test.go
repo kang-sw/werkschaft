@@ -224,17 +224,7 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 
 // Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
 // allowlist to zero. Entries may only be lowered or removed.
-var allToolSchemaByteCapAllowlist = map[string]int{
-	"daemon.curl":      1466,
-	"daemon.highlight": 5437,
-	"daemon.ui":        2604,
-	"fs.glob":          2087,
-	"fs.grep":          2511,
-	"fs.read":          2570,
-	"git.search":       1816,
-	"studio.capture":   1850,
-	"tracker.ui":       1896,
-}
+var allToolSchemaByteCapAllowlist = map[string]int{}
 
 func maxToolSchemaDefinitionSize(tool map[string]any) (int, string, error) {
 	name, _ := tool["name"].(string)

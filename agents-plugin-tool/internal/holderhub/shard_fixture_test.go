@@ -80,6 +80,7 @@ func handleShardFixtureService(args []string) (int, bool) {
 	kind := fs.String("kind", "", "")
 	cacheDir := fs.String("cache-dir", "", "")
 	instanceID := fs.String("instance-id", "", "")
+	fs.String("shard-adapter", "", "fixture mode supplies the starter")
 	idle := fs.Duration("idle-grace", core.DefaultIdleGrace, "")
 	unconsumed := fs.Duration("unconsumed-grace", core.DefaultUnconsumedGrace, "")
 	if err := fs.Parse(rest[1:]); err != nil {

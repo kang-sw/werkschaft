@@ -43,6 +43,8 @@ type fileSnapshot struct {
 	harnessInstructions       map[string]cachedHarnessInstructions
 }
 type configDirectory struct {
+	canonicalDir string         // Empty for retargetable ancestors or unverified direct watches.
+	watchedID    wsstate.FileID // Zero for parent watches and unverified directories.
 	revision     atomic.Uint64
 	healthy      atomic.Bool
 	rearm        atomic.Bool
@@ -59,11 +61,12 @@ type agentSnapshot struct {
 // Same-package tests inject native startup failure without timing OS resources.
 var startConfigWatch = wsdirwatch.Start
 
-func (d *configDirectory) start(dir string, now time.Time) {
+func (d *configDirectory) start(dir string, now time.Time, probedID *wsstate.FileID) {
 	if d.stop != nil {
 		d.stop()
 		d.stop = nil
 	}
+	d.watchedID = wsstate.FileID{}
 	d.attempted = now
 	d.healthy.Store(true)
 	// Missing optional directories are covered by their nearest existing parent.
@@ -71,7 +74,15 @@ func (d *configDirectory) start(dir string, now time.Time) {
 	// watch before the next read, so absence also has zero steady-state stats.
 	watched := dir
 	for {
-		info, err := wsstate.Stat(watched)
+		info, err := wsstate.Lstat(watched)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			// A dangling alias can recover without an event on its parent.
+			// Retry resolution under the fallback lease without arming a watch.
+			d.canonicalDir = ""
+			d.healthy.Store(false)
+			d.revision.Add(1)
+			return
+		}
 		if err == nil && info.IsDir() {
 			break
 		}
@@ -90,10 +101,13 @@ func (d *configDirectory) start(dir string, now time.Time) {
 	// Use bounded revalidation without opening an untrustworthy native watch.
 	wsstate.CountFileIO("eval_symlinks")
 	if real, err := filepath.EvalSymlinks(watched); err != nil || !configWatchNameEqual(filepath.Clean(real), filepath.Clean(watched)) {
+		d.canonicalDir = ""
 		d.healthy.Store(false)
 		d.revision.Add(1)
 		return
 	}
+	// Keep the full spelling even for a missing child or a failed watch.
+	d.canonicalDir = notifyRawPath(dir)
 	stop, err := startConfigWatch(watched, func(name string) {
 		if next != "" {
 			if name == "" || configWatchNameEqual(name, next) {
@@ -108,10 +122,31 @@ func (d *configDirectory) start(dir string, now time.Time) {
 		d.healthy.Store(false)
 	}
 	d.stop = stop
+	if next == "" && d.healthy.Load() {
+		if probedID != nil {
+			d.watchedID = *probedID
+		} else {
+			d.watchedID = nativeConfigPathProbe().directoryID(dir)
+		}
+		if d.watchedID == (wsstate.FileID{}) {
+			// An unverified direct watch must admit alias identity probes even
+			// with a different hint. Keep missing parent-watch hints intact.
+			d.canonicalDir = ""
+		}
+	}
 	if next != "" {
-		// Creation can race the initial parent watch arm. If the next component
-		// already exists, descend before trusting future nested file edits.
-		if info, err := wsstate.Stat(filepath.Join(watched, next)); err == nil && info.IsDir() {
+		// Check after arming to catch creation during setup. A dangling link
+		// looks absent to Stat, but its target can appear without a parent event.
+		info, err := wsstate.Lstat(filepath.Join(watched, next))
+		switch {
+		case err == nil && info.Mode()&os.ModeSymlink != 0:
+			d.canonicalDir = ""
+			d.healthy.Store(false)
+			if d.stop != nil {
+				d.stop()
+				d.stop = nil
+			}
+		case err == nil && info.IsDir():
 			d.rearm.Store(true)
 		}
 	}
@@ -127,6 +162,12 @@ func configSnapshot(path string) (*fileSnapshot, error) {
 }
 
 func configSnapshotLocked(path string) (*fileSnapshot, error) {
+	return configSnapshotWithIDLocked(path, nil)
+}
+
+// A mutation supplies its unlocked directory probe, even when the result
+// is unknown (zero). Only ordinary watch admission needs a fresh StatPath.
+func configSnapshotWithIDLocked(path string, probedID *wsstate.FileID) (*fileSnapshot, error) {
 	if snapshots.files == nil {
 		snapshots.files = make(map[string]*fileSnapshot)
 		snapshots.dirs = make(map[string]*configDirectory)
@@ -141,7 +182,7 @@ func configSnapshotLocked(path string) (*fileSnapshot, error) {
 	if d == nil {
 		d = &configDirectory{}
 		snapshots.dirs[dir] = d
-		d.start(dir, now)
+		d.start(dir, now, probedID)
 	} else {
 		// Permit prompt recovery once, then retain the bounded retry interval if
 		// native admission succeeds but immediately fails again under a burst.
@@ -150,7 +191,7 @@ func configSnapshotLocked(path string) (*fileSnapshot, error) {
 			if recovery {
 				d.lastRecovery = now
 			}
-			d.start(dir, now)
+			d.start(dir, now, probedID)
 		}
 	}
 	snapshots.clock++
@@ -207,19 +248,11 @@ func evictConfigSnapshotLocked() {
 	}
 }
 
-// InvalidatePath synchronously reloads an already accessed config after a
-// successful write or authenticated cross-process notification. Unknown paths
-// are not admitted by notifications. The next hot read sees this revision.
+// InvalidatePath synchronously reloads known spellings of a config after a
+// write or authenticated notification. An empty publication forces a disk read
+// through each matching path without admitting the sender's spelling.
 func InvalidatePath(path string) {
-	path = filepath.Clean(path)
-	wsstate.InvalidateReadCache(path)
-	snapshots.Lock()
-	defer snapshots.Unlock()
-	if _, known := snapshots.files[path]; !known {
-		return
-	}
-	delete(snapshots.files, path)
-	_, _ = configSnapshotLocked(path)
+	publishConfigPath(path, nil, nil)
 }
 
 // CloseWatchers releases every OS handle and joins watcher goroutines. The
@@ -301,46 +334,272 @@ func readConfigFresh(path string) (Config, error) {
 	return cfg, err
 }
 
-// Atomic writers already own the committed bytes: publish them without an
-// extra open/read. Any later OS event can only cause a conservative reload.
-type configPublication struct {
-	directory *configDirectory
-	revision  uint64
+// A publication is bounded by the active snapshots. Keep the file pointer too:
+// eviction can leave its directory watch alive for a sibling.
+type configPublication map[string]configMatch
+
+type configMatch struct {
+	configCandidate
+	writer    *configWriter
+	target    wsstate.FileID
+	uncertain bool
+}
+
+// Outside snapshots.Mutex the pointers are identity tokens only. Even a
+// directory with just a sibling file can supply the writer's leased hint.
+type configCandidate struct {
+	key          string
+	directory    *configDirectory
+	snapshot     *fileSnapshot
+	revision     uint64
+	watchedID    wsstate.FileID
+	canonicalDir string
+	healthy      bool
+}
+
+type configWriter struct {
+	dir, hint         string
+	direct, canonical configCandidate
+}
+
+func configCandidateLocked(dir, key string) configCandidate {
+	d := snapshots.dirs[dir]
+	if d == nil {
+		return configCandidate{}
+	}
+	snap := snapshots.files[key]
+	if snap == nil {
+		key = "" // Only a sibling holds this watch.
+	}
+	return configCandidate{
+		key: key, directory: d, snapshot: snap,
+		revision: d.revision.Load(), watchedID: d.watchedID,
+		canonicalDir: d.canonicalDir, healthy: d.healthy.Load(),
+	}
+}
+
+func configCandidates(base string) map[string]configCandidate {
+	snapshots.Lock()
+	defer snapshots.Unlock()
+	var candidates map[string]configCandidate
+	for key := range snapshots.files {
+		if filepath.Base(key) != base {
+			continue
+		}
+		if candidates == nil {
+			candidates = make(map[string]configCandidate, len(snapshots.dirs))
+		}
+		dir := filepath.Dir(key)
+		candidates[dir] = configCandidateLocked(dir, key)
+	}
+	if candidates == nil {
+		return nil
+	}
+	// The leased hint is only known after unlocking. Include watches held
+	// by siblings, without probing or matching those files.
+	for dir := range snapshots.dirs {
+		if _, ok := candidates[dir]; !ok {
+			candidates[dir] = configCandidateLocked(dir, "")
+		}
+	}
+	return candidates
+}
+
+// Keep injected filesystem and name policies local to a single operation.
+type configPathProbe struct {
+	statPath func(string) (wsstate.FileStamp, error)
+	goos     string
+}
+
+func nativeConfigPathProbe() configPathProbe {
+	return configPathProbe{statPath: wsstate.StatPath, goos: runtime.GOOS}
+}
+
+func (p configPathProbe) directoryID(dir string) wsstate.FileID {
+	stamp, err := p.statPath(dir)
+	if err != nil {
+		return wsstate.FileID{}
+	}
+	return stamp.ID
+}
+
+// Reuse a leased name only after checking its current ID. A directory can
+// move with its watch intact, and the new path may only have a parent watch.
+func (p configPathProbe) writerHint(writer string, target wsstate.FileID, candidates map[string]configCandidate) (hint string, verified bool) {
+	if target != (wsstate.FileID{}) {
+		hint = normalizeNotifyKey(canonicalNotifyKey(writer), p.goos)
+		if d := candidates[writer]; d.healthy && d.watchedID == target &&
+			d.canonicalDir != "" && p.watchNameEqual(d.canonicalDir, hint) {
+			// The ID was checked only for the preserved writer spelling.
+			return hint, hint == writer
+		}
+		if d := candidates[hint]; d.healthy && d.watchedID == target &&
+			(hint == writer || p.directoryID(hint) == target) {
+			return hint, true
+		}
+	}
+	return normalizeNotifyKey(resolveCanonicalNotifyKey(notifyRawPath(writer)), p.goos), false
+}
+
+// Match directories only. Resolving the leaf would follow a file symlink that
+// the writer's rename replaces. A leased name can suggest a candidate but can
+// neither prove identity nor exclude a retargeted alias.
+func (p configPathProbe) matches(path string) configPublication {
+	writer, base := filepath.Dir(path), filepath.Base(path)
+	candidates := configCandidates(base)
+	matches := make(configPublication)
+	if candidates == nil {
+		return matches
+	}
+	if p.statPath == nil {
+		p.statPath = wsstate.StatPath
+	}
+	if p.goos == "" {
+		p.goos = runtime.GOOS
+	}
+	target := p.directoryID(writer)
+	hint, verified := p.writerHint(writer, target, candidates)
+	source := &configWriter{writer, hint, candidates[writer], candidates[hint]}
+	for dir, d := range candidates {
+		if d.snapshot == nil {
+			continue
+		}
+		id := target
+		if dir != writer && !(verified && dir == hint) {
+			// Always probe known aliases, even during their lease. If a missing
+			// canonical directory appears as a symlink, its parent watch or
+			// fallback revalidation discovers it. A previously direct canonical
+			// directory replaced by a symlink reports removal/rename through its
+			// direct watch (failed, recovery); the next read revalidates it.
+			// Probing every missing or unrelated direct directory here would add
+			// a stat per unrelated optional config to each mutation.
+			if d.canonicalDir != "" && !p.watchNameEqual(d.canonicalDir, hint) &&
+				(target == (wsstate.FileID{}) || d.watchedID != target) {
+				continue
+			}
+			stamp, err := p.statPath(dir)
+			// A missing alias cannot name an existing writer directory. Avoid
+			// resolving its ancestors, but keep the fallback for other errors.
+			if d.canonicalDir == "" && target != (wsstate.FileID{}) && os.IsNotExist(err) {
+				continue
+			}
+			if err != nil || stamp.ID == (wsstate.FileID{}) || target == (wsstate.FileID{}) {
+				if d.canonicalDir == "" && !p.watchNameEqual(resolveCanonicalNotifyKey(notifyRawPath(dir)), hint) {
+					continue
+				}
+				id = wsstate.FileID{} // Uncertain matches must reload.
+			} else if stamp.ID != target {
+				continue
+			}
+		}
+		matches[d.key] = configMatch{configCandidate: d, writer: source, target: id}
+	}
+	return matches
+}
+
+// Validate the entire batch before replacing any snapshots. Updating the
+// writer first would otherwise invalidate its own evidence for later aliases.
+// Retain uncertain keys for own-path reload, even across the rename.
+func (matches configPublication) revalidateLocked(path string) {
+	base := filepath.Base(path)
+	var writer *configWriter
+	var stable bool
+	for key, m := range matches {
+		if writer == nil {
+			writer = m.writer
+			stable = configCandidateLocked(writer.dir, path) == writer.direct &&
+				(writer.hint == writer.dir || configCandidateLocked(writer.hint, filepath.Join(writer.hint, base)) == writer.canonical)
+		}
+		if !stable || configCandidateLocked(filepath.Dir(key), key) != m.configCandidate ||
+			(writer.direct.watchedID != (wsstate.FileID{}) && writer.direct.watchedID != m.target) ||
+			(m.watchedID != (wsstate.FileID{}) && m.watchedID != m.target) {
+			m.uncertain = true
+			matches[key] = m
+		}
+	}
+}
+
+func (m configMatch) canPublish(before configMatch) bool {
+	return !m.uncertain && !before.uncertain &&
+		m.target != (wsstate.FileID{}) && m.target == before.target &&
+		m.configCandidate == before.configCandidate && *m.writer == *before.writer
 }
 
 // Capture before the atomic rename. A later event (including an un-flocked
 // editor write) must never be attributed to the writer's older payload.
 func captureConfigPublication(path string) configPublication {
+	return nativeConfigPathProbe().capture(path)
+}
+
+func (p configPathProbe) capture(path string) configPublication {
+	path = filepath.Clean(path)
+	matches := p.matches(path)
 	snapshots.Lock()
 	defer snapshots.Unlock()
-	d := snapshots.dirs[filepath.Dir(filepath.Clean(path))]
-	if d == nil {
-		return configPublication{}
-	}
-	return configPublication{d, d.revision.Load()}
+	matches.revalidateLocked(path)
+	return matches
 }
 
 func publishConfigPath(path string, raw []byte, publication configPublication) {
+	nativeConfigPathProbe().publish(path, raw, publication)
+}
+
+func (p configPathProbe) publish(path string, raw []byte, publication configPublication) {
 	path = filepath.Clean(path)
 	wsstate.InvalidateReadCache(path)
+	current := p.matches(path)
 	snapshots.Lock()
 	defer snapshots.Unlock()
-	previous := snapshots.files[path]
-	directory := snapshots.dirs[filepath.Dir(path)]
-	if previous == nil || directory == nil || directory != publication.directory {
-		return
+	current.revalidateLocked(path)
+	// A writer can retarget after the rename. Paths that only matched before
+	// it may contain the commit, so refresh those from their own files too.
+	for key := range publication {
+		if _, ok := current[key]; !ok {
+			current[key] = configMatch{}
+		}
 	}
-	snapshots.clock++
-	snap := &fileSnapshot{checked: time.Now(), used: snapshots.clock, dirRevision: publication.revision, untracked: previous.untracked}
-	snap.err = json.Unmarshal(raw, &snap.cfg)
-	snapshots.files[path] = snap
+	for key, match := range current {
+		if key != path {
+			wsstate.InvalidateReadCache(key)
+		}
+		if snapshots.files[key] == nil {
+			continue // Evicted since capture or while probing.
+		}
+		if d := match.directory; d != nil && d == snapshots.dirs[filepath.Dir(key)] && d.healthy.Load() && d.watchedID != match.target {
+			// A missing directory can appear before its parent event arrives.
+			d.rearm.Store(true)
+		}
+		before := publication[key]
+		if !match.canPublish(before) {
+			id := match.target
+			if match.uncertain {
+				id = wsstate.FileID{}
+			}
+			delete(snapshots.files, key)
+			_, _ = configSnapshotWithIDLocked(key, &id)
+			continue
+		}
+		snapshots.clock++
+		// Never adopt a revision observed after the rename. An intervening
+		// event must force a reload on the next lookup.
+		snap := &fileSnapshot{
+			checked: time.Now(), used: snapshots.clock,
+			dirRevision: before.revision, untracked: match.snapshot.untracked,
+		}
+		snap.err = json.Unmarshal(raw, &snap.cfg)
+		snapshots.files[key] = snap
+	}
 }
 
 func configWatchNameEqual(a, b string) bool {
+	return nativeConfigPathProbe().watchNameEqual(a, b)
+}
+
+func (p configPathProbe) watchNameEqual(a, b string) bool {
 	// Darwin commonly runs on case-insensitive APFS, whose events retain the
 	// entry's spelling even when the caller used a different case.
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if p.goos == "darwin" {
 		return strings.EqualFold(a, b)
 	}
-	return a == b
+	return normalizeNotifyKey(a, p.goos) == normalizeNotifyKey(b, p.goos)
 }

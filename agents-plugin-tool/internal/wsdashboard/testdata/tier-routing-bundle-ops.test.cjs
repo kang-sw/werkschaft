@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { createFakeDOM, readAsset } = require('../frontend-fake-dom.testutil.js');
-const window = {};
+const Pins = require('../../../frontend/src/tier-pins.ts');
+const window = { WsTierPins: Pins };
 vm.runInNewContext(readAsset('dashboard-settings-tiers-bundle-ops.js'), { window });
 const O = window.WsTierBundleOps;
 const plain = v => JSON.parse(JSON.stringify(v));
@@ -33,38 +34,30 @@ test('standalone defaults and both persisted shapes round trip without extra fie
   eq(withModel.WsTierBundleOps.SIZES, O.SIZES);
 });
 
-test('swap and copy move in every direction with isolated clones and invalid no-ops', () => {
+test('insert shifts the rows in between in both directions and never swaps', () => {
   const input = slots(), before = plain(input);
-  eq(O.swap(input, 'small', 'large').small, input.large);
-  const moved = O.swap(input, 'small', 'medium');
-  assert.equal(moved.small, null);
-  eq(moved.medium, input.small);
-  for (const [from, to] of [['small', 'large'], ['large', 'small'], ['small', 'xlarge']]) {
-    const copy = O.copyTo(input, from, to);
-    eq(copy[to], input[from]);
-    copy[to].model = 'changed';
-    eq(input, before);
-    assert.notEqual(copy[to], copy[from]);
-  }
-  for (const result of [O.swap(input, 'bad', 'small'), O.swap(input, 'small', 'small'), O.copyTo(input, 'medium', 'small'), O.copyTo(input, 'small', 'bad'), O.copyTo(input, 'small', 'small')]) eq(result, input);
-  moved.medium.model = 'changed';
+  const { small, large, xlarge } = input;
+  eq(O.insert(input, 'small', 'large'), { small: null, medium: large, large: small, xlarge });
+  eq(O.insert(input, 'xlarge', 'small'), { small: xlarge, medium: small, large: null, xlarge: large });
+  eq(O.insert(input, 'small', 'medium'), { small: null, medium: small, large, xlarge });
+  eq(O.insert(input, 'medium', 'xlarge'), { small, medium: large, large: xlarge, xlarge: null }, 'an unset row moves as a gap');
+  for (const [from, to] of [['bad', 'small'], ['small', 'bad'], ['small', 'small']]) eq(O.insert(input, from, to), input);
+  eq(O.insert(null, 'small', 'large'), O.emptySlots());
+  const moved = O.insert(input, 'small', 'large');
+  moved.large.model = 'changed';
   eq(input, before);
 });
 
-test('fill models preserves only supported target effort; fill effort reaches unset tiers', () => {
-  const input = slots(), before = plain(input);
-  const out = O.fillAll(input, 'small', { supportedEfforts: ['high'], withEffort: false });
-  assert.equal(out.large.effort, 'high');
-  assert.equal(out.xlarge.effort, '');
-  assert.equal(out.medium.effort, '');
-  O.SIZES.forEach(s => assert.equal(out[s].model, 's'));
-  const all = O.fillAll(input, 'small', { withEffort: true });
-  O.SIZES.forEach(s => eq(all[s], input.small));
-  all.medium.model = 'other';
-  assert.equal(all.large.model, 's');
-  assert.equal(O.fillAll(input, 'small').large.effort, '');
-  eq(O.fillAll(input, 'medium'), input);
-  eq(input, before);
+test('permute moves a sparse tier badge map by the same rule as the slots', () => {
+  const badges = { small: { mode: 'harness' }, xlarge: { mode: 'custom', color: '#1d7348' } };
+  const before = plain(badges);
+  const down = O.permute(badges, 'small', 'xlarge');
+  eq(down, { large: badges.xlarge, xlarge: badges.small });
+  eq(O.permute(down, 'xlarge', 'small'), badges, 'the opposite move restores the map');
+  eq(O.permute(badges, 'medium', 'small'), { medium: badges.small, xlarge: badges.xlarge });
+  eq(O.permute(null, 'small', 'large'), {});
+  down.xlarge.mode = 'changed';
+  eq(badges, before);
 });
 
 test('clear, nearest distance, lower-index ties and mode switch selection', () => {
@@ -113,6 +106,20 @@ test('validation name precedence, rename reservations and slot errors', () => {
   eq(O.validate(multi).slotErrors, { small: 'missing_harness', large: 'missing_model' });
   assert.equal(O.validate({ ...multi, slots: {} }).generalErrorCode, 'no_slots');
   assert.equal(O.validate(multi).ok, false);
+});
+
+test('reserved pin names are refused unless an existing bundle keeps its name', () => {
+  const reserved = Pins.PIN_PREFIX + 'mine';
+  const base = { isNew: true, draftName: reserved, mode: 'single', single: slot() };
+  assert.equal(O.validate(base, {}).nameErrorCode, 'reserved_prefix');
+  assert.equal(O.validate(base, { nodeNames: [reserved] }).nameErrorCode, 'reserved_prefix', 'reported before a name collision');
+  assert.equal(O.validate({ ...base, isNew: false, originalName: 'plain' }, {}).nameErrorCode, 'reserved_prefix');
+  assert.equal(O.validate({ ...base, isNew: false, originalName: reserved }, { bundleNames: [reserved] }).ok, true);
+  assert.equal(O.validate({ ...base, isNew: false, originalName: reserved, draftName: 'plain' }, { bundleNames: [reserved] }).ok, true);
+  const proposed = O.cloneName(reserved);
+  assert.equal(proposed.startsWith(Pins.PIN_PREFIX), false);
+  assert.equal(O.validate({ ...base, draftName: proposed }, {}).ok, true);
+  assert.notEqual(O.cloneName(reserved, [proposed]), proposed);
 });
 
 test('staged renames collapse, revert, delete and invert all global references for save', () => {

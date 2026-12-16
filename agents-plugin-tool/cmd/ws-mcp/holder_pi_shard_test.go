@@ -23,7 +23,7 @@ func TestHolderShardAdapterParsing(t *testing.T) {
 		kind, flag, want string
 		valid            bool
 	}{
-		{"shard", "", "", true},
+		{"shard", "", "agy", true},
 		{"shard", "--shard-adapter=framed", "framed", true},
 		{"shard", "--shard-adapter=", "", false},
 		{"shard", "--shard-adapter=unknown", "", false},

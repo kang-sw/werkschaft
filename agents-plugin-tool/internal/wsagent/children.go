@@ -315,7 +315,7 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 			return
 		}
 		if body.CloseOwnedIdle {
-			err := r.CloseIdleWorktreeChildren(body.Worktree, caller.record().WSKey)
+			err := r.CloseIdleWorktreeChildren(req.Context(), body.Worktree, caller.record().WSKey)
 			writeAnswer(w, http.StatusOK, map[string]any{"closed_idle": err == nil}, err)
 			return
 		}

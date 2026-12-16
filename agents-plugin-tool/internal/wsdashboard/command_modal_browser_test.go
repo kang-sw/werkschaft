@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -21,7 +22,8 @@ func TestCommandModalBrowser(t *testing.T) {
 		t.Skip("Chromium fixture")
 	}
 	wstestutil.RequirePlaywright(t)
-	f := newCommandModalFixture(t)
+	// Freeze only auth revalidation; retain the ordinary login and cookie guard.
+	f := newCommandModalFixture(t, wsdashboard.FreezeCommandModalSecretClock)
 	seedCommandModalSearch(t, f)
 	repo, err := filepath.Abs("../../..")
 	if err != nil {

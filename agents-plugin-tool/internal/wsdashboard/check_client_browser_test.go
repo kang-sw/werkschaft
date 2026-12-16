@@ -55,12 +55,13 @@ function checkRow(id) {
   s[BOX] = [box]; s["button.no-toggle"] = [x]; s["textarea.note"] = [note]; s[".head, .stext"] = [head];
   var row = new N({ "data-id": id }, s); row.box = box; row.x = x; row.note = note; row.head = head; return row;
 }
-// boardQ answers a board item lookup only through a .ckrow selector, so a
-// lookup that leaves check rows out finds nothing.
+// boardQ accepts the bulk four-class scan and exact check-row lookups.
+// A selector that omits check rows still finds nothing.
 var ROWS = {}, MARKS = [];
 function boardQ(sel) {
   if (sel === ".sentmark") return MARKS.slice();
   if (sel === ".sent-sent, .sent-held") return Object.keys(ROWS).map(function (k) { return ROWS[k]; }).filter(function (r) { return r.cls["sent-sent"] || r.cls["sent-held"]; });
+  if (sel === ".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]") return Object.keys(ROWS).map(function (k) { return ROWS[k]; });
   var m = sel.match(/\.ckrow\[data-id="([^"]+)"\]/);
   return m && ROWS[m[1]] ? [ROWS[m[1]]] : [];
 }

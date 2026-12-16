@@ -503,6 +503,7 @@
   function boardJump(id, opts, attempt) {
     if (!attempt) {
       cancelBoardJump();
+      if (typeof paletteCancel === "function") paletteCancel();
       attempt = { pages: 0, cancelled: false, controller: typeof AbortController === "function" ? new AbortController() : null };
       boardJump.attempt = attempt;
     }

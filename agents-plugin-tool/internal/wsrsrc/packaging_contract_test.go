@@ -17,6 +17,23 @@ func TestDesktopPackagingMatrixAndLaunchContract(t *testing.T) {
 		return string(data)
 	}
 	workflow := read("werkschaft-tauri-build.yml")
+	jobs := ciWorkflowJobs(t, workflow)
+	if len(jobs) != 4 || jobs["retry-budget"] == "" || jobs["package"] == "" || jobs["combine"] == "" || jobs["publish"] == "" {
+		t.Error("packaging must retain its publication jobs and add the retry-budget origin")
+	}
+	if got := ciJobNeeds(t, jobs["package"]); len(got) != 1 || got[0] != "retry-budget" {
+		t.Errorf("package needs = %v, want retry-budget", got)
+	}
+	for _, required := range []string{
+		"timeout-minutes: 50\n",
+		"working-directory: agents-plugin-tool/desktop\n",
+		"WS_RUN_STARTED_AT: ${{ needs.retry-budget.outputs.run_started_at }}",
+		"WS_RETRY_INPUT: ${{ needs.retry-budget.outputs.retry_deadline }}",
+	} {
+		if !strings.Contains(jobs["package"], required) {
+			t.Errorf("packaging retry budget missing %q", required)
+		}
+	}
 	for _, required := range []string{
 		"os: macos-latest\n            platform: darwin\n            arch: arm64",
 		"os: windows-latest\n            platform: win32\n            arch: x64",

@@ -244,6 +244,53 @@ func excludeEntries(t *testing.T, root string) int {
 	return strings.Count(string(data), "/ai-docs/whiteboards/\n")
 }
 
+func TestWhiteboardQueryEnumParity(t *testing.T) {
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="test"><wb:add class="technical"><wb:title>example</wb:title><wb:why>detail</wb:why></wb:add></wb:topic>`)
+	for _, tc := range []struct {
+		name, args           string
+		directError, doError string
+	}{
+		{"scalar status", `{"status":"open"}`, "", ""},
+		{"all statuses", `{"status":["open","answered","assumed","commented","withdrawn","superseded"]}`, "", ""},
+		{"all fields", `{"fields":["options","recommendation","rationale","answer","answered_at","answer_quote","links"]}`, "", ""},
+		{"payload wins", `{"payload":{"status":"open","fields":"rationale"},"status":"answered"}`, "", ""},
+		// The direct parser accepts one field, but flat Code Mode fields has always been an array.
+		{"scalar field", `{"fields":"rationale"}`, "", "fields: expected array"},
+		{"status case", `{"status":"OPEN"}`, "payload.status", "status: value does not match schema alternatives"},
+		{"status whitespace", `{"status":["open"," answered"]}`, "payload.status[1]", "status: value does not match schema alternatives"},
+		{"status empty", `{"status":""}`, "payload.status", "status: value does not match schema alternatives"},
+		{"field alias", `{"fields":["options","why"]}`, "payload.fields[1]", "fields: item 1: expected enum"},
+		{"field case", `{"fields":["Answer"]}`, "payload.fields[0]", "fields: item 0: expected enum"},
+		{"field whitespace", `{"fields":["answer "]}`, "payload.fields[0]", "fields: item 0: expected enum"},
+		{"field empty", `{"fields":[""]}`, "payload.fields[0]", "fields: item 0: expected enum"},
+		{"empty field list", `{"fields":[]}`, "payload.fields", "payload.fields"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var args map[string]any
+			if err := json.Unmarshal([]byte(tc.args), &args); err != nil {
+				t.Fatal(err)
+			}
+			direct := f.call(t, "whiteboard.query", args)
+			text := toolText(t, direct)
+			if isToolError(direct) != (tc.directError != "") || !strings.Contains(text, tc.directError) {
+				t.Fatalf("direct: %s", text)
+			}
+			resp := runDo(t, f.s, f.key, "return ws.whiteboard.query("+tc.args+");")
+			if tc.doError != "" {
+				if !responseIsError(resp) || !strings.Contains(doResponseText(resp), tc.doError) {
+					t.Fatalf("ws/do: %s", doResponseText(resp))
+				}
+				return
+			}
+			if got := doValue(t, resp); got != text || !strings.Contains(text, "example") {
+				t.Fatalf("ws/do = %v, direct = %q", got, text)
+			}
+		})
+	}
+}
+
 func TestWhiteboardToolsAdvertiseMinimalSchema(t *testing.T) {
 	useLeadProfile(t)
 	s := NewServer(t.TempDir(), "test")

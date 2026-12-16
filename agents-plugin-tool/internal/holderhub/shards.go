@@ -422,11 +422,11 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 			if err != nil {
 				return "", err
 			}
-			adapter := ""
-			if key.Harness == "pi-rpc" {
+			adapter := key.Harness
+			if adapter == "pi-rpc" {
 				adapter = core.ShardAdapterFramed
 			}
-			mgr, err := coreMgr.ShardManagerWithAdapter(instanceID, adapter)
+			mgr, err := coreMgr.ShardManagerFor(instanceID, adapter)
 			if err != nil {
 				return "", err
 			}
@@ -539,6 +539,16 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 // matching shard holders across all profiles via Client.Drain without holding
 // Hub.mu, keeping active virtual children connected.
 func (h *Hub) DrainShards(harness, slot string, credGen uint64) {
+	h.drainShards(harness, slot, credGen, nil)
+}
+
+// DrainShardProfile retires only the superseded profile on reload, leaving
+// the slot's credential watermark and other profiles unchanged.
+func (h *Hub) DrainShardProfile(harness, slot, profile string) {
+	h.drainShards(harness, slot, 0, &profile)
+}
+
+func (h *Hub) drainShards(harness, slot string, credGen uint64, profile *string) {
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -554,6 +564,9 @@ func (h *Hub) DrainShards(harness, slot string, credGen uint64) {
 	seenClients := map[*core.Client]bool{}
 	if slotSet := h.shardSlots[sk]; slotSet != nil {
 		for inst := range slotSet {
+			if profile != nil && inst.key.Profile != *profile {
+				continue
+			}
 			if !h.shardInstanceEligibleLocked(inst) {
 				h.removeShardFromBucketLocked(h.shards[inst.key], inst)
 				continue

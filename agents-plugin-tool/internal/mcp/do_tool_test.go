@@ -112,6 +112,122 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 	}
 }
 
+// String formats are normalized by handlers. An enum would reject these
+// spellings in Code Mode before the handler can apply its own rules.
+func TestDoCoreFormatCompatibility(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, tc := range []struct {
+		name, format                    string
+		directJSON, innerJSON, rejected bool
+	}{
+		{"doc", "", false, false, false},
+		{"doc", "  JsOn ", true, true, false},
+		{"doc", "invalid", false, false, false},
+		{"runtime.read", "  ", false, true, false},
+		{"runtime.read", " JsON ", true, true, false},
+		{"runtime.read", "invalid", false, false, false},
+		{"git.resolve_impl_branch", "", false, true, false},
+		{"git.resolve_impl_branch", "  JSON ", true, true, false},
+		{"git.resolve_impl_branch", " TeXT ", false, false, false},
+		{"git.resolve_impl_branch", "invalid", false, false, true},
+	} {
+		t.Run(tc.name+"/"+tc.format, func(t *testing.T) {
+			args := map[string]any{"format": tc.format}
+			switch tc.name {
+			case "doc":
+				args["tier"] = 1
+			case "git.resolve_impl_branch":
+				args["ticket_stem"], args["base"] = "260921-feat-example", "develop"
+			}
+			field := map[string]string{"doc": "tools", "runtime.read": "version", "git.resolve_impl_branch": "branch"}[tc.name]
+			code := "return ws." + tc.name + "(" + catalogLiteral(args) + ");"
+			if toolDeclaresSessionKey(tc.name) {
+				args["session_key"] = key
+			}
+			direct := callToolOnce(t, s, 1, tc.name, args)
+			inner := runDo(t, s, key, code)
+			if callResponseIsError(t, direct) != tc.rejected || responseIsError(inner) != tc.rejected {
+				t.Fatalf("direct=%s inner=%s", direct, doResponseText(inner))
+			}
+			if tc.rejected {
+				if !strings.Contains(toolText(t, direct), "invalid format") || !strings.Contains(doResponseText(inner), "invalid format") {
+					t.Fatalf("expected handler rejection, got direct=%s inner=%s", direct, doResponseText(inner))
+				}
+				return
+			}
+			text := toolText(t, direct)
+			if tc.directJSON {
+				var out map[string]any
+				if err := json.Unmarshal([]byte(text), &out); err != nil || out[field] == nil {
+					t.Fatalf("expected direct JSON with %s, got %.200s", field, text)
+				}
+			} else if json.Valid([]byte(text)) {
+				t.Fatalf("expected direct text, got %.200s", text)
+			}
+			got := doValue(t, inner)
+			if tc.innerJSON {
+				if obj, ok := got.(map[string]any); !ok || obj[field] == nil {
+					t.Fatalf("expected inner JSON with %s, got %v", field, got)
+				}
+			} else if _, ok := got.(string); !ok {
+				t.Fatalf("expected inner text, got %v", got)
+			}
+		})
+	}
+}
+
+func TestDoCorePaddedJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+	}{
+		{"session.children", "children"},
+		{bootstrapToolName, "session_key"},
+		{"api.list", ""},
+		{"config.list", "knobs"},
+		{"config.get", "scope"},
+		{"config.resolve_agent", "resolved_from"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, key := doTestServer(t)
+			args := map[string]any{"format": " JsON "}
+			switch tc.name {
+			case "api.list":
+				mustWrite(t, s.root, "ai-docs/.deps/go/README.md", "go")
+			case bootstrapToolName:
+				args["root"], args["capability"] = t.TempDir(), "leaf"
+			case "config.get":
+				args["key"] = "workflow.lang"
+			case "config.resolve_agent":
+				args["tier"], args["harness"] = "small", "codex"
+			}
+			call := "ws." + tc.name + "(" + catalogLiteral(args) + ")"
+			if toolDeclaresSessionKey(tc.name) {
+				args["session_key"] = key
+			}
+			direct := callToolOnce(t, s, 1, tc.name, args)
+			var out map[string]any
+			text := toolText(t, direct)
+			if tc.name == "api.list" {
+				var domains []string
+				if err := json.Unmarshal([]byte(text), &domains); err != nil || !slices.Equal(domains, []string{"go"}) {
+					t.Fatalf("expected go domain, got %q", text)
+				}
+				got := doValue(t, runDo(t, s, key, "return "+call+";"))
+				if items, ok := got.([]any); !ok || len(items) != 1 || items[0] != "go" {
+					t.Fatalf("expected go domain via ws/do, got %v", got)
+				}
+				return
+			}
+			if err := json.Unmarshal([]byte(text), &out); err != nil || out[tc.field] == nil {
+				t.Fatalf("expected JSON with %s, got %.200s", tc.field, text)
+			}
+			if doValue(t, runDo(t, s, key, "return "+call+"."+tc.field+" != null;")) != true {
+				t.Fatalf("inner JSON missing %s", tc.field)
+			}
+		})
+	}
+}
+
 func TestDoMultiStepAndFormat(t *testing.T) {
 	for _, namespace := range []string{"ws", "wsflow"} {
 		t.Run(namespace, func(t *testing.T) {

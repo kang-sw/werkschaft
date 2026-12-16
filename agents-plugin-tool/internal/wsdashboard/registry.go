@@ -116,11 +116,12 @@ type Registration struct {
 	// ws-mcp, writes this row; the session keeps its session record, so the
 	// daemon reads it as any lead session.
 	Hosted bool `json:"hosted,omitempty"`
-	// HostPID is the hosted session's harness process: the one process the
-	// hosted-session flag holds for. The runner writes 0 before each spawn
-	// and the child's PID right after it, so a harness reading 0 waits
-	// briefly and one reading another PID runs as a plain session.
+	// HostPID names the harness process after spawn. Only a dedicated
+	// process can identify a single lead by PID.
 	HostPID int `json:"host_pid,omitempty"`
+	// SharedHolderID is the virtual child's full gs- ID when siblings
+	// share HostPID. The runner regenerates it from the record's HolderID.
+	SharedHolderID string `json:"shared_holder_id,omitempty"`
 	// HostStopped is set by the runner on a hosted row written while the
 	// session has no harness process and none is starting. It tells a
 	// stopped session (HostPID 0, HostStopped set) from a spawn under way
@@ -165,6 +166,11 @@ type Registration struct {
 // (a spawn under way, or a row from a runner that wrote no HostStopped)
 // reads as running.
 func (r Registration) HostMayRun(alive func(pid int) bool) bool {
+	// A sibling can keep the shard alive after this child ended. Conversely,
+	// a lost heartbeat alone cannot rule out a running orphan.
+	if r.SharedHolderID != "" && (r.HostStopped || r.EndedAt != "") {
+		return false
+	}
 	if r.HostPID > 0 {
 		return alive(r.HostPID)
 	}

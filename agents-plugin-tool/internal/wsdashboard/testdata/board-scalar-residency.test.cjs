@@ -9,7 +9,7 @@ function world(nodes) {
   w.ctx.virtualIsNearNode = () => false;
   return w;
 }
-test('scalar collapse preserves kept asks and exact sibling order; palette drains all transitions', () => {
+test('scalar collapse preserves kept asks and exact sibling order; target holds leave scalar state inert', () => {
   const sec = makeTopic('scalar', {withAsk:true});
   sec.appendChild(makeEl('div', {id:'tail'}));
   const {ctx} = world([sec]);
@@ -19,14 +19,10 @@ test('scalar collapse preserves kept asks and exact sibling order; palette drain
   assert.equal(rec.children, null); assert.equal(rec.stashed, null);
   assert.equal(rec.ids.tail, true);
   assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
-  ctx.virtualBeginSearch();
-  assert.equal(ctx.wsResidencyLedger.hasReason('palette'), true);
-  const roots = ctx.virtualSearchRoots('scalar');
-  assert.equal(roots.length, 2);
-  assert.ok(ctx.wsResidencyLedger.snapshot().detachedNodes.total > 0);
-  ctx.virtualEndSearch();
-  assert.equal(ctx.virtualSearchParsed.size, 0);
-  assert.equal(ctx.wsResidencyLedger.hasReason('palette'), false);
+  ctx.wsWritePhase = () => {};
+  const release = ctx.WsBoardVirtual.holdTarget('scalar');
+  assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
+  release(); release();
   assert.equal(ctx.wsResidencyLedger.snapshot().detachedNodes.total, 0);
   assert.equal(ctx.virtualHydrateForTarget('tail'), true);
   assert.equal(sec.children[2], ask);

@@ -815,6 +815,9 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
 	if !attach && spec.Holder != nil {
+		if adapter, ok := backend.(interface{ configureShard(*conv, StartSpec) }); ok {
+			adapter.configureShard(c, spec)
+		}
 		required, ok := backend.(interface{ requiresShard(StartSpec) bool })
 		if spec.Holder.shardEnabled || ok && required.requiresShard(spec) {
 			spec.Holder.slotCredGen = c.r.slotCredGen

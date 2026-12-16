@@ -1,11 +1,13 @@
-// Units-first full-history board hydration cache, all 8 authoritative prefix
-// adapters (?, >, @, :, #, /, ", !), and the Phase 1 mini-chat HTTP client.
+// Daemon whiteboard search, all 8 authoritative prefix adapters
+// (?, >, @, :, #, /, ", !), and the mini-chat HTTP client.
 
 import {
   PREFIX_TABLE,
   fuzzyScore,
   type PrefixKey,
   type QuickMatchCandidate,
+  type QuickMatchKind,
+  type RankedQuickMatch,
 } from "./command-modal-state.ts";
 
 export interface BoardIndexRow {
@@ -20,15 +22,39 @@ export interface BoardIndexRow {
   readonly hint?: string;
   readonly href?: string;
   readonly at?: number;
+  // Renderable timeline entries after `entry` in its topic; absent without a seek anchor.
+  readonly visibleAfter?: number;
+  // Permits explicit historical navigation for settled items and answers, even without an anchor.
+  readonly settled?: boolean;
 }
 
+export type BoardSearchMode = "quick" | "board" | "jump";
+
+// One daemon match. Title and score are final for the requested mode; the hit
+// itself is the navigation payload. `entry` is the exact identity of an entry
+// and only a seek anchor for panels, items and answers.
+export interface BoardSearchHit extends BoardIndexRow {
+  readonly topic: string;
+  readonly score: number;
+  readonly indices?: readonly number[];
+}
+
+export interface BoardSearchResult {
+  readonly revision: number;
+  // False when the board kept changing during the scan; `results` is then empty.
+  readonly complete: boolean;
+  readonly results: readonly BoardSearchHit[];
+}
+
+export type BoardPickOrigin = "click" | "keyboard";
+
+// Session-window bridge. `rows` returns only what the daemon cannot know (rail
+// sessions and unsent drafts). `pick` may load its target asynchronously and
+// outlives the modal; `cancelNavigation` is called only on a session switch.
 export interface BoardPaletteBridge {
-  beginSearch?(): void;
-  endSearch?(): void;
   rows(): BoardIndexRow[];
-  hydrate(onUpdate: (rows: BoardIndexRow[]) => void): Promise<void>;
-  pick(row: BoardIndexRow, opts?: { keep?: boolean }): void;
-  epoch(): string;
+  pick(row: BoardIndexRow, opts: { keep?: boolean; origin: BoardPickOrigin }): void | Promise<void>;
+  cancelNavigation?(): void;
 }
 
 export interface UcmdItem {
@@ -211,88 +237,73 @@ export function normalizeBoardRows(rawRows: readonly BoardIndexRow[]): BoardInde
   return out;
 }
 
-export interface BoardIndexCache {
-  get(leadRid: string): readonly BoardIndexRow[];
-  ensureHydrated(
-    leadRid: string,
-    bridge: BoardPaletteBridge | null | undefined,
-    onUpdate?: (rows: readonly BoardIndexRow[]) => void,
-  ): Promise<readonly BoardIndexRow[]>;
-  invalidate(leadRid?: string): void;
+const BOARD_KINDS: ReadonlySet<string> = new Set([
+  "board-topic", "board-panel", "board-item", "board-entry", "board-answer", "board-body",
+]);
+
+// Shared identity of local and daemon rows. Item, answer and panel `entry`
+// values are seek anchors, so they never distinguish two rows.
+export function boardRowIdentity(row: BoardIndexRow): string {
+  if (row.kind === "board-body") {
+    const target = row.entry ? `entry\n${row.entry}`
+      : row.panel ? `panel\n${row.panel}` : "topic";
+    return `${row.kind}\n${row.topic ?? ""}\n${target}`;
+  }
+  let target = row.topic;
+  if (row.kind === "board-item" || row.kind === "board-answer") target = row.id;
+  else if (row.kind === "board-panel") target = row.panel;
+  else if (row.kind === "board-entry" || row.kind === "board-body") target = row.entry;
+  return `${row.kind}\n${row.topic ?? ""}\n${target || row.title}`;
 }
 
-interface CachedBoardEntry {
-  epoch: string;
-  rows: readonly BoardIndexRow[];
-  inFlight: Promise<readonly BoardIndexRow[]> | null;
-}
-
-// Memory-first board hydration cache: runs full-history hydration once per
-// explicit modal open (per lead + board epoch), so interactive keystrokes perform
-// zero file ops and zero network fetches.
-export function createBoardIndexCache(): BoardIndexCache {
-  const entries = new Map<string, CachedBoardEntry>();
-
+// Whole-board search via GET /s/<rid>/board/search. Every match is returned.
+export async function queryBoardSearch(
+  leadRid: string,
+  mode: BoardSearchMode,
+  query: string,
+  fetchFn: FetchLike,
+  signal?: AbortSignal,
+): Promise<BoardSearchResult> {
+  const url = `/s/${encodeURIComponent(leadRid)}/board/search?mode=${mode}&q=${encodeURIComponent(query)}`;
+  const resp = await fetchFn(url, { credentials: "same-origin", cache: "no-store", signal });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = (await resp.json()) as Partial<BoardSearchResult> | null;
   return {
-    get(leadRid: string): readonly BoardIndexRow[] {
-      return entries.get(leadRid)?.rows ?? [];
-    },
-    ensureHydrated(
-      leadRid: string,
-      bridge: BoardPaletteBridge | null | undefined,
-      onUpdate?: (rows: readonly BoardIndexRow[]) => void,
-    ): Promise<readonly BoardIndexRow[]> {
-      if (!leadRid || !bridge) return Promise.resolve([]);
-      const epoch = safeCall(() => bridge.epoch(), "");
-      const existing = entries.get(leadRid);
-      if (existing && existing.epoch === epoch) {
-        if (existing.inFlight) return existing.inFlight;
-        return Promise.resolve(existing.rows);
-      }
-
-      const initial = normalizeBoardRows(safeCall(() => bridge.rows(), []));
-      const record: CachedBoardEntry = { epoch, rows: initial, inFlight: null };
-      entries.set(leadRid, record);
-      if (onUpdate && initial.length > 0) onUpdate(initial);
-
-      const job = Promise.resolve()
-        .then(() =>
-          bridge.hydrate((updatedRows) => {
-            const normalized = normalizeBoardRows(updatedRows);
-            record.rows = normalized;
-            record.epoch = safeCall(() => bridge.epoch(), epoch);
-            if (onUpdate) onUpdate(normalized);
-          }),
-        )
-        .then(() => {
-          const finalRows = normalizeBoardRows(safeCall(() => bridge.rows(), []));
-          record.rows = finalRows;
-          record.epoch = safeCall(() => bridge.epoch(), epoch);
-          record.inFlight = null;
-          if (onUpdate) onUpdate(finalRows);
-          return finalRows;
-        })
-        .catch(() => {
-          record.inFlight = null;
-          return record.rows;
-        });
-
-      record.inFlight = job;
-      return job;
-    },
-    invalidate(leadRid?: string): void {
-      if (!leadRid) entries.clear();
-      else entries.delete(leadRid);
-    },
+    revision: Number(data?.revision) || 0,
+    complete: data?.complete === true,
+    results: Array.isArray(data?.results) ? data.results.filter((hit) => hit && BOARD_KINDS.has(hit.kind)) : [],
   };
 }
 
-function safeCall<T>(fn: () => T, fallback: T): T {
-  try {
-    return fn();
-  } catch {
-    return fallback;
-  }
+export function boardHitToQuickMatch(hit: BoardSearchHit): RankedQuickMatch {
+  return {
+    id: boardRowIdentity(hit),
+    kind: hit.kind as QuickMatchKind,
+    title: hit.title,
+    subtitle: hit.kind === "board-topic" ? hit.topic : hit.hint,
+    updatedAt: hit.at,
+    score: hit.score,
+    indices: hit.indices ?? [],
+    payload: hit,
+  };
+}
+
+export function boardHitToResult(prefix: "@" | ":", hit: BoardSearchHit): CommandResultItem {
+  const tag = hit.kind === "board-item" ? `(${hit.id})` : hit.entry || hit.panel || "";
+  return {
+    id: boardRowIdentity(hit),
+    prefix,
+    kind: hit.kind,
+    title: hit.title,
+    subtitle: hit.hint || hit.topic,
+    badge: prefix === ":" ? tag : hit.kind.replace("board-", ""),
+    score: hit.score,
+    boardRow: hit,
+  };
+}
+
+export function compareBoardResults(a: CommandResultItem, b: CommandResultItem): number {
+  return (b.score ?? 0) - (a.score ?? 0) || (b.boardRow?.at ?? 0) - (a.boardRow?.at ?? 0);
 }
 
 export function buildQuickMatchCandidates(
@@ -305,7 +316,7 @@ export function buildQuickMatchCandidates(
   for (const row of boardRows) {
     if (row.kind === "board-topic") {
       out.push({
-        id: `topic:${row.topic ?? row.title}`,
+        id: boardRowIdentity(row),
         kind: "board-topic",
         title: row.title,
         subtitle: row.topic,
@@ -314,7 +325,7 @@ export function buildQuickMatchCandidates(
       });
     } else if (row.kind === "board-panel") {
       out.push({
-        id: `panel:${row.topic ?? ""}:${row.panel ?? row.entry ?? row.title}`,
+        id: boardRowIdentity(row),
         kind: "board-panel",
         title: row.title,
         subtitle: row.hint,
@@ -323,7 +334,7 @@ export function buildQuickMatchCandidates(
       });
     } else if (row.kind === "board-item") {
       out.push({
-        id: `item:${row.id ?? row.title}`,
+        id: boardRowIdentity(row),
         kind: "board-item",
         title: row.id ? `(${row.id}) ${row.title}` : row.title,
         subtitle: row.hint,
@@ -333,11 +344,11 @@ export function buildQuickMatchCandidates(
       });
     } else if (row.kind === "board-entry" || row.kind === "board-answer" || row.kind === "board-body") {
       out.push({
-        id: `${row.kind}:${row.topic ?? ""}:${row.entry ?? row.id ?? row.title}`,
+        id: boardRowIdentity(row),
         kind: row.kind,
         title: row.title,
         subtitle: row.hint,
-        searchText: `${row.entry ?? row.id ?? ""} ${row.title}`,
+        searchText: `${(row.kind === "board-answer" ? row.id : row.entry || row.id) ?? ""} ${row.title}`,
         updatedAt: row.at,
         payload: row,
       });
@@ -473,13 +484,12 @@ export function queryCommandsPrefix(
   return results.slice(0, 40);
 }
 
-// Prefix `@`: current session whiteboard topics, panels, and items.
+// Prefix `@` over local rows: the same ranking the daemon applies to the board.
 export function queryBoardPrefix(
   query: string,
   boardRows: readonly BoardIndexRow[],
 ): CommandResultItem[] {
   const q = String(query ?? "").trim();
-  const allowed = new Set(["board-topic", "board-panel", "board-item", "board-entry", "board-answer", "board-body"]);
   const kindWeight: Record<string, number> = {
     "board-topic": 400,
     "board-panel": 300,
@@ -490,13 +500,13 @@ export function queryBoardPrefix(
   };
   const results: CommandResultItem[] = [];
   for (const row of boardRows) {
-    if (!allowed.has(row.kind)) continue;
+    if (!BOARD_KINDS.has(row.kind)) continue;
     if (!q && (row.kind === "board-body" || row.kind === "board-answer")) continue;
     const text = row.id ? `(${row.id}) ${row.title}` : row.title;
     const hit = q ? fuzzyScore(`${text} ${row.hint ?? ""} ${row.topic ?? ""}`, q, row.kind === "board-body") : { score: 100, indices: [] };
     if (!hit) continue;
     results.push({
-      id: `board:${row.kind}:${row.topic ?? ""}:${row.id ?? row.panel ?? row.entry ?? row.title}`,
+      id: boardRowIdentity(row),
       prefix: "@",
       kind: row.kind,
       title: row.id ? `(${row.id}) ${row.title}` : row.title,
@@ -506,11 +516,10 @@ export function queryBoardPrefix(
       boardRow: row,
     });
   }
-  results.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || (b.boardRow?.at ?? 0) - (a.boardRow?.at ?? 0));
-  return results.slice(0, 50);
+  return results.sort(compareBoardResults);
 }
 
-// Prefix `:`: jump directly to item ID `(2541)` or entry `e7657` / panel `p1`.
+// Prefix `:` over local rows: item ID `(2541)`, entry `e7657` or panel `p1`.
 export function queryJumpPrefix(
   query: string,
   boardRows: readonly BoardIndexRow[],
@@ -530,7 +539,7 @@ export function queryJumpPrefix(
       else if (bareDigits && id.includes(bareDigits)) score = 400;
       if (score <= 0) continue;
       results.push({
-        id: `jump:item:${row.id}`,
+        id: boardRowIdentity(row),
         prefix: ":",
         kind: "board-item",
         title: `(${row.id}) ${row.title}`,
@@ -557,7 +566,7 @@ export function queryJumpPrefix(
       if (score <= 0) continue;
       const tag = row.entry || row.panel || "";
       results.push({
-        id: `jump:entry:${row.topic ?? ""}:${tag}`,
+        id: boardRowIdentity(row),
         prefix: ":",
         kind: row.kind,
         title: row.title || tag,
@@ -569,8 +578,7 @@ export function queryJumpPrefix(
     }
   }
 
-  results.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || (b.boardRow?.at ?? 0) - (a.boardRow?.at ?? 0));
-  return results.slice(0, 40);
+  return results.sort(compareBoardResults);
 }
 
 // Prefix `#`: global conversation FTS via GET /api/conv/search (excludes mini-assistant sessions).

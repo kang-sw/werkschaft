@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the real shard runner with a tiny fake Go tool under system Bash."""
 import os
+import shutil
+import sys
 from pathlib import Path
 import signal
 import subprocess
@@ -8,6 +10,17 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name("ci-test-shard.sh").resolve()
+
+
+def fixture_env(root):
+    """Do not let the caller's CI budget, artifacts or nested retry state leak in."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("WS_TEST_", "WS_SHARD_", "GITHUB_", "CI_TEST_SHARD_"))
+           and k not in ("RUNNER_TEMP", "WS_RUN_STARTED_AT", "WS_JOB_STARTED_AT",
+                         "WS_RETRY_INPUT", "WS_ALLOW_PLAYWRIGHT_SKIP", "CI", "PYTHON_BIN")}
+    (root / "tmp").mkdir(exist_ok=True)
+    env.update(TMPDIR=str(root / "tmp"), RUNNER_TEMP=str(root), WS_TEST_MAX_RETRIES="0")
+    return env
 
 
 class ShardBoundaryTest(unittest.TestCase):
@@ -29,7 +42,7 @@ esac
 exit 2
 """)
             go.chmod(0o755)
-            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+            env = dict(fixture_env(root), PATH=tmp + os.pathsep + os.environ["PATH"],
                        FIXTURE_ROOT=tmp, PYTHON_BIN="/usr/bin/true",
                        CI_TEST_SHARD_PREPARED_ASSETS="",
                        CI_TEST_SHARD_MAX_RUN_BYTES="10")
@@ -85,7 +98,7 @@ esac
                 date.write_text("#!/bin/bash\nif [[ $1 == +%s ]]; then echo 1000; else echo fixture-date; fi\n")
                 go.chmod(0o755)
                 date.chmod(0o755)
-                env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                env = dict(fixture_env(root), PATH=tmp + os.pathsep + os.environ["PATH"],
                            PYTHON_BIN="/usr/bin/true", CI_TEST_SHARD_PREPARED_ASSETS="",
                            WS_SHARD_LOG_DIR=str(root / "logs"))
                 env.pop("WS_SHARD_DEADLINE_SEC", None)
@@ -473,7 +486,7 @@ esac
             go = root / "go"
             go.write_text("#!/bin/bash\n" + go_script)
             go.chmod(0o755)
-            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+            env = dict(fixture_env(root), PATH=tmp + os.pathsep + os.environ["PATH"],
                        FIXTURE_ROOT=tmp, PYTHON_BIN="/usr/bin/true",
                        CI_TEST_SHARD_PREPARED_ASSETS="")
             if unset_log_dir:
@@ -594,6 +607,344 @@ exit 2
                     unset_env=("CI", "WS_ALLOW_PLAYWRIGHT_SKIP"),
                 )
                 self.assertIn(expected_line, out.splitlines())
+
+
+class SelectiveRetryTest(unittest.TestCase):
+    """Drive the Python helper through the real Bash package entry point."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "generate-package-assets.py").write_text("# no assets in isolated fixture\n")
+        for name in ("ci-test-shard.sh", "ci_go_retry.py"):
+            shutil.copyfile(SCRIPT.with_name(name), scripts / name)
+        self.env = fixture_env(self.root)
+        self.env.pop("WS_TEST_MAX_RETRIES")
+        self.env.update(PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                        PYTHON_BIN=sys.executable, CI_TEST_SHARD_PREPARED_ASSETS="",
+                        FIXTURE_ROOT=str(self.root), PYTHONDONTWRITEBYTECODE="1",
+                        WS_SHARD_LOG_DIR=str(self.root / "logs"))
+        self.go = self.root / "go"
+        self.go.write_text("#!" + sys.executable + "\n" + FAKE_GO)
+        self.go.chmod(0o755)
+
+    def run_fixture(self, scenario, extra=None, args=None):
+        import json
+        (self.root / "scenario.json").write_text(json.dumps(scenario))
+        out = subprocess.run(["/bin/bash", str(self.root / "scripts/ci-test-shard.sh")] +
+                             (args or ["all"]), cwd=self.root,
+                             env=dict(self.env, **(extra or {})), capture_output=True,
+                             text=True, timeout=180)
+        self.assertTrue((self.root / "calls").exists(), out.stdout + out.stderr)
+        calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+        return out, calls
+
+    @staticmethod
+    def state(action, package="example/pkg", test="TestA"):
+        return {"Action": action, "Package": package, **({"Test": test} if test else {})}
+
+    def failed(self):
+        return [self.state("run"), self.state("fail"), self.state("fail", test=None)]
+
+    def passed(self, name="TestA"):
+        return [self.state("run", test=name), self.state("pass", test=name),
+                self.state("pass", test=None)]
+
+    def execution_calls(self, calls):
+        return [c for c in calls if c[0] == "test" and not any("-list" in a for a in c)]
+
+    def test_initial_pass_never_retries(self):
+        out, calls = self.run_fixture({"initial": self.passed(), "rc": 0})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(len(self.execution_calls(calls)), 1)
+
+    def test_selective_explicit_pass_on_sixth_attempt_and_retained_logs(self):
+        out, calls = self.run_fixture({"initial": self.failed(), "recover": 5})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        tests = self.execution_calls(calls)
+        self.assertEqual(len(tests), 6)
+        for call in tests[1:]:
+            self.assertIn("-run=^TestA$", call)
+            self.assertIn("-count=1", call)
+            self.assertIn("-json", call)
+        self.assertIn("recovered flake example/pkg TestA attempts=6", out.stdout)
+        logs = self.root / "logs"
+        self.assertIn('"Action": "fail"', (logs / "packages.events.log").read_text())
+        self.assertIn("attempts=6", (logs / "retry-summary.log").read_text())
+        self.assertEqual(len(list(logs.glob("packages-retry-*.events.log"))), 5)
+
+    def test_persistent_failure_exhausts_default_five_retries(self):
+        out, calls = self.run_fixture({"initial": self.failed(), "recover": 99})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(len(self.execution_calls(calls)), 6)
+        self.assertIn("exhausted example/pkg TestA", out.stdout)
+
+    def test_zero_retries_and_expired_window_preserve_initial_failure(self):
+        for extra in ({"WS_TEST_MAX_RETRIES": "0"}, {"WS_TEST_RETRY_DEADLINE": "1"}):
+            with self.subTest(extra=extra):
+                (self.root / "calls").unlink(missing_ok=True)
+                out, calls = self.run_fixture({"initial": self.failed()}, extra)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(len(self.execution_calls(calls)), 1)
+
+    def test_interrupted_selection_includes_never_started_test(self):
+        out, calls = self.run_fixture({
+            "initial": [self.state("run"), self.state("fail", test=None)],
+            "inventory": ["TestA", "TestB"]})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        retries = self.execution_calls(calls)[1:]
+        self.assertEqual([next(a for a in c if a.startswith("-run=")) for c in retries],
+                         ["-run=^TestA$", "-run=^TestB$"])
+
+    def test_missing_inventory_cannot_prove_recovery(self):
+        out, calls = self.run_fixture({"initial": self.failed(), "inventory": []})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(len(self.execution_calls(calls)), 1)
+
+    def test_unattributed_package_failure_survives_other_recovery(self):
+        events = self.failed() + [self.state("pass", "example/other", "TestOK"),
+                                  self.state("fail", "example/other", None)]
+        out, calls = self.run_fixture({"initial": events})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("recovered flake example/pkg TestA", out.stdout)
+        self.assertEqual(len(self.execution_calls(calls)), 2)
+
+    def test_build_and_race_are_not_retryable(self):
+        for diagnostic in ("DATA RACE", "[build failed]"):
+            with self.subTest(diagnostic=diagnostic):
+                (self.root / "calls").unlink(missing_ok=True)
+                out, calls = self.run_fixture({"initial": self.failed(), "diagnostic": diagnostic})
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(len(self.execution_calls(calls)), 1)
+
+    def test_skip_no_match_and_subtest_pass_do_not_attest_top_level_recovery(self):
+        for result in ("skip", "empty", "subtest"):
+            with self.subTest(result=result):
+                (self.root / "calls").unlink(missing_ok=True)
+                out, calls = self.run_fixture({"initial": self.failed(), "retry_result": result})
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(len(self.execution_calls(calls)), 6)
+
+    def test_independent_package_failure_during_retry_stays_red(self):
+        out, calls = self.run_fixture({"initial": self.failed(), "independent": True})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(len(self.execution_calls(calls)), 2)
+        self.assertNotIn("recovered flake", out.stdout)
+
+    def test_retry_retains_race_tags_short_and_timeout(self):
+        out, calls = self.run_fixture({"initial": self.failed()},
+                                     args=["lite", "all", "-race",
+                                           "-count=1", "-timeout", "7m"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for call in self.execution_calls(calls):
+            for arg in ("-race", "-short", "-count=1", "-tags=browser", "7m"):
+                self.assertIn(arg, call)
+
+    def test_go_helper_retry_expiry_during_child_with_fake_clock(self):
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("go_retry_test", SCRIPT.with_name("ci_go_retry.py"))
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        child = mock.Mock(pid=123456789)
+        child.wait.side_effect = [subprocess.TimeoutExpired("go", 1), -9]
+        with mock.patch.object(helper.signal, "signal"), \
+             mock.patch.object(helper.time, "time", return_value=99), \
+             mock.patch.object(helper.subprocess, "Popen", return_value=child), \
+             mock.patch.object(helper.os, "killpg", create=True) as kill:
+            runner = helper.Runner(100)
+            self.assertEqual(runner.run(["go"], self.root / "timeout.log"), 124)
+            kill.assert_called_once()
+            self.assertIsNone(runner.child)
+        self.assertIn("RETRY DEADLINE EXCEEDED", (self.root / "timeout.log").read_text())
+        with mock.patch.object(helper.signal, "signal"), \
+             mock.patch.object(helper.time, "time", return_value=101), \
+             mock.patch.object(helper.subprocess, "Popen") as spawn:
+            self.assertEqual(helper.Runner(100).run(["go"], self.root / "expired.log"), 124)
+            spawn.assert_not_called()
+
+
+# Every process appends its argv, making selection and absence of retries observable.
+FAKE_GO = r"""
+import json, os, pathlib, sys
+root = pathlib.Path(os.environ["FIXTURE_ROOT"])
+args = sys.argv[1:]
+with (root / "calls").open("a") as f:
+    f.write(json.dumps(args) + "\n")
+scenario = json.loads((root / "scenario.json").read_text())
+if args[0] == "list":
+    print("example/pkg")
+    sys.exit(0)
+if any(a.startswith("-list") for a in args):
+    print("\n".join(scenario.get("inventory", ["TestA"])))
+    sys.exit(0)
+state = root / "attempt"
+n = int(state.read_text()) + 1 if state.exists() else 1
+state.write_text(str(n))
+# A new fixture invocation starts with no exact retry selection.
+selected = next((a.split("=", 1)[1] for a in args if a.startswith("-run=")), None)
+if selected is None:
+    state.write_text("1")
+    events = scenario.get("initial", [])
+    code = scenario.get("rc", 1)
+    if scenario.get("diagnostic"):
+        print(scenario["diagnostic"])
+else:
+    name = selected.strip("^$")
+    passed = n > scenario.get("recover", 1)
+    result = scenario.get("retry_result", "pass" if passed else "fail")
+    events = [{"Package": "example/pkg", "Test": name, "Action": "run"}]
+    if result == "empty":
+        events = [{"Package": "example/pkg", "Action": "output", "Output": "warning: no tests to run\n"}]
+    elif result == "subtest":
+        events.append({"Package": "example/pkg", "Test": name + "/child", "Action": "pass"})
+    else:
+        events.append({"Package": "example/pkg", "Test": name, "Action": result})
+    events.append({"Package": "example/pkg", "Action": "fail" if result == "fail" else "pass"})
+    code = 1 if result == "fail" else 0
+    if scenario.get("independent"):
+        events.append({"Package": "example/other", "Action": "fail"})
+        code = 1
+for event in events:
+    print(json.dumps(event))
+sys.exit(code)
+"""
+
+
+@unittest.skipUnless(shutil.which("go"), "Go toolchain required")
+class RealGoShardRetryTest(unittest.TestCase):
+
+    def selection_case(self, flags, expected, batched=False):
+        """Run an interrupted selection against isolated real Go tests."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "scripts/generate-package-assets.py").write_text("# no fixture assets\n")
+            for name in ("ci-test-shard.sh", "ci_go_retry.py"):
+                shutil.copyfile(SCRIPT.with_name(name), root / "scripts" / name)
+            pkg = root / "internal/wsagent"
+            pkg.mkdir(parents=True)
+            (root / "go.mod").write_text("module example\n\ngo 1.23\n")
+            (pkg / "retry_test.go").write_text("""
+package wsagent
+import ("os"; "testing")
+func TestA(t *testing.T) {
+    if _, err := os.Stat("marker"); os.IsNotExist(err) {
+        if err := os.WriteFile("marker", []byte("ready"), 0600); err != nil { t.Fatal(err) }
+        panic("fixture interrupt")
+    }
+}
+func Test1(t *testing.T) {
+    if err := os.WriteFile("first", []byte("covered"), 0600); err != nil { t.Fatal(err) }
+    t.Fatal("persistent selected failure")
+}
+func Test2(t *testing.T) {
+    if err := os.WriteFile("second", []byte("covered"), 0600); err != nil { t.Fatal(err) }
+}
+func TestB(t *testing.T) {}
+""")
+            env = fixture_env(root)
+            env.update(PYTHON_BIN=sys.executable, CI_TEST_SHARD_PREPARED_ASSETS="",
+                       WS_TEST_MAX_RETRIES="1", WS_SHARD_LOG_DIR=str(root / "logs"),
+                       CI_TEST_SHARD_MAX_RUN_BYTES="17" if batched else "10000")
+            selector = ["wsagent", "0", "1"] if batched else ["all"]
+            out = subprocess.run(
+                ["/bin/bash", str(root / "scripts/ci-test-shard.sh")] + selector + flags,
+                cwd=root, env=env, capture_output=True, text=True, timeout=180)
+            if expected:
+                self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+            else:
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            logs = {p.name: p.read_text() for p in (root / "logs").glob("*.log")}
+            return {p.name for p in pkg.iterdir()}, logs, out.stdout + out.stderr
+
+    def test_posix_run_interrupted_selection_keeps_unstarted_failure(self):
+        files, logs, output = self.selection_case(
+            ["-run", "^TestA$|^Test[[:digit:]]$"], expected=1)
+        self.assertIn("first", files)
+        self.assertIn("exhausted example/internal/wsagent Test1", output)
+        self.assertIn("Test1", logs["packages-inventory-1.log"])
+
+    def test_posix_skip_excludes_only_matching_top_level_tests(self):
+        for batched in (False, True):
+            with self.subTest(batched=batched):
+                files, logs, output = self.selection_case(
+                    ["-skip", "^Test[[:digit:]]$"], expected=0, batched=batched)
+                self.assertNotIn("first", files)
+                self.assertNotIn("second", files)
+                self.assertIn("recovered flake", output)
+
+    def test_run_and_skip_keep_unstarted_selected_test(self):
+        files, logs, output = self.selection_case(
+            ["-run=^TestA$|^Test[[:digit:]]$", "-skip=^Test1$"], expected=0)
+        self.assertNotIn("first", files)
+        self.assertIn("second", files)
+        self.assertIn("recovered flake example/internal/wsagent Test2", output)
+
+    def test_ambiguous_selection_flags_and_hierarchies_keep_failure(self):
+        cases = [
+            ["--run", "^TestA$|^Test[[:digit:]]$"],
+            ["-test.run=^TestA$|^Test[[:digit:]]$"],
+            ["--skip=^Test1$"],
+            ["-test.skip", "^Test1$"],
+            ["-run", "^TestA$/child"],
+            ["-skip", "^Test1$/child"],
+            ["-skip", "^Test1$/child|^Test2$"],
+        ]
+        for flags in cases:
+            with self.subTest(flags=flags):
+                files, logs, output = self.selection_case(flags, expected=1)
+                self.assertNotIn("recovered flake", output)
+                self.assertFalse(any("-retry-" in name for name in logs))
+
+    def test_real_package_and_batched_interrupted_selection_recover(self):
+        for batched in (False, True):
+            with self.subTest(batched=batched), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "scripts").mkdir()
+                (root / "scripts/generate-package-assets.py").write_text("# no fixture assets\n")
+                for name in ("ci-test-shard.sh", "ci_go_retry.py"):
+                    shutil.copyfile(SCRIPT.with_name(name), root / "scripts" / name)
+                pkg = root / "internal/wsagent"
+                pkg.mkdir(parents=True)
+                (root / "go.mod").write_text("module example\n\ngo 1.23\n")
+                (pkg / "retry_test.go").write_text("""
+package wsagent
+import ("os"; "testing")
+func TestA(t *testing.T) {
+    if _, err := os.Stat("marker"); os.IsNotExist(err) {
+        if err := os.WriteFile("marker", []byte("ready"), 0600); err != nil { t.Fatal(err) }
+        panic("test timed out after fixture interrupt")
+    }
+}
+func TestB(t *testing.T) {
+    if err := os.WriteFile("second", []byte("covered"), 0600); err != nil { t.Fatal(err) }
+}
+func TestC(t *testing.T) {}
+""")
+                env = fixture_env(root)
+                env.pop("WS_TEST_MAX_RETRIES")
+                env.update(PYTHON_BIN=sys.executable, CI_TEST_SHARD_PREPARED_ASSETS="",
+                           WS_SHARD_LOG_DIR=str(root / "logs"),
+                           CI_TEST_SHARD_MAX_RUN_BYTES="17" if batched else "10000")
+                args = ["wsagent", "0", "1"] if batched else ["all"]
+                out = subprocess.run(["/bin/bash", str(root / "scripts/ci-test-shard.sh")] +
+                                     args, cwd=root, env=env, capture_output=True,
+                                     text=True, timeout=180)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.assertEqual((pkg / "second").read_text(), "covered")
+                self.assertIn("recovered flake", out.stdout)
+                logs = root / "logs"
+                initial = logs / ("batch-wsagent-1.log" if batched else "packages.log")
+                self.assertIn("panic: test timed out", initial.read_text())
+                self.assertIn("TestB", (logs / "retry-summary.log").read_text())
+                if batched:
+                    self.assertIn("batch 1 start", out.stderr)
+                    # Exact indexed inventory is authoritative; no rediscovery.
+                    self.assertFalse(list(logs.glob("*inventory*")))
 
 
 if __name__ == "__main__":

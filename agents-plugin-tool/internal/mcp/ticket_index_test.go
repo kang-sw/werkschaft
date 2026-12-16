@@ -280,7 +280,8 @@ func (e *ixEnv) login(root string) *ixCheckout {
 	s := NewServer(root, "test")
 	e.t.Cleanup(s.Close)
 	runner := &ixRunner{counts: map[string]int{}}
-	s.indexOpts = wsindex.Options{Runner: runner, Now: e.clock.Now, WriteTimeout: 10 * time.Second}
+	// Parallel fixture discovery needs the same load tolerance as writes.
+	s.indexOpts = wsindex.Options{Runner: runner, Now: e.clock.Now, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 	key, _ := parseLoginResponse(e.t, callLogin(e.t, s, int(ixCallID.Add(1)), root, nil))
 	return &ixCheckout{env: e, root: root, server: s, key: key, runner: runner}
 }
@@ -1359,7 +1360,9 @@ func TestTicketsAcquireOfflineCloneOverride(t *testing.T) {
 	x2 := e.clone("x2", "a@example.com")
 	x.init()
 	x.acquire(stemAlpha)
-	x2.query() // x2 has seen the index
+	if out := x2.query("ticket_stem", stemAlpha); !strings.Contains(out, "held by a@example.com (track develop)") || !x2.hasRef(ixCacheRef) {
+		t.Fatalf("offline setup did not observe alpha lease and cache the index: %s", out)
+	}
 	x2.offline()
 	x2.mustRefuse("tickets.acquire", ixArgs(stemAlpha), "dangerously_override_lease_status")
 	x2.mustRefuse("tickets.acquire", ixArgs(stemAlpha, "dangerously_override_lease_status", true), "reason")

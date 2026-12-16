@@ -305,3 +305,40 @@ func TestTelemetryReleaseFileURL(t *testing.T) {
 		}
 	}
 }
+
+func TestLockRemoteTelemetryStreamIdentityFingerprint(t *testing.T) {
+	for _, mode := range []string{"legacy", "spoof"} {
+		t.Run(mode, func(t *testing.T) {
+			f := telemetryStreamFixture(t)
+			profile := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self}
+			opts := f.opts
+			opts.Remote.Binary = f.self
+			opts.Env = append(opts.Env, "LOCK_TELEMETRY_IDENTITY_FIXTURE="+mode)
+			frames := make(chan wslockremote.TelemetryFrame, 1)
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			done := make(chan struct{})
+			var streamErr error
+			go func() {
+				_, streamErr = attemptRemoteTelemetry(ctx, profile, opts, func(frame wslockremote.TelemetryFrame) { frames <- frame })
+				close(done)
+			}()
+			t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "identity stream joined", done) })
+			frame := spikeResult(t, "identity stream frame", frames)
+			if frame.SampledAt != 7 || frame.ProfileFingerprint != profile.IdentityFingerprint() {
+				t.Fatalf("frame=%+v", frame)
+			}
+			if mode == "legacy" && (frame.QueueID != "" || frame.DeclaredLanes != nil) {
+				t.Fatal(frame)
+			}
+			if mode == "spoof" && frame.QueueID != "fixture-queue" {
+				t.Fatal(frame)
+			}
+			cancel()
+			wstestutil.WaitSignal(t, "identity stream canceled", done)
+			if !errors.Is(streamErr, context.Canceled) {
+				t.Fatal(streamErr)
+			}
+		})
+	}
+}

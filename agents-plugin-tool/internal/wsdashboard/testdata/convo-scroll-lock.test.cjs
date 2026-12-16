@@ -707,7 +707,9 @@ test("shStart passes replay only for a non-push return to a cached #entry= frame
     const calls = [];
     const cached = { loaded: true, f: { rid: "A", path: "/s/A", hash: "#entry=X" },
       el: { contentWindow: { location: {}, wsEntryJumpFromHash: (h, o) => calls.push([h, !!(o && o.replay)]) } } };
-    const ctx = { window: { WsShell: { cacheLimit: 3, pagePath: () => "/s/B" } }, location: { hash: "" },
+    const ctx = { rid: "B", doc: { dispatchEvent() {} },
+      CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+      window: { WsShell: { cacheLimit: 3, pagePath: () => "/s/B" } }, location: { hash: "" },
       shFrames: [cached], shIndex: 0, shWant: null, shHistoryIndex: () => 0, shPush() {}, shShow() {} };
     require("node:vm").createContext(ctx);
     require("node:vm").runInContext(src + "\nthis.shStart = shStart;", ctx);

@@ -3,11 +3,21 @@ package wsagent
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsext"
 )
+
+// SharedHolderID identifies this lead's virtual child, including its
+// generation. A dedicated holder has no shared process identity.
+func (rec *Record) SharedHolderID() string {
+	if rec.Lead && strings.HasPrefix(rec.HolderID, "gs-") {
+		return rec.HolderID
+	}
+	return ""
+}
 
 // registration is the conversation's session-registry entry.
 func registration(rec Record, now time.Time) wsdashboard.Registration {
@@ -26,6 +36,7 @@ func registration(rec Record, now time.Time) wsdashboard.Registration {
 		// is listed unless it carries a daemon-managed CompanionRole marker.
 		reg.Agent, reg.Unlisted = false, rec.CompanionRole != ""
 		reg.Hosted, reg.HostPID = true, rec.HostPID
+		reg.SharedHolderID = rec.SharedHolderID()
 	}
 	if rec.Parent != nil {
 		reg.ParentReplyID = rec.Parent.ReplyID

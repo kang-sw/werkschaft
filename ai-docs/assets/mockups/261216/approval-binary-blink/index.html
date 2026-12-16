@@ -1,0 +1,2455 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-reduced-motion="false" data-zoom="1">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Werkschaft 승인 대기(Permission) 바이너리 점멸 비교 (Before vs B1–B4)</title>
+<style>
+  /* ==========================================================================
+     1. Werkschaft Canonical Surface, Status & Typography Tokens
+        (Sourced from dashboard-style.md, page.css, dashboard.css, harness-badge-shading)
+     ========================================================================== */
+  :root,
+  :root[data-theme="dark"] {
+    --wb-bg: #141518;
+    --wb-card: #1e2024;
+    --wb-muted: #2b2d32;
+    --wb-well: #16181c;
+    --wb-topic: #2a2d33;
+    --wb-on-topic: #e4e5e8;
+    --wb-hover: #25272c;
+    --wb-fg: #e7e7e4;
+    --wb-muted-fg: #a2a6ad;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-fail: #f0797e;
+
+    --wb-ph-perm: #55400f;
+    --wb-on-ph-perm: #f6dfae;
+    --wb-perm-ink: var(--wb-on-ph-perm);
+
+    --ring-think: #967af7;
+    --ring-tool: #38bdf8;
+    --ring-hold: #2dd4bf;
+    --ring-perm: #f59e0b;
+    --ring-fail: #f0797e;
+    --ring-idle: #6f737a;
+    --hb-ring: #d6dde8;
+    --sq-gold: #f0b940;
+
+    --hud-glass: color-mix(in srgb, var(--wb-card) 78%, transparent);
+    --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+    --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
+
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+    --hb-sh-a: .36;
+
+    --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --hb-font: ui-rounded, "SF Pro Rounded", "Nunito", "Arial Rounded MT Bold", system-ui, sans-serif;
+    --wb-radius: 12px;
+
+    --fps: 8;
+    --T8: calc(8s / var(--fps));
+    color-scheme: dark;
+  }
+
+  :root[data-theme="light"] {
+    --wb-bg: #f3f3f0;
+    --wb-card: #ffffff;
+    --wb-muted: #e9e8e3;
+    --wb-well: #e9e8e3;
+    --wb-topic: #e3e4e8;
+    --wb-on-topic: #1b1d21;
+    --wb-hover: #e5e8ee;
+    --wb-fg: #1b1d21;
+    --wb-muted-fg: #5f646b;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+
+    --wb-primary: #2b62d9;
+    --wb-primary-fg: #ffffff;
+    --wb-ok: #1d7348;
+    --wb-warn: #c27a00;
+    --wb-fail: #c0262d;
+
+    --wb-ph-perm: #a35f00;
+    --wb-on-ph-perm: #ffffff;
+    --wb-perm-ink: var(--wb-ph-perm);
+
+    --ring-think: #6a4fc4;
+    --ring-tool: #0284c7;
+    --ring-hold: #0e7a83;
+    --ring-perm: #d97706;
+    --ring-fail: #c0262d;
+    --ring-idle: #8a8e95;
+    --hb-ring: #3d4654;
+    --sq-gold: #d99b16;
+
+    --hud-glass: color-mix(in srgb, var(--wb-card) 82%, transparent);
+    --hud-line: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+    --hud-conn: color-mix(in srgb, var(--wb-fg) 28%, transparent);
+
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 2px 6px rgb(0 0 0 / .06);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .16), 0 6px 18px rgb(0 0 0 / .10);
+    --hb-sh-a: .16;
+
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--wb-bg);
+    color: var(--wb-fg);
+    font: 400 13.5px/1.5 var(--wb-sans);
+    -webkit-font-smoothing: antialiased;
+    padding-bottom: 56px;
+  }
+
+  button { font: inherit; color: inherit; }
+
+  /* ==========================================================================
+     2. S7 Matte Satin Badge Shading & Production Badge Geometry
+     ========================================================================== */
+  .hb {
+    --hb-bg: #4d6bfe;
+    --hb-fg: #ffffff;
+    --hb-r: 4.5px;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    box-sizing: border-box;
+    width: 24px;
+    height: 15px;
+    border-radius: var(--hb-r);
+    font: 800 10px/1 var(--hb-font);
+    letter-spacing: -0.02em;
+    color: var(--hb-fg);
+    user-select: none;
+    white-space: nowrap;
+    vertical-align: middle;
+    cursor: default;
+  }
+
+  .hb.sm {
+    --hb-r: 3.5px;
+    width: 19px;
+    height: 12px;
+    font-size: 8px;
+  }
+
+  .hb.sq {
+    --hb-r: 6px;
+    width: 22px;
+    height: 22px;
+    font-size: 10.5px;
+  }
+
+  .hb.sq-sm {
+    --hb-r: 4.5px;
+    width: 18px;
+    height: 18px;
+    font-size: 9px;
+  }
+
+  .hb.sq-lg {
+    --hb-r: 7px;
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+  }
+
+  /* S7: Matte Satin */
+  .hb[data-shade="S7"],
+  .hud-emblem[data-shade="S7"] {
+    background: linear-gradient(
+      180deg,
+      color-mix(in oklch, var(--hb-bg) 92%, #fff) 0%,
+      color-mix(in oklch, var(--hb-bg) 95%, #111318) 50%,
+      color-mix(in oklch, var(--hb-bg) 82%, #111318) 100%
+    );
+    color: var(--hb-fg);
+    text-shadow: 0 0.75px 0 oklch(from var(--hb-fg) calc(1 - l) 0 0 / .22);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / .12),
+      inset 0 -1px 0 rgb(0 0 0 / .16),
+      0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
+  }
+
+  /* Badge wrap so ring overlays never clobber S7's own box-shadow */
+  .hiw {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sq-ov {
+    position: absolute;
+    top: -5px;
+    left: -4.5px;
+    z-index: 6;
+    width: 12px;
+    height: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--sq-gold);
+    filter: drop-shadow(0 0 0.7px var(--rs-ground, var(--wb-card))) drop-shadow(0 1px 1.2px rgb(0 0 0 / .45));
+    pointer-events: none;
+  }
+  .sq-ov svg {
+    width: 12px;
+    height: 11px;
+    display: block;
+    overflow: visible;
+    transform: rotate(-11deg);
+    transform-origin: 15% 25%;
+  }
+  .sq-ov .halo {
+    fill: var(--rs-ground, var(--wb-card));
+    stroke: var(--rs-ground, var(--wb-card));
+    stroke-width: 2.6;
+    stroke-linejoin: round;
+  }
+  .sq-ov .glyph { fill: currentColor; }
+
+  /* ==========================================================================
+     3. Unchanged RUNNING Baseline — Fixed SVG Rounded-Rect Chase Sweep
+        (Exact production dashboard-motion.css + dashboard.tmpl hbr-svg)
+     ========================================================================== */
+  @keyframes ws-ring-chase {
+    to { transform: rotate(360deg); }
+  }
+
+  .hbr {
+    position: absolute;
+    inset: -2px;
+    border-radius: 6.5px;
+    z-index: 2;
+    pointer-events: none;
+    contain: layout paint;
+    --ws-ring-c: var(--wb-primary);
+  }
+  .hb.sm .hbr { border-radius: 5.5px; }
+  .hb.sq .hbr { border-radius: 8px; }
+
+  .ws-ring-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    display: block;
+  }
+  .ws-ring-svg rect {
+    fill: none;
+    stroke: var(--ws-ring-c, var(--hb-ring));
+    stroke-width: 1.5;
+  }
+  .ws-ring-trk { opacity: .3; }
+
+  .ws-ring-mask {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 2px;
+    box-sizing: border-box;
+    overflow: hidden;
+    pointer-events: none;
+    contain: layout paint;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+  }
+
+  .ws-ring-head,
+  .ws-ring-tail,
+  .ws-ring-permission {
+    position: absolute;
+    inset: -50%;
+    transform-origin: center;
+    stroke: var(--ws-ring-c, var(--hb-ring));
+  }
+
+  .ws-ring-tail {
+    opacity: .5;
+    background: conic-gradient(from 45deg, var(--ws-ring-c, var(--hb-ring)) 0 135deg, transparent 135deg);
+    animation: ws-ring-chase var(--T8) steps(8, end) infinite;
+    animation-delay: calc(var(--ws-phase, 0ms) + var(--T8) * -6 / 8);
+  }
+
+  .ws-ring-head {
+    background: conic-gradient(from 45deg, var(--ws-ring-c, var(--hb-ring)) 0 45deg, transparent 45deg);
+    animation: ws-ring-chase var(--T8) steps(8, end) infinite;
+    animation-delay: var(--ws-phase, 0ms);
+  }
+
+  /* ==========================================================================
+     4. Approval-Waiting Motion System — Before vs B1..B4
+     ========================================================================== */
+
+  /* --- Binary Blink Keyframes (pure steps(1, end), zero interpolation) --- */
+  @keyframes ws-blink-b1 {
+    0%   { opacity: 1; }
+    50%  { opacity: 0.18; }
+    100% { opacity: 1; }
+  }
+
+  @keyframes ws-blink-b2 {
+    0%   { opacity: 1; }
+    14%  { opacity: 0.14; }
+    26%  { opacity: 1; }
+    40%  { opacity: 0.14; }
+    100% { opacity: 0.14; }
+  }
+
+  @keyframes ws-blink-b3 {
+    0%   { opacity: 1; }
+    50%  { opacity: 0; }
+    100% { opacity: 1; }
+  }
+
+  @keyframes ws-blink-b4-ring {
+    0%   { opacity: 1; }
+    52%  { opacity: 0.18; }
+    100% { opacity: 1; }
+  }
+
+  @keyframes ws-blink-b4-dot {
+    0%   { opacity: 1; }
+    52%  { opacity: 0; }
+    100% { opacity: 1; }
+  }
+
+  /* --- Surface 1: Session Rail Badge Permission Indicator (.hb-perm-ind) --- */
+  .hb-perm-ring {
+    position: absolute;
+    pointer-events: none;
+    z-index: 3;
+    color: var(--ring-perm);
+  }
+
+  /* BEFORE: exact production .rail .hb.perm::after rotating elliptical ring */
+  [data-perm-v="before"] .hb-perm-ring {
+    inset: -3px;
+    border-radius: 50%;
+    background: conic-gradient(currentColor 0 90deg, color-mix(in srgb, currentColor 22%, transparent) 90deg);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
+    animation: ws-ring-chase var(--T8) steps(8, end) infinite;
+  }
+
+  /* B1, B2, B3, B4: stationary rounded-rect perimeter ring matching exact badge radius */
+  [data-perm-v="b1"] .hb-perm-ring,
+  [data-perm-v="b2"] .hb-perm-ring,
+  [data-perm-v="b3"] .hb-perm-ring,
+  [data-perm-v="b4"] .hb-perm-ring {
+    inset: -2.5px;
+    border-radius: calc(var(--hb-r, 4.5px) + 2.5px);
+    border: 1.75px solid var(--ring-perm);
+    box-sizing: border-box;
+  }
+
+  [data-perm-v="b1"] .hb-perm-ring { animation: ws-blink-b1 1.0s steps(1, end) infinite; }
+  [data-perm-v="b2"] .hb-perm-ring { animation: ws-blink-b2 1.3s steps(1, end) infinite; }
+  [data-perm-v="b3"] .hb-perm-ring { animation: ws-blink-b3 0.85s steps(1, end) infinite; }
+  [data-perm-v="b4"] .hb-perm-ring { animation: ws-blink-b4-ring 0.95s steps(1, end) infinite; }
+
+  /* B4 extra 5px corner dot */
+  .hb-perm-dot {
+    display: none;
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    z-index: 5;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--ring-perm);
+    box-shadow: 0 0 0 1.5px var(--rs-ground, var(--wb-card));
+    pointer-events: none;
+  }
+  [data-perm-v="b4"] .hb-perm-dot {
+    display: block;
+    animation: ws-blink-b4-dot 0.95s steps(1, end) infinite;
+  }
+
+  /* --- Surface 2: Composer Agent HUD (.hud-node) --- */
+  .hud-node {
+    --hud-size: 24px;
+    --hud-r: 7px;
+    position: relative;
+    width: var(--hud-size);
+    height: var(--hud-size);
+    border-radius: var(--hud-r);
+    padding: 0;
+    border: 0;
+    background: color-mix(in srgb, var(--wb-card) 24%, transparent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+    flex: none;
+  }
+
+  .hud-node.lg {
+    --hud-size: 32px;
+    --hud-r: 9px;
+  }
+
+  .hud-emblem {
+    position: relative;
+    z-index: 1;
+    width: 18px;
+    height: 18px;
+    border-radius: 4.5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font: 800 9px/1 var(--hb-font);
+    letter-spacing: -.02em;
+    user-select: none;
+  }
+
+  .hud-node.lg .hud-emblem {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    font-size: 11px;
+  }
+
+  .hud-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--hud-r);
+    pointer-events: none;
+    z-index: 2;
+    --ws-ring-c: var(--ring-idle);
+  }
+  .hud-node[data-state="tool"] .hud-ring       { --ws-ring-c: var(--ring-tool); }
+  .hud-node[data-state="thinking"] .hud-ring   { --ws-ring-c: var(--ring-think); }
+  .hud-node[data-state="permission"] .hud-ring { --ws-ring-c: var(--ring-perm); }
+  .hud-node[data-state="idle"]                 { opacity: .44; }
+  .hud-node[data-state="idle"] .ws-ring-trk    { opacity: .55; stroke-dasharray: 2.5 2.5; }
+
+  /* HUD Before: production ws-ring-permission rotating conic sweep */
+  .hud-perm-sweep-mask {
+    display: none;
+  }
+  .ws-ring-permission {
+    background: conic-gradient(from 45deg, var(--ws-ring-c) 0 90deg, transparent 90deg);
+    animation: ws-ring-chase var(--T8) steps(8, end) infinite;
+  }
+  [data-perm-v="before"] .hud-node[data-state="permission"] .hud-perm-sweep-mask {
+    display: block;
+  }
+  [data-perm-v="before"] .hud-node[data-state="permission"] .ws-ring-trk {
+    opacity: 0;
+  }
+
+  /* HUD B1..B4: stationary SVG rounded-rect ring blinking in steps(1, end) */
+  .hud-perm-blink-rect {
+    display: none;
+    fill: none;
+    stroke: var(--ring-perm);
+    stroke-width: 1.75;
+  }
+  .hud-node[data-state="permission"]:is([data-perm-v="b1"] *, [data-perm-v="b2"] *, [data-perm-v="b3"] *, [data-perm-v="b4"] *) .hud-perm-blink-rect,
+  [data-perm-v="b1"] .hud-node[data-state="permission"] .hud-perm-blink-rect,
+  [data-perm-v="b2"] .hud-node[data-state="permission"] .hud-perm-blink-rect,
+  [data-perm-v="b3"] .hud-node[data-state="permission"] .hud-perm-blink-rect,
+  [data-perm-v="b4"] .hud-node[data-state="permission"] .hud-perm-blink-rect {
+    display: block;
+  }
+  [data-perm-v="b1"] .hud-node[data-state="permission"] .ws-ring-trk,
+  [data-perm-v="b2"] .hud-node[data-state="permission"] .ws-ring-trk,
+  [data-perm-v="b3"] .hud-node[data-state="permission"] .ws-ring-trk,
+  [data-perm-v="b4"] .hud-node[data-state="permission"] .ws-ring-trk {
+    opacity: 0;
+  }
+
+  [data-perm-v="b1"] .hud-node[data-state="permission"] .hud-perm-blink-rect { animation: ws-blink-b1 1.0s steps(1, end) infinite; }
+  [data-perm-v="b2"] .hud-node[data-state="permission"] .hud-perm-blink-rect { animation: ws-blink-b2 1.3s steps(1, end) infinite; }
+  [data-perm-v="b3"] .hud-node[data-state="permission"] .hud-perm-blink-rect { animation: ws-blink-b3 0.85s steps(1, end) infinite; }
+  [data-perm-v="b4"] .hud-node[data-state="permission"] .hud-perm-blink-rect { animation: ws-blink-b4-ring 0.95s steps(1, end) infinite; }
+
+  .hud-perm-dot {
+    display: none;
+    position: absolute;
+    top: -2.5px;
+    right: -2.5px;
+    z-index: 4;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ring-perm);
+    box-shadow: 0 0 0 1.5px var(--hud-dot-cutout, var(--wb-card));
+    pointer-events: none;
+  }
+  [data-perm-v="b4"] .hud-node[data-state="permission"] .hud-perm-dot {
+    display: block;
+    animation: ws-blink-b4-dot 0.95s steps(1, end) infinite;
+  }
+
+  /* --- Surface 3: Workpanel Rail-Slot (.gal-dot.sys[data-sys="workpanel"].wait) --- */
+  .gal-dot {
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1.5px solid var(--wb-muted-fg);
+    background: var(--wb-card);
+    color: var(--wb-muted-fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    flex: none;
+  }
+
+  .gal-dot.active {
+    border-color: var(--wb-primary);
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+  }
+
+  .gal-dot.sys {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--wb-muted-fg);
+  }
+
+  .gal-dot-icon {
+    display: block;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+
+  .gal-dot.sys[data-sys="workpanel"].wait {
+    color: var(--wb-perm-ink);
+    background: color-mix(in srgb, var(--wb-ph-perm) 24%, transparent);
+  }
+
+  /* The ~10x10 wait indicator on the Workpanel slot */
+  .wp-wait-ind {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  /* Before: exact production 7px ring (+ 2px halo = 11px footprint) spinning */
+  [data-perm-v="before"] .wp-wait-ind {
+    top: 2px;
+    right: 2px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    color: var(--ring-perm);
+    background: conic-gradient(currentColor 0 90deg, color-mix(in srgb, currentColor 22%, transparent) 90deg);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
+    box-shadow: 0 0 0 2px var(--wp-cutout, var(--wb-card));
+    animation: ws-ring-chase var(--T8) steps(8, end) infinite;
+  }
+
+  /* B1, B2, B3: ~10x10 outer footprint (7px amber dot + 1.5px cutout halo) blinking binary */
+  [data-perm-v="b1"] .wp-wait-ind,
+  [data-perm-v="b2"] .wp-wait-ind,
+  [data-perm-v="b3"] .wp-wait-ind {
+    top: 1px;
+    right: 1px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ring-perm);
+    box-shadow: 0 0 0 1.5px var(--wp-cutout, var(--wb-card));
+  }
+  [data-perm-v="b1"] .wp-wait-ind { animation: ws-blink-b1 1.0s steps(1, end) infinite; }
+  [data-perm-v="b2"] .wp-wait-ind { animation: ws-blink-b2 1.3s steps(1, end) infinite; }
+  [data-perm-v="b3"] .wp-wait-ind { animation: ws-blink-b3 0.85s steps(1, end) infinite; }
+
+  /* B4: stationary rounded-rect slot ring + crisp corner dot blinking together */
+  [data-perm-v="b4"] .wp-wait-ind {
+    inset: -1px;
+    border-radius: 9px;
+    border: 1.5px solid var(--ring-perm);
+    animation: ws-blink-b4-ring 0.95s steps(1, end) infinite;
+  }
+  .wp-wait-dot {
+    display: none;
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ring-perm);
+    box-shadow: 0 0 0 1.5px var(--wp-cutout, var(--wb-card));
+    pointer-events: none;
+  }
+  [data-perm-v="b4"] .wp-wait-dot {
+    display: block;
+    animation: ws-blink-b4-dot 0.95s steps(1, end) infinite;
+  }
+
+  /* --- Reduced Motion Simulation + OS prefers-reduced-motion --- */
+  html[data-reduced-motion="true"] .ws-ring-tail,
+  html[data-reduced-motion="true"] .ws-ring-head,
+  html[data-reduced-motion="true"] [data-perm-v="before"] .hb-perm-ring,
+  html[data-reduced-motion="true"] [data-perm-v="before"] .ws-ring-permission,
+  html[data-reduced-motion="true"] [data-perm-v="before"] .wp-wait-ind {
+    animation-play-state: paused !important;
+  }
+
+  html[data-reduced-motion="true"] [data-perm-v="b1"] .hb-perm-ring,
+  html[data-reduced-motion="true"] [data-perm-v="b2"] .hb-perm-ring,
+  html[data-reduced-motion="true"] [data-perm-v="b3"] .hb-perm-ring,
+  html[data-reduced-motion="true"] [data-perm-v="b4"] .hb-perm-ring,
+  html[data-reduced-motion="true"] [data-perm-v="b4"] .hb-perm-dot,
+  html[data-reduced-motion="true"] .hud-perm-blink-rect,
+  html[data-reduced-motion="true"] .hud-perm-dot,
+  html[data-reduced-motion="true"] [data-perm-v="b1"] .wp-wait-ind,
+  html[data-reduced-motion="true"] [data-perm-v="b2"] .wp-wait-ind,
+  html[data-reduced-motion="true"] [data-perm-v="b3"] .wp-wait-ind,
+  html[data-reduced-motion="true"] [data-perm-v="b4"] .wp-wait-ind,
+  html[data-reduced-motion="true"] [data-perm-v="b4"] .wp-wait-dot {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ws-ring-tail,
+    .ws-ring-head,
+    [data-perm-v="before"] .hb-perm-ring,
+    [data-perm-v="before"] .ws-ring-permission,
+    [data-perm-v="before"] .wp-wait-ind {
+      animation-play-state: paused !important;
+    }
+    [data-perm-v="b1"] .hb-perm-ring,
+    [data-perm-v="b2"] .hb-perm-ring,
+    [data-perm-v="b3"] .hb-perm-ring,
+    [data-perm-v="b4"] .hb-perm-ring,
+    [data-perm-v="b4"] .hb-perm-dot,
+    .hud-perm-blink-rect,
+    .hud-perm-dot,
+    [data-perm-v="b1"] .wp-wait-ind,
+    [data-perm-v="b2"] .wp-wait-ind,
+    [data-perm-v="b3"] .wp-wait-ind,
+    [data-perm-v="b4"] .wp-wait-ind,
+    [data-perm-v="b4"] .wp-wait-dot {
+      animation: none !important;
+      opacity: 1 !important;
+    }
+  }
+
+  /* Static check row inside matrix forces steady reduced-motion state regardless of global toggle */
+  .force-reduced .hb-perm-ring,
+  .force-reduced .hb-perm-dot,
+  .force-reduced .hud-perm-blink-rect,
+  .force-reduced .hud-perm-dot,
+  .force-reduced .wp-wait-ind,
+  .force-reduced .wp-wait-dot {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+  .force-reduced[data-perm-v="before"] .hb-perm-ring,
+  .force-reduced[data-perm-v="before"] .ws-ring-permission,
+  .force-reduced[data-perm-v="before"] .wp-wait-ind {
+    animation-play-state: paused !important;
+  }
+
+  /* ==========================================================================
+     5. Sticky Header Toolbar & Controls
+     ========================================================================== */
+  .toolbar-wrap {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--wb-bg) 88%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    padding: 12px 20px 10px;
+    box-shadow: 0 6px 18px rgb(0 0 0 / .22);
+  }
+
+  .toolbar-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .tb-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+
+  .brand-block {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-right: auto;
+    min-width: 0;
+  }
+
+  .brand-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--wb-fg);
+  }
+
+  .brand-sub {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  .tb-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+  }
+
+  .seg-btn {
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .12s, color .12s;
+    white-space: nowrap;
+  }
+
+  .seg-btn:hover { color: var(--wb-fg); }
+  .seg-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+  }
+
+  .toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    border-radius: 999px;
+    padding: 6px 12px;
+    background: var(--wb-card);
+    color: var(--wb-muted-fg);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: var(--wb-shadow);
+    transition: background .12s, color .12s, box-shadow .12s;
+  }
+  .toggle-pill:hover { color: var(--wb-fg); background: var(--wb-hover); }
+  .toggle-pill[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--ring-perm) 18%, var(--wb-card));
+    color: var(--ring-perm);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ring-perm) 50%, transparent), var(--wb-shadow);
+  }
+
+  .toggle-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  /* Variant Pill Bar */
+  .variant-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .v-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    border-radius: 999px;
+    padding: 5px 11px 5px 7px;
+    background: var(--wb-card);
+    color: var(--wb-muted-fg);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: var(--wb-shadow);
+    transition: background .12s, color .12s;
+  }
+  .v-pill:hover { background: var(--wb-hover); color: var(--wb-fg); }
+  .v-pill[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent), var(--wb-shadow);
+  }
+
+  .v-code {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+  }
+  .v-pill[aria-pressed="true"] .v-code {
+    background: var(--wb-primary);
+    color: var(--wb-primary-fg);
+  }
+
+  .v-tag {
+    font-family: var(--wb-mono);
+    font-size: 10px;
+    color: var(--wb-muted-fg);
+  }
+
+  /* ==========================================================================
+     6. Main Container & Section Cards (Borderless Tonal Surfaces)
+     ========================================================================== */
+  .main-wrap {
+    max-width: 1440px;
+    margin: 18px auto 0;
+    padding: 0 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+
+  .section-card {
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow);
+    overflow: hidden;
+    overflow: clip;
+  }
+
+  .section-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 12px 16px;
+    background: var(--wb-topic);
+    color: var(--wb-on-topic);
+  }
+
+  .section-hd-title {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .section-hd h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+
+  .section-hd .sub {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  .legend-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--wb-card);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--wb-fg);
+  }
+
+  .legend-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+
+  /* ==========================================================================
+     7. Section 1: Live Interactive 3-Surface Preview (1:1 Authentic Scale)
+     ========================================================================== */
+  .live-body {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .spec-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--wb-well);
+  }
+
+  .spec-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .spec-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+
+  .spec-timing {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ring-perm) 18%, transparent);
+    color: var(--ring-perm);
+  }
+
+  .spec-desc {
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+  }
+
+  .spec-code-inline {
+    font: 600 11px/1.4 var(--wb-mono);
+    padding: 6px 10px;
+    border-radius: 7px;
+    background: var(--wb-card);
+    color: var(--wb-fg);
+    max-width: 560px;
+  }
+
+  .live-stage {
+    display: grid;
+    grid-template-columns: 310px minmax(0, 1fr) 230px;
+    gap: 16px;
+    align-items: stretch;
+  }
+
+  .surface-box {
+    background: var(--wb-well);
+    border-radius: 11px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .surface-hd {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .surface-hd h3 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+
+  .surface-hd span {
+    font-family: var(--wb-mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--wb-muted-fg);
+  }
+
+  html[data-zoom="2"] .zoom-stage-cell {
+    overflow: auto;
+  }
+  html[data-zoom="2"] .specimen-zoom {
+    zoom: 2;
+  }
+  html[data-zoom="2"] #live-stage .mock-rail,
+  html[data-zoom="2"] #live-stage .hud-glass-bar,
+  html[data-zoom="2"] #live-stage .wp-rails-pair,
+  html[data-zoom="2"] #live-stage .conv-strip-bar {
+    zoom: 1.65;
+  }
+
+  /* Authentic Left Session Rail Replica (280px) */
+  .mock-rail {
+    width: 100%;
+    max-width: 280px;
+    background: var(--wb-card);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--wb-shadow);
+  }
+
+  .mock-wsbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 11px;
+    min-height: 27px;
+    background: var(--wb-topic);
+    color: var(--wb-on-topic);
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  .mock-wsbar .ct {
+    font-size: 10.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: rgb(127 127 127 / .26);
+  }
+
+  .mock-rsessions {
+    margin: 4px 6px 6px 14px;
+    padding-left: 4px;
+    border-left: 2px solid var(--wb-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mock-rs {
+    --rs-ground: var(--wb-card);
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 5px 8px 5px 9px;
+    border-radius: 6px;
+    min-width: 0;
+  }
+
+  .mock-rs:hover {
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card));
+    background: var(--rs-ground);
+  }
+
+  .mock-rs.cur {
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+    background: var(--rs-ground);
+  }
+
+  .mock-rs.cur::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 5px;
+    bottom: 5px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--wb-primary);
+    pointer-events: none;
+  }
+
+  .mock-rs.attn {
+    --rs-ground: color-mix(in srgb, var(--ring-perm) 14%, var(--wb-card));
+  }
+
+  .mock-rs.attn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    background: var(--ring-perm);
+    opacity: .14;
+    pointer-events: none;
+  }
+
+  .mock-rs .hiw {
+    margin-top: 2px;
+  }
+
+  .mock-rs-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mock-s1 {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .mock-rid {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--wb-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mock-rs.cur .mock-rid { color: var(--wb-fg); }
+  .mock-rs.attn .mock-rid { color: var(--wb-fg); }
+
+  .mock-state-pill {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    flex: none;
+  }
+  .mock-state-pill.run {
+    background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+    color: var(--wb-primary);
+  }
+  .mock-state-pill.perm {
+    background: color-mix(in srgb, var(--ring-perm) 20%, transparent);
+    color: var(--ring-perm);
+  }
+
+  .mock-when {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+    flex: none;
+  }
+
+  .mock-s2 {
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mock-rkids {
+    margin-left: 14px;
+    padding-left: 6px;
+    border-left: 2px solid var(--wb-muted);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mock-rs.kid {
+    padding: 4px 7px;
+  }
+  .mock-rs.kid .hiw {
+    margin-top: 3px;
+  }
+
+  /* Authentic Composer + Agent HUD Replica */
+  .mock-composer-stage {
+    position: relative;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 10px;
+    background: var(--wb-bg);
+    border-radius: 10px;
+    padding: 12px;
+    min-height: 185px;
+  }
+
+  .mock-hud-float {
+    align-self: flex-end;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    --hud-dot-cutout: var(--wb-card);
+  }
+
+  .hud-glass-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 10px;
+    background: var(--hud-glass);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--hud-line);
+  }
+
+  .hud-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--hud-conn);
+  }
+
+  .hud-lbl {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--wb-muted-fg);
+  }
+
+  .mock-cbox {
+    background: var(--wb-card);
+    border-radius: 11px;
+    padding: 9px 10px;
+    box-shadow: var(--wb-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .mock-perm-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--ring-perm) 14%, var(--wb-well));
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--wb-fg);
+  }
+
+  .mock-perm-banner .tag {
+    color: var(--ring-perm);
+    font-weight: 800;
+  }
+
+  .mock-perm-btns {
+    display: inline-flex;
+    gap: 4px;
+  }
+  .mock-perm-btn {
+    border: 0;
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+  }
+  .mock-perm-btn.ok {
+    background: var(--wb-primary);
+    color: var(--wb-primary-fg);
+  }
+
+  .mock-cinput {
+    background: var(--wb-well);
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Authentic Workpanel Rail-Slot Replica */
+  .mock-wp-stage {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    --wp-cutout: var(--wb-card);
+  }
+
+  .wp-rails-pair {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 18px;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--wb-bg);
+  }
+
+  .bgal-strip {
+    width: 38px;
+    padding: 8px 0;
+    border-radius: 10px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .gal-sep {
+    width: 18px;
+    height: 1px;
+    background: var(--wb-line);
+  }
+
+  .conv-strip-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+  }
+  .conv-strip-bar .gal-sep {
+    width: 1px;
+    height: 16px;
+  }
+
+  .wp-caption {
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    line-height: 1.45;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: var(--wb-card);
+  }
+
+  /* ==========================================================================
+     8. Section 2: Side-by-Side Matrix (Running Contrast + Before + B1..B4)
+     ========================================================================== */
+  .matrix-scroll {
+    overflow-x: auto;
+    padding: 8px 14px 16px;
+  }
+
+  .cmp-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 6px 6px;
+    min-width: 1040px;
+  }
+
+  .cmp-table thead th {
+    padding: 6px 8px;
+    vertical-align: top;
+    text-align: center;
+  }
+
+  .cmp-table thead th:first-child {
+    width: 190px;
+    min-width: 170px;
+    text-align: left;
+    vertical-align: middle;
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--wb-muted-fg);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+
+  .col-card-btn {
+    width: 100%;
+    border: 0;
+    border-radius: 9px;
+    padding: 8px 9px;
+    background: var(--wb-well);
+    color: var(--wb-fg);
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: background .12s, box-shadow .12s;
+  }
+  .col-card-btn:hover { background: var(--wb-muted); }
+  .col-card-btn.active {
+    background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-well));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
+  }
+  .col-card-btn.baseline {
+    cursor: default;
+    background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-well));
+  }
+  .col-card-btn.baseline:hover {
+    background: color-mix(in srgb, var(--wb-primary) 8%, var(--wb-well));
+  }
+
+  .col-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .col-code {
+    font-family: var(--wb-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--wb-card);
+    color: var(--wb-primary);
+  }
+  .col-card-btn.active .col-code {
+    background: var(--wb-primary);
+    color: var(--wb-primary-fg);
+  }
+
+  .col-hz {
+    font-family: var(--wb-mono);
+    font-size: 10px;
+    color: var(--wb-muted-fg);
+  }
+
+  .col-name {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+
+  .col-sub {
+    font-size: 10.5px;
+    color: var(--wb-muted-fg);
+    line-height: 1.35;
+  }
+
+  .cmp-table tbody th {
+    text-align: left;
+    padding: 10px 10px;
+    background: var(--wb-well);
+    border-radius: 8px;
+    vertical-align: middle;
+  }
+
+  .row-lbl-title {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--wb-fg);
+  }
+
+  .row-lbl-sub {
+    font-family: var(--wb-mono);
+    font-size: 10px;
+    color: var(--wb-muted-fg);
+    margin-top: 2px;
+  }
+
+  .cmp-cell {
+    background: var(--wb-well);
+    border-radius: 8px;
+    padding: 12px 10px;
+    text-align: center;
+    vertical-align: middle;
+    --rs-ground: var(--wb-well);
+    --hud-dot-cutout: var(--wb-well);
+    --wp-cutout: var(--wb-well);
+  }
+
+  .cmp-cell.baseline-col {
+    background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-well));
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-well));
+    --hud-dot-cutout: var(--rs-ground);
+    --wp-cutout: var(--rs-ground);
+  }
+
+  .cmp-cell.active-col {
+    background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-well));
+    --rs-ground: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-well));
+    --hud-dot-cutout: var(--rs-ground);
+    --wp-cutout: var(--rs-ground);
+  }
+
+  .specimen-row {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .mini-rail-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    background: var(--wb-card);
+    --rs-ground: var(--wb-card);
+  }
+
+  .mini-rail-pill.attn {
+    --rs-ground: color-mix(in srgb, var(--ring-perm) 14%, var(--wb-card));
+    background: var(--rs-ground);
+  }
+
+  .mini-rail-pill .txt {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    font-family: var(--wb-mono);
+  }
+
+  .note-text {
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--wb-muted-fg);
+    text-align: left;
+  }
+
+  /* ==========================================================================
+     9. Section 3: Glanceability / Peripheral Density Test + CSS Inspector
+     ========================================================================== */
+  .density-body {
+    padding: 16px;
+    display: grid;
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  .density-rail {
+    background: var(--wb-well);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .density-list {
+    background: var(--wb-card);
+    border-radius: 8px;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    box-shadow: var(--wb-shadow);
+  }
+
+  .recipe-card {
+    background: var(--wb-well);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .recipe-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .recipe-hd h3 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 800;
+  }
+
+  .copy-btn {
+    border: 0;
+    border-radius: 999px;
+    padding: 4px 10px;
+    background: var(--wb-card);
+    color: var(--wb-primary);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: var(--wb-shadow);
+  }
+  .copy-btn:hover { background: var(--wb-hover); }
+
+  .recipe-pre {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--wb-card);
+    font: 500 11px/1.5 var(--wb-mono);
+    color: var(--wb-fg);
+    overflow-x: auto;
+    white-space: pre;
+  }
+
+  .tradeoff-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .tradeoff-box {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--wb-card);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .tradeoff-box strong {
+    display: block;
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    margin-bottom: 2px;
+  }
+
+  @media (max-width: 1140px) {
+    .live-stage { grid-template-columns: minmax(0, 1fr); }
+    .density-body { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 680px) {
+    .toolbar-wrap { padding: 10px 12px; }
+    .main-wrap { padding: 0 12px; }
+    .tradeoff-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+  <!-- ======================================================================
+       STICKY INTERACTIVE TOOLBAR
+       ====================================================================== -->
+  <header class="toolbar-wrap">
+    <div class="toolbar-inner">
+      <div class="tb-top">
+        <div class="brand-block">
+          <h1 class="brand-title">승인 대기(Permission) 바이너리 점멸 비교</h1>
+          <span class="brand-sub">실행 중(고정 SVG 라운드-렉트 회전 스윕) 대조군 vs 승인 대기(정지 + 바이너리 steps(1) 점멸) · 3개 프로덕션 표면</span>
+        </div>
+
+        <div class="tb-controls">
+          <div class="seg-group" role="group" aria-label="배율 선택">
+            <button type="button" class="seg-btn" data-zoom-btn="1" aria-pressed="true">1× 실제 크기</button>
+            <button type="button" class="seg-btn" data-zoom-btn="2" aria-pressed="false">2× 확대</button>
+          </div>
+
+          <button type="button" class="toggle-pill" id="btn-reduced-motion" aria-pressed="false">
+            <span class="toggle-dot" aria-hidden="true"></span>
+            <span>모션 축소 (prefers-reduced-motion)</span>
+          </button>
+
+          <div class="seg-group" role="group" aria-label="화면 테마">
+            <button type="button" class="seg-btn" data-theme-btn="dark" aria-pressed="true">다크</button>
+            <button type="button" class="seg-btn" data-theme-btn="light" aria-pressed="false">라이트</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="variant-pills" id="variant-pills" role="radiogroup" aria-label="승인 대기 점멸 변형 선택"></div>
+    </div>
+  </header>
+
+  <main class="main-wrap">
+
+    <!-- ====================================================================
+         SECTION 1: LIVE INTERACTIVE PREVIEW (REAL PIXEL SCALE)
+         ==================================================================== -->
+    <section class="section-card">
+      <div class="section-hd">
+        <div class="section-hd-title">
+          <h2>1. 실시간 대시보드 통합 프리뷰 (Live Rail + HUD + Workpanel)</h2>
+          <span class="sub">선택한 변형을 1:1 실스케일 4행 세션 레일 · 컴포저 HUD · 워크패널 슬롯에 즉시 반영 — 실행 중(파란 스윕)과의 분별력 확인</span>
+        </div>
+        <div class="legend-pills">
+          <span class="legend-chip"><span class="legend-swatch" style="background:var(--wb-primary)"></span>실행 중 · 고정 SVG 회전 스윕 (유지)</span>
+          <span class="legend-chip"><span class="legend-swatch" style="background:var(--ring-perm)"></span>승인 대기 · S7 매트 새틴 + 선택 변형</span>
+        </div>
+      </div>
+
+      <div class="live-body">
+        <div class="spec-banner" id="live-spec-banner"></div>
+
+        <div class="live-stage" id="live-stage" data-perm-v="b1">
+
+          <!-- Surface 1: 4-Row Session Rail -->
+          <div class="surface-box">
+            <div class="surface-hd">
+              <h3>① 좌측 세션 레일 (.rs / .rs.attn)</h3>
+              <span>280px · 24×15 / 22×22 / 19×12</span>
+            </div>
+
+            <div class="zoom-stage-cell">
+              <div class="mock-rail" aria-label="세션 레일 실시간 프리뷰">
+                <div class="mock-wsbar">
+                  <span>devenv · agent-lip-alto</span>
+                  <span class="ct">4</span>
+                </div>
+                <div class="mock-rsessions">
+                  <!-- Row 1: RUNNING baseline (blue DS with stationary SVG rounded-rect sweep chase) -->
+                  <div class="mock-rs cur">
+                    <span class="hiw">
+                      <span class="hb" data-shade="S7" style="--hb-bg:#4d6bfe;--hb-fg:#ffffff;">DS<span class="hbr" style="--ws-ring-c:var(--wb-primary)">
+                        <svg class="ws-ring-svg" viewBox="0 0 28 19" aria-hidden="true"><rect class="ws-ring-trk" x=".75" y=".75" width="26.5" height="17.5" rx="5.75" pathLength="80"/></svg>
+                        <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-tail"></span></span>
+                        <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-head"></span></span>
+                      </span></span>
+                    </span>
+                    <div class="mock-rs-body">
+                      <div class="mock-s1">
+                        <span class="mock-rid">ws-auth-refactor</span>
+                        <span class="mock-state-pill run">실행 중</span>
+                        <span class="mock-when">00:42</span>
+                      </div>
+                      <div class="mock-s2">도구 실행 · git_diff 검증 중</div>
+                    </div>
+                  </div>
+
+                  <!-- Row 2: PERMISSION — Amber MI rectangular custom badge (24x15) -->
+                  <div class="mock-rs attn">
+                    <span class="hiw">
+                      <span class="hb" data-shade="S7" style="--hb-bg:#f59e0b;--hb-fg:#111318;">MI<span class="hb-perm-ring" aria-hidden="true"></span><span class="hb-perm-dot" aria-hidden="true"></span></span>
+                    </span>
+                    <div class="mock-rs-body">
+                      <div class="mock-s1">
+                        <span class="mock-rid">mistral-mcp-bridge</span>
+                        <span class="mock-state-pill perm">승인 대기</span>
+                        <span class="mock-when">방금</span>
+                      </div>
+                      <div class="mock-s2">Bash 실행 승인 필요 · rm -rf dist</div>
+                    </div>
+                  </div>
+
+                  <!-- Row 3: PERMISSION — CL square badge (22x22) with Squad Leader crown -->
+                  <div class="mock-rs attn">
+                    <span class="hiw">
+                      <span class="sq-ov" aria-hidden="true"><svg viewBox="0 0 12 11"><path class="halo" d="M1.2 9.4h9.6L11.4 3 8.5 5.7 6 1.5 3.5 5.7.6 3z"/><path class="glyph" d="M1.2 9.4h9.6L11.4 3 8.5 5.7 6 1.5 3.5 5.7.6 3z"/></svg></span>
+                      <span class="hb sq" data-shade="S7" style="--hb-bg:#d97757;--hb-fg:#ffffff;">CL<span class="hb-perm-ring" aria-hidden="true"></span><span class="hb-perm-dot" aria-hidden="true"></span></span>
+                    </span>
+                    <div class="mock-rs-body">
+                      <div class="mock-s1">
+                        <span class="mock-rid">claude-lead-gate</span>
+                        <span class="mock-state-pill perm">승인 대기</span>
+                        <span class="mock-when">1분</span>
+                      </div>
+                      <div class="mock-s2">정책 확인 · T3 호환성 경계 승인</div>
+                    </div>
+                  </div>
+
+                  <!-- Row 4: Nested tiny 19x12 badge (CX square/mini stress check) -->
+                  <div class="mock-rkids">
+                    <div class="mock-rs kid attn">
+                      <span class="hiw">
+                        <span class="hb sm" data-shade="S7" style="--hb-bg:#f2f2f2;--hb-fg:#111318;">CX<span class="hb-perm-ring" aria-hidden="true"></span><span class="hb-perm-dot" aria-hidden="true"></span></span>
+                      </span>
+                      <div class="mock-rs-body">
+                        <div class="mock-s1">
+                          <span class="mock-rid">codex-subagent</span>
+                          <span class="mock-state-pill perm">승인</span>
+                          <span class="mock-when">2분</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Surface 2: Composer Agent HUD -->
+          <div class="surface-box">
+            <div class="surface-hd">
+              <h3>② 컴포저 에이전트 HUD (.hud-node)</h3>
+              <span>24×24 · 32×32 실스케일</span>
+            </div>
+
+            <div class="mock-composer-stage">
+              <div class="mock-hud-float">
+                <div class="hud-glass-bar" aria-label="에이전트 HUD 상태 노드">
+                  <span class="hud-lbl">에이전트 4</span>
+
+                  <!-- Running baseline HUD node (24x24) -->
+                  <span class="hud-node" data-state="tool" title="실행 중 (고정 SVG 회전 스윕)">
+                    <span class="hud-emblem" data-shade="S7" style="--hb-bg:#4d6bfe;--hb-fg:#ffffff;">DS</span>
+                    <span class="hud-ring">
+                      <svg class="ws-ring-svg" viewBox="0 0 24 24" aria-hidden="true"><rect class="ws-ring-trk" x=".75" y=".75" width="22.5" height="22.5" rx="6.25" pathLength="80"/></svg>
+                      <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-tail"></span></span>
+                      <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-head"></span></span>
+                    </span>
+                  </span>
+
+                  <span class="hud-sep" aria-hidden="true"></span>
+
+                  <!-- Permission HUD node 24x24 (MI amber) -->
+                  <span class="hud-node" data-state="permission" title="승인 대기 24×24 (MI)">
+                    <span class="hud-emblem" data-shade="S7" style="--hb-bg:#f59e0b;--hb-fg:#111318;">MI</span>
+                    <span class="hud-ring">
+                      <svg class="ws-ring-svg" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect class="ws-ring-trk" x=".75" y=".75" width="22.5" height="22.5" rx="6.25" pathLength="80"/>
+                        <rect class="hud-perm-blink-rect" x=".75" y=".75" width="22.5" height="22.5" rx="6.25"/>
+                      </svg>
+                      <span class="ws-ring-mask hud-perm-sweep-mask" aria-hidden="true"><span class="ws-ring-permission"></span></span>
+                    </span>
+                    <span class="hud-perm-dot" aria-hidden="true"></span>
+                  </span>
+
+                  <!-- Permission HUD node 32x32 (CL square) -->
+                  <span class="hud-node lg" data-state="permission" title="승인 대기 32×32 (CL)">
+                    <span class="hud-emblem" data-shade="S7" style="--hb-bg:#d97757;--hb-fg:#ffffff;">CL</span>
+                    <span class="hud-ring">
+                      <svg class="ws-ring-svg" viewBox="0 0 32 32" aria-hidden="true">
+                        <rect class="ws-ring-trk" x="1" y="1" width="30" height="30" rx="8" pathLength="80"/>
+                        <rect class="hud-perm-blink-rect" x="1" y="1" width="30" height="30" rx="8"/>
+                      </svg>
+                      <span class="ws-ring-mask hud-perm-sweep-mask" aria-hidden="true"><span class="ws-ring-permission"></span></span>
+                    </span>
+                    <span class="hud-perm-dot" aria-hidden="true"></span>
+                  </span>
+
+                  <!-- Idle HUD node (24x24 CX) -->
+                  <span class="hud-node" data-state="idle" title="유휴 상태 (CX)">
+                    <span class="hud-emblem" data-shade="S7" style="--hb-bg:#f2f2f2;--hb-fg:#111318;">CX</span>
+                    <span class="hud-ring">
+                      <svg class="ws-ring-svg" viewBox="0 0 24 24" aria-hidden="true"><rect class="ws-ring-trk" x=".75" y=".75" width="22.5" height="22.5" rx="6.25" pathLength="80"/></svg>
+                    </span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="mock-cbox">
+                <div class="mock-perm-banner">
+                  <span><span class="tag">승인 대기</span> · mistral-mcp-bridge: 파일 쓰기 허가</span>
+                  <span class="mock-perm-btns">
+                    <span class="mock-perm-btn">거절</span>
+                    <span class="mock-perm-btn ok">허용</span>
+                  </span>
+                </div>
+                <div class="mock-cinput">
+                  <span>메시지 또는 /명령어 입력…</span>
+                  <span style="font-family:var(--wb-mono);font-size:10px;">⌘⏎</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Surface 3: Workpanel Rail Slot -->
+          <div class="surface-box">
+            <div class="surface-hd">
+              <h3>③ 워크패널 레일 슬롯</h3>
+              <span>.gal-dot.wait · ~10×10</span>
+            </div>
+
+            <div class="mock-wp-stage">
+              <div class="wp-rails-pair">
+                <!-- Vertical gallery rail (authentic 38px rail with sibling system dots) -->
+                <div class="bgal-strip" aria-label="워크패널 승인 대기 슬롯 컨텍스트">
+                  <span class="gal-dot active" title="대화 탭">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14v9H9l-4 3z"/></svg>
+                  </span>
+                  <span class="gal-sep" aria-hidden="true"></span>
+                  <span class="gal-dot sys wait" data-sys="workpanel" title="Workpanel · 승인 대기">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/></svg>
+                    <span class="wp-wait-ind" aria-hidden="true"></span>
+                    <span class="wp-wait-dot" aria-hidden="true"></span>
+                  </span>
+                  <span class="gal-dot sys" data-sys="ticketmap" title="Ticket Map">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.2"/><circle cx="5.5" cy="18" r="2.2"/><circle cx="18.5" cy="18" r="2.2"/><path d="M10.9 6.9 6.6 16.1M13.1 6.9l4.3 9.2M7.7 18h8.6"/></svg>
+                  </span>
+                  <span class="gal-dot sys" data-sys="git" title="Git">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                  </span>
+                </div>
+
+                <!-- Zoomed / Idle vs Wait pair for instant ~10x10 dot contrast -->
+                <div class="bgal-strip" aria-label="기본 vs 승인 대기 대조">
+                  <span class="gal-dot sys" data-sys="workpanel" title="기본 Workpanel 슬롯">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/></svg>
+                  </span>
+                  <span class="gal-sep" aria-hidden="true"></span>
+                  <span class="gal-dot sys wait" data-sys="workpanel" title="승인 대기 Workpanel 슬롯">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/></svg>
+                    <span class="wp-wait-ind" aria-hidden="true"></span>
+                    <span class="wp-wait-dot" aria-hidden="true"></span>
+                  </span>
+                </div>
+              </div>
+
+              <!-- Horizontal 1-column strip mirror -->
+              <div style="display:flex;justify-content:center;">
+                <div class="conv-strip-bar" aria-label="단일 열 상단 스트립 미러">
+                  <span class="gal-dot active">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14v9H9l-4 3z"/></svg>
+                  </span>
+                  <span class="gal-sep" aria-hidden="true"></span>
+                  <span class="gal-dot sys wait" data-sys="workpanel" title="Workpanel · 승인 대기">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/></svg>
+                    <span class="wp-wait-ind" aria-hidden="true"></span>
+                    <span class="wp-wait-dot" aria-hidden="true"></span>
+                  </span>
+                  <span class="gal-dot sys" data-sys="git">
+                    <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                  </span>
+                </div>
+              </div>
+
+              <div class="wp-caption">
+                좁은 24×24 슬롯 우상단의 <strong>~10×10 대기 인디케이터</strong>가 카드 컷아웃 할로와 함께 점멸하여 우측 레일 접힘 상태에서도 즉시 인지됩니다.
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         SECTION 2: ALL 5 VARIANTS SIDE-BY-SIDE MATRIX
+         ==================================================================== -->
+    <section class="section-card">
+      <div class="section-hd">
+        <div class="section-hd-title">
+          <h2>2. 전체 변형 나란히 비교 매트릭스 (Side-by-Side Matrix)</h2>
+          <span class="sub">실행 중 대조군 · Before(현행) · B1–B4를 동시에 실행하며 모션 문법·모서리 정렬·19×12 소형 뱃지 판독성 비교 (열 헤더 클릭 시 프리뷰 전환)</span>
+        </div>
+      </div>
+      <div class="matrix-scroll">
+        <table class="cmp-table" id="cmp-matrix"></table>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         SECTION 3: PERIPHERAL GLANCE DENSITY TEST & CSS RECIPE
+         ==================================================================== -->
+    <section class="section-card">
+      <div class="section-hd">
+        <div class="section-hd-title">
+          <h2>3. 주변 시야 밀집 대조 테스트 &amp; CSS 스펙</h2>
+          <span class="sub">실행 중 세션 5개 사이에 섞인 승인 대기 1개(MI)의 즉각 포착성 검증 및 선택 안의 CSS 키프레임 확인</span>
+        </div>
+      </div>
+      <div class="density-body">
+        <div class="density-rail">
+          <div class="surface-hd">
+            <h3>다중 실행 레일 속 1개 승인 대기 포착</h3>
+            <span>5 Run : 1 Perm</span>
+          </div>
+          <div class="density-list" id="density-list" data-perm-v="b1"></div>
+        </div>
+
+        <div class="recipe-card">
+          <div class="recipe-hd">
+            <h3 id="recipe-title">B1. 표준 1Hz 바이너리 링 점멸 — CSS 스펙</h3>
+            <button type="button" class="copy-btn" id="copy-css-btn">CSS 복사</button>
+          </div>
+          <pre class="recipe-pre" id="recipe-pre"></pre>
+          <div class="tradeoff-grid" id="tradeoff-grid"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+<script>
+(() => {
+  "use strict";
+
+  const VARIANTS = [
+    {
+      id: "before",
+      code: "Before",
+      name: "현행 (회전 체이스)",
+      short: "타원형 90° 스핀 · 8fps",
+      hz: "1.0s steps(8)",
+      timing: "ws-ring-chase 1s steps(8, end)",
+      desc: "사각 뱃지(.hb) 둘레에 border-radius:50% 타원형 회전 링(::after)을 8스텝 회전 — 작업 중 회전 스윕과 모션 문법이 겹침.",
+      pros: "기존 CSS와 동일 패턴이라 구현이 단순하며 앰버 색상 자체는 구분됨.",
+      cons: "24×15 직사각 뱃지에서 50% 원형 링이 모서리를 깎아 어색하고, 작업 중 회전 스윕과 동시에 움직여 시선 피로 유발.",
+      css: [
+        "/* 현행: 타원형 50% 회전 스윕 (작업 중과 동일 모션 문법) */",
+        ".rail .hb.perm::after {",
+        "  inset: -3px; border-radius: 50%; color: var(--ring-perm);",
+        "  background: conic-gradient(currentColor 0 90deg, color-mix(in srgb, currentColor 22%, transparent) 90deg);",
+        "  animation: ws-ring-chase var(--T8, 1s) steps(8, end) infinite;",
+        "}"
+      ].join("\n")
+    },
+    {
+      id: "b1",
+      code: "B1",
+      name: "표준 1Hz 바이너리 링 점멸",
+      short: "정지 라운드-렉트 · 50% ON / 18% 트랙",
+      hz: "1.0s steps(1)",
+      timing: "1.0s steps(1, end) · opacity 1 ↔ 0.18",
+      desc: "뱃지 곡률과 정확히 일치하는 정지 라운드-렉트 링이 1Hz(0.5s ON / 0.5s 0.18 딤 트랙)로 하드 스위칭 — 경계 형태가 항상 앵커됨.",
+      pros: "회전과 완전히 다른 정적 점멸 문법으로 즉각 구별되며, 18% 딤 트랙이 남아 꺼진 구간에서도 링 위치가 흔들리지 않음.",
+      cons: "19×12 소형 뱃지에서는 주변 행 밀도가 높을 때 점멸 변화량이 비교적 절제되어 보일 수 있음.",
+      css: [
+        "@keyframes ws-perm-blink-b1 {",
+        "  0% { opacity: 1; } 50% { opacity: 0.18; } 100% { opacity: 1; }",
+        "}",
+        ".hb-perm-ring {",
+        "  inset: -2.5px; border-radius: calc(var(--hb-r) + 2.5px);",
+        "  border: 1.75px solid var(--ring-perm);",
+        "  animation: ws-perm-blink-b1 1.0s steps(1, end) infinite;",
+        "}"
+      ].join("\n")
+    },
+    {
+      id: "b2",
+      code: "B2",
+      name: "더블 펄스 비콘 · Avionics LED",
+      short: "정지 라운드-렉트 · ON-OFF-ON-휴지",
+      hz: "1.3s steps(1)",
+      timing: "1.3s steps(1, end) · 더블 스트로브",
+      desc: "1.3s 주기 안에서 짧게 두 번 점등(0–14%, 26–40%) 후 0.78s 휴지하는 항공기 비콘 리듬 — 부드러운 페이드 없이 즉각적인 주의 환기.",
+      pros: "긴 휴지기(60%) 덕분에 시선 피로가 적으면서도 더블 펄스 특유의 '사용자 개입 필요' 신호가 주변 시야에서 가장 잘 잡힘.",
+      cons: "순간 점등 구간(182ms×2)을 놓치지 않으려면 초기 0% 위상 동기화(--ws-phase 미적용 권장)가 중요함.",
+      css: [
+        "@keyframes ws-perm-blink-b2 {",
+        "  0% { opacity: 1; } 14% { opacity: 0.14; }",
+        "  26% { opacity: 1; } 40% { opacity: 0.14; } 100% { opacity: 0.14; }",
+        "}",
+        ".hb-perm-ring {",
+        "  inset: -2.5px; border-radius: calc(var(--hb-r) + 2.5px);",
+        "  border: 1.75px solid var(--ring-perm);",
+        "  animation: ws-perm-blink-b2 1.3s steps(1, end) infinite;",
+        "}"
+      ].join("\n")
+    },
+    {
+      id: "b3",
+      code: "B3",
+      name: "풀 ON/OFF 터미널 커서 점멸",
+      short: "정지 라운드-렉트 · 완전 소등(1 ↔ 0)",
+      hz: "0.85s steps(1)",
+      timing: "0.85s steps(1, end) · opacity 1 ↔ 0",
+      desc: "잔상 트랙 없이 클래식 터미널 커서처럼 0.85s 주기로 완전히 켜지고 꺼지는(1 ↔ 0) 순수 바이너리 점멸.",
+      pros: "전경-배경 대비 변화폭이 가장 커 단순하고 명료하며, 터미널·CLI 워크플로우의 커서 문법과 자연스럽게 통일됨.",
+      cons: "소등 구간(0.425s)에 링 자체가 사라지므로 순간 스캔 시 승인 대기 행의 배경 틴트(.rs.attn)에 의존하는 순간이 생김.",
+      css: [
+        "@keyframes ws-perm-blink-b3 {",
+        "  0% { opacity: 1; } 50% { opacity: 0; } 100% { opacity: 1; }",
+        "}",
+        ".hb-perm-ring {",
+        "  inset: -2.5px; border-radius: calc(var(--hb-r) + 2.5px);",
+        "  border: 1.75px solid var(--ring-perm);",
+        "  animation: ws-perm-blink-b3 0.85s steps(1, end) infinite;",
+        "}"
+      ].join("\n")
+    },
+    {
+      id: "b4",
+      code: "B4",
+      name: "링 + 우상단 알림 도트 동기 점멸",
+      short: "라운드-렉트 링 + 5px 코너 도트 동시 점멸",
+      hz: "0.95s steps(1)",
+      timing: "0.95s steps(1, end) · 링(1↔0.18) + 도트(1↔0)",
+      desc: "정지 라운드-렉트 외곽 링과 카드 배경 컷아웃을 가진 5px 우상단 앰버 도트가 0.95s steps(1, end)로 함께 점멸 — 초소형 19×12 뱃지에서도 즉각 판독.",
+      pros: "19×12 미니 뱃지나 앰버(MI) 자체 색상 뱃지 위에서도 우상단 5px 도트가 실루엣 돌기를 만들어 한눈에 식별됨.",
+      cons: "스쿼드 리더 왕관(.sq-ov)은 좌상단이라 충돌 없으나, HUD·워크패널 등 도트 컷아웃 배경 변수(--rs-ground) 연동이 필요함.",
+      css: [
+        "@keyframes ws-perm-b4-ring { 0% { opacity: 1; } 52% { opacity: .18; } 100% { opacity: 1; } }",
+        "@keyframes ws-perm-b4-dot  { 0% { opacity: 1; } 52% { opacity: 0; }   100% { opacity: 1; } }",
+        ".hb-perm-ring { border: 1.75px solid var(--ring-perm); animation: ws-perm-b4-ring 0.95s steps(1, end) infinite; }",
+        ".hb-perm-dot  { width: 5px; height: 5px; box-shadow: 0 0 0 1.5px var(--rs-ground); animation: ws-perm-b4-dot 0.95s steps(1, end) infinite; }"
+      ].join("\n")
+    }
+  ];
+
+  const state = {
+    theme: "dark",
+    reducedMotion: false,
+    zoom: "1",
+    activeVariant: "b1"
+  };
+
+  function getVariant(id) {
+    return VARIANTS.find(v => v.id === id) || VARIANTS[1];
+  }
+
+  function runningBadgeHtml(mono, bg, fg, shapeClass = "") {
+    const isSq = shapeClass.includes("sq");
+    const vb = isSq ? "0 0 26 26" : "0 0 28 19";
+    const w = isSq ? "24.5" : "26.5";
+    const h = isSq ? "24.5" : "17.5";
+    const rx = isSq ? "7" : "5.75";
+    return `
+      <span class="hiw">
+        <span class="hb ${shapeClass}" data-shade="S7" style="--hb-bg:${bg};--hb-fg:${fg};">${mono}<span class="hbr" style="--ws-ring-c:var(--wb-primary)">
+          <svg class="ws-ring-svg" viewBox="${vb}" aria-hidden="true"><rect class="ws-ring-trk" x=".75" y=".75" width="${w}" height="${h}" rx="${rx}" pathLength="80"/></svg>
+          <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-tail"></span></span>
+          <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-head"></span></span>
+        </span></span>
+      </span>`;
+  }
+
+  function permBadgeHtml(mono, bg, fg, shapeClass = "", withCrown = false) {
+    const crown = withCrown
+      ? `<span class="sq-ov" aria-hidden="true"><svg viewBox="0 0 12 11"><path class="halo" d="M1.2 9.4h9.6L11.4 3 8.5 5.7 6 1.5 3.5 5.7.6 3z"/><path class="glyph" d="M1.2 9.4h9.6L11.4 3 8.5 5.7 6 1.5 3.5 5.7.6 3z"/></svg></span>`
+      : "";
+    return `
+      <span class="hiw">
+        ${crown}
+        <span class="hb ${shapeClass}" data-shade="S7" style="--hb-bg:${bg};--hb-fg:${fg};">${mono}<span class="hb-perm-ring" aria-hidden="true"></span><span class="hb-perm-dot" aria-hidden="true"></span></span>
+      </span>`;
+  }
+
+  function permHudHtml(mono, bg, fg, size = 24) {
+    const isLg = size === 32;
+    const vb = isLg ? "0 0 32 32" : "0 0 24 24";
+    const xy = isLg ? "1" : ".75";
+    const wh = isLg ? "30" : "22.5";
+    const rx = isLg ? "8" : "6.25";
+    return `
+      <span class="hud-node ${isLg ? "lg" : ""}" data-state="permission">
+        <span class="hud-emblem" data-shade="S7" style="--hb-bg:${bg};--hb-fg:${fg};">${mono}</span>
+        <span class="hud-ring">
+          <svg class="ws-ring-svg" viewBox="${vb}" aria-hidden="true">
+            <rect class="ws-ring-trk" x="${xy}" y="${xy}" width="${wh}" height="${wh}" rx="${rx}" pathLength="80"/>
+            <rect class="hud-perm-blink-rect" x="${xy}" y="${xy}" width="${wh}" height="${wh}" rx="${rx}"/>
+          </svg>
+          <span class="ws-ring-mask hud-perm-sweep-mask" aria-hidden="true"><span class="ws-ring-permission"></span></span>
+        </span>
+        <span class="hud-perm-dot" aria-hidden="true"></span>
+      </span>`;
+  }
+
+  function runningHudHtml() {
+    return `
+      <span class="hud-node" data-state="tool">
+        <span class="hud-emblem" data-shade="S7" style="--hb-bg:#4d6bfe;--hb-fg:#ffffff;">DS</span>
+        <span class="hud-ring">
+          <svg class="ws-ring-svg" viewBox="0 0 24 24" aria-hidden="true"><rect class="ws-ring-trk" x=".75" y=".75" width="22.5" height="22.5" rx="6.25" pathLength="80"/></svg>
+          <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-tail"></span></span>
+          <span class="ws-ring-mask" aria-hidden="true"><span class="ws-ring-head"></span></span>
+        </span>
+      </span>`;
+  }
+
+  function wpSlotHtml() {
+    return `
+      <span class="gal-dot sys wait" data-sys="workpanel" aria-label="Workpanel 승인 대기">
+        <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/></svg>
+        <span class="wp-wait-ind" aria-hidden="true"></span>
+        <span class="wp-wait-dot" aria-hidden="true"></span>
+      </span>`;
+  }
+
+  function renderPills() {
+    const root = document.getElementById("variant-pills");
+    root.innerHTML = VARIANTS.map(v => {
+      const pressed = state.activeVariant === v.id;
+      return `
+        <button type="button" class="v-pill" data-select-v="${v.id}" aria-pressed="${pressed}">
+          <span class="v-code">${v.code}</span>
+          <span>${v.name}</span>
+          <span class="v-tag">(${v.hz})</span>
+        </button>`;
+    }).join("");
+  }
+
+  function renderLiveSpec() {
+    const v = getVariant(state.activeVariant);
+    const motionBadge = state.reducedMotion ? " · 모션 축소 ON (정적 폴백)" : "";
+    document.getElementById("live-spec-banner").innerHTML = `
+      <div class="spec-meta">
+        <div class="spec-title">
+          <span>${v.code}. ${v.name}</span>
+          <span class="spec-timing">${v.timing}${motionBadge}</span>
+        </div>
+        <div class="spec-desc">${v.desc}</div>
+      </div>
+      <div class="spec-code-inline">${v.short}</div>
+    `;
+  }
+
+  function renderMatrix() {
+    const table = document.getElementById("cmp-matrix");
+
+    const headCols = `
+      <th>비교 표면 (실스케일)</th>
+      <th>
+        <div class="col-card-btn baseline">
+          <div class="col-top">
+            <span class="col-code">대조군</span>
+            <span class="col-hz">1.0s steps(8)</span>
+          </div>
+          <div class="col-name">실행 중 (현행 유지)</div>
+          <div class="col-sub">고정 SVG 라운드-렉트 체이스</div>
+        </div>
+      </th>
+      ${VARIANTS.map(v => {
+        const active = state.activeVariant === v.id;
+        return `
+          <th>
+            <button type="button" class="col-card-btn ${active ? "active" : ""}" data-select-v="${v.id}">
+              <div class="col-top">
+                <span class="col-code">${v.code}</span>
+                <span class="col-hz">${v.hz}</span>
+              </div>
+              <div class="col-name">${v.name}</div>
+              <div class="col-sub">${v.short}</div>
+            </button>
+          </th>`;
+      }).join("")}
+    `;
+
+    const cellClass = (vid) => `cmp-cell ${state.activeVariant === vid ? "active-col" : ""}`;
+
+    // Row 1: Session Rail Rectangular Custom Badge (MI 24x15 + MI 19x12)
+    const rowRailRect = `
+      <tr>
+        <th>
+          <div class="row-lbl-title">1a. 레일 직사각 뱃지</div>
+          <div class="row-lbl-sub">MI 24×15 · 미니 19×12 (S7)</div>
+        </th>
+        <td class="cmp-cell baseline-col">
+          <div class="specimen-row">
+            <div class="mini-rail-pill">${runningBadgeHtml("DS", "#4d6bfe", "#ffffff")}<span class="txt">실행</span></div>
+            <div class="mini-rail-pill">${runningBadgeHtml("CL", "#d97757", "#ffffff", "sm")}</div>
+          </div>
+        </td>
+        ${VARIANTS.map(v => `
+          <td class="${cellClass(v.id)}" data-perm-v="${v.id}">
+            <div class="specimen-row specimen-zoom">
+              <div class="mini-rail-pill attn">${permBadgeHtml("MI", "#f59e0b", "#111318")}<span class="txt">대기</span></div>
+              <div class="mini-rail-pill attn">${permBadgeHtml("MI", "#f59e0b", "#111318", "sm")}</div>
+            </div>
+          </td>`).join("")}
+      </tr>`;
+
+    // Row 2: Session Rail Square Badge (CL + CX 22x22 S7)
+    const rowRailSquare = `
+      <tr>
+        <th>
+          <div class="row-lbl-title">1b. 레일 스퀘어 뱃지</div>
+          <div class="row-lbl-sub">CL · CX 22×22 (S7 + 왕관)</div>
+        </th>
+        <td class="cmp-cell baseline-col">
+          <div class="specimen-row">
+            ${runningBadgeHtml("CL", "#d97757", "#ffffff", "sq")}
+            ${runningBadgeHtml("CX", "#f2f2f2", "#111318", "sq")}
+          </div>
+        </td>
+        ${VARIANTS.map(v => `
+          <td class="${cellClass(v.id)}" data-perm-v="${v.id}">
+            <div class="specimen-row specimen-zoom">
+              ${permBadgeHtml("CL", "#d97757", "#ffffff", "sq", true)}
+              ${permBadgeHtml("CX", "#f2f2f2", "#111318", "sq", false)}
+            </div>
+          </td>`).join("")}
+      </tr>`;
+
+    // Row 3: Composer Agent HUD (24x24 + 32x32)
+    const rowHud = `
+      <tr>
+        <th>
+          <div class="row-lbl-title">2. 컴포저 에이전트 HUD</div>
+          <div class="row-lbl-sub">.hud-node 24×24 · 32×32</div>
+        </th>
+        <td class="cmp-cell baseline-col">
+          <div class="specimen-row">
+            ${runningHudHtml()}
+          </div>
+        </td>
+        ${VARIANTS.map(v => `
+          <td class="${cellClass(v.id)}" data-perm-v="${v.id}">
+            <div class="specimen-row specimen-zoom">
+              ${permHudHtml("MI", "#f59e0b", "#111318", 24)}
+              ${permHudHtml("CL", "#d97757", "#ffffff", 32)}
+            </div>
+          </td>`).join("")}
+      </tr>`;
+
+    // Row 4: Workpanel Rail Slot (.gal-dot.sys.wait)
+    const rowWorkpanel = `
+      <tr>
+        <th>
+          <div class="row-lbl-title">3. 워크패널 레일 슬롯</div>
+          <div class="row-lbl-sub">.gal-dot[data-sys="workpanel"].wait</div>
+        </th>
+        <td class="cmp-cell baseline-col">
+          <div class="specimen-row">
+            <span class="gal-dot sys" data-sys="workpanel" title="기본">
+              <svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="14" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/></svg>
+            </span>
+          </div>
+        </td>
+        ${VARIANTS.map(v => `
+          <td class="${cellClass(v.id)}" data-perm-v="${v.id}">
+            <div class="specimen-row specimen-zoom">
+              ${wpSlotHtml()}
+            </div>
+          </td>`).join("")}
+      </tr>`;
+
+    // Row 5: Static Reduced-Motion Fallback Preview
+    const rowReduced = `
+      <tr>
+        <th>
+          <div class="row-lbl-title">4. 모션 축소 정적 상태</div>
+          <div class="row-lbl-sub">prefers-reduced-motion: reduce</div>
+        </th>
+        <td class="cmp-cell baseline-col" style="font-size:11px;color:var(--wb-muted-fg);">스윕 정지 (paused)</td>
+        ${VARIANTS.map(v => `
+          <td class="${cellClass(v.id)} force-reduced" data-perm-v="${v.id}">
+            <div class="specimen-row">
+              ${permBadgeHtml("MI", "#f59e0b", "#111318")}
+              ${permHudHtml("CL", "#d97757", "#ffffff", 24)}
+              ${wpSlotHtml()}
+            </div>
+          </td>`).join("")}
+      </tr>`;
+
+    table.innerHTML = `
+      <thead><tr>${headCols}</tr></thead>
+      <tbody>${rowRailRect}${rowRailSquare}${rowHud}${rowWorkpanel}${rowReduced}</tbody>
+    `;
+  }
+
+  function renderDensityRail() {
+    const rows = [
+      { kind: "run",  mono: "DS", bg: "#4d6bfe", fg: "#ffffff", name: "ws-auth-refactor",    sub: "도구 실행 · git_diff", time: "00:42" },
+      { kind: "run",  mono: "CL", bg: "#d97757", fg: "#ffffff", name: "claude-review-sweep", sub: "사고 중 · 패치 검토",  time: "01:15" },
+      { kind: "perm", mono: "MI", bg: "#f59e0b", fg: "#111318", name: "mistral-mcp-bridge",  sub: "승인 대기 · 파일 쓰기", time: "방금" },
+      { kind: "run",  mono: "AG", bg: "#3b7be8", fg: "#ffffff", name: "agy-frontend-bundle", sub: "도구 실행 · esbuild",  time: "00:19" },
+      { kind: "run",  mono: "CX", bg: "#f2f2f2", fg: "#111318", name: "codex-test-runner",   sub: "도구 실행 · go test",  time: "02:03" },
+      { kind: "run",  mono: "WK", bg: "#2f6f5e", fg: "#ffffff", name: "werk-release-check",  sub: "도구 실행 · canary",   time: "00:08" }
+    ];
+
+    const list = document.getElementById("density-list");
+    list.setAttribute("data-perm-v", state.activeVariant);
+    list.innerHTML = rows.map((r, i) => {
+      const isPerm = r.kind === "perm";
+      const badge = isPerm
+        ? permBadgeHtml(r.mono, r.bg, r.fg)
+        : runningBadgeHtml(r.mono, r.bg, r.fg);
+      return `
+        <div class="mock-rs ${i === 0 ? "cur" : ""} ${isPerm ? "attn" : ""}">
+          ${badge}
+          <div class="mock-rs-body">
+            <div class="mock-s1">
+              <span class="mock-rid">${r.name}</span>
+              <span class="mock-state-pill ${isPerm ? "perm" : "run"}">${isPerm ? "승인 대기" : "실행 중"}</span>
+              <span class="mock-when">${r.time}</span>
+            </div>
+            <div class="mock-s2">${r.sub}</div>
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  function renderRecipe() {
+    const v = getVariant(state.activeVariant);
+    document.getElementById("recipe-title").textContent = `${v.code}. ${v.name} — CSS 스펙`;
+    document.getElementById("recipe-pre").textContent = v.css;
+    document.getElementById("tradeoff-grid").innerHTML = `
+      <div class="tradeoff-box"><strong>장점 (Legibility / Ergonomics)</strong>${v.pros}</div>
+      <div class="tradeoff-box"><strong>고려사항 (Trade-off)</strong>${v.cons}</div>
+    `;
+  }
+
+  function syncAll() {
+    document.documentElement.setAttribute("data-theme", state.theme);
+    document.documentElement.setAttribute("data-reduced-motion", String(state.reducedMotion));
+    document.documentElement.setAttribute("data-zoom", state.zoom);
+
+    document.getElementById("live-stage").setAttribute("data-perm-v", state.activeVariant);
+
+    document.querySelectorAll("[data-theme-btn]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.getAttribute("data-theme-btn") === state.theme));
+    });
+    document.querySelectorAll("[data-zoom-btn]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.getAttribute("data-zoom-btn") === state.zoom));
+    });
+    document.getElementById("btn-reduced-motion").setAttribute("aria-pressed", String(state.reducedMotion));
+
+    renderPills();
+    renderLiveSpec();
+    renderMatrix();
+    renderDensityRail();
+    renderRecipe();
+  }
+
+  // Event delegation
+  document.addEventListener("click", (e) => {
+    const vBtn = e.target.closest("[data-select-v]");
+    if (vBtn) {
+      state.activeVariant = vBtn.getAttribute("data-select-v");
+      syncAll();
+      return;
+    }
+
+    const tBtn = e.target.closest("[data-theme-btn]");
+    if (tBtn) {
+      state.theme = tBtn.getAttribute("data-theme-btn");
+      syncAll();
+      return;
+    }
+
+    const zBtn = e.target.closest("[data-zoom-btn]");
+    if (zBtn) {
+      state.zoom = zBtn.getAttribute("data-zoom-btn");
+      syncAll();
+      return;
+    }
+
+    if (e.target.closest("#btn-reduced-motion")) {
+      state.reducedMotion = !state.reducedMotion;
+      syncAll();
+      return;
+    }
+
+    if (e.target.closest("#copy-css-btn")) {
+      const btn = document.getElementById("copy-css-btn");
+      const text = getVariant(state.activeVariant).css;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          btn.textContent = "복사됨";
+          setTimeout(() => { btn.textContent = "CSS 복사"; }, 1200);
+        }).catch(() => {});
+      }
+    }
+  });
+
+  syncAll();
+})();
+</script>
+</body>
+</html>

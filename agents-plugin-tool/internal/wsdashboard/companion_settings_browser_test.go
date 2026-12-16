@@ -275,6 +275,7 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		"dashboard.companion_level":                  initial.EffectiveLevel(),
 		"dashboard.companion_enabled":                strconv.FormatBool(initial.EffectiveLevel() != CompanionLevelOff),
 		"dashboard.companion_director":               initial.Director,
+		"dashboard.companion_body_tier":              "ws-pin-saved",
 		"dashboard.companion_pack":                   initial.Pack,
 		"dashboard.companion_preset":                 initial.Preset,
 		"dashboard.companion_agent_cooldown_seconds": strconv.Itoa(initial.AgentCooldownSeconds),

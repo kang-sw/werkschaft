@@ -207,8 +207,8 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsdashboard/plan_usage.go", "Claude push", 2, classPersisted, "persisted history source label", history),
 		site("internal/wsdashboard/plan_usage.go", "CLAUDE_CONFIG_DIR", 1, classExternal, "the provider's credential directory variable", "TestPlanUsageCodexHomeSelection"),
 		site("internal/wsdashboard/plan_usage.go", ".claude", 1, classExternal, "the provider's credential directory", "TestPlanUsageCodexHomeSelection"),
-		site("internal/wsdashboard/plan_usage.go", "CODEX_HOME", 2, classExternal, "the provider's credential directory variable", "TestPlanUsageCodexHomeSelection"),
-		site("internal/wsdashboard/plan_usage.go", ".codex", 2, classExternal, "the provider's credential directory", "TestPlanUsageCodexHomeSelection"),
+		site("internal/wsdashboard/plan_usage.go", "CODEX_HOME", 1, classExternal, "the provider's credential directory variable", "TestPlanUsageCodexHomeSelection"),
+		site("internal/wsdashboard/plan_usage.go", ".codex", 1, classExternal, "the provider's credential directory", "TestPlanUsageCodexHomeSelection"),
 		site("internal/wsdashboard/plan_usage.go", `json:"claudeAiOauth"`, 1, classExternal, "the provider's credential file member", "TestPlanUsageCodexCredentials"),
 		site("internal/wsdashboard/plan_usage.go", "codexFiveHourHistory", 1, classPersisted, "the plan-usage response member the page reads", "TestPlanUsageCodexFiveHourT0CompatibilityAndSeparateFile"),
 		site("internal/wsdashboard/fs_model_write_protection.go", "WerkJournalDirName", 1, classPersisted, "the durable session journal directory", "TestModelFileProtectionRefusesWerkJournalAlias"),
@@ -244,6 +244,9 @@ var harnessNameAllowlist = func() []nameSite {
 
 	// cmd/ws-mcp
 	add(
+		site("cmd/ws-mcp/holder.go", "agy", 2, classDeclarative, "shard adapter registration and legacy default", "TestParseHolderShardAdapter"),
+		site("cmd/ws-mcp/holder.go", "codex", 1, classDeclarative, "shard adapter registration", "TestParseHolderShardAdapter"),
+		site("cmd/ws-mcp/holder.go", "github.com/kang-sw/devenv/internal/codexshard", 1, classDeclarative, "import of the registered shard adapter", "TestParseHolderShardAdapter"),
 		site("cmd/ws-mcp/hosted_cli.go", "codex-stop-hook", 1, classExternal, "the CLI subcommand Codex's hook configuration invokes", "TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail"),
 		site("cmd/ws-mcp/mailbox.go", "codex-stop-hook", 1, classExternal, "the CLI subcommand Codex's hook configuration invokes", "TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail"),
 		site("cmd/ws-mcp/mailbox.go", "mailbox codex-stop-hook", 1, classExternal, "the CLI subcommand Codex's hook configuration invokes", "TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail"),

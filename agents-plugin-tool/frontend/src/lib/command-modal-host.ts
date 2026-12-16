@@ -63,6 +63,7 @@ export interface SessionWindowLike extends Window {
 }
 
 export interface HostWindow extends Window {
+  WsRail?: { fullName?(row: Element): string };
   WsCompactComposer?: {
     create(
       doc: Document,
@@ -169,8 +170,9 @@ export function resolveLeadFromDOM(win: HostWindow): { rid: string; label: strin
     }
     if (!fRid) fRid = doc.documentElement.getAttribute("data-rid") || "";
     if (!fLabel) {
+      const row = doc.querySelector(`.rs[data-rid="${fRid}"]`);
       fLabel =
-        doc.querySelector(`.rs[data-rid="${fRid}"] .rid`)?.textContent?.trim() ||
+        (row && win.WsRail?.fullName?.(row)) || row?.querySelector(".rid")?.textContent?.trim() ||
         doc.querySelector(".top .sname .snm")?.textContent?.trim() ||
         fRid;
     }
