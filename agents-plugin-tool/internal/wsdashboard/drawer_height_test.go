@@ -44,7 +44,7 @@ var win = { innerHeight: 1000 }, ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(funcs(dash, ['drHeaderBottom', 'drMax']), ctx);
-var tkdrawer = el(), tkhandles = el(), tk = { window: win, O: { header: header, drawerHeight: ctx.drMax }, ui: { store: 'A', page: null },
+var tkdrawer = el(), tkhandles = el(), tk = { window: win, O: { header: header, drawerHeight: ctx.drMax }, document: { hidden: false }, ui: { store: 'A', open: 'A', page: null },
   $: function (id) { return id === 'tkhandles' ? tkhandles : tkdrawer; } };
 vm.createContext(tk);
 var frames = [];
@@ -52,10 +52,10 @@ win.requestAnimationFrame = function (f) { frames.push(f); return frames.length;
 win.cancelAnimationFrame = function () {};
 vm.runInContext(require('./testdata/asset-source.cjs').readAssetSource('wswhiteboard', 'layout-phase.js'), tk);
 function flush() { frames.length = 0; win.wsLayoutScheduler.flush(); }
-vm.runInContext(funcs(render, ['drawerHeightRead', 'applyDrawerHeight', 'fitDrawer', 'scheduleDrawerHeight']), tk);
+vm.runInContext(funcs(render, ['drawerHeightRead', 'applyDrawerHeight', 'scheduleDrawerHeight']), tk);
 function allHeights(label, want) {
   check(label + ' drMax', ctx.drMax(), want);
-  ['A', 'B'].forEach(function (store) { tk.ui.store = store; tk.fitDrawer(); check(label + ' store ' + store, tkdrawer.style.props['--tkh'], want + 'px'); });
+  ['A', 'B'].forEach(function (store) { tk.ui.store = store; tk.scheduleDrawerHeight(); flush(); check(label + ' store ' + store, tkdrawer.style.props['--tkh'], want + 'px'); });
 }
 allHeights('composer clearance retains 40px', 720);
 composerTop = 980;
@@ -71,9 +71,9 @@ allHeights('no space never goes negative', 0);
 composerTop = 650;
 allHeights('composer reappears', 510);
 delete tk.O.drawerHeight;
-tk.fitDrawer(); check('standalone full viewport below header', tkdrawer.style.props['--tkh'], '600px');
-headerBottom = 800; tk.fitDrawer(); check('standalone short viewport', tkdrawer.style.props['--tkh'], '0px');
-headerBottom = -10; tk.fitDrawer(); check('standalone negative header bottom', tkdrawer.style.props['--tkh'], '700px');
+tk.scheduleDrawerHeight(); flush(); check('standalone full viewport below header', tkdrawer.style.props['--tkh'], '600px');
+headerBottom = 800; tk.scheduleDrawerHeight(); flush(); check('standalone short viewport', tkdrawer.style.props['--tkh'], '0px');
+headerBottom = -10; tk.scheduleDrawerHeight(); flush(); check('standalone negative header bottom', tkdrawer.style.props['--tkh'], '700px');
 
 // Exercise the actual mount observers and their activity lease without a browser
 // or a window resize.
@@ -208,7 +208,7 @@ var window = { innerHeight: 1000 };
   function keepItemDraft() {}
   var steal = null;
   function render() { renderHandles(); if (steal) steal.focus(); }
-  var order = [], vss = {}, AD = { stores: function () { return ['A', 'B']; }, error: function () { return ''; } };
+  var order = [], vss = {}, storeViews = new Map(), AD = { stores: function () { return ['A', 'B']; }, error: function () { return ''; } };
 `+handles+toggle+`
   syncHandles();
   var row = $('tkhandles').innerHTML;

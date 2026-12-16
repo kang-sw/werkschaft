@@ -49,18 +49,21 @@
   var order = [], vss = {}, EV = {};
   var ui = {
     store: null,          // the store the item window and the dialogs refer to
+    docking: null,        // dashboard adapter, absent in standalone and non-card hosts
+    host: null, dockStore: null, active: false, // core lifecycle mirrors, independent of the page route
+    composing: false,
     open: null,           // the store whose drawer is open, or null
     page: null,           // the store shown full-page by the route #/<storeId>, or null
     routeItem: null,      // { store, item } a #/<storeId>/<itemId> link opens once the view holds it
     fresh: {},            // badge keys that were new when the drawer last opened
     loaded: {},           // "store|stream" -> { attachment oid: true } "loaded" by that viewer's clone (simulated, page lifetime)
-    mdraft: [], adraft: [], // composer drafts: member ids picked with @, attachment metadata to post
+    comment: '', mdraft: [], adraft: [], // composer text, member ids picked with @, attachment metadata to post
     item: null, win: false, last: null, replyTo: null,
     winReturn: null,      // selector of the element that opened the item window; focus returns there on close
     aopen: null,          // id of the item whose assignee fold is expanded; the fold resets when another item opens
     tab: {},              // store -> { side: tab key of the tab pane, narrow: tab key of the narrow layout }
     tabSeen: {},          // "store|stream" -> { tab key -> signature last shown }: a hidden tab whose signature moved shows a dot
-    layout: null,         // 'a' | 'd' | 'narrow', from the window width
+    layout: null, width: 0, // last layout and the current host's observed inline size
     cmodes: {}, calMonth: {}, // store -> { card key -> view mode } (display state, stored); card or scope key -> calendar month
     pmodes: {}, closedOpen: {}, // store -> { scope -> view mode } and store -> "recently closed" expanded (display state, stored)
     panel: {},            // store -> { scope, modes: { scope -> view mode }, today: Today chip filter or null, q: search text, closedOpen: "recently closed" expanded, treeOpen: { parent id -> its "closed N" row expanded } } of the Items panel
@@ -202,9 +205,8 @@
     labelRemoving.add(key);
     function done() { labelRemoving.delete(key); }
     commit([['roles.remove_label', { label: id }]], function (results) {
-      done();
       if (then && ui.store === store) then(results);
-    }, null, done);
+    }, done, done);
   }
   function labelChips(it, act) {
     return (it.labels || []).map(labelOf).filter(Boolean).map(function (l) { return labelChip(l, act); }).join('');

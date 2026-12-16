@@ -217,7 +217,7 @@ function server(initial: Panel[]) {
   return { hold, post, read, writes, publish, commit, persisted: () => structuredClone(panels) };
 }
 
-function fixture(t: TestContext, initial: Panel[] = []) {
+function fixture(t: TestContext, initial: Panel[] = [], trackerAdapter: "stub" | "production" = "stub") {
   const doc = new Page();
   const entries = new Map<string, Entry>();
   const errors: unknown[][] = [];
@@ -319,6 +319,7 @@ function fixture(t: TestContext, initial: Panel[] = []) {
   };
   const dock = win.createGlobalDocking!(win, bridge);
   for (const kind of ["tracker", "ext-chat", "ext-mail"] as const) {
+    if (kind === "tracker" && trackerAdapter === "production") continue;
     assert.ok(dock.registerGlobalKind(kind, ui.adapter));
   }
   // Production loads the docking controller before the document-level residency
@@ -371,7 +372,7 @@ function fixture(t: TestContext, initial: Panel[] = []) {
     drained();
   });
   return { doc, entries, observers, mutations, activity, ledger, api, ui, state, shells, shell, dock,
-    register, observer, activate, deliver, drained };
+    register, observer, activate, deliver, drained, installTrackerDocking: win.installTrackerDocking! };
 }
 
 test("picker and rapid opens coalesce by kind and target, including a reloaded duplicate", async t => {
@@ -486,6 +487,225 @@ test("unavailable and malformed targets retain placeholders and data through pic
   assert.equal(shell(invalid.id).firstChild?.tagName, "UNAVAILABLE");
   assert.deepEqual(state.panels, [renamed, invalid]);
   assert.deepEqual(api.writes, []);
+});
+
+// Tracker owns a permanent sheet and clip, including when no store is open.
+// Exercise the bundled adapter and core, recording only renderer callbacks.
+function trackerFixture(t: TestContext, initial: Panel[] = []) {
+  const f = fixture(t, initial, "production");
+  const clip = new Body("aside", f.doc);
+  const sheet = new Editor("textarea", f.doc);
+  f.doc.body.appendChild(clip);
+  clip.appendChild(sheet);
+  const calls = {
+    mounts: [] as string[], moves: [] as string[], selections: [] as string[],
+    focus: 0, shown: 0, hidden: 0, resumed: 0, stopped: 0, unmounted: 0, closing: 0,
+  };
+  const flags = { close: true, failAttach: false };
+  const adapter = f.installTrackerDocking(f.dock, {
+    clip: clip.dom, root: sheet.dom,
+    attach(mode, store) {
+      if (store !== undefined) calls.mounts.push(mode + ":" + store);
+      else calls.moves.push(mode);
+      if (flags.failAttach) {
+        flags.failAttach = false;
+        throw new Error("Tracker failed after moving the sheet");
+      }
+    },
+    select(store) { calls.selections.push(store); },
+    focus() { calls.focus++; sheet.focus(); },
+    shown() { calls.shown++; },
+    hidden() { calls.hidden++; },
+    resume() { calls.resumed++; return () => { calls.stopped++; }; },
+    closing() { calls.closing++; return flags.close; },
+    unmount() { calls.unmounted++; },
+  });
+  function entry(store: string) {
+    const found = [...f.entries.values()].find(e => e.label === store);
+    assert.ok(found?.global && found.globalOnly && found.kind === "tracker" && found.ready());
+    return found;
+  }
+  async function pick(store: string) {
+    const results: boolean[] = [];
+    await entry(store).launch({ done(error, ok) { assert.equal(error, null); results.push(ok); } });
+    assert.deepEqual(results, [true]);
+  }
+  function visible(shown: boolean) {
+    assert.equal(f.observers.size, 1);
+    const observer = [...f.observers][0]!;
+    assert.equal(observer.target, sheet.dom);
+    observer.emit(shown);
+    assert.equal(calls.shown - calls.hidden, Number(shown));
+    assert.equal(calls.resumed - calls.stopped, Number(shown));
+  }
+  return { ...f, adapter, calls, flags, clip, sheet, entry, pick, visible };
+}
+
+test("Tracker picker and handle opens focus one shell and switch only its exact store_id", async t => {
+  const { adapter, api, calls, deliver, entries, entry, pick, shell, shells, sheet, state } = trackerFixture(t);
+  adapter.sync([]);
+  assert.equal(entries.size, 0);
+  adapter.sync(["Field", "field"]);
+  const first = entry("Field");
+  adapter.sync(["field", "Field", "field"]);
+  assert.equal(entry("Field"), first);
+  assert.equal(entries.size, 2);
+  await pick("Field");
+  const id = state.active!;
+  assert.deepEqual(api.persisted(), [{ id, ...tracker("Field") }]);
+  assert.equal(shell(id).firstChild, sheet);
+  const saved = { id, kind: "tracker", title: "Pinned", data: { store_id: "Field", ...extra } };
+  deliver(api.publish([saved]));
+  assert.ok(await adapter.open("Field"));
+  assert.equal(calls.focus, 2);
+  assert.deepEqual(calls.selections, []);
+  assert.equal(api.writes.length, 1);
+  await pick("field");
+  assert.deepEqual(api.persisted(), [{ ...saved, data: { ...extra, store_id: "field" } }]);
+  assert.ok(await adapter.open("Field"));
+  assert.deepEqual(api.persisted(), [saved]);
+  assert.deepEqual(api.writes.slice(1), ["field", "Field"].map(store_id =>
+    ({ action: "update", id, data: { ...extra, store_id } })));
+  assert.deepEqual(calls.selections, ["field", "Field"]);
+  assert.deepEqual(calls.mounts, ["global:Field"]);
+  assert.deepEqual(state.reveals, [id, id, id, id]);
+  assert.equal(shells.size, 1);
+  assert.equal(shell(id).firstChild, sheet);
+});
+
+test("Tracker survives session reset and recovers a missing store in its persisted shell", async t => {
+  const saved = { id: "saved", kind: "tracker", data: { store_id: "A", ...extra } };
+  const { adapter, api, calls, clip, dock, entries, entry, shell, sheet, state, visible,
+    activity, ledger, drained } = trackerFixture(t, [saved]);
+  adapter.sync(["A", "B"]);
+  const stale = entry("A");
+  assert.ok(await adapter.open("A"));
+  visible(true);
+  state.epoch++;
+  dock.suspend();
+  activity.resetSession();
+  ledger.resetSession();
+  assert.equal(calls.stopped, 1);
+  dock.reconcile();
+  visible(true);
+  assert.equal(shell(saved.id).firstChild, sheet);
+  assert.deepEqual(calls.mounts, ["global:A"]);
+  adapter.sync(["B"]);
+  assert.equal(entries.size, 1);
+  assert.equal(stale.ready(), false);
+  assert.equal(await adapter.open("A"), false);
+  assert.equal(sheet.parentNode, clip);
+  assert.equal(shell(saved.id).firstChild?.tagName, "UNAVAILABLE");
+  assert.equal(calls.unmounted, 1);
+  assert.equal(calls.stopped, 2);
+  drained();
+  adapter.sync(["B", "A"]);
+  assert.notEqual(entry("A"), stale);
+  assert.equal(shell(saved.id).firstChild, sheet);
+  visible(true);
+  assert.deepEqual(calls.mounts, ["global:A", "global:A"]);
+  assert.deepEqual(api.writes, []);
+  assert.deepEqual(state.panels, [saved]);
+  assert.deepEqual(api.persisted(), [saved]);
+});
+
+test("Tracker Dock and Float reuse the drawer clip, sheet, selection and one active producer", async t => {
+  const { adapter, api, calls, clip, doc, flags, sheet, shell, state, visible, drained } = trackerFixture(t);
+  adapter.sync(["A"]);
+  assert.ok(await adapter.open("A"));
+  assert.equal(sheet.parentNode, clip);
+  sheet.value = "draft";
+  sheet.scrollTop = 97;
+  sheet.setSelectionRange(1, 4, "backward");
+  visible(true);
+  visible(false);
+  visible(true);
+  doc.visibility(true);
+  assert.deepEqual([calls.hidden, calls.stopped], [2, 2]);
+  doc.visibility(false);
+  visible(true);
+  flags.close = false;
+  for (let i = 0; i < 3; i++) {
+    assert.ok(await adapter.dock("A"));
+    assert.equal(clip.firstChild, null);
+    assert.equal(sheet.parentNode, shell(state.active!));
+    assert.deepEqual(api.persisted(), [{ id: state.active, ...tracker("A") }]);
+    visible(true);
+    assert.ok(await adapter.float("A"));
+    visible(true);
+    assert.deepEqual(api.persisted(), []);
+    assert.equal(sheet.parentNode, clip);
+    assert.equal(doc.activeElement, sheet);
+    assert.deepEqual([sheet.value, sheet.scrollTop, sheet.selectionStart, sheet.selectionEnd, sheet.selectionDirection],
+      ["draft", 97, 1, 4, "backward"]);
+  }
+  assert.deepEqual(calls.mounts, ["drawer:A"]);
+  assert.deepEqual(calls.moves, ["global", "drawer", "global", "drawer", "global", "drawer"]);
+  assert.equal(calls.closing, 0);
+  assert.equal(await adapter.close("A"), false);
+  assert.equal(calls.unmounted, 0);
+  flags.close = true;
+  assert.ok(await adapter.close("A"));
+  assert.equal(calls.closing, 2);
+  assert.equal(calls.unmounted, 1);
+  assert.equal(sheet.parentNode, clip);
+  assert.equal(listenerCount(sheet), 0);
+  assert.deepEqual([calls.shown, calls.hidden, calls.resumed, calls.stopped], [9, 9, 9, 9]);
+  drained();
+});
+
+test("Tracker retains the panel title and nested data across Float, drawer store changes and re-docking", async t => {
+  const saved = { id: "saved", kind: "tracker", title: "Pinned", data: { store_id: "A", ...extra } };
+  const { adapter, api, calls, state } = trackerFixture(t, [saved]);
+  adapter.sync(["A", "B"]);
+  for (const [from, to] of [["A", "A"], ["A", "B"], ["B", "A"]] as const) {
+    assert.ok(await adapter.float(from));
+    assert.deepEqual(api.persisted(), []);
+    if (from !== to) assert.ok(await adapter.open(to));
+    assert.ok(await adapter.dock(to));
+    assert.deepEqual(api.persisted(), [{ ...saved, id: state.active, data: { ...extra, store_id: to } }]);
+  }
+  assert.deepEqual(calls.selections, ["B", "A"]);
+  assert.deepEqual(api.writes.map(w => w.action), ["remove", "add", "remove", "add", "remove", "add"]);
+});
+
+test("Tracker applies explicit transfer metadata over retained panel fields", async t => {
+  const saved = { id: "saved", kind: "tracker", title: "Pinned", data: { store_id: "A", ...extra } };
+  const { adapter, api, dock, state } = trackerFixture(t, [saved]);
+  adapter.sync(["A", "B"]);
+  assert.ok(await dock.floatGlobal({ kind: "tracker", data: { store_id: "A", cursor: 1, extra: true } }));
+  assert.ok(await adapter.open("B"));
+  assert.ok(await dock.dockGlobal({ kind: "tracker", title: "Updated", data: { store_id: "B", cursor: 2 } }));
+  assert.deepEqual(api.persisted(), [{ id: state.active, kind: "tracker", title: "Updated",
+    data: { ...extra, store_id: "B", cursor: 2, extra: true } }]);
+});
+
+test("Tracker rolls back a failed attach and a late Dock response without losing the drawer", async t => {
+  const { adapter, api, calls, clip, flags, sheet, state, visible } = trackerFixture(t);
+  adapter.sync(["A"]);
+  assert.ok(await adapter.open("A"));
+  sheet.value = "unsent";
+  visible(true);
+  flags.failAttach = true;
+  assert.equal(await adapter.dock("A"), false);
+  assert.deepEqual(calls.moves, ["global", "drawer"]);
+  assert.equal(sheet.parentNode, clip);
+  visible(true);
+  const hold = api.hold();
+  const pending = adapter.dock("A");
+  const add = await hold.entered;
+  state.epoch++;
+  hold.resolve(api.commit(add));
+  assert.equal(await pending, false);
+  assert.deepEqual(api.writes.map(w => w.action), ["add", "remove", "add", "remove"]);
+  assert.deepEqual(api.persisted(), []);
+  assert.equal(sheet.parentNode, clip);
+  assert.equal(sheet.value, "unsent");
+  assert.equal(calls.unmounted, 0);
+  assert.deepEqual(calls.mounts, ["drawer:A"]);
+  assert.ok(await adapter.dock("A"));
+  visible(true);
+  assert.equal(sheet.value, "unsent");
 });
 
 test("rapid distinct Tracker launches serialize store selections on one panel and preserve each view", async t => {

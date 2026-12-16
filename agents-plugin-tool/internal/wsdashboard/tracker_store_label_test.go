@@ -27,7 +27,8 @@ func TestTrackerStoreLabelTitles(t *testing.T) {
 	for _, want := range []string{
 		"b.querySelector('.hl').textContent = vs.store.label || name;",
 		"b.title = storeTitle(vs.store) +",
-		"'<div class=\"tk-title\">' + storeTitleHtml(vs.store) +",
+		"'<span class=\"tk-store-name\">' + storeTitleHtml(vs.store) +",
+		"'<div class=\"tk-title\">' + title +",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("tracker.js lacks %q", want)

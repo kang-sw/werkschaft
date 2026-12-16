@@ -13,6 +13,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 458c5f4e59a910af
 sage-review-completeness-reviewed: 458c5f4e59a910af
+completed: 2026-12-17
 ---
 
 # Tracker Stage 1 global docking adapter
@@ -114,3 +115,30 @@ Acceptance and verification:
 - Responsive cases keep a wide browser viewport while changing only the Tracker container through ~350, ~540, and ~640px. Verify 1-pane drill-down/back behavior and state retention, then transfer and resize again. Check standalone/drawer/page regressions and both themes.
 - Run `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python3 scripts/generate-package-assets.py`, `go test ./internal/frontendcontract/...`, and affected short Tracker unit/VM/Go tests from `agents-plugin-tool/`. Use configured execution/offload through `exec.locked` with host-neutral commands. Use unified condition-based test waits and inherited budgets.
 - Follow the live UI workflow to prepare/build and capture visual checks; trigger live-source swap only with owner authorization. Target browser cases to responsive/transfer/lifecycle contracts where required; omit broad unfiltered browser sweeps and record omissions. Record final compatibility evidence and quantitative lease/residency observations in the Result; Stage 2 cross-track verification stays in its own child.
+
+### Result (1f15dc2bcb) - 2026-12-17
+
+The dashboard now registers one Tracker card with the shared global docking controller as stores become available. The gallery picker and drawer use the same live sheet. Explicit launches switch the singleton to the requested store. Each store retains its own tab, filters, scroll anchor, selection and drafts. Modals stay bound to their original store during catalog changes, and withdrawn stores cannot receive pending form writes. History and remote viewers keep the existing restricted path.
+
+The sheet uses its observed width. Both managed hosts support inline detail with Back, while the page keeps its modal. Covered tabs release list, search, support and wiki work, including the scripted frame. The dashboard now passes through the wiki page kind already supplied by the host. Removal releases rendered contents and detaches the support editor. The shared semantic subscription continues delivering updates independently. A late comment or date acknowledgement applies to its originating submission across store changes. If the user starts another draft in the same thread, the view requests missing detail even when the next reload returns HTTP 304. It preserves focus and waits for IME composition to finish before painting the updated thread.
+
+Compatibility remains Backend T0 and Overall T1 for the inspected base b8a5e518f01e. In agents-plugin-tool/, frontend/src/lib/tracker-docking.ts:23–26,44–47,79–96 registers and restores store_id. frontend/src/global-docking.ts:83–99,556–559,637,710–711,729,746 carries existing title and data through Dock, Float, store updates and rollback. The unchanged internal/wsdashboard/global_panels.go:31,179–184,212–238,396–410,456–479,737–766,1010–1080,1083–1164 reads and writes custom object data in schema 1, including across metadata-only updates. The base frontend without a Tracker adapter shows an unavailable card without changing persistence (frontend/src/global-docking.ts:361 and internal/wsdashboard/assets/cards-gallery-global.js:428–455,577–585). Reopening with the adapter restores the retained target without migration.
+
+Integrated verification on 989a5f6c45 from agents-plugin-tool/ used the locked executor and the configured Chromium environment. The build emitted one pre-existing size warning for the unchanged 1.1 MB remote-chat.mjs bundle and no new warnings.
+
+- `node frontend/build.mjs --install` built 86 bundles. `npm run --prefix frontend verify` passed both TypeScript checks, 6,690 tests and the frontend contract. The Node runner intentionally skips three unrelated opt-in composer Chromium cases. The unchanged scenery host tier case failed once, then passed in isolation and on the complete verify rerun. The dedicated Tracker Node tests passed 50 cases.
+- `python3 scripts/generate-package-assets.py`, its `--check` and `go test -count=1 ./internal/frontendcontract/...` passed. The affected short dashboard and locale run passed 23 top-level tests. Its 31 skipped top-level tests and four skipped subtests all ran in the non-short browser-tagged dashboard run, which passed 100 top-level tests without skips. This included Tracker, global panels, global docking, hosts and drawer tests.
+- Reviewed Chromium list and detail captures at 350, 540 and 640 px in light and dark themes with a fixed wide viewport. The controls and composer fit. Tests exercised real gallery activation, notification acknowledgement, transfers, session changes, failures, IME, delayed writes, form ownership, wiki close veto and approval, support stream suspension, editor teardown and reopening using deterministic service responses.
+- Per theme, one renderer and one semantic subscription served 4 mounts and 4 unmounts, 24 shown/hidden pairs and 24 resume/release pairs with one peak producer. Visible samples had two active leases, one listener and two observers. Hidden samples retained one dock owner and none of those active resources. Eight support streams closed. Inactive gallery, off-screen and document-hidden samples recorded zero view geometry reads, view jobs and detail requests. Separate header jobs were 4/0/0 while unread updates arrived for revisions 2/3/4. Final active leases, listeners, observers, recurring jobs, producers and global dock owners were all zero. The scroll scheduler reported zero forced layouts and zero phase violations.
+- On 1f15dc2bcb, `node --test internal/wsdashboard/tracker_draft.test.js` passed 22 tests, including the new typing and IME regressions. The focused Node suite passed 52 tests including those 22. `go test -count=1 ./internal/frontendcontract/...` and both `TestTrackerDockingBrowser` and `TestTrackerRangePickerAppliesOnClose` with the browser tag passed. Both themes repeated the same lifecycle measurements. These focused runs had zero skips and warnings. The final change touched only a classic script and its Node tests. The lead scoped the rerun to these checks.
+- No live owner swap or unfiltered browser sweep. Stage 2 retains simultaneous store cards, split layout and cross-track verification.
+
+Full independent review covered correctness, fit, tests and performance across `b8a5e518f01e..fd3846de726d`, `fd3846de726d..025fe1babe`, the lead’s addendum `025fe1babe..989a5f6c45` and final recheck `989a5f6c45..1f15dc2bcb`. The final verdict was clear with no open Critical or Important findings. The reviewer verified R3-C1 and R3-T1 and confirmed in Chromium that the same textarea kept focus, selection and text without a blur or refocus.
+
+The lead accepted five Minor follow-ups under `agents-plugin-tool/`.
+
+- T4-1 — Consider a permanent browser test for the connected composer’s identity, focus and selection after acknowledgement and a 304 in `internal/wsdashboard/tracker_draft.test.js:310`.
+- R2-F1 — Share the visibility predicate between `internal/wsdashboard/assets/tracker-mount.js:129` and `internal/wsdashboard/assets/tracker-wiki.js:456`.
+- R2-P2 — Reuse the semantic pass during queued paint in `internal/wsdashboard/assets/tracker-mount.js:1279`.
+- R2-P3 — Coalesce picker rebuilds during registry updates in `frontend/src/lib/tracker-docking.ts:89`.
+- R2-T2 — Cover held-search cancellation and reissue across drill-down and Back in `internal/wsdashboard/tracker_draft.test.js:199`.
