@@ -430,6 +430,16 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		}
 		if s.toolAllowed(name) {
 			definition := publicToolDefinition(tool, descriptor.aliases.advertised(name), namespace)
+			if access.Sidecar {
+				// Only the executor's private wire copy changes. Its four-tool
+				// profile includes playbook.read but cannot call doc.
+				switch name {
+				case "whiteboard.update":
+					definition["description"] = "Apply commands to the owning lead's board. Read the `whiteboard` playbook with playbook.read before first use."
+				case "whiteboard.query":
+					definition["description"] = "Read the owning lead's board. See the `whiteboard` playbook in playbook.read for filters and limits. The payload overrides flat filters."
+				}
+			}
 			if descriptor.toolsAlwaysLoad {
 				meta := make(map[string]any)
 				if existing, ok := definition["_meta"].(map[string]any); ok {
@@ -463,7 +473,14 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 		if s.permissionRefusal(name, nil) != "" {
 			continue
 		}
-		if _, refusal := s.sessionToolAccess(name, key, entry); refusal != "" {
+		// A launch renderer has no authenticated connection or runner.
+		// Use the catalog projection for its call index only. Execution
+		// still requires boardExecuteAllowed on the real connection.
+		if name == whiteboardExecuteTool && s.connectionDescriptor().leadRender {
+			if !s.boardDiscoveryFor(key, entry).Execute {
+				continue
+			}
+		} else if _, refusal := s.sessionToolAccess(name, key, entry); refusal != "" {
 			continue
 		}
 		if s.companionPostureRefusal(name, key, entry, found) != "" {

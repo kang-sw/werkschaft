@@ -213,11 +213,11 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	if !ok {
 		return "", fmt.Errorf("restore bundle: session key %q has no state", key)
 	}
-	whiteboardOn := false
-	if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
+	opts := s.sessionStateOptions(key)
+	if opts.boardReadTool == "" && (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
 		knobResolver := s.sessionResolver(key, builtinConfigDefaults())
 		if on, err := s.whiteboardEnabled(&knobResolver, key); err == nil {
-			whiteboardOn = on
+			opts.whiteboardQuickCard = on
 		}
 	}
 	var recentRecv []mailboxHistoryRecord
@@ -245,7 +245,7 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
 		standing = wscompact.EscapeFramingCloseTags(s.renderManualContext(key, rec, false).standingText())
 	}
-	return renderHostedRestoreBundleWithMail(key, cause, rec, children, whiteboardOn, s.agendaClearCallable(key), recentRecv, totalRecv, catalog, standing), nil
+	return renderHostedRestore(key, cause, rec, children, opts, recentRecv, totalRecv, catalog, standing), nil
 }
 
 var restoreMailboxHistory = readMailboxHistory

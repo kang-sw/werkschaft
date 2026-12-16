@@ -150,6 +150,7 @@ const whiteboardXMLQuickCard = "\n### Whiteboard XML Quick-Card\n" +
 // render.
 type sessionStateRender struct {
 	whiteboardQuickCard bool
+	boardReadTool       string
 	// agenda, when non-empty, replaces the pretty agenda blobs (hosted restore).
 	agenda string
 	// agendaSizeNote appends agendaSizeNote; set only for a caller that can
@@ -168,7 +169,15 @@ func renderSessionState(rec sessionRecord) string {
 // renderSessionStateFor renders the session state for key's caller, keeping
 // the agenda size note only when that caller can call agenda.clear.
 func (s *Server) renderSessionStateFor(rec sessionRecord, key string) string {
-	return renderSessionStateWithAgenda(rec, sessionStateRender{agendaSizeNote: s.agendaClearCallable(key)})
+	return renderSessionStateWithAgenda(rec, s.sessionStateOptions(key))
+}
+
+func (s *Server) sessionStateOptions(key string) sessionStateRender {
+	opts := sessionStateRender{agendaSizeNote: s.agendaClearCallable(key)}
+	if s.sidecarLeadPrompt(key) {
+		opts.boardReadTool = s.runtimeNamespace() + "/" + whiteboardExploreTool
+	}
+	return opts
 }
 
 func renderSessionStateWithAgenda(rec sessionRecord, opts sessionStateRender) string {
@@ -212,7 +221,7 @@ func renderSessionStateWithAgenda(rec sessionRecord, opts sessionStateRender) st
 	if rec.boardUnavailable {
 		sb.WriteString("\nOpen-board summaries require the ws dashboard daemon, which owns the board.\n")
 	} else {
-		sb.WriteString(renderWhiteboardSummaries(rec.Whiteboard))
+		sb.WriteString(renderWhiteboardSummariesFor(rec.Whiteboard, opts.boardReadTool))
 	}
 	if opts.whiteboardQuickCard {
 		sb.WriteString(whiteboardXMLQuickCard)
@@ -265,6 +274,10 @@ const (
 )
 
 func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, children []wsagent.AgentChild, whiteboardQuickCard, agendaSizeNote bool, recentRecv []mailboxHistoryRecord, totalRecv int, catalogs ...string) string {
+	return renderHostedRestore(key, cause, rec, children, sessionStateRender{whiteboardQuickCard: whiteboardQuickCard, agendaSizeNote: agendaSizeNote}, recentRecv, totalRecv, catalogs...)
+}
+
+func renderHostedRestore(key, cause string, rec sessionRecord, children []wsagent.AgentChild, opts sessionStateRender, recentRecv []mailboxHistoryRecord, totalRecv int, catalogs ...string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "<ws-restore cause=\"%s\">\n", wscompact.EscapeXMLAttr(cause))
 	sb.WriteString("## Hosted Session Restore\n\n")
@@ -277,7 +290,8 @@ func renderHostedRestoreBundleWithMail(key, cause string, rec sessionRecord, chi
 	sb.WriteString("This state was rendered immediately before delivery; keep using the same key.\n\n")
 	compaction := cause == "compaction"
 	sb.WriteString("<session-state>\n")
-	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateWithAgenda(rec, sessionStateRender{whiteboardQuickCard: whiteboardQuickCard, agenda: renderRestoreAgenda(rec.Agenda, agendaSizeNote), agendaSizeNote: agendaSizeNote})), "\n"))
+	opts.agenda = renderRestoreAgenda(rec.Agenda, opts.agendaSizeNote)
+	sb.WriteString(strings.TrimRight(wscompact.EscapeFramingCloseTags(renderSessionStateWithAgenda(rec, opts)), "\n"))
 	sb.WriteString("\n</session-state>\n")
 	if target := renderHostedWorkTarget(rec.Agenda["implement"]); target != "none recorded\n" {
 		sb.WriteString("\n<work-target>\n## Work Target\n")

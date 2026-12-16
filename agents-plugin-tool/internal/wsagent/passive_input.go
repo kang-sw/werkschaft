@@ -243,6 +243,12 @@ func (p *passiveInput) boundLocked() {
 // render returns the framed block of the receipts pending under gen and what
 // it took; "" when none. A different generation's receipts are gone.
 func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
+	return p.renderForBoard(gen, "")
+}
+
+// Resolve runner-authored guidance at delivery. An idle mode switch may
+// have happened since staging. Leave receipts and warning ownership intact.
+func (p *passiveInput) renderForBoard(gen uint64, currentAdvisory string) (string, []passiveTake) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.selectGenLocked(gen) {
@@ -268,7 +274,11 @@ func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "<%s>\n%s\n</%s>", passiveAdvisoryBlockName, strings.ReplaceAll(p.advisory, "</"+passiveAdvisoryBlockName, "<\\/"+passiveAdvisoryBlockName), passiveAdvisoryBlockName)
+		advisory := p.advisory
+		if currentAdvisory != "" && (advisory == whiteboardOnlyAdvisory || advisory == sidecarOnlyAdvisory) {
+			advisory = currentAdvisory
+		}
+		fmt.Fprintf(&b, "<%s>\n%s\n</%s>", passiveAdvisoryBlockName, strings.ReplaceAll(advisory, "</"+passiveAdvisoryBlockName, "<\\/"+passiveAdvisoryBlockName), passiveAdvisoryBlockName)
 		takes = append(takes, passiveTake{ver: p.advisoryVer, advisory: true})
 	}
 	if len(p.boardNotices) > 0 {

@@ -198,6 +198,23 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		// A daemon-internal resource (a supervisor stage role) is no playbook.
 		return "", "", wsrsrc.ErrPlaybookNotFound{Name: name}
 	}
+	// Explicit reads and file renders are lead-facing. Inline executor
+	// and explorer launches must retain their own role instructions.
+	sidecarManual := false
+	if len(inline) == 0 {
+		switch name {
+		case whiteboardPlaybookName, whiteboardExecutorPlaybook, whiteboardExplorePlaybook, whiteboardStatusPlaybookName:
+			if s.sidecarLeadPrompt(callerKey) {
+				guide, err := s.executeGuide(rsrcRoot)
+				return guide, "", err
+			}
+		case workflowManualPlaybookName, "lead-ticket", "lead-mockup", "lead-coauthor-paged-document":
+			if s.sidecarLeadPrompt(callerKey) {
+				pb.Body = executeLeadTemplate(name, pb.Body)
+				sidecarManual = name == workflowManualPlaybookName
+			}
+		}
+	}
 	if descriptor.playbookCommands {
 		if name == workflowManualPlaybookName {
 			pb.Body = strings.ReplaceAll(pb.Body, workflowManualStandaloneInvariant, workflowManualHostedInvariant)
@@ -332,6 +349,13 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.
 	body = selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents)
+	if sidecarManual {
+		guide, err := s.executeGuide(rsrcRoot)
+		if err != nil {
+			return "", "", err
+		}
+		body = strings.TrimRight(body, "\n") + "\n\n" + guide
+	}
 	if name == "lead-bootstrap" {
 		body, err = appendBootstrapTemplates(body, s.runtimeNamespace())
 		if err != nil {

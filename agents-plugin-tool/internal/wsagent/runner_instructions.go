@@ -169,13 +169,13 @@ func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer stri
 		text = intro + text
 		if rec.CompanionRole != companionRoleWork {
 			text += "\n\nPlace <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
-			if rec.WhiteboardOnly && rec.CompanionRole == "" {
+			if !rec.BoardSidecarEnabled && rec.WhiteboardOnly && rec.CompanionRole == "" {
 				convention, err := wsdoc.ReadConvention("ws-view")
 				if err != nil {
 					return "", 0, fmt.Errorf("read ws-view convention: %w", err)
 				}
 				text += "\n\n" + strings.TrimSpace(convention)
-			} else if !rec.WhiteboardOnly {
+			} else if !rec.BoardSidecarEnabled && !rec.WhiteboardOnly {
 				text += "\n" + `In hosted chat replies, <ws:view> renders directly for structured explanations; start <ws:view> at column 0, outside code fences.
 Inside <wb:panel>, wrap the view in <wb:raw>...</wb:raw>, with <ws:view> on its own line.
 Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, <v:mermaid> for diagrams, and <v:chart title? height?="auto|360">{Vega-Lite JSON}</v:chart> (inline data.values only) for charts; Markdown is enabled inside <v:article>.

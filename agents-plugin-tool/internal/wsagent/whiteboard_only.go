@@ -31,6 +31,15 @@ const (
 // answered in plain text without touching the board.
 const whiteboardOnlyAdvisory = "Your previous turn answered in plain text, but the user reads your output through the whiteboard only, and the board did not change. Put status milestones in wb:log, brief direct answers (~1 paragraph) in wb:reply, and longer explanations in wb:panel; keep plain-text output to a one-line acknowledgement."
 
+const sidecarOnlyAdvisory = "Your previous reply left the board unchanged. Verify whiteboard.execute is available and send the missing update there. Keep chat to a one-line acknowledgement."
+
+func boardAdvisory(sidecar bool) string {
+	if sidecar {
+		return sidecarOnlyAdvisory
+	}
+	return whiteboardOnlyAdvisory
+}
+
 // userOriginEntry reports whether e is a message the user typed into the
 // composer. The inbox also carries what the runner and daemon write for
 // themselves: scheduled prompts, exec notices, interrupts, slash commands, and
@@ -329,7 +338,7 @@ func (c *conv) stageWhiteboardNudge(turnErr, reply string) {
 		if c.wbWarning.state.Load() == boardWritten {
 			c.passive.clearAdvisory()
 		} else if !briefAck(reply) {
-			c.passive.putBoardAdvisory(c.openGen(), whiteboardOnlyAdvisory, rev, ok, c.wbWarning)
+			c.passive.putBoardAdvisory(c.openGen(), sidecarOnlyAdvisory, rev, ok, c.wbWarning)
 		}
 		return
 	}
@@ -340,5 +349,5 @@ func (c *conv) stageWhiteboardNudge(turnErr, reply string) {
 	if briefAck(reply) {
 		return
 	}
-	c.passive.putAdvisory(c.openGen(), whiteboardOnlyAdvisory, rev, ok)
+	c.passive.putAdvisory(c.openGen(), boardAdvisory(c.rec.BoardSidecarEnabled), rev, ok)
 }

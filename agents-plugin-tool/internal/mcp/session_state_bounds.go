@@ -17,6 +17,10 @@ const sessionTopicBytes = 4096
 // Only open topics with summaries participate, matching the historical listing.
 // Preserve its order and bytes until a bound requires priority selection.
 func renderWhiteboardSummaries(board *wswhiteboard.State) string {
+	return renderWhiteboardSummariesFor(board, "")
+}
+
+func renderWhiteboardSummariesFor(board *wswhiteboard.State, readTool string) string {
 	res, problems := wswhiteboard.Query(board, nil)
 	if len(problems) > 0 {
 		return ""
@@ -62,7 +66,10 @@ func renderWhiteboardSummaries(board *wswhiteboard.State) string {
 	count := min(len(items), sessionTopicLimit)
 	tail := ""
 	if count < len(items) {
-		tail = fmt.Sprintf("+%d more open topics — call ws/whiteboard.query\n", len(items)-count)
+		if readTool == "" {
+			readTool = "ws/whiteboard.query"
+		}
+		tail = fmt.Sprintf("+%d more open topics — call %s\n", len(items)-count, readTool)
 	}
 	var out strings.Builder
 	out.WriteString(heading)

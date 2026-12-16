@@ -246,6 +246,11 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	if err != nil {
 		return "", err
 	}
+	if name == whiteboardPlaybookName && s.sidecarLeadPrompt(keyStr) {
+		// The shared renderer returned the guide. Diagram, emoji and XML
+		// additions are for the executor's own read only.
+		return body, nil
+	}
 	// The remaining manual knob variants run after rendering;
 	// ticket knob markers resolve in the shared render core.
 	knobResolver := s.sessionResolver(keyStr, builtinConfigDefaults())
@@ -274,7 +279,13 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 		return "", err
 	}
 
-	if name == whiteboardPlaybookName || name == trackerPlaybookName {
+	if name == trackerPlaybookName && s.sidecarLeadPrompt(keyStr) {
+		section, err := commandSyntaxSection(rsrcRoot)
+		if err != nil {
+			return "", err
+		}
+		body = strings.TrimRight(body, "\n") + "\n\n" + trackerCommandSyntax(section)
+	} else if name == whiteboardPlaybookName || name == trackerPlaybookName {
 		if body, err = appendCommandSyntax(rsrcRoot, body); err != nil {
 			return "", err
 		}
