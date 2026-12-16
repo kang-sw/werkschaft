@@ -21,7 +21,7 @@ func TestGlobalDockingBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ := startGalleryFixture(t)
-	bindTestAlertHistory(t, f.d)
+	bindGalleryShellServices(t, f.d)
 	addLivePeer(t, f)
 
 	ctx, cancel := wstestutil.WaitContext(t)

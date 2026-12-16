@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const base = process.argv[2];
 const captures = process.env.WS_DOCKING_CAPTURES;
 const fixture = fs.readFileSync(path.join(__dirname, 'global-docking-fixture.js'), 'utf8');
@@ -17,13 +17,30 @@ async function catalog(frame) {
   });
 }
 
+// The outer Go budget can expire before Playwright's. Print each phase on
+// entry and use the shared stall diagnostic for state that changes in-frame.
+async function waitForDock(frame, label, ready) {
+  console.log(label);
+  await waitUntil(label, async () => {
+    const state = await frame.evaluate(() => {
+      const { current, counts } = window.dockingExample;
+      const gallery = WsCards.gallery();
+      return {
+        rid: WsSessionState().rid, bound: WsCards.bound(), inert: gallery.inert,
+        active: WsCards.activeGlobal(), host: current?.host.mode, counts,
+        column: gallery.clientWidth, preferred: WsCards.galleryWidth(),
+        rendered: current?.root.getBoundingClientRect().width, observed: current?.width,
+        paused: document.documentElement.hasAttribute('data-animation-paused'),
+      };
+    });
+    return { ok: ready(state), detail: JSON.stringify(state) };
+  });
+}
+
 // Dispatch a real feed event on either side of each visibility boundary.
 // An extra subscription, including one from an old controller, gets counted.
 async function lease(frame, active) {
-  await frame.waitForFunction(n => {
-    const c = window.dockingExample.counts;
-    return c.resumed - c.released === n;
-  }, active);
+  await waitForDock(frame, 'producer lease ' + active, ({ counts }) => counts.resumed - counts.released === active);
   const c = await frame.evaluate(() => {
     const { counts, publish } = window.dockingExample;
     const before = counts.updates;
@@ -44,41 +61,80 @@ async function exercise(browser, theme) {
   await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
   const tab = await context.newPage();
   const errors = [], actions = [];
-  tab.on('pageerror', e => errors.push(e.message));
+  const phase = (...args) => console.log(theme, ...args);
+  function report(error) {
+    console.error(theme, error);
+    errors.push(error);
+  }
+  tab.on('pageerror', e => report(e.stack || e.message));
   tab.on('console', msg => {
-    if (msg.type() === 'error' && /DockLifecycle|Global docking/.test(msg.text())) errors.push(msg.text());
+    if (msg.type() !== 'error') return;
+    const detail = msg.text() + ' ' + msg.location().url;
+    if (/DockLifecycle|Global docking/.test(msg.text())) report(detail);
+    else console.error(theme, detail);
   });
+  const panelRequest = req => new URL(req.url()).pathname === '/api/gallery/global-panels';
   tab.on('request', req => {
-    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/gallery/global-panels') {
-      actions.push(req.postDataJSON().action);
+    if (panelRequest(req) && req.method() === 'POST') {
+      const { action, id } = req.postDataJSON();
+      actions.push(action);
+      phase('panel write', action, id);
     }
+  });
+  tab.on('response', res => {
+    if (res.status() >= 500 || (panelRequest(res.request()) && !res.ok())) {
+      report(res.status() + ' ' + res.url());
+    } else if (panelRequest(res.request()) && res.request().method() === 'POST') {
+      phase('panel reply', res.status());
+    }
+  });
+  tab.on('requestfailed', req => {
+    if (panelRequest(req)) report(req.url() + ' ' + req.failure().errorText);
   });
   async function capture(name) {
     if (captures) await tab.screenshot({ path: path.join(captures, theme + '-' + name + '.png') });
   }
 
+  phase('mount session');
   await tab.goto(base + '/s/livesession', { waitUntil: 'domcontentloaded' });
   const host = tab.locator('iframe.sframe.on');
   await host.waitFor();
   const frame = await (await host.elementHandle()).contentFrame();
-  await frame.waitForFunction(() => window.WsCards?.gallery() && window.wsCanSwapSession);
+  await frame.waitForFunction(() => window.WsCards?.bound() && WsCards.gallery() &&
+    !window.wsDashboardBooting && typeof window.wsCanSwapSession === 'function');
   assert.equal(await frame.locator('html').getAttribute('data-theme'), theme);
   assert.equal(await frame.evaluate(() => typeof WsCards.registerGlobalTarget), 'function');
   await frame.evaluate(fixture);
   await frame.evaluate(() => WsCards.open('scratchpad', { title: 'Session notes', text: '' }).pin(true));
 
+  phase('open global picker');
   const plus = frame.locator('#bgal .gal-plus');
   const field = plus.locator('button[data-launch]').filter({ hasText: 'Field notes' });
   await frame.locator('#bgal .gal-dot.empty').click();
-  await plus.locator('[data-target="global"].gl-target-btn:enabled').press('Enter');
+  await frame.locator('#bgal .gal-plus[data-active]').waitFor();
+  const globalTarget = plus.locator('.gl-target-btn[data-target="global"]:enabled');
+  await globalTarget.press('Enter');
+  assert.equal(await globalTarget.getAttribute('aria-checked'), 'true');
   await field.waitFor();
   await field.focus();
   await capture('picker');
-  await tab.keyboard.press('Enter');
-  const initial = await lease(frame, 1);
-  const [{ id }] = await catalog(frame);
+  phase('press Enter on Field notes');
+  await field.press('Enter');
+  // The launcher clears data-busy when its async action settles, including
+  // rejection or rollback. Check the write before waiting on visibility.
+  phase('wait for picker completion', actions);
+  await field.and(plus.locator('button:enabled:not([data-busy])')).waitFor({ state: 'attached' });
+  const launched = await catalog(frame);
+  phase('picker settled', actions, launched, await frame.evaluate(() => dockingExample.counts));
+  assert.deepEqual(actions, ['add'], 'keyboard launch must add exactly one panel');
+  assert.equal(launched.length, 1);
+  const [{ id }] = launched;
   const record = (store, panelID = id) => [{ id: panelID, kind: 'tracker', data: { store_id: store } }];
+  assert.deepEqual(launched, record('Field'));
+  assert.equal(await frame.evaluate(() => WsCards.activeGlobal()), id);
+  const initial = await lease(frame, 1);
   assert.deepEqual(await catalog(frame), record('Field'));
+  phase('verify draft focus and scroll');
   const original = await frame.evaluateHandle(() => {
     const view = window.dockingExample.current;
     return { view, root: view.root, editor: document.activeElement };
@@ -86,16 +142,26 @@ async function exercise(browser, theme) {
   const editor = frame.getByRole('textbox', { name: 'Field notes draft' });
   assert.ok(await editor.evaluate(el => el === document.activeElement), 'keyboard launch focuses the draft');
   await editor.fill('Keep this draft');
-  await frame.locator('.example-notes [data-store="Field"] ol').evaluate(list => { list.scrollTop = 137; });
+  const list = frame.locator('.example-notes [data-store="Field"] ol');
+  assert.equal(await list.evaluate(el => { el.scrollTop = 137; return el.scrollTop; }), 137);
 
   // Account for the rail and card chrome using the live gallery measurements.
+  assert.ok(await frame.evaluate(() => WsCards.isFourCol()), 'gallery must be in column mode');
+  await waitForDock(frame, 'initial notebook measurement', state =>
+    state.observed > 0 && Math.round(state.observed) === Math.round(state.rendered));
   for (const width of [350, 540, 640]) {
-    await frame.evaluate(width => {
-      const current = document.querySelector('.example-notes').getBoundingClientRect().width;
-      localStorage.setItem('ws.dashboard.bgal.w', String(WsCards.galleryWidth() + width - current));
+    phase('resize notebook', width);
+    const pref = await frame.evaluate(width => {
+      const column = WsCards.gallery().getBoundingClientRect().width;
+      const current = dockingExample.current.root.getBoundingClientRect().width;
+      const requested = Math.round(width + column - current);
+      localStorage.setItem('ws.dashboard.bgal.w', String(requested));
       WsCards.relayout({ syncPrefs: true });
+      return { requested, applied: WsCards.galleryWidth() };
     }, width);
-    await frame.waitForFunction(width => Math.round(dockingExample.current.width) === width, width);
+    assert.equal(pref.applied, pref.requested, 'gallery reloaded the column preference');
+    await waitForDock(frame, 'notebook width ' + width + ' in column ' + pref.requested, state =>
+      Math.round(state.rendered) === width && Math.round(state.observed) === width);
     const layout = await editor.evaluate(el => {
       const pane = el.parentElement, root = pane.parentElement;
       return [Math.round(root.getBoundingClientRect().width), pane.scrollWidth <= pane.clientWidth,
@@ -106,8 +172,9 @@ async function exercise(browser, theme) {
   }
 
   const sessionDot = frame.locator('#bgal .gal-dot.page').first();
-  const globalDot = frame.locator('#bgal .gal-dot.global');
+  const globalDot = frame.locator(`#bgal .gal-dot.global[data-global="${id}"]`);
   for (let i = 0; i < 3; i++) {
+    phase('switch to session and back', i + 1);
     await sessionDot.click();
     await lease(frame, 0);
     assert.equal(await frame.evaluate(() => WsCards.activeGlobal()), null);
@@ -118,17 +185,27 @@ async function exercise(browser, theme) {
 
   for (const rid of ['livepeer', 'livesession']) {
     const before = await lease(frame, 1);
-    await tab.evaluate(rid => {
-      document.querySelector('iframe.sframe.on').contentWindow.postMessage(
-        { wsShell: 'swap', rid, path: '/s/' + rid, hash: '', anchor: '' }, location.origin);
-    }, rid);
-    await frame.waitForFunction(({ rid, id, hidden }) => WsSessionState().rid === rid &&
-      WsCards.activeGlobal() === id && dockingExample.counts.hidden > hidden, { rid, id, hidden: before.hidden });
+    phase('warm swap', rid);
+    // bindSession changes the id before the deferred mount hooks have run.
+    const reply = await tab.evaluate(rid => new Promise(resolve => {
+      const target = document.querySelector('iframe.sframe.on').contentWindow;
+      function onSwap({ source, origin, data }) {
+        if (source !== target || origin !== location.origin || data?.wsShell !== 'swapped' || data.rid !== rid) return;
+        window.removeEventListener('message', onSwap);
+        resolve(data);
+      }
+      window.addEventListener('message', onSwap);
+      target.postMessage({ wsShell: 'swap', rid, path: '/s/' + rid, hash: '', anchor: '' }, location.origin);
+    }), rid);
+    assert.equal(reply.ok, true, reply.reason);
+    await waitForDock(frame, 'remount ' + rid, state => state.rid === rid && state.bound && !state.inert &&
+      state.active === id && state.counts.hidden > before.hidden);
     await lease(frame, 1);
     assert.ok(await original.evaluate(({ view, root }) => view === dockingExample.current && view.root === root));
   }
 
   // The second store updates this same persisted singleton in place.
+  phase('switch stores');
   const select = i => frame.evaluate(i => WsCards.focusOrCreateGlobal(dockingExample.notes[i]), i);
   assert.ok(await select(1));
   assert.deepEqual(await catalog(frame), record('Studio'));
@@ -158,12 +235,14 @@ async function exercise(browser, theme) {
   }
 
   await checkOwner('global', 'draft');
+  phase('composition guard');
   await editor.dispatchEvent('compositionstart');
   assert.equal(await frame.evaluate(() => WsCards.floatGlobal(dockingExample.notes[0])), false);
   await editor.dispatchEvent('compositionend');
   await checkOwner('global', 'draft');
   for (const focus of ['draft', 'button']) {
     for (const mode of ['drawer', 'global']) {
+      phase('transfer to', mode, 'with focus on', focus);
       const floating = mode === 'drawer';
       if (focus === 'draft') {
         assert.ok(await frame.evaluate(name => WsCards[name](dockingExample.notes[0]), floating ? 'floatGlobal' : 'dockGlobal'));
@@ -179,6 +258,7 @@ async function exercise(browser, theme) {
   }
   await original.dispose();
 
+  phase('withdraw Field notes');
   const retained = await catalog(frame);
   await frame.evaluate(() => dockingExample.withdraw());
   await frame.locator('#bgal .gal-global-page[data-active] .gal-global-unavail').waitFor();
@@ -186,11 +266,13 @@ async function exercise(browser, theme) {
   assert.equal(await field.count(), 0);
   assert.deepEqual(await catalog(frame), retained);
   await capture('unavailable');
+  phase('restore Field notes');
   await frame.evaluate(() => dockingExample.restore());
   assert.equal((await lease(frame, 1)).mounted, 2);
   assert.equal(await field.count(), 1);
   assert.equal(await frame.locator('.example-notes').count(), 1);
   assert.deepEqual(await catalog(frame), retained);
+  phase('remove Field notes');
   assert.ok(await frame.evaluate(() => WsCards.removeGlobalPanel(dockingExample.notes[0])));
   const final = await lease(frame, 0);
   assert.equal(final.unmounted, 2);

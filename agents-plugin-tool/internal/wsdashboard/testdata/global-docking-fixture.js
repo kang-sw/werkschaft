@@ -5,10 +5,11 @@
   style.textContent = `
     .example-drawer { position:fixed; z-index:var(--z-panels); right:16px; top:64px; width:540px;
       border-radius:var(--wb-radius); background:var(--wb-card); box-shadow:var(--wb-shadow-hi); }
-    .example-notes { container-type:inline-size; position:relative; color:var(--wb-fg); font:14px/1.5 var(--wb-sans); }
+    .example-notes { container-type:inline-size; position:relative; width:100%; min-width:0;
+      box-sizing:border-box; color:var(--wb-fg); font:14px/1.5 var(--wb-sans); }
     .example-notes button { position:absolute; right:16px; top:12px; background:var(--wb-primary);
       color:var(--wb-primary-fg); padding:4px 12px; border:0; border-radius:6px; }
-    .example-notes div:not([hidden]) { display:grid; padding:16px; gap:16px; }
+    .example-notes div:not([hidden]) { display:grid; grid-template-columns:minmax(0, 1fr); padding:16px; gap:16px; }
     .example-notes strong { grid-column:1/-1; }
     .example-notes ol { height:180px; overflow:auto; margin:0; color:var(--wb-muted-fg); }
     .example-notes textarea { min-width:0; min-height:96px; resize:none; border:0; padding:12px;
@@ -50,6 +51,7 @@
       const root = document.createElement('section');
       root.className = 'example-notes';
       const move = document.createElement('button');
+      move.type = 'button';
       root.append(move);
       // Two bounded subviews retain their own native edit and scroll state.
       const panes = notes.map(note => {
@@ -95,6 +97,7 @@
       counts.resumed++;
       return () => {
         size.disconnect();
+        view.width = undefined;
         feed.removeEventListener('update', update);
         counts.released++;
       };
