@@ -25,10 +25,24 @@ All-day CI flake soak Run 1 on isolated branch `impl/develop/ci-flake-soak-26121
      - **C2 (`TestShardReconnectTargetsLiveEndpoint`, `shard_retirement_test.go:80`, 55s hang):** Spawns through `shardPipeSpawnSpec` (`:71`), so child exit triggers `retireEntryLocked` (`hub.go:457-466`) removing `h.entries[id]`, making `h.entries[id] == e` (`:84-86`) permanently unsatisfiable. Verdict remains `NEEDS_WINDOWS_EXEC_PROOF` until re-run on Windows after fixing C1.
    - **CI diagnostic blindspot:** `.github/workflows/ws-mcp-ci.yml` never sets `WS_SHARD_DEADLINE_SEC`, so `scripts/ci-test-shard.sh:210-226` defaults `pkg_go_timeout` to `20m` (> `840s` watchdog at `:47-54`), causing the watchdog to force-kill `go test` before Go prints running test names and goroutine stacks; workflow artifact upload (`ws-mcp-ci.yml:324-327`) only matches `ci-shard-logs/batch-*.log`, omitting `packages.log` and `shard.log`.
 
+## Decisions
+
+- **(4583)=ok [technical] — Cluster A fail-fast wait helper and `agy_shard_test.go` fix scope:** Inject per-spec `lookPath` and `binaryResolver` in `directAgyStartSpec` (never mutating global `setLookPath` under `t.Parallel()`), strengthen `direct_ephemeral_bypasses` to assert exec-start error (matching the `stream.go:245` `'start agy:'` wrapper) rather than lookup error, and add `wstestutil.WaitSignalOr` applied at `agy_shard_test.go:1018,1140` without modifying the repo-wide testwait AST ratchet or touching all ~55 existing `WaitSignal` sites. *Rejected:* patching `backend.go:811` or mass-rewriting all 55 sites in one change.
+- **(4584)=ok [technical] — Cluster B fixture-only scope vs production `wsconfig` cache hardening:** Canonicalize `root` (and `dir`) via `wstestutil.CanonicalTempDir(t)` in `newCompanionFixtureWithConfig` (`cmd/ws-mcp/companion_runtime_test.go:224-225,280`) in this ticket and track alias-aware `publishConfigPath`/`InvalidatePath` in separate ticket `261216-bug-wsconfig-ram-snapshot-alias-invalidation`. *Rejected:* coupling production config-cache changes into the CI soak fixture fix (production config writers already share canonical roots and alias staleness is bounded to 2s).
+- **(4585)=ok [technical] — Cluster C `holderhub` fixture isolation + CI deadline/log upload wiring:**
+  1. Short-circuit `shardFixturePipeArg` and `shardFixtureACPArg` in `holderhub` `TestMain` before `runIsolatedTests` (mirroring `wsholdergo/ensure_test.go:34-51`), pass Windows `SYSTEMROOT` (+ `TEMP`/`TMP` if needed) in fixture spawn specs, emit `pipe-error:<err>` + non-zero exit on `TestShardPipeChild` listen failure, fail waits immediately on retired entry or child exit with entry/child diagnostics, and stop spawned shard services cleanly before `t.TempDir()` cleanup (preserving surviving-child drain/reattach across hub replacement at `shards_test.go:995` -> `:1022`).
+  2. Wire `WS_SHARD_DEADLINE_SEC` in `.github/workflows/ws-mcp-ci.yml` (deriving Go `-timeout` strictly below the 840s watchdog in `scripts/ci-test-shard.sh`, keeping the 60s slack/clamp aligned across `ci_contract_test.go:468`, `ai-docs/manuals/testing.md:399`, and `agents-plugin-tool/scripts/test_ci_test_shard.py`) with `GOTRACEBACK=all`, upload `ci-shard-logs/*.log` with `if: always()`, and update `ci_contract_test.go:488`.
+  *Rejected:* raising the watchdog above 20m or keeping only `batch-*.log` uploads.
+- **(4586)=a [policy] — Include verified Run 1 T0 fix in `v0.55.10` release preparation:** Promote to `ready/`, land on `develop`, and include/cherry-pick into `release/0.55.10` once local verification, native-Windows `holderhub` C2 proof (`TestShardReconnectTargetsLiveEndpoint`), and independent review pass. *Rejected:* (b) keeping strictly on `impl/develop/ci-flake-soak-261216` until consecutive greens and cutting `v0.55.10` without it.
+
 ## Constraints
 
 - **Compatibility tier:** T0 transparent (test fixtures, `wstestutil` test support, CI workflow/shard scripts, and CI contract tests only; zero production runtime, wire protocol, MCP schema, or on-disk format changes).
 - **Production guardrail:** Do **not** modify `agents-plugin-tool/internal/wsagent/backend.go:811` (`harnessCommandFor` is verified correct on Windows).
+- **Verified implementation traps to preserve:**
+  - `agents-plugin-tool/internal/wsagent/stream.go:245` wraps process start errors with `'start agy:'` — match the wrapped exec-start error when strengthening `direct_ephemeral_bypasses`.
+  - `agents-plugin-tool/internal/holderhub/shards_test.go:995` (`h1.Close()`) -> `:1022` (`h2` reattach) relies on the shard service surviving `h1.Close()` during test execution — stop shard services at final `t.Cleanup` before `t.TempDir()` removal, never prematurely inside `h1.Close()`.
+  - Keep the 60s slack/clamp contract synchronized across `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go:468`, `ai-docs/manuals/testing.md:399`, and `agents-plugin-tool/scripts/test_ci_test_shard.py`.
 - **Go & test rules:** Go 1.23.0 module compatibility (no Go 1.24+ APIs such as `t.Context()`); follow `ai-docs/manuals/testing.md` (unified 1m/3m wait criteria, no new raw `time.Sleep`/timers, zero new `TestTestwaitRatchet` baseline rows, pass `TestWindowsTestStaticGuards`).
 - **Required implementation manuals (from `AGENTS.md`):**
   - `ai-docs/manuals/testing.md`
@@ -37,27 +51,11 @@ All-day CI flake soak Run 1 on isolated branch `impl/develop/ci-flake-soak-26121
   - `ai-docs/manuals/performance.md`
 - **C2 Windows execution proof:** `TestShardReconnectTargetsLiveEndpoint` must be re-run on native Windows (Office PC or Windows GHA shard) after C1 lands before clearing the production reconnect path.
 
-## Open Decision Queue
-
-Last ID: (4586)
-
-- (4583) [open] [technical] Cluster A fail-fast wait helper and `agy_shard_test.go` fix scope
-  - Inject per-spec `lookPath` + `binaryResolver` in `directAgyStartSpec` (never mutating global `setLookPath` under `t.Parallel()`), strengthen `direct_ephemeral_bypasses` to assert exec-start error rather than lookup error, and add `wstestutil.WaitSignalOr` applied at `agy_shard_test.go:1018,1140` without modifying the repo-wide testwait AST ratchet or touching all ~55 existing `WaitSignal` sites, over patching `backend.go:811` or mass-rewriting all 55 sites in one change - keeps production lookup intact and isolates CI Run 1 failure without scope creep.
-- (4584) [open] [technical] Cluster B fixture-only scope vs production `wsconfig` cache hardening
-  - Canonicalize `root` (and `dir`) via `wstestutil.CanonicalTempDir(t)` in `newCompanionFixtureWithConfig` (`cmd/ws-mcp/companion_runtime_test.go:224-225,280`) in this ticket and track alias-aware `publishConfigPath`/`InvalidatePath` in separate ticket `261216-bug-wsconfig-ram-snapshot-alias-invalidation`, over coupling production config-cache changes into the CI soak fixture fix - production config writers already share canonical roots and alias staleness is bounded to 2s.
-- (4585) [open] [technical] Cluster C `holderhub` fixture isolation + CI deadline/log upload wiring
-  - (1) Short-circuit `shardFixturePipeArg` and `shardFixtureACPArg` in `holderhub` `TestMain` before `runIsolatedTests` (mirroring `wsholdergo/ensure_test.go:34-51`), pass Windows `SYSTEMROOT` (+ `TEMP`/`TMP` if needed) in fixture spawn specs, emit `pipe-error:<err>` + non-zero exit on `TestShardPipeChild` listen failure, fail waits immediately on retired entry or child exit with entry/child diagnostics, and stop shard services before `t.TempDir()` cleanup; (2) wire `WS_SHARD_DEADLINE_SEC` in `.github/workflows/ws-mcp-ci.yml` (deriving Go `-timeout` strictly below the 840s watchdog in `scripts/ci-test-shard.sh`) with `GOTRACEBACK=all`, upload `ci-shard-logs/*.log` with `if: always()`, and update `ci_contract_test.go:488`, over raising the watchdog above 20m or keeping only `batch-*.log` uploads - guarantees Go prints failing test names and stacks before watchdog termination.
-- (4586) [open] [policy] Include verified Run 1 T0 fix in `v0.55.10` release preparation?
-  - Context: The soak branch `impl/develop/ci-flake-soak-261216` is implementing and verifying these T0 fixes right now (including native-Windows proof on `TestShardReconnectTargetsLiveEndpoint`). Because Run 1 failed 5 Windows shards deterministically on current `develop`, landing or cherry-picking this fix into `v0.55.10` directly unblocks `v0.55.10` Windows CI.
-  - a: Promote to `ready/`, land on `develop`, and include/cherry-pick into `release/0.55.10` once local verification, native-Windows `holderhub` C2 proof, and independent review pass.
-  - b: Keep strictly on `impl/develop/ci-flake-soak-261216` until the all-day soak reaches consecutive greens, and cut `v0.55.10` without it.
-  - Recommend: a: T0 test/CI-only change that removes 5 deterministic Windows CI failures before `v0.55.10` runs its CI gate.
-
 ## Phases
 
 ### Phase 1: Fix verified Run 1 Windows shard fixtures (Clusters A/B/C) and CI diagnostic blindspot
 
-Resolve all three verified Run 1 clusters and the CI shard timeout/artifact blindspot per the settled decisions once `(4583)`–`(4586)` are confirmed:
+Resolve all three verified Run 1 clusters and the CI shard timeout/artifact blindspot per settled decisions `(4583)`–`(4586)`:
 
 - **Cluster A (`internal/wsagent` + `internal/wstestutil`):**
   - Provide per-spec identity `lookPath` and `binaryResolver` in `directAgyStartSpec` (`agy_shard_test.go` / `agy_shard_lead_test.go`) without mutating globals.

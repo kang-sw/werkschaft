@@ -15,6 +15,10 @@ During `claude.xlarge` adversarial verification (`id:frisbeebobbedmutinywaking`)
 - Synchronous writes (`publishConfigPath` at `ram_snapshot.go:323-337`) and explicit invalidations (`InvalidatePath` at `:213-223`) only touch the snapshot key matching the writer's exact spelling; if `previous == nil`, `publishConfigPath` returns early without updating an alias entry pointing to the same canonical directory. Cross-process notifications (`config.go:966-967` -> `notify.go:147-160` -> `wsdashboard/config_changed.go:103-111`) likewise transmit the raw spelling.
 - Primary production config writers (`config.tune` via `mcp/server_config.go:85-93`, dashboard `wsdashboard/config_routes.go:255-263`) already share canonical key-store/registry roots, and non-canonical alias entries are deliberately capped at 2s staleness (`ram_snapshot.go:86-96`), so this never causes permanent split-brain. However, callers that pass non-canonical roots (`cmd/ws-mcp/hosted_cli.go:53-63`, `wsagent/tier_bundle.go:26`) or external alias writers can experience up to 2s or watch-latency staleness.
 
+## Decisions
+
+- **(4587)=ok [technical] — Strategy for alias-aware config snapshot updates and caller canonicalization:** Fan out `publishConfigPath` and `InvalidatePath` across every known snapshot entry sharing the same canonical directory using the leased `canonicalNotifyKey` cache (zero per-read `EvalSymlinks`), AND canonicalize `RepoRoot` at the two non-canonical callers (`cmd/ws-mcp/hosted_cli.go:53-63`, `wsagent/tier_bundle.go:26`). *Rejected:* adding `EvalSymlinks` on every cache read or canonicalizing callers alone (would either add hot-read symlink I/O or leave cross-process raw-spelling notifications unprotected).
+
 ## Constraints
 
 - **Compatibility tier:** T0 transparent (internal in-process RAM cache key fan-out and/or caller root canonicalization; no wire, config file, or on-disk schema change).
@@ -24,18 +28,11 @@ During `claude.xlarge` adversarial verification (`id:frisbeebobbedmutinywaking`)
   - `ai-docs/manuals/testing.md`
   - `ai-docs/manuals/release-compatibility.md`
 
-## Open Decision Queue
-
-Last ID: (4587)
-
-- (4587) [open] [technical] Strategy for alias-aware config snapshot updates and caller canonicalization
-  - Fan out `publishConfigPath` and `InvalidatePath` across every known snapshot entry sharing the same canonical directory using the leased `canonicalNotifyKey` cache (zero per-read `EvalSymlinks`), AND canonicalize `RepoRoot` at the two non-canonical callers (`cmd/ws-mcp/hosted_cli.go:53-63`, `wsagent/tier_bundle.go:26`), over adding `EvalSymlinks` on every cache read or canonicalizing callers alone - protects both in-process alias callers and cross-process raw-spelling notifications with zero hot-read I/O overhead.
-
 ## Phases
 
 ### Phase 1: Make `wsconfig` RAM snapshot publish/invalidation alias-aware without hot-read symlink I/O
 
-Once `(4587)` is confirmed:
+Per settled decision `(4587)=ok`:
 - Extend `publishConfigPath` and `InvalidatePath` in `agents-plugin-tool/internal/wsconfig/ram_snapshot.go` to match and update/invalidate every active snapshot key sharing the same canonical directory via cached canonical key metadata.
 - Canonicalize `RepoRoot` in `cmd/ws-mcp/hosted_cli.go` and `wsagent/tier_bundle.go` where appropriate.
 - Add unit tests proving synchronous visibility when a writer uses a symlinked (or alias) path and a reader holds a healthy watch on the canonical path (and vice versa), plus a file-operation / `EvalSymlinks` guard confirming zero extra symlink resolutions on steady-state hot reads.
