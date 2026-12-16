@@ -197,7 +197,8 @@ func RenderWorkerToolCatalog(env []string, root string, render HostedRender, key
 // Launch and restore must agree about whether executor guidance is callable.
 func (s *Server) suppressRenderedToolCatalog(key string, entry sessionEntry) bool {
 	_, explorer := s.boardExplorerFor(key, entry)
-	return s.codeModeBypassConnection() || s.codeModeBypassEntry(entry) || explorer
+	_, sidecar := s.boardSidecarFor(key, entry)
+	return s.codeModeBypassConnection() || s.codeModeBypassEntry(entry) || explorer || sidecar
 }
 
 // RenderHostedRestoreBundle reads the current split session state and renders

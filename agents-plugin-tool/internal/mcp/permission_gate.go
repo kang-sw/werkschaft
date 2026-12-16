@@ -62,6 +62,15 @@ func (s *Server) readOnlyChildSafeRefusal(name string) string {
 			return ""
 		}
 	}
+	// This exception is local to the authenticated executor. The keyed
+	// gate still checks the supplied key before rewriting a board call.
+	if (name == "whiteboard.update" || name == whiteboardExploreTool) && s.boardSidecarCaller(s.connectionSessionKey()) {
+		if key, entry, found := s.connectionSessionEntry(); found {
+			if _, ok := s.boardSidecarFor(key, entry); ok {
+				return ""
+			}
+		}
+	}
 	if s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, name) &&
 		!(isFSWriteTool(name) && s.scratchWritesAdmitted()) {
 		return name + ": permission denied: read-only ws/do calls require ChildSafeWSTools"

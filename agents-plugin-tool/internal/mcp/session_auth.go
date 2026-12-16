@@ -220,6 +220,7 @@ type sessionStore struct {
 	// subleadCacheEntry); see subleadPlaybook.
 	sublead       sync.Map
 	boardExplorer boardExplorerCache
+	boardSidecar  boardExplorerCache
 	// playbookMarker memoizes immutable render provenance, including absent markers.
 	playbookMarker sync.Map
 	// policyParent memoizes each key's policy-parent marker read (key ->
@@ -575,6 +576,13 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 				continue
 			}
 			visited[childKey] = true
+			// session.children returns both key and parent. Omit the private
+			// executor subtree, including predecessors after a rebind.
+			if toolRole(record.Scope) == roleLead {
+				if _, marked := s.readBoardSidecarMarker(childKey, false); marked {
+					continue
+				}
+			}
 			childDepth := current.depth + 1
 			child := sessionChild{
 				key:    childKey,

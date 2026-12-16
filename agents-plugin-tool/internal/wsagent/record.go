@@ -88,6 +88,10 @@ type Record struct {
 	// daemon keeps it as an unknown member and its next whiteboard message
 	// sets it again.
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
+	// BoardSidecarKey is a private child credential. Only the live, opted-in
+	// lead's binding and the child's immutable marker together grant access.
+	BoardSidecarEnabled bool   `json:"board_sidecar_enabled,omitempty"`
+	BoardSidecarKey     string `json:"board_sidecar_key,omitempty"`
 	// ConvHistoryAccess opts this lead session into the conv.* conversation
 	// history MCP tools. Additive top-level member (T0).
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
