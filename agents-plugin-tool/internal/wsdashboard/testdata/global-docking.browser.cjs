@@ -261,7 +261,9 @@ async function exercise(browser, theme) {
   phase('withdraw Field notes');
   const retained = await catalog(frame);
   await frame.evaluate(() => dockingExample.withdraw());
-  await frame.locator('#bgal .gal-global-page[data-active] .gal-global-unavail').waitFor();
+  const unavailable = frame.locator('#bgal .gal-global-page[data-active] .gal-global-unavail');
+  await unavailable.waitFor();
+  assert.equal(await unavailable.getAttribute('data-reason'), 'unavailable');
   assert.equal((await lease(frame, 0)).unmounted, 1);
   assert.equal(await field.count(), 0);
   assert.deepEqual(await catalog(frame), retained);

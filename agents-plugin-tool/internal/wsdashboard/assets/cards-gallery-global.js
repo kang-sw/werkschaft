@@ -416,13 +416,17 @@
     card.body.textContent = "";
     card.body.appendChild(unavailableGlobalBox(panel));
   }
+  function globalUnavailableReason() {
+    if (isHistoryPage()) return "history";
+    return isLocalViewer() ? "unavailable" : "remote";
+  }
   function unavailableGlobalBox(panel) {
-    var hist = isHistoryPage(), box = mk("div", "gal-global-unavail");
-    box.setAttribute("data-reason", hist ? "history" : "remote");
-    var ic = mk("div", "gal-global-unavail-ic"); ic.innerHTML = licon(hist ? "info" : "lock");
+    var reason = globalUnavailableReason(), box = mk("div", "gal-global-unavail");
+    box.setAttribute("data-reason", reason);
+    var ic = mk("div", "gal-global-unavail-ic"); ic.innerHTML = licon(reason === "remote" ? "lock" : "info");
     box.appendChild(ic);
     box.appendChild(mk("div", "gal-global-unavail-t", wsT("js.web.unavailable")));
-    box.appendChild(mk("p", "gal-global-unavail-d", wsT(hist ? "js.gal.global.unavail.history" : "js.gal.global.unavail.remote")));
+    if (reason !== "unavailable") box.appendChild(mk("p", "gal-global-unavail-d", wsT(reason === "history" ? "js.gal.global.unavail.history" : "js.gal.global.unavail.remote")));
     var detail = globalPanelSub(panel);
     if (detail) box.appendChild(mk("div", "gal-global-unavail-meta", detail));
     return box;
@@ -431,7 +435,7 @@
     var m = globalMounts[id];
     if (!m) return;
     var first = m.card.body.firstChild;
-    if (first && first.className === "gal-global-unavail" && first.getAttribute("data-reason") === (isHistoryPage() ? "history" : "remote")) return;
+    if (first && first.className === "gal-global-unavail" && first.getAttribute("data-reason") === globalUnavailableReason()) return;
     renderUnavailableGlobal(m.card, m.panel);
   }
   function hasManagedContent(m) {
@@ -447,7 +451,7 @@
       if (restricted) body.style.setProperty("display", "none");
       else body.style.removeProperty("display");
     }
-    if (m.notice && (!restricted || m.notice.getAttribute("data-reason") !== (isHistoryPage() ? "history" : "remote"))) {
+    if (m.notice && (!restricted || m.notice.getAttribute("data-reason") !== globalUnavailableReason())) {
       m.notice.parentNode.removeChild(m.notice);
       m.notice = null;
     }
