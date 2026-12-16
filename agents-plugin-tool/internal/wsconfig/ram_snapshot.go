@@ -355,8 +355,10 @@ func configMatchesLocked(path string) configPublication {
 		d := snapshots.dirs[dir]
 		id := target
 		if dir != writer && !(verified && dir == hint) {
-			// Canonical paths can be narrowed in memory even without a
-			// direct watch. Always probe aliases, regardless of their lease.
+			// Always probe known aliases, even during their lease. If a missing
+			// canonical directory appears as a symlink, its parent watch or
+			// fallback revalidation discovers it. Probing every missing directory
+			// here would add a stat per unrelated optional config to each mutation.
 			if d.canonicalDir != "" && !configWatchNameEqual(d.canonicalDir, hint) &&
 				(target == (wsstate.FileID{}) || d.watchedID != target) {
 				continue
