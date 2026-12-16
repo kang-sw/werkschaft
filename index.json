@@ -515,7 +515,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T11:16:06Z"
+        "touched_at": "2026-12-16T11:16:39Z",
+        "impl": {
+          "branch": "impl/develop/chewy-sappy-curry"
+        }
       }
     },
     "261216-bug-whiteboard-paired-panel-note-header-row": {
