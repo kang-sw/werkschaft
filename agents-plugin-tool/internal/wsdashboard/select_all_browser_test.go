@@ -4,6 +4,7 @@ package wsdashboard
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -50,11 +51,21 @@ func TestScopedSelectAllBrowser(t *testing.T) {
 	for i, class := range []string{"announced", "technical", "check", "announced"} {
 		state.Items = append(state.Items, wswhiteboard.Item{
 			ID: i + 2, Class: class, Topic: "Plan", Title: "Open " + class + " title",
-			Rationale: `First rationale line with copyable text.
-Second rationale line extends across the entire row.`,
-			Links: []string{"https://example.com/"}, Status: "open",
+			Rationale: "First rationale line with copyable text.\nSecond rationale line extends across the entire row.",
+			Links:     []string{"https://example.com/"}, Status: "open",
+		})
+		state.Topics[0].Entries = append(state.Topics[0].Entries, wswhiteboard.Entry{
+			ID: fmt.Sprintf("e%d", i+2), Kind: wswhiteboard.EntrySystem, ItemID: i + 2,
+			Text: fmt.Sprintf("Item {{%d}} added [%s]: Open title", i+2, class),
+			At:   "2026-01-01T12:34:56Z", Seq: 1,
 		})
 	}
+	state.Items = append(state.Items, wswhiteboard.Item{ID: 6, Class: "check", Topic: "Plan",
+		Title: "Answered check", Status: "answered", Answer: "yes", AnsweredAt: "2026-01-01T12:35:56Z"})
+	state.Topics[0].Entries = append(state.Topics[0].Entries, wswhiteboard.Entry{
+		ID: "e6", Kind: wswhiteboard.EntrySystem, ItemID: 6,
+		Text: "Item {{6}} answered [check]: yes", At: "2026-01-01T12:35:56Z", Seq: 1,
+	})
 
 	view := wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, Held: []int{5}, ReplyID: "selection-fixture",
 		Panels: []wswhiteboard.Panel{{ID: "notes", Title: "Notes panel", Rows: []wswhiteboard.PanelRow{{Text: "Only this panel body."}}}},

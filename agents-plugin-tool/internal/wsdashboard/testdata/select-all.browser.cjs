@@ -63,15 +63,45 @@ const [base, shots] = process.argv.slice(2);
     assert.equal(await selected(tab), '', 'outer rail never selects the page');
     await tab.keyboard.press('Escape');
 
-
     // Open rows retain native label activation while selecting their box-less text.
+    async function seedHeld() {
+      // Native checkbox activation is a draft answer and intentionally clears hold.
+      // Reapply the daemon-held list through the production reconciliation entry.
+      await frame.waitForFunction(() => !window.wbPill._holdPending['5']);
+      await frame.evaluate(() => window.wbPill._applyServerHeld([5]));
+      assert.equal(await frame.locator('#item-5').evaluate(el => el.classList.contains('wb-held')), true);
+      assert.equal(await frame.locator('#item-5 .wb-hold-toggle').getAttribute('aria-pressed'), 'true');
+      assert.match(await frame.locator('#item-5').evaluate(el => getComputedStyle(el).boxShadow), /inset/);
+    }
+    async function opacity(value) {
+      await frame.waitForFunction(value => ['.head', '.item-body'].every(selector =>
+        Math.abs(Number(getComputedStyle(document.querySelector('#item-5 ' + selector)).opacity) - value) < .015
+      ), value);
+    }
+    async function heldAppearance(width) {
+      await seedHeld();
+      await frame.locator('#item-5').scrollIntoViewIfNeeded();
+      await clear(frame);
+      await tab.mouse.move(1, 1);
+      await opacity(.62);
+      await shot('held-idle-light-' + width);
+      await frame.locator('#item-5 .head').hover();
+      await opacity(1);
+      await tab.mouse.move(1, 1);
+      await frame.locator('#item-5 input').focus();
+      await opacity(1);
+      await clear(frame);
+      await opacity(.62);
+    }
     async function openRows(width) {
       await tab.setViewportSize({ width, height: 900 });
       await frame.locator('.dgrid').evaluate(el => el.setAttribute('data-tab', 'board'));
+      await heldAppearance(width);
       for (const id of [2, 3, 4, 5]) {
         const row = '#item-' + id, box = frame.locator(row + ' input[type=checkbox]');
         for (const band of ['.head', '.item-body']) {
           await clear(frame);
+          if (id === 5) await seedHeld();
           const before = await box.isChecked();
           await frame.locator(row + ' ' + band).click({ position: { x: 12, y: 10 } });
           assert.equal(await box.isChecked(), !before, row + band + ': native label toggles');
@@ -85,10 +115,28 @@ const [base, shots] = process.argv.slice(2);
         const geometry = await frame.locator(row).evaluate(el => {
           const rect = selector => el.querySelector(selector).getBoundingClientRect();
           const body = rect('.item-body'), actions = rect('.item-actions'), head = rect('.head');
-          return { right: body.right - actions.right, below: body.top - Math.max(actions.bottom, head.bottom) };
+          const bounds = el.getBoundingClientRect();
+          return { right: body.right - actions.right, below: body.top - Math.max(actions.bottom, head.bottom),
+            overflow: el.scrollWidth - el.clientWidth, actionLeft: actions.left - bounds.left,
+            actionRight: bounds.right - actions.right, headRatio: head.width / bounds.width,
+            overlap: head.right - actions.left,
+            controlLines: Math.abs(rect('.wb-askjump').top - rect('.note-toggle').top),
+            buttons: Array.from(el.querySelectorAll('.item-actions button')).map(b => {
+              const r = b.getBoundingClientRect(); return [r.width, r.height];
+            }) };
         });
         assert.ok(Math.abs(geometry.right) <= 2, row + ': body reaches actions right edge ' + JSON.stringify(geometry));
+        console.log('row geometry', width, row, JSON.stringify(geometry));
         assert.ok(geometry.below >= -1, row + ': body below header and actions');
+        assert.ok(geometry.overflow <= 1, row + ': no horizontal overflow');
+        assert.ok(geometry.actionLeft >= 0 && geometry.actionRight >= -1, row + ': actions inside row');
+        assert.ok(geometry.headRatio >= .35, row + ': usable title width');
+        assert.ok(geometry.overlap <= 1, row + ': title and actions do not overlap');
+        if (id === 4 && width === 350) assert.ok(geometry.controlLines > 10, 'narrow check controls wrap');
+        if (id === 4 && width === 1280) assert.ok(geometry.controlLines <= 4, 'wide check controls share a line');
+        for (const [w, h] of geometry.buttons) {
+          assert.ok(Math.abs(w - 24) <= 1 && Math.abs(h - 22) <= 1, row + ': action button keeps 24x22');
+        }
         const before = await box.isChecked();
         // Prevent navigation only; native label default behavior remains intact.
         await frame.locator(row + ' .links a').first().evaluate(el => el.addEventListener('click', e => e.preventDefault(), { once: true }));
@@ -122,8 +170,13 @@ const [base, shots] = process.argv.slice(2);
       await pill.evaluate(el => { el.textContent = ''; });
     }
     const originalTab = await frame.locator('.dgrid').getAttribute('data-tab');
+    const answeredRows = frame.locator('article[data-history-item="6"]');
+    assert.ok(await answeredRows.count() > 0, 'answered check history rendered');
+    for (const row of await answeredRows.all()) assert.notEqual(await row.evaluate(el => getComputedStyle(el).display), 'grid');
+    for (const id of [2, 4]) assert.equal(await frame.locator('#item-' + id + ' .wb-askjump').count(), 1);
     await openRows(1280);
     await openRows(640);
+    await openRows(350);
     await tab.setViewportSize({ width: 1280, height: 900 });
     await clear(frame);
     const hiddenBoxState = await frame.locator('#item-2 input').isChecked();
