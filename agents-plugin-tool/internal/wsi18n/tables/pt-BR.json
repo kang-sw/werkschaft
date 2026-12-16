@@ -5095,7 +5095,7 @@
   "js.settings.tier_routing.insp.mode.concrete": "Concreto",
   "js.settings.tier_routing.insp.mode.concrete_hint": "Escolha diretamente o harness, o modelo e o esforço",
   "js.settings.tier_routing.insp.mode.follow": "Seguir padrão",
-  "js.settings.tier_routing.insp.mode.tier": "Tier",
+  "js.settings.tier_routing.insp.mode.tier": "Nível",
   "js.settings.tier_routing.insp.mode.tier_hint": "Aponte para um grupo, um slot de harness ou um pacote",
   "js.settings.tier_routing.insp.none": "Caller (sem ponteiro)",
   "js.settings.tier_routing.insp.size_mode": "Tratamento de tamanho",

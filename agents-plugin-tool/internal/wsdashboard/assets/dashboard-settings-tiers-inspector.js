@@ -21,6 +21,22 @@
   // Set while a panel is replaced by its own newer rendering, when losing focus
   // is not the user leaving a field.
   let rebuilding = false;
+  // Dispose callbacks of the controls built by the panel render in progress
+  // (rendering is synchronous), and the ones each finished panel owns. A panel
+  // that is replaced or closed runs its callbacks, so the global choices hooks
+  // of its model pickers do not pile up across rebuilds.
+  let collecting = null;
+  const panelDisposers = new WeakMap();
+  function ownControls(controls) {
+    if (collecting && controls && typeof controls.dispose === "function") collecting.push(controls.dispose);
+    return controls;
+  }
+  function disposePanel(box) {
+    const list = box && panelDisposers.get(box);
+    if (!list) return;
+    panelDisposers.delete(box);
+    list.forEach(function (fn) { fn(); });
+  }
 
   function option(value, text) {
     const node = el("option", "", text);
@@ -29,13 +45,12 @@
   }
   // ctl names a control "<group>:<part>" so focus finds it again after a rebuild.
   function ctl(node, key) { node.dataset.inspCtl = key; return node; }
-  function visibleBundles(bundles) { return window.WsTierPins ? window.WsTierPins.visibleBundles(bundles) : (bundles || []); }
   function retiredLabel() { return RETIRED + " (" + tr("js.settings.tier_routing.retired_pi") + ")"; }
   function slug(host, name) {
     const view = host.S.view, pins = window.WsTierPins;
     if (!M.SLUG.test(name)) return tr("js.settings.tier_routing.name.hint");
     if (M.RESERVED_TIERS && M.RESERVED_TIERS.indexOf(name) >= 0) return tr("js.settings.tier_routing.name_reserved", name);
-    if (pins && pins.reservedNameError(name, { isNew: true })) return tr("js.settings.tier_routing.modal.name_reserved_prefix", pins.PIN_PREFIX);
+    if (pins && pins.reservedNameError(name, { isNew: true })) return say("js.settings.tier_routing.modal.name_reserved_prefix", "Names starting with {0} are reserved. Pick another name.", pins.PIN_PREFIX);
     if (M.findNode(view, name) || M.findBundle(view, name)) return tr("js.settings.tier_routing.name_taken", name);
     const pr = host.S.scope === "global" && host.S.scopes && host.S.scopes.global ? host.S.scopes.global.pendingRename : null;
     if (pr && pr.from === name) return tr("js.settings.tier_routing.modal.pending_rename_from_taken", name);
@@ -164,7 +179,7 @@
     if (!primary) harnesses.append(option("caller:@caller", tr("js.settings.tier_routing.dynamic.caller")));
     harnesses.append(option("lead:@lead", tr("js.settings.tier_routing.dynamic.lead")));
     target.append(harnesses);
-    const offered = visibleBundles(view.bundles);
+    const offered = M.visibleBundles(view.bundles);
     if (offered.length) {
       const bundles = document.createElement("optgroup");
       bundles.label = tr("js.settings.tier_routing.group.bundles");
@@ -272,7 +287,7 @@
       if (done && done.action === "copied") host.toast(say("js.settings.tier_routing.insp.concrete.detached", "{0} now has its own copy. The other pointers keep the previous model.", pointerLabel(node, selector)), "ok", true);
       return Boolean(done);
     }
-    controls = window.WsTierBundleModal.buildSlotControls(slot, {
+    controls = ownControls(window.WsTierBundleModal.buildSlotControls(slot, {
       size: selector,
       hasWerkCol: slot.harness === "werk",
       onChange: function (info) {
@@ -280,7 +295,7 @@
         sync();
         if (!(info.commit && commit()) && info.needsRebuild) host.refreshInspector();
       }
-    });
+    }));
     // A typed model counts when the user leaves the field, also after a rebuild
     // replaced the input and its native change event with it.
     controls.modelInput.addEventListener("blur", function () { if (!rebuilding && held.has(st.key)) commit(); });
@@ -473,7 +488,7 @@
       hGroup.append(o);
     });
     targetSel.append(hGroup);
-    const offered = visibleBundles(host.S.view && host.S.view.bundles);
+    const offered = M.visibleBundles(host.S.view && host.S.view.bundles);
     if (offered.length) {
       const bGroup = document.createElement("optgroup");
       bGroup.label = tr("js.settings.tier_routing.group.bundles");
@@ -521,10 +536,17 @@
     box.dataset.tierInspector = S.selected.type;
     const head = el("div", "insp-hd");
     const close = ctl(btn("x close", "×", function () { host.select(null); }, tr("js.settings.tier_routing.insp.close")), "panel:close");
-    if (S.selected.type === "node") {
-      const node = M.findNode(S.view, S.selected.name);
-      if (node) nodePanel(host, box, head, close, node);
-    } else if (S.selected.type === "newgroup") groupPanel(host, box, head, close);
+    const outer = collecting, owned = [];
+    collecting = owned;
+    try {
+      if (S.selected.type === "node") {
+        const node = M.findNode(S.view, S.selected.name);
+        if (node) nodePanel(host, box, head, close, node);
+      } else if (S.selected.type === "newgroup") groupPanel(host, box, head, close);
+    } finally {
+      collecting = outer;
+      if (owned.length) panelDisposers.set(box, owned);
+    }
     if (!host.editable) box.querySelectorAll("select, input, button:not(.close)").forEach(function (c) { c.disabled = true; });
     return box;
   }
@@ -621,6 +643,7 @@
       rebuilding = true;
       gone.remove();
       rebuilding = false;
+      disposePanel(gone);
     }
     function open() {
       close(true);
@@ -641,5 +664,5 @@
     return { open: open, close: close, position: position };
   }
 
-  window.WsTierInspector = { render: render, slug: slug, floating: floating };
+  window.WsTierInspector = { render: render, slug: slug, floating: floating, disposePanel: disposePanel };
 })();

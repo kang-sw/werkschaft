@@ -7,15 +7,7 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el;
 
-  function pinDisplay(route, value) {
-    const pins = window.WsTierPins;
-    if (!route || !route.pin || !value) return value || "";
-    if (value === route.bundle ||
-        (pins && typeof pins.isPinToken === "function" && pins.isPinToken(value))) {
-      if (pins && typeof pins.label === "function") return pins.label(route.pin) || value;
-    }
-    return value;
-  }
+  const pinDisplay = G.pinDisplay;
 
   function create(options) {
     const tip = el("div", "tr-tip");

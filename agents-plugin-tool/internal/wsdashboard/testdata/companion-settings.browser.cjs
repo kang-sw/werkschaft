@@ -11,7 +11,7 @@ const persona = { name: 'Fixture Fox', voice: 'Speaks in short, upbeat lines.\nN
 // The fixture daemon has no harness registry behind /api/companion/agents (the
 // MCP server installs one); a fixed readback lets the Brain and Body tier rows draw.
 const agentsReadback = {
-  body: { configured: '', harness: 'claude', tier: 'small', model: 'claude-small', effort: 'low', available: true },
+  body: { configured: 'ws-pin-saved', harness: 'codex', tier: 'large', model: 'saved-model', effort: 'max', available: true },
   work: { configured: 'ws-pin-saved', harness: 'codex', tier: 'large', model: 'saved-model', effort: 'max', available: true },
   options: [
     { value: 'auto', kind: 'auto' },
@@ -193,7 +193,12 @@ async function shot(page, name) {
     assert.equal(await brainRow.locator('[data-companion-agent-source="work"]').textContent(), 'saved-model · max');
     assert.equal(await panel.locator('[data-companion-agent-role="body"] select').count(), 1, 'the Body select stays');
     assert.equal(await panel.locator('[data-companion-agent-role="body"] option[value="ws-pin-hidden"]').count(), 0, 'unselected pin options stay hidden');
-    assert.equal(await panel.locator('[data-companion-agent-role="body"] option[value="ws-pin-saved"]').count(), 0, 'other pin options stay hidden');
+    // The Body's own saved pin stays selected and reads as its binding, never as the generated id.
+    const bodySelect = panel.locator('[data-companion-agent-role="body"] select');
+    assert.equal(await bodySelect.inputValue(), 'ws-pin-saved', 'the saved pin stays selected on the Body row');
+    assert.equal(await panel.locator('[data-companion-agent-role="body"] option[value="ws-pin-saved"]').count(), 1, 'the saved pin is the one pin option kept');
+    assert.equal(await bodySelect.locator('option:checked').textContent(), 'saved-model · max');
+    assert.doesNotMatch(await bodySelect.locator('option:checked').textContent(), /ws-pin-/);
     // The stage scene rows live on the Scenery page, not on Companion General.
     assert.equal(await panel.locator('[data-config-key="dashboard.companion_stage_scene"]').count(), 0, 'Companion General carries no scene row');
     await sframe.locator('[data-settings-section="scenery"]').click();

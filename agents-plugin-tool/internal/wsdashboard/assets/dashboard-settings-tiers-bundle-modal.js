@@ -117,19 +117,29 @@
       }
     }) : null;
 
+    let unsubscribeChoices = null;
     if (cb && !readOnly) {
       cb.loadChoices().then(function () {
         if (harnessSel.isConnected) syncChoices(providerSel.value, effortSel.value);
       });
       if (typeof cb.subscribe === "function") {
         let seenConnected = false;
-        cb.subscribe(function () {
+        unsubscribeChoices = cb.subscribe(function () {
           if (harnessSel.isConnected) syncChoices(providerSel.value, effortSel.value);
         }, function () {
           if (harnessSel.isConnected) seenConnected = true;
           return seenConnected && !harnessSel.isConnected;
         });
       }
+    }
+
+    // dispose drops both global registrations (the choices subscription and the
+    // model combobox's refresh hook); the owner calls it when it replaces or
+    // closes these controls. Idempotent.
+    function dispose() {
+      if (typeof unsubscribeChoices === "function") unsubscribeChoices();
+      unsubscribeChoices = null;
+      if (modelCtl && typeof modelCtl.dispose === "function") modelCtl.dispose();
     }
 
     function emitChange(needsRebuild, commit) {
@@ -213,7 +223,8 @@
       modelInput: modelInput,
       modelCtl: modelCtl,
       modelWrap: modelWrap,
-      effortSel: effortSel
+      effortSel: effortSel,
+      dispose: dispose
     };
   }
 
@@ -227,6 +238,15 @@
     // Active row drag, and whether its trailing click on the backdrop is ignored.
     let drag = null, swallowClick = false;
     const dragOwner = {};
+    // dispose callbacks of the row controls on screen; run whenever the rows are
+    // rebuilt and when the modal closes, so no global hook outlives its row.
+    let rowDisposers = [];
+
+    function disposeRows() {
+      const list = rowDisposers;
+      rowDisposers = [];
+      list.forEach(function (fn) { fn(); });
+    }
 
     function seedHarness() {
       const view = host.S.view;
@@ -410,17 +430,41 @@
       else paintMarker();
     }
 
+    // The release only records where the pointer ended: geometry is read in the
+    // read phase (when a quick flick ended before the first measure ran) and the
+    // drop is finished in the write phase. A modal close or an Escape in between
+    // ends the drag, so the write sees a different `drag` and does nothing.
+    function finishDrop(d) {
+      if (drag !== d) return;
+      if (!d.rows) {
+        endDrag();
+        return;
+      }
+      const gap = dragGap(), index = d.index;
+      endDrag();
+      moveRow(M.SIZES[index], M.SIZES[gap > index ? gap - 1 : gap]);
+    }
+
     function onDragUp(e) {
       if (!drag || e.pointerId !== drag.pointerId) return;
       if (!drag.on) {
         endDrag();
         return;
       }
-      drag.y = e.clientY;
-      if (!drag.rows) measureDrag();
-      const gap = dragGap(), index = drag.index;
-      endDrag();
-      moveRow(M.SIZES[index], M.SIZES[gap > index ? gap - 1 : gap]);
+      const d = drag;
+      d.y = e.clientY;
+      // The click that follows this release must not close the dialog.
+      swallowClick = true;
+      window.removeEventListener("pointermove", onDragMove);
+      window.removeEventListener("pointerup", onDragUp);
+      window.removeEventListener("pointercancel", onDragCancel);
+      if (typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function") {
+        if (!d.rows) window.wsReadPhase(measureDrag, { owner: dragOwner, key: "rows" });
+        window.wsWritePhase(function () { finishDrop(d); }, { owner: dragOwner, key: "drop" });
+      } else {
+        if (!d.rows) measureDrag();
+        finishDrop(d);
+      }
     }
 
     function onDragCancel(e) {
@@ -868,6 +912,7 @@
       closeBadgePopover(false);
       const cb = window.WsSettingsCombobox;
       if (cb && cb.closeActive) cb.closeActive();
+      disposeRows();
       bodyEl.replaceChildren();
 
       const isMulti = state.mode === "multi";
@@ -907,6 +952,7 @@
             updateLiveFeedback();
           }
         });
+        rowDisposers.push(ctrls.dispose);
         singleRow.append(ctrls.harnessSel);
         if (hasWerk) singleRow.append(ctrls.providerWrap);
         singleRow.append(ctrls.modelWrap, ctrls.effortSel);
@@ -944,6 +990,7 @@
                 updateLiveFeedback();
               }
             });
+            rowDisposers.push(ctrls.dispose);
             row.append(ctrls.harnessSel);
             if (hasWerk) row.append(ctrls.providerWrap);
             row.append(ctrls.modelWrap, ctrls.effortSel);
@@ -1214,6 +1261,7 @@
       if (cb && cb.closeActive) cb.closeActive();
       endDrag();
       closeBadgePopover(false);
+      disposeRows();
       clip = null;
       announce("");
       destroyHold();

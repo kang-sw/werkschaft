@@ -2072,6 +2072,8 @@ test('inspector text is translated in every table and falls back to English on a
       if (name !== 'en.json' && /hint|confirm|global_only|detached|invalid|not_applied|choose_target/.test(key)) assert.notEqual(table[key], enTable[key], name + ' ' + key);
     }
   }
+  const reserved = 'js.settings.tier_routing.modal.name_reserved_prefix';
+  added.push(reserved);
   const older = Object.fromEntries(Object.entries(enTable).filter(([key]) => !added.includes(key)));
   const texts = [];
   for (const table of [older, enTable]) {
@@ -2080,9 +2082,134 @@ test('inspector text is translated in every table and falls back to English on a
     control(f.card, '*:mode-concrete').click();
     const insp = f.card.querySelector('[data-tier-inspector]');
     texts.push(insp.textContent + insp.querySelectorAll('button').map(b => b.title + (b.getAttribute('aria-label') || '')).join());
+    // The new-group form refuses a reserved name with a message that must not show its raw key.
+    f.card.querySelector('.tr-add-group').click();
+    const form = f.card.querySelector('.grp-form');
+    form.querySelector('input').value = 'ws-pin-mine';
+    form.dispatchEvent({type: 'submit', bubbles: true, cancelable: true});
+    texts.push(form.querySelector('.grp-err').textContent);
   }
-  assert.equal(texts[0], texts[1], 'the built-in English equals the table');
-  assert.doesNotMatch(texts[0], /js\.settings/);
+  assert.equal(texts[0], texts[2], 'the built-in English equals the table');
+  assert.equal(texts[1], texts[3], 'the reserved-name message falls back to English too');
+  assert.equal(texts[1], 'Names starting with ws-pin- are reserved. Pick another name.');
+  assert.doesNotMatch(texts[0] + texts[1], /js\.settings/);
+});
+
+// ---- Round 1 review repairs: disposal, size-qualified pins, deferred drop, reduced motion
+const hooks = f => f.win.WsSettingsCombobox.liveHookCount();
+
+test('rebuilding a concrete inspector releases its refresh hooks and closing returns to the start', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}}});
+  await f.win.WsSettingsCombobox.loadChoices();
+  await tick();
+  const start = hooks(f);
+  selectNode(f.card, 'review');
+  assert.ok(control(f.card, '*:mode-concrete'), 'the pointer is a concrete pin');
+  const opened = hooks(f);
+  assert.ok(opened > start, 'the concrete controls subscribed');
+  for (let i = 0; i < 8; i += 1) {
+    exceptionSwitch(f.card).click();
+    assert.equal(hooks(f), opened, 'rebuild ' + i + ' keeps the subscription count flat');
+  }
+  selectNode(f.card, 'explore');
+  selectNode(f.card, 'review');
+  assert.equal(hooks(f), opened, 'a node change replaces the panel without adding hooks');
+  f.card.querySelector('[data-tier-inspector] .close').click();
+  assert.equal(f.card.querySelector('[data-tier-inspector]'), null);
+  assert.equal(hooks(f), start, 'closing drops every hook');
+});
+
+test('a size-qualified pointer to a single-slot pin shows the pin label and its binding in the graph and tip', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}}});
+  const G = f.win.WsTierGraph;
+  const node = f.state.view.nodes.find(n => n.name === 'review');
+  const route = node.routes.find(r => r.pin && r.bundle === 'ws-pin-aaaaaaaa');
+  assert.ok(route, 'the review route resolves to the pin');
+  const label = G.pinDisplay(route, route.bundle);
+  assert.match(label, /claude · opus · high/);
+  assert.doesNotMatch(label, /ws-pin-/);
+  assert.equal(G.pinDisplay(route, route.bundle + ':small'), label, 'the size suffix keeps the label');
+  assert.equal(G.pinDisplay(route, 'codex.small'), 'codex.small', 'another target keeps its own text');
+  assert.equal(G.pinDisplay({}, 'ws-pin-bbbbbbbb:small'), 'ws-pin-bbbbbbbb:small', 'a route without a pin has nothing to relabel');
+  route.token = route.bundle + ':small';
+  (route.hops || []).forEach(hop => { if (hop.to) hop.to = route.bundle + ':small'; });
+  const chips = G.routeChips(route).textContent;
+  assert.match(chips, /claude · opus · high/);
+  assert.doesNotMatch(chips, /ws-pin-/);
+  node.routes = [route];
+  f.card.querySelector('[data-node="review"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  const path = f.card.querySelector('.tr-tip .tt-path').textContent;
+  assert.match(path, /claude · opus · high/);
+  assert.doesNotMatch(path, /ws-pin-/);
+});
+
+// A queued read/write scheduler: reads run before writes at the flush, as in the page.
+const installPhases = f => {
+  const reads = [], writes = [];
+  const queue = (list, fn, opt) => {
+    const at = list.findIndex(x => x.opt && opt && x.opt.owner === opt.owner && x.opt.key === opt.key);
+    if (at >= 0) list[at] = {fn, opt};
+    else list.push({fn, opt});
+  };
+  f.win.wsReadPhase = (fn, opt) => queue(reads, fn, opt);
+  f.win.wsWritePhase = (fn, opt) => queue(writes, fn, opt);
+  return {
+    flush() {
+      while (reads.length || writes.length) {
+        reads.splice(0).forEach(x => x.fn());
+        writes.splice(0).forEach(x => x.fn());
+      }
+    },
+  };
+};
+const countRects = (f, counter) => {
+  const nodes = SIZES.map(size => rowNode(f, size));
+  nodes.push(nodes[0].parentNode);
+  nodes.forEach(node => {
+    const read = node.getBoundingClientRect;
+    node.getBoundingClientRect = () => { counter.n += 1; return read(); };
+  });
+};
+
+test('a drop reads no geometry in the pointer listener and a quick flick still lands at the right index', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const phases = installPhases(f);
+  const counter = {n: 0};
+  countRects(f, counter);
+  startDrag(f, 'small');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  assert.equal(counter.n, 0, 'neither the move nor the release measured anything');
+  assert.deepEqual(rowModels(f), ['s', 'm', 'l', null], 'nothing moves before the write phase');
+  phases.flush();
+  assert.ok(counter.n > 0, 'the rows were measured in the read phase');
+  assert.deepEqual(rowModels(f), ['m', 'l', 's', null], 'the flick lands where the pointer ended');
+  assert.equal(live(f), 'Moved S to L.');
+  assert.equal(modal(f).classList.contains('is-row-dragging'), false);
+  const d = modal(f);
+  d.dispatchEvent({type: 'click', bubbles: true});
+  assert.equal(d.open, true, 'the click after the release does not close the dialog');
+});
+
+test('closing the modal before the deferred drop finishes cancels it without a write', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const phases = installPhases(f);
+  startDrag(f, 'small');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  modal(f).querySelector('.bm-cancel-btn').click();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  assert.doesNotThrow(() => phases.flush());
+  assert.equal(f.state.scopes.global.undo.length, 0, 'the drop wrote nothing');
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+});
+
+test('the switch and its knob stop animating under reduced motion', () => {
+  const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers.css'), 'utf8');
+  const blocks = css.match(/@media \(prefers-reduced-motion: reduce\) \{[^@]*?\n\}/g) || [];
+  assert.ok(blocks.some(b => /\.tr-card \.tr-switch,\s*\.tr-card \.tr-switch::after \{ transition: none; \}/.test(b)), 'the switch and its pseudo-element are named');
 });
 
 test('the size column takes the width of its longest label', () => {

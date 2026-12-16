@@ -78,10 +78,22 @@ async function checkPointerModes(ctx) {
   const ctl = key => panel.locator(`[data-insp-ctl="${key}"]`);
   const focused = key => panel.locator(`[data-insp-ctl="${key}"]:focus`).waitFor();
   const toggle = panel.locator('[data-tier-exceptions]');
+  // Leaving a field rebuilds the inspector as a new node. A screenshot that began
+  // on the old node reports it detached, so the panel is located again (bounded).
+  const shoot = async file => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await panel.screenshot({ path: file, animations: 'disabled' });
+        return;
+      } catch (error) {
+        if (attempt >= 3 || !/not attached/.test(String(error && error.message))) throw error;
+      }
+    }
+  };
   const capture = async name => {
     for (const mode of ['light', 'dark']) {
       await theme(mode);
-      await panel.screenshot({ path: shot('inspector-' + name + '-' + mode + '.png'), animations: 'disabled' });
+      await shoot(shot('inspector-' + name + '-' + mode + '.png'));
     }
     await theme('light');
   };

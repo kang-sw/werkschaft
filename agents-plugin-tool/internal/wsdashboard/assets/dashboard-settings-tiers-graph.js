@@ -26,26 +26,22 @@
     }
     return fallback || "";
   }
+  // pinDisplay is the one text for a pin on a route: its readable label in place
+  // of the generated bundle name, also for name:size, which picks the only slot
+  // of that same bundle. The dock trace and the hover tooltip both use it.
   function pinDisplay(route, value) {
     const pins = window.WsTierPins;
     if (!route || !route.pin || !value) return value || "";
-    if (value === route.bundle ||
-        (pins && typeof pins.isPinToken === "function" && pins.isPinToken(value))) {
+    const bare = String(value).split(":")[0];
+    if (bare === route.bundle || (pins && typeof pins.isPinToken === "function" && pins.isPinToken(bare))) {
       return pinLabel(route.pin, value);
     }
     return value;
   }
-  function visibleBundles(bundles) {
-    const pins = window.WsTierPins;
-    const list = bundles || [];
-    return pins && typeof pins.visibleBundles === "function" ? pins.visibleBundles(list) : list;
-  }
-  function bundleOptionText(pointer, view) {
-    const pins = window.WsTierPins;
-    if (!pointer || !pins || typeof pins.isPin !== "function" || typeof pins.label !== "function") return pointer || "";
-    const decoded = M.decode(pointer, view);
-    const bundle = decoded && decoded.kind === "bundle" ? M.findBundle(view, decoded.name) : null;
-    return bundle && pins.isPin(bundle.name, bundle) ? pinLabel(bundle, pointer) : pointer;
+  // A bare row's pointer reads as the pin's label; a dangling row has no pin and
+  // keeps its raw pointer.
+  function bundleOptionText(row) {
+    return row.pin ? pinLabel(row.pin, row.pointer) : row.pointer || "";
   }
 
   function el(tag, cls, text) {
@@ -224,7 +220,7 @@
       });
       select.append(group);
     });
-    const bundles = visibleBundles(view.bundles);
+    const bundles = M.visibleBundles(view.bundles);
     if (bundles.length) {
       const group = document.createElement("optgroup");
       group.label = tr("js.settings.tier_routing.group.bundles");
@@ -255,7 +251,7 @@
       select.setAttribute("aria-label", tr("js.settings.tier_routing.bare.target", b.size));
       bareOptions(host, select, b.size);
       if (b.pointer && !Array.from(select.options).some(function (o) { return o.value === b.pointer; })) {
-        const o = el("option", "", bundleOptionText(b.pointer, view));
+        const o = el("option", "", bundleOptionText(b));
         o.value = b.pointer;
         select.append(o);
       }
@@ -303,7 +299,7 @@
     return mark;
   }
   function palette(host, col, plan) {
-    const S = host.S, view = S.view, u = M.usage(view), bundles = visibleBundles(view.bundles);
+    const S = host.S, view = S.view, u = M.usage(view), bundles = M.visibleBundles(view.bundles);
     const caller = el("div", "term caller d-caller");
     caller.dataset.id = "caller";
     caller.tabIndex = 0;
@@ -545,5 +541,5 @@
     return banner;
   }
 
-  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, text: text, el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, unsupportedBanner: unsupportedBanner };
+  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, text: text, el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, pinDisplay: pinDisplay, unsupportedBanner: unsupportedBanner };
 })();

@@ -203,6 +203,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .tr-card * { animation: none !important; transition: none !important; }
+  /* `*` never matches a pseudo-element: the switch knob needs its own entry. */
+  .tr-card .tr-switch, .tr-card .tr-switch::after { transition: none; }
 }
 
 .tr-card .tr-warning { color: var(--wb-warn-ink); }
