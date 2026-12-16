@@ -124,6 +124,7 @@ func TestDoCoreFormatCompatibility(t *testing.T) {
 		{"doc", "  JsOn ", true, true, false},
 		{"doc", "invalid", false, false, false},
 		{"runtime.read", "  ", false, true, false},
+		{"runtime.read", " JsON ", true, true, false},
 		{"runtime.read", "invalid", false, false, false},
 		{"git.resolve_impl_branch", "", false, true, false},
 		{"git.resolve_impl_branch", "  JSON ", true, true, false},
@@ -138,7 +139,8 @@ func TestDoCoreFormatCompatibility(t *testing.T) {
 			case "git.resolve_impl_branch":
 				args["ticket_stem"], args["base"] = "260921-feat-example", "develop"
 			}
-			code := "return typeof ws." + tc.name + "(" + catalogLiteral(args) + ");"
+			field := map[string]string{"doc": "tools", "runtime.read": "version", "git.resolve_impl_branch": "branch"}[tc.name]
+			code := "return ws." + tc.name + "(" + catalogLiteral(args) + ");"
 			if toolDeclaresSessionKey(tc.name) {
 				args["session_key"] = key
 			}
@@ -153,15 +155,22 @@ func TestDoCoreFormatCompatibility(t *testing.T) {
 				}
 				return
 			}
-			if got := toolText(t, direct); json.Valid([]byte(got)) != tc.directJSON {
-				t.Fatalf("direct JSON=%v expected, got %q", tc.directJSON, got)
+			text := toolText(t, direct)
+			if tc.directJSON {
+				var out map[string]any
+				if err := json.Unmarshal([]byte(text), &out); err != nil || out[field] == nil {
+					t.Fatalf("expected direct JSON with %s, got %.200s", field, text)
+				}
+			} else if json.Valid([]byte(text)) {
+				t.Fatalf("expected direct text, got %.200s", text)
 			}
-			want := "string"
+			got := doValue(t, inner)
 			if tc.innerJSON {
-				want = "object"
-			}
-			if got := doValue(t, inner); got != want {
-				t.Fatalf("inner type = %v, want %s", got, want)
+				if obj, ok := got.(map[string]any); !ok || obj[field] == nil {
+					t.Fatalf("expected inner JSON with %s, got %v", field, got)
+				}
+			} else if _, ok := got.(string); !ok {
+				t.Fatalf("expected inner text, got %v", got)
 			}
 		})
 	}
@@ -182,6 +191,8 @@ func TestDoCorePaddedJSON(t *testing.T) {
 			s, key := doTestServer(t)
 			args := map[string]any{"format": " JsON "}
 			switch tc.name {
+			case "api.list":
+				mustWrite(t, s.root, "ai-docs/.deps/go/README.md", "go")
 			case bootstrapToolName:
 				args["root"], args["capability"] = t.TempDir(), "leaf"
 			case "config.get":
@@ -197,8 +208,13 @@ func TestDoCorePaddedJSON(t *testing.T) {
 			var out map[string]any
 			text := toolText(t, direct)
 			if tc.name == "api.list" {
-				if strings.TrimSpace(text) != "[]" || doValue(t, runDo(t, s, key, "return Array.isArray("+call+");")) != true {
-					t.Fatal("expected an empty domain array")
+				var domains []string
+				if err := json.Unmarshal([]byte(text), &domains); err != nil || !slices.Equal(domains, []string{"go"}) {
+					t.Fatalf("expected go domain, got %q", text)
+				}
+				got := doValue(t, runDo(t, s, key, "return "+call+";"))
+				if items, ok := got.([]any); !ok || len(items) != 1 || items[0] != "go" {
+					t.Fatalf("expected go domain via ws/do, got %v", got)
 				}
 				return
 			}

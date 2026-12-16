@@ -54,9 +54,9 @@ declare namespace ws {
 declare namespace ws {
   namespace playbook {
     /**
-     * Return the worktree's cached prompt path, recommended tier when specified and config-resolved model and effort. Lead renders embed a new child session key. For a top-level lead rendering delegate-implementer, nonblank context.plan_stem reserves an empty file under ai-docs/.plans/ and adds a final plan-path: line.
+     * Write a new prompt file to the worktree cache and return its path, recommended tier when specified and config-resolved model and effort. Lead renders embed a new child session key. For a top-level lead rendering delegate-implementer, nonblank context.plan_stem reserves an empty file under ai-docs/.plans/ and adds a final plan-path: line.
      * @tier 1
-     * @brief Return cached prompt path, tier, model and effort. Leads mint a child key.
+     * @brief Write prompt to cache. Get path, tier, model, effort. Leads mint a child key.
      */
     function render(args: {
       /**

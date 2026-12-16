@@ -496,6 +496,7 @@ func TestDocCoreDiscoveryTerms(t *testing.T) {
 		{"lead-only", []string{bootstrapToolName, "workflow_manual", "workflow_state", "config.tune"}},
 		{"plan_stem", []string{"playbook.render"}},
 		{"RFC 7396", []string{"agenda.set"}},
+		{"summary", []string{"agenda.list"}},
 		{"defer", []string{"todo.check"}},
 		{"tuning", []string{"config.list"}},
 		{"knob", []string{"config.list"}},

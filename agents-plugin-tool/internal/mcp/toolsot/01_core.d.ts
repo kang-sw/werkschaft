@@ -239,7 +239,7 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * List session agenda keys with one-line summaries by default. Choose either key for one bare JSON value or full=true for Markdown with a JSON block per key. Empty lists return text. A missing key is an error.
+     * Show a one-line summary for each session agenda key by default. Choose either key for one bare JSON value or full=true for Markdown with a JSON block per key. Empty lists return text. A missing key is an error.
      * @tier 1
      * @brief List summaries. key reads JSON, full=true shows JSON per Markdown section.
      */
