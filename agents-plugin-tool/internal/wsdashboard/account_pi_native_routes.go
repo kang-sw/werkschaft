@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
 const piNativeRespondMax = 8 << 10
@@ -107,16 +108,12 @@ func (d *Daemon) handleAccountPiNativeStart(w http.ResponseWriter, r *http.Reque
 		accountError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if d.piRuntime == nil || !d.piRuntime.Status().Installed {
-		accountError(w, http.StatusConflict, "runtime_not_installed")
+	runtime, ok := d.piLoginRuntime(w)
+	if !ok {
 		return
 	}
 	if d.accountSlots == nil {
 		accountError(w, http.StatusServiceUnavailable, "slot_registry_unavailable")
-		return
-	}
-	if d.piRuntimeState.isBusy() {
-		accountError(w, http.StatusConflict, "runtime_busy")
 		return
 	}
 
@@ -177,13 +174,6 @@ func (d *Daemon) handleAccountPiNativeStart(w http.ResponseWriter, r *http.Reque
 		}
 	}()
 
-	// Runtime install/uninstall set their flag then check isRunning(); re-checking after our
-	// own flag is set closes the window in which both could pass (the defer releases starting).
-	if d.piRuntimeState.isBusy() {
-		accountError(w, http.StatusConflict, "runtime_busy")
-		return
-	}
-
 	if !existing {
 		var err error
 		if dir, err = wscred.CreateManagedSlotDirUnder(d.dir, piRPCHarnessName, slotID); err != nil {
@@ -197,7 +187,7 @@ func (d *Daemon) handleAccountPiNativeStart(w http.ResponseWriter, r *http.Reque
 	att := newPiNativeAttempt(uuid.NewString())
 	att.slotID, att.label, att.provider, att.method = slotID, label, provider, body.Method
 	att.dir, att.existing, att.releaseTempDeny = filepath.Clean(dir), existing, releaseDeny
-	cmd, stdin, stdout, err := d.spawnPiBridge(piNativeSpec{action: "login", provider: provider, method: body.Method, dir: att.dir})
+	cmd, stdin, stdout, err := d.spawnPiBridge(runtime, piNativeSpec{action: "login", provider: provider, method: body.Method, dir: att.dir})
 	if err != nil {
 		accountError(w, http.StatusInternalServerError, "login_start_failed")
 		return
@@ -389,8 +379,8 @@ func (d *Daemon) handleAccountPiNativeLogout(w http.ResponseWriter, r *http.Requ
 		accountError(w, http.StatusBadRequest, "invalid_provider")
 		return
 	}
-	if d.piRuntime == nil || !d.piRuntime.Status().Installed {
-		accountError(w, http.StatusConflict, "runtime_not_installed")
+	runtime, ok := d.piLoginRuntime(w)
+	if !ok {
 		return
 	}
 	if d.accountSlots == nil {
@@ -401,10 +391,6 @@ func (d *Daemon) handleAccountPiNativeLogout(w http.ResponseWriter, r *http.Requ
 	dir, ok := d.piSlotDir(slotID)
 	if !ok {
 		accountError(w, http.StatusNotFound, "account_slot_not_found")
-		return
-	}
-	if d.piRuntimeState.isBusy() {
-		accountError(w, http.StatusConflict, "runtime_busy")
 		return
 	}
 	c := &d.piNative
@@ -421,14 +407,10 @@ func (d *Daemon) handleAccountPiNativeLogout(w http.ResponseWriter, r *http.Requ
 		c.starting = false
 		c.mu.Unlock()
 	}()
-	if d.piRuntimeState.isBusy() { // see handleAccountPiNativeStart
-		accountError(w, http.StatusConflict, "runtime_busy")
-		return
-	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), piNativeLogoutLimit)
 	defer cancel()
-	err := d.runPiNativeLogout(ctx, provider, filepath.Clean(dir))
+	err := d.runPiNativeLogout(ctx, runtime, provider, filepath.Clean(dir))
 	piSlotProviders.invalidate(dir) // the credential store may have changed even on failure
 	if err != nil {
 		code := "logout_failed"
@@ -447,8 +429,8 @@ func (d *Daemon) handleAccountPiNativeLogout(w http.ResponseWriter, r *http.Requ
 }
 
 // runPiNativeLogout runs the one-shot bridge logout and requires its done frame.
-func (d *Daemon) runPiNativeLogout(ctx context.Context, provider, dir string) error {
-	cmd, stdin, stdout, err := d.spawnPiBridge(piNativeSpec{action: "logout", provider: provider, dir: dir})
+func (d *Daemon) runPiNativeLogout(ctx context.Context, runtime wspiruntime.RuntimeStatus, provider, dir string) error {
+	cmd, stdin, stdout, err := d.spawnPiBridge(runtime, piNativeSpec{action: "logout", provider: provider, dir: dir})
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ const BREAKAWAY_SIGNAL = 'WS_DAEMON_BREAKAWAY_DENIED=5';
 const SCRUBBED_ENV = [
   'WS_HOSTED_SESSION', 'WS_HOSTED_SESSION_KEY', 'WS_HOSTED_SESSION_ROW', 'WS_MCP_HARNESS_PID',
   'WS_MCP_PROJECT_ROOT', 'WS_MCP_DASHBOARD_DEV_SOURCE', 'WS_RSRC_DEV_CHECKOUT',
-  'WS_DASHBOARD_EXPECTED_HASH', 'WS_MCP_LAUNCHER_START_LOCK_HELD',
+  'WS_DASHBOARD_EXPECTED_HASH', 'WS_MCP_LAUNCHER_START_LOCK_HELD', 'WS_DESKTOP_ELECTRON_BINARY',
 ];
 
 const emptyLaunch = () => ({ spawned: false, started: false, exitCode: null, stderr: Buffer.alloc(0) });
@@ -59,6 +59,7 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
   const childEnv = scrubbedEnv(env, platform);
   Object.assign(childEnv, {
     WS_CACHE_HOME: cache,
+    WS_DESKTOP_ELECTRON_BINARY: process.execPath,
     WS_RSRC_ROOT: path.join(candidate.root, 'rsrc'),
     WS_SKILLS_ROOT: path.join(candidate.root, 'skills'),
     WS_MCP_CONFIG_MANIFESTS: candidate.configManifests.join(';'),

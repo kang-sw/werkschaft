@@ -32,6 +32,9 @@ func (e *ErrHolderDraining) Error() string {
 	return fmt.Sprintf("holder %s is draining (%d remaining children)", e.HolderID, len(e.RemainingChildIDs))
 }
 
+// ShardAdapterFramed selects the opaque line-envelope adapter at bootstrap.
+const ShardAdapterFramed = "framed"
+
 type EnsureOptions struct {
 	// InstanceID is the lowercase 32-hex holder ID for a shard only.
 	InstanceID string

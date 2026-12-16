@@ -818,7 +818,8 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		if adapter, ok := backend.(interface{ configureShard(*conv, StartSpec) }); ok {
 			adapter.configureShard(c, spec)
 		}
-		if spec.Holder.shardEnabled {
+		required, ok := backend.(interface{ requiresShard(StartSpec) bool })
+		if spec.Holder.shardEnabled || ok && required.requiresShard(spec) {
 			spec.Holder.slotCredGen = c.r.slotCredGen
 		}
 	}

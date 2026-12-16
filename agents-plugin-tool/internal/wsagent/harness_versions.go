@@ -163,6 +163,15 @@ func harnessBinaryOfFor(reg BackendRegistration, lookup func(string) (string, er
 	if !ok {
 		return "-"
 	}
+	if bundled, ok := lister.(bundledRuntimeLister); ok {
+		host, entry, why := bundled.bundledRuntime()
+		if why != "" {
+			return harnessUnresolved + host
+		}
+		if entry != "" {
+			return harnessBinaryFingerprint(host, []string{entry})
+		}
+	}
 	exe := lister.Executable()
 	if exe == "" {
 		return "-"

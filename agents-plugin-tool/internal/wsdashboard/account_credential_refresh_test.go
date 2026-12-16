@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,7 +17,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
-	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -143,8 +141,7 @@ func newAuthRefreshPiPTYFixture(t *testing.T, host *stubSignInAgentHost) *termFi
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), wsholder.DirName)
 	h := newTermGoHub(t, dir, 0, &termPTYTransport{})
-	runtime := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	seedInstalledPiRuntime(t, runtime)
+	runtime := testPiRuntime(t, true)
 	registry := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(registry.Close)
 	shell := terminalNativeShell(t)
@@ -229,9 +226,7 @@ func TestAuthRefreshPiPTYSignInHook(t *testing.T) {
 
 func newAuthRefreshNativeFixture(t *testing.T, scenario string, host *stubSignInAgentHost, reg *wscred.AccountSlotRegistry, dir string) *nativeFixture {
 	t.Helper()
-	cache := t.TempDir()
-	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: cache})
-	seedInstalledPiRuntime(t, mgr)
+	mgr := testPiRuntime(t, true)
 	if reg == nil {
 		reg = wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 		t.Cleanup(reg.Close)
@@ -244,36 +239,13 @@ func newAuthRefreshNativeFixture(t *testing.T, scenario string, host *stubSignIn
 		dir: dir, home: t.TempDir(), log: logbuf, stop: make(chan struct{}),
 		piRuntime: mgr, accountSlots: reg, agents: host,
 	}
-	d.piNative.command = func(string, string) (string, []string, map[string]string) {
-		return os.Args[0], []string{"-test.run=^TestPiNativeHelperProcess$"}, map[string]string{"WS_PI_NATIVE_HELPER": scenario}
-	}
+	d.piNative.command = piNativeHelperCommand(scenario)
 	srv := httptest.NewServer(http.HandlerFunc(d.handleAccount))
 	t.Cleanup(func() {
 		srv.Close()
 		d.piNative.stop(d)
 	})
 	return &nativeFixture{d: d, srv: srv, reg: reg, log: logbuf}
-}
-
-func waitNativeEvent(t *testing.T, ch <-chan nativeSSEEvent, name string) []nativeSSEEvent {
-	t.Helper()
-	var got []nativeSSEEvent
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 15*time.Second))
-	defer cancel()
-	for {
-		select {
-		case ev, ok := <-ch:
-			if !ok {
-				t.Fatalf("stream closed before %q; got %v", name, eventNames(got))
-			}
-			got = append(got, ev)
-			if ev.Name == name {
-				return got
-			}
-		case <-ctx.Done():
-			t.Fatalf("timed out waiting for %q; got %v", name, eventNames(got))
-		}
-	}
 }
 
 func TestAuthRefreshPiNativeSignInHook(t *testing.T) {
@@ -292,13 +264,13 @@ func TestAuthRefreshPiNativeSignInHook(t *testing.T) {
 	}
 	att1 := out["attempt"].(string)
 	ch1 := f1.events(t, att1, "")
-	waitNativeEvent(t, ch1, "prompt")
+	until(t, ch1, "prompt")
 	if code, resp := f1.do(t, http.MethodPost, "pi/native-login/respond", map[string]any{
 		"attempt": att1, "prompt_id": "p1", "value": "sk-native-secret",
 	}); code != http.StatusOK {
 		t.Fatalf("respond = %d %v", code, resp)
 	}
-	done1 := waitNativeEvent(t, ch1, "done")
+	done1 := until(t, ch1, "done")
 	slotID, _ := done1[len(done1)-1].Data["slot_id"].(string)
 	if slotID == "" {
 		t.Fatalf("done event missing slot_id: %v", done1[len(done1)-1].Data)
@@ -318,13 +290,13 @@ func TestAuthRefreshPiNativeSignInHook(t *testing.T) {
 	}
 	att2 := out["attempt"].(string)
 	ch2 := f2.events(t, att2, "")
-	waitNativeEvent(t, ch2, "prompt")
+	until(t, ch2, "prompt")
 	if code, resp := f2.do(t, http.MethodPost, "pi/native-login/respond", map[string]any{
 		"attempt": att2, "prompt_id": "p1", "value": "sk-native-secret-2",
 	}); code != http.StatusOK {
 		t.Fatalf("existing respond = %d %v", code, resp)
 	}
-	waitNativeEvent(t, ch2, "done")
+	until(t, ch2, "done")
 	got = host.signInSnapshot()
 	if len(got) != 2 || got[1] != (recordedSignIn{Harness: piRPCHarnessName, SlotID: slotID}) {
 		t.Fatalf("after native reauth: AccountSignedIn calls = %+v", got)
@@ -338,7 +310,7 @@ func TestAuthRefreshPiNativeSignInHook(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("silent start = %d %v", code, out)
 	}
-	waitNativeEvent(t, f3.events(t, out["attempt"].(string), ""), "error")
+	until(t, f3.events(t, out["attempt"].(string), ""), "error")
 	if len(host.signInSnapshot()) != 2 {
 		t.Fatalf("failed native login called AccountSignedIn: %+v", host.signInSnapshot())
 	}
@@ -353,11 +325,11 @@ func TestAuthRefreshPiNativeSignInHook(t *testing.T) {
 	}
 	att4 := out["attempt"].(string)
 	ch4 := f4.events(t, att4, "")
-	waitNativeEvent(t, ch4, "prompt")
+	until(t, ch4, "prompt")
 	if code, resp := f4.do(t, http.MethodPost, "pi/native-login/cancel", map[string]any{"attempt": att4}); code != http.StatusOK {
 		t.Fatalf("cancel = %d %v", code, resp)
 	}
-	waitNativeEvent(t, ch4, "cancelled")
+	until(t, ch4, "cancelled")
 	if len(host.signInSnapshot()) != 2 {
 		t.Fatalf("cancelled native login called AccountSignedIn: %+v", host.signInSnapshot())
 	}

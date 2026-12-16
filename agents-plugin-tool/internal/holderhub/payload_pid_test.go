@@ -103,6 +103,12 @@ func (h *payloadPIDRecoveryHolders) List() wsholder.Listing {
 	return listing
 }
 
+func (h *payloadPIDRecoveryHolders) ListForStartup(shards bool) wsholder.Listing {
+	listing := h.Hub.ListForStartup(shards)
+	h.afterList(listing)
+	return listing
+}
+
 func (h *payloadPIDRecoveryHolders) ReplayRestored(ctx context.Context, id string) error {
 	h.beforeReplay()
 	return h.Hub.ReplayRestored(ctx, id)

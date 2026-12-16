@@ -422,7 +422,11 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 			if err != nil {
 				return "", err
 			}
-			mgr, err := coreMgr.ShardManagerFor(instanceID, key.Harness)
+			adapter := key.Harness
+			if adapter == "pi-rpc" {
+				adapter = core.ShardAdapterFramed
+			}
+			mgr, err := coreMgr.ShardManagerFor(instanceID, adapter)
 			if err != nil {
 				return "", err
 			}

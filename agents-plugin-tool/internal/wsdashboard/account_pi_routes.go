@@ -1,14 +1,11 @@
 package wsdashboard
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -16,50 +13,7 @@ import (
 
 const piRPCHarnessName = "pi-rpc"
 
-const piInstallProgressEmitInterval = 250 * time.Millisecond
-
-type piRuntimeProgressView struct {
-	Phase      string `json:"phase"`
-	Downloaded int64  `json:"downloaded,omitempty"`
-	Total      int64  `json:"total,omitempty"`
-}
-
-type piRuntimeStatusView struct {
-	Installed  bool                   `json:"installed"`
-	Version    string                 `json:"version"`
-	BinaryPath string                 `json:"binary_path"`
-	InstallDir string                 `json:"install_dir"`
-	Installing bool                   `json:"installing"`
-	Progress   *piRuntimeProgressView `json:"progress,omitempty"`
-	Error      string                 `json:"error,omitempty"`
-}
-
-type piRuntimeController struct {
-	mu           sync.Mutex
-	installing   bool
-	uninstalling bool
-	cancel       context.CancelFunc
-	progress     *piRuntimeProgressView
-	lastErr      string
-	closed       bool
-}
-
-func (c *piRuntimeController) stop() {
-	c.mu.Lock()
-	c.closed = true
-	cancel := c.cancel
-	c.cancel = nil
-	c.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-func (c *piRuntimeController) isBusy() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.installing || c.uninstalling
-}
+type piRuntimeStatusView = wspiruntime.RuntimeStatus
 
 func (d *Daemon) notifyPiRuntimeChanged() {
 	if d.onPiRuntimeChanged != nil {
@@ -67,37 +21,22 @@ func (d *Daemon) notifyPiRuntimeChanged() {
 	}
 }
 
-func (d *Daemon) piRuntimeStatus() *piRuntimeStatusView {
-	if d.piRuntime == nil {
-		return nil
+// Resolve once per launch, before staging credentials. The status used by
+// dashboard polls can outlive a replaced host or a damaged SDK.
+func (d *Daemon) piLoginRuntime(w http.ResponseWriter) (wspiruntime.RuntimeStatus, bool) {
+	if d.piRuntime != nil {
+		if st, err := d.piRuntime.Resolve(); err == nil {
+			return st, true
+		}
 	}
-	st := d.piRuntime.Status()
-	d.piRuntimeState.mu.Lock()
-	installing := st.Installing || d.piRuntimeState.installing
-	var prog *piRuntimeProgressView
-	if installing && d.piRuntimeState.progress != nil {
-		cp := *d.piRuntimeState.progress
-		prog = &cp
-	}
-	errMsg := d.piRuntimeState.lastErr
-	d.piRuntimeState.mu.Unlock()
-	if errMsg == "" {
-		errMsg = st.Error
-	}
-	return &piRuntimeStatusView{
-		Installed:  st.Installed,
-		Version:    st.Version,
-		BinaryPath: st.BinaryPath,
-		InstallDir: st.InstallDir,
-		Installing: installing,
-		Progress:   prog,
-		Error:      errMsg,
-	}
+	accountError(w, http.StatusConflict, "runtime_not_installed")
+	return wspiruntime.RuntimeStatus{}, false
 }
 
 func (d *Daemon) populatePiAccountStatus(status *accountStatus) {
 	if d.piRuntime != nil {
-		status.PiRuntime = d.piRuntimeStatus()
+		st := d.piRuntime.Status()
+		status.PiRuntime = &st
 		if d.accountSlots != nil {
 			if status.Slots == nil {
 				status.Slots = map[string][]wscred.AccountSlotView{}
@@ -157,10 +96,14 @@ func (d *Daemon) handleAccountPi(w http.ResponseWriter, r *http.Request, action 
 	case "pi/providers", "pi/native-login/start", "pi/native-login/events",
 		"pi/native-login/respond", "pi/native-login/cancel", "pi/native-login/logout":
 		d.handleAccountPiNative(w, r, action)
-	case "pi/runtime/install":
-		d.handleAccountPiRuntimeInstall(w, r)
-	case "pi/runtime/uninstall":
-		d.handleAccountPiRuntimeUninstall(w, r)
+	case "pi/runtime/install", "pi/runtime/uninstall":
+		// Legacy clients still post these actions. Both read the same
+		// automatic readiness as account status, even during a login.
+		if d.piRuntime == nil {
+			accountError(w, http.StatusServiceUnavailable, "runtime_unavailable")
+		} else if piEmptyBody(w, r) {
+			writeJSON(w, http.StatusOK, d.piRuntime.Status())
+		}
 	case "pi/login/start":
 		d.handleAccountPiLoginStart(w, r)
 	case "pi/login/status":
@@ -189,162 +132,4 @@ func piEmptyBody(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
-}
-
-func (d *Daemon) handleAccountPiRuntimeInstall(w http.ResponseWriter, r *http.Request) {
-	if d.piRuntime == nil {
-		accountError(w, http.StatusServiceUnavailable, "runtime_unavailable")
-		return
-	}
-	if !piEmptyBody(w, r) {
-		return
-	}
-	c := &d.piRuntimeState
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		accountError(w, http.StatusServiceUnavailable, "runtime_unavailable")
-		return
-	}
-	if c.uninstalling {
-		c.mu.Unlock()
-		accountError(w, http.StatusConflict, "runtime_busy")
-		return
-	}
-	if c.installing {
-		c.mu.Unlock()
-		writeJSON(w, http.StatusAccepted, d.piRuntimeStatus())
-		return
-	}
-	installCtx, cancel := context.WithCancel(context.Background())
-	c.installing = true
-	c.cancel = cancel
-	c.lastErr = ""
-	c.progress = &piRuntimeProgressView{Phase: "verify_manifest"}
-	c.mu.Unlock()
-
-	if d.piLoginOrNativeRunning() {
-		c.mu.Lock()
-		cancel()
-		c.cancel = nil
-		c.installing = false
-		c.progress = nil
-		c.mu.Unlock()
-		accountError(w, http.StatusConflict, "runtime_busy")
-		return
-	}
-
-	d.accountChanged()
-
-	go func() {
-		var emitMu sync.Mutex
-		var lastEmit time.Time
-		var lastPhase string
-
-		onProgress := func(p wspiruntime.Progress) {
-			c.mu.Lock()
-			if c.installing {
-				c.progress = &piRuntimeProgressView{
-					Phase:      p.Phase,
-					Downloaded: p.Downloaded,
-					Total:      p.Total,
-				}
-			}
-			c.mu.Unlock()
-
-			emitMu.Lock()
-			now := time.Now()
-			shouldEmit := p.Phase != lastPhase || lastEmit.IsZero() || now.Sub(lastEmit) >= piInstallProgressEmitInterval
-			if shouldEmit {
-				lastPhase = p.Phase
-				lastEmit = now
-			}
-			emitMu.Unlock()
-			if shouldEmit {
-				d.accountChanged()
-			}
-		}
-
-		installFn := d.piRuntime.Install
-		if d.piRuntimeInstall != nil {
-			installFn = d.piRuntimeInstall
-		}
-		err := installFn(installCtx, onProgress)
-
-		c.mu.Lock()
-		cancel()
-		c.cancel = nil
-		c.installing = false
-		c.progress = nil
-		if err != nil && !c.closed {
-			c.lastErr = err.Error()
-		} else {
-			c.lastErr = ""
-		}
-		closed := c.closed
-		c.mu.Unlock()
-
-		if !closed {
-			d.notifyPiRuntimeChanged()
-			d.accountChanged()
-		}
-	}()
-
-	writeJSON(w, http.StatusAccepted, d.piRuntimeStatus())
-}
-
-func (d *Daemon) handleAccountPiRuntimeUninstall(w http.ResponseWriter, r *http.Request) {
-	if d.piRuntime == nil {
-		accountError(w, http.StatusServiceUnavailable, "runtime_unavailable")
-		return
-	}
-	if !piEmptyBody(w, r) {
-		return
-	}
-	if d.piLoginOrNativeRunning() {
-		accountError(w, http.StatusConflict, "runtime_busy")
-		return
-	}
-	c := &d.piRuntimeState
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		accountError(w, http.StatusServiceUnavailable, "runtime_unavailable")
-		return
-	}
-	if c.installing || c.uninstalling {
-		c.mu.Unlock()
-		accountError(w, http.StatusConflict, "runtime_busy")
-		return
-	}
-	c.uninstalling = true
-	c.mu.Unlock()
-
-	if d.piLoginOrNativeRunning() {
-		c.mu.Lock()
-		c.uninstalling = false
-		c.mu.Unlock()
-		accountError(w, http.StatusConflict, "runtime_busy")
-		return
-	}
-
-	err := d.piRuntime.Uninstall(r.Context())
-
-	c.mu.Lock()
-	c.uninstalling = false
-	if err == nil {
-		c.lastErr = ""
-		c.progress = nil
-	} else if !c.closed {
-		c.lastErr = err.Error()
-	}
-	c.mu.Unlock()
-
-	if err != nil {
-		accountError(w, http.StatusInternalServerError, "runtime_uninstall_failed")
-		return
-	}
-	d.notifyPiRuntimeChanged()
-	d.accountChanged()
-	writeJSON(w, http.StatusOK, d.piRuntimeStatus())
 }

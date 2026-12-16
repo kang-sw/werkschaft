@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
-	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // ---- fake Pi RPC child (re-exec of the test binary) ----
@@ -51,12 +51,21 @@ func piNativeHelperWriteAuth(dir, provider string, entry map[string]any) {
 	_ = os.WriteFile(filepath.Join(dir, "auth.json"), raw, 0o600)
 }
 
-// TestPiNativeHelperProcess is not a test: it is the fake `pi --mode rpc` the
-// native-login tests spawn (selected by WS_PI_NATIVE_HELPER).
+// Re-exec the Go test host with the SDK arguments intact after the test flag.
+func piNativeHelperCommand(scenario string) func(*exec.Cmd) {
+	return func(cmd *exec.Cmd) {
+		cmd.Args = append([]string{cmd.Path, "-test.run=^TestPiNativeHelperProcess$"}, cmd.Args[1:]...)
+		cmd.Env = append(cmd.Env, "WS_PI_NATIVE_HELPER="+scenario)
+	}
+}
+
 func TestPiNativeHelperProcess(t *testing.T) {
 	scenario := os.Getenv("WS_PI_NATIVE_HELPER")
 	if scenario == "" {
 		return
+	}
+	if len(os.Args) != 4 || !filepath.IsAbs(os.Args[2]) || filepath.Base(os.Args[2]) != "pi-mux-host.mjs" || os.Args[3] != "--login" {
+		os.Exit(2)
 	}
 	in := bufio.NewReader(os.Stdin)
 	readResp := func() map[string]any {
@@ -67,6 +76,14 @@ func TestPiNativeHelperProcess(t *testing.T) {
 		var m map[string]any
 		_ = json.Unmarshal([]byte(line), &m)
 		return m
+	}
+	// Simulate a child that ignores stdin closure, so cancellation must
+	// terminate the process even after delivering a prompt response.
+	hang := func() {
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		<-ctx.Done()
+		t.Fatal("fake login host survived cancellation")
 	}
 	dir := os.Getenv("PI_CODING_AGENT_DIR")
 	provider := os.Getenv("WS_PI_LOGIN_PROVIDER")
@@ -84,7 +101,7 @@ func TestPiNativeHelperProcess(t *testing.T) {
 		raw, _ := json.Marshal(doc)
 		_ = os.WriteFile(filepath.Join(dir, "auth.json"), raw, 0o600)
 		if scenario == "logout-hang" {
-			time.Sleep(time.Hour)
+			hang()
 		}
 		done()
 	}
@@ -101,7 +118,7 @@ func TestPiNativeHelperProcess(t *testing.T) {
 	case "oauth":
 		piNativeHelperNotify(map[string]any{"type": "event", "event": map[string]any{"type": "auth_url", "url": "https://example.test/auth?x=1&y=2", "instructions": "Sign in"}})
 		piNativeHelperPrompt("r1", map[string]any{"type": "prompt", "prompt_id": "p1", "kind": "manual_code", "message": "Paste the authorization code"})
-		time.Sleep(300 * time.Millisecond)
+		readResp() // fixture releases the callback once SSE has delivered the prompt
 		piNativeHelperNotify(map[string]any{"type": "prompt_cancel", "prompt_id": "p1"})
 		piNativeHelperNotify(map[string]any{"type": "event", "event": map[string]any{"type": "progress", "message": "Exchanging authorization code for tokens..."}})
 		piNativeHelperWriteAuth(dir, provider, map[string]any{"type": "oauth", "access": "a", "refresh": "r", "expires": 1})
@@ -126,7 +143,7 @@ func TestPiNativeHelperProcess(t *testing.T) {
 	case "block":
 		piNativeHelperPrompt("r1", map[string]any{"type": "prompt", "prompt_id": "p1", "kind": "text", "message": "waiting"})
 		readResp()
-		time.Sleep(time.Hour)
+		hang()
 	case "multi":
 		piNativeHelperPrompt("r1", map[string]any{"type": "prompt", "prompt_id": "p1", "kind": "select", "message": "Pick",
 			"options": []map[string]string{{"id": "bearer", "label": "Bearer token", "description": "paste"}, {"id": "chain", "label": "Chain"}}})
@@ -175,13 +192,9 @@ type nativeFixture struct {
 	log *nativeLogBuffer
 }
 
-func newNativeFixture(t *testing.T, scenario string, seed bool) *nativeFixture {
+func newNativeFixture(t *testing.T, scenario string, ready bool) *nativeFixture {
 	t.Helper()
-	cache := t.TempDir()
-	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: cache})
-	if seed {
-		seedInstalledPiRuntime(t, mgr)
-	}
+	mgr := testPiRuntime(t, ready)
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(reg.Close)
 	logbuf := &nativeLogBuffer{}
@@ -189,9 +202,7 @@ func newNativeFixture(t *testing.T, scenario string, seed bool) *nativeFixture {
 		dir: t.TempDir(), home: t.TempDir(), log: logbuf, stop: make(chan struct{}),
 		piRuntime: mgr, accountSlots: reg,
 	}
-	d.piNative.command = func(string, string) (string, []string, map[string]string) {
-		return os.Args[0], []string{"-test.run=^TestPiNativeHelperProcess$"}, map[string]string{"WS_PI_NATIVE_HELPER": scenario}
-	}
+	d.piNative.command = piNativeHelperCommand(scenario)
 	srv := httptest.NewServer(http.HandlerFunc(d.handleAccount))
 	t.Cleanup(func() {
 		srv.Close()
@@ -279,7 +290,8 @@ func (f *nativeFixture) events(t *testing.T, attempt, lastID string) <-chan nati
 func until(t *testing.T, ch <-chan nativeSSEEvent, name string) []nativeSSEEvent {
 	t.Helper()
 	var got []nativeSSEEvent
-	timeout := time.After(15 * time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	for {
 		select {
 		case ev, ok := <-ch:
@@ -290,7 +302,7 @@ func until(t *testing.T, ch <-chan nativeSSEEvent, name string) []nativeSSEEvent
 			if ev.Name == name {
 				return got
 			}
-		case <-timeout:
+		case <-ctx.Done():
 			t.Fatalf("timed out waiting for %q; got %v", name, eventNames(got))
 		}
 	}
@@ -306,10 +318,6 @@ func eventNames(evs []nativeSSEEvent) []string {
 
 func (f *nativeFixture) start(t *testing.T, body map[string]any) string {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("heavy fixture: native login subprocess")
-	}
-
 	code, out := f.do(t, http.MethodPost, "pi/native-login/start", body)
 	if code != http.StatusOK {
 		t.Fatalf("start = %d %v", code, out)
@@ -589,7 +597,12 @@ func TestPiNativeOAuthManualCodeAutoDismiss(t *testing.T) {
 	f := newNativeFixture(t, "oauth", true)
 	attempt := f.start(t, map[string]any{"provider": "anthropic", "method": "oauth"})
 	ch := f.events(t, attempt, "")
-	evs := until(t, ch, "done")
+	evs := until(t, ch, "prompt")
+	att, _ := f.d.piNative.byID(attempt)
+	if err := att.writeFrame(map[string]any{"fixture": "callback"}); err != nil {
+		t.Fatal(err)
+	}
+	evs = append(evs, until(t, ch, "done")...)
 	if got := strings.Join(eventNames(evs), ","); got != "hello,auth_url,prompt,prompt_cancel,progress,done" {
 		t.Fatalf("events = %s", got)
 	}
@@ -772,17 +785,44 @@ func TestPiNativeExitWithoutDoneIsFailure(t *testing.T) {
 }
 
 func TestPiNativeCancelKillsChildAndCleans(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess or external harness")
-	}
-
 	f := newNativeFixture(t, "block", true)
-	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Cancelme"})
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", exe)
+	t.Setenv("WS_HOSTED_SESSION", "parent")
+	t.Setenv("WS_MCP_SESSION_TOKEN", "parent")
+	t.Setenv("WS_PI_LOGIN_METHOD", "api_key")
+	t.Setenv("PI_CODING_AGENT_DIR", "parent")
+	t.Setenv("PI_OFFLINE", "1")
+	t.Setenv("NODE_OPTIONS", "parent")
+	attempt := f.start(t, map[string]any{"provider": "openai", "method": "oauth", "label": "Cancelme"})
 	ch := f.events(t, attempt, "")
 	until(t, ch, "prompt")
 	att, running := f.d.piNative.byID(attempt)
 	if att == nil || !running {
 		t.Fatal("attempt not active")
+	}
+	// The bundled OpenAI bridge derives its device ID from this exact directory.
+	dir := filepath.Join(f.d.dir, "slots", piRPCHarnessName, att.slotID)
+	st := f.d.piRuntime.Status()
+	if !st.Electron || att.cmd.Path != exe || att.cmd.Dir != dir || att.cmd.Args[2] != st.EntryPath {
+		t.Fatalf("unexpected native SDK invocation: %q in %q", att.cmd.Args, att.cmd.Dir)
+	}
+	want := map[string]string{"PI_CODING_AGENT_DIR": dir, "WS_PI_LOGIN_PROVIDER": "openai", "WS_PI_LOGIN_ACTION": "login", "WS_PI_LOGIN_METHOD": "oauth", "ELECTRON_RUN_AS_NODE": "1"}
+	for _, pair := range att.cmd.Env {
+		key, value, _ := strings.Cut(pair, "=")
+		switch key {
+		case "WS_HOSTED_SESSION", "WS_MCP_SESSION_TOKEN", "PI_OFFLINE", "NODE_OPTIONS", "WS_DESKTOP_ELECTRON_BINARY":
+			t.Fatalf("leaked %s", key)
+		}
+		if expected, ok := want[key]; ok && value == expected {
+			delete(want, key)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing native environment: %v", want)
 	}
 	code, out := f.do(t, http.MethodPost, "pi/native-login/cancel", map[string]any{"attempt": attempt})
 	if code != 200 || out["state"] != "cancelled" {
@@ -792,11 +832,7 @@ func TestPiNativeCancelKillsChildAndCleans(t *testing.T) {
 	if evs[len(evs)-1].Name != "cancelled" {
 		t.Fatalf("events = %v", eventNames(evs))
 	}
-	select {
-	case <-att.exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("child still running after cancel")
-	}
+	wstestutil.WaitSignal(t, "native child exited", att.exited)
 	if len(f.managedDirs(t)) != 0 || len(f.reg.Slots(piRPCHarnessName)) != 1 {
 		t.Fatal("cancel must discard the staging dir and register nothing")
 	}
@@ -825,11 +861,7 @@ func TestPiNativeDaemonStopTerminatesChild(t *testing.T) {
 	until(t, ch, "prompt")
 	att, _ := f.d.piNative.byID(attempt)
 	f.d.piNative.stop(f.d)
-	select {
-	case <-att.exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("daemon stop left the login child running")
-	}
+	wstestutil.WaitSignal(t, "native child exited", att.exited)
 	evs := until(t, ch, "cancelled")
 	if evs[len(evs)-1].Data["reason"] != "daemon_closed" {
 		t.Fatalf("cancelled = %v", evs[len(evs)-1].Data)
@@ -986,27 +1018,24 @@ func TestPiNativeLogoutTimeout(t *testing.T) {
 	dir := mustSlotDir(t, f, "default")
 	_ = os.MkdirAll(dir, 0o700)
 	piNativeHelperWriteAuth(dir, "openai", map[string]any{"type": "api_key", "key": "k1"})
-	start := time.Now()
-	ctxLimit := piNativeLogoutLimit
-	_ = ctxLimit
-	req, _ := http.NewRequest(http.MethodPost, f.srv.URL+"/api/account/pi/native-login/logout",
+	ctx, cancel := wstestutil.ShortTimeoutContext(t, time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, f.srv.URL+"/api/account/pi/native-login/logout",
 		strings.NewReader(`{"slot_id":"default","provider":"openai"}`))
 	req.Header.Set("Origin", f.srv.URL)
 	// Cancel the request early: the bridge child must not outlive it.
-	client := &http.Client{Timeout: 1 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		t.Fatalf("expected the hung logout to outlast the client timeout: %d %s", resp.StatusCode, raw)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for f.d.piNative.isRunning() && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
+	if ctx.Err() == nil {
+		t.Fatalf("logout failed before cancellation: %v", err)
 	}
-	if f.d.piNative.isRunning() {
-		t.Fatalf("logout slot lock still held after %v", time.Since(start))
-	}
+	wstestutil.Wait(t, "logout slot released", func() (bool, string) {
+		return !f.d.piNative.isRunning(), "logout still running"
+	})
 }
 
 func TestPiNativeNativeAndPTYMutualExclusion(t *testing.T) {
@@ -1025,42 +1054,21 @@ func TestPiNativeNativeAndPTYMutualExclusion(t *testing.T) {
 	f.d.piLogin.starting = false
 	f.d.piLogin.mu.Unlock()
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key"})
-	if !f.d.piLoginOrNativeRunning() {
-		t.Fatal("runtime install/uninstall must see the native login as running")
+	if !f.d.piNative.isRunning() {
+		t.Fatal("native login did not start after PTY release")
 	}
 	f.do(t, http.MethodPost, "pi/native-login/cancel", map[string]any{"attempt": attempt})
 }
 
-// ---- live standalone Pi smoke ----
-
-var piLiveSmokeKey = regexp.MustCompile(`^sk-ws-smoke-[a-z0-9]+$`)
-
-func TestPiNativeLiveStandalonePiAPIKeyLoginAndLogout(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess or external harness")
-	}
-
-	real := wspiruntime.NewManager(wspiruntime.Options{})
-	st := real.Status()
-	if !st.Installed || st.Version != "1.5.2" || st.BinaryPath == "" {
-		t.Skip("standalone Pi v1.5.2 is not installed")
-	}
-	// Isolated: a temp cache root for the bridge file, a temp Pi agent dir, and
-	// a scrubbed child env (the daemon never passes ambient provider keys).
-	f := newNativeFixture(t, "unused", true)
-	f.d.piNative.command = func(_, bridge string) (string, []string, map[string]string) {
-		return st.BinaryPath, []string{"--mode", "rpc", "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc", "-e", bridge}, nil
-	}
+func TestPiNativeSDKAPIKeyLoginAndLogout(t *testing.T) {
+	f := newNativeFixture(t, "apikey", true)
 	const secret = "sk-ws-smoke-0123456789"
-	if !piLiveSmokeKey.MatchString(secret) {
-		t.Fatal("bad smoke key")
-	}
 	attempt := f.start(t, map[string]any{"provider": "deepseek", "method": "api_key", "label": "Smoke"})
 	ch := f.events(t, attempt, "")
 	evs := until(t, ch, "prompt")
 	prompt := evs[len(evs)-1].Data
 	if prompt["kind"] != "secret" {
-		t.Fatalf("live prompt = %v", prompt)
+		t.Fatalf("SDK prompt = %v", prompt)
 	}
 	if code, out := f.do(t, http.MethodPost, "pi/native-login/respond", map[string]any{"attempt": attempt, "prompt_id": prompt["prompt_id"], "value": secret}); code != 200 {
 		t.Fatalf("respond = %d %v", code, out)

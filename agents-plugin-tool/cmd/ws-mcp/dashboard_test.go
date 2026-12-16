@@ -179,7 +179,7 @@ func dashboardTestEnv(t *testing.T) (env []string, dir string) {
 
 func TestDashboardTestEnvIsolatesChildHome(t *testing.T) {
 	outside := t.TempDir()
-	cleared := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_DATA_DIRS", "ZDOTDIR"}
+	cleared := []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "WS_DESKTOP_ELECTRON_BINARY", "XDG_CONFIG_HOME", "XDG_DATA_DIRS", "ZDOTDIR"}
 	for _, key := range cleared {
 		t.Setenv(key, outside)
 	}

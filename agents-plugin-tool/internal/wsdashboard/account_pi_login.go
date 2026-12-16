@@ -19,7 +19,9 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
 const (
@@ -295,30 +297,18 @@ func (d *Daemon) piLoginTimeouts() (maxDur, idleDur, graceDur time.Duration) {
 	return maxDur, idleDur, graceDur
 }
 
-func piLoginEnv(dir string) map[string]string {
-	cleanDir := filepath.Clean(dir)
-	base := os.Environ()
-	out := make(map[string]string, len(base)+5)
-	for _, kv := range base {
+func piLoginEnv(runtime wspiruntime.RuntimeStatus, dir string) map[string]string {
+	// Match the SDK's case-insensitive parent identity filter on every OS.
+	base := wsharnessenv.DropDurableForOS("windows", os.Environ())
+	base = append(base, "PI_CODING_AGENT_DIR="+filepath.Clean(dir), "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0")
+	out := make(map[string]string, len(base)+3)
+	for _, kv := range runtime.Env(base) {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" {
-			continue
-		}
-		upper := strings.ToUpper(k)
-		if strings.HasPrefix(upper, "PI_") ||
-			strings.HasPrefix(upper, "CLAUDE") ||
-			strings.HasPrefix(upper, "CODEX_") ||
-			strings.HasPrefix(upper, "ORCA_") ||
-			strings.HasPrefix(upper, "WS_PI_") ||
-			upper == "TERM" ||
-			upper == "COLORTERM" {
+		if !ok || k == "" || strings.EqualFold(k, "TERM") || strings.EqualFold(k, "COLORTERM") {
 			continue
 		}
 		out[k] = v
 	}
-	out["PI_CODING_AGENT_DIR"] = cleanDir
-	out["PI_SKIP_VERSION_CHECK"] = "1"
-	out["PI_TELEMETRY"] = "0"
 	out["TERM"] = "xterm-256color"
 	out["COLORTERM"] = "truecolor"
 	return out
@@ -340,8 +330,8 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	if !accountBody(w, r, &body) {
 		return
 	}
-	if d.piRuntime == nil || !d.piRuntime.Status().Installed {
-		accountError(w, http.StatusConflict, "runtime_not_installed")
+	runtime, ok := d.piLoginRuntime(w)
+	if !ok {
 		return
 	}
 	if d.accountSlots == nil {
@@ -351,10 +341,6 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	host, ok := d.holders.(TerminalHost)
 	if !ok || host == nil {
 		accountError(w, http.StatusServiceUnavailable, "pty_unavailable")
-		return
-	}
-	if d.piRuntimeState.isBusy() {
-		accountError(w, http.StatusConflict, "runtime_busy")
 		return
 	}
 
@@ -439,15 +425,11 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 		}
 		argv = append([]string{exe}, args...)
 	} else {
-		binPath := d.piRuntime.Status().BinaryPath
-		if binPath == "" {
-			accountError(w, http.StatusConflict, "runtime_not_installed")
-			return
-		}
+		argv = []string{runtime.BinaryPath, runtime.EntryPath, "--pty"}
 		if provider == "" {
-			argv = []string{binPath, "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc"}
+			argv = append(argv, "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc")
 		} else {
-			argv = []string{binPath, "auth", "login", provider}
+			argv = append(argv, "auth", "login", provider)
 		}
 	}
 
@@ -462,11 +444,6 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	if c.starting || c.active != nil {
 		c.mu.Unlock()
 		accountError(w, http.StatusConflict, "login_in_progress")
-		return
-	}
-	if d.piRuntimeState.isBusy() {
-		c.mu.Unlock()
-		accountError(w, http.StatusConflict, "runtime_busy")
 		return
 	}
 	c.starting = true
@@ -580,7 +557,7 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	if _, err := host.Spawn(holderID, wsholder.SpawnSpec{
 		Argv: argv,
 		Cwd:  att.dir,
-		Env:  piLoginEnv(att.dir),
+		Env:  piLoginEnv(runtime, att.dir),
 		Mode: "pty",
 		Rows: rows,
 		Cols: cols,

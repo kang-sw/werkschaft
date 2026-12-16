@@ -11,14 +11,12 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsholder"
-	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
 func stopNativeFixture(t *testing.T) (*termFixture, *nativeLogBuffer) {
 	t.Helper()
 	h := newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)
-	runtime := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	seedInstalledPiRuntime(t, runtime)
+	runtime := testPiRuntime(t, true)
 	registry := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(registry.Close)
 	shell := terminalNativeShell(t)

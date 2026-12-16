@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -26,36 +25,24 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func seedInstalledPiRuntime(t *testing.T, mgr *wspiruntime.Manager) {
+// Only the Go test executable can be discovered as a host.
+func testPiRuntime(t *testing.T, ready bool) *wspiruntime.Manager {
 	t.Helper()
-	spec, err := wspiruntime.ResolveAsset(runtime.GOOS, runtime.GOARCH)
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", "")
+	exe, err := os.Executable()
 	if err != nil {
-		t.Fatalf("ResolveAsset: %v", err)
-	}
-	dir := mgr.InstallDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bin := mgr.BinaryPath()
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho fake-pi\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	marker, err := json.Marshal(map[string]string{
-		"version": wspiruntime.PinnedVersion,
-		"goos":    runtime.GOOS,
-		"goarch":  runtime.GOARCH,
-		"sha256":  spec.SHA256,
+	return wspiruntime.NewManager(wspiruntime.Options{
+		CacheRoot: t.TempDir(),
+		LookPath:  func(string) (string, error) { return exe, nil },
+		Probe: func(context.Context, string, bool) (string, error) {
+			if !ready {
+				return "", errors.New("host unavailable")
+			}
+			return "22.19.0", nil
+		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".ws-ready"), marker, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mgr.Invalidate()
-	if !mgr.Status().Installed {
-		t.Fatalf("seeded runtime not reported installed: %+v", mgr.Status())
-	}
 }
 
 func piDoLocal(t *testing.T, d *Daemon, method, path, body string) (int, string) {
@@ -72,6 +59,7 @@ func piDoLocal(t *testing.T, d *Daemon, method, path, body string) (int, string)
 
 func TestPiAccountRoutesAccessControlAndStatus(t *testing.T) {
 	d := authFixture(t)
+	d.home = t.TempDir()
 	d.lan = true
 	lanToken, err := d.lanToken()
 	if err != nil {
@@ -80,7 +68,7 @@ func TestPiAccountRoutesAccessControlAndStatus(t *testing.T) {
 	d.credentials = wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))
 	d.accountSlots = wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
 	t.Cleanup(d.accountSlots.Close)
-	d.piRuntime = wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
+	d.piRuntime = testPiRuntime(t, false)
 	d.piLogin.daemon = d
 
 	localPeer := authRequest(http.MethodGet, "/", "").RemoteAddr
@@ -173,109 +161,64 @@ func TestPiAccountRoutesAccessControlAndStatus(t *testing.T) {
 	}
 }
 
-func TestPiRuntimeInstallSingleFlightProgressUninstallAndInvalidation(t *testing.T) {
-	d := authFixture(t)
-	d.accountSlots = wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
-	t.Cleanup(d.accountSlots.Close)
-	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	d.piRuntime = mgr
-	d.piLogin.daemon = d
-
-	var invalidations atomic.Int32
-	d.onPiRuntimeChanged = func() { invalidations.Add(1) }
-
-	// Subscribe to SSE account-changed wakeups via broker.
-	if d.broker == nil {
-		d.broker = newBroker(&streamStats{})
-	}
-	sub, cancelSub := d.broker.subscribe()
-	defer cancelSub()
-
-	installStarted := make(chan struct{})
-	releaseInstall := make(chan struct{})
-	var installCalls atomic.Int32
-	d.piRuntimeInstall = func(ctx context.Context, onProgress wspiruntime.ProgressFunc) error {
-		installCalls.Add(1)
-		if onProgress != nil {
-			onProgress(wspiruntime.Progress{Phase: "download", Downloaded: 1024, Total: 4096})
-		}
-		close(installStarted)
-		select {
-		case <-releaseInstall:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		if onProgress != nil {
-			onProgress(wspiruntime.Progress{Phase: "extract"})
-		}
-		seedInstalledPiRuntime(t, mgr)
-		return nil
-	}
-
-	// First install returns 202 and transitions installing=true.
-	code, body := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/runtime/install", "{}")
-	if code != http.StatusAccepted {
-		t.Fatalf("first install = %d (%s), want 202", code, body)
-	}
-	select {
-	case <-installStarted:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for install goroutine")
-	}
-
-	// Second concurrent install shares single-flight (202, installCalls stays 1)
-	// and reports live progress.
-	code2, body2 := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/runtime/install", "{}")
-	if code2 != http.StatusAccepted {
-		t.Fatalf("concurrent install = %d (%s), want 202", code2, body2)
-	}
-	var view piRuntimeStatusView
-	if err := json.Unmarshal([]byte(body2), &view); err != nil {
-		t.Fatal(err)
-	}
-	if !view.Installing || view.Progress == nil || view.Progress.Phase != "download" || view.Progress.Downloaded != 1024 {
-		t.Fatalf("concurrent install progress view = %+v", view)
-	}
-	if installCalls.Load() != 1 {
-		t.Fatalf("installCalls = %d, want 1 (single-flight)", installCalls.Load())
-	}
-
-	// Uninstall while installing is refused with 409 runtime_busy.
-	codeBusy, bodyBusy := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/runtime/uninstall", "{}")
-	if codeBusy != http.StatusConflict || !strings.Contains(bodyBusy, "runtime_busy") {
-		t.Fatalf("uninstall while installing = %d (%s), want 409 runtime_busy", codeBusy, bodyBusy)
-	}
-
-	// Release install and wait for completion + choices invalidation + SSE wakeup.
-	close(releaseInstall)
-	termWait(t, "install completes", func() bool {
-		st := d.piRuntimeStatus()
-		return !st.Installing && st.Installed
+func TestPiRuntimeLegacyPostsOnlyReportReadiness(t *testing.T) {
+	var requests atomic.Int32
+	old := http.DefaultTransport
+	http.DefaultTransport = usageRoundTrip(func(*http.Request) (*http.Response, error) {
+		requests.Add(1)
+		return nil, errors.New("unexpected download")
 	})
-	if invalidations.Load() < 1 {
-		t.Fatalf("expected OnPiRuntimeChanged after install, got %d", invalidations.Load())
-	}
-	select {
-	case <-sub.ch:
-	case <-time.After(time.Second):
-		t.Fatal("expected SSE account wakeup on install")
-	}
+	t.Cleanup(func() { http.DefaultTransport = old })
 
-	// Uninstall removes the runtime and triggers invalidation again.
-	beforeInv := invalidations.Load()
-	codeUn, bodyUn := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/runtime/uninstall", "{}")
-	if codeUn != http.StatusOK {
-		t.Fatalf("uninstall = %d (%s), want 200", codeUn, bodyUn)
+	for _, tc := range []struct {
+		name  string
+		ready bool
+	}{{"ready", true}, {"unavailable", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := authFixture(t)
+			d.home = t.TempDir()
+			d.piRuntime = testPiRuntime(t, tc.ready)
+			d.onPiRuntimeChanged = func() { t.Error("readiness POST invalidated choices") }
+			d.broker = newBroker(&streamStats{})
+			sub, cancel := d.broker.subscribe()
+			defer cancel()
+			get := func() piRuntimeStatusView {
+				t.Helper()
+				code, body := piDoLocal(t, d, http.MethodGet, accountPrefix+"status", "")
+				var account accountStatus
+				if code != http.StatusOK || json.Unmarshal([]byte(body), &account) != nil || account.PiRuntime == nil {
+					t.Fatalf("account status = %d %s", code, body)
+				}
+				return *account.PiRuntime
+			}
+			before := get()
+			if before.Installed != tc.ready || before.Installing || before.Version != wspiruntime.PinnedVersion ||
+				(before.BinaryPath != "") != tc.ready || (before.InstallDir != "") != tc.ready || (before.Error == "") != tc.ready {
+				t.Fatalf("initial readiness = %+v", before)
+			}
+			for _, action := range []string{"install", "uninstall"} {
+				path := accountPrefix + "pi/runtime/" + action
+				if code, _ := piDoLocal(t, d, http.MethodPost, path, `{"url":"invalid"}`); code != http.StatusBadRequest {
+					t.Fatalf("unexpected body accepted for %s: %d", action, code)
+				}
+				code, body := piDoLocal(t, d, http.MethodPost, path, "{}")
+				var got piRuntimeStatusView
+				if code != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got != before || strings.Contains(body, `"progress"`) {
+					t.Fatalf("%s = %d %s, want %+v", action, code, body, before)
+				}
+				if after := get(); after != before {
+					t.Fatalf("readiness changed after %s: %+v", action, after)
+				}
+			}
+			select {
+			case <-sub.ch:
+				t.Fatal("readiness check published an account change")
+			default:
+			}
+		})
 	}
-	var unView piRuntimeStatusView
-	if err := json.Unmarshal([]byte(bodyUn), &unView); err != nil {
-		t.Fatal(err)
-	}
-	if unView.Installed || unView.Installing {
-		t.Fatalf("post-uninstall view = %+v, want installed=false", unView)
-	}
-	if invalidations.Load() <= beforeInv {
-		t.Fatal("expected OnPiRuntimeChanged after uninstall")
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("runtime discovery and legacy POSTs made %d HTTP requests", n)
 	}
 }
 
@@ -427,9 +370,7 @@ for line in sys.stdin:
 	t.Setenv("ORCA_SECRET", "1")
 	t.Setenv("WS_PI_LEAK", "1")
 
-	cacheRoot := t.TempDir()
-	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: cacheRoot})
-	seedInstalledPiRuntime(t, mgr)
+	mgr := testPiRuntime(t, true)
 	slotsReg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(slotsReg.Close)
 
@@ -479,12 +420,12 @@ for line in sys.stdin:
 		t.Fatalf("staging dir %q not protected by RegisterTempSlotDir while running", stagingDir)
 	}
 
-	// Single-attempt 409 login_in_progress and uninstall 409 runtime_busy.
+	// Concurrent login is excluded while runtime readiness stays readable.
 	if c2, b2 := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/start", `{"label":"Second"}`); c2 != http.StatusConflict || !strings.Contains(b2, "login_in_progress") {
 		t.Fatalf("concurrent start = %d (%s), want 409 login_in_progress", c2, b2)
 	}
-	if c3, b3 := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/runtime/uninstall", `{}`); c3 != http.StatusConflict || !strings.Contains(b3, "runtime_busy") {
-		t.Fatalf("uninstall during login = %d (%s), want 409 runtime_busy", c3, b3)
+	if c3, b3 := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/runtime/uninstall", `{}`); c3 != http.StatusOK || !strings.Contains(b3, `"installed":true`) {
+		t.Fatalf("uninstall during login = %d (%s), want unchanged readiness", c3, b3)
 	}
 
 	// Connect WebSocket, verify hello + READY output + scrubbed env + resize.
@@ -604,8 +545,8 @@ for line in sys.stdin:
 		t.Fatalf("remove busy slot = %d (%s), want 409 login_in_progress", codeRem, bodyRem)
 	}
 	codeInst, bodyInst := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/runtime/install", `{}`)
-	if codeInst != http.StatusConflict || !strings.Contains(bodyInst, "runtime_busy") {
-		t.Fatalf("install during active login = %d (%s), want 409 runtime_busy", codeInst, bodyInst)
+	if codeInst != http.StatusOK || !strings.Contains(bodyInst, `"installed":true`) {
+		t.Fatalf("install during active login = %d (%s), want unchanged readiness", codeInst, bodyInst)
 	}
 	code, body = piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/cancel", `{"attempt":"`+existAtt.Attempt+`"}`)
 	if code != http.StatusOK {
@@ -701,47 +642,96 @@ func TestPiLoginEnvScrubsParentHarnessVars(t *testing.T) {
 	t.Setenv("ORCA_TOKEN", "tok")
 	t.Setenv("WS_PI_FOO", "bar")
 	t.Setenv("USER_CUSTOM_KEEP", "kept-val")
+	reserved := []string{"WS_HOSTED_SESSION", "WS_HOSTED_SESSION_KEY", "ws_mcp_token", "WS_MAILBOX", "WS_PI_LOGIN_ACTION", "WS_DESKTOP_ELECTRON_BINARY", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "NODE_PATH"}
+	for _, key := range reserved {
+		t.Setenv(key, "parent")
+	}
 
 	targetDir := filepath.Join(t.TempDir(), "slot-a")
-	env := piLoginEnv(targetDir)
+	env := piLoginEnv(wspiruntime.RuntimeStatus{}, targetDir)
 	if env["PI_CODING_AGENT_DIR"] != filepath.Clean(targetDir) {
 		t.Fatalf("PI_CODING_AGENT_DIR = %q, want %q", env["PI_CODING_AGENT_DIR"], filepath.Clean(targetDir))
 	}
 	if env["PI_SKIP_VERSION_CHECK"] != "1" || env["PI_TELEMETRY"] != "0" || env["TERM"] != "xterm-256color" {
-		t.Fatalf("missing required Pi login env vars: %v", env)
+		t.Fatal("missing required Pi login env vars")
 	}
 	if env["USER_CUSTOM_KEEP"] != "kept-val" {
 		t.Fatalf("dropped unrelated user env var")
 	}
-	for _, forbidden := range []string{"PI_OFFLINE", "PI_API_KEY", "CLAUDECODE", "CODEX_HOME", "ORCA_TOKEN", "WS_PI_FOO"} {
+	for _, forbidden := range append(reserved, "PI_OFFLINE", "PI_API_KEY", "CLAUDECODE", "CODEX_HOME", "ORCA_TOKEN", "WS_PI_FOO") {
 		if _, ok := env[forbidden]; ok {
 			t.Fatalf("forbidden parent env var leaked: %s", forbidden)
 		}
 	}
 }
 
-func TestPiRuntimeInstallErrorRecordedAndClearedOnUninstall(t *testing.T) {
-	d := authFixture(t)
-	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	d.piRuntime = mgr
-	d.piLogin.daemon = d
-	d.piRuntimeInstall = func(context.Context, wspiruntime.ProgressFunc) error {
-		return errors.New("sha256 mismatch")
-	}
-	code, _ := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/runtime/install", "{}")
-	if code != http.StatusAccepted {
-		t.Fatalf("install = %d, want 202", code)
-	}
-	termWait(t, "install error recorded", func() bool {
-		st := d.piRuntimeStatus()
-		return !st.Installing && strings.Contains(st.Error, "sha256 mismatch")
-	})
-	codeUn, bodyUn := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/runtime/uninstall", "{}")
-	if codeUn != http.StatusOK {
-		t.Fatalf("uninstall = %d (%s)", codeUn, bodyUn)
-	}
-	if st := d.piRuntimeStatus(); st.Error != "" {
-		t.Fatalf("expected error cleared after uninstall, got %q", st.Error)
+type piLoginCaptureHost struct {
+	piLoginStopTestHost
+	spec wsholder.SpawnSpec
+}
+
+func (h *piLoginCaptureHost) Spawn(_ string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
+	h.spec = spec
+	return wsholder.ChildStatus{}, nil
+}
+
+func TestPiLoginPTYSDKLaunchAndCancel(t *testing.T) {
+	for _, tc := range []struct {
+		name, request string
+		args          []string
+		electron      bool
+	}{
+		{"picker", `{"slot_id":"work"}`, []string{"--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc"}, false},
+		{"provider", `{"slot_id":"work","provider":"openai"}`, []string{"auth", "login", "openai"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := authFixture(t)
+			d.home = t.TempDir()
+			d.piRuntime = testPiRuntime(t, true)
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.electron {
+				t.Setenv("WS_DESKTOP_ELECTRON_BINARY", exe)
+			}
+			t.Setenv("ELECTRON_RUN_AS_NODE", "parent")
+			t.Setenv("PI_CODING_AGENT_DIR", "parent")
+			d.accountSlots = wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+			t.Cleanup(d.accountSlots.Close)
+			host := &piLoginCaptureHost{}
+			host.launchFn = func(json.RawMessage) (string, error) { return "gp-pi-login", nil }
+			d.holders = host
+			d.piLogin.daemon = d
+			t.Cleanup(d.piLogin.stop)
+
+			code, body := piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/start", tc.request)
+			var login piLoginStatus
+			if code != http.StatusOK || json.Unmarshal([]byte(body), &login) != nil || login.State != "running" {
+				t.Fatalf("start = %d %s", code, body)
+			}
+			dir := filepath.Join(d.dir, "slots", piRPCHarnessName, "work")
+			st := d.piRuntime.Status()
+			want := append([]string{exe, st.EntryPath, "--pty"}, tc.args...)
+			spec := host.spec
+			if !filepath.IsAbs(st.EntryPath) || !slices.Equal(spec.Argv, want) || spec.Mode != "pty" || spec.Cwd != dir || spec.Env["PI_CODING_AGENT_DIR"] != dir {
+				t.Fatalf("PTY launch = %q in %q with slot %q", spec.Argv, spec.Cwd, spec.Env["PI_CODING_AGENT_DIR"])
+			}
+			if value, exists := spec.Env["ELECTRON_RUN_AS_NODE"]; exists != tc.electron || exists && value != "1" {
+				t.Fatalf("unexpected Electron mode %q", value)
+			}
+			code, body = piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/runtime/uninstall", "{}")
+			if code != http.StatusOK || !strings.Contains(body, `"installed":true`) || d.piLogin.activeByAttempt(login.Attempt) == nil {
+				t.Fatalf("readiness during login = %d %s", code, body)
+			}
+			code, body = piDoLocal(t, d, http.MethodPost, accountPrefix+"pi/login/cancel", `{"attempt":"`+login.Attempt+`"}`)
+			if code != http.StatusOK || host.stopCount() != 1 || d.piLogin.isRunning() {
+				t.Fatalf("cancel = %d %s, stops = %d", code, body, host.stopCount())
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatalf("cancel retained staging directory: %v", err)
+			}
+		})
 	}
 }
 
@@ -755,7 +745,7 @@ func TestSettingsPageEmitsXtermAssetAndAccountFlagForPiRuntime(t *testing.T) {
 	d.config = settingsTestBackend(t)
 	d.accountSlots = nil
 	d.credentials = nil
-	d.piRuntime = wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
+	d.piRuntime = testPiRuntime(t, false)
 	d.piLogin.daemon = d
 
 	rec := settingsRequest(t, d, http.MethodGet, "/settings?scope=global&frame=1", "", "")
@@ -820,9 +810,7 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 
 	holdersDir, python := termHoldersDir(t)
 
-	cacheRoot := t.TempDir()
-	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: cacheRoot})
-	seedInstalledPiRuntime(t, mgr)
+	mgr := testPiRuntime(t, true)
 	slotsReg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(slotsReg.Close)
 
@@ -943,11 +931,9 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 		}{c, b}
 	}()
 
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for handleAccountPiLoginStart to reach Launch")
-	}
+	releaseStart := sync.OnceFunc(func() { close(release) })
+	defer releaseStart()
+	wstestutil.WaitSignal(t, "login start reached Launch", entered)
 
 	if cc, cb := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/complete", `{}`); cc != http.StatusConflict || !strings.Contains(cb, "login_in_progress") {
 		t.Fatalf("complete while starting = %d (%s), want 409 login_in_progress", cc, cb)
@@ -958,10 +944,16 @@ func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
 
 	// Close controller while start is in flight, then unblock Launch -> must return 503 and leave no leaks.
 	f.d.piLogin.stop()
-	close(release)
-	res := <-startResCh
-	if res.code != http.StatusServiceUnavailable || !strings.Contains(res.body, "pty_unavailable") {
-		t.Fatalf("start after stop() = %d (%s), want 503 pty_unavailable", res.code, res.body)
+	releaseStart()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+		t.Fatal("login start did not return after controller stop")
+	case res := <-startResCh:
+		if res.code != http.StatusServiceUnavailable || !strings.Contains(res.body, "pty_unavailable") {
+			t.Fatalf("start after stop() = %d (%s), want 503 pty_unavailable", res.code, res.body)
+		}
 	}
 	if f.d.piLogin.isRunning() {
 		t.Fatal("controller remained running after stopped start cleanup")
@@ -1015,8 +1007,7 @@ func newPiLoginFinalizeFixture(t *testing.T, stopFn func(id string, call int) er
 	t.Helper()
 	var logBuf bytes.Buffer
 	host := &piLoginStopTestHost{stopFn: stopFn}
-	runtimeMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	seedInstalledPiRuntime(t, runtimeMgr)
+	runtimeMgr := testPiRuntime(t, true)
 	slotsReg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
 	t.Cleanup(slotsReg.Close)
 	d := &Daemon{

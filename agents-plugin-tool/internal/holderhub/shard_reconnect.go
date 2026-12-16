@@ -67,8 +67,8 @@ func (h *Hub) tryRetiredShard(g *generation, role connectionRole, c *core.Client
 	}
 	// A census may already have discovered the old record but not yet
 	// pinned its generation. Let it finish before removing that identity.
-	h.scanMu.Lock()
-	defer h.scanMu.Unlock()
+	h.shardScanMu.Lock()
+	defer h.shardScanMu.Unlock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.closed && !h.stopping && h.generations[g.record.ID] == g && g.clients[role] == c &&
@@ -79,7 +79,7 @@ func (h *Hub) tryRetiredShard(g *generation, role connectionRole, c *core.Client
 }
 
 // Pin before waiting for setupMu, then recheck the slot. Never take startupMu
-// or scanMu under the setup guard. roleClient cannot redial the harness slot.
+// or shardScanMu under the setup guard. roleClient cannot redial the harness slot.
 func (h *Hub) reconnectShardRole(g *generation, role connectionRole, c *core.Client) (*core.Client, bool) {
 	h.mu.Lock()
 	if !h.canRecoverShardLocked(g, role, c) {
@@ -130,20 +130,17 @@ func (h *Hub) canRecoverShardLocked(g *generation, role connectionRole, c *core.
 	return !h.closed && !h.stopping && !g.retiring && h.generations[g.record.ID] == g && g.clients[role] == c
 }
 
-// Use startupMu as the single-flight gate. A scan completed since this
+// Use shardScanMu as the single-flight gate. A scan completed since this
 // disconnect (including while waiting here) covers the same recovery round.
 // An unresolved slot samples the next round only after checking the result.
 func (h *Hub) scanForShard(g *generation, role connectionRole, c *core.Client, scan uint64) {
-	h.startupMu.Lock()
-	defer h.startupMu.Unlock()
+	h.shardScanMu.Lock()
+	defer h.shardScanMu.Unlock()
 	h.mu.Lock()
 	needed := scan == h.shardScan && h.canRecoverShardLocked(g, role, c) &&
 		(g.err != nil || !h.roleConnectedLocked(g, role))
 	h.mu.Unlock()
 	if needed {
-		h.scan()
-		h.mu.Lock()
-		h.shardScan++
-		h.mu.Unlock()
+		h.scanShardsLocked()
 	}
 }

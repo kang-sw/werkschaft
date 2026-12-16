@@ -24,7 +24,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
-	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/net/websocket"
 )
@@ -215,8 +214,7 @@ func TestHolderPTYProductionTiming(t *testing.T) {
 		}
 		emit(map[string]any{"action": "core_child", "kind": kind, "id": id, "pid": status.PID})
 	}
-	piRuntime := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	seedInstalledPiRuntime(t, piRuntime)
+	piRuntime := testPiRuntime(t, true)
 	registry := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	defer registry.Close()
 	page := startPageFixture(t, withHolders(hub), func(o *DaemonOptions) {
@@ -343,7 +341,7 @@ func TestHolderPTYProductionTiming(t *testing.T) {
 		// documented per-attempt staging path; no environment values enter evidence.
 		// The authenticated fixture also exports WS_DASHBOARD_TEST_COOKIES with
 		// its random listener/cookie. Retain that difference in the aggregate hash.
-		env := piLoginEnv(att.dir)
+		env := piLoginEnv(piRuntime.Status(), att.dir)
 		stage := env["PI_CODING_AGENT_DIR"]
 		delete(env, "PI_CODING_AGENT_DIR")
 		raw, _ := json.Marshal(env)
