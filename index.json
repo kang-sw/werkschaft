@@ -424,7 +424,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T11:07:01Z"
+        "touched_at": "2026-12-16T11:07:33Z",
+        "impl": {
+          "branch": "impl/develop/whiny-spied-wharf"
+        }
       }
     },
     "261214-feat-pi-sdk-wsholdergo-shard-host-and-pirpc-cutover": {
