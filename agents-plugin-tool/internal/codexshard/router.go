@@ -234,7 +234,11 @@ func (r *router) fromHost(line []byte) ([]route, error) {
 	if err != nil {
 		return nil, err
 	}
+	preMask := hostPreMaskID(m, method, key)
 	if err := r.privacy.scrub(m); err != nil {
+		return nil, err
+	}
+	if err := tagPreMaskID(m, preMask); err != nil {
 		return nil, err
 	}
 	if method == "" {

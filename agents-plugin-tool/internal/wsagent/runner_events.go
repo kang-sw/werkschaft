@@ -376,7 +376,7 @@ func (c *conv) handle(ev Event) {
 	case ev.durableSteerID != "":
 		c.acceptDurableSteer(ev.durableSteerID)
 	case ev.UserTaken != "":
-		c.steerTaken(ev.UserTaken, quiet)
+		c.steerTakenIdentity(ev.UserTaken, ev.userTakenID, quiet)
 	case ev.CommandError != "":
 		if quiet {
 			if c.settleQuietReplayedCompaction(false) {

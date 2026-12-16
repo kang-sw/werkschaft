@@ -483,6 +483,13 @@ const (
 	HarnessIdle    = "idle"
 )
 
+// A steerIdentity correlates an accepted echo with the exact text sent to
+// the backend. When present it is authoritative, since different inputs
+// can have the same redacted echo.
+type steerIdentity interface {
+	matches(text string) bool
+}
+
 // Event is one item of a process's output. Metadata such as Seq, Replay,
 // ToolBoundary, and FinalUsage accompanies the event it describes.
 type Event struct {
@@ -664,6 +671,7 @@ type Event struct {
 	// (a prompt, or a steered message it worked in).
 	SteerAnswer       *SteerAnswer
 	UserTaken         string
+	userTakenID       steerIdentity // nil keeps exact UserTaken text matching
 	durableSteerID    string
 	compactSteerReply *compactSteerReply
 }

@@ -663,8 +663,24 @@ func (c *conv) steerAnswered(ans SteerAnswer) {
 // turn's Send coverage, acknowledges any staged inbox claims, and publishes
 // its deferred live events once acceptance is confirmed. It runs in the loop.
 func (c *conv) steerTaken(text string, quiet bool) {
+	c.steerTakenIdentity(text, nil, quiet)
+}
+
+// steerTakenIdentity matches an accepted echo by its pre-mask identity when
+// present, and by exact text otherwise.
+func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
+	// A quiet tagged echo was applied at or before the saved cursor and must
+	// not consume a later identical steer. Reattach also delivers unseen
+	// echoes beyond the cursor, which still need matching.
+	if quiet && id != nil {
+		return
+	}
 	for i, s := range c.steered {
-		if s.Text == text {
+		matched := s.Text == text
+		if id != nil {
+			matched = id.matches(s.Text)
+		}
+		if matched {
 			c.submittedRemoteMail(s.Mail)
 			c.turnMark = max(c.turnMark, s.Mark)
 			c.steered = slices.Delete(c.steered, i, i+1)
