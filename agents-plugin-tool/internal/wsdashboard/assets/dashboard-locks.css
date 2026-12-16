@@ -1776,9 +1776,8 @@
   opacity: .88;
 }
 
-/* Retired (history-only) slots: one default-collapsed fold row per host that
-   spans the label column and the track, then (expanded) rows built like the
-   active ones, quieter only in their label column. Bars keep their tones. */
+/* Disclosures span the label and track. Only expanded groups mount rows. */
+.lk-elastic-fold,
 .lk-retired-fold {
   display: grid;
   grid-template-columns: var(--lk-label-w) minmax(0, 1fr);
@@ -1794,14 +1793,18 @@
   cursor: pointer;
   transition: background .12s, color .12s;
 }
+.lk-elastic-fold:hover,
 .lk-retired-fold:hover {
   background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
   color: var(--wb-fg);
 }
+.lk-elastic-fold:focus-visible,
 .lk-retired-fold:focus-visible {
   outline: 1.5px solid var(--wb-primary);
   outline-offset: -1.5px;
 }
+.lk-elastic-fold { color: var(--wb-primary); }
+.lk-elastic-rows[hidden] { display: none; }
 .lk-retired-lbl {
   display: flex;
   align-items: center;
@@ -1819,6 +1822,7 @@
   transform: rotate(-90deg);
   transition: transform .14s;
 }
+.lk-elastic-fold[aria-expanded="true"] .lk-retired-chev,
 .lk-retired-fold[aria-expanded="true"] .lk-retired-chev { transform: none; }
 .lk-retired-txt {
   min-width: 0;
@@ -1842,7 +1846,7 @@
 .lk-host-group.is-retired .lk-host-dot { background: var(--wb-muted-fg); opacity: .5; }
 .lk-host-group.is-retired .lk-host-name { color: color-mix(in srgb, var(--wb-on-topic) 72%, transparent); }
 @media (prefers-reduced-motion: reduce) {
-  .lk-retired-chev, .lk-retired-fold { transition: none; }
+  .lk-retired-chev, .lk-retired-fold, .lk-elastic-fold { transition: none; }
 }
 .lk-slot-cap {
   margin-left: 5px;

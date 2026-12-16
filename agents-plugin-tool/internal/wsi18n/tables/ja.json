@@ -2390,6 +2390,7 @@
   "js.lk.qb.empty": "{0}: 待機なし",
   "js.lk.refresh": "再読み込み",
   "js.lk.remote": "リモート",
+  "js.lk.elastic.fold": "+{0} 弾性スロット空き",
   "js.lk.retired.fold": "非アクティブなスロット ({0}) · 履歴 {1} 件",
   "js.lk.retired.host": "非アクティブなホスト",
   "js.lk.retired.slot": "非アクティブ",

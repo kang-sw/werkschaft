@@ -2390,6 +2390,7 @@
   "js.lk.qb.empty": "{0}：没有排队",
   "js.lk.refresh": "刷新",
   "js.lk.remote": "远程",
+  "js.lk.elastic.fold": "+{0} 弹性空闲",
   "js.lk.retired.fold": "非活动槽位 ({0}) · {1} 条记录",
   "js.lk.retired.host": "非活动主机",
   "js.lk.retired.slot": "非活动",

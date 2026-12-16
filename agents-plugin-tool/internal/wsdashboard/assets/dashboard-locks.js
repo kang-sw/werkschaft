@@ -244,16 +244,22 @@
     var tr = t || (typeof lkT === "function" ? lkT : function (k) { return k; });
     return req + " · " + tr("js.lk.lane.fallback");
   }
-  // Matches lkHostGroup / lkRetiredFold: true when a slot row (or every row of
-  // a retired-only host) is hidden inside a collapsed retired fold.
-  function lkIsSlotHidden(view, folds, hostId, slotKey) {
+  // Trace selection uses the slot keys from the displayed window, including
+  // work addressed to another alias of the same pool.
+  function lkIsSlotHidden(view, folds, hostId, slotKey, elasticFolds, elasticKeys) {
     var hosts = view && view.hosts || [], h = null, i;
-    for (i = 0; i < hosts.length; i++) if (hosts[i] && hosts[i].id === hostId) { h = hosts[i]; break; }
-    if (!h || (folds && folds[h.id])) return false;
-    if (h.retired) return true;
+    for (i = 0; i < hosts.length; i++) {
+      var host = hosts[i];
+      if (host && (host.id === hostId || (host.aliases || []).indexOf(hostId) >= 0)) { h = host; break; }
+    }
+    if (!h) return false;
+    var retiredClosed = !(folds && folds[h.id]);
+    if (h.retired) return retiredClosed;
     if (slotKey == null) return false;
+    var idle = elasticKeys && elasticKeys[h.id];
+    if (idle && idle.has(slotKey)) return !(elasticFolds && elasticFolds[h.id]);
     var slots = h.slots || [];
-    for (i = 0; i < slots.length; i++) if (slots[i] && slots[i].key === slotKey) return !!slots[i].retired;
+    for (i = 0; i < slots.length; i++) if (slots[i] && slots[i].key === slotKey) return retiredClosed && !!slots[i].retired;
     return false;
   }
   var LK_MSG_ID_RE = /^[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[0-9a-f]{8}$/;
@@ -515,7 +521,7 @@
   // view: the last full read (modal); pill: the last history-free read (pill);
   // live: whichever landed last. folds: host id -> true while its retired
   // slot fold is expanded (collapsed by default).
-  var lk = { view: null, pill: null, live: null, folds: Object.create(null), rev: -1, busy: false, again: false, open: false, E: null, span: 1 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
+  var lk = { view: null, pill: null, live: null, folds: Object.create(null), elasticFolds: Object.create(null), elasticKeys: Object.create(null), rev: -1, busy: false, again: false, open: false, E: null, span: 1 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", det: false, origin: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "",
     metrics: null, mBusy: false, mHold: 0, mP: 0, mM: 0, mWindow: "", mAgain: false,
     analyzeBusy: false, traceModUrl: "", traceModPromise: null };
 
@@ -833,7 +839,7 @@
         sel: lk.sel,
         now: b.now,
         match: function (kind, item, hostName) { return lkMatch(lk.filter, lk.q, kind, item, hostName); },
-        hidden: function (hostId, slotKey) { return lkIsSlotHidden(curView, lk.folds, hostId, slotKey); }
+        hidden: function (hostId, slotKey) { return lkIsSlotHidden(curView, lk.folds, hostId, slotKey, lk.elasticFolds, lk.elasticKeys); }
       });
       if (!dump || !dump.rows) {
         lkAnalyzeStatus(lkT("js.lk.analyze.empty"), "warn");
@@ -949,6 +955,9 @@
     lkGestureEnd(true);
     if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
     if (lk.det) { lk.det = false; lk.sel = ""; lk.origin = ""; lkDetailSync(); }
+    lk.elasticFolds = Object.create(null);
+    lk.elasticKeys = Object.create(null);
+    lk.E.hosts.textContent = "";
     lk.E.backdrop.hidden = true;
     lkAttr(lkTrig, "aria-expanded", "false");
     lkTimerSync();

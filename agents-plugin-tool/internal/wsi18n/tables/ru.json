@@ -2390,6 +2390,7 @@
   "js.lk.qb.empty": "{0}: очередь пуста",
   "js.lk.refresh": "Обновить",
   "js.lk.remote": "Удалённый",
+  "js.lk.elastic.fold": "+{0} свободных эластичных слотов",
   "js.lk.retired.fold": "Неактивные слоты ({0}) · запусков: {1}",
   "js.lk.retired.host": "Неактивный хост",
   "js.lk.retired.slot": "неактивен",

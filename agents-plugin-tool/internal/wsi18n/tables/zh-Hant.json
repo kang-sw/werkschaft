@@ -2390,6 +2390,7 @@
   "js.lk.qb.empty": "{0}：沒有排隊",
   "js.lk.refresh": "重新整理",
   "js.lk.remote": "遠端",
+  "js.lk.elastic.fold": "+{0} 彈性閒置",
   "js.lk.retired.fold": "非使用中槽位 ({0}) · {1} 筆紀錄",
   "js.lk.retired.host": "非使用中主機",
   "js.lk.retired.slot": "非使用中",

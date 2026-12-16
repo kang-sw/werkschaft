@@ -16,6 +16,65 @@ export interface LockView {
   summary?: Record<string, unknown>; [key: string]: unknown;
 }
 export interface PoolHost extends LockHost { aliases: string[]; profile_names: string[]; shared: boolean }
+const isQueueOnlyHistory = (it: LockItem) =>
+  (it.outcome === 'cancelled' || typeof it.enqueued_at === 'number' && it.enqueued_at > 0) &&
+  typeof it.lane === 'string' && it.lane.length > 0 && it.slot === it.lane &&
+  !(typeof it.started_at === 'number' && it.started_at > 0) &&
+  it.slot_index == null &&
+  (!Array.isArray(it.slots) || it.slots.length === 0);
+
+// Match lkSpanGeom's open edges, including point bars inside the window.
+// Work addresses the original alias even after groupLockView merges its rows.
+export function idleElasticKeys(host: LockHost, active: readonly LockItem[], history: readonly LockItem[],
+  window: { viewStart: number; viewEnd: number }): Set<string> {
+  const idle = new Set<string>();
+  if (host.retired || host.capacity_known === false) return idle;
+  const lanes = new Map<string, Map<number, string>>();
+  for (const slot of host.slots || []) {
+    const base = Number(slot.base_capacity), index = slot.slot_index;
+    if (slot.retired || slot.capacity_known !== true || !(base > 0) || index == null ||
+        index < base || index >= (slot.capacity || 1)) continue;
+    idle.add(slot.key);
+    const lane = slot.lane || slot.key;
+    let keys = lanes.get(lane);
+    if (!keys) {
+      keys = new Map();
+      lanes.set(lane, keys);
+    }
+    keys.set(index, slot.key);
+  }
+  if (!idle.size) return idle;
+  const aliases = new Set(Array.isArray(host.aliases) ? host.aliases : [host.id]);
+  function protect(item: LockItem) {
+    if (item.slot) idle.delete(item.slot);
+    if (typeof item.lane !== 'string') return;
+    const keys = lanes.get(item.lane);
+    if (!keys) return;
+    if (typeof item.slot_index === 'number') {
+      const primary = keys.get(item.slot_index);
+      if (primary) idle.delete(primary);
+    }
+    if (Array.isArray(item.slots) && item.slots.length) {
+      for (const index of item.slots) {
+        const key = keys.get(index);
+        if (key) idle.delete(key);
+      }
+    } else if (item.exclusive) {
+      // Legacy exclusive attempts without a slot list cover the entire lane.
+      for (const key of keys.values()) idle.delete(key);
+    }
+  }
+  for (const item of active) if (aliases.has(item.host_id)) protect(item);
+  for (const item of history) {
+    if (!idle.size) break;
+    if (!aliases.has(item.host_id) || isQueueOnlyHistory(item)) continue;
+    const start = Number(item.started_at || item.enqueued_at || item.finished_at);
+    const end = Number(item.finished_at || start);
+    if (start && end > window.viewStart && start < window.viewEnd) protect(item);
+  }
+  return idle;
+}
+
 export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } {
   const currentSlots = (slots: LockSlot[]) => {
     const unique = new Map<string, LockSlot>();
@@ -72,12 +131,6 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
   const queued = unique(view.queued).filter(it => !running.has(itemKey(it)));
   const pending = new Set(queued.map(itemKey));
   const history = unique(view.history).filter(it => !running.has(itemKey(it)) && !pending.has(itemKey(it)));
-  const isQueueOnlyHistory = (it: LockItem) =>
-    (it.outcome === 'cancelled' || typeof it.enqueued_at === 'number' && it.enqueued_at > 0) &&
-    typeof it.lane === 'string' && it.lane.length > 0 && it.slot === it.lane &&
-    !(typeof it.started_at === 'number' && it.started_at > 0) &&
-    it.slot_index == null &&
-    (!Array.isArray(it.slots) || it.slots.length === 0);
   const observeSlot = (it: LockItem) => {
     const host = byAlias.get(it.host_id);
     if (host && it.slot && !host.slots!.some(s => s.key === it.slot)) {

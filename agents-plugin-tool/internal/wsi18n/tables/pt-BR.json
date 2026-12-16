@@ -2390,6 +2390,7 @@
   "js.lk.qb.empty": "{0}: nada na fila",
   "js.lk.refresh": "Atualizar",
   "js.lk.remote": "Remoto",
+  "js.lk.elastic.fold": "+{0} slots elásticos livres",
   "js.lk.retired.fold": "Slots inativos ({0}) · {1} execuções",
   "js.lk.retired.host": "Host inativo",
   "js.lk.retired.slot": "inativo",

@@ -2390,6 +2390,7 @@
   "js.lk.qb.empty": "{0}: 대기 중인 작업 없음",
   "js.lk.refresh": "새로 고침",
   "js.lk.remote": "원격",
+  "js.lk.elastic.fold": "+{0} 탄력 유휴",
   "js.lk.retired.fold": "비활성 슬롯 ({0}) · 이력 {1}건",
   "js.lk.retired.host": "비활성 호스트",
   "js.lk.retired.slot": "비활성",
