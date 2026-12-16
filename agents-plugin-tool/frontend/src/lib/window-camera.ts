@@ -29,6 +29,7 @@ export type Translate = (key: string, ...args: (string | number)[]) => string;
 export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
 // Mirrors IMG_BYTES in dashboard-composer-images.js (10 MiB); keep equal.
 export const CAPTURE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const CAPTURE_NOTE_MAX_BYTES = 64 * 1024; // boundedWindowCapture in capture-serialization.ts
 export const CAPTURE_WINDOW_CAP = "capture.window.v1";
 export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
 export const CHROME_RESTORE_MS = 4000;
@@ -500,9 +501,12 @@ export type CameraReply = { ok: boolean; reason?: string };
 export type CameraReviewHost = {
   openCaptureNote(layer: HTMLDialogElement, target: {
     key: string; title: string; content: HTMLElement; value: string; anchorRect: DOMRectReadOnly | Record<string, number>;
-    applyLabel: string; onApply(text: string): void; onCancel(reason?: string): void;
-  }): { close(reason?: string): void; reposition?(): void };
-  attach(request: CameraApply, signal: AbortSignal): Promise<CameraReply>;
+    applyLabel: string; onApply(text: string, sendAndSteer: boolean): void; onCancel(reason?: string): void;
+  }): {
+    close(reason?: string): void; reposition?(): void;
+    getElement(): HTMLElement; cancelVoice(options: { discardLast: boolean }): void;
+  };
+  attach(request: CameraApply, signal: AbortSignal, sendAndSteer: boolean): Promise<CameraReply>;
 };
 export const CAMERA_ACK_TIMEOUT_MS = 4000;
 export type FrozenOverlayOptions = {
@@ -910,12 +914,12 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     note = host.openCaptureNote(layer, {
       key: "window-capture:" + frozen.id, title: t("js.camera.note.title"), content: noteContent, value: noteText,
       anchorRect, applyLabel: t("js.camera.note.attach"),
-      onApply: (text: string) => {
+      onApply: (text, sendAndSteer) => {
         if (gen !== noteGen) return;
         noteGen++;
         note = null;
         noteText = typeof text === "string" ? text : "";
-        apply(noteText);
+        apply(noteText, sendAndSteer);
       },
       onCancel: (reason?: string) => {
         if (gen !== noteGen) return;
@@ -951,8 +955,8 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     annotate.exit(true);
     render();
   }
-  function refuse(key: string): void {
-    feedback.textContent = t(key);
+  function refuse(key: string, ...args: number[]): void {
+    feedback.textContent = t(key, ...args);
     noteOpen();
   }
   function requestFor(res: Result, text: string): CameraApply {
@@ -968,7 +972,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       context: res.context, projection,
     } };
   }
-  async function attach(request: CameraApply): Promise<void> {
+  async function attach(request: CameraApply, sendAndSteer: boolean): Promise<void> {
     const attempt = sending = new AbortController();
     full.disabled = true;
     layer.setAttribute("aria-busy", "true");
@@ -981,7 +985,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     const timer = view.setTimeout(() => attempt.abort(), CAMERA_ACK_TIMEOUT_MS);
     let reply: CameraReply;
     try {
-      reply = await Promise.race([host.attach(request, attempt.signal), expired]);
+      reply = await Promise.race([host.attach(request, attempt.signal, sendAndSteer), expired]);
     } catch {
       attempt.abort();
       reply = { ok: false, reason: "timeout" };
@@ -997,13 +1001,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     retry = reply.reason === "timeout" ? request : null;
     refuse(retry ? "js.companion.messenger.action_timeout" : "js.camera.apply.unsupported");
   }
-  function apply(text: string): void {
+  function apply(text: string, sendAndSteer: boolean): void {
     const go = (): void => {
       if (closed || sending) return;
       const res = result && resultAt === resultSeq ? result : null;
       if (!res) { invalid = true; render(); return; }
       if (res.image.size > CAPTURE_IMAGE_MAX_BYTES) { refuse("js.camera.apply.toolarge"); return; }
-      void attach(requestFor(res, text));
+      const bytes = new TextEncoder().encode(text).byteLength;
+      if (bytes > CAPTURE_NOTE_MAX_BYTES) { refuse("js.memo.toolong", bytes, CAPTURE_NOTE_MAX_BYTES); return; }
+      void attach(requestFor(res, text), sendAndSteer);
     };
     // Wait for an active drag and then the latest produce; re-check after a
     // replacement while waiting.
@@ -1097,6 +1103,12 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (note && event.key === "Escape") {
       event.preventDefault();
       event.stopImmediatePropagation();
+      // This window listener precedes both the voice hub and the popup.
+      const state = note.getElement().getAttribute("data-voice");
+      if (state === "recording" || state === "transcribing" || state === "refining") {
+        note.cancelVoice({ discardLast: true });
+        return;
+      }
       close("cancel");
     } else if (annotate.handleKeyDown(event)) event.stopImmediatePropagation();
   };

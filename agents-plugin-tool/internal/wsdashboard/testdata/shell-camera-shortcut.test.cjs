@@ -310,7 +310,7 @@ test('shCamToggle shares lazy mount and ignores a second click while loading', a
 async function openReview(result = { ok: true }) {
   const ent = createReceiverFrame();
   const { contentWindow: frame, contentDocument: doc } = ent.el;
-  const sent = [], replies = [], insertions = [], closed = [];
+  const sent = [], replies = [], insertions = [], steers = [], closed = [];
   const location = { origin: 'https://dashboard.test' };
   const layer = { children: [], appendChild(el) { this.children.push(el); } };
   let overlay;
@@ -348,6 +348,10 @@ async function openReview(result = { ok: true }) {
     window: frame, Blob, URL, location, doc, root: doc.documentElement, rid: ent.f.rid,
     history: {}, shell: false, framed: true, compact: false, shHidden: false,
     wsReadPhase() {},
+    sendAndSteerAll() {
+      const receipt = ent.el.wsCameraApply(doc, sent.at(-1).data);
+      steers.push({ inserted: insertions.length, verdict: receipt.ok });
+    },
     shPost(wsShell, fields) {
       if (wsShell === 'camera-ack') replies.push({ wsShell, ...fields });
     },
@@ -374,12 +378,12 @@ async function openReview(result = { ok: true }) {
   }
   return {
     ent, frame, doc, shell, pin, host, overlay, review, layer, popups, closed, ctx: f.ctx,
-    sent, replies, insertions, request,
+    sent, replies, insertions, steers, request,
     send(data, source = shell, origin) { message(frame, data, source, origin); },
     ack(data, source = frame, origin) { message(shell, data, source, origin); },
-    attach(apply = request) {
+    attach(apply = request, sendAndSteer = false) {
       const controller = new AbortController();
-      const reply = overlay.host.attach(apply, controller.signal);
+      const reply = overlay.host.attach(apply, controller.signal, sendAndSteer);
       return { controller, reply, data: sent.at(-1)?.data };
     },
   };
@@ -391,15 +395,20 @@ test('review owns one local popup, forwards typed text, and releases the pagehid
   assert.equal(f.overlay.recipient, f.pin.label);
   assert.equal(getEventListeners(f.frame, 'pagehide').length, 1);
   const applied = [];
-  const target = { value: 'draft', onApply: text => applied.push(text) };
+  const target = { value: 'draft', onApply: (text, steer) => applied.push([text, steer]) };
   const popup = f.overlay.host.openCaptureNote(f.layer, target);
   assert.equal(popup.opts.document, f.ctx.doc);
   assert.equal(popup.opts.window, f.shell);
   assert.equal(popup.target.kind, 'capture-note');
   assert.equal(popup.target.value, 'draft');
-  popup.target.onApply({ text: 'revised' });
-  assert.deepEqual(applied, ['revised']);
+  popup.target.onApply({ target: popup.target, text: 'revised' });
+  await flushMicrotasks();
+  assert.deepEqual(applied, [['revised', false]]);
   assert.equal(f.overlay.host.openCaptureNote(f.layer, target), popup);
+  popup.target.onApply({ target: popup.target, text: 'send' });
+  popup.opts.onSendAndSteer(popup.target);
+  await flushMicrotasks();
+  assert.deepEqual(applied, [['revised', false], ['send', true]]);
   assert.deepEqual(f.layer.children, [popup]);
   assert.equal(f.popups.length, 1);
   assert.equal(f.sent.length, 0);
@@ -407,6 +416,31 @@ test('review owns one local popup, forwards typed text, and releases the pagehid
   assert.equal(popup.destroyed, true);
   assert.equal(getEventListeners(f.frame, 'pagehide').length, 0);
   assert.deepEqual(f.closed, ['cancel']);
+});
+
+test('the capture popup delegates eligibility, mic and transcripts to its shell voice field', async () => {
+  const f = await openReview();
+  const popup = f.overlay.host.openCaptureNote(f.layer, { value: 'draft' });
+  const input = {}, button = {}, voice = {}, events = [];
+  const callbacks = {
+    onStateChange: state => events.push(state),
+    onEligibilityChange: eligible => events.push(eligible),
+    onTranscript: info => events.push(info.text),
+  };
+  assert.equal(popup.opts.attachVoice(input, button, callbacks), null);
+  f.shell.WsVoiceInput = {
+    attachField(ta, options) {
+      assert.equal(ta, input);
+      assert.equal(options.button, button);
+      options.onEligibilityChange(true);
+      options.onStateChange('recording');
+      options.onVoiceCommitted('dictated');
+      return voice;
+    },
+  };
+  assert.equal(popup.opts.attachVoice(input, button, callbacks), voice);
+  assert.deepEqual(events, [true, 'recording', 'dictated']);
+  f.review.close('cancel');
 });
 
 test('Apply accepts only the pinned source, origin, document, generation and correlated ack', async () => {
@@ -425,7 +459,8 @@ test('Apply accepts only the pinned source, origin, document, generation and cor
   assert.equal(f.ent.el.wsCameraApply(foreign.el.contentDocument, data), null);
   assert.equal(f.insertions.length, 0);
   assert.equal(f.replies.length, 0);
-  f.send(data);
+  f.send({ ...data, sendAndSteer: true, spec: { ...data.spec, sendAndSteer: true } });
+  assert.deepEqual(f.steers, [], 'message fields cannot promote a plain Apply');
   assert.equal(f.insertions.length, 1);
   assert.equal(f.insertions[0].note, 'Typed');
   const ack = f.replies[0];
@@ -447,8 +482,11 @@ for (const ok of [true, false]) {
   test('a lost ack replays the saved ' + (ok ? 'success' : 'refusal') + ' without a second composer call', async () => {
     const result = { ok, reason: ok ? '' : 'unsupported' };
     const f = await openReview(result);
-    const first = f.attach();
+    const first = f.attach(f.request, true);
+    assert.equal('sendAndSteer' in first.data, false);
+    assert.equal('sendAndSteer' in first.data.spec, false);
     f.send(first.data);
+    assert.deepEqual(f.steers, ok ? [{ inserted: 1, verdict: true }] : []);
     assert.equal(f.insertions.length, 1);
     assert.equal(f.replies.length, 1);
     const prior = f.ent.el.wsCameraApply;
@@ -458,7 +496,7 @@ for (const ok of [true, false]) {
     assert.equal(f.ent.el.wsCameraApply, undefined);
     f.send(first.data);
     assert.equal(f.replies.length, 1, 'no replay outside a live Apply');
-    const retry = f.attach();
+    const retry = f.attach(f.request, true);
     assert.equal(prior(f.doc, first.data), null);
     assert.equal(f.ent.el.wsCameraApply(f.doc, retry.data), receipt);
     f.send(retry.data, {});
@@ -468,12 +506,57 @@ for (const ok of [true, false]) {
     f.send(retry.data);
     assert.equal(f.insertions.length, 1);
     assert.deepEqual(f.replies[1], f.replies[0]);
+    assert.deepEqual(f.steers, ok ? [{ inserted: 1, verdict: true }] : []);
     f.ack(f.replies[1]);
     assert.deepEqual({ ...await retry.reply }, result);
     assert.equal(getEventListeners(retry.controller.signal, 'abort').length, 0);
     f.review.close(ok ? 'applied' : 'cancel');
   });
 }
+
+test('a chord after a lost plain Apply ack cannot flush a later draft', async () => {
+  const f = await openReview();
+  const first = f.attach();
+  f.send(first.data);
+  first.controller.abort();
+  await first.reply;
+  const retry = f.attach(f.request, true);
+  f.send(retry.data);
+  f.ack(f.replies[1]);
+  assert.equal((await retry.reply).ok, true);
+  assert.equal(f.insertions.length, 1);
+  assert.deepEqual(f.steers, []);
+  f.review.close('applied');
+});
+
+test('an undelivered chord does not authorize a later plain retry', async () => {
+  const f = await openReview();
+  const first = f.attach(f.request, true);
+  first.controller.abort();
+  await first.reply;
+  const retry = f.attach();
+  f.send(first.data);
+  f.send(retry.data);
+  f.ack(f.replies[1]);
+  assert.equal((await retry.reply).ok, true);
+  assert.equal(f.insertions.length, 1);
+  assert.deepEqual(f.steers, []);
+  f.review.close('applied');
+});
+
+test('a pin invalidated during insertion cannot send', async () => {
+  const f = await openReview();
+  const pending = f.attach(f.request, true);
+  f.frame.WsComposer.addPreviewRegionCapture = () => {
+    f.ent.camGen++;
+    return { ok: true };
+  };
+  f.send(pending.data);
+  assert.deepEqual(f.steers, []);
+  pending.controller.abort();
+  await pending.reply;
+  f.review.close('cancel');
+});
 
 test('an edited Apply cannot be completed by a late ack or replay an old receipt', async () => {
   const f = await openReview();
@@ -495,13 +578,14 @@ test('an edited Apply cannot be completed by a late ack or replay an old receipt
 for (const change of ['pagehide', 'replacement document', 'swapping']) {
   test('a stale pin blocks queued and retried Apply after ' + change, async () => {
     const f = await openReview();
-    const pending = f.attach();
+    const pending = f.attach(f.request, true);
     if (change === 'pagehide') f.frame.dispatchEvent(new Event('pagehide'));
     if (change === 'replacement document') f.ent.el.contentDocument = createReceiverFrame().el.contentDocument;
     if (change === 'swapping') f.ent.swapping = true;
     assert.equal(f.host.alive(f.pin), false);
     f.send(pending.data);
     assert.equal(f.insertions.length, 0);
+    assert.deepEqual(f.steers, []);
     assert.equal(f.replies.length, 0);
     pending.controller.abort();
     await pending.reply;

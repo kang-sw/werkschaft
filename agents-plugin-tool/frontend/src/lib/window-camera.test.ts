@@ -296,7 +296,7 @@ function clickEl(el: ElementStub): void {
 type NoteOpenEvent = {
   content: ElementStub;
   value: string;
-  onApply: (text: string) => void;
+  onApply: (text: string, sendAndSteer?: boolean) => void;
   onCancel: (reason?: string) => void;
 };
 
@@ -326,7 +326,7 @@ function createHarness(opts?: {
   const noteCloses: string[] = [];
   const attachedSpecs: CaptureSpec[] = [];
   const viewListeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
-  const attempts: { request: CameraApply; signal: AbortSignal; reply: (ack: CameraReply) => void }[] = [];
+  const attempts: { request: CameraApply; signal: AbortSignal; sendAndSteer: boolean; reply: (ack: CameraReply) => void }[] = [];
   const timers = new Map<number, { fire: () => void; delay: number }>();
   let nextTimer = 0;
   const rawView: EventTarget & ShellView = new EventTarget();
@@ -405,16 +405,21 @@ function createHarness(opts?: {
       currentNote = {
         content,
         value: target.value,
-        onApply(text) {
+        onApply(text, sendAndSteer = false) {
           input.value = text;
           currentNote = null;
           popup.remove();
-          target.onApply(input.value);
+          target.onApply(input.value, sendAndSteer);
         },
         onCancel: target.onCancel,
       };
       noteWaiters.shift()?.(currentNote);
       return {
+        getElement: () => popup as unknown as HTMLElement,
+        cancelVoice(options) {
+          assert.deepEqual(options, { discardLast: true });
+          popup.setAttribute("data-voice", "idle");
+        },
         close(reason?: string) {
           currentNote = null;
           popup.remove();
@@ -422,10 +427,10 @@ function createHarness(opts?: {
         },
       };
     },
-    attach(request, signal) {
+    attach(request, signal, sendAndSteer) {
       attachedSpecs.push(request.spec);
       return new Promise<CameraReply>((reply) => {
-        attempts.push({ request, signal, reply });
+        attempts.push({ request, signal, sendAndSteer, reply });
         if (!opts?.deferAck) reply({ ok: true, reason: "" });
       });
     },
@@ -904,7 +909,7 @@ test("close() removes .pv-rc-draw-canvas, .pv-rc-atoolbar, and all listeners", (
   assert.equal(h.closeBtn.listenerCount("click"), 0);
 });
 
-async function startApply(h: ReturnType<typeof createHarness>) {
+async function startApply(h: ReturnType<typeof createHarness>, sendAndSteer = false) {
   h.loadImage();
   const ready = h.waitNote();
   clickEl(h.full);
@@ -913,7 +918,7 @@ async function startApply(h: ReturnType<typeof createHarness>) {
   assert.ok(h.layer.open && h.layer.contains(note.content));
   const urls = [h.img.src, findByClass(note.content, "pv-rc-thumb-img")!.src];
   for (const url of urls) assert.ok(resolveObjectURL(url));
-  note.onApply("Typed note");
+  note.onApply("Typed note", sendAndSteer);
   await flush();
   assert.equal(h.attempts.length, 1);
   assert.equal(h.layer.getAttribute("aria-busy"), "true");
@@ -943,6 +948,31 @@ test("Apply waits for success and releases both object URLs and its timer on clo
     assert.equal(h.view.wsCameraKey, undefined);
     assert.equal(h.view.listenerCount(), 0);
     for (const url of first.urls) assert.equal(resolveObjectURL(url), undefined);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("an oversized UTF-8 note stays editable without dispatch or a sticky send intent", async () => {
+  const h = createHarness();
+  try {
+    h.loadImage();
+    const ready = h.waitNote();
+    clickEl(h.full);
+    let note = await ready;
+    const limit = "é".repeat(32768);
+    for (const tooLong of ["a".repeat(65537), limit + "a"]) {
+      const reopened = h.waitNote();
+      note.onApply(tooLong, true);
+      note = await reopened;
+      assertFeedback(h.layer, "js.memo.toolong");
+      assert.equal(note.value, tooLong);
+      assert.equal(h.timers.size, 0);
+      assert.deepEqual(h.attempts, []);
+    }
+    note.onApply(limit);
+    await flush();
+    assert.equal(h.attempts[0]?.sendAndSteer, false);
+    assert.equal(h.attempts[0]?.request.spec.note, limit);
+    assert.deepEqual(h.closedReasons, ["applied"]);
   } finally { h.overlay.close("test-cleanup"); }
 });
 
@@ -1025,6 +1055,28 @@ for (const change of ["none", "text", "crop"] as const) {
   });
 }
 
+test("a retry keeps the attachment identity and takes its send intent only from the latest popup", async () => {
+  const h = createHarness({ deferAck: true });
+  try {
+    const first = await startApply(h, true);
+    assert.equal(first.sendAndSteer, true);
+    for (const sendAndSteer of [false, true]) {
+      const reopened = h.waitNote();
+      h.expireAck();
+      const note = await reopened;
+      note.onApply(note.value, sendAndSteer);
+      await flush();
+      const attempt = h.attempts.at(-1)!;
+      assert.equal(attempt.request, first.request);
+      assert.equal(attempt.sendAndSteer, sendAndSteer);
+    }
+    assert.equal(h.attempts.length, 3);
+    h.attempts.at(-1)!.reply({ ok: true });
+    await flush();
+    assert.deepEqual(h.closedReasons, ["applied"]);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
 test("native dialog cancel aborts a pending Apply and ignores its late success", async () => {
   const h = createHarness({ deferAck: true });
   try {
@@ -1039,6 +1091,29 @@ test("native dialog cancel aborts a pending Apply and ignores its late success",
     assert.equal(h.timers.size, 0);
     assert.equal(h.layer.open, false);
     assert.equal(h.view.listenerCount(), 0);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("Escape cancels active dictation before dismissing a capture note", async () => {
+  const h = createHarness();
+  try {
+    h.loadImage();
+    const ready = h.waitNote();
+    clickEl(h.full);
+    const note = await ready;
+    const popup = findByClass(h.layer, "bpc-pop")!;
+    h.input.value = "Keep this";
+    for (const state of ["recording", "transcribing", "refining"]) {
+      popup.setAttribute("data-voice", state);
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(popup.getAttribute("data-voice"), "idle");
+      assert.equal(h.getNote(), note);
+      assert.equal(h.input.value, "Keep this");
+      assert.deepEqual(h.closedReasons, []);
+    }
+    assert.equal(keydown(h.view, "Escape"), true);
+    assert.deepEqual(h.closedReasons, ["cancel"]);
+    assert.deepEqual(h.attempts, []);
   } finally { h.overlay.close("test-cleanup"); }
 });
 

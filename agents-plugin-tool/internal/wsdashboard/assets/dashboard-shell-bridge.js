@@ -633,13 +633,17 @@
     // backing of the capsule editor (out of layout), so layout is not tested;
     // the capsule editor (field.wsc) must be attached to accept a capture.
     function liveField(f) { return !!f && f.isConnected && !f.disabled && !f.closest("[hidden]") && !!f.closest("#composer") && !!f.wsc; }
+    function liveCameraReceiver(m) {
+      return !shHidden && rid === m.rid && root.getAttribute("data-rid") === m.rid && root.getAttribute("data-mode") === "live" &&
+        !(typeof swapping !== "undefined" && swapping) && liveField(doc.getElementById("ctext"));
+    }
     function frameCameraAttach(m) {
       var frame = window.frameElement;
       var receipt = frame && frame.wsCameraApply && frame.wsCameraApply(doc, m);
       if (!receipt) return;
       var reply = { captureId: m.captureId, requestId: m.requestId, rid: m.rid, gen: m.gen, ok: false, reason: "no-session" };
-      if (!shHidden && rid === m.rid && root.getAttribute("data-rid") === m.rid && root.getAttribute("data-mode") === "live" &&
-          !(typeof swapping !== "undefined" && swapping) && liveField(doc.getElementById("ctext"))) {
+      var steer = false;
+      if (liveCameraReceiver(m)) {
         // Revalidate the live receiver even for replay. The composer inserts
         // synchronously, so save its verdict before the ack can be lost.
         if (receipt.ok === undefined) {
@@ -648,6 +652,9 @@
           catch (_) { result = null; }
           receipt.ok = !!result && result.ok === true;
           receipt.reason = receipt.ok ? "" : "unsupported";
+          // Only a fresh insertion can authorize flushing the current draft.
+          // A replay may find an unrelated draft even in the same session.
+          steer = receipt.ok && receipt.sendAndSteer === true;
           if (!receipt.ok && result && typeof result.reason === "string" && result.reason) receipt.reason = result.reason.slice(0, 128);
         }
         reply.ok = receipt.ok;
@@ -657,6 +664,7 @@
         receipt.reason = reply.reason;
       }
       shPost("camera-ack", reply);
+      if (steer && frame.wsCameraApply?.(doc, m) === receipt && liveCameraReceiver(m)) sendAndSteerAll();
     }
     window.addEventListener("message", function (e) {
       if (e.source !== window.parent || e.origin !== location.origin) return;

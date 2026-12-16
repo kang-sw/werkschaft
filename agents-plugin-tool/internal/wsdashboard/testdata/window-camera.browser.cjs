@@ -109,14 +109,18 @@ async function ready(tab) {
   });
 }
 
-// Expose observations only; the real listener, popup, Apply and draft writer
-// remain installed. No receiving composer is supplied by this fixture.
+// Keep the real listener, popup, Apply and draft writer. Only the chord
+// scenario replaces the final send effect inside the dashboard closure.
 async function exposeCameraDraft(tab) {
   await tab.route(/\/s\/[^/?]+\.js(?:\?.*)?$/, async route => {
     const response = await route.fetch();
     const body = (await response.text()).replace('  function inlineSend() {', `
 window.cameraTest = {
   ready: windowCaptureProtectionReady,
+  stubSendAndSteer: function () {
+    window.__steered = [];
+    sendAndSteerAll = function () { __steered.push(readDraft().capsules.length); };
+  },
   read: function () { return { draft: readDraft(), images: imgs.map(savedImage) }; },
   records: async function () { return {
     regular: await draftTransaction(false, null, rid, draftDB),
@@ -422,14 +426,14 @@ async function checkReply(tab, frame, id, index, reason = '') {
   return request;
 }
 
-async function applyCrop(tab, text) {
+async function applyCrop(tab, text, chord = 'Control+Enter') {
   const id = await armAndFreeze(tab);
   await review(tab).waitFor();
   await drag(tab, [200, 200], [400, 320]);
   await review(tab).locator('[data-annotate-action="next"]').click();
   const input = note(tab).locator('.bpc-input');
   await input.fill(text);
-  await input.press('Control+Enter');
+  await input.press(chord);
   assert.equal(await tab.locator('.wcam-layer').getAttribute('aria-busy'), 'true', 'held Apply must remain pending');
   return id;
 }
@@ -530,12 +534,32 @@ const scenarios = {
     assert(await undo.isEnabled());
     await tab.keyboard.press('Control+z');
     assert(await undo.isDisabled(), 'undo reaches the drawing over settings');
+    await tab.evaluate(() => {
+      window.__takes = [];
+      WsVoiceInput.attachField = (field, opts) => {
+        if (!field.closest('dialog.wcam-layer:modal')) throw new Error('wrong voice field');
+        let state = 'idle';
+        return {
+          isEligible: () => true, getState: () => state,
+          toggle() { opts.onStateChange(state = 'recording'); },
+          cancel({ discardLast }) { __takes.push(discardLast); opts.onStateChange(state = 'idle'); },
+          destroy() { __takes.push('destroy'); },
+        };
+      };
+    });
     await tab.keyboard.press('Enter');
     await note(tab).locator('.bpc-input:focus').waitFor();
     await tab.keyboard.type('modal note');
+    assert.equal(await note(tab).getAttribute('data-no-voice'), '0');
+    await note(tab).locator('.bpc-mic').click();
+    assert.equal(await note(tab).getAttribute('data-voice'), 'recording');
+    await tab.keyboard.press('Escape');
+    assert.deepEqual(await tab.evaluate(() => __takes), [true]);
+    assert.equal(await note(tab).getAttribute('data-voice'), 'idle');
     assert.equal(await note(tab).locator('.bpc-input').inputValue(), 'modal note');
     await shot(tab, 'modal-settings-note');
     await escape(input);
+    assert.deepEqual(await tab.evaluate(() => __takes), [true, 'destroy']);
     assert(await settings.locator('#desktop-caps').isVisible(), 'Linux captions return to settings');
     assert.equal(await input.inputValue(), '');
     await assertNoCameraWrites(frame, 'shortcut cancellations');
@@ -606,8 +630,10 @@ const scenarios = {
     await ready(tab);
     await watchCameraDraft(frame);
     await observeApply(frame);
-    const id = await applyCrop(tab, 'retry exactly once');
+    await frame.evaluate(() => cameraTest.stubSendAndSteer());
+    const id = await applyCrop(tab, 'retry exactly once', 'Control+Shift+Enter');
     const first = await checkReply(tab, frame, id, 0);
+    assert.deepEqual(await frame.evaluate(() => __steered), [1], 'send follows insertion before ack recovery');
     assert.equal(first.spec.note, 'retry exactly once');
     assert.equal(first.spec.image.type, 'image/png');
     const read = () => frame.evaluate(async () => {
@@ -635,10 +661,11 @@ const scenarios = {
     assert(await review(tab).locator('.wcam-x').isEnabled());
     assert.equal(await tab.evaluate(() => __camMock.log.some(e => e[0] === 'cancel')), false);
     await shot(tab, 'lostack-retry');
-    await note(tab).locator('.bpc-input').press('Control+Enter');
+    await note(tab).locator('.bpc-input').press('Meta+Shift+Enter');
     assert.deepEqual(await checkReply(tab, frame, id, 1), first, 'retry replays the original envelope and PNG');
     await assertReleased(tab, id);
     assert.deepEqual(await read(), inserted, 'one real insertion and unchanged protected draft');
+    assert.deepEqual(await frame.evaluate(() => __steered), [1], 'retry cannot send twice');
     assert.deepEqual(errors, []);
     await ctx.close();
   },

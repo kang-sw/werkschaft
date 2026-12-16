@@ -121,26 +121,44 @@
         host: {
           openCaptureNote: function (layer, target) {
             if (!popup) {
-              popup = new window.BoardPopupComposer({ document: doc, window: window, t: wsT });
+              popup = new window.BoardPopupComposer({
+                document: doc, window: window, t: wsT,
+                attachVoice: function (ta, button, cb) {
+                  if (!window.WsVoiceInput?.attachField) return null;
+                  return window.WsVoiceInput.attachField(ta, {
+                    button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
+                    onVoiceCommitted: function (text) { cb.onTranscript({ text: text }); }
+                  });
+                },
+                onSendAndSteer: function (applied) { applied.sendAndSteer = true; }
+              });
               layer.appendChild(popup.getElement());
             }
             popup.open({
               kind: "capture-note", key: target.key, title: target.title, content: target.content,
               value: target.value, anchorRect: target.anchorRect, applyLabel: target.applyLabel,
               placeholder: wsT("js.composer.capture.placeholder"),
-              onApply: function (state) { target.onApply(state.text); },
+              // The popup invokes onSendAndSteer on this same target just
+              // after onApply returns. Read the intent once both hooks ran.
+              sendAndSteer: false,
+              onApply: function (state) {
+                Promise.resolve().then(function () { target.onApply(state.text, state.target.sendAndSteer); });
+              },
               onClose: function (state) { target.onCancel(state.reason); },
               onDiscard: function () { target.onCancel("discard"); }
             });
             return popup;
           },
-          attach: function (request, signal) {
+          attach: function (request, signal, sendAndSteer) {
             if (request.captureId !== frozen.id) return Promise.resolve({ ok: false, reason: "invalid" });
             // Only the current immutable Apply can be retried. Carry its
             // scalar verdict across a lost ack, never the Blob or note.
             if (!receipt || receipt.requestId !== request.requestId) {
               receipt = { captureId: frozen.id, requestId: request.requestId };
             }
+            // Intent belongs to this attempt only, outside the message and
+            // the payload identity shared by retries.
+            receipt.sendAndSteer = sendAndSteer === true;
             return shCamAttach(pin, receipt, request.spec, signal);
           }
         }
