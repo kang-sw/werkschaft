@@ -1772,3 +1772,26 @@ test('boardStubWait batch preserves wanted bypass when ceiling is exhausted', as
   assert.equal(wanted.hasAttribute('data-wb-residency-paused'), false);
   assert.equal(c.stubSt().want.has('t4'), false, 'st.want cleared after boardStubWait');
 });
+
+test('same-hash stub canonical replacement intentionally updates both lazy inputs', () => {
+  const w = world(names, 3), c = w.ctx, key = 't9';
+  const stubNode = w.nodes[9].cloneNode(true), filled = fullTopic(key);
+  let value = stubNode, writes = 0;
+  const descriptor = {enumerable:true, configurable:true, get:()=>value, set:n=>{writes++;value=n;}};
+  const topics = {}, otherTopics = {};
+  Object.defineProperty(topics,key,descriptor); Object.defineProperty(otherTopics,key,descriptor);
+  c.boardRendered = {topics}; c.boardLatest = {html:{topics:otherTopics}};
+  c.boardStubCanon(key,'wrong',filled);
+  assert.equal(writes,0); assert.equal(value,stubNode,'different revision cannot overwrite canonical stub');
+  c.boardStubCanon(key,c.topicSeen(stubNode),filled);
+  assert.equal(writes,1,'shared accessor is intentionally replaced once; the second input already sees full bytes');
+  assert.equal(c.boardRendered.topics[key],c.boardLatest.html.topics[key]);
+  assert.equal(c.boardRendered.topics[key].hasAttribute('data-wb-stub'),false);
+  // Independent snapshots must each receive the same-hash full replacement.
+  c.boardRendered = {topics:{[key]:stubNode}}; c.boardLatest = {html:{topics:{[key]:stubNode.cloneNode(true)}}};
+  c.boardStubCanon(key,c.topicSeen(stubNode),filled);
+  for (const input of [c.boardRendered,c.boardLatest.html]) {
+    assert.equal(input.topics[key].hasAttribute('data-wb-stub'),false);
+    assert.notEqual(input.topics[key],filled);
+  }
+});
