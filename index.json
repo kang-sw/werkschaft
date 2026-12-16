@@ -484,19 +484,6 @@
     "261216-feat-whiteboard-realtime-inplace-update-and-motion": {
       "registered_at": "2026-12-16T04:32:49Z"
     },
-    "261216-feat-whiteboard-sidecar-agent": {
-      "registered_at": "2026-12-16T05:31:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T08:40:14Z",
-        "impl": {
-          "branch": "impl/develop/human-said-shout"
-        }
-      }
-    },
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
       "registered_at": "2026-12-16T11:09:04Z"
     },
