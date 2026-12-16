@@ -357,6 +357,8 @@
         S.rig?.pause?.();
       }
       S.last = 0;
+      // Suspension can cancel the queued layout; apply visibility before it does.
+      layoutCtrl.setOverlayVisible(S.vrmRailVisible);
       layoutCtrl.layout();
       controls.close();
       S.entry?.refresh();
