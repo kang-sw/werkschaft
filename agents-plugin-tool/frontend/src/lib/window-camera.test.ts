@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
 import test from "node:test";
-import { CAPTURE_IMAGE_MAX_BYTES, openFrozenOverlay, regionContext } from "./window-camera.ts";
-import type { CaptureSpec, ComposerLike } from "./window-camera.ts";
+import { CAMERA_ACK_TIMEOUT_MS, CAPTURE_IMAGE_MAX_BYTES, openFrozenOverlay, regionContext } from "./window-camera.ts";
+import type { CameraApply, CameraReply, CameraReviewHost, CaptureSpec } from "./window-camera.ts";
 import type { FrozenDOM } from "./window-capture-contract.ts";
 
 // A local DOM/canvas stand-in drives pointer events, Step 2 annotation, crop
@@ -18,6 +19,21 @@ class ElementStub {
   className = "";
   type = "";
   title = "";
+  src = "";
+  value = "";
+  open = false;
+  showModal(): void {
+    assert.equal(this.tagName, "DIALOG");
+    assert.equal(this.parent?.tagName, "BODY");
+    assert.equal(this.open, false);
+    this.open = true;
+  }
+  close(): void { this.open = false; }
+  querySelector(selector: string): ElementStub | null {
+    if (selector !== '.bpc-pop[data-kind="capture-note"] .bpc-input') return null;
+    const popup = findByAttr(this, "data-kind", "capture-note");
+    return popup?.hasClass("bpc-pop") ? findByClass(popup, "bpc-input") : null;
+  }
   innerHTML = "";
   hidden = false;
   disabled = false;
@@ -112,6 +128,7 @@ class ElementStub {
   }
   append(...children: ElementStub[]): void {
     for (const child of children) {
+      child.remove();
       child.parent = this;
       this.children.push(child);
     }
@@ -131,6 +148,13 @@ class ElementStub {
   removeAttribute(k: string): void { this.attrs.delete(k); }
   hasClass(cls: string): boolean { return this.className.split(/\s+/).filter(Boolean).includes(cls); }
   closest(selector: string): ElementStub | null {
+    if (selector.includes(",")) {
+      for (const part of selector.split(",")) {
+        const match = this.closest(part.trim());
+        if (match) return match;
+      }
+      return null;
+    }
     for (let cur: ElementStub | null = this; cur; cur = cur.parent) {
       if (selector.startsWith(".") && cur.hasClass(selector.slice(1))) return cur;
       if (selector.startsWith("[") && selector.endsWith("]") && cur.attrs.has(selector.slice(1, -1))) return cur;
@@ -231,10 +255,14 @@ function pointer(target: ElementStub, type: string, x: number, y: number): void 
   target.dispatchEvent(event);
 }
 
-function keydown(target: ElementStub, key: string, opts?: Record<string, unknown>): void {
+type ShellView = { wsCameraKey?: (ev: KeyboardEvent) => void };
+
+function keydown(view: ShellView, key: string, opts?: Record<string, unknown>): boolean {
   const ev = new Event("keydown", { cancelable: true, bubbles: true });
   Object.assign(ev, { key }, opts);
-  target.dispatchEvent(ev);
+  assert.ok(view.wsCameraKey, "the shell must own the early key handler while reviewing");
+  view.wsCameraKey(ev as KeyboardEvent);
+  return ev.defaultPrevented;
 }
 
 function clickEl(el: ElementStub): void {
@@ -254,7 +282,7 @@ function createHarness(opts?: {
   natural?: { width: number; height: number };
   snapshot?: FrozenDOM | null;
   blobSize?: () => number;
-  addResult?: { ok: boolean; reason?: string };
+  deferAck?: boolean;
 }) {
   const body = new ElementStub("body");
   const elements: ElementStub[] = [];
@@ -264,13 +292,21 @@ function createHarness(opts?: {
   const noteCloses: string[] = [];
   const attachedSpecs: CaptureSpec[] = [];
   const viewListeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
-  const rawView = new EventTarget();
+  const attempts: { request: CameraApply; signal: AbortSignal; reply: (ack: CameraReply) => void }[] = [];
+  const timers = new Map<number, { fire: () => void; delay: number }>();
+  let nextTimer = 0;
+  const rawView: EventTarget & ShellView = new EventTarget();
   const view = Object.assign(rawView, {
     innerWidth: opts?.view?.innerWidth ?? 100,
     innerHeight: opts?.view?.innerHeight ?? 100,
     devicePixelRatio: opts?.view?.devicePixelRatio ?? 1,
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
+    setTimeout(fire: () => void, delay: number) {
+      timers.set(++nextTimer, { fire, delay });
+      return nextTimer;
+    },
+    clearTimeout(id: number) { timers.delete(id); },
     addEventListener(type: string, fn: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
       if (fn) {
         let set = viewListeners.get(type);
@@ -290,15 +326,10 @@ function createHarness(opts?: {
       return total;
     },
   });
-  let noteDraftInput: { value: string } | null = null;
   const doc = Object.assign(new ElementStub("document"), {
     defaultView: view,
     body,
     activeElement: null as ElementStub | null,
-    querySelector(sel: string) {
-      if (sel === '.bpc-pop[data-kind="capture-note"] .bpc-input') return noteDraftInput;
-      return null;
-    },
     createElement(tag: string) {
       const el = new ElementStub(tag, {
         onDraw: (args) => drawCalls.push(args),
@@ -315,28 +346,46 @@ function createHarness(opts?: {
   let currentNote: NoteOpenEvent | null = null;
   const noteWaiters: Array<(ev: NoteOpenEvent) => void> = [];
   const waitNote = (): Promise<NoteOpenEvent> => new Promise((resolve) => { noteWaiters.push(resolve); });
-  const composer: ComposerLike = {
-    openCaptureNote(target) {
-      noteDraftInput = { value: target.value };
+  const popup = new ElementStub();
+  popup.className = "bpc-pop";
+  popup.setAttribute("data-kind", "capture-note");
+  const input = new ElementStub("textarea");
+  input.className = "bpc-input";
+  const host: CameraReviewHost = {
+    openCaptureNote(dialog, target) {
+      const layer = dialog as unknown as ElementStub;
+      assert.equal(layer.open, true);
+      assert.equal(layer.parent, body);
+      input.value = target.value;
+      const content = target.content as unknown as ElementStub;
+      popup.append(content, input);
+      layer.appendChild(popup);
       currentNote = {
-        content: target.content as unknown as ElementStub,
+        content,
         value: target.value,
-        onApply: target.onApply,
+        onApply(text) {
+          input.value = text;
+          currentNote = null;
+          popup.remove();
+          target.onApply(input.value);
+        },
         onCancel: target.onCancel,
       };
-      const next = noteWaiters.shift();
-      if (next) next(currentNote);
+      noteWaiters.shift()?.(currentNote);
       return {
         close(reason?: string) {
           currentNote = null;
-          noteDraftInput = null;
+          popup.remove();
           noteCloses.push(reason || "");
         },
       };
     },
-    addPreviewRegionCapture(spec) {
-      attachedSpecs.push(spec);
-      return opts?.addResult ?? { ok: true };
+    attach(request, signal) {
+      attachedSpecs.push(request.spec);
+      return new Promise<CameraReply>((reply) => {
+        attempts.push({ request, signal, reply });
+        if (!opts?.deferAck) reply({ ok: true, reason: "" });
+      });
     },
   };
   const viewport = opts?.viewport ?? { width: 100, height: 100 };
@@ -351,7 +400,7 @@ function createHarness(opts?: {
       snapshot: opts?.snapshot ?? null,
     },
     recipient: "Receiver",
-    composer,
+    host,
     t: (key) => key,
     toast: (text) => { toasts.push(text); },
     onClose: (reason) => { closedReasons.push(reason); },
@@ -365,14 +414,30 @@ function createHarness(opts?: {
   return {
     overlay, doc, view, body, layer, img, bar, full, closeBtn, box, drawCalls, toasts, closedReasons, noteCloses, attachedSpecs,
     waitNote, getNote: () => currentNote,
-    setNoteDraft: (val: string) => { if (noteDraftInput) noteDraftInput.value = val; },
+    input, attempts, timers,
+    expireAck() {
+      assert.equal(timers.size, 1);
+      const [timer] = timers.values();
+      assert.ok(timer);
+      assert.equal(timer.delay, CAMERA_ACK_TIMEOUT_MS);
+      assert.ok(Number.isFinite(timer.delay) && timer.delay > 0);
+      timer.fire();
+    },
     exportCanvases: () => elements.filter((e) => e.tagName === "CANVAS" && !e.hasClass("pv-rc-draw-canvas")),
     actionBtn: (action: string) => findByAttr(layer, "data-annotate-action", action)!,
     loadImage: () => img.dispatchEvent(new Event("load")),
   };
 }
 
-const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+function assertFeedback(layer: ElementStub, message: string): void {
+  const feedback = findByClass(layer, "wcam-feedback");
+  assert.ok(layer.open && feedback);
+  assert.equal(feedback.getAttribute("role"), "alert");
+  assert.equal(feedback.textContent, message);
+  for (let el: ElementStub | null = feedback; el; el = el.parent) assert.equal(el.hidden, false);
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing"] as const) {
   test("camera Apply stores projection and conservative outcome: " + scenario, async () => {
@@ -392,7 +457,7 @@ for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing
       assert.equal(h.getNote(), null, "Step 2 keeps note closed until Next");
 
       const noteReady = h.waitNote();
-      if (scenario === "hit") keydown(h.doc, "Enter");
+      if (scenario === "hit") keydown(h.view, "Enter");
       else clickEl(h.actionBtn("next"));
       const note = await noteReady;
       note.onApply("A note");
@@ -472,7 +537,7 @@ test("full-window button is placed before close, disabled until load, and attach
 });
 
 for (const mode of ["crop", "full-window"] as const) {
-  test("oversized " + mode + " refuses Apply with toolarge toast, reopens note, and accepts smaller resize/reselect", async () => {
+  test("oversized " + mode + " refuses Apply with a local size alert, reopens note, and accepts smaller resize/reselect", async () => {
     let nextSize = CAPTURE_IMAGE_MAX_BYTES + 1;
     const h = createHarness({ blobSize: () => nextSize });
     try {
@@ -492,7 +557,7 @@ for (const mode of ["crop", "full-window"] as const) {
       const reopened = h.waitNote();
       note1.onApply("Keep this note");
       const note2 = await reopened;
-      assert.deepEqual(h.toasts, ["js.camera.apply.toolarge"]);
+      assertFeedback(h.layer, "js.camera.apply.toolarge");
       assert.equal(h.attachedSpecs.length, 0, "addPreviewRegionCapture not called for oversized PNG");
       assert.equal(h.closedReasons.length, 0, "overlay remains open");
       assert.equal(note2.value, "Keep this note", "note text preserved on reopen");
@@ -594,7 +659,7 @@ test("bar pointerdown does not start a drag, Back to edit returns to Step 2, and
     assert.deepEqual(h.noteCloses, ["reselect"]);
 
     // Escape in Step 2 Draw mode closes with cancel.
-    keydown(h.doc, "Escape");
+    keydown(h.view, "Escape");
     assert.deepEqual(h.closedReasons, ["cancel"]);
   } finally { h.overlay.close("test-cleanup"); }
 });
@@ -669,7 +734,7 @@ test("Back to edit preserves selection box, drawn strokes, and note text (Decisi
     const open1 = h.waitNote();
     clickEl(h.actionBtn("next"));
     const note1 = await open1;
-    h.setNoteDraft("Preserved memo");
+    h.input.value = "Preserved memo";
 
     // Click Back to edit
     clickEl(findByClass(note1.content, "pv-rc-reselect")!);
@@ -685,6 +750,14 @@ test("Back to edit preserves selection box, drawn strokes, and note text (Decisi
     assert.equal(note2.value, "Preserved memo");
     const exportCanvas = h.exportCanvases().at(-1)!;
     assert.equal(exportCanvas.canvasOps.filter((o) => o.op === "stroke").length, 1);
+    assert.ok(h.layer.contains(h.input));
+    pointer(h.input, "pointerdown", 20, 20);
+    assert.equal(h.layer.getAttribute("data-drag"), null);
+    h.input.value = "";
+    clickEl(findByClass(note2.content, "pv-rc-reselect")!);
+    const open3 = h.waitNote();
+    clickEl(h.actionBtn("next"));
+    assert.equal((await open3).value, "", "a deliberate clear must survive Back and Next");
   } finally { h.overlay.close("test-cleanup"); }
 });
 
@@ -705,9 +778,15 @@ test("Adjust region restores move/resize keeping strokes anchored and follows De
     pointer(h.layer, "pointermove", 40, 40);
     pointer(h.layer, "pointerup", 40, 40);
 
+    assert.equal(h.actionBtn("undo").disabled, false);
+    assert.equal(keydown(h.view, "z", { ctrlKey: true }), true);
+    assert.equal(h.actionBtn("undo").disabled, true);
+    assert.equal(keydown(h.view, "z", { metaKey: true, shiftKey: true }), true);
+    assert.equal(h.actionBtn("undo").disabled, false);
+
     // Escape while actively drawing a second stroke is swallowed
     pointer(h.layer, "pointerdown", 25, 25);
-    keydown(h.doc, "Escape");
+    keydown(h.view, "Escape");
     assert.equal(h.closedReasons.length, 0);
     assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
     pointer(h.layer, "pointerup", 30, 30);
@@ -719,7 +798,7 @@ test("Adjust region restores move/resize keeping strokes anchored and follows De
     pointer(h.layer, "pointerdown", 30, 30);
     assert.equal(h.layer.getAttribute("data-drag"), "move");
     // Escape while host dragging is swallowed
-    keydown(h.doc, "Escape");
+    keydown(h.view, "Escape");
     assert.equal(h.closedReasons.length, 0);
     assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
     pointer(h.layer, "pointermove", 40, 40);
@@ -747,11 +826,11 @@ test("Adjust region restores move/resize keeping strokes anchored and follows De
     clickEl(findByClass(note.content, "pv-rc-reselect")!);
     clickEl(h.actionBtn("adjust"));
     assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
-    keydown(h.doc, "Escape");
+    keydown(h.view, "Escape");
     assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
     assert.equal(h.closedReasons.length, 0);
 
-    keydown(h.doc, "Escape");
+    keydown(h.view, "Escape");
     assert.deepEqual(h.closedReasons, ["cancel"]);
   } finally { h.overlay.close("test-cleanup"); }
 });
@@ -765,7 +844,7 @@ test("close() removes .pv-rc-draw-canvas, .pv-rc-atoolbar, and all listeners", (
 
   assert.ok(findByClass(h.layer, "pv-rc-draw-canvas"));
   assert.ok(findByClass(h.layer, "pv-rc-atoolbar"));
-  assert.ok(h.doc.listenerCount("keydown") > 0);
+  assert.ok(h.view.wsCameraKey);
   assert.ok(h.layer.totalListenerCount() > 0);
   assert.ok(h.view.listenerCount() > 0);
   assert.equal(h.full.listenerCount("click"), 1);
@@ -775,9 +854,165 @@ test("close() removes .pv-rc-draw-canvas, .pv-rc-atoolbar, and all listeners", (
   assert.equal(findByClass(h.layer, "pv-rc-draw-canvas"), null);
   assert.equal(findByClass(h.layer, "pv-rc-atoolbar"), null);
   assert.equal(h.layer.parent, null);
+  assert.equal(h.view.wsCameraKey, undefined);
   assert.equal(h.doc.totalListenerCount(), 0);
   assert.equal(h.layer.totalListenerCount(), 0);
   assert.equal(h.view.listenerCount(), 0);
   assert.equal(h.full.listenerCount("click"), 0);
   assert.equal(h.closeBtn.listenerCount("click"), 0);
+});
+
+async function startApply(h: ReturnType<typeof createHarness>) {
+  h.loadImage();
+  const ready = h.waitNote();
+  clickEl(h.full);
+  const note = await ready;
+  assert.equal(h.layer.tagName, "DIALOG");
+  assert.ok(h.layer.open && h.layer.contains(note.content));
+  const urls = [h.img.src, findByClass(note.content, "pv-rc-thumb-img")!.src];
+  for (const url of urls) assert.ok(resolveObjectURL(url));
+  note.onApply("Typed note");
+  await flush();
+  assert.equal(h.attempts.length, 1);
+  assert.equal(h.layer.getAttribute("aria-busy"), "true");
+  assert.equal(h.full.disabled, true);
+  assert.deepEqual(h.closedReasons, []);
+  return { ...h.attempts[0]!, urls };
+}
+
+test("Apply waits for success and releases both object URLs and its timer on close", async () => {
+  const h = createHarness({ deferAck: true });
+  try {
+    const first = await startApply(h);
+    assert.equal(first.request.captureId, "capture");
+    assert.ok(first.request.requestId);
+    assert.equal(first.signal.aborted, false);
+    assert.equal(h.timers.size, 1);
+    clickEl(h.full);
+    pointer(h.layer, "pointerdown", 10, 10);
+    assert.equal(h.layer.getAttribute("data-drag"), null);
+    first.reply({ ok: true, reason: "" });
+    await flush();
+    assert.equal(h.drawCalls.length, 1);
+    assert.deepEqual(h.closedReasons, ["applied"]);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.layer.open, false);
+    assert.equal(h.layer.parent, null);
+    assert.equal(h.view.wsCameraKey, undefined);
+    assert.equal(h.view.listenerCount(), 0);
+    for (const url of first.urls) assert.equal(resolveObjectURL(url), undefined);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("a definitive refusal restores editable text and gives the next Apply a fresh ID", async () => {
+  const h = createHarness({ deferAck: true });
+  try {
+    const first = await startApply(h);
+    const reopened = h.waitNote();
+    first.reply({ ok: false, reason: "unsupported" });
+    const note = await reopened;
+    assertFeedback(h.layer, "js.camera.apply.unsupported");
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.input.value, "Typed note");
+    assert.equal(h.full.disabled, false);
+    assert.equal(h.layer.getAttribute("aria-busy"), null);
+    assert.deepEqual(h.closedReasons, []);
+    note.onApply(h.input.value);
+    await flush();
+    const second = h.attempts[1]!;
+    assert.notEqual(second.request.requestId, first.request.requestId);
+    second.reply({ ok: false, reason: "no-session" });
+    await flush();
+    assert.deepEqual(h.closedReasons, ["no-session"]);
+    assert.deepEqual(h.toasts, ["js.camera.apply.nosession"]);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+for (const change of ["none", "text", "crop"] as const) {
+  const scenario = change === "none" ? "identical retry" : "changed " + change;
+  test("timeout restores Apply and ignores late completion during " + scenario, async () => {
+    const h = createHarness({ deferAck: true });
+    try {
+      const first = await startApply(h);
+      const reopened = h.waitNote();
+      h.expireAck();
+      let note = await reopened;
+      assert.equal(first.signal.aborted, true);
+      assert.equal(h.timers.size, 0);
+      assert.equal(h.layer.getAttribute("aria-busy"), null);
+      assert.equal(h.full.disabled, false);
+      assertFeedback(h.layer, "js.companion.messenger.action_timeout");
+      assert.equal(note.value, "Typed note");
+      if (change === "crop") {
+        const oldURL = findByClass(note.content, "pv-rc-thumb-img")!.src;
+        assert.ok(resolveObjectURL(oldURL));
+        clickEl(findByClass(note.content, "pv-rc-reselect")!);
+        pointer(h.layer, "pointerdown", 10, 10);
+        pointer(h.layer, "pointermove", 60, 60);
+        pointer(h.layer, "pointerup", 60, 60);
+        const ready = h.waitNote();
+        clickEl(h.actionBtn("next"));
+        note = await ready;
+        assert.equal(resolveObjectURL(oldURL), undefined);
+      }
+      note.onApply(change === "text" ? "Edited" : note.value);
+      await flush();
+      const second = h.attempts[1]!;
+      assert.equal(second.request.captureId, "capture");
+      assert.notEqual(first.signal, second.signal);
+      assert.equal(second.signal.aborted, false);
+      if (change === "none") {
+        assert.equal(second.request.requestId, first.request.requestId);
+        assert.equal(second.request.spec, first.request.spec);
+        assert.equal(second.request.spec.note, "Typed note");
+        assert.equal(h.drawCalls.length, 1);
+      } else {
+        assert.notEqual(second.request.requestId, first.request.requestId);
+        if (change === "text") assert.equal(second.request.spec.note, "Edited");
+        else assert.deepEqual(second.request.spec.rect, { x: 10, y: 10, width: 50, height: 50 });
+      }
+      first.reply({ ok: true, reason: "" });
+      await flush();
+      assert.deepEqual(h.closedReasons, []);
+      assert.equal(h.layer.getAttribute("aria-busy"), "true");
+      second.reply({ ok: true, reason: "" });
+      await flush();
+      assert.deepEqual(h.closedReasons, ["applied"]);
+      assert.equal(h.timers.size, 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  });
+}
+
+test("native dialog cancel aborts a pending Apply and ignores its late success", async () => {
+  const h = createHarness({ deferAck: true });
+  try {
+    const first = await startApply(h);
+    const cancel = new Event("cancel", { cancelable: true });
+    h.layer.dispatchEvent(cancel);
+    assert.ok(cancel.defaultPrevented);
+    assert.equal(first.signal.aborted, true);
+    first.reply({ ok: true, reason: "" });
+    await flush();
+    assert.deepEqual(h.closedReasons, ["cancel"]);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.layer.open, false);
+    assert.equal(h.view.listenerCount(), 0);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("note editing keeps Ctrl+Enter and IME keys local, Escape cancels after a timeout", async () => {
+  const h = createHarness({ deferAck: true });
+  try {
+    await startApply(h);
+    const reopened = h.waitNote();
+    h.expireAck();
+    await reopened;
+    assert.equal(keydown(h.view, "Enter", { ctrlKey: true }), false);
+    keydown(h.view, "Escape", { isComposing: true });
+    assert.deepEqual(h.closedReasons, []);
+    assert.equal(keydown(h.view, "Escape"), true);
+    assert.deepEqual(h.closedReasons, ["cancel"]);
+    assert.deepEqual(h.noteCloses, ["close"]);
+    assert.equal(h.view.wsCameraKey, undefined);
+  } finally { h.overlay.close("test-cleanup"); }
 });

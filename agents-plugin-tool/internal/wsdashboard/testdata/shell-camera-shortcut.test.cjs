@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const vm = require('node:vm');
+const { getEventListeners } = require('node:events');
 const { readAssetSource } = require('./asset-source.cjs');
 
 function deferred() {
@@ -13,8 +14,10 @@ async function flushMicrotasks(turns = 8) {
   for (let i = 0; i < turns; i++) await Promise.resolve();
 }
 
-function createReceiverFrame(rid = 'sess-1') {
+function createReceiverFrame(rid = 'sess1') {
+  const view = new EventTarget();
   const ctext = {
+    wsc: {},
     isConnected: true,
     disabled: false,
     closest(sel) {
@@ -37,7 +40,11 @@ function createReceiverFrame(rid = 'sess-1') {
     swapping: false,
     camGen: 1,
     el: {
+      contentWindow: view,
       contentDocument: {
+        defaultView: view,
+        addEventListener() {},
+        querySelector() { return null; },
         documentElement: docEl,
         getElementById(id) { return id === 'ctext' ? ctext : null; },
       },
@@ -82,7 +89,6 @@ function createShellControlsFixture(opts = {}) {
     toggle(entry) { ctlToggles.push(entry); },
     capture(target, entry) { ctlCaptures.push({ target, entry }); },
     check() {},
-    frameState() {},
     state() { return ctlState; },
     dispose() {},
   };
@@ -106,8 +112,8 @@ function createShellControlsFixture(opts = {}) {
     ? { present: () => true, has: (f) => f === 'capture.window.v1' }
     : opts.caps;
 
-  const ent = opts.receiver === undefined ? createReceiverFrame('sess-1') : opts.receiver;
-  const win = {
+  const ent = opts.receiver === undefined ? createReceiverFrame('sess1') : opts.receiver;
+  const win = Object.assign(new EventTarget(), {
     WsDesktopCaps: caps,
     wsWindowCamera: camera,
     werkschaftDesktop: opts.werkschaftDesktop ?? false,
@@ -117,7 +123,7 @@ function createShellControlsFixture(opts = {}) {
     WsToast: {
       show(text, options) { toasts.push({ text, options }); },
     },
-  };
+  });
 
   const ctx = {
     shell: true,
@@ -125,7 +131,7 @@ function createShellControlsFixture(opts = {}) {
     shOn: ent,
     shFrames: ent ? [ent] : [],
     shWant: null,
-    shSend() {},
+    shSend: opts.send || (() => {}),
     root,
     doc,
     wsT: (key) => key,
@@ -136,6 +142,7 @@ function createShellControlsFixture(opts = {}) {
       imports.push(url);
       if (opts.importImpl) return opts.importImpl(url, { mockCtl, mountCalls });
       return Promise.resolve({
+        openFrozenOverlay: opts.openFrozenOverlay,
         mountShellCamera(config) {
           mountCalls.push(config);
           return mockCtl;
@@ -183,7 +190,7 @@ test('shortcut before mount lazily imports once, pins before import, and calls c
   assert.equal(f.imports.length, 1);
 
   // A session swap while loading must not alter the entry already pinned before import.
-  const secondFrame = createReceiverFrame('sess-2');
+  const secondFrame = createReceiverFrame('sess2');
   f.setReceiver(secondFrame);
 
   load.resolve();
@@ -192,7 +199,7 @@ test('shortcut before mount lazily imports once, pins before import, and calls c
   assert.equal(f.mountCalls.length, 1);
   assert.equal(f.ctlCaptures.length, 1);
   assert.equal(f.ctlCaptures[0].target, 42);
-  assert.equal(f.ctlCaptures[0].entry.rid, 'sess-1', 'receiver pin captured before lazy import');
+  assert.equal(f.ctlCaptures[0].entry.rid, 'sess1', 'receiver pin captured before lazy import');
   assert.deepEqual(f.toasts, []);
 
   // Subsequent shortcut once mounted invokes capture synchronously without re-importing.
@@ -200,7 +207,7 @@ test('shortcut before mount lazily imports once, pins before import, and calls c
   assert.equal(f.imports.length, 1);
   assert.equal(f.ctlCaptures.length, 2);
   assert.equal(f.ctlCaptures[1].target, 7);
-  assert.equal(f.ctlCaptures[1].entry.rid, 'sess-2');
+  assert.equal(f.ctlCaptures[1].entry.rid, 'sess2');
 });
 
 test('shortcut with no live receiver shows nosession toast and does not import', async () => {
@@ -295,5 +302,231 @@ test('shCamToggle shares lazy mount and ignores a second click while loading', a
   load.resolve();
   await flushMicrotasks();
   assert.equal(f.ctlToggles.length, 1);
-  assert.equal(f.ctlToggles[0].rid, 'sess-1');
+  assert.equal(f.ctlToggles[0].rid, 'sess1');
+});
+
+// Run the two production message listeners in separate realms. Queue both
+// directions so tests can drop, delay or replay a delivery independently.
+async function openReview(result = { ok: true }) {
+  const ent = createReceiverFrame();
+  const { contentWindow: frame, contentDocument: doc } = ent.el;
+  const sent = [], replies = [], insertions = [], closed = [];
+  const location = { origin: 'https://dashboard.test' };
+  const layer = { children: [], appendChild(el) { this.children.push(el); } };
+  let overlay;
+  const f = createShellControlsFixture({
+    receiver: ent,
+    send(to, wsShell, fields) { sent.push({ to, data: structuredClone({ wsShell, ...fields }) }); },
+    openFrozenOverlay(config) {
+      overlay = config;
+      return { layer, close: config.onClose };
+    },
+  });
+  const shell = f.ctx.window;
+  const popups = [];
+  shell.BoardPopupComposer = class {
+    constructor(opts) { this.opts = opts; popups.push(this); }
+    getElement() { return this; }
+    open(target) { this.target = target; }
+    destroy() { this.destroyed = true; }
+  };
+  Object.assign(f.ctx, {
+    Blob, URL, location, compact: false, framed: false,
+    shSettingsDialog: null, shSettingsEntry: null, shTop: null,
+    shEnt(source) { return f.ctx.shFrames.find(e => e.el.contentWindow === source); },
+  });
+  const schema = readAssetSource('wsdashboard', 'shell.js');
+  const bridge = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
+  vm.runInContext(schema, f.ctx);
+  vm.runInContext(bridge, f.ctx);
+
+  Object.assign(frame, {
+    frameElement: ent.el, parent: shell, location,
+    WsComposer: { addPreviewRegionCapture(spec) { insertions.push(spec); return result; } },
+  });
+  const receiver = vm.createContext({
+    window: frame, Blob, URL, location, doc, root: doc.documentElement, rid: ent.f.rid,
+    history: {}, shell: false, framed: true, compact: false, shHidden: false,
+    wsReadPhase() {},
+    shPost(wsShell, fields) {
+      if (wsShell === 'camera-ack') replies.push({ wsShell, ...fields });
+    },
+  });
+  vm.runInContext(schema, receiver);
+  vm.runInContext(bridge, receiver);
+  receiver.shFrameInit();
+
+  f.emit({ type: 'shortcut', target: 10 });
+  await flushMicrotasks();
+  const pin = f.ctlCaptures[0].entry;
+  const host = f.mountCalls[0].host;
+  const review = host.openReview(pin, { id: 'capture' }, reason => closed.push(reason));
+  const request = {
+    captureId: 'capture', requestId: 'request1',
+    spec: {
+      card: 'window', raster: 'ok', lineage: null, lineageState: 'empty', projection: null, note: 'Typed',
+      image: new Blob(['png'], { type: 'image/png' }), rect: { x: 0, y: 0, width: 50, height: 50 },
+      context: { v: 1, source: 'main', partial: false, truncated: false, hits: [], nodes: [] },
+    },
+  };
+  function message(view, data, source, origin = location.origin) {
+    view.dispatchEvent(Object.assign(new Event('message'), { source, origin, data }));
+  }
+  return {
+    ent, frame, doc, shell, pin, host, overlay, review, layer, popups, closed, ctx: f.ctx,
+    sent, replies, insertions, request,
+    send(data, source = shell, origin) { message(frame, data, source, origin); },
+    ack(data, source = frame, origin) { message(shell, data, source, origin); },
+    attach(apply = request) {
+      const controller = new AbortController();
+      const reply = overlay.host.attach(apply, controller.signal);
+      return { controller, reply, data: sent.at(-1)?.data };
+    },
+  };
+}
+
+test('review owns one local popup, forwards typed text, and releases the pagehide listener', async () => {
+  const f = await openReview();
+  assert.equal(f.overlay.doc, f.ctx.doc);
+  assert.equal(f.overlay.recipient, f.pin.label);
+  assert.equal(getEventListeners(f.frame, 'pagehide').length, 1);
+  const applied = [];
+  const target = { value: 'draft', onApply: text => applied.push(text) };
+  const popup = f.overlay.host.openCaptureNote(f.layer, target);
+  assert.equal(popup.opts.document, f.ctx.doc);
+  assert.equal(popup.opts.window, f.shell);
+  assert.equal(popup.target.kind, 'capture-note');
+  assert.equal(popup.target.value, 'draft');
+  popup.target.onApply({ text: 'revised' });
+  assert.deepEqual(applied, ['revised']);
+  assert.equal(f.overlay.host.openCaptureNote(f.layer, target), popup);
+  assert.deepEqual(f.layer.children, [popup]);
+  assert.equal(f.popups.length, 1);
+  assert.equal(f.sent.length, 0);
+  f.review.close('cancel');
+  assert.equal(popup.destroyed, true);
+  assert.equal(getEventListeners(f.frame, 'pagehide').length, 0);
+  assert.deepEqual(f.closed, ['cancel']);
+});
+
+test('Apply accepts only the pinned source, origin, document, generation and correlated ack', async () => {
+  const f = await openReview();
+  const { reply, data } = f.attach();
+  assert.equal(f.sent[0].to, f.ent);
+  assert.equal(data.wsShell, 'camera-attach');
+  assert.equal(data.rid, f.pin.rid);
+  assert.equal(data.gen, f.pin.gen);
+  const foreign = createReceiverFrame('sess2');
+  f.ctx.shFrames.push(foreign);
+  const changes = [{ gen: data.gen + 1 }, { rid: 'sess2' }, { captureId: 'other' }, { requestId: 'old' }];
+  f.send(data, foreign.el.contentWindow);
+  f.send(data, f.shell, 'https://other.test');
+  for (const patch of changes) f.send({ ...data, ...patch });
+  assert.equal(f.ent.el.wsCameraApply(foreign.el.contentDocument, data), null);
+  assert.equal(f.insertions.length, 0);
+  assert.equal(f.replies.length, 0);
+  f.send(data);
+  assert.equal(f.insertions.length, 1);
+  assert.equal(f.insertions[0].note, 'Typed');
+  const ack = f.replies[0];
+  assert.deepEqual(ack, {
+    wsShell: 'camera-ack', captureId: 'capture', requestId: 'request1',
+    rid: f.pin.rid, gen: f.pin.gen, ok: true, reason: '',
+  });
+  f.ack(ack, foreign.el.contentWindow);
+  f.ack(ack, f.frame, 'https://other.test');
+  for (const patch of changes) f.ack({ ...ack, ...patch });
+  assert.ok(f.ent.el.wsCameraApply(f.doc, data), 'foreign replies leave the original Apply pending');
+  f.ack(ack);
+  assert.deepEqual({ ...await reply }, { ok: true, reason: '' });
+  assert.equal(f.ent.el.wsCameraApply, undefined);
+  f.review.close('applied');
+});
+
+for (const ok of [true, false]) {
+  test('a lost ack replays the saved ' + (ok ? 'success' : 'refusal') + ' without a second composer call', async () => {
+    const result = { ok, reason: ok ? '' : 'unsupported' };
+    const f = await openReview(result);
+    const first = f.attach();
+    f.send(first.data);
+    assert.equal(f.insertions.length, 1);
+    assert.equal(f.replies.length, 1);
+    const prior = f.ent.el.wsCameraApply;
+    const receipt = prior(f.doc, first.data);
+    first.controller.abort();
+    assert.deepEqual({ ...await first.reply }, { ok: false, reason: 'timeout' });
+    assert.equal(f.ent.el.wsCameraApply, undefined);
+    f.send(first.data);
+    assert.equal(f.replies.length, 1, 'no replay outside a live Apply');
+    const retry = f.attach();
+    assert.equal(prior(f.doc, first.data), null);
+    assert.equal(f.ent.el.wsCameraApply(f.doc, retry.data), receipt);
+    f.send(retry.data, {});
+    f.send(retry.data, f.shell, 'https://other.test');
+    f.send({ ...retry.data, gen: retry.data.gen + 1 });
+    assert.equal(f.replies.length, 1, 'replay still requires the correct source, origin and generation');
+    f.send(retry.data);
+    assert.equal(f.insertions.length, 1);
+    assert.deepEqual(f.replies[1], f.replies[0]);
+    f.ack(f.replies[1]);
+    assert.deepEqual({ ...await retry.reply }, result);
+    assert.equal(getEventListeners(retry.controller.signal, 'abort').length, 0);
+    f.review.close(ok ? 'applied' : 'cancel');
+  });
+}
+
+test('an edited Apply cannot be completed by a late ack or replay an old receipt', async () => {
+  const f = await openReview();
+  const first = f.attach();
+  f.send(first.data);
+  first.controller.abort();
+  await first.reply;
+  const second = f.attach({ ...f.request, requestId: 'request2', spec: { ...f.request.spec, note: 'edited' } });
+  f.ack(f.replies[0]);
+  f.send(first.data);
+  f.send(second.data);
+  assert.deepEqual(f.insertions.map(spec => spec.note), ['Typed', 'edited']);
+  assert.equal(f.replies.length, 2);
+  f.ack(f.replies[1]);
+  assert.equal((await second.reply).ok, true);
+  f.review.close('applied');
+});
+
+for (const change of ['pagehide', 'replacement document', 'swapping']) {
+  test('a stale pin blocks queued and retried Apply after ' + change, async () => {
+    const f = await openReview();
+    const pending = f.attach();
+    if (change === 'pagehide') f.frame.dispatchEvent(new Event('pagehide'));
+    if (change === 'replacement document') f.ent.el.contentDocument = createReceiverFrame().el.contentDocument;
+    if (change === 'swapping') f.ent.swapping = true;
+    assert.equal(f.host.alive(f.pin), false);
+    f.send(pending.data);
+    assert.equal(f.insertions.length, 0);
+    assert.equal(f.replies.length, 0);
+    pending.controller.abort();
+    await pending.reply;
+    assert.deepEqual({ ...await f.attach().reply }, { ok: false, reason: 'no-session' });
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.ent.el.wsCameraApply, undefined);
+    f.review.close('cancel');
+  });
+}
+
+test('a saved success cannot be replayed into a receiver that lost its composer', async () => {
+  const f = await openReview();
+  const first = f.attach();
+  f.send(first.data);
+  assert.equal(f.replies[0].ok, true);
+  first.controller.abort();
+  await first.reply;
+
+  // The shell still sees a live input, but the frame has lost its capsule editor.
+  f.doc.getElementById('ctext').wsc = null;
+  const retry = f.attach();
+  f.send(retry.data);
+  assert.equal(f.insertions.length, 1);
+  assert.equal(f.replies.length, 2);
+  f.ack(f.replies[1]);
+  assert.deepEqual({ ...await retry.reply }, { ok: false, reason: 'no-session' });
+  f.review.close('no-session');
 });
