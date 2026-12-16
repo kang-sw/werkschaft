@@ -363,7 +363,7 @@ async function runTheme(browser, theme) {
     assert.match(await elasticButton.innerText(), /3/, tag + ': wider window protects one elastic row');
     assert.equal(await elasticCard.locator('.lk-slot-row').count(), 3, tag + ': protected row is mounted');
     await oldBar.click();
-    await page.locator('.lk-detail[data-lk-id="bbd38139-6b2c-4c08-a864-97f7c7b353bf"]').waitFor();
+    await page.locator(`.lk-detail[data-lk-id="${ids.elasticOld}"]`).waitFor();
     await page.locator('[data-window-hours="9"]').click();
     await page.waitForFunction(() => document.querySelector('.lk-host-group[data-host="elastic-box"] .lk-slot-row[data-slot="default#2"]') === null);
     assert.match(await elasticButton.innerText(), /4/, tag + ': narrower window folds the old row again');
