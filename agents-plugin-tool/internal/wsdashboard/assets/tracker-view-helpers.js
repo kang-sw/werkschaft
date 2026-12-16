@@ -205,9 +205,8 @@
     labelRemoving.add(key);
     function done() { labelRemoving.delete(key); }
     commit([['roles.remove_label', { label: id }]], function (results) {
-      done();
       if (then && ui.store === store) then(results);
-    }, null, done);
+    }, done, done);
   }
   function labelChips(it, act) {
     return (it.labels || []).map(labelOf).filter(Boolean).map(function (l) { return labelChip(l, act); }).join('');

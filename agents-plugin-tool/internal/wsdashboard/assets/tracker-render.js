@@ -220,6 +220,12 @@
     syncHandles();
     order.forEach(function (n) { vss[n] = AD.view(n); });
     Object.keys(vss).forEach(function (n) { if (order.indexOf(n) < 0) delete vss[n]; });
+    // An unavailable editor keeps its last model until the store returns
+    // or the user closes it. Never submit against a fallback store.
+    if (ui.docking && ui.store && !vss[ui.store] && ($('tkdlg').open || $('tkorged').open)) {
+      renderHandles();
+      return;
+    }
     dropGone();
     var name = ui.store;
     VS = name ? vss[name] : null; EV = {};
@@ -246,6 +252,7 @@
     if (!VS) { // nothing to show yet: the store is loading, or its view could not be read
       hideTip();
       if (paint || !ui.docking) body.innerHTML = (ui.docking && !ui.page ? '<div class="tk-title">' + dockTools(name) + '</div>' : '') + '<div class="tk-wait">' + esc(name ? AD.error(name) || wsT("js.tk.loading") : wsT("js.tk.nostore")) + '</div>';
+      if (paint && ui.docking) body.inert = false;
       if (!ui.docking) ui.win = false;
       placeItemWindow(inline, false);
       sb.innerHTML = '';
@@ -301,6 +308,7 @@
       return;
     }
 
+    if (ui.docking && sb.inert) $('tkbody').inert = sb.inert = false;
     if (windowHold && (windowHold.store !== name || windowHold.item !== ui.item || ui.itemChanged || ui.clearDraft)) windowHold = null;
     var draft = ui.clearDraft ? '' : windowHold ? windowHold.draft :
       !ui.itemChanged && paintedStore === name && $('cbox') ? $('cbox').value : (ui.docking || !ui.itemChanged) ? ui.comment || '' : '';
@@ -392,6 +400,7 @@
       if (mIn) { var mf = $('tkmenu').querySelector('button'); if (mf) mf.focus({ preventScroll: true }); }
     } else if (MN && mnStale()) closeMenu(false, true);
     ui.itemChanged = false; ui.clearDraft = false;
+    if (ui.docking && view.menu && !MN) resumeMenu(view);
     if (inline && open && detailObserver) {
       detailObserver.disconnect(); detailObserver = null; detailNodes.clear(); visibleDetails.clear();
       if (AD.releaseDetails) AD.releaseDetails(name, ui.item);
@@ -420,7 +429,7 @@
     shown = ui.fresh;
   }
   // Collapsing the open drawer pushes (the apply path).
-  function collapse() { if (ui.docking) return ui.docking.close(ui.open); var n = ui.open; ui.open = null; syncNow(n, true); render(); }
+  function collapse() { ui.navigation = null; if (ui.docking) return ui.docking.close(ui.open); var n = ui.open; ui.open = null; syncNow(n, true); render(); }
   // foldStore is a click on store name's fold button: its open drawer closes as a click on
   // its handle closes it, and keyboard focus goes to that handle, since the button hides.
   function foldStore(name) {
@@ -434,6 +443,7 @@
     if (kb && $('tkh-' + name)) $('tkh-' + name).focus();
   }
   function openStore(name) {
+    ui.navigation = null;
     if (ui.open === name) { collapse(); return; }
     if (ui.docking) return ui.docking.open(name);
     var opener = $('tkh-' + name), kb = !!opener && document.activeElement === opener;
@@ -447,6 +457,32 @@
     var fold = $('tkf-' + name);
     if (kb && fold && !fold.hidden && document.activeElement === opener) fold.focus();
     document.dispatchEvent(new CustomEvent('tk:drawer-open', { detail: { store: name } }));
+  }
+  // Core confirmation and the first visible frame may arrive in either
+  // order. Only the latest request can run, on its own live, visible store.
+  function needsReveal(store) {
+    return ui.dockStore !== store || !viewing() || !ui.width || document.hidden || ui.composing || trackerModalOpen();
+  }
+  function requestNavigation(store, item, opts) {
+    var request = ui.navigation = { store: store, item: item, opts: opts, confirmed: false };
+    function finish(ok) {
+      if (ui.navigation !== request) return;
+      if (!ok || ui.page || ui.dockStore !== store || (AD.stores() || []).indexOf(store) < 0) {
+        ui.navigation = null;
+        return;
+      }
+      request.confirmed = true;
+      queueTrackerRender();
+    }
+    ui.docking.open(store).then(finish, function () { finish(false); });
+  }
+  function followNavigation() {
+    var request = ui.navigation;
+    if (!request || !request.confirmed || ui.page || ui.store !== request.store || !viewing() || trackerModalOpen()) return false;
+    ui.navigation = null;
+    if ((AD.stores() || []).indexOf(request.store) < 0) return false;
+    if (request.item) return openItemWindow(request.store, request.item, request.opts);
+    return openNotify(request.store);
   }
   // openItemWindow(storeId, itemId): the one entry point that opens an item, from a row, a
   // notification, a chat reference, a subtask link, or (later) a URL route. It switches to
@@ -464,12 +500,12 @@
     if (sv.items[itemId].hidden && !showHidden(storeId)) return false;
     // External notices return acceptance synchronously. A persisted switch
     // can fail later, so open and acknowledge only after core confirmation.
-    if (ui.docking && !ui.page && (ui.dockStore !== storeId || !viewing())) {
-      ui.docking.open(storeId).then(function (ok) {
-        if (ok && !ui.page && viewing() && ui.dockStore === storeId) openItemWindow(storeId, itemId, opts);
-      });
+    ui.navigation = null;
+    if (ui.docking && !ui.page && needsReveal(storeId)) {
+      requestNavigation(storeId, itemId, opts);
       return true;
     }
+    if (ui.docking && ui.page && (trackerModalOpen() || ui.composing)) return false;
     // Changing a page already parks the outgoing store. Only then decide
     // whether a different thread needs to replace the restored one.
     if (ui.page && ui.page !== storeId) { history.pushState(null, '', '#/' + encodeURIComponent(storeId)); applyRoute(); }
@@ -499,16 +535,19 @@
   // in a column of their own, which the side-tab choice leaves alone.
   function openNotify(storeId) {
     if ((AD.stores() || []).indexOf(storeId) < 0) return false;
+    ui.navigation = null;
+    if (ui.docking && !ui.page && needsReveal(storeId)) {
+      requestNavigation(storeId, null, null);
+      return true;
+    }
+    if (ui.docking && ui.page && trackerModalOpen()) return false;
     var ts = (ui.tab[storeId] = ui.tab[storeId] || { side: 'notify', narrow: 'items' });
     ts.side = 'notify'; ts.narrow = 'notify';
     if (ui.page) {
       if (ui.page !== storeId) { history.pushState(null, '', '#/' + encodeURIComponent(storeId)); applyRoute(); }
       else render();
     } else if (ui.docking) {
-      ui.docking.open(storeId).then(function (ok) {
-        if (!ok || !viewing() || ui.store !== storeId) return;
-        if (ui.win) closeItemWindow(); else queueTrackerRender();
-      });
+      if (ui.win) closeItemWindow(); else render();
     } else if (ui.open !== storeId) openStore(storeId);
     else render();
     return true;
@@ -564,6 +603,7 @@
     return el.id ? '#' + CSS.escape(el.id) : null;
   }
   function closeItemWindow() {
+    ui.navigation = null;
     var back = ui.winReturn;
     keepItemDraft();
     if (ui.docking) parkThread();
@@ -605,7 +645,8 @@
     if (sv.items[r.item] && ui.page === r.store && !openItemWindow(r.store, r.item) && sv.items[r.item].hidden) toast(wsT("js.tk.toast.hiddenitem"));
   }
   function applyRoute() {
-    if (ui.composing) { ui.pendingRoute = true; return; }
+    ui.navigation = null;
+    if (ui.composing || (ui.docking && trackerModalOpen())) { ui.pendingRoute = true; return; }
     var ri = routeItem();
     if (ri && (AD.stores() || []).indexOf(ri.store) >= 0) {
       ui.routeItem = ri;

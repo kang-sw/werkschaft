@@ -170,3 +170,235 @@ test('real commit passes applied results to save and retains drafts on dispatch 
   c.saveEdit(); c.done({ ok: true, results: [{ id: 'event', alias: '1', type: 'item.edit', status: 'applied', reason: '' }] });
   assert.equal(harness(store).c.restoreItemDraft('a', '1'), null);
 });
+
+function dockHarness() {
+  const { c, ui, elements } = harness(), pending = [], toasts = [], reads = [];
+  const stores = ['a', 'b'];
+  const views = Object.fromEntries(stores.map(id => [id, {
+    members: { me: { admin: true } }, orgs: [], items: { '1': {}, '2': {} }, priority: { names: [id], default: 0 }
+  }]));
+  const classes = { add() {}, remove() {}, toggle() {} };
+  function host() {
+    return { open: false, classList: classes, toggleAttribute() {}, focus() {}, contains: () => false,
+      addEventListener(type, fn) { this[type + 'Handler'] = fn; }, showModal() { this.open = true; },
+      close() { this.open = false; }, querySelector() { return this.form; } };
+  }
+  for (const id of ['tkdrawer', 'tksheet', 'tkbody', 'tkclip', 'tkpage', 'tkwin', 'tkdlg', 'tkorged', 'tkpm', 'tkmenu', 'tkcap']) elements[id] = host();
+  elements.tkwin.firstElementChild = host();
+  Object.assign(ui, { docking: {}, host: 'global', dockStore: 'a', active: true, width: 640,
+    page: null, win: false, tab: {}, wiki: {}, psr: {}, mdraft: [], adraft: [], replyTo: null });
+  Object.assign(c, {
+    order: stores, VS: views.a, MN: null, PM: null, MP: null, MV: null, CAPS: {}, X: {}, windowHold: null,
+    document: { activeElement: null, body: { classList: classes }, querySelector: () => null },
+    AD: { stores: () => stores, view: id => views[id], dispatch(store, events, done) { pending.push({ store, events, done }); } },
+    window: { ResizeObserver: true, wsReadPhase: fn => fn(), wsWritePhase: fn => fn() },
+    layoutOf: () => 'wide', viewing: () => ui.active && ui.store === ui.dockStore,
+    detailObserver: null, detailNodes: new Set(), visibleDetails: new Set(), imageRetries: new Map(),
+    renderHandles() {}, syncNow() {}, trackerActivity() {}, wkPause() {}, wkRefresh() {}, wkFrameSync() {},
+    hideTip() {}, insHide() {}, bringUp() {}, returnSel: () => null, markRead: keys => reads.push([ui.store, ...keys]),
+    memberOf: () => 'me', viewerOf: () => 'me.pc', profileView() {}, rtypeShow() {}, dialogHtml() { return ''; },
+    esc: String, toast: msg => toasts.push(msg)
+  });
+  vm.runInContext(section('  var storeViews = ', '  function readTrackerPositions(') +
+    section('  function queueTrackerRender(', '  function mount(adapter, opts)') +
+    section('  function openDialog(', '  // ---------------------------------------------------------------- actions') +
+    section('  function writeOwner(', '  function orgEdErrText(') +
+    section('  function needsReveal(', '  // uiCommand performs') +
+    section('  function closeItemWindow()', '  // The store page:'), c);
+  c.paintedStore = 'a';
+  const renderer = c.trackerDockRenderer();
+  function form(kind) {
+    const attrs = { 'data-kind': kind };
+    const f = elements.tkdlg.form = { getAttribute: key => attrs[key], setAttribute(k, v) { attrs[k] = v; },
+      querySelector: sel => sel.includes(':checked') ? { value: '0' } : null,
+      elements: { pname0: { value: 'Edited' }, label: { value: 'In progress' } } };
+    c.openDialog(kind, {});
+    return f;
+  }
+  const applied = () => pending.shift().done({ ok: true, results: [{ status: 'applied', type: 'write', alias: '1' }] });
+  return { c, ui, elements, renderer, pending, toasts, reads, stores, views, form, applied };
+}
+
+test('catalog selection preserves the settings model and fields until the originating form closes', () => {
+  const { c, ui, elements, renderer, pending, stores, views, form, applied } = dockHarness();
+  const priority = form('sprio');
+  renderer.select('b');
+  assert.equal(ui.dockStore, 'b');
+  assert.equal(ui.store, 'a');
+  assert.equal(c.VS, views.a);
+  assert.equal(elements.tkdlg.form, priority);
+  stores.shift();
+  c.submit(priority);
+  assert.equal(pending.length, 0);
+  assert.equal(elements.tkdlg.open, true);
+  stores.push('a');
+  c.submit(priority);
+  assert.equal(pending[0].store, 'a');
+  assert.equal(pending[0].events[0].payload.names[0], 'Edited');
+  applied();
+  assert.equal(elements.tkdlg.open, false);
+  elements.tkdlg.closeHandler();
+  assert.equal(ui.store, 'b');
+  assert.equal(c.VS, views.b);
+  form('sprio');
+  c.submit(priority);
+  assert.equal(pending.length, 0);
+});
+
+test('org edits remain on their originating model through retarget and withdrawal', () => {
+  const { c, ui, elements, renderer, pending, stores, views, applied } = dockHarness();
+  vm.runInContext(readAssetSource('wsdashboard', 'tracker-org-dialog.js'), c);
+  Object.assign(c, { orgEdInit: () => ({}), renderOrgEditor() {}, listOf: x => x, orgTree: () => ({}),
+    orgEdPreflightAndBuild(ed, members) {
+      assert.equal(members, views.a.members);
+      return { ok: true, dropped: [], events: [{ type: 'org.create', payload: { name: ed.name } }] };
+    } });
+  c.openOrgEditor();
+  const editor = ui.orged;
+  editor.name = 'Edited';
+  renderer.select('b');
+  stores.shift();
+  c.orgEdSave();
+  assert.equal(pending.length, 0);
+  assert.equal(ui.orged, editor);
+  assert.equal(elements.tkorged.open, true);
+  stores.push('a');
+  c.orgEdSave();
+  assert.equal(pending[0].store, 'a');
+  assert.equal(pending[0].events[0].payload.name, 'Edited');
+  applied();
+  elements.tkorged.closeHandler();
+  assert.equal(ui.store, 'b');
+  assert.equal(ui.orged, null);
+});
+
+test('real dispatch settles a parked reply without closing or refocusing a later form', () => {
+  for (const switchStore of [false, true]) {
+    const { c, ui, elements, renderer, form, applied, toasts } = dockHarness();
+    ui.win = true; ui.item = '1'; ui.replyTo = 'first';
+    elements.cbox = { value: '\nreply' };
+    c.quick('comment', { getAttribute: key => key === 'data-item' ? '1' : null });
+    if (switchStore) renderer.select('b');
+    const later = form('relabel');
+    c.document.activeElement = later.elements.label;
+    c.render = () => assert.fail('late write repainted a new form');
+    applied();
+    assert.equal(elements.tkdlg.open, true);
+    assert.equal(elements.tkdlg.form, later);
+    assert.equal(c.document.activeElement, later.elements.label);
+    assert.equal(later.elements.label.value, 'In progress');
+    assert.equal(c.storeView('a').drafts.size, 0);
+    assert.equal(toasts.length, 1);
+  }
+});
+
+test('a late menu completion cannot open a dialog over another store or menu', () => {
+  const { c, renderer, applied, toasts } = dockHarness();
+  c.MN = { kind: 'item', step: 'labels' };
+  c.commit([], () => assert.fail('stale label dialog'));
+  c.MN = null;
+  renderer.select('b');
+  const menu = c.MN = { kind: 'item', step: 'note' };
+  applied();
+  assert.equal(c.MN, menu);
+  assert.equal(toasts.length, 1);
+});
+
+test('confirmed item and Notify launches wait for a visible store in either callback order', async () => {
+  for (const shownFirst of [false, true]) {
+    const { c, ui, reads, renderer } = dockHarness();
+    let confirm;
+    ui.active = false;
+    ui.docking.open = () => new Promise(resolve => { confirm = resolve; });
+    assert.equal(c.openItemWindow('b', '2', { notice: 'key', focus: 'event' }), true);
+    renderer.select('b');
+    if (shownFirst) { renderer.shown(); renderer.resume(); }
+    assert.deepEqual(reads, []);
+    confirm(true); await Promise.resolve();
+    if (!shownFirst) {
+      assert.deepEqual(reads, []);
+      renderer.shown(); renderer.resume();
+    }
+    assert.equal(ui.item, '2');
+    assert.equal(ui.focus.ev, 'event');
+    assert.deepEqual(reads, [['b', 'key']]);
+    ui.active = false;
+    c.openNotify('b');
+    confirm(true); await Promise.resolve();
+    assert.equal(ui.win, true);
+    renderer.shown(); renderer.resume();
+    assert.equal(ui.win, false);
+    assert.equal(ui.tab.b.narrow, 'notify');
+    assert.deepEqual(reads, [['b', 'key']]);
+  }
+});
+
+test('supersession, failure, close, and withdrawal invalidate a pending notice before acknowledgement', async () => {
+  for (const action of ['supersede', 'fail', 'close', 'withdraw', 'retarget', 'refocus']) {
+    const { c, ui, reads, stores, renderer } = dockHarness();
+    ui.active = false;
+    ui.docking.open = () => Promise.resolve(action !== 'fail');
+    c.openItemWindow('a', '1', { notice: 'old' });
+    if (action === 'supersede') c.openItemWindow('a', '2', { notice: 'latest' });
+    await Promise.resolve();
+    if (action === 'close') { renderer.unmount(); renderer.attach('global', 'a'); }
+    if (action === 'withdraw') stores.shift();
+    if (action === 'refocus') renderer.focus();
+    if (action === 'retarget') { renderer.select('b'); renderer.select('a'); }
+    renderer.shown(); renderer.resume();
+    assert.deepEqual(reads, action === 'supersede' ? [['a', 'latest']] : [], action);
+    assert.equal(ui.navigation, null);
+  }
+});
+
+test('suspending a menu parks its note or picks without applying and stops a range drag', () => {
+  for (const step of ['handoff', 'labels', 'due']) {
+    const { c, ui, elements, renderer, pending } = dockHarness();
+    const cleared = [], released = [];
+    vm.runInContext(section('  function suspendMenu()', '  // Whether the item menu'), c);
+    Object.assign(c, { clearInterval: id => cleared.push(id), drawMenu() { elements.tkmenu.hidden = false; } });
+    Object.assign(elements.tkmenu, { contains: () => true, hasPointerCapture: () => true, releasePointerCapture: id => released.push(id) });
+    const m = c.MN = { kind: 'item', item: '1', step, backEl: null };
+    if (step === 'handoff') {
+      elements.tkmnote = c.document.activeElement = { id: 'tkmnote', value: ' keep me ', matches: sel => sel === 'input',
+        selectionStart: 2, selectionEnd: 4, focus() {}, setSelectionRange(a, b) { this.selection = [a, b]; } };
+    } else if (step === 'labels') m.lset = { L1: true };
+    else m.rg = { d: '2026-11-10', drag: { id: 5, tm: 7 } };
+    renderer.select('b');
+    assert.equal(c.MN, null);
+    assert.equal(elements.tkmenu.hidden, true);
+    assert.equal(c.storeView('b').menu, undefined);
+    if (step === 'due') {
+      assert.deepEqual(cleared, [7]);
+      assert.deepEqual(released, [5]);
+      assert.equal(m.rg.drag, null);
+    }
+    if (elements.tkmnote) elements.tkmnote.value = '';
+    renderer.select('a');
+    const view = c.storeView('a');
+    ui.win = true; ui.item = '2';
+    c.resumeMenu(view);
+    assert.equal(c.MN, null);
+    ui.win = false;
+    c.resumeMenu(view);
+    assert.equal(c.MN, m);
+    assert.equal(view.menu, null);
+    if (step === 'handoff') {
+      assert.equal(elements.tkmnote.value, ' keep me ');
+      assert.deepEqual(elements.tkmnote.selection, [2, 4]);
+    } else if (step === 'labels') assert.equal(m.lset.L1, true);
+    else assert.equal(m.rg.d, '2026-11-10');
+    assert.equal(pending.length, 0);
+  }
+});
+
+test('composer markup protects an initial newline from textarea parsing', () => {
+  const { c } = harness();
+  Object.assign(c, { attr: () => '', pvClass: () => '', pvHtml: () => '' });
+  vm.runInContext(section('  function esc(s)', '  // An item body or comment text') +
+    section('  function editorHtml(', '  function pvClass('), c);
+  for (const value of ['', 'text', '\n', '\n\ntext']) {
+    const html = c.editorHtml('cbox', { value });
+    assert.equal(html.match(/<textarea[^>]*>([^<]*)<\/textarea>/)[1].replace(/^\n/, ''), value);
+  }
+});

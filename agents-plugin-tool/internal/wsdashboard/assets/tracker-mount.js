@@ -423,6 +423,7 @@
       if (t.id === 'tk-store-switch') {
         var nextStore = t.value;
         t.value = ui.dockStore; // reflect a new selection only once the core accepts it
+        ui.navigation = null;
         ui.docking.open(nextStore);
       }
       else if (t.id === 'f-kind') { ui.kind = t.value; render(); }
@@ -976,6 +977,7 @@
         if (!window.ResizeObserver) ui.width = width;
         if (!width) return;
         if (h !== null && ui.open) applyDrawerHeight(h);
+        if (ui.navigation && followNavigation()) return;
         render();
       }, { owner: 'tracker-view', key: 'view' });
     }, { owner: 'tracker-view', key: 'view' });
@@ -1017,8 +1019,22 @@
     if (draft.sub) ui.sub = draft.sub;
     view.winField = draft.field; view.winTop = draft.top;
   }
+  // A native modal lives outside the moving sheet. Keep its store and
+  // model together until close, even if the catalog retargets the card.
+  function trackerModalOpen() {
+    return $('tkdlg').open || $('tkorged').open || $('tkpm').open;
+  }
+  function trackerModalClosed() {
+    if (trackerModalOpen()) return;
+    if (ui.pendingRoute) { ui.pendingRoute = false; applyRoute(); }
+    if (!ui.page && ui.dockStore && ui.store !== ui.dockStore) {
+      changeStore(ui.dockStore);
+      if (ui.active) startTrackerView();
+    } else if (ui.store && (AD.stores() || []).indexOf(ui.store) < 0) render();
+    else if (ui.navigation) queueTrackerRender();
+  }
   function changeStore(id) {
-    if (ui.store === id) return;
+    if (ui.store === id || trackerModalOpen()) return;
     if (ui.store) {
       keepItemDraft();
       parkThread();
@@ -1030,6 +1046,9 @@
     Object.assign(ui, state || { kind: 'all', status: 'open', act: { family: 'all', member: 'all', flagged: false, conc: false },
       win: false, item: null, winReturn: null, focus: null, aopen: null,
       sel: null, sub: null, ned: null, edpv: {}, eatt: {}, calMonth: {} });
+    // The previous store's controls can survive until the first width snapshot.
+    $('tkbody').inert = $('tkwinbody').inert = true;
+    ui.storeVisit = {};
     ui.store = id; ui.iedit = ui.last = null;
     ui.itemChanged = false; ui.clearDraft = false; windowHold = null;
     if (ui.win) {
@@ -1056,7 +1075,7 @@
     hideTip(); insHide();
     if (MV) mvEnd();
     if (MP) mentionClose();
-    if (MN) closeMenu(false, true);
+    if (MN) suspendMenu();
     wkFrameSync(null);
     if (X.rendered) X.rendered(ui.store, VS, H);
   }
@@ -1070,6 +1089,9 @@
   }
   function trackerDockRenderer() {
     var sheet = $('tksheet');
+    [$('tkdlg'), $('tkorged'), $('tkpm')].forEach(function (dialog) {
+      dialog.addEventListener('close', trackerModalClosed);
+    });
     function beginComposition() { ui.composing = true; }
     function endComposition() {
       if (!ui.composing) return;
@@ -1084,6 +1106,7 @@
       root.addEventListener('compositioncancel', endComposition);
     });
     function chrome(mode, id) {
+      if (ui.navigation && ui.navigation.store !== id && ui.navigation.store === ui.dockStore) ui.navigation = null;
       var opening = mode === 'drawer' && ui.open !== id;
       ui.host = mode; ui.dockStore = id; ui.open = mode === 'drawer' ? id : null;
       sheet.classList.toggle('tk-global', mode === 'global');
@@ -1119,7 +1142,9 @@
         if (!ui.page && active) startTrackerView();
       },
       focus: function () {
-        if (ui.page || ui.composing) return;
+        // Core focus precedes confirmation. A later reveal supersedes it.
+        if (ui.navigation && ui.navigation.confirmed) ui.navigation = null;
+        if (ui.page || ui.composing || trackerModalOpen() || MN) return;
         if (paintedStore === ui.store && sheet.contains(document.activeElement) && document.activeElement.matches('textarea, input, [contenteditable]')) return;
         focusStore = ui.dockStore;
         var fold = !ui.win && ui.open && $('tkf-' + ui.open);
@@ -1139,6 +1164,8 @@
       closing: function () { return !AD.wiki || ui.page || !ui.wiki[ui.store] ? true : wkLeaveOk(document.activeElement); },
       unmount: function () {
         var id = ui.dockStore;
+        ui.navigation = null;
+        ui.storeVisit = {};
         ui.active = false; ui.composing = false; focusStore = null;
         chrome(null, null);
         if (id && (AD.stores() || []).indexOf(id) >= 0) syncNow(id, true);
@@ -1168,7 +1195,7 @@
       closeSearch: function () { window.WsCommandModalOwner?.close(); },
       searchAll: trackerSearchAll,
       openItem: function (store, item, opts) { return openItemWindow(store, item, opts); },
-      closeStore: function () { if (ui.open) collapse(); },
+      closeStore: function () { ui.navigation = null; if (ui.open) collapse(); },
       openItemWindow: openItemWindow,
       leavePage: leavePage,
       viewerChanged: function (id) {
@@ -1206,10 +1233,11 @@
         changeTimer = 0;
         if (ui.docking) {
           syncHandles();
+          if (ui.navigation && order.indexOf(ui.navigation.store) < 0) ui.navigation = null;
           ui.docking.sync(order);
           if (ui.pendingStore) {
             var id = ui.pendingStore; ui.pendingStore = null;
-            if (!ui.page && order.indexOf(id) >= 0) ui.docking.open(id);
+            if (!ui.page && order.indexOf(id) >= 0) { ui.navigation = null; ui.docking.open(id); }
           }
         }
         if (viewing()) wkRefresh();

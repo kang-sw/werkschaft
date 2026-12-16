@@ -45,10 +45,55 @@
     }
     openMenu({ kind: 'item', item: id, step: opts.step || 'main', op: opts.op || null, who: opts.who || null, req: opts.req || null, statusOnly: !!opts.statusOnly, from: null, q: '' }, anchor, pt);
   }
+  // Suspension is not a user close. Keep one menu draft on the owning
+  // store, with no detached opener, live drag or pending close action.
+  function suspendMenu() {
+    var m = MN, menu = $('tkmenu'), note = $('tkmnote'), field = document.activeElement;
+    MN = null;
+    if (m.rg && m.rg.drag) {
+      var drag = m.rg.drag;
+      clearInterval(drag.tm);
+      m.rg.drag = null;
+      if (menu.hasPointerCapture(drag.id)) menu.releasePointerCapture(drag.id);
+    }
+    if (m.backEl && m.backEl.hasAttribute('aria-haspopup')) m.backEl.setAttribute('aria-expanded', 'false');
+    if (m.backEl && m.backEl.id) m.back = '#' + CSS.escape(m.backEl.id);
+    m.backEl = null;
+    if (note || m.rg || m.step === 'labels' || m.q || m.as) {
+      var focus = field && field.id && menu.contains(field) && field.matches('input') ?
+        [field.id, field.selectionStart, field.selectionEnd, field.selectionDirection] : null;
+      storeView(ui.store).menu = { state: m, thread: ui.win ? ui.item : null, note: note && note.value, focus: focus };
+    }
+    menu.hidden = $('tkcap').hidden = true;
+    menu.innerHTML = '';
+    document.body.classList.remove('tk-menuon');
+    trackerActivity();
+  }
+  function resumeMenu(view) {
+    var saved = view.menu, m = saved.state;
+    if (saved.thread !== (ui.win ? ui.item : null) || trackerModalOpen() || ui.navigation) return;
+    if (m.kind === 'item' && (!VS.items[m.item] || (VS.items[m.item].hidden && !showHidden(ui.store)))) return;
+    if (m.kind === 'new' && !(m.ed ? ui.ned : ui.nrow[ui.store])) return;
+    view.menu = null;
+    MN = m;
+    m.backEl = m.back && document.querySelector(m.back);
+    if (m.backEl && m.backEl.hasAttribute('aria-haspopup')) m.backEl.setAttribute('aria-expanded', 'true');
+    m.reanchor = true;
+    document.body.classList.add('tk-menuon');
+    trackerActivity();
+    drawMenu();
+    var note = $('tkmnote'), field = saved.focus && $(saved.focus[0]);
+    if (note) note.value = saved.note || '';
+    if (field) {
+      field.focus({ preventScroll: true });
+      if (saved.focus[1] != null) field.setSelectionRange(saved.focus[1], saved.focus[2], saved.focus[3]);
+    }
+  }
   // Whether the item menu's opener left the place the menu was put at: gone, or moved. A render's
   // scroll restore fires a scroll with the redrawn opener where it was, which keeps the menu (the
   // labels step, open across toggles, redraws its list row under it).
   function openerMoved() {
+    if (MN.reanchor) return false;
     var el = MN.backEl, r = el && el.isConnected ? el.getBoundingClientRect() : null;
     return !r || !MN.rect || Math.abs(r.top - MN.rect.top) > 1 || Math.abs(r.left - MN.rect.left) > 1;
   }
@@ -111,6 +156,10 @@
     window.wsReadPhase(function () {
       if (!menu || menu !== MN || document.hidden) return;
       var m = $('tkmenu'), w = m.offsetWidth, h = m.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, x, y;
+      if (menu.reanchor) {
+        menu.reanchor = false;
+        menu.rect = menu.backEl && menu.backEl.getBoundingClientRect();
+      }
       if (MN.pt) { x = MN.pt.x; y = MN.pt.y; if (y + h > Hh - 6) y = Math.max(6, MN.pt.y - h); }
       else if (MN.rect) {
         var r = MN.rect;

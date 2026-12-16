@@ -141,7 +141,7 @@
     var he = AD.hostError && AD.hostError();
     if (he) { openDialog('register', { hostErr: he }); return; }
     if (!AD.profiles) { openDialog('register', {}); return; }
-    AD.profiles(function (p) { openDialog('register', { profiles: p }); });
+    AD.profiles(function (p) { if (!ui.docking || !trackerModalOpen()) openDialog('register', { profiles: p }); });
   }
   function regMsg(form, text, warn) {
     var m = form.querySelector('#regmsg');
@@ -172,7 +172,7 @@
       var id = res.store || req.id;
       toast(res.creator ? wsT("js.tk.toast.reg.created", esc(id)) : wsT("js.tk.toast.reg.joined", esc(id), esc(req.member)));
       // the adapter answers after its store list holds the new store
-      if (!ui.page && ui.open !== id && (AD.stores() || []).indexOf(id) >= 0) {
+      if (here && !ui.page && ui.open !== id && (AD.stores() || []).indexOf(id) >= 0) {
         if (ui.docking && order.indexOf(id) < 0) ui.pendingStore = id;
         else openStore(id);
       }
@@ -306,7 +306,8 @@
     function gone(n) { return !!n && order.indexOf(n) < 0; }
     var lost = gone(ui.store);
     if (lost && ui.docking) {
-      if (ui.page) stopTrackerView();
+      if (PM) pmClose(false);
+      stopTrackerView();
       changeStore(ui.dockStore && !gone(ui.dockStore) ? ui.dockStore : order[0] || null);
       paintedStore = null;
     } else if (lost) {
@@ -333,7 +334,7 @@
     if (ui.docking) storeViews.forEach(function (view, id) {
       if (!gone(id)) return;
       var wiki = ui.wiki[id], state = view.state;
-      if (view.drafts.size || ui.nrow[id] || ui.knew[id] || (wiki && (wiki.edit || wiki.creating)) || (state && (state.sub || state.ned))) {
+      if (view.menu || view.drafts.size || ui.nrow[id] || ui.knew[id] || (wiki && (wiki.edit || wiki.creating)) || (state && (state.sub || state.ned))) {
         drafts.add(id);
         if (wiki) wiki.list = wiki.pages = wiki.doc = null;
       } else storeViews.delete(id);
@@ -355,6 +356,7 @@
     var dl = $('tkdlg');
     dl.innerHTML = dialogHtml(kind, d || {});
     var f = dl.querySelector('form');
+    if (kind !== 'register' && kind !== 'relabel' && kind !== 'unregister') f.setAttribute('data-fstore', ui.store);
     profileView(f);
     rtypeShow(f);
     if (kind === 'unregister') unregReady(f);
@@ -375,6 +377,28 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
   }
+  // Only the original interaction can finish a write in the live renderer.
+  // The dispatch callback can outlive a store switch, a menu or a modal.
+  function writeOwner() {
+    var dl = $('tkdlg'), form = dl.open && dl.querySelector('form');
+    var store = ui.store, menu = MN, step = menu && menu.step, editor = ui.orged, picker = PM;
+    var thread = ui.win && ui.item, visit = ui.storeVisit;
+    var note = menu && $('tkmnote') && $('tkmnote').value;
+    return function () {
+      // A submitted menu may have been parked while its write was in flight.
+      var view = menu && storeViews.get(store);
+      if (view && view.menu && view.menu.state === menu && menu.step === step && step !== 'labels' && view.menu.note === note) view.menu = null;
+      return ui.storeVisit === visit && (form || viewing()) && ui.store === store && (AD.stores() || []).indexOf(store) >= 0 &&
+        (ui.win && ui.item) === thread &&
+        (dl.open && dl.querySelector('form')) === form && ui.orged === editor && PM === picker &&
+        MN === menu && (!menu || (menu.step === step && (!$('tkmnote') || $('tkmnote').value === note)));
+    };
+  }
+  function editorAvailable(store) {
+    if (store && store === ui.store && VS && (AD.stores() || []).indexOf(store) >= 0 && AD.view(store)) return true;
+    toast(esc(wsT("js.tk.toast.nostore", store)));
+    return false;
+  }
   // One write: events go to the viewer clone's journal (open batch). Events are not
   // pre-validated, so a form can deliberately produce a flagged event. An event of
   // the batch names an earlier one's id as "$N" (its 1-based position); the adapter
@@ -382,38 +406,50 @@
   // dialog, the menu, or the inline input open and toasts why.
   // `prep(results)` runs on success before the re-render (the composer drafts clear only then).
   function commit(events, then, prep, fail) {
-    AD.dispatch(ui.store, events.map(function (e) { return { type: e[0], payload: e[1], origin: e[2] || 'human' }; }), function (res) {
+    var store = ui.store, owner = ui.docking && writeOwner();
+    AD.dispatch(store, events.map(function (e) { return { type: e[0], payload: e[1], origin: e[2] || 'human' }; }), function (res) {
       if (!res || !res.ok) { toast(esc((res && ((res.refusal && res.refusal.reason) || res.error)) || wsT("js.tk.toast.refused"))); if (fail) fail(); return; }
-      if (prep) prep(res.results || []);
-      wrote(res.results || []);
-      if (then) then(res.results || []);
+      var results = res.results || [];
+      if (prep) prep(results);
+      var current = store === ui.store && (!owner || owner());
+      wrote(results, !current);
+      if (current && then) then(results);
     });
   }
   // A written batch: the last-write line, the dialog or the item menu closed, a re-render, and
   // one toast line per event (a host write, such as a simulated join, reports through this too).
   function wrote(results) {
-    ui.last = results;
-    closeDialog();
-    // the labels step stays open across toggles: it draws again over the written item; the range
-    // picker stays open across a late write (an earlier close's), unless the write is its own back row's
-    var keep = !!(MN && MN.kind === 'item' && (MN.step === 'labels' || (MN.step === 'due' && !MN.rsent)));
-    var mb = MN && MN.kind === 'item' && !keep ? MN.back : null; // an item menu closes; focus goes back to its row once redrawn
-    if (MN && MN.kind === 'item' && !keep) closeMenu(false);
-    render();
-    if (keep && MN && MN.step === 'labels') labelStepRedraw();
-    var me = mb && document.querySelector(mb);
-    if (me && !me.matches('a[href], button, input, [tabindex]')) me = me.querySelector('button, a[href], [tabindex]');
-    if (me && !(document.activeElement && document.activeElement.hasAttribute('data-keep'))) me.focus({ preventScroll: true });
+    // The public one-argument helper also serves host, picker and org writes.
+    // A late dispatch can still report its verdict without disturbing the new UI.
+    var reportOnly = arguments[1];
+    if (!reportOnly) {
+      ui.last = results;
+      closeDialog();
+      // the labels step stays open across toggles: it draws again over the written item; the range
+      // picker stays open across a late write (an earlier close's), unless the write is its own back row's
+      var keep = !!(MN && MN.kind === 'item' && (MN.step === 'labels' || (MN.step === 'due' && !MN.rsent)));
+      var mb = MN && MN.kind === 'item' && !keep ? MN.back : null; // an item menu closes; focus goes back to its row once redrawn
+      if (MN && MN.kind === 'item' && !keep) closeMenu(false);
+      render();
+      if (keep && MN && MN.step === 'labels') labelStepRedraw();
+      var me = mb && document.querySelector(mb);
+      if (me && !me.matches('a[href], button, input, [tabindex]')) me = me.querySelector('button, a[href], [tabindex]');
+      if (me && !(document.activeElement && document.activeElement.hasAttribute('data-keep'))) me.focus({ preventScroll: true });
+    }
     toast(results.map(function (n) {
       return esc(n.alias) + ' ' + esc(n.type) + ': ' + (n.status === 'applied' ? wsT("js.tk.activity.applied") : '<span class="tf">' + esc(String(n.status).toUpperCase()) + '</span> ' + esc(n.reason));
     }).join('<br>') + '<br><span class="muted">' + wsT("js.tk.toast.batch") + '</span>');
   }
 
   function submit(form) {
+    var dl = $('tkdlg');
+    if (!dl.open || dl.querySelector('form') !== form) return;
     if (form.getAttribute('data-kind') === 'register') return submitRegister(form);
     if (form.getAttribute('data-kind') === 'relabel') return submitRelabel(form);
     if (form.getAttribute('data-kind') === 'unregister') return submitUnregister(form);
-    var kind = form.getAttribute('data-kind'), el = form.elements, v = memberOf(viewerOf(ui.store));
+    var store = form.getAttribute('data-fstore');
+    if (!editorAvailable(store)) return;
+    var kind = form.getAttribute('data-kind'), el = form.elements, v = memberOf(viewerOf(store));
     function val(n) { return el[n] ? el[n].value : ''; }
     var evs = [];
     switch (kind) {
@@ -471,7 +507,7 @@
         evs.push(['roles.set_attachment_limit', { max_bytes: mb }]);
         break;
       }
-      default: if (X.dialogs && X.dialogs[kind]) X.dialogs[kind].submit(ui.store, form, H); return;
+      default: if (X.dialogs && X.dialogs[kind]) X.dialogs[kind].submit(store, form, H); return;
     }
     commit(evs);
   }
