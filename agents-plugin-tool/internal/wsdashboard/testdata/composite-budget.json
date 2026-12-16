@@ -1,15 +1,129 @@
 {
   "version": 1,
   "calibration": {
-    "host": null,
-    "date": "",
-    "note": "uncalibrated"
+    "host": {
+      "os": "darwin 25.6.0 arm64",
+      "cpu": "Apple M3 Max",
+      "cores": 16,
+      "chromium": "159.0.8154.6"
+    },
+    "date": "2026-12-16",
+    "commit": "c152fc9a3d + ambient refit split",
+    "observed": {
+      "connectedPeak": {
+        "optedOut": [
+          10530,
+          10718,
+          10722
+        ],
+        "optedIn": [
+          10753
+        ]
+      },
+      "unexplainedNodes": {
+        "optedOut": [
+          10269,
+          10846,
+          11426
+        ],
+        "optedIn": [
+          10455
+        ]
+      },
+      "unexplainedGrowth": [
+        577,
+        580
+      ],
+      "retraversalLoading": [
+        8,
+        8
+      ],
+      "boardCache": {
+        "peakBytes": 19136,
+        "entries": 3
+      },
+      "conversationCachePeakBytes": [
+        595300,
+        594602
+      ],
+      "bcolSchedulerFlush": [
+        28,
+        28,
+        29,
+        31
+      ],
+      "ambientRefitFlush": [
+        0,
+        1,
+        1,
+        2
+      ],
+      "boardRailForced": [
+        24,
+        24,
+        24,
+        24
+      ],
+      "bcolNonDeferredForced": [
+        7,
+        8
+      ],
+      "convoScrollForced": [
+        10,
+        14
+      ],
+      "scrollMaxLayoutMs": [
+        1.3,
+        2.5
+      ],
+      "scrollTotalLayoutMs": [
+        34.2,
+        38
+      ],
+      "idleRaf": [
+        1
+      ],
+      "idleTimers": [
+        11
+      ],
+      "wakeFrames": [
+        1,
+        3
+      ],
+      "optedInRaf": [
+        135,
+        139
+      ],
+      "optedInMaxFrameMs": [
+        21,
+        26.9,
+        33.6
+      ],
+      "optedInFrameMsPerWindow": [
+        145.9,
+        165.4
+      ],
+      "switchForced": {
+        "optedOut": [
+          70,
+          81
+        ],
+        "optedIn": [
+          74,
+          68
+        ]
+      }
+    },
+    "note": "Two exclusive local runs (one with WS_COMPOSITE_INVALIDATIONS=1 diagnostics, whose durations are not used). Counts are frozen at the observed maximum (ratchets) or with small headroom for timer-boundary noise; durations carry host headroom (3989). Ratchet keys (bcolSchedulerFlush, boardRailForced, bcolNonDeferredForced, convoScrollForced, retraversalLoading, unexplainedGrowth) only ever decrease; see the ticket's (4936)-(4940) decisions for their owning follow-ups."
   },
   "fixture": {
     "topics": 12,
     "historyPerTopic": 60,
     "conversationEntries": 400,
-    "viewport": { "width": 1680, "height": 1000 }
+    "viewport": {
+      "width": 1680,
+      "height": 1000
+    }
   },
   "measurement": {
     "cycles": 3,
@@ -24,5 +138,33 @@
     "traceDeltaPx": 300,
     "minTraceSteps": 4
   },
-  "ceilings": {}
+  "ceilings": {
+    "connectedPeak": 11300,
+    "plateauTolerance": 0.03,
+    "templateNodes": 0,
+    "unexplainedNodes": 12200,
+    "unexplainedGrowth": 650,
+    "docFrames": 2,
+    "boardCacheBytes": 20480,
+    "boardCacheEntries": 3,
+    "conversationCacheBytes": 620000,
+    "nonDroppableBytes": 0,
+    "retraversalLoading": 8,
+    "schedulerReadPassFlush": 1,
+    "bcolSchedulerFlush": 32,
+    "ambientRefitFlush": 2,
+    "boardRailForced": 26,
+    "bcolNonDeferredForced": 12,
+    "convoScrollForced": 14,
+    "maxLayoutMs": 5,
+    "scrollLayoutMs": 60,
+    "hiddenTimers": 0,
+    "wakeFrames": 5,
+    "optedInMinRaf": 60,
+    "optedInMaxFrameMs": 50,
+    "optedInFrameMsPerWindow": 300,
+    "idleTimers": 14,
+    "idleRaf": 1,
+    "switchForced": 85
+  }
 }

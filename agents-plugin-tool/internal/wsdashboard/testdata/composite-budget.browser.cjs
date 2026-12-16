@@ -62,12 +62,19 @@ const DEFERRED_BY_PATH = new Map(Object.entries(DEFERRED).map(([rel, abs]) => [a
 // Every frozen ceiling an enforced run reads (composite-budget.json).
 const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'unexplainedNodes', 'unexplainedGrowth', 'docFrames',
   'boardCacheBytes', 'boardCacheEntries', 'conversationCacheBytes', 'nonDroppableBytes', 'retraversalLoading',
-  'schedulerReadPassFlush', 'bcolSchedulerFlush', 'boardRailForced', 'bcolNonDeferredForced', 'convoScrollForced', 'maxLayoutMs', 'scrollLayoutMs',
+  'schedulerReadPassFlush', 'bcolSchedulerFlush', 'ambientRefitFlush', 'boardRailForced', 'bcolNonDeferredForced', 'convoScrollForced', 'maxLayoutMs', 'scrollLayoutMs',
   'hiddenTimers', 'wakeFrames', 'optedInMinRaf', 'optedInMaxFrameMs', 'optedInFrameMsPerWindow', 'idleTimers', 'idleRaf', 'switchForced'];
 // (4936)=a: the deferred gesture file drives its own rAF loop; a forced
 // layout anywhere under that loop's flush/frame belongs to the ratchet even
 // when its top frame is another file.
 const GESTURE_LOOP = { rel: 'wsdashboard/assets/dashboard-board-gesture.js', fns: /^(flush|frame)$/ };
+// The shell bottom-bar refit (wsdashboard rail.js botWatch -> botOver) runs
+// in its own scheduler flush whenever the bar's labels mutate (periodic
+// relative-time relabels, companion status), independent of the traced
+// scroll: (4939)=a allows it while idle. A flush whose every layout is
+// botOver counts as ambient, against its own frozen ceiling, so the strict
+// #convo read-pass rule only counts scroll-driven flushes.
+const AMBIENT_REFIT = { rel: 'wsdashboard/assets/rail.js', fn: 'botOver' };
 // Owner-settled non-deferred sites with their own decrease-only ratchet,
 // each scoped to one pure-scroll surface ((4937)=a, (4938)=a). A site matches
 // on its top frame (resolved asset file, or url for srcdoc frames, plus the
@@ -149,7 +156,7 @@ async function resolveFrame(tab, fr) {
 // traced surface, and hard ones (everything else, including the
 // unattributable).
 async function classify(tab, a, surface) {
-  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, deferred: {}, deferredTotal: 0, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
+  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, ambientFlushes: 0, deferred: {}, deferredTotal: 0, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
   for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
   for (const key of Object.keys(RATCHETS)) out.ratchets[key] = 0;
   const perFlush = new Map();
@@ -167,7 +174,11 @@ async function classify(tab, a, surface) {
     }
     if (sched) {
       out.scheduler.push(f.where);
-      perFlush.set(f.task, (perFlush.get(f.task) || 0) + 1);
+      const fr0 = f.st[0] || {};
+      const ambient = fr0.functionName === AMBIENT_REFIT.fn && relOf((await resolveFrame(tab, fr0)).file) === AMBIENT_REFIT.rel;
+      const pf = perFlush.get(f.task) || { n: 0, ambient: true };
+      pf.n++; pf.ambient = pf.ambient && ambient;
+      perFlush.set(f.task, pf);
       continue;
     }
     const r = await resolveFrame(tab, f.st[0]);
@@ -184,8 +195,10 @@ async function classify(tab, a, surface) {
     const site = f.where.split(' < ')[0], hw = out.hardWriters[site] = out.hardWriters[site] || {};
     for (const l of labels) hw[l] = (hw[l] || 0) + 1;
   }
-  out.schedulerFlushes = perFlush.size;
-  out.schedulerMaxPerFlush = Math.max(0, ...perFlush.values());
+  const flushes = [...perFlush.values()];
+  out.ambientFlushes = flushes.filter(p => p.ambient).length;
+  out.schedulerFlushes = flushes.length - out.ambientFlushes;
+  out.schedulerMaxPerFlush = Math.max(0, ...flushes.map(p => p.n));
   out.ratchetTotal = Object.values(out.ratchets).reduce((s, n) => s + n, 0);
   return out;
 }
@@ -240,7 +253,7 @@ async function callbackSources(tab, a) {
   return out;
 }
 function summary(k) {
-  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred, ratchets: k.ratchets, ratchetSites: k.ratchetSites,
+  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, ambientFlushes: k.ambientFlushes, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred, ratchets: k.ratchets, ratchetSites: k.ratchetSites,
     writers: Object.fromEntries(Object.entries(k.writers).sort((a, b) => b[1] - a[1]).slice(0, 15)),
     hardWriters: Object.fromEntries(Object.entries(k.hardWriters).map(([s, w]) => [s, Object.fromEntries(Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 8))])) };
 }
@@ -1084,6 +1097,7 @@ async function runProfile(browser, name) {
       // 261215-refactor-board-rail-scroll-scheduler-migration.
       const flushCap = sc === bcol ? C.bcolSchedulerFlush : C.schedulerReadPassFlush;
       check(name, `pure scroll ${sc.selector}: scheduler read-pass flushes${sc === bcol ? ' (ratchet)' : ''}`, k.schedulerFlushes <= flushCap, { flushes: k.schedulerFlushes, layouts: k.scheduler.length, maxPerFlush: k.schedulerMaxPerFlush }, flushCap);
+      check(name, `pure scroll ${sc.selector}: ambient bottom-bar refit flushes`, k.ambientFlushes <= C.ambientRefitFlush, k.ambientFlushes, C.ambientRefitFlush);
       // (4937)=a / (4938)=a decrease-only ratchets for owner-settled sites.
       for (const [key, rt] of Object.entries(RATCHETS)) {
         if (rt.surface !== sc.selector) continue;
