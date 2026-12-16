@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 7b46779693f2c9c6
 sage-review-design-reviewed: 7b46779693f2c9c6
+completed: 2026-12-16
 ---
 
 # Alias-Aware Sync Publish and Invalidation in wsconfig RAM Snapshot Cache
@@ -78,3 +79,20 @@ Per settled decision `(4587)=ok`:
 - Prime a directory alias pointing to A, retarget it to B before the one-minute lease expires, then exercise both write-through publication and explicit invalidation with native events suppressed. Verify B is immediately current and A never serves B's bytes. The existing `TestNotifyCanonicalCacheSafePathChangesAndSymlinks` checks notification routing after expiry only.
 - From `agents-plugin-tool/`: `go test -race -count=1 ./internal/wsconfig ./internal/wsagent ./cmd/ws-mcp` (runs all tests in these packages, including alias-invalidation and hot-read regressions).
 - From `agents-plugin-tool/`: `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` (definitions: `internal/wstestutil/testwait_guard_test.go:98` and `internal/wstestutil/wstestutil_test.go:206`).
+
+### Result (a90669a308) - 2026-12-16
+
+- Final implementation SHA: `a90669a30899f736de1b4c8c845fdf07fd2233b0` (base `c9186646988a8967fc58f1b9fb52b51b346c9d84`, 7 files under `agents-plugin-tool/`: `internal/wsconfig/ram_snapshot.go`, `ram_snapshot_alias_test.go`, `ram_snapshot_alias_windows_test.go`, `cmd/ws-mcp/hosted_cli.go`, `hosted_cli_test.go`, `internal/wsagent/tier_bundle.go`, `tier_bundle_test.go`).
+- Summary of changes:
+  - Known config snapshots refresh synchronously across directory aliases using current directory identity, captured pointer/pre-rename revisions, and leased canonical hints (with preserved-spelling lookup on Windows mixed-case paths avoiding warm `EvalSymlinks` regression).
+  - Hosted CLI and lead tier config roots resolve per request and retry unavailable fallbacks.
+  - Pre-existing dangling symlinks recover via bounded revalidation without repeated native watch starts.
+  - Watch-driven recovery explicitly covers both a previously absent canonical directory becoming a symlink (`658c4d1b26`) and an existing directly watched canonical directory replaced in-place by a symlink (`a90669a308`), preserving O(1) bounded mutation I/O (`3` publish stats / `1` invalidate stat, `0` `EvalSymlinks`, zero scaling across unrelated absent canonical directories).
+  - T0 compatibility confirmed (no persisted shape or wire changes).
+- Verification summary:
+  - Full three-package `-race` suites passed at `3f23ad3b15` (8,622 tests/subtests, 20 skips, 33 expected compaction fixture warning lines; pinned Go 1.23.12 for `wsagent` and `cmd/ws-mcp`) plus full `./internal/wsconfig -race` (494 tests/subtests, 1 Linux skip, 0 warnings) after the surgical WSCA-1/WSCA-2 repair at `a90669a308`.
+  - `go vet`, `GOOS=windows GOARCH=amd64 go test -c -o /dev/null`, `TestTestwaitRatchet` (4,100 files), `TestWindowsTestStaticGuards`, `TestHostedCLIConfigRootAliases`, `TestTierBundleConfigRootAliases`, `TestKeyedCallReadsKeyAndConfigAtMostOnce`, `TestConfigChanged*`, `gofmt -l`, and `git diff --check` all passed.
+  - Native Windows 8.3 short-name execution (`TestRAMSnapshotAliasWindowsShortName`) still requires an 8.3-enabled Windows volume (Office PC follow-up).
+- Review & deferred follow-ups:
+  - Worker R1 (`c918664698..658c4d1b26`), Worker R2 (`658c4d1b26..4d72446c0f`), Independent Lead Full R1 (`c918664698..3f23ad3b15`, `c2b6bdba-01-findings.md`), and Lead Targeted Full Retry R2 (`3f23ad3b15..a90669a308`, `bee20b22-01-findings.md`); 0 Critical findings, WSCA-1 ordinary mixed-case Windows fixed, WSCA-2 closed under watch-driven recovery.
+  - Deferred per `pref.lead-cut-codex-edgecase-loops`: Windows Turkish `U+0130` (`İ`) `strings.ToLower` vs `strings.EqualFold` mismatch at `ram_snapshot.go:347,387,462` (static-only extreme Unicode edge case), plus Minors `WSCA-3`..`WSCA-9`.
