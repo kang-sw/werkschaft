@@ -365,3 +365,46 @@ func TestBoardSearchCacheRecencyAndMultipleVictims(t *testing.T) {
 		t.Fatal("session invalidation crossed sessions or retained stale queries")
 	}
 }
+
+func TestBoardSearchSettledWireShape(t *testing.T) {
+	response := wswhiteboard.BoardSearchResponse{Complete: true}
+	for _, kind := range []string{"board-item", "board-answer", "board-topic", "board-body", "board-entry", "board-panel"} {
+		for _, anchor := range []string{"", "e1"} {
+			for _, settled := range []bool{false, true} {
+				if settled && kind != "board-item" && kind != "board-answer" {
+					continue
+				}
+				response.Results = append(response.Results, wswhiteboard.BoardSearchHit{Kind: kind, Topic: "a", ID: "1", Entry: anchor, Settled: settled})
+			}
+		}
+	}
+	raw, err := encodeBoardSearch(context.Background(), response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct{ Results []map[string]any }
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	for i, hit := range response.Results {
+		value, present := wire.Results[i]["settled"]
+		if present != hit.Settled || (present && value != true) {
+			t.Fatalf("hit %+v wire %+v", hit, wire.Results[i])
+		}
+	}
+	standard, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want any
+	var got any
+	if err := json.Unmarshal(standard, &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("custom encoding differs: %s vs %s", raw, standard)
+	}
+}

@@ -59,6 +59,9 @@ func encodeBoardSearch(ctx context.Context, response wswhiteboard.BoardSearchRes
 			return nil, err
 		}
 		out.Write(score)
+		if hit.Settled {
+			out.WriteString(`,"settled":true`)
+		}
 		if hit.VisibleAfter != nil {
 			out.WriteString(",\"visibleAfter\":")
 			out.WriteString(strconv.Itoa(*hit.VisibleAfter))

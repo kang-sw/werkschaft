@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -370,5 +371,62 @@ func TestBoardSearchCompactSpanParity(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestBoardSearchSettledNavigation(t *testing.T) {
+	state := boardSearchFixture()
+	state.Items[2].Answer = "open answer"
+	for i := range state.Items {
+		state.Items[i].Title += " match"
+		state.Items[i].Answer += " match"
+	}
+	b := openTestBoardDB(t, createDisplayDB(t, state), nil, BoardDBOptions{})
+	for _, tc := range []struct{ mode, query string }{{"quick", "match"}, {"board", "match"}, {"jump", ""}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			// Use numeric queries for jump so both item and answer identities match.
+			hits := boardSearchRun(t, b, tc.mode, tc.query)
+			if tc.mode == "jump" {
+				hits = nil
+				for _, id := range []string{"1", "2", "3"} {
+					hits = append(hits, boardSearchRun(t, b, tc.mode, id)...)
+				}
+			}
+			seen := map[string]bool{}
+			for _, h := range hits {
+				want := (h.Kind == "board-item" || h.Kind == "board-answer") && h.ID != "3"
+				if h.Settled != want {
+					t.Fatalf("settled: %+v, want %v", h, want)
+				}
+				if h.Kind == "board-item" || h.Kind == "board-answer" {
+					seen[h.Kind+"/"+h.ID] = true
+					if (h.ID == "1") != (h.Entry != "") {
+						t.Fatalf("anchor: %+v", h)
+					}
+				}
+				raw, err := json.Marshal(h)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var wire map[string]any
+				if err := json.Unmarshal(raw, &wire); err != nil {
+					t.Fatal(err)
+				}
+				value, present := wire["settled"]
+				if present != want || (present && value != true) {
+					t.Fatalf("wire: %s", raw)
+				}
+			}
+			for _, kind := range []string{"board-item", "board-answer"} {
+				if tc.mode == "jump" && kind == "board-answer" {
+					continue
+				}
+				for _, id := range []string{"1", "2", "3"} {
+					if !seen[kind+"/"+id] {
+						t.Fatalf("missing %s/%s", kind, id)
+					}
+				}
+			}
+		})
 	}
 }

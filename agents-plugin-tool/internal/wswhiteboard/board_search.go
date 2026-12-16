@@ -7,18 +7,20 @@ package wswhiteboard
 // paired/hidden entries and the undated item prefix do not contribute. A nil
 // value means the hit has no historical seek anchor.
 type BoardSearchHit struct {
-	Kind         string  `json:"kind"`
-	Topic        string  `json:"topic"`
-	ID           string  `json:"id,omitempty"`
-	Entry        string  `json:"entry,omitempty"`
-	Panel        string  `json:"panel,omitempty"`
-	EntryKind    string  `json:"entryKind,omitempty"`
-	Title        string  `json:"title"`
-	Hint         string  `json:"hint"`
-	At           int64   `json:"at"`
-	Score        float64 `json:"score"`
-	VisibleAfter *int    `json:"visibleAfter,omitempty"`
-	Indices      []int   `json:"indices,omitempty"`
+	Kind      string  `json:"kind"`
+	Topic     string  `json:"topic"`
+	ID        string  `json:"id,omitempty"`
+	Entry     string  `json:"entry,omitempty"`
+	Panel     string  `json:"panel,omitempty"`
+	EntryKind string  `json:"entryKind,omitempty"`
+	Title     string  `json:"title"`
+	Hint      string  `json:"hint"`
+	At        int64   `json:"at"`
+	Score     float64 `json:"score"`
+	// Settled permits explicit historical navigation, even without a seek anchor.
+	Settled      bool  `json:"settled,omitempty"`
+	VisibleAfter *int  `json:"visibleAfter,omitempty"`
+	Indices      []int `json:"indices,omitempty"`
 }
 
 // BoardSearchResponse describes one stable scan. A second invalidation

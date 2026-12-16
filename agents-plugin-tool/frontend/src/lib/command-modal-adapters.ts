@@ -24,6 +24,8 @@ export interface BoardIndexRow {
   readonly at?: number;
   // Renderable timeline entries after `entry` in its topic; absent without a seek anchor.
   readonly visibleAfter?: number;
+  // Permits explicit historical navigation for settled items and answers, even without an anchor.
+  readonly settled?: boolean;
 }
 
 export type BoardSearchMode = "quick" | "board" | "jump";

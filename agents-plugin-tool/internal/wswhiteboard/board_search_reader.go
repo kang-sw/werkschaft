@@ -15,6 +15,7 @@ const boardSearchBatchBytes = 256 << 10
 
 type boardSearchItem struct {
 	topic, label, id, title, answer, quote, anchor, changedAt, answeredAt string
+	settled                                                               bool
 }
 
 // ScanBoardSearch extracts immutable batches through the registry's held-slot
@@ -76,7 +77,7 @@ func ScanBoardSearch(ctx context.Context, instance, revision uint64, visit func(
 						anchor = s.Facts.Stream.Transitions[item.ID]
 					}
 				}
-				rows = append(rows, boardSearchItem{item.Topic, label, strconv.Itoa(item.ID), item.Title, item.Answer, item.AnswerQuote, anchor, item.ChangedAt, item.AnsweredAt})
+				rows = append(rows, boardSearchItem{item.Topic, label, strconv.Itoa(item.ID), item.Title, item.Answer, item.AnswerQuote, anchor, item.ChangedAt, item.AnsweredAt, item.Status != StatusOpen})
 				size += n
 				cursor++
 				if size >= boardSearchBatchBytes {
@@ -101,7 +102,7 @@ func ScanBoardSearch(ctx context.Context, instance, revision uint64, visit func(
 					anchors[row.topic][row.anchor] = offset
 				}
 			}
-			hit := BoardSearchHit{Kind: "board-item", Topic: row.topic, ID: row.id, Entry: row.anchor, Title: row.title, Hint: row.label, At: boardSearchTime(row.changedAt), VisibleAfter: offset}
+			hit := BoardSearchHit{Kind: "board-item", Topic: row.topic, ID: row.id, Entry: row.anchor, Title: row.title, Hint: row.label, At: boardSearchTime(row.changedAt), VisibleAfter: offset, Settled: row.settled}
 			if err := add(hit); err != nil {
 				return err
 			}
