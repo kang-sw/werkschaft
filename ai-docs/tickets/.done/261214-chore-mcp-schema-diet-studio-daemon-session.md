@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 179da0d6b2c48018
 sage-review-completeness-reviewed: 179da0d6b2c48018
+completed: 2026-12-16
 ---
 
 # MCP Schema Diet Batch 6: Studio, Daemon, Dashboard, and Session (27 Tools)
@@ -104,3 +105,107 @@ Follows cross-child decisions `(60)`–`(69)`, `(72)` and `(73)` recorded in `26
 - `ws-toolgen -check` and `go test ./internal/mcp/... ./cmd/ws-toolgen/...` pass with zero tools from these 4 files left in any ratchet allowlist (and all 4 former `> 1,450 B` cap offenders verified `<= 1,450 B` on `tools/list`); if Go test files are modified, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` also pass per `ai-docs/manuals/testing.md`.
 - Compare `daemon.highlight` nested schemas before and after with only descriptions excluded. Check all 18 subfield contracts in text and JSON detail, and measure both wire namespaces. Exercise noncanonical formats and lead-specific key placement. Report hidden adapter measurements separately from agent-visible docs.
 - `### Result` reports before/after wire bytes, `<tool-catalog>` bytes, and `ws/doc` bytes for these 27 tools.
+
+### Result (e8c255fc86) - 2026-12-16
+
+All 27 Tier 2 tools now meet both wire limits. The largest brief is 83 B.
+The largest schema is daemon.highlight at 1,440 B in wsflow. Removed all
+Batch 6 exceptions from the brief, duplication and schema ratchets. All 18
+nested highlight fields retain their schemas and have guidance on the two
+parent parameters in both text and JSON detail. Dashboard adapters stay hidden.
+
+**Compatibility (T0).** Paths below are relative to `agents-plugin-tool/internal/mcp/`.
+
+- Old callers' accepted inputs still work. The only input type changes are
+  capture frames and trace_steps. The direct handler already rejects fractions
+  (`studio_tools.go:194,240`) and Code Mode enforces integers in
+  `do_tool.go:216–227`. Direct and ws/do cases cover valid and fractional
+  inputs, view values and caps, times_sec conflicts and noncanonical formats.
+- Kept 14 open format strings for normalization, ignored values and handler
+  defaults (`server_util.go:23–26`, `daemon_guide.go:59–71`,
+  `studio_tools.go:135–143`). HTTP method and hire settings remain open
+  (`../wsdashboard/daemon_curl.go:174–188`, `session_hire.go:203–224`).
+  Verified lead and adapter key wording and cron's ignored key in Parameters.
+- Old and new clients receive the same payloads. Only the cron list type
+  changes, describing the existing fields in `server_cron.go:132–148`.
+  Inbox JSON detail follows `dashboard_inbox.go:24–46,98–127` and retains
+  its string return. Code Mode format injection is unchanged (`do_tool.go:59–73`).
+  Updated the actual base's 100 shaped tools and 36 explicit tags to 101 and
+  37 respectively. No stored data changes or recovery steps.
+
+**Catalog bytes against d0c04d60de**
+
+| Fixture | Before | After | Delta | Inputs | Returns | Briefs | Limit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Standard lead | 21,818 | 21,867 | +49 | 0 | +120 | -71 | 28,000 |
+| Full lead | 29,882 | 29,577 | -305 | 0 | +120 | -425 | 32,500 |
+| Tier 1 lead | 11,748 | 11,748 | 0 | 0 | 0 | 0 | 14,000 |
+| Worker Tier 1 | 6,924 | 6,924 | 0 | 0 | 0 | 0 | 8,500 |
+
+Only standard lead retains growth under (4228). Its visible briefs offset
+71 of the 120 bytes for the concrete cron list type. Rendering the 27
+definitions together with RenderBriefCatalog for measurement gives
+7,830 → 7,060 B (-770). The following table sums Go-marshaled definitions
+without list framing and measures ws/doc text using formatDocDetail.
+Adapter rows measure internal detail only. Input signature excludes the
+return type. Across all 175 definitions ws is 155,412 → 149,603 B and
+wsflow is 155,616 → 149,819 B.
+
+| Tool | Wire ws | Wire wsflow | Text detail | Brief | Input signature | Return type |
+|---|---:|---:|---:|---:|---:|---:|
+| studio.std_list | 297 → 461 (+164) | 297 → 461 (+164) | 470 → 718 (+248) | 101 → 42 (-59) | 5 → 5 (+0) | 25 → 25 (+0) |
+| studio.std_read | 316 → 311 (-5) | 316 → 311 (-5) | 266 → 296 (+30) | 94 → 34 (-60) | 26 → 26 (+0) | 6 → 6 (+0) |
+| studio.unpack | 960 → 1017 (+57) | 960 → 1017 (+57) | 1130 → 1281 (+151) | 137 → 65 (-72) | 87 → 87 (+0) | 23 → 23 (+0) |
+| studio.materialize | 694 → 604 (-90) | 694 → 604 (-90) | 1002 → 904 (-98) | 94 → 58 (-36) | 58 → 58 (+0) | 23 → 23 (+0) |
+| studio.inspect | 423 → 526 (+103) | 423 → 526 (+103) | 2765 → 2732 (-33) | 229 → 52 (-177) | 5 → 5 (+0) | 23 → 23 (+0) |
+| studio.preview | 739 → 927 (+188) | 739 → 927 (+188) | 2085 → 2375 (+290) | 119 → 73 (-46) | 126 → 126 (+0) | 23 → 23 (+0) |
+| studio.file_delete | 283 → 283 (+0) | 283 → 283 (+0) | 256 → 303 (+47) | 46 → 46 (+0) | 27 → 27 (+0) | 6 → 6 (+0) |
+| studio.file_rename | 534 → 552 (+18) | 534 → 552 (+18) | 593 → 605 (+12) | 77 → 71 (-6) | 60 → 60 (+0) | 6 → 6 (+0) |
+| studio.capture | 1850 → 1365 (-485) | 1850 → 1369 (-481) | 2542 → 2766 (+224) | 85 → 83 (-2) | 276 → 276 (+0) | 23 → 23 (+0) |
+| studio.view_attachment | 422 → 358 (-64) | 422 → 358 (-64) | 556 → 485 (-71) | 62 → 55 (-7) | 27 → 27 (+0) | 23 → 23 (+0) |
+| cron | 1377 → 1434 (+57) | 1377 → 1434 (+57) | 1586 → 1822 (+236) | 48 → 30 (-18) | 112 → 112 (+0) | 77 → 197 (+120) |
+| session.call_user | 1417 → 1304 (-113) | 1417 → 1304 (-113) | 1666 → 1575 (-91) | 16 → 38 (+22) | 190 → 190 (+0) | 101 → 101 (+0) |
+| session.request_hire | 1346 → 1388 (+42) | 1346 → 1388 (+42) | 1493 → 1541 (+48) | 94 → 52 (-42) | 122 → 122 (+0) | 23 → 23 (+0) |
+| session.roster | 665 → 805 (+140) | 665 → 805 (+140) | 928 → 1046 (+118) | 48 → 28 (-20) | 5 → 5 (+0) | 25 → 25 (+0) |
+| session.register_user_command | 1369 → 1400 (+31) | 1369 → 1400 (+31) | 1451 → 1474 (+23) | 116 → 60 (-56) | 110 → 110 (+0) | 48 → 48 (+0) |
+| session.unregister_user_command | 555 → 614 (+59) | 555 → 614 (+59) | 519 → 665 (+146) | 77 → 38 (-39) | 25 → 25 (+0) | 30 → 30 (+0) |
+| session.list_user_commands | 622 → 633 (+11) | 622 → 633 (+11) | 1018 → 1073 (+55) | 37 → 31 (-6) | 5 → 5 (+0) | 51 → 51 (+0) |
+| daemon.curl | 1466 → 1146 (-320) | 1466 → 1150 (-316) | 1817 → 1636 (-181) | 85 → 67 (-18) | 141 → 141 (+0) | 23 → 23 (+0) |
+| daemon.tabs | 328 → 355 (+27) | 328 → 355 (+27) | 657 → 638 (-19) | 87 → 41 (-46) | 5 → 5 (+0) | 23 → 23 (+0) |
+| daemon.dom | 1144 → 1130 (-14) | 1144 → 1130 (-14) | 2196 → 2156 (-40) | 94 → 68 (-26) | 127 → 127 (+0) | 23 → 23 (+0) |
+| daemon.ui | 2604 → 1377 (-1227) | 2604 → 1381 (-1223) | 3421 → 3435 (+14) | 44 → 39 (-5) | 738 → 738 (+0) | 23 → 23 (+0) |
+| daemon.screenshot | 870 → 763 (-107) | 870 → 763 (-107) | 2054 → 1918 (-136) | 90 → 61 (-29) | 31 → 31 (+0) | 23 → 23 (+0) |
+| daemon.request_permission | 1000 → 989 (-11) | 1000 → 989 (-11) | 1304 → 1247 (-57) | 101 → 55 (-46) | 78 → 78 (+0) | 23 → 23 (+0) |
+| daemon.highlight | 5433 → 1436 (-3997) | 5437 → 1440 (-3997) | 6908 → 5499 (-1409) | 94 → 55 (-39) | 764 → 764 (+0) | 23 → 23 (+0) |
+| daemon.monitor | 1343 → 1371 (+28) | 1343 → 1371 (+28) | 2172 → 2190 (+18) | 102 → 58 (-44) | 285 → 285 (+0) | 23 → 23 (+0) |
+| Agent tools (25) | 28057 → 22549 (-5508) | 28061 → 22565 (-5496) | 40855 → 40380 (-475) | 2177 → 1300 (-877) | 3435 → 3435 (+0) | 720 → 840 (+120) |
+| dashboard.intake | 1430 → 1319 (-111) | 1430 → 1319 (-111) | 1467 → 1387 (-80) | 35 → 30 (-5) | 70 → 70 (+0) | 6 → 6 (+0) |
+| dashboard.inbox_drain | 1319 → 1129 (-190) | 1327 → 1137 (-190) | 1300 → 1648 (+348) | 45 → 37 (-8) | 62 → 62 (+0) | 6 → 6 (+0) |
+| Hidden adapters (2) | 2749 → 2448 (-301) | 2757 → 2456 (-301) | 2767 → 3035 (+268) | 80 → 67 (-13) | 132 → 132 (+0) | 12 → 12 (+0) |
+| All 27 | 30806 → 24997 (-5809) | 30818 → 25021 (-5797) | 43622 → 43415 (-207) | 2257 → 1367 (-890) | 3567 → 3567 (+0) | 732 → 852 (+120) |
+
+**Verification and review**
+
+- `go test -count=1 -timeout 40m -json ./internal/mcp/... ./cmd/ws-toolgen/...`
+  passed on the final tree with 6,490 passes including subtests, 11 platform
+  or opt-in fixture skips, and 0 warnings. The default 10-minute deadline
+  expired on a previous run.
+- Focused `go test -short -race -count=1` passed all 19 tests, including
+  catalog TypeScript syntax, transport parity, visibility, shape bindings,
+  board flattening and wire limits. No skips or warnings.
+- `ws-toolgen -check`, `tsc --noEmit -p toolsot/tsconfig.json`,
+  `TestTestwaitRatchet`, `TestWindowsTestStaticGuards` and `git diff --check`
+  passed. Fixture comparisons against the base found no changes outside the
+  27 tools. Removing descriptions left identical nested highlight schemas.
+  Only cron's return type changed. The board fixture stayed unchanged.
+
+Full review covered d0c04d60de..9a90b720b2 and the repair
+9a90b720b2..22558f9d9f. Restored discovery terms in searchable descriptions,
+clarified the roster's last tool call and caller-supplied timestamp order,
+and added 17 role-specific search checks. The post-Round 2 correction
+22558f9d9f..e8c255fc86 restored five additional queries for topic, discussion,
+approval, subagents and opt-in. All five failed before the correction, and all
+22 pass after it. The two-round review ended at 22558f9d9f.
+Temporary probes verified fractional
+preflight before any host call, object versus string results, and a populated
+mixed inbox response against its declared shape.
