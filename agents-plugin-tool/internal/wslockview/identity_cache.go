@@ -85,6 +85,8 @@ func (p *Projector) OpenIdentityCache(dir string) error {
 			}
 		}
 		p.identityRestore = nil
+		p.publishRemoteIdentity()
+		p.publishHUD()
 	}
 	return nil
 }
