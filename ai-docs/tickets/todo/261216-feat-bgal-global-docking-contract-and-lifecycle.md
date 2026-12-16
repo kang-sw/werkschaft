@@ -26,6 +26,9 @@ Authority is the Extension lead whiteboard's owner-confirmed decisions (111)–(
 - (115)=a and (108): adapters respond to container width through `ResizeObserver` / container queries, never `window.innerWidth`. Narrow ~350–540px uses 1-pane drill-down; ~640px is a primary docked-card layout target.
 - (118)=a: parallel handoff now. This child owns shared gallery/core behavior; `261216-feat-ext-chat-mail-hub-multi-instance-docking` owns Extension adapters and `261216-feat-tracker-stage1-global-docking-adapter` owns Tracker integration, both consuming this child.
 
+- (5310)=a [technical], owner confirmed ("ok"): adapters own detach/attach hooks carrying the live controller and DOM handle; the core owns transfer commit/rollback. This keeps adapter state ownership separate from persistence and destination ownership while preserving drafts, scroll, and producers. Rejected: a single adapter-owned transfer hook managing both destinations and rollback.
+- (5311)=a [policy], owner confirmed ("a"): launching another Tracker store while the Stage 1 singleton card is open focuses that card and switches to the explicitly requested store, preserving each store's transient view state, including drafts and scroll. The singleton cap and canonical `store_id` remain unchanged. Rejected: option (b), focusing the singleton without switching stores and requiring the in-card switcher.
+
 ### Compatibility evidence at 11412c2fcfe18e749192b221079ddc6316215afc
 
 Paths below are relative to `agents-plugin-tool/internal/wsdashboard/`; line numbers are evidence, not fixed edit locations. Re-find with `rg -n 'registerGlobalKind|needsUnavailablePlaceholder|onGlobalActivated|demoteGlobalToSession|createGlobalPanel' assets/cards-gallery-global.js` and `rg -n 'jsonDataField|projectGlobalPanel|decodeGlobalPanelRows|saveFallback|validatePanelPayload|addGlobalPanel|updateGlobalPanel' global_panels.go`.
@@ -56,35 +59,13 @@ Use one document Read → Compute → Write scheduler, keyed patches, stale-gene
 
 Preserve history/remote/write restrictions and existing close guards. UI follows borderless tonal surfaces and existing keyboard/focus patterns. Coordinate composite residency and active-card Ctrl-R routing with the soft related tickets without taking over their scope. No 2D split tree, layout persistence migration, Tracker multi-store refactor, or Extension service implementation in this child.
 
-## Open Decision Queue
-
-### (5310) Technical — Shared live-transfer hook signature
-
-- Class: technical.
-- Title: Shared live-transfer hook signature.
-- Options: (a) adapter-owned detach/attach hooks carrying the live controller and DOM handle, with core-owned transfer commit/rollback; (b) one adapter-owned transfer hook managing both destinations and rollback.
-- Recommendation: (a).
-- Rationale: Separating adapter state ownership from core persistence and destination ownership gives Tracker and Extension adapters one reusable handoff boundary without recreating drafts, scroll state, or producers.
-- Status: open; settle with both implementation tracks before Child #1 publishes its adapter handoff. This chooses hook shape only; live non-destructive transfer, single ownership, and symmetric lifecycle are already settled.
-
-### (5311) Technical — Stage 1 launch of another Tracker store
-
-- Class: technical.
-- Title: Stage 1 launch of another Tracker store.
-- Options: (a) focus the singleton card and select the explicitly requested store, preserving each store's transient view state; (b) focus the singleton card without changing its current store and require use of the in-card switcher.
-- Recommendation: (a).
-- Rationale: It honors an explicit store target from the dynamic picker while retaining one live card, canonical store_id, and the drafts/scroll of the previously active store. Neither option permits a second Stage 1 Tracker card.
-- Status: open; resolve jointly before the shared identity handoff. The singleton cap, in-card switcher, canonical store_id, and preservation guarantees remain settled.
-
-Last ID: (5311)
-
 ## Phases
 
 ### Phase 1: Publish the Stage 1 contract and gallery ownership lifecycle
 
-Deliver the shared adapter boundary for canonical `(kind, target_id)` matching, `focusOrCreateGlobal`, `createGlobalPanel`, `removeGlobalPanel`, symmetric `shown(handle)` / `hidden(handle)`, explicit producer-lease suspension/resumption, and live controller/DOM transfer hooks. Resolve (5310) and (5311) before freezing the cross-track handoff; do not promote its recommendation to a decision without confirmation.
+Deliver the shared adapter boundary for canonical `(kind, target_id)` matching, `focusOrCreateGlobal`, `createGlobalPanel`, `removeGlobalPanel`, symmetric `shown(handle)` / `hidden(handle)`, explicit producer-lease suspension/resumption, and live controller/DOM transfer hooks. Apply the confirmed (5310) detach/attach boundary and (5311) singleton store-selection policy in the cross-track handoff.
 
-Store per-target identity in existing `data`: `drawer_id` for `ext-chat` / `ext-mail`, `store_id` for `tracker`. Deduplicate matching pairs and in-flight repeated requests by focusing the existing owner. Preserve the Stage 1 Tracker singleton cap while keeping its active store represented by canonical `store_id`; do not create a second card when switching stores. The specific singleton switch/relaunch mapping must be made explicit in the handoff and checked against (113)/(117).
+Store per-target identity in existing `data`: `drawer_id` for `ext-chat` / `ext-mail`, `store_id` for `tracker`. Deduplicate matching pairs and in-flight repeated requests by focusing the existing owner. Preserve the Stage 1 Tracker singleton cap while keeping its active store represented by canonical `store_id`; do not create a second card when switching stores. Launching another store focuses this singleton and selects the explicitly requested store while preserving each store's transient state, as confirmed in (5311).
 
 Use dynamic `register(def)` / `unregister(id)` for `+` availability. Removing an unavailable target removes its picker entry, while an already-persisted card becomes a non-destructive unavailable placeholder retaining its identity/data. Returning availability restores mounting without duplicate ownership.
 

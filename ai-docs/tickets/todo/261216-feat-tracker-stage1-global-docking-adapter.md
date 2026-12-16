@@ -27,6 +27,9 @@ Authority is the supplied Extension lead whiteboard's owner-confirmed (111)–(1
 - (116)=a: global 1-page Stage 1 is Backend T0 / Overall T1 patch-safe with no schema bump. Global 2D split and persistence compatibility are Stage 2 in `261216-feat-bgal-global-2d-split-layout-and-compat`.
 - (118)=a: parallel handoff now; Extension service adapters remain owned by `261216-feat-ext-chat-mail-hub-multi-instance-docking`, blocked on the same core child.
 
+- (5310)=a [technical], owner confirmed ("ok"): adapters own detach/attach hooks carrying the live controller and DOM handle; the core owns transfer commit/rollback. This keeps adapter state ownership separate from persistence and destination ownership while preserving drafts, scroll, and producers. Rejected: a single adapter-owned transfer hook managing both destinations and rollback.
+- (5311)=a [policy], owner confirmed ("a"): launching another Tracker store while the Stage 1 singleton card is open focuses that card and switches to the explicitly requested store, preserving each store's transient view state, including drafts and scroll. The singleton cap and canonical `store_id` remain unchanged. Rejected: option (b), focusing the singleton without switching stores and requiring the in-card switcher.
+
 ## Source grounding
 
 Verified against HEAD `11412c2fcfe18e749192b221079ddc6316215afc`. Asset paths below share `agents-plugin-tool/internal/wsdashboard/assets/`; locate by symbols instead of treating line numbers as edit instructions.
@@ -56,37 +59,13 @@ This child consumes the core's finalized `focusOrCreateGlobal`, `createGlobalPan
 
 No simultaneous multi-store cards, global 2D split/layout persistence, backend schema bump, or Extension adapter work. Keep existing standalone/page/drawer Tracker behavior working. Soft budget and Ctrl-R tickets coordinate aggregate residency and active-card routing; they are not landing prerequisites.
 
-## Open Decision Queue
-
-Shared entries below have the same IDs and content as Child #1; they are not additional decisions. Both remain open and must be settled through the shared contract handoff before implementation relies on a recommendation.
-
-### (5310) Technical — Shared live-transfer hook signature
-
-- Class: technical.
-- Title: Shared live-transfer hook signature.
-- Options: (a) adapter-owned detach/attach hooks carrying the live controller and DOM handle, with core-owned transfer commit/rollback; (b) one adapter-owned transfer hook managing both destinations and rollback.
-- Recommendation: (a).
-- Rationale: Separating adapter state ownership from core persistence and destination ownership gives Tracker and Extension adapters one reusable handoff boundary without recreating drafts, scroll state, or producers.
-- Status: open; settle with both implementation tracks before Child #1 publishes its adapter handoff. This chooses hook shape only; live non-destructive transfer, single ownership, and symmetric lifecycle are already settled.
-
-### (5311) Technical — Stage 1 launch of another Tracker store
-
-- Class: technical.
-- Title: Stage 1 launch of another Tracker store.
-- Options: (a) focus the singleton card and select the explicitly requested store, preserving each store's transient view state; (b) focus the singleton card without changing its current store and require use of the in-card switcher.
-- Recommendation: (a).
-- Rationale: It honors an explicit store target from the dynamic picker while retaining one live card, canonical store_id, and the drafts/scroll of the previously active store. Neither option permits a second Stage 1 Tracker card.
-- Status: open; resolve jointly before the shared identity handoff. The singleton cap, in-card switcher, canonical store_id, and preservation guarantees remain settled.
-
-Last ID: (5311)
-
 ## Phases
 
 ### Phase 1: Integrate the singleton Tracker view with global ownership
 
-Depends on the landed Result and adapter handoff of `261216-feat-bgal-global-docking-contract-and-lifecycle`. Preparation on Tracker internals may proceed in parallel; no private competing core API. Consume the resolutions of shared (5310)/(5311) rather than settling them independently.
+Depends on the landed Result and adapter handoff of `261216-feat-bgal-global-docking-contract-and-lifecycle`. Preparation on Tracker internals may proceed in parallel; no private competing core API. Consume the confirmed shared (5310) detach/attach hooks with core-owned transfer commit/rollback and (5311) another-store launch policy.
 
-Register `kind: "tracker"` with canonical `data: {store_id}`, the dynamic gallery `+` picker, and the shared focus/create/remove boundary. Add drawer Dock and docked-card Float/Pop-out entry points; both move the same live controller/DOM. Enforce one docked global Tracker card, with an in-card store switcher reflecting the canonical active store. Persist the selected identity in existing `data` without dropping unrelated fields; retain store-specific transient state when switching. Repeated same-target launches focus the owner; another-store launches follow the resolved shared (5311) behavior while preserving the singleton cap.
+Register `kind: "tracker"` with canonical `data: {store_id}`, the dynamic gallery `+` picker, and the shared focus/create/remove boundary. Add drawer Dock and docked-card Float/Pop-out entry points; both move the same live controller/DOM. Enforce one docked global Tracker card, with an in-card store switcher reflecting the canonical active store. Persist the selected identity in existing `data` without dropping unrelated fields; retain store-specific transient state when switching. Repeated same-target launches focus the owner; another-store launches focus the singleton and switch to the explicitly requested store while preserving each store's drafts/scroll and the singleton cap, per confirmed (5311).
 
 Preserve active store/tab/filter/scroll/drafts, focus/IME/selection, and reading anchors through Dock↔Float, session switching, and in-card store switching. A cancelled or failed transfer leaves a usable original owner with no duplicate renderer, subscription, orphaned DOM, or silent draft discard. Unavailable stores leave persisted card identity intact as an unavailable placeholder; dynamic picker entries track target availability through the shared contract.
 
