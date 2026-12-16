@@ -73,6 +73,14 @@ func (s *Server) readOnlyChildSafeRefusal(name string) string {
 	}
 	if s.readOnlyAuthority() && !slices.Contains(wsagent.ChildSafeWSTools, name) &&
 		!(isFSWriteTool(name) && s.scratchWritesAdmitted()) {
+		// Only the opted-in hosted lead gets these two calls. Use the
+		// connection identity here, never a key supplied to the inner call.
+		if name == whiteboardExecuteTool || name == whiteboardExploreTool {
+			if entry, found := s.hostedSessionEntry(); found && s.boardExecuteAllowed(s.hostedSessionKey(), entry) &&
+				(s.fileWrites == nil || s.fileWrites.CurrentAuthority == nil || s.fileWrites.CurrentAuthority() == wsfs.AuthorityReadOnly) {
+				return ""
+			}
+		}
 		return name + ": permission denied: read-only ws/do calls require ChildSafeWSTools"
 	}
 	return ""

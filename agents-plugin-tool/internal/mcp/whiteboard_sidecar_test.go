@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -153,6 +155,91 @@ func TestWhiteboardExecuteNestedExplore(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardSidecarReadOnlyWerkCodeMode(t *testing.T) {
+	f := newExecuteRecovery(t)
+	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendWerk]
+	reg.Backend, reg.ProcessKind, reg.WorkerHTTPMCP = executeLeadBackend{f.backend}, wsagent.ProcessExternal, false
+	f.opts.Holders = lifecycleHolders{}
+	f.opts.Backends = map[string]wsagent.BackendRegistration{wsagent.BackendWerk: reg, wsagent.BackendClaude: f.opts.Backends[wsagent.BackendClaude]}
+	f.opts.ReserveWhiteboardSidecarChange = func(key string) (func(), error) { return f.boards.ReserveWhiteboardSidecarChange(key) }
+	for _, tier := range []string{"medium", "small"} {
+		if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.opts.Config, tier, "", "fixture/model", wsagent.BackendWerk, "low"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.restart(t)
+	lead, err := f.host.CreateLead(wsagent.BackendWerk, f.root, wsagent.LeadOptions{PermissionLevel: wsagent.PermissionReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := f.row(t, lead.ID).WSKey
+	authority := wsfs.AuthorityReadOnly
+	s := NewServerWithOptions(ServerOptions{
+		Root: f.root, Version: "test", Harness: wsagent.BackendWerk, BoardOwner: true, Boards: f.boards,
+		Conversation: lead.ID, Agents: f.host, RecordReader: f.host, CallerBinding: f.host.Runner,
+		Env:         append(os.Environ(), envHostedSession+"=1", envHostedSessionKey+"="+key),
+		ExecCutover: wsagent.BackendWerk, FileWrites: &FileWriteSession{
+			Root: f.root, Authority: wsfs.AuthorityReadOnly, LiveAuthority: true,
+			CurrentAuthority: func() wsfs.Authority { return authority },
+		},
+	})
+	t.Cleanup(func() { s.Close(); joinDashboardNudges(t, s) })
+	enableCatalogMode(t, s, key)
+	const execute = `return ws.whiteboard_execute({intents:{plan:"Check the plan."},format:"json"});`
+	const explore = `return ws.whiteboard_explore({prompt:"Read the plan.",format:"json"});`
+	denied := func(server *Server, caller string) {
+		t.Helper()
+		entry, found := server.lookupSession(caller)
+		names := discoveryToolNames(server.codeModeDiscoveryTools(caller, entry, found))
+		for tool, code := range map[string]string{whiteboardExecuteTool: execute, whiteboardExploreTool: explore} {
+			if names[server.connectionDescriptor().aliases.advertised(tool)] {
+				t.Errorf("advertised %s", tool)
+			}
+			if res := runDo(t, server, caller, code); !responseIsError(res) || !strings.Contains(doResponseText(res), "ChildSafeWSTools") {
+				t.Fatalf("%s escaped the read-only gate: %s", tool, doResponseText(res))
+			}
+		}
+	}
+	denied(s, key)
+	if _, err := f.host.SetWhiteboardSidecar(lead.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	entry, found := s.lookupSession(key)
+	block, _, _ := s.codeModeCatalog(key, entry, found)
+	checkSidecarCatalog(t, block, true, true)
+	for _, code := range []string{`ws.fs_write({path:"denied",content:"test"})`, `ws.agent_spawn({})`, `ws.whiteboard_update({commands:"denied"})`} {
+		if res := runDo(t, s, key, code); !responseIsError(res) || !strings.Contains(doResponseText(res), "ChildSafeWSTools") {
+			t.Fatalf("%s: %s", code, doResponseText(res))
+		}
+	}
+	child, err := s.sessions.mint(f.root, roleLead, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := f.connect(t, wsmailbox.ReplyID(child), map[string]string{wsagent.EnvAgentSessionKey: child, wsagent.EnvPermissionLevel: "read-only"}, false)
+	denied(worker, child)
+	// Supplying the owner's key must not turn the worker connection into the owner.
+	denied(worker, key)
+	authority = "" // A revoked live binding is also treated as read-only by the general gate.
+	denied(s, key)
+	authority = wsfs.AuthorityReadOnly
+	for _, step := range []struct{ code, reply, status string }{
+		{execute, `{"plan":"noop"}`, "noop"},
+		{explore, "Plan found.", "completed"},
+	} {
+		call := startExecuteRPC(t, context.Background(), s, "do", map[string]any{"code": step.code})
+		start, ok := wstestutil.WaitSignalOr(t, "board child dispatch", call.done, f.backend.started)
+		if !ok {
+			t.Fatalf("no child dispatch: %s", doResponseText(call.result))
+		}
+		wstestutil.WaitSignal(t, "board child received prompt", start.proc.inputSent)
+		start.proc.reply(step.reply)
+		if got := doValue(t, call.await(t)).(map[string]any); got["status"] != step.status {
+			t.Fatal(got)
+		}
+	}
 }
 
 func TestWhiteboardSidecarIsolation(t *testing.T) {
