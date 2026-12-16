@@ -189,7 +189,8 @@ func TestShardScanLateWorkerRejoin(t *testing.T) {
 	}
 }
 
-func TestShardScanArchiveDuringIncompleteDiscovery(t *testing.T) {
+func newShardArchiveFixture(t *testing.T) (*leadHarness, *piFixtureHolders) {
+	t.Helper()
 	h, pi := newPiRPCFixture(t, nil)
 	h.holders.onInput = func(id string, data []byte, eof bool) {
 		var req struct{ ID, Type string }
@@ -205,13 +206,13 @@ func TestShardScanArchiveDuringIncompleteDiscovery(t *testing.T) {
 		}
 	}
 	h.start()
-	id := h.lead(BackendPiRPC, LeadOptions{}).ID
-	h.send(id, "before restart")
-	original := h.holder(id)
-	h.idle(id)
+	return h, pi
+}
+
+func restartWithMissingShard(t *testing.T, h *leadHarness, pi *piFixtureHolders, original string) (*runnerScanHolders, *fakeHolder) {
+	t.Helper()
 	h.runner.Close()
 	h.holders.restart()
-	before := h.record(id)
 	h.holders.mu.Lock()
 	child := h.holders.holders[original]
 	delete(h.holders.holders, original)
@@ -223,6 +224,17 @@ func TestShardScanArchiveDuringIncompleteDiscovery(t *testing.T) {
 		startupHolderHost
 	}{pi, scan}
 	restartWithShardScan(t, h, scan)
+	return scan, child
+}
+
+func TestShardScanArchiveDuringIncompleteDiscovery(t *testing.T) {
+	h, pi := newShardArchiveFixture(t)
+	id := h.lead(BackendPiRPC, LeadOptions{}).ID
+	h.send(id, "before restart")
+	original := h.holder(id)
+	h.idle(id)
+	before := h.record(id)
+	scan, child := restartWithMissingShard(t, h, pi, original)
 	tryArchive := func(phase string) {
 		t.Helper()
 		if _, err := h.runner.SetHidden(id, true); !isConflict(err) || h.state(id).Hidden {
@@ -276,6 +288,81 @@ func TestShardScanArchiveDuringIncompleteDiscovery(t *testing.T) {
 	stop := slices.Index(ops, "stop "+original)
 	if next == original || stop < 0 || slices.Index(ops, "launch-shard "+next) <= stop || h.holders.opCount("launch") != 2 {
 		t.Fatalf("next launch must follow original stop: %v", ops)
+	}
+}
+
+func TestShardScanArchiveAttachedDuringIncompleteDiscovery(t *testing.T) {
+	for _, phase := range []string{"fresh", "replaying"} {
+		t.Run(phase, func(t *testing.T) {
+			h, pi := newShardArchiveFixture(t)
+			launch := func() (string, string) {
+				t.Helper()
+				id := h.lead(BackendPiRPC, LeadOptions{}).ID
+				h.send(id, "start")
+				holder := h.holder(id)
+				h.idle(id)
+				return id, holder
+			}
+			missing, original := launch()
+			before := h.record(missing)
+			var id, target string
+			if phase == "replaying" {
+				id, target = launch()
+				// Keep the stream attached without completing its replay.
+				h.holders.set(func() { h.holders.holders[target].holdFrom = 1 })
+			}
+			scan, _ := restartWithMissingShard(t, h, pi, original)
+			close(scan.first)
+			wstestutil.WaitSignal(t, "shard retry gated", scan.retry)
+			if phase == "fresh" {
+				id, target = launch()
+			} else {
+				c := h.runner.conv(id)
+				var replaying bool
+				if !c.do(func() { replaying = c.replaying }) || !replaying {
+					t.Fatal("expected the attached child to be replaying")
+				}
+			}
+			if _, err := h.runner.SetHidden(missing, true); !isConflict(err) {
+				t.Fatalf("missing holder archive = %v, want conflict", err)
+			}
+			// A known ID without a current attachment is still unresolved.
+			h.holders.set(func() { h.holders.holders[target].attached = false })
+			if _, err := h.runner.SetHidden(id, true); !isConflict(err) || h.state(id).Hidden ||
+				h.record(id).HolderID != target || h.holders.opCount("stop "+target) != 0 {
+				t.Fatalf("detached target must stay bound: %v ops=%v", err, h.holders.opList())
+			}
+			h.holders.set(func() { h.holders.holders[target].attached = true })
+			if st, err := h.runner.SetHidden(id, true); err != nil || !st.Hidden || h.record(id).HolderID != "" || holderListed(h, target) {
+				t.Fatalf("attached holder archive failed: %v ops=%v", err, h.holders.opList())
+			}
+			if st, err := h.runner.SetHidden(id, false); err != nil || st.Hidden || h.holders.opCount("launch") != 2 {
+				t.Fatalf("restore must stay lazy: %v ops=%v", err, h.holders.opList())
+			}
+			h.send(id, "replacement")
+			next := h.holder(id)
+			h.idle(id)
+			ops := h.holders.opList()
+			stop := slices.Index(ops, "stop "+target)
+			if next == target || stop < 0 || slices.Index(ops, "launch-shard "+next) <= stop || h.holders.opCount("launch") != 3 {
+				t.Fatalf("replacement must follow confirmed stop: %v", ops)
+			}
+
+			// A listed target can lose contact between admission and Stop.
+			h.holders.set(func() { h.holders.stopErr = fmt.Errorf("stop: %w", wsholder.ErrUnknownHolderIncomplete) })
+			if _, err := h.runner.SetHidden(id, true); !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) ||
+				h.state(id).Hidden || h.record(id).HolderID != next || !holderListed(h, next) {
+				t.Fatalf("ambiguous stop lost visibility or binding: %v ops=%v", err, h.holders.opList())
+			}
+			h.holders.set(func() { h.holders.stopErr = nil })
+			if st, err := h.runner.SetHidden(id, true); err != nil || !st.Hidden || h.record(id).HolderID != "" || holderListed(h, next) {
+				t.Fatalf("retirement retry failed: %v ops=%v", err, h.holders.opList())
+			}
+			if rec := h.record(missing); h.state(missing).Hidden || rec.HolderID != original || rec.HostPID != before.HostPID ||
+				rec.MCPToken != before.MCPToken || h.holders.opCount("launch") != 3 {
+				t.Fatalf("missing lead lost visibility or binding: holder=%q ops=%v", rec.HolderID, h.holders.opList())
+			}
+		})
 	}
 }
 

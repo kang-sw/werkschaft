@@ -271,11 +271,19 @@ func (c *conv) releaseHolder(proc Process) {
 	if !ok || c.rec.HolderID == "" {
 		return
 	}
-	if c.replaying && !c.r.holderScanDone(c.rec.HolderID) {
+	if c.replaying && !c.r.scanDone() {
 		// ErrUnknownHolder is not proof of absence before the first scan.
 		// Retain the resume/start fence even if another control stops this
 		// restored transport while the archived holder is still unscanned.
 		return
+	}
+	// Close uses stopHolder, which already rejects unknown shard IDs
+	// without complete evidence. A successful stop of this exact child
+	// remains conclusive after it disappears from a partial inventory.
+	if shardStartup.covers(c.rec.HolderID) {
+		if id, _, held := hp.HolderInfo(); !held || id != c.rec.HolderID {
+			return
+		}
 	}
 	if err := hp.StopError(); err != nil {
 		c.setStatus(func() { c.lastErr = "end the session's process: " + err.Error() })
