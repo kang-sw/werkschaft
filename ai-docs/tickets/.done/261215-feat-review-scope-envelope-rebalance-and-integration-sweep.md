@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ccc74f37ae4dba4b
 sage-review-completeness-reviewed: ccc74f37ae4dba4b
+completed: 2026-12-16
 ---
 
 # Overhaul Review Workflow in Two Phases: Worker-Lead Scope and Envelope Escalation, 4-Lens Checklist Rebalance, and Pre-Review Receipt Integration Sweeps
@@ -327,6 +328,13 @@ Lite: One pass, no re-review: fix valid in-envelope Critical/Important findings 
      - `go -C agents-plugin-tool test -race ./internal/wsrsrc/... ./internal/wsi18n/... ./internal/wspackage/... ./internal/mcp/... ./internal/wstestutil/...` (including `TestPlaybookRenderPreEditAuditAndReviewGates` and `TestHarnessWordingGolden` in `./internal/mcp`, plus `TestTestwaitRatchet` at `internal/wstestutil/testwait_guard_test.go#L98` and `TestWindowsTestStaticGuards` at `internal/wstestutil/wstestutil_test.go#L206`)
      - `go -C agents-plugin-tool vet ./...`
 
+### Result (522d2097f8) - 2026-12-16
+
+- Preserved the builtin one-pass lite default. Only automatic full review asks the lead for scope. Normalized policy stays internal to the resolver and installed todo, with mutually exclusive reply options. Updated worker, delegate, lead and four partition instructions, decline evidence, retry limits and immediate-sweep closure checks. Preserved lite, Fit's tier parent and the historical residency exception.
+- Migrated route and watermark checks to exercise installed choices and ordering. The existing resolver matrix and route-summary assertions also needed updating to cover the new handoff. A fresh-reader audit prompted clarifications on committed ranges, shared Gate 3, unresolved findings and exact-SHA suite proof.
+- Regenerated manifest, package assets and harness wording in order. Local locked asset check and inventory (96 files), Python discovery (251 tests, 5 skipped), Go vet ./... and Go 1.23.12 race tests passed for wsrsrc, wsi18n, wspackage, mcp/... and wstestutil including static guards. The first race run timed out in TestRationaleQueryDoBudgetCancelsLongScan. It passed alone and the complete suite passed with -parallel 4 -timeout 40m. No warnings or race reports.
+- Independent Lite and Performance reviews of 85f6432698..522d2097f8 were clean. T0 verified at implement_resolver.go:96-103 and session_state.go:1280-1297. No new wire or store fields.
+
 ### Phase 2: Pre-Review receipt trailer, `code-review-integration` reviewer, and clean-forward range-sweep routing
 
 Builds on Phase 1's landed Result per `(4788)=ok` and `(4791)=ok`:
@@ -411,3 +419,11 @@ Explicit mandatory full coverage overrides receipt shortcuts. Otherwise pure int
      - `python3 -m unittest discover agents-plugin-wsflow/tests`
      - `go -C agents-plugin-tool test -race ./internal/wsgit/... ./internal/wsrsrc/... ./internal/wsi18n/... ./internal/wspackage/... ./internal/mcp/...`
      - `go -C agents-plugin-tool vet ./...`
+
+### Result (a62c36e40e) - 2026-12-16
+
+- Added optional `git.merge.pre_review` and the Integration reviewer with 11 localized descriptions. Range reviews honor mandatory coverage first, classify internal documents, receipts and ancestry per unit, and wait for dispatched reviewers plus any declared suite at the pinned SHA. Ambiguous ancestry and uncovered merge edits retain conservative coverage. The routing matrix checks the shipped instructions for 0, 1, 4 and 5 reviewers with and without a suite. It does not simulate agent execution.
+- T0 verified. Existing callers omit the field. The new handler validates before locking and appends the receipt after provenance (server_dispatch_git_worktree.go:262-280,318-332). Both strategies persist ordinary Git trailers (git_merge.go:447-453, wsgit/git_commit.go:324-347). Older servers reject undeclared inputs (tool_arguments.go:79-85,126-137), so callers check discovery and omit unsupported or unknown outcomes (run-section.md:29, delegate-section.md:28, review-section.md:38). Old readers leave Git history intact. New readers use retained trailers and conservatively review missing receipts (review-handler.md:50-66).
+- Real Git tests covered both strategies, all values, omission, invalid inputs and provenance. Regenerated the MCP schema and tools golden, refreshed three documentation hashes, then regenerated manifest, assets and harness wording in order. Schema, return-shape and catalog checks passed. The ws and wsflow schemas measure 1,445 and 1,449 bytes against the unchanged 1,450-byte limit. Replaced a single-role test fixture with the embedded package to verify config.list routing.
+- Locked asset checks passed with 97 inventory entries. Python discovery ran 256 tests with 5 skips and no failures. Focused role, render and static checks, Go vet ./... and Go 1.23.12 race tests (-parallel 4 -timeout 40m) passed for the required scope including `wsgit`, `wsrsrc`, `wsi18n`, `wspackage` and `mcp/...`. No warnings or race reports.
+- Independent Lite and Performance reviews of 1660072665..a62c36e40e were clean. No outstanding findings.

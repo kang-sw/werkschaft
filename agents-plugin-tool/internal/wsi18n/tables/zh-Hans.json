@@ -5510,6 +5510,7 @@
   "js.textref.title": "附加文本 #{0} · {1} · {2} 行",
   "js.tiers.playbook.code-review-correctness.description": "Review logic, error handling, concurrency, and edge cases for correctness.",
   "js.tiers.playbook.code-review-fit.description": "Review how changes fit project conventions, architecture, and existing patterns.",
+  "js.tiers.playbook.code-review-integration.description": "审查集成范围，检查跨单元的合并冲突和语义冲突。",
   "js.tiers.playbook.code-review-lite.description": "Review correctness and test integrity together for a bounded change.",
   "js.tiers.playbook.code-review-performance.description": "审查运行时性能、空闲 CPU/GPU 开销、内存上限、I/O 风暴和扩展性回归。",
   "js.tiers.playbook.code-review-test.description": "Review test coverage, assertions, fixtures, and regression protection.",

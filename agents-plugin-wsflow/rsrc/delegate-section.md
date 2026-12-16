@@ -11,7 +11,7 @@ Hand a bounded task to an executor and manage follow-ups.
 
 ### Assignment
 
-State outcome, input paths, authorized actions, settled constraints, verification, and return boundary; size by `### Choosing a tier`.
+State outcome, input paths, authorized actions, settled constraints, verification, and return boundary (for mergeable branch work with pre-merge review, require `result:` / `omitted:` to name completed review scope `full | lite | skip` and covered range or head across all merged work); size by `### Choosing a tier`.
 
 - **Code, tests, mechanical docs, or config:** **Bundled launch** `delegate-implementer[:design]:<size>` (use `:design` when UI or interactive behavior dominates; keep logic, backend, and data on default), `authority: "workdir-write"` (pass `worktree` for acquired checkouts), with the brief inline in `prompt` (keep briefs compact; cite file paths for lengthy detail).
 - **Commands, builds, tests, linters, assets, restarts, or Git inspection:** **Bundled launch** `ops-runner[:<size>]`, authority: "workdir-write"; commit or non-force push only if assigned. Flow-owned `git.*` stays lead-owned.
@@ -24,3 +24,5 @@ State outcome, input paths, authorized actions, settled constraints, verificatio
 - Send follow-ups to the same executor via `{{.McpNamespace}}/mailbox.send`; start a fresh agent for a new assignment or independent judgment.
 - Preserve label, handle, purpose, state, last result, and next instruction across compaction; if lost, start an explicit replacement.
 - On `delegate-report`: read the child's mailed report for the structured fields (followed in the same wake by its one-line turn report; fall back to the final output when no mail came). For `done`, check against the assignment and send corrections to the same agent; for `blocked` or `ask-user`, relay `tell_user` and `ask` and return the answer to the same agent. Move broader scope into a ticket carrying the brief rather than widening the task.
+- On `review-scope`, decide `skip`, `lite`, or `full` yourself (bias `full` on risk/ambiguity; `skip` only for verified trivial edits) and reply to the same agent.
+- When landing a delegate branch via `{{.McpNamespace}}/git.merge`, pass `pre_review: full | lite | skip` **only** if `git.merge` exposes `pre_review` in current discovery and the delegate's report (with any `review-scope` decision) confirms that exact completed scope (including direct `lite` or lead-approved `skip`) covered all merged work (including multi-stage); omit if unexposed, partial, superseded, or unknown.

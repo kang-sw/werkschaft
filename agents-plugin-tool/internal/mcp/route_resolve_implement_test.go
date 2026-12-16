@@ -234,13 +234,22 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 		"Review Allocation: partitioned: correctness, fit, test, performance",
 		"Route Facts: read from the ticket",
 		"Next: Create impl/feature/base/jot-pug-mossy",
-		"installed Edit todo",
-		"partitioned: correctness, fit, test, performance review",
-		"and the final action gate in order",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("route.resolve_implement verdict missing %q:\n%s", want, text)
 		}
+	}
+
+	_, next, ok := strings.Cut(text, "Next: ")
+	if !ok {
+		t.Fatal(text)
+	}
+	next, _, _ = strings.Cut(next, "\n")
+	editAt := strings.Index(next, "Edit")
+	reviewAt := strings.Index(next, "review-scope")
+	gateAt := strings.Index(next, "final action gate")
+	if editAt < 0 || reviewAt <= editAt || gateAt <= reviewAt {
+		t.Fatalf("Next instruction order: %s", next)
 	}
 
 	jsonText := callToolWithKey(t, server, 3, key, "route.resolve_implement", implementReadyArgs("json"))
@@ -268,6 +277,12 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 	}
 	if !eqKeys(keysOf(record.Todos), "route", "edit", "review", "final-action-gate", "merge") {
 		t.Fatalf("route.resolve_implement did not replace todo list: %v", keysOf(record.Todos))
+	}
+	review := readTodoInstruction(t, server, 6, key, "review")
+	for _, token := range []string{"review-scope", "skip:", "lite:", "full:", "code-review-lite", "code-review-correctness"} {
+		if !strings.Contains(review, token) {
+			t.Fatalf("stored review missing %q: %s", token, review)
+		}
 	}
 	if edit := readTodoInstruction(t, server, 4, key, "edit"); !strings.HasPrefix(edit, "Apply the source edits") {
 		t.Fatalf("edit instruction = %q", edit)
