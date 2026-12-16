@@ -1,5 +1,6 @@
 ---
 title: 화이트보드 실시간 갱신 시 텍스트 선택 풀림 수정 및 미사용 hold 플래그 정리
+dropped: 2026-12-16
 ---
 
 # Preserve Whiteboard Text Selection Across Live Morphs and Remove the Dead Hold Flag
@@ -42,10 +43,15 @@ This is a focused post-v0.55.9 real-impact frontend ticket. It pairs diagnosis o
 
 ## Phases
 
-### Phase 1: Selection-safe board updates and hold-flag cleanup
+### Phase 1: Selection-safe board updates and hold-flag cleanup [dropped]
 
 Identify the root cause in the `morphBoard`/WebSocket region-update path and implement the bounded selection-preservation behavior. Resolve the dead `wbHoldSelection` contract according to the confirmed decision, preserving board scroll/anchor behavior and ensuring every deferred or coalesced update has a guaranteed release path. Keep VRM worker migration, file splitting, and large-row splitting out of scope.
 
 Add isolated unit and Playwright/browser regressions for active text selection during live topic/panel updates, selection collapse/release, flush-on-release, scroll preservation, and unchanged behavior when no selection is active. Use only condition-based waits and keep tests independently runnable.
 
 Verification must include the focused whiteboard test files/filters, frontend build and `npm run --prefix agents-plugin-tool/frontend verify`, generated-asset parity when generated assets are touched, the `internal/frontendcontract` static gate, applicable focused Go tests, and a live visual selection/scroll check. Record pre-existing baseline failures separately from regressions.
+
+
+## Resolution (2026-12-16)
+
+Superseded and absorbed by 261216-feat-whiteboard-realtime-inplace-update-and-motion per Owner decision (5250)=a (all settled decisions (4701)/(4703)/(4766)/(4767)/(4768) and regression obligations preserved there).
