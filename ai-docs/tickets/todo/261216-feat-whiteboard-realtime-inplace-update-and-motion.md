@@ -1,0 +1,101 @@
+---
+title: "화이트보드 실시간 인플레이스 갱신과 읽기 위치 보존 및 도착 모션"
+parent: 261213-epic-frontend-structural-perf-and-authoring-contract
+blocked-by:
+  - 261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak
+related:
+  261215-bug-whiteboard-morphboard-selection-loss-and-hold-flag: proposed supersession pending (5250); leave existing ticket unchanged
+  261215-refactor-board-rail-scroll-scheduler-migration: sequencing pending (5251); retains scheduler migration ownership
+  261213-feat-frontend-composite-accumulation-budget-gate: owns calibrated composite acceptance budgets
+  261216-bug-board-palette-hydration-and-ime-typing-jank: preserve narrowed Track 1 fixes; coordinate overlapping integration files
+---
+
+# Whiteboard Realtime In-Place Updates, Reading Anchors, and Arrival Motion
+
+## Background
+
+Extend the existing JSON delta and keyed DOM patcher so unrelated arrivals appear immediately while the user reads, selects text, or edits one item. Whole-topic pending holds currently prevent safe sibling updates; several explicit slow-path gates also route otherwise incremental changes through legacy replacement. Preserve drafts, Korean IME, text selection, interactive views, bounded residency, and restored history while reducing those fallbacks.
+
+This is the owner-approved visible interaction extension to the structural-performance epic, not authority to relax that epic's residency, invisible restoration, scheduler, or hidden-work contracts. Draft only: unresolved choices below prevent ready promotion. No existing ticket is changed or dropped by this document.
+
+## Verified Source Evidence
+
+Evidence baseline: HEAD `e55e012d8713a57c98aaeba3d90bf9f7a44cf887`. Paths below are repository-relative; line references are evidence, not prescribed edit locations. Recheck them after prerequisite landings.
+
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board.js:66-87` selects the JSON apply path in `prepareSwap`; `:204` calls `morphBoard` in the legacy path. `:22-33` exposes history fetch/range reads on the existing topic endpoint.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-json.js:96-109` receives snapshots/deltas and marks order/removal changes slow; `:145-153` implements topic-wide editor/note checks. `:176-188` gates panel-version changes, `:198-211` applies read guards and falls back for changed virtual topics, and `:215-255` handles history/projection failures, canonical displayed baselines, and legacy swap. `:8` exposes existing patch/fallback/slow-reason counters suitable for before/after evidence.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-staging.js:463` defines `boardReadGuards`, and `:480` defines `boardStageSnap`. Coordinate these with the narrowed hydration/IME ticket: retain `wbUpdateSyncSteps` slice-scoped indexing with finally cleanup, scoped `boardJsonRetry` plus direct conflict-dismissal retry, descriptor-preserving staging with independent override properties, and single-pass `applySent(true)` across all four item classes.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-virtual.js:233` defines `virtualEvict`, `:904` defines `virtualHydrate`, and `:490` reads `wbHoldSelection`. Other readers remain at `dashboard-frames.js:335-339` and `dashboard-frame-cap.js:248` in the same asset directory. The older selection ticket's line numbers have drifted; audit production readers, writers, existence/truthiness checks, and test fixtures before retiring the flag.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-gesture.js:309-332` contains `flush`/`frame` and scroll sampling; `agents-plugin-tool/internal/wswhiteboard/assets/rail.js:66-96` reads viewport/scroll geometry. The existing scheduler ticket explicitly owns these paths together with `dashboard-board-scroll.js`; a second independent scroll restoration mechanism would risk conflicting ownership.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-stream.js:970` dispatches existing `board-json-snapshot` / `board-json-delta` events. `agents-plugin-tool/internal/wswhiteboard/assets/stream-range.js:111-129` owns range flights/currentness; `stream-hydrate.js:179` retains history via `kit.keep`, and `stream-view.js:77-88` already splits reads/writes for scroll ownership. Preserve the dedicated D1/D2 repair across stream, stream-lazy, stream-navigation, stream-hold, and related lifecycle fragments rather than duplicating it.
+- Existing regression surfaces include `agents-plugin-tool/internal/wsdashboard/testdata/board-scroll-update-boundary.test.cjs`, `board-virtualize.test.cjs:30,276-290` (protection/selection), `selection-capture.browser.cjs:85-101` (actual frame selection reports), `board-json-live.browser.cjs:197-204` (delta arrival and interactive state), and `wbupdate-virtualstore-perf.test.cjs:1050` (unchanged selection writes). These are starting points, not evidence that the new contracts already pass.
+- Extend the existing typed patcher under `agents-plugin-tool/frontend/src/board-json/`, including `protect.ts`, rather than introducing a parallel renderer. Relevant visual surfaces include `agents-plugin-tool/internal/wswhiteboard/assets/ws-view.css` and `page-stream.css`; `stream-view.js` is viewport/history infrastructure and must not be mistaken for the complete interactive `<ws:view>` state owner.
+
+## Decisions
+
+- **(5026)=a — Owner confirmed:** Extend the existing JSON delta + keyed patcher as a pure-frontend **T0** integrated plan, cooperating with overlapping todo tickets. No backend wire-protocol rewrite here. Evaluate finer backend delta granularity later only if post-landing measurements prove topic-payload transport remains a bottleneck. Rejected: preemptively replacing the backend transport.
+- **(5027)=a — Owner confirmed:** While reading older history, hold viewport drift to **<= 1px**, show an unread count pill, and never steal scroll. Smooth-follow new arrivals only when already at the live tail. New entries get a one-shot approximately **0.2s** fade/subtle slide; modified cards get approximately **0.5s** tonal highlighting. Animate **opacity/transform only**, with zero forced layout and zero persistent RAF/animation loops. Optional ultra-light particles use **3-5 dots** for a single-item arrival and are automatically disabled under reduced motion, bulk restore, or reconnect.
+- **Inherited confirmed selection contracts, not a supersession decision:** The existing selection ticket records `(4701)=a` pairing selection/scroll diagnosis with already-landed whitescreen recovery; `(4703)=a` limits work to measured real-impact fixes and defers speculative VRM migration/file splits/giant-row splits; `(4766)=ok` permits bounded coalescing or selection-safe patching and requires dead-flag resolution, rejecting unguarded morphs and indefinite suppression; `(4767)=ok` requires unit/browser live WebSocket selection and release regressions under unified waits; `(4768)=ok` preserves pure T0, stop-and-re-grade, post-v0.55.9 ordering, manuals, and host-neutral verification. Their original placement remains unchanged pending (5250).
+- **Verified prerequisite:** `(4940)=a` assigns D1 range-refetch loss and D2 detached DOM/listener leaks to `261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak`. Keep it as a hard `blocked-by:`; this ticket preserves its landed guarantees.
+- **Directional compatibility verdict: T0 transparent.** Existing event readers are `dashboard-stream.js:970` and `dashboard-board-json.js:96-109`; existing optional-module/legacy fallback selection is `dashboard-board-json.js:41-80` and `dashboard-board.js:85-87`. New assets consume the same snapshots/deltas and endpoints and write only browser-local projection/interaction state; daemon writers and persisted formats remain unchanged. Old assets against the unchanged daemon continue their current rendering; new assets against the same protocol use existing inputs and retain module-unavailable legacy delivery. Old/new binaries read and write identical durable records; reopening new assets reconstructs from those same canonical inputs, with no migration or unknown durable fields to recover. Revalidate directionally against implementation before landing; any need for wire/store/config changes stops work for compatibility re-grading per `ai-docs/manuals/release-compatibility.md`.
+
+## Constraints
+
+- Follow all seven bound manuals: `ai-docs/manuals/frontend-authoring.md`, `dashboard-style.md`, `live-ui-workflow.md`, `performance.md`, `testing.md`, `release-compatibility.md`, and `shipped-surface-boundary.md` in that directory. Keep repository-specific policy out of shipped strings.
+- Preserve T0 as above: no backend endpoints, MCP/protocol fields, store migration, new persistent preference schema, or runtime Node dependency. New independent pure logic belongs in TypeScript; keep established classic integration and optional generated-module/no-Node delivery.
+- Use one per-document scheduler with Read -> Compute -> Write; share geometry snapshots, bound work, reject stale generations, and cancel by owner on teardown. Do not add raw scroll geometry reads, unbounded sweeps, persistent animation loops, or exemptions to the static/composite gates.
+- Preserve D1: within-budget history restore has zero redundant topic refetches and no loading placeholders. Preserve D2: flat post-GC detached node/listener counts; do not retain removed view/card DOM to save state. Respect cache ceilings and protection leases.
+- Match borderless Material tonal surfaces and canonical tokens; tonal highlights use a static wash whose opacity changes, not animated background/shadow/filter/geometry.
+- Unified waits per testing/frontend manuals: condition-based waits and inherited helper budgets only; no `page.waitForTimeout`, fixed per-test timeout literals, `node:test { timeout }` literals, or `time.Sleep`. Modified tests run independently. Go support tests use `wstestutil.Wait*` and applicable static guards; no new baseline exceptions.
+- Host-neutral verification under `(3909)=a`: inspect `exec.lock_profiles` via `ws/config.get`; use the configured offload profile when appropriate, or local `ws/exec.locked` with profile omitted when none exists. Do not encode machine-specific profiles.
+- Do not absorb scheduler migration, D1/D2 repairs, palette search cancellation, or daemon search API work. Rebase the implementation plan on their actual landed behavior through the normal integration workflow; this drafting task authorizes no rebase/merge.
+
+## Open Decision Queue
+
+Resolve before ready promotion. IDs reserved within 5250..5269.
+
+- **(5250) Supersession:** Approve absorbing the selection ticket's settled decisions and all regression obligations here, then dropping `261215-bug-whiteboard-morphboard-selection-loss-and-hold-flag` with a supersession link, or keep it independently sequenced? Recommended: absorb/drop after explicit approval; leave it untouched now.
+- **(5251) Scheduler sequencing:** Make `261215-refactor-board-rail-scroll-scheduler-migration` a hard blocker, or keep related with a shared anchor/scheduler handoff before Phase 3? Existing gesture and rail geometry reads remain migration-owned. Recommended: hard blocker to avoid competing anchor owners; current frontmatter stays related until confirmed.
+- **(5252) Removed/superseded active item conflict:** After preserving a draft and showing a copyable notice, should dismissal require an explicit copy/discard action before applying remote closure, or leave a recoverable local draft after closure? Recommended: explicit copy/discard reconciliation; never silently overwrite or auto-submit the draft.
+- **(5253) Interactive view preservation boundary:** Preserve tabs/toggles/diagram selection for stable view identity across updates; when content removes the selected target or changes view kind, reset only invalid state with a notice, or retain a recoverable snapshot until explicit dismissal? Recommended: preserve valid keyed state and reset only invalid targets; settle removal/replacement behavior before implementation.
+- **(5254) Particle availability:** Ship single-arrival particles enabled by default with automatic suppression, or keep them disabled until a separate opt-in preference is approved? Recommended: disabled by default in this ticket, avoiding new persistent settings; mandatory fade/highlight behavior remains per (5027).
+
+Last ID: (5254)
+
+## Phases
+
+### Phase 1: Minimal interaction protection and draft conflicts
+
+Replace whole-topic holds behind the pending pill with protection of only affected card/editor nodes owning active focus, Korean IME composition, non-collapsed drag selection (including frame selection), open note, or draft input. Safe siblings continue applying immediately. If remote edits or closure touch that exact item, retain user input and expose a copyable conflict notice; implement resolution only after (5252) is settled.
+
+Preserve bounded coalescing and guaranteed release on selection collapse, composition end, focus/note completion, and owner disposal; an unsaved draft remains protected rather than being discarded by a time limit. Resolve all dead `wbHoldSelection` readers/fixtures against real protection ownership without weakening residency/frame-cap rules. Preserve every inherited selection regression obligation; final supersession administration depends on (5250).
+
+Verify isolated unit and focused browser cases for live WebSocket topic/panel updates during selections, same-item versus sibling edits, IME, note/draft conflicts, collapse/release, latest-revision flush, and no-selection behavior. Assert node identity, exact draft/selection text and no unbounded pending growth. Do not add motion in this phase.
+
+### Phase 2: Immediate keyed updates and reduced legacy replacement
+
+Depends on Phase 1's landed protection contract. Apply non-protected logs, replies, items, answers, and headers on arrival through the existing keyed patcher, without waiting for the pending pill. Extend existing panel-version transitions, topic reorder, and virtual topic-header updates in place; maintain canonical/displayed revisions correctly when only some nodes are held. Preserve connected frame lifecycle, loaded ranges, and detached-flight disposal from the D1/D2 prerequisite.
+
+Use existing reason counters to compare the same fixture before/after. Require zero legacy full-topic replacements for the three newly supported cases when their projections are valid; retain validated fallback for genuinely unsupported/malformed projections and prove it does not reapply already-patched topics. Verify stale/duplicate deltas, mixed protected/safe updates, restore, reordered topics, panel history, and virtual header updates with DOM-operation counts and D1/D2 checks. Transport optimization remains deferred.
+
+### Phase 3: Shared anchor transaction and interactive view state
+
+Depends on Phases 1-2; settle scheduler relationship (5251) first. Share one scroll-anchor transaction across keyed and fallback paths, cooperating with `wsLayoutScheduler` and existing board/rail ownership rather than applying duplicate scroll corrections. Capture reading/tail intent before mutation; restore at <= 1px drift while reading history and show an unread count pill without forced navigation. Only pre-update live-tail readers smooth-follow arrivals. Preserve `<ws:view>` tabs, toggles, and diagram selections through stable identities; resolve invalidated-state behavior under (5253).
+
+Verify keyed, fallback, mixed, virtual restore, reorder, panel resize, and arrival-during-wheel/drag paths. Include multiple arrivals and user movement during a scheduled update so stale tail intent cannot steal scroll. Assert drift numerically, unread behavior, smooth-tail eligibility, and view state on real browser surfaces; use bounded scalar state with teardown, not detached DOM caches.
+
+### Phase 4: Budget-compliant arrival motion
+
+Depends on Phase 3's stable placement and anchor ownership. Implement (5027) one-shot entry fade/subtle slide and modified-card tonal highlight with opacity/transform only. Optional particles follow (5254); if enabled, cap single-arrival dots at 3-5 and suppress for reduced motion, bulk restore, and reconnect. Reduced-motion presentation remains usable without arrival movement.
+
+Verify no new forced layout, no persistent RAF/animation loops, no leaked compositor layers or effect DOM/listeners after completion/cancellation, and zero cosmetic work after hiding/eviction/disposal. Exercise burst arrivals, reconnect, bulk restoration, theme variants, reduced motion, and session A -> B -> A. Pass the composite gate's landed calibrated budgets without weakening ceilings or borrowing the VRM exemption.
+
+## Verification and Completion
+
+Implementation verification (not performed by this drafting task):
+
+- From `agents-plugin-tool/`, run `node frontend/build.mjs --install` and `npm run --prefix frontend verify` (typecheck, unit, standalone Node suites and static frontend contract), then `python3 scripts/generate-package-assets.py` and `python3 scripts/generate-package-assets.py --check` for package parity. Generated bundles stay ignored.
+- Run focused changed-module unit/VM tests, including the existing board-scroll, virtualizer, keyed patcher, and wbupdate fixtures above. Run applicable Go support/static guards if their surface changes; avoid duplicating static checks already run by verify.
+- This ticket explicitly opts into targeted browser repro/quantitative gates for selection survival, <= 1px drift, view-state retention, fallback counts and composite motion/lifecycle budgets. Resolve exact Go test filters from the landed wrappers at implementation time; use `go test -tags browser -run '<specific-test>'` for the affected package only. Never run unfiltered browser package sweeps.
+- Follow FE-first live-source build/verification in `ai-docs/manuals/live-ui-workflow.md`; obtain its required approval before triggering a source swap. Capture live visual evidence for Korean IME, text selection, conflict copying, history anchoring/unread pill, tail following, and motion. Record daemon/asset identities, fixture size, counter deltas, observed drift, layers and post-GC lifecycle evidence.
+- Each phase Result records commands, exit status, warnings, observed metrics, deviations, and unrun gates under `omitted:`. Independent review checks correctness and performance. Completion requires all four phase contracts and ODQ resolutions; do not claim an unrun browser/live gate passed.
