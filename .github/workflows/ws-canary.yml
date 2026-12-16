@@ -21,6 +21,10 @@ name: ws canary
 on:
   workflow_dispatch:
     inputs:
+      retry_deadline:
+        description: "Optional Unix-seconds cutoff; can only shorten the retry window"
+        type: string
+        default: ""
       mode:
         description: "artifact: build workflow artifacts only; prerelease: run CI and publish v<core>-canary.N from develop"
         type: choice
@@ -109,17 +113,44 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
+      run_started_at: ${{ steps.run-start.outputs.started }}
+      retry_deadline: ${{ steps.retry.outputs.retry_deadline }}
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       bump_core: ${{ steps.resolve.outputs.bump_core }}
       eval_signing: ${{ steps.resolve.outputs.eval_signing }}
       run_ci: ${{ steps.resolve.outputs.run_ci }}
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Read originating run start
+        id: run-start
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          echo "started=$started" >> "$GITHUB_OUTPUT"
+          echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@v5
         with:
           fetch-depth: ${{ inputs.mode != 'prerelease' && 1 || 0 }}
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RETRY_INPUT: ${{ inputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 10
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -163,9 +194,11 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_ci == 'true'
     permissions:
+      actions: read
       contents: read
     uses: ./.github/workflows/ws-mcp-ci.yml
     with:
+      retry_deadline: ${{ needs.plan.outputs.retry_deadline }}
       long_tests: ${{ inputs.long_tests || false }}
 
   build:
@@ -255,8 +288,22 @@ jobs:
       run:
         working-directory: agents-plugin-tool
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@v5
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.plan.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.plan.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 15
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -322,10 +369,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $exe = Resolve-Path ".\dist\ws-mcp-windows-amd64.exe"
-          $root = Resolve-Path ".."
-          & $exe smoke --root $root
+          python scripts/ci_retry.py run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-canary-native-smoke
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   tauri-desktop:
     name: Electron desktop
@@ -333,9 +389,11 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' }}
     # Required by werkschaft-tauri-build.yml's publish job declaration (skipped on branch refs).
     permissions:
+      actions: read
       contents: write
     uses: ./.github/workflows/werkschaft-tauri-build.yml
     with:
+      retry_deadline: ${{ needs.plan.outputs.retry_deadline }}
       version: ${{ needs.plan.outputs.version }}
       dry_run: ${{ needs.plan.outputs.eval_signing == 'true' }}
       bump_core: ${{ needs.plan.outputs.bump_core }}
