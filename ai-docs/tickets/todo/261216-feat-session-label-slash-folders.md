@@ -13,8 +13,8 @@ remains the durable name; a folder is a frontend projection of that name.
 ## Decisions
 
 - **(5028)=a — Owner confirmed:** Support multi-level (`a/b/c`) collapsible
-  slash folders within existing workspace/worktree and favorites/starred
-  sections. Preserve nested hired-peer `.rkids[data-parent]` ownership units
+  slash folders within existing workspace/worktree sections. Preserve nested
+  hired-peer `.rkids[data-parent]` ownership units
   and subagent badges. Malformed or whitespace-padded paths (`/a`, `a/`,
   `a//b`, `FE / BE`, any empty segment, or any segment with leading/trailing
   spaces) remain ordinary flat labels. Folder-contained rows display only
@@ -54,8 +54,45 @@ remains the durable name; a folder is a frontend projection of that name.
   Older binaries using these existing paths read/write the same ordinary
   string and display `folder/session` flat without data loss. Reopening the
   new UI reconstructs folders from that retained string; no recovery or
-  migration is required. This verdict is scoped to this frontend change,
-  not a claim about unrelated historical store formats.
+  migration is required. Do not disturb hidden backend legacy `stars`
+  compatibility; those fields remain untouched and are not a new display
+  contract. This verdict is scoped to this frontend change, not a claim about
+  unrelated historical store formats.
+
+- **(5067)=a — Owner confirmed:** Persist folder collapse state across page
+  reloads in browser-local `localStorage`, scoped independently per
+  workspace/worktree section. Match the existing `ws.dashboard.railcol` /
+  `ws.dashboard.railkids` disclosure-storage prior art. Do not sync disclosure
+  state through the server or across clients.
+  **Rejected:** in-memory-only disclosure state, which is lost on reload; and
+  cross-client server synchronization, which would add shared state outside
+  this frontend projection.
+- **(5068)=a — Owner confirmed:** For a normal top-level session dropped onto a
+  folder, replace its existing valid folder prefix with the destination
+  prefix, preserving the leaf: `다른/세션/123` dropped on `폴더/` becomes
+  `폴더/123`. A session without a folder prefix receives the destination
+  prefix, and a section-root drop strips valid folder prefixes as already
+  specified. Malformed slash labels remain ordinary flat labels: folder drops
+  prepend the destination prefix to their full verbatim label, while
+  section-root drops leave them unchanged. Preserve no-op destinations, request
+  failures and cancellation without changing the original label.
+  **Rejected:** literal destination-prefix prepending for normal top-level
+  sessions (`폴더/다른/세션/123`), which would retain a stale folder path.
+- **(5069)=a — Owner confirmed:** Preserve intact legacy parent-child `.rkids`
+  display units; do not merge them through Session-as-Folder behavior. Existing
+  legacy child sessions preserve `/` verbatim as flat display text inside their
+  legacy parent, with no nested slash folders created inside that parent. The
+  frontend rejects `/` when typing or setting a new legacy child session label,
+  preventing new slash ambiguity. When a normal top-level slash session is
+  dragged into `폴더/`, replace its folder prefix (`다른/세션/123` becomes
+  `폴더/123`). When an existing legacy child (`메인 -> 자식/123`) is detached
+  and dragged out into `폴더/`, prepend the destination prefix directly to its
+  verbatim label (`폴더/자식/123`), accepting that one-time nesting surprise
+  for legacy slashed children. Preserve hired-peer detach protections so
+  entitlements are never silently altered.
+  **Rejected:** Session-as-Folder merging; and rebinding manual DnD onto
+  session rows to rename, because non-unique session names make session-to-
+  folder binding ambiguous.
 
 ## Constraints
 
@@ -97,9 +134,6 @@ remains the durable name; a folder is a frontend projection of that name.
   `exec.lock_profiles` with `ws/config.get` before heavy verification.
   Use `ws/exec.locked` and an available configured profile where applicable;
   when none is configured, omit `profile` and run locally.
-- This todo draft does not authorize implementation or ready promotion.
-  Resolve the queue and perform populated design/completeness reviews at
-  promotion. No implementation Result is claimed here.
 
 ## Verified Source Map
 
@@ -118,46 +152,39 @@ instructions; re-find the named symbols when implementing.
 | Search/palette | `agents-plugin-tool/frontend/src/lib/command-modal-host.ts:173` reads session name from rail `.rid`; `frontend/src/command-modal.ts:1282` sets `activeLeadLabel` from resolved label. Audit these consumers when row text becomes a leaf; retain the full name. `search_palette_test.go:8` verifies modal bridges. |
 | Distinct OS-folder feature | `agents-plugin-tool/frontend/src/rail-folder-drop.ts:1` is OS folder/workspace drop, with `DROP_ENDPOINT` at `:12`; its `rail-folder-drop.test.ts` and `rail_folder_drop_browser_test.go` are existing coverage, not the new slash-label feature. |
 
-## Open Decision Queue
-
-Last ID: 5069
-
-- **(5067) Folder collapse persistence:** Should folder disclosure survive rail
-  updates only, page reloads, or synchronization across clients? What is its
-  scope/key across workspace/worktree and starred sections? Existing worktree
-  collapse storage is prior art, not approval for a new persistence contract.
-- **(5068) Existing prefix on folder drop:** For `old/sub/name` dropped on
-  `new/deep`, should the result be `new/deep/old/sub/name` (literal prepend)
-  or `new/deep/name` (replace old prefix)? Root drop strips all valid prefixes
-  as confirmed; malformed flat slash labels also need an explicit move rule.
-- **(5069) Ownership-unit label projection:** If a hired peer's full label has
-  a different folder prefix than its parent, which folder owns the intact
-  parent/`.rkids` unit and what leaf/full display should that peer use?
-  Preserve ownership regardless; do not silently choose a conflicting
-  per-row grouping policy.
-
 ## Phases
 
 ### Phase 1: Render slash folders and integrate session moves
 
-Depends on resolving (5067)–(5069) before implementation. Implement the confirmed
-multi-level parsing, scoped folder projection, disclosure, full-name consumers,
+Implement the confirmed (5067)=a browser-local, per-workspace/worktree
+disclosure persistence; (5068)=a folder-target prefix replacement and
+section-root stripping; and (5069)=a intact legacy parent-child display units,
+legacy-child slash preservation/validation, and the specified detach rewrite,
+alongside multi-level parsing, scoped folder projection, full-name consumers,
 pointer destinations, and collapsed status rollups as one reviewable feature.
-Preserve existing rail order, starred placement, hired-peer ownership, badges,
-reveal/navigation and session-target reorder/dwell behavior. Whole-folder batch
-moves and remote mesh moves/renames remain excluded.
+Preserve existing rail order, hired-peer ownership, badges, reveal/navigation
+and session-target reorder/dwell behavior. Whole-folder batch moves and remote
+mesh moves/renames remain excluded.
 
 Acceptance must cover:
 
 - `a/b/c` yields nested folders and leaf `c`; identical prefixes in different
-  sections do not merge. Mixed ordinary and malformed slash labels remain flat.
+  sections do not merge. Folder disclosure survives reload in the section's
+  browser-local storage scope without cross-client synchronization. Mixed
+  ordinary and malformed slash labels remain flat, and legacy `.rkids` units
+  remain intact rather than becoming Session-as-Folder rows. Existing legacy
+  child slashes remain verbatim and flat inside their parent; new legacy child
+  labels reject `/`.
 - Full paths survive hover, header/title, command/search results and inline
   editing, including after rename, SSE/keyed row replacement, and rail refresh.
 - Folder-header/container and section-root drops perform the confirmed label
   mutation by reply ID, with clear errors and no silent truncation. Test 64
   versus 65 Unicode code points (including supplementary characters), no-op
   destinations, request failure and cancellation; retain original labels on
-  refusal. Resolve the queue before asserting existing-prefix outcomes.
+  refusal. Assert (5068)=a replacement (`다른/세션/123` -> `폴더/123`) for
+  normal top-level sessions and (5069)=a direct prepend (`자식/123` ->
+  `폴더/자식/123`) when detaching an existing legacy child, while preserving
+  hired-peer detach protections.
 - Session targets still reorder and dwell-to-nest. Dragging preserves intact
   ownership units; hired peers and subagent badges do not disappear. Native OS
   folder drop behavior remains distinct and does not intercept session drags.
@@ -179,18 +206,22 @@ Verification (run from `agents-plugin-tool/`; record actual commands/results):
    and `TestRailRowsClientRecovery` (`rail_rows_client_test.go:7,14`),
    `TestSearchPaletteAssets`, `label_route_test.go`, and
    `testdata/rail-worktree-fold.test.cjs`. Add independent parser/move tests
-   in frontend TypeScript; do not mistake OS-folder-drop tests for coverage.
+   in frontend TypeScript covering (5067)=a per-section localStorage reload
+   persistence, (5068)=a normal prefix replacement, and (5069)=a legacy-child
+   verbatim slash display/rejection and direct-prepend detach rule; do not
+   mistake OS-folder-drop tests for coverage.
 3. Opt in to targeted browser protocol/interaction regression coverage for this
    new pointer-drop label mutation. Extend the closest fixtures and run named
    filters only: `TestRailDragReorderBrowser` / `TestRailDragLiveBrowser`
    (`rail_drag_browser_test.go:29,43`), `TestRailWorktreeFoldBrowser`
    (`rail_worktree_fold_browser_test.go:34`), and new explicitly named
-   slash-folder drop/rename cases. Existing rename script coverage is
-   `TestHeadRenameScript` (`label_route_browser_test.go:180`).
+   slash-folder drop/rename cases, including the normal replacement and
+   detached legacy-child direct-prepend outcomes. Existing rename script
+   coverage is `TestHeadRenameScript` (`label_route_browser_test.go:180`).
    Never run unfiltered full dashboard/whiteboard browser sweeps per ticket.
 4. Follow `live-ui-workflow.md`: prepare/build a dedicated FE live-source
    worktree, watch TypeScript as needed, then verify the live-source swap and
-   visual peek/look in both themes with nested folders, starred rows, hired
+   visual peek/look in both themes with nested folders, leader rows, hired
    peers, collapsed alerts and pointer drops. Trigger swap only under that
    manual's explicit owner-approval rule; otherwise provide the exact prepared
    command for the owner. Capture observed UI evidence and use EMS if needed.
