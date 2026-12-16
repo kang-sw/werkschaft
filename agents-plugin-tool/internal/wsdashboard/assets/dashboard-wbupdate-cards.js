@@ -135,27 +135,50 @@
     }
   }
 
-  // The stub settlement cursor never retains a query pass across a yield.
-  function* wbUpdateSyncSteps(scope) {
-    var root = scope || entriesBox() || doc;
-    if (!root || !root.querySelectorAll) return;
-    var groups = root.matches && root.matches(".wbupdate-items") ? [root] : q(".wbupdate-items", root);
-    for (var group of groups) {
-      if (wbUpdateGroupHeld(group)) { yield; continue; }
-      var any = false;
-      for (var chip of q(".wbupdate-item-id", group)) {
-        yield;
-        var id = wbUpdateItemID(chip);
-        if (!id) continue;
-        var api = wbUpdateQueryBoard();
-        if (api && api.beginPass) api.beginPass(region("board"));
-        try { if (hydrateWbUpdateChip(chip, id, readBoardQuestionState(id))) any = true; }
-        finally { if (api && api.endPass) api.endPass(); }
-      }
-      group.classList.toggle("wbupdate-hydrated", any);
-      yield;
+  // wbUpdateSyncSteps hydrates every chip under scope. hasTime, when given,
+  // tells whether the caller's current slice may go on: the steps yield only
+  // once it may not, and every resume advances past the group or chip it
+  // stopped at. Without hasTime the whole scope is one slice. A slice shares
+  // one query pass across groups and detached history, opened at its first
+  // lookup and never retained across a yield.
+  function* wbUpdateSyncSteps(scope, hasTime) {
+    var pass = null;
+    function index() {
+      var api = pass ? null : wbUpdateQueryBoard();
+      if (!api || !api.beginPass) return;
+      api.beginPass(region("board"));
+      pass = api;
     }
-    for (var tpl of q("template[data-history-gap]", root)) yield* wbUpdateSyncSteps(tpl.content);
+    function release() {
+      var api = pass;
+      pass = null;
+      if (api && api.endPass) api.endPass();
+    }
+    function spent() {
+      if (!hasTime || hasTime()) return false;
+      release();
+      return true;
+    }
+    function* walk(root) {
+      if (!root || !root.querySelectorAll) return;
+      var groups = root.matches && root.matches(".wbupdate-items") ? [root] : q(".wbupdate-items", root);
+      for (var group of groups) {
+        if (spent()) yield;
+        if (wbUpdateGroupHeld(group)) continue;
+        var any = false;
+        for (var chip of q(".wbupdate-item-id", group)) {
+          if (spent()) yield;
+          var id = wbUpdateItemID(chip);
+          if (!id) continue;
+          index();
+          if (hydrateWbUpdateChip(chip, id, readBoardQuestionState(id))) any = true;
+        }
+        group.classList.toggle("wbupdate-hydrated", any);
+      }
+      for (var tpl of q("template[data-history-gap]", root)) yield* walk(tpl.content);
+    }
+    try { yield* walk(scope || entriesBox() || doc); }
+    finally { release(); }
   }
 
   function syncWbUpdateItems(ids, hints) {

@@ -241,6 +241,12 @@
       if ((Object.keys(boardPending).length || Object.keys(unpatched).length) && previous) {
         var displayed = Object.create(input), topics = Object.create(null);
         input.order.forEach(function (name) { Object.defineProperty(topics, name, Object.getOwnPropertyDescriptor(boardPending[name] || unpatched[name] ? previous.topics : input.topics, name)); });
+        // Held topics still show the previous revision: give them its hash, not
+        // the incoming one this object would inherit.
+        displayed.hashes = Object.assign(Object.create(null), input.hashes);
+        input.order.forEach(function (name) {
+          if (boardPending[name] || unpatched[name]) displayed.hashes[name] = previous.hashes && previous.hashes[name] || topicSeen(previous.topics[name]);
+        });
         displayed.topics = topics; boardRendered = displayed;
       }
       if (!fallback && !boardJsonModule.patchBoardShell(el, boardJsonAppliedShell, input.shellHTML, boardJsonHydrate, function (n) { return wsT("wb.closed.showmore", n); })) {
@@ -276,10 +282,23 @@
     boardJsonRetryPending = false; boardJsonReconcileDirty = false;
     boardJsonSlow = false; boardJsonAppliedShell = input.shellHTML; boardJsonFramePending = Object.create(null); boardJsonAdoptAll();
   }
-  function boardJsonRetry() {
+  // Editors that can hold a board topic: anything in the board's boxes (docked
+  // topics included), the shared popup on the body, and the open topic reply.
+  function boardJsonEditorTarget(target) {
+    if (!target) return false;
+    if (inBoard(target)) return true;
+    var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared(), el = popup && popup.getElement();
+    if (el && el.contains(target)) return true;
+    var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
+    return !!(bar && bar.contains(target));
+  }
+  // Direct calls pass no event and always retry. A note change is always the
+  // board's, even when a disconnected editor dispatches it on the document.
+  function boardJsonRetry(event) {
     // boardPending includes read staging, IME/editor deferrals and conflicts.
     // A queued retry is a scheduling flag, never evidence of remaining work.
     if (!boardJsonActive || !boardJsonInput || boardJsonRetryPending || (!Object.keys(boardPending).length && !boardJsonReconcileDirty) || pageHidden()) return;
+    if (event && event.type !== "wb:note-change" && !boardJsonEditorTarget(event.target)) return;
     boardJsonRetryPending = true;
     queueRegionApply({ name: "board", hash: boardJsonInput.rev, html: boardJsonInput });
   }

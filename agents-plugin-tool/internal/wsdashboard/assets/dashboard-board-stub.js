@@ -4,7 +4,7 @@
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 12, STUB_SLICE_MS = 6;
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, flow: false, tail: null, update: null, dockQueued: false });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, flow: false, tail: null, update: null, dockQueued: false, searches: 0, chips: false, sliceEnd: 0 });
   }
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
   function stubLoadingApply(active, detail) {
@@ -83,10 +83,19 @@
       st.settle = false;
       stubSettleSlice(st, gen);
       if (!stubCurrent(st, gen)) return;
-      if (st.mount.length || st.tail || (st.reconcile && !st.queue.length && !st.load)) { stubSettleSchedule([], false); return; }
+      // A tail waits for queued fills and the load, whose ends reschedule it.
+      if (st.mount.length || (stubTailDue(st) && !st.queue.length && !st.load)) { stubSettleSchedule([], false); return; }
       stubDockSchedule();
       stubDrainSchedule();
     });
+  }
+  // Chips owed by a finished reconcile wait while any search still fills stubs.
+  function stubTailDue(st) { return st.reconcile || (st.chips && !st.searches); }
+  // stubSettleResume reschedules settlement left without a frame: by a
+  // cancelled flush, a load that installed nothing, or the last search ending.
+  function stubSettleResume(st) {
+    if (st.settle || st.drain) return;
+    if (st.queue.length || st.mount.length || stubTailDue(st)) stubSettleSchedule([], false);
   }
   function stubHydrateMount(st, sec, hydrated, immSet) {
     var k = typeof topicKey === "function" ? topicKey(sec) : null;
@@ -108,7 +117,7 @@
     if (sec && sec.hasAttribute && sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(sec);
   }
   function stubSettleSlice(st, gen) {
-    if (!st.mount.length && !st.reconcile && !st.update) return;
+    if (!st.mount.length && !stubTailDue(st) && !st.update) return;
     var tok = stubSpan("boardStubSettle"), start = stubNow(), count = 0;
     var pending = st.update;
     st.update = null;
@@ -133,12 +142,25 @@
       virtualHydratePost(hydrated, { deferred: true, immediateSet: immSet });
     }
   }
-  function* stubTailSteps() {
+  function* stubTailSteps(st) {
     yield* virtualReconcile({ full: true, resumable: true });
-    if (typeof wbUpdateSyncSteps === "function") yield* wbUpdateSyncSteps();
+    yield* stubChipSteps(st);
+  }
+  // stubChipSteps sweeps the update chips within the slice that resumes it.
+  // st.chips stays owed until a sweep completes, so a tail dropped midway or a
+  // search (which would repeat the sweep per batch) leaves it for a later one.
+  function* stubChipSteps(st) {
+    if (typeof wbUpdateSyncSteps !== "function") return;
+    st.chips = true;
+    var steps = wbUpdateSyncSteps(undefined, function () { return stubNow() < st.sliceEnd; });
+    while (!st.searches) {
+      if (steps.next().done) { st.chips = false; return; }
+      yield;
+    }
   }
   function stubSettleTail(st, gen, start, count) {
-    if (!st.tail && st.reconcile) st.tail = stubTailSteps();
+    st.sliceEnd = start + STUB_SLICE_MS;
+    if (!st.tail && stubTailDue(st)) st.tail = st.reconcile ? stubTailSteps(st) : stubChipSteps(st);
     while (st.tail && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
       if (!stubCurrent(st, gen)) return;
       var next = st.tail.next();
@@ -283,12 +305,14 @@
       var n = boardStubInstall(ans && ans.topics || []);
       // A wholly missing or stale batch has no install to resume the flow.
       if ((flow || st.flow) && !st.queue.length && !st.settle) stubSettleSchedule([]);
+      stubSettleResume(st);
       // Stubs past the batch go next; one the answer left (stale) waits for the stream.
       if (boardStubs().some(function (s) { var k = topicKey(s); return st.unavailable.get(k) !== s.getAttribute("data-th") && (!virtualEvictedMeta.has(k) || st.want.has(k)) && names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
       return n;
     }, function () {
       if (stubState !== st || BoardViewport.generation() !== vpGen) return 0;
       st.load = null;
+      stubSettleResume(st);
       if (++st.fails < STUB_FAILS) boardStubSchedule(STUB_RETRY_MS * st.fails);
       else if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
       return 0;
@@ -484,18 +508,27 @@
   }
   function stubFlushAsync(attempt) {
     var st = stubSession(), gen = st.gen;
-    if (!st.queue.length && !st.mount.length && !st.update && !st.reconcile && !st.tail) return Promise.resolve(0);
+    if (!st.queue.length && !st.mount.length && !st.update && !st.reconcile) return Promise.resolve(0);
+    // A tail without st.reconcile only sweeps owed chips; the full tail does too.
+    if (!st.reconcile) st.tail = null;
     st.reconcile = true;
     var total = st.queue.length + st.mount.length, filled = 0, board = stubBoard();
     stubLoading(true, "0/" + total);
-    return new Promise(function (resolve) {
+    return new Promise(function (resolve, reject) {
       function done(val) {
         stubLoading(false);
         resolve(val);
       }
+      // The ordinary settlement finishes what a stopped flush leaves behind.
+      function handOff() { if (stubCurrent(st, gen)) stubSettleResume(st); }
       function step() {
+        try { slice(); }
+        catch (e) { stubLoading(false); reject(e); handOff(); }
+      }
+      function slice() {
         if (!stubAttemptAlive(st, gen, attempt)) {
           stubEnd(stubSpan("boardStubFlush"), { count: 0, remaining: st.queue.length + st.mount.length, generation: gen, cancelled: true, deferred: true, slice: st.flushSlice++, reason: "search-jump" });
+          handOff();
           done(0);
           return;
         }
@@ -505,27 +538,26 @@
         var update = BoardScroll.beginUpdate("stub-flush");
         var hydrated = [], immSet = new Set();
         try {
-          while (st.queue.length && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
-            if (!stubAttemptAlive(st, gen, attempt)) return;
+          // A cancellation midway leaves the loops, not the function: the
+          // check after the commit still settles the promise.
+          while (st.queue.length && stubAttemptAlive(st, gen, attempt) && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
             var t = stubDequeue(st.queue.shift()), r = stubFill(t, board);
             if (r) {
               filled++; count++;
               if (r !== true && st.mount.indexOf(r) < 0) st.mount.push(r);
             }
           }
-          while (st.mount.length && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
-            if (!stubAttemptAlive(st, gen, attempt)) return;
+          while (st.mount.length && stubAttemptAlive(st, gen, attempt) && (count === 0 || stubNow() - start < STUB_SLICE_MS)) {
             stubHydrateMount(st, st.mount.shift(), hydrated, immSet);
             count++;
           }
-          if (!stubAttemptAlive(st, gen, attempt)) return;
-          if (!st.queue.length && !st.mount.length) stubSettleTail(st, gen, start, count);
+          if (stubAttemptAlive(st, gen, attempt) && !st.queue.length && !st.mount.length) stubSettleTail(st, gen, start, count);
         } finally {
           if (pending) BoardScroll.commitUpdate(pending);
           BoardScroll.commitUpdate(update);
           stubEnd(tok, { count: count, remaining: st.queue.length + st.mount.length, generation: gen, cancelled: !stubAttemptAlive(st, gen, attempt), deferred: true, slice: st.flushSlice++, reason: "search-jump" });
         }
-        if (!stubAttemptAlive(st, gen, attempt)) { done(0); return; }
+        if (!stubAttemptAlive(st, gen, attempt)) { handOff(); done(0); return; }
         if (hydrated.length && typeof virtualHydratePost === "function") {
           virtualHydratePost(hydrated, { deferred: true, immediateSet: immSet });
         }
@@ -573,10 +605,12 @@
     return pending;
   }
   // Explicit search drains distinct candidates incrementally; idle prefetch remains bounded.
+  // Its batches leave the chip sweep owed; the last search to end runs it once.
   function boardStubSearch(attempt) {
     attempt = attempt || {};
-    var st = stubSession(), gen = st.gen, total = 0;
+    var st = stubSession(), gen = st.gen, total = 0, run;
     stubLoading(true);
+    st.searches++;
     function drain() {
       if (!stubAttemptAlive(st, gen, attempt)) return Promise.resolve(total);
       var pending = boardStubWait(attempt);
@@ -586,7 +620,15 @@
         return n && stubAttemptAlive(st, gen, attempt) ? drain() : total;
       });
     }
-    return drain().then(function (res) { stubLoading(false); return res; }, function () { stubLoading(false); return total; });
+    // The count is st's own, so a stale search never releases a newer state's.
+    function finish() {
+      stubLoading(false);
+      st.searches--;
+      if (stubCurrent(st, gen)) stubSettleResume(st);
+      return total;
+    }
+    try { run = drain(); } catch (e) { run = Promise.reject(e); }
+    return run.then(finish, finish);
   }
   if (window.WsBoardVirtual) {
     var stubLazySearch = window.WsBoardVirtual.hydrateLazySearch;

@@ -130,8 +130,8 @@ function makeDom() {
       },
       classList: {
         contains: c => classes.has(c),
-        add: c => classes.add(c),
-        remove: c => classes.delete(c),
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
         toggle: (c, force) => {
           const on = force === undefined ? !classes.has(c) : !!force;
           if (on) classes.add(c);
@@ -970,6 +970,7 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
     // Mirrors dashboard-board-virtual.js vpBindSec (bundled ahead of board-json).
     vpBindSec: s => { if (ctx.window.wbBindBoard) ctx.window.wbBindBoard(s); else if (ctx.window.wbForm) ctx.window.wbForm(); },
     onSessionReset: fn => { listeners.reset = fn; },
+    inBoard: target => target === section,
     pageHidden: () => false, queueRegionApply: count('queue'),
     boardPending: {}, boardRendered: null, boardLatest: null,
     boardAdmitUserCloses() {}, boardReadGuards: () => ({}), boardSeen: {},
@@ -989,11 +990,11 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
     applied: () => ({ th: 'th' }), topic: () => ({ th: 'th' }), adopt: () => false,
     patchTopic: () => ({ status: 'patched', mutations: 0, inserted: [] }),
   };
-  for (const name of ['compositionend', 'focusout', 'wb:note-change']) listeners[name]();
+  for (const name of ['compositionend', 'focusout', 'wb:note-change']) listeners[name]({ type: name, target: section });
   assert.equal(calls.queue || 0, 0);
   assert.equal(ctx.boardJsonRetryPending, false);
   ctx.boardPending.alpha = [section];
-  listeners.compositionend(); listeners.focusout();
+  listeners.compositionend({ type: 'compositionend', target: section }); listeners.focusout({ type: 'focusout', target: section });
   assert.equal(calls.queue, 1, 'outstanding work queues one coalesced retry');
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(ctx.boardJsonRetryPending, false);
@@ -1119,4 +1120,204 @@ test('setCheckNo reports exactly its state changes', () => {
   assert.equal(ctx.setCheckNo(item,false),true,'row-only change is reported');
   button.setAttribute('aria-pressed','true');
   assert.equal(ctx.setCheckNo(item,false),true,'button-only change is reported');
+});
+
+test('JSON retry listeners admit board, dock, popup and reply targets, with direct conflict and delivery retries', () => {
+  const { makeEl } = makeDom(), listeners = {}, queued = [];
+  const board = makeEl('div'), dock = makeEl('div'), popup = makeEl('div'), reply = makeEl('div');
+  const targets = [board, dock, popup, reply].map(root => root.appendChild(makeEl('textarea')));
+  const composer = makeEl('textarea');
+  const ctx = vm.createContext({
+    wsT: key => key,
+    window: { BoardPopupComposer: { shared: () => ({ getElement: () => popup }) }, WsTopicReply: { activeBar: () => reply } },
+    doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
+    onSessionReset() {}, inBoard: target => board.contains(target) || dock.contains(target),
+    pageHidden: () => false, queueRegionApply: event => queued.push(event), boardPending: { alpha: true },
+  });
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), ctx);
+  ctx.boardJsonActive = true; ctx.boardJsonInput = { rev: 'incoming' };
+  for (const type of ['compositionend', 'focusout']) {
+    listeners[type]({ type, target: composer });
+    assert.equal(ctx.boardJsonRetryPending, false);
+    for (const target of targets) {
+      const before = queued.length;
+      listeners[type]({ type, target }); listeners[type]({ type, target });
+      assert.equal(queued.length, before + 1, 'owned targets coalesce');
+      assert.equal(queued.at(-1).hash, 'incoming');
+      ctx.boardJsonRetryPending = false;
+    }
+  }
+  listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc });
+  assert.equal(ctx.boardJsonRetryPending, true);
+  ctx.boardJsonRetryPending = false;
+  let options;
+  ctx.boardJsonComposition = { isComposing: () => false };
+  ctx.boardJsonModule = { createBoardJson: value => { options = value; return {}; } };
+  ctx.boardJsonCreate(); ctx.boardPending = {};
+  options.onConflictDismissed('alpha', 'item', { status: 'patched', mutations: 1, inserted: [] });
+  assert.equal(ctx.boardJsonRetryPending, true, 'conflict dismissal retries from dirty work without an event');
+  ctx.boardJsonRetryPending = false;
+  // Execute the delivery handoff from the real function, stopping before outbox I/O.
+  const handoff = deliverySrc.slice(deliverySrc.indexOf('    notes.forEach(function (n) { clearTopicNote('), deliverySrc.indexOf('    clearTrash();'));
+  assert.ok(handoff.includes('boardJsonRetry()'));
+  Object.assign(ctx, { notes: [{ topic: 'alpha' }], clearTopicNote() {}, closeTopicNotes() { ctx.boardPending.alpha = true; } });
+  ctx.boardJsonReconcileDirty = false;
+  vm.runInContext(handoff, ctx);
+  assert.equal(ctx.boardJsonRetryPending, true, 'delivery releases notes before direct retry');
+  ctx.boardJsonRetryPending = false; ctx.pageHidden = () => true;
+  ctx.boardJsonRetry(); assert.equal(ctx.boardJsonRetryPending, false);
+});
+
+function lazyStageHarness() {
+  const { makeEl } = makeDom(), reads = {}, writes = {};
+  const ctx = vm.createContext({ window: { WsCards: { docked: () => [] } }, doc: { activeElement: null },
+    boardPending: {}, boardImmediate: {}, boardOwn: {}, boardPaged: {}, boardRelease: false,
+    boardAdmitUserCloses() {}, boardGuards: () => [], boardRenderBlockers: () => [],
+    boardExposed: () => true, editing: () => false, boardSeen: {},
+    topicSeen: n => n.getAttribute('data-th'), topicKey: n => n.getAttribute('data-topic'),
+  });
+  vm.runInContext(['boardStageSnap', 'boardReadGuards'].map(n => extractFn(boardSrc, n)).join('\n') + extractFn(boardSrc, 'boardNodes'), ctx);
+  ctx.boardWithSnap = fn => fn();
+  const node = (key, hash) => {
+    const n = makeEl('section', { className: 'topic', attrs: { 'data-topic': key, 'data-th': hash } });
+    n.cloneNode = () => node(key, hash); return n;
+  };
+  function input(keys = ['owner', 'held', 'dock', 'cold', 'changed']) {
+    const topics = {}, hashes = {};
+    for (const key of keys) {
+      let value = node(key, 'new'); hashes[key] = 'new';
+      Object.defineProperty(topics, key, { enumerable: true, configurable: true,
+        get() { reads[key] = (reads[key] || 0) + 1; return value; },
+        set(n) { writes[key] = (writes[key] || 0) + 1; value = n; } });
+    }
+    return { topics, hashes, order: keys, before: [], after: [] };
+  }
+  return { ctx, node, input, reads, writes };
+}
+
+test('staging preserves lazy descriptors, displayed override hashes and canonical input through full node projection', () => {
+  const {ctx, node, input, reads, writes} = lazyStageHarness(), canonical = input();
+  const old = Object.fromEntries(canonical.order.map(k => [k, node(k, k === 'cold' ? 'new' : 'old')]));
+  ctx.anchorNode = key => old[key.slice(2)];
+  ctx.boardRendered = { topics: old, hashes: Object.fromEntries(canonical.order.map(k => [k, k === 'cold' ? 'new' : 'old'])) };
+  ctx.boardOwn = { owner: true }; ctx.boardOwnerSnapshot = () => ({ source: old.owner, external: true });
+  ctx.boardGuards = () => ['held']; ctx.boardRenderBlockers = live => [live];
+  ctx.window.WsCards.docked = () => [old.dock];
+  const staged = ctx.boardStageSnap(canonical);
+  assert.equal(staged.staged, true);
+  for (const key of ['owner', 'held', 'dock']) {
+    assert.equal(Object.getOwnPropertyDescriptor(staged.topics, key).value, old[key]);
+    assert.equal(staged.hashes[key], 'old');
+    assert.equal(canonical.topics[key].getAttribute('data-th'), 'new');
+    assert.ok(ctx.boardPending[key]);
+  }
+  assert.deepEqual(writes, {});
+  assert.equal(reads.cold, undefined); assert.equal(reads.changed, undefined);
+  assert.equal(Object.getOwnPropertyDescriptor(staged.topics, 'cold').get, Object.getOwnPropertyDescriptor(canonical.topics, 'cold').get);
+  const live = Object.fromEntries(canonical.order.map(k => ['t:' + k, old[k]]));
+  for (const key of canonical.order) ctx.boardSeen['t:' + key] = old[key].getAttribute('data-th');
+  const projected = ctx.boardNodes(staged, live);
+  assert.equal(reads.cold, undefined, 'full projection reuses by hash before lazy access');
+  assert.equal(reads.changed, 1, 'changed topic alone materializes');
+  assert.equal(projected[3], old.cold);
+  ctx.boardRelease = true;
+  const released = ctx.boardStageSnap(canonical);
+  assert.equal(Object.keys(ctx.boardPending).length, 0);
+  assert.equal(released.topics.held, canonical.topics.held, 'release admits the retained incoming revision');
+  assert.equal(released.hashes.held, 'new');
+});
+
+test('keyed held staging ignores inherited incoming hashes and legacy inputs fall back to node hashes', () => {
+  const {ctx, node, input} = lazyStageHarness(), canonical = input(['held']);
+  const displayed = node('held', 'old');
+  ctx.boardRendered = Object.assign(Object.create(canonical), { topics: {held: displayed} });
+  ctx.boardGuards = () => ['held']; ctx.anchorNode = () => displayed;
+  ctx.boardRenderBlockers = () => [displayed];
+  assert.ok(ctx.boardReadGuards(canonical).held, 'inherited new hash cannot bypass read guards');
+  const staged = ctx.boardStageSnap(canonical);
+  assert.equal(staged.hashes.held, 'old');
+  assert.equal(staged.topics.held, displayed);
+  ctx.boardSeen['t:held'] = 'old';
+  const legacy = { topics: {held: displayed}, order: ['held'], before: [], after: [] };
+  assert.equal(ctx.boardNodes(legacy, {'t:held': displayed})[0], displayed);
+  legacy.topics.held = node('held', 'new');
+  assert.notEqual(ctx.boardNodes(legacy, {'t:held': displayed})[0], displayed);
+});
+
+test('forced sent marks use one four-class scan, first board match, replacement nodes and clear hints', () => {
+  const {makeEl} = makeDom(), selectors = [], updates = [];
+  const boxes = [makeEl('div'), makeEl('div')];
+  function item(cls, id, box = boxes[0]) {
+    const n = makeEl('div', {className: cls, attrs: {'data-id': id}, children: [makeEl('div', {className: cls === 'srow' ? 'stext' : 'head'})]});
+    box.appendChild(n); return n;
+  }
+  const items = ['card','arow','ckrow','srow'].map((cls,i) => item(cls,String(i+1)));
+  const duplicate = item('card','1',boxes[1]);
+  const index = new Map(items.map((_,i) => [String(i+1), [{state:i%2 ? 'held':'sent',answer:'a',note:'n'}]]));
+  const ctx = vm.createContext({sentIndex:index, sentIndexRefresh() {}, sentSig:null,
+    region: () => boxes[0], doc:{createElement: tag => makeEl(tag)}, wsT:k=>k,
+    boardItem: () => { throw Error('per-ID board lookup'); },
+    boardQ: selector => {selectors.push(selector); return boxes.flatMap(b=>b.querySelectorAll(selector));},
+    syncWbUpdateItems: (ids,hints) => updates.push({ids:Array.from(ids),hints}),
+  });
+  vm.runInContext(extractFn(readAssetSource('wsdashboard','dashboard-composer-status.js'),'applySent'),ctx);
+  const bulk = '.card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]';
+  ctx.applySent(true);
+  assert.equal(selectors.filter(s=>s===bulk).length,1);
+  assert(items.every(n=>n.querySelectorAll('.sentmark').length===1));
+  assert.equal(duplicate.querySelectorAll('.sentmark').length,0,'first container match wins');
+  assert.deepEqual(updates.at(-1).ids,['1','2','3','4']);
+  for (const n of items) assert.equal(updates.at(-1).hints[n.getAttribute('data-id')].openEl,n);
+  selectors.length=0; ctx.applySent(false); assert.equal(selectors.length,0,'same signature skips work');
+  boxes[0].removeChild(items[1]); const replacement=item('arow','2');
+  selectors.length=0;ctx.applySent(true);
+  assert.equal(selectors.filter(s=>s===bulk).length,1);
+  assert.equal(replacement.querySelectorAll('.sentmark').length,1,'force reapplies unchanged records to replaced DOM');
+  index.clear();selectors.length=0;ctx.applySent(true);
+  assert.equal(selectors.filter(s=>s===bulk).length,1,'clears share the same map');
+  assert.equal(boxes.flatMap(b=>b.querySelectorAll('.sentmark, .sent-sent, .sent-held')).length,0);
+  assert.deepEqual(updates.at(-1).ids.sort(),['1','2','3','4']);
+  for (const id of updates.at(-1).ids) assert.equal(updates.at(-1).hints[id].skipVirtual,true);
+});
+
+test('Overview preview detaches canonical lazy accessors and updates its displayed staged hash', () => {
+  const {ctx, node, input, writes} = lazyStageHarness(), canonical = input(['held']);
+  const older = Object.assign({}, canonical, {topics:Object.defineProperties({},Object.getOwnPropertyDescriptors(canonical.topics))});
+  const incoming = node('held','preview'), live = node('held','old'); live._connected = true;
+  ctx.window.WsOverview = {previewNode: () => live};
+  ctx.holdEcho = () => true; // Keyed editor hold avoids unrelated frame hydration.
+  ctx.boardRendered = canonical; ctx.boardSeen['t:held'] = 'old';
+  vm.runInContext(extractFn(boardSrc,'patchOverviewPreview'),ctx);
+  ctx.patchOverviewPreview({topics:{held:incoming}},canonical);
+  assert.notEqual(ctx.boardRendered,canonical);
+  assert.equal(ctx.boardRendered.staged,true);
+  assert.equal(ctx.boardRendered.hashes.held,'preview');
+  assert.equal(ctx.boardRendered.topics.held.getAttribute('data-th'),'preview');
+  assert.equal(canonical.topics.held.getAttribute('data-th'),'new');
+  assert.equal(older.topics.held,canonical.topics.held);
+  assert.equal(canonical.hashes.held,'new'); assert.deepEqual(writes,{});
+  const staged = ctx.boardRendered;
+  ctx.patchOverviewPreview({topics:{held:node('held','preview2')}},canonical);
+  assert.equal(ctx.boardRendered,staged);
+  assert.equal(staged.hashes.held,'preview2'); assert.deepEqual(writes,{});
+});
+
+test('full morph of staged unchanged topics reuses live sections without evaluating lazy getters', () => {
+  const {ctx, node, input, reads} = lazyStageHarness(), canonical = input(['main','docked','cold']);
+  const {makeEl} = makeDom(), board = makeEl('div');
+  const live = canonical.order.map(k=>node(k,'new'));
+  board.appendChild(live[0]); board.appendChild(live[2]);
+  ctx.window.WsCards = {
+    docked: () => [live[1]], isDocked: n => n === live[1],
+    weave: nodes => ({board:nodes.filter(n=>n!==live[1]),pins:[live[1]]}),
+    settle: (el,plan) => { assert.deepEqual(Array.from(plan.board),[live[0],live[2]]); },
+  };
+  ctx.boardRendered = {topics:{},hashes:{main:'new',docked:'new',cold:'new'}};
+  for (const k of canonical.order) ctx.boardSeen['t:'+k]='new';
+  Object.assign(ctx,{boardSwapGen:0, frameKeep:()=>null, frameKept() {}, frameGrafts:()=>[], keepTopicHead() {}});
+  vm.runInContext(extractFn(boardSrc,'morphBoard'),ctx);
+  const staged = ctx.boardStageSnap(canonical);
+  const inserted = ctx.morphBoard(board,staged,canonical);
+  assert.equal(inserted.length,0); assert.deepEqual(reads,{});
+  assert.equal(board.children[0],live[0]); assert.equal(board.children[1],live[2]);
 });
