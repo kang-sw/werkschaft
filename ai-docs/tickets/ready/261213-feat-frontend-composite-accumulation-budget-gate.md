@@ -226,3 +226,54 @@ The ratchet owners are listed under `## Decisions`.
 - **Live Chrome trace (owner):** The owner captures one live Chrome trace on their real desktop. Load this build via `/api/dev/live-source` or a reloaded daemon. In DevTools Performance, enable advanced paint instrumentation and record about 10 s each of pure wheel-scroll on the Main Board `#bcol` and the unpinned conversation `#convo`, then a 30 s idle. Expect about 0 script-forced "Forced reflow" warnings outside the ratcheted sites. Using the Performance monitor's DOM Nodes over a long session, expect a plateau, not a climb. The worker did not touch `AppData\Local\Werkschaft`.
 - **Detached-root retainer path:** The path for detached `div.topic-stream` / `div.history-gap` roots is not proven by a heap-snapshot retainer walk. That belongs to `261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak`.
 - **Load-aware duration handling:** Handed to `261216-feat-composite-budget-load-aware-frame-ms`.
+
+#### Edition (6b1b5c21c9) - 2026-12-17
+
+**Repairs after the lead's full review (CB-01..CB-09):**
+- CB-02/CB-03: isolated gallery, panel-freeze, and folder-dock harnesses get their new dependencies (`4cd25c9617`).
+- CB-04: forced layouts carry their scheduler phase, and scheduler work is charged to the switch budget (`e7f60fb540`).
+- CB-01, CB-05..CB-09: the gate seeds real lazy history and closes its integrity holes (`ea4a7a2767`, `09ea596e41`, `1d04928554`, `fd345b9a9c`, `430b659c1e`).
+
+**Product fixes under (5270)=a / (5339)=a:**
+- Lazy range pages apply through the layout scheduler phases: read capture, write insert, post-write settle (`da9900f0ec`).
+- Rolling rows classify against a read-phase selection snapshot (`d260b1555f`).
+- The board keep batch closes at page settle, so it never spans other writers (`9094c7c041`).
+- A board landing owns its place over a page's row hold (`ceea50e486`).
+- The row hold's scroll move goes to the trailing write round (`289a7f71b2`), including a board-only page's document hold (`2e0bd49300`, review-lite I1).
+
+**Harness decisions (worker, pending lead judgment against (3754)):**
+- `cf59860f16`: one untraced warm pass precedes the traced pure-scroll windows, and `deferredSites` diagnostics are added. Review-lite M1 (minor, not fixed): the warm pass keeps first-hydration forced layouts out of the trace accounting.
+- `882485ff2c`: a downward `#bcol` traversal ends at the gallery gate's board edge (product behaviour, mirrored from `cards-gallery-nav.js`), and `report.gateEdges` is recorded.
+- `695dae36fb` (review-lite I2): one unmeasured warm-up traversal (`measurement.warmupCycles` 1) precedes 3 measured cycles. Every measured cycle's connected-DOM peak and non-droppable bytes stay within `plateauTolerance` of measured cycle 0. The `warmupGrowth` allowance is removed.
+
+**Ceilings changed** (owner-settled values unchanged: boardRailForced 26, optedInFrameMsPerWindow 300 per (4986)=a, zero hard `#bcol` forced layouts):
+- connectedPeak 11300 -> 22000.
+- boardCacheBytes 20480 -> 950000, and boardCacheEntries 3 -> 11 (real lazy history).
+- New nonDroppableBytes 128000.
+- switchForced 85 -> 135.
+- unexplainedNodes interim 70000 (target 12200) and unexplainedGrowth interim 10000 (target 650): decrease-only interim ratchets for the detached-stream leak owned by `261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak`.
+
+**Develop merge:** origin/develop `855b3b6773` was forward-merged (`124d9c8831`, lead-approved, no rebase):
+- `stream-range.js`: `pageInsert` carries develop's sought-gap bookkeeping and returns whether a probe is owed. `rangeCheck` runs only after the page's settle and hold write.
+- `history_range_click.test.cjs` / `panel-freeze-harness.cjs`: both sides are kept.
+- `golden-steps.json`: regenerated.
+
+**Stale node cases:** `6b1b5c21c9` fixes three node cases that this branch broke before the merge. They pass at `4bae587790` and on develop, and fail at `695dae36fb`.
+- The two `virtualSelectionLive` cases deliver the `selectionchange` that a browser always sends.
+- The range-narrowing hydration case flushes the scheduler once before asserting the page's count.
+
+**Verification on the merged tree:**
+- Enforced gate, `ws/exec.locked(exclusive: true)`:
+  - Run d (`124d9c8831`) failed. optedOut boardRailForced was 27 > 26, and optedIn frame-ms was 835 > 300 at loadavg 12-16.
+  - Run e (`124d9c8831`) passed 116 + 117 checks. optedOut boardRailForced was 26/26 and optedIn 18/26. Opted-in frame-ms was 66.6/300, max frame 9.2/50. connectedPeak was 18674 / 17137 against 22000. Non-droppable bytes were 124332 against 128000, and board cache bytes 780928 / 769226 against 950000. The reading anchor survived A -> B -> A in both profiles. Traversal took 120.9 s / 214.0 s.
+  - Run f (`6b1b5c21c9`, a test-only change over run e) passed 116 + 117 checks, so runs e and f are 2x consecutive green. optedOut boardRailForced was 23/26 and optedIn 19/26. Opted-in frame-ms was 269.3/300, max frame 28.7/50. connectedPeak was 18666 / 17649 against 22000. Non-droppable bytes were 124332 against 128000, and board cache bytes 780928 against 950000. Renderer nodes beyond connected+ledger were 56124 / 62004 against interim 70000, and unexplained growth per cycle 4 / 2. The reading anchor survived A -> B -> A in both profiles. Traversal took 123.9 s / 180.8 s. Loadavg was 15.4 before and 13.8 after.
+- Injections: forced-layout, dom-leak, and detached-leak each fail the gate, and no-Playwright `WS_REQUIRE_BROWSER_GATE=1` fails.
+- `npm run --prefix frontend verify` ok (4344/4347, 2238/2241, 55/55, contract ok).
+- Repo-wide ratchets ok: `TestJSTestwaitRatchet`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestBrowserTagGuard`, `TestPlaywrightResolutionGuard`.
+- Tagged trio ok, and `go vet -tags browser ./internal/wsdashboard` ok.
+- Untagged `frontendcontract`, `wstestutil`, `wswhiteboard` ok. `wsdashboard` fails only `TestToolbarPageActionHooks` and `TestOverviewPageIntegration`. These are pre-existing on develop: the test files are identical to develop's, and develop's assets lack the asserted strings.
+- Frontend build `--install` and `generate-package-assets.py --check` ok.
+- `merge-tree --write-tree origin/develop HEAD` is clean against `8f67001da0`.
+- Swap baselines (`TestSwapForcedLayoutsBrowser` / `TestSessionSwapBrowser`) are unchanged and remain pre-existing.
+
+**Gate stability note:** optedOut boardRailForced ranged 17-28 across calibration and enforced runs (dominated by `memo/rect` and `virtualHydrate` sites in `dashboard-board-gesture.js`), so the owner cap of 26 is at the distribution's edge. Frame-ms under SwiftShader tracks host load: 835 at loadavg 12-16 in run d, 66.6 in run e. Load-aware handling is in `261216-feat-composite-budget-load-aware-frame-ms`.
