@@ -619,12 +619,18 @@ func (p *streamProcess) ReplayUntil(first, target uint64) {
 // StopError is why the holder could not be ended by Close, nil when it
 // ended (or the process is the daemon's own child).
 func (p *streamProcess) StopError() error {
-	if p.holder == nil {
+	return p.holder.stopError()
+}
+
+// A failed handshake returns no process, but StartSpec still names the
+// exact child the backend tried to stop.
+func (h *holderChild) stopError() error {
+	if h == nil {
 		return nil
 	}
-	p.holder.mu.Lock()
-	defer p.holder.mu.Unlock()
-	return p.holder.stopErr
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.stopErr
 }
 
 // holderProcess is what the runner reads from a process under a holder;

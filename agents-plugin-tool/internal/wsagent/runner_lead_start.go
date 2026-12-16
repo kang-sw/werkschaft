@@ -471,9 +471,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	if err != nil {
 		c.r.revokeToken(rec.ReplyID)
 		if spawned {
-			// The process the row named early is gone (the backend closed
-			// it); the deferred write says stopped.
-			c.update(func(rec *Record) { rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0 })
+			c.rollbackHolderStart(spec.Holder)
 		}
 		return err
 	}

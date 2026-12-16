@@ -199,6 +199,26 @@ func (c *conv) startOnSlot(rec Record, def Profile, admitted slotAdmission) erro
 	return c.startWorkerOnSlot(rec, def, false, admitted)
 }
 
+// rollbackHolderStart revokes the saved credentials of a failed fresh start.
+// If Close could not confirm the stop, keep the early binding so retireHolder
+// must end that child before the session can start again.
+func (c *conv) rollbackHolderStart(h *holderChild) {
+	pending := h.stopError() != nil
+	c.update(func(rec *Record) {
+		rec.Capability = ""
+		rec.forgetMCP()
+		if pending {
+			return
+		}
+		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		if !rec.Lead {
+			rec.HandedOffAt = ""
+			rec.ExecCutoverHolder = ""
+			rec.NativeReadsRemovedHolder = ""
+		}
+	})
+}
+
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	return c.startWorkerOnSlot(rec, def, attach, slotAdmission{})
 }
@@ -573,14 +593,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		c.clearWorkerRejoin()
 		c.r.revokeToken(rec.ReplyID)
 		if recorded {
-			// The process the record named early is gone: the backend closed
-			// it (ending its holder) when its start failed.
-			c.update(func(rec *Record) {
-				rec.HolderID, rec.HostPID, rec.HolderSeq, rec.HandedOffAt = "", 0, 0, ""
-				rec.ExecCutoverHolder = ""
-				rec.NativeReadsRemovedHolder = ""
-				rec.forgetMCP()
-			})
+			c.rollbackHolderStart(spec.Holder)
 		}
 		return err
 	}
