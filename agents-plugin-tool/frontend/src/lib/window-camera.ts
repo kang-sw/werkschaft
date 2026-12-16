@@ -485,6 +485,17 @@ export type CaptureSpec = {
   card: "window"; rect: Rect; image: Blob; raster: "ok"; lineage: null; lineageState: CaptureLineageState; note: string;
   context: CaptureContext; projection: CaptureProjection | null;
 };
+// A timeout leaves delivery uncertain. Retry the same immutable request until
+// a definitive reply, a changed Apply, or teardown of the pinned review.
+export type CameraApply = { captureId: string; requestId: string; spec: CaptureSpec };
+export type CameraReply = { ok: boolean; reason?: string };
+export type CameraReviewHost = {
+  openCaptureNote(layer: HTMLDialogElement, target: {
+    key: string; title: string; content: HTMLElement; value: string; anchorRect: DOMRectReadOnly | Record<string, number>;
+    applyLabel: string; onApply(text: string): void; onCancel(reason?: string): void;
+  }): { close(reason?: string): void };
+  attach(request: CameraApply, signal: AbortSignal): Promise<CameraReply>;
+};
 export type ComposerLike = {
   openCaptureNote(target: {
     key: string; title: string; content: HTMLElement; value: string; anchorRect: DOMRectReadOnly | Record<string, number>;
