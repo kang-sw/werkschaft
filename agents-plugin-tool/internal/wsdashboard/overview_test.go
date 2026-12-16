@@ -32,32 +32,38 @@ func TestOverviewPageIntegration(t *testing.T) {
 	if shown == "" {
 		t.Fatal("palettePick has no shown transition")
 	}
-	checkOrder := func(scope string, steps []struct{ what, pattern string }) {
-		prevAt, prevWhat := -1, ""
-		for _, step := range steps {
-			loc := regexp.MustCompile(step.pattern).FindStringIndex(scope)
-			if loc == nil {
-				t.Errorf("missing %s", step.what)
-				continue
-			}
-			if prevAt >= 0 && loc[0] < prevAt {
-				t.Errorf("%s must follow %s", step.what, prevWhat)
-			}
-			prevAt, prevWhat = loc[0], step.what
+	rest := strings.Join(strings.Fields(shown), " ")
+	for _, step := range []string{
+		`var overview = window.WsOverview; if (!overview || !overview.holding()) return;`,
+		`return new Promise(function (resolve) { overview.exit(null, resolve, { keep: keep }); }).then(applied);`,
+	} {
+		_, after, ok := strings.Cut(rest, step)
+		if !ok {
+			t.Fatalf("palettePick shown missing or out of order: %s", step)
+		}
+		rest = after
+	}
+	rest = strings.Join(strings.Fields(palette), " ")
+	for _, step := range []string{
+		`return applied().then(shown)`,
+		`loadClosedTopic(row.topic, nav)`,
+		`return present ? mount() : null`,
+		`.then(reveal)`,
+	} {
+		_, after, ok := strings.Cut(rest, step)
+		if !ok {
+			t.Fatalf("palettePick missing or out of order: %s", step)
+		}
+		rest = after
+	}
+	for _, landing := range []string{
+		`paletteLand(owner, row, focus)`,
+		`wbHistory.seekPalette(owner, seek,`,
+	} {
+		if !strings.Contains(rest, landing) {
+			t.Errorf("palettePick missing selected-topic landing after reveal: %s", landing)
 		}
 	}
-	checkOrder(shown, []struct{ what, pattern string }{
-		{"held-overview guard", `var\s+overview\s*=\s*window\.WsOverview\s*;\s*if\s*\(\s*!overview\s*\|\|\s*!overview\.holding\(\)\s*\)\s*return\s*;`},
-		{"promise resolved by overview.exit with reapplication", `return\s+new\s+Promise\s*\(\s*function\s*\(\s*resolve\s*\)\s*\{\s*overview\.exit\s*\(\s*null\s*,\s*resolve\s*,\s*\{\s*keep\s*:\s*keep\s*\}\s*\)\s*;\s*\}\s*\)\s*\.then\s*\(\s*applied\s*\)`},
-	})
-	checkOrder(palette, []struct{ what, pattern string }{
-		{"awaited shown before topic navigation", `return\s+applied\(\)\.then\s*\(\s*shown\s*\)`},
-		{"selected topic load", `loadClosedTopic\s*\(\s*row\.topic\s*,\s*nav\s*\)`},
-		{"selected topic mount", `present\s*\?\s*mount\(\)\s*:\s*null`},
-		{"selected topic reveal", `\.then\s*\(\s*reveal\s*\)`},
-		{"selected topic landing", `paletteLand\s*\(\s*owner\s*,\s*row\s*,\s*focus\s*\)`},
-		{"selected item seek landing", `wbHistory\.seekPalette\s*\(\s*owner\s*,\s*seek\s*,`},
-	})
 	for _, retired := range []string{"boardOverviewHeld", "suspendForOverview", "resumeFromOverview"} {
 		if strings.Contains(js, retired) {
 			t.Errorf("retired overview coupling %q must not remain in dashboard.js", retired)

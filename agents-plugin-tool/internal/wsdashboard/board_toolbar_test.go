@@ -58,18 +58,16 @@ func TestToolbarPageActionHooks(t *testing.T) {
 	if morph == "" {
 		t.Fatal("dashboard.js has no morphBoard to carry the closed-page remainder hook")
 	}
-	clamp := regexp.MustCompile(`var\s+left\s*=\s*Math\.max\(\s*0\s*,\s*\(\s*\+more\.getAttribute\(\s*["']data-closed-more["']\s*\)\s*\|\|\s*0\s*\)\s*-\s*count\s*\)`)
-	setTail := regexp.MustCompile(`tail\.setAttribute\(\s*["']data-closed-more["']\s*,\s*String\(\s*left\s*\)\s*\)`)
-	clampedAt := clamp.FindStringIndex(morph)
-	if clampedAt == nil {
-		t.Error("closed-page remainder must clamp left from data-closed-more minus count")
-	}
-	setAt := setTail.FindStringIndex(morph)
-	if setAt == nil {
-		t.Error("closed-page remainder must stringify left into the tail button's data-closed-more")
-	}
-	if clampedAt != nil && setAt != nil && setAt[0] < clampedAt[1] {
-		t.Error("closed-page remainder must compute left before writing it to the tail button")
+	rest := strings.Join(strings.Fields(morph), " ")
+	for _, step := range []string{
+		`var left = Math.max(0, (+more.getAttribute("data-closed-more") || 0) - count)`,
+		`tail.setAttribute("data-closed-more", String(left))`,
+	} {
+		_, after, ok := strings.Cut(rest, step)
+		if !ok {
+			t.Fatalf("closed-page remainder missing or out of order: %s", step)
+		}
+		rest = after
 	}
 	// The live column tabs (#ctabs) are retired: the conversation gallery's
 	// strip selects terminals and files, so no click handler reads them.
