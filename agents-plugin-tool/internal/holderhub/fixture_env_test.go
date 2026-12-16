@@ -19,6 +19,18 @@ func TestMain(m *testing.M) {
 	if code, ok := handleShardFixtureService(os.Args); ok {
 		os.Exit(code)
 	}
+	// The children use only stdio and loopback. Their stripped environment
+	// cannot support the suite's Go cache lookup or temporary HOME setup.
+	if len(os.Args) > 1 {
+		switch os.Args[len(os.Args)-1] {
+		case shardFixturePipeArg:
+			TestShardPipeChild(nil)
+			os.Exit(0)
+		case shardFixtureACPArg:
+			TestShardFakeACPChild(nil)
+			os.Exit(0)
+		}
+	}
 	os.Exit(runIsolatedTests(m))
 }
 

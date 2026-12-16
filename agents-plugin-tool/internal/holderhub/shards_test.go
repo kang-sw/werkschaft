@@ -114,16 +114,10 @@ func TestShardReusePrimaryPerSlotAndIsolation(t *testing.T) {
 		{idA2, cwdA2, "turn-a2"},
 	} {
 		sendJSONRPC(t, h, item.id, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
-		wstestutil.Wait(t, "acp initialize "+item.tag, func() (bool, string) {
-			out := sink.output(item.id)
-			return strings.Contains(out, `"protocolVersion":1`), out
-		})
+		sink.waitOutput(t, h, item.id, `"protocolVersion":1`)
 		sendJSONRPC(t, h, item.id, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": item.cwd}})
 		wantSess := fmt.Sprintf(`"sessionId":"sess-%d"`, idx+1)
-		wstestutil.Wait(t, "acp session/new "+item.tag, func() (bool, string) {
-			out := sink.output(item.id)
-			return strings.Contains(out, wantSess), out
-		})
+		sink.waitOutput(t, h, item.id, wantSess)
 		sendJSONRPC(t, h, item.id, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      3,
@@ -131,10 +125,7 @@ func TestShardReusePrimaryPerSlotAndIsolation(t *testing.T) {
 			"params":  map[string]any{"sessionId": fmt.Sprintf("sess-%d", idx+1), "prompt": item.tag},
 		})
 		wantChunk := fmt.Sprintf("pid:%d:sess-%d:%s", stA1.PID, idx+1, item.tag)
-		wstestutil.Wait(t, "acp prompt output "+item.tag, func() (bool, string) {
-			out := sink.output(item.id)
-			return strings.Contains(out, wantChunk), out
-		})
+		sink.waitOutput(t, h, item.id, wantChunk)
 	}
 	if strings.Contains(sink.output(idA1), "turn-a2") || strings.Contains(sink.output(idA2), "turn-a1") {
 		t.Fatalf("cross-session output leakage: A1=%q A2=%q", sink.output(idA1), sink.output(idA2))
@@ -224,8 +215,8 @@ func TestShardOverflowOnLiveCap(t *testing.T) {
 	if _, err := h.Spawn(c2, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "c1 ready", func() (bool, string) { return strings.Contains(sink.output(c1), "pipe-ready"), sink.output(c1) })
-	wstestutil.Wait(t, "c2 ready", func() (bool, string) { return strings.Contains(sink.output(c2), "pipe-ready"), sink.output(c2) })
+	sink.waitOutput(t, h, c1, "pipe-ready:")
+	sink.waitOutput(t, h, c2, "pipe-ready:")
 
 	// 3rd launch hits pre-admission capacity refusal on S1 and transparently spawns overflow S2.
 	c3, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":3}`)}, key)
@@ -235,7 +226,7 @@ func TestShardOverflowOnLiveCap(t *testing.T) {
 	if _, err := h.Spawn(c3, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "c3 ready", func() (bool, string) { return strings.Contains(sink.output(c3), "pipe-ready"), sink.output(c3) })
+	sink.waitOutput(t, h, c3, "pipe-ready:")
 
 	h.mu.Lock()
 	g1 := h.entries[c1].generation
@@ -255,9 +246,7 @@ func TestShardOverflowOnLiveCap(t *testing.T) {
 	if err := h.Input(c1, []byte("still-alive\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "c1 output on full shard", func() (bool, string) {
-		return strings.Contains(sink.output(c1), "pipe-reply:still-alive"), sink.output(c1)
-	})
+	sink.waitOutput(t, h, c1, "pipe-reply:still-alive")
 
 	// Finishing c1 frees capacity on S1 and lets future exits retire cleanly.
 	if err := h.Input(c1, []byte("exit\n"), false); err != nil {
@@ -316,9 +305,7 @@ func TestShardLifetimeReplacement(t *testing.T) {
 	if err := h.Input(c1, []byte("from-s1\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "c1 output during lifetime drain", func() (bool, string) {
-		return strings.Contains(sink.output(c1), "pipe-reply:from-s1"), sink.output(c1)
-	})
+	sink.waitOutput(t, h, c1, "pipe-reply:from-s1")
 	checkIsolation := observeShardIsolation(t, h, root, ops)
 	if err := h.Input(c1, []byte("exit\n"), false); err != nil {
 		t.Fatal(err)
@@ -386,12 +373,8 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	if err := h.Input(cA1P2, []byte("after-cred-drain-p2\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "drained credGen=1 output", func() (bool, string) {
-		return strings.Contains(sink.output(cA1), "pipe-reply:after-cred-drain"), sink.output(cA1)
-	})
-	wstestutil.Wait(t, "drained credGen=1 p2 output", func() (bool, string) {
-		return strings.Contains(sink.output(cA1P2), "pipe-reply:after-cred-drain-p2"), sink.output(cA1P2)
-	})
+	sink.waitOutput(t, h, cA1, "pipe-reply:after-cred-drain")
+	sink.waitOutput(t, h, cA1P2, "pipe-reply:after-cred-drain-p2")
 
 	// Stale keyA1 (CredGen=1) lifts to floor=2 and opens a fresh credGen=2 shard, never reusing genA1.
 	cAStale, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":1}`)}, keyA1)
@@ -404,9 +387,7 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	if err := h.Input(cAStale, []byte("lifted-stale\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "lifted stale-key child output", func() (bool, string) {
-		return strings.Contains(sink.output(cAStale), "pipe-reply:lifted-stale"), sink.output(cAStale)
-	})
+	sink.waitOutput(t, h, cAStale, "pipe-reply:lifted-stale")
 
 	// Explicit credGen=2 reuses the lifted primary shard; slot-b credGen=1 continues reusing its primary.
 	cA2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2"}`)}, keyA2)
@@ -445,9 +426,7 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	if err := h.Input(cA2, []byte("after-force-drain\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "force-drained cA2 output", func() (bool, string) {
-		return strings.Contains(sink.output(cA2), "pipe-reply:after-force-drain"), sink.output(cA2)
-	})
+	sink.waitOutput(t, h, cA2, "pipe-reply:after-force-drain")
 
 	cAStaleAfterForce, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":2}`)}, keyA1)
 	if err != nil {
@@ -691,9 +670,7 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 		if err := h.Input(resA.id, []byte("overlap-a\n"), false); err != nil {
 			t.Fatal(err)
 		}
-		wstestutil.Wait(t, "overlap-a output", func() (bool, string) {
-			return strings.Contains(sink.output(resA.id), "pipe-reply:overlap-a"), sink.output(resA.id)
-		})
+		sink.waitOutput(t, h, resA.id, "pipe-reply:overlap-a")
 		res, release := h.StopAllFenced()
 		release()
 		if len(res.Remaining) != 0 {
@@ -955,15 +932,11 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 	if _, err := h1.Spawn(id, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "pipe-ready addr", func() (bool, string) {
-		return strings.Contains(sink1.output(id), "pipe-ready:"), sink1.output(id)
-	})
+	sink1.waitOutput(t, h1, id, "pipe-ready:")
 	if err := h1.Input(id, []byte("before-restart\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "before-restart delivered", func() (bool, string) {
-		return strings.Contains(sink1.output(id), "pipe-reply:before-restart"), sink1.output(id)
-	})
+	sink1.waitOutput(t, h1, id, "pipe-reply:before-restart")
 
 	var ctrlAddr string
 	for _, line := range strings.Split(sink1.output(id), "\n") {
@@ -986,10 +959,12 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 		t.Fatal("expected positive sequence number before daemon restart")
 	}
 
-	h1.mu.Lock()
-	g1 := h1.entries[id].generation
-	ep := g1.clients[harnessRole].Endpoint()
-	h1.mu.Unlock()
+	before := sink1.liveChild(t, h1, id, "before detach")
+	if before.client == nil {
+		t.Fatalf("missing client before detach: child=%s %s", id, before.state)
+	}
+	g1 := before.entry.generation
+	ep := before.client.Endpoint()
 
 	// Closing h1 detaches without stopping the shard or its virtual child.
 	h1.Close()
@@ -1026,9 +1001,7 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 	sink2 := newShardRecorderSink()
 	h2.AddSink(sink2)
 	h2.Scan()
-	wstestutil.Wait(t, "while-detached replayed on h2 Scan", func() (bool, string) {
-		return strings.Contains(sink2.output(id), "ctrl:while-detached"), sink2.output(id)
-	})
+	sink2.waitOutput(t, h2, id, "ctrl:while-detached")
 
 	// Verify explicit FromSeq replay after lastSeq omits pre-cursor records.
 	replaySink := newShardRecorderSink()
@@ -1036,9 +1009,7 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 	if err := h2.ReplayFrom(id, lastSeq+1); err != nil {
 		t.Fatalf("ReplayFrom after restart: %v", err)
 	}
-	wstestutil.Wait(t, "while-detached replayed from seq", func() (bool, string) {
-		return strings.Contains(replaySink.output(id), "ctrl:while-detached"), replaySink.output(id)
-	})
+	replaySink.waitOutput(t, h2, id, "ctrl:while-detached")
 	for _, ev := range replaySink.outputEvents(id) {
 		if ev.Seq <= lastSeq {
 			t.Fatalf("FromSeq replay delivered pre-cursor seq=%d <= lastSeq=%d (%q)", ev.Seq, lastSeq, ev.Data)
@@ -1064,9 +1035,7 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h2.mu.Lock()
-	g2 := h2.entries[newID].generation
-	h2.mu.Unlock()
+	g2 := sink2.liveChild(t, h2, newID, "new reservation").entry.generation
 	if g2.record.ID == g1.record.ID {
 		t.Fatalf("h2 reused foreign-boot shard %s", g1.record.ID)
 	}
@@ -1075,9 +1044,7 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 	if err := h2.Input(id, []byte("after-restart\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "after-restart output", func() (bool, string) {
-		return strings.Contains(sink2.output(id), "pipe-reply:after-restart"), sink2.output(id)
-	})
+	sink2.waitOutput(t, h2, id, "pipe-reply:after-restart")
 	if err := h2.Input(id, []byte("exit\n"), false); err != nil {
 		t.Fatal(err)
 	}
@@ -1625,20 +1592,7 @@ func newObservedShardHub(t *testing.T, root string, configure func(*core.EnsureO
 	if configure != nil {
 		configure(&opts)
 	}
-	mgr, err := core.NewManager(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := New(Options{
-		Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(root, "holders")}),
-		Core:   mgr,
-		OnExit: func(wsholder.Descriptor, wsholder.Exit) error { return nil },
-	})
-	wstestutil.CloseBeforeTempDir(t, func() error {
-		h.Close()
-		return nil
-	})
-	return h
+	return newShardFixtureHub(t, opts, func(wsholder.Descriptor, wsholder.Exit) error { return nil })
 }
 
 type shardLaunchResult struct {
@@ -1648,14 +1602,8 @@ type shardLaunchResult struct {
 
 func awaitShardSignalOrEarlyResult(t *testing.T, what string, signal <-chan struct{}, early <-chan shardLaunchResult) {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
-	select {
-	case <-signal:
-	case res := <-early:
+	if res, returned := wstestutil.WaitSignalOr(t, what, signal, early); returned {
 		t.Fatalf("%s returned before reaching barrier: id=%q err=%v", what, res.id, res.err)
-	case <-timer.C:
-		t.Fatalf("timed out waiting for %s", what)
 	}
 }
 
@@ -1850,15 +1798,9 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 			t.Fatalf("slot B Spawn failed while slot A stalled: %v", err)
 		}
 		sendJSONRPC(t, h, resB.id, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
-		wstestutil.Wait(t, "slot B acp initialize", func() (bool, string) {
-			out := sink.output(resB.id)
-			return strings.Contains(out, `"protocolVersion":1`), out
-		})
+		sink.waitOutput(t, h, resB.id, `"protocolVersion":1`)
 		sendJSONRPC(t, h, resB.id, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": map[string]any{"cwd": cwdB}})
-		wstestutil.Wait(t, "slot B acp session/new", func() (bool, string) {
-			out := sink.output(resB.id)
-			return strings.Contains(out, `"sessionId":"sess-1"`), out
-		})
+		sink.waitOutput(t, h, resB.id, `"sessionId":"sess-1"`)
 		sendJSONRPC(t, h, resB.id, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      3,
@@ -1866,10 +1808,7 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 			"params":  map[string]any{"sessionId": "sess-1", "prompt": "while-a-stalled"},
 		})
 		wantChunkB := fmt.Sprintf("pid:%d:sess-1:while-a-stalled", stB.PID)
-		wstestutil.Wait(t, "slot B acp prompt while slot A stalled", func() (bool, string) {
-			out := sink.output(resB.id)
-			return strings.Contains(out, wantChunkB), out
-		})
+		sink.waitOutput(t, h, resB.id, wantChunkB)
 
 		// Warm reuse on slot B while slot A remains stalled performs zero holder file operations.
 		beforeWarmB := obs.snapshot()
@@ -1999,10 +1938,7 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 			t.Fatalf("slot B Spawn failed while seeded slot A stalled: %v", err)
 		}
 		sendJSONRPC(t, h, resB.id, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
-		wstestutil.Wait(t, "slot B acp initialize while seeded slot A stalled", func() (bool, string) {
-			out := sink.output(resB.id)
-			return strings.Contains(out, `"protocolVersion":1`), out
-		})
+		sink.waitOutput(t, h, resB.id, `"protocolVersion":1`)
 
 		select {
 		case earlyA := <-launchADone:
