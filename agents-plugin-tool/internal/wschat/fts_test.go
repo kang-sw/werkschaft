@@ -49,7 +49,7 @@ func TestFTSVisibleTextAndLegacyUpgrade(t *testing.T) {
 	}
 	p := NewProjector(nil, nil, nil)
 	for i := 0; i < 2; i++ {
-		if err := cache.WithTx(ctx, func(tx *sql.Tx) error { return p.Migrate(ctx, tx) }); err != nil {
+		if err := cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error { return p.Migrate(ctx, tx) }); err != nil {
 			t.Fatal(err)
 		}
 		check()

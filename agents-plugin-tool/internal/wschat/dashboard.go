@@ -28,7 +28,7 @@ type DrawerView struct {
 // the badge source. An unbound drawer spans every visible workspace.
 func (s *Store) DrawerView(ctx context.Context, drawer Drawer) (DrawerView, error) {
 	view := DrawerView{Drawer: drawer}
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		view.UnreadCount, view.UnreadMentionCount = 0, 0
 		view.WorkspaceRemoved = false
 		if drawer.WorkspaceExtID != "" {
@@ -45,7 +45,7 @@ func (s *Store) DrawerView(ctx context.Context, drawer Drawer) (DrawerView, erro
 // retaining the selected folder when no adapter-declared Sent folder exists.
 func (s *Store) ComposeTarget(ctx context.Context, plugin string, selected ConversationTarget) (ConversationTarget, error) {
 	target := selected
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		target = selected
 		err := tx.QueryRowContext(ctx, `SELECT r.conversation_ext_id FROM chat_conversations r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.kind='mail_folder' AND r.folder_role='sent' AND r.is_archived=0 AND r.tombstone=0 AND `+workspaceVisible+` ORDER BY r.conversation_ext_id LIMIT 1`, plugin, selected.WorkspaceID).Scan(&target.ConversationExtID)
 		if err == sql.ErrNoRows {
@@ -81,7 +81,7 @@ func (s *Service) ValidateSend(ctx context.Context, plugin string, p SendParams)
 // WorkspaceRemoved distinguishes missing metadata from an explicit removal.
 func (s *Store) WorkspaceRemoved(ctx context.Context, plugin, workspace string) (bool, error) {
 	var removed bool
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM chat_workspaces WHERE plugin_id=? AND workspace_ext_id=? AND tombstone=1)", plugin, workspace).Scan(&removed)
 	})
 	return removed, err

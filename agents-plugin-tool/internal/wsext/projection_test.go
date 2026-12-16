@@ -54,7 +54,9 @@ func (*fixtureProjector) OnDeletePlugin(ctx context.Context, tx *sql.Tx, plugin 
 }
 func (p *fixtureProjector) AfterCommit(plugin string, events []ProjectionEvent) {
 	p.events = append(p.events, events...)
-	err := p.cache.WithReadTx(context.Background(), func(tx *sql.Tx) error { return tx.QueryRow(`SELECT count(*) FROM projected`).Scan(&p.readBack) })
+	err := p.cache.WithReadTx(context.Background(), func(_ context.Context, tx *sql.Tx) error {
+		return tx.QueryRow(`SELECT count(*) FROM projected`).Scan(&p.readBack)
+	})
 	if err != nil {
 		panic(err)
 	}
@@ -107,7 +109,7 @@ func TestProjectorValidationAtomicitySnapshotAndAfterCommit(t *testing.T) {
 	if err := cache.DeletePluginData(context.Background(), "demo-ext"); err != nil {
 		t.Fatal(err)
 	}
-	if err := cache.WithReadTx(context.Background(), func(tx *sql.Tx) error {
+	if err := cache.WithReadTx(context.Background(), func(_ context.Context, tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRow(`SELECT count(*) FROM projected`).Scan(&n); err != nil {
 			return err
@@ -222,7 +224,7 @@ func TestSnapshotRejectedReplacementPreservesRecordAndProjection(t *testing.T) {
 		if err != nil || !found || row.Tombstone || row.Data["body"] != "original" {
 			t.Fatalf("prior row = %+v, found=%v, err=%v", row, found, err)
 		}
-		if err := cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		if err := cache.WithReadTx(ctx, func(_ context.Context, tx *sql.Tx) error {
 			var body string
 			if err := tx.QueryRow("SELECT body FROM projected WHERE plugin=? AND key=?", "demo-ext", "a").Scan(&body); err != nil {
 				return err

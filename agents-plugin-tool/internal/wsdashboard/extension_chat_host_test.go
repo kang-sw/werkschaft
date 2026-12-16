@@ -31,8 +31,8 @@ func TestDaemonChatRegistrationAndInstalledSnapshotSafety(t *testing.T) {
 				if err != nil || result.Applied != 1 {
 					t.Fatalf("seed=%+v %v", result, err)
 				}
-				if err = cache.WithTx(ctx, func(tx *sql.Tx) error {
-					_, err := tx.Exec(`INSERT INTO chat_drawers(drawer_id,plugin_id,domain,label,created_at_ms,updated_at_ms) VALUES(?,?,'chat','saved',1,1)`, plugin, plugin)
+				if err = cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `INSERT INTO chat_drawers(drawer_id,plugin_id,domain,label,created_at_ms,updated_at_ms) VALUES(?,?,'chat','saved',1,1)`, plugin, plugin)
 					return err
 				}); err != nil {
 					t.Fatal(err)
@@ -40,8 +40,8 @@ func TestDaemonChatRegistrationAndInstalledSnapshotSafety(t *testing.T) {
 			}
 			// Simulate an older binary uninstall: it deletes ext_records but cannot
 			// know the new projection or host-owned tables.
-			if err = cache.WithTx(ctx, func(tx *sql.Tx) error {
-				_, err := tx.Exec(`DELETE FROM ext_records WHERE plugin_id='gone-chat'`)
+			if err = cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `DELETE FROM ext_records WHERE plugin_id='gone-chat'`)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -81,8 +81,8 @@ func TestDaemonChatRegistrationAndInstalledSnapshotSafety(t *testing.T) {
 			for _, table := range []string{"chat_messages", "chat_drawers"} {
 				for _, plugin := range []string{"keep-chat", "gone-chat"} {
 					var count int
-					if err = d.ExtCache().WithReadTx(ctx, func(tx *sql.Tx) error {
-						return tx.QueryRow("SELECT count(*) FROM "+table+" WHERE plugin_id=?", plugin).Scan(&count)
+					if err = d.ExtCache().WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+						return tx.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE plugin_id=?", plugin).Scan(&count)
 					}); err != nil {
 						t.Fatal(err)
 					}

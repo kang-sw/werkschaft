@@ -149,7 +149,9 @@ func chatMockEvent(t *testing.T, lines <-chan extChatSSELine, kind string) extCh
 func chatMockCount(t *testing.T, d *Daemon, query string, args ...any) int64 {
 	t.Helper()
 	var n int64
-	if err := d.extCache.WithReadTx(context.Background(), func(tx *sql.Tx) error { return tx.QueryRow(query, args...).Scan(&n) }); err != nil {
+	if err := d.extCache.WithReadTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, query, args...).Scan(&n)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return n

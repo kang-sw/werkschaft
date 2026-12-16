@@ -239,8 +239,8 @@ func (f *extChatMockFixture) expectRPC(t *testing.T, methods ...string) {
 func (f *extChatMockFixture) dbText(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	var value string
-	if err := f.runtime.cache.WithReadTx(context.Background(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(context.Background(), query, args...).Scan(&value)
+	if err := f.runtime.cache.WithReadTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, query, args...).Scan(&value)
 	}); err != nil {
 		t.Fatal(err)
 	}
