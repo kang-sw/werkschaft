@@ -906,6 +906,7 @@ func (c *conv) kickInput() {
 	// The release check above is a snapshot: a release notice can land
 	// between it and the send, so the send is admitted against it once more
 	// (admitInput).
+	previousIDs, previousWarning := c.wbInputIDs, c.wbWarning
 	refusedBy := c.admitInput(func() {
 		if c.rec.Lead && c.rec.BoardSidecarEnabled {
 			c.noteBoardSidecarInputs(inputs)
@@ -949,7 +950,13 @@ func (c *conv) kickInput() {
 			err = c.runCommand(*cmd)
 		}
 	})
-	// A committed durable turn delivers its text on its retry too.
+	// A failed send never started this interaction. A committed durable
+	// turn, on the other hand, delivers the same input on retry.
+	if !committed && (refusedBy != "" || err != nil) && c.wbWarning != previousWarning {
+		c.mu.Lock()
+		c.wbInputIDs, c.wbWarning = previousIDs, previousWarning
+		c.mu.Unlock()
+	}
 	c.companionLiveSettled(refusedBy == "" && (err == nil || committed))
 	if refusedBy != "" {
 		// Nothing was sent: the input stays queued (persisted above), as a

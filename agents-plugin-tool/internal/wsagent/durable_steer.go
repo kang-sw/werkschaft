@@ -18,6 +18,9 @@ type durableSteer struct {
 	// carries; a requeued steer returns to the report queue as Clean so the
 	// directive never leaks into a later turn. Empty when Text has none.
 	Clean string `json:"clean,omitempty"`
+	// Board IDs travel in the top-level queue stamp, keyed by ID. Older
+	// record writers rebuild this nested struct and would lose new fields.
+	board *boardSteerStamp
 }
 
 type durableSteerProcess interface {
@@ -93,7 +96,11 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		}
 		parts := recordParts(recs)
 		c.noteSteerWhiteboard(recs)
-		if c.queueDurableSteer(p, c.directedSteer(partsText(parts), recs, covered), names, liveEvents(parts)) && steeredGenuine(recs) {
+		steer := c.directedSteer(partsText(parts), recs, covered)
+		if ids := c.boardSteerIDs(recs); len(ids) > 0 {
+			steer.board = &boardSteerStamp{IDs: ids, WhiteboardFirst: c.rec.WhiteboardOnly}
+		}
+		if c.queueDurableSteer(p, steer, names, liveEvents(parts)) && steeredGenuine(recs) {
 			c.noteGenuineSteer()
 		}
 	})
@@ -208,13 +215,19 @@ func (c *conv) acceptDurableSteer(id string) {
 	if pos < 0 {
 		return
 	}
-	c.submittedRemoteMail(c.rec.DurableSteers[pos].Mail)
+	steer := c.rec.DurableSteers[pos]
+	c.submittedRemoteMail(steer.Mail)
 	c.compactionAmbientSteerAccepted(id)
-	mark := max(c.turnMark, c.rec.DurableSteers[pos].Mark)
+	mark := max(c.turnMark, steer.Mark)
 	err := c.commitDurableRecord(func(rec *Record) {
 		rec.DurableSteers = slices.Delete(slices.Clone(rec.DurableSteers), pos, pos+1)
 		rec.TurnMark = mark
-	}, func() { c.turnMark = mark })
+	}, func() {
+		c.turnMark = mark
+		if steer.board != nil {
+			c.acceptBoardSteerLocked(steer.board.IDs)
+		}
+	})
 	if err != nil {
 		c.durableTurnError("save steering receipt", err)
 		// Replay the receipt before accepting the turn's terminal event.
@@ -228,6 +241,7 @@ func requeueDurableSteers(rec *Record) {
 		return
 	}
 	rec.Reports = slices.Clone(rec.Reports)
+	var queued []QueuedInput
 	for _, steer := range rec.DurableSteers {
 		text := steer.Text
 		if steer.Clean != "" {
@@ -238,7 +252,26 @@ func requeueDurableSteers(rec *Record) {
 		}
 		// The steer's text joins a batch's parts: split it again so each
 		// exec notice keeps its own element (splitReportTexts).
-		rec.Reports = append(rec.Reports, splitReportTexts(text)...)
+		parts := splitReportTexts(text)
+		if steer.board != nil {
+			// An untaken user steer is a new input on its fallback turn.
+			// Preserve its IDs through the ordinary queue and keep exec
+			// notices separate, as in the report fallback.
+			ids := steer.board.IDs
+			for _, part := range reportParts(parts) {
+				in := QueuedInput{Text: part.Text, Exec: part.Exec, After: rec.TurnMark}
+				if !part.Exec && len(ids) > 0 {
+					in.User, in.WhiteboardFirst = true, steer.board.WhiteboardFirst
+					in.boardInboxIDs, ids = ids, nil
+				}
+				queued = append(queued, in)
+			}
+			continue
+		}
+		rec.Reports = append(rec.Reports, parts...)
+	}
+	if len(queued) > 0 {
+		rec.Queued = slices.Concat(rec.Queued, queued)
 	}
 	rec.DurableSteers = nil
 }

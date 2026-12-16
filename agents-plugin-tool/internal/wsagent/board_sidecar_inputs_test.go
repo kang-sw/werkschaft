@@ -219,10 +219,15 @@ func TestBoardSidecarInputsSteerAndPassiveWake(t *testing.T) {
 		t.Fatalf("passive wake replaced pending interaction: %v", ids)
 	}
 	ids[0] = "mutated"
-	c.noteSteerWhiteboard([]wsinbox.Record{
+	recs := []wsinbox.Record{
 		{Name: "notice.json", Entry: wsinbox.Entry{EventID: "exec"}},
 		{Name: "steer.json", Entry: wsinbox.Entry{WhiteboardFirst: true}},
-	})
+	}
+	c.noteSteerWhiteboard(recs)
+	if ids, cell, _ = c.r.BoardSidecarInputs(key); cell != first || !slices.Equal(ids, []string{"original"}) {
+		t.Fatalf("pending steer took over the interaction: %v", ids)
+	}
+	c.acceptBoardSteer(c.boardSteerIDs(recs))
 	ids, cell, _ = c.r.BoardSidecarInputs(key)
 	if cell == nil || cell == first || !slices.Equal(ids, []string{"original", "steer"}) {
 		t.Fatalf("steer did not extend the owned input set: %v", ids)

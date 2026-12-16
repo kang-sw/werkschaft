@@ -72,6 +72,7 @@ func (c *conv) steer() {
 		}
 		return
 	}
+	c.acceptBoardSteer(c.boardSteerIDs(recs))
 	c.applyLive(liveEvents(parts))
 	c.compactionAmbientSettled(true)
 	if steeredGenuine(recs) {

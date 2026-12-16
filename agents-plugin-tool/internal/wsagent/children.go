@@ -681,6 +681,10 @@ func (c *conv) steerTaken(text string, quiet bool) {
 					c.inboxMutated(len(s.InboxClaims))
 				}
 			}
+			if c.rec.BoardSidecarEnabled && len(s.Queued) > 0 {
+				ids, _ := boardUserInputs(s.Queued)
+				c.acceptBoardSteer(ids)
+			}
 			// A confirmed lead steer deferred its user/wake bubble until
 			// acceptance; because saveSteered above already removed s from
 			// Record.Steered, publishing here runs once even when acceptance

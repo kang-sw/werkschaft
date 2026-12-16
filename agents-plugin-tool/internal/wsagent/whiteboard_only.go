@@ -186,20 +186,43 @@ func (c *conv) setWhiteboardOnlyOp(next bool) (int64, error) {
 }
 
 // noteSteerWhiteboard persists the sticky state the steered records leave,
-// before their directive is composed (steerWithDirective).
+// before their directive is composed. The current interaction still owns
+// its IDs and warning until the backend takes the steer.
 func (c *conv) noteSteerWhiteboard(recs []wsinbox.Record) {
 	c.setWhiteboardOnly(whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs))
-	if c.rec.Lead && c.rec.BoardSidecarEnabled {
-		var ids []string
-		for _, rec := range recs {
-			if rec.Entry.WhiteboardFirst || userOriginEntry(rec.Entry) {
-				ids = append(ids, rec.ID())
-			}
-		}
-		if len(ids) > 0 {
-			c.publishBoardSidecarInputs(append(slices.Clone(c.wbInputIDs), ids...))
+}
+
+func (c *conv) boardSteerIDs(recs []wsinbox.Record) []string {
+	if !c.rec.Lead || !c.rec.BoardSidecarEnabled {
+		return nil
+	}
+	var ids []string
+	for _, rec := range recs {
+		if rec.Entry.WhiteboardFirst || userOriginEntry(rec.Entry) {
+			ids = append(ids, rec.ID())
 		}
 	}
+	return ids
+}
+
+func (c *conv) acceptBoardSteer(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.acceptBoardSteerLocked(ids)
+}
+
+// Durable receipts publish under the same lock as the journal transition.
+func (c *conv) acceptBoardSteerLocked(ids []string) {
+	if !c.rec.Lead || !c.rec.BoardSidecarEnabled {
+		return
+	}
+	ids = ids[max(0, len(ids)-wsinbox.DrainedCap):]
+	keep := wsinbox.DrainedCap - len(ids)
+	c.wbInputIDs = slices.Concat(c.wbInputIDs[max(0, len(c.wbInputIDs)-keep):], ids)
+	c.wbWarning = new(BoardSidecarWarning)
 }
 
 // BoardSidecarWarning belongs to one lead interaction, including after the
@@ -248,17 +271,20 @@ func (r *Runner) BoardSidecarInputs(boardKey string) ([]string, *BoardSidecarWar
 	return slices.Clone(c.wbInputIDs), c.wbWarning, true
 }
 
-// Publish before the backend can call execute. nextTurn may leave other
-// drained records queued behind a slash command. Only take this send's IDs.
-func (c *conv) noteBoardSidecarInputs(inputs []QueuedInput) {
-	var ids []string
-	user := false
+func boardUserInputs(inputs []QueuedInput) (ids []string, user bool) {
 	for _, in := range inputs {
 		if in.WhiteboardFirst || in.User {
 			user = true
 			ids = append(ids, in.boardInputIDs()...)
 		}
 	}
+	return ids, user
+}
+
+// Publish before the backend can call execute. nextTurn may leave other
+// drained records queued behind a slash command. Only take this send's IDs.
+func (c *conv) noteBoardSidecarInputs(inputs []QueuedInput) {
+	ids, user := boardUserInputs(inputs)
 	if !user {
 		// A passive wake can continue the same outstanding interaction.
 		if c.wbWarning != nil && c.wbWarning.state.Load() == boardPending {
