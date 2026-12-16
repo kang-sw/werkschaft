@@ -250,7 +250,7 @@ func (f *executeRecovery) awaitSettlement(t *testing.T, w *executeWorker) {
 	})
 }
 
-func (f *executeRecovery) mail(t *testing.T, w *executeWorker, want string) {
+func (f *executeRecovery) mail(t *testing.T, w *executeWorker, want string) boardExecuteResult {
 	t.Helper()
 	mail, err := NewLeadMailbox(f.dir).Drain(f.root, f.key, nil)
 	if err != nil {
@@ -260,7 +260,7 @@ func (f *executeRecovery) mail(t *testing.T, w *executeWorker, want string) {
 		if len(mail) != 0 {
 			t.Fatalf("unexpected mail: %+v", mail)
 		}
-		return
+		return boardExecuteResult{}
 	}
 	if len(mail) != 1 || mail[0].Sender != w.id {
 		t.Fatalf("mail: %+v", mail)
@@ -270,6 +270,7 @@ func (f *executeRecovery) mail(t *testing.T, w *executeWorker, want string) {
 	if start < 0 || json.Unmarshal([]byte(mail[0].Text[start:]), &got) != nil || got.Status != want || got.RequestID != w.request || got.AgentID != "id:"+w.id || got.Error == "" {
 		t.Fatalf("wrong failure: %q", mail[0].Text)
 	}
+	return got
 }
 
 func TestWhiteboardExecuteRecoveryInterrupted(t *testing.T) {
@@ -279,6 +280,7 @@ func TestWhiteboardExecuteRecoveryInterrupted(t *testing.T) {
 			ctx := context.Background()
 			args := executeArgs()
 			args["async"] = true
+			args["intents"].(map[string]string)["later"] = "Add a second topic."
 			call := f.execute(t, ctx, args)
 			w := f.worker(t, call)
 			f.detach(t, call, w, false)
@@ -288,18 +290,28 @@ func TestWhiteboardExecuteRecoveryInterrupted(t *testing.T) {
 			if revision == 0 || rec.BoardSidecarRequest != w.request || !rec.BoardSidecarJSON || rec.BoardSidecarMark == 0 || !rec.TurnOpen {
 				t.Fatal("request or accepted change not checkpointed")
 			}
-			status := "partial"
+			if strings.Contains(rec.BoardSidecarInterruption, "Add a") || strings.Contains(rec.BoardSidecarInterruption, "Plan") ||
+				strings.Contains(rec.BoardSidecarInterruption, "First") || strings.Contains(rec.BoardSidecarInterruption, "<wb:") {
+				t.Fatal("checkpoint included authored content")
+			}
 			switch mode {
 			case "restart":
 				f.restart(t)
-				status = "failed"
 			case "interrupted":
 				w.interrupt()
 			case "failed":
 				w.proc.events <- wsagent.Event{TurnEnd: true, TurnError: "fixture failure"}
 			}
 			f.awaitSettlement(t, w)
-			f.mail(t, w, status)
+			got := f.mail(t, w, "partial")
+			item := got.Results["plan"]
+			if len(got.Results) != 2 || got.Results["later"].Status != "failed" || item.Status != "partial" ||
+				!slices.Equal(item.IDs, []int{41}) || !slices.Equal(item.Panels, []string{"p1"}) || !slices.Equal(item.Entries, []string{"e3"}) {
+				t.Fatalf("lost committed or outstanding intent: %+v", got)
+			}
+			if f.bound(t, w).BoardSidecarInterruption != "" {
+				t.Fatal("terminal checkpoint retained interruption report")
+			}
 			f.restart(t)
 			f.mail(t, w, "")
 			if len(f.backend.snapshot()) != 1 || f.boards.Revision(f.root, f.key) != 0 {
@@ -325,6 +337,107 @@ func TestWhiteboardExecuteRecoveryInterrupted(t *testing.T) {
 			f.host.Close()
 			f.mail(t, w, "")
 		})
+	}
+}
+
+func TestWhiteboardExecuteRecoveryBeforeCommit(t *testing.T) {
+	f := newExecuteRecovery(t)
+	args := executeArgs()
+	args["async"] = true
+	args["intents"].(map[string]string)["other"] = "Review the plan."
+	call := f.execute(t, context.Background(), args)
+	w := f.worker(t, call)
+	f.detach(t, call, w, false)
+	f.restart(t)
+	f.awaitSettlement(t, w)
+	got := f.mail(t, w, "failed")
+	if len(got.Results) != 2 || got.Results["plan"].Status != "failed" || got.Results["other"].Status != "failed" {
+		t.Fatalf("missing uncommitted intent: %+v", got)
+	}
+}
+
+func TestWhiteboardExecuteRecoveryText(t *testing.T) {
+	f := newExecuteRecovery(t)
+	args := executeArgs()
+	delete(args, "format")
+	args["async"] = true
+	call := f.execute(t, context.Background(), args)
+	w := f.worker(t, call)
+	if text := mcpResearchText(t, call.await(t), false); !strings.Contains(text, "status: in_flight") {
+		t.Fatal(text)
+	}
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	mcpResearchText(t, w.update("plan", `<wb:topic name="design"><wb:add class="check"><wb:title>Next</wb:title></wb:add></wb:topic>`), false)
+	want := f.bound(t, w).BoardSidecarInterruption
+	if !strings.Contains(want, "status: partial\nrequest_id: "+w.request+"\nagent_id: id:"+w.id) ||
+		!strings.Contains(want, "plan: partial (41) (42) panels=p1 entries=e3") {
+		t.Fatalf("missing cumulative evidence before restart: %q", want)
+	}
+	f.restart(t)
+	f.awaitSettlement(t, w)
+	mail, err := NewLeadMailbox(f.dir).Drain(f.root, f.key, nil)
+	if err != nil || len(mail) != 1 || mail[0].Sender != w.id || !strings.HasSuffix(mail[0].Text, want) {
+		t.Fatalf("interruption mail: %+v, %v", mail, err)
+	}
+	f.restart(t)
+	f.mail(t, w, "")
+}
+
+type failingCheckpointHost struct{ *executeHost }
+
+func (h failingCheckpointHost) CheckpointBoardSidecar(_, _, _, _ string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return fmt.Errorf("storage failure for %s", h.lead.WSKey)
+}
+
+func TestWhiteboardExecuteCheckpointFailure(t *testing.T) {
+	f := newExecuteFixture(t)
+	f.server.agents = failingCheckpointHost{f.owner}
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	text := mcpResearchText(t, w.update("plan", executeCommands), true)
+	if !strings.Contains(text, "checkpoint failed") || !strings.Contains(text, "do not resend") ||
+		!strings.Contains(text, "(41)") || strings.Contains(text, f.key) {
+		t.Fatalf("wrong acknowledgement: %q", text)
+	}
+	w.proc.reply(`{"plan":"done"}`)
+	got := executeResult(t, call.await(t), false)
+	item := got.Results["plan"]
+	if got.Status != "partial" || item.Status != "partial" || !strings.Contains(item.Error, "checkpoint failed") ||
+		!slices.Equal(item.IDs, []int{41}) || !slices.Equal(item.Panels, []string{"p1"}) || !slices.Equal(item.Entries, []string{"e3"}) {
+		t.Fatalf("lost evidence after checkpoint failure: %+v", got)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+func TestBoardIntentRecoveryBound(t *testing.T) {
+	intents := make(map[string]any)
+	for i := range 32 {
+		intents[fmt.Sprintf("%048d", i)] = "Do not persist this instruction."
+	}
+	p, _, _, err := parseBoardExecution("owner", map[string]any{"intents": intents, "format": "json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range p.items {
+		item.changed = true
+		for i := range 33 {
+			item.IDs = append(item.IDs, i+1)
+			item.Entries = append(item.Entries, fmt.Sprintf("e%019d", i))
+			item.Panels = append(item.Panels, fmt.Sprintf("p%019d", i))
+		}
+	}
+	report := p.interruptionLocked()
+	var got boardExecuteResult
+	if len(report) > 96<<10 || json.Unmarshal([]byte(report), &got) != nil || len(got.Results) != 32 ||
+		!strings.Contains(got.Error, "truncated") || strings.Contains(report, "persist this instruction") {
+		t.Fatalf("invalid bounded checkpoint: bytes=%d keys=%d error=%q", len(report), len(got.Results), got.Error)
+	}
+	for key, item := range got.Results {
+		if item.Status != "partial" || len(item.IDs) == 0 || item.IDs[0] != 1 || len(p.items[key].IDs) != 33 {
+			t.Fatal("checkpoint truncation lost an intent or modified live evidence")
+		}
 	}
 }
 

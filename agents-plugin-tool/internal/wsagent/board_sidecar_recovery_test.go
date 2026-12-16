@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -60,12 +61,13 @@ func TestBoardSidecarChildRecordReopen(t *testing.T) {
 	reopen()
 	var rec Record
 	read(&rec)
-	if rec.Label != "legacy" || rec.BoardSidecarRequest != "" || rec.BoardSidecarMark != 0 || rec.BoardSidecarJSON || rec.BoardSidecarQuota || rec.BoardSidecarResetAt != 0 || rec.isBoardSidecar() {
+	if rec.Label != "legacy" || rec.BoardSidecarInterruption != "" || rec.BoardSidecarRequest != "" || rec.BoardSidecarMark != 0 || rec.BoardSidecarJSON || rec.BoardSidecarQuota || rec.BoardSidecarResetAt != 0 || rec.isBoardSidecar() {
 		t.Fatal("legacy child acquired executor state")
 	}
 	// Exercise every additive member together so a dropped zero value cannot pass.
 	rec = recoveryChild(h, "owner-key", child)
 	rec.BoardSidecarRequest, rec.BoardSidecarMark, rec.BoardSidecarJSON = "request-a", 9007199254740993, true
+	rec.BoardSidecarInterruption = `{"status":"partial","request_id":"request-a","results":{"plan":{"status":"partial","ids":[41],"panels":["p1"],"entries":["e3"]}}}`
 	rec.BoardSidecarQuota, rec.BoardSidecarResetAt = true, 1900000000123
 	if err := db.PutRecord(ctx, id, "", sidecarRow(t, rec)); err != nil {
 		t.Fatal(err)
@@ -80,7 +82,8 @@ func TestBoardSidecarChildRecordReopen(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"board_sidecar_request": `"request-a"`, "board_sidecar_mark": "9007199254740993", "board_sidecar_json": "true",
-		"board_sidecar_quota": "true", "board_sidecar_reset_at": "1900000000123",
+		"board_sidecar_interruption": string(sidecarRow(t, rec.BoardSidecarInterruption)),
+		"board_sidecar_quota":        "true", "board_sidecar_reset_at": "1900000000123",
 	} {
 		if string(old.unknown[key]) != want || string(fields[key]) != want {
 			t.Fatalf("old codec lost %s: read %s wrote %s", key, old.unknown[key], fields[key])
@@ -97,8 +100,40 @@ func TestBoardSidecarChildRecordReopen(t *testing.T) {
 	var got Record
 	read(&got)
 	if !got.BoardSidecarFor("owner-key", child) || got.Label != old.Label || got.BoardSidecarRequest != rec.BoardSidecarRequest ||
+		boardSidecarInterruption(got) != rec.BoardSidecarInterruption ||
 		got.BoardSidecarMark != rec.BoardSidecarMark || !got.BoardSidecarJSON || !got.BoardSidecarQuota || got.BoardSidecarResetAt != rec.BoardSidecarResetAt {
 		t.Fatal("new SQLite reader lost the old edit, lineage or recovery metadata")
+	}
+}
+
+func TestBoardSidecarCheckpointFailure(t *testing.T) {
+	h := newLeadHarness(t)
+	rec := recoveryChild(h, "owner", "child")
+	rec.BoardSidecarRequest = "current"
+	c := &conv{rec: rec, dir: wsdashboard.SessionDir(h.dir, rec.ReplyID)}
+	r := &Runner{convs: map[string]*conv{rec.ReplyID: c}}
+	c.r = r
+	c.onPersistRecord = func(Record) error { return fmt.Errorf("injected storage failure") }
+	const report = "status: partial\nrequest_id: current\nplan: partial (41)"
+	if err := r.CheckpointBoardSidecar("owner", "child", "current", report); err == nil ||
+		c.record().BoardSidecarInterruption != report || !c.recordDirty {
+		t.Fatalf("missing storage failure or lost dirty evidence: %v", err)
+	}
+	c.onPersistRecord = nil
+	if err := r.CheckpointBoardSidecar("owner", "child", "stale", "other"); err == nil ||
+		c.record().BoardSidecarInterruption != report {
+		t.Fatal("stale request replaced pending evidence")
+	}
+	c.flushRecord()
+	saved, err := readRecord(c.dir)
+	if err != nil || c.recordDirty || boardSidecarInterruption(saved) != report {
+		t.Fatalf("failed checkpoint did not survive retry: %v", err)
+	}
+	for _, invalid := range []string{"status: partial\nrequest_id: stale\nplan: partial (41)", "status: completed\nrequest_id: current\nplan: completed (41)"} {
+		rec.BoardSidecarInterruption = invalid
+		if got := boardSidecarInterruption(rec); !strings.HasPrefix(got, "status: failed\nrequest_id: current\n") {
+			t.Fatalf("accepted stale or successful result: %s", got)
+		}
 	}
 }
 

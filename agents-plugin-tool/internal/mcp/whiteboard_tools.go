@@ -259,7 +259,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	var observed boardMutationObservation
 	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)
 	if sidecar {
-		update.finish(outcome, observed.Committed, problems, err)
+		err = update.finish(outcome, observed.Committed, problems, err)
 	}
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.

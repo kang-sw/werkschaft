@@ -45,14 +45,15 @@ type OwnedTurn struct {
 // persistentTurn belongs to the conversation loop. Keep the prepared result
 // and delivery progress across checkpoint retries without touching Record.
 type persistentTurn struct {
-	bound      atomic.Bool
-	request    string
-	warning    *BoardSidecarWarning
-	asJSON     bool
-	resolve    func(func(string) (string, error)) error
-	recoverKey func(Record) error
-	validate   func(string) error
-	exhausted  *Record
+	bound        atomic.Bool
+	request      string
+	warning      *BoardSidecarWarning
+	asJSON       bool
+	interruption func() string
+	resolve      func(func(string) (string, error)) error
+	recoverKey   func(Record) error
+	validate     func(string) error
+	exhausted    *Record
 	// prompt is the literal owned dispatch kept in memory until delivery or
 	// withdrawal. The inbox holds only an inert notice, so raw intent bodies
 	// never enter composer parsing or survive for replay.
@@ -85,10 +86,12 @@ func NewPersistentTurn(async bool, prepare func(TurnResult) TurnResult, settled 
 }
 
 // ConfigureBoardSidecar attaches the daemon's route and binding checks before
-// admission. Only the request ID, reply format and send coverage survive a restart.
-func (t *OwnedTurn) ConfigureBoardSidecar(request string, asJSON bool, warning *BoardSidecarWarning, resolve func(func(string) (string, error)) error, recoverKey func(Record) error, validate func(string) error) {
+// admission. interruption supplies the keyed failure report for a restart
+// before the first update, once the dispatcher knows the child address.
+func (t *OwnedTurn) ConfigureBoardSidecar(request string, asJSON bool, interruption func() string, warning *BoardSidecarWarning, resolve func(func(string) (string, error)) error, recoverKey func(Record) error, validate func(string) error) {
 	p := t.persistent
 	p.request, p.asJSON, p.warning = request, asJSON, warning
+	p.interruption = interruption
 	p.resolve, p.recoverKey, p.validate = resolve, recoverKey, validate
 }
 

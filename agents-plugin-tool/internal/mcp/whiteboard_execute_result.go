@@ -130,6 +130,35 @@ func (p *boardExecution) result(status string) boardExecuteResult {
 	return r
 }
 
+// interruptionLocked snapshots only committed identifiers. Never seal the
+// request or include refusal text, which can quote authored commands. Divide
+// the budget across the fixed key set so later commits cannot displace an
+// earlier key's evidence. Board IDs are decimal with at most one prefix.
+func (p *boardExecution) interruptionLocked() string {
+	r := p.result("failed")
+	r.Error = "executor interrupted by restart"
+	r.Results = make(map[string]boardIntentResult, len(p.items))
+	limit := 1024 / len(p.items) // each of the three lists, within the runner's 96 KiB cap
+	truncated := false
+	for key, e := range p.items {
+		item := boardIntentResult{Status: "failed"}
+		if e.changed {
+			r.Status, item.Status = "partial", "partial"
+			item.IDs = e.IDs[:min(limit, len(e.IDs))]
+			item.Panels = e.Panels[:min(limit, len(e.Panels))]
+			item.Entries = e.Entries[:min(limit, len(e.Entries))]
+			if max(len(e.IDs), len(e.Panels), len(e.Entries)) > limit {
+				truncated = true
+			}
+		}
+		r.Results[key] = item
+	}
+	if truncated {
+		r.Error += ". Identifier lists truncated. Check the board before retrying"
+	}
+	return p.clean(r.format(p.json))
+}
+
 // prepare runs on the runner's child loop. Seal writes before taking
 // the snapshot, but leave the reservation in place until checkpoint/settle.
 func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {

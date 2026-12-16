@@ -72,6 +72,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool) error {
 			c.recoveringBoardSidecar = false
 		}
 		c.rec.BoardSidecarRequest, c.rec.BoardSidecarMark, c.rec.BoardSidecarJSON = next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON
+		c.rec.BoardSidecarInterruption = next.BoardSidecarInterruption
 		c.rec.BoardSidecarQuota, c.rec.BoardSidecarResetAt = next.BoardSidecarQuota, next.BoardSidecarResetAt
 		c.rec.Queued, c.rec.PendingCompaction = next.Queued, next.PendingCompaction
 	}

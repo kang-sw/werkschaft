@@ -61,18 +61,32 @@ func (u *boardIntentUpdate) unlock() {
 	}
 }
 
-func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, problems []string, err error) {
-	if u.locked {
-		defer u.unlock()
-		if !u.execution.sealed {
-			u.item.observe(out, committed, problems, err)
-			if committed && u.item.changed {
-				u.execution.warning.Commit()
-			}
-			if committed && u.answerTimes != nil {
-				u.execution.inputs = nil
-				u.execution.answerTimes = u.answerTimes
-			}
-		}
+func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, problems []string, err error) error {
+	if !u.locked {
+		return err
 	}
+	defer u.unlock()
+	p := u.execution
+	if p.sealed {
+		return err
+	}
+	u.item.observe(out, committed, problems, err)
+	if !committed {
+		return err
+	}
+	if u.item.changed {
+		p.warning.Commit()
+	}
+	if u.answerTimes != nil {
+		p.inputs = nil
+		p.answerTimes = u.answerTimes
+	}
+	// The board and child record are separate transactions. Preserve the
+	// accepted IDs and project once even if the second write fails.
+	if saveErr := p.checkpoint(p.boardKey, p.childKey, p.id, p.interruptionLocked()); saveErr != nil {
+		const problem = "executor recovery checkpoint failed"
+		u.item.Error = "board committed but " + problem
+		return errors.Join(err, errors.New(problem))
+	}
+	return err
 }

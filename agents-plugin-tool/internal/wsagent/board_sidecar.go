@@ -124,11 +124,16 @@ func (c *conv) continueBoardSidecar(caller AgentCaller, rec Record, prompt strin
 // write locks, then attach ownership before the inbox can observe the send.
 func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	p := owner.persistent
-	if p.validate == nil || p.request == "" {
+	if p.validate == nil || p.request == "" || p.interruption == nil {
 		return badRequest("invalid whiteboard executor request")
 	}
 	if err := p.validate(c.rec.WSKey); err != nil {
 		return err
+	}
+	// The request lock precedes wmu on the update path.
+	report := p.interruption()
+	if report == "" || len(report) > maxBoardSidecarReportBytes {
+		return badRequest("invalid whiteboard interruption report")
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
@@ -156,6 +161,7 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	// receives an in-flight acknowledgement for an uncheckpointed request.
 	next := c.record()
 	next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON = p.request, p.inputMark, p.asJSON
+	next.BoardSidecarInterruption = report
 	next.BoardSidecarQuota, next.BoardSidecarResetAt = false, 0
 	if err := c.writeRecord(next); err != nil {
 		if _, err := wsinbox.Cancel(c.inbox, name); err == nil {
@@ -172,6 +178,7 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	}
 	c.mu.Lock()
 	c.rec.BoardSidecarRequest, c.rec.BoardSidecarMark, c.rec.BoardSidecarJSON = next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON
+	c.rec.BoardSidecarInterruption = report
 	c.rec.BoardSidecarQuota, c.rec.BoardSidecarResetAt = false, 0
 	c.recordDirty = false
 	c.mu.Unlock()
@@ -179,6 +186,7 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	// atomic admission. A failed enqueue or checkpoint never gets here.
 	p.warning.Admit()
 	p.warning = nil
+	p.interruption = nil
 	p.exhausted, p.validate, p.resolve, p.recoverKey = nil, nil, nil, nil
 	owner.bind(func() {
 		c.r.grantWorkLater(func() {

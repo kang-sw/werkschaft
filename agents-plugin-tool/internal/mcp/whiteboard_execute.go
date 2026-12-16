@@ -38,6 +38,7 @@ type boardExecution struct {
 	answerTimes  map[int]int64
 	items        map[string]*boardIntentEvidence
 	project      func(string, []wswhiteboard.Effect)
+	checkpoint   func(board, child, request, report string) error
 }
 
 // ReserveWhiteboardSidecarChange excludes execution admission during a
@@ -271,10 +272,21 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	writer, ok := s.agents.(interface {
+		CheckpointBoardSidecar(board, child, request, report string) error
+	})
+	if !ok {
+		return errors.New("whiteboard executor checkpoint unavailable")
+	}
+	p.checkpoint = writer.CheckpointBoardSidecar
 	// Refresh trusted routing from the current hosted lead on every call,
 	// including the first call after its own harness switch.
 	caller.RootLeadHarness = lead.Backend
-	turn.ConfigureBoardSidecar(p.id, p.json, p.warning, s.resolveBoardExecutorRoute, func(old wsagent.Record) error {
+	turn.ConfigureBoardSidecar(p.id, p.json, func() string {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.interruptionLocked()
+	}, p.warning, s.resolveBoardExecutorRoute, func(old wsagent.Record) error {
 		return s.recoverBoardExecutorKey(p.boardKey, lead.BoardSidecarKey, old)
 	}, func(child string) error {
 		if err := ctx.Err(); err != nil {

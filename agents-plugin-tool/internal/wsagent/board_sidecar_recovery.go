@@ -13,6 +13,38 @@ import (
 
 const boardSidecarInterrupted = "whiteboard executor interrupted by restart. Check the board for partial changes before retrying"
 
+const maxBoardSidecarReportBytes = 96 << 10
+
+// CheckpointBoardSidecar records an already committed update. The caller
+// holds the request lock that settlement needs to prepare its result, so
+// serialize directly with the child writer without waiting on its loop.
+func (r *Runner) CheckpointBoardSidecar(board, child, request, report string) error {
+	c := r.resident(wsmailbox.ReplyID(child))
+	if c == nil || request == "" || report == "" || len(report) > maxBoardSidecarReportBytes {
+		return errors.New("invalid whiteboard checkpoint")
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.mu.Lock()
+	if c.closed || c.rec.ClosedAt != "" || c.rec.cloneStaged || !c.rec.BoardSidecarFor(board, child) || c.rec.BoardSidecarRequest != request {
+		c.mu.Unlock()
+		return conflict("whiteboard request no longer active")
+	}
+	if c.rec.BoardSidecarInterruption == report && !c.recordDirty {
+		c.mu.Unlock()
+		return nil
+	}
+	// The board transaction cannot roll back. Retain the evidence even
+	// on failure so the next record flush can carry it without replay.
+	c.rec.BoardSidecarInterruption = report
+	c.mu.Unlock()
+	if c.deferRecordPersist {
+		c.recordDirty = true
+		return errors.New("whiteboard checkpoint deferred during record transition")
+	}
+	return c.persistRecord()
+}
+
 // Discard only inert notices, including a notice whose send raced a crash
 // before the request checkpoint. Unrelated dashboard messages stay queued.
 func boardSidecarNotice(text string) bool {
@@ -46,7 +78,7 @@ func (c *conv) restoreBoardSidecarInbox() {
 }
 
 // A held worker first passes the ordinary holder ownership check. Its replay
-// cannot reconstruct the per-intent commit evidence or the inline waiter.
+// cannot reconstruct the inline waiter or prove a successful completion.
 func (c *conv) recoverBoardSidecar() {
 	if !c.recoveringBoardSidecar || c.replaying && c.rec.TurnOpen {
 		return
@@ -65,6 +97,23 @@ func boardSidecarInterruption(rec Record) string {
 		return ""
 	}
 	address := wsmailbox.ReplyIDPrefix + rec.ReplyID
+	// An older writer may have preserved the unknown report while
+	// starting a different dispatch. Only reuse a matching failure.
+	if report := rec.BoardSidecarInterruption; report != "" && len(report) <= maxBoardSidecarReportBytes {
+		if rec.BoardSidecarJSON {
+			var header struct {
+				RequestID string `json:"request_id"`
+				Status    string `json:"status"`
+			}
+			if json.Unmarshal([]byte(report), &header) == nil && header.RequestID == rec.BoardSidecarRequest &&
+				(header.Status == "partial" || header.Status == "failed") {
+				return report
+			}
+		} else if line, rest, _ := strings.Cut(report, "\n"); (line == "status: partial" || line == "status: failed") &&
+			strings.HasPrefix(rest, "request_id: "+rec.BoardSidecarRequest+"\n") {
+			return report
+		}
+	}
 	if rec.BoardSidecarJSON {
 		data, _ := json.Marshal(map[string]string{"status": "failed", "request_id": rec.BoardSidecarRequest, "agent_id": address, "error": boardSidecarInterrupted})
 		return string(data)
@@ -92,4 +141,5 @@ func (c *conv) checkpointBoardSidecar(next *Record, res TurnResult, interim bool
 		}
 	}
 	next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON = "", 0, false
+	next.BoardSidecarInterruption = ""
 }
