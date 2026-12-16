@@ -12,12 +12,14 @@ type Mutation =
   | { action: "remove"; id: string };
 
 export interface GlobalDockingBridge {
+  rev(): number;
   panels(): readonly Panel[];
   body(id: string): HTMLElement | null;
   placeholder(id: string): void;
   // Synchronously reconcile shells and call controller.reconcile().
   apply(snapshot: Snapshot): void;
-  // Return the complete server reply without applying it.
+  // Return the complete server reply without applying it. HTTP errors
+  // carry a numeric status so a refusal is distinct from a lost reply.
   post(payload: Mutation): Promise<Snapshot>;
   // Read without sharing an older in-flight fetch or applying the result.
   read(): Promise<Snapshot>;
@@ -65,7 +67,7 @@ type Live = {
   rollbackFloat?: () => void;
   closing?: boolean;
   missing?: { checked: boolean };
-  uncertain?: { undo: Mutation; target: string };
+  uncertain?: { baseline: number; undo: Mutation; target: string };
 };
 type Mode = DockHost["mode"];
 type Target = { spec: DockSpec; unregister(): void };
@@ -262,18 +264,18 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   // missing from this revision, never a saved copy of an entire catalog.
   function retain(panels: Panel[]): Panel[] {
     const ids = new Set(panels.map(p => p.id)), local: Panel[] = [];
+    const rev = bridge.rev();
     for (const view of owners.values()) {
       const { host, uncertain } = view;
-      view.uncertain = undefined;
       if (host.mode === "global" && !ids.has(host.panel.id)) {
         view.missing ??= { checked: !!view.closing || !!uncertain };
         local.push(host.panel);
       } else {
         view.missing = undefined;
       }
-      if (uncertain && (uncertain.undo.action === "add" ? view.missing : ids.has(uncertain.undo.id))) {
-        recoverLate(view, uncertain);
-      }
+      if (!uncertain || rev <= uncertain.baseline) continue;
+      view.uncertain = undefined;
+      if (uncertain.undo.action === "add" ? view.missing : ids.has(uncertain.undo.id)) recoverLate(view, uncertain);
     }
     return local;
   }
@@ -418,7 +420,9 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     return pending.held;
   }
 
-  async function write(payload: Mutation, onUnknown?: () => void): Promise<Snapshot & { failed?: boolean }> {
+  async function write(payload: Mutation,
+    onUnreadable?: (baseline: number, rejection?: number) => void): Promise<Snapshot & { failed?: boolean }> {
+    const baseline = bridge.rev();
     const before = payload.action !== "add" && bridge.panels().find(p => p.id === payload.id);
     pending = {
       affects(panels) {
@@ -436,29 +440,39 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     } catch (error) {
       // A committed mutation can lose its HTTP reply before the independent
       // event stream catches up. Keep intercepting until the fresh read ends.
-      const atFailure = pending.latest;
+      const status = (error as { status?: number } | null)?.status;
+      const rejection = typeof status === "number" && status >= 400 && status < 500 ? status : undefined;
       let fresh: Snapshot | undefined;
       if (!pending.held && !disposed) {
         try {
           const snap = await bridge.read();
-          if (snap.ok !== false && Array.isArray(snap.panels) && Number.isFinite(snap.rev)) fresh = snap;
+          if (snap.ok !== false && Array.isArray(snap.panels) && Number.isFinite(snap.rev) && snap.rev >= baseline) fresh = snap;
         } catch {
           // An event arriving during the read can still confirm the mutation.
         }
       }
       const latest = pending.latest;
       const result = latest && (!fresh || latest.rev > fresh.rev) ? latest : fresh;
-      if (!result || (!fresh && !pending.held && latest === atFailure)) {
-        if (!disposed) onUnknown?.();
+      // A replay of the starting revision cannot confirm a lost POST.
+      if (!result || (!fresh && result.rev <= baseline)) {
+        if (!disposed) onUnreadable?.(baseline, rejection);
         throw error;
       }
-      return { ...result, failed: true, writable: pending.readOnly || fresh?.writable === false ? false : result.writable };
+      const recovered = { ...result, writable: pending.readOnly || fresh?.writable === false ? false : result.writable };
+      if (rejection) {
+        // The server refused this write. Any observed change belongs to
+        // another writer, so reconcile it outside the compensation paths.
+        pending = undefined;
+        if (!disposed) bridge.apply(recovered);
+        throw error;
+      }
+      return { ...recovered, failed: true };
     } finally {
       pending = undefined;
     }
   }
 
-  // When both requests failed the next snapshot resolves the uncertainty.
+  // When both requests failed the next newer revision resolves the uncertainty.
   // Serialize one undo behind outstanding commands, checking the live host
   // and the latest catalog again before touching the server.
   function recoverLate(view: Live, { undo, target }: NonNullable<Live["uncertain"]>): void {
@@ -554,8 +568,14 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     let committed = false;
     try {
       if (!writable() || !request.current()) return false;
-      const snap = await write({ action: "remove", id: panel.id }, () => {
-        view.uncertain = { undo, target: pair(panel) };
+      const snap = await write({ action: "remove", id: panel.id }, (baseline, rejection) => {
+        if (!rejection) view.uncertain = { baseline, undo, target: pair(panel) };
+        else if (rejection === 404 && owners.get(slot(spec)) === view && view.host === destination) {
+          // The source may already be gone in another window.
+          // Keep the live drawer so that event cannot close the editor.
+          committed = true;
+          if (bridge.body(panel.id) === source.body) bridge.placeholder(panel.id);
+        }
       });
       if (snap.panels.some(p => p.id === panel.id)) {
         if (!disposed) bridge.apply(snap);
@@ -607,8 +627,8 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     const data = { ...view?.spec.data, ...spec.data };
     const requestedId = existing?.id ?? newPanelId();
     const snap = existing ? undefined : await write({ action: "add", id: requestedId, kind: spec.kind, data, title: spec.title },
-      () => {
-        if (view) view.uncertain = { undo: { action: "remove", id: requestedId }, target: pair(spec) };
+      (baseline, rejection) => {
+        if (view && !rejection) view.uncertain = { baseline, undo: { action: "remove", id: requestedId }, target: pair(spec) };
       });
     const id = snap?.failed ? requestedId : snap?.panel?.id ?? requestedId;
     if (disposed) return false;

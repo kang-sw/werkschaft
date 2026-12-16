@@ -276,7 +276,9 @@
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {})
     }).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (j) {
-        if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || ("HTTP " + r.status));
+        if (!r.ok || (j && j.ok === false)) {
+          throw Object.assign(new Error((j && j.error) || ("HTTP " + r.status)), { status: r.status });
+        }
         return j || { ok: true };
       });
     });
@@ -338,6 +340,7 @@
     return showGlobal(id);
   }
   var globalDocking = window.createGlobalDocking && window.createGlobalDocking(window, {
+    rev: function () { return globalRev; },
     panels: function () { return globalPanels; },
     body: function (id) { return globalMounts[id] ? globalMounts[id].card.body : null; },
     placeholder: placeholderGlobal,

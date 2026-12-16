@@ -202,7 +202,7 @@ function server(initial: Panel[]) {
     const entered = new Promise<Mutation>(start => {
       nextPost = payload => { start(payload); return response; };
     });
-    return { entered, resolve, fail: () => reject(new Error("POST failed")) };
+    return { entered, resolve, fail: (status?: number) => reject(Object.assign(new Error("POST failed"), { status })) };
   }
   async function post(input: Mutation) {
     const payload: Mutation = JSON.parse(JSON.stringify(input));
@@ -294,7 +294,7 @@ function fixture(t: TestContext, initial: Panel[] = []) {
     dock.reconcile();
   }
   const bridge: GlobalDockingBridge = {
-    panels: () => state.panels, body: id => shell(id)?.dom ?? null,
+    rev: () => state.rev, panels: () => state.panels, body: id => shell(id)?.dom ?? null,
     placeholder(id) {
       const body = shell(id);
       body.replaceChildren();
