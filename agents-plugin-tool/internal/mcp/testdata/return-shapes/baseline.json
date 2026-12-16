@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "0ea41190ddc475db251904788a43762dd0aa4af473208aac160cf36ec61f1edd",
+  "brief_sha256": "a6fdfbbf2ef8af475f7bddffb23adfc10b58733447fdebb0d12630a7456584c3",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "fa273762daf39a92b00f7ae7a36bfb76a49de11193ceca16e0887af164205ba0",
@@ -85,7 +85,7 @@
     "git.diff": "9c11ac0d26be5756b80ee739c5005ddb31348d178e4ba5d004cda907a7efafed",
     "git.followups": "53fede8093d926433620ffd881182d4ef2575ceffdb5ae2d7497895ee51f1a03",
     "git.log": "92e3a18c9604d719714ab97a68fe1ed9d20a4968b18b090b336e387677dcc107",
-    "git.merge": "797dedec3d8bf9579c1586eb64c5b6546bb3477c737965c248d0e4035ef505b3",
+    "git.merge": "46067e01ffada10a334e4bbe8c4bd77171086cfdd2f7af1d2973e050999cb652",
     "git.merge_base": "ba5ee4bd4e4fa7d4ca42146c6744e3b88e13c30f8cb3e6242e5a9339f27d5bb9",
     "git.merge_plan": "a83cc8ba5c90edb470c9a86e18fd970ab444baddff599ce7ac47e3a190c36ce4",
     "git.resolve_impl_branch": "9a2258648957ff1f65e851f778af706174ede78236b829d2c7445bc48786f249",
@@ -262,7 +262,7 @@
     "git.diff": "bfab5cff854783bc37a7aacdb26325eb91ad767b41129eab08cc78dfb69b39c6",
     "git.followups": "45c9d6651f0918ebb05be496b3b23db9fba9af8fddb177961b7a4c2d753a84fd",
     "git.log": "b345e036300c1b866271bd38946c3791b159b2947ecad9931b3b4eb85b5c18ea",
-    "git.merge": "6e68287829e425068ad869d21d220da26f8456b8108fc4545a295364b81897bc",
+    "git.merge": "58ed67ea366ae1cb5786c220ea389a851ed3852dd5e3674a11997deb1c03f109",
     "git.merge_base": "4f6a3e9be6236c5926c0c5b79631130cd1b9d29d59e273370c2a59d919b295c9",
     "git.merge_plan": "3c3dc951364988c86caa0ee4aa895fdad692aa7d6ebd71b650b961039d6f7f63",
     "git.resolve_impl_branch": "44cf0edbb07e750143516936bc0d9c3d503503a21da3a67fd69df2ab2c8db7da",
