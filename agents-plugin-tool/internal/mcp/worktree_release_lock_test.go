@@ -89,6 +89,8 @@ func TestWorktreeReleaseTakesPoolLockBeforeTargetFlock(t *testing.T) {
 // Windows process startup can exhaust a short caller deadline before Git's
 // --absolute-git-dir returns, hiding contention behind a discovery error.
 func TestWorktreeReleaseContentionBeforeGitDiscovery(t *testing.T) {
+	t.Parallel()
+
 	for _, relative := range []bool{false, true} {
 		t.Run(map[bool]string{false: "absolute-gitfile", true: "relative-gitfile"}[relative], func(t *testing.T) {
 			root := t.TempDir()

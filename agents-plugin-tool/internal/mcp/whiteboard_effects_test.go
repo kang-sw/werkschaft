@@ -63,7 +63,8 @@ func TestWhiteboardEffectsCallingSessionWithoutAdapterTerminalAndHosted(t *testi
 }
 
 func TestWhiteboardEffectsNoopRefusalAndAuthorization(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	wb := effectsWhiteboardFixture(f)
 	wb.update(t, `<wb:topic name="same"><wb:body>Same</wb:body><wb:add class="check"><wb:title>Same</wb:title></wb:add></wb:topic>`)
 	for _, commands := range []string{``, `<wb:topic name="same"><wb:body>Same</wb:body></wb:topic>`, `<wb:patch id="1"><wb:title>Same</wb:title></wb:patch>`} {
@@ -92,7 +93,8 @@ func TestWhiteboardEffectsNoopRefusalAndAuthorization(t *testing.T) {
 }
 
 func TestWhiteboardEffectsKnownCreationBatchAndLegacySeparation(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	wb := effectsWhiteboardFixture(f)
 
 	// Use the existing durable mutation seam to give two separate updates the
@@ -221,7 +223,8 @@ func TestWhiteboardEffectsKnownCreationBatchAndLegacySeparation(t *testing.T) {
 }
 
 func TestWhiteboardEffectsGroupReversionStillProjectsCommittedTransitions(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	wb := effectsWhiteboardFixture(f)
 	wb.update(t, `<wb:topic name="t" label="Original"><wb:body>Keep</wb:body></wb:topic>`)
 	wb.update(t, `<wb:topic name="t" label="Interim"/><wb:topic name="t" label="Original"/>`)
@@ -236,7 +239,8 @@ func TestWhiteboardEffectsGroupReversionStillProjectsCommittedTransitions(t *tes
 }
 
 func TestWhiteboardEffectsDisabledDashboardWritesNoRing(t *testing.T) {
-	f := newLiveFixture(t, false)
+	t.Parallel()
+	f := newParallelLiveFixture(t, false)
 	effectsWhiteboardFixture(f).update(t, `<wb:topic name="off"><wb:log>Board only</wb:log></wb:topic>`)
 	if len(effectsRecords(t, f, f.replyA)) != 0 {
 		t.Fatal("disabled dashboard wrote effects")
@@ -244,7 +248,8 @@ func TestWhiteboardEffectsDisabledDashboardWritesNoRing(t *testing.T) {
 }
 
 func TestWhiteboardEffectsTransactionFailureKeepsBoardAndRing(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	wb := effectsWhiteboardFixture(f)
 	entry, ok := f.server.sessions.lookup(f.keyA)
 	if !ok {
@@ -334,7 +339,8 @@ func TestWhiteboardEffectsAcceptedCommitToRingCrashGap(t *testing.T) {
 }
 
 func TestWhiteboardEffectsConcurrentLegacyRingWriters(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	var wg sync.WaitGroup
 	const n = 12
 	for i := 0; i < n; i++ {

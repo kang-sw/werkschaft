@@ -353,6 +353,17 @@ type processControls struct {
 	confirmSteer bool
 }
 
+// steerTransport selects the write handle and whether to journal a steer
+// until the harness acknowledges it. Workers prefer their report handle.
+// A plain stdin write has no acceptance event and must never be replayed
+// after it succeeds.
+func (c processControls) steerTransport(lead bool) (st steerer, confirmed bool) {
+	if !lead && c.reports != nil {
+		return c.reports, true
+	}
+	return c.steer, lead && c.confirmSteer
+}
+
 // turnReplacingSteerer is the optional-interface form of
 // processControls.replacesTurn, for a Process with no control provider.
 type turnReplacingSteerer interface {

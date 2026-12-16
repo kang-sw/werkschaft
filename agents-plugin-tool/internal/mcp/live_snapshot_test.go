@@ -57,6 +57,34 @@ func newLiveFixture(t *testing.T, enabled bool) liveFixture {
 	return liveFixture{root: root, stateDir: stateDir, server: s, keyA: keyA, keyB: keyB, replyA: wsmailbox.ReplyID(keyA), replyB: wsmailbox.ReplyID(keyB)}
 }
 
+// newParallelLiveFixture is newLiveFixture for t.Parallel tests: the cache,
+// config, and manifest environment reaches only the fixture server through
+// ServerOptions.Env (parallelMailboxEnv), never the process environment.
+// Tests that change live seams (fastLive, setLiveSeams) stay sequential.
+func newParallelLiveFixture(t *testing.T, enabled bool) liveFixture {
+	t.Helper()
+	pkg := dashboardPackages[0]
+	if !enabled {
+		pkg.dashboard = dashboardOffManifest(t)
+	}
+	env := append(parallelMailboxEnv(t), envConfigManifests+"="+pkg.own+";"+pkg.dashboard)
+	cacheHome := newProcEnv(env).get("WS_CACHE_HOME")
+	// As in newLiveFixture: the cache root exists before it is resolved.
+	if err := os.MkdirAll(cacheHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stateDir, err := wsdashboard.Dir(cacheHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	initGit(t, root)
+	s := newTestBoardOwnerWithEnv(t, root, "test", env)
+	keyA := mailboxLogin(t, s, 1, root)
+	keyB := mailboxLogin(t, s, 2, root)
+	return liveFixture{root: root, stateDir: stateDir, server: s, keyA: keyA, keyB: keyB, replyA: wsmailbox.ReplyID(keyA), replyB: wsmailbox.ReplyID(keyB)}
+}
+
 // sessionDir is a session's registry directory, which holds its live stores.
 func (f liveFixture) sessionDir(replyID string) string {
 	return wsdashboard.SessionDir(f.stateDir, replyID)
@@ -411,7 +439,8 @@ func TestLiveWritesNudgeTheDaemon(t *testing.T) {
 // TestDashboardIntakeIsAdapterOnlyAndValidated pins the tool surface: its
 // description marks it adapter-only, and missing arguments are refused.
 func TestDashboardIntakeIsAdapterOnlyAndValidated(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	var desc string
 	for _, tool := range tools() {
 		if tool["name"] == dashboardIntakeTool {
@@ -956,7 +985,8 @@ func TestIntakeStopsWithinRecheckOfARemovedKey(t *testing.T) {
 // call, so revocation is immediate for every capability gate. The handler's
 // own reads are measured apart, so the difference is the gate's.
 func TestKeyedGateReadsKeyRecordForOtherTools(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	reads := countKeyReads(t, f.server, f.keyA)
 	args := func() map[string]any { return map[string]any{"session_key": f.keyA} }
 	// Warm the per-minute dashboard and mailbox state the gate keeps.
@@ -977,6 +1007,8 @@ func TestKeyedGateReadsKeyRecordForOtherTools(t *testing.T) {
 }
 
 func TestMailRingLinesPopulatesBodyBytes(t *testing.T) {
+	t.Parallel()
+
 	body := "hello peer with secret-session-key inside\nsecond line"
 	lines := mailRingLines("secret-session-key", []mailboxHistoryEntry{
 		{Direction: wslive.MailRecv, Counterparty: "peer@worktree", Body: body},

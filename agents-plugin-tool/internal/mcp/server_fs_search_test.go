@@ -41,7 +41,8 @@ func decodeGrep(t *testing.T, text string) fsGrepResult {
 }
 
 func TestFSGlobTraversalPagingAndTypes(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, ".gitignore", "ignored/\n*.tmp\n")
 	for _, name := range []string{"a.go", "z.go", "src/b.go", "src/c.ts", "src/a.tmp", "ignored/hide.go", ".git/never.go"} {
 		mustWrite(t, fx.root, name, "x")
@@ -166,7 +167,8 @@ func TestFSGlobRigStudioConfinementAndOmittedKey(t *testing.T) {
 }
 
 func TestFSGrepLegacyIgnoreDefaultAndOptIn(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "g/.gitignore", "hidden.txt\n")
 	mustWrite(t, fx.root, "g/hidden.txt", "needle\n")
 	mustWrite(t, fx.root, "g/visible.txt", "needle\n")
@@ -186,7 +188,8 @@ func TestFSGrepLegacyIgnoreDefaultAndOptIn(t *testing.T) {
 }
 
 func TestFSGrepContextModesPagingAndJSON(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "a.txt", "zero\nHit.one\ntwo\nthree\nfour\nfive\nHIT.ONE\nseven\n")
 	mustWrite(t, fx.root, "b.txt", "Hit.one\nHit.one\n")
 	text, failed := fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": "hit.one", "literal": true, "case_insensitive": true, "before": 1, "after": 1})
@@ -276,7 +279,8 @@ func fsSearchFixtureRoot(t *testing.T, path string) string {
 }
 
 func TestFSGrepWideContextMakesProgress(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "context.txt", strings.Repeat(strings.Repeat("x", 500)+"\n", 20)+"hit\n"+strings.Repeat(strings.Repeat("x", 500)+"\n", 20))
 	text, failed := fx.call("fs.grep", map[string]any{"path": "context.txt", "pattern": "hit", "before": 20, "after": 20})
 	if failed || len(text) > fsResultBudget || !strings.Contains(text, "context.txt:21:hit") || !strings.Contains(text, "context cut") {
@@ -399,6 +403,8 @@ func TestFSGlobAndJSONGrepProtectCredentialAliases(t *testing.T) {
 }
 
 func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, ".git", "gitdir: elsewhere\n")
 	legacy, err := fsGrep(root, root, "gitdir", "")
@@ -413,7 +419,8 @@ func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
 }
 
 func TestFSGrepPathGlobs(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	names := []string{"other.go", "internal/mcp/a.go", "internal/mcp/a_test.go", "internal/mcp/sub/keep.go"}
 	for _, name := range names {
 		mustWrite(t, fx.root, name, "needle\n")

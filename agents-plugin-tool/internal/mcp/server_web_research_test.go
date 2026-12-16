@@ -228,6 +228,8 @@ func TestWebResearchCachedCodeModeProjectionAndLiveConfig(t *testing.T) {
 }
 
 func TestWebResearchValidationAndUnavailableHost(t *testing.T) {
+	t.Parallel()
+
 	s := NewServer(t.TempDir(), "test")
 	t.Cleanup(s.Close)
 	for _, args := range []map[string]any{nil, {"prompt": " \n\t "}} {

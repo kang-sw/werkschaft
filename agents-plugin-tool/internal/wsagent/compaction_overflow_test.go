@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -97,268 +98,132 @@ func TestCompactionOverflowPoolPreservesCause(t *testing.T) {
 	}
 }
 
-func ladderTestSpecs() (AcquireSpec, AcquireSpec) {
-	return AcquireSpec{Harness: BackendWerk, Model: "primary"}, AcquireSpec{Harness: BackendWerk, Model: "large"}
-}
-
-// ladderTestRender labels each share and reports a fixed omitted range for
-// trimmed shares, mirroring rotationSummaryStream's notice placement.
-func ladderTestRender(share int) (string, *wscompact.OmittedRange) {
-	if share == 1 {
-		return "share=1", nil
+// Use enough whole events that seven successive halvings still leave
+// room for a preview. Tiny inputs can hit insufficient_budget first.
+func foldAuditFixture(count int) wsauditstore.CompactionWindow {
+	at := time.Unix(100, 0)
+	window := wsauditstore.CompactionWindow{Available: true, Compaction: &wsaudit.Envelope{ID: "cut-prev", Kind: wsaudit.KindCompaction, At: at, Out: "PRIOR-CUT-OUTPUT"}}
+	for i := range count {
+		id := fmt.Sprintf("record-%03d", i)
+		window.Events = append(window.Events, wsaudit.Envelope{ID: id, Seq: uint64(i + 1), At: at.Add(time.Duration(i+1) * time.Second), Kind: wsaudit.KindToolResult, Subkind: "read", Out: "body-" + id + strings.Repeat("x", 1600)})
 	}
-	o := &wscompact.OmittedRange{FirstID: "old-1", LastID: fmt.Sprintf("old-%d", share), FirstSource: wscompact.FlatSourceAudit, LastSource: wscompact.FlatSourceRing, Count: share}
-	return fmt.Sprintf("share=%d\n%s", share, wscompact.OmittedNotice(o)), o
+	return window
 }
 
-type ladderCall struct{ model, role, prompt string }
-
-func (c ladderCall) label() string {
-	share, _, _ := strings.Cut(strings.TrimPrefix(c.prompt, "share="), "\n")
-	label := c.model + ":1/" + share
-	if strings.Contains(c.prompt, "Repair summary:") {
-		label += "+repair"
+func foldTranscript() *wscompact.Transcript {
+	var records []wscompact.ToolEvidence
+	for _, ev := range foldAuditFixture(32).Events {
+		records = append(records, wscompact.ToolEvidence{Kind: wscompact.ToolEvidenceResult, ID: ev.ID, Seq: ev.Seq, Body: ev.Out, Failed: true})
 	}
-	return label
+	return wscompact.BuildTranscript(wscompact.TranscriptInput{SharedOrder: true, Tools: wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: records}})
 }
 
-// runLadderFixture drives runSummaryLadder with fail(n, call) deciding each
-// attempt's outcome; a nil error from fail means the default overflow.
-func runLadderFixture(t *testing.T, ctx context.Context, primary, large *AcquireSpec, fail func(n int, c ladderCall) (string, error)) (summaryLadderResult, []ladderCall, []string) {
-	t.Helper()
-	var calls []ladderCall
-	var logs []string
-	r := runSummaryLadder(ctx, summaryLadder{
-		Primary: primary, Large: large, Render: ladderTestRender,
-		Log: func(step, class string) { logs = append(logs, step+":"+class) },
-		Attempt: func(_ context.Context, s AcquireSpec, prompt, role string) (string, error) {
-			if !s.summaryConsumer {
-				t.Fatal("raw summary boundary missing")
-			}
-			call := ladderCall{s.Model, role, prompt}
-			calls = append(calls, call)
-			if fail != nil {
-				if raw, err := fail(len(calls), call); raw != "" || err != nil {
-					return raw, err
-				}
-			}
-			return "", overflowFixtureError()
-		},
-	})
-	return r, calls, logs
-}
-
-func ladderLabels(calls []ladderCall) []string {
-	out := make([]string, len(calls))
-	for i, c := range calls {
-		out[i] = c.label()
-	}
-	return out
-}
-
-func TestSummaryLadderSequence(t *testing.T) {
+func TestSummaryFoldFailureSequence(t *testing.T) {
 	t.Parallel()
-	primarySpec, largeSpec := ladderTestSpecs()
-	start := fmt.Errorf("spawn: %w", ErrEphemeralStartFailed)
-	full := []string{"primary:1/1", "primary:1/2", "primary:1/4", "large:1/1", "large:1/2"}
-	var repaired []string
-	for _, label := range full {
-		repaired = append(repaired, label, label+"+repair")
-	}
 	for _, tc := range []struct {
-		name               string
-		noPrimary, noLarge bool
-		fail               func(n int, c ladderCall) (string, error)
-		want               []string
-		class              string
-		skipped            bool
+		class string
+		err   error
+		calls int
 	}{
-		{name: "overflow", want: full, class: "context overflow"},
-		{name: "no-primary", noPrimary: true, want: full[3:], class: "context overflow", skipped: true},
-		{name: "no-large", noLarge: true, want: full[:3], class: "context overflow", skipped: true},
-		{name: "none", noPrimary: true, noLarge: true, class: "unavailable", skipped: true},
-		{name: "primary-start-failed", fail: func(n int, _ ladderCall) (string, error) {
-			if n == 1 {
-				return "", start
-			}
-			return "", nil
-		}, want: []string{"primary:1/1", "large:1/1", "large:1/2"}, class: "context overflow", skipped: true},
-		{name: "large-start-failed-ends", fail: func(_ int, c ladderCall) (string, error) {
-			if c.model == "large" {
-				return "", start
-			}
-			return "", nil
-		}, want: full[:4], class: "start_failed", skipped: true},
-		{name: "per-pass-timeout", fail: func(n int, _ ladderCall) (string, error) {
-			if n%2 == 1 {
-				return "", ErrResponseStartTimeout
-			}
-			return "", ErrInferenceTimeout
-		}, want: full, class: "phase1_timeout"},
-		{name: "turn-failures-advance", fail: func(n int, _ ladderCall) (string, error) {
-			return "", []error{&werk.HTTPError{Status: 401}, errors.New("connection refused"), &werk.HTTPError{Status: 400}, &werk.HTTPError{Status: 503}, errors.New("x")}[n-1]
-		}, want: full, class: "turn_failed"},
-		{name: "rejected-one-repair-per-pass", fail: func(n int, _ ladderCall) (string, error) {
-			if n%2 == 1 {
-				return "", ErrSchemaViolation
-			}
-			return "", ErrInvalidJSONResponse
-		}, want: repaired, class: "invalid_json"},
+		{"unavailable", nil, 0},
+		{"start_failed", fmt.Errorf("spawn: %w", ErrEphemeralStartFailed), 1},
+		{"phase1_timeout", ErrResponseStartTimeout, 1},
+		{"phase2_timeout", ErrInferenceTimeout, 1},
+		{"turn_failed", &werk.HTTPError{Status: 401}, 1},
+		{"invalid_json", ErrInvalidJSONResponse, 2},
+		{"schema_violation", ErrSchemaViolation, 2},
+		{"rejected_summary", nil, 2},
+		{"pass_limit", overflowFixtureError(), 7},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var primary, large *AcquireSpec
-			if !tc.noPrimary {
-				primary = &primarySpec
-			}
-			if !tc.noLarge {
-				large = &largeSpec
-			}
-			r, calls, logs := runLadderFixture(t, context.Background(), primary, large, tc.fail)
-			if got := ladderLabels(calls); r.Accepted || r.Outcome != "mechanical" || r.Pass != 0 || r.Omitted != nil || r.Attempts != len(tc.want) || r.Class != tc.class || !reflect.DeepEqual(got, tc.want) && len(tc.want)+len(got) > 0 {
-				t.Fatalf("got=%v result=%+v want=%v", got, r, tc.want)
-			}
-			for _, c := range calls {
-				wantRole := map[string]string{"primary": summaryRolePrimary, "large": summaryRoleLarge}[c.model]
-				if c.role != wantRole {
-					t.Fatalf("call %+v role=%q", c, c.role)
+		t.Run(tc.class, func(t *testing.T) {
+			var prompts, logs []string
+			pool := werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
+				if !req.Acquire.summaryConsumer || req.Acquire.Model != "primary" || req.Attribution.Role != summaryRolePrimary || strings.Contains(req.Prompt, "<omitted-range>") {
+					t.Fatalf("wrong summary tuple or omitted range: %+v", req.Acquire)
 				}
-				trimmed := !strings.HasPrefix(c.prompt, "share=1")
-				if trimmed != strings.Contains(c.prompt, "omitted from this view") {
-					t.Fatalf("omitted-range pointer mismatch: %q", c.prompt)
-				}
+				prompts = append(prompts, req.Prompt)
+				return "", tc.err
+			}}
+			spec := AcquireSpec{Harness: BackendWerk, Model: "primary"}
+			if tc.class == "unavailable" {
+				spec = AcquireSpec{}
 			}
-			text := strings.Join(logs, "\n")
-			if strings.Contains(text, "secret-body") || tc.skipped != strings.Contains(text, "skipped:unavailable") {
-				t.Fatalf("logs=%s", text)
-			}
-			if tc.name == "overflow" && (!strings.Contains(text, "pass1:context overflow attempt=1 share=1/1") || !strings.Contains(text, "pass5:context overflow attempt=5 share=1/2") || !isCompactionOverflow(r.Err)) {
-				t.Fatalf("logs=%s err=%v", text, r.Err)
-			}
-		})
-	}
-}
-
-func TestSummaryLadderAcceptsOnPass(t *testing.T) {
-	t.Parallel()
-	primarySpec, largeSpec := ladderTestSpecs()
-	const ok = `{"current_work":"ready"}`
-	for _, tc := range []struct {
-		name    string
-		accept  int // 1-based call that succeeds
-		fail    func(n int) error
-		pass    int
-		outcome string
-		share   int
-	}{
-		{name: "pass1", accept: 1, pass: 1, outcome: "pooled", share: 1},
-		{name: "pass2-trimmed", accept: 2, pass: 2, outcome: "pooled", share: 2},
-		{name: "pass4-large-whole", accept: 4, pass: 4, outcome: "pooled_large", share: 1},
-		{name: "pass5-large-trimmed", accept: 5, pass: 5, outcome: "pooled_large", share: 2},
-		{name: "repair-accepted", accept: 2, fail: func(int) error { return ErrSchemaViolation }, pass: 1, outcome: "pooled", share: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r, calls, _ := runLadderFixture(t, context.Background(), &primarySpec, &largeSpec, func(n int, _ ladderCall) (string, error) {
-				if n == tc.accept {
-					return ok, nil
-				}
-				if tc.fail != nil {
-					return "", tc.fail(n)
-				}
-				return "", nil
+			window := foldAuditFixture(96)
+			span := wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: window.Events})
+			r := runSummaryFold(context.Background(), summaryFold{
+				Pool: pool, Request: EphemeralRequest{Acquire: spec},
+				Input: externalFoldInput(externalRotationInput{span: span}),
+				Log:   func(step, class string) { logs = append(logs, step+":"+class) },
 			})
-			if !r.Accepted || r.Pass != tc.pass || r.Outcome != tc.outcome || r.Attempts != tc.accept || len(calls) != tc.accept {
-				t.Fatalf("result=%+v calls=%v", r, ladderLabels(calls))
+			if r.Accepted || r.Summary != nil || r.Pass != 0 || r.Outcome != "mechanical" || r.Class != tc.class || r.Attempts != tc.calls || len(prompts) != tc.calls {
+				t.Fatalf("result=%+v calls=%d logs=%v", r, len(prompts), logs)
 			}
-			if (tc.share > 1) != (r.Omitted != nil) || r.Omitted != nil && r.Omitted.Count != tc.share {
-				t.Fatalf("omitted=%+v", r.Omitted)
+			if tc.calls == 2 && prompts[1] != prompts[0]+summaryRepairSuffix {
+				t.Fatal("repair changed input")
+			}
+			if tc.class == "pass_limit" && (!isCompactionOverflow(r.Err) || !strings.Contains(strings.Join(logs, " "), "pass7:context overflow")) {
+				t.Fatalf("overflow cause lost: %+v logs=%v", r, logs)
+			}
+			if strings.Contains(strings.Join(logs, " "), "secret-body") {
+				t.Fatal("error leaked")
 			}
 		})
 	}
 }
 
-func TestSummaryLadderStopsOnLadderContext(t *testing.T) {
+func TestSummaryFoldStopsOnContext(t *testing.T) {
 	t.Parallel()
-	primarySpec, largeSpec := ladderTestSpecs()
-	for _, reason := range []string{"canceled", "superseded", "ladder_deadline"} {
+	for _, reason := range []string{"canceled", "superseded", "fold_deadline"} {
 		t.Run(reason, func(t *testing.T) {
 			base, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
 			var ctx context.Context = base
-			if reason == "ladder_deadline" {
-				ctx = ladderDeadlineContext{base}
+			if reason == "fold_deadline" {
+				ctx = foldDeadlineContext{base}
 			}
-			r, calls, logs := runLadderFixture(t, ctx, &primarySpec, &largeSpec, func(n int, _ ladderCall) (string, error) {
-				if n == 2 {
-					// The ladder context ends while Pass 2 is in flight.
-					cause := error(context.Canceled)
-					if reason == "superseded" {
-						cause = errSummarySuperseded
-					}
-					cancel(cause)
-					return "", ctx.Err()
+			calls := 0
+			var logs []string
+			pool := werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) {
+				calls++
+				if calls == 1 {
+					return "", overflowFixtureError()
 				}
-				return "", nil
+				if reason == "superseded" {
+					cancel(errSummarySuperseded)
+				} else {
+					cancel(nil)
+				}
+				return `{"current_work":"late success"}`, nil
+			}}
+			r := runSummaryFold(ctx, summaryFold{
+				Pool: pool, Request: EphemeralRequest{Acquire: AcquireSpec{Harness: BackendWerk}},
+				Input: werkFoldInput(werk.CompactionSummaryRequest{Transcript: foldTranscript()}, nil, "", ""),
+				Log:   func(step, class string) { logs = append(logs, step+":"+class) },
 			})
-			text := strings.Join(logs, "\n")
-			if r.Accepted || r.Class != "canceled" || r.Attempts != 2 || len(calls) != 2 || r.Outcome != "mechanical" || !strings.Contains(text, "pass3:stopped:"+reason) || strings.Contains(text, "pass4") {
-				t.Fatalf("result=%+v logs=%s", r, text)
+			if r.Accepted || r.Class != "canceled" || r.Attempts != 2 || calls != 2 || r.Outcome != "mechanical" || !reflect.DeepEqual(logs, []string{"pass1:context overflow", "pass2:stopped:" + reason}) {
+				t.Fatalf("result=%+v logs=%v", r, logs)
 			}
 		})
 	}
 }
 
-func ladderTranscript() *wscompact.Transcript {
-	return wscompact.BuildTranscript(wscompact.TranscriptInput{
-		Dialog:      []wscompact.DialogItem{{Kind: wscompact.DialogUser, Text: "unchanged dialog", Order: 1}},
-		SharedOrder: true, Tools: wscompact.ToolEvidenceSet{Status: wscompact.EvidenceAvailable, Records: []wscompact.ToolEvidence{
-			{Kind: wscompact.ToolEvidenceResult, ID: "old", Seq: 2, Body: strings.Repeat("A", 1000), Failed: true},
-			{Kind: wscompact.ToolEvidenceResult, ID: "new", Seq: 3, Failed: true, Body: strings.Repeat("B", 1000)},
-		}},
-	})
-}
-
-// Werk ladder passes render the unified flattened delta: the non-transcript
-// payload and the prior compaction output stay fixed across passes, trimmed
-// shares keep the newest events whole and name the omitted range, and
-// rendering touches no files.
 func TestWerkSummaryPromptPayloadIdentity(t *testing.T) {
-	// Serial: asserts process-wide file-operation counters, which parallel
-	// tests would perturb.
-	prior := &wscompact.LeadSummary{Prose: []string{"sticky prior"}}
-	req := werk.CompactionSummaryRequest{Transcript: ladderTranscript(), PriorSummary: prior}
-	span := wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true,
-		PriorCut: &wsaudit.Envelope{ID: "cut-prev", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindCompaction, Out: "PRIOR-CUT-OUTPUT"},
-		Audit: []wsaudit.Envelope{
-			{ID: "old", Seq: 2, At: time.Unix(2, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: strings.Repeat("A", 1000)},
-			{ID: "new", Seq: 3, At: time.Unix(3, 0), Kind: wsaudit.KindToolResult, Subkind: "read", Out: strings.Repeat("B", 1000)},
-		}})
-	var fixed map[string]json.RawMessage
+	// Serial because file operation counters are process-wide.
+	span := hintDeltaSpan("PRIOR-CUT-OUTPUT")
+	req := werk.CompactionSummaryRequest{Transcript: foldTranscript(), PriorSummary: &wscompact.LeadSummary{Prose: []string{"sticky prior"}}}
 	before := wsstate.FileIOCounters()
-	for _, share := range []int{1, 2, 4} {
-		prompt, omitted := werkSummaryPrompt(req, span, "fixed state", "", share)
-		raw, transcript := summaryPromptParts(t, prompt)
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(raw), &fields); err != nil {
-			t.Fatal(err)
-		}
-		if fixed == nil {
-			fixed = fields
-		} else if !reflect.DeepEqual(fixed, fields) {
-			t.Fatal("non-transcript payload changed")
-		}
-		if !strings.HasPrefix(transcript, `<prior-compaction-output id="cut-prev">`+"\nPRIOR-CUT-OUTPUT\n") {
-			t.Fatalf("share=%d lost prior output: %s", share, transcript)
-		}
-		if !strings.Contains(transcript, strings.Repeat("B", 1000)) {
-			t.Fatalf("share=%d clipped the newest event", share)
-		}
-		switch {
-		case share == 1 && (omitted != nil || !strings.Contains(transcript, strings.Repeat("A", 1000)) || strings.Contains(transcript, "<omitted-range>")):
-			t.Fatalf("share=1 trimmed: %+v", omitted)
-		case share > 1 && (omitted == nil || omitted.FirstID != "old" || strings.Contains(transcript, strings.Repeat("A", 10)) ||
-			!strings.Contains(transcript, "<omitted-range>\n"+wscompact.OmittedNotice(omitted))):
-			t.Fatalf("share=%d omitted=%+v transcript=%s", share, omitted, transcript)
-		}
+	input := werkFoldInput(req, span, "fixed state", "")
+	raw, stream := summaryPromptParts(t, singleFoldPrompt(t, input))
+	if !strings.Contains(raw, "sticky prior") || !strings.Contains(raw, "fixed state") || strings.Contains(stream, "PRIOR-CUT-OUTPUT") || !strings.Contains(stream, strings.Repeat("A", 1000)) || !strings.Contains(stream, strings.Repeat("B", 1000)) {
+		t.Fatal("incorrect prior or delta")
+	}
+	w, ok := input.next(0, 0, 200_000, 0, 1800)
+	if !ok {
+		t.Fatal("no reduced window")
+	}
+	retry, stream := summaryPromptParts(t, w.Prompt)
+	if raw != retry || strings.Contains(stream, "<omitted-range>") || !strings.Contains(stream, "omitted_bytes") {
+		t.Fatal("changed fixed state or missing previews")
 	}
 	if !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
 		t.Fatal("render added file operations")
@@ -366,60 +231,95 @@ func TestWerkSummaryPromptPayloadIdentity(t *testing.T) {
 }
 
 func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
-	pool := newControlledSummaryPool()
-	pool.err = overflowFixtureError()
-	r, b, id, c := pooledTestRunner(t, pool)
-	logs := pooledSummaryLogs(t, c)
-	c.do(func() { c.update(func(rec *Record) { rec.Model = "self-overflow" }) })
-	if res := r.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
-		t.Fatal(res)
+	for _, mode := range []string{"recover", "exhaust"} {
+		t.Run(mode, func(t *testing.T) {
+			pool := newControlledSummaryPool()
+			if mode == "exhaust" {
+				pool.err = overflowFixtureError()
+			} else {
+				pool.results = []summaryPoolResult{{err: overflowFixtureError()}}
+			}
+			r, b, id, c := pooledTestRunnerWith(t, pool, func(o *Options) { o.AuditWindow = &evidenceWindowFixture{window: foldAuditFixture(96)} }, nil)
+			logs := pooledSummaryLogs(t, c)
+			c.do(func() { c.update(func(rec *Record) { rec.Model = "self-overflow" }) })
+			if res := r.Compact(c.record().WSKey, "", nil); res.Status != "queued" {
+				t.Fatal(res)
+			}
+			first := awaitSummaryRequest(t, pool)
+			var p *pendingRotation
+			c.do(func() { p = c.summaryPending })
+			close(pool.release)
+			wstestutil.WaitSignal(t, "rotation after overflow", p.done)
+			if err := awaitRotation(p); err != nil {
+				t.Fatal(err)
+			}
+			c.do(func() {})
+			pool.mu.Lock()
+			requests := append([]EphemeralRequest(nil), pool.requests...)
+			pool.mu.Unlock()
+			for _, req := range requests {
+				if req.Acquire != first.Acquire || req.Acquire.Model == "self-overflow" || req.Attribution.Role != summaryRolePrimary || strings.Contains(req.Prompt, "<omitted-range>") {
+					t.Fatalf("changed tuple or omitted range: %+v", req.Acquire)
+				}
+			}
+			starts, _, _ := b.snapshot()
+			_, audit := b.latest().audits()
+			if len(starts) != 2 || len(audit) != 1 {
+				t.Fatalf("starts=%d cuts=%d", len(starts), len(audit))
+			}
+			cut := audit[0]
+			if cut.Meta["prev_cut_id"] != "cut-prev" || strings.Contains(cut.Out, "<omitted-range>") || strings.Contains(logs.String(), "secret-body") {
+				t.Fatalf("cut metadata or log: %v %s", cut.Meta, logs.String())
+			}
+			for key := range cut.Meta {
+				if strings.HasPrefix(key, "omitted_") {
+					t.Fatalf("unexpected %q", key)
+				}
+			}
+			pass, exists := cut.Meta["summary_pass"]
+			if mode == "exhaust" {
+				if len(requests) != 7 || exists || !strings.Contains(cut.Out, "<dialog>") || !strings.Contains(cut.Out, "original task") || strings.Contains(cut.Out, "pooled unique checkpoint") {
+					t.Fatalf("fallback calls=%d pass=%v checkpoint=%.500s", len(requests), pass, cut.Out)
+				}
+				assertSummaryLog(t, logs, id, "outcome", "mechanical")
+				return
+			}
+			if len(requests) < 3 || pass != len(requests)-1 || strings.Contains(cut.Out, "<dialog>") || !strings.Contains(cut.Out, "pooled unique checkpoint") {
+				t.Fatalf("success calls=%d pass=%v checkpoint=%.500s", len(requests), pass, cut.Out)
+			}
+			var accepted strings.Builder
+			for _, req := range requests[1:] {
+				_, stream := summaryPromptParts(t, req.Prompt)
+				accepted.WriteString(stream)
+			}
+			verifyFoldRecords(t, accepted.String(), 96)
+			assertSummaryLog(t, logs, id, "outcome", "pooled")
+		})
 	}
-	_ = awaitSummaryRequest(t, pool)
-	var p *pendingRotation
-	c.do(func() { p = c.summaryPending })
-	close(pool.release)
-	wstestutil.WaitSignal(t, "mechanical rotation after overflow", p.done)
-	if err := awaitRotation(p); err != nil {
-		t.Fatal(err)
-	}
-	c.do(func() {})
-	pool.mu.Lock()
-	requests := append([]EphemeralRequest(nil), pool.requests...)
-	pool.mu.Unlock()
-	var roles []string
-	for _, req := range requests {
-		if req.Acquire.Model == "self-overflow" {
-			t.Fatal("ladder used the session self tuple")
+}
+
+func verifyFoldRecords(t *testing.T, stream string, count int) {
+	t.Helper()
+	for i := range count {
+		marker := fmt.Sprintf("body-record-%03d", i)
+		_, rest, ok := strings.Cut(stream, marker)
+		if !ok || strings.Contains(rest, marker) {
+			t.Fatalf("missing, duplicated or reordered %s", marker)
 		}
-		roles = append(roles, req.Attribution.Role)
-	}
-	if want := []string{summaryRolePrimary, summaryRolePrimary, summaryRolePrimary, summaryRoleLarge, summaryRoleLarge}; !reflect.DeepEqual(roles, want) {
-		t.Fatalf("roles=%v want=%v", roles, want)
-	}
-	starts, _, _ := b.snapshot()
-	if len(starts) != 2 {
-		t.Fatalf("starts=%d", len(starts))
-	}
-	_, audit := b.latest().audits()
-	if len(audit) != 1 {
-		t.Fatalf("checkpoint count=%d", len(audit))
-	}
-	assertSummaryLog(t, logs, id, "outcome", "mechanical")
-	if strings.Contains(logs.String(), "secret-body") {
-		t.Fatal("error leaked")
+		stream = rest
 	}
 }
 
 // A fixture signal expires the parent without measuring elapsed wall time.
-type ladderDeadlineContext struct{ context.Context }
+type foldDeadlineContext struct{ context.Context }
 
-func (c ladderDeadlineContext) Err() error {
+func (c foldDeadlineContext) Err() error {
 	if c.Context.Err() != nil {
 		return context.DeadlineExceeded
 	}
 	return nil
 }
-func (c ladderDeadlineContext) Deadline() (time.Time, bool) {
+func (c foldDeadlineContext) Deadline() (time.Time, bool) {
 	return time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC), true
 }
 

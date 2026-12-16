@@ -37,6 +37,8 @@ func registryServer(t *testing.T, regs map[string]wsagent.BackendRegistration) *
 // supported harnesses, the legacy bridge, and unknown clients, on a server with no daemon registry
 // (a terminal harness's stdio server) and with the full built-in registry.
 func TestInitializeDetectionAcrossHarnesses(t *testing.T) {
+	t.Parallel()
+
 	servers := map[string]*Server{
 		"no registry":       {},
 		"builtin registry":  registryServer(t, wsagent.BuiltinBackendRegistrations()),
@@ -80,6 +82,8 @@ func TestInitializeDetectionAcrossHarnesses(t *testing.T) {
 // bridge name and self-naming client are detected from its declaration, with
 // no change to common code.
 func TestInitializeDetectionReadsDeclaredNames(t *testing.T) {
+	t.Parallel()
+
 	s := registryServer(t, harnessExtensionRegistrations())
 	for raw, want := range map[string]string{
 		`{"clientInfo":{"name":"fixture-bridge"}}`: "fixture",
@@ -99,6 +103,8 @@ func TestInitializeDetectionReadsDeclaredNames(t *testing.T) {
 // TestDetectHarnessFromRawKeepsExternalMarkers pins the (1881) survivors: the
 // raw substrings and their precedence, and Codex's workspace metadata key.
 func TestDetectHarnessFromRawKeepsExternalMarkers(t *testing.T) {
+	t.Parallel()
+
 	for raw, want := range map[string]string{
 		`{"a":"x-codex-turn-metadata"}`: "codex",
 		`{"a":"Codex CLI"}`:             "codex",
@@ -126,6 +132,8 @@ func TestDetectHarnessFromRawKeepsExternalMarkers(t *testing.T) {
 // the terminal summary gate read the connection's harness registration, with
 // the built-in floor for a server that has none.
 func TestConnectionDeclarationDrivesCapabilities(t *testing.T) {
+	t.Parallel()
+
 	ext := registryServer(t, harnessExtensionRegistrations())
 	if !ext.connectionOf("fixture").ClientDaemonAgents || !ext.lifecycleOf("fixture").TerminalSummaries {
 		t.Fatal("a registered extension's declarations are not read")
@@ -148,6 +156,8 @@ func TestConnectionDeclarationDrivesCapabilities(t *testing.T) {
 // only a bridge client name (no NamedClient, no ManualHarness) is recorded by
 // the initialize request itself, not just matched by the detector.
 func TestInitializeRecordsBridgeOnlyRegistration(t *testing.T) {
+	t.Parallel()
+
 	regs := wsagent.BuiltinBackendRegistrations()
 	regs["bridgeonly"] = wsagent.BackendRegistration{
 		LeadProfile: "bridgeonly-lead",

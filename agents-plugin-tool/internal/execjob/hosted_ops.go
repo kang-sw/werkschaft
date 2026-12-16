@@ -192,7 +192,7 @@ func (h *Hosted) stopHolderOf(j *hostedJob) error {
 	defer h.finishScriptCleanup(h.endLocked(j))
 	row, rev := h.snapLocked(j)
 	h.mu.Unlock()
-	h.deliver(j)
+	h.deliverCompletion(j)
 	h.noticeStopped(j)
 	h.save(j, row, rev)
 	h.runningChanged()

@@ -16,7 +16,7 @@ import (
 
 func TestDashboardSettingsCatalog(t *testing.T) {
 	t.Setenv(wspackage.EnvDevCheckout, "")
-	var namespaces = map[string]int{"claude": 13, "agy": 6, "dashboard": 55}
+	var namespaces = map[string]int{"claude": 13, "agy": 7, "dashboard": 55}
 	for _, pkg := range []string{"ws", "wsflow"} {
 		t.Run(pkg, func(t *testing.T) {
 			catalog, err := DashboardConfigCatalog(pkg)
@@ -64,6 +64,8 @@ func TestDashboardSettingsCatalog(t *testing.T) {
 }
 
 func TestDashboardPromptSeedsFollowPlaybookMarkers(t *testing.T) {
+	t.Parallel()
+
 	source := fstest.MapFS{"one.md": &fstest.MapFile{Data: []byte(`<!-- ws:override:Outer desc="outer" -->
 opening
 <!-- ws:override:Inner -->
@@ -136,6 +138,8 @@ func TestDashboardSettingsKeepsParentSessionResolutionSeparateFromItsOwnOverride
 // without a worktree or a session, the Pi and Agy startup-only keys, and the
 // prefix fallback for a harness key the table does not name.
 func TestDashboardAdapterReadLimitsKeepHarnessKeyScopes(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		key            string
 		noRepo, noSess bool
@@ -154,6 +158,7 @@ func TestDashboardAdapterReadLimitsKeepHarnessKeyScopes(t *testing.T) {
 		{"agy.http2_frame_trace", false, true},
 		{"agy.prefer_native_subagent", false, true},
 		{"agy.avoid_agy_subagent", false, true},
+		{"agy.acp_multiplexer", false, true},
 		{DashboardPortKey, true, true},
 		// Global-only keys (manifestGlobalOnlyKeys) name no read limits: the
 		// resolver itself skips the session, project and repo layers.

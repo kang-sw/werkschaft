@@ -856,7 +856,8 @@ func TestMailboxRedirectValidatesSlugOwnerAfterPrefetch(t *testing.T) {
 	}
 	oldID, nextID := wsmailbox.ReplyID(f.aliceKey), wsmailbox.ReplyID(f.bobKey)
 	targetID := wsmailbox.ReplyID(f.daveKey)
-	s.agents = &fakeMailRedirectHost{redirects: map[string]string{oldID: "stale", nextID: targetID}}
+	// Use a hyphenated sentinel because generated EFF reply IDs are lowercase words without hyphens (avoiding substring collisions like "stalemate"/"staleness").
+	s.agents = &fakeMailRedirectHost{redirects: map[string]string{oldID: "stale-owner-target", nextID: targetID}}
 	s.mailbox.sendTxHook = func() {
 		err := s.mailboxPaths().Store().WithLock(path, func(store *wsmailbox.StoreFile) error {
 			p := store.Presence["alice"]
@@ -869,10 +870,10 @@ func TestMailboxRedirectValidatesSlugOwnerAfterPrefetch(t *testing.T) {
 		}
 	}
 	raw := callToolWithKey(t, s, 10, f.workerKey, "mailbox.send", map[string]any{"to": "alice@worktree", "content": "changed owner"})
-	if !strings.Contains(raw, f.daveAddr) || strings.Contains(raw, "stale") {
+	if !strings.Contains(raw, f.daveAddr) || strings.Contains(raw, "stale-owner-target") {
 		t.Fatalf("stale owner in receipt: %s", raw)
 	}
-	if q, err := s.mailboxPaths().Store().ReplyQueue("stale"); err != nil || len(q) != 0 {
+	if q, err := s.mailboxPaths().Store().ReplyQueue("stale-owner-target"); err != nil || len(q) != 0 {
 		t.Fatalf("stale owner got %v, err %v", q, err)
 	}
 	if got := recvEnvelopes(t, f.dave, 11, f.daveKey); len(got) != 1 {

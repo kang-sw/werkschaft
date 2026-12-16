@@ -1154,9 +1154,12 @@ memory-first store: one restore-ring line per send and no `mailbox.json`
 while the daemon runs, with the usual history and reply-id handling. The
 runner watches every spawned child's mailbox (`Options.Mail`, the daemon's
 `LeadMailbox` in `internal/mcp/lead_mail.go`), awake or asleep, and claims
-what arrives. Each claimed message's body opens with a `[relation:
-parent|child|peer]` line, computed at claim time from the `Record.Parent`
-lineage (no Envelope field); system mail carries none. A running turn takes
+what arrives. At claim time, the daemon derives the local sender's relation
+from the `Record.Parent` lineage and prefixes the body with
+`[relation: parent]`, `[relation: child]`, or `[relation: peer]`. Remote
+senders use `[relation: remote]`, `[relation: remote-owner]`, or
+`[relation: remote-room]`. The relation has no `Envelope` field. System mail
+carries no relation header. A running turn takes
 the mail as a steer when the harness's catalog profile does not grade steer
 `unsupported` and the process has a steer handle. A child's steered mail
 is held like a steered report, so its turn's report covers it. Otherwise the mail waits in `Record.Mail` for the
@@ -2816,7 +2819,7 @@ Current launcher inputs:
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.8`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.9`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the full release asset base URL; useful for local file or HTTP smoke tests. |
 | `WS_MCP_LAUNCHER_DEBUG` | Print launcher diagnostics to stderr when set to `1`. |
 | `WS_CODESIGN_IDENTITY` | macOS local dev builds only: code-signing identity name or SHA-1 passed to `codesign --force -s "$WS_CODESIGN_IDENTITY" -i dev.ws.mcp <binary>` before SHA-256 metadata generation; unset leaves builds untouched, and a signing failure aborts the build. |
@@ -2875,7 +2878,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go runtime development
 defaults, release workflow references, build script defaults, and selected
-documentation references. Development binaries such as `0.55.9-dev` satisfy the
+documentation references. Development binaries such as `0.55.10-dev` satisfy the
 plugin version the helper just set; older or newer minor releases are stale. The
 concrete range lives in `runtime.json.required_mcp` — read it there rather than
 restating a version here, which froze at `0.29.2` for seven minor releases
@@ -2952,13 +2955,14 @@ long jobs, and `run_desktop_tests=true` on manual dispatch to force
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
 the default group with `-tags=browser -short`. Bare selectors add
-`-tags=heavy,browser`. The heavy matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
-one joined `go test` invocation, whole `ws-mcp`, and `wsdashboard` 2-way;
-Windows runs `mcp` 6-way, `wsdashboard` 6-way, `wsagent` 4-way, and `ws-mcp` and
-`rest` 2-way. A joined selector (`A+B...` of the whole selectors `mcp`,
-`wsdashboard`, `ws-mcp`, `wsagent`, `rest`) runs their packages in one
-`go test` invocation. Run `long` separately when requested. `verify` checks
-full and lite partition coverage.
+`-tags=heavy,browser`. The heavy matrix covers the default group once per OS.
+Ubuntu runs `mcp`, `wsagent`, `rest`, and `ws-mcp` in separate jobs and splits
+`wsdashboard` into three shards. Windows splits `mcp` and `wsdashboard` into six
+shards each, `wsagent` into four, and `ws-mcp` and `rest` into two each.
+A joined selector
+(`A+B...` of the whole selectors `mcp`, `wsdashboard`, `ws-mcp`, `wsagent`,
+`rest`) runs their packages in one `go test` invocation. Run `long` separately
+when requested. `verify` checks full and lite partition coverage.
 
 Workflow `.github/workflows/ws-mcp-release.yml` requires a CI run on the
 tagged commit whose `ws-mcp CI verdict` job succeeded and whose every job
@@ -3362,7 +3366,7 @@ Level 2 validates local release assets:
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.55.9-dev
+scripts/build-release-assets.sh 0.55.10-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS

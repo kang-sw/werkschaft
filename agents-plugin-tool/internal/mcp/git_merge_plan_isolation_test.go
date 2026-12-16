@@ -13,6 +13,8 @@ import (
 )
 
 func TestGitMergePlanDoesNotReadLiveSplitIndex(t *testing.T) {
+	t.Parallel()
+
 	if filepath.Separator == '\\' {
 		t.Skip("fixture requires a shell fsmonitor hook")
 	}
@@ -90,6 +92,8 @@ func TestGitMergePlanPinsConfigurationAndAttributes(t *testing.T) {
 }
 
 func TestGitMergePlanRefusesUnknownSynthesizedDriver(t *testing.T) {
+	t.Parallel()
+
 	baseFile := "first\n" + strings.Repeat("unchanged context\n", 20) + "last\n"
 	f := newMergePlanFixture(t, map[string]string{
 		"original": baseFile, ".gitattributes": "destination~* merge=custom\n",
@@ -121,6 +125,8 @@ func TestGitMergePlanRefusesUnknownSynthesizedDriver(t *testing.T) {
 }
 
 func TestGitMergePlanChecksPostWaveRepairFootprints(t *testing.T) {
+	t.Parallel()
+
 	f := newMergePlanFixture(t, map[string]string{"reverted": "base\n", "x": "base\n", "y": "base\n"})
 	f.branch("ancestor", map[string]string{"reverted": "ancestor\n"})
 	f.git("switch", "-qc", "revert")

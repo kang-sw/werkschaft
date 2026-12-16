@@ -6,6 +6,8 @@ import (
 )
 
 func TestImplIdentityAuthority(t *testing.T) {
+	t.Parallel()
+
 	stem := "260101-feat-example"
 	suffix := wskey.Derive(stem, 3)
 	for _, tc := range []struct{ base, want string }{
@@ -33,6 +35,8 @@ func TestImplIdentityAuthority(t *testing.T) {
 }
 
 func TestImplIdentityVouch(t *testing.T) {
+	t.Parallel()
+
 	stem := "260101-feat-example"
 	branch := "impl/develop/manual"
 	n := normalizedImplementFacts{TicketStem: stem, ScopeSlug: implTicketSuffix(stem), AllowRename: "yes", MergeConfirmPolicy: "ask"}
@@ -78,6 +82,8 @@ func TestImplIdentityVouch(t *testing.T) {
 }
 
 func TestImplIdentityLandedTargetVouch(t *testing.T) {
+	t.Parallel()
+
 	stem := "260101-feat-example"
 	for _, base := range []struct {
 		branch, mergeRoot string

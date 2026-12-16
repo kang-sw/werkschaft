@@ -15,6 +15,8 @@ import (
 )
 
 func TestEnsureHotSession(t *testing.T) {
+	t.Parallel()
+
 	for _, status := range []int{200, 404, 503, 500} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			dir := t.TempDir()
@@ -104,6 +106,8 @@ func TestEnsureHotSession(t *testing.T) {
 	}
 }
 func TestEnsureHotSessionExistingRequiresAdmission(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	if err := os.MkdirAll(wsdashboard.SessionDir(dir, "hot"), 0700); err != nil {
 		t.Fatal(err)

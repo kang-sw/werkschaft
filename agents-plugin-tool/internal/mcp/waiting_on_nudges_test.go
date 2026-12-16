@@ -21,7 +21,8 @@ func (r *waitingNudgeTickets) TicketStatus(string) (string, bool) {
 }
 
 func TestWaitingOnNudgeInjectedResolverIsLazyAndShared(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	r := &waitingNudgeTickets{}
 	f.n.tickets = func(root string) wswhiteboard.TicketResolver {
 		if root != f.target.root {
@@ -58,7 +59,8 @@ func TestWaitingOnNudgeInjectedResolverIsLazyAndShared(t *testing.T) {
 }
 
 func TestWaitingOnNudgeProductionTicketTreeRestartAndReblock(t *testing.T) {
-	f := newNudgeFixture(t)
+	t.Parallel()
+	f := newParallelNudgeFixture(t)
 	stem := "261115-feat-local-example"
 	base := filepath.Join(f.target.root, "ai-docs", "tickets")
 	for _, status := range []string{"ready", ".done"} {

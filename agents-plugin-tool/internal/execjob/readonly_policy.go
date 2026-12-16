@@ -194,9 +194,35 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 			}
 		}
 	case "rg":
-		for _, a := range args {
-			if shortHas(a, "z") || longExact(a, "pre", "pre-glob", "search-zip", "hostname-bin") {
+		// Use the operand grammar's value boundaries, including attached values.
+		g := operandGrammars["rg"]
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if a == "--" {
+				break
+			}
+			if longExact(a, "pre", "pre-glob", "search-zip", "hostname-bin") {
 				return refuse("rg %s runs a program", a)
+			}
+			if name := longName(a); name != "" {
+				if !strings.Contains(a, "=") && (inNames(name, g.longValue) || inNames(name, g.longPattern) || name == "file" || name == "ignore-file") {
+					i++
+				}
+				continue
+			}
+			if len(a) < 2 || a[0] != '-' {
+				continue
+			}
+			for j := 1; j < len(a); j++ {
+				if a[j] == 'z' {
+					return refuse("rg %s runs a program", a)
+				}
+				if strings.IndexByte(g.shortValue+g.shortPattern+"f", a[j]) >= 0 {
+					if j == len(a)-1 {
+						i++
+					}
+					break
+				}
 			}
 		}
 	}

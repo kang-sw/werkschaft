@@ -12,6 +12,8 @@ import (
 )
 
 func TestStudioAttachmentFIFOSwap(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	path := filepath.Join(root, "shot.png")
 	if err := os.WriteFile(path, studioTestPNG(t), 0600); err != nil {

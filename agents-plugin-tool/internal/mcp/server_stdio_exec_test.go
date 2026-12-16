@@ -488,6 +488,8 @@ func containsResolvedPath(haystack, p string) bool {
 }
 
 func TestMCPExecHelperProcess(t *testing.T) {
+	t.Parallel()
+
 	if os.Getenv("GO_WANT_MCP_EXEC_HELPER") != "1" {
 		return
 	}

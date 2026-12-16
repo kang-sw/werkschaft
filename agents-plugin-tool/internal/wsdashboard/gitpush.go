@@ -291,7 +291,11 @@ func (d *Daemon) beginGitAction(root string) (release func(), ok bool) {
 		d.gitActing = map[string]bool{}
 	}
 	d.gitActing[key] = true
+	// Fence both pre-action reads and loads started during a Git mutation,
+	// including git init and worktree changes that share this action slot.
+	finishMarks := d.beginFSGitMarksWrite()
 	return func() {
+		finishMarks()
 		d.gitActMu.Lock()
 		delete(d.gitActing, key)
 		d.gitActMu.Unlock()

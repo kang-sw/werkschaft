@@ -131,6 +131,8 @@ func TestDashboardBoardJSONMutationReuseAndParity(t *testing.T) {
 }
 
 func TestDashboardBoardJSONNodeLRUBounds(t *testing.T) {
+	t.Parallel()
+
 	var c boardNodeCache
 	value := wswhiteboard.NodeRender{Fragment: wswhiteboard.RenderedFragment{Kind: "node", HTML: "small"}}
 	c.put("keep", value, []string{"image.png"})

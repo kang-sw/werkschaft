@@ -19,8 +19,8 @@
 #
 # Bare selectors use -tags=heavy,browser. Lite uses -tags=browser and -short.
 #
-# Linux partitions `all` as `mcp+wsagent+rest`, `ws-mcp`, and
-# `wsdashboard 0..1 2`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
+# Linux partitions `all` as separate `mcp`, `wsagent`, `rest`, `ws-mcp`, and
+# `wsdashboard 0..2 3`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
 # `wsagent 0..3 4`, `wsdashboard 0..5 6`, and `rest 0..1 2`.
 # Each OS covers `all` with zero gaps and zero duplicates. Adding `long`
 # covers the entire module. Extra arguments after the selector are passed to
@@ -44,7 +44,8 @@ case "${CI:-}" in
 esac
 
 cd "$(dirname "$0")/.."
-# Long jobs retain room for their existing 20-minute Go test timeout.
+# Long jobs retain room for the default 20-minute Go test timeout;
+# WS_SHARD_DEADLINE_SEC overrides both the watchdog budget and Go -timeout.
 shard_budget=840
 if [[ "${1:-}" == long || ( "${1:-}" == lite && "${2:-}" == long ) ]]; then
   shard_budget=1320
@@ -206,6 +207,24 @@ select_whole_pkg_list() {
   done
 }
 
+# Default 20m keeps the standard whole-package Go test timeout when unset/empty.
+# When WS_SHARD_DEADLINE_SEC is set, derive from remaining shard_deadline minus
+# 60s (accounting for discovery/compile time already spent) and clamp >= 60s:
+# Go treats -timeout <= 0 as no timeout, and Go should panic with stack traces
+# before the outer supervise watchdog kills the process.
+pkg_go_timeout() {
+  if [[ -z "${WS_SHARD_DEADLINE_SEC:-}" ]]; then
+    printf '20m\n'
+    return 0
+  fi
+  local remaining=$(( shard_deadline - $(date +%s) ))
+  local t=$(( remaining - 60 ))
+  if (( t < 60 )); then
+    t=60
+  fi
+  printf '%ss\n' "$t"
+}
+
 # All whole-package selectors share the same execution flags and argv handling.
 run_packages() {
   local selected="$1" pkg pkgs=()
@@ -214,7 +233,7 @@ run_packages() {
     [[ -z "$pkg" ]] && continue
     pkgs+=("$pkg")
   done <<< "$selected"
-  run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+  run_go_phase go test -count=1 -timeout "$(pkg_go_timeout)" ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
 }
 
 # Print top-level test names for `<pkg> I N` (one per line).
@@ -876,7 +895,7 @@ run_pkg_shard() {
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
-      run_go_phase go test -count=1 -timeout 20m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
+      run_go_phase go test -count=1 -timeout "$(pkg_go_timeout)" ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
     run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 8m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
@@ -914,7 +933,7 @@ verify_shards() {
   fi
 
   # Resolve the same whole-selector union the runner uses to full module paths.
-  local whole_pkgs rest_whole rest0 rest1 joined_pkgs matrix_pkgs module_prefix
+  local whole_pkgs rest_whole rest0 rest1 linux_pkgs matrix_pkgs module_prefix
   # Normalize relative names without go list, which would hide duplicates.
   module_prefix="$(printf '%s\n' "$all_pkgs" | sed -n 's|/internal/mcp$||p')"
   whole_pkgs="$(select_whole_pkg_list mcp+wsdashboard+ws-mcp+wsagent+rest)"
@@ -923,14 +942,17 @@ verify_shards() {
   rest0="$(select_pkg_list rest 0 2)"
   rest1="$(select_pkg_list rest 1 2)"
   local partition expected label
-  joined_pkgs="$(select_whole_pkg_list mcp+wsagent+rest)"
-  joined_pkgs+=$'\n'"$(select_whole_pkg_list ws-mcp+wsdashboard)"
-  joined_pkgs="$(printf '%s\n' "$joined_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
+  # Check Linux's separate whole selectors; dashboard test partitions follow below.
+  linux_pkgs=""
+  for label in mcp wsagent rest ws-mcp wsdashboard; do
+    linux_pkgs+="$(select_whole_pkg_list "$label")"$'\n'
+  done
+  linux_pkgs="$(printf '%s' "$linux_pkgs" | sed "s|^\./|$module_prefix/|" | LC_ALL=C sort)"
   for label in whole rest linux; do
     case "$label" in
       whole) partition="$matrix_pkgs"; expected="$default_pkgs" ;;
       rest) partition="$(printf '%s\n%s\n' "$rest0" "$rest1" | LC_ALL=C sort)"; expected="$rest_whole" ;;
-      linux) partition="$joined_pkgs"; expected="$default_pkgs" ;;
+      linux) partition="$linux_pkgs"; expected="$default_pkgs" ;;
     esac
     dupes="$(printf '%s\n' "$partition" | uniq -d)"
     if [[ -n "$dupes" || "$partition" != "$expected" ]]; then
@@ -942,7 +964,7 @@ verify_shards() {
 
   # Verify every test-level partition used by the Linux and Windows matrices.
   local pkg n i all_tests shard_tests
-  for spec in "./internal/mcp:6" "./internal/wsdashboard:2" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
+  for spec in "./internal/mcp:6" "./internal/wsdashboard:3" "./internal/wsdashboard:6" "./cmd/ws-mcp:2" "./internal/wsagent:4"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
     all_tests="$(list_pkg_tests "$pkg")"
@@ -968,7 +990,7 @@ verify_shards() {
   default_count="$(printf '%s\n' "$default_pkgs" | grep -c .)"
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
-  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/2+6, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + ws-mcp + wsagent + rest[$r0_count,$r1_count], plus ${#long_pkgs[@]} long); mcp/6, wsdashboard/3+6, ws-mcp/2, and wsagent/4 test shards verified with zero gaps and zero duplicates."
 }
 
 lane_tag="-tags=heavy,browser"

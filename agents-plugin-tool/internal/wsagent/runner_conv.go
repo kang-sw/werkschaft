@@ -390,6 +390,9 @@ type conv struct {
 	agyLog            *agyStallLog
 	agyLogNoted       bool
 	agyFrameTrace     string
+	// shardEnabled caches the opt-in ACP multiplexer setting read at process
+	// start in loadModelWait.
+	shardEnabled bool
 	// modelWaitBackoffFence is the only model-wait field shared with Send:
 	// pending -> cancelled lets a successful inbox write win before it
 	// returns; pending -> firing commits the automatic continue instead.

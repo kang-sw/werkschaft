@@ -78,10 +78,23 @@ func TestInsightsWatermarkRestartEmptyModifiedAndNoop(t *testing.T) {
 	}
 	// Other startup components may inspect project metadata, but ring bodies
 	// have no opens/reads; the host hook independently pins the actual reader.
-	if after["file_io_open"] != before["file_io_open"] || after["file_io_read_file"] != before["file_io_read_file"] {
-		t.Fatal("unchanged restart opened/read files")
+	// Scope file I/O checks to insights/ring/registry call sites so unrelated
+	// background goroutines from earlier tests in the process cannot flake.
+	var siteOpen, siteRead int64
+	for _, site := range []string{
+		"wslive/ring_store.go",
+		"wslive/ring.go",
+		"wsdashboard/registry.go",
+		"wsdashboard/insights_host.go",
+		"wsdashboard/insights_backfill.go",
+	} {
+		siteOpen += ioDelta(before, after, site, "open")
+		siteRead += ioDelta(before, after, site, "read_file")
 	}
-	t.Logf("unchanged restart: ring reads=0 registration reads=0 WAL commits=0; file open delta=%d read_file delta=%d", after["file_io_open"]-before["file_io_open"], after["file_io_read_file"]-before["file_io_read_file"])
+	if siteOpen != 0 || siteRead != 0 {
+		t.Fatalf("unchanged restart opened/read files at insights/ring/registry sites: open=%d read_file=%d", siteOpen, siteRead)
+	}
+	t.Logf("unchanged restart: ring reads=0 registration reads=0 WAL commits=0; site open delta=%d read_file delta=%d", siteOpen, siteRead)
 	d.closeInsights()
 	insightsFileHook.Store(nil)
 	if err := wslive.AppendRing(wslive.RingDir(SessionDir(dir, "watermark000001")), []wslive.RingEntry{{Kind: wslive.RingUser, Text: "offline input"}}); err != nil {

@@ -115,10 +115,11 @@ fi
 	if err := os.WriteFile(filepath.Join(root, "go"), []byte(fakeGo), 0755); err != nil {
 		t.Fatal(err)
 	}
-	run := func(args ...string) []string {
+	runWithEnv := func(extraEnv []string, args ...string) []string {
 		t.Helper()
 		cmd := exec.Command(bash, append([]string{path}, args...)...)
 		cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Env = append(cmd.Env, extraEnv...)
 		if err := os.WriteFile(logPath, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -160,6 +161,10 @@ fi
 			}
 		}
 		return linesOut
+	}
+	run := func(args ...string) []string {
+		t.Helper()
+		return runWithEnv(nil, args...)
 	}
 
 	wantRest := []string{
@@ -426,6 +431,48 @@ fi
 
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "")
 
+	t.Run("deadline_override_timeout", func(t *testing.T) {
+		timeoutRe := regexp.MustCompile(`^-timeout ([0-9]+)s$`)
+		extractTimeout := func(t *testing.T, got []string) (string, int) {
+			t.Helper()
+			for i := 0; i+1 < len(got); i++ {
+				if got[i] == "-timeout" {
+					flag := got[i] + " " + got[i+1]
+					m := timeoutRe.FindStringSubmatch(flag)
+					if m == nil {
+						t.Fatalf("emitted timeout %q does not match %s in %q", flag, timeoutRe, got)
+					}
+					secs, err := strconv.Atoi(m[1])
+					if err != nil {
+						t.Fatalf("parse timeout %q: %v", flag, err)
+					}
+					return flag, secs
+				}
+			}
+			t.Fatalf("missing -timeout flag in %q", got)
+			return "", 0
+		}
+		for _, tc := range []struct {
+			name string
+			args []string
+		}{
+			{name: "whole_package", args: []string{"lite", "mcp"}},
+			{name: "single_batch_shard", args: []string{"mcp", "0", "4"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got := runWithEnv([]string{"WS_SHARD_DEADLINE_SEC=2400"}, tc.args...)
+				flag, secs := extractTimeout(t, got)
+				if secs < 60 || secs > 2340 {
+					t.Fatalf("%v emitted %q (%ds), want 60 <= v <= 2340", tc.args, flag, secs)
+				}
+				gotClamped := runWithEnv([]string{"WS_SHARD_DEADLINE_SEC=30"}, tc.args...)
+				if flagClamped, _ := extractTimeout(t, gotClamped); flagClamped != "-timeout 60s" {
+					t.Fatalf("%v with WS_SHARD_DEADLINE_SEC=30 emitted %q, want -timeout 60s", tc.args, flagClamped)
+				}
+			})
+		}
+	})
+
 	// Self-check verify mode must pass on the synthetic module.
 	if out := run("verify"); len(out) != 2 || !strings.HasPrefix(out[0], "OK: full:") || !strings.HasPrefix(out[1], "OK: lite:") {
 		t.Fatalf("verify output = %q, want full and lite OK summaries", out)
@@ -460,7 +507,7 @@ fi
 
 	var wantMatrix []matrixEntry
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
-		shards := []string{"mcp+wsagent+rest", "ws-mcp", "wsdashboard 0 2", "wsdashboard 1 2"}
+		shards := []string{"mcp", "wsagent", "rest", "ws-mcp", "wsdashboard 0 3", "wsdashboard 1 3", "wsdashboard 2 3"}
 		if runner == "windows-latest" {
 			shards = []string{"mcp 0 6", "mcp 1 6", "mcp 2 6", "mcp 3 6", "mcp 4 6", "mcp 5 6", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 4", "wsagent 1 4", "wsagent 2 4", "wsagent 3 4", "wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6", "rest 0 2", "rest 1 2"}
 		}

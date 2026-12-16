@@ -38,6 +38,8 @@ func rawCorrelatedToolCall(t *testing.T, s *Server, name, callID string, argumen
 }
 
 func TestFileWriteToolsRequireTrustedWriteAuthority(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, conversation, backend string
 		authority                   wsagent.PermissionLevel
@@ -88,6 +90,8 @@ func TestFileWriteToolsRequireTrustedWriteAuthority(t *testing.T) {
 }
 
 func TestFileWriteToolsResolveWorkingDirectoryAndRefuseUnrecordedCalls(t *testing.T) {
+	t.Parallel()
+
 	root, outside := t.TempDir(), t.TempDir()
 	cwd := filepath.Join(root, "sub")
 	if err := os.Mkdir(cwd, 0o755); err != nil {
@@ -168,6 +172,8 @@ func TestScopedFileToolsLeaveExternalHardLinkUnchanged(t *testing.T) {
 }
 
 func TestBoundFileToolsObservePermissionChanges(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	level := wsfs.AuthorityFull
 	files := &FileWriteSession{
@@ -367,6 +373,8 @@ func TestModelFileToolsFailClosedWithoutDaemonStateDirectory(t *testing.T) {
 }
 
 func TestModelFileWriteHoldsPostureThroughPrepareAndApply(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{"prepare", "apply"} {
 		t.Run(phase, func(t *testing.T) {
 			root := t.TempDir()
@@ -436,6 +444,8 @@ func TestModelFileWriteHoldsPostureThroughPrepareAndApply(t *testing.T) {
 }
 
 func TestModelFileWriteRechecksPostureAfterOperatorGrant(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name  string
 		after wsfs.Authority
@@ -491,6 +501,8 @@ func TestModelFileWriteRechecksPostureAfterOperatorGrant(t *testing.T) {
 }
 
 func TestFSEditJSONPassthrough(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, "file", "old")
 	s := NewServerWithOptions(ServerOptions{
@@ -511,6 +523,8 @@ func TestFSEditJSONPassthrough(t *testing.T) {
 }
 
 func TestExternalLeadWriteHoldsPerCallAuthorityThroughApply(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	target := filepath.Join(root, "lead.txt")
 	var admission sync.RWMutex

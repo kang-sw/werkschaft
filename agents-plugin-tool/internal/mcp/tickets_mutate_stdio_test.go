@@ -12,18 +12,21 @@ import (
 // An actionable ticket carries the plumbing check: an epic is stamped required
 // whatever sage_review_design says (TestServeStdioTicketsCreateEpicIgnoresDesignKnob).
 func TestServeStdioTicketsCreateUsesResolvedSageReviewConfig(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheHome)
+	configHome := filepath.Join(t.TempDir(), "config")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+configHome)
 
-	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root}, nil, nil, nil)
+	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root, CacheHome: cacheHome, ConfigHome: configHome}, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemSageReviewDesign, "ask", wsconfig.SetOptions{}); err != nil {
 		t.Fatalf("set sage_review_design: %v", err)
 	}
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902600, root, nil))
 
 	resp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -54,14 +57,15 @@ func TestServeStdioTicketsCreateUsesResolvedSageReviewConfig(t *testing.T) {
 // An epic's design review is exempt from sage_review_design: at the builtin
 // default (off) the todo stub is still stamped required.
 func TestServeStdioTicketsCreateEpicIgnoresDesignKnob(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheHome)
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902601, root, nil))
 
 	resp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -90,13 +94,14 @@ func TestServeStdioTicketsCreateEpicIgnoresDesignKnob(t *testing.T) {
 }
 
 func TestServeStdioGlobalSageReviewDesignAutoRequiresTicketBoundaryReview(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902602, root, nil))
 
 	tuneResp := callToolWithKey(t, server, 1, key, "config.tune", map[string]any{
@@ -122,12 +127,14 @@ func TestServeStdioGlobalSageReviewDesignAutoRequiresTicketBoundaryReview(t *tes
 // ("valid empty skeleton + initial posture") must actually reach the
 // dispatched tools/call response, not just live in the source comment.
 func TestServeStdioTicketsCreateEmptyStatesSkeletonCaveat(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902605, root, nil))
 
 	resp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -146,11 +153,11 @@ func TestServeStdioTicketsCreateEmptyStatesSkeletonCaveat(t *testing.T) {
 // gate) in the tools/call response text, alongside the ready-sage-posture
 // warning.
 func TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	stem := "260101-feat-ready-next-instruction"
 	// Both required stages stay in a non-terminal (recommended) posture, so
@@ -159,7 +166,8 @@ func TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction(t *testing.T)
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"),
 		"---\ntitle: Ready move\nsage-review-design: recommended\nsage-review-completeness: recommended\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902606, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -188,17 +196,18 @@ func TestServeStdioTicketsMoveToReadyStatesSageGateNextInstruction(t *testing.T)
 // The gate is settled, so the reminder would be stale; the destination is
 // still reported.
 func TestServeStdioTicketsMoveToReadySettledSageGateOmitsNextInstruction(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	stem := "260101-feat-ready-settled-gate"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"),
 		"---\ntitle: Ready move\nsage-review-design: completed\nsage-review-completeness: completed\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902604, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -218,10 +227,11 @@ func TestServeStdioTicketsMoveToReadySettledSageGateOmitsNextInstruction(t *test
 // closing a ticket with an unresolved phase heading must surface the
 // soft-warning follow-on instruction in the dispatched tools/call response.
 func TestServeStdioTicketsCloseUnresolvedPhaseStatesSoftWarnNextInstruction(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	stem := "260101-feat-close-next-instruction"
 	body := "---\ntitle: Open phase\n---\n\n" +
@@ -230,7 +240,8 @@ func TestServeStdioTicketsCloseUnresolvedPhaseStatesSoftWarnNextInstruction(t *t
 		"Never resolved.\n"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), body)
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902607, root, nil))
 
 	closeResp := callToolWithKey(t, server, 1, key, "tickets.close", map[string]any{
@@ -251,10 +262,11 @@ func TestServeStdioTicketsCloseUnresolvedPhaseStatesSoftWarnNextInstruction(t *t
 // aheadOfMergeRootCount rev-list path; Phase 1 covered it only via
 // hand-built implementBranchObservation unit tests).
 func TestServeStdioTicketsCloseMergeReviewNudgeOnUnmergedImplBranch(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	runGit(t, root, "checkout", "-b", "root-branch")
 	mustWrite(t, root, "README.md", "root\n")
@@ -269,7 +281,8 @@ func TestServeStdioTicketsCloseMergeReviewNudgeOnUnmergedImplBranch(t *testing.T
 	stem := "260101-feat-close-merge-review-nudge"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: Merge review nudge\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
@@ -287,17 +300,19 @@ func TestServeStdioTicketsCloseMergeReviewNudgeOnUnmergedImplBranch(t *testing.T
 }
 
 func TestServeStdioTicketsCloseWarnsWhenImplMergeStateUnverifiable(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	runGit(t, root, "checkout", "-b", "impl/missing-root/close-nudge")
 	mustWrite(t, root, "README.md", "root\n")
 	runGit(t, root, "add", "README.md")
 	runGit(t, root, "commit", "-m", "root commit")
 	stem := "260101-feat-close-unverifiable-merge"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: Merge warning\n---\n\nBody.\n")
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	resp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{"stem": stem, "status": "done"})
 	if !strings.Contains(resp, "Warning: could not verify implementation merge state") {
@@ -313,10 +328,11 @@ func TestServeStdioTicketsCloseWarnsWhenImplMergeStateUnverifiable(t *testing.T)
 // commits ahead of its merge root (identical to root) must not surface a
 // merge-review next_instruction.
 func TestServeStdioTicketsCloseNoMergeReviewNudgeWhenImplBranchClean(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	runGit(t, root, "checkout", "-b", "root-branch")
 	mustWrite(t, root, "README.md", "root\n")
@@ -328,7 +344,8 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeWhenImplBranchClean(t *testing.
 	stem := "260101-feat-close-no-merge-review-nudge-clean"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: No merge review nudge\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
@@ -344,10 +361,11 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeWhenImplBranchClean(t *testing.
 // non-impl case: closing on a plain (never impl/-prefixed) branch must not
 // surface a merge-review next_instruction, even with prior commits.
 func TestServeStdioTicketsCloseNoMergeReviewNudgeOnPlainBranch(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	runGit(t, root, "checkout", "-b", "feature/plain-branch")
 	mustWrite(t, root, "README.md", "root\n")
@@ -357,7 +375,8 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeOnPlainBranch(t *testing.T) {
 	stem := "260101-feat-close-no-merge-review-nudge-plain"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: No merge review nudge\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
@@ -376,17 +395,18 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeOnPlainBranch(t *testing.T) {
 // must succeed and carry the ready-sage-posture warning text in the actual
 // tools/call response text, not just in wsdoc.TicketMutateResult.Tip.
 func TestServeStdioTicketsMoveToReadyUnresolvedPostureWarnsInResponse(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	stem := "260101-feat-ready-unresolved-warn"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"),
 		"---\ntitle: Unresolved\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902608, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -418,17 +438,18 @@ func TestServeStdioTicketsMoveToReadyUnresolvedPostureWarnsInResponse(t *testing
 // actually reaches the tools/call response text and that the ticket does not
 // move.
 func TestServeStdioTicketsMoveNonReadyBlockedRejectsInResponse(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	stem := "260101-epic-nonready-blocked-dispatch"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "idea", stem+".md"),
 		"---\ntitle: Blocked\nsage-review-design: blocked\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902610, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -464,17 +485,18 @@ func TestServeStdioTicketsMoveNonReadyBlockedRejectsInResponse(t *testing.T) {
 // explicit partial-mutation notice alongside the error, not the bare error
 // alone.
 func TestServeStdioTicketsMoveNonReadyBlockedSurfacesPartialMutationNotice(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
 	stem := "260101-epic-sage-move-nonready-blocked-partial"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "idea", stem+".md"),
 		"---\ntitle: Sage\nsage-review: blocked\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902611, root, nil))
 
 	moveResp := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{
@@ -505,13 +527,14 @@ func TestServeStdioTicketsMoveNonReadyBlockedSurfacesPartialMutationNotice(t *te
 // at ready/ under the shipped default posture must succeed and surface the
 // same warning shape in the dispatch response.
 func TestServeStdioTicketsCreateEmptyReadyUnresolvedPostureWarnsInResponse(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902609, root, nil))
 
 	createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -545,14 +568,15 @@ func TestServeStdioTicketsCreateEmptyReadyUnresolvedPostureWarnsInResponse(t *te
 }
 
 func TestServeStdioTicketsMoveDefaultsToSkippedDesignReview(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheHome)
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902602, root, nil))
 
 	createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{
@@ -594,18 +618,21 @@ func TestServeStdioTicketsMoveDefaultsToSkippedDesignReview(t *testing.T) {
 }
 
 func TestServeStdioTicketsMoveExplicitOverrideWinsOverBuiltinDefault(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
 	cacheHome := filepath.Join(t.TempDir(), "cache")
-	t.Setenv("WS_CACHE_HOME", cacheHome)
+	configHome := filepath.Join(t.TempDir(), "config")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+configHome)
 
-	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root}, nil, nil, nil)
+	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root, CacheHome: cacheHome, ConfigHome: configHome}, nil, nil, nil)
 	if err := resolver.Set(wsconfig.ItemSageReviewDesign, "ask", wsconfig.SetOptions{}); err != nil {
 		t.Fatalf("set sage_review_design: %v", err)
 	}
 
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902603, root, nil))
 
 	createResp := callToolWithKey(t, server, 1, key, "tickets.create_empty", map[string]any{

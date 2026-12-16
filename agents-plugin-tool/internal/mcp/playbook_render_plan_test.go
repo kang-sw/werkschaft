@@ -117,6 +117,8 @@ func TestPlaybookRenderDelegateImplementerOptionalPlanStem(t *testing.T) {
 }
 
 func TestPlaybookRenderExplicitPlanStemVerbatim(t *testing.T) {
+	t.Parallel()
+
 	_, stem := renderPlanStem(delegateImplementerPlaybookName, map[string]string{planStemContextKey: "  fix-widget  "}, true)
 	if stem != "  fix-widget  " {
 		t.Fatalf("explicit stem changed: %q", stem)

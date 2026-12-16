@@ -28,6 +28,10 @@ func TestReadConventionWsView(t *testing.T) {
 			"single-escaped entities", "editorial",
 			"flowchart TD", "360–720px", "440–720px", `height="auto"`,
 			"v:chart", `height?="auto|360"`, "Vega-Lite JSON", "data.values", "data.url", "literal body like `v:mermaid`",
+			"whiteboard.update", `<v:chart src="`, `<v:chart data-src="`, "empty body",
+			"Workspace", "leased worktree", "session scratchpad", ".json", "no symlinks",
+			"Write-time", "inlines JSON", "256 KiB", "10,000", "mutually exclusive",
+			"sequence", "graticule", "sphere", "data.name", "source_<n>",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s missing %q", name, want)

@@ -18,6 +18,8 @@ import (
 // its scan cap, so the artifact is UTF-8 text without NUL and within the cap;
 // what the reader returns is its own line- and budget-bounded view of it.
 func TestFSReadsTheComposerOutputArtifact(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	cases := map[string][]byte{
 		"invalid": bytes.Repeat([]byte{0xff}, 900000),

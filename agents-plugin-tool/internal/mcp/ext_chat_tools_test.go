@@ -133,7 +133,6 @@ func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 	}
 	agy, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
 	ordinaryToolInventory(t, agy)
-	defer agy.Close()
 	agy.extChat = host
 	agy.extChatListed = []string{"chat-test"}
 	for _, name := range extChatTestNames {
@@ -144,6 +143,8 @@ func TestExtChatDiscoverySnapshotLiveEnableAndRevoke(t *testing.T) {
 }
 
 func TestExtChatUnboundUnavailableAndForgedAuthority(t *testing.T) {
+	t.Parallel()
+
 	host := extChatTestHost(t)
 	for _, tc := range []struct {
 		name string
@@ -278,6 +279,8 @@ func TestExtChatRecordAndScopedKeyRefusals(t *testing.T) {
 }
 
 func TestExtChatArgumentTypesAndWireSnapshot(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name string
 		args map[string]any

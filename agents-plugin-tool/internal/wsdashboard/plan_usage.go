@@ -67,7 +67,7 @@ type planUsageSlotPreview struct {
 }
 type planUsageStore struct {
 	mu           sync.Mutex
-	queryMu      sync.Mutex
+	queryMu      sync.Mutex // Serializes Codex queries and reset reprobes. Take before mu.
 	dir, home    string
 	explicitHome string
 	accountSlots *wscred.AccountSlotRegistry
@@ -76,7 +76,7 @@ type planUsageStore struct {
 	pricingDone  chan struct{} // daily catalog service, separate from transient probes
 	getenv       func(string) string
 	claude, gpt  planUsageEntry
-	lastQuery    time.Time
+	lastQuery    time.Time // Completion time, guarded by mu alongside the cached entry.
 	// lastSaved holds the last successfully written cache bytes (legacy JSON),
 	// and lastClaudeJSON/lastGPTJSON track per-key SQLite writes so only the
 	// changed entry is updated. Guarded by mu.
@@ -792,28 +792,35 @@ func (s *planUsageStore) detect() (claudePlan string, codexLogin bool) {
 	return claudePlan, codexLogin
 }
 
+type codexLoginInfo struct {
+	Mode   string `json:"auth_mode"`
+	Tokens *struct {
+		Account string `json:"account_id"`
+	} `json:"tokens"`
+}
+
+func (info codexLoginInfo) identity() (bool, string) {
+	login := info.Mode == "chatgpt" || (info.Mode == "" && info.Tokens != nil)
+	if login && info.Tokens != nil {
+		return true, wscred.AccountMatchToken(info.Tokens.Account)
+	}
+	return login, ""
+}
+
 // Retained name check: CODEX_HOME and .codex are the provider credential location
 // used while a forced detection refresh is pending.
-func (s *planUsageStore) detectCodexLoginFromFile() bool {
+func (s *planUsageStore) detectCodexLoginFromFile() (bool, string) {
 	path := filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json")
 	read := s.readFile
 	if read == nil {
 		read = os.ReadFile
 	}
 	raw, err := read(path)
-	if err != nil {
-		return false
+	var codex codexLoginInfo
+	if err != nil || json.Unmarshal(raw, &codex) != nil {
+		return false, ""
 	}
-	var codex struct {
-		Mode   string `json:"auth_mode"`
-		Tokens *struct {
-			Account string `json:"account_id"`
-		} `json:"tokens"`
-	}
-	if json.Unmarshal(raw, &codex) != nil {
-		return false
-	}
-	return codex.Mode == "chatgpt" || (codex.Mode == "" && codex.Tokens != nil)
+	return codex.identity()
 }
 
 func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin bool, codexMatchToken string) {
@@ -850,11 +857,14 @@ func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration
 	startGeneration := s.detectGeneration
 	pending := s.detectionRefreshPending
 	s.mu.Unlock()
+	// During forced detection, answer without waiting for the Claude Keychain.
+	// A cold file read must retain the account match for the unified card too.
 	if !fresh && pending {
-		if m.present {
+		if m.present && m.ok && m.stats[1] == stats[1] {
 			return m.plan, m.codex, m.codexMatchToken
 		}
-		return "", s.detectCodexLoginFromFile(), ""
+		codexLogin, codexMatchToken = s.detectCodexLoginFromFile()
+		return m.plan, codexLogin, codexMatchToken
 	}
 	if !fresh && cacheable && m.present && m.ok && m.generation == startGeneration && m.stats == stats {
 		return m.plan, m.codex, m.codexMatchToken
@@ -889,17 +899,9 @@ func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration
 			claudePlan = plan
 		}
 	}
-	var codex struct {
-		Mode   string `json:"auth_mode"`
-		Tokens *struct {
-			Account string `json:"account_id"`
-		} `json:"tokens"`
-	}
+	var codex codexLoginInfo
 	if readJSON(1, &codex) {
-		codexLogin = codex.Mode == "chatgpt" || (codex.Mode == "" && codex.Tokens != nil)
-		if codexLogin && codex.Tokens != nil {
-			codexMatchToken = wscred.AccountMatchToken(codex.Tokens.Account)
-		}
+		codexLogin, codexMatchToken = codex.identity()
 	}
 	// Stat precedes read, so a replace in between memoizes newer content under
 	// an older stat and costs only one extra read next time.
@@ -927,10 +929,26 @@ func currentUsage(e planUsageEntry, now int64) planUsageEntry {
 		}
 	}
 	e.Windows = live
-	if len(live) == 0 && e.Status == "" {
+	if len(live) == 0 && e.Status == "" && !e.Pending {
 		e.Status = "usage unavailable"
 	}
 	return e
+}
+
+// Project transient state on a copy. Both cache formats and slot snapshots
+// serialize s.gpt directly, including when another provider saves mid-probe.
+func (s *planUsageStore) currentCodexUsageLocked(now int64) planUsageEntry {
+	x := s.gpt
+	// Forced detection also runs during the debounce. Only a due probe
+	// without a usable cached window needs a pending placeholder.
+	x.Pending = s.probing && !s.closed && time.Since(s.lastQuery) >= usageQueryInterval(true)
+	x = currentUsage(x, now)
+	if len(x.Windows) > 0 {
+		x.Pending = false
+	} else if x.Pending {
+		x.Status = ""
+	}
+	return x
 }
 
 // entries lists the usage providers' current entries. Each provider labels its
@@ -962,9 +980,9 @@ func (s *planUsageStore) entries() []planUsageEntry {
 		out = append(out, s.unifiedCodexOpenAIEntryLocked(now, werkID))
 	} else {
 		if codex {
-			x := s.gpt
+			x := s.currentCodexUsageLocked(now)
 			x.Harness = "codex"
-			out = append(out, currentUsage(x, now))
+			out = append(out, x)
 		}
 		if hasOpenAI && werkID.Configured {
 			out = append(out, s.werkOpenAIEntryLocked(now, werkID))

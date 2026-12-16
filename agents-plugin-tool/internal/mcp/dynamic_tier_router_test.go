@@ -654,6 +654,8 @@ func TestDynamicTierRouterForwardingWorkerPath(t *testing.T) {
 }
 
 func TestDynamicTierCandidatesAdmitPinnedBundle(t *testing.T) {
+	t.Parallel()
+
 	tiers := wsagent.AgentTiers{Routing: &wsagent.AgentRouting{Bundles: []wsagent.AgentRouteEntry{
 		{Tier: "budget:small", Model: "fast", Effort: "low"},
 		{Tier: "budget:large", Error: "unavailable"},

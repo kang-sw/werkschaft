@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -240,11 +241,17 @@ func TestCachedScanHasNoScanCap(t *testing.T) {
 	if src.count() != 1 {
 		t.Fatalf("cache did not serve: %v", src.errs)
 	}
-	if uncached.ScannedCommits != scanCap || !uncached.Truncated {
-		t.Fatalf("uncached scanned %d truncated=%v, want the %d cap", uncached.ScannedCommits, uncached.Truncated, scanCap)
+	// Both pages hit the default record limit. Only the uncached scan
+	// stops reading history at the commit cap.
+	if !uncached.Truncated || !cached.Truncated {
+		t.Fatalf("expected both pages truncated by limit: uncached=%v cached=%v", uncached.Truncated, cached.Truncated)
 	}
-	if cached.ScannedCommits != total || cached.Truncated {
-		t.Fatalf("cached scanned %d truncated=%v, want %d untruncated", cached.ScannedCommits, cached.Truncated, total)
+	capNote := fmt.Sprintf("truncated at %d", scanCap)
+	if uncached.ScannedCommits != scanCap || !slices.Contains(uncached.Omitted, capNote) {
+		t.Fatalf("uncached scanned %d omitted=%v, want the %d cap", uncached.ScannedCommits, uncached.Omitted, scanCap)
+	}
+	if cached.ScannedCommits != total || slices.Contains(cached.Omitted, capNote) {
+		t.Fatalf("cached scanned %d omitted=%v, want all %d commits without a scan cap", cached.ScannedCommits, cached.Omitted, total)
 	}
 	if !reflect.DeepEqual(uncached.Threads, cached.Threads) {
 		t.Fatalf("newest records differ:\nuncached %+v\ncached   %+v", uncached.Threads, cached.Threads)

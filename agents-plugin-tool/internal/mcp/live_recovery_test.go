@@ -26,6 +26,8 @@ func (recoveryHost) OpenHostedSlot(dir string) (wsdashboard.HostedSlot, bool) {
 func (s *recoverySlot) Close() { _ = s.release() }
 
 func TestLiveHubColdRecoveryIsSessionLocalAndLoadedOnce(t *testing.T) {
+	t.Parallel()
+
 	dirA, dirB := t.TempDir(), t.TempDir()
 	ringDir := wslive.RingDir(dirA)
 	const retained = 64

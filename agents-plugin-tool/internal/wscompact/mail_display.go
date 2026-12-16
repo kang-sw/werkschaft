@@ -3,6 +3,8 @@ package wscompact
 import (
 	"regexp"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 var (
@@ -16,7 +18,7 @@ var (
 // previews. Callers must derive identity and raw-title pairing before using it;
 // this text is never written back to mailbox history or the conversation ring.
 func MailDisplayBody(body string) string {
-	body = trimMailRelation(body)
+	body = wsmailbox.TrimRelationLine(body)
 	line, rest, hasLine := strings.Cut(body, "\n")
 	if hasLine && senderNoteRE.MatchString(strings.TrimSuffix(line, "\r")) {
 		body = rest
@@ -72,7 +74,7 @@ func ephemeralWake(item DialogItem) bool {
 	}
 	m := matches[0]
 	peer := peerKey(body[m[2]:m[3]])
-	raw := strings.TrimSpace(stripMailAmbient(strings.TrimRight(body[m[1]:], "\r\n")))
+	raw := strings.TrimSpace(wsmailbox.StripMailAmbient(strings.TrimRight(body[m[1]:], "\r\n")))
 	preview := strings.TrimSpace(MailDisplayBody(raw))
 	if preview == "(no final message)" {
 		for _, line := range strings.SplitN(raw, "\n", 5) {

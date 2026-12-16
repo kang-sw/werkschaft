@@ -33,124 +33,120 @@ func usageQueryInterval(force bool) time.Duration {
 	return 5 * time.Minute
 }
 
-// refresh answers viewers from the cached value: a due probe runs in the
-// background, one at a time, so no viewer waits on the upstream round trip or
-// queues behind queryMu. Only a store with nothing to show (no cached and no
-// persisted GPT entry) probes inline, so a first page still gets a value.
-func (s *planUsageStore) refresh(ctx context.Context, force bool) {
-	if force {
-		// A forced viewer refresh is the explicit boundary for external account
-		// changes. Keychain-backed Claude slots have no file stat to invalidate
-		// their memo, so refresh detection in the background and keep the
-		// interactive response on its last known value.
-		s.scheduleDetectionRefresh()
+// refresh never joins queryMu or passes a viewer's cancellation to a shared
+// probe. Reserve one worker under mu before the handler projects its response.
+func (s *planUsageStore) refresh(_ context.Context, force bool) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
 	}
-	// Popover refreshes (force) and agy activity both reach refreshAgy. Neither
-	// runs the agy probe inline or from ordinary page polls or visibility changes.
+	if force {
+		// Keychain-backed slots have no file stat to invalidate their memo.
+		s.detectGeneration++
+		s.detectionRefreshPending = true
+	}
+	if !s.probing && (force || time.Since(s.lastQuery) >= usageQueryInterval(false)) {
+		s.probing = true
+		s.probes.Add(1)
+		go s.runUsageProbe(s.lifetimeCtx)
+	}
+	s.mu.Unlock()
+
 	if force {
 		s.refreshAgy()
+	} else {
+		s.refreshWerkOpenAI()
 	}
 	s.refreshOpenRouter()
-	s.refreshWerkOpenAI()
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return
-	}
-	if s.gpt.AsOf == 0 && s.gpt.Status == "" && len(s.gpt.Windows) == 0 {
-		s.mu.Unlock()
-		s.query(ctx, force)
-		return
-	}
-	if s.probing || time.Since(s.lastQuery) < usageQueryInterval(force) {
-		s.mu.Unlock()
-		return
-	}
-	parentCtx := s.lifetimeCtx
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	s.probing = true
-	s.probes.Add(1)
-	s.mu.Unlock()
-	go func() {
-		defer s.probes.Done()
-		s.query(parentCtx, force)
-		s.mu.Lock()
-		s.probing = false
-		s.mu.Unlock()
-	}()
 }
 
-func (s *planUsageStore) scheduleDetectionRefresh() {
+// A forced refresh arriving during a query requests fresh detection on the
+// same worker. Keep probing set across detection, matching and the cadence
+// recheck so a cold poll cannot fall through to "usage unavailable".
+func (s *planUsageStore) runUsageProbe(ctx context.Context) {
+	defer s.probes.Done()
 	s.mu.Lock()
-	if s.closed {
+	for !s.closed {
+		force, generation := s.detectionRefreshPending, s.detectGeneration
 		s.mu.Unlock()
-		return
-	}
-	s.detectGeneration++
-	if s.detectionRefreshPending {
-		s.mu.Unlock()
-		return
-	}
-	s.detectionRefreshPending = true
-	s.probes.Add(1)
-	s.mu.Unlock()
-	go func() {
-		defer s.probes.Done()
-		for {
-			s.mu.Lock()
-			generation := s.detectGeneration
-			s.mu.Unlock()
+		if force {
 			s.detectWithCodexMatchFresh(generation)
 			s.mu.Lock()
-			if generation == s.detectGeneration || s.closed {
-				current := !s.closed
-				s.detectionRefreshPending = false
-				s.mu.Unlock()
-				if current {
-					// Detection must publish before OpenAI matching decides
-					// whether its fallback probe is needed.
-					s.refreshWerkOpenAI()
-					// A login may appear while detection is pending. queryMu and
-					// the cadence check suppress duplicates when a cached query is
-					// already in flight, while this guarantees the fresh login is
-					// probed when the cache was stale.
-					s.query(context.Background(), true)
-				}
-				return
+			if s.closed || generation != s.detectGeneration {
+				continue
 			}
+			s.detectionRefreshPending = false
 			s.mu.Unlock()
+			// Publish detection before deciding whether Werk needs a separate probe.
+			s.refreshWerkOpenAI()
 		}
-	}()
+		s.query(ctx, force)
+		s.mu.Lock()
+		if !s.detectionRefreshPending {
+			break
+		}
+	}
+	s.probing = false
+	s.detectionRefreshPending = false
+	s.mu.Unlock()
+}
+
+// Retained name check: codex is the persisted account-slot registry key.
+func (s *planUsageStore) activeCodexSlotState() (string, uint64) {
+	if s.accountSlots == nil {
+		return wscred.DefaultAccountSlotID, 0
+	}
+	return s.accountSlots.ActiveSlotState("codex")
 }
 
 func (s *planUsageStore) query(ctx context.Context, force bool) {
 	s.queryMu.Lock()
 	defer s.queryMu.Unlock()
-	if time.Since(s.lastQuery) < usageQueryInterval(force) {
+	s.mu.Lock()
+	if s.closed || s.detectionRefreshPending || time.Since(s.lastQuery) < usageQueryInterval(force) {
+		s.mu.Unlock()
 		return
 	}
-	s.mu.Lock()
-	detectionPending := s.detectionRefreshPending
-	s.mu.Unlock()
-	var codex bool
-	if !detectionPending {
-		_, codex = s.detect()
-	}
-	if !codex {
-		return
-	}
-	s.mu.Lock()
 	slotID := s.gptSlotID
 	s.mu.Unlock()
-	// A viewer disconnect must not cache a failed query for every viewer.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	entry, err := s.queryCodex(ctx)
+
+	// Use the Codex slot revision for switch-away-and-back. Forced polls
+	// and other providers' completions also advance detectGeneration.
+	active, revision := s.activeCodexSlotState()
+	if active != wscred.NormalizeAccountSlotID(slotID) {
+		return
+	}
+	if _, codex := s.detect(); !codex || ctx.Err() != nil {
+		return
+	}
+
+	dir := s.codexHome()
+	creds, authErr := s.loadCodexAuthCredentials(dir)
+	var entry planUsageEntry
+	err := errPlanUsage
+	if authErr == "" {
+		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		entry, err = s.queryCodexWithCredentials(probeCtx, creds)
+		if ctx.Err() != nil {
+			return
+		}
+		// External logins can replace credentials without a slot notification.
+		current, currentErr := s.loadCodexAuthCredentials(dir)
+		if currentErr != "" || current.MatchToken != creds.MatchToken {
+			return
+		}
+	}
+	if s.codexHome() != dir {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.gptSlotID != slotID {
+		return
+	}
+	if current, rev := s.activeCodexSlotState(); current != active || rev != revision {
 		return
 	}
 	if err != nil {
@@ -199,17 +195,19 @@ func (s *planUsageStore) reprobeCodexSlotBypassDebounce(ctx context.Context, slo
 		return false
 	}
 
-	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	// Give the post-redemption probe its own budget without detaching it
+	// from shutdown while it owns queryMu.
+	if s.lifetimeCtx != nil {
+		ctx = s.lifetimeCtx
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	entry, err := s.queryCodexWithCredentials(probeCtx, creds)
 	if err != nil {
 		return false
 	}
 
-	var regActive string
-	if s.accountSlots != nil {
-		regActive = s.accountSlots.ActiveSlot("codex").ID
-	}
+	regActive, _ := s.activeCodexSlotState()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Slot invalidation and publication share mu: an old response must never
@@ -222,11 +220,7 @@ func (s *planUsageStore) reprobeCodexSlotBypassDebounce(ctx context.Context, slo
 	}
 	activeSlot := s.gptSlotID
 	if activeSlot == "" {
-		if regActive != "" {
-			activeSlot = regActive
-		} else {
-			activeSlot = wscred.DefaultAccountSlotID
-		}
+		activeSlot = regActive
 	}
 	now := s.nowTime().UnixMilli()
 	if slotID == activeSlot {
@@ -346,8 +340,12 @@ func setCodexOAuthHeaders(req *http.Request, creds codexAuthCredentials) {
 }
 
 // Retained name check: CODEX_HOME and .codex select the external provider credential file.
+func (s *planUsageStore) codexHome() string {
+	return s.configHome("CODEX_HOME", ".codex")
+}
+
 func (s *planUsageStore) queryCodex(ctx context.Context) (planUsageEntry, error) {
-	return s.queryCodexForDir(ctx, s.configHome("CODEX_HOME", ".codex"))
+	return s.queryCodexForDir(ctx, s.codexHome())
 }
 
 func (s *planUsageStore) queryCodexForDir(ctx context.Context, configDir string) (planUsageEntry, error) {

@@ -1,0 +1,148 @@
+package wswhiteboard
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestExpandChartSources(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", `{"mark":"bar"}`)
+	b.write(t, "rows.json", `[{"x":1}]`)
+	for _, tc := range []struct{ in, want string }{
+		{`<ws:view><v:chart src="spec.json" title='a"&amp;b' height="200"/></ws:view>`, "<ws:view><v:chart title=\"a&#34;&amp;b\" height=\"200\">\n{\"mark\":\"bar\"}\n</v:chart></ws:view>"},
+		{`<ws:view><v:chart data-src="rows.json">{"mark":"bar"}</v:chart></ws:view>`, "<ws:view><v:chart>\n{\"data\":{\"values\":[{\"x\":1}]},\"mark\":\"bar\"}\n</v:chart></ws:view>"},
+	} {
+		got, err := expandChartSources(b.env, tc.in, nil, nil)
+		if err != nil || got != tc.want {
+			t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+		}
+	}
+	for _, attrs := range []string{`src="spec.json" SRC="spec.json"`, `src="spec.json" data-src="rows.json"`, `data-src="rows.json" data-src="rows.json"`} {
+		if _, err := expandChartSources(b.env, "<ws:view><v:chart "+attrs+"/></ws:view>", nil, nil); err == nil {
+			t.Fatalf("accepted %s", attrs)
+		}
+	}
+}
+
+func TestExpandChartSourcesLiteralNoReads(t *testing.T) {
+	b := newSrcBoard(t)
+	const chart = `<v:chart src="missing.json"/>`
+	for _, source := range []string{
+		chart, "text " + chart,
+		"```html\n<ws:view>" + chart + "</ws:view>\n```",
+		"    <ws:view>" + chart + "</ws:view>",
+		"<!--\n<ws:view>" + chart + "</ws:view>\n-->",
+		"<ws:view></ws:view>" + chart,
+		"<ws:view><v:article>`" + chart + "`</v:article></ws:view>",
+		"<ws:view>\n```\n" + chart + "\n```\n</ws:view>",
+		"<ws:view>$" + chart + "$</ws:view>",
+		"<ws:view>\n$$\n" + chart + "\n$$\n</ws:view>",
+		"<ws:view><ws:act name=\"test\">" + chart + "</ws:act></ws:view>",
+		"<ws:view><ws:wref q=\"1\">" + chart + "</ws:wref></ws:view>",
+		"<ws:view><!--" + chart + "--></ws:view>",
+		"<ws:view><pre>" + chart + "</pre></ws:view>",
+		"<ws:view><script>" + chart + "</script></ws:view>",
+		"<ws:view><v:mermaid>" + chart + "</v:mermaid></ws:view>",
+		"<ws:view><v:chart>{\"label\":\"" + chart + "\"}</v:chart></ws:view>",
+		"<ws:view>\\" + chart + "</ws:view>",
+	} {
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil || got != source {
+			t.Errorf("%q: got %q, %v", source, got, err)
+		}
+	}
+}
+
+func TestExpandChartSourcesProvenance(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", "{}")
+	const source = `<ws:view><v:chart src="spec.json"/></ws:view>`
+	for _, tc := range []struct {
+		inert, prior []int
+		expanded     bool
+	}{
+		{[]int{0}, nil, false}, {[]int{9}, nil, false}, {nil, []int{9}, false}, {nil, []int{0}, true},
+	} {
+		got, err := expandChartSources(b.env, source, tc.inert, tc.prior)
+		if err != nil || strings.Contains(got, "src=") == tc.expanded {
+			t.Errorf("got %q, %v (%+v)", got, err, tc)
+		}
+	}
+}
+
+func TestExpandChartSourcesPanelLimit(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", `{"x":"`+strings.Repeat("x", chartMaxBytes/2)+`"}`)
+	source := "<ws:view>" + strings.Repeat(`<v:chart src="spec.json"/>`, MaxPanelBytes/(chartMaxBytes/2)+1) + "</ws:view>"
+	if _, err := expandChartSources(b.env, source, nil, nil); err == nil {
+		t.Fatal("accepted oversized expansion")
+	}
+}
+
+func TestExpandChartSourcesUnicodeAndViewBoundaries(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", "{}")
+	b.write(t, "rows.json", "[]")
+	for _, tc := range []struct {
+		name, source        string
+		wantError, expanded bool
+	}{
+		{"kelvin", "<ws:view>" + strings.Repeat("K", 100) + `<v:chart src="spec.json"></v:chart></ws:view>`, false, true},
+		{"dotted-I", `<ws:view><v:chart data-src="rows.json">{"title":"İK"}</v:chart></ws:view>`, false, true},
+		{"viewpoint", `<ws:view><v:chart data-src="rows.json">{"title":"</ws:viewpoint>"}</v:chart></ws:view>`, false, true},
+		{"view-close", `<ws:view><v:chart data-src="rows.json">{"title":"</WS:VIEW >"}</v:chart></ws:view>`, true, false},
+		{"unicode-unclosed", "<ws:view>" + strings.Repeat("K", 100) + `<v:chart src="spec.json">x</ws:view>`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := expandChartSources(b.env, tc.source, nil, nil)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got %q, %v; wantError %v", got, err, tc.wantError)
+			}
+			if err == nil && (strings.Contains(got, "src=") == tc.expanded) {
+				t.Fatalf("got %q; expanded %v", got, tc.expanded)
+			}
+		})
+	}
+	const chart = `<v:chart src="missing.json"/>`
+	for _, pair := range [][2]string{
+		{"<!--", "-->"}, {"<pre>", "</pre>"}, {"<v:mermaid>", "</v:mermaid>"},
+		{"<div title='", "'>"}, {"`", "`"}, {"$", "$"},
+		{"<ws:act name=\"test\">", "</ws:act>"}, {"<ws:wref q=\"1\">", "</ws:wref>"},
+		{"\n```\n", "\n```\n"}, {"\n$$\n", "\n$$\n"},
+	} {
+		source := "<ws:view>" + pair[0] + "</ws:view>" + pair[1] + chart
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil || got != source {
+			t.Errorf("%q: got %q, %v", source, got, err)
+		}
+	}
+}
+
+func TestExpandChartSourcesStackState(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", "{}")
+	const chart = `<v:chart src="spec.json"/>`
+	for _, inside := range []string{
+		"<v:mermaid><v:node>" + chart + "</v:node></v:mermaid>",
+		"<pre><div></pre>" + chart,
+		strings.Repeat("<div>", 2000) + strings.Repeat("</span>", 2000) + strings.Repeat("x", 20000) + chart,
+		"<div><div></div>" + chart + "</div>",
+	} {
+		got, err := expandChartSources(b.env, "<ws:view>"+inside+"</ws:view>", nil, nil)
+		if err != nil || strings.Contains(got, "src=") {
+			t.Fatalf("expansion failed: %v, remaining src %v", err, strings.Contains(got, "src="))
+		}
+	}
+	for _, inside := range []string{
+		"<pre><div></div>" + chart + "</pre>",
+		"<v:mermaid><v:node></v:node>" + chart + "</v:mermaid>",
+		"<v:mermaid><v:node><v:mermaid>" + chart + "</v:mermaid></v:node></v:mermaid>",
+	} {
+		source := "<ws:view>" + inside + "</ws:view>"
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil || got != source {
+			t.Fatalf("literal expansion: got %q, %v", got, err)
+		}
+	}
+}

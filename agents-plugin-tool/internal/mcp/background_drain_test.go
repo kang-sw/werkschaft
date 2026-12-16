@@ -33,6 +33,8 @@ func (c *drainObservedContext) Done() <-chan struct{} {
 }
 
 func TestInflightDrainOrdering(t *testing.T) {
+	t.Parallel()
+
 	var f inflight
 	if n := f.wait(context.Background()); n != 0 {
 		t.Fatalf("idle = %d", n)

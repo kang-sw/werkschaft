@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -121,8 +122,10 @@ func TestFSSearchCancelledRequestStopsEarly(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		o.write(t, o.away, fmt.Sprintf("f%02d.txt", i), "needle")
 	}
-	// serve hands the handler an already cancelled request context.
-	rec := o.read("/s/livesession/fs/search?root=" + url.QueryEscape(o.away) + "&q=needle")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	target := "/s/livesession/fs/search?root=" + url.QueryEscape(o.away) + "&q=needle"
+	rec := serveWithContext(ctx, o.d, o.local, http.MethodGet, target, "")
 	var a fsSearchAnswer
 	if err := json.Unmarshal(rec.Body.Bytes(), &a); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("cancelled search = %d %s", rec.Code, rec.Body.String())

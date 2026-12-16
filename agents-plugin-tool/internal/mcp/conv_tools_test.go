@@ -139,7 +139,6 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 	// 3. Agy DirectTools + ToolNameSchemeSanitize: opt-in merges conv.* directly into tools/list; opt-out hides them.
 	sAgyOn, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
 	ordinaryToolInventory(t, sAgyOn)
-	defer sAgyOn.Close()
 	sAgyOn.conv = host
 	sAgyOn.convHistoryListed = true
 	agyDesc := sAgyOn.connectionDescriptor()
@@ -154,7 +153,6 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 	sAgyOff, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
 
 	ordinaryToolInventory(t, sAgyOff)
-	defer sAgyOff.Close()
 	sAgyOff.conv = host
 	sAgyOff.convHistoryListed = false
 	agyListedOff := listToolNames(t, sAgyOff)
@@ -167,6 +165,8 @@ func TestConvToolsListGatingAndAgyDirectTools(t *testing.T) {
 }
 
 func TestConvToolsLiveRevokeAndEnableBeforeRestart(t *testing.T) {
+	t.Parallel()
+
 	host := &fakeConvHost{
 		access: map[string]bool{"lead-live": true},
 		sessionsResp: wsdashboard.ConvSessionsResponse{
@@ -469,6 +469,8 @@ func lineWith(text, needle string) string {
 }
 
 func TestConvToolsAllFiveHandlersTextAndJSON(t *testing.T) {
+	t.Parallel()
+
 	host := &fakeConvHost{
 		access: map[string]bool{"lead-all": true},
 		sessionsResp: wsdashboard.ConvSessionsResponse{

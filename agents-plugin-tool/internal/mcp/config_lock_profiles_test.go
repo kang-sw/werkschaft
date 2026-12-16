@@ -8,6 +8,8 @@ import (
 )
 
 func TestConfigLockProfilesValidation(t *testing.T) {
+	t.Parallel()
+
 	entry, ok := resolveConfigEntryForKey(wslockremote.ProfilesConfigKey)
 	if !ok || !entry.GlobalOnly() || !entry.RequiresLeadAuthority || entry.Structured {
 		t.Fatalf("%+v", entry)

@@ -262,6 +262,8 @@ func TestWhiteboardNudgeCacheFallbackErrorsAndRaces(t *testing.T) {
 }
 
 func TestWhiteboardNudgeCacheCollisionIntroducedAndRemoved(t *testing.T) {
+	t.Parallel()
+
 	// Exercise the association gate with a synthetic colliding association:
 	// finding a real four-word hash collision is not a deterministic fixture.
 	target := nudgeTarget{"collision-lead", t.TempDir()}
@@ -305,6 +307,8 @@ func TestWhiteboardNudgeCacheCollisionIntroducedAndRemoved(t *testing.T) {
 }
 
 func TestWhiteboardNudgeCacheScopeRootAndParentChanges(t *testing.T) {
+	t.Parallel()
+
 	n, target, path := nudgeCacheFixture(t)
 	t.Cleanup(n.Close)
 	ageNudgeRoots(t, n)

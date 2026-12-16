@@ -91,6 +91,7 @@ func hostedTranscriptServer(t *testing.T, f *hostedKeyFixture, key string, host 
 	t.Helper()
 	hostedSessionEnv(t, key)
 	s := NewServer(f.root, "test")
+	t.Cleanup(s.Close)
 	s.recordReader = f.records
 	if s.hostedSessionKey() != key {
 		t.Fatal("precondition: the connection is the hosted session's")

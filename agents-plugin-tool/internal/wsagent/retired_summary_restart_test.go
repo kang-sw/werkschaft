@@ -91,21 +91,20 @@ func restartLeadWithPool(t *testing.T, h *leadHarness, p SupervisorPool) int {
 	return logOffset
 }
 
-func startRetiredSummaryBeforeRestart(t *testing.T, largeOnly bool, userPrompt, assistantReply string) (*leadHarness, string, string, string) {
+func longFoldHarness(t *testing.T) *leadHarness {
 	t.Helper()
 	h := newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog = ClaudeCatalog()
 	h.opts.Backends[BackendClaude] = reg
-	if largeOnly {
-		setTierRouting(t, h.opts.Config, `{"nodes":{"compaction-summary":{"medium":"codex.medium","large":"claude.large"}}}`)
-	}
-	h.start()
+	h.opts.AuditWindow = &evidenceWindowFixture{window: foldAuditFixture(96)}
+	return h.start()
+}
 
+func startRetiredSummaryBeforeRestart(t *testing.T, userPrompt, assistantReply string) (*leadHarness, string, string, string) {
+	t.Helper()
+	h := longFoldHarness(t)
 	pool1 := newControlledSummaryPool()
-	if largeOnly {
-		pool1.unsupportedHarness = map[string]bool{BackendCodex: true}
-	}
 	installPooledSummary(t, h.runner, pool1)
 	release1 := releaseSummaryOnce(pool1)
 	t.Cleanup(release1)
@@ -192,8 +191,8 @@ func assertRetiredRotationFallbackAndDelivery(t *testing.T, h *leadHarness, id, 
 }
 
 func TestRetiredSummaryRestartDefaults(t *testing.T) {
-	if retiredSummaryRestartMaxPasses != 2 {
-		t.Fatalf("retiredSummaryRestartMaxPasses = %d, want 2", retiredSummaryRestartMaxPasses)
+	if retiredSummaryRestartMaxPasses != 3 {
+		t.Fatalf("retiredSummaryRestartMaxPasses = %d, want 3", retiredSummaryRestartMaxPasses)
 	}
 	if retiredSummaryRestartResponseStartBudget != 30*time.Second {
 		t.Fatalf("retiredSummaryRestartResponseStartBudget = %v, want 30s", retiredSummaryRestartResponseStartBudget)
@@ -207,16 +206,16 @@ func TestRetiredSummaryRestartDefaults(t *testing.T) {
 }
 
 func TestRetiredSummaryRestartPassCap(t *testing.T) {
-	t.Run("normal_rotation_attempts_all_5_passes", func(t *testing.T) {
-		h := compactionHarness(t)
+	t.Run("normal_rotation_skips_nonfinal_last_pass", func(t *testing.T) {
+		h := longFoldHarness(t)
 		pool := newControlledSummaryPool()
 		pool.err = overflowFixtureError()
 		installPooledSummary(t, h.runner, pool)
 		release := releaseSummaryOnce(pool)
 		t.Cleanup(release)
 
-		const userPrompt = "normal 5-pass user dialog"
-		const assistantReply = "normal 5-pass assistant dialog"
+		const userPrompt = "normal 8-pass user dialog"
+		const assistantReply = "normal 8-pass assistant dialog"
 		id, h1 := h.runLead(userPrompt)
 		h.holders.out(h1, turnLines("sess-1", "u1", assistantReply)...)
 		h.idle(id)
@@ -242,110 +241,100 @@ func TestRetiredSummaryRestartPassCap(t *testing.T) {
 			roles[i] = req.Attribution.Role
 		}
 		pool.mu.Unlock()
-		wantRoles := []string{summaryRolePrimary, summaryRolePrimary, summaryRolePrimary, summaryRoleLarge, summaryRoleLarge}
-		if !slices.Equal(roles, wantRoles) {
-			t.Fatalf("normal rotation roles = %v, want all 5 passes %v", roles, wantRoles)
+		if len(roles) != 7 || slices.ContainsFunc(roles, func(role string) bool { return role != summaryRolePrimary }) {
+			t.Fatalf("normal rotation roles=%v", roles)
 		}
 	})
 
-	for _, tc := range []struct {
-		name      string
-		largeOnly bool
-		wantRoles []string
-	}{
-		{
-			name:      "restart_caps_at_2_non_skipped_passes",
-			largeOnly: false,
-			wantRoles: []string{summaryRolePrimary, summaryRolePrimary},
-		},
-		{
-			name:      "restart_large_only_attempts_2_large_passes",
-			largeOnly: true,
-			wantRoles: []string{summaryRoleLarge, summaryRoleLarge},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			userPrompt := "restart user dialog " + tc.name
-			assistantReply := "restart assistant dialog " + tc.name
-			heldInput := "held input during " + tc.name
-			heldMail := "held mail during " + tc.name
+	t.Run("restart_caps_at_3_passes", func(t *testing.T) {
+		const userPrompt = "restart user dialog"
+		const assistantReply = "restart assistant dialog"
+		const heldInput = "held input during restart"
+		const heldMail = "held mail during restart"
+		h, id, key, h1 := startRetiredSummaryBeforeRestart(t, userPrompt, assistantReply)
+		pool2 := newRestartSummaryPool()
+		pool2.err = overflowFixtureError()
+		release2 := releaseSummaryOnce(pool2)
+		t.Cleanup(release2)
 
-			h, id, key, h1 := startRetiredSummaryBeforeRestart(t, tc.largeOnly, userPrompt, assistantReply)
+		logOffset := restartLeadWithPool(t, h, pool2)
+		nc := openAndKickRetiredRestart(t, h, id)
+		awaitRestartSummaryRequest(t, pool2)
 
-			pool2 := newRestartSummaryPool()
-			pool2.err = overflowFixtureError()
-			if tc.largeOnly {
-				pool2.unsupportedHarness = map[string]bool{BackendCodex: true}
-			}
-			release2 := releaseSummaryOnce(pool2)
-			t.Cleanup(release2)
-
-			logOffset := restartLeadWithPool(t, h, pool2)
-			nc := openAndKickRetiredRestart(t, h, id)
-			awaitRestartSummaryRequest(t, pool2)
-
-			nc.doT(t, func(failf func(string, ...any)) {
-				_, hasPrimary := nc.summaryCache.targets[summaryTargetKey{BackendClaude, summaryTierCeiling(nc.rec.Tier)}]
-				_, hasLarge := nc.summaryCache.large[BackendClaude]
-				if tc.largeOnly && (hasPrimary || !hasLarge) {
-					failf("expected Primary==nil && Large!=nil, got hasPrimary=%v hasLarge=%v", hasPrimary, hasLarge)
-				}
-				if !tc.largeOnly && (!hasPrimary || !hasLarge) {
-					failf("expected Primary!=nil && Large!=nil, got hasPrimary=%v hasLarge=%v", hasPrimary, hasLarge)
-				}
-			})
-
-			if meta, ok := h.runner.SessionMeta(id); !ok || !meta.Compacting {
-				t.Fatalf("SessionMeta(%q) during restart summary = %+v (ok=%v), want Compacting=true", id, meta, ok)
-			}
-			h.send(id, heldInput)
-			h.mail.deliver(key, heldMail)
-			h.mailSettled(id)
-			if rec := h.record(id); rec.HolderID != "" {
-				t.Fatalf("respawned holder %q before restart summary finished", rec.HolderID)
-			}
-
-			release2()
-			assertRetiredRotationFallbackAndDelivery(t, h, id, key, h1, userPrompt, assistantReply, heldInput, heldMail)
-
-			pool2.mu.Lock()
-			roles := make([]string, len(pool2.requests))
-			for i, req := range pool2.requests {
-				roles[i] = req.Attribution.Role
-			}
-			pool2.mu.Unlock()
-			logs := h.log.String()[logOffset:]
-			if !slices.Equal(roles, tc.wantRoles) {
-				t.Fatalf("restart roles = %v, want %v (logs:\n%s)", roles, tc.wantRoles, logs)
-			}
-			if tc.largeOnly && !strings.Contains(logs, "compaction summary pass1: skipped:unavailable") {
-				t.Fatalf("expected skipped:unavailable for unavailable primary passes:\n%s", logs)
+		nc.doT(t, func(failf func(string, ...any)) {
+			_, hasPrimary := nc.summaryCache.targets[summaryTargetKey{BackendClaude, summaryTierCeiling(nc.rec.Tier)}]
+			if !hasPrimary {
+				failf("no primary route on restart")
 			}
 		})
+
+		if meta, ok := h.runner.SessionMeta(id); !ok || !meta.Compacting {
+			t.Fatalf("SessionMeta(%q) during restart summary = %+v (ok=%v), want Compacting=true", id, meta, ok)
+		}
+		h.send(id, heldInput)
+		h.mail.deliver(key, heldMail)
+		h.mailSettled(id)
+		if rec := h.record(id); rec.HolderID != "" {
+			t.Fatalf("respawned holder %q before restart summary finished", rec.HolderID)
+		}
+
+		release2()
+		assertRetiredRotationFallbackAndDelivery(t, h, id, key, h1, userPrompt, assistantReply, heldInput, heldMail)
+
+		pool2.mu.Lock()
+		roles := make([]string, len(pool2.requests))
+		for i, req := range pool2.requests {
+			roles[i] = req.Attribution.Role
+		}
+		pool2.mu.Unlock()
+		logs := h.log.String()[logOffset:]
+		if !slices.Equal(roles, []string{summaryRolePrimary, summaryRolePrimary}) || !strings.Contains(logs, "pass3: pass_limit") {
+			t.Fatalf("restart roles=%v logs=%s", roles, logs)
+		}
+	})
+}
+
+func TestRetiredSummaryRestartMissingPrimary(t *testing.T) {
+	const user, reply = "restart question", "restart answer"
+	const held, mail = "input before restart", "mail before restart"
+	h, id, key, old := startRetiredSummaryBeforeRestart(t, user, reply)
+	h.send(id, held)
+	h.mail.deliver(key, mail)
+
+	// The initial holder could use its primary route. After restart only
+	// the former escalation route would be available.
+	setTierRouting(t, h.opts.Config, `{"nodes":{"compaction-summary":{"medium":"codex.medium","large":"claude.large"}}}`)
+	pool := newRestartSummaryPool()
+	pool.unsupportedHarness = map[string]bool{BackendCodex: true}
+	close(pool.release)
+	restartLeadWithPool(t, h, pool)
+	openAndKickRetiredRestart(t, h, id)
+	assertRetiredRotationFallbackAndDelivery(t, h, id, key, old, user, reply, held, mail)
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if len(pool.requests) != 0 {
+		t.Fatalf("missing primary triggered %d requests", len(pool.requests))
 	}
 }
 
 func TestRetiredSummaryRestartWallClockDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
-		largeOnly      bool
 		failFirst      int32
 		wallClock      time.Duration
 		wantStoppedLog string
 	}{
 		{
-			name:           "mid_ladder_deadline",
-			largeOnly:      false,
+			name:           "first_window_deadline",
 			failFirst:      0,
-			wallClock:      80 * time.Millisecond,
-			wantStoppedLog: "compaction summary pass2: stopped:ladder_deadline",
+			wallClock:      500 * time.Millisecond,
+			wantStoppedLog: "compaction summary pass1: stopped:fold_deadline",
 		},
 		{
-			name:           "final_pass_large_only_deadline",
-			largeOnly:      true,
+			name:           "last_purchased_attempt_deadline",
 			failFirst:      1,
-			wallClock:      150 * time.Millisecond,
-			wantStoppedLog: "compaction summary pass5: stopped:ladder_deadline",
+			wallClock:      500 * time.Millisecond,
+			wantStoppedLog: "compaction summary pass2: stopped:fold_deadline",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -356,7 +345,7 @@ func TestRetiredSummaryRestartWallClockDeadline(t *testing.T) {
 			heldInput := "held input across " + tc.name
 			heldMail := "held mail across " + tc.name
 
-			h, id, key, h1 := startRetiredSummaryBeforeRestart(t, tc.largeOnly, userPrompt, assistantReply)
+			h, id, key, h1 := startRetiredSummaryBeforeRestart(t, userPrompt, assistantReply)
 
 			// Queue held input into persisted Record.Inbox and held mail into fakeMail
 			// before the short deadline window starts so delivery does not race the timer.
@@ -364,9 +353,6 @@ func TestRetiredSummaryRestartWallClockDeadline(t *testing.T) {
 			h.mail.deliver(key, heldMail)
 
 			basePool := newRestartSummaryPool()
-			if tc.largeOnly {
-				basePool.unsupportedHarness = map[string]bool{BackendCodex: true}
-			}
 			t.Cleanup(releaseSummaryOnce(basePool))
 			pool2 := &restartDeadlinePool{controlledSummaryPool: basePool, failFirst: tc.failFirst}
 
@@ -374,7 +360,7 @@ func TestRetiredSummaryRestartWallClockDeadline(t *testing.T) {
 			openAndKickRetiredRestart(t, h, id)
 
 			awaitRestartSummaryRequest(t, basePool)
-			wstestutil.WaitSignal(t, "blocking restart summary canceled by ladder deadline", basePool.canceled)
+			wstestutil.WaitSignal(t, "blocking restart summary canceled by fold deadline", basePool.canceled)
 
 			assertRetiredRotationFallbackAndDelivery(t, h, id, key, h1, userPrompt, assistantReply, heldInput, heldMail)
 

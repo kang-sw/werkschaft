@@ -46,6 +46,8 @@ func TestExecProbeArguments(t *testing.T) {
 }
 
 func TestExecProbeSchemaAndVisibility(t *testing.T) {
+	t.Parallel()
+
 	retired := "exec." + "probe"
 	if _, ok := generatedToolDefByName(retired); ok {
 		t.Fatal("retired tool remains")
@@ -96,6 +98,8 @@ func TestExecProbeHostedAuthorityBeforeSSH(t *testing.T) {
 	}
 }
 func TestExecProbeTerminalReplyTelemetry(t *testing.T) {
+	t.Parallel()
+
 	var b strings.Builder
 	formatHostedProbe(&b, execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ProbeID: "probe", ProbeProfile: "builder", ProbeResult: `{"outcome":"fail","circuit_breaker":"cpu_budget_exceeded","cpu_percent":175,"window_sec":10,"elapsed_ms":11000}`}})
 	for _, want := range []string{"profile: builder", "probe_result:", "cpu_budget_exceeded", "cpu_percent", "window_sec", "elapsed_ms"} {
@@ -194,6 +198,8 @@ func TestExecProbeRemoteForms(t *testing.T) {
 }
 
 func TestExecProbeRequiresProfileAndRejectsMixedForm(t *testing.T) {
+	t.Parallel()
+
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead", Exec: func() *execjob.Hosted { return new(execjob.Hosted) }})
 	for _, name := range []string{"exec.shell", "exec.run"} {
 		for _, field := range []string{"lane"} {

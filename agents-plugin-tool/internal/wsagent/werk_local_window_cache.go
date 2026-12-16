@@ -121,7 +121,7 @@ func (c *localWindowCache) publish(key localWindowKey, entry localWindowEntry) {
 	}
 }
 
-// completion exposes the current round's publication boundary for tests.
+// completion returns the publication boundary of the latest round.
 func (c *localWindowCache) completion(key localWindowKey) <-chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -142,24 +142,62 @@ func (b WerkBackend) localContextWindow(id, model string) int64 {
 		return 0
 	}
 	for _, provider := range b.localProviders() {
+		if string(provider.ID) == id {
+			return b.startLocalWindow(b.localWindows.ctx, provider, model)
+		}
+	}
+	return 0
+}
+
+// resolveLocalWindow joins the same round as the asynchronous live path.
+// A joining caller can stop waiting without cancelling another owner's work.
+func (b WerkBackend) resolveLocalWindow(ctx context.Context, id, model string) int64 {
+	cache := b.localWindows
+	if cache == nil {
+		return 0
+	}
+	for _, provider := range b.localProviders() {
 		if string(provider.ID) != id {
 			continue
 		}
 		key := localKey(provider, model)
-		window, start := b.localWindows.lookup(key, time.Now())
-		if start {
-			go func() {
-				defer b.localWindows.finish(key)
-				ctx, cancel := context.WithTimeout(b.localWindows.ctx, werkLocalProbeTimeout)
-				defer cancel()
-				entry := b.probeLocalWindow(ctx, provider, model)
-				entry.resolved = time.Now()
-				b.localWindows.publish(key, entry)
-			}()
+		b.startLocalWindow(ctx, provider, model)
+		if done := cache.completion(key); done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return 0
+			}
 		}
-		return window
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		if ctx.Err() != nil || cache.closed {
+			return 0
+		}
+		return cache.entries[key].window
 	}
 	return 0
+}
+
+func (b WerkBackend) startLocalWindow(owner context.Context, provider wscred.Provider, model string) int64 {
+	cache := b.localWindows
+	key := localKey(provider, model)
+	window, start := cache.lookup(key, time.Now())
+	if start {
+		go func() {
+			defer cache.finish(key)
+			ctx, cancel := context.WithTimeout(owner, werkLocalProbeTimeout)
+			defer cancel()
+			stop := context.AfterFunc(cache.ctx, cancel)
+			defer stop()
+			entry := b.probeLocalWindow(ctx, provider, model)
+			if owner.Err() == nil {
+				entry.resolved = time.Now()
+				cache.publish(key, entry)
+			}
+		}()
+	}
+	return window
 }
 
 type localModelWindow struct {

@@ -185,6 +185,8 @@ func fillAndPruneLineage(t *testing.T, db *lineageIndexDB, n, keep int) {
 }
 
 func TestLineageDBFreshCreate(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
 	assertLineageV2(t, db)
@@ -210,6 +212,8 @@ func TestLineageDBFreshCreate(t *testing.T) {
 }
 
 func TestLineageDBApplyLoadRoundtrip(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
 	ctx := context.Background()
@@ -269,6 +273,8 @@ func TestLineageDBApplyLoadRoundtrip(t *testing.T) {
 }
 
 func TestLineageDBReopenCurrentWritesNothing(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
 	if err := db.apply(context.Background(), []lineageOp{{row: lineageRow{key: "a", parent: "p"}}}); err != nil {
@@ -303,6 +309,8 @@ func TestLineageDBReopenCurrentWritesNothing(t *testing.T) {
 }
 
 func TestLineageDBNewerSchemaUntouched(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
 	if _, err := db.db.Exec(`UPDATE meta SET value = '3' WHERE key = 'schema_version'`); err != nil {
@@ -331,6 +339,8 @@ func TestLineageDBNewerSchemaUntouched(t *testing.T) {
 }
 
 func TestLineageDBOlderSchemaRebuilt(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		wantAuto int64
@@ -426,6 +436,8 @@ func TestLineageDBRejectsV1InsertWithoutPoisoningV2(t *testing.T) {
 }
 
 func TestLineageDBForeignFileRebuilt(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	// A rollback-mode file with an unrelated table, an index and a view, and
 	// no meta.
@@ -448,6 +460,8 @@ func TestLineageDBForeignFileRebuilt(t *testing.T) {
 }
 
 func TestLineageDBCorruptReplaced(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name    string
 		fixture func(t *testing.T, path string)
@@ -500,6 +514,8 @@ func TestLineageDBCorruptReplaced(t *testing.T) {
 }
 
 func TestLineageDBCorruptRemoveFails(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	garbage := bytes.Repeat([]byte("garbage!"), 1024)
 	if err := os.WriteFile(path, garbage, 0o600); err != nil {
@@ -519,6 +535,8 @@ func TestLineageDBCorruptRemoveFails(t *testing.T) {
 }
 
 func TestLineageDBCompactShrinksFreelist(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
 	ctx := context.Background()
@@ -557,6 +575,8 @@ func TestLineageDBCompactShrinksFreelist(t *testing.T) {
 }
 
 func TestLineageDBCompactAgeTrigger(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db := openLineageTestDB(t, path, lineageTestOpts())
 	ctx := context.Background()
@@ -583,6 +603,8 @@ func TestLineageDBCompactAgeTrigger(t *testing.T) {
 }
 
 func TestLineageDBCompactAsyncJoinedByClose(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	db, err := openLineageDB(path, lineageTestOpts())
 	if err != nil {
@@ -618,6 +640,8 @@ func TestLineageDBCompactAsyncJoinedByClose(t *testing.T) {
 }
 
 func TestLineageDBBusySkipsAndFailsFast(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), lineageDBName)
 	opts := lineageTestOpts()
 	opts.writeBusy = 50 * time.Millisecond

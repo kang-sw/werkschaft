@@ -472,14 +472,19 @@ func (s steeredReport) requeued() string {
 }
 
 // steerWorker submits a spawned worker's marked inbox messages through the
-// same acknowledged, recoverable native steer path as child reports. The
+// selected native steer path as child reports. Acknowledged transports
+// retain recovery tracking; plain stdin transfers ownership on write. The
 // caller checked that its turn runs and replay has finished.
 func (c *conv) steerWorker() {
 	if c.rec.Parent == nil {
 		return
 	}
 	ctl := controlsFor(c.proc)
-	if ctl.reports == nil {
+	st, _ := ctl.steerTransport(false)
+	c.mu.Lock()
+	caps := c.caps
+	c.mu.Unlock()
+	if st == nil || (caps != nil && !caps.Allows(ItemSteer)) {
 		return
 	}
 	// A worker's drain covers every send so far (Drained), so it cannot
@@ -532,9 +537,8 @@ func (c *conv) steerWorker() {
 }
 
 // takeReport takes a report or notice into the conversation: steered into
-// the running turn when its harness takes a message mid-turn and tells
-// which it took (reportSteerer), else kept for its next turn
-// (Record.Reports), which starts now when none runs. It runs in the loop.
+// the running turn when its harness takes a message mid-turn, else kept
+// for its next turn (Record.Reports), which starts now when none runs. It runs in the loop.
 func (c *conv) takeReport(text string) {
 	c.takeSteer(text, 0)
 }
@@ -573,15 +577,22 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 		c.changed(false)
 		return
 	}
-	if st := controlsFor(c.proc).reports; st != nil && c.turn && !c.rec.Lead && !c.replaying &&
+	st, confirmed := controlsFor(c.proc).steerTransport(false)
+	c.mu.Lock()
+	caps := c.caps
+	c.mu.Unlock()
+	if st != nil && (caps == nil || caps.Allows(ItemSteer)) && c.turn && !c.rec.Lead && !c.replaying &&
 		!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand &&
 		!c.turnAlarmCheckOnly && (genuine || !c.compactInternalTurn) {
-		// Persist before the backend write. A holder can accept the steer and
-		// outlive this daemon before its acknowledgement reaches the runner.
-		c.steerSeq++
 		seq := c.steerSeq
-		c.steered = append(c.steered, steeredReport{Text: text, Seq: seq, Mark: mark})
-		c.saveSteered()
+		if confirmed {
+			// Persist before an acknowledged write: a holder can accept it
+			// and outlive the daemon before its receipt reaches the runner.
+			c.steerSeq++
+			seq = c.steerSeq
+			c.steered = append(c.steered, steeredReport{Text: text, Seq: seq, Mark: mark})
+			c.saveSteered()
+		}
 		var err error
 		if refusedBy := c.admitInput(func() { err = st.Steer(text) }); refusedBy != "" {
 			// Its checkout's release ended the binding after the caller's
@@ -596,8 +607,10 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 			c.changed(false)
 			return
 		}
-		c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
-		c.saveSteered()
+		if confirmed {
+			c.steered = slices.DeleteFunc(c.steered, func(s steeredReport) bool { return s.Seq == seq })
+			c.saveSteered()
+		}
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a message: %v\n", c.rec.ReplyID, err)
 	}
 	c.parkedReports = 0

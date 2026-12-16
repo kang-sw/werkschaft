@@ -8,6 +8,8 @@ import (
 )
 
 func TestNoteQueryKeepsTimestamp(t *testing.T) {
+	t.Parallel()
+
 	const stamp = "2026-12-09T01:02:03Z"
 	rec := wsnote.Record{Key: "rule", Value: "body", Priority: 3, WrittenAt: stamp}
 	for _, text := range []string{

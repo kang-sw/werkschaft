@@ -16,6 +16,8 @@ import (
 )
 
 func TestOutsideAdmission(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"allow", "deny", "cancel", "read-only", "revoked", "full", "moved", "denied", "inside"} {
 		for _, cached := range []bool{false, true} {
 			t.Run(mode+map[bool]string{false: "/refusal", true: "/approved"}[cached], func(t *testing.T) {
@@ -95,6 +97,8 @@ func TestOutsideAdmission(t *testing.T) {
 }
 
 func TestOutsideToolsOneShot(t *testing.T) {
+	t.Parallel()
+
 	for _, durable := range []bool{false, true} {
 		t.Run(map[bool]string{false: "external", true: "durable"}[durable], func(t *testing.T) {
 			root, out := t.TempDir(), t.TempDir()

@@ -244,13 +244,9 @@
     if (!window.WsShell.cacheLimit || !ent || !ent.loaded || !ent.f.rid) return false;
     try { return !!(ent.el.contentWindow.wsCanCacheSession && ent.el.contentWindow.wsCanCacheSession()); } catch (e) { return false; }
   }
-  // session in place (swap, dashboard-session-swap.js) and answers swapped.
-  // No second frame loads, so nothing is handed off (SH_HIDE_ACK_MS),
-  // pruned or dropped; the entry takes the next page's address at once. A
-  // frame that cannot swap loads the page itself in the same frame; one that
-  // never answers, or a safe page that cannot swap at all (an older page,
-  // another page type), is loaded so (shLoadIn, after SH_SWAP_MS for the
-  // first). A diagnostic cache limit above 1 keeps whole frames instead.
+  // A warm swap reuses one frame. The frame handles failures itself and
+  // the shell takes over a silent swap after SH_SWAP_MS. A diagnostic
+  // cache limit above 1 keeps whole frames instead.
   var SH_SWAP_MS = 4000;
   var shRailPending = null, shRailTimer = null;
   function shRailFlush() {
@@ -287,9 +283,14 @@
     ent.swapping = f.rid;
     shCamBump(ent);
     delete ent.lateHash;
+    var sourceDoc = ent.el.contentDocument;
     shSend(ent, "swap", { rid: f.rid, path: f.path, hash: f.hash || "", anchor: anchor });
     ent.swapTimer = setTimeout(function () {
-      if (ent.swapToken === token && shFrames.indexOf(ent) >= 0) { shSwapFallback("SH_SWAP_MS timeout"); shLoadIn(ent, f, false, anchor); }
+      if (ent.swapToken !== token || ent.swapping !== f.rid || shFrames.indexOf(ent) < 0) return;
+      // The frame may already have replaced its document before its reply.
+      if (ent.el.contentDocument !== sourceDoc) { ent.swapTimer = ent.swapping = null; return; }
+      shSwapFallback("SH_SWAP_MS timeout");
+      shLoadIn(ent, f, false, anchor);
     }, SH_SWAP_MS);
     shRid(f.rid);
   }
@@ -314,7 +315,9 @@
     }
     try {
       var source = ent.el.contentWindow;
-      if (source.wsPrepareCancelLeave) return Promise.resolve(source.wsPrepareCancelLeave()).then(navigate, navigate);
+      if (source.wsPrepareCancelLeave) return Promise.resolve(source.wsPrepareCancelLeave(f.rid)).then(function (ok) {
+        if (ok !== false) navigate();
+      }, navigate);
       if (source.wsSaveSessionDraft) source.wsSaveSessionDraft();
     } catch (e) { /* unloading */ }
     navigate();

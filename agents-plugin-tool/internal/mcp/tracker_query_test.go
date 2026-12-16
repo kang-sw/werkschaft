@@ -12,7 +12,8 @@ import (
 // The priority line names where the levels are changed, so an agent asked
 // "where do I change the priorities" can answer from the query alone.
 func TestTrackerQueryPriorityLineNamesWhereLevelsChange(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	out := f.trackerQuery(t, map[string]any{"store": "me"})
 	want := "\npriority: 0 Notice, 1 Task (default), 2 Urgent; an admin changes the levels in the store settings of the dashboard's Team tab, or with tk:roles.set_priority_levels\n"
@@ -25,7 +26,8 @@ func TestTrackerQueryPriorityLineNamesWhereLevelsChange(t *testing.T) {
 // takes one; rows and the item detail name an item's labels, and q's
 // label: filters by name.
 func TestTrackerQueryShowsLabels(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	out := f.trackerUpdate(t, `<tk:store name="me">
 <tk:roles.add_label name="docs" color="#3366cc"/>
@@ -56,7 +58,8 @@ func TestTrackerQueryShowsLabels(t *testing.T) {
 // status, project, and text; text keeps its substring meaning; a malformed
 // known key is refused naming the token.
 func TestTrackerQuerySearchField(t *testing.T) {
-	f := newTrackerLeadFixture(t)
+	t.Parallel()
+	f := newParallelTrackerLeadFixture(t)
 	f.trackerUpdate(t, trackerPersonal)
 	out := f.trackerUpdate(t, `<tk:store name="me">
 <tk:item.create kind="task" title="Ship release" due="2026-11-20" priority="2" project="web">body</tk:item.create>
@@ -122,6 +125,8 @@ func TestTrackerQuerySearchField(t *testing.T) {
 // The status filter takes in-review and dropped, accepts awaiting as the
 // alias of in-review, and open leaves out done and dropped items.
 func TestTrackerQueryStatusFilter(t *testing.T) {
+	t.Parallel()
+
 	for in, want := range map[string]string{"awaiting": "in-review", "in-review": "in-review", "dropped": "dropped", "open": "open"} {
 		q, problems := parseTrackerQuery(map[string]any{"store": "team", "status": in}, nil)
 		if len(problems) > 0 || q.status != want {

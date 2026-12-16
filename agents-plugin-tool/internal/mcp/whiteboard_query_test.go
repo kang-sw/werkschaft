@@ -30,8 +30,8 @@ func queryPayloadForTest(t *testing.T, text string) string {
 }
 
 func TestWhiteboardQueryFlatArgumentsAndPayloadPrecedence(t *testing.T) {
-	f := newWhiteboardFixture(t)
-	defer f.s.Close()
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="flat-topic"><wb:body>flat body</wb:body></wb:topic><wb:topic name="payload-topic"><wb:body>payload body</wb:body></wb:topic>`)
 
 	direct := f.call(t, "whiteboard.query", map[string]any{"topic": "flat-topic", "body": true})

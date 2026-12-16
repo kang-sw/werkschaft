@@ -105,6 +105,8 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 }
 
 func TestExecLockedHoldMode(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []any{"bad", 3, nil} {
 		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "mode": mode}); err == nil {
 			t.Fatalf("accepted %v", mode)
@@ -165,6 +167,8 @@ func TestExecLockedHoldNestingOverlay(t *testing.T) {
 }
 
 func TestExecLockedHoldFormat(t *testing.T) {
+	t.Parallel()
+
 	var b strings.Builder
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{LockDomain: "domain", LockMode: "hold", LockLane: "build"}}
 	formatHostedLock(&b, v)
@@ -201,6 +205,8 @@ func TestExecLockedHoldLocalShell(t *testing.T) {
 }
 
 func TestExecLockedFetchDestStatus(t *testing.T) {
+	t.Parallel()
+
 	for _, dest := range []string{"", "copies"} {
 		raw, err := json.Marshal(wslock.FetchStatus{Dest: dest})
 		if err != nil {

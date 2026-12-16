@@ -59,7 +59,8 @@ func assertConfigBulkParity(t *testing.T, server *Server, sessionKey string, key
 }
 
 func TestConfigGetBulkRequestValidation(t *testing.T) {
-	server, _, key := manifestServer(t)
+	t.Parallel()
+	server, _, key := newParallelManifestServer(t)
 	cases := []struct {
 		name string
 		args map[string]any
@@ -90,7 +91,8 @@ func TestConfigGetBulkRequestValidation(t *testing.T) {
 }
 
 func TestConfigGetBulkLegacySingleBytes(t *testing.T) {
-	server, root, key := manifestServer(t)
+	t.Parallel()
+	server, root, key := newParallelManifestServer(t)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"overrides":{"acme.animate":"false","acme.label":"  spaced  "}}`)
 	cases := []struct{ key, json, text string }{
 		{"acme.limit", `{"key":"acme.limit","value":3,"scope":"builtin"}` + "\n", "acme.limit: 3 [scope:builtin]\n"},
@@ -115,7 +117,8 @@ func TestConfigGetBulkLegacySingleBytes(t *testing.T) {
 }
 
 func TestConfigGetBulkScopePrecedence(t *testing.T) {
-	server, _, key := manifestServer(t)
+	t.Parallel()
+	server, _, key := newParallelManifestServer(t)
 	for i, scope := range []string{"builtin", "global", "repo", "project", "session"} {
 		if scope != "builtin" {
 			resp := keyedCall(t, server, 956000+i, key, "config.tune", map[string]any{"key": "acme.limit", "value": string(rune('3' + i)), "scope": scope})
@@ -131,7 +134,8 @@ func TestConfigGetBulkScopePrecedence(t *testing.T) {
 }
 
 func TestConfigGetBulkTypesWarningsAndStructured(t *testing.T) {
-	server, root, key := manifestServer(t)
+	t.Parallel()
+	server, root, key := newParallelManifestServer(t)
 	server.sessionHarness = "pi"
 	mustWrite(t, root, ".ws-workflow/config.json", `{
 		"overrides":{"acme.limit":"lots","acme.animate":"false","acme.label":"  spaced  ","acme.mode":"fast","custom.flag":"x","workflow.whiteboard_enabled.pi":"on","workflow.whiteboard_enabled.all":"off"},
@@ -158,7 +162,8 @@ func TestConfigGetBulkTypesWarningsAndStructured(t *testing.T) {
 }
 
 func TestConfigGetBulkResolverErrorIsolation(t *testing.T) {
-	server, root, key := manifestServer(t)
+	t.Parallel()
+	server, root, key := newParallelManifestServer(t)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"overrides":{"acme.animate":"false"},"structured_overrides":{"agent.profile.broken":{"backend":"gpt"}}}`)
 	rows := assertConfigBulkParity(t, server, key, []string{"acme.animate", "agent.profile.broken", "acme.limit"})
 	if rows[0]["ok"] != true || rows[1]["ok"] != false || rows[2]["ok"] != true {
@@ -171,7 +176,8 @@ func TestConfigGetBulkResolverErrorIsolation(t *testing.T) {
 }
 
 func TestConfigGetBulkDelegateAndLeafAuthorization(t *testing.T) {
-	server, root, key := manifestServer(t)
+	t.Parallel()
+	server, root, key := newParallelManifestServer(t)
 	resp := keyedCall(t, server, 957000, key, "config.tune", map[string]any{"key": "acme.limit", "value": "8", "scope": "session"})
 	if toolIsError(t, resp) {
 		t.Fatalf("fixture tune: %s", resp)

@@ -38,18 +38,55 @@
     // It returns the settled positions x, y and the cluster centers cx, cy
     // and radii cr. The same input and seed give bitwise-equal output.
     function layout(nodes, K, seed) {
-      var rnd = rng(seed), N = nodes.length, a, b, it;
+      var steps = layoutSteps(nodes, K, seed), result;
+      do { result = steps.next(); } while (!result.done);
+      return result.value;
+    }
+
+    // Only the return value exposes positions. The caller can pause after
+    // any yield or discard the iterator without publishing partial state.
+    var FORCE_BATCH = 2048, PAIR_BATCH = 16384;
+    function* layoutSteps(nodes, K, seed) {
+      var rnd = rng(seed), N = nodes.length, a, b, it, n, left = FORCE_BATCH;
       var cn = new Array(K).fill(0);
-      nodes.forEach(function (n) { cn[n.k]++; });
+      for (a = 0; a < N; a++) {
+        cn[nodes[a].k]++;
+        if (--left === 0) { yield; left = FORCE_BATCH; }
+      }
       var cr = cn.map(clusterRadius);
       // Inter-cluster affinity: explicit cross-cluster links, plus twice
       // the score of each top-3 similarity of .2 or more.
       var Wc = [];
-      for (a = 0; a < K; a++) Wc.push(new Array(K).fill(0));
-      nodes.forEach(function (n) {
-        n.x.forEach(function (l) { if (nodes[l[0]].k !== n.k) Wc[n.k][nodes[l[0]].k] += 1; });
-        n.sim.slice(0, 3).forEach(function (s) { if (s[1] >= 0.2 && nodes[s[0]].k !== n.k) Wc[n.k][nodes[s[0]].k] += s[1] * 2; });
-      });
+      for (a = 0; a < K; a++) {
+        Wc.push(new Array(K).fill(0));
+        if ((left -= K) <= 0) { yield; left = FORCE_BATCH; }
+      }
+      // Springs: each explicit pair once, then top-3 similarities of .2 or
+      // more not already linked.
+      var la = [], lb = [], lw = [], seen = new Set();
+      function link(i, j, w) {
+        var key = Math.min(i, j) * N + Math.max(i, j);
+        if (i === j || seen.has(key)) return;
+        seen.add(key);
+        la.push(i); lb.push(j); lw.push(w);
+      }
+      for (a = 0; a < N; a++) {
+        n = nodes[a];
+        for (b = 0; b < n.x.length; b++) {
+          var l = n.x[b];
+          if (nodes[l[0]].k !== n.k) Wc[n.k][nodes[l[0]].k] += 1;
+          link(a, l[0], l[1]);
+          if (--left === 0) { yield; left = FORCE_BATCH; }
+        }
+        for (b = 0; b < 3 && b < n.sim.length; b++) {
+          var s = n.sim[b];
+          if (s[1] >= 0.2) {
+            if (nodes[s[0]].k !== n.k) Wc[n.k][nodes[s[0]].k] += s[1] * 2;
+            link(a, s[0], s[1]);
+          }
+        }
+        if (--left === 0) { yield; left = FORCE_BATCH; }
+      }
       // Cluster centers: biggest first on a golden-angle spiral, then 900
       // rounds of overlap separation and affinity pull, damped flatter in y.
       var cx = new Array(K).fill(0), cy = new Array(K).fill(0);
@@ -62,6 +99,7 @@
         cy[c] = Math.sin(ang) * rr * 0.8;
       });
       for (it = 0; it < 900; it++) {
+        if (it && it % 100 === 0) yield;
         var al = 1 - it / 900;
         for (a = 0; a < K; a++) {
           for (b = a + 1; b < K; b++) {
@@ -73,65 +111,69 @@
               f = Math.min(0.04, (Wc[a][b] + Wc[b][a]) * 0.0025) * al * (d - minD) / d;
               cx[a] += dx * f; cy[a] += dy * f; cx[b] -= dx * f; cy[b] -= dy * f;
             }
+            if (--left === 0) { yield; left = FORCE_BATCH; }
           }
         }
-        for (a = 0; a < K; a++) { cx[a] *= 1 - 0.006 * al; cy[a] *= 1 - 0.022 * al; }
+        for (a = 0; a < K; a++) {
+          cx[a] *= 1 - 0.006 * al; cy[a] *= 1 - 0.022 * al;
+          if (--left === 0) { yield; left = FORCE_BATCH; }
+        }
       }
       // Nodes start at a random spot inside their cluster.
       var X = new Float64Array(N), Y = new Float64Array(N), Rr = new Float64Array(N), Kc = new Int32Array(N);
-      nodes.forEach(function (n, i) {
+      for (var i = 0; i < N; i++) {
+        n = nodes[i];
         var ang = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * cr[n.k] * 0.7;
         X[i] = cx[n.k] + Math.cos(ang) * rr;
         Y[i] = cy[n.k] + Math.sin(ang) * rr;
         Rr[i] = n.r;
         Kc[i] = n.k;
-      });
-      // Springs: each explicit pair once, then top-3 similarities of .2 or
-      // more not already linked.
-      var la = [], lb = [], lw = [], seen = new Set();
-      function link(i, j, w) {
-        var key = Math.min(i, j) * N + Math.max(i, j);
-        if (i === j || seen.has(key)) return;
-        seen.add(key);
-        la.push(i); lb.push(j); lw.push(w);
+        if (--left === 0) { yield; left = FORCE_BATCH; }
       }
-      nodes.forEach(function (n, i) {
-        n.x.forEach(function (l) { link(i, l[0], l[1]); });
-        n.sim.slice(0, 3).forEach(function (s) { if (s[1] >= 0.2) link(i, s[0], s[1]); });
-      });
-      settle(X, Y, Rr, Kc, la, lb, lw, cx, cy, cr, iterations(N), rnd);
+      yield* settle(X, Y, Rr, Kc, la, lb, lw, cx, cy, cr, iterations(N), rnd);
       return { x: X, y: Y, cx: cx, cy: cy, cr: cr };
     }
 
-    // settle runs the node simulation in place: pair repulsion (skipped
-    // across clusters past 120px), the springs, gravity to the cluster
-    // center and containment in CR - r - 10. It declares no closure, so
-    // V8 keeps its hot loop's arrays in registers.
-    function settle(X, Y, Rr, Kc, la, lb, lw, cx, cy, cr, IT, rnd) {
+    // Keep the hot repulsion loop in an ordinary function. A partial row
+    // resumes from the same doubles, with no per-pair yield check.
+    function repel(X, Y, Rr, Kc, a, b, end, al2, rnd) {
+      var xa = X[a], ya = Y[a], ka = Kc[a], ra = Rr[a] + 30;
+      for (; b < end; b++) {
+        var ex = X[b] - xa, ey = Y[b] - ya, d2 = ex * ex + ey * ey;
+        if (d2 < 0.01) { ex = rnd() - 0.5; ey = rnd() - 0.5; d2 = 0.5; }
+        var same = ka === Kc[b];
+        if (!same && d2 > 14400) continue;
+        var dd = Math.sqrt(d2), mag = (same ? 2600 : 1200) / d2 * al2, mn = ra + Rr[b];
+        if (dd < mn) mag += (mn - dd) * 0.5;
+        if (mag > 30) mag = 30;
+        var ux = ex / dd * mag * 0.5, uy = ey / dd * mag * 0.5;
+        xa -= ux; ya -= uy;
+        X[b] += ux; Y[b] += uy;
+      }
+      X[a] = xa; Y[a] = ya;
+    }
+
+    // Repulsion skips distant pairs across clusters, so allow more pairs
+    // per step than springs or containment checks (both use hypot).
+    function* settle(X, Y, Rr, Kc, la, lb, lw, cx, cy, cr, IT, rnd) {
       var N = X.length, L = la.length, it, a, b, k;
       for (it = 0; it < IT; it++) {
-        var al2 = 0.35 + 0.65 * (1 - it / IT);
+        var al2 = 0.35 + 0.65 * (1 - it / IT), left = PAIR_BATCH;
         for (a = 0; a < N; a++) {
-          var xa = X[a], ya = Y[a], ka = Kc[a], ra = Rr[a] + 30;
-          for (b = a + 1; b < N; b++) {
-            var ex = X[b] - xa, ey = Y[b] - ya, d2 = ex * ex + ey * ey;
-            if (d2 < 0.01) { ex = rnd() - 0.5; ey = rnd() - 0.5; d2 = 0.5; }
-            var same = ka === Kc[b];
-            if (!same && d2 > 14400) continue;
-            var dd = Math.sqrt(d2), mag = (same ? 2600 : 1200) / d2 * al2, mn = ra + Rr[b];
-            if (dd < mn) mag += (mn - dd) * 0.5;
-            if (mag > 30) mag = 30;
-            var ux = ex / dd * mag * 0.5, uy = ey / dd * mag * 0.5;
-            xa -= ux; ya -= uy;
-            X[b] += ux; Y[b] += uy;
+          for (b = a + 1; b < N; b = end) {
+            var end = b + left < N ? b + left : N;
+            repel(X, Y, Rr, Kc, a, b, end, al2, rnd);
+            left -= end - b;
+            if (!left) { yield; left = PAIR_BATCH; }
           }
-          X[a] = xa; Y[a] = ya;
         }
+        left = FORCE_BATCH;
         for (k = 0; k < L; k++) {
           var p = la[k], q = lb[k], sm = Kc[p] === Kc[q];
           var sx = X[q] - X[p], sy = Y[q] - Y[p], sd = Math.hypot(sx, sy) || 0.01;
           var sf = (sd - (sm ? 58 : 140)) / sd * (sm ? 0.045 : 0.006) * lw[k] * al2;
           X[p] += sx * sf; Y[p] += sy * sf; X[q] -= sx * sf; Y[q] -= sy * sf;
+          if (--left === 0) { yield; left = FORCE_BATCH; }
         }
         for (a = 0; a < N; a++) {
           var c = Kc[a];
@@ -139,7 +181,9 @@
           Y[a] += (cy[c] - Y[a]) * 0.012 * al2;
           var gx = X[a] - cx[c], gy = Y[a] - cy[c], gd = Math.hypot(gx, gy), lim = cr[c] - Rr[a] - 10;
           if (gd > lim) { X[a] = cx[c] + gx / gd * lim; Y[a] = cy[c] + gy / gd * lim; }
+          if (--left === 0) { yield; left = FORCE_BATCH; }
         }
+        if (it + 1 < IT) yield;
       }
     }
 
@@ -505,7 +549,7 @@
     }
 
     return {
-      clamp: clamp, rng: rng, radius: radius, clusterRadius: clusterRadius, iterations: iterations, layout: layout,
+      clamp: clamp, rng: rng, radius: radius, clusterRadius: clusterRadius, iterations: iterations, layout: layout, layoutSteps: layoutSteps,
       ring: ring, convexHull: convexHull, hullPath: hullPath, hullTop: hullTop, inPoly: inPoly,
       soupOffsets: soupOffsets, grid: grid, tipPos: tipPos, fitText: fitText, planLabels: planLabels,
       simPick: simPick, bounds: bounds, centroid: centroid,

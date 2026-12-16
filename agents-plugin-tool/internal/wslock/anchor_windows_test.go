@@ -90,7 +90,11 @@ func TestWindowsAnchorHelperProcess(t *testing.T) {
 		fmt.Printf("%d\n", os.Getpid())
 		os.Exit(0)
 	case "sleep_forever":
-		select {}
+		// Stay alive until the owning Job Object terminates this process.
+		// An empty select can trigger the Go runtime deadlock detector when
+		// launched directly without -test.timeout.
+		_, err := windows.WaitForSingleObject(windows.CurrentProcess(), windows.INFINITE)
+		t.Fatalf("unexpected return from process lifetime wait: %v", err)
 	case "spawn_child":
 		exe, err := os.Executable()
 		if err != nil {

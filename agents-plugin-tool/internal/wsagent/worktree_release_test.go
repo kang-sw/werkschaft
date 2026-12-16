@@ -1153,3 +1153,136 @@ func TestCheckoutReleaseReachesALegacyRecordWithoutCwd(t *testing.T) {
 		t.Fatalf("a refused wake started %d processes", n-starts)
 	}
 }
+
+// The fixture deliberately has only a stdin steer, matching Claude workers.
+type checkoutSteerProcess struct {
+	Process
+	write        func(string) error
+	controlsHook func()
+}
+
+func (p *checkoutSteerProcess) Steer(s string) error { return p.write(s) }
+func (p *checkoutSteerProcess) processControls() processControls {
+	if p.controlsHook != nil {
+		p.controlsHook()
+	}
+	return processControls{Process: p.Process, steer: p}
+}
+
+func TestCheckoutReleaseWorkerSteerAdmission(t *testing.T) {
+	for _, mail := range []bool{false, true} {
+		for _, releaseFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mail=%v/release-first=%v", mail, releaseFirst), func(t *testing.T) {
+				h, _, wt, tells := releaseHarness(t)
+				id, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write", Worktree: wt})
+				c := h.runner.conv(id)
+				mailbox := newFakeMail()
+				if mail {
+					c.do(func() { h.runner.opts.Mail = mailbox })
+				}
+				entered, finish, done, released := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				unblock := func() { once.Do(func() { close(finish) }) }
+				t.Cleanup(unblock)
+				writes := 0
+				c.do(func() {
+					wrapper := &checkoutSteerProcess{Process: proc, write: func(string) error {
+						writes++
+						if c.inputMu.TryLock() {
+							c.inputMu.Unlock()
+							t.Error("stdin write lacks admission lock")
+						}
+						close(entered)
+						wstestutil.WaitSignal(t, "release gated stdin", finish)
+						select {
+						case <-released:
+							t.Error("release returned before stdin completed")
+						default:
+						}
+						return nil
+					}}
+					if releaseFirst && !mail {
+						calls := 0
+						wrapper.controlsHook = func() {
+							calls++
+							if calls == 2 {
+								c.noteReleased(wt)
+							}
+						}
+					}
+					c.proc = wrapper
+				})
+				if releaseFirst && mail {
+					h.runner.opts.MailLegend = func(_ string, texts, _ []string) []string { c.noteReleased(wt); return texts }
+				}
+				if !mail {
+					sendSteerEntry(t, h.dir, id, wsinbox.Entry{Parts: []string{"inbox"}}, time.Now())
+				}
+				if releaseFirst {
+					unblock()
+				}
+				go func() {
+					c.do(func() {
+						if mail {
+							mailbox.deliverFrom(h.keyOf(id), leadParent.ReplyID, "mail")
+							c.mailChanged()
+						} else {
+							c.steerWorker()
+						}
+					})
+					close(done)
+				}()
+				t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "input fixture joined", done) })
+				if !releaseFirst {
+					wstestutil.WaitSignal(t, "stdin admitted", entered)
+					go func() { c.noteReleased(wt); close(released) }()
+					unblock()
+				}
+				wstestutil.WaitSignal(t, "input finished", done)
+				if !releaseFirst {
+					wstestutil.WaitSignal(t, "release serialized", released)
+				}
+				want := 1
+				if releaseFirst {
+					want = 0
+				}
+				if writes != want {
+					t.Fatalf("writes=%d want=%d", writes, want)
+				}
+				c.do(func() {
+					c.steerMail(ClaimedMail{Text: "later mail"})
+					c.takeSteerLiveWith("later inbox", 0, userEvents("later inbox"), true)
+				})
+				if writes != want {
+					t.Fatalf("write crossed release: %d", writes)
+				}
+				if releaseFirst {
+					if mail {
+						if rec := h.record(id); len(rec.Mail) != 1 {
+							t.Fatalf("refused mail accounting=%q", rec.Mail)
+						}
+						if notices := tells.snapshot(); len(notices) != 1 || !notices[0].released {
+							t.Fatalf("refusal notices=%+v", notices)
+						}
+					} else {
+						if rec := h.record(id); len(rec.Reports) == 0 {
+							t.Fatal("refused inbox input lost")
+						}
+					}
+					for _, event := range readConvRing(t, h.dir, id) {
+						raw, _ := json.Marshal(event)
+						if strings.Contains(string(raw), "inbox") || strings.Contains(string(raw), "mail") {
+							t.Fatal("refused steer published success")
+						}
+					}
+				}
+				if proc.isClosed() {
+					t.Fatal("release stopped process")
+				}
+				if rec := h.record(id); len(rec.Steered) != 0 {
+					t.Fatal("unconfirmed write journaled")
+				}
+			})
+		}
+	}
+}

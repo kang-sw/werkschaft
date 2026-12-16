@@ -1,6 +1,7 @@
 // Real Chromium scheduling/DOM with controlled yield gates. Only private entry
 // points are exposed in the served fixture; production scheduling is unchanged.
 const assert = require('node:assert/strict');
+const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
 
@@ -44,6 +45,7 @@ function probe() {
   const browser = await chromium.launch({headless:true});
   try {
     const context = await browser.newContext({viewport:{width:1600,height:1000}});
+    applyDefaultTimeouts(context);
     await context.addInitScript(probe);
     const tab = await context.newPage(), errors = [], consoleErrors = [];
     tab.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
@@ -53,7 +55,17 @@ function probe() {
       const response = await route.fetch();
       let body = await response.text();
       body = body.replace('  function fetchHistoryPage(opts) {',
-        '  window.__phase2 = {history:fetchHistoryPage, stubs:function () {return boardStubs().filter(s => !virtualEvictedMeta.has(topicKey(s)));}, evicted:function () {return Array.from(virtualEvictedMeta.keys());}, canonical:function () {return boardRendered;}};\n  function fetchHistoryPage(opts) {');
+        `  window.__phase2 = {
+          history:fetchHistoryPage,
+          stubs:() => boardStubs().filter(s => !virtualEvictedMeta.has(topicKey(s))),
+          evicted:() => Array.from(virtualEvictedMeta.keys()),
+          canonical:() => boardRendered,
+          settled:() => {
+            const s=stubState;
+            return s && !s.load && !s.want.size && !s.queue.length && !s.mount.length && !s.settle && !s.reconcile;
+          }
+        };
+        function fetchHistoryPage(opts) {`);
       body = body.replace('  function reconcile(saved) {\n    var seq = ++listSeq',
         '  window.__terminalReconcile = reconcile;\n  function reconcile(saved) {\n    var seq = ++listSeq');
       await route.fulfill({response, body});
@@ -193,12 +205,24 @@ function probe() {
     assert.equal(hydration.canonical,36); assert.equal(hydration.entries,36);
     assert.ok(hydration.frameSources>=36, 'every canonical panel retains its frame source');
     await f.evaluate(() => {__docked.querySelectorAll('details').forEach(d => {d.open=true;});});
-    await f.waitForFunction(() => !!__docked.querySelector('iframe.doc-frame'));
+    // The dock attaches before its first height commit. Initial Mermaid draws
+    // can still resize the reader's row by 160px independently of pagination.
+    await f.waitForFunction(() => {
+      const dock=__docked.querySelector('iframe.doc-frame'), c=document.getElementById('convo');
+      const last=Array.from(c.querySelectorAll('pre.mermaid')).at(-1);
+      return dock?.wbMeasureGen && dock.wbMeasured===dock.wbMeasureGen &&
+        last?.hasAttribute('data-processed') && !c.querySelector('pre.mermaid[data-loading], .ws-math:not([data-math-rendered])') &&
+        c.dataset.scroll==='follow' && c.scrollHeight-c.clientHeight-c.scrollTop<=2;
+    });
     assert.ok(await f.evaluate(() => !!document.querySelector('#r-board .doc-frame')), 'inline frame sources remain available');
 
     // History merges retain the reader while both enhancements wait in tasks.
     await f.evaluate(() => {const c=document.getElementById('convo'); c.scrollTop=Math.max(1,c.scrollHeight-c.clientHeight-120); c.dispatchEvent(new Event('scroll'));});
     await frames();
+    await f.waitForFunction(() => {
+      const c=document.getElementById('convo');
+      return c.dataset.scroll==='reading' && !c.querySelector('pre.mermaid[data-loading]');
+    });
     const convAnchor=() => f.evaluate(() => {
       const c=document.getElementById('convo'), top=c.getBoundingClientRect().top+c.clientTop;
       const e=[...c.querySelectorAll('[data-entry]')].find(e => e.getBoundingClientRect().bottom > top+1);
@@ -234,7 +258,10 @@ function probe() {
     assert.equal(new Set(terminalIds).size,4);
     // Completion still requires every canonical body, while the retained DOM
     // stays bounded and an evicted topic can be fetched through a real jump.
-    await f.waitForFunction(() => !__phase2.stubs().length);
+    // The last stub loses its marker at install. The yielded mount and
+    // reconciliation passes still own nearby bodies until they finish.
+    await f.waitForFunction(() => !__phase2.stubs().length && __phase2.settled() &&
+      WsBoardScroll.ready() && !WsBoardViewport.scrolling());
     const eviction=await f.evaluate(() => ({retained:WsBoardVirtual.collapsedCount(),keys:__phase2.evicted()}));
     assert.ok(eviction.retained<=20, JSON.stringify(eviction));
     assert.ok(eviction.keys.length>0, 'the fixture exceeds the retained-topic cap');
@@ -247,10 +274,13 @@ function probe() {
     await f.waitForFunction(({id,key}) => {
       const section=document.getElementById(id);
       return section && !section.hasAttribute('data-wb-stub') && !section.hasAttribute('data-wb-virtual') &&
-        section.querySelector('.wb-entry.panel') && !__phase2.evicted().includes(key);
+        section.querySelector('.wb-entry.panel') && !__phase2.evicted().includes(key) &&
+        WsBoardViewport.reading()?.key==='t:'+key && WsBoardScroll.ready() &&
+        !WsBoardViewport.scrolling() && __phase2.settled();
     },reentry);
     assert.equal(await f.evaluate(id => document.getElementById(id).querySelectorAll('.wb-entry.panel').length,reentry.id),1);
-    assert.ok(await f.evaluate(() => WsBoardVirtual.collapsedCount()<=20));
+    const retained=await f.evaluate(() => WsBoardVirtual.collapsedCount());
+    assert.ok(retained<=20, JSON.stringify({reentry,retained}));
     await frames();
     const traceDone=new Promise(resolve => cdp.once('Tracing.tracingComplete',resolve));
     await cdp.send('Tracing.end'); await traceDone;
@@ -275,7 +305,8 @@ function probe() {
     for (const op of ['conv-history:mermaid','conv-history:math']) assert.ok(done.some(s => s.op===op && s.task>merge.task),op+' is outside merge continuation');
     assert.equal(report.rid,'livesession'); assert.deepEqual(errors,[]);
     const max=xs=>Math.max(0,...xs);
-    console.log('Phase 2 Chromium '+JSON.stringify({hydration,beforeBoard,afterBoard,beforeHistory,afterHistory,
+    console.log('Phase 2 Chromium '+JSON.stringify({hydration,beforeBoard,afterBoard,beforeHistory,mergedHistory,afterHistory,
+      retainedBeforeJump:eviction.retained,retainedAfterJump:retained,
       spans:report.spans.length,schedulerTurns:new Set(report.spans.map(s=>s.task)).size,frames:report.frames,
       cancellations:report.spans.filter(s=>s.cancelled).map(s=>s.op),
       maxSpanMs:max(report.spans.map(s=>s.durMs)),loafs:report.loafs.length,

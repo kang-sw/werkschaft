@@ -280,7 +280,7 @@ func TestBM25TieParity(t *testing.T) {
 }
 
 // phaseDeadlineContext counts only checks made directly by the selected phase.
-// Ancestor frames must not count: newBM25 runs beneath assemble and performs
+// Ancestor frames must not count: newBM25 runs beneath assemblePage and performs
 // its own checks. No source lines or elapsed-time budgets identify checkpoints.
 type phaseDeadlineContext struct {
 	context.Context
@@ -300,7 +300,7 @@ func (c *phaseDeadlineContext) Err() error {
 		c.checks++
 		// Entry, i=0, i=stride, i=2*stride, then i=3*stride. With four
 		// strides of input, five checks expire strictly inside the loop
-		// and exceed entry + i=0 + the two post-loop checks in assemble.
+		// and exceed entry + i=0 + the two post-loop checks in assemblePage.
 		if c.checks == 5 {
 			c.expired = true
 			return context.DeadlineExceeded
@@ -323,7 +323,7 @@ func TestPostLoadQueryPeriodicDeadline(t *testing.T) {
 			Subject: "signal", Body: "## AI Context\n- signal choice\n",
 		}
 	}
-	for _, phase := range []string{"buildRecords", "assemble"} {
+	for _, phase := range []string{"buildRecords", "assemblePage"} {
 		t.Run(phase, func(t *testing.T) {
 			root := t.TempDir()
 			source := &fakeCommitSource{set: CommitSet{Commits: commits}}

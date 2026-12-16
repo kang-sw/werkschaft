@@ -49,6 +49,8 @@ type returnDocBaseline struct {
 }
 
 func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
+	t.Parallel()
+
 	hash := func(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 	if os.Getenv(envRegenReturnShapeBaseline) == "1" {
 		raw, err := json.MarshalIndent(liveReturnDocBaseline(t, hash), "", "  ")
@@ -190,6 +192,8 @@ func returnShapeCoveragePolicy(entry ToolCatalogEntry, generic []string) (allowe
 }
 
 func TestDocReturnShapeBindings(t *testing.T) {
+	t.Parallel()
+
 	files, err := filepath.Glob("toolsot/*.d.ts")
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +245,8 @@ func TestDocReturnShapeBindings(t *testing.T) {
 }
 
 func TestDocBoardReturnShapeFlattening(t *testing.T) {
+	t.Parallel()
+
 	tool, _ := generatedToolDefByName("conv.board")
 	detail, _ := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
 	before, _, _ := strings.Cut(formatDocDetail(detail), "\n\nReturns")

@@ -131,6 +131,8 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 // guidance), while unimplemented (dynamic, dynamic classifier) and deprecated
 // (aliases) rows stay cataloged with non-panel surfaces.
 func TestDashboardSettingsUICatalogTierRoutingSection(t *testing.T) {
+	t.Parallel()
+
 	raw, err := os.ReadFile("../wsdashboard/assets/dashboard-settings-catalog.json")
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +196,8 @@ var catalogSurfaces = []string{"deprecated", "unimplemented", "voice", "extensio
 func validCatalogSurface(surface string) bool { return slices.Contains(catalogSurfaces, surface) }
 
 func TestDashboardSettingsUICatalogSurface(t *testing.T) {
+	t.Parallel()
+
 	if !validCatalogSurface("deprecated") || !validCatalogSurface("unimplemented") || validCatalogSurface("companion-modal") || validCatalogSurface("") || validCatalogSurface("panel") || validCatalogSurface("Deprecated") {
 		t.Fatal("surface validation must accept only catalogSurfaces")
 	}
@@ -268,6 +272,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 }
 
 func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
+	t.Parallel()
 	if !(configKeyEntry{Unimplemented: true}).HiddenFromDiscovery() {
 		t.Fatal("Unimplemented: true must imply HiddenFromDiscovery()")
 	}
@@ -278,8 +283,7 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 		}
 	}
 
-	s, _, lead := manifestServer(t)
-	t.Cleanup(s.Close)
+	s, _, lead := newParallelManifestServer(t)
 
 	assertHidden := func(id int) {
 		t.Helper()

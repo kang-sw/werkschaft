@@ -10,7 +10,6 @@ import (
 
 func TestWhiteboardQueryHeldStoreUsesNoFolderIO(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	var commands strings.Builder
 	for i := 0; i < 30; i++ {
 		fmt.Fprintf(&commands, `<wb:topic name="topic-%d"><wb:body>body</wb:body></wb:topic>`, i)

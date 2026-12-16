@@ -62,8 +62,24 @@ func evidenceRows(t *testing.T, text string) []map[string]any {
 	return rows
 }
 
+func singleFoldPrompt(t *testing.T, in summaryFoldInput) string {
+	t.Helper()
+	const tokens = 200_000
+	w, ok := in.next(0, 0, tokens, 0, wscompact.FoldBudget(tokens, 0))
+	if !ok || !w.Final {
+		t.Fatal("expected one final fold window")
+	}
+	return w.Prompt
+}
+
 func splitSummaryPrompt(t *testing.T, prompt string) (snapshot, stream, tail string) {
 	t.Helper()
+	prompt = strings.TrimSuffix(prompt, summaryRepairSuffix)
+	open, body, ok := strings.Cut(prompt, "\n")
+	if !ok || !strings.HasPrefix(open, "<fold-window ") || !strings.HasSuffix(body, "</fold-window>") {
+		t.Fatal("missing fold window framing")
+	}
+	prompt = strings.TrimSuffix(body, "</fold-window>")
 	_, rest, ok := strings.Cut(prompt, "\n")
 	if !ok {
 		t.Fatal("missing summary preamble")
@@ -301,43 +317,28 @@ func TestCompactionEvidenceFlattenedPassPrompt(t *testing.T) {
 	c.r.SetCompactionSummary(CompactionSummaryWiring{State: func(string) string { calls++; return "snapshot-state" }})
 	c.captureSummaryState(&in)
 	before := wsstate.FileIOCounters()
-	var fixed string
-	for _, share := range []int{1, 2, 4} {
-		prompt, omitted := c.summaryPrompt(in, share)
-		raw, stream := summaryPromptParts(t, prompt)
-		if fixed == "" {
-			fixed = raw
-		} else if raw != fixed {
-			t.Fatal("task/state/held-mail payload changed across passes")
+	input := externalFoldInput(in)
+	prompt := singleFoldPrompt(t, input)
+	raw, stream := summaryPromptParts(t, prompt)
+	if strings.Contains(prompt, secret) || strings.Contains(prompt, "pre-cut mail") || !strings.Contains(raw, "snapshot-state") || !strings.Contains(raw, "fixed task") {
+		t.Fatalf("prompt fields: %s", raw)
+	}
+	if !strings.HasPrefix(stream, `<prior-compaction-output id="cut-prev">`+"\nprior compaction output text\n") || strings.Contains(stream, "<omitted-range>") {
+		t.Fatal("incorrect prior output or omission notice")
+	}
+	for _, want := range []string{bigTool, bigDialog, "thinking body", `"call_id":"c1"`, "assistant body", "hook body", "ring-only mail body", "ring-only wake body"} {
+		if !strings.Contains(stream, want) {
+			t.Fatalf("missing whole event %.40q", want)
 		}
-		if strings.Contains(prompt, secret) || strings.Contains(prompt, "pre-cut mail") || !strings.Contains(raw, "snapshot-state") || !strings.Contains(raw, "fixed task") {
-			t.Fatalf("share=%d prompt fields: %s", share, raw)
-		}
-		if !strings.Contains(stream, `<prior-compaction-output id="cut-prev">`) || !strings.Contains(stream, "prior compaction output text") {
-			t.Fatalf("share=%d lost prior compaction output", share)
-		}
-		for _, want := range []string{"assistant body", "hook body", "ring-only mail body", "ring-only wake body"} {
-			if !strings.Contains(stream, want) {
-				t.Fatalf("share=%d missing %q", share, want)
-			}
-		}
-		if share == 1 {
-			// Pass 1 carries every post-cut event whole: no dialog or tool-body clip.
-			for _, want := range []string{bigTool, bigDialog, "thinking body", `"call_id":"c1"`} {
-				if !strings.Contains(stream, want) {
-					t.Fatalf("pass 1 missing whole event %.40q", want)
-				}
-			}
-			if omitted != nil || strings.Contains(stream, "<omitted-range>") {
-				t.Fatal("untrimmed pass announced an omitted range")
-			}
-			continue
-		}
-		// Halving by byte mass drops the oldest, heaviest events first.
-		if omitted == nil || omitted.FirstID != "a-user" || omitted.LastID != "a-res" || omitted.Count != 4 || strings.Contains(stream, "TOOL-END") ||
-			!strings.Contains(stream, "<omitted-range>\n"+wscompact.OmittedNotice(omitted)+"\n</omitted-range>") {
-			t.Fatalf("share=%d omitted=%+v", share, omitted)
-		}
+	}
+	// Replan with a smaller delta budget without changing the captured span.
+	w, ok := input.next(0, 0, 200_000, 0, 60<<10)
+	if !ok {
+		t.Fatal("cannot replan delta")
+	}
+	retry, reduced := summaryPromptParts(t, w.Prompt)
+	if raw != retry || !strings.Contains(reduced, "TOOL-END") || !strings.Contains(reduced, "omitted_bytes") || strings.Contains(reduced, secret) || strings.Contains(reduced, "<omitted-range>") || singleFoldPrompt(t, input) != prompt {
+		t.Fatal("replan changed the snapshot or lost evidence")
 	}
 	if calls != 1 || !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
 		t.Fatal("formatting reread state or touched files")

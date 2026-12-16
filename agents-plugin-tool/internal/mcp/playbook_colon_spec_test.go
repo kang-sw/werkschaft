@@ -123,6 +123,8 @@ func TestPlaybookRenderDelegateImplementerColonSpecReservesPlan(t *testing.T) {
 }
 
 func TestPlaybookRenderSchemaHidesTierOverride(t *testing.T) {
+	t.Parallel()
+
 	props, _ := toolInputSchema("playbook.render")["properties"].(map[string]any)
 	if _, ok := props["tier_override"]; ok {
 		t.Fatal("playbook.render still advertises tier_override")
@@ -133,6 +135,8 @@ func TestPlaybookRenderSchemaHidesTierOverride(t *testing.T) {
 }
 
 func TestSpawnPlaybookColonSpecArguments(t *testing.T) {
+	t.Parallel()
+
 	for _, ok := range []string{"x", "x:large", "x:design", "x:design:large"} {
 		if _, err := parseAgentPlaybookSpawn(map[string]any{"playbook": ok, "prompt": "p"}, false); err != nil {
 			t.Errorf("%q: %v", ok, err)
@@ -146,6 +150,8 @@ func TestSpawnPlaybookColonSpecArguments(t *testing.T) {
 }
 
 func TestGroupRecommendedTier(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		daemon          bool
 		group, role, sz string
@@ -169,6 +175,8 @@ func TestGroupRecommendedTier(t *testing.T) {
 
 // The inline spawn path resolves <group>:<size> through loadPlaybook.
 func TestInlinePlaybookLoadHonorsGroup(t *testing.T) {
+	t.Parallel()
+
 	load := func(tier string) func(string) (wsrsrc.LoadedPlaybook, error) {
 		return func(string) (wsrsrc.LoadedPlaybook, error) {
 			return wsrsrc.LoadedPlaybook{Meta: wsrsrc.PlaybookMeta{Role: "worker", Tier: tier, TierRole: "probe"}}, nil

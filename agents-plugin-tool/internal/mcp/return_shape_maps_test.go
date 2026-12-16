@@ -256,8 +256,7 @@ func returnShapeStudioChatHandlers(t *testing.T, samples *returnShapeSamples) {
 	base := NewServer(root, "test")
 	t.Cleanup(base.Close)
 	key := mintCompanionTestKey(t, base, root, CompanionRoleRigStudio)
-	server := hostedStudioServer(root, key, wsagent.BackendClaude, &fakeStudioHost{})
-	t.Cleanup(server.Close)
+	server := hostedStudioServer(t, root, key, wsagent.BackendClaude, &fakeStudioHost{})
 	inbox, err := server.sessionInboxDir(key)
 	if err != nil {
 		t.Fatal(err)

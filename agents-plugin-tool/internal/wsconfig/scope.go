@@ -287,6 +287,11 @@ const (
 	// read from repo/project/global/builtin layers (no session scope).
 	ItemAgyPreferNativeSubagent = "agy.prefer_native_subagent"
 	ItemAgyAvoidAgySubagent     = "agy.avoid_agy_subagent"
+	// ItemAgyACPMultiplexer enables opt-in sharing of one agy acp process
+	// across eligible hosted Antigravity (agy) sessions on the same account
+	// slot (default false, dedicated process per session). Read at launch;
+	// package manifests supply the default.
+	ItemAgyACPMultiplexer = "agy.acp_multiplexer"
 
 	// ItemExecNativeToolRemoval is the per-harness rollout switch of the
 	// exec cutover: on (the default) launches a dashboard-hosted session

@@ -10,7 +10,8 @@ import (
 )
 
 func TestWhiteboardTopicStateResearchingResponseAndRestart(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	out := f.update(t, `<wb:topic name="research"><wb:log>Research summary</wb:log><wb:state value="researching" owner="investigator" eta_minutes="7"/></wb:topic>`)
 	if !strings.Contains(out, "topic added: research (state: researching, explicit)") || strings.Contains(out, "discussing_without_open_items") {
 		t.Fatalf("research update: %s", out)
@@ -95,7 +96,8 @@ func TestWhiteboardTopicStateResponseAndRestart(t *testing.T) {
 }
 
 func TestWhiteboardTopicStateCutoverAndAtomicRefusal(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	legacyPath, original := installLegacyWhiteboardForTest(t, f, "split", legacyWhiteboardJSON)
 	f.update(t, `<wb:topic name="recap only"><wb:state value="implementing" owner="executor" eta_minutes="1"/></wb:topic>`)
 	if !bytes.Equal(original, readFileForTest(t, legacyPath)) {
@@ -124,7 +126,8 @@ func TestWhiteboardTopicStateCutoverAndAtomicRefusal(t *testing.T) {
 }
 
 func TestWhiteboardCreateAndCloseInOneBatch(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	out := f.update(t, `<wb:topic name="report" label="Report"><wb:panel recap="Status breakdown">Three tickets done.</wb:panel><wb:close result="All done."/></wb:topic>`)
 	if strings.Contains(strings.ToLower(out), "error") {
 		t.Fatalf("create+close refused: %s", out)

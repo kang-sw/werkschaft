@@ -45,6 +45,8 @@ func reviewStampTestArgs() map[string]any {
 }
 
 func TestReviewStampRefusesNonTrackBranchWithoutLedgerWrite(t *testing.T) {
+	t.Parallel()
+
 	root := reviewStampTestRepo(t, "impl/develop/review-stamp-test")
 	ledger := filepath.Join(root, "ai-docs", ".review-ledger.md")
 	if err := os.MkdirAll(filepath.Dir(ledger), 0o755); err != nil {
@@ -71,6 +73,8 @@ func TestReviewStampRefusesNonTrackBranchWithoutLedgerWrite(t *testing.T) {
 }
 
 func TestReviewStampRefusesDetachedHeadWithoutLedgerWrite(t *testing.T) {
+	t.Parallel()
+
 	root := reviewStampTestRepo(t, "develop")
 	runGit(t, root, "checkout", "--detach", "HEAD")
 	ledger := filepath.Join(root, "ai-docs", ".review-ledger.md")
@@ -87,6 +91,8 @@ func TestReviewStampRefusesDetachedHeadWithoutLedgerWrite(t *testing.T) {
 }
 
 func TestReviewStampSucceedsOnConfiguredReviewTrack(t *testing.T) {
+	t.Parallel()
+
 	root := reviewStampTestRepo(t, "develop")
 	s, key := reviewStampTestServer(t, root)
 	defer s.Close()

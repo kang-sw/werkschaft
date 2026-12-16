@@ -399,6 +399,7 @@ function createHarness(bundleSource) {
   const requests = [];
   ctx.window = {
     document: ctx.document,
+    performance: {now: () => 0},
     historyKit,
     wbHistoryFetch(query) {
       return new Promise((resolve, reject) => {

@@ -57,7 +57,9 @@ func hostedLoginEnv(t *testing.T) (root string, server *Server) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	root = t.TempDir()
 	initGit(t, root)
-	return root, NewServer(root, "test")
+	server = NewServer(root, "test")
+	t.Cleanup(server.Close)
+	return root, server
 }
 
 func TestMintLeadWritesAParentlessLeadKeyAtTheCanonicalRoot(t *testing.T) {
@@ -642,6 +644,8 @@ func TestDropHarnessSessionEnvLeavesNoSessionToInherit(t *testing.T) {
 }
 
 func TestWrappedHarnessPID(t *testing.T) {
+	t.Parallel()
+
 	table := map[int]struct {
 		parent int
 		image  string

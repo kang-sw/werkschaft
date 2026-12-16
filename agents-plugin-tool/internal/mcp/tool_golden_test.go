@@ -19,6 +19,8 @@ const regenToolsGoldenHint = envRegenToolsGolden + "=1 go test ./internal/mcp -r
 // TestToolsGoldenParity pins the complete wire definitions,
 // including absent keys, explicit nulls, empty lists, and declaration order.
 func TestToolsGoldenParity(t *testing.T) {
+	t.Parallel()
+
 	live := tools()
 	if os.Getenv(envRegenToolsGolden) == "1" {
 		raw, err := json.MarshalIndent(live, "", "  ")

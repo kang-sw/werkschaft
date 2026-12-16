@@ -10,6 +10,8 @@ import (
 )
 
 func TestTicketQueryProjectionAllowlist(t *testing.T) {
+	t.Parallel()
+
 	typ := reflect.TypeOf(wsdoc.TicketInfo{})
 	keys := map[string]bool{}
 	for i := 0; i < typ.NumField(); i++ {
@@ -26,6 +28,7 @@ func TestTicketQueryProjectionAllowlist(t *testing.T) {
 }
 
 func TestTicketsQueryFields(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/tickets/todo/260101-feat-projection.md", "---\ntitle: Projection\n---\n# Projection\n")
@@ -77,7 +80,8 @@ func TestTicketsQueryFields(t *testing.T) {
 }
 
 func TestDoUppercaseJSONParsing(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	mustWrite(t, s.root, "ai-docs/tickets/todo/260101-feat-json.md", "---\ntitle: JSON\n---\n")
 	for _, format := range []string{"JSON", " Json "} {
 		code := "const rows = ws.tickets.query({format: " + strconvQuote(format) + ", fields: ['stem']}); return {array: Array.isArray(rows), count: rows.length};"

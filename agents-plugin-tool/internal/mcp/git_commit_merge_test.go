@@ -15,14 +15,21 @@ const mergeCommitValidTicket = "---\ntitle: Incoming ticket\nsage-review-design:
 
 type mcpCommitMergeFixture struct {
 	root, ours, incoming string
+	env                  []string
+}
+
+// mcpCommitMergeEnv isolates the cache/config roots and disables the
+// dashboard through the Server's connection environment instead of
+// t.Setenv, so these git.commit tests may run under t.Parallel(). TestMain
+// already scrubs inherited WS_* (the old useLeadProfile).
+func mcpCommitMergeEnv(t *testing.T) []string {
+	t.Helper()
+	return parallelTestEnv(t, "WS_CACHE_HOME="+t.TempDir(), "WS_CONFIG_HOME="+t.TempDir(), "WS_MCP_NO_DASHBOARD=1")
 }
 
 func newMCPCommitMergeFixture(t *testing.T, baseExtra, oursExtra, incomingExtra func(string)) mcpCommitMergeFixture {
 	t.Helper()
-	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
+	env := mcpCommitMergeEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "switch", "-c", "ours")
@@ -58,12 +65,12 @@ func newMCPCommitMergeFixture(t *testing.T, baseExtra, oursExtra, incomingExtra 
 		t.Fatalf("expected conflicted merge: %v\n%s", err, out)
 	}
 	mustWrite(t, root, "conflict.txt", "resolved\n")
-	return mcpCommitMergeFixture{root: root, ours: ours, incoming: incoming}
+	return mcpCommitMergeFixture{root: root, ours: ours, incoming: incoming, env: env}
 }
 
 func (f mcpCommitMergeFixture) call(t *testing.T, paths []string, branch, format string) (string, bool) {
 	t.Helper()
-	server := NewServer(f.root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: f.root, Version: "test", Env: f.env})
 	t.Cleanup(server.Close)
 	request := map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -120,6 +127,8 @@ func (f mcpCommitMergeFixture) assertCompleted(t *testing.T) {
 }
 
 func TestGitCommitMergeIncomingTicketVerification(t *testing.T) {
+	t.Parallel()
+
 	const oldPath = "ai-docs/tickets/todo/261115-feat-incoming-move.md"
 	const newPath = "ai-docs/tickets/ready/261115-feat-incoming-move.md"
 	for _, kind := range []string{"addition", "rename", "deletion", "invalid addition", "invalid rename"} {
@@ -182,6 +191,8 @@ func TestGitCommitMergeIncomingTicketVerification(t *testing.T) {
 }
 
 func TestGitCommitMergeRefusalPreservesContent(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"unrelated addition", "unrelated edit", "incoming bytes", "incoming mode", "unresolved", "branch mismatch", "missing merge state"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newMCPCommitMergeFixture(t, nil, nil, nil)
@@ -250,10 +261,9 @@ func TestGitCommitMergeRefusalPreservesContent(t *testing.T) {
 // it or naming it in paths, without MERGE_HEAD or merge-admission jargon the
 // checkout never entered.
 func TestGitCommitUnrelatedStagedPathOmitsMergeWording(t *testing.T) {
-	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
+	t.Parallel()
+
+	env := mcpCommitMergeEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "config", "commit.gpgsign", "false")
@@ -265,7 +275,7 @@ func TestGitCommitUnrelatedStagedPathOmitsMergeWording(t *testing.T) {
 	mustWrite(t, root, "offtopic.txt", "staged off topic\n")
 	runGit(t, root, "add", "offtopic.txt")
 	indexBefore := runGitOutput(t, root, "ls-files", "--stage", "-z")
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	request := map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -295,6 +305,8 @@ func TestGitCommitUnrelatedStagedPathOmitsMergeWording(t *testing.T) {
 }
 
 func TestGitCommitMergeCompositeContentRequiresExplicitGrant(t *testing.T) {
+	t.Parallel()
+
 	middle := strings.Repeat("middle\n", 20)
 	f := newMCPCommitMergeFixture(t, nil, func(root string) {
 		mustWrite(t, root, "composite.txt", "our first\n"+middle+"last\n")

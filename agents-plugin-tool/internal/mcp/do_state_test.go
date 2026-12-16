@@ -155,7 +155,8 @@ func doStateDiskSnapshot(t *testing.T, s *Server) map[string]doStateDiskEntry {
 }
 
 func TestDoStateDurabilityAndReopen(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	resp := runDo(t, s, key, `ws.local.set("cursor", {n:7}); ws.global.set("shared", {list:[1,null,true]}); return [ws.local.get("cursor"), ws.global.getWithRev("shared")];`)
 	before := doValue(t, resp)
 	dir := doStateProjectDir(t, s, s.root)
@@ -164,7 +165,7 @@ func TestDoStateDurabilityAndReopen(t *testing.T) {
 		t.Fatalf("local rev: %d %t %v", localRev, found, err)
 	}
 	s.Close()
-	next := newCallTestServer(s.root)
+	next := newCallTestServerWithEnv(s.root, s.environ())
 	defer next.Close()
 	after := doValue(t, runDo(t, next, key, `return [ws.local.get("cursor"), ws.global.getWithRev("shared")];`))
 	if !reflect.DeepEqual(before, after) {
@@ -185,7 +186,8 @@ func TestDoStateDurabilityAndReopen(t *testing.T) {
 }
 
 func TestDoStateConcurrentGlobalUpdate(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	doValue(t, runDo(t, s, key, `return ws.global.set("counter", 0);`))
 	const workers, increments = 4, 12
 	start := make(chan struct{})
@@ -383,7 +385,8 @@ func TestDoStateAuthorityMatrix(t *testing.T) {
 }
 
 func TestDoStateKeylessUnknownAndUnusedHaveNoDatabase(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, callerKey := range []string{"", "forged-unknown-key"} {
 		// A valid keyed tool in step 1 must not execute before unavailable state.
 		resp := runDo(t, s, callerKey, fmt.Sprintf(`ws.todo.add({session_key:%q,key:"sentinel",title:"should not run"}); ws.local.set("x",1);`, key))
@@ -417,7 +420,8 @@ func TestDoStateKeylessUnknownAndUnusedHaveNoDatabase(t *testing.T) {
 }
 
 func TestDoStateCallerRootIsolation(t *testing.T) {
-	s, parentKey := doTestServer(t)
+	t.Parallel()
+	s, parentKey := newParallelDoTestServer(t)
 	rootB := t.TempDir()
 	initGit(t, rootB)
 	key, err := s.sessions.mint(rootB, roleLead, parentKey)
@@ -518,7 +522,8 @@ func TestServerCloseDoStateOwnership(t *testing.T) {
 }
 
 func TestDoStateLeavesMetadataUntouched(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	if wsmeta.SchemaVersion != 1 {
 		t.Fatal("metadata schema changed")
 	}
@@ -562,13 +567,14 @@ func TestDoStateLeavesMetadataUntouched(t *testing.T) {
 }
 
 func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
+	t.Parallel()
 	for _, phone := range []bool{false, true} {
 		name := "base"
 		if phone {
 			name = "phone"
 		}
 		t.Run(name, func(t *testing.T) {
-			seedSrv, _ := doTestServer(t)
+			seedSrv, _ := newParallelDoTestServer(t)
 			bodyKey, err := seedSrv.sessions.mintWithCompanionRole(seedSrv.root, roleLead, "", "", CompanionRoleBody)
 			if err != nil {
 				t.Fatal(err)
@@ -590,7 +596,7 @@ func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
 			seedSrv.Close()
 
 			// Fresh server with no open registry simulates post-restart / standalone read.
-			fresh := newCallTestServer(seedSrv.root)
+			fresh := newCallTestServerWithEnv(seedSrv.root, seedSrv.environ())
 			defer fresh.Close()
 			if phone {
 				host := &testCompanionHost{}

@@ -32,11 +32,11 @@ func tierWarnings(t *testing.T, result map[string]any) []any {
 }
 
 func TestConfigTuneAgentsTierResetAndShadow(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260923-feat-config-tune-agents-tier-reset")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
 	write := func(id int, scope, harness, model string) map[string]any {
 		t.Helper()
@@ -84,11 +84,12 @@ func TestConfigTuneAgentsTierResetAndShadow(t *testing.T) {
 }
 
 func TestConfigTuneGlobalTierIgnoresBrokenProjectShadowLookup(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260923-feat-config-tune-agents-tier-reset")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
-	projectPath, err := wsconfig.Path(wsconfig.Options{RepoRoot: root})
+	cacheHome := filepath.Join(t.TempDir(), "cache")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+cacheHome, "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
+	projectPath, err := wsconfig.Path(wsconfig.Options{RepoRoot: root, CacheHome: cacheHome})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestConfigTuneGlobalTierIgnoresBrokenProjectShadowLookup(t *testing.T) {
 	if err := os.WriteFile(projectPath, []byte("{invalid-json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
 	write := tierTune(t, s, 1, map[string]any{"session_key": key, "key": "agents.tier", "scope": "global", "harness": "agy",
 		"value": map[string]any{"tier": "medium", "model": "global-agy"}})
@@ -113,11 +114,11 @@ func TestConfigTuneGlobalTierIgnoresBrokenProjectShadowLookup(t *testing.T) {
 }
 
 func TestConfigTuneAgentsTierResetValidationAndFallbackWarning(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := initTicketRepo(t, "260923-feat-config-tune-agents-tier-reset")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 100, root, nil))
 	for i, field := range []string{"backend", "model", "effort"} {
 		resp := callToolOnce(t, s, i+1, "config.tune", map[string]any{"session_key": key, "key": "agents.tier", "reset": true,
@@ -142,7 +143,9 @@ func TestConfigTuneAgentsTierResetValidationAndFallbackWarning(t *testing.T) {
 		"reset": true, "value": map[string]any{"tier": "medium"}})); len(w) != 0 {
 		t.Fatalf("harness fallback counted as reset shadow: %v", w)
 	}
-	projectPath, err := wsconfig.Path(wsconfig.Options{RepoRoot: root})
+	projectOpts := s.configOptions()
+	projectOpts.RepoRoot = root
+	projectPath, err := wsconfig.Path(projectOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +159,11 @@ func TestConfigTuneAgentsTierResetValidationAndFallbackWarning(t *testing.T) {
 }
 
 func TestLeadTuneRenderExplainsAgentsTierReset(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
 	root := initTicketRepo(t, "260923-feat-config-tune-agents-tier-reset")
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	resp := callToolOnce(t, s, 2, "playbook.render", map[string]any{"name": "lead-tune", "session_key": key})
 	if toolIsError(t, resp) {
@@ -177,11 +180,11 @@ func TestLeadTuneRenderExplainsAgentsTierReset(t *testing.T) {
 }
 
 func TestConfigCatalogAgentsTierResetWriter(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "global"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "global"))
 	root := initTicketRepo(t, "260923-feat-config-tune-agents-tier-reset")
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	resp := callToolOnce(t, s, 1, "config.list", map[string]any{"format": "json"})
 	if toolIsError(t, resp) {
 		t.Fatal(resp)

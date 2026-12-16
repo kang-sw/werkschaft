@@ -38,7 +38,7 @@ func (c *conv) steerQueuedMail() {
 		return
 	}
 	ctl := controlsFor(c.proc)
-	if !c.rec.Lead || ctl.confirmSteer {
+	if _, confirmed := ctl.steerTransport(c.rec.Lead); confirmed {
 		c.steerConfirmedMail(ctl, mail, c.rec.Mail)
 		return
 	}
@@ -129,10 +129,7 @@ func (c *conv) commitMailSteers(backlog []string) bool {
 // steerConfirmedMail journals the batch before its first holder write.
 // For a fresh claim backlog is nil and mailChanged owns any refusal.
 func (c *conv) steerConfirmedMail(ctl processControls, mail []ClaimedMail, backlog []string) bool {
-	st := ctl.steer
-	if !c.rec.Lead {
-		st = ctl.reports
-	}
+	st, _ := ctl.steerTransport(c.rec.Lead)
 	prior, seq := c.steered, c.steerSeq
 	batch := c.prepareMailSteers(mail)
 	for _, s := range batch {

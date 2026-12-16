@@ -12,6 +12,8 @@ import (
 )
 
 func TestGuideRenderContracts(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	resources := os.DirFS(root)
 	s := newTestServerWithHarness(t, "claude")
@@ -69,6 +71,8 @@ func TestGuideRenderContracts(t *testing.T) {
 }
 
 func TestGuideTuningProposalContracts(t *testing.T) {
+	t.Parallel()
+
 	body, err := wsdoc.ReadInfraForPackage("wsflow-guide-config-tuning", "wsflow")
 	if err != nil {
 		t.Fatal(err)

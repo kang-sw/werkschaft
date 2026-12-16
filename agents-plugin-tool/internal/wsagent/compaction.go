@@ -334,8 +334,8 @@ type compactRequest struct {
 	admittedSlot        slotAdmission
 	restartProbe        *pendingRestartProbe
 	// hint is the caller's raw compactor hint, carried whole (no length cap).
-	// Every prompt and checkpoint section rendering it scrubs and escapes it;
-	// it is never part of the flattened delta's byte-mass share.
+	// The final fold window and checkpoint render it scrubbed and escaped
+	// outside the transcript.
 	hint string
 }
 
@@ -1287,7 +1287,7 @@ func (c *conv) compactIdle() bool {
 		}
 		if c.proc == nil && req.triggerPath == retiredSummaryTriggerPath {
 			// A restart-restored retired handoff rotates processless: no start
-			// loaded the summary routes, so resolve them before the ladder.
+			// loaded the summary routes, so resolve them before folding.
 			c.loadCompactionSummary(compactionConfigGen.Load())
 		}
 		hasDelta := true
@@ -1622,36 +1622,9 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 }
 
 func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string, in externalRotationInput) (bool, error) {
-	rec, rp, dialogRes := in.rec, in.rp, in.dialog
-	initialPrompt, latestInstruction, ticket := in.initialPrompt, in.latestInstruction, in.ticket
-	summary, autoFallback := in.summary, in.autoFallback
-	prose := wscompact.WithCarryoverUnavailableNote(scrubRotationProse(summary), in.carryoverUnavailable)
-	// <dialog> is only a safety net for the mechanical fallback (pool disabled
-	// or every ladder pass failed): an accepted pass sets summaryPass >= 1, and
-	// zero-delta or explicit (req.lead) rotations carry authored/prior prose.
-	dialog := ""
-	if usedFallback := in.hasDelta && req.lead == nil && in.summaryPass == 0; usedFallback {
-		dialog = dialogRes.Dialog
-	}
-	rereads, effectivePaths := formatRotationRereads(rec.Root, rec.WSKey, summary.Paths, autoFallback)
-	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
-		Lead:                rec.Lead,
-		WorkerRotation:      c.compactTurnRotations + 1,
-		WorkerRotationLimit: compactTurnRotationCap,
-		Ticket:              ticket,
-		Playbook:            dialogRes.Playbook,
-		InitialPrompt:       initialPrompt,
-		LatestInstruction:   latestInstruction,
-		State:               in.state,
-		OmitChildren:        rec.Lead && c.r.opts.RestoreBundle != nil,
-		LiveStateOnly:       true,
-		Prose:               prose,
-		Rereads:             rereads,
-		Dialog:              dialog,
-		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
-		Hint:                in.hint,
-		Secrets:             []string{rec.WSKey},
-	})
+	rec, rp := in.rec, in.rp
+	initialPrompt, latestInstruction := in.initialPrompt, in.latestInstruction
+	checkpoint, prose, effectivePaths := buildRotationCheckpoint(in, req.lead == nil, c.compactTurnRotations+1, c.r.opts.RestoreBundle != nil)
 
 	preTokens := int64(math.Round(c.compactTokens))
 	at := time.Now()

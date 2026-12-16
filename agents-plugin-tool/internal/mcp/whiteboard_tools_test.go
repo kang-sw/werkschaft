@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,9 +23,42 @@ func whiteboardFolder(_, key string) wswhiteboard.FolderStore {
 	return wswhiteboard.FolderStore{Dir: whiteboardBoardDir(dir, wsmailbox.ReplyID(key))}
 }
 
+// boardOwnerCloseOnce guards Server.Close()+joinDashboardNudges so
+// restartTestBoardOwner can close the superseded owner mid-test without
+// triggering a double close when t.Cleanup runs.
+var boardOwnerCloseOnce sync.Map
+
+func closeTestBoardOwner(t *testing.T, s *Server) {
+	t.Helper()
+	if s == nil {
+		return
+	}
+	v, _ := boardOwnerCloseOnce.LoadOrStore(s, &sync.Once{})
+	v.(*sync.Once).Do(func() {
+		s.Close()
+		joinDashboardNudges(t, s)
+	})
+}
+
 func newTestBoardOwner(t *testing.T, root, version string) *Server {
 	t.Helper()
-	dashDir, err := wsdashboard.Dir("")
+	return newTestBoardOwnerWithEnv(t, root, version, nil)
+}
+
+// newTestBoardOwnerWithEnv is newTestBoardOwner for a Server whose
+// connection environment is env (nil: the process environment). The board
+// stores live under env's WS_CACHE_HOME, so a parallel test never shares
+// them through the process environment.
+func newTestBoardOwnerWithEnv(t *testing.T, root, version string, env []string) *Server {
+	t.Helper()
+	cacheHome := ""
+	if env != nil {
+		cacheHome = newProcEnv(env).get("WS_CACHE_HOME")
+		if cacheHome == "" {
+			t.Fatal("newTestBoardOwnerWithEnv: env carries no WS_CACHE_HOME")
+		}
+	}
+	dashDir, err := wsdashboard.Dir(cacheHome)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,15 +69,27 @@ func newTestBoardOwner(t *testing.T, root, version string) *Server {
 		}
 	})
 	t.Cleanup(func() { drainMCPBackground(t) })
-	return NewServerWithOptions(ServerOptions{Root: root, Version: version, BoardOwner: true, Boards: boards})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: version, BoardOwner: true, Boards: boards, Env: env})
+	// Register after drainMCPBackground and boards.Close so LIFO closes the server
+	// and joins its nudge sender before draining background work and closing stores.
+	t.Cleanup(func() {
+		closeTestBoardOwner(t, s)
+		boardOwnerCloseOnce.Delete(s)
+	})
+	return s
 }
 
 func restartTestBoardOwner(t *testing.T, old *Server, root, version string) *Server {
 	t.Helper()
+	closeTestBoardOwner(t, old)
 	if err := old.sessions.boards.Close(); err != nil {
 		t.Fatalf("close boards for restart: %v", err)
 	}
-	return newTestBoardOwner(t, root, version)
+	var env []string
+	if old.env != nil {
+		env = old.env.list
+	}
+	return newTestBoardOwnerWithEnv(t, root, version, env)
 }
 
 // whiteboardFixture is one lead session in a fresh git repository, with the
@@ -54,6 +100,12 @@ type whiteboardFixture struct {
 	key    string
 	root   string
 	id     int
+	// cacheHome and configHome are the fixture's WS_CACHE_HOME and
+	// WS_CONFIG_HOME; env is the Server's connection environment that
+	// carries them (nil when newWhiteboardFixture set them on the process).
+	cacheHome  string
+	configHome string
+	env        []string
 }
 
 func newWhiteboardFixture(t *testing.T) *whiteboardFixture {
@@ -61,12 +113,48 @@ func newWhiteboardFixture(t *testing.T) *whiteboardFixture {
 	useLeadProfile(t)
 	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	t.Setenv("WS_SKILLS_ROOT", filepath.Join(t.TempDir(), "missing-skills"))
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	cacheHome := filepath.Join(t.TempDir(), "cache")
+	configHome := filepath.Join(t.TempDir(), "config")
+	t.Setenv("WS_CACHE_HOME", cacheHome)
+	t.Setenv("WS_CONFIG_HOME", configHome)
+	f := newWhiteboardFixtureWith(t, nil)
+	f.cacheHome, f.configHome = cacheHome, configHome
+	return f
+}
+
+// newParallelWhiteboardFixture is newWhiteboardFixture for a test under
+// t.Parallel(): its cache and config homes reach the Server only through its
+// connection environment (ServerOptions.Env), so test code resolves them
+// from f.cacheHome / f.configHome or f.s.configOptions(), never os.Getenv.
+// WS_RSRC_ROOT and WS_SKILLS_ROOT are left unset: no production path reads
+// them (workflow packages resolve through WS_RSRC_DEV_CHECKOUT, which
+// TestMain sets). Production paths that still resolve a root from the
+// process environment (DashboardSessionSource, wsmailbox.Paths{},
+// NewAgentKeyStore, wscred defaults) would see TestMain's shared roots
+// instead, so tests reaching them stay sequential on newWhiteboardFixture.
+func newParallelWhiteboardFixture(t *testing.T) *whiteboardFixture {
+	t.Helper()
+	return newParallelWhiteboardFixtureEnv(t)
+}
+
+// newParallelWhiteboardFixtureEnv is newParallelWhiteboardFixture with extra
+// connection environment entries ("KEY=value").
+func newParallelWhiteboardFixtureEnv(t *testing.T, kv ...string) *whiteboardFixture {
+	t.Helper()
+	cacheHome := filepath.Join(t.TempDir(), "cache")
+	configHome := filepath.Join(t.TempDir(), "config")
+	env := parallelTestEnv(t, append([]string{"WS_CACHE_HOME=" + cacheHome, "WS_CONFIG_HOME=" + configHome}, kv...)...)
+	f := newWhiteboardFixtureWith(t, env)
+	f.cacheHome, f.configHome, f.env = cacheHome, configHome, env
+	return f
+}
+
+func newWhiteboardFixtureWith(t *testing.T, env []string) *whiteboardFixture {
+	t.Helper()
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
 	initGit(t, root)
-	s := newTestBoardOwner(t, root, "test")
+	s := newTestBoardOwnerWithEnv(t, root, "test", env)
 	// The harness the knob's bucket defaults to; tests switch it to model
 	// another harness's server.
 	s.sessionHarness = "claude"
@@ -248,7 +336,8 @@ func TestToolDescriptionsNameRuntimeNamespace(t *testing.T) {
 }
 
 func TestWhiteboardUpdateWritesNoEmbedSnapshots(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	for i := 0; i < 2; i++ {
 		text := f.update(t, ``)
 		if strings.Contains(text, "embed:") {
@@ -261,7 +350,8 @@ func TestWhiteboardUpdateWritesNoEmbedSnapshots(t *testing.T) {
 }
 
 func TestWhiteboardEmbedDirIsDeprecatedNoop(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	host := t.TempDir()
 	f.update(t, ``)
 	before, ok := f.s.sessions.readState(f.key, partAll)
@@ -286,7 +376,8 @@ func TestWhiteboardEmbedDirIsDeprecatedNoop(t *testing.T) {
 }
 
 func TestWhiteboardIgnoresUnwritableExclude(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	exclude := filepath.Join(f.root, ".git", "info", "exclude")
 	os.Remove(exclude)
 	if err := os.MkdirAll(exclude, 0o755); err != nil {
@@ -302,7 +393,8 @@ func TestWhiteboardIgnoresUnwritableExclude(t *testing.T) {
 }
 
 func TestWhiteboardRefusalsCarryProblemsAndPlaybookPointer(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	resp := f.call(t, "whiteboard.update", map[string]any{"commands": `<wb:answer id="9" value="a">a</wb:answer>
 <wb:topic name="t"><wb:add class="policy" color="red"><wb:title>x</wb:title></wb:add></wb:topic>
 <wb:mystery/>`})
@@ -348,7 +440,8 @@ func TestWhiteboardRefusalsCarryProblemsAndPlaybookPointer(t *testing.T) {
 // central precheck would otherwise refuse it as an undeclared argument with
 // no migration hint (handlerOwnedArguments defers it to the handler).
 func TestWhiteboardUpdateRefusesTheRetiredPayloadArgument(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	for name, payload := range map[string]any{
 		"object": map[string]any{"add": []any{map[string]any{"class": "policy", "topic": "t", "title": "x"}}},
 		"empty":  map[string]any{},
@@ -389,7 +482,8 @@ func TestWhiteboardUpdateRefusesTheRetiredPayloadArgument(t *testing.T) {
 }
 
 func TestWhiteboardUpdateRefusesNonStringCommands(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	for name, commands := range map[string]any{
 		"object": map[string]any{"add": []any{}},
 		"array":  []any{"<wb:floor id=\"1\"/>"},
@@ -463,7 +557,8 @@ background body-marker line
 // No update result carries a now_file line, and the retired Now file is no
 // longer part of the board's files.
 func TestWhiteboardUpdateResultHasNoNowFile(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	text := f.update(t, ``)
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, "now_file:") {
@@ -518,7 +613,8 @@ func TestWhiteboardUpdateResultCarriesStaleTopicNudge(t *testing.T) {
 }
 
 func TestWhiteboardToolsRefuseSpawnedKeys(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	worker, err := f.s.sessions.mint(f.root, roleLead, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -543,7 +639,8 @@ func TestWhiteboardToolsRefuseSpawnedKeys(t *testing.T) {
 // key's workflow_manual keeps the knob-off text while its lead's manual
 // carries the section.
 func TestWhiteboardManualVariantsSkipSpawnedKeys(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.call(t, "config.tune", map[string]any{"key": "workflow.whiteboard_enabled", "value": "on"})
 	// A worker's key is lead-scoped with a parent; leaf scopes cannot call
 	// workflow_manual at all.
@@ -561,7 +658,8 @@ func TestWhiteboardManualVariantsSkipSpawnedKeys(t *testing.T) {
 }
 
 func TestWhiteboardKnobWriteDefaultsAndCatalog(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	if wsconfig.GlobalOnly(wsconfig.ItemWorkflowWhiteboardEnabled) {
 		t.Fatalf("workflow.whiteboard_enabled must resolve through every scope")
 	}
@@ -595,7 +693,7 @@ func TestWhiteboardKnobWriteDefaultsAndCatalog(t *testing.T) {
 	if !strings.Contains(resp, "workflow.whiteboard_enabled.claude: on [scope:global]") || strings.Contains(resp, "shadowed") {
 		t.Fatalf("a scope-less, harness-less write must land in the global claude bucket: %s", resp)
 	}
-	if v := readStoredOverride(t, wsconfig.ScopeGlobal, f.root, "workflow.whiteboard_enabled.claude"); v != "on" {
+	if v := readStoredOverrideIn(t, f.s.configOptions(), wsconfig.ScopeGlobal, f.root, "workflow.whiteboard_enabled.claude"); v != "on" {
 		t.Fatalf("stored global claude bucket = %q", v)
 	}
 	catalog = parseTuningCatalogResponse(t, f.call(t, "config.list", map[string]any{"format": "json"}))
@@ -609,7 +707,7 @@ func TestWhiteboardKnobWriteDefaultsAndCatalog(t *testing.T) {
 	if !strings.Contains(resp, "workflow.whiteboard_enabled.claude: reset [scope:global]") || !strings.Contains(resp, "effective workflow.whiteboard_enabled: off [scope:builtin]") {
 		t.Fatalf("a scope-less reset must clear the global claude bucket and echo global: %s", resp)
 	}
-	if v := readStoredOverride(t, wsconfig.ScopeGlobal, f.root, "workflow.whiteboard_enabled.claude"); v != "" {
+	if v := readStoredOverrideIn(t, f.s.configOptions(), wsconfig.ScopeGlobal, f.root, "workflow.whiteboard_enabled.claude"); v != "" {
 		t.Fatalf("reset must remove the global claude bucket, got %q", v)
 	}
 
@@ -626,7 +724,8 @@ func TestWhiteboardKnobWriteDefaultsAndCatalog(t *testing.T) {
 }
 
 func TestWhiteboardKnobWriteRequiresLeadKeyAtEveryScope(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	delegate, err := f.s.sessions.mint(f.root, roleDelegate, f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -645,7 +744,13 @@ func TestWhiteboardKnobWriteRequiresLeadKeyAtEveryScope(t *testing.T) {
 // layered fallback; "" when absent.
 func readStoredOverride(t *testing.T, scope wsconfig.Scope, root, key string) string {
 	t.Helper()
-	var opts wsconfig.Options
+	return readStoredOverrideIn(t, wsconfig.Options{}, scope, root, key)
+}
+
+// readStoredOverrideIn is readStoredOverride under opts's config and cache
+// homes (a parallel fixture's f.s.configOptions()).
+func readStoredOverrideIn(t *testing.T, opts wsconfig.Options, scope wsconfig.Scope, root, key string) string {
+	t.Helper()
 	if scope == wsconfig.ScopeRepo {
 		opts.RepoRoot = root
 	}
@@ -674,7 +779,8 @@ func (f *whiteboardFixture) manualHasWhiteboard(t *testing.T, key string) bool {
 }
 
 func TestWhiteboardKnobResolvesPerHarness(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tune(t, map[string]any{"value": "on", "harness": "claude"})
 	if !f.manualHasWhiteboard(t, f.key) {
 		t.Fatalf("a global claude on must render the section in a claude session")
@@ -695,7 +801,8 @@ func TestWhiteboardKnobResolvesPerHarness(t *testing.T) {
 }
 
 func TestWhiteboardKnobBucketMajorPrecedence(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	// A member's global claude value beats a committed repo all value.
 	f.tune(t, map[string]any{"value": "on", "harness": "*", "scope": "repo"})
 	f.tune(t, map[string]any{"value": "off", "harness": "claude"})
@@ -724,9 +831,10 @@ func TestWhiteboardKnobBucketMajorPrecedence(t *testing.T) {
 }
 
 func TestWhiteboardKnobLegacyBareKeyReadsAsAll(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	// A value stored before the knob was bucketed sits under the bare key.
-	global := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	global := wsconfig.NewResolver(f.s.configOptions(), nil, nil, nil)
 	if err := global.Set(wsconfig.ItemWorkflowWhiteboardEnabled, "on", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
@@ -751,7 +859,8 @@ func TestWhiteboardKnobLegacyBareKeyReadsAsAll(t *testing.T) {
 }
 
 func TestWhiteboardKnobSessionScope(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	other, _ := parseLoginResponse(t, callLogin(t, f.s, 920000, f.root, nil))
 	f.tune(t, map[string]any{"value": "on", "scope": "session"})
 	if !f.manualHasWhiteboard(t, f.key) {
@@ -789,7 +898,8 @@ func TestWhiteboardKnobSessionScope(t *testing.T) {
 }
 
 func TestWhiteboardFirstUpdateTurnsSessionKnobOn(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	other, _ := parseLoginResponse(t, callLogin(t, f.s, 920000, f.root, nil))
 	if f.manualHasWhiteboard(t, f.key) {
 		t.Fatalf("precondition: knob resolves off")
@@ -812,14 +922,15 @@ func TestWhiteboardFirstUpdateTurnsSessionKnobOn(t *testing.T) {
 }
 
 func TestWhiteboardUpdateLeavesExplicitSessionOff(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tune(t, map[string]any{"value": "off", "scope": "session"})
 	f.update(t, `<wb:topic name="t"><wb:add class="policy"><wb:title>q?</wb:title></wb:add></wb:topic>`)
 	if f.manualHasWhiteboard(t, f.key) {
 		t.Fatalf("an explicit session off must stand after a whiteboard update")
 	}
 	// A session all-bucket off stands even when a global harness bucket also says off.
-	g := newWhiteboardFixture(t)
+	g := newParallelWhiteboardFixture(t)
 	g.tune(t, map[string]any{"value": "off", "harness": "claude"})
 	g.tune(t, map[string]any{"value": "off", "harness": "*", "scope": "session"})
 	g.update(t, `<wb:topic name="t"><wb:add class="policy"><wb:title>q?</wb:title></wb:add></wb:topic>`)
@@ -829,7 +940,8 @@ func TestWhiteboardUpdateLeavesExplicitSessionOff(t *testing.T) {
 }
 
 func TestWhiteboardUpdateOverridesNonSessionOffAtSessionScope(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tune(t, map[string]any{"value": "off", "harness": "claude"})
 	f.update(t, `<wb:topic name="t"><wb:add class="policy"><wb:title>q?</wb:title></wb:add></wb:topic>`)
 	if !f.manualHasWhiteboard(t, f.key) {
@@ -841,7 +953,8 @@ func TestWhiteboardUpdateOverridesNonSessionOffAtSessionScope(t *testing.T) {
 }
 
 func TestWhiteboardRefusedUpdateDoesNotTurnKnobOn(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	resp := f.call(t, "whiteboard.update", map[string]any{"commands": `<wb:bogus/>`})
 	if !isToolError(resp) {
 		t.Fatalf("a bogus command must be refused: %s", resp)
@@ -855,7 +968,8 @@ func TestWhiteboardRefusedUpdateDoesNotTurnKnobOn(t *testing.T) {
 }
 
 func TestWhiteboardKnobRepoScopeReachesFreshBootstrapManual(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.tune(t, map[string]any{"value": "on", "harness": "*", "scope": "repo"})
 	if _, err := os.Stat(filepath.Join(f.root, ".ws-workflow", "config.json")); err != nil {
 		t.Fatalf("repo write must land in the worktree: %v", err)
@@ -871,7 +985,8 @@ func TestWhiteboardKnobRepoScopeReachesFreshBootstrapManual(t *testing.T) {
 }
 
 func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	read := func(name string) string {
 		t.Helper()
 		return toolText(t, f.call(t, "playbook.read", map[string]any{"name": name}))
@@ -943,7 +1058,8 @@ func TestWhiteboardWorkflowTextFollowsKnob(t *testing.T) {
 }
 
 func TestWhiteboardPlaybookNamesNoHost(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	text := toolText(t, f.call(t, "playbook.read", map[string]any{"name": "whiteboard"}))
 	if strings.TrimSpace(text) == "" {
 		t.Fatal("whiteboard playbook is empty")
@@ -959,7 +1075,8 @@ func TestWhiteboardPlaybookNamesNoHost(t *testing.T) {
 // The whiteboard playbook read alone states the whole input format: it ends
 // with the shared command syntax section, which is no playbook of its own.
 func TestWhiteboardPlaybookReadAppendsCommandSyntax(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	text := toolText(t, f.call(t, "playbook.read", map[string]any{"name": "whiteboard"}))
 	if strings.Count(text, "## Command syntax") != 1 {
 		t.Fatalf("the whiteboard playbook must end with the command syntax section once:\n%s", text)
@@ -973,7 +1090,8 @@ func TestWhiteboardPlaybookReadAppendsCommandSyntax(t *testing.T) {
 // prompt.<point> key: the session harness's bucket wins over .all whatever
 // scope holds each, and the result names the scope that answered.
 func TestConfigGetPromptKeyResolvesHarnessBucketFirst(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	const key = "prompt.UserPreferenceSection"
 	tune := func(harness, scope, value string) {
 		t.Helper()
@@ -1016,7 +1134,8 @@ func TestConfigGetPromptKeyResolvesHarnessBucketFirst(t *testing.T) {
 // effective for this harness (matching the catalog's current), while the
 // per-bucket rows keep showing where the stored values live.
 func TestConfigListOverridesResolveBucketedKnobForSessionHarness(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	if resp := f.call(t, "config.tune", map[string]any{"key": "workflow.whiteboard_enabled", "value": "on"}); isToolError(resp) {
 		t.Fatalf("config.tune: %s", resp)
 	}
@@ -1050,7 +1169,8 @@ func TestConfigListOverridesResolveBucketedKnobForSessionHarness(t *testing.T) {
 }
 
 func TestWhiteboardPolicyCommentHint(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="pick"><wb:add class="policy"><wb:title>Pick</wb:title><wb:option>One</wb:option><wb:option>Two</wb:option></wb:add><wb:state value="waiting" on="owner"/></wb:topic>`)
 	hint := `Policy (01) recorded as commented; answer the note, then use <wb:patch id="1" status="open"/> or add a follow-up ask if still waiting on the owner.`
 	got := f.update(t, `<wb:answer id="1" value="">A note</wb:answer>`)
@@ -1064,7 +1184,8 @@ func TestWhiteboardPolicyCommentHint(t *testing.T) {
 }
 
 func TestWhiteboardQueryDirectRejectsMaxBytesThroughTools(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, staleAskPanel)
 	for _, selector := range []string{"panel", "entry"} {
 		response := f.call(t, "whiteboard.query", map[string]any{selector: "e1", "max_bytes": 1024})

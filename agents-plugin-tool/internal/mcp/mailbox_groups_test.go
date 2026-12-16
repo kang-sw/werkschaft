@@ -270,6 +270,8 @@ var mailGroupIDPattern = regexp.MustCompile(`^g-[0-9a-f]{16}-[1-9][0-9]*$`)
 // only growing within a store, and a new store (a restarted daemon) drawing
 // another generation and keeping none of the old records.
 func TestMailGroupStoreIDs(t *testing.T) {
+	t.Parallel()
+
 	s := NewMailGroupStore()
 	first, second := s.add(mailGroup{}), s.add(mailGroup{})
 	for _, id := range []string{first, second} {
@@ -292,6 +294,8 @@ func TestMailGroupStoreIDs(t *testing.T) {
 // TestMailGroupStoreEvictsPastTheCountBound pins the count bound: the 1025th
 // group evicts the oldest, and only it.
 func TestMailGroupStoreEvictsPastTheCountBound(t *testing.T) {
+	t.Parallel()
+
 	s := NewMailGroupStore()
 	var ids []string
 	for range mailGroupMaxCount + 1 {
@@ -319,6 +323,8 @@ func bulkGroup(n int) mailGroup {
 // the count bound: groups retaining 1 MiB each fit four at a time, and the
 // fifth evicts the oldest.
 func TestMailGroupStoreEvictsPastTheByteBound(t *testing.T) {
+	t.Parallel()
+
 	s := NewMailGroupStore()
 	var ids []string
 	for range 5 {
@@ -341,6 +347,8 @@ func TestMailGroupStoreEvictsPastTheByteBound(t *testing.T) {
 // one group above the byte bound is still kept, alone, so the largest
 // admitted send still expands; the next group evicts it.
 func TestMailGroupStoreKeepsAnOversizedNewestGroup(t *testing.T) {
+	t.Parallel()
+
 	s := NewMailGroupStore()
 	small := s.add(mailGroup{sentAt: "t"})
 	big := s.add(bulkGroup(mailGroupMaxBytes + 1))

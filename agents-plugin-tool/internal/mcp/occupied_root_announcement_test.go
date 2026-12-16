@@ -24,6 +24,8 @@ func implRootRepo(t *testing.T, headBranch string) string {
 }
 
 func TestOccupiedRootAnnouncementTextVariants(t *testing.T) {
+	t.Parallel()
+
 	// impl/<parent>/<stem>: names the parent as a quoted base.
 	withParent := implRootRepo(t, "impl/develop/foo")
 	got := occupiedRootAnnouncement(wsgit.ExecRunner{}, withParent)

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
-	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -76,6 +76,8 @@ func TestLocalExecDeadline(t *testing.T) {
 	}
 }
 func TestHostedDeadlineMeta(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{State: execjob.HostedTimedOut, StartedAt: 1000, DeadlineAt: 4000}}
 	if got := hostedStatus(v); got != "timed out after 3s" {
 		t.Fatal(got)
@@ -113,7 +115,7 @@ func TestLocalExecDeadlineReadOnly(t *testing.T) {
 
 func timeoutPython(t *testing.T) string {
 	t.Helper()
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
+	python, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
 	if err != nil {
 		t.Fatal(err)
 	}

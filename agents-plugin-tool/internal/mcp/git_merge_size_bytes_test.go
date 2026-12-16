@@ -252,11 +252,12 @@ func TestFormatSizeBytes(t *testing.T) {
 }
 
 func TestGitMergeSizeConfigKeys(t *testing.T) {
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+	configHome := filepath.Join(t.TempDir(), "config")
 	root, unit := sizeFixture(t, "", map[string]int{"cross.go": 50, "notes.md": 50, "legacy.go": 50}, map[string]int{"cross.go": 150, "notes.md": 150, "legacy.go": 150})
 	root = canonicalRootForTest(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CONFIG_HOME="+configHome, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {

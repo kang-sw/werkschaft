@@ -16,6 +16,8 @@ import (
 // leaving the worktree as it was; otherwise the reservation holds new jobs
 // off until the operation is over.
 func TestWorktreeReleaseAndRemoveRefuseWhileAnExecJobRuns(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}

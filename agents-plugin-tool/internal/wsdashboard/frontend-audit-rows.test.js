@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const planSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-plan.js', 'utf8');
 const rowsSrc = planSrc + fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.js', 'utf8');
 
-function loadAuditRowsHelpers() {
+function loadAuditRowsHelpers(wsTFn) {
   const ctx = {
     Date,
     Math,
@@ -17,7 +17,7 @@ function loadAuditRowsHelpers() {
     JSON,
     Promise,
     isFinite,
-    wsT(key) {
+    wsT: wsTFn || function wsT(key) {
       return key;
     }
   };
@@ -278,13 +278,13 @@ test('controller executes (607)/(681) paging, open-below oldest, 410 reset, 503 
 });
 
 
-function raceRowsHarness(fetchFn) {
+function raceRowsHarness(fetchFn, wsTFn) {
   const dom = makeFakeDOM();
   const ctx = {
     Date, Math, Number, String, Array, Object, JSON, Promise, isFinite, encodeURIComponent,
     fetch: fetchFn, root: dom.rootEl, rid: 's1', doc: dom.doc,
     $(id) { return dom.doc.getElementById(id); },
-    region() { return dom.rEntries; }, wsT(k) { return k; },
+    region() { return dom.rEntries; }, wsT: wsTFn || ((k) => k),
     window: { fetch: fetchFn, localStorage: { getItem() { return null; }, setItem() {} },
       WsAudit: { syncSelection() {}, fmtBytes(n) { return String(n); } } }
   };
@@ -430,8 +430,8 @@ function addTurn(dom, key, at) {
   return turn;
 }
 
-function turnFixture(finished = true, fetch = async () => auditPage({ events: [], end: true })) {
-  const { ctx, dom } = raceRowsHarness(fetch);
+function turnFixture(finished = true, fetch = async () => auditPage({ events: [], end: true }), wsTFn) {
+  const { ctx, dom } = raceRowsHarness(fetch, wsTFn);
   const at = (seconds) => '2026-11-20T10:00:' + String(seconds).padStart(2, '0') + 'Z';
   const tools = new dom.El('DIV');
   tools.className = 'au-tools';
@@ -1797,4 +1797,342 @@ test('conversation popup scroll/resize phases and cancellation reject stale plac
   assert.ok(cancelled.every(owner => owner === 'conversation-popup'));
   scroll();
   assert.equal(reads.length, 0, 'closed popup queues no work');
+});
+
+function localizedWsT() {
+  const enTable = JSON.parse(fs.readFileSync(__dirname + '/../wsi18n/tables/en.json', 'utf8'));
+  return (key, ...args) => String(enTable[key] || key).replace(/\{(\d+)\}/g, (_, i) => (
+    Number(i) < args.length ? String(args[Number(i)]) : '{' + i + '}'
+  ));
+}
+
+test('audit display auIsProtocolNoiseEvent classifies thinking and hook summaries accurately', () => {
+  const h = loadAuditRowsHelpers();
+
+  // Suppressed thinking: encrypted/redacted/signed, empty, explicit zero bytes, or bare redacted subkind.
+  for (const ev of [
+    { id: 't-sig', kind: 'thinking', signature_only: true, thinking_empty: true },
+    { id: 't-sig-only', kind: 'thinking', signature_only: true },
+    { id: 't-empty', kind: 'thinking', thinking_empty: true },
+    { id: 't-zero-bytes', kind: 'thinking', in_bytes: 0, out_bytes: 0 },
+    { id: 't-redacted-empty', kind: 'thinking', subkind: 'redacted' }
+  ]) {
+    assert.equal(h.auIsProtocolNoiseEvent(ev), true, `expected ${ev.id} to be suppressed`);
+  }
+
+  // Preserved thinking: incomplete (including incomplete + signed or stored_trunc), non-empty, or legacy absent fields.
+  for (const ev of [
+    { id: 't-inc', kind: 'thinking', incomplete: true },
+    { id: 't-inc-signed', kind: 'thinking', signature_only: true, thinking_empty: true, incomplete: true },
+    { id: 't-trunc-signed', kind: 'thinking', signature_only: true, thinking_empty: true, stored_trunc: { out: { original_bytes: 120 } } },
+    { id: 't-trunc-in', kind: 'thinking', thinking_empty: true, stored_trunc: { in: { original_bytes: 40 } } },
+    { id: 't-nonempty-flag', kind: 'thinking', thinking_empty: false },
+    { id: 't-legacy-absent', kind: 'thinking' },
+    { id: 't-legacy-title', kind: 'thinking', title: 'check invariants' },
+    { id: 't-legacy-bytes', kind: 'thinking', out_bytes: 24 },
+    { id: 't-redacted-bytes', kind: 'thinking', subkind: 'redacted', out_bytes: 24 }
+  ]) {
+    assert.equal(h.auIsProtocolNoiseEvent(ev), false, `expected ${ev.id} to be preserved`);
+  }
+
+  // Suppressed hooks: started phases and confirmed silent_success completions.
+  for (const ev of [
+    { id: 'h-codex-start', kind: 'hook', hook: { phase: 'started', status: 'running' } },
+    { id: 'h-claude-start', kind: 'hook', hook: { phase: 'hook_started' } },
+    { id: 'h-codex-quiet', kind: 'hook', hook: { phase: 'completed', status: 'completed', silent_success: true } },
+    { id: 'h-claude-quiet', kind: 'hook', hook: { phase: 'hook_response', outcome: 'success', exit_code: 0, silent_success: true } }
+  ]) {
+    assert.equal(h.auIsProtocolNoiseEvent(ev), true, `expected ${ev.id} to be suppressed`);
+  }
+
+  // Preserved hooks: legacy absent hook object, progress, unknown/ambiguous, dropped-stderr (success + exit 0 without silent_success), and informative outcomes.
+  for (const ev of [
+    { id: 'h-legacy-absent', kind: 'hook', subkind: 'PreToolUse', title: '{"threadId":"abc' },
+    { id: 'h-progress-msg', kind: 'hook', hook: { phase: 'hook_progress', message: 'linting' } },
+    { id: 'h-progress-bare', kind: 'hook', hook: { phase: 'hook_progress' } },
+    { id: 'h-unknown-empty', kind: 'hook', hook: {} },
+    { id: 'h-unknown-completed', kind: 'hook', hook: { phase: 'completed', status: 'completed' } },
+    { id: 'h-missing-exit', kind: 'hook', hook: { phase: 'hook_response', outcome: 'success' } },
+    { id: 'h-dropped-stderr', kind: 'hook', hook: { phase: 'hook_response', outcome: 'success', exit_code: 0 } },
+    { id: 'h-failed', kind: 'hook', hook: { phase: 'completed', status: 'failed' } },
+    { id: 'h-blocked', kind: 'hook', hook: { phase: 'completed', status: 'blocked' } },
+    { id: 'h-denied', kind: 'hook', hook: { phase: 'completed', status: 'completed', outcome: 'denied' } },
+    { id: 'h-exit2', kind: 'hook', hook: { phase: 'completed', status: 'completed', exit_code: 2 } },
+    { id: 'h-message', kind: 'hook', hook: { phase: 'hook_response', outcome: 'success', exit_code: 0, message: 'warning' } }
+  ]) {
+    assert.equal(h.auIsProtocolNoiseEvent(ev), false, `expected ${ev.id} to be preserved`);
+  }
+
+  assert.equal(h.auIsProtocolNoiseEvent(null), false);
+  assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind: 'response' }), true);
+  assert.equal(h.auIsProtocolNoiseEvent({ kind: 'system', subkind: 'error' }), false);
+});
+
+test('audit display auInterleavePlan filters noise before call attachment, turn counts, and standalone placement', () => {
+  const h = loadAuditRowsHelpers();
+  const at = (s) => '2026-11-20T10:00:' + String(s).padStart(2, '0') + 'Z';
+  const entries = [
+    { key: 'tools', el: 'tools', at: at(10), tools: [{ el: 'c1', key: 'tools:0', call: 'c1' }] },
+    { key: 'turn', el: 'turn', turn: true, at: at(20), turnStart: at(0) }
+  ];
+  const events = [
+    { id: 't-sig-call', seq: 1, kind: 'thinking', at: at(5), call_id: 'c1', signature_only: true, thinking_empty: true },
+    { id: 'h-start-call', seq: 2, kind: 'hook', at: at(6), call_id: 'c1', hook: { phase: 'started', status: 'running' } },
+    { id: 'h-info-call', seq: 3, kind: 'hook', at: at(7), call_id: 'c1', hook: { phase: 'completed', status: 'completed', exit_code: 2, message: 'lint failed' } },
+    { id: 'h-dropped-stderr', seq: 4, kind: 'hook', at: at(12), hook: { phase: 'hook_response', outcome: 'success', exit_code: 0 } },
+    { id: 'h-quiet-standalone', seq: 5, kind: 'hook', at: at(25), hook: { phase: 'hook_response', outcome: 'success', exit_code: 0, silent_success: true } },
+    { id: 't-empty-standalone', seq: 6, kind: 'thinking', at: at(26), thinking_empty: true },
+    { id: 't-inc-standalone', seq: 7, kind: 'thinking', at: at(27), signature_only: true, thinking_empty: true, incomplete: true },
+    { id: 'h-legacy-standalone', seq: 8, kind: 'hook', at: at(28), subkind: 'PostToolUse' }
+  ];
+
+  const plan = h.auInterleavePlan(entries, events, { c1: true });
+  assert.deepEqual(Array.from(plan.attached.c1.map((e) => e.id)), ['h-info-call']);
+  const turnItems = plan.turns.get('turn');
+  assert.deepEqual(Array.from(turnItems.map((it) => it.event.id)), ['h-dropped-stderr']);
+  assert.equal(turnItems.auditCounts.hook, 2, 'counts both call-attached informative hook and turn dropped-stderr hook');
+  assert.equal(turnItems.auditCounts.thinking || 0, 0, 'suppressed thinking is excluded from turn counts');
+  assert.deepEqual(Array.from(plan.standalone.map((s) => s.event.id)), ['t-inc-standalone', 'h-legacy-standalone']);
+});
+
+test('audit display auFormatHiddenPreview and rendered rows show meaningful previews and localized exit placeholder without raw JSON or IDs', () => {
+  const wsT = localizedWsT();
+  const h = loadAuditRowsHelpers(wsT);
+  const fmtBytes = (n) => n + ' B';
+  const clippedObj = '{"threadId":"' + 'x'.repeat(148);
+  const clippedArr = '[{"type":"hook"';
+
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'inc-signed', kind: 'thinking', incomplete: true, signature_only: true, thinking_empty: true }, fmtBytes),
+    'Truncated thinking'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'inc-title', kind: 'thinking', incomplete: true, title: 'partial reasoning' }, fmtBytes),
+    'Truncated thinking · partial reasoning'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-exit-msg', kind: 'hook', hook: { phase: 'completed', status: 'completed', exit_code: 2, message: 'check scope' } }, fmtBytes),
+    'exit 2 · check scope'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-exit-only', kind: 'hook', hook: { phase: 'completed', status: 'completed', exit_code: 2 } }, fmtBytes),
+    'exit 2'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-fail-deny', kind: 'hook', hook: { phase: 'completed', status: 'failed', outcome: 'denied' } }, fmtBytes),
+    'failed · denied'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-dropped-stderr', kind: 'hook', hook: { phase: 'hook_response', outcome: 'success', exit_code: 0 } }, fmtBytes),
+    'success'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-exit-zero-only', kind: 'hook', hook: { phase: 'hook_response', exit_code: 0 } }, fmtBytes),
+    'exit 0'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-progress', kind: 'hook', hook: { phase: 'hook_progress', message: 'checking' } }, fmtBytes),
+    'checking'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-progress-bare', kind: 'hook', hook: { phase: 'hook_progress' } }, fmtBytes),
+    'hook_progress'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'hook-unknown-completed', kind: 'hook', hook: { phase: 'completed', status: 'completed' } }, fmtBytes),
+    'completed'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'secret-raw-id-1', kind: 'hook', title: clippedObj }, fmtBytes),
+    'Hook'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'secret-raw-id-2', kind: 'hook', title: clippedArr }, fmtBytes),
+    'Hook'
+  );
+  assert.equal(
+    h.auFormatHiddenPreview({ id: 'secret-raw-id-3', kind: 'hook', subkind: 'PreToolUse', title: clippedObj }, fmtBytes),
+    'PreToolUse'
+  );
+
+  // Verify rendered DOM .au-pv textContent and title through auReconcileRows.
+  const f = turnFixture(true, undefined, wsT);
+  f.add('dom-inc-signed', 1, 'thinking', 4, { signature_only: true, thinking_empty: true, incomplete: true });
+  f.add('dom-dropped-stderr', 2, 'hook', 5, { hook: { phase: 'hook_response', outcome: 'success', exit_code: 0 } });
+  f.add('dom-exit0-only', 3, 'hook', 5, { hook: { phase: 'hook_response', exit_code: 0 } });
+  f.add('dom-exit2', 4, 'hook', 6, { call_id: 'c1', hook: { phase: 'completed', status: 'completed', exit_code: 2, message: 'lint failed' } });
+  f.add('dom-raw-no-id', 5, 'hook', 7, { title: clippedObj });
+  f.add('dom-unknown-empty', 6, 'hook', 8, { hook: {} });
+  f.ctx.auReconcileRows();
+
+  const cases = [
+    ['dom-inc-signed', 'Truncated thinking'],
+    ['dom-dropped-stderr', 'success'],
+    ['dom-exit0-only', 'exit 0'],
+    ['dom-exit2', 'exit 2 · lint failed'],
+    ['dom-raw-no-id', 'Hook'],
+    ['dom-unknown-empty', 'Hook']
+  ];
+  for (const [id, want] of cases) {
+    const row = rowById(f.dom, id);
+    assert.ok(row, `expected row ${id} in DOM`);
+    const pv = row.querySelector('.au-pv');
+    assert.equal(pv.textContent, want, `${id} preview text`);
+    assert.equal(pv.title, want, `${id} preview title`);
+    assert.ok(!pv.textContent.includes(id), `${id} preview must not expose raw event id`);
+    assert.ok(!pv.textContent.includes('{'), `${id} preview must not expose raw clipped JSON`);
+  }
+});
+
+test('audit display renders mixed turns, hides fully suppressed turns, and retains suppressed events in index', () => {
+  const wsT = localizedWsT();
+  const f = turnFixture(true, undefined, wsT);
+
+  // 1) Fully suppressed turn (attached + turn-scoped).
+  f.add('sup-think-sig', 1, 'thinking', 4, { signature_only: true, thinking_empty: true });
+  f.add('sup-think-empty', 2, 'thinking', 5, { thinking_empty: true });
+  f.add('sup-hook-start', 3, 'hook', 6, { call_id: 'c1', hook: { phase: 'started', status: 'running' } });
+  f.add('sup-hook-quiet', 4, 'hook', 7, { hook: { phase: 'hook_response', outcome: 'success', exit_code: 0, silent_success: true } });
+  f.ctx.auReconcileRows();
+
+  const countsEl = f.turn.querySelector('.turn-audit-counts');
+  assert.equal(countsEl.textContent, '');
+  assert.equal(countsEl.hidden, true);
+  assert.equal(f.turn.hasAttribute('data-has-audit'), false);
+  assert.equal(f.turn.querySelector('.conv-audit-items').children.length, 0);
+  assert.equal(f.call.querySelector('.conv-audit-items').children.length, 0);
+  assert.equal(f.dom.centries.querySelectorAll('.au-hid').length, 0);
+  for (const id of ['sup-think-sig', 'sup-think-empty', 'sup-hook-start', 'sup-hook-quiet']) {
+    assert.ok(f.ctx.auEventsById[id], `suppressed event ${id} retained in auEventsById`);
+  }
+
+  // 2) Mixed turn: add informative, progress, unknown, dropped-stderr, and incomplete+signed events.
+  f.add('vis-inc-signed', 5, 'thinking', 8, { signature_only: true, thinking_empty: true, incomplete: true });
+  f.add('vis-hook-dropped', 6, 'hook', 9, { hook: { phase: 'hook_response', outcome: 'success', exit_code: 0 } });
+  f.add('vis-hook-call-fail', 7, 'hook', 10, { call_id: 'c1', hook: { phase: 'completed', status: 'failed', exit_code: 1 } });
+  f.add('vis-hook-progress', 8, 'hook', 11, { hook: { phase: 'hook_progress', message: 'running checks' } });
+  f.add('vis-hook-unknown', 9, 'hook', 12, { hook: { phase: 'completed', status: 'completed' } });
+  f.ctx.auReconcileRows();
+
+  assert.equal(countsEl.hidden, false);
+  assert.equal(countsEl.textContent, 'Hook 4 · Thinking 1');
+  assert.equal(f.turn.hasAttribute('data-has-audit'), true);
+  for (const id of ['sup-think-sig', 'sup-think-empty', 'sup-hook-start', 'sup-hook-quiet']) {
+    assert.equal(rowById(f.dom, id), null, `suppressed ${id} stays absent from DOM`);
+    assert.ok(f.ctx.auEventsById[id], `suppressed ${id} stays retained in auEventsById`);
+  }
+  assert.equal(rowById(f.dom, 'vis-hook-call-fail')?.parentNode, f.call.querySelector('.conv-audit-items'));
+  for (const id of ['vis-inc-signed', 'vis-hook-dropped', 'vis-hook-progress', 'vis-hook-unknown']) {
+    assert.equal(rowById(f.dom, id)?.parentNode, f.turn.querySelector('.conv-audit-items'));
+  }
+});
+
+test('audit display handles history replay and live incremental updates with index retention', async () => {
+  const wsT = localizedWsT();
+  const urls = [];
+  let liveBatch = 0;
+  const at = (s) => '2026-11-20T10:00:' + String(s).padStart(2, '0') + 'Z';
+
+  const { ctx, dom } = raceRowsHarness(async (url) => {
+    urls.push(url);
+    const q = new URL(url, 'http://fixture').searchParams;
+    if (q.get('until')) {
+      return auditPage({ events: [], end: true });
+    }
+    const after = q.get('after');
+    if (!after) {
+      return auditPage({
+        events: [
+          { id: 'h-think-sig', seq: 1, kind: 'thinking', at: at(2), signature_only: true, thinking_empty: true },
+          { id: 'h-hook-silent', seq: 2, kind: 'hook', at: at(3), hook: { phase: 'completed', status: 'completed', silent_success: true } },
+          { id: 'h-think-inc', seq: 3, kind: 'thinking', at: at(4), signature_only: true, thinking_empty: true, incomplete: true },
+          { id: 'h-hook-dropped', seq: 4, kind: 'hook', at: at(5), hook: { phase: 'hook_response', outcome: 'success', exit_code: 0 } },
+          { id: 'h-hook-legacy-raw', seq: 5, kind: 'hook', at: at(6), title: '{"threadId":"' + 'x'.repeat(148) }
+        ],
+        before: 'h-think-sig',
+        after: 'cur-hist',
+        end: true
+      });
+    }
+    if (after === 'cur-hist' && liveBatch === 1) {
+      return auditPage({
+        events: [
+          { id: 'l-hook-start', seq: 6, kind: 'hook', at: at(11), hook: { phase: 'started', status: 'running' } },
+          { id: 'l-hook-silent', seq: 7, kind: 'hook', at: at(12), hook: { phase: 'hook_response', outcome: 'success', exit_code: 0, silent_success: true } },
+          { id: 'l-think-empty', seq: 8, kind: 'thinking', at: at(13), thinking_empty: true }
+        ],
+        after: 'cur-live-1'
+      });
+    }
+    if (after === 'cur-live-1' && liveBatch === 2) {
+      return auditPage({
+        events: [
+          { id: 'l-think-sig', seq: 9, kind: 'thinking', at: at(14), signature_only: true },
+          { id: 'l-hook-fail', seq: 10, kind: 'hook', at: at(15), call_id: 'c1', hook: { phase: 'completed', status: 'failed', exit_code: 3, message: 'policy failed' } }
+        ],
+        after: 'cur-live-2'
+      });
+    }
+    return auditPage({ events: [], after });
+  }, wsT);
+
+  const tools = new dom.El('DIV');
+  tools.className = 'au-tools';
+  tools.setAttribute('data-entry', 'tools');
+  tools.setAttribute('data-at', at(10));
+  const call = new dom.El('DETAILS');
+  call.className = 'au-call-details';
+  const sum = new dom.El('SUMMARY');
+  sum.className = 'au-row';
+  sum.setAttribute('data-call', 'c1');
+  call.appendChild(sum);
+  call.appendChild(itemsSlot(dom));
+  tools.appendChild(call);
+  dom.centries.appendChild(tools);
+  const turn = addTurn(dom, 'turn-1', at(20));
+
+  // 1) History replay.
+  dom.doc.dispatchEvent({ type: 'ws-history-page', detail: { oldestAt: at(1), end: true } });
+  await ctx.auFetchQueue;
+  await Promise.resolve();
+
+  for (const id of ['h-think-sig', 'h-hook-silent', 'h-think-inc', 'h-hook-dropped', 'h-hook-legacy-raw']) {
+    assert.ok(ctx.auEventsById[id], `history replay retains ${id} in index`);
+  }
+  assert.equal(rowById(dom, 'h-think-sig'), null);
+  assert.equal(rowById(dom, 'h-hook-silent'), null);
+  assert.equal(rowById(dom, 'h-think-inc')?.querySelector('.au-pv').textContent, 'Truncated thinking');
+  assert.equal(rowById(dom, 'h-hook-dropped')?.querySelector('.au-pv').textContent, 'success');
+  assert.equal(rowById(dom, 'h-hook-legacy-raw')?.querySelector('.au-pv').textContent, 'Hook');
+  assert.equal(turn.querySelector('.turn-audit-counts').textContent, 'Hook 2 · Thinking 1');
+
+  // 2) Live increment #1: suppressed-only delta advances cursor and index without DOM rows or count inflation.
+  liveBatch = 1;
+  dom.doc.dispatchEvent({ type: 'ws-entries-merged', detail: { oldestAt: at(1) } });
+  await ctx.auFetchQueue;
+  await Promise.resolve();
+
+  assert.ok(urls.some((u) => u.includes('after=cur-hist') && u.includes('include_archived=0')));
+  assert.equal(ctx.auLatestAfter, 'cur-live-1');
+  for (const id of ['l-hook-start', 'l-hook-silent', 'l-think-empty']) {
+    assert.ok(ctx.auEventsById[id], `live suppressed ${id} retained in index`);
+    assert.equal(rowById(dom, id), null, `live suppressed ${id} absent from DOM`);
+  }
+  assert.equal(turn.querySelector('.turn-audit-counts').textContent, 'Hook 2 · Thinking 1');
+
+  // 3) Live increment #2: mixed delta renders informative call-attached hook and ignores suppressed thinking.
+  liveBatch = 2;
+  dom.doc.dispatchEvent({ type: 'ws-entries-merged', detail: { oldestAt: at(1) } });
+  await ctx.auFetchQueue;
+  await Promise.resolve();
+
+  assert.equal(ctx.auLatestAfter, 'cur-live-2');
+  assert.ok(ctx.auEventsById['l-think-sig'], 'live suppressed thinking retained in index');
+  assert.equal(rowById(dom, 'l-think-sig'), null);
+  const failRow = rowById(dom, 'l-hook-fail');
+  assert.ok(failRow, 'informative live hook rendered');
+  assert.equal(failRow.parentNode, call.querySelector('.conv-audit-items'));
+  assert.equal(failRow.querySelector('.au-pv').textContent, 'failed · exit 3 · policy failed');
+  assert.equal(failRow.querySelector('.au-pv').title, 'failed · exit 3 · policy failed');
+  assert.equal(turn.querySelector('.turn-audit-counts').textContent, 'Hook 3 · Thinking 1');
 });

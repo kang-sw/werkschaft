@@ -28,7 +28,6 @@ func TestHostedWorkflowStateInstalledCatalog(t *testing.T) {
 	for _, mode := range []string{"matching", "different", "attach", "unknown", "absent"} {
 		t.Run(mode, func(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-			defer s.Close()
 			enableCatalogMode(t, s, f.hosted)
 			entry, _ := s.lookupSession(f.hosted)
 			full, hash, surface := s.codeModeCatalog(f.hosted, entry, true)
@@ -67,7 +66,6 @@ func TestHostedWorkflowStateInstalledCatalog(t *testing.T) {
 
 func TestHostedWorkflowStateCatalogChangeAndPiggyback(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendClaude, descriptorRegistrations())
-	defer s.Close()
 	enableCatalogMode(t, s, f.hosted)
 	entry, _ := s.lookupSession(f.hosted)
 	_, installed, originalSurface := s.codeModeCatalog(f.hosted, entry, true)

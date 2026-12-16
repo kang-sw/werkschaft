@@ -84,6 +84,8 @@ func invokeToolRaw(t *testing.T, s *Server, name string, args map[string]any) (s
 }
 
 func TestWebFetchExposureAndCallPathGating(t *testing.T) {
+	t.Parallel()
+
 	var hits atomic.Int32
 	fetchOpts, closeTarget := newTestPublicFetchTarget(t, func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -246,6 +248,8 @@ func TestWebFetchExposureAndCallPathGating(t *testing.T) {
 }
 
 func TestWebFetchGatedByRegistrationDataNotHarnessName(t *testing.T) {
+	t.Parallel()
+
 	fetchOpts, closeTarget := newTestPublicFetchTarget(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = w.Write([]byte("registration-driven"))
@@ -302,6 +306,8 @@ func TestWebFetchGatedByRegistrationDataNotHarnessName(t *testing.T) {
 }
 
 func TestWebFetchValidationPrivateRefusalAndOutputCap(t *testing.T) {
+	t.Parallel()
+
 	largeBody := strings.Repeat("가나다라abcd\n", 1000)
 	fetchOpts, closeTarget := newTestPublicFetchTarget(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

@@ -709,6 +709,12 @@ func (s *sessionStore) lineageKeys(key string) []string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.lineageKeysLocked(d, key)
+}
+
+// lineageKeysLocked shares the same ancestry rules with source checks inside
+// a board mutation. The caller holds s.mu and supplies a trimmed, nonempty key.
+func (s *sessionStore) lineageKeysLocked(d sessionDirs, key string) []string {
 	record, ok := s.readRecord(d, key, partKey)
 	if !ok {
 		return nil

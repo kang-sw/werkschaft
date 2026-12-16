@@ -10,6 +10,8 @@ import (
 // renders the header, the fixed authoring-guidance paragraph, and a
 // "- (none yet)" placeholder rather than the empty string.
 func TestComputeManualsRendersAnchorWhenNoManualsExist(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 
 	got := computeManuals(root)
@@ -28,6 +30,8 @@ func TestComputeManualsRendersAnchorWhenNoManualsExist(t *testing.T) {
 // listed as a bare `- <path>` line: no summary rendered, and no no-summary nag,
 // even when the local file has no summary frontmatter.
 func TestComputeManualsSkipsSummaryForLocalManual(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/manuals/creds.local.md", "# Local creds\n\nhost: 10.0.0.1\n")
 	mustWrite(t, root, "ai-docs/manuals/notes.local.md", "---\nsummary: Should not be rendered for a local manual.\n---\n# Local\n")
@@ -45,6 +49,8 @@ func TestComputeManualsSkipsSummaryForLocalManual(t *testing.T) {
 }
 
 func TestComputeManualsRendersPathAndSummary(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/manuals/deploy.md", "---\nsummary: How to deploy the service.\n---\n# Deploy\n")
 
@@ -62,6 +68,8 @@ func TestComputeManualsRendersPathAndSummary(t *testing.T) {
 // explicit no-summary marker, not silently dropped — the ticket's
 // verification requirement (b).
 func TestComputeManualsReportsMissingSummary(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/manuals/no-summary.md", "# No Summary\n\nBody with no frontmatter.\n")
 

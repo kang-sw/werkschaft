@@ -11,7 +11,8 @@ import (
 )
 
 func TestDoTracePolicy(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	for _, value := range []string{"null", "false", "0", `""`, "[]", "{}", "42"} {
 		for _, flag := range []any{nil, false, true} {
 			args := map[string]any{"session_key": key, "code": "ws.doc({tool:'do'}); return " + value + ";"}
@@ -47,6 +48,8 @@ func TestDoTracePolicy(t *testing.T) {
 }
 
 func TestDoTraceSchemaAndDoc(t *testing.T) {
+	t.Parallel()
+
 	schema := toolInputSchema("do")
 	prop := catalogSchemaMap(schema["properties"].(map[string]any)["trace"])
 	if prop["type"] != "boolean" {
@@ -71,8 +74,8 @@ func TestDoTraceSchemaAndDoc(t *testing.T) {
 }
 
 func TestDoTraceRetainsConfigWarnings(t *testing.T) {
-	s, root, key := manifestServer(t)
-	t.Cleanup(s.Close)
+	t.Parallel()
+	s, root, key := newParallelManifestServer(t)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
 	for _, format := range []string{"json", "text"} {
 		for _, flag := range []any{nil, false} {
@@ -90,6 +93,8 @@ func TestDoTraceRetainsConfigWarnings(t *testing.T) {
 }
 
 func TestDoWarningSummary(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		text string
 		want bool
@@ -117,8 +122,8 @@ func TestDoWarningSummary(t *testing.T) {
 }
 
 func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
-	s, root, key := manifestServer(t)
-	t.Cleanup(s.Close)
+	t.Parallel()
+	s, root, key := newParallelManifestServer(t)
 	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
 	for _, flag := range []any{nil, false} {
 		args := map[string]any{"session_key": key, "code": "ws.config.get({keys:['acme.limit'],format:'text'}); return 1;"}
@@ -139,6 +144,8 @@ func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
 // Exercise the host diagnostic boundary with the actual carrier formats, then
 // discard the result just as an orchestration script can.
 func TestDoTraceDiagnosticCarriers(t *testing.T) {
+	t.Parallel()
+
 	for _, payload := range []string{
 		`{"delivered":["ok"],"failed":[{"to":"missing","error":"no recipient"}]}`,
 		`{"sync":{"wikiWarnings":["wiki unavailable"]}}`,

@@ -10,6 +10,8 @@ import (
 
 // The daemon.ui open_settings section enum must equal the daemon's allowlist.
 func TestDaemonUIOpenSettingsEnumMatchesAllowlist(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range daemonCoreTools() {
 		if tool["name"] != daemonUITool {
 			continue

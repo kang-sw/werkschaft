@@ -11,13 +11,13 @@ import (
 )
 
 func TestReviewMarkerWatermarkTextAndJSON(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"absent", "ok", "due"} {
 		t.Run(state, func(t *testing.T) {
 			useLeadProfile(t)
 			root := t.TempDir()
 			reviewNudgeTestRepo(t, root)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 			head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 			if state != "absent" {
 				reviewNudgeRestamp(t, root)
@@ -27,7 +27,7 @@ func TestReviewMarkerWatermarkTextAndJSON(t *testing.T) {
 			if state == "due" {
 				reviewNudgeTestCommit(t, root, "due")
 			}
-			server := NewServer(root, "test")
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 			resolver := server.sessionResolver(key, builtinConfigDefaults())
 			// One source line reaches the threshold; the ledger itself is excluded.
@@ -73,15 +73,15 @@ func TestReviewMarkerWatermarkTextAndJSON(t *testing.T) {
 }
 
 func TestReviewMarkerWatermarkUsesCommittedTrackTip(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	reviewNudgeRestamp(t, root)
 	runGit(t, root, "add", "ai-docs/.review-ledger.md")
 	runGit(t, root, "commit", "-m", "commit baseline ledger")
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	resolver := server.sessionResolver(key, builtinConfigDefaults())
 	if err := resolver.Set(wsconfig.ItemReviewWatermarkLines, "1", wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeSession}); err != nil {

@@ -143,6 +143,8 @@ func newCronFixture(t *testing.T) *cronFixture {
 	}
 	f.openScheduler()
 	s := NewServer(root, "test")
+	// Register after openScheduler so LIFO closes s before f.sched.
+	t.Cleanup(s.Close)
 	f.key, _ = parseLoginResponse(t, callLogin(t, s, 900002, root, nil))
 	s.conversation = "lead"
 	f.s = s
@@ -368,6 +370,8 @@ func TestCronToolEndsWithItsSession(t *testing.T) {
 }
 
 func TestCronToolSchemaInventoryAndShippedText(t *testing.T) {
+	t.Parallel()
+
 	var cron map[string]any
 	for _, tool := range tools() {
 		if tool["name"] == "cron" {

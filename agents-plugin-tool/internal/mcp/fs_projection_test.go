@@ -182,6 +182,8 @@ func TestFSProjectionLeadLoweringKeepsDirectReads(t *testing.T) {
 }
 
 func TestFSProjectionLaunchFactRequiresConversation(t *testing.T) {
+	t.Parallel()
+
 	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Env: []string{}, NativeReadsRemoved: true})
 	t.Cleanup(s.Close)
 	if s.fsReadTools() || s.nativeReadsRemoved {

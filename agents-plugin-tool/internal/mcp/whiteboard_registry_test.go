@@ -12,7 +12,8 @@ import (
 )
 
 func TestWhiteboardRegistryIdleReopen(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	stores := f.s.sessions.boards
 	stores.idle = 25 * time.Millisecond
 	f.update(t, `<wb:topic name="recovered"><wb:log>persisted through idle</wb:log></wb:topic>`)
@@ -44,7 +45,8 @@ func TestWhiteboardRegistryIdleReopen(t *testing.T) {
 }
 
 func TestWhiteboardRegistryRevisionMirrorsHeldBoardWithoutOpeningOne(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	stores := f.s.sessions.boards
 	if got := stores.Revision(f.root, f.key); got != 0 {
 		t.Fatalf("revision of a board that is not held = %d", got)

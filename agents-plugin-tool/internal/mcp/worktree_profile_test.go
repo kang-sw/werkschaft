@@ -29,6 +29,8 @@ func profileServer(t *testing.T) (server *Server, root, key string) {
 }
 
 func TestParseWorktreeProfile(t *testing.T) {
+	t.Parallel()
+
 	valid := `{"description":"d","sparse":{"mode":"patterns","paths":["/*","!/_deps/"]},"preserve":["x64/","*/x64/"],"hooks":{"post_provision":[{"argv":["tool","setup"],"cwd":"tools"}],"post_acquire":[{"argv":["tool"],"cwd":null}],"pre_release":[{"argv":["tool","x"]}],"pre_remove":[{"argv":["tool","y"]}]}}`
 	p, err := parseWorktreeProfile(json.RawMessage(valid))
 	if err != nil {
@@ -65,6 +67,8 @@ func TestParseWorktreeProfile(t *testing.T) {
 }
 
 func TestValidateWorktreeProfileName(t *testing.T) {
+	t.Parallel()
+
 	for _, good := range []string{"full", "housekeeping", "build-x64", "a1"} {
 		if err := validateWorktreeProfileName(good); err != nil {
 			t.Fatalf("name %q rejected: %v", good, err)
@@ -80,6 +84,8 @@ func TestValidateWorktreeProfileName(t *testing.T) {
 // TestWorktreeProfileProvisionHash pins the hash to sparse and
 // hooks.post_provision only.
 func TestWorktreeProfileProvisionHash(t *testing.T) {
+	t.Parallel()
+
 	parse := func(raw string) worktreeProfile {
 		t.Helper()
 		p, err := parseWorktreeProfile(json.RawMessage(raw))
@@ -115,6 +121,8 @@ func TestWorktreeProfileProvisionHash(t *testing.T) {
 // TestBuiltinWorktreeProfilesResolve: with no config the family resolves to
 // the two builtins, valid under the profile schema.
 func TestBuiltinWorktreeProfilesResolve(t *testing.T) {
+	t.Parallel()
+
 	r := wsconfig.NewResolver(wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}, nil, nil, nil)
 	profiles, err := resolveWorktreeProfiles(&r)
 	if err != nil {
@@ -137,6 +145,8 @@ func TestBuiltinWorktreeProfilesResolve(t *testing.T) {
 // that fails the schema or the name rule fails resolution naming the file and
 // the key.
 func TestResolveWorktreeProfilesRejectsBadCommittedProfile(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ name, body, key string }{
 		{"schema", `{"structured_overrides":{"worktree.profile.build":{"sparse":{"mode":"tree","paths":["a"]}}}}`, "worktree.profile.build"},
 		{"name", `{"structured_overrides":{"worktree.profile.Build":{}}}`, "worktree.profile.Build"},

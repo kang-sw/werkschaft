@@ -9,6 +9,8 @@ import (
 )
 
 func TestReviewWatermarkSettings(t *testing.T) {
+	t.Parallel()
+
 	defaults := builtinConfigDefaults()
 	if reviewWatermarkModeKey.Default != "nudge" || reviewWatermarkModeKey.DefaultValue != "nudge" || defaults[wsconfig.ItemReviewWatermarkMode] != "nudge" {
 		t.Fatal("watermark mode must default to nudge in declarations and resolver defaults")

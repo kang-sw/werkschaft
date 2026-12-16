@@ -158,6 +158,7 @@ function makeEnv(opts = {}) {
     rp: { P: null, kind: '', ws: '', btn: null },
     doc: {
       body,
+      addEventListener() {},
       createTextNode(t) { return new Node('#text', '', t); }
     },
     document: { body, addEventListener() {}, dispatchEvent() {} },

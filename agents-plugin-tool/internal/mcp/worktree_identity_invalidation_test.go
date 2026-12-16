@@ -13,6 +13,8 @@ import (
 )
 
 func TestWorktreeMutationInvalidatesIdentityAndParallelAliases(t *testing.T) {
+	t.Parallel()
+
 	// Run EnableGitIdentityWindow in a dedicated subprocess so process-global
 	// identity window state never leaks into subsequent mcp tests under -shuffle.
 	if os.Getenv("GO_WANT_WORKTREE_IDENTITY_CHILD") != "1" {

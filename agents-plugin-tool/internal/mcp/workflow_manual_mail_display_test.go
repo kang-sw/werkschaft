@@ -10,6 +10,8 @@ import (
 )
 
 func TestRecentMailTransportWrapperPreview(t *testing.T) {
+	t.Parallel()
+
 	for _, payload := range []string{
 		"status: done\nclean: yes\nfindings: no regressions",
 		"status: done\nclean: yes\nfindings: " + strings.Repeat("日本語🙂 checked ", 400),

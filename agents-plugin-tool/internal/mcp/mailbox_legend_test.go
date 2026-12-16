@@ -18,6 +18,8 @@ import (
 // become spaces, ';' and ']' are dropped, space runs collapse, and the
 // result is cut to 120 runes (not bytes).
 func TestCleanMailLabel(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ in, want string }{
 		{"EXEC 4", "EXEC 4"},
 		{"line one\nline two\r\nthree", "line one line two three"},
@@ -48,6 +50,8 @@ var trimMailLegendCases = []struct{ in, want string }{
 }
 
 func TestTrimMailLegendTakesOnlyTheGeneratedLine(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range trimMailLegendCases {
 		if got := trimMailLegend(tc.in); got != tc.want {
 			t.Fatalf("trimMailLegend(%q) = %q, want %q", tc.in, got, tc.want)
@@ -58,6 +62,8 @@ func TestTrimMailLegendTakesOnlyTheGeneratedLine(t *testing.T) {
 // TestMailLegendLine pins the legend line: one entry per distinct handle
 // with a label, in first-appearance order; none without a labeled sender.
 func TestMailLegendLine(t *testing.T) {
+	t.Parallel()
+
 	s := NewServerWithOptions(ServerOptions{Env: []string{}, MailLabels: func(root, id string) string {
 		if root != "viewer" {
 			t.Fatalf("viewer root = %q", root)

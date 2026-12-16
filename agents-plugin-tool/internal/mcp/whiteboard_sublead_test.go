@@ -83,7 +83,8 @@ func boardTopicTexts(t *testing.T, s *Server, key, topic string) []string {
 const subleadSeed = `<wb:topic name="work" label="Work"><wb:log>lead start</wb:log><wb:panel name="plan" recap="Plan">steps</wb:panel></wb:topic>`
 
 func TestSubleadWritesStatusOntoTopLevelLeadBoardWithKnobOff(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	seedLeadBoard(t, f.s, f.key, subleadSeed)
 	// The sub-lead is a grandchild: lead -> sub-lead -> sub-sub-lead.
 	mid := mintSublead(t, f.s, f.root, f.key, "ticket-review")
@@ -121,7 +122,8 @@ func TestSubleadWritesStatusOntoTopLevelLeadBoardWithKnobOff(t *testing.T) {
 }
 
 func TestSubleadRefusalsNameWhiteboardStatusPlaybook(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	seedLeadBoard(t, f.s, f.key, subleadSeed+`<wb:topic name="done" label="Done"><wb:log>x</wb:log><wb:close result="ok"/></wb:topic>`)
 	sub := mintSublead(t, f.s, f.root, f.key, "ticket-runner")
 	before := boardTopicTexts(t, f.s, f.key, "work")
@@ -169,7 +171,8 @@ func TestSubleadRefusalsNameWhiteboardStatusPlaybook(t *testing.T) {
 // Unmarked parented keys keep today's denial verbatim, the sub-lead pointer
 // included nowhere.
 func TestWhiteboardUnmarkedParentedKeysKeepLeadOnlyDenial(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	seedLeadBoard(t, f.s, f.key, subleadSeed)
 	worker, err := f.s.sessions.mint(f.root, roleLead, f.key)
 	if err != nil {
@@ -196,7 +199,8 @@ func TestWhiteboardUnmarkedParentedKeysKeepLeadOnlyDenial(t *testing.T) {
 // The marker is its own file in the key directory: rewriting key.json
 // through writeParts keeps it.
 func TestSubleadMarkerSurvivesKeyRecordRewrite(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	sub := mintSublead(t, f.s, f.root, f.key, "ticket-runner")
 	if err := f.s.sessions.setAgenda(sub, "rewrite", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)

@@ -10,6 +10,11 @@ import (
 func TestFormatProvenanceBounded(t *testing.T) {
 	p := &wsprovenance.Provenance{Harness: "codex", Model: strings.Repeat("model", 100), ReplyID: "local", Kind: "commit"}
 	res := Result{Threads: []Thread{{Records: []Record{{Kind: "commit", Hash: "abc", Text: "decision", Provenance: p}, {Kind: "ticket", Text: "ticket", Provenance: p}}}}}
+	// Compact (the default) never renders provenance.
+	if strings.Contains(FormatText(res), "provenance") || strings.Contains(FormatJSONBounded(res, 8192), "provenance") {
+		t.Fatal("compact rendered provenance")
+	}
+	res.detail = DetailFull
 	text := FormatTextBounded(res, 8192)
 	if strings.Count(text, "provenance:") != 1 {
 		t.Fatal(text)
