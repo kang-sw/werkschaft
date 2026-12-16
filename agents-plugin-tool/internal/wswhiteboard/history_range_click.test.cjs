@@ -13,7 +13,7 @@ const region = fs.readFileSync(path.join(wb, 'stream_lazy_target_test.go'), 'utf
 const [head, rest] = region.split('` + formPrelude + `');
 const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
-  .replace('window.wbHistory = {', `window.rangeTest = {seeks:function(){return seeks.size;},protected:seekProtected,progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, pageSettle:pageSettle, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
+  .replace('window.wbHistory = {', `window.rangeTest = {tracked:function(){return activeWatches.size;},seeks:function(){return seeks.size;},protected:seekProtected,progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, pageSettle:pageSettle, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
 const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
 var ranges=[];
@@ -313,6 +313,265 @@ function bounds(h){return h.querySelectorAll('.history-gap[data-lazy]').map(g=>[
 function noFull(){must('no full history',requests.map(r=>r.query),[]);}
 `;
 function paletteCase(name,body){runCase(name,'(async function(){'+palettePrelude+body+'\nnoFull();done();');}
+
+// Keep the real dashboard body cache, ledger, serializer and GET adapter.
+// Share the mini DOM with stream.js so collapse drops JS-only node state.
+const restorePrelude = palettePrelude + `
+await drain();
+const history=window.wbHistory;
+const {loadVirtualWorld}=require('../wsdashboard/testdata/board-virtualize-harness.cjs');
+const {readAssetSource}=require('../wsdashboard/testdata/asset-source.cjs');
+const originalOne=one;
+one=function(n,p){
+  return originalOne(n,p.replaceAll("'",'"').replace(':checked','[checked]'));
+};
+const query=E.prototype.querySelector;
+E.prototype.querySelector=function(s){
+  if(s===':scope > .tophead')return this.children.find(c=>c.matches('.tophead'))||null;
+  return query.call(this,s);
+};
+E.prototype.getBoundingClientRect=function(){return {top:0,bottom:24,height:24};};
+const loading=[],setAttr=E.prototype.setAttribute;
+E.prototype.setAttribute=function(k,v){
+  if(k==='data-loading'&&this.matches('.history-gap,.wb-history'))loading.push(this.className);
+  setAttr.call(this,k,v);
+};
+const subs=new Set();
+let visible=true;
+window.historyKit.seen=()=>({visible});
+window.historyKit.watch=(node,opt)=>{
+  const handle={node,opt,unwatch(){subs.delete(handle);}};
+  subs.add(handle);
+  return handle;
+};
+window.historyKit.unwatch=handle=>handle.unwatch();
+const {ctx}=loadVirtualWorld([],true,{
+  ctx:{wbHistory:history,region:name=>name==='board'?root:null},
+  doc:{createElement:document.createElement}
+});
+ctx.virtualIsNearNode=()=>false;
+const demand=[];
+ctx.boardStubWant=s=>demand.push(s.getAttribute('data-topic'));
+const rid='livesession';
+document.documentElement.setAttribute('data-rid',rid);
+window.fetch=(url,opt)=>new Promise(resolve=>ranges.push({
+  get:(opt?.method||'GET')+' '+url, rev:sec.getAttribute('data-th'),
+  resolve:body=>resolve({ok:!!body,status:body?200:503,json:async()=>body})
+}));
+require('node:vm').runInNewContext(readAssetSource('wsdashboard','dashboard-board.js'),
+  {window,rid,fetch:window.fetch,region:()=>null});
+function reads(){return ranges.map(r=>r.rev+' '+r.get);}
+function before(n,rev='v1'){return rev+' GET /s/livesession/topic?name=a&before='+n+'&limit=50';}
+function section(rev){
+  const html='<section class="topic" data-topic="a" data-th="'+rev+'"><div class="tophead"></div>'+
+    '<div class="topic-stream"><div class="wb-history" data-history="a"><div class="history-live">'+
+    lgap(0,10,9)+row(10)+'</div></div></div></section>';
+  return templates(parse(html)).firstElementChild;
+}
+function replaceStream(next){
+  sec.querySelector('.topic-stream').remove();
+  sec.appendChild(next||section('v1').querySelector('.topic-stream'));
+  history.init(sec);
+  history.sweep();
+  return host();
+}
+function flightState(h,g){
+  return [api.busy(g),g.hasAttribute('data-loading'),h.hasAttribute('data-loading'),
+    !!h.querySelector('[data-wb-history-placeholder]')];
+}
+const sec=section('v1');
+root.appendChild(sec);
+function host(){return sec.querySelector('.wb-history');}
+function gapOf(h){return h.querySelector('.history-gap[data-lazy]');}
+function older(h){click(gapOf(h).querySelector('[data-load="up"]'));}
+function collapse(){
+  must('cache body',ctx.virtualCollapse(sec),true);
+  must('scalar cache admitted',ctx.boardBodyCache.has('a'),true);
+  must('stream removed',host(),null);
+}
+async function hydrate(){
+  must('hydrate scalar body',ctx.virtualHydrate(sec,{fromReconcile:true}),true);
+  await settle();
+  return host();
+}
+async function admit(){
+  history.init(sec);await settle();
+  must('one automatic GET',reads(),[before(10)]);
+  must('both loading signals observed',loading.slice().sort(),['history-gap','wb-history']);
+  ranges[0].resolve(answer(lrows(8,9),8,9,7));await settle();
+  must('admitted short page',[entryIds(sec),bounds(sec)],[['e8','e9','e10'],[[0,8,7]]]);
+  must('first fill settled',[api.busy(gapOf(host())),sec.querySelectorAll('[data-loading]').length],[false,0]);
+  loading.length=0;
+}
+// Drain promise continuations before advancing each queued frame or input watchdog.
+let seq=0;
+const frames=new Map(), timers=new Map();
+window.requestAnimationFrame=fn=>{frames.set(++seq,fn);return seq;};
+window.cancelAnimationFrame=id=>frames.delete(id);
+window.setTimeout=fn=>{timers.set(++seq,fn);return seq;};
+window.clearTimeout=id=>timers.delete(id);
+async function settle(){
+  await new Promise(setImmediate);
+  while(frames.size||timers.size){
+    for(const queue of [frames,timers])for(const [id,fn] of [...queue])if(queue.delete(id))fn();
+    await new Promise(setImmediate);
+  }
+}
+`;
+function restoreCase(name,body){runCase(name,'(async function(){'+restorePrelude+body+'\nmust("no warnings",warnings,[]);done();');}
+
+test('cached partial history restores without another GET or loading until the next click',()=>{
+  restoreCase('cached partial',`
+    await admit();
+    for(let visit=0;visit<2;visit++){
+      const old=host();
+      collapse();
+      const live=await hydrate();
+      must('new history on the same topic',[old.isConnected,live!==old,sec.isConnected],[false,true,true]);
+      must('admitted rows and exclusive cursor',[entryIds(live),bounds(live)],[['e8','e9','e10'],[[0,8,7]]]);
+      must('silent cache hit',[reads(),loading,demand,sec.querySelectorAll('[data-loading]').length],
+        [[before(10)],[],[],0]);
+    }
+    older(host());await settle();
+    must('only the click pages the remaining gap',reads(),[before(10),before(8)]);
+    ranges[1].resolve(answer(lrows(1,7),1,7,0));await settle();
+    must('complete and in order',entryIds(sec),Array.from({length:10},(_,i)=>'e'+(i+1)));
+    must('finished',[bounds(sec),sec.querySelectorAll('[data-loading]').length],[[],0]);
+  `);
+});
+
+for(const miss of ['stale revision','byte pressure']){
+  test(miss+' permits a fresh range GET when the cached page is unavailable',()=>{
+    restoreCase(miss,`
+      await admit();collapse();
+      const rev='${miss==='stale revision'?'v2':'v1'}';
+      if(rev==='v2')sec.setAttribute('data-th',rev);
+      else{
+        ctx.wsResidencyLedger.configure({cacheBytes:1});
+        ctx.boardBodyCache.set('pressure',{html:'trim'});
+        must('body really evicted',ctx.boardBodyCache.has('a'),false);
+        ctx.wsResidencyLedger.configure({cacheBytes:1<<20});
+      }
+      must('miss',ctx.virtualHydrate(sec,{fromReconcile:true}),false);
+      must('demand fresh section',demand,['a']);
+      must('install current stub',ctx.virtualInstallStub('a',section(rev),{revision:rev}),true);
+      await hydrate();
+      must('request missing rows once',reads(),[before(10),before(10,rev)]);
+      ranges[1].resolve(answer(lrows(7,9),7,9,6));await settle();
+      must('fresh answer installed',[entryIds(sec),bounds(sec)],[['e7','e8','e9','e10'],[[0,7,6]]]);
+    `);
+  });
+}
+
+for(const state of ['failed','in-flight']){
+  test(state+' automatic fill remains retryable on same revision restore',()=>{
+    restoreCase(state,`
+      history.init(sec);await settle();
+      const h=host(),g=gapOf(h);
+      must('initial GET',reads(),[before(10)]);
+      if(${state==='failed'}){ranges[0].resolve(null);await settle();}
+      collapse();
+      if(${state==='in-flight'}){ranges[0].resolve(answer(row(9),9,9,8));await settle();}
+      must('retired old flight',flightState(h,g),[false,false,false,false]);
+      const live=await hydrate();
+      must('no prior admission',entryIds(live),['e10']);
+      must('restored history retries',reads(),[before(10),before(10)]);
+      ranges[1].resolve(answer(row(9),9,9,8));await settle();
+      must('retry admitted once',[entryIds(live),bounds(live),sec.querySelectorAll('[data-loading]').length],
+        [['e9','e10'],[[0,9,8]],0]);
+    `);
+  });
+}
+
+test('collapse releases topic watches while the observed topic stays connected',()=>{
+  restoreCase('watch teardown',`
+    await admit();
+    must('live topic fold watch',[...subs].filter(w=>w.node===sec&&w.opt.onOut).length,1);
+    collapse();history.sweep();await settle();
+    must('detached stream no longer subscribed',[sec.isConnected,subs.size,api.tracked()],[true,0,0]);
+  `);
+});
+
+test('stream replacement removes old watches and preserves the live topic subscriptions',()=>{
+  restoreCase('watch replacement',`
+    visible=false;
+    history.init(sec);await settle();
+    const old=[...subs],live=replaceStream();await settle();
+    must('observe fold and deferred fill',old.filter(w=>w.node===sec).map(w=>w.opt.margin||'0px').sort(),
+      ['0px','800px']);
+    must('only replacement watches survive',[old.filter(w=>subs.has(w)).length,subs.size,api.tracked()],
+      [0,old.length,old.length]);
+    visible=true;
+    [...subs].find(w=>w.opt.margin==='800px').opt.onChange({visible:true});
+    await settle();
+    must('replacement can fill',reads(),[before(10)]);
+    ranges[0].resolve(answer(row(9),9,9,8));await settle();
+    must('replacement admitted',entryIds(live),['e9','e10']);
+  `);
+});
+
+for(const stale of [false,true]){
+  test('detached automatic restore releases pending snapshot and loading on '+(stale?'board change':'paused page'),()=>{
+    restoreCase('detached restore',`
+      await admit();
+      const saved=history.capture(sec),h=replaceStream(),g=gapOf(h);
+      history.restore(sec,saved);await settle();
+      must('restore requests missing rows',reads(),[before(10),before(10)]);
+      must('pending snapshot carried',history.capture(sec)[0].rows,['e8','e9','e10']);
+      const response=answer(lrows(8,9),8,9,7);
+      if(${stale})document.documentElement.setAttribute('data-board-incarnation','other');
+      else document.documentElement.setAttribute('data-animation-paused','');
+      visible=false;
+      const live=replaceStream();
+      ranges[1].resolve(response);await settle();
+      must('retired without a reveal',[flightState(h,g),api.parked(),history.capture(sec)[0].rows],
+        [[false,false,false,false],0,['e10']]);
+      must('neither stream receives the stale page',[entryIds(h),entryIds(live),reads()],
+        [['e10'],['e10'],[before(10),before(10)]]);
+    `);
+  });
+}
+
+for(const mode of ['explicit','queued click','stale board']){
+  test('detached '+mode+' hands off only live user input on the same board',()=>{
+    restoreCase(mode,`
+      const queued=${mode==='queued click'},stale=${mode==='stale board'};
+      let replacement;
+      if(queued){
+        const g=gapOf(host());
+        g.parentElement.insertBefore(templates(parse(row(1))).firstElementChild,g);
+        g.setAttribute('data-after',1);g.setAttribute('data-count',8);
+        g.querySelector('[data-load="down"]').removeAttribute('hidden');
+        g.querySelector('[data-load="down"]').hidden=false;
+        replacement=sec.querySelector('.topic-stream').cloneNode(true);
+        history.init(sec);await settle();
+        must('automatic GET',reads(),[before(10)]);
+        older(host());
+        click(g.querySelector('[data-load="down"]'));
+      }else{
+        visible=false;
+        history.init(sec);await settle();
+        older(host());
+      }
+      const h=host(),g=gapOf(h),response=answer(row(9),9,9,8);
+      must('one busy request',[reads(),api.busy(g)],[[before(10)],true]);
+      if(stale)document.documentElement.setAttribute('data-rid','next');
+      visible=false;
+      const live=replaceStream(replacement);
+      ranges[0].resolve(response);await settle();
+      must('old flight released',flightState(h,g),[false,false,false,false]);
+      must('old answer discarded',[entryIds(h).includes('e9'),entryIds(live)],[false,queued?['e1','e10']:['e10']]);
+      const next=queued?'v1 GET /s/livesession/topic?name=a&after=1&limit=50':before(10);
+      must('only last user direction on same board',reads(),stale?[before(10)]:[before(10),next]);
+      if(!stale){
+        const n=queued?2:8;
+        ranges[1].resolve(answer(row(n),n,n,7));await settle();
+        must('fresh answer lands once',[entryIds(live),flightState(live,gapOf(live)),ranges.length],
+          [queued?['e1','e2','e10']:['e8','e10'],[false,false,false,false],2]);
+      }
+    `);
+  });
+}
 
 // Run the dashboard's draft collector and pick against the real history host.
 const draftBridge = `
