@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { idleElasticKeys, groupLockView } from './lock-pool.ts';
+import type { LockHost, LockItem } from './lock-pool.ts';
 
 const assets = new URL('../../internal/wsdashboard/assets/', import.meta.url);
 const tablesDir = new URL('../../internal/wsi18n/tables/', import.meta.url);
@@ -132,8 +134,6 @@ test('lkHostGroup and lkTipShow wire to elastic capacity and badge helpers', () 
   assert.match(viewSrc, /y\.appendChild\(lkEl\("div", "lk-slot-capline"\)\)\.appendChild\(lkEl\("span", "lk-slot-cap",\s*lkSlotCapText\(sl,\s*null,\s*caps\[sl\.lane \|\| sl\.key\]\)\)/);
   assert.match(viewSrc, /if\s*\(it\.priority === "user" \|\| it\.exclusive \|\| it\.job_breakaway \|\| lkIsElasticTier\(it\)\s*\|\|\s*lkFallbackLane\(it\)\)/);
 });
-import { idleElasticKeys, groupLockView } from './lock-pool.ts';
-import type { LockHost, LockItem } from './lock-pool.ts';
 
 const window = { viewStart: 100, viewEnd: 200 };
 const host = (): LockHost => ({

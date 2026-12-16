@@ -2234,3 +2234,6 @@
 }
 
 .lk-slot-unknown { display:grid; grid-template-columns:var(--lk-label-w,184px) minmax(0,1fr); min-height:46px; }
+
+.lk-elastic-rows .lk-slot-label { padding-left: 6px; padding-right: 4px; }
+.lk-elastic-rows .lk-slot-top { gap: 3px; }

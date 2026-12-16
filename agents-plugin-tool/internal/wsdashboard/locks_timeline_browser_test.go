@@ -458,6 +458,7 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	// exclusive legacy run (must not create #3 or #5 rows), capacity-1 solo#1
 	// out-of-range history with an exclusive span covering solo#1, and unassigned
 	// cancelled waits (plain and legacy-zero exclusive on multi-slot/single-slot lanes).
+	record(wslockhistory.Entry{AttemptID: "bbd38139-6b2c-4c08-a864-97f7c7b353bf", HostID: "elastic-box", Lane: "default", Capacity: 6, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "elastic old window", StartedAt: ago(12 * time.Hour), FinishedAt: ago(11 * time.Hour)})
 	p4ID := uuid.NewString()
 	pExclID := uuid.NewString()
 	s1ID := uuid.NewString()

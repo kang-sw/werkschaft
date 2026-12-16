@@ -2073,3 +2073,14 @@ test('elastic hidden rows resolve shared aliases and coexist with independent re
   }
   assert.equal(ctx.lkIsSlotHidden(view, {}, 'unrelated', 'elastic', {}, idle), false);
 });
+
+// The classic view also ships without the optional compiled frontend bundle.
+test('idle elastic selection preserves all rows when the compiled helper is unavailable', () => {
+  const selection = viewSrc.slice(viewSrc.indexOf('    var idle = '), viewSrc.indexOf('    if (idle.size) lk.elasticKeys'));
+  assert.ok(selection.includes('idleElasticKeys'));
+  for (const pool of [undefined, {}]) {
+    const env = vm.createContext({ window: { WsLockPool: pool }, h: {}, act: [], hist: [], b: {} });
+    vm.runInContext(selection, env);
+    assert.equal(env.idle.size, 0);
+  }
+});

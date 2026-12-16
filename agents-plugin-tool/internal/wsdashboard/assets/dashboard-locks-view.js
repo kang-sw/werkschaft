@@ -689,7 +689,8 @@
       unknown.appendChild(lkEl("div", "lk-unknown-context", lkT("js.lk.slot.state.unverified")));
     }
     var caps = lkLaneCounts(rows);
-    var idle = window.WsLockPool.idleElasticKeys(h, act, hist, b);
+    var idle = window.WsLockPool && window.WsLockPool.idleElasticKeys
+      ? window.WsLockPool.idleElasticKeys(h, act, hist, b) : new Set();
     if (idle.size) lk.elasticKeys[h.id] = idle;
     lkSlotRows(col, idle.size ? rows.filter(function (sl) { return !idle.has(sl.key); }) : rows,
       false, caps, act, hist, h, b, ticks, nowPct);
