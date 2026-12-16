@@ -559,6 +559,9 @@
     shStart(f, push);
   }
   function shStart(f, push, from) {
+    // The selection moves now; ws-shell-route follows once the target shows.
+    // Work bound to the session being left ends here, not at that swap.
+    if (f.rid !== rid) doc.dispatchEvent(new CustomEvent("ws-shell-select", { detail: { rid: f.rid } }));
     window.WsSceneryManager?.beginSwap();
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();

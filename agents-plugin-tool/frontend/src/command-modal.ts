@@ -1639,6 +1639,25 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     return openState;
   }
 
+  // A session switch ends the pending search and any jump still loading in the
+  // session being left, whether or not the modal is open. The selection event
+  // precedes the shown route, so an open modal rebinds only on the latter.
+  let leaving = false;
+  function leaveSession(): void {
+    leaving = true;
+    activeSessionWin?.WsBoardPaletteBridge?.cancelNavigation?.();
+    cancelLocal();
+    clearAsyncTimer();
+    queryTracker.cancel();
+  }
+  doc.addEventListener("ws-shell-select", leaveSession);
+  doc.addEventListener("ws-shell-route", () => {
+    if (!leaving && resolveLeadFromDOM(win).rid === activeLeadRid) return;
+    if (!leaving) leaveSession();
+    leaving = false;
+    if (openState) open();
+  });
+
   const api = {
     mount: ensureMounted,
     open,

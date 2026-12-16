@@ -20,6 +20,42 @@
     mermaid(scope);
     math(scope);
   }
+  function closedSettled() {
+    if (window.WsCards) {
+      if (window.WsCards.countTopics) window.WsCards.countTopics();
+      if (window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
+    }
+    if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
+    if (typeof boardDialSync === "function") boardDialSync();
+    if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+  }
+  // loadClosedTopic installs one closed topic past the cap without paging
+  // through the others. It stands in its own closed page before the show-more
+  // control, whose cursor does not count it (boardLone) until a page reaches
+  // it. Resolves whether the topic is on the board.
+  function loadClosedTopic(name, attempt, retried) {
+    if (boardTopicPresent(name)) return Promise.resolve(true);
+    var session = rid, images = boardImageStamp();
+    return boardTopicFetch(name, attempt).then(function (t) {
+      if (!t || attempt.cancelled || session !== rid) return false;
+      if (boardTopicPresent(name)) return true;
+      if (images !== boardImageStamp()) return retried ? false : loadClosedTopic(name, attempt, true);
+      var more = boardQ("button.closed-more[data-closed-next]")[0];
+      var parsed = frag(t.html || ""), sec = parsed.firstElementChild;
+      if (!more || !sec || parsed.childNodes.length !== 1 || topicKey(sec) !== name || !sec.classList.contains("closed")) return false;
+      var kept = boardKeep(), page = doc.createElement("div");
+      page.className = "closed-page";
+      try {
+        page.appendChild(sec);
+        boardPaged[name] = sec.cloneNode(true);
+        boardLone[name] = true;
+        more.parentNode.insertBefore(page, more);
+        decorateClosed(page);
+      } finally { if (kept) kept.h.apply(); }
+      closedSettled();
+      return true;
+    });
+  }
   function loadClosed(btn, attempt) {
     if (attempt && attempt.cancelled) return Promise.resolve(false);
     if (!window.fetch || btn.disabled) return;
@@ -66,6 +102,7 @@
             var scopes = [];
             for (var i = 0; i < 2 && pending.length; i++) {
               var t = pending.shift(), name = t.getAttribute("data-topic") || t.getAttribute("data-slot");
+              delete boardLone[name];
               if (boardTopicPresent(name)) {
                 t = doc.createElement("span"); t.className = "closed-slot"; t.hidden = true;
                 t.setAttribute("data-slot", name);
@@ -80,13 +117,7 @@
           if (pending.length) { requestAnimationFrame(batch); return; }
           tailBtn.disabled = false;
           if (!finalMore) tailBtn.parentNode.removeChild(tailBtn);
-          if (window.WsCards) {
-            if (window.WsCards.countTopics) window.WsCards.countTopics();
-            if (window.WsCards.syncUnheldAsks) window.WsCards.syncUnheldAsks();
-          }
-          if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
-          if (typeof boardDialSync === "function") boardDialSync();
-          if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+          closedSettled();
           resolve(true);
         }
         requestAnimationFrame(batch);
