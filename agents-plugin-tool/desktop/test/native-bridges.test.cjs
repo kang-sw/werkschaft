@@ -474,3 +474,34 @@ test('capture uses its dedicated gate and retains strict request keys', async ()
   assert.equal(calls, 1, 'missing capture gate stays main-only');
   fallback.bridges.dispose();
 });
+
+test('trace IPC rejects foreign senders, payloads, inactive and navigated frames before toggling', async () => {
+  let calls = 0;
+  const snapshot = { phase: 'recording', revision: 2 };
+  const s = setup({ traceCapture: { status: () => snapshot, toggle: async () => { calls++; return snapshot; } } });
+  const frame = s.event.senderFrame;
+  frame.executeJavaScript = async () => true;
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.TRACE_STATE, s.event), snapshot);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.TRACE_STATE, senderEvent(new FakeWebContents())), null);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.TRACE_TOGGLE, senderEvent(new FakeWebContents())), null);
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.TRACE_TOGGLE, s.event, {}), null);
+  frame.executeJavaScript = async () => false;
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.TRACE_TOGGLE, s.event), null);
+  s.window.minimized = true;
+  frame.executeJavaScript = async () => true;
+  assert.equal(await s.ipcMain.invoke(DASHBOARD.TRACE_TOGGLE, s.event), null);
+  s.window.minimized = false;
+  let release, entered;
+  const ready = new Promise(r => { entered = r; });
+  frame.executeJavaScript = () => { entered(); return new Promise(r => { release = r; }); };
+  const pending = s.ipcMain.invoke(DASHBOARD.TRACE_TOGGLE, s.event);
+  await ready; s.allowed.delete(s.contents); release(true);
+  assert.equal(await pending, null);
+  assert.equal(calls, 0);
+  s.allowed.add(s.contents);
+  frame.executeJavaScript = async () => true;
+  assert.deepEqual(await s.ipcMain.invoke(DASHBOARD.TRACE_TOGGLE, s.event), snapshot);
+  assert.equal(calls, 1);
+  s.bridges.dispose();
+  assert.equal(s.ipcMain.handlers.has(DASHBOARD.TRACE_TOGGLE), false);
+});

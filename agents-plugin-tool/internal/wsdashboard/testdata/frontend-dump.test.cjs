@@ -546,3 +546,113 @@ test('board dump relay requires active user activation and a visible current fra
     }
   }
 });
+
+// Exercise the classic script in a page-shaped VM; assertions observe mounted
+// controls and subscriptions rather than matching implementation source strings.
+function tracePage({ feature = true, api, child = false, sysopen = true } = {}) {
+  function element() {
+    const children = [], selectors = new Map(), attrs = {}, events = {};
+    return { children, attrs, hidden: false,
+      setAttribute(k, v) { attrs[k] = v; },
+      addEventListener(k, fn) { events[k] = fn; },
+      click() { events.click?.(); },
+      querySelector(k) {
+        if (k.startsWith('#')) return children.find(c => c.id === k.slice(1)) || null;
+        if (k === '.gn') return null;
+        if (!selectors.has(k)) selectors.set(k, { textContent: '' });
+        return selectors.get(k);
+      },
+      insertBefore(e) { children.push(e); }, appendChild(e) { children.push(e); },
+    };
+  }
+  const card = element(), slot = element(), events = {};
+  const win = { WsDesktopCaps: { has: () => feature }, werkschaftDesktop: { traceCapture: api },
+    addEventListener(k, fn) { events[k] = fn; } };
+  win.top = child ? {} : win;
+  const ctx = vm.createContext({ window: win, WsFrontendDump: {},
+    doc: { createElement: element, getElementById: id => id === 'slot-bot-left' ? slot : null },
+    root: { hasAttribute: () => sysopen },
+    gmenu: { querySelector: () => card }, wsT: (key, arg) => key + (arg ? ':' + arg : ''),
+  });
+  vm.runInContext(read('dashboard-frontend-dump.js'), ctx);
+  ctx.traceMenuMount();
+  return { ctx, win, card, slot, events, menu: () => card.children.find(c => c.id === 'trace-open'),
+    rec: () => slot.children.find(c => c.id === 'trace-rec') };
+}
+const traceFlush = async () => {
+  // Drain the fixed promise chain used by state/toggle delivery, without a timer.
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+};
+
+test('trace UI does nothing in browsers, missing features/methods and child dashboards', async () => {
+  let calls = 0;
+  const api = { state() { calls++; }, toggle() { calls++; }, onChange() { calls++; return () => {}; } };
+  for (const options of [{ api: undefined }, { api, feature: false }, { api, child: true },
+    ...['state', 'toggle', 'onChange'].map(k => ({ api: { ...api, [k]: undefined } }))]) {
+    const p = tracePage(options);
+    await traceFlush();
+    p.ctx.traceToggle();
+    assert.equal(p.menu(), undefined);
+    assert.equal(p.rec(), undefined);
+  }
+  assert.equal(calls, 0);
+});
+
+test('trace controls keep event revisions ahead of stale reads, block busy actions and teardown late replies', async () => {
+  let event, readResolve, toggleResolve, toggles = 0, subscriptions = 0, offs = 0;
+  const api = {
+    state: () => new Promise(r => { readResolve = r; }),
+    toggle: () => { toggles++; return new Promise(r => { toggleResolve = r; }); },
+    onChange(fn) { event = fn; subscriptions++; return () => { offs++; }; },
+  };
+  const p = tracePage({ api });
+  await traceFlush();
+  assert.equal(subscriptions, 1);
+  p.ctx.traceMenuMount();
+  assert.equal(subscriptions, 1);
+  event({ phase: 'recording', revision: 4 });
+  readResolve({ phase: 'idle', revision: 1 });
+  await traceFlush();
+  assert.equal(p.rec().hidden, false);
+  assert.equal(p.menu().attrs['data-trace-phase'], 'recording');
+  for (const bad of [null, {}, { phase: 'unknown', revision: 10 }, { phase: 'idle', revision: NaN },
+    { phase: 'idle', revision: 3 }, { phase: 'idle', revision: 4 }]) event(bad);
+  assert.equal(p.rec().hidden, false);
+  p.rec().click(); p.menu().click(); await traceFlush();
+  assert.equal(toggles, 1, 'visible recording control stops through the bridge exactly once');
+  event({ phase: 'stopping', revision: 5 });
+  assert.equal(p.menu().attrs['aria-disabled'], 'true');
+  assert.equal(p.rec().attrs['aria-disabled'], 'true');
+  p.rec().click(); p.menu().click();
+  await traceFlush(); assert.equal(toggles, 1);
+  toggleResolve({ phase: 'idle', revision: 6, outcome: 'saved', fileName: 'trace.pftrace' });
+  await traceFlush();
+  assert.equal(p.rec().hidden, true);
+  assert.match(p.menu().querySelector('.gs').textContent, /trace.pftrace/);
+  event({ phase: 'starting', revision: 7 });
+  p.menu().click(); await traceFlush(); assert.equal(toggles, 1);
+  p.events.pagehide();
+  assert.equal(offs, 1);
+  event({ phase: 'recording', revision: 99 });
+  assert.equal(p.menu().attrs['data-trace-phase'], 'starting');
+  p.ctx.traceToggle(); await traceFlush(); assert.equal(toggles, 1);
+  p.events.pageshow({ persisted: true }); await traceFlush();
+  assert.equal(subscriptions, 2);
+  p.events.pagehide(); readResolve({ phase: 'idle', revision: 100 });
+  await traceFlush();
+  assert.equal(p.menu().attrs['data-trace-phase'], 'starting');
+});
+
+test('trace recording status mounts without opening the system menu', async () => {
+  let event;
+  const p = tracePage({ sysopen: false, api: {
+    state: async () => ({ phase: 'idle', revision: 0 }), toggle() {},
+    onChange(fn) { event = fn; return () => {}; },
+  } });
+  await traceFlush();
+  assert.equal(p.menu(), undefined);
+  assert.equal(p.rec().hidden, true);
+  event({ phase: 'recording', revision: 1 });
+  assert.equal(p.rec().hidden, false);
+  assert.equal(p.rec().attrs['aria-label'], 'js.trace.stop');
+});
