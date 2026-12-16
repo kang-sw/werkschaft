@@ -654,6 +654,32 @@ test("Tracker Dock and Float reuse the drawer clip, sheet, selection and one act
   drained();
 });
 
+test("Tracker retains the panel title and nested data across Float, drawer store changes and re-docking", async t => {
+  const saved = { id: "saved", kind: "tracker", title: "Pinned", data: { store_id: "A", ...extra } };
+  const { adapter, api, calls, state } = trackerFixture(t, [saved]);
+  adapter.sync(["A", "B"]);
+  for (const [from, to] of [["A", "A"], ["A", "B"], ["B", "A"]] as const) {
+    assert.ok(await adapter.float(from));
+    assert.deepEqual(api.persisted(), []);
+    if (from !== to) assert.ok(await adapter.open(to));
+    assert.ok(await adapter.dock(to));
+    assert.deepEqual(api.persisted(), [{ ...saved, id: state.active, data: { ...extra, store_id: to } }]);
+  }
+  assert.deepEqual(calls.selections, ["B", "A"]);
+  assert.deepEqual(api.writes.map(w => w.action), ["remove", "add", "remove", "add", "remove", "add"]);
+});
+
+test("Tracker applies explicit transfer metadata over retained panel fields", async t => {
+  const saved = { id: "saved", kind: "tracker", title: "Pinned", data: { store_id: "A", ...extra } };
+  const { adapter, api, dock, state } = trackerFixture(t, [saved]);
+  adapter.sync(["A", "B"]);
+  assert.ok(await dock.floatGlobal({ kind: "tracker", data: { store_id: "A", cursor: 1, extra: true } }));
+  assert.ok(await adapter.open("B"));
+  assert.ok(await dock.dockGlobal({ kind: "tracker", title: "Updated", data: { store_id: "B", cursor: 2 } }));
+  assert.deepEqual(api.persisted(), [{ id: state.active, kind: "tracker", title: "Updated",
+    data: { ...extra, store_id: "B", cursor: 2, extra: true } }]);
+});
+
 test("Tracker rolls back a failed attach and a late Dock response without losing the drawer", async t => {
   const { adapter, api, calls, clip, flags, sheet, state, visible } = trackerFixture(t);
   adapter.sync(["A"]);

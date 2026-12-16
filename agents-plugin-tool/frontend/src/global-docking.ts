@@ -551,11 +551,19 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     }
   }
 
+  // Tracker sends only the store identity on Float and drawer store changes.
+  // Keep the rest on the live sheet until Dock creates its new panel. Catalog
+  // reconciliation and rollback still replace the spec with an exact snapshot.
+  function drawerSpec(view: Live, spec: DockSpec): DockSpec {
+    if (spec.kind !== "tracker") return spec;
+    return { ...spec, title: spec.title ?? view.spec.title, data: { ...view.spec.data, ...spec.data } };
+  }
+
   async function float(view: Live, spec: DockSpec, request: Request): Promise<boolean> {
     const source = view.host;
     if (source.mode !== "global" || !writable() || !view.life.canTransfer()) return false;
     const destination = view.adapter.drawer(spec);
-    if (!destination || !transfer(view, destination, spec, request)) return false;
+    if (!destination || !transfer(view, destination, drawerSpec(view, spec), request)) return false;
     // The source shell stays connected until persistence succeeds. A veto
     // or an attach failure therefore never needs a destructive remove.
     const panel = source.panel;
@@ -626,8 +634,9 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     const existing = catalog().get(slot(spec));
     if (existing && pair(existing) !== pair(spec)) return false;
     const data = { ...view?.spec.data, ...spec.data };
+    const title = spec.title ?? (spec.kind === "tracker" ? view?.spec.title : undefined);
     const requestedId = existing?.id ?? newPanelId();
-    const snap = existing ? undefined : await write({ action: "add", id: requestedId, kind: spec.kind, data, title: spec.title },
+    const snap = existing ? undefined : await write({ action: "add", id: requestedId, kind: spec.kind, data, title },
       (baseline, rejection) => {
         if (view && !rejection) view.uncertain = { baseline, undo: { action: "remove", id: requestedId }, target: pair(spec) };
       });
@@ -693,7 +702,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     if (!view || pair(view.spec) !== pair(spec)) {
       if (spec.kind !== "tracker" || (view && !view.life.canTransfer())) return false;
       if (view?.host.mode === "drawer") {
-        if (!select(view, spec)) return false;
+        if (!select(view, drawerSpec(view, spec))) return false;
       } else {
         // An unavailable store still occupies the singleton. Update its
         // record in place and let reconciliation mount the requested store.
