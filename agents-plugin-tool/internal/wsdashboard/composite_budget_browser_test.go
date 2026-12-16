@@ -226,6 +226,21 @@ func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
 	if err := WriteRegistration(f.dir, peer.Registration); err != nil {
 		t.Fatal(err)
 	}
+	// The fixture registrations are never re-beaten, and the run outlasts
+	// LiveWindow (5m): past it the rail drops every row and the A->B->A
+	// switch waits on a row that cannot return. Stamp the heartbeats 30m ahead,
+	// past the run's 20m context, so liveness holds for the whole measured run.
+	beat := time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339)
+	for _, id := range []string{"livesession", "boardsession", "livepeer"} {
+		reg, err := ReadRegistration(f.dir, id)
+		if err != nil {
+			t.Fatalf("ReadRegistration(%s): %v", id, err)
+		}
+		reg.HeartbeatAt = beat
+		if err := WriteRegistration(f.dir, reg); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, id := range []string{"livesession", "livepeer"} {
 		page := f.src.page(id)
 		page.HasBoard = true
