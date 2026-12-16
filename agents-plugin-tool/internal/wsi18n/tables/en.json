@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "Shared queue",
   "js.lk.pool.verified.shared": "Shared pool verified",
   "js.lk.pool.verified": "Pool verified",
+  "js.lk.pool.cached": "Last verified (cached)",
   "js.lk.pool.unverified": "Pool identity unverified",
   "js.lk.slot.unverified": "Slots unverified",
   "js.lk.slot.state.unverified": "Running / idle unverified",

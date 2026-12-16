@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "Gemeinsame Warteschlange",
   "js.lk.pool.verified.shared": "Gemeinsamer Pool bestätigt",
   "js.lk.pool.verified": "Pool bestätigt",
+  "js.lk.pool.cached": "Zuletzt bestätigt (Zwischenspeicher)",
   "js.lk.pool.unverified": "Pool-Identität unbestätigt",
   "js.lk.slot.unverified": "Slots unbestätigt",
   "js.lk.slot.state.unverified": "Ausführung / Leerlauf unbestätigt",

@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "共有キュー",
   "js.lk.pool.verified.shared": "共有プール確認済み",
   "js.lk.pool.verified": "プール確認済み",
+  "js.lk.pool.cached": "前回確認済み（キャッシュ）",
   "js.lk.pool.unverified": "プール識別未確認",
   "js.lk.slot.unverified": "スロット未確認",
   "js.lk.slot.state.unverified": "実行・アイドル状態未確認",

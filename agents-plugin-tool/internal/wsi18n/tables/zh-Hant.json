@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "共用佇列",
   "js.lk.pool.verified.shared": "共用池已驗證",
   "js.lk.pool.verified": "池已驗證",
+  "js.lk.pool.cached": "上次已驗證（快取）",
   "js.lk.pool.unverified": "池識別未驗證",
   "js.lk.slot.unverified": "槽位未驗證",
   "js.lk.slot.state.unverified": "執行 / 閒置狀態未驗證",

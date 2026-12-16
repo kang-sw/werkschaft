@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "Coda condivisa",
   "js.lk.pool.verified.shared": "Pool condiviso verificato",
   "js.lk.pool.verified": "Pool verificato",
+  "js.lk.pool.cached": "Ultima verifica (in cache)",
   "js.lk.pool.unverified": "Identità del pool non verificata",
   "js.lk.slot.unverified": "Slot non verificati",
   "js.lk.slot.state.unverified": "Esecuzione / inattività non verificata",

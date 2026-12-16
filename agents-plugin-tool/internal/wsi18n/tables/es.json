@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "Cola compartida",
   "js.lk.pool.verified.shared": "Grupo compartido verificado",
   "js.lk.pool.verified": "Grupo verificado",
+  "js.lk.pool.cached": "Última verificación (en caché)",
   "js.lk.pool.unverified": "Identidad del grupo sin verificar",
   "js.lk.slot.unverified": "Slots sin verificar",
   "js.lk.slot.state.unverified": "Ejecución / inactividad sin verificar",

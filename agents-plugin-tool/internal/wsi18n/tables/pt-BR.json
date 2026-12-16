@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "Fila compartilhada",
   "js.lk.pool.verified.shared": "Pool compartilhado verificado",
   "js.lk.pool.verified": "Pool verificado",
+  "js.lk.pool.cached": "Última verificação (em cache)",
   "js.lk.pool.unverified": "Identidade do pool não verificada",
   "js.lk.slot.unverified": "Slots não verificados",
   "js.lk.slot.state.unverified": "Execução / inatividade não verificada",

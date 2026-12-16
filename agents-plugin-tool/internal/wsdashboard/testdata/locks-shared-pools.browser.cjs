@@ -2,7 +2,8 @@
 // are fixtures. Stream refreshes use the actual WebSocket message handler.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base] = process.argv.slice(2);
+const path = require('node:path');
+const [base, shots] = process.argv.slice(2);
 const profiles = ['demo-build', 'demo-pipelines'];
 const reason = 'Run cart tax unit tests <safely> & report';
 const barSelector = id => `.lk-bar[data-lk-id="${id}"]`;
@@ -30,6 +31,10 @@ function fixture(mode = 'shared') {
     active.push(...active.map(x => ({ ...x, host_id: profiles.find(p => p !== x.host_id) })));
     queued.push({ ...queued[0], host_id: profiles[0] });
   }
+  if (mode === 'idle') {
+    hosts.forEach(h => { h.status = 'disconnected'; });
+    active.length = queued.length = 0;
+  }
   if (mode === 'unknown') {
     hosts.forEach((h, i) => {
       delete h.queue_id;
@@ -43,10 +48,10 @@ function fixture(mode = 'shared') {
     summary: { active: active.length, remote_active: active.length, queued: queued.length, has_suspect: false, has_fencing: false } };
 }
 
-async function open(browser, { mode = 'shared', lang = 'en', width = 1440 } = {}) {
+async function open(browser, { mode = 'shared', lang = 'en', width = 1440, theme = 'dark' } = {}) {
   let view = fixture(mode), rev = 100;
-  const context = await browser.newContext({ viewport: { width, height: 900 } });
-  await context.addCookies([{ name: 'ws_dashboard_theme', value: 'dark', url: base }, { name: 'ws_dashboard_lang', value: lang, url: base }]);
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme });
+  await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }, { name: 'ws_dashboard_lang', value: lang, url: base }]);
   await context.addInitScript(() => {
     if (self !== top) return;
     const Native = window.WebSocket;
@@ -65,7 +70,7 @@ async function open(browser, { mode = 'shared', lang = 'en', width = 1440 } = {}
     const req = route.request(), u = new URL(req.url());
     if (u.origin !== base) return route.abort();
     if (u.pathname === '/api/locks') return route.fulfill({ json: view });
-    if (u.pathname === '/api/locks/metrics') return route.fulfill({ json: { hosts: Object.fromEntries(profiles.map(p => [p, sample])) } });
+    if (u.pathname === '/api/locks/metrics') return route.fulfill({ json: { hosts: mode === 'idle' ? {} : Object.fromEntries(profiles.map(p => [p, sample])) } });
     if (u.pathname === '/api/locks/cancel') {
       posts.push(JSON.parse(req.postData()));
       return route.fulfill({ status: 204 });
@@ -97,6 +102,7 @@ async function shared(browser, width, lang) {
   try {
     await page.waitForFunction(() => document.querySelectorAll('.lk-host-group').length === 1);
     const host = page.locator('.lk-host-group');
+    await host.locator('.lk-host-note').waitFor({ state: 'visible' });
     assert.equal(await host.getAttribute('data-queue-id'), 'pool-shared');
     const names = await host.locator('.lk-host-names').textContent();
     profiles.forEach(p => assert.ok(names.includes(p), 'shared second row names ' + p));
@@ -201,11 +207,52 @@ async function shared(browser, width, lang) {
   } finally { await context.close(); }
 }
 
+async function idleIdentity(browser, theme) {
+  const { context, page, refresh, T, errors } = await open(browser, { mode: 'idle', theme });
+  try {
+    const host = page.locator('.lk-host-group');
+    const note = host.locator('.lk-host-note');
+    const connection = host.locator('.lk-host-connection');
+    const cached = await T('js.lk.pool.cached');
+    const connected = await T('js.lk.status.connected');
+    const verified = await T('js.lk.pool.verified.shared');
+    const capture = async state => {
+      if (shots) await host.screenshot({ path: path.join(shots, `shared-pool-${theme}-${state}.png`), animations: 'disabled' });
+    };
+    assert.equal(await host.count(), 1);
+    assert.equal(await note.textContent(), cached);
+    assert.equal(await connection.textContent(), await T('js.lk.tele.disconnected'));
+    assert.equal(await host.locator('.lk-bar').count(), 0);
+    await capture('cached');
+
+    // Connection changes independently while the second alias is still cached.
+    await refresh(v => {
+      v.hosts[0].queue_verified_live = true;
+      v.hosts[0].status = 'connected';
+    });
+    await page.waitForFunction(label => document.querySelector('.lk-host-connection')?.textContent === label, connected);
+    assert.equal(await note.textContent(), cached);
+    await refresh(v => {
+      v.hosts[1].queue_verified_live = true;
+      v.hosts[1].status = 'connected';
+    });
+    await page.waitForFunction(label => document.querySelector('.lk-host-note')?.textContent === label, verified);
+    assert.equal(await connection.textContent(), connected);
+    assert.equal(await host.count(), 1);
+    assert.equal(await host.locator('.lk-bar').count(), 0);
+    await capture('live');
+    assert.deepEqual(errors, []);
+    console.log(`PASS idle ${theme}: cached, partially verified, all aliases verified`);
+  } finally { await context.close(); }
+}
+
 async function separate(browser, mode, lang = 'en') {
   const { context, page, errors, T } = await open(browser, { mode, lang, width: 390 });
   try {
     await page.waitForFunction(() => document.querySelectorAll('.lk-host-group').length === 2);
     assert.equal(await page.locator('.lk-host-names').count(), 0, 'unverified/distinct queues keep independent headers');
+    const label = await T(mode === 'distinct' ? 'js.lk.pool.cached' : 'js.lk.pool.unverified');
+    assert.deepEqual(await page.locator('.lk-host-note').allTextContents(), [label, label]);
     if (mode === 'unknown') {
       assert.equal(await page.locator('.lk-capacity-unknown').count(), 2);
       assert.equal(await page.locator('.lk-slot-unknown').count(), 2);
@@ -227,6 +274,7 @@ async function separate(browser, mode, lang = 'en') {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
+    for (const theme of ['dark', 'light']) await idleIdentity(browser, theme);
     await shared(browser, 1440, 'en');
     await shared(browser, 390, 'ko');
     await separate(browser, 'absent');

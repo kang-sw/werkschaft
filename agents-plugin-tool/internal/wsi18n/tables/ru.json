@@ -8210,6 +8210,7 @@
   "js.lk.pool.shared": "Общая очередь",
   "js.lk.pool.verified.shared": "Общий пул подтверждён",
   "js.lk.pool.verified": "Пул подтверждён",
+  "js.lk.pool.cached": "Последняя проверка (из кеша)",
   "js.lk.pool.unverified": "Идентификатор пула не подтверждён",
   "js.lk.slot.unverified": "Слоты не подтверждены",
   "js.lk.slot.state.unverified": "Работа / простой не подтверждены",

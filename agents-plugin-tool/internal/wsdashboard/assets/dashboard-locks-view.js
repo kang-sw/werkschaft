@@ -662,7 +662,8 @@
     var gone = !!h.retired, g = lkEl("section", "lk-host-group" + (gone ? " is-retired" : "")), hd = g.appendChild(lkEl("div", "lk-host-hd"));
     g.setAttribute("aria-label", h.name);
     g.setAttribute("data-host", h.id);
-    if (h.queue_id) g.setAttribute("data-queue-id", h.queue_id);
+    var identified = typeof h.queue_id === "string" && h.queue_id.trim();
+    if (identified) g.setAttribute("data-queue-id", h.queue_id);
     if (gone) g.setAttribute("data-retired", "true");
     hd.appendChild(lkEl("span", "lk-host-dot"));
     var head = hd.appendChild(lkEl("div", "lk-host-headmain"));
@@ -670,7 +671,15 @@
     head.appendChild(lkEl("strong", "lk-host-name", h.shared ? lkT("js.lk.pool.shared") : h.name));
     head.appendChild(lkEl("span", "lk-host-domain" + (h.domain === "remote" ? " remote" : ""), lkT(h.domain === "remote" ? "js.lk.remote" : "js.lk.local")));
     head.appendChild(lkEl("span", "lk-host-stat" + (queued.length ? " has-q" : ""), lkT("js.lk.host.stat", act.length)));
-    head.appendChild(lkEl("span", "lk-host-note", gone ? lkT("js.lk.retired.host") : lkT(h.queue_id ? (h.shared ? "js.lk.pool.verified.shared" : "js.lk.pool.verified") : "js.lk.pool.unverified")));
+    var noteKey = "js.lk.pool.unverified";
+    if (gone) noteKey = "js.lk.retired.host";
+    else if (identified) {
+      var live = h.queue_verified_live === true || (!h.shared && h.domain === "local");
+      noteKey = live ? (h.shared ? "js.lk.pool.verified.shared" : "js.lk.pool.verified") : "js.lk.pool.cached";
+    }
+    var note = head.appendChild(lkEl("span", "lk-host-note", lkT(noteKey)));
+    // Identity evidence must remain visible when narrow layouts hide secondary notes.
+    if (!gone) note.style.display = "inline";
     head.appendChild(lkEl("span", "lk-host-connection", gone ? "" : lkT(h.status === "connected" ? "js.lk.status.connected" : h.status === "online" ? "js.lk.status.online" : "js.lk.tele.disconnected")));
     if (h.shared) {
       var names = hd.appendChild(lkEl("div", "lk-host-names"));

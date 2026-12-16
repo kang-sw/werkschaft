@@ -4,7 +4,7 @@ export interface LockSlot {
   capacity_known?: boolean; retired?: boolean; [key: string]: unknown;
 }
 export interface LockHost {
-  id: string; name: string; queue_id?: string; capacity_known?: boolean;
+  id: string; name: string; queue_id?: string; queue_verified_live?: boolean; capacity_known?: boolean;
   domain?: string; slots?: LockSlot[]; [key: string]: unknown;
 }
 export interface LockItem {
@@ -91,10 +91,13 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
     const queue = typeof host.queue_id === 'string' && host.queue_id.trim() ? host.queue_id : '';
     let pool = queue ? queues.get(queue) : undefined;
     if (!pool) {
-      pool = { ...host, slots: [], aliases: [], profile_names: [], shared: false };
+      pool = { ...host, queue_verified_live: !!queue, slots: [], aliases: [], profile_names: [], shared: false };
       hosts.push(pool);
       if (queue) queues.set(queue, pool);
     }
+    // Legacy local views predate the flag. A remote alias needs explicit
+    // evidence even if another member of this pool is local or connected.
+    pool.queue_verified_live &&= host.queue_verified_live === true || host.domain === 'local';
     pool.aliases.push(host.id);
     if (!pool.profile_names.includes(host.name)) pool.profile_names.push(host.name);
     pool.shared = pool.aliases.length > 1;
