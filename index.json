@@ -507,6 +507,9 @@
     "261216-bug-compact-composer-send-button-span-and-layout": {
       "registered_at": "2026-12-16T05:45:02Z"
     },
+    "261216-bug-worktree-release-settlement-barrier": {
+      "registered_at": "2026-12-16T08:08:14Z"
+    },
     "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
       "registered_at": "2026-12-15T23:08:47Z",
       "lease": {
