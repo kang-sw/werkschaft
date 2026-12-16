@@ -95,6 +95,8 @@ type LeadOptions struct {
 	// defaults to true for non-companion hosted leads; explicit false turns it
 	// off. Additive T0.
 	WhiteboardFirst *bool
+	// WhiteboardSidecar is opt-in for this interactive lead only.
+	WhiteboardSidecar bool
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	ApprovalStrategy       ApprovalStrategy
@@ -142,6 +144,9 @@ func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, L
 		return "", opts, badRequest("%s", err)
 	}
 	opts.Label = label
+	if opts.WhiteboardSidecar && (opts.CompanionRole != "" || opts.HireRequestID != "" || opts.migrationSeed != nil) {
+		return "", opts, badRequest("whiteboard_sidecar requires an interactive top-level lead")
+	}
 	if opts.CompanionRole == companionRoleRigStudio {
 		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
 		if err != nil {
@@ -439,6 +444,10 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if lead.TierBundle != "" {
 			rec.TierBundleTier = lead.TierBundleTier
 		}
+		if lead.WhiteboardSidecar && r.isChildRecord(rec) {
+			return State{}, badRequest("whiteboard_sidecar requires a top-level lead")
+		}
+		rec.BoardSidecarEnabled = lead.WhiteboardSidecar
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess

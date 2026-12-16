@@ -457,6 +457,15 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			spec.Holder.credGen = startCredGen
 		}
 	}
+	// A delayed launch must never install a prompt captured under an
+	// earlier board mode, even when it resumes a stopped session.
+	if !attach && (rec.BoardSidecarEnabled != c.rec.BoardSidecarEnabled ||
+		rec.BoardSidecarEnabled && (!rec.topLevelInteractiveLead() || c.r.isChildRecord(rec))) {
+		c.r.revokeToken(rec.ReplyID)
+		c.spawning = false
+		c.writeRegistration()
+		return conflict("whiteboard sidecar settings changed during launch")
+	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
 		c.spawning = false

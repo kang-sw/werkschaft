@@ -1615,8 +1615,13 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
 		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
 	}
-	if err := c.startPooledRotation(req, trigger, in); err != nil {
-		return false, err
+	// A settings change uses the local checkpoint. Keep retirement,
+	// prompt staging and launch in one loop action without starting
+	// inference or leaving a pending rotation behind.
+	if req.target == nil || req.target.boardMode == nil {
+		if err := c.startPooledRotation(req, trigger, in); err != nil {
+			return false, err
+		}
 	}
 	return c.finishExternalSessionRotation(req, trigger, in)
 }

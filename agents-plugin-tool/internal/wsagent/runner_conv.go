@@ -87,6 +87,9 @@ type conv struct {
 	// Accepted selection while a Brain choice switch stages a provisional rec.
 	// Guarded by mu; internal launch/admission continues to use rec.
 	pendingCompanionChoice *companionChoiceReadback
+	// State retains the committed choice while a replacement lead renders
+	// its manual and discovers tools from the staged record. Guarded by mu.
+	previousBoardMode *bool
 	// Process-local unsent inbox identity and drain transitions, guarded by mu.
 	queuedInboxIDs map[string]bool
 	drainingInbox  int

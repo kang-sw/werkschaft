@@ -37,13 +37,36 @@ type boardExecution struct {
 	project      func(string, []wswhiteboard.Effect)
 }
 
+// ReserveWhiteboardSidecarChange excludes execution admission during a
+// prompt change. Only the per-key reservation survives the return to the
+// runner, so launch can read the board and render tools on this same store.
+func (b *WhiteboardStores) ReserveWhiteboardSidecarChange(key string) (func(), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil, errWhiteboardDraining
+	}
+	if b.executions[key] != nil || b.modeChanges[key] || len(b.modeChanges) >= maxBoardExecutions {
+		return nil, errors.New("whiteboard executor busy")
+	}
+	if b.modeChanges == nil {
+		b.modeChanges = make(map[string]bool)
+	}
+	b.modeChanges[key] = true
+	return sync.OnceFunc(func() {
+		b.mu.Lock()
+		delete(b.modeChanges, key)
+		b.mu.Unlock()
+	}), nil
+}
+
 func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return errWhiteboardDraining
 	}
-	if b.executions[p.boardKey] != nil || len(b.executions) >= maxBoardExecutions {
+	if b.modeChanges[p.boardKey] || b.executions[p.boardKey] != nil || len(b.executions) >= maxBoardExecutions {
 		return errors.New("whiteboard executor busy")
 	}
 	if b.executions == nil {
@@ -227,6 +250,8 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 }
 
 func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.AgentCaller, p *boardExecution, prompt string, turn *wsagent.OwnedTurn) error {
+	// Re-read the live opt-in under the reservation. A disable can land
+	// between the initial tool access check and reserveExecution.
 	lead, ok := s.boardSidecarLead(p.boardKey)
 	if !ok {
 		return errors.New("whiteboard executor is disabled")
