@@ -654,6 +654,9 @@ func TestTopicRailStickyHead(t *testing.T) {
 		".wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]):not(.msg) > :is(.entry-panel-head.wb-panel-stuck, .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools) {\n  position: sticky;",
 		`.wb-paired-b > div.entry-panel > .entry-panel-head.wb-panel-stuck > .pchev { position: static; }`,
 		".entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {\n  margin-top: var(--wb-stuck-comp, 0px);",
+		`.wb-paired-b > .entry-panel > [data-panel-note-slot] { grid-column: 1 / -1; grid-row: 2;`,
+		".wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) {\n  margin-top: var(--wb-stuck-comp, 0px);",
+		".wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) ~ .wb-pair-reply {\n  margin-top: 0;",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the shared stylesheet lacks %q", want)

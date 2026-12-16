@@ -246,9 +246,10 @@
 .wb-paired-b > .entry-panel > * { grid-column: 1 / -1; min-width: 0; }
 .wb-paired-b > .entry-panel > .entry-panel-head { grid-column: 1; grid-row: 1; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr); column-gap: 4px; row-gap: 3px; align-items: start; box-sizing: border-box; width: 100%; min-height: 24px; margin: 0; padding: 6px 4px 5px 10px; border: 0; border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background .14s ease; }
 .wb-paired-b > .entry-panel > .entry-panel-tools { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; justify-content: flex-end; gap: 4px; padding: 6px 32px 5px 4px; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); color: var(--wb-muted-fg); font-size: 11px; line-height: 18px; transition: background .14s ease; }
-.wb-paired-b > .entry-panel:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
-.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
-.wb-paired-b > .entry-panel[data-open]:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 17%, transparent); }
+.wb-paired-b > .entry-panel > [data-panel-note-slot] { grid-column: 1 / -1; grid-row: 2; box-sizing: border-box; max-width: 100%; padding: 0 8px 6px calc(10px + var(--h-av, 18px) + 4px); background: color-mix(in srgb, var(--wb-primary) 8%, transparent); transition: background .14s ease; }
+.wb-paired-b > .entry-panel:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+.wb-paired-b > .entry-panel[data-open]:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 17%, transparent); }
 .wb-paired-b > .entry-panel > .entry-panel-head:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
 .wb-paired-b > .entry-panel:not(.msg) > .entry-panel-head > .pmark { color: var(--wb-primary); }
 .entry-panel[data-open] > .entry-panel-head > .pmark .i:first-child { display: none; }
@@ -262,6 +263,7 @@
 .wb-paired-b > .entry-panel.msg { border-left-color: var(--wb-accent-policy); }
 .wb-paired-b > .entry-panel.msg > .entry-panel-head { cursor: default; background: transparent; }
 .wb-paired-b > .entry-panel.msg > .entry-panel-tools { padding-right: 8px; background: transparent; }
+.wb-paired-b > .entry-panel.msg > [data-panel-note-slot] { background: transparent; }
 /* Standalone pages have no sheet sprite; the dashboard re-enables these. */
 :where(.entry-panel-tools > .d-max, .entry-panel-tools > .d-min) { display: none; }
 .entry-panel-tools > a.mref { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; font: 600 11px var(--wb-mono); color: inherit; text-decoration: none; }
@@ -283,10 +285,10 @@
 .wb-paired-b > .entry-panel > .pfprev { margin: 4px 0 6px 12px; }
 /* Part backgrounds would bury an inset shadow; the pending ring is an outline. */
 .wb-panel-pending.wb-paired-b > .entry-panel { box-shadow: none; outline: 2px solid var(--wb-primary); outline-offset: -2px; }
-.wb-panel-pending.wb-paired-b > .entry-panel > :is(.entry-panel-head, .entry-panel-tools), .wb-panel-pending.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-bg)); }
+.wb-panel-pending.wb-paired-b > .entry-panel > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]), .wb-panel-pending.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-bg)); }
 .historical.wb-paired-b > .entry-panel:not(.msg) { border-left-color: var(--wb-muted-fg); }
-.historical.wb-paired-b > .entry-panel:not(.msg) > :is(.entry-panel-head, .entry-panel-tools), .historical.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools) { background: var(--wb-wash); }
-.historical.wb-paired-b > .entry-panel:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools) { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
+.historical.wb-paired-b > .entry-panel:not(.msg) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]), .historical.wb-paired-b > .entry-panel[data-open]:not(.msg) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: var(--wb-wash); }
+.historical.wb-paired-b > .entry-panel:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
 .historical.wb-paired-b > .entry-panel > .entry-panel-head > .pmark, .historical.wb-paired-b > .entry-panel > .entry-panel-head .entry-recap { color: var(--wb-muted-fg); }
 .historical.wb-paired-b > .entry-panel > .entry-body.doc-body { border-left: 0; border-top: 1px dashed var(--wb-line); }
 /* The arrival flash rings the header row (head and tools) from inside, so
@@ -302,6 +304,7 @@
   .pfname { max-width: 14ch; }
   .wb-paired-b > .entry-panel > .entry-panel-head { padding: 5px 3px 4px 8px; column-gap: 3px; }
   .wb-paired-b > .entry-panel:not(.msg) > .entry-panel-tools { padding: 5px 28px 4px 3px; gap: 3px; }
+  .wb-paired-b > .entry-panel > [data-panel-note-slot] { padding: 0 6px 5px calc(8px + var(--h-av, 18px) + 3px); }
   .wb-paired-b > .entry-panel > .entry-panel-head > .pchev { top: 5px; inset-inline-end: 6px; }
   .wb-paired-b > .entry-panel > .wb-pair-reply { padding: 7px 10px 9px var(--h-av, 18px); }
 }
@@ -317,7 +320,7 @@
 .wb-history-placeholder[hidden] > .wb-history-spin { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .entry-panel:not(.msg) > summary, .pchev, .history-gap, .gap-gutter, .gap-actions button { transition: none; }
-  .wb-paired-b > .entry-panel > :is(.entry-panel-head, .entry-panel-tools), .entry-panel-tools > .pfmention { transition: none; }
+  .wb-paired-b > .entry-panel > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]), .entry-panel-tools > .pfmention { transition: none; }
   .history-gap[data-loading] .gap-gutter::after, .entry-body[data-lazy][data-loading]::before, .wb-history-placeholder > .wb-history-spin { animation-play-state: paused; }
 }
 .topic { position: relative; }
@@ -462,6 +465,12 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
 .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools > :is(.mref, .pfnewer, .pdg-chip, .d-zoom-grp) { display: none !important; }
 .wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {
   margin-top: var(--wb-stuck-comp, 0px);
+}
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) {
+  margin-top: var(--wb-stuck-comp, 0px);
+}
+.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) ~ .wb-pair-reply {
+  margin-top: 0;
 }
 
 

@@ -462,6 +462,8 @@ async function assertInventoryAdmission(page) {
   // replaces wbBindBoard each time; rail must reinstall its admission hook.
   await page.addScriptTag({ url: baseURL + '/form.js' });
   await page.addScriptTag({ url: baseURL + '/form.js' });
+  // rail.js registers wbRail.refresh inside wsReadPhase(setup) on the next frame.
+  await page.waitForFunction(() => !!(window.wbRail && typeof window.wbRail.refresh === 'function'));
   for (const mode of ['children', 'stashed', 'history', 'bind']) {
     await page.evaluate(async mode => {
       const host = document.querySelector('#bcol'), p = document.querySelector('#p1');

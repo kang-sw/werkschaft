@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8b88ade0552998f2
 sage-review-design-reviewed: 8b88ade0552998f2
+completed: 2026-12-17
 ---
 
 # Move Whiteboard Paired Reply+Panel Note Slot to a Dedicated Header Row
@@ -87,3 +88,21 @@ In `agents-plugin-tool/internal/wswhiteboard/assets/`:
   - `go test -race -count=1 ./internal/wswhiteboard`
   - Run whiteboard paired-panel & header-row browser tests under `//go:build browser` with `WS_PLAYWRIGHT_MODULE`, `NODE_PATH`, and `PLAYWRIGHT_BROWSERS_PATH` set (`TestReplyPairBrowser` and `TestPanelHeaderRowsBrowser` in `./internal/wswhiteboard`; `TestBoardPairedPanelBrowser` in `./internal/wsdashboard`, declared in `agents-plugin-tool/internal/wsdashboard/board_paired_panel_browser_test.go#L1-L30`).
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` in `./internal/wstestutil` (`agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98`, `agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206`).
+
+### Result (3c233ae6) - 2026-12-17
+
+- **Landed (`b8a5e518f01e664811780d2ae2f5e3051395ab36..3c233ae61d7a57b18a0fa8c62c739afe5ce4bf3f`):**
+  - `f9402d6838ae` — Relocated `<span class="bpc-pill-slot" data-panel-note-slot></span>` out of `.entry-panel-tools` to a sibling immediately following `.entry-panel-tools` in `agents-plugin-tool/internal/wswhiteboard/assets/page-pair.tmpl` and byte-oracle `agents-plugin-tool/internal/wswhiteboard/testdata/board-json-legacy/page-pair.tmpl`; updated `agents-plugin-tool/internal/wswhiteboard/assets/page-stream.css` (dedicated `grid-column: 1 / -1; grid-row: 2` row with content-aligned indent, desktop & `@container (max-width: 440px)` padding, open/hover/msg/pending/historical/reduced-motion backgrounds, and `.wb-rail` `--wb-stuck-comp` transfer to populated `[data-panel-note-slot]:not(:empty)` while resetting `.wb-pair-reply` margin-top to `0`); updated `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board.css` (`[data-max]` 7-row grid with `[data-panel-note-slot]` on row 2, `.wb-pair-reply` row 3, `.entry-body.doc-body` row 6, `.pfprev` row 7, and hover tint); updated `agents-plugin-tool/frontend/src/board-json/testdata/golden-steps.json`.
+  - `3c233ae61d7a` — Added SSR assertions in `agents-plugin-tool/internal/wswhiteboard/reply_pair_render_test.go`, `reply_pair_lazy_target_test.go`, and `render_test.go`; added Chromium geometry regressions in `agents-plugin-tool/internal/wswhiteboard/testdata/reply-pair.browser.cjs` (`assertPairedNoteHeaderRow` across open/folded/msg, empty collapse, `data-bpc-key` binding, long-note row geometry, title width preservation, click non-toggle, `360px` narrow width, and `#bcol` sticky-rail `scrollHeight` invariance) via `reply_pair_browser_test.go`, plus `assertDashboardPairedLongNote` in `agents-plugin-tool/internal/wsdashboard/testdata/board-paired-panel.browser.cjs`; fixed pre-existing `wsReadPhase(setup)` race in `agents-plugin-tool/internal/wswhiteboard/testdata/panel-header-rows.browser.cjs`.
+- **Verification:**
+  - `node frontend/build.mjs --install && npm run --prefix frontend verify && python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check`: pass.
+  - `go test -race -count=1 -timeout 20m ./internal/wswhiteboard`: pass (`489.574s`).
+  - `go test -count=1 -short ./internal/wsdashboard`: pass (`203.263s`).
+  - `go test -tags browser -count=1 -v -run '^TestReplyPairBrowser$' ./internal/wswhiteboard`: pass (`30.45s`).
+  - `go test -tags browser -count=1 -v -run '^TestPanelHeaderRowsBrowser$' ./internal/wswhiteboard`: pass (`347.22s`).
+  - `go test -tags browser -count=1 -v -run '^TestBoardPairedPanelBrowser$' ./internal/wsdashboard`: pass (`2.20s`).
+  - `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: pass (`6.108s`).
+  - `go test -count=1 -run '^(TestFrontendSourceContract|TestJSTestwaitRatchet)$' ./internal/frontendcontract`: pass (`5.461s`).
+  - Visual comparison: `pair-open-dark-806.png` vs `mockup-opt-b.png` match; `pair-long-note-dark-806.png` vs `unpaired-long-note-dark-806.png` match.
+- **Review:** Independent 4-lens `full` review over `b8a5e518f01e664811780d2ae2f5e3051395ab36..3c233ae61d7a57b18a0fa8c62c739afe5ce4bf3f` (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`, clamped `:large` -> `:medium` by worker tier cap): all 4 lenses returned `clean` with zero findings.
+- **Decisions:** Preserved `rail.js` head/tools sticky cloning while transferring `--wb-stuck-comp` via CSS sibling rule to `:not(:empty)` note slots; mounted `#bcol` in `reply_pair_browser_test.go` to exercise real `rail.js` sticky-rail probes; fixed pre-existing `panel-header-rows.browser.cjs` `wbRail.refresh()` initialization race under `wsReadPhase(setup)`.
