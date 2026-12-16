@@ -9,6 +9,10 @@ related:
   261216-feat-global-docking-cross-track-verification: Stage 2 cross-track verification
   261213-feat-frontend-composite-accumulation-budget-gate: soft aggregate residency and idle budget coordination
   261210-feat-electron-ctrl-r-card-routing: soft active-card reload routing coordination
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 458c5f4e59a910af
+sage-review-completeness-reviewed: 458c5f4e59a910af
 ---
 
 # Tracker Stage 1 global docking adapter
@@ -17,7 +21,7 @@ related:
 
 Implement the Tracker adapter for Stage 1 of `261216-epic-global-panel-drawer-docking`: a single global `#bgal` card with an in-card store switcher and bidirectional Dock↔Float transfer of the existing live Tracker view. Users keep the active store, tab, filters, scroll, and drafts across host changes and session switching.
 
-Authority is the supplied Extension lead whiteboard's owner-confirmed (111)–(118). Shared core behavior belongs to `261216-feat-bgal-global-docking-contract-and-lifecycle`; this adapter consumes its landed contract. The parent Epic is being settled on sibling branch `impl/develop/ticket-global-panel-drawer-docking`; its exact stem remains authoritative.
+Authority is the supplied Extension lead whiteboard's owner-confirmed (111)–(118). Shared core behavior belongs to `261216-feat-bgal-global-docking-contract-and-lifecycle`; this adapter consumes its landed contract. The parent Epic is present in `todo/` at `ai-docs/tickets/todo/261216-epic-global-panel-drawer-docking.md`; its confirmed (119)–(121) and Cross-Child Invariants also govern this adapter, including the single dashboard document/window transfer boundary.
 
 ## Decisions
 
@@ -32,12 +36,12 @@ Authority is the supplied Extension lead whiteboard's owner-confirmed (111)–(1
 
 ## Source grounding
 
-Verified against HEAD `11412c2fcfe18e749192b221079ddc6316215afc`. Asset paths below share `agents-plugin-tool/internal/wsdashboard/assets/`; locate by symbols instead of treating line numbers as edit instructions.
+Revalidated against HEAD `01494e6518ff559cc30e6c5de6fc8faf2db04d54` on 2026-12-16 (original inspection: `11412c2fcfe18e749192b221079ddc6316215afc`). Asset paths below share `agents-plugin-tool/internal/wsdashboard/assets/`; locate by symbols instead of treating line numbers as edit instructions.
 
 - `tracker-drawer-views.js:272–291` documents shown-tab rendering and derives `layoutOf()` from `window.innerWidth`. A narrow docked card in a wide window therefore chooses the wrong layout. Replace viewport coupling with the actual mounted Tracker container.
-- `tracker-mount.js:61–77` constructs drawer/page/frame/overlay hosts. `:117–149` has existing `trackerSurfaceOpen`, `trackerActivity`, and `installTrackerLeases` for scroll, drawer observer, and wiki-frame placement; active predicates currently know drawer/page/window/popovers, not the new global host. `:639–643` installs resize observation; `:840` is the mount boundary.
+- `tracker-mount.js:61–77` constructs drawer/page/frame/overlay hosts. `:117–149` has existing `trackerSurfaceOpen`, `trackerActivity`, and `installTrackerLeases` for scroll, drawer observer, and wiki-frame placement; active predicates currently know drawer/page/window/popovers, not the new global host. `:633–649` contains window-resize handling and installs handle/drawer resize observers; `:840` is the mount boundary.
 - `tracker-view-helpers.js:50–62` owns shared `ui` state including store page and per-tab seen signatures. Preserve state ownership when moving the view; adding a second renderer around the same singleton globals is not multi-instance support.
-- `tracker.js:65,113–119,134` documents store identity, registry/hidden-store adapter methods, and one renderer `onChange(fn)` subscription. Extend the existing boundary through the shared contract rather than inventing a parallel store/SSE owner.
+- `tracker.js:10–11,113–130,134–137` documents store identity, registry/hidden-store adapter methods, and one renderer `onChange(fn)` subscription. Extend the existing boundary through the shared contract rather than inventing a parallel store/SSE owner.
 - `dashboard-tracker.js:296–367` reads store list/projections, distinguishes hidden stores, delays heavy view reads while the shell is held, and coordinates concurrent store reads. `:438–441` exposes registry methods. Respect this semantic/store ownership while suspending hidden renderer work.
 - Shared gaps are grounded in `cards-gallery-global.js:216–229,478–483` (shown without hidden), `:685–747` (destructive demotion), and `dashboard-panel-freeze.js:2–8` (projection-only freeze leaving ingestion and stores active).
 
@@ -51,19 +55,48 @@ The baseline frontend's `cards-gallery-global.js:356–375,421–449` renders un
 
 ## Constraints
 
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for `agents-plugin-wsflow/`, `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for `agents-plugin-tool/internal/`)
+- Convention: ai-docs/manuals/performance.md (declared for `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/testing.md (declared for `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for `agents-plugin-tool/internal/wsdashboard/assets/`, `agents-plugin-tool/internal/wswhiteboard/assets/`, `ai-docs/assets/mockups/`)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for `agents-plugin-tool/frontend/`, `agents-plugin-tool/internal/wsdashboard/assets/`, `agents-plugin-tool/internal/wswhiteboard/assets/`, `agents-plugin-tool/internal/wsdashboard/generated_assets.go`)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for `agents-plugin-tool/frontend/`, `agents-plugin-tool/internal/wsdashboard/assets/`, `agents-plugin-tool/internal/wswhiteboard/assets/`, `ai-docs/assets/mockups/`)
+
 Read `ai-docs/manuals/frontend-authoring.md`, `dashboard-style.md`, `live-ui-workflow.md`, `release-compatibility.md`, and `testing.md`, plus matching AGENTS implementation manuals (`shipped-surface-boundary.md`, `performance.md`). New typed frontend logic follows the TypeScript/build boundary.
 
 Use document scheduler Read → Compute → Write phases and ResizeObserver snapshots; observers/listeners record intent, and keyed writes preserve focus/IME/selection, drafts, and reading anchors. Keep retained DOM/data and protection leases bounded. Hidden/closed/off-screen renderers suspend expensive observers, recurring work, geometry, and their own producer subscriptions; shared semantic state/urgent notification delivery must remain correct. `WsPanelFreeze` alone does not meet this contract.
 
-This child consumes the core's finalized `focusOrCreateGlobal`, `createGlobalPanel`, `removeGlobalPanel`, live transfer hooks, and symmetric `shown(handle)` / `hidden(handle)` with explicit producer-lease handling. Do not add separate destructive transfer or ownership logic. Preserve existing history/remote restrictions and draft close guards. UI uses existing borderless tonal tokens and accessible controls.
+This child consumes the core's finalized `focusOrCreateGlobal`, `createGlobalPanel`, `removeGlobalPanel`, live transfer hooks, and symmetric `shown(handle)` / `hidden(handle)` with explicit producer-lease handling (pending 261216-feat-bgal-global-docking-contract-and-lifecycle). Do not add separate destructive transfer or ownership logic. Preserve existing history/remote restrictions and draft close guards. UI uses existing borderless tonal tokens and accessible controls.
 
 No simultaneous multi-store cards, global 2D split/layout persistence, backend schema bump, or Extension adapter work. Keep existing standalone/page/drawer Tracker behavior working. Soft budget and Ctrl-R tickets coordinate aggregate residency and active-card routing; they are not landing prerequisites.
+
+## Prior Decisions
+
+- 2e8c2d6d (2026-12-16, commit): "Owner sign-off (5310)=ok, (5311)=a, 0 ODQ" — bearing: supports
+- 261216-epic-global-panel-drawer-docking (2026-12-16, Decisions): "Scope live single-owner controller transfer and focus-existing to one dashboard document/window" — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/internal/wsdashboard/assets/tracker-mount.js, tracker-drawer-views.js, tracker-view-helpers.js, dashboard-tracker.js and shared gallery adapter integration |
+| scope.surface | cross-module | Tracker renderer, semantic store adapter and global gallery host registration/lifecycle |
+| scope.new_public_symbol | yes | New tracker kind adapter with detach/attach and shown/hidden hooks consumed by shared gallery; exact signatures pending core handoff |
+| scope.new_type_contract | yes | Live controller/DOM handle and producer-lease hooks cross the Tracker/gallery boundary under confirmed 5310 |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/frontend-tracker-harness.test.js, tracker_draft.test.js and tracker_projection_adapter.test.js exist; Phase 1 adds focused coverage without naming new test files |
+| complexity.reuse_points | confirmed | tracker-mount.js#L125-L149 activity leases, tracker.js#L134-L137 onChange subscription and cards-gallery-global.js#L216-L229 registry |
+| complexity.side_effect_risk | high | Live host/store changes can lose drafts or duplicate renderer subscriptions and producer leases |
+| risk.correctness | high | Singleton store switching, asynchronous rollback, unavailable targets and session changes must retain one usable owner |
+| risk.fit | high | Existing singleton UI and drawer/page activity predicates require integration with an unlanded shared ownership contract |
+| risk.test | high | VM coverage cannot alone establish live DOM identity, IME/focus, off-screen quiescence and container-only responsive behavior |
+| risk.security_or_contract | moderate | Canonical store identity and retained custom data must preserve history/remote restrictions and Backend T0 / Overall T1 with schema version 1 |
 
 ## Phases
 
 ### Phase 1: Integrate the singleton Tracker view with global ownership
 
-Depends on the landed Result and adapter handoff of `261216-feat-bgal-global-docking-contract-and-lifecycle`. Preparation on Tracker internals may proceed in parallel; no private competing core API. Consume the confirmed shared (5310) detach/attach hooks with core-owned transfer commit/rollback and (5311) another-store launch policy.
+Depends on the landed Result and adapter handoff of `261216-feat-bgal-global-docking-contract-and-lifecycle` (pending 261216-feat-bgal-global-docking-contract-and-lifecycle). Preparation on Tracker internals may proceed in parallel; no private competing core API. Consume the confirmed shared (5310) detach/attach hooks with core-owned transfer commit/rollback and (5311) another-store launch policy.
 
 Register `kind: "tracker"` with canonical `data: {store_id}`, the dynamic gallery `+` picker, and the shared focus/create/remove boundary. Add drawer Dock and docked-card Float/Pop-out entry points; both move the same live controller/DOM. Enforce one docked global Tracker card, with an in-card store switcher reflecting the canonical active store. Persist the selected identity in existing `data` without dropping unrelated fields; retain store-specific transient state when switching. Repeated same-target launches focus the owner; another-store launches focus the singleton and switch to the explicitly requested store while preserving each store's drafts/scroll and the singleton cap, per confirmed (5311).
 

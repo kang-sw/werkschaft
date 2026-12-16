@@ -15,9 +15,6 @@ const (
 // Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
 // allowlist to zero. Entries may only be lowered or removed.
 var briefByteCapAllowlist = map[string]int{
-	"agent.collection_release":      140,
-	"agent.list":                    85,
-	"agent.spawn_batch":             108,
 	"companion.act":                 132,
 	"companion.delegate_work":       162,
 	"companion.phone_pickup":        118,
@@ -31,7 +28,6 @@ var briefByteCapAllowlist = map[string]int{
 	"conv.workspace":                120,
 	"daemon.monitor":                102,
 	"daemon.request_permission":     101,
-	"delegation.report":             146,
 	"git.commit":                    95,
 	"git.followups":                 87,
 	"git.log":                       92,
@@ -45,15 +41,11 @@ var briefByteCapAllowlist = map[string]int{
 	"memo.list":                     98,
 	"note.write":                    97,
 	"rationale.query":               108,
-	"review.marker":                 97,
 	"session.register_user_command": 116,
 	"studio.inspect":                229,
 	"studio.preview":                119,
 	"studio.std_list":               101,
 	"studio.unpack":                 137,
-	"tickets.create_empty":          87,
-	"tickets.sage_stamp":            94,
-	"tickets.verify":                95,
 	"worktree.acquire":              88,
 	"worktree.release":              87,
 }
@@ -61,8 +53,6 @@ var briefByteCapAllowlist = map[string]int{
 // Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
 // allowlist to zero. Entries may only be removed.
 var briefDescDuplicationAllowlist = map[string]bool{
-	"agent.interrupt":                 true,
-	"agent.list":                      true,
 	"companion.delegate_work":         true,
 	"companion.phone_putdown":         true,
 	"companion.phone_read":            true,
@@ -75,7 +65,6 @@ var briefDescDuplicationAllowlist = map[string]bool{
 	"cron":                            true,
 	"dashboard.inbox_drain":           true,
 	"dashboard.intake":                true,
-	"delegation.report":               true,
 	"ext.chat.get_messages":           true,
 	"ext.chat.list_conversations":     true,
 	"ext.chat.propose_message":        true,
@@ -88,14 +77,12 @@ var briefDescDuplicationAllowlist = map[string]bool{
 	"memo.edit":                       true,
 	"memo.list":                       true,
 	"note.erase":                      true,
-	"path.generate":                   true,
 	"session.unregister_user_command": true,
 	"studio.file_delete":              true,
 	"studio.preview":                  true,
 	"studio.std_list":                 true,
 	"studio.std_read":                 true,
 	"studio.unpack":                   true,
-	"tickets.release":                 true,
 }
 
 func briefTargetCapForTier(tier ToolTier) int {
