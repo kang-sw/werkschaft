@@ -277,6 +277,11 @@ func (c *conv) checkReattach() {
 					c.crossHarnessRetired()
 					return
 				}
+				if c.recoveringBoardSidecar {
+					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
+					c.recoveryFailed(boardSidecarInterrupted)
+					return
+				}
 				if c.retireDowngradedWorker(hp, true) {
 					c.crossHarnessRetired()
 					return

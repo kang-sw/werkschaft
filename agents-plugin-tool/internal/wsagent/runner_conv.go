@@ -62,8 +62,10 @@ type conv struct {
 	worktreeCloseC chan string
 	done           chan struct{}
 	// owned is bound on the loop before the corresponding send.
-	owned          *OwnedTurn
-	ephemeralClose sync.Once
+	owned *OwnedTurn
+	// Set only when loading an unfinished dispatch without its live owner.
+	recoveringBoardSidecar bool
+	ephemeralClose         sync.Once
 
 	// These atomics mirror lock-guarded lifecycle and awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
@@ -836,6 +838,7 @@ func (c *conv) loop() {
 	defer beat.Stop()
 	// Settle the predecessor before inbox signals (including nested reports)
 	// can start a genuinely new turn.
+	c.recoverBoardSidecar()
 	if c.r.durableProcess(c.rec.Backend) {
 		if c.rec.DurableTurn == nil && c.requeueSteered() {
 			c.signalInbox()

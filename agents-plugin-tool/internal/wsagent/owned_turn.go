@@ -45,7 +45,13 @@ type OwnedTurn struct {
 // persistentTurn belongs to the conversation loop. Keep the prepared result
 // and delivery progress across checkpoint retries without touching Record.
 type persistentTurn struct {
-	bound atomic.Bool
+	bound      atomic.Bool
+	request    string
+	asJSON     bool
+	resolve    func(func(string) (string, error)) error
+	recoverKey func(Record) error
+	validate   func(string) error
+	exhausted  *Record
 	// prompt is the literal owned dispatch kept in memory until delivery or
 	// withdrawal. The inbox holds only an inert notice, so raw intent bodies
 	// never enter composer parsing or survive for replay.
@@ -75,6 +81,13 @@ func NewPersistentTurn(async bool, prepare func(TurnResult) TurnResult, settled 
 	t := NewOwnedTurn(async)
 	t.persistent = &persistentTurn{prepare: prepare, settled: settled}
 	return t
+}
+
+// ConfigureBoardSidecar attaches the daemon's route and binding checks before
+// admission. Only the request ID, reply format and send coverage survive a restart.
+func (t *OwnedTurn) ConfigureBoardSidecar(request string, asJSON bool, resolve func(func(string) (string, error)) error, recoverKey func(Record) error, validate func(string) error) {
+	p := t.persistent
+	p.request, p.asJSON, p.resolve, p.recoverKey, p.validate = request, asJSON, resolve, recoverKey, validate
 }
 
 func (t *OwnedTurn) isPersistent() bool { return t != nil && t.persistent != nil }

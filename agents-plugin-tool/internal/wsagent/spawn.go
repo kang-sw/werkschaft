@@ -148,7 +148,12 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.SystemPrompt = spec.SystemPrompt != ""
 	rec.WebResearchOnly = spec.WebResearchOnly
 	rec.CloseAfterReport = spec.owned != nil && !spec.owned.isPersistent()
-	recordWorkerInstruction(rec, spec.Prompt)
+	if spec.owned.isPersistent() {
+		// Do not make the first request a standing instruction on rotation.
+		rec.InitialPrompt = boardSidecarDispatchNotice
+	} else {
+		recordWorkerInstruction(rec, spec.Prompt)
+	}
 	if spec.Parent != nil {
 		parent := *spec.Parent
 		rec.Parent = &parent
@@ -317,6 +322,9 @@ func (c *conv) settleOrRetry(status, errText string, mark uint64) bool {
 	if c.pendingSettlement != nil {
 		return false
 	}
+	if c.owned.isPersistent() && status == TurnDone && c.usageLimitSettled {
+		status, errText = TurnFailed, "whiteboard executor usage limit reached"
+	}
 	if c.owned.isPersistent() && status == TurnDone && c.summaryReason == wslive.TurnAborted &&
 		!c.compactCutResume && !c.compactResume {
 		status = TurnInterrupted
@@ -341,7 +349,7 @@ func (c *conv) trySettlement(s settlementRetry) bool {
 	}
 	// A persistent call owns its terminal result through a failed write.
 	// Replaying its durable input here would execute it a second time.
-	if c.rec.Parent == nil || c.rec.DurableTurn != nil && !c.owned.isPersistent() {
+	if c.rec.Parent == nil || c.rec.DurableTurn != nil && !c.owned.isPersistent() && !c.recoveringBoardSidecar {
 		c.durableTurnError("save turn settlement", err)
 		c.retryDurableTurn()
 		return false
@@ -378,7 +386,15 @@ func (c *conv) retryTurnSettlement(status, errText string, mark uint64) error {
 }
 
 func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decision settlementDecision) (settlementErr error) {
+	recovered := c.recoveringBoardSidecar
+	if recovered {
+		status, errText = TurnInterrupted, boardSidecarInterrupted
+		mark = max(mark, c.rec.BoardSidecarMark)
+	}
 	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark}
+	if recovered {
+		res.Message = boardSidecarInterruption(c.record())
+	}
 	if status == TurnDone || status == TurnFailed {
 		res.Message = c.reply
 	}
@@ -459,7 +475,7 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	}
 	send := terminal && (owner == nil || claim == ownedAsync)
 	var mail childTurnMail
-	if send && !admitted && decision == settlementTerminal && c.r.opts.ChildMailStore != nil {
+	if send && !admitted && (decision == settlementTerminal || recovered) && c.r.opts.ChildMailStore != nil {
 		// Acceptance survives a failed child checkpoint, including a parent
 		// claim. Retry only the checkpoint before retiring that witness.
 		var err error

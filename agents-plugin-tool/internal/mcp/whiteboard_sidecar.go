@@ -115,9 +115,21 @@ func (s *Server) boardExecuteAllowed(key string, entry sessionEntry) bool {
 		(s.conversation == "" || s.conversation == wsmailbox.ReplyID(key)) && s.agents != nil && s.boardSidecarEnabled(key)
 }
 
-// boardSidecarFor also serves validation by the owner during reuse. Calls
-// on the worker connection must additionally pass boardSidecarCaller.
+// Worker calls require a live child as well as a live binding. The
+// creator checks the binding alone before the child record is published.
 func (s *Server) boardSidecarFor(key string, entry sessionEntry) (*subleadBoard, bool) {
+	board, ok := s.boundBoardSidecar(key, entry)
+	if !ok {
+		return nil, false
+	}
+	rec, ok := s.agentRecordReader().RecordByReplyID(wsmailbox.ReplyID(key))
+	if !ok || !rec.BoardSidecarFor(board.boardKey, key) || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
+		return nil, false
+	}
+	return board, true
+}
+
+func (s *Server) boundBoardSidecar(key string, entry sessionEntry) (*subleadBoard, bool) {
 	if key == "" || entry.scope != roleLead || entry.parent == "" || entry.companionRole != "" || key == entry.parent {
 		return nil, false
 	}

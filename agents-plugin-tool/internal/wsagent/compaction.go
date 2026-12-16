@@ -342,7 +342,7 @@ type compactRequest struct {
 // recordWorkerInstruction persists a worker's whole original prompt and
 // latest distinct parent/user instruction on Record alongside existing writes.
 func recordWorkerInstruction(rec *Record, text string) {
-	if rec == nil || rec.Lead {
+	if rec == nil || rec.Lead || rec.isBoardSidecar() {
 		return
 	}
 	trimmed := strings.TrimSpace(text)

@@ -460,6 +460,10 @@ func (c *conv) kick() {
 		return
 	}
 	if c.rec.DurableTurn != nil && c.r.durableProcess(c.rec.Backend) {
+		if c.owned.isPersistent() || c.recoveringBoardSidecar {
+			c.settleOrRetry(TurnInterrupted, "whiteboard executor interrupted", c.rec.TurnMark)
+			return
+		}
 		c.resumeDurableTurn()
 		return
 	}
@@ -708,6 +712,13 @@ func (c *conv) kickInput() {
 		if c.owned.isPersistent() {
 			c.owned.persistent.trackSteeredInput(rec)
 		}
+		if c.rec.isBoardSidecar() && boardSidecarNotice(rec.Entry.Text()) &&
+			(!c.owned.isPersistent() || rec.Name != c.owned.persistent.inputName) {
+			if orphanClaims[rec.Name] {
+				_ = wsinbox.AcknowledgeClaims(c.inbox, []string{rec.Name})
+			}
+			continue
+		}
 		operator := durable && c.rec.Lead && rec.Entry.Operator
 		var claims []string
 		if orphanClaims[rec.Name] {
@@ -953,6 +964,13 @@ func (c *conv) kickInput() {
 			return
 		}
 		c.durableTurnError("start durable turn", err)
+		if c.owned.isPersistent() {
+			if committed {
+				c.stopProcess("")
+			}
+			c.settleOrRetry(TurnFailed, err.Error(), mark)
+			return
+		}
 		if committed {
 			c.stopProcess("")
 			c.retryDurableTurn()

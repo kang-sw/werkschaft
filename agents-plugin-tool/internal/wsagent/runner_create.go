@@ -330,6 +330,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		return State{}, err
 	}
 	defer releaseAdmission()
+	if spawn != nil && spawn.owned.isPersistent() {
+		// Check the actual admitted account and route before minting a key.
+		candidate := Record{Model: rp.Definition.Model, Provider: rp.Definition.Provider}
+		spawn.apply(&candidate)
+		if err := r.checkBoardSidecarReplacement(spawn.owned.persistent.exhausted, rp.Definition.Backend, candidate.Provider, candidate.Model, storedAccountSlotID(slot.id)); err != nil {
+			return State{}, err
+		}
+	}
 	releaseDurableCreation := func() {}
 	if r.durableProcess(rp.Definition.Backend) {
 		release, err := r.admitDurableTransition()

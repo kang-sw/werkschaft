@@ -685,12 +685,29 @@ func (r *Runner) persistClosedAtStart(rec *Record) bool {
 // closed or gone, so no report of it reaches one, or that descends from
 // one. A finished child is not closed: it sleeps (agent_tools.go).
 func (r *Runner) orphansAtStart(open []Record) map[string]bool {
-	isOpen := map[string]bool{}
-	for _, rec := range open {
-		isOpen[rec.ReplyID] = true
+	byID := make(map[string]*Record, len(open))
+	for i := range open {
+		byID[open[i].ReplyID] = &open[i]
 	}
 	done := map[string]bool{}
-	stays := func(id string) bool { return isOpen[id] && !done[id] }
+	// Unlike ordinary ParentLead workers, a private executor can lose
+	// authority while both conversations still exist (a crash just after
+	// the binding CAS). Never rejoin that predecessor. An external lead
+	// has no runner row and is authenticated by the host on dispatch.
+	for _, rec := range open {
+		if !rec.isBoardSidecar() {
+			continue
+		}
+		id := rec.Parent.ReplyID
+		if lead := byID[id]; lead != nil {
+			if !lead.topLevelInteractiveLead() || !rec.BoardSidecarFor(lead.WSKey, lead.BoardSidecarKey) {
+				done[rec.ReplyID] = true
+			}
+		} else if _, known := r.memoryRecordOf(id); known {
+			done[rec.ReplyID] = true
+		}
+	}
+	stays := func(id string) bool { return byID[id] != nil && !done[id] }
 	for changed := true; changed; {
 		changed = false
 		for _, rec := range open {

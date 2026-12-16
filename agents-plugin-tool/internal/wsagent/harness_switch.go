@@ -40,6 +40,7 @@ type harnessTarget struct {
 	effort       string
 	provider     string
 	resolved     ResolvedProfile
+	sidecar      *boardSidecarRoute
 }
 
 // SwitchHarness switches hosted lead conversation id to spec's target harness
@@ -279,6 +280,17 @@ func (c *conv) switchBusy(rec Record) bool {
 	return false
 }
 
+func (r *Runner) switchTargetSlot(backend string) (string, slotCursor) {
+	slot, cur := r.effectiveHarnessSlotTarget(backend)
+	if r.opts.AccountSlots == nil || !wscred.SupportedSlotHarness(backend) {
+		return "", cur
+	}
+	if slot == "" {
+		slot = r.opts.AccountSlots.ActiveSlot(backend).ID
+	}
+	return storedAccountSlotID(slot), cur
+}
+
 type harnessSwitchState struct {
 	prevRec                 Record
 	hadQuotaContinuation    bool
@@ -325,15 +337,9 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	prevSlotCursor := c.harnessSlotCursor
 	prevHolding := c.holding
 	c.mu.Unlock()
-	var targetSlotID string
-	targetSlotCursor := c.r.currentHarnessSlotCursor(target.backend)
-	if c.r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.backend) {
-		dstSlot, dstCur := c.r.effectiveHarnessSlotTarget(target.backend)
-		if dstSlot == "" {
-			dstSlot = c.r.opts.AccountSlots.ActiveSlot(target.backend).ID
-		}
-		targetSlotID = storedAccountSlotID(dstSlot)
-		targetSlotCursor = dstCur
+	targetSlotID, targetSlotCursor := prevRec.AccountSlotID, prevSlotCursor
+	if target.sidecar == nil || target.backend != prevRec.Backend {
+		targetSlotID, targetSlotCursor = c.r.switchTargetSlot(target.backend)
 	}
 	var prevFailure *wslive.Notice
 	if c.failure != nil {
@@ -459,9 +465,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	if mode := c.r.companionLaunchMode(c.rec); mode != "" {
 		c.rec.selectPermissionMode(mode)
 	}
-	c.rec.Tier = ""
-	c.rec.TierBundle = ""
-	c.rec.TierBundleTier = ""
+	target.applyTier(&c.rec)
 	c.rec.PluginIsolation = ""
 	c.rec.PluginWarning = ""
 	c.syncStateLocked()
@@ -501,6 +505,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.AccountSlotStamp = cloneAccountSlotStamp(prev.AccountSlotStamp)
 	c.rec.AgyBypass = prev.AgyBypass
 	c.rec.QuotaContinuation = cloneQuotaContinuation(prev.QuotaContinuation)
+	c.rec.SpawnerBackend, c.rec.RootLeadHarness = prev.SpawnerBackend, prev.RootLeadHarness
 	c.rec.Tier = prev.Tier
 	c.rec.TierBundle = prev.TierBundle
 	c.rec.TierBundleTier = prev.TierBundleTier
@@ -632,9 +637,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 		c.rec.selectPermissionMode(mode)
 	}
 	c.rec.QuotaContinuation = nil
-	c.rec.Tier = ""
-	c.rec.TierBundle = ""
-	c.rec.TierBundleTier = ""
+	target.applyTier(&c.rec)
 	c.rec.PluginIsolation = ""
 	c.rec.PendingCompaction = saved
 	c.syncStateLocked()

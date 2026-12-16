@@ -316,7 +316,14 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			c.lastErr = appendDiagnostic(c.lastErr, "worker permission selection: "+err.Error())
 		}
 	}
+	c.recoveringBoardSidecar = rec.isBoardSidecar() && (rec.BoardSidecarRequest != "" || rec.TurnOpen ||
+		rec.DurableTurn != nil || slices.ContainsFunc(rec.Queued, queuedBoardSidecarNotice))
 	stalePendingCompaction := false
+	if loaded != nil && c.recoveringBoardSidecar &&
+		rec.PendingCompaction != nil && rec.PendingCompaction.Resume {
+		rec.PendingCompaction, c.rec.PendingCompaction = nil, nil
+		stalePendingCompaction = true
+	}
 	if loaded != nil && rec.PendingCompaction != nil {
 		pc := rec.PendingCompaction
 		durable := r.durableProcess(rec.Backend)
@@ -357,7 +364,11 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if rec.Lead && rec.NativeDiscardedAt != "" && rec.SessionID == "" && (c.compactNote == "" || c.compactNote == restartRestoreMarker) {
 		c.queueNativeRecoveryRestore()
 	}
-	c.refreshHeld()
+	if !spawnPending && rec.isBoardSidecar() {
+		c.restoreBoardSidecarInbox()
+	} else {
+		c.refreshHeld()
+	}
 	c.live.coverage = c.snapshotCoverage
 	if rec.Lead {
 		c.leadCompactionMode(rec)

@@ -53,6 +53,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool) error {
 	durable := c.r.durableProcess(next.Backend)
 	hadSteers := len(next.DurableSteers) > 0
 	stageTurnSettlement(&next, res, now, interim)
+	c.checkpointBoardSidecar(&next, res, interim)
 	if durable {
 		c.stageDurableSettlement(&next, c.compactCutResume)
 		if inject := c.r.opts.beforeDurableWrite; inject != nil {
@@ -66,6 +67,14 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool) error {
 	}
 	c.mu.Lock()
 	c.rec.ActiveMs, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.TurnStartedAt, next.TurnOpen
+	if next.isBoardSidecar() {
+		if !interim {
+			c.recoveringBoardSidecar = false
+		}
+		c.rec.BoardSidecarRequest, c.rec.BoardSidecarMark, c.rec.BoardSidecarJSON = next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON
+		c.rec.BoardSidecarQuota, c.rec.BoardSidecarResetAt = next.BoardSidecarQuota, next.BoardSidecarResetAt
+		c.rec.Queued, c.rec.PendingCompaction = next.Queued, next.PendingCompaction
+	}
 	c.rec.LastTurn, c.rec.Voided, c.rec.LastActiveAt = next.LastTurn, next.Voided, next.LastActiveAt
 	if durable {
 		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers

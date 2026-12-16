@@ -234,22 +234,35 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Refresh trusted routing from the current hosted lead on every call,
+	// including the first call after its own harness switch.
+	caller.RootLeadHarness = lead.Backend
+	turn.ConfigureBoardSidecar(p.id, p.json, s.resolveBoardExecutorRoute, func(old wsagent.Record) error {
+		return s.recoverBoardExecutorKey(p.boardKey, lead.BoardSidecarKey, old)
+	}, func(child string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current, ok := s.boardSidecarLead(p.boardKey)
+		if !ok || current.BoardSidecarKey != child || current.Backend != lead.Backend {
+			return errors.New("whiteboard executor binding changed")
+		}
+		return nil
+	})
 	if child := lead.BoardSidecarKey; child != "" {
 		p.mu.Lock()
 		p.childKey = child
 		p.mu.Unlock()
-		entry, found, _ := s.sessions.inspect(child)
-		board, valid := s.boardSidecarFor(child, entry)
-		if !found || !valid || board.boardKey != p.boardKey {
-			return errors.New("whiteboard executor binding unavailable")
-		}
 		runner, ok := s.agents.(interface {
 			ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
 		})
 		if !ok {
 			return errors.New("whiteboard executor continuation unavailable")
 		}
-		return runner.ContinueBoardSidecar(caller, child, prompt, turn)
+		err := runner.ContinueBoardSidecar(caller, child, prompt, turn)
+		if !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+			return err
+		}
 	}
 	binder, ok := s.agents.(interface {
 		BindBoardSidecar(boardKey, previousKey, childKey string) error
@@ -287,7 +300,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 				return err
 			}
 			admitted = child
-			if _, ok := s.boardSidecarFor(child, entry); !ok {
+			if _, ok := s.boundBoardSidecar(child, entry); !ok {
 				return errors.New("whiteboard executor binding not confirmed")
 			}
 			return nil
@@ -298,14 +311,20 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 		Playbook: whiteboardExecutorPlaybook, Prompt: prompt, Authority: "read-only", Label: whiteboardExecutorPlaybook, Owned: turn,
 	}, render)
 	if err != nil && admitted != "" {
-		// Admission precedes child creation. Undo only our successful CAS,
-		// leaving any newer binding and the immutable identity marker intact.
+		// A committed transfer revoked the predecessor. Clear only our
+		// own failed admission, never reauthorize the old key.
 		if rollback := binder.BindBoardSidecar(p.boardKey, admitted, ""); rollback != nil {
 			return errors.Join(err, rollback)
 		}
 	}
 	if err == nil && admitted == "" {
 		return errors.New("whiteboard executor was not admitted")
+	}
+	if admitted != "" && lead.BoardSidecarKey != "" {
+		// Only the successful CAS winner retires its predecessor.
+		if runner, ok := s.agents.(interface{ RetireBoardSidecar(string, string) }); ok {
+			runner.RetireBoardSidecar(p.boardKey, lead.BoardSidecarKey)
+		}
 	}
 	return err
 }

@@ -92,6 +92,15 @@ type Record struct {
 	// lead's binding and the child's immutable marker together grant access.
 	BoardSidecarEnabled bool   `json:"board_sidecar_enabled,omitempty"`
 	BoardSidecarKey     string `json:"board_sidecar_key,omitempty"`
+	// Worker-only dispatch boundary. Keep these additive members top-level
+	// so older record writers retain them. No instructions or board data.
+	BoardSidecarRequest string `json:"board_sidecar_request,omitempty"`
+	BoardSidecarMark    uint64 `json:"board_sidecar_mark,omitempty"`
+	BoardSidecarJSON    bool   `json:"board_sidecar_json,omitempty"`
+	// Exhaustion belongs to this record's backend/provider/model. A known
+	// reset allows the same child to recover without changing accounts.
+	BoardSidecarQuota   bool  `json:"board_sidecar_quota,omitempty"`
+	BoardSidecarResetAt int64 `json:"board_sidecar_reset_at,omitempty"`
 	// ConvHistoryAccess opts this lead session into the conv.* conversation
 	// history MCP tools. Additive top-level member (T0).
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`

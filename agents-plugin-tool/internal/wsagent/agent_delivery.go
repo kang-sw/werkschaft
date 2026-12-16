@@ -940,7 +940,7 @@ func (r *Runner) expiredAtStartProtected(open []Record, dead map[string]*admissi
 		if rec.LastTurn != nil {
 			mark = max(mark, rec.LastTurn.Mark)
 		}
-		return !protected[rec.ReplyID] &&
+		return !protected[rec.ReplyID] && rec.BoardSidecarRequest == "" &&
 			(rec.PendingCompaction == nil || !rec.PendingCompaction.Resume) &&
 			rec.DurableTurn == nil && len(rec.DurableSteers)+len(rec.DurableInboxClaims) == 0 &&
 			!hasLegacyChildMailKeys(rec.unknown) && dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&

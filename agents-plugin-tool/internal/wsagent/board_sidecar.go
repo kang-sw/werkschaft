@@ -22,7 +22,7 @@ var BoardSidecarWSTools = []string{"whiteboard.update", "whiteboard.query", "whi
 // delivered; no intent body or replayable frame enters the normal inbox.
 const boardSidecarDispatchNotice = "Whiteboard executor dispatch notice."
 
-// ErrBoardSidecarUnavailable identifies a missing or closed conversation.
+// ErrBoardSidecarUnavailable allows replacement of an unrecoverable or exhausted child.
 // Busy, mismatched and temporarily inaccessible children retain their binding.
 var ErrBoardSidecarUnavailable = errors.New("whiteboard executor is closed or missing")
 
@@ -34,50 +34,109 @@ func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt strin
 		strings.TrimSpace(prompt) == "" || !turn.isPersistent() {
 		return badRequest("whiteboard executor requires a lead, child key, prompt and persistent turn")
 	}
+	p := turn.persistent
+	if p.resolve == nil || p.validate == nil || p.recoverKey == nil || caller.Parent.ReplyID != wsmailbox.ReplyID(caller.PolicyKey) {
+		return badRequest("invalid whiteboard executor request")
+	}
+	if err := p.validate(childKey); err != nil {
+		return err
+	}
+	check := func(rec Record, exists bool) error {
+		if exists && (!rec.BoardSidecarFor(caller.PolicyKey, childKey) || *rec.Parent != caller.Parent) {
+			return badRequest("whiteboard executor does not match this lead")
+		}
+		if exists && r.sidecarExhausted(rec) {
+			p.exhausted = &rec
+		}
+		if err := p.recoverKey(rec); err != nil {
+			return err
+		}
+		if !exists || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
+			return ErrBoardSidecarUnavailable
+		}
+		return nil
+	}
 	id := wsmailbox.ReplyID(childKey)
 	c, err := r.open(id)
 	if err != nil {
-		if (err == errUnknown || err == errClosed) && !r.isParked(id) && !r.stopping.Load() {
-			return ErrBoardSidecarUnavailable
+		if (err == errUnknown || err == errClosed || err == errPiRetired) && !r.isParked(id) && !r.stopping.Load() {
+			old, exists := r.recordOf(id)
+			if !exists && err != errUnknown {
+				return err // transient read of a known, cold record
+			}
+			if checkErr := check(old, exists); checkErr != nil {
+				return checkErr
+			}
+			// A concurrent reopen published a live record. Don't replace it.
+			return conflict("whiteboard executor is transitioning")
 		}
 		return err
 	}
 	if !c.do(func() {
 		rec := c.record()
-		switch {
-		case rec.WSKey != childKey || rec.Parent == nil || *rec.Parent != caller.Parent || rec.Lead ||
-			rec.Playbook != "whiteboard-executor" || rec.CloseAfterReport:
-			err = badRequest("whiteboard executor does not match this lead")
-		case rec.ClosedAt != "":
-			err = ErrBoardSidecarUnavailable
-		case c.owned != nil || !c.canKick() || c.hasPendingKick() || c.compacting || c.compactCommand ||
+		if rec.ClosedAt != "" || rec.RetiredNonRecoverable {
+			err = check(rec, true)
+			return
+		}
+		if c.owned != nil || c.recoveringBoardSidecar || rec.BoardSidecarRequest != "" ||
+			!c.canKick() || c.hasPendingKick() || c.compacting || c.compactCommand ||
 			c.compactPending != nil || c.compactResume || c.summaryPending != nil || c.wrapHold ||
-			c.modelWaitBackoffC != nil || c.hasQuotaContinuation() || len(c.approvals) != 0:
+			c.modelWaitBackoffC != nil || c.hasQuotaContinuation() || len(c.approvals) != 0 {
 			err = conflict("whiteboard executor is busy")
-		default:
-			if _, _, err = r.deliveryAdmission(c); err == nil {
-				err = c.sendPersistent(prompt, caller.Parent.ReplyID, turn)
-			}
+			return
+		}
+		if err = check(rec, true); err == nil {
+			err = c.continueBoardSidecar(caller, rec, prompt, turn)
 		}
 	}) {
-		if c.record().ClosedAt != "" {
-			return ErrBoardSidecarUnavailable
-		}
 		return conflict("whiteboard executor is transitioning")
 	}
-	return err
+	return awaitRotation(err)
+}
+
+func (c *conv) continueBoardSidecar(caller AgentCaller, rec Record, prompt string, turn *OwnedTurn) error {
+	p := turn.persistent
+	target, err := c.r.boardSidecarTarget(caller, rec, p.resolve)
+	if err != nil {
+		return err
+	}
+	if p.exhausted != nil {
+		if target == nil || target.backend == rec.Backend && target.provider == rec.Provider && target.model == rec.Model {
+			return conflict("whiteboard executor usage limit reached")
+		}
+		return ErrBoardSidecarUnavailable
+	}
+	if target != nil {
+		err = c.rotateBoardSidecar(rec, target)
+	}
+	return afterRotation(err, func(err error) error {
+		if err != nil {
+			return err
+		}
+		if _, _, err := c.r.deliveryAdmission(c); err != nil {
+			return err
+		}
+		return c.sendPersistent(prompt, caller.Parent.ReplyID, turn)
+	})
 }
 
 // sendPersistent runs on the loop. Check for a competing Send under its
 // write locks, then attach ownership before the inbox can observe the send.
 func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
+	p := owner.persistent
+	if p.validate == nil || p.request == "" {
+		return badRequest("invalid whiteboard executor request")
+	}
+	if err := p.validate(c.rec.WSKey); err != nil {
+		return err
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	c.mu.Lock()
 	// Codex and Pi report -1 when the task count is unknown. As in
 	// idleNow, only a positive count represents known background work.
 	if c.owned != nil || c.expiring || c.turn || c.bgTasks > 0 || c.holding || c.ownsLiveExec() ||
-		c.rec.TurnOpen || c.held != 0 ||
+		c.rec.TurnOpen || c.rec.BoardSidecarRequest != "" || c.held != 0 ||
 		c.sends > max(c.settled.mark, c.voided) || len(c.rec.Mail)+len(c.rec.Reports)+len(c.rec.Queued) != 0 ||
 		(sender != "" && c.spawnPending) || !owner.persistent.bound.CompareAndSwap(false, true) {
 		c.mu.Unlock()
@@ -92,7 +151,31 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 		owner.persistent.prompt = ""
 		return err
 	}
-	owner.persistent.inputName = name
+	p.inputName = name
+	// The loop cannot drain the notice before this write. The caller never
+	// receives an in-flight acknowledgement for an uncheckpointed request.
+	next := c.record()
+	next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON = p.request, p.inputMark, p.asJSON
+	next.BoardSidecarQuota, next.BoardSidecarResetAt = false, 0
+	if err := c.writeRecord(next); err != nil {
+		if _, err := wsinbox.Cancel(c.inbox, name); err == nil {
+			c.inboxMutated(1)
+		}
+		c.mu.Lock()
+		delete(c.deliverySenders, p.inputMark)
+		c.voided, c.rec.Voided = p.inputMark, p.inputMark
+		c.mu.Unlock()
+		c.owned = nil
+		p.prompt = ""
+		c.refreshHeld()
+		return errors.New("could not persist whiteboard executor dispatch")
+	}
+	c.mu.Lock()
+	c.rec.BoardSidecarRequest, c.rec.BoardSidecarMark, c.rec.BoardSidecarJSON = next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON
+	c.rec.BoardSidecarQuota, c.rec.BoardSidecarResetAt = false, 0
+	c.recordDirty = false
+	c.mu.Unlock()
+	p.exhausted, p.validate, p.resolve, p.recoverKey = nil, nil, nil, nil
 	owner.bind(func() {
 		c.r.grantWorkLater(func() {
 			c.do(func() { c.cancelPersistent(owner) })
