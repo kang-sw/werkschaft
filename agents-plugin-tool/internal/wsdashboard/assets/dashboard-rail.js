@@ -390,9 +390,9 @@
   // the rail region): what a keyboard or menu move did.
   var rliveEl = null;
   function railSay(text) { if (rliveEl) rliveEl.textContent = text; }
-  // railName is a session row's name as shown: its label, else its
-  // reply-id.
   function railName(row) {
+    var api = row?.ownerDocument?.defaultView?.WsRail || (typeof WsRail !== "undefined" && WsRail);
+    if (api?.fullName) return api.fullName(row);
     var nm = row && row.querySelector(".rid");
     return nm ? nm.textContent : "";
   }
@@ -679,6 +679,33 @@
     var list = $("rlist"), body = list && WsRail.legacyImport(railStore, list.hasAttribute("data-layout-empty"));
     if (body) layoutPost(body, function (status, v) { WsRail.legacyDone(railStore, v); });
   }
+  // Both editors and folder drops land the server's label before projection.
+  function railSetLabel(row, label) {
+    var id = row.getAttribute("data-rid"), pen = row.querySelector(".drren");
+    var nm = row.querySelector(".rid"), cp = row.querySelector(".drcopy");
+    if (!id || !pen || !nm) return;
+    pen.setAttribute("data-label", label);
+    nm.textContent = label || id;
+    nm.classList.toggle("lbl", !!label);
+    if (label) nm.setAttribute("title", label + " · " + id); else nm.removeAttribute("title");
+    if (cp) labelCopy(cp, label);
+    WsRail.restoreSources?.(row, "shp-source");
+    var title = row.querySelector("template.shp-source")?.content?.querySelector(".rhc-title");
+    if (title) title.textContent = label || id;
+    // The shell mirrors the frame's header, but activeLead reads the frame.
+    if (id === rid) {
+      var sn = region("head")?.querySelector(".sname");
+      if (sn && sn.getAttribute("data-label") !== label) labelShow(sn, label);
+      var frame = typeof shOn !== "undefined" && shOn?.el?.contentDocument;
+      if (frame && frame.documentElement.getAttribute("data-rid") === id) {
+        var inner = frame.querySelector("#r-head .sname");
+        if (inner && inner.getAttribute("data-label") !== label) labelShow(inner, label);
+      }
+    }
+    railMarks();
+  }
+  if (shell && WsRail) WsRail.setLabel = railSetLabel;
+
   // railRename runs the head's rename (labelStart) on a rail row: the name,
   // its hosted mark and branch tag give way to the input before the row's
   // tail, which posts to that session's label route; a save shows the label
@@ -687,22 +714,15 @@
   function railRename(row) {
     if (!row || railEditing()) return;
     var id = row.getAttribute("data-rid") || "", s1 = row.querySelector(".s1"), nm = row.querySelector(".rid");
-    var pen = row.querySelector(".drren"), cp = row.querySelector(".drcopy"), list = $("rlist");
+    var pen = row.querySelector(".drren"), list = $("rlist");
     var at = row.querySelector(".drtail");
     if (!id || !s1 || !nm || !pen || !at) return;
     labelStart({
       box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".ebn"), row.querySelector(".ubn"), row.querySelector(".cbn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
       label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,
       ph: id, aria: pen.getAttribute("aria-label") || "",
-      saved: function (label) {
-        pen.setAttribute("data-label", label);
-        nm.textContent = label || id;
-        nm.classList.toggle("lbl", !!label);
-        if (label) nm.setAttribute("title", id); else nm.removeAttribute("title");
-        if (cp) labelCopy(cp, label);
-        var h = region("head"), sn = id === rid && h ? h.querySelector(".sname") : null;
-        if (sn) labelShow(sn, label);
-      },
+      child: function () { return row.closest(".rkids"); },
+      saved: function (label) { railSetLabel(row, label); },
       ended: railRelease
     });
   }

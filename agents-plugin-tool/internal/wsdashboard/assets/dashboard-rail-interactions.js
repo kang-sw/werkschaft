@@ -881,10 +881,9 @@
   function rdDropLife(item, plan) {
     if (plan.risks && plan.risks.length) {
       var del = plan.targetSection === "del";
-      var nm = item.querySelector(".rid");
       railConfirmOpen({
         rid: plan.rid,
-        label: nm ? nm.textContent : plan.rid,
+        label: railName(item) || plan.rid,
         targetSection: plan.targetSection,
         title: wsT(del ? "js.rail.confirm.del.title" : "js.rail.confirm.arch.title"),
         note: wsT(del ? "js.lead.close.note" : "js.lead.archive.note"),

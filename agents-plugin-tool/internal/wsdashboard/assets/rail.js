@@ -265,6 +265,10 @@
   var KIDS_COLLAPSED = "ws.dashboard.railkids";
   function kidsCollapsed(store) { return stringSet(store, KIDS_COLLAPSED); }
   function attr(el, k) { return el && el.getAttribute ? el.getAttribute(k) : null; }
+  // The visible .rid may be only the leaf of a folder path.
+  function fullName(row) {
+    return attr(row?.querySelector?.(".drren"), "data-label") || attr(row, "data-rid") || "";
+  }
   function kidsOf(row) {
     var k = row && row.nextSibling;
     return k && hasClass(k, "rkids") ? k : null;
@@ -1507,6 +1511,7 @@
     dropRefusal: dropRefusal,
     kidsCollapsed: kidsCollapsed,
     wtCollapsed: wtCollapsed,
+    fullName: fullName,
     rowFacts: rowFacts,
     dropZone: dropZone,
     dropNoop: dropNoop,
