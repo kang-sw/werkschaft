@@ -43,6 +43,7 @@ type fileSnapshot struct {
 	harnessInstructions       map[string]cachedHarnessInstructions
 }
 type configDirectory struct {
+	canonicalDir string         // Empty when an ancestor may retarget outside the watch.
 	watchedID    wsstate.FileID // Zero for parent watches and unverified directories.
 	revision     atomic.Uint64
 	healthy      atomic.Bool
@@ -92,10 +93,13 @@ func (d *configDirectory) start(dir string, now time.Time) {
 	// Use bounded revalidation without opening an untrustworthy native watch.
 	wsstate.CountFileIO("eval_symlinks")
 	if real, err := filepath.EvalSymlinks(watched); err != nil || !configWatchNameEqual(filepath.Clean(real), filepath.Clean(watched)) {
+		d.canonicalDir = ""
 		d.healthy.Store(false)
 		d.revision.Add(1)
 		return
 	}
+	// Keep the full spelling even for a missing child or a failed watch.
+	d.canonicalDir = notifyRawPath(dir)
 	stop, err := startConfigWatch(watched, func(name string) {
 		if next != "" {
 			if name == "" || configWatchNameEqual(name, next) {
@@ -317,6 +321,19 @@ func configDirectoryID(dir string) wsstate.FileID {
 	return stamp.ID
 }
 
+// Reuse a leased name only after checking its current ID. A directory can
+// move with its watch intact, and the new path may only have a parent watch.
+func configWriterHintLocked(writer string, target wsstate.FileID) (hint string, verified bool) {
+	if target != (wsstate.FileID{}) {
+		hint = canonicalNotifyKey(writer)
+		if d := snapshots.dirs[hint]; d != nil && d.healthy.Load() && d.watchedID == target &&
+			(hint == writer || configDirectoryID(hint) == target) {
+			return hint, true
+		}
+	}
+	return resolveCanonicalNotifyKey(notifyRawPath(writer)), false
+}
+
 // Match directories only. Resolving the leaf would follow a file symlink that
 // the writer's rename replaces. A leased name can suggest a candidate but can
 // neither prove identity nor exclude a retargeted alias.
@@ -324,6 +341,7 @@ func configMatchesLocked(path string) configPublication {
 	matches := make(configPublication)
 	writer, base := filepath.Dir(path), filepath.Base(path)
 	var hint string
+	var verified bool
 	var target wsstate.FileID
 	for key, snap := range snapshots.files {
 		if filepath.Base(key) != base {
@@ -331,26 +349,21 @@ func configMatchesLocked(path string) configPublication {
 		}
 		if hint == "" {
 			target = configDirectoryID(writer)
-			if target == (wsstate.FileID{}) {
-				// Without an ID, even the writer's leased name may be stale.
-				hint = resolveCanonicalNotifyKey(notifyRawPath(writer))
-			} else {
-				hint = canonicalNotifyKey(writer)
-			}
+			hint, verified = configWriterHintLocked(writer, target)
 		}
 		dir := filepath.Dir(key)
 		d := snapshots.dirs[dir]
 		id := target
-		if dir != writer {
-			// Only a direct, healthy watch can rule out an unrelated
-			// directory without another filesystem probe.
-			if d.healthy.Load() && d.watchedID != (wsstate.FileID{}) &&
-				d.watchedID != target && !configWatchNameEqual(dir, hint) {
+		if dir != writer && !(verified && dir == hint) {
+			// Canonical paths can be narrowed in memory even without a
+			// direct watch. Always probe aliases, regardless of their lease.
+			if d.canonicalDir != "" && !configWatchNameEqual(d.canonicalDir, hint) &&
+				(target == (wsstate.FileID{}) || d.watchedID != target) {
 				continue
 			}
 			id = configDirectoryID(dir)
 			if id == (wsstate.FileID{}) || target == (wsstate.FileID{}) {
-				if !configWatchNameEqual(dir, hint) && !configWatchNameEqual(canonicalNotifyKey(dir), hint) {
+				if d.canonicalDir == "" && !configWatchNameEqual(resolveCanonicalNotifyKey(notifyRawPath(dir)), hint) {
 					continue
 				}
 				id = wsstate.FileID{} // Uncertain matches must reload.
