@@ -69,7 +69,7 @@ function installNativeBridges(options = {}) {
   const {
     ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, isCaptureSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
     Notification, clipboard, app, dock = app?.dock, platform = process.platform, aumid, log, timers,
-    nativeImage, onTheme, replaceDaemon, now, fs, iconPath,
+    nativeImage, onTheme, replaceDaemon, now, fs, iconPath, traceCapture,
   } = options;
   if (!ipcMain || typeof isDashboardSender !== 'function') throw new TypeError('installNativeBridges needs ipcMain and isDashboardSender');
   const say = logger(log);
@@ -244,6 +244,21 @@ function installNativeBridges(options = {}) {
       return { ok: false, error: message(error) };
     }
   });
+
+  if (traceCapture) {
+    handle(DASHBOARD.TRACE_STATE, null, (_event, payload) =>
+      !disposed && payload === undefined ? traceCapture.status() : null);
+    handle(DASHBOARD.TRACE_TOGGLE, null, async (event, payload) => {
+      if (disposed || payload !== undefined || !isMainWindowFocusedAndVisible(mainWindow())) return null;
+      const frame = event.senderFrame;
+      try {
+        // Recheck the pinned top frame after crossing the renderer boundary.
+        if (await frame.executeJavaScript('navigator.userActivation.isActive') !== true) return null;
+        if (disposed || !allowed(event) || event.senderFrame !== frame || event.sender.mainFrame !== frame) return null;
+        return await traceCapture.toggle();
+      } catch { return null; }
+    });
+  }
   handle(DASHBOARD.DUMP_COPY, false, (_event, path) => {
     if (!clipboard || typeof path !== 'string' || !path || path.length > 32768 || path.includes('\0')) return false;
     try { clipboard.writeText(path); return true; } catch { return false; }

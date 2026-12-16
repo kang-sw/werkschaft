@@ -10,6 +10,9 @@ const DASHBOARD = Object.freeze({
   TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
+  TRACE_STATE: 'ws:trace:state',
+  TRACE_TOGGLE: 'ws:trace:toggle',
+  TRACE_CHANGED: 'ws:trace:changed',
   DUMP_COPY: 'ws:dump:copy',
   FRONTEND_BREADCRUMBS: 'ws:frontend:breadcrumbs',
   COMPANION_SHORTCUT: 'ws:companion-shortcut',

@@ -65,7 +65,7 @@ function windowOptions({ main, platform = process.platform, preload, icon, ownTi
   return options;
 }
 
-function buildCaps({ shellVersion, apiVersion, speech = false, audioDuck = false, update = true, tray = false, platform = process.platform }) {
+function buildCaps({ shellVersion, apiVersion, speech = false, audioDuck = false, update = true, tray = false, traceCapture = false, platform = process.platform }) {
   // No configured updater (empty pubkey / unknown bundle): omit update.v1.
   const features = BASE_FEATURES.filter((f) => update || f !== 'update.v1');
   if (platform === 'win32' || platform === 'linux') features.push('titlebar.v1');
@@ -73,6 +73,7 @@ function buildCaps({ shellVersion, apiVersion, speech = false, audioDuck = false
   if (audioDuck) features.push('audio-duck.v1');
   features.push('meeting-recording.v1');
   if (tray) features.push('tray.v1');
+  if (traceCapture) features.push('trace-capture.v1');
   return Object.freeze({
     shell: 'electron',
     platform,

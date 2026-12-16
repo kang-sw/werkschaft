@@ -130,6 +130,7 @@ class BrowserCards {
   constructor(o = {}) {
     this._window = o.window;
     this._onCameraInput = o.onCameraInput;
+    this._onTraceInput = o.onTraceInput;
     this._onRendererIncident = typeof o.onRendererIncident === 'function' ? o.onRendererIncident : null;
     this._suppressed = false;
     this._View = o.WebContentsView;
@@ -439,6 +440,7 @@ class BrowserCards {
     const wc = child.wc;
     require('./companion-shortcut.cjs').attachCompanionShortcut(wc, this._dashboard);
     const live = () => this._pool.peek(child.id) === child;
+    this._onTraceInput?.(wc, () => live() && !child.crashed && child.shown && wc.isFocused());
     if (this._onCameraInput) wc.on('before-input-event', (event, input) => {
       if (live() && !child.crashed && child.shown && wc.isFocused()) this._onCameraInput(this._dashboard, event, input);
     });

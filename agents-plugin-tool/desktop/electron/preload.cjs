@@ -34,6 +34,9 @@ const CHANNELS = Object.freeze({
   TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
+  TRACE_STATE: 'ws:trace:state',
+  TRACE_TOGGLE: 'ws:trace:toggle',
+  TRACE_CHANGED: 'ws:trace:changed',
   DUMP_COPY: 'ws:dump:copy',
   FRONTEND_BREADCRUMBS: 'ws:frontend:breadcrumbs',
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
@@ -170,8 +173,27 @@ function installDesktop(init) {
     info: () => ipcRenderer.invoke(CHANNELS.DAEMON_INFO),
     replace: () => (activated() ? ipcRenderer.invoke(CHANNELS.DAEMON_REPLACE) : refused()),
   });
+
+  const trace = {};
+  if (init.caps?.features?.includes('trace-capture.v1')) {
+    const listeners = new Set();
+    ipcRenderer.on(CHANNELS.TRACE_CHANGED, (_event, snapshot) => {
+      for (const callback of [...listeners]) {
+        try { callback(snapshot); } catch {}
+      }
+    });
+    trace.traceCapture = Object.freeze({
+      state: () => ipcRenderer.invoke(CHANNELS.TRACE_STATE).catch(() => null),
+      toggle: () => activated() ? ipcRenderer.invoke(CHANNELS.TRACE_TOGGLE).catch(() => null) : Promise.resolve(null),
+      onChange: (callback) => {
+        if (typeof callback !== 'function') return () => false;
+        listeners.add(callback);
+        return () => listeners.delete(callback);
+      },
+    });
+  }
   // An unconfigured updater (init.update null) exposes no `update` at all.
-  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath } : { runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath }));
+  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath, ...trace } : { runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath, ...trace }));
   if (init.update) window.dispatchEvent(new Event('werkschaft-update-ready'));
 }
 

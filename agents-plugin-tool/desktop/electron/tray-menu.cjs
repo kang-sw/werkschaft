@@ -21,6 +21,7 @@ const TRAY_LABELS = Object.freeze({
 });
 
 const MENU = Object.freeze({
+  TRACE_TOGGLE: 'trace_toggle',
   RETRY: 'retry',
   RELOAD: 'reload',
   FORCE_RELOAD: 'force_reload',
@@ -65,11 +66,19 @@ function devtoolsItem(platform) {
     : { label: 'Open Developer Tools', accelerator: 'Ctrl+Shift+I' };
 }
 
-function trayTemplate(updateLabel, click) {
+function traceItem(snapshot, click) {
+  const phase = snapshot?.phase;
+  const busy = phase === 'starting' || phase === 'stopping';
+  const label = phase === 'recording' ? 'Stop and Save Perfetto Trace' : phase === 'starting' ? 'Starting Perfetto Trace…' : phase === 'stopping' ? 'Saving Perfetto Trace…' : 'Start Perfetto Trace';
+  return { id: MENU.TRACE_TOGGLE, label: label + ' (Ctrl+F9)', enabled: !!snapshot && !busy, click: () => click(MENU.TRACE_TOGGLE) };
+}
+
+function trayTemplate(updateLabel, click, traceState = null) {
   const item = (id, label) => ({ id, label, click: () => click(id) });
   return [
     item(TRAY.SHOW, TRAY_LABELS.SHOW),
     item(TRAY.CHECK_UPDATES, updateLabel),
+    { label: 'Diagnostics', submenu: [traceItem(traceState, click)] },
     { type: 'separator' },
     item(TRAY.CLOSE, TRAY_LABELS.CLOSE),
     item(TRAY.FULL_QUIT, TRAY_LABELS.FULL_QUIT),
@@ -81,7 +90,7 @@ function trayTemplate(updateLabel, click) {
 // zoom roles: the shell's zoom is persisted and shared, see zoom.cjs).
 // The developer tools items (and their F12 accelerator) are there only when
 // `devTools` (main-policy devToolsAllowed) says so.
-function appMenuTemplate({ platform, updateLabel, click, devTools = false }) {
+function appMenuTemplate({ platform, updateLabel, click, devTools = false, traceState = null }) {
   const item = (id, label, accelerator) => ({ id, label, accelerator, click: (_item, window) => click(id, window) });
   const devtools = devtoolsItem(platform);
   const viewItems = [
@@ -118,6 +127,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false }) {
       { label: 'View', submenu: [{ role: 'togglefullscreen' }, { type: 'separator' }, ...viewItems] },
       { role: 'windowMenu' },
       connection,
+      { label: 'Diagnostics', submenu: [traceItem(traceState, click)] },
     ];
   }
   return [
@@ -153,6 +163,12 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
   let tray = null;
   let destroyed = false;
   let idleImage = null;
+  let meeting = false;
+  let traceState = null;
+  const tooltip = () => {
+    const trace = traceState && traceState.phase !== 'idle';
+    if (tray) tray.setToolTip('Werkschaft' + (meeting ? ' — Meeting recording' : '') + (trace ? ' — Perfetto trace ' + traceState.phase : ''));
+  };
   const click = (id, window) => {
     try {
       onAction(id, window);
@@ -162,10 +178,10 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
   };
 
   const buildAppMenu = () => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform, updateLabel: label, click, devTools })));
+    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform, updateLabel: label, click, devTools, traceState })));
   };
   const buildTrayMenu = () => {
-    if (tray) tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(label, click)));
+    if (tray) tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(label, click, traceState)));
   };
 
   buildAppMenu();
@@ -192,9 +208,17 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
     get tray() { return tray; },
     setRecording(active, image) {
       if (destroyed || !tray) return;
-      tray.setToolTip(active ? 'Werkschaft — Meeting recording' : 'Werkschaft');
+      meeting = active;
+      tooltip();
       const next = active ? image : idleImage;
       if (next) tray.setImage(next);
+    },
+    setTraceState(snapshot) {
+      if (destroyed) return;
+      traceState = snapshot;
+      tooltip();
+      buildAppMenu();
+      buildTrayMenu();
     },
     // Native menus do not repaint a changed label everywhere; rebuild both.
     relabelUpdate(next) {
