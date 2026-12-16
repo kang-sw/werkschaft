@@ -1,0 +1,268 @@
+package wsagent
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// A pass can end without proving absence. Keep the retry gated separately
+// so publication, heartbeat, and shutdown can each run against that state.
+type runnerScanHolders struct {
+	*fakeHolders
+	first, retry, complete chan struct{}
+}
+
+func newRunnerScanHolders(f *fakeHolders) *runnerScanHolders {
+	return &runnerScanHolders{fakeHolders: f, first: make(chan struct{}), retry: make(chan struct{}), complete: make(chan struct{})}
+}
+
+func (f *runnerScanHolders) ScanForRunnerStartup() <-chan struct{} {
+	f.fakeHolders.Scan()
+	return f.first
+}
+
+func (f *runnerScanHolders) ScanShardsForStartup() <-chan struct{} {
+	close(f.retry)
+	return f.complete
+}
+
+func (f *runnerScanHolders) ListForStartup(shards bool) wsholder.Listing {
+	list := f.fakeHolders.List()
+	list.Holders = slices.DeleteFunc(list.Holders, func(info wsholder.Info) bool {
+		return strings.HasPrefix(info.ID, "gs-") != shards
+	})
+	if shards {
+		select {
+		case <-f.complete:
+		default:
+			list.Incomplete = true
+			list.Holders = append(list.Holders, wsholder.Info{ID: "unrelated", PID: 6123})
+		}
+	}
+	return list
+}
+
+func restartWithShardScan(t *testing.T, h *leadHarness, host *runnerScanHolders) {
+	t.Helper()
+	h.opts.Holders = host
+	h.opts.heartbeat = time.Hour
+	h.runner = NewRunner(h.opts)
+	h.runner.SetEndpoint("http://127.0.0.1:1")
+	serving, published := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(published)
+		h.runner.StartForPublication(nil, serving)
+	}()
+	t.Cleanup(func() {
+		// If an assertion failed while discovery was stalled, release
+		// both passes before joining the publication goroutine.
+		for _, gate := range []chan struct{}{host.complete, host.first} {
+			select {
+			case <-gate:
+			default:
+				close(gate)
+			}
+		}
+		wstestutil.WaitSignal(t, "publication joined", published)
+		h.runner.Close()
+	})
+	wstestutil.WaitSignal(t, "publication before first shard pass", published)
+	close(serving)
+}
+
+func TestShardScanLateWorkerRejoin(t *testing.T) {
+	for _, backend := range []string{BackendAgy, BackendCodex} {
+		t.Run(backend, func(t *testing.T) {
+			h, reports := workerRecoveryHarness(t, backend, true)
+			legacy, legacyHolder := spawnHeldRecoveryWorker(t, h, backend, "workdir-write")
+			worker, old := spawnHeldRecoveryWorker(t, h, backend, "workdir-write")
+			h.runner.Close()
+			h.holders.restart()
+			const shard = "gs-late-1"
+			rekeyShardWorkers(t, h, 4103, []struct {
+				convID  string
+				oldID   string
+				shardID string
+			}{{worker, old, shard}})
+			before := h.record(worker)
+			legacyBefore := h.record(legacy)
+			launches := h.holders.opCount("launch")
+			// Leave the virtual child out of both the listing and replay until
+			// the retry finds its generation. Keep its original ring intact.
+			h.holders.mu.Lock()
+			hidden := h.holders.holders[shard]
+			delete(h.holders.holders, shard)
+			h.holders.mu.Unlock()
+			host := newRunnerScanHolders(h.holders)
+			clock := newTestClock()
+			h.opts.Now = clock.Now
+			h.opts.Alive = func(int) bool { return false }
+			restartWithShardScan(t, h, host)
+			if hello, _, ok := h.runner.ResolveMCPToken(legacyBefore.MCPToken); !ok || hello.Env[EnvAgentSessionKey] != legacyBefore.WSKey || h.record(legacy).HolderID != legacyHolder {
+				t.Fatal("legacy holder or MCP identity changed before publication")
+			}
+			waitReplaySettled(t, h, legacy)
+			completeRecoveryWorker(t, h, backend, legacyHolder)
+			wstestutil.Wait(t, "legacy turn completed during stalled shard discovery", func() (bool, string) {
+				mail := reports.list()
+				return len(mail) == 1 && mail[0].env.ReplyTo == AgentAddress(legacy) && mail[0].env.Content == "held result", fmt.Sprintf("reports=%d", len(mail))
+			})
+
+			h.send(legacy, "follow-up before shard discovery")
+			if backend == BackendCodex {
+				wstestutil.Wait(t, "same Codex holder started another turn", func() (bool, string) {
+					n := len(h.holders.acpInputs(legacyHolder, "turn/start"))
+					return n == 2, fmt.Sprintf("turns=%d", n)
+				})
+				// Both workers have started a turn on this fake server.
+				h.holders.out(legacyHolder, codexSyntheticEnd("t3", "follow-up", "completed"))
+			} else {
+				wstestutil.Wait(t, "same AGY holder started another turn", func() (bool, string) {
+					n := len(agyPromptIDs(h, legacyHolder))
+					return n == 2, fmt.Sprintf("prompts=%d", n)
+				})
+				h.holders.out(legacyHolder, string(acpMessageChunk("agy-s1", "follow-up")), agyEndTurn(h, legacyHolder, 1))
+			}
+			wstestutil.Wait(t, "legacy follow-up completed before shard pass", func() (bool, string) {
+				mail := reports.list()
+				return len(mail) == 2 && mail[1].env.ReplyTo == AgentAddress(legacy) && mail[1].env.Content == "follow-up", fmt.Sprintf("reports=%d", len(mail))
+			})
+
+			// Check both the still-running pass and the incomplete result.
+			c := h.runner.conv(worker)
+			if c == nil || !c.do(c.heartbeat) {
+				t.Fatal("missing pending worker")
+			}
+			close(host.first)
+			wstestutil.WaitSignal(t, "shard-only retry after incomplete pass", host.retry)
+			clock.advance(workerRejoinIncompleteWait + time.Second)
+			if !c.do(c.heartbeat) {
+				t.Fatal("worker ended during incomplete scan")
+			}
+			if rec := c.record(); rec.HolderID != shard || !rec.TurnOpen || rec.HostPID != before.HostPID || h.holders.opCount("launch") != launches || len(reports.list()) != 2 {
+				t.Fatalf("incomplete scan settled or replaced a virtual child: holder=%s open=%t ops=%v", rec.HolderID, rec.TurnOpen, h.holders.opList())
+			}
+
+			// A canceled request distinguishes a pending bearer from an
+			// unknown or already authorized one without a global miss hook.
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, _, reason, attempt, transient := h.runner.ResolveMCPTokenContext(ctx, before.MCPToken)
+			if reason != "request canceled" || !strings.HasPrefix(attempt, "rec-") || !transient {
+				t.Fatalf("late MCP was not pending: reason=%q attempt=%q transient=%t", reason, attempt, transient)
+			}
+			h.holders.mu.Lock()
+			h.holders.holders[shard] = hidden
+			h.holders.mu.Unlock()
+			h.holders.Scan()
+			close(host.complete)
+			ctx, stop := wstestutil.WaitContext(t)
+			defer stop()
+			hello, _, reason, _, transient := h.runner.ResolveMCPTokenContext(ctx, before.MCPToken)
+			if reason != "" || transient || hello.Env[EnvAgentSessionKey] != before.WSKey {
+				t.Fatalf("late MCP identity not restored: reason=%q transient=%t", reason, transient)
+			}
+			waitReplaySettled(t, h, worker)
+			if backend == BackendCodex {
+				// The fake Codex server numbers turns across both workers.
+				h.holders.out(shard, codexSyntheticEnd("t2", "held result", "completed"))
+			} else {
+				completeRecoveryWorker(t, h, backend, shard)
+			}
+			wstestutil.Wait(t, "late child completed original turn", func() (bool, string) {
+				mail := reports.list()
+				return len(mail) == 3 && mail[2].env.ReplyTo == AgentAddress(worker) && mail[2].env.Content == "held result", fmt.Sprintf("reports=%d", len(mail))
+			})
+			if h.holders.opCount("launch") != launches {
+				t.Fatalf("duplicate launch: %v", h.holders.opList())
+			}
+		})
+	}
+}
+
+func TestShardScanRunnerShutdown(t *testing.T) {
+	for _, pass := range []string{"initial", "retry"} {
+		t.Run(pass, func(t *testing.T) {
+			h := newLeadHarness(t)
+			host := newRunnerScanHolders(h.holders)
+			restartWithShardScan(t, h, host)
+			if pass == "retry" {
+				close(host.first)
+				wstestutil.WaitSignal(t, "second shard pass entered", host.retry)
+			}
+			done := make(chan struct{})
+			go func() { defer close(done); h.runner.Close() }()
+			wstestutil.WaitSignal(t, "runner joined without shard result", done)
+		})
+	}
+}
+
+// The two unowned reservations bracket the launch in List order. Stopping
+// the first proves the sweep has already sampled the conversation records,
+// and stopping the second proves it has made the ownership decision.
+func TestShardScanOrphanSweepDuringLaunch(t *testing.T) {
+	var scan *runnerScanHolders
+	h, _, shards, _ := newAgyShardHarness(t, true, func(opts *Options) {
+		host := opts.Holders.(*shardFakeHolders)
+		scan = newRunnerScanHolders(host.fakeHolders)
+		opts.Holders = struct {
+			*runnerScanHolders
+			wsholder.ShardHost
+		}{scan, host}
+	})
+	wstestutil.WaitSignal(t, "initial publication", h.runner.rejoined)
+	orphan := func() string {
+		t.Helper()
+		id, err := shards.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"agent-worker","reply_id":"orphan"}`)}, wsholder.ShardKey{Harness: BackendAgy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := orphan()
+	entered, release := make(chan struct{}), make(chan struct{}, 1)
+	defer close(release)
+	shards.set(func() {
+		shards.onSpawn = func(string, wsholder.SpawnSpec) {
+			close(entered)
+			<-release
+		}
+	})
+	caller := verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.opts.Config)
+	res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: BackendAgy + ".small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := agentID(res.Address)
+	wstestutil.WaitSignal(t, "new shard reserved before spawn reply", entered)
+	launches := shards.launches()
+	if len(launches) != 2 || h.runner.conv(id).record().HolderID != "" {
+		t.Fatal("expected an unrecorded shard reservation")
+	}
+	child := launches[1].holderID
+	last := orphan()
+	close(scan.complete)
+	close(scan.first)
+	waitStop := func(holder string) {
+		t.Helper()
+		wstestutil.Wait(t, "orphan sweep stopped "+holder, func() (bool, string) {
+			return shards.opCount("stop "+holder) == 1, fmt.Sprint(shards.opList())
+		})
+	}
+	waitStop(first)
+	release <- struct{}{}
+	waitStop(last)
+	if shards.opCount("stop "+child) != 0 || h.record(id).HolderID != child {
+		t.Fatalf("sweep took the new reservation: %v", shards.opList())
+	}
+	wstestutil.Wait(t, "fresh child processed prompt", func() (bool, string) {
+		return len(agyPromptIDs(h, child)) == 1, fmt.Sprint(shards.opList())
+	})
+}
