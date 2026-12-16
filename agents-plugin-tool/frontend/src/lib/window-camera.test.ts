@@ -28,7 +28,7 @@ class ElementStub {
     assert.equal(this.open, false);
     this.open = true;
   }
-  close(): void { this.open = false; }
+  close(): void { this.open = false; this.onCloseDialog?.(); }
   querySelector(selector: string): ElementStub | null {
     if (selector !== '.bpc-pop[data-kind="capture-note"] .bpc-input') return null;
     const popup = findByAttr(this, "data-kind", "capture-note");
@@ -36,8 +36,16 @@ class ElementStub {
   }
   innerHTML = "";
   hidden = false;
+  inert = false;
   disabled = false;
+  isContentEditable = false;
   tabIndex = 0;
+  ownerDocument: unknown = null;
+  contentWindow: unknown = undefined;
+  contentDocument: unknown = undefined;
+  focusCalls: unknown[] = [];
+  onFocus?: (opts?: unknown) => void;
+  onCloseDialog?: () => void;
   width = 0;
   height = 0;
   naturalWidth = 100;
@@ -168,7 +176,16 @@ class ElementStub {
   setPointerCapture(id: number): void { this.pointerCaptures++; this.capturedPointers.add(id); }
   hasPointerCapture(id: number): boolean { return this.capturedPointers.has(id); }
   releasePointerCapture(id: number): void { this.capturedPointers.delete(id); }
-  focus(): void {}
+  get parentElement(): ElementStub | null {
+    return this.parent && this.parent.tagName !== "DOCUMENT" ? this.parent : null;
+  }
+  get isConnected(): boolean {
+    for (let cur: ElementStub | null = this; cur; cur = cur.parent) {
+      if (cur.tagName === "BODY" || cur.tagName === "DOCUMENT") return true;
+    }
+    return false;
+  }
+  focus(opts?: unknown): void { this.focusCalls.push(opts); this.onFocus?.(opts); }
   blur(): void {}
   remove(): void {
     if (!this.parent) return;
@@ -283,8 +300,18 @@ function createHarness(opts?: {
   snapshot?: FrozenDOM | null;
   blobSize?: () => number;
   deferAck?: boolean;
+  setup?: (ctx: {
+    doc: ElementStub & { defaultView: EventTarget; body: ElementStub; documentElement: ElementStub; activeElement: ElementStub | null };
+    body: ElementStub;
+  }) => void;
+  onDialogClose?: (ctx: {
+    doc: ElementStub & { defaultView: EventTarget; body: ElementStub; documentElement: ElementStub; activeElement: ElementStub | null };
+    body: ElementStub;
+    layer: ElementStub;
+  }) => void;
 }) {
   const body = new ElementStub("body");
+  const documentElement = new ElementStub("html");
   const elements: ElementStub[] = [];
   const drawCalls: unknown[][] = [];
   const toasts: string[] = [];
@@ -329,20 +356,28 @@ function createHarness(opts?: {
   const doc = Object.assign(new ElementStub("document"), {
     defaultView: view,
     body,
+    documentElement,
     activeElement: null as ElementStub | null,
     createElement(tag: string) {
       const el = new ElementStub(tag, {
         onDraw: (args) => drawCalls.push(args),
         makeBlob: () => (opts?.blobSize ? sizedPng(opts.blobSize()) : new Blob(["png"], { type: "image/png" })),
       });
+      el.ownerDocument = doc;
       if (tag === "img" && opts?.natural) {
         el.naturalWidth = opts.natural.width;
         el.naturalHeight = opts.natural.height;
+      }
+      if (tag === "dialog" && opts?.onDialogClose) {
+        el.onCloseDialog = () => opts.onDialogClose!({ doc, body, layer: el });
       }
       elements.push(el);
       return el;
     },
   });
+  body.ownerDocument = doc;
+  documentElement.ownerDocument = doc;
+  opts?.setup?.({ doc, body });
   let currentNote: NoteOpenEvent | null = null;
   const noteWaiters: Array<(ev: NoteOpenEvent) => void> = [];
   const waitNote = (): Promise<NoteOpenEvent> => new Promise((resolve) => { noteWaiters.push(resolve); });
@@ -1015,4 +1050,252 @@ test("note editing keeps Ctrl+Enter and IME keys local, Escape cancels after a t
     assert.deepEqual(h.noteCloses, ["close"]);
     assert.equal(h.view.wsCameraKey, undefined);
   } finally { h.overlay.close("test-cleanup"); }
+});
+
+function createFrameFixture(doc: ElementStub & { activeElement: ElementStub | null }) {
+  const iframe = new ElementStub("iframe");
+  iframe.ownerDocument = doc;
+  const innerWin = {};
+  const innerBody = new ElementStub("body");
+  const innerHtml = new ElementStub("html");
+  const innerDoc = Object.assign(new ElementStub("document"), {
+    defaultView: innerWin as unknown,
+    body: innerBody,
+    documentElement: innerHtml,
+    activeElement: null as ElementStub | null,
+  });
+  innerBody.ownerDocument = innerDoc;
+  innerHtml.ownerDocument = innerDoc;
+  const innerEditor = new ElementStub("div");
+  innerEditor.isContentEditable = true;
+  innerEditor.ownerDocument = innerDoc;
+  innerBody.appendChild(innerEditor);
+
+  iframe.contentWindow = innerWin;
+  iframe.contentDocument = innerDoc;
+  iframe.onFocus = () => { doc.activeElement = iframe; };
+  innerEditor.onFocus = () => {
+    innerDoc.activeElement = innerEditor;
+    doc.activeElement = iframe;
+  };
+  return { iframe, innerWin, innerDoc, innerBody, innerEditor };
+}
+
+for (const uaTarget of ["body", "opener"] as const) {
+  test("Escape restores iframe innerFocus when UA leaves focus on " + uaTarget, () => {
+    let fixture!: ReturnType<typeof createFrameFixture>;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        fixture = createFrameFixture(doc);
+        const modal = new ElementStub("dialog");
+        modal.open = true;
+        modal.ownerDocument = doc;
+        modal.appendChild(fixture.iframe);
+        body.appendChild(modal);
+        doc.activeElement = fixture.iframe;
+        fixture.innerDoc.activeElement = fixture.innerEditor;
+      },
+      onDialogClose: ({ doc, body }) => {
+        fixture.innerDoc.activeElement = fixture.innerBody;
+        doc.activeElement = uaTarget === "body" ? body : fixture.iframe;
+      },
+    });
+    try {
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.deepEqual(h.closedReasons, ["cancel"]);
+      assert.deepEqual(fixture.innerEditor.focusCalls, [{ preventScroll: true }]);
+      assert.equal(h.doc.activeElement, fixture.iframe);
+      assert.equal(fixture.innerDoc.activeElement, fixture.innerEditor);
+    } finally { h.overlay.close("test-cleanup"); }
+  });
+}
+
+test("outer opener fallback restores on body and skips redundant focus when UA already restored opener", () => {
+  for (const uaRestored of [false, true]) {
+    let btn!: ElementStub;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        btn = new ElementStub("button");
+        btn.ownerDocument = doc;
+        btn.onFocus = () => { doc.activeElement = btn; };
+        body.appendChild(btn);
+        doc.activeElement = btn;
+      },
+      onDialogClose: ({ doc, body }) => {
+        doc.activeElement = uaRestored ? btn : body;
+      },
+    });
+    try {
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.deepEqual(btn.focusCalls, uaRestored ? [] : [{ preventScroll: true }]);
+      assert.equal(h.doc.activeElement, btn);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+});
+
+test("focus move-on in outer document or inside same frame is never stolen on close", () => {
+  // Outer deliberate move-on
+  {
+    let fixture!: ReturnType<typeof createFrameFixture>;
+    let moved!: ElementStub;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        fixture = createFrameFixture(doc);
+        moved = new ElementStub("button");
+        moved.ownerDocument = doc;
+        body.append(fixture.iframe, moved);
+        doc.activeElement = fixture.iframe;
+        fixture.innerDoc.activeElement = fixture.innerEditor;
+      },
+      onDialogClose: ({ doc }) => {
+        fixture.innerDoc.activeElement = fixture.innerBody;
+        doc.activeElement = moved;
+      },
+    });
+    try {
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(fixture.innerEditor.focusCalls.length, 0);
+      assert.equal(fixture.iframe.focusCalls.length, 0);
+      assert.equal(h.doc.activeElement, moved);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+
+  // Non-iframe outer deliberate move-on
+  {
+    let btn!: ElementStub;
+    let moved!: ElementStub;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        btn = new ElementStub("button");
+        moved = new ElementStub("button");
+        btn.ownerDocument = doc;
+        moved.ownerDocument = doc;
+        body.append(btn, moved);
+        doc.activeElement = btn;
+      },
+      onDialogClose: ({ doc }) => { doc.activeElement = moved; },
+    });
+    try {
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(btn.focusCalls.length, 0);
+      assert.equal(h.doc.activeElement, moved);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+
+  // Inner deliberate move-on within same live frame
+  {
+    let fixture!: ReturnType<typeof createFrameFixture>;
+    let otherInner!: ElementStub;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        fixture = createFrameFixture(doc);
+        otherInner = new ElementStub("input");
+        otherInner.ownerDocument = fixture.innerDoc;
+        fixture.innerBody.appendChild(otherInner);
+        body.appendChild(fixture.iframe);
+        doc.activeElement = fixture.iframe;
+        fixture.innerDoc.activeElement = fixture.innerEditor;
+      },
+      onDialogClose: ({ doc }) => {
+        doc.activeElement = fixture.iframe;
+        fixture.innerDoc.activeElement = otherInner;
+      },
+    });
+    try {
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(fixture.innerEditor.focusCalls.length, 0);
+      assert.equal(fixture.innerDoc.activeElement, otherInner);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+});
+
+test("navigated, window-swapped, or inert iframe never restores prior inner focus", () => {
+  for (const mode of ["navigated-doc", "swapped-window", "inert-frame"] as const) {
+    let fixture!: ReturnType<typeof createFrameFixture>;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        fixture = createFrameFixture(doc);
+        body.appendChild(fixture.iframe);
+        doc.activeElement = fixture.iframe;
+        fixture.innerDoc.activeElement = fixture.innerEditor;
+      },
+      onDialogClose: ({ doc, body }) => {
+        doc.activeElement = body;
+      },
+    });
+    try {
+      if (mode === "navigated-doc") {
+        fixture.innerDoc.defaultView = null;
+        fixture.iframe.contentDocument = new ElementStub("document");
+      } else if (mode === "swapped-window") {
+        fixture.iframe.contentWindow = {};
+      } else {
+        fixture.iframe.inert = true;
+      }
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(fixture.innerEditor.focusCalls.length, 0);
+      assert.equal(fixture.iframe.focusCalls.length, 0);
+      assert.equal(h.doc.activeElement, h.body);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+});
+
+test("stale opener or stale innerFocus is never restored on close", () => {
+  // Entry activeElement === body is not a restorable opener
+  {
+    const h = createHarness({
+      setup: ({ doc, body }) => { doc.activeElement = body; },
+    });
+    try {
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(h.body.focusCalls.length, 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+
+  // Disconnected, disabled, or closed-dialog outer opener
+  for (const mode of ["disconnected", "disabled", "closed-dialog"] as const) {
+    let btn!: ElementStub;
+    let dlg!: ElementStub;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        dlg = new ElementStub("dialog");
+        dlg.open = true;
+        dlg.ownerDocument = doc;
+        btn = new ElementStub("button");
+        btn.ownerDocument = doc;
+        dlg.appendChild(btn);
+        body.appendChild(dlg);
+        doc.activeElement = btn;
+      },
+      onDialogClose: ({ doc, body }) => { doc.activeElement = body; },
+    });
+    try {
+      if (mode === "disconnected") btn.remove();
+      else if (mode === "disabled") btn.disabled = true;
+      else dlg.open = false;
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(btn.focusCalls.length, 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+
+  // Disconnected or disabled innerFocus inside live iframe
+  for (const mode of ["disconnected-inner", "disabled-inner"] as const) {
+    let fixture!: ReturnType<typeof createFrameFixture>;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        fixture = createFrameFixture(doc);
+        body.appendChild(fixture.iframe);
+        doc.activeElement = fixture.iframe;
+        fixture.innerDoc.activeElement = fixture.innerEditor;
+      },
+      onDialogClose: ({ doc, body }) => { doc.activeElement = body; },
+    });
+    try {
+      if (mode === "disconnected-inner") fixture.innerEditor.remove();
+      else fixture.innerEditor.disabled = true;
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(fixture.innerEditor.focusCalls.length, 0);
+      assert.equal(fixture.iframe.focusCalls.length, 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
 });

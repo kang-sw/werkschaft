@@ -519,6 +519,24 @@ type Result = { rect: Rect; crop: Rect; image: Blob; context: CaptureContext; de
 
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
+function isFallbackFocus(doc: Document, el: Element | null): boolean {
+  return !el || el === doc.body || el === doc.documentElement;
+}
+
+function isLiveFocusTarget(doc: Document, el: Element | null, allowBody = false): el is HTMLElement {
+  if (!el || (!allowBody && isFallbackFocus(doc, el))) return false;
+  if (!el.isConnected) return false;
+  if ("ownerDocument" in el && el.ownerDocument && el.ownerDocument !== doc) return false;
+  if ((el as Element & { disabled?: boolean }).disabled) return false;
+  if (typeof el.matches === "function" && el.matches(":disabled")) return false;
+  for (let cur: Element | null = el; cur; cur = cur.parentElement ?? (cur as unknown as { parent?: Element | null }).parent ?? null) {
+    if ((cur as HTMLElement).hidden || (cur as HTMLElement).inert) return false;
+    if (typeof cur.getAttribute === "function" && (cur.getAttribute("hidden") !== null || cur.getAttribute("inert") !== null)) return false;
+    if (cur.tagName === "DIALOG" && !(cur as HTMLDialogElement).open) return false;
+  }
+  return typeof (el as HTMLElement).focus === "function";
+}
+
 // openFrozenOverlay draws the frozen generation fitted (contain) over the
 // whole shell viewport and runs the card camera's interaction model on it:
 // draw, move, resize, reselect, a shared capture note, latest-result apply.
@@ -531,10 +549,32 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (text !== undefined) el.textContent = text;
     return el;
   };
-  const opener = doc.activeElement;
-  // Native dialog focus restoration stops at an iframe boundary.
-  const innerFocus = opener?.tagName === "IFRAME"
-    ? (opener as HTMLIFrameElement).contentDocument?.activeElement as HTMLElement | null : null;
+  const rawOpener = doc.activeElement;
+  const opener = !isFallbackFocus(doc, rawOpener) ? rawOpener : null;
+  const openerFrame = opener?.tagName === "IFRAME" ? opener as HTMLIFrameElement : null;
+  let innerWin: Window | null = null;
+  let innerDoc: Document | null = null;
+  let innerFocus: HTMLElement | null = null;
+  // Native dialog focus restoration stops at an iframe boundary, and Chromium
+  // can leave doc.activeElement on body after closing over an editable child.
+  if (openerFrame) {
+    try {
+      innerWin = openerFrame.contentWindow ?? null;
+      innerDoc = openerFrame.contentDocument ?? null;
+      const rawInner = innerDoc?.activeElement ?? null;
+      if (rawInner && (
+        !isFallbackFocus(innerDoc!, rawInner) ||
+        (rawInner as HTMLElement).isContentEditable ||
+        (typeof rawInner.getAttribute === "function" && rawInner.getAttribute("tabindex") !== null)
+      )) {
+        innerFocus = rawInner as HTMLElement;
+      }
+    } catch {
+      innerWin = null;
+      innerDoc = null;
+      innerFocus = null;
+    }
+  }
   const layer = mk("dialog", "pv-rc-layer wcam-layer");
   layer.setAttribute("data-wcam-layer", "");
   layer.setAttribute("data-bpc-exempt", "");
@@ -985,6 +1025,42 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     };
     void latest();
   }
+  function sameLiveFrame(): boolean {
+    if (!openerFrame) return false;
+    try {
+      if (openerFrame.contentDocument !== innerDoc) return false;
+      if (innerWin && openerFrame.contentWindow !== innerWin) return false;
+      if (innerDoc) {
+        if ("defaultView" in innerDoc && innerDoc.defaultView === null) return false;
+        if (innerWin && innerDoc.defaultView !== undefined && innerDoc.defaultView !== innerWin) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function restoreFocus(): void {
+    if (!opener || !isLiveFocusTarget(doc, opener)) return;
+    const active = doc.activeElement;
+    const leftAtFallback = isFallbackFocus(doc, active) || active === layer ||
+      (!!active && typeof layer.contains === "function" && layer.contains(active));
+    if (!leftAtFallback && active !== opener) return;
+    if (openerFrame) {
+      if (!sameLiveFrame()) return;
+      if (innerFocus) {
+        let innerActive: Element | null = null;
+        try { innerActive = innerDoc!.activeElement; } catch { return; }
+        if (!isFallbackFocus(innerDoc!, innerActive) && innerActive !== innerFocus) return;
+        if (isLiveFocusTarget(innerDoc!, innerFocus, true)) {
+          innerFocus.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (leftAtFallback) openerFrame.focus({ preventScroll: true });
+      return;
+    }
+    if (leftAtFallback) (opener as HTMLElement).focus({ preventScroll: true });
+  }
   function close(reason: string): void {
     if (closed) return;
     closed = true;
@@ -999,9 +1075,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     annotate.dispose();
     if (layer.open) layer.close();
     layer.remove();
-    if (opener?.isConnected && innerFocus?.isConnected && doc.activeElement === opener) {
-      innerFocus.focus({ preventScroll: true });
-    }
+    restoreFocus();
     URL.revokeObjectURL(pngURL);
     if (thumbURL) { URL.revokeObjectURL(thumbURL); thumbURL = ""; }
     o.onClose(reason);
