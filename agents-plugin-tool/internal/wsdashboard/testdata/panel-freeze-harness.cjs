@@ -32,11 +32,14 @@ function realVirtualAndFrameSource() {
   const revealMs = read('dashboard-board-staging.js').match(/  var frameRevealMs = .*;/);
   assert.ok(revealMs, 'frameRevealMs');
   return [
-    'var virtualStats = { describes: 0 }, virtualComposing = null;',
+    // virtualSelectionLive starts unknown, as after a session reset, so the
+    // real virtualLiveSelection reads the live Selection.
+    'var virtualStats = { describes: 0 }, virtualComposing = null, virtualSelectionLive = null;',
     vpEsc[0],
     writerSource('dashboard-board.js', ['topicKey']),
     anchorId[0],
     writerSource('dashboard-board-virtual.js', [
+      'virtualLiveSelection',
       'virtualHasSelection',
       'virtualDocked',
       'virtualOverview',

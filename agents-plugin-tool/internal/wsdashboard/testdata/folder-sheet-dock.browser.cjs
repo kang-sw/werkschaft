@@ -36,7 +36,7 @@ const html = `<!doctype html><html data-rid="fixture" data-theme="light"><head><
 <div id="bcol" class="bcol"><div id="r-board" class="r-board">${topic('current-topic', 'Current work', 'The board stays in place underneath the reading pane.')}${topic('pinned-topic', 'Pinned reference', 'This durable topic must return unchanged after dismissal.')}</div></div>
 </main></div></div>
 <script>const translations=${translations}; function wsT(k,a,b){var text=k==='js.board.toolbar.count'?a+' open · '+b+' closed':translations[k]||k;var args=[a,b];return text.replace(/\\{(\\d+)\\}/g,function(_,i){return args[+i];});} function wsTn(k,n){return wsT(k+(n===1?'.one':'.other'),n);}</script>
-<script src="/gallery.js"></script><script src="/cards.js"></script><script src="/files.js"></script><script src="/preview.js"></script>
+<script src="/layout-phase.js"></script><script src="/gallery.js"></script><script src="/cards.js"></script><script src="/files.js"></script><script src="/preview.js"></script>
 <script>(function(){
 var doc=document,root=doc.documentElement,rid='fixture',cardIdentity=rid,live=true,worktree='',mode='live',layoutMode='split',LAYOUT_KEY='layout';
 var grid=doc.getElementById('grid'),fpane=doc.getElementById('files'),chead=doc.getElementById('chead'),filesTab=null,filesSheet=null;
@@ -54,7 +54,8 @@ window.folderFixture={setLayout:function(value){layoutMode=value;grid.setAttribu
 window.addEventListener('resize',syncFilePreview);
 window.fixtureReady=true;
 })();</script></body></html>`;
-const assets = { '/gallery.js': read('gallery.js'), '/cards.js': read('cards.js'), '/files.js': read('files.js'), '/preview.js': read('preview.js'), '/dashboard.css': read('dashboard.css'), '/page.css': readAssetSource('wswhiteboard', 'page.css') };
+// The board mount's gallery placement runs through the layout scheduler.
+const assets = { '/layout-phase.js': readAssetSource('wswhiteboard', 'layout-phase.js'), '/gallery.js': read('gallery.js'), '/cards.js': read('cards.js'), '/files.js': read('files.js'), '/preview.js': read('preview.js'), '/dashboard.css': read('dashboard.css'), '/page.css': readAssetSource('wswhiteboard', 'page.css') };
 const unexpected = [];
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://fixture');
