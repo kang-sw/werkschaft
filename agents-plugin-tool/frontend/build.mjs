@@ -108,6 +108,7 @@ function pruneStale(entries) {
   keep.add("cron-capsule-model-classic.mjs");
   keep.add("hud-card-classic.mjs");
   keep.add("card-scroll-store-classic.mjs");
+  keep.add("global-docking-classic.mjs");
   keep.add("companion-launcher-classic.mjs");
   keep.add("auth-refresh-classic.mjs");
   keep.add("conv-motion-classic.mjs");
@@ -220,7 +221,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -260,6 +261,12 @@ const options = {
 const cardScrollStoreOptions = {
   ...options,
   entryPoints: { "card-scroll-store-classic": path.join(srcDir, "card-scroll-store.ts") },
+  format: "iife",
+};
+
+const globalDockingOptions = {
+  ...options,
+  entryPoints: { "global-docking-classic": path.join(srcDir, "global-docking.ts") },
   format: "iife",
 };
 
@@ -498,6 +505,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(execHudModelOptions)).watch();
     await (await esbuild.context(hudCardOptions)).watch();
     await (await esbuild.context(cardScrollStoreOptions)).watch();
+    await (await esbuild.context(globalDockingOptions)).watch();
     await (await esbuild.context(bundleBadgeOptions)).watch();
     await (await esbuild.context(tierPinsOptions)).watch();
     await (await esbuild.context(sessionHireModelOptions)).watch();
@@ -532,6 +540,7 @@ if (args.has("--watch")) {
     execHudModelOptions,
     hudCardOptions,
     cardScrollStoreOptions,
+    globalDockingOptions,
     bundleBadgeOptions,
     tierPinsOptions,
     companionLauncherOptions,

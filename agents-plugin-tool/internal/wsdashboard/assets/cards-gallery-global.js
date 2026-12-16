@@ -6,13 +6,15 @@
   var SCRATCHPAD_MAX_BYTES = 16384;
 
   var globalPanels = [], globalPresets = [], globalRev = 0, globalWritable = false;
-  var globalLoaded = false, globalFetching = false, globalSseBound = false;
+  var globalLoaded = false, globalFetching = null, globalDisposed = false;
+  var globalVisibilityObserver = null, globalShown = null, warmPausedGlobal = null;
+  var localDockIds = new Set();
   // globalRevalidate marks a memo-seeded catalog that no server snapshot has
   // confirmed yet. It outlives session resets; only an applied server snapshot
   // clears it (seedGlobalSnapshot never does).
   var globalRevalidate = false;
   var globalGroupEl = null, sepSysEl = null, globalDropEmptyEl = null;
-  var globalPageEls = {}, globalMounts = {}, globalKinds = {};
+  var globalPageEls = Object.create(null), globalMounts = Object.create(null), globalKinds = Object.create(null);
   var globalRemoving = Object.create(null), globalRetained = Object.create(null), globalPendingRemoteRemove = Object.create(null);
 
   function globalCount() { return globalPanels.length; }
@@ -72,11 +74,14 @@
     var s = String(p || "").replace(/[\\/]+$/, ""), i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
     return i >= 0 ? s.slice(i + 1) : s;
   }
+  function safeGlobalIcon(name) {
+    return typeof name === "string" && /^[a-zA-Z0-9_-]+$/.test(name) ? name : "file-text";
+  }
   function globalIconName(kind) {
     var ad = globalKinds[kind];
-    if (ad && ad.icon) return ad.icon;
+    if (ad && ad.icon) return safeGlobalIcon(ad.icon);
     var map = { web: "globe", explorer: "folder-open", preview: "file", scratchpad: "file-text" };
-    return map[kind] || "file-text";
+    return safeGlobalIcon(map[kind]);
   }
   function globalPanelTitle(p) {
     if (!p) return "";
@@ -108,7 +113,7 @@
   function isGlobalEligible(u) {
     if (!u || !u.el || !isCard(u.el)) return false;
     var k = u.kind, d = u.data || {};
-    if (k === "terminal" || k === "panel") return false;
+    if (k === "terminal" || k === "panel" || managedGlobalKind(k)) return false;
     if (k === "web") return !d.path && typeof d.url === "string" && /^https?:\/\/\S+/i.test(d.url.trim());
     if (k === "explorer") {
       var loc = liveExplorerLocation(u);
@@ -215,8 +220,14 @@
   // --- built-in global kind adapters & public registration --------------------
   function registerGlobalKind(kind, adapter) {
     if (typeof kind !== "string" || !kind.trim() || !adapter || typeof adapter !== "object") return false;
-    globalKinds[kind.trim()] = Object.assign({ requiresLocalHost: true, icon: "file-text" }, adapter);
-    if (globalLoaded) reconcileGlobalPanels();
+    kind = kind.trim();
+    if (managedGlobalKind(kind)) {
+      if (!globalDocking || !globalDocking.registerGlobalKind(kind, adapter)) return false;
+      globalKinds[kind] = { icon: safeGlobalIcon(adapter.icon) };
+    } else {
+      globalKinds[kind] = Object.assign({ requiresLocalHost: true, icon: "file-text" }, adapter);
+    }
+    if (globalLoaded) { reconcileGlobalPanels(); syncGlobalVisibility(); }
     return true;
   }
   function makeHostAdapter(icon, globalName) {
@@ -224,7 +235,9 @@
       icon: icon, requiresLocalHost: true,
       mount: function (card) { var m = window[globalName]; return m && m.mountGlobal ? m.mountGlobal(card) : null; },
       update: function (h, _c, p) { return !!(h && h.update && h.update(p.data)); },
-      shown: function (h) { if (h && h.shown) h.shown(); },
+      shown: function (h, _c, opts) { if (h && h.shown) h.shown(opts); },
+      hidden: function (h) { if (h && h.hidden) h.hidden(); },
+      refreshShown: true,
       unmount: function (h) { if (h && h.unmount) h.unmount(); }
     };
   }
@@ -263,18 +276,26 @@
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {})
     }).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (j) {
-        if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || ("HTTP " + r.status));
+        if (!r.ok || (j && j.ok === false)) {
+          throw Object.assign(new Error((j && j.error) || ("HTTP " + r.status)), { status: r.status });
+        }
         return j || { ok: true };
       });
     });
   }
+  function globalConfirmed() { return globalLoaded && !globalRevalidate && !globalDisposed; }
+  function readGlobalPanels() {
+    return fetch("/api/gallery/global-panels", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+  }
   function fetchGlobalPanels() {
-    if (globalFetching || typeof window === "undefined" || !window.fetch) return;
-    globalFetching = true;
-    fetch("/api/gallery/global-panels", { credentials: "same-origin", cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function (snap) { globalFetching = false; if (snap && typeof snap === "object") applyGlobalSnapshot(snap, true); },
-        function () { globalFetching = false; });
+    if (globalFetching) return globalFetching;
+    if (globalDisposed || !window.fetch) return Promise.resolve(false);
+    globalFetching = readGlobalPanels()
+      .then(function (snap) { applyGlobalSnapshot(snap, true); return globalConfirmed(); },
+        function () { return false; })
+      .finally(function () { globalFetching = null; });
+    return globalFetching;
   }
   function onGlobalPanelsEvent(e) {
     if (e && e.detail && typeof e.detail === "object") applyGlobalSnapshot(e.detail, false);
@@ -290,10 +311,61 @@
       var m = globalMounts[id];
       if (m && m.card) {
         if (m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: m.panel });
-        if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable;
+        if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable || managedRemovalBlocked(m.panel);
       }
     });
   }
+
+  // The owner registry lives for the whole document, including warm swaps.
+  // A checkout without generated assets can still show unavailable records.
+  function managedGlobalKind(kind) {
+    return globalDocking ? globalDocking.handles(kind) : kind === "ext-chat" || kind === "ext-mail" || kind === "tracker";
+  }
+  function dockingAllowed() { return !!(opt && gal && !globalDisposed && isHostCapable()); }
+  function managedRemovalBlocked(panel) {
+    return managedGlobalKind(panel.kind) && !(globalDocking && dockingAllowed());
+  }
+  function visibleGlobalId() {
+    var root = doc.documentElement;
+    if (globalDisposed || !opt || !gal || !galEl || galEl.hidden || galEl.inert || galEl.hasAttribute("data-away") ||
+        overviewOn || root.hasAttribute("data-overview") || root.hasAttribute("data-file-preview") ||
+        root.hasAttribute("data-animation-paused") || (cvUnifiedOn() && !cvBoardOn())) return null;
+    if ((doc.hidden || doc.visibilityState === "hidden") && !(window.wsTopVisible && window.wsTopVisible())) return null;
+    return galEl.getAttribute("data-global-active") || null;
+  }
+  function revealGlobal(id) {
+    if (!dockingAllowed() || !globalById(id)) return false;
+    if (overviewOn && window.WsOverview) window.WsOverview.exit(null, null, { keep: true });
+    if (opt.reveal && !visibleGlobalId()) opt.reveal();
+    return showGlobal(id);
+  }
+  var globalDocking = window.createGlobalDocking && window.createGlobalDocking(window, {
+    rev: function () { return globalRev; },
+    panels: function () { return globalPanels; },
+    body: function (id) { return globalMounts[id] ? globalMounts[id].card.body : null; },
+    placeholder: placeholderGlobal,
+    read: readGlobalPanels,
+    dismiss: function (id) {
+      if (!localDockIds.delete(id)) return;
+      globalPanels = globalPanels.filter(function (p) { return p.id !== id; });
+      unmountGlobalEntry(id, true);
+      reconcileGlobalPanels();
+      if (gal && galEl) { paintGallery(0); notifyGalChange("global"); }
+    },
+    apply: function (snap) { applyGlobalSnapshot(snap, false); },
+    post: function (payload) {
+      if (payload.action === "add" && payload.source_workspace === undefined) {
+        payload = Object.assign({}, payload, { source_workspace: currentProjectRoot() });
+      }
+      return postGlobalPanels(payload);
+    },
+    show: revealGlobal,
+    ready: function () { return globalConfirmed() ? Promise.resolve(true) : fetchGlobalPanels(); },
+    allowed: dockingAllowed,
+    writable: function () { return globalWritable; },
+    active: visibleGlobalId,
+    epoch: function () { return mountEpoch; }
+  });
 
   // --- global panel DOM shell & lifecycle ------------------------------------
   function buildGlobalCardShell(panel) {
@@ -306,7 +378,7 @@
     var icon = mk("span", "bc-ic"), name = mk("span", "bc-nm"), sub = mk("span", "bc-sub"), badge = mk("span", "bc-kind"), acts = mk("span", "bc-acts");
     var menuBtn = makeCardMenuButton(head, function () { return { kind: "global", panel: globalById(panel.id) || panel }; }, false);
     var closeBtn = ibtn("bc-close", "x", wsT("js.gal.global.remove"));
-    closeBtn.hidden = !globalWritable;
+    closeBtn.hidden = !globalWritable || managedRemovalBlocked(panel);
     closeBtn.addEventListener("click", function () {
       removeGlobalPanel(globalById(panel.id) || panel);
     });
@@ -318,7 +390,7 @@
       pinned: 1, folded: false, disposed: false, _global: true, data: Object.assign({}, panel.data || {}),
       title: function (p) {
         p = p || {};
-        icon.innerHTML = licon(p.icon || globalIconName(panel.kind));
+        icon.innerHTML = licon(safeGlobalIcon(p.icon || globalIconName(panel.kind)));
         name.textContent = p.name || globalPanelTitle(globalById(panel.id) || panel);
         sub.textContent = p.sub || ""; sub.title = p.sub || "";
         var bText = p.badge != null ? p.badge : wsT("js.pins.launch.target.global");
@@ -357,15 +429,51 @@
     card.acts.textContent = "";
     card.title({ icon: globalIconName(panel.kind), name: globalPanelTitle(panel), sub: globalPanelSub(panel), badge: wsT("js.pins.launch.target.global") });
     card.body.textContent = "";
-    var hist = isHistoryPage(), box = mk("div", "gal-global-unavail");
-    box.setAttribute("data-reason", hist ? "history" : "remote");
-    var ic = mk("div", "gal-global-unavail-ic"); ic.innerHTML = licon(hist ? "info" : "lock");
+    card.body.appendChild(unavailableGlobalBox(panel));
+  }
+  function globalUnavailableReason() {
+    if (isHistoryPage()) return "history";
+    return isLocalViewer() ? "unavailable" : "remote";
+  }
+  function unavailableGlobalBox(panel) {
+    var reason = globalUnavailableReason(), box = mk("div", "gal-global-unavail");
+    box.setAttribute("data-reason", reason);
+    var ic = mk("div", "gal-global-unavail-ic"); ic.innerHTML = licon(reason === "remote" ? "lock" : "info");
     box.appendChild(ic);
     box.appendChild(mk("div", "gal-global-unavail-t", wsT("js.web.unavailable")));
-    box.appendChild(mk("p", "gal-global-unavail-d", wsT(hist ? "js.gal.global.unavail.history" : "js.gal.global.unavail.remote")));
+    if (reason !== "unavailable") box.appendChild(mk("p", "gal-global-unavail-d", wsT(reason === "history" ? "js.gal.global.unavail.history" : "js.gal.global.unavail.remote")));
     var detail = globalPanelSub(panel);
     if (detail) box.appendChild(mk("div", "gal-global-unavail-meta", detail));
-    card.body.appendChild(box);
+    return box;
+  }
+  function placeholderGlobal(id) {
+    var m = globalMounts[id];
+    if (!m) return;
+    var first = m.card.body.firstChild;
+    if (first && first.className === "gal-global-unavail" && first.getAttribute("data-reason") === globalUnavailableReason()) return;
+    renderUnavailableGlobal(m.card, m.panel);
+  }
+  function hasManagedContent(m) {
+    var first = m.card.body.firstChild;
+    return first && first.className !== "gal-global-unavail";
+  }
+  // A restricted mount keeps the live subtree connected but concealed.
+  // Put its notice beside the body so a local remount restores the same DOM.
+  function syncManagedShell(m) {
+    var body = m.card.body, restricted = !dockingAllowed() && !!hasManagedContent(m);
+    if (restricted !== !!body.hidden) {
+      body.hidden = body.inert = restricted;
+      if (restricted) body.style.setProperty("display", "none");
+      else body.style.removeProperty("display");
+    }
+    if (m.notice && (!restricted || m.notice.getAttribute("data-reason") !== globalUnavailableReason())) {
+      m.notice.parentNode.removeChild(m.notice);
+      m.notice = null;
+    }
+    if (restricted && opt && !m.notice) {
+      m.notice = unavailableGlobalBox(m.panel);
+      body.parentNode.appendChild(m.notice);
+    }
   }
   function needsUnavailablePlaceholder(panel) {
     var ad = globalKinds[panel.kind];
@@ -377,9 +485,12 @@
     delete globalPendingRemoteRemove[id];
     var m = globalMounts[id];
     if (m) {
+      if (warmPausedGlobal && warmPausedGlobal.entry === m) warmPausedGlobal = null;
       m.card.disposed = true;
-      var ad = globalKinds[m.kind];
-      viewUnmountGlobal(m, ad);
+      if (!managedGlobalKind(m.kind)) {
+        hideGlobalEntry(m);
+        viewUnmountGlobal(m, globalKinds[m.kind]);
+      }
       delete globalMounts[id];
     }
     if (removePage && globalPageEls[id]) {
@@ -422,7 +533,7 @@
   function mountOrUpdateGlobalPanel(panel) {
     if (!viewEl) return;
     var pg = globalPageEls[panel.id], m = globalMounts[panel.id];
-    var unavail = needsUnavailablePlaceholder(panel), ad = globalKinds[panel.kind];
+    var managed = managedGlobalKind(panel.kind), unavail = managed || needsUnavailablePlaceholder(panel), ad = globalKinds[panel.kind];
     if (!pg || !m || m.kind !== panel.kind) {
       if (m) unmountGlobalEntry(panel.id, true);
       var built = buildGlobalCardShell(panel);
@@ -430,15 +541,25 @@
       var firstSys = G.SYS.length ? sysPageEls[G.SYS[0]] : null;
       viewEl.insertBefore(pg, firstSys && firstSys.parentNode === viewEl ? firstSys : null);
       m = globalMounts[panel.id] = { card: built.card, handle: null, kind: panel.kind, unavail: unavail, panel: panel };
+      if (managed) return;
       if (unavail) renderUnavailableGlobal(m.card, panel);
       else if (ad && typeof ad.mount === "function") { m.card.data = Object.assign({}, panel.data || {}); viewRestoreGlobal(m.card); m.handle = ad.mount(m.card, panel); }
       return;
     }
     m.panel = panel;
     if (m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: panel });
-    if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable;
+    if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable || managedRemovalBlocked(m.panel);
+    if (managed) {
+      var title = globalPanelTitle(panel), icon = globalIconName(panel.kind);
+      if (m.card.name.textContent !== title || m.icon !== icon) {
+        m.card.title({ name: title, icon: icon });
+        m.icon = icon;
+      }
+      return;
+    }
     if (isEditingGlobalPreview(m)) return;
     if (unavail !== m.unavail) {
+      hideGlobalEntry(m);
       viewUnmountGlobal(m, ad);
       m.handle = null; m.unavail = unavail;
       if (unavail) renderUnavailableGlobal(m.card, panel);
@@ -449,11 +570,20 @@
       return;
     }
     if (unavail) { renderUnavailableGlobal(m.card, panel); return; }
-    if (ad && typeof ad.update === "function") ad.update(m.handle, m.card, panel);
+    if (ad && typeof ad.update === "function" && ad.update(m.handle, m.card, panel)) {
+      if (warmPausedGlobal && warmPausedGlobal.entry === m) warmPausedGlobal = null;
+    }
   }
   function reconcileGlobalPanels() {
-    var alive = {};
+    var alive = Object.create(null);
     globalPanels.forEach(function (p) { alive[p.id] = true; mountOrUpdateGlobalPanel(p); });
+    if (globalDocking) globalDocking.reconcile();
+    globalPanels.forEach(function (p) {
+      var m = globalMounts[p.id];
+      if (!m || !managedGlobalKind(p.kind)) return;
+      if (!globalDocking) placeholderGlobal(p.id);
+      syncManagedShell(m);
+    });
     Object.keys(globalPendingRemoteRemove).forEach(function (id) {
       var m = globalMounts[id];
       if (!m) { delete globalPendingRemoteRemove[id]; return; }
@@ -468,6 +598,11 @@
     Object.keys(globalPageEls).forEach(function (id) {
       if (alive[id]) return;
       var m = globalMounts[id];
+      // A suspended controller defers disposing its owner until the next local mount.
+      if (m && managedGlobalKind(m.kind) && !dockingAllowed() && hasManagedContent(m)) {
+        slide(globalPageEls[id], 1, 0);
+        return;
+      }
       if (isDirtyGlobalPreview(m) || globalRemoving[id] || globalRetained[id]) {
         if (isDirtyGlobalPreview(m) && !globalRemoving[id] && !globalRetained[id]) triggerRemoteRemoveGuard(id, m);
         return;
@@ -475,47 +610,83 @@
       unmountGlobalEntry(id, true);
     });
   }
-  function onGlobalActivated(id) {
-    var m = globalMounts[id];
-    if (!m || m.unavail || !m.handle) return;
+  function hideGlobalEntry(m) {
+    if (!m || globalShown !== m) return;
+    globalShown = null;
     var ad = globalKinds[m.kind];
-    if (ad && typeof ad.shown === "function") { try { ad.shown(m.handle, m.card); } catch (e) {} }
+    if (ad && typeof ad.hidden === "function") { try { ad.hidden(m.handle, m.card); } catch (e) {} }
   }
+  function syncGlobalVisibility(refreshId) {
+    var hold = !!(galEl && galEl.hasAttribute("data-session-hold"));
+    var paused = hold ? null : warmPausedGlobal;
+    if (!hold) warmPausedGlobal = null;
+    var id = visibleGlobalId(), m = id && globalMounts[id];
+    if (!m || m.unavail || !m.handle || managedGlobalKind(m.kind)) m = null;
+    if (globalShown !== m) hideGlobalEntry(globalShown);
+    if (globalDocking) globalDocking.syncVisibility();
+    if (!m) return;
+    var ad = globalKinds[m.kind];
+    var explicitRefresh = refreshId === id && !!ad.refreshShown;
+    if (globalShown === m && !explicitRefresh) return;
+    var warmResume = !!(paused && paused.entry === m && paused.handle === m.handle && !explicitRefresh);
+    globalShown = m;
+    if (typeof ad.shown === "function") {
+      try { ad.shown(m.handle, m.card, warmResume ? { refresh: false } : undefined); } catch (e) {}
+    }
+  }
+  function onGlobalActivated(id) { syncGlobalVisibility(id); }
   function applyGlobalSnapshot(snap, fromInitialFetch) {
-    if (!snap || typeof snap !== "object") return;
+    if (globalDisposed || !snap || typeof snap !== "object") return;
     var stale = typeof snap.rev === "number" && snap.rev < globalRev;
     if (stale && !fromInitialFetch) return;
-    var prevWritable = globalWritable;
-    if (!stale) {
-      if (typeof snap.rev === "number") globalRev = snap.rev;
-      if (Array.isArray(snap.panels)) {
-        var nextPanels = snap.panels.slice();
-        var serverIds = Object.create(null);
-        nextPanels.forEach(function (p) {
-          serverIds[p.id] = true;
-          delete globalRetained[p.id];
-          delete globalPendingRemoteRemove[p.id];
-        });
-        globalPanels.forEach(function (oldP) {
-          if (serverIds[oldP.id]) return;
-          var m = globalMounts[oldP.id];
-          if (isDirtyGlobalPreview(m) || globalRemoving[oldP.id] || globalRetained[oldP.id]) {
-            nextPanels.push(oldP);
-            if (!globalRetained[oldP.id]) globalPendingRemoteRemove[oldP.id] = oldP;
-          }
-        });
-        globalPanels = nextPanels;
+    // A transfer may still need either shell to commit or roll back. A
+    // permission revocation takes effect even while its catalog is held.
+    var held = !stale && globalDocking && globalDocking.intercept(snap);
+    if (held || stale || !Array.isArray(snap.panels) || typeof snap.rev !== "number" || snap.ok === false) {
+      if (snap.writable === false) {
+        globalWritable = false;
+        syncLaunchGlobalState(); refreshMenuButtons();
       }
-      if (Array.isArray(snap.presets)) globalPresets = snap.presets.slice();
+      return;
     }
+    globalRev = snap.rev;
+    var nextPanels = snap.panels.slice();
+    var serverIds = Object.create(null);
+    nextPanels.forEach(function (p) {
+      serverIds[p.id] = true;
+      delete globalRetained[p.id];
+      delete globalPendingRemoteRemove[p.id];
+    });
+    globalPanels.forEach(function (oldP) {
+      if (serverIds[oldP.id]) return;
+      var m = globalMounts[oldP.id];
+      if (isDirtyGlobalPreview(m) || globalRemoving[oldP.id] || globalRetained[oldP.id]) {
+        nextPanels.push(oldP);
+        if (!globalRetained[oldP.id]) globalPendingRemoteRemove[oldP.id] = oldP;
+      }
+    });
+    globalPanels = nextPanels;
+    if (Array.isArray(snap.presets)) globalPresets = snap.presets.slice();
     if (typeof snap.writable === "boolean") globalWritable = snap.writable;
     else if (!globalLoaded) globalWritable = isLocalViewer();
     globalLoaded = true;
     globalRevalidate = false;
     rememberGlobalSnapshot();
-    if (stale && globalWritable === prevWritable) return;
+    // Locally protected editors stay reachable, but never seed the next
+    // document or contribute an unknown id to a server reorder.
+    localDockIds.clear();
+    if (globalDocking) globalDocking.retain(snap.panels).forEach(function (p) {
+      localDockIds.add(p.id);
+      globalPanels.push(p);
+    });
     reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
-    if (gal && galEl) { paintGallery(0); if (galCursor.scope === "global" && globalIndex(galCursor.id) >= 0) onGlobalActivated(galCursor.id); notifyGalChange("global"); }
+    if (gal && galEl) {
+      var previous = globalShown;
+      paintGallery(0);
+      // File and preview hosts also refresh the visible view after an update.
+      if (previous && previous === globalShown) onGlobalActivated(previous.panel.id);
+      notifyGalChange("global");
+    }
   }
   function showGlobal(id) {
     if (!gal || !galEl) return false;
@@ -590,6 +761,7 @@
   }
   function slideGlobalPages(n, pos, dir) {
     globalPanels.forEach(function (panel, gi) { slide(globalPageEls[panel.id], n + 1 + gi - pos, dir); });
+    syncGlobalVisibility();
   }
   function globalDropHit(x, y) {
     if (!galEl || galEl.hidden || !railEl || railEl.hidden || !globalGroupEl) return null;
@@ -683,6 +855,7 @@
     });
   }
   function openSessionCardForKind(kind, data, title) {
+    if (managedGlobalKind(kind)) return null;
     data = data || {};
     if (kind === "web") return window.WsWeb && window.WsWeb.open ? window.WsWeb.open({ url: data.url }) : window.WsCards.open("web", { url: data.url });
     if (kind === "explorer") return window.WsFiles && window.WsFiles.open ? window.WsFiles.open({ root: data.root || "", dir: data.dir || "" }) : window.WsCards.open("explorer", { root: data.root || "", dir: data.dir || "" });
@@ -700,7 +873,7 @@
     return ad && typeof ad.toSession === "function" ? ad.toSession(data, title) : window.WsCards.open(kind, Object.assign({}, data));
   }
   function demoteGlobalToSession(panel, place) {
-    if (!globalWritable || isHistoryPage() || !panel || !board || !opt) return Promise.resolve(false);
+    if (!globalWritable || isHistoryPage() || !panel || managedGlobalKind(panel.kind) || !board || !opt) return Promise.resolve(false);
     var owner = opt, epoch = mountEpoch, sourceKey = opt.key;
     return guardGlobalPanel(panel, "close").then(async function (ok) {
       if (!ok || owner !== opt || epoch !== mountEpoch || !board) return false;
@@ -747,8 +920,9 @@
     });
   }
   function removeGlobalPanel(panel) {
-    if (!globalWritable || !panel) return Promise.resolve(false);
+    if (!globalWritable || !panel || managedRemovalBlocked(panel)) return Promise.resolve(false);
     var id = panel.id;
+    if (managedGlobalKind(panel.kind)) return globalDocking.removeGlobalPanel(id);
     return guardGlobalPanel(panel, "close").then(function (ok) {
       if (!ok) return false;
       if (globalRetained[id]) {
@@ -766,7 +940,9 @@
   function reorderGlobalPanels(fromIdx, toIdx) {
     if (!globalWritable || fromIdx < 0 || toIdx < 0 || fromIdx >= globalPanels.length || toIdx >= globalPanels.length || fromIdx === toIdx) return;
     var ids = globalPanels.map(function (p) { return p.id; });
+    if (localDockIds.has(ids[fromIdx])) return;
     ids.splice(toIdx, 0, ids.splice(fromIdx, 1)[0]);
+    if (localDockIds.size) ids = ids.filter(function (id) { return !localDockIds.has(id); });
     postGlobalPanels({ action: "reorder", order: ids }).then(
       function (res) { applyGlobalSnapshot(res, false); },
       function (err) { toastWarn(err && err.message); }
@@ -775,6 +951,13 @@
 
   // --- .gal-plus launcher integration ----------------------------------------
   function createGlobalPanel(spec, done) {
+    if (managedGlobalKind(spec.kind)) {
+      var launch = globalDocking ? globalDocking.createGlobalPanel(spec) : Promise.resolve(false);
+      return launch.then(function (ok) {
+        if (done) done(ok ? null : wsT("js.pins.launch.failed"), ok);
+        return ok;
+      });
+    }
     var owner = opt, epoch = mountEpoch;
     postGlobalPanels({
       action: "add", kind: spec.kind, title: String(spec.title || "").trim(),
@@ -787,7 +970,7 @@
   }
   function buildLaunchOptions(overrides) {
     var base = {
-      host: plusEl, t: wsT, icon: licon,
+      host: plusEl, t: wsT, icon: function (name) { return licon(safeGlobalIcon(name)); },
       pin: function (c) { if (c && c.pin && cards.indexOf(c) >= 0) c.pin(true); },
       toast: function (s) { if (window.WsToast) window.WsToast.show(s); },
       globalEnabled: true, globalWritable: globalWritable, globalBrowseReady: isHostCapable(),
@@ -804,11 +987,13 @@
         createGlobalPanel({ kind: payload.kind, title: (payload.preset && payload.preset.label) || "", data: payload.data || {} }, done);
       },
       onPresetLaunch: function (preset, target, mapped, done) {
+        if (managedGlobalKind(preset.kind) || managedGlobalKind(mapped.kind)) { done(wsT("js.pins.launch.failed"), null); return; }
         if (target === "global") { createGlobalPanel({ kind: mapped.kind, title: preset.label || "", data: mapped.data || {} }, done); return; }
         var c = openSessionCardForKind(mapped.kind, mapped.data, preset.label || "");
         done(c ? null : wsT("js.pins.launch.failed"), c);
       },
       onSavePreset: function (payload, done) {
+        if (managedGlobalKind(payload.kind)) { done(wsT("js.pins.launch.failed"), null); return; }
         postGlobalPanels({ action: "preset_add", kind: payload.kind, label: payload.label, source_workspace: currentProjectRoot(), data: payload.data }).then(
           function (res) { applyGlobalSnapshot(res, false); done(null, (res && res.preset) || true); },
           function (err) { done((err && err.message) || wsT("js.pins.launch.failed"), null); }
@@ -830,8 +1015,8 @@
     if (!target || !globalWritable) return items;
     if (target.kind === "session" && target.card && isGlobalEligible(target.card)) {
       items.push({ act: "promote", label: wsT("js.gal.global.promote"), run: function () { promoteCardToGlobal(target.card); } });
-    } else if (target.kind === "global" && target.panel) {
-      if (!isHistoryPage()) items.push({ act: "demote", label: wsT("js.gal.global.demote"), run: function () { demoteGlobalToSession(target.panel); } });
+    } else if (target.kind === "global" && target.panel && !managedRemovalBlocked(target.panel)) {
+      if (!isHistoryPage() && !managedGlobalKind(target.panel.kind)) items.push({ act: "demote", label: wsT("js.gal.global.demote"), run: function () { demoteGlobalToSession(target.panel); } });
       items.push({ act: "remove", cls: "danger", label: wsT("js.gal.global.remove"), run: function () { removeGlobalPanel(target.panel); } });
     }
     return items;
@@ -853,18 +1038,24 @@
       if (!globalLoaded || globalRevalidate) fetchGlobalPanels();
     });
   }
-  var globalLaunchReadEl = null;
   function onCardsMountGlobal(first) {
-    if (plusEl && plusEl !== globalLaunchReadEl) {
-      globalLaunchReadEl = plusEl;
-      var readOnOpen = function () { if (!globalLoaded) fetchGlobalPanels(); };
-      plusEl.addEventListener("pointerdown", readOnOpen);
-      plusEl.addEventListener("focusin", readOnOpen);
-    }
-    if (!globalSseBound && typeof window !== "undefined" && window.addEventListener) {
-      globalSseBound = true; window.addEventListener("ws-global-panels", onGlobalPanelsEvent);
-    }
     if (first) {
+      plusEl.addEventListener("pointerdown", readGlobalOnOpen);
+      plusEl.addEventListener("focusin", readGlobalOnOpen);
+      window.addEventListener("ws-global-panels", onGlobalPanelsEvent);
+      window.addEventListener("pagehide", disposeGlobalPanels);
+      doc.addEventListener("visibilitychange", syncGlobalVisibility);
+      doc.addEventListener("ws-page-visibility", syncGlobalVisibility);
+      // Tab switches, file preview and the narrow layout can hide the
+      // gallery without repainting the selected page.
+      if (window.MutationObserver) {
+        globalVisibilityObserver = new window.MutationObserver(onGlobalVisibilityChange);
+        globalVisibilityObserver.observe(galEl, { attributeFilter: ["data-away", "hidden", "inert"] });
+        globalVisibilityObserver.observe(doc.documentElement, {
+          attributeFilter: ["data-overview", "data-file-preview", "data-animation-paused", "data-mode", "data-sysopen"]
+        });
+        if (opt.split) globalVisibilityObserver.observe(opt.split, { attributeFilter: ["data-tab", "data-cv-unified"] });
+      }
       seedGlobalSnapshot();
       globalRevalidate = true;
       deferGlobalPanels();
@@ -874,8 +1065,36 @@
     }
   }
 
+  function readGlobalOnOpen() { if (!globalConfirmed()) fetchGlobalPanels(); }
+  function onGlobalVisibilityChange(changes) {
+    if (opt && changes.some(function (c) { return c.attributeName === "data-mode" || c.attributeName === "data-sysopen"; })) {
+      reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
+    }
+    syncGlobalVisibility();
+  }
+  function disposeGlobalPanels(event) {
+    if (event.persisted || globalDisposed) return;
+    globalDisposed = true;
+    warmPausedGlobal = null;
+    if (globalVisibilityObserver) globalVisibilityObserver.disconnect();
+    doc.removeEventListener("visibilitychange", syncGlobalVisibility);
+    doc.removeEventListener("ws-page-visibility", syncGlobalVisibility);
+    window.removeEventListener("ws-global-panels", onGlobalPanelsEvent);
+    window.removeEventListener("pagehide", disposeGlobalPanels);
+    plusEl.removeEventListener("pointerdown", readGlobalOnOpen);
+    plusEl.removeEventListener("focusin", readGlobalOnOpen);
+    if (globalDocking) globalDocking.dispose();
+    Object.keys(globalMounts).forEach(function (id) { unmountGlobalEntry(id, true); });
+  }
   function onCardsUnmountGlobal() {
     globalReadQueued = false;
+    warmPausedGlobal = globalShown ? { entry: globalShown, handle: globalShown.handle } : null;
+    if (globalDocking) globalDocking.suspend();
+    hideGlobalEntry(globalShown);
+    Object.keys(globalMounts).forEach(function (id) {
+      var m = globalMounts[id];
+      if (managedGlobalKind(m.kind)) syncManagedShell(m);
+    });
     closeCardMenu(false);
     if (galEl) galEl.classList.remove("gal-drag-global-ok");
   }
