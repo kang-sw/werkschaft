@@ -59,6 +59,8 @@ jobs:
     name: Build ws-mcp assets
     runs-on: ubuntu-latest
     outputs:
+      run_started_at: ${{ steps.run-start.outputs.started }}
+      retry_deadline: ${{ steps.retry.outputs.retry_deadline }}
       tauri_version: ${{ steps.route.outputs.tauri_version }}
       checkout_ref: ${{ steps.target.outputs.checkout_ref }}
       publish_tag: ${{ steps.target.outputs.publish_tag }}
@@ -70,6 +72,39 @@ jobs:
       run:
         working-directory: agents-plugin-tool
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Read originating run start
+        id: run-start
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          echo "started=$started" >> "$GITHUB_OUTPUT"
+          echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"
+
+      - name: Check out current workflow retry helper
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-tools
+          sparse-checkout: agents-plugin-tool/scripts/ci_retry.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RETRY_INPUT: ''
+        run: python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 20
+
       # Decides, before anything is checked out, which tag (if any) this run
       # publishes. A tag push publishes its own tag; so does a dispatch run on
       # a tag ref. A dispatch with `tag` publishes that existing tag: main's
@@ -323,6 +358,11 @@ jobs:
       run:
         working-directory: agents-plugin-tool
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@v5
         with:
@@ -340,6 +380,24 @@ jobs:
             exit 1
           fi
 
+      - name: Check out current workflow retry helper
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-tools
+          sparse-checkout: agents-plugin-tool/scripts/ci_retry.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.build.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.build.outputs.retry_deadline }}
+        run: python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 15
+
       - name: Download release assets
         uses: actions/download-artifact@v5
         with:
@@ -356,10 +414,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $exe = Resolve-Path ".\dist\ws-mcp-windows-amd64.exe"
-          $root = Resolve-Path ".."
-          & $exe smoke --root $root
+          python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-release-native-smoke
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
 
   # Publishes the native assets once the Windows smoke passed on the same
   # artifact. Exact stable tags publish through tauri-desktop instead, which
@@ -407,6 +474,7 @@ jobs:
     if: needs.build.outputs.tauri_version != ''
     uses: ./.github/workflows/werkschaft-tauri-build.yml
     with:
+      retry_deadline: ${{ needs.build.outputs.retry_deadline }}
       version: ${{ needs.build.outputs.tauri_version }}
       dry_run: ${{ inputs.tauri_dry_run || false }}
       checkout_ref: ${{ needs.build.outputs.checkout_ref }}

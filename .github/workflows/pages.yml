@@ -65,15 +65,40 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       # configure-pages reads the Pages site (GET /repos/{owner}/{repo}/pages),
       # which needs the Pages read permission.
       pages: read
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Read originating run start
+        id: run-start
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          echo "started=$started" >> "$GITHUB_OUTPUT"
+          echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@v5
         with:
           # The changelog generator reads refs/tags/v* and first-parent ranges.
           fetch-depth: 0
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RETRY_INPUT: ''
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 10
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -95,7 +120,7 @@ jobs:
           node scripts/build-werkschaft-release-data.mjs "${args[@]}"
 
       - name: Test the release data and download contracts
-        run: node --test scripts/test-werkschaft-release-data.mjs
+        run: python agents-plugin-tool/scripts/ci_retry.py run pages-contracts -- node --test scripts/test-werkschaft-release-data.mjs
 
       - name: Build remote chat
         working-directory: agents-plugin-tool/frontend
@@ -116,6 +141,16 @@ jobs:
         with:
           path: site
           include-hidden-files: true
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pages-build
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   deploy:
     name: Deploy to GitHub Pages
