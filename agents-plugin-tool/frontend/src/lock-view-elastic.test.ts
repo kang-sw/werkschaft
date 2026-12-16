@@ -137,7 +137,7 @@ import type { LockHost, LockItem } from './lock-pool.ts';
 
 const window = { viewStart: 100, viewEnd: 200 };
 const host = (): LockHost => ({
-  id: 'a', capacity_known: true,
+  id: 'a', name: 'a', capacity_known: true,
   slots: Array.from({ length: 6 }, (_, i) => ({
     key: 'default#' + i, lane: 'default', slot_index: i,
     capacity: 6, base_capacity: 2, capacity_known: true,
