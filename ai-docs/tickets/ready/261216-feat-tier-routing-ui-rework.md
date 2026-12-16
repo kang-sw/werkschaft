@@ -234,3 +234,76 @@ After the unit/DOM and asset-order tests pass, build the bundles, rebuild and re
 4. `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` (asset parity check from repository root; the script documents `--check` at lines 2-6).
 5. Go verification through `ws/exec.locked`: check the local `exec.lock_profiles` via `ws/config.get` / `local-machine-context.local.md`; use a configured remote offload profile when one exists, otherwise run local `ws/exec.locked` omitting `profile`. Command from `agents-plugin-tool/`: `go test ./internal/frontendcontract/... ./internal/wsi18n/... ./internal/wsdashboard/...` (untagged; no unfiltered `-tags browser` sweeps, per the frontend fast-verify policy).
 6. Independent full code review per project `review_phase=full`.
+
+
+### Result (69dc3fb031) - 2026-12-16
+
+Implemented D1–D12 on `impl/develop/small-ovary-poem`. Implementation range:
+`11412c2fcfe18e749192b221079ddc6316215afc..69dc3fb031ffeefb15842b7651414ab07c2f1eff`.
+The continuation changed no implementation or tests; it resolved the remaining verification question and recorded closure.
+
+**Delivered**
+
+- `1eebe6ace3`: strict-TypeScript concrete-pin contract, build/asset registration and unit coverage.
+- `bc28b6e96c`: recognized-pin filtering and readable harness/model/effort presentation across graph, picker, matrix and companion surfaces; ordinary fallback bundles and stored selections remain available.
+- `955d7a1f0a`: one-line bundle rows, inline badge popover, Copy/Paste/Remove, keyboard-accessible drag-insert, and coupled slot/badge movement.
+- `53492905bc`: independent Tier/Concrete pointer modes, confirmed per-size exception clearing, editor-session-only expansion, incomplete-input state, Global-only authoring and Project selection, atomic edits and conservative saved-pin retention.
+- `a43ebfa25c`: review repairs for combobox/inspector lifecycle, size-qualified pin labels, translation fallbacks, reduced motion, locale wording and deferred drag geometry.
+- `a030404985`: Owner-requested alignment of exception bodies with their mode control; browser assertions cover Tier, Concrete, provider and Project read-only bodies.
+- `69dc3fb031`: queue a drop write only after its required geometry read, including an exhausted read budget; identity guards cancel stale measured and unmeasured drags. Added cancellation coverage, removed an unused inspector export and clarified retained-pin documentation.
+
+Compatibility remains **T0 execution / T1 display-degraded**: ordinary single-slot Global bundles, no backend schema/API/resolver change. Saved pins are retained because unopened projects may reference them; only unreferenced unsaved draft pins are pruned.
+
+**Visual acceptance**
+
+The continuation handoff explicitly records Owner dark-theme approval (5337) and the requested indentation adjustment, committed as `a030404985`. The recovered preview consists of `01-tiers-overview.png`, `02-bundle-modal-1row.png`, `03-badge-popover.png`, `04-concrete-pin-and-exceptions.png`, and `05-bundle-matrix.png`, retained outside this branch under `ai-docs/assets/mockups/261216/tier-routing-preview/` in the preview checkout. Those captures predate the final repair commits; they are prior visual evidence, not screenshots of final HEAD. The final targeted browser log at `69dc3fb031` confirms pointer-mode/exception/Project geometry checks and bundle/modal/matrix acceptance before the unrelated final graph-card clipping assertion. Owner approval is carried from the authorized handoff, not independently reconstructed from screenshots.
+
+**Independent full review**
+
+`pre_review: full`. Artifact names below identify the external review records; host-specific cache paths are intentionally excluded from tracked text.
+
+| Lens | Round 2 artifact | Exact scope and outcome |
+|---|---|---|
+| Fit | `8959d4bb-01-findings.md` | `11412c2fcf..a030404985`: clean, Critical 0 / Important 0 / Minor 2. Both minor items (manual wording and unused export) fixed in `69dc3fb031` and inspected in correctness closure. |
+| Performance | `56d31257-01-findings.md` | `11412c2fcf..a030404985`: clean, 0/0/0; retained subscriptions closed, bounded lifecycle and read/write scheduling inspected. |
+| Test | `986aa167-01-findings.md` | `11412c2fcf..a030404985`: clean, Critical 0 / Important 0 / Minor 1; measured-drag cancellation gap subsequently covered in `69dc3fb031`. |
+| Correctness | `2c0f421c-01-findings.md` | `11412c2fcfe18e749192b221079ddc6316215afc..69dc3fb031ffeefb15842b7651414ab07c2f1eff`: clean, 0/0/0; supersedes `87886fef-01-findings.md`, closes the deferred-drop Important and inspects the final repair delta. |
+
+The four-lens review plus final correctness closure cover the implementation through `69dc3fb031`; Fit/Performance/Test were not represented as freshly rerun full-range reviews at that SHA. Reviewers performed source review rather than executing the integrated suite. No open Critical or Important finding remains. The final continuation adds ticket documentation only.
+
+**Verification**
+
+All commands below ran against the implementation at `69dc3fb031`; unchanged-input evidence from the prior integrated run was inspected and reused for asset/Go/browser checks. Builds and test execution used the configured remote build profile; no machine identity is required by the commands.
+
+| Command / surface | Result |
+|---|---|
+| `cd agents-plugin-tool/frontend && node build.mjs --install` | PASS, exit 0; 84 bundles, 0 warnings. Repeated with verification in the same locked job. |
+| `npm run --prefix agents-plugin-tool/frontend verify` | PASS, exit 0 on final rebuilt run: both typechecks; TypeScript 4,274 pass / 0 fail / 3 skip; 171 dashboard Node suites, 2,207 pass / 0 fail / 3 skip; five whiteboard suites, 55 pass; topic-status suite, 1 pass; frontend contract check PASS. Total emitted warnings: 0 (test names mentioning warnings are not diagnostics). |
+| `node --test src/remote-chat/ui-attachments.test.ts` from frontend | PASS, 8/8, 0 skipped, 0 warnings. |
+| `python3 agents-plugin-tool/scripts/generate-package-assets.py` and `--check` | PASS, exit 0, 0 warnings in prior final integrated run. |
+| `go vet ./internal/wsdashboard/ ./internal/wsi18n/ ./internal/frontendcontract/` from tooling package | PASS, exit 0, 0 warnings in prior final integrated run. |
+| `go test -count=1 ./internal/frontendcontract/... ./internal/wsi18n/... ./internal/wsdashboard/...` | PASS, all three packages, 0 warnings in prior final integrated run; dashboard 769.321s. |
+| Targeted browser selection: `TestNewSessionModalBrowser`, `TestTierRoutingBadgesBrowser`, `TestTierRoutingUIBrowser`, `TestTierRoutingScopeBrowser` | New Session, Badges and Scope PASS. UI reaches all feature assertions and fails only its final pre-existing graph-card clipping check (below); combined command exits 1. 0 emitted warnings. |
+
+The initial final `npm run verify` stopped with 4,273 pass / 1 fail / 3 skip at unchanged `frontend/src/remote-chat/ui-attachments.test.ts:66`, assertion `image resolves`. Its bounded 2,000-`setImmediate` helper exhausted while waiting for attachment resolution. Neither this file nor the remote-chat implementation changed in the ticket. The isolated suite passed 8/8 and full TypeScript reruns passed 4,274/4,274 (3 skips); the final complete verify also passed. This is recorded as a transient pre-existing wait flake, not a routing repair; no timeout or test expectation was weakened.
+
+The first continuation verify rerun reached Node suites without generated assets following incremental sync and failed with missing generated modules. Rebuilding and verifying in one locked job restored the required harness inputs and yielded the complete PASS above. That intermediate run is not counted as a product regression or a successful full verification.
+
+**Baseline comparison and remaining unrelated failures**
+
+Base for prior comparisons: `11412c2fcfe18e749192b221079ddc6316215afc`. Baseline attribution below comes from the authorized continuation handoff and implementation commit records; the continuation inspected final/intermediate logs but did not independently rerun base or certify the older comparison jobs. The Fit/Test reviewers likewise did not certify baseline runs.
+
+| Check | Prior baseline evidence | Branch / final evidence | Disposition |
+|---|---|---|---|
+| `TestTierRoutingUIBrowser` | `53492905bc` records identical `ticket-reviewer-completeness` clipping at base: 201px required in 187px. `a43ebfa25c` records identical final zero-truncation failure at base and prior head. | Final log at `69dc3fb031` repeats 201/187 at 1440 and 780, dark and light. All preceding bundle/modal/matrix, pointer, scope and console checks pass. | Existing graph-card width issue outside this ticket; browser command remains red and is not reported as an overall pass. |
+| `TestCompanionSettingsBrowser` | `a43ebfa25c` records the same gear-hover timeout / dock placement at base and prior head. | Earlier integrated log confirms gear-hover timeout; not included in the final four-test selection. | Existing browser harness/layout issue; no hover assertion weakened. |
+| `TestSettingsComboboxBrowser` | `a43ebfa25c` records the same settings-iframe wait failure at base and prior head. | Prior-worker baseline comparison carried forward; not included in final selection. | Existing iframe readiness failure, not independently rerun during continuation. |
+| `TestTransientReadRegistrationRetainedButMismatchRemoved` | Prior handoff calls it intermittent; no independent base reproduction recovered. It is an untagged Go test, not a browser test. | Earlier integrated log fails at `transient_read_test.go:135`, registration I/O error removed session; final complete untagged dashboard package PASS. | Earlier intermittent failure disclosed; final package pass supersedes it for this handoff. No unsupported claim of a certified base reproduction. |
+
+**Decisions, omissions and workflow observations**
+
+- Reused passing integrated asset/Go/browser evidence only because code, tests, dependency/build inputs and generated-source inputs remained unchanged; the closing commits modify only this ticket.
+- Broad unfiltered browser-tagged dashboard/whiteboard suites and unrelated backend race suites omitted under the frontend verification policy. Targeted browser runs and the untagged affected packages supply the applicable coverage. The unrelated baseline failures above remain disclosed.
+- No merge or push performed; the lead owns integration and publication.
+- `tickets.acquire` reported origin unreachable and recorded a pending local lease without an override; implementation and closure remained on the routed branch.
+- Dogfood observations: incremental remote sync removed ignored generated build outputs, so verification must rebuild them within the same job; the read-only evidence delegate could not inspect remote logs because remote execution requires write authority, so the worker inspected them directly. Prior review also reported `rationale.query` pickaxe/path incompatibility and an unscoped historical query timeout; exact diff/export inspection supplied the needed evidence. Non-descendant transcript and cache-parent read restrictions limited recovery to the review artifacts and directly readable logs. No out-of-scope tooling change was folded into this frontend delivery.
