@@ -444,6 +444,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleBoardRef(w, r, replyID)
 	case sub == "board/overview-agents":
 		d.handleOverviewAgents(w, r, replyID)
+	case sub == "board/search":
+		d.handleBoardSearch(w, r, replyID)
 	case sub == "board/topics":
 		d.handleBoardTopics(w, r, replyID)
 	case sub == "board.zip":
