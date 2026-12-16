@@ -41,7 +41,7 @@ const IDENTITY = JSON.parse(process.env.WS_COMPOSITE_IDENTITY || '{}');
 const DIAG = process.env.WS_COMPOSITE_INVALIDATIONS === '1';
 // DevTools' JS invocation events: a Layout nested in one was asked for by script.
 const JS = new Set(['FunctionCall', 'EvaluateScript', 'EventDispatch', 'TimerFire', 'FireAnimationFrame', 'FireIdleCallback', 'RunMicrotasks', 'v8.run', 'v8.callFunction', 'V8.Execute', 'v8.evaluateModule', 'XHRReadyStateChange', 'XHRLoad']);
-const report = { identity: IDENTITY, calibrationHost: B.calibration.host, fixture: B.fixture, measurement: M, profiles: {} };
+const report = { identity: IDENTITY, calibrationHost: B.calibration.host, fixture: B.fixture, measurement: M, profiles: {}, gateEdges: [] };
 const failures = [];
 // The one quiescence observation window (3987), from the frozen constants.
 const QUIESCENCE_WINDOW_MS = M.quiescenceWindowMs;
@@ -873,6 +873,21 @@ async function gateInputs(frame, sc) {
   try { return await frame.evaluate(gateProbe, [sc.selector, sc.fx, sc.fy]); } catch (e) { return String(e.message || e).slice(0, 200); }
 }
 
+// boardGateEdge mirrors the edge of cards-gallery-nav.js gateWheelInput
+// (home branch) for a downward wheel: the last board card is not off-window,
+// no closed-topics control still extends below the column, and the last
+// card's bottom is inside the column. It answers that geometry, or null.
+function boardGateEdge(selector) {
+  const sc = document.querySelector(selector), A = window.WsBoardAnchor;
+  const list = A && A.cards ? A.cards() : [], last = list.length ? list[list.length - 1] : null;
+  if (!sc || !last || last.hasAttribute('data-wb-offwindow')) return null;
+  const col = sc.getBoundingClientRect();
+  const more = document.querySelector('#r-board button.closed-more[data-closed-next]:not([hidden]):not([data-state-filtered])');
+  if (more && !more.hasAttribute('data-wb-offwindow') && more.getBoundingClientRect().bottom > col.bottom + 1) return null;
+  const bottom = last.getBoundingClientRect().bottom;
+  return bottom <= col.bottom + 1 ? { lastBottom: Math.round(bottom), colBottom: Math.round(col.bottom), top: Math.round(sc.scrollTop) } : null;
+}
+
 // wheelTo fails loudly when the wheel stops moving the scroller while it
 // still has room (a widget or the gallery gate took the input) or when the
 // gallery paged away from the Main Board: a traversal that silently stands
@@ -897,9 +912,14 @@ async function wheelTo(tab, frame, sc, dir, onStep) {
     const after = await wheelState(frame, sc.selector);
     if (after.away) throw new Error(`wheel on ${sc.selector} paged the gallery away from the Main Board (step ${steps}, dir ${dir}, room ${left}, gate ${JSON.stringify(gateIn)})`);
     if (after.top === before.top && after.height === before.height) {
+      // The Main Board's wheel end is the gallery gate's: once its last card
+      // is fully in view, a downward wheel belongs to the gate (it pulls
+      // toward the next page) even with trailing room left below the card.
+      const edge = dir > 0 && sc.selector === '#bcol' ? await frame.evaluate(boardGateEdge, sc.selector) : null;
+      if (edge) { report.gateEdges.push(Object.assign({ steps, left }, edge)); break; }
       if (++stalls > M.maxWheelStalls) {
         const p = await frame.evaluate(aimProbe, sc.selector);
-        throw new Error(`wheel on ${sc.selector} stopped scrolling with ${left}px of room (step ${steps}, top ${after.top}, pointer ${Math.round(sc.x)},${Math.round(sc.y)}, aim ${JSON.stringify(p)})`);
+        throw new Error(`wheel on ${sc.selector} stopped scrolling with ${left}px of room (step ${steps}, top ${after.top}, pointer ${Math.round(sc.x)},${Math.round(sc.y)}, aim ${JSON.stringify(p)}, gate ${JSON.stringify(await gateInputs(frame, sc))})`);
       }
       await settle(tab, frame, sc.selector + ' stalled wheel');
       await aim(tab, frame, sc);
