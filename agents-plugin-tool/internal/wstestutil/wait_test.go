@@ -339,6 +339,63 @@ func TestWaitSignalBreadcrumbCadence(t *testing.T) {
 	})
 }
 
+func TestWaitSignalOrReturnsEarlyTypedResult(t *testing.T) {
+	signal := make(chan struct{})
+	result := make(chan error, 1)
+	want := errors.New("fixture start failed")
+	result <- want
+
+	got, early := WaitSignalOr(t, "fixture start", signal, result)
+	if !early || got != want {
+		t.Fatalf("got (%v, %t), want (%v, true)", got, early, want)
+	}
+}
+
+func TestWaitSignalOrLeavesResultAfterSignal(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		closeSignal bool
+	}{
+		{name: "send"},
+		{name: "close", closeSignal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signal := make(chan struct{}, 1)
+			if tc.closeSignal {
+				close(signal)
+			} else {
+				signal <- struct{}{}
+			}
+			result := make(chan error)
+
+			got, early := WaitSignalOr(t, "fixture callback", signal, result)
+			if early || got != nil {
+				t.Fatalf("got (%v, %t), want (nil, false)", got, early)
+			}
+
+			want := errors.New("fixture callback failed")
+			go func() { result <- want }()
+			if gotLater := <-result; gotLater != want {
+				t.Fatalf("result after signal = %v, want %v", gotLater, want)
+			}
+		})
+	}
+}
+
+func TestWaitSignalOrClosedResultFails(t *testing.T) {
+	setWaitEnv(t, "", "")
+	signal := make(chan struct{})
+	result := make(chan error)
+	close(result)
+	r := &deadlineRecorderTB{TB: t, noDeadline: true}
+	failure := expectFatal(t, r, func(r *deadlineRecorderTB) {
+		WaitSignalOr(r, "fixture start", signal, result)
+	})
+	if !strings.Contains(failure, "waiting for fixture start: result channel closed without a value") {
+		t.Fatalf("failure = %q", failure)
+	}
+}
+
 // manualWaitClock lets a test drive the WaitContext goroutine's timer.
 type manualWaitClock struct {
 	mu      sync.Mutex
