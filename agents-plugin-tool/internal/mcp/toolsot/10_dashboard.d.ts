@@ -1,13 +1,13 @@
 // Full wire descriptions and schema metadata; edit here, then run go generate.
 declare namespace ws {
   /**
-   * Schedule prompts for yourself as cron envelopes. Hosted lead sessions only. No args lists; add {name, expr|at, prompt, tz?}; delete takes id or name. Unique names. at: future RFC 3339 time with offset for a one-shot (fires once even after downtime, then deletes); exclusive with expr and tz. expr: 5-field cron (DOM/DOW OR'd) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly (@reboot refused). tz: UTC/Z/+HH:MM/-HH:MM (default UTC). Fires arrive as next turn; pending drops further fires; missed recurring fires are not caught up. 32 schedules/session, 16 KiB/prompt, persistent.
+   * Hosted lead sessions only. List with no arguments. add and delete are mutually exclusive. Persist up to 32 schedules per session. Cron envelopes arrive as the next turn. Further fires drop while pending. Missed recurring fires are not caught up. A one-shot fires once even after downtime, then deletes. Use future RFC 3339 for at. Use 5-field cron (DOM/DOW OR) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly. No @reboot. Default UTC, also Z or +HH:MM/-HH:MM. Limit 16 KiB per prompt.
    * @tier 2
-   * @brief Schedule prompts for yourself as cron envelopes.
+   * @brief Schedule prompts for yourself.
    */
   function cron(args: {
     /**
-     * Register a schedule.
+     * Register with exactly one of expr or at.
      */
     add?: {
       /**
@@ -27,7 +27,7 @@ declare namespace ws {
        */
       expr?: string;
       /**
-       * UTC, Z or +HH:MM/-HH:MM (expr only).
+       * Fixed offset for expr only.
        */
       tz?: string;
     };
@@ -36,22 +36,22 @@ declare namespace ws {
      */
     delete?: string;
     /**
-     * "json" for structured output.
+     * Defaults to text directly and JSON in Code Mode. "json" ignores case and outer whitespace. Other nonblank values give text.
      */
     format?: string;
     /**
      * Ignored.
      */
     session_key?: string;
-  }): { id: string; next_at: string } | { ok: boolean } | Record<string, unknown>[];
+  }): { id: string; next_at: string } | { ok: boolean } | { id: string; name: string; expr: string; tz: string; next_at: string; last_at: string | null; pending: boolean; dropped: number; at?: string }[];
 }
 
 declare namespace ws {
   namespace dashboard {
     /**
-     * Adapter-only: agents must not call. Applies ordered events to the session's dashboard state; each has a kind and optional at (epoch ms). Kinds: reset (clears live state; send at adapter start); turn_start {origin?: terminal|whiteboard|mail}; turn_end {reason?}; agent {agentId?, parentId?, label?, sessionKey?, status?: running|done|failed, caption?, batches?, model?, effort?, contextTokens?, outputTps?} updates the lead or one subagent; permission {agentId?, tool, args} or {agentId?, clear: true}; reply {text, final?} replaces the reply so far, final moves it to the conversation; user {text, origin?}; status {context?, limits?, cost?}; compact {phase: start|end|failed, trigger?}; commands {commands: [{name, description?, source?, layer?}]}; command {command, text?}. Send replies at most 10 times a second. With the dashboard off nothing is recorded. Send status, compact, commands or command only while the latest result's accepts line names it.
+     * Adapter-only: agents must not call. Update the session dashboard in order. With dashboard off nothing is recorded. Send reset at adapter start to clear live state. Limit replies to 10/s. Only send status, compact, commands or command when the latest accepts line lists it.
      * @tier 2
-     * @brief Adapter-only: agents must not call.
+     * @brief Adapters only. No agent calls.
      */
     function intake(args: {
       /**
@@ -63,7 +63,7 @@ declare namespace ws {
        */
       adapter: string;
       /**
-       * Ordered events; each is an object with a kind field.
+       * Each event has kind and optional at (epoch ms). Kinds: reset, turn_start {origin?: terminal|whiteboard|mail}, turn_end {reason?}, agent {agentId?, parentId?, label?, sessionKey?, status?: running|done|failed, caption?, batches?, model?, effort?, contextTokens?, outputTps?} updates lead or subagent, permission {agentId?, tool, args} or {agentId?, clear: true}, reply {text, final?} replaces the reply (final commits to conversation), user {text, origin?}, status {context?, limits?, cost?}, compact {phase: start|end|failed, trigger?}, commands {commands: [{name, description?, source?, layer?}]}, command {command, text?}.
        */
       events: Array<object>;
     }): string;
@@ -73,9 +73,10 @@ declare namespace ws {
 declare namespace ws {
   namespace dashboard {
     /**
-     * Adapter-only: agents must not claim messages. Atomically claim held messages, steering first then oldest; claimed messages cannot be cancelled or steered. Inject each ws:user envelope, each scheduled-prompt (cron) envelope, and each background-exec completion (ws:exec) envelope, as a user message. Run command entries (/name args) natively, not as messages; a batch splits at each. steer_only claims steering at a running turn's tool boundary; interrupt_only claims text-free interrupts: stop a turn started before sent_at, discard older interrupts. Full drain drops interrupts. Works with dashboard off. Text by default; format=json for structured messages.
+     * Adapter-only: agents must not claim messages. Atomically claim held messages, steering first then oldest. Claims cannot be cancelled or steered. Inject each ws:user envelope, scheduled-prompt (cron) envelope and background-exec completion (ws:exec) envelope as a user message. Split the batch at each command (/name args) and run it natively instead of injecting it. Full drain drops interrupts. Works with dashboard off.
+     * @returnShape { messages: { id: string; sent_at: number; text: string; parts: string[]; chips: { id: string; answer?: string; note?: string; sentAt?: number }[]; topics: { topic: string; note: string }[]; mentions: { topic: string; id?: string; entry?: string; text: string }[]; picks: { url: string; selector: string; text: string }[]; consoles: { url: string; lines: string[] | null }[]; interrupt?: boolean; command?: { name: string; args?: string } }[] }
      * @tier 2
-     * @brief Adapter-only: agents must not claim messages.
+     * @brief Adapters only. Agents must not claim.
      */
     function inbox_drain(args: {
       /**
@@ -83,15 +84,15 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * "json" for structured output.
+       * Text by default. "json" ignores case and outer whitespace. Other values give text.
        */
       format?: string;
       /**
-       * When true, claim only the interrupt entries (the user's requests to stop the running turn); every message stays held. Cannot be combined with steer_only.
+       * Claim only text-free interrupts, keeping messages held. Stop a turn started before sent_at and discard older interrupts. Excludes steer_only.
        */
       interrupt_only?: boolean;
       /**
-       * When true, claim only the messages promoted to steering; every other message stays held.
+       * At a running turn's tool boundary, claim only messages promoted to steering. Leave others held.
        */
       steer_only?: boolean;
     }): string;

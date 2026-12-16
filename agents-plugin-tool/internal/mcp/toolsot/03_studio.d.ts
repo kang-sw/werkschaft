@@ -2,14 +2,14 @@
 declare namespace ws {
   namespace studio {
     /**
-     * List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.
+     * Read-only catalog of embedded std:<group>/<name> clip templates. Compare duration, loop and step count before copying to a local key. Use a ref with studio.std_read or studio.unpack.
      * @returnsGo wsdashboard.CompanionStudioStdClip[]
      * @tier 2
-     * @brief List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count).
+     * @brief List embedded std clip templates and refs.
      */
     function std_list(args: {
       /**
-       * "json" for structured output.
+       * Defaults to text directly and JSON in Code Mode. "json" ignores case and outer whitespace. Other nonblank values give text.
        */
       format?: string;
     }): Record<string, unknown>[];
@@ -19,9 +19,9 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Read one embedded std clip template verbatim by ref (std:<group>/<name> from studio.std_list). Read-only.
+     * Read-only. Fetch the embedded clip template verbatim by std:<group>/<name> ref from studio.std_list.
      * @tier 2
-     * @brief Read one embedded std clip template verbatim by ref (std:<group>/<name> from studio.std_list).
+     * @brief Read a std clip template verbatim.
      */
     function std_read(args: {
       /**
@@ -35,10 +35,10 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes. Refuses an existing key unless overwrite is true.
+     * Copy a std template to clips-v2/<key>.clip2.json and register the template in the pack catalog. The open Rig Studio tab refreshes. Existing keys require overwrite.
      * @returnsGo wsdashboard.CompanionStudioUnpackResult
      * @tier 2
-     * @brief Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes.
+     * @brief Copy and register a std clip in this pack, refreshing Rig Studio.
      */
     function unpack(args: {
       /**
@@ -46,7 +46,7 @@ declare namespace ws {
        */
       ref: string;
       /**
-       * "json" for structured output.
+       * Defaults to text directly and JSON in Code Mode. "json" ignores case and outer whitespace. Other nonblank values give text.
        */
       format?: string;
       /**
@@ -54,7 +54,7 @@ declare namespace ws {
        */
       overwrite?: boolean;
       /**
-       * Optional local clip key; defaults to the template's own key.
+       * Local clip key, defaulting to the template key.
        */
       target_key?: string;
       /**
@@ -68,22 +68,22 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Copy an inherited clip (clip_key) or state-machine.js (state_machine: true) from the base pack into this pack so local edits do not affect the base pack; no-op when already local. Refuses specifying both or neither.
+     * Choose exactly one of clip_key or state_machine:true to edit a local copy without changing the base pack. Already local files stay unchanged.
      * @returnsGo wsdashboard.CompanionStudioMaterializeResult
      * @tier 2
-     * @brief Copy an inherited base-pack clip or state-machine.js into this pack; no-op when already local.
+     * @brief Copy an inherited clip or state-machine.js into this pack.
      */
     function materialize(args: {
       /**
-       * Inherited clip key from studio.inspect inherited_clips_v2 to materialize locally (mutually exclusive with state_machine).
+       * Inherited key from studio.inspect inherited_clips_v2.
        */
       clip_key?: string;
       /**
-       * "json" for structured output.
+       * Defaults to text directly and JSON in Code Mode. "json" ignores case and outer whitespace. Other nonblank values give text.
        */
       format?: string;
       /**
-       * Copy inherited state-machine.js into this pack when true (mutually exclusive with clip_key).
+       * Copy the inherited state-machine.js into this pack.
        */
       state_machine?: boolean;
     }): Record<string, unknown>;
@@ -93,14 +93,14 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Snapshot this pack and the live Rig Studio state: local clips-v2 keys, inherited_clips_v2 from the base pack, state_machine_source, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.
+     * Read-only snapshot. Check how base pack inheritance affects local clips-v2, the state machine and catalog actions. Diagnose preview validation errors or check the current selection, playhead, VRM bones and expressions.
      * @returnsGo wsdashboard.CompanionStudioInspect
      * @tier 2
-     * @brief Snapshot this pack and the live Rig Studio state: local clips-v2 keys, inherited_clips_v2, state_machine_source, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions.
+     * @brief Inspect the bound pack and live Rig Studio playback.
      */
     function inspect(args: {
       /**
-       * "json" for structured output.
+       * Defaults to text directly and JSON in Code Mode. "json" ignores case and outer whitespace. Other nonblank values give text.
        */
       format?: string;
     }): Record<string, unknown>;
@@ -110,14 +110,14 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload. Waits briefly for the tab to acknowledge; returns connected:false at once when no tab is open.
+     * Wait briefly for the open Rig Studio tab to acknowledge the preview command for this pack. With no tab, return connected:false immediately.
      * @returnsGo wsdashboard.CompanionStudioPreviewResult
      * @tier 2
-     * @brief Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload.
+     * @brief Control the live Rig Studio preview. Select, play, pause, seek or reload.
      */
     function preview(args: {
       /**
-       * Preview action.
+       * select requires exactly one of clip_key and std_ref. seek requires time_sec. Omit those fields for play, pause and reload.
        */
       action: "select" | "play" | "pause" | "seek" | "reload";
       /**
@@ -125,7 +125,7 @@ declare namespace ws {
        */
       clip_key?: string;
       /**
-       * "json" for structured output.
+       * Defaults to text directly and JSON in Code Mode. "json" ignores case and outer whitespace. Other nonblank values give text.
        */
       format?: string;
       /**
@@ -133,7 +133,7 @@ declare namespace ws {
        */
       std_ref?: string;
       /**
-       * seek: playhead time in seconds.
+       * seek only, within the clip time range in seconds.
        */
       time_sec?: number;
     }): Record<string, unknown>;
@@ -146,7 +146,7 @@ declare namespace ws {
     /**
      * Delete one regular file inside the bound pack. Refuses directories and symlinks. Requires user approval.
      * @tier 2
-     * @brief Delete one regular file inside the bound pack.
+     * @brief Delete a regular pack file with user approval.
      */
     function file_delete(args: {
       /** Pack-relative file path. */
@@ -155,7 +155,7 @@ declare namespace ws {
     /**
      * Rename one regular file inside the bound pack. Both parent directories must already exist. Refuses directories and symlinks. Requires user approval.
      * @tier 2
-     * @brief Rename one regular file inside the bound pack; destination parent must exist.
+     * @brief Rename a regular pack file with user approval. Both parents must exist.
      */
     function file_rename(args: {
       /** Pack-relative source file path. */
@@ -172,31 +172,44 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Returns the captured image directly with attachment metadata. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.
+     * Read-only Rig Studio capture of the bound pack. Return the single-frame 4-View or multi-frame Contact Sheet PNG with attachment metadata. Restore live camera, pose, playhead and playback. Wait up to 15 seconds for one frame or 30 for a sequence. No open tab returns connected:false. Use skeletal_trace to diagnose jitter, IK snaps and arc kinks.
      * @returnsGo wsdashboard.CompanionStudioCaptureResult
+     * @wireDesc Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace.
      * @tier 2
-     * @brief Capture a single-frame or multi-frame Contact Sheet PNG from the open Rig Studio tab.
+     * @brief Capture a Rig Studio PNG or multi-frame Contact Sheet with optional skeletal trace.
      */
     function capture(args: {
-      /** Defaults to none. skeletal_trace traces each tile interval with dense pose-only sub-steps and side-colored motion ribbons into a sharp end skeleton over a ~22% ghost avatar, for jitter, IK-snap and arc-kink diagnosis. */
+      /**
+       * Default none. skeletal_trace samples dense pose-only sub-steps in each tile interval. Side-colored motion ribbons lead to a sharp end skeleton over a ~22% ghost avatar.
+       * @wireOmit
+       */
       overlay?: "none" | "skeletal_trace";
-      /** Integer 4..24, default 12; requires skeletal_trace overlay. */
+      /**
+       * Integer 4..24, default 12. Requires skeletal_trace.
+       * @integer
+       */
       trace_steps?: number;
-      /** Default key; requires skeletal_trace overlay. */
+      /** Default key. Requires skeletal_trace. */
       trace_bones?: "key" | "full";
-      /** Hide props for unobstructed pose inspection. Defaults to false. */
+      /** Hide props for pose inspection (default false). */
       hide_props?: boolean;
-      /** Uniform sample count, 2..12 capped by view; excludes times_sec. */
+      /**
+       * Integer count of uniform samples, 2 to the view limit. Excludes times_sec.
+       * @integer
+       */
       frames?: number;
-      /** Range start, 0..600 seconds; requires frames. */
+      /** 0..600 seconds, default 0. Requires frames. */
       start_sec?: number;
-      /** Range end, greater than start_sec and at most 600; requires frames. */
+      /** After start_sec and at most 600 seconds. Requires frames. */
       end_sec?: number;
-      /** Explicit timestamps, 2..12 capped by view, each 0..600; preserves order. */
+      /** Ordered timestamps, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. */
       times_sec?: Array<number>;
-      /** Default quad for single capture, front_side for sequences. */
+      /** Default quad for one frame, front_side for sequences. Caps for frames and times_sec: quad 4, front_side 6, current/front/side/top 12. */
       view?: "quad" | "front_side" | "current" | "front" | "side" | "top";
-      /** "json" for structured output. */
+      /**
+       * Ignored by capture, which always emits JSON. Code Mode parses it by default or for "json" (trimmed, case-insensitive). Other nonblank formats return JSON text.
+       * @wireOmit
+       */
       format?: string;
     }): Record<string, unknown>;
   }
@@ -206,10 +219,10 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * View an image from this Rig Studio session's inbox/attachments. Returns the image directly with attachment metadata. Read-only; paths outside the bound session's attachments are refused.
+     * Read-only. View the image with attachment metadata. Reject paths outside the bound session's inbox/attachments.
      * @returnShape { attachment_path: string; mime_type: string; size_bytes: number }
      * @tier 2
-     * @brief View an image attachment belonging to this Rig Studio session.
+     * @brief View an image in this Rig Studio session's attachments.
      */
     function view_attachment(args: {
       /** Attachment filename or absolute path inside this session's inbox/attachments. */

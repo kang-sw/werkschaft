@@ -1478,11 +1478,11 @@
     "name": "exec.raw.grep"
   },
   {
-    "description": "List the embedded std clip templates (ref std:\u003cgroup\u003e/\u003cname\u003e, local key, duration, loop, step count). Read-only.",
+    "description": "Read-only catalog of embedded std:\u003cgroup\u003e/\u003cname\u003e clip templates. Compare duration, loop and step count before copying to a local key. Use a ref with studio.std_read or studio.unpack.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         }
       },
@@ -1491,7 +1491,7 @@
     "name": "studio.std_list"
   },
   {
-    "description": "Read one embedded std clip template verbatim by ref (std:\u003cgroup\u003e/\u003cname\u003e from studio.std_list). Read-only.",
+    "description": "Read-only. Fetch the embedded clip template verbatim by std:\u003cgroup\u003e/\u003cname\u003e ref from studio.std_list.",
     "inputSchema": {
       "properties": {
         "ref": {
@@ -1507,11 +1507,11 @@
     "name": "studio.std_read"
   },
   {
-    "description": "Copy one std template into this pack as clips-v2/\u003ckey\u003e.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes. Refuses an existing key unless overwrite is true.",
+    "description": "Copy a std template to clips-v2/\u003ckey\u003e.clip2.json and register the template in the pack catalog. The open Rig Studio tab refreshes. Existing keys require overwrite.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "overwrite": {
@@ -1527,7 +1527,7 @@
           "type": "string"
         },
         "target_key": {
-          "description": "Optional local clip key; defaults to the template's own key.",
+          "description": "Local clip key, defaulting to the template key.",
           "type": "string"
         }
       },
@@ -1539,19 +1539,19 @@
     "name": "studio.unpack"
   },
   {
-    "description": "Copy an inherited clip (clip_key) or state-machine.js (state_machine: true) from the base pack into this pack so local edits do not affect the base pack; no-op when already local. Refuses specifying both or neither.",
+    "description": "Choose exactly one of clip_key or state_machine:true to edit a local copy without changing the base pack. Already local files stay unchanged.",
     "inputSchema": {
       "properties": {
         "clip_key": {
-          "description": "Inherited clip key from studio.inspect inherited_clips_v2 to materialize locally (mutually exclusive with state_machine).",
+          "description": "Inherited key from studio.inspect inherited_clips_v2.",
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "state_machine": {
-          "description": "Copy inherited state-machine.js into this pack when true (mutually exclusive with clip_key).",
+          "description": "Copy the inherited state-machine.js into this pack.",
           "type": "boolean"
         }
       },
@@ -1560,11 +1560,11 @@
     "name": "studio.materialize"
   },
   {
-    "description": "Snapshot this pack and the live Rig Studio state: local clips-v2 keys, inherited_clips_v2 from the base pack, state_machine_source, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.",
+    "description": "Read-only snapshot. Check how base pack inheritance affects local clips-v2, the state machine and catalog actions. Diagnose preview validation errors or check the current selection, playhead, VRM bones and expressions.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         }
       },
@@ -1573,11 +1573,11 @@
     "name": "studio.inspect"
   },
   {
-    "description": "Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload. Waits briefly for the tab to acknowledge; returns connected:false at once when no tab is open.",
+    "description": "Wait briefly for the open Rig Studio tab to acknowledge the preview command for this pack. With no tab, return connected:false immediately.",
     "inputSchema": {
       "properties": {
         "action": {
-          "description": "Preview action.",
+          "description": "select requires exactly one of clip_key and std_ref. seek requires time_sec. Omit those fields for play, pause and reload.",
           "enum": [
             "select",
             "play",
@@ -1592,7 +1592,7 @@
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "std_ref": {
@@ -1600,7 +1600,7 @@
           "type": "string"
         },
         "time_sec": {
-          "description": "seek: playhead time in seconds.",
+          "description": "seek only, within the clip time range in seconds.",
           "type": "number"
         }
       },
@@ -1653,27 +1653,25 @@
     "name": "studio.file_rename"
   },
   {
-    "description": "Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Returns the captured image directly with attachment metadata. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.",
+    "description": "Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace.",
     "inputSchema": {
       "properties": {
         "end_sec": {
-          "description": "Range end, greater than start_sec and at most 600; requires frames.",
+          "description": "After start_sec and at most 600 seconds. Requires frames.",
           "type": "number"
         },
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "frames": {
-          "description": "Uniform sample count, 2..12 capped by view; excludes times_sec.",
-          "type": "number"
+          "description": "Integer count of uniform samples, 2 to the view limit. Excludes times_sec.",
+          "type": "integer"
         },
         "hide_props": {
-          "description": "Hide props for unobstructed pose inspection. Defaults to false.",
+          "description": "Hide props for pose inspection (default false).",
           "type": "boolean"
         },
         "overlay": {
-          "description": "Defaults to none. skeletal_trace traces each tile interval with dense pose-only sub-steps and side-colored motion ribbons into a sharp end skeleton over a ~22% ghost avatar, for jitter, IK-snap and arc-kink diagnosis.",
           "enum": [
             "none",
             "skeletal_trace"
@@ -1681,18 +1679,18 @@
           "type": "string"
         },
         "start_sec": {
-          "description": "Range start, 0..600 seconds; requires frames.",
+          "description": "0..600 seconds, default 0. Requires frames.",
           "type": "number"
         },
         "times_sec": {
-          "description": "Explicit timestamps, 2..12 capped by view, each 0..600; preserves order.",
+          "description": "Ordered timestamps, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec.",
           "items": {
             "type": "number"
           },
           "type": "array"
         },
         "trace_bones": {
-          "description": "Default key; requires skeletal_trace overlay.",
+          "description": "Default key. Requires skeletal_trace.",
           "enum": [
             "key",
             "full"
@@ -1700,11 +1698,11 @@
           "type": "string"
         },
         "trace_steps": {
-          "description": "Integer 4..24, default 12; requires skeletal_trace overlay.",
-          "type": "number"
+          "description": "Integer 4..24, default 12. Requires skeletal_trace.",
+          "type": "integer"
         },
         "view": {
-          "description": "Default quad for single capture, front_side for sequences.",
+          "description": "Default quad for one frame, front_side for sequences. Caps for frames and times_sec: quad 4, front_side 6, current/front/side/top 12.",
           "enum": [
             "quad",
             "front_side",
@@ -1721,7 +1719,7 @@
     "name": "studio.capture"
   },
   {
-    "description": "View an image from this Rig Studio session's inbox/attachments. Returns the image directly with attachment metadata. Read-only; paths outside the bound session's attachments are refused.",
+    "description": "Read-only. View the image with attachment metadata. Reject paths outside the bound session's inbox/attachments.",
     "inputSchema": {
       "properties": {
         "path": {
@@ -3580,11 +3578,11 @@
     "name": "mailbox.recipients"
   },
   {
-    "description": "Schedule prompts for yourself as cron envelopes. Hosted lead sessions only. No args lists; add {name, expr|at, prompt, tz?}; delete takes id or name. Unique names. at: future RFC 3339 time with offset for a one-shot (fires once even after downtime, then deletes); exclusive with expr and tz. expr: 5-field cron (DOM/DOW OR'd) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly (@reboot refused). tz: UTC/Z/+HH:MM/-HH:MM (default UTC). Fires arrive as next turn; pending drops further fires; missed recurring fires are not caught up. 32 schedules/session, 16 KiB/prompt, persistent.",
+    "description": "Hosted lead sessions only. List with no arguments. add and delete are mutually exclusive. Persist up to 32 schedules per session. Cron envelopes arrive as the next turn. Further fires drop while pending. Missed recurring fires are not caught up. A one-shot fires once even after downtime, then deletes. Use future RFC 3339 for at. Use 5-field cron (DOM/DOW OR) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly. No @reboot. Default UTC, also Z or +HH:MM/-HH:MM. Limit 16 KiB per prompt.",
     "inputSchema": {
       "properties": {
         "add": {
-          "description": "Register a schedule.",
+          "description": "Register with exactly one of expr or at.",
           "properties": {
             "at": {
               "description": "One-shot RFC 3339 time with offset. Exclusive with expr and tz.",
@@ -3603,7 +3601,7 @@
               "type": "string"
             },
             "tz": {
-              "description": "UTC, Z or +HH:MM/-HH:MM (expr only).",
+              "description": "Fixed offset for expr only.",
               "type": "string"
             }
           },
@@ -3618,7 +3616,7 @@
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "session_key": {
@@ -3631,7 +3629,7 @@
     "name": "cron"
   },
   {
-    "description": "Adapter-only: agents must not call. Applies ordered events to the session's dashboard state; each has a kind and optional at (epoch ms). Kinds: reset (clears live state; send at adapter start); turn_start {origin?: terminal|whiteboard|mail}; turn_end {reason?}; agent {agentId?, parentId?, label?, sessionKey?, status?: running|done|failed, caption?, batches?, model?, effort?, contextTokens?, outputTps?} updates the lead or one subagent; permission {agentId?, tool, args} or {agentId?, clear: true}; reply {text, final?} replaces the reply so far, final moves it to the conversation; user {text, origin?}; status {context?, limits?, cost?}; compact {phase: start|end|failed, trigger?}; commands {commands: [{name, description?, source?, layer?}]}; command {command, text?}. Send replies at most 10 times a second. With the dashboard off nothing is recorded. Send status, compact, commands or command only while the latest result's accepts line names it.",
+    "description": "Adapter-only: agents must not call. Update the session dashboard in order. With dashboard off nothing is recorded. Send reset at adapter start to clear live state. Limit replies to 10/s. Only send status, compact, commands or command when the latest accepts line lists it.",
     "inputSchema": {
       "properties": {
         "adapter": {
@@ -3639,7 +3637,7 @@
           "type": "string"
         },
         "events": {
-          "description": "Ordered events; each is an object with a kind field.",
+          "description": "Each event has kind and optional at (epoch ms). Kinds: reset, turn_start {origin?: terminal|whiteboard|mail}, turn_end {reason?}, agent {agentId?, parentId?, label?, sessionKey?, status?: running|done|failed, caption?, batches?, model?, effort?, contextTokens?, outputTps?} updates lead or subagent, permission {agentId?, tool, args} or {agentId?, clear: true}, reply {text, final?} replaces the reply (final commits to conversation), user {text, origin?}, status {context?, limits?, cost?}, compact {phase: start|end|failed, trigger?}, commands {commands: [{name, description?, source?, layer?}]}, command {command, text?}.",
           "items": {
             "type": "object"
           },
@@ -3660,15 +3658,15 @@
     "name": "dashboard.intake"
   },
   {
-    "description": "Adapter-only: agents must not claim messages. Atomically claim held messages, steering first then oldest; claimed messages cannot be cancelled or steered. Inject each ws:user envelope, each scheduled-prompt (cron) envelope, and each background-exec completion (ws:exec) envelope, as a user message. Run command entries (/name args) natively, not as messages; a batch splits at each. steer_only claims steering at a running turn's tool boundary; interrupt_only claims text-free interrupts: stop a turn started before sent_at, discard older interrupts. Full drain drops interrupts. Works with dashboard off. Text by default; format=json for structured messages.",
+    "description": "Adapter-only: agents must not claim messages. Atomically claim held messages, steering first then oldest. Claims cannot be cancelled or steered. Inject each ws:user envelope, scheduled-prompt (cron) envelope and background-exec completion (ws:exec) envelope as a user message. Split the batch at each command (/name args) and run it natively instead of injecting it. Full drain drops interrupts. Works with dashboard off.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Text by default. \"json\" ignores case and outer whitespace. Other values give text.",
           "type": "string"
         },
         "interrupt_only": {
-          "description": "When true, claim only the interrupt entries (the user's requests to stop the running turn); every message stays held. Cannot be combined with steer_only.",
+          "description": "Claim only text-free interrupts, keeping messages held. Stop a turn started before sent_at and discard older interrupts. Excludes steer_only.",
           "type": "boolean"
         },
         "session_key": {
@@ -3676,7 +3674,7 @@
           "type": "string"
         },
         "steer_only": {
-          "description": "When true, claim only the messages promoted to steering; every other message stays held.",
+          "description": "At a running turn's tool boundary, claim only messages promoted to steering. Leave others held.",
           "type": "boolean"
         }
       },
@@ -4344,11 +4342,11 @@
     "name": "playbook.render"
   },
   {
-    "description": "Summon the user through the dashboard daemon. Top-level leads only. Alerts are delivered to connected clients or queued for reconnect. Use alarm urgency for immediate attention; optional topic focuses the relevant discussion. A matching alarm_id disarms that alarm only after successful dispatch.",
+    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion.",
     "inputSchema": {
       "properties": {
         "alarm_id": {
-          "description": "Optional alarm to disarm after successful dispatch.",
+          "description": "Disarm the matching alarm only after successful dispatch.",
           "type": "string"
         },
         "command": {
@@ -4374,7 +4372,7 @@
           "type": "object"
         },
         "format": {
-          "description": "Compact text by default; json for structured output.",
+          "description": "Compact text by default, JSON in Code Mode. Use lowercase text or json.",
           "enum": [
             "text",
             "json"
@@ -4382,7 +4380,7 @@
           "type": "string"
         },
         "message": {
-          "description": "Required message, at most 1000 runes after trimming.",
+          "description": "Up to 1000 runes after trimming.",
           "type": "string"
         },
         "session_key": {
@@ -4390,15 +4388,15 @@
           "type": "string"
         },
         "title": {
-          "description": "Optional title, at most 200 runes.",
+          "description": "Up to 200 runes.",
           "type": "string"
         },
         "topic": {
-          "description": "Optional discussion topic, at most 256 bytes.",
+          "description": "Focus a discussion topic (up to 256 bytes).",
           "type": "string"
         },
         "urgency": {
-          "description": "Attention level; defaults to normal.",
+          "description": "Default normal.",
           "enum": [
             "normal",
             "alarm"
@@ -4415,19 +4413,19 @@
     "name": "session.call_user"
   },
   {
-    "description": "Request an owner-approved hosted peer without blocking; only owner-enabled top-level leads may hire. reason is owner-facing; recovery_context (max 16 KiB) aids compaction recovery. Optional harness, model, effort and label prefill owner controls. The peer uses your worktree. Outcomes (approved, rejected, expired after 30 minutes, withdrawn) arrive by mail with recovery_context. A hired peer cannot hire and grants no stop/close authority.",
+    "description": "Owner-enabled top-level leads only. Request owner approval for a hosted peer without blocking. Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.",
     "inputSchema": {
       "properties": {
         "effort": {
-          "description": "Suggested effort; omitted uses the new-session default.",
+          "description": "Suggested effort. Defaults to the new-session setting.",
           "type": "string"
         },
         "format": {
-          "description": "json for structured output; compact text otherwise.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "harness": {
-          "description": "Suggested hosted lead harness; omitted uses the new-session default.",
+          "description": "Must support hosted leads on this daemon. Defaults to the new-session harness.",
           "type": "string"
         },
         "label": {
@@ -4435,7 +4433,7 @@
           "type": "string"
         },
         "model": {
-          "description": "Suggested model; omitted uses the new-session default.",
+          "description": "Suggested model. Defaults to the new-session setting.",
           "type": "string"
         },
         "reason": {
@@ -4461,11 +4459,11 @@
     "name": "session.request_hire"
   },
   {
-    "description": "Read the sessions nested under this lead in the dashboard rail hierarchy. Owner drag-to-nest/detach changes this scope; the hierarchy grants no control or authority. Each row has exactly mailbox, harness, observed model (null when unknown/stale), label, idle/busy state, running direct-subagent count, and last tool activity (null when unknown). Any lead-scope session may read it.",
+    "description": "Any lead can read sessions nested under it in the dashboard rail hierarchy. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. Only running direct subagents count. Use the mailbox for contact. Unknown activity and unknown or stale observed models are null.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "json for structured rows; compact text otherwise.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "session_key": {
@@ -4481,15 +4479,15 @@
     "name": "session.roster"
   },
   {
-    "description": "Register a persistent bash card; hosted leads only. Stable ids upsert. The user approves runs in the worktree or cwd; results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use \"$WS_MCP_BIN\" lock [--lane \u003clane\u003e] [--profile \u003cname\u003e] -- \u003ccmd\u003e; -- is required, and run is an optional subcommand. Inspect cards with session.list_user_commands.",
+    "description": "Hosted leads only. Register a reusable dashboard command as a persistent bash card by stable id. The user approves each run in the worktree or cwd. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use \"$WS_MCP_BIN\" lock [run] [--lane \u003clane\u003e] [--profile \u003cname\u003e] -- \u003ccmd\u003e. The -- separator is required. Inspect with session.list_user_commands.",
     "inputSchema": {
       "properties": {
         "command": {
-          "description": "The bash line to run (required); a multiline script runs as one.",
+          "description": "Bash line or multiline script to run as one.",
           "type": "string"
         },
         "cwd": {
-          "description": "Optional working directory relative to (or inside) the session worktree root.",
+          "description": "Working directory relative to or inside the session worktree root.",
           "type": "string"
         },
         "description": {
@@ -4497,19 +4495,19 @@
           "type": "string"
         },
         "format": {
-          "description": "json for structured output; compact text otherwise.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "id": {
-          "description": "Stable command id (required).",
+          "description": "Stable command id. Reuse to update.",
           "type": "string"
         },
         "label": {
-          "description": "Button label in the user's language (required).",
+          "description": "Button label in the user's language.",
           "type": "string"
         },
         "prompt": {
-          "description": "Optional default prompt instruction shown when asking the agent to run the command.",
+          "description": "Default instruction shown when asking the agent to run the command.",
           "type": "string"
         },
         "session_key": {
@@ -4528,11 +4526,11 @@
     "name": "session.register_user_command"
   },
   {
-    "description": "Withdraw a user command registered with session.register_user_command, by id. Hosted lead sessions only. The user's button disappears; a click already running is unaffected.",
+    "description": "Hosted leads only. Remove the button created by session.register_user_command without interrupting a running command.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "json for structured output; compact text otherwise.",
+          "description": "Defaults to text directly and JSON in Code Mode. \"json\" ignores case and outer whitespace. Other nonblank values give text.",
           "type": "string"
         },
         "id": {
@@ -4553,11 +4551,11 @@
     "name": "session.unregister_user_command"
   },
   {
-    "description": "List this hosted lead's registered command cards, including agent and user sources, in the current worktree. Hosted leads only. Oversized JSON lists return an object with commands, truncated, total_count and returned_count; cards retain their order and the first command line may be a clipped preview.",
+    "description": "Hosted leads only. List registered command cards from agent and user sources in the current worktree. Oversized JSON lists use a truncation wrapper, preserving order. The first command line may be a clipped preview.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "json for structured output; compact text otherwise.",
+          "description": "Compact text by default, JSON in Code Mode. Use lowercase text or json.",
           "enum": [
             "json",
             "text"
@@ -5069,22 +5067,22 @@
     "name": "delegation.report"
   },
   {
-    "description": "Issue an authenticated local loopback HTTP request to the dashboard daemon itself (opted-in top-level hosted leads only). GET and HEAD execute immediately; all other HTTP verbs block up to 120s behind a 1-click user confirmation banner in the active local dashboard shell tab. Credential-bearing routes, auth routes, /settings, /shutdown, /api/daemon/bridge-reply, and /api/daemon/grants* are always forbidden.",
+    "description": "Hosted top-level leads only (opt-in or companion-work). Authenticated dashboard loopback. GET/HEAD run immediately. Other verbs require approval (120s). Credential, auth, settings, shutdown, bridge-reply and grant routes blocked. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "body": {
-          "description": "Optional request body (POST-class methods only; max 256 KiB; rejected for GET and HEAD).",
+          "description": "Max 256 KiB. Forbidden for GET and HEAD.",
           "type": "string"
         },
         "headers": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Optional request headers. Only Accept and Content-Type are allowed; all other headers are rejected.",
+          "description": "Only Accept and Content-Type are allowed.",
           "type": "object"
         },
         "method": {
-          "description": "HTTP method (e.g. GET, HEAD, POST, PUT, PATCH, DELETE). GET and HEAD run immediately; all other methods require 1-click confirmation.",
+          "description": "HTTP verb (e.g. GET, HEAD, POST, PUT, PATCH, DELETE). No controls. Trimmed and uppercased, 1..16 A-Z letters.",
           "type": "string"
         },
         "path": {
@@ -5103,7 +5101,7 @@
           "type": "string"
         },
         "tab_id": {
-          "description": "Optional explicit local dashboard tab ID for routing a confirmation banner.",
+          "description": "Local tab ID for the confirmation banner.",
           "type": "string"
         }
       },
@@ -5116,7 +5114,7 @@
     "name": "daemon.curl"
   },
   {
-    "description": "List connected local dashboard shell tabs ordered from most recently focused visible tab first (opted-in top-level hosted leads only). Runs immediately without confirmation.",
+    "description": "Hosted top-level leads only (opt-in, companion-body or companion-work). Return connected dashboard shell tabs with the most recently focused visible tab first. No confirmation.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -5129,7 +5127,7 @@
     "name": "daemon.tabs"
   },
   {
-    "description": "Capture a bounded semantic/accessibility DOM snapshot of the targeted local dashboard tab (most recently focused visible tab by default, or explicit tab_id). Includes active route, framed session, modal state, stable data-ws-* attributes, and ephemeral ref handles bound to snapshot generation (invalidated by the next snapshot or navigation). Hard caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks password/secret inputs and credentials.",
+    "description": "Hosted top-level leads only (opt-in, companion-body or companion-work). Read an accessibility snapshot with active route, framed session, modal state and stable data-ws-* attributes. Ephemeral refs expire on navigation or the next snapshot. Caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks credentials and password/secret inputs.",
     "inputSchema": {
       "properties": {
         "interactive_only": {
@@ -5137,7 +5135,7 @@
           "type": "boolean"
         },
         "max_nodes": {
-          "description": "Optional node limit clamped to [1, 1500].",
+          "description": "Positive node limit capped at 1500.",
           "type": "integer"
         },
         "scope": {
@@ -5155,7 +5153,7 @@
           "type": "string"
         },
         "tab_id": {
-          "description": "Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).",
+          "description": "Local dashboard tab ID. Defaults to the most recently focused visible tab.",
           "type": "string"
         }
       },
@@ -5164,11 +5162,10 @@
     "name": "daemon.dom"
   },
   {
-    "description": "Drive strictly allowlisted semantic UI actions in the targeted local dashboard tab (zero arbitrary JS eval). Non-destructive actions (navigate, focus_session, open_settings, select_panel) run immediately; mutating actions (click_ref, fill_ref) validate snapshot generation/ref and block up to 120s behind the top-level shell 1-click user confirmation banner.",
+    "description": "Hosted top-level leads only (opt-in or companion-work). Local UI. navigate takes path, focus_session takes reply_id, select_panel takes panel. open_settings accepts section and scope. click_ref/fill_ref require a fresh daemon.dom ref and approval (120s). See ws/doc.",
     "inputSchema": {
       "properties": {
         "action": {
-          "description": "Allowlisted semantic UI action.",
           "enum": [
             "navigate",
             "focus_session",
@@ -5180,15 +5177,12 @@
           "type": "string"
         },
         "entry_id": {
-          "description": "For focus_session: optional conversation entry ID to reveal (#entry=\u003centry_id\u003e).",
           "type": "string"
         },
         "generation": {
-          "description": "Optional snapshot generation to assert against the tab's active snapshot.",
           "type": "integer"
         },
         "panel": {
-          "description": "For select_panel: semantic dashboard panel to focus or open.",
           "enum": [
             "convo",
             "conversation",
@@ -5205,19 +5199,15 @@
           "type": "string"
         },
         "path": {
-          "description": "For navigate: daemon-relative path starting with '/' (e.g. '/', '/s/\u003creply_id\u003e', '/s/\u003creply_id\u003e#entry=\u003ckey\u003e', '/settings').",
           "type": "string"
         },
         "ref": {
-          "description": "For click_ref / fill_ref: ephemeral ref handle from the active daemon.dom snapshot.",
           "type": "string"
         },
         "reply_id": {
-          "description": "For focus_session: session reply ID to focus.",
           "type": "string"
         },
         "scope": {
-          "description": "For open_settings: optional config scope.",
           "enum": [
             "global",
             "project",
@@ -5227,7 +5217,6 @@
           "type": "string"
         },
         "section": {
-          "description": "For open_settings: optional settings section.",
           "enum": [
             "workflow",
             "appearance",
@@ -5252,27 +5241,22 @@
           "type": "string"
         },
         "session": {
-          "description": "For open_settings: optional session reply ID context.",
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "tab_id": {
-          "description": "Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).",
           "type": "string"
         },
         "target": {
-          "description": "For open_settings: optional scope target.",
           "type": "string"
         },
         "value": {
-          "description": "For fill_ref: text value to fill into the referenced input (max 64 KiB; masked in confirmation summary for sensitive inputs).",
+          "description": "For fill_ref: input text up to 64 KiB. Sensitive inputs are masked in the confirmation summary.",
           "type": "string"
         },
         "worktree": {
-          "description": "For open_settings: optional worktree context.",
           "type": "string"
         }
       },
@@ -5284,7 +5268,7 @@
     "name": "daemon.ui"
   },
   {
-    "description": "Capture visual state of the targeted local dashboard tab (most recently focused visible tab by default, or explicit tab_id). Runs immediately without confirmation. Staged selection: Tier A native desktop WebView PNG (mode='native', live=true) written under the daemon's per-session cache directory (max 8 MiB, never inlined); else Tier B optional headless Playwright route render (mode='route_render', live=false) when configured at runtime; else Tier C honest dom_fallback (mode='dom_fallback', live=false, reason='screenshot_unavailable') with a bounded daemon.dom snapshot.",
+    "description": "Hosted top-level leads only (opt-in or companion-work). Capture local visual state without confirmation. Prefer a live native desktop WebView PNG (mode=native, live=true, per-session daemon cache, max 8 MiB, never inlined). Otherwise try a configured headless Playwright route render (mode=route_render, live=false), then a bounded daemon.dom snapshot (mode=dom_fallback, live=false, reason=screenshot_unavailable).",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -5292,7 +5276,7 @@
           "type": "string"
         },
         "tab_id": {
-          "description": "Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).",
+          "description": "Local dashboard tab ID. Defaults to the most recently focused visible tab.",
           "type": "string"
         }
       },
@@ -5301,7 +5285,7 @@
     "name": "daemon.screenshot"
   },
   {
-    "description": "Request scoped timed auto-approval (1-30m) for multi-step dashboard control workflows in one confirmation (opted-in top-level leads and companion-work only). Fast-passes when active session grants already cover all scopes for the requested duration.",
+    "description": "Hosted top-level leads only (opt-in or companion-work). One owner confirmation covers a multi-step dashboard workflow for 1-30 minutes. Skip confirmation if active session grants already cover every scope for the duration.",
     "inputSchema": {
       "properties": {
         "duration_minutes": {
@@ -5337,11 +5321,10 @@
     "name": "daemon.request_permission"
   },
   {
-    "description": "Draw a non-mutating guide highlight (spotlight, pulse, or ring with an optional short comment) over one element in the targeted local dashboard tab, or clear highlights. Runs immediately without confirmation; changes no product state. Target by daemon.dom ref, CSS selector, or visible text. Optional hybrid-guide fields run as 0ms client reflexes with no model wait: after_click_message (bubble after the user clicks the target), off_target_message (micro-bubble at the cursor when they click elsewhere), next_prep_message (shown while you prepare the next step), finish_label (final-step Finish button), and steps[] (a static multi-step script the client advances with a Next button; control returns to you only for a click step, a finished script, or a dismissal, via ws/daemon.monitor events guide_step and guide_finished). Default output is one compact line; pass format=json for the structured object.",
+    "description": "Hosted top-level leads only. Show a highlight via target or steps, or clear. See ws/doc.",
     "inputSchema": {
       "properties": {
         "action": {
-          "description": "show draws or replaces a highlight slot; clear removes one slot; clear_all removes every highlight.",
           "enum": [
             "show",
             "clear",
@@ -5350,27 +5333,21 @@
           "type": "string"
         },
         "after_click_message": {
-          "description": "For show: bubble shown at 0ms when the user clicks the highlighted target (at most 280 characters, plain text).",
           "type": "string"
         },
         "comment": {
-          "description": "For show: optional guide text shown beside the highlight (at most 280 characters; rendered as plain text).",
           "type": "string"
         },
         "finish_label": {
-          "description": "For show: label of the prominent Finish button; marks the (last) step as final (at most 40 characters).",
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for the structured result; default is one compact text line.",
           "type": "string"
         },
         "id": {
-          "description": "Highlight slot id (letters, digits, '_' or '-', at most 32), default \"default\". Not accepted with clear_all.",
           "type": "string"
         },
         "interaction": {
-          "description": "For show: next shows a Next button (default for steps[]); click waits for the user to click the target, then hands control back to you (default for a single highlight).",
           "enum": [
             "next",
             "click"
@@ -5378,39 +5355,30 @@
           "type": "string"
         },
         "is_final": {
-          "description": "For show: mark this (last) step final, so it shows the Finish button with a localized default label.",
           "type": "boolean"
         },
         "next_label": {
-          "description": "For show: Next button label (at most 40 characters; localized default).",
           "type": "string"
         },
         "next_prep_message": {
-          "description": "For show: message with a working pulse while you prepare the next step after a click or Next (at most 280 characters, plain text).",
           "type": "string"
         },
         "off_target_message": {
-          "description": "For show: micro-bubble shown at the cursor when the user clicks outside the target and guide controls (at most 280 characters, plain text).",
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "steps": {
-          "description": "For show: static step script (at most 12) in place of target and comment. Top-level interaction, next_label, after_click_message, off_target_message, next_prep_message, and style are defaults for steps that omit them; finish_label and is_final close the last step. Each step: one of target or ref/selector/text, message (alias label), style, interaction, next_label, after_click_message, off_target_message, next_prep_message, and (last step only) finish_label or is_final.",
           "items": {
             "properties": {
               "after_click_message": {
-                "description": "Bubble after the target click.",
                 "type": "string"
               },
               "finish_label": {
-                "description": "Finish button label (last step only).",
                 "type": "string"
               },
               "interaction": {
-                "description": "next (Next button, 0ms) or click (user clicks the target; control returns to you).",
                 "enum": [
                   "next",
                   "click"
@@ -5418,39 +5386,30 @@
                 "type": "string"
               },
               "is_final": {
-                "description": "Mark the last step final.",
                 "type": "boolean"
               },
               "label": {
-                "description": "Alias of message.",
                 "type": "string"
               },
               "message": {
-                "description": "Guide text for this step (at most 280 characters).",
                 "type": "string"
               },
               "next_label": {
-                "description": "Next button label.",
                 "type": "string"
               },
               "next_prep_message": {
-                "description": "Working message while you prepare the next step.",
                 "type": "string"
               },
               "off_target_message": {
-                "description": "Cursor bubble for a click elsewhere.",
                 "type": "string"
               },
               "ref": {
-                "description": "Shorthand for target.ref.",
                 "type": "string"
               },
               "selector": {
-                "description": "Shorthand for target.selector.",
                 "type": "string"
               },
               "style": {
-                "description": "Overlay style for this step.",
                 "enum": [
                   "spotlight",
                   "pulse",
@@ -5459,11 +5418,9 @@
                 "type": "string"
               },
               "target": {
-                "description": "Exactly one of ref, selector, or text (as the top-level target).",
                 "type": "object"
               },
               "text": {
-                "description": "Shorthand for target.text.",
                 "type": "string"
               }
             },
@@ -5472,7 +5429,6 @@
           "type": "array"
         },
         "style": {
-          "description": "For show: overlay style, default spotlight.",
           "enum": [
             "spotlight",
             "pulse",
@@ -5481,26 +5437,20 @@
           "type": "string"
         },
         "tab_id": {
-          "description": "Optional explicit local dashboard tab ID (defaults to most recently focused visible tab).",
           "type": "string"
         },
         "target": {
-          "description": "For show: exactly one of ref, selector, or text.",
           "properties": {
             "generation": {
-              "description": "Optional snapshot generation to assert (ref targets only).",
               "type": "integer"
             },
             "ref": {
-              "description": "Ephemeral ref handle from the active daemon.dom snapshot.",
               "type": "string"
             },
             "selector": {
-              "description": "CSS selector (at most 256 bytes).",
               "type": "string"
             },
             "text": {
-              "description": "Visible text or accessible name (at most 200 characters).",
               "type": "string"
             }
           },
@@ -5515,11 +5465,11 @@
     "name": "daemon.highlight"
   },
   {
-    "description": "Start, stop, or inspect an opt-in, time-limited subscription to structural local dashboard UI events (debounced, max 12 deliveries per minute, delivered as system messages). Never carries typed text. One monitor per session; start replaces it. format=json for structured output.",
+    "description": "Hosted top-level leads only (opt-in, companion-body or companion-work). Start, stop or inspect a time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session.",
     "inputSchema": {
       "properties": {
         "action": {
-          "description": "start (or replace), stop, or status.",
+          "description": "start replaces the monitor. Only start takes event, timing and card options.",
           "enum": [
             "start",
             "stop",
@@ -5528,11 +5478,11 @@
           "type": "string"
         },
         "debounce_ms": {
-          "description": "For start: batch ms, default 400 (300-2000).",
+          "description": "Batch window, 300..2000 ms (default 400).",
           "type": "integer"
         },
         "events": {
-          "description": "For start: events to receive (default the first six; guide_* are opt-in).",
+          "description": "Default first six. Opt in to guide_step and guide_finished.",
           "items": {
             "enum": [
               "tab_switched",
@@ -5549,7 +5499,7 @@
           "type": "array"
         },
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Trimmed, case-insensitive \"text\" or \"json\". Direct default one text line, Code Mode default JSON.",
           "type": "string"
         },
         "session_key": {
@@ -5557,15 +5507,15 @@
           "type": "string"
         },
         "subtitle": {
-          "description": "For start: optional start-card subtitle (max 200 chars).",
+          "description": "Start-card subtitle, max 200 characters.",
           "type": "string"
         },
         "title": {
-          "description": "For start: short name (max 120 chars) shown on a start card, then as the badge. No secrets.",
+          "description": "Start card and badge name, max 120 characters. No secrets.",
           "type": "string"
         },
         "ttl_sec": {
-          "description": "For start: seconds, default 600 (60-900).",
+          "description": "60..900 seconds (default 600).",
           "type": "integer"
         }
       },
