@@ -17,7 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
-var version = "0.55.10-dev"
+var version = "0.55.11-dev"
 var sourceCommit = "dev"
 
 func main() {
