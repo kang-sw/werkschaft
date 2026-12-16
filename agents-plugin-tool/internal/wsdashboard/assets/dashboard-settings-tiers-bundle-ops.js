@@ -51,30 +51,18 @@
     const configured = configuredSizes(slots);
     return configured.indexOf("large") >= 0 ? "large" : (configured[0] || "");
   }
-  function swap(slots, a, b) {
-    const out = cleanSlots(slots);
-    if (validSize(a) && validSize(b) && a !== b) {
-      const saved = out[a]; out[a] = out[b]; out[b] = saved;
-    }
-    return out;
-  }
-  function copyTo(slots, from, to) {
-    const out = cleanSlots(slots);
-    if (validSize(from) && validSize(to) && from !== to && slots && slots[from]) out[to] = cleanSlot(slots[from]);
-    return out;
-  }
-  function fillAll(slots, from, opts) {
-    opts = opts || {};
-    const out = cleanSlots(slots);
-    if (!validSize(from) || !slots || !slots[from]) return out;
-    SIZES.forEach(size => {
-      if (size === from) return;
-      const existingEffort = out[size] && out[size].effort;
-      out[size] = cleanSlot(slots[from]);
-      if (opts.withEffort !== true) out[size].effort = existingEffort && Array.isArray(opts.supportedEfforts) && opts.supportedEfforts.indexOf(existingEffort) >= 0 ? existingEffort : "";
+  // permute moves the entry at size `from` to size `to` and shifts the entries
+  // between them by one; it never swaps. Any size-keyed map works, so slots and
+  // tier badges move by the same rule. A size without an entry moves as a gap.
+  function permute(map, from, to) {
+    const order = SIZES.slice(), out = {};
+    if (validSize(from) && validSize(to)) order.splice(SIZES.indexOf(to), 0, order.splice(SIZES.indexOf(from), 1)[0]);
+    SIZES.forEach((size, i) => {
+      if (map && Object.prototype.hasOwnProperty.call(map, order[i])) out[size] = clone(map[order[i]]);
     });
     return out;
   }
+  function insert(slots, from, to) { return cleanSlots(permute(slots, from, to)); }
   function clear(slots, size) {
     const out = cleanSlots(slots);
     if (validSize(size)) out[size] = null;
@@ -102,19 +90,21 @@
     return { mode: "single", single: cleanSlot(size && slots[size]) || cleanSlot({}), slots: emptySlots() };
   }
   function cloneName(baseName, taken) {
-    const base = text(baseName) || "bundle";
+    const pins = window.WsTierPins, typed = text(baseName);
+    const base = (pins && pins.unreservedBase ? pins.unreservedBase(typed) : typed) || "bundle";
     let candidate = base + "-copy", n = 2;
     while (contains(taken, candidate)) candidate = base + "-copy-" + n++;
     return candidate;
   }
   function validate(state, ctx) {
     ctx = ctx || {};
-    const name = text(state.draftName), pending = ctx.pendingRename;
+    const name = text(state.draftName), pending = ctx.pendingRename, pins = window.WsTierPins;
     let nameErrorCode = "", generalErrorCode = "";
     const slotErrors = {};
     if (!name) nameErrorCode = "empty";
     else if (!SLUG.test(name)) nameErrorCode = "slug";
     else if (Array.from(ctx.reservedTiers || RESERVED_TIERS).some(tier => String(tier).toLowerCase() === name.toLowerCase())) nameErrorCode = "reserved";
+    else if (pins && pins.reservedNameError && pins.reservedNameError(name, { isNew: state.isNew, originalName: state.originalName, pendingRename: pending })) nameErrorCode = "reserved_prefix";
     else if (contains(ctx.nodeNames, name)) nameErrorCode = "taken_node";
     else if (pending && name === pending.from && (state.isNew || state.originalName !== pending.to)) nameErrorCode = "pending_rename_from_taken";
     else if (contains(ctx.bundleNames, name) && (state.isNew || name !== state.originalName)) nameErrorCode = "taken_bundle";
@@ -169,7 +159,7 @@
   window.WsTierBundleOps = {
     SIZES: SIZES, isMulti: isMulti, cleanSlot: cleanSlot, emptySlots: emptySlots,
     fromPersisted: fromPersisted, toPersisted: toPersisted, configuredSizes: configuredSizes,
-    defaultKeepTier: defaultKeepTier, swap: swap, copyTo: copyTo, fillAll: fillAll,
+    defaultKeepTier: defaultKeepTier, permute: permute, insert: insert,
     clear: clear, nearestConfigured: nearestConfigured, toMulti: toMulti, toSingle: toSingle,
     cloneName: cloneName, validate: validate, rewriteBundleRefs: rewriteBundleRefs,
     applyRenameToRouting: applyRenameToRouting, applyRenameState: applyRenameState,

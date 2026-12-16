@@ -1134,6 +1134,23 @@ const applyBundle = async f => {
   await tick();
   assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
 };
+const SIZES = ['small', 'medium', 'large', 'xlarge'];
+const rowNode = (f, size) => modal(f).querySelector('[data-editor-row="' + size + '"]');
+const rowModels = f => SIZES.map(size => rowNode(f, size).querySelector('.tr-bundle-model')?.value ?? null);
+const live = f => modal(f).querySelector('.bm-live').textContent;
+const pressHandle = (f, size, key) => rowNode(f, size).querySelector('.bm-drag-handle').dispatchEvent({type: 'keydown', key, bubbles: true});
+// Rows are 40px apart: row i spans 40i+20..40i+55, so gap g paints at 40g+16.
+const rowCenter = size => 40 * SIZES.indexOf(size) + 37.5;
+const startDrag = (f, size) => {
+  SIZES.forEach((s, i) => { rowNode(f, s)._rect = {left: 0, right: 700, width: 700, top: 40 * i + 20, bottom: 40 * i + 55, height: 35}; });
+  rowNode(f, size).querySelector('.bm-drag-handle').dispatchEvent({type: 'pointerdown', button: 0, pointerId: 1, clientY: rowCenter(size), bubbles: true});
+};
+const pointer = (f, type, clientY) => f.win.dispatchEvent({type, pointerId: 1, clientY});
+const dragRow = (f, size, clientY) => {
+  startDrag(f, size);
+  pointer(f, 'pointermove', clientY);
+  pointer(f, 'pointerup', clientY);
+};
 const saveRouting = async f => {
   const button = f.card.querySelector('.tr-save');
   assert.equal(button.disabled, false);
@@ -1213,8 +1230,11 @@ test('Cancel discards name, model, mode and row operations with zero draft or pr
   rename(f, 'changed');
   change(modal(f).querySelector('.tr-bundle-model'), 'unsaved-model');
   modal(f).querySelectorAll('.bm-mode-seg button')[1].click();
-  modal(f).querySelector('.bm-copy-btn').click();
-  modal(f).querySelectorAll('.bm-copy-item')[1].click();
+  rowNode(f, 'large').querySelector('.bm-row-copy').click();
+  rowNode(f, 'small').querySelector('.bm-row-paste').click();
+  pressHandle(f, 'small', 'ArrowDown');
+  rowNode(f, 'large').querySelector('.bm-row-remove').click();
+  assert.deepEqual(rowModels(f), [null, 'unsaved-model', null, null]);
   modal(f).querySelector('.bm-cancel-btn').click();
   assert.deepEqual(plain(s.cur), before);
   assert.equal(s.undo.length, 0);
@@ -1340,8 +1360,8 @@ for (const typedName of ['typed-name', '']) {
   });
 }
 
-test('Escape closes combobox, copy menu, inline rename, then modal while graph pin and draft undo stay inert', async () => {
-  const f = await mountEditor({choices: {harnesses: [{harness: 'codex', models: [{id: 'model-a'}, {id: 'new-model'}]}]},
+test('Escape closes combobox, badge popover, inline rename, then modal while graph pin and draft undo stay inert', async () => {
+  const f = await mountEditor({choices: {harnesses: [{harness: 'codex', models: [{id: 'model-a'}, {id: 'new-model'}]}]}, badges: {},
     storedGlobal: {bundles: {a: {slots: {large: single()}}}}});
   // Give Ctrl+Z a real page edit it would undo if the window guard were missing.
   f.card.querySelector('.tr-add-group').click();
@@ -1356,16 +1376,20 @@ test('Escape closes combobox, copy menu, inline rename, then modal while graph p
   rename(f, 'unapplied-rename');
   const d = modal(f);
   const key = (target, key, extra = {}) => target.dispatchEvent({type: 'keydown', key, bubbles: true, ...extra});
-  modal(f).querySelector('.bm-copy-btn').click();
-  assert.equal(d.querySelector('.bm-copy-pop').parentNode, d, 'copy menu lives in top layer');
+  const chip = rowNode(f, 'large').querySelector('.bm-tier-badge-chip');
+  chip.click();
+  assert.ok(d.querySelector('.bm-tier-badge-pop').parentNode === d, 'badge popover lives in top layer');
+  assert.equal(chip.getAttribute('aria-expanded'), 'true');
   d.querySelector('.bm-model-wrap .scb-btn').click();
   await tick();
   assert.ok(d.querySelector('.scb-pop'));
   assert.equal(key(d.querySelector('.tr-bundle-model'), 'Escape'), false, 'Escape default prevented');
   assert.equal(f.win.WsSettingsCombobox.closeActive(), false, 'first Escape closed popup');
-  assert.ok(d.querySelector('.bm-copy-pop'));
+  assert.ok(d.querySelector('.bm-tier-badge-pop'));
   key(d.querySelector('.bm-name-input'), 'Escape');
-  assert.equal(d.querySelector('.bm-copy-pop'), null);
+  assert.equal(d.querySelectorAll('.bm-tier-badge-pop').length, 0);
+  assert.equal(chip.getAttribute('aria-expanded'), 'false');
+  assert.ok(f.doc.activeElement === chip, 'focus returns to the badge chip');
   assert.ok(d.querySelector('.bm-name-input'));
   key(d.querySelector('.bm-name-input'), 'Escape');
   assert.equal(d.querySelector('.bm-name-input'), null);
@@ -1464,47 +1488,161 @@ for (const action of ['discard', 'reset']) {
   });
 }
 
-test('multi-tier controls swap, copy to unset tier, fill supported efforts and clear locally before atomic Apply', async () => {
+test('row Copy, Paste, Remove and arrow keys edit locally before one atomic Apply', async () => {
   const initial = {bundles: {a: {slots: {
     small: {harness: 'codex', model: 'source', effort: 'low'},
-    medium: {harness: 'codex', model: 'other', effort: 'max'},
     large: {harness: 'codex', model: 'third', effort: 'high'}
   }}}};
   const f = await mountEditor({storedGlobal: initial,
     choices: {harnesses: [{harness: 'codex', models: [{id: 'source', efforts: ['low', 'high']}]}]}});
   openBundle(f, 'a');
   await tick();
-  const row = size => modal(f).querySelector('[data-editor-row="' + size + '"]');
-  const model = size => row(size).querySelector('.tr-bundle-model')?.value;
-  const action = (size, index) => row(size).querySelectorAll('.bm-row-actions button')[index].click();
-  assert.equal(row('small').querySelectorAll('.bm-row-actions button')[0].disabled, true);
-  action('small', 1);
-  assert.equal(model('medium'), 'source');
-  assert.equal(model('small'), 'other');
-  action('medium', 0);
-  assert.equal(model('small'), 'source');
-  row('small').querySelector('.bm-copy-btn').click();
-  modal(f).querySelectorAll('.bm-copy-tier-btn')[3].click();
-  assert.equal(model('xlarge'), 'source');
-  action('xlarge', 3);
-  assert.equal(model('xlarge'), undefined);
-  assert.ok(row('xlarge').querySelector('.tag.caller-pill'));
-  const menuItem = key => modal(f).querySelectorAll('.bm-copy-item').find(n => n.textContent.startsWith(enTable[key]));
-  row('small').querySelector('.bm-copy-btn').click();
-  menuItem('js.settings.tier_routing.modal.fill_models_only').click();
-  for (const size of ['small', 'medium', 'large', 'xlarge']) assert.equal(model(size), 'source');
-  assert.equal(row('small').querySelector('.tr-bundle-effort').value, 'low');
-  assert.equal(row('medium').querySelector('.tr-bundle-effort').value, '', 'unsupported existing effort clears');
-  assert.equal(row('large').querySelector('.tr-bundle-effort').value, 'high', 'supported effort retained');
-  assert.equal(row('xlarge').querySelector('.tr-bundle-effort').value, '', 'unset effort remains empty');
-  row('small').querySelector('.bm-copy-btn').click();
-  menuItem('js.settings.tier_routing.modal.fill_with_effort').click();
-  for (const size of ['small', 'medium', 'large', 'xlarge']) assert.equal(row(size).querySelector('.tr-bundle-effort').value, 'low');
+  const button = (size, name) => rowNode(f, size).querySelector('.bm-row-' + name);
+  for (const size of SIZES) {
+    for (const name of ['copy', 'paste', 'remove']) assert.ok(button(size, name).getAttribute('aria-label') || button(size, name).title, size + ' ' + name + ' is named');
+    assert.equal(button(size, 'paste').disabled, true, 'nothing copied yet');
+    assert.equal(button(size, 'copy').disabled, size === 'medium' || size === 'xlarge', size + ' copy');
+    assert.equal(button(size, 'remove').disabled, size === 'medium' || size === 'xlarge', size + ' remove');
+  }
+  button('small', 'copy').click();
+  assert.match(live(f), /^Copied S\.$/);
+  assert.equal(button('xlarge', 'paste').disabled, false, 'an unset row accepts a paste');
+  button('xlarge', 'paste').click();
+  assert.deepEqual(rowModels(f), ['source', null, 'third', 'source']);
+  assert.equal(rowNode(f, 'xlarge').querySelector('.tr-bundle-effort').value, 'low', 'effort travels with the row');
+  assert.match(live(f), /^Pasted into XL\.$/);
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'edited');
+  assert.equal(rowModels(f)[0], 'source', 'the pasted row is a copy');
+  button('large', 'paste').click();
+  assert.deepEqual(rowModels(f), ['source', null, 'source', 'edited'], 'the clipboard keeps the copied value');
+  button('small', 'remove').click();
+  assert.deepEqual(rowModels(f), [null, null, 'source', 'edited']);
+  assert.ok(rowNode(f, 'small').querySelector('.tag.caller-pill'));
+  assert.ok(f.doc.activeElement === rowNode(f, 'small').querySelector('.bm-assign-btn'));
   assert.deepEqual(plain(f.state.scopes.global.cur), initial);
   assert.equal(f.previews.length, 0);
   await applyBundle(f);
   assert.equal(f.state.scopes.global.undo.length, 1);
-  assert.deepEqual(Object.keys(f.state.scopes.global.cur.bundles.a.slots), ['small', 'medium', 'large', 'xlarge']);
+  assert.deepEqual(plain(f.state.scopes.global.cur.bundles.a.slots), {
+    large: {harness: 'codex', model: 'source', effort: 'low'}, xlarge: {harness: 'codex', model: 'edited', effort: 'low'}
+  });
+  openBundle(f, 'a');
+  assert.equal(button('small', 'paste').disabled, true, 'the clipboard ends with the dialog');
+});
+
+test('dragging a row inserts it at the marked gap in both directions and never swaps', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const marker = () => modal(f).querySelector('.bm-drop-marker');
+  startDrag(f, 'small');
+  assert.ok(!marker(), 'a press alone is not a drag');
+  pointer(f, 'pointermove', rowCenter('small') + 2);
+  assert.ok(!marker(), 'small movement is not a drag');
+  pointer(f, 'pointermove', rowCenter('small') + 10);
+  assert.equal(marker().hidden, true, 'the row\'s own gap shows no marker');
+  assert.ok(rowNode(f, 'small').classList.contains('is-dragging'));
+  pointer(f, 'pointermove', rowCenter('medium') + 5);
+  assert.equal(marker().hidden, false);
+  assert.equal(marker().style.top, '96px', 'between medium and large');
+  pointer(f, 'pointermove', rowCenter('xlarge') + 30);
+  assert.equal(marker().style.top, '176px', 'after the last row');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  assert.deepEqual(rowModels(f), ['m', 'l', 's', null], 'the rows in between shift up');
+  assert.equal(live(f), 'Moved S to L.');
+  assert.ok(!marker());
+  // A drop that ends over the backdrop clicks the dialog; only a new press may close it.
+  const d = modal(f);
+  d.dispatchEvent({type: 'click', bubbles: true});
+  assert.equal(d.open, true);
+  dragRow(f, 'xlarge', rowCenter('small') - 10);
+  assert.deepEqual(rowModels(f), [null, 'm', 'l', 's'], 'an unset row moves as a gap and the rest shift down');
+  dragRow(f, 'xlarge', rowCenter('medium') - 5);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l']);
+  dragRow(f, 'medium', rowCenter('medium') + 10);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l'], 'a drop on its own gap changes nothing');
+  startDrag(f, 'medium');
+  pointer(f, 'pointermove', rowCenter('xlarge') + 30);
+  d.dispatchEvent({type: 'keydown', key: 'Escape', bubbles: true});
+  pointer(f, 'pointerup', rowCenter('xlarge') + 30);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l'], 'Escape cancels the drag');
+  assert.equal(live(f), 'Move cancelled.');
+  assert.equal(d.open, true, 'Escape stops at the drag');
+  assert.equal(d.classList.contains('is-row-dragging'), false);
+  startDrag(f, 'medium');
+  pointer(f, 'pointermove', rowCenter('xlarge') + 30);
+  pointer(f, 'pointercancel', 0);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l']);
+  await applyBundle(f);
+  assert.equal(f.state.scopes.global.undo.length, 1);
+  assert.deepEqual(plain(f.state.scopes.global.cur.bundles.a.slots), {medium: single('s'), large: single('m'), xlarge: single('l')});
+});
+
+test('the row handle moves with arrow keys, Home and End, keeps focus and announces the move', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const focused = size => assert.ok(f.doc.activeElement === rowNode(f, size).querySelector('.bm-drag-handle'), 'focus follows the row to ' + size);
+  const region = modal(f).querySelector('.bm-live');
+  assert.equal(region.getAttribute('aria-live'), 'polite');
+  assert.equal(pressHandle(f, 'small', 'ArrowDown'), false, 'the key does not scroll the dialog');
+  assert.deepEqual(rowModels(f), ['m', 's', 'l', null]);
+  assert.equal(live(f), 'Moved S to M.');
+  focused('medium');
+  pressHandle(f, 'medium', 'End');
+  assert.deepEqual(rowModels(f), ['m', 'l', null, 's']);
+  focused('xlarge');
+  pressHandle(f, 'xlarge', 'ArrowDown');
+  assert.deepEqual(rowModels(f), ['m', 'l', null, 's'], 'the last row stays put');
+  pressHandle(f, 'xlarge', 'ArrowUp');
+  pressHandle(f, 'large', 'Home');
+  assert.deepEqual(rowModels(f), ['s', 'm', 'l', null]);
+  focused('small');
+  assert.ok(modal(f).querySelector('.bm-live') === region, 'the live region survives the redraw');
+  assert.equal(region.textContent, 'Moved L to S.');
+});
+
+test('reserved pin names are refused for new and renamed bundles while a fallback bundle keeps its own', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single(), 'ws-pin-team': {slots: {large: single()}}}}});
+  const refused = () => {
+    assert.equal(modal(f).querySelector('.bm-apply-btn').disabled, true);
+    assert.equal(modal(f).querySelector('.bm-name-err').textContent, 'Names starting with ws-pin- are reserved. Pick another name.');
+    modal(f).querySelector('.bm-cancel-btn').click();
+  };
+  f.card.querySelector('.addb').click();
+  change(modal(f).querySelector('.tr-bundle-model'), 'new-model');
+  rename(f, 'ws-pin-mine');
+  refused();
+  openBundle(f, 'a');
+  rename(f, 'ws-pin-mine');
+  refused();
+  openBundle(f, 'ws-pin-team');
+  modal(f).querySelector('.bm-clone-btn').click();
+  assert.equal(modal(f).querySelector('.bm-name-input').value, 'pin-team-copy');
+  assert.equal(modal(f).querySelector('.bm-apply-btn').disabled, false);
+  modal(f).querySelector('.bm-cancel-btn').click();
+  openBundle(f, 'ws-pin-team');
+  change(modal(f).querySelector('.tr-bundle-model'), 'updated');
+  await applyBundle(f);
+  const request = await saveRouting(f);
+  assert.equal(request.value.bundles['ws-pin-team'].slots.large.model, 'updated');
+  assert.equal(Object.hasOwn(request, 'bundle_rename'), false);
+});
+
+test('buildSlotControls reports commit false only while a model is being typed', async () => {
+  const f = await mountEditor();
+  const slot = {harness: 'codex', provider: '', model: '', effort: ''}, calls = [];
+  const ctrls = f.win.WsTierBundleModal.buildSlotControls(slot, {onChange: info => {
+    assert.ok(info.slot === slot);
+    calls.push([info.commit, info.needsRebuild]);
+  }});
+  ctrls.modelInput.value = 'mod';
+  ctrls.modelInput.dispatchEvent({type: 'input', bubbles: true});
+  ctrls.modelInput.dispatchEvent({type: 'change', bubbles: true});
+  ctrls.effortSel.dispatchEvent({type: 'change', bubbles: true});
+  ctrls.harnessSel.value = 'werk';
+  ctrls.harnessSel.dispatchEvent({type: 'change', bubbles: true});
+  ctrls.providerSel.dispatchEvent({type: 'change', bubbles: true});
+  assert.deepEqual(calls, [[false, false], [true, false], [true, false], [true, true], [true, false]]);
 });
 
 for (const configured of [['small', 'large'], ['small', 'medium']]) {
