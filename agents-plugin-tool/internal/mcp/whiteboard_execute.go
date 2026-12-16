@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -96,19 +98,45 @@ func parseBoardExecution(key string, args map[string]any) (*boardExecution, stri
 	if f, given := args["format"]; given && f != "" && f != "text" && f != "json" {
 		return nil, "", false, errors.New("format must be text or json")
 	}
-	p := &boardExecution{id: uuid.NewString(), boardKey: key, json: wantsJSON(args), items: make(map[string]*boardIntentEvidence, len(intents))}
+	bodies := make(map[string]string, len(intents))
 	for k, raw := range intents {
 		instruction, ok := raw.(string)
 		if !boardIntentKey.MatchString(k) || !ok || strings.TrimSpace(instruction) == "" {
 			return nil, "", false, errors.New("use [A-Za-z0-9_-]{1,48} intent keys and one nonblank English instruction per key")
 		}
-		p.items[k] = new(boardIntentEvidence)
+		bodies[k] = instruction
 	}
 	payload, err := json.Marshal(intents)
 	if err != nil || len(payload) > maxBoardIntentBytes {
 		return nil, "", false, errors.New("intents must fit in 24 KiB")
 	}
-	return p, "request_id " + p.id + "\nintents " + string(payload), async, nil
+	// Mint after validating the whole input so no instruction can predict a marker.
+	p := &boardExecution{id: uuid.NewString(), boardKey: key, json: wantsJSON(args), items: make(map[string]*boardIntentEvidence, len(intents))}
+	for k := range bodies {
+		p.items[k] = new(boardIntentEvidence)
+	}
+	return p, boardIntentPrompt(p.id, bodies), async, nil
+}
+
+// Keep prose and instruction bodies literal; JSON framing would escape citations
+// and delimiter-like text supplied by the caller.
+func boardIntentPrompt(id string, bodies map[string]string) string {
+	var b strings.Builder
+	b.WriteString("request_id ")
+	b.WriteString(id)
+	for _, key := range slices.Sorted(maps.Keys(bodies)) {
+		b.WriteString("\nbegin_intent ")
+		b.WriteString(id)
+		b.WriteByte(' ')
+		b.WriteString(key)
+		b.WriteByte('\n')
+		b.WriteString(bodies[key])
+		b.WriteString("\nend_intent ")
+		b.WriteString(id)
+		b.WriteByte(' ')
+		b.WriteString(key)
+	}
+	return b.String()
 }
 
 func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage, args map[string]any) response {
