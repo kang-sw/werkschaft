@@ -16,7 +16,7 @@ const (
 	summaryRolePrimary         = "compaction"
 	summaryFoldMaxPasses       = 8
 	summaryFoldAttemptsPerPass = 2
-	summaryRepairSuffix        = "\nRepair summary: field=summary rule=nonempty_usable. Return a complete summary with useful content."
+	summaryRepairSuffix        = "\nRepair summary: field=summary rule=nonempty_usable. Return one JSON object using only listed prose keys. For a non-empty delta, add a changed, nonblank detail from this window in a field the caller has not fixed."
 	foldWindowClose            = "</fold-window>"
 )
 
@@ -91,6 +91,8 @@ type summaryFold struct {
 	Pool           SupervisorPool
 	Request        EphemeralRequest
 	Input          summaryFoldInput
+	Explicit       *wscompact.LeadDraft   // Authoritative worker fields, including clears.
+	Resolved       *wscompact.LeadSummary // Supplies the worker's resolved reread paths.
 	MaxPasses      int
 	AttemptTimeout time.Duration // Werk also bounds startup and queueing per attempt.
 	Log            func(step, class string)
@@ -282,8 +284,8 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 	if !f.Input.canFit(overhead) {
 		return insufficient()
 	}
-	tokens := summaryWindow(ctx, f.Pool, spec)
-	deltaCap := wscompact.FoldBudget(tokens, 0)
+	window := resolveSummaryWindow(ctx, f.Pool, spec)
+	deltaCap := wscompact.FoldBudget(window.Effective, 0)
 	var prior *wscompact.LeadSummary
 	start, completed := 0, 0
 	for pass := 1; pass <= foldPassLimit(f.MaxPasses); pass++ {
@@ -291,7 +293,7 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 		if stopped() {
 			return r
 		}
-		w, ok := f.Input.next(start, completed, tokens, overhead, deltaCap)
+		w, ok := f.Input.next(start, completed, window.Effective, overhead, deltaCap)
 		if stopped() {
 			return r
 		}
@@ -307,7 +309,6 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			prior = f.Input.Snapshot.PriorSummary.Summary()
 		}
 		var merged *wscompact.LeadSummary
-		var accepted bool
 		prompt := w.Prompt
 		for attempt := 0; attempt < summaryFoldAttemptsPerPass; attempt++ {
 			if attempt > 0 {
@@ -320,17 +321,21 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			if stopped() {
 				return r
 			}
-			raw, err := f.attempt(ctx, prompt)
-			if errors.Is(err, errSummaryFoldBudget) {
+			diag := EphemeralFoldDiagnostics{
+				ObservedWindow: window.Observed, EffectiveWindow: window.Effective, Source: window.Source,
+				FixedBytes: w.FixedBytes, DeltaBytes: w.DeltaBytes,
+				DeltaBudget: min(deltaCap, wscompact.FoldBudget(window.Effective, w.FixedBytes)),
+				Pass:        pass, Attempt: attempt + 1,
+			}
+			merged, r.Class, r.Err = f.validatedAttempt(ctx, prompt, prior, w.End > start, diag)
+			if errors.Is(r.Err, errSummaryFoldBudget) {
 				return insufficient()
 			}
 			r.Attempts++
-			r.Err = err
-			merged, accepted, r.Class = classifyPooledSummary(ctx, raw, err, nil, prior)
 			if stopped() {
 				return r
 			}
-			if r.Class != "rejected_summary" && r.Class != "invalid_json" && r.Class != "schema_violation" {
+			if !summaryRejected(r.Class) {
 				break
 			}
 		}
@@ -344,11 +349,12 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			// alone so a long fixed prefix or a tiny tail cannot halve the
 			// reserve. Neither cursor nor prior advances on overflow.
 			deltaCap = w.DeltaBytes / 2
-			tokens -= max(1, wscompact.EstimateTokens(wscompact.FoldBudget(tokens, w.FixedBytes)/2))
-			tightenSummaryWindow(f.Pool, spec, tokens)
+			window.Effective -= max(1, wscompact.EstimateTokens(wscompact.FoldBudget(window.Effective, w.FixedBytes)/2))
+			window.Source = "overflow"
+			tightenSummaryWindow(f.Pool, spec, window.Effective)
 			continue
 		}
-		if !accepted {
+		if merged == nil {
 			return r
 		}
 		completed++

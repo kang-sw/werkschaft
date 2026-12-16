@@ -90,39 +90,53 @@ func (c *WindowCache) Tighten(key WindowKey, limitTokens int) {
 		entry = c.admit(key)
 	}
 	if entry != nil {
-		entry.ceiling = min(entry.effective(key), limitTokens)
+		entry.ceiling = min(entry.resolution(key).Effective, limitTokens)
 	}
 }
 
-func (e *windowEntry) effective(key WindowKey) int {
-	window := DefaultFoldWindow(key)
-	if e != nil {
-		if e.window > 0 {
-			window = e.window
-		}
-		if e.ceiling > 0 {
-			window = min(window, e.ceiling)
-		}
+// WindowResolution records the native observation (zero if absent) and
+// the capacity actually chosen for a fold, from one cache snapshot.
+type WindowResolution struct {
+	Observed, Effective int
+	Source              string
+}
+
+func (e *windowEntry) resolution(key WindowKey) WindowResolution {
+	w := WindowResolution{Effective: DefaultFoldWindow(key), Source: "fallback"}
+	if e == nil {
+		return w
 	}
-	return window
+	if e.window > 0 {
+		w.Observed, w.Effective, w.Source = e.window, e.window, "observed"
+	}
+	if e.ceiling > 0 && e.ceiling < w.Effective {
+		w.Effective, w.Source = e.ceiling, "overflow"
+	}
+	return w
 }
 
 // Resolve returns the cached window or joins one cold probe within ctx's
 // budget. A nil probe reads immediately without consuming the cold attempt.
 func (c *WindowCache) Resolve(ctx context.Context, key WindowKey, probe func(context.Context) (int64, error)) int {
+	return c.ResolveWindow(ctx, key, probe).Effective
+}
+
+// ResolveWindow performs the same single discovery as Resolve and returns
+// planning diagnostics before a concurrent observation can change them.
+func (c *WindowCache) ResolveWindow(ctx context.Context, key WindowKey, probe func(context.Context) (int64, error)) WindowResolution {
 	key = key.trimmed()
 	c.mu.Lock()
 	entry := c.entries[key]
 	if probe == nil || ctx.Err() != nil || (entry != nil && entry.pending == nil) {
 		defer c.mu.Unlock()
-		return entry.effective(key)
+		return entry.resolution(key)
 	}
 	leader := entry == nil
 	if leader {
 		entry = c.admit(key)
 		if entry == nil {
 			c.mu.Unlock()
-			return DefaultFoldWindow(key)
+			return entry.resolution(key)
 		}
 		entry.pending = make(chan struct{})
 	}
@@ -161,5 +175,5 @@ func (c *WindowCache) Resolve(ctx context.Context, key WindowKey, probe func(con
 		c.mu.Lock()
 	}
 	defer c.mu.Unlock()
-	return entry.effective(key)
+	return entry.resolution(key)
 }
