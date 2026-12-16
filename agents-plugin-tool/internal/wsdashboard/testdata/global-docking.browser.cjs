@@ -281,8 +281,90 @@ async function exercise(browser, theme) {
   assert.equal(await frame.locator('.example-notes, .example-drawer, #bgal .gal-global-page').count(), 0);
   assert.deepEqual(await catalog(frame), []);
   assert.deepEqual(actions, ['add', 'update', 'update', 'remove', 'add', 'remove', 'add', 'remove']);
+
+  phase('unknown kind custom-widget');
+  const customTitle = 'Custom Widget';
+  const customData = {
+    target_id: 'custom-a',
+    extras: { nested: { unknown: [1, true, null, 'value'] } },
+  };
+  const beforeUnknownActions = actions.length;
+  const addedCustom = await frame.evaluate(async ({ title, data }) => {
+    const res = await fetch('/api/gallery/global-panels', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'add', kind: 'custom-widget', title, data }),
+    });
+    if (!res.ok) throw new Error('Custom widget add failed ' + res.status);
+    return (await res.json()).panel;
+  }, { title: customTitle, data: customData });
+  assert.equal(addedCustom.kind, 'custom-widget');
+  assert.equal(addedCustom.title, customTitle);
+  assert.deepEqual(addedCustom.data, customData);
+  const customId = addedCustom.id;
+  const customDot = frame.locator(`#bgal .gal-dot.global[data-global="${customId}"]`);
+  await customDot.waitFor();
+  await customDot.click();
+  const customPage = frame.locator(`#bgal .gal-global-page[data-global="${customId}"][data-active]`);
+  await customPage.waitFor();
+  const customUnavail = customPage.locator('.gal-global-unavail');
+  await customUnavail.waitFor({ state: 'visible' });
+  assert.equal(await customUnavail.getAttribute('data-reason'), 'unavailable');
+  assert.ok((await customUnavail.locator('.gal-global-unavail-t').textContent()).trim().length > 0);
+  await frame.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.deepEqual(actions.slice(beforeUnknownActions), ['add']);
+  assert.deepEqual(await catalog(frame), [{ id: customId, kind: 'custom-widget', data: customData }]);
+
+  phase('reload custom-widget');
+  await tab.reload({ waitUntil: 'domcontentloaded' });
+  let reloadedFrame = null;
+  await waitUntil('reloaded session frame ready', async () => {
+    const h = await tab.locator('iframe.sframe.on').elementHandle();
+    const f = h && await h.contentFrame();
+    if (!f || f.isDetached()) return false;
+    const ok = await f.evaluate(() => !!(window.WsCards?.bound() && WsCards.gallery() &&
+      !window.wsDashboardBooting && typeof window.wsCanSwapSession === 'function')).catch(() => false);
+    if (!ok) return false;
+    reloadedFrame = f;
+    return true;
+  });
+  const reloadedDot = reloadedFrame.locator(`#bgal .gal-dot.global[data-global="${customId}"]`);
+  await reloadedDot.waitFor();
+  await reloadedDot.click();
+  const reloadedPage = reloadedFrame.locator(`#bgal .gal-global-page[data-global="${customId}"][data-active]`);
+  await reloadedPage.waitFor();
+  const reloadedUnavail = reloadedPage.locator('.gal-global-unavail');
+  await reloadedUnavail.waitFor({ state: 'visible' });
+  assert.equal(await reloadedUnavail.getAttribute('data-reason'), 'unavailable');
+  assert.ok((await reloadedUnavail.locator('.gal-global-unavail-t').textContent()).trim().length > 0);
+  await reloadedFrame.waitForFunction(() =>
+    performance.getEntriesByType('resource').some(e => e.name.includes('/api/gallery/global-panels') && e.responseEnd > 0)
+  );
+  await reloadedFrame.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.deepEqual(actions.slice(beforeUnknownActions), ['add']);
+  assert.deepEqual(await catalog(reloadedFrame), [{ id: customId, kind: 'custom-widget', data: customData }]);
+  const reloadedPanel = await reloadedFrame.evaluate(async id => {
+    const res = await fetch('/api/gallery/global-panels', { cache: 'no-store' });
+    if (!res.ok) throw new Error('Catalog read failed ' + res.status);
+    return (await res.json()).panels.find(p => p.id === id) || null;
+  }, customId);
+  assert.equal(reloadedPanel.id, customId);
+  assert.equal(reloadedPanel.kind, 'custom-widget');
+  assert.equal(reloadedPanel.title, customTitle);
+  assert.deepEqual(reloadedPanel.data, customData);
+
+  phase('cleanup custom-widget');
+  await reloadedPage.locator('button.bc-close').click();
+  await waitUntil('custom-widget cleaned up', async () => {
+    const count = await reloadedDot.count();
+    const panels = await catalog(reloadedFrame);
+    return { ok: count === 0 && panels.length === 0, detail: JSON.stringify({ count, panels }) };
+  });
+  assert.deepEqual(actions.slice(beforeUnknownActions), ['add', 'remove']);
   assert.deepEqual(errors, []);
-  console.log(theme, '350/540/640px, warm A/B/A, Float/Dock, recovery', actions, final);
+  console.log(theme, '350/540/640px, warm A/B/A, Float/Dock, recovery, unknown-kind reload', actions, final);
   await context.close();
 }
 
