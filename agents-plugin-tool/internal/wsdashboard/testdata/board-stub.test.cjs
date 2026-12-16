@@ -1127,45 +1127,283 @@ test('generation reset abandons an in-progress reconciliation tail', () => {
 });
 
 
-test('wbupdate reconciliation resumes per chip, includes detached history, and matches the whole pass', () => {
+// Load the real cursor and group/held handling; only chip rendering and its
+// query API are instrumented, so pass snapshots expose stale-index reuse.
+function chipWorld() {
+  const w = world([], 0, {raf:true}), c = w.ctx;
   const asset = fs.readFileSync(path.join(__dirname, '../assets/dashboard-wbupdate-cards.js'), 'utf8');
-  const names = ['wbUpdateGroupHeld', 'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps'];
-  const extracted = names.map(name => {
-    const re = new RegExp('^  function\\*? ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm');
-    return asset.match(re)[0];
+  const extracted = ['wbUpdateGroupHeld', 'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps'].map(name => {
+    const match = asset.match(new RegExp('^  function\\*? ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
+    assert.ok(match, 'missing production function ' + name);
+    return match[0];
   }).join('\n');
+  const group = ids => ({chips:ids.map(id => ({id})), classList:{toggle(k,v){this.value=v;}}});
+  const live = group(['1','2','3','4']), history = group(['5','6']), held = group(['7','8']);
+  const root = {groups:[live, held], templates:[{content:{groups:[history], querySelectorAll(){}}}], querySelectorAll(){}};
+  const log = {begins:0, ends:0, depth:0, writes:[], reads:[]};
+  const store = new Map(Array.from({length:8}, (_, i) => [String(i+1), 'old']));
+  let snapshot;
+  const api = {
+    beginPass(board) {
+      assert.equal(board, w.board);
+      assert.equal(log.depth++, 0, 'no nested or retained query pass');
+      log.begins++;
+      snapshot = new Map(store);
+    },
+    endPass() { assert.equal(--log.depth, 0); log.ends++; snapshot = null; },
+  };
+  c.entriesBox = () => root;
+  c.q = (sel, el) => sel === '.wbupdate-items' ? el.groups || [] : sel === '.wbupdate-item-id' ? el.chips || [] : el.templates || [];
+  c.WsPanelFreeze = {panelOf: g => g === held ? held : null, defer: () => true};
+  c.wbUpdateQueryBoard = () => api;
+  c.wbUpdateItemID = chip => chip.id;
+  c.readBoardQuestionState = id => {
+    assert.equal(log.depth, 1);
+    log.reads.push(id);
+    return snapshot.get(id);
+  };
+  c.hydrateWbUpdateChip = (chip, id, state) => {
+    log.writes.push([id, state]);
+    w.clock.t += 2;
+    return true;
+  };
+  vm.runInContext(extracted, c);
+  c.virtualReconcile = function* () {};
+  return Object.assign(w, {log, store, live, history, held});
+}
+
+test('wbupdate shares one pass per lookup slice across groups and detached history, skipping held groups', () => {
   function run(sliced) {
-    const w = world([], 0), c = w.ctx;
-    const chips = Array.from({length:8}, (_, id) => ({id}));
-    const group = {chips:chips.slice(0,6), classList:{toggle(k,v){this.value=v;}}};
-    const history = {groups:[{chips:chips.slice(6), classList:{toggle(k,v){this.value=v;}}}]};
-    const root = {groups:[group], templates:[{content:history}], querySelectorAll(){}};
-    history.querySelectorAll = () => [];
-    let depth = 0, writes = [];
-    c.entriesBox = () => root;
-    c.wbUpdateQueryBoard = () => ({beginPass(){depth++;}, endPass(){depth--;}});
-    c.q = (sel, el) => sel === '.wbupdate-items' ? el.groups || [] : sel === '.wbupdate-item-id' ? el.chips || [] : el.templates || [];
-    c.wbUpdateItemID = chip => String(chip.id);
-    c.readBoardQuestionState = id => id;
-    c.hydrateWbUpdateChip = (chip,id) => { assert.ok(depth > 0); writes.push(id); w.clock.t += 4; return true; };
-    vm.runInContext(extracted, c);
-    if (!sliced) c.hydrateWbUpdateItems();
-    else {
-      c.virtualReconcile = function* () {};
-      const st = c.stubSession(); st.reconcile = true;
+    const w = chipWorld(), c = w.ctx, st = c.stubSession();
+    st.reconcile = true;
+    if (!sliced) {
+      const steps = c.wbUpdateSyncSteps();
+      assert.equal(steps.next().done, true, 'omitted budget runs one whole slice');
+      assert.equal(w.log.begins, 1);
+      assert.equal(w.log.ends, 1);
+      assert.equal(w.log.depth, 0);
+    } else {
       let rounds = 0;
       do {
-        const before = writes.length;
+        const before = w.log.writes.length, passes = w.log.begins;
         c.stubSettleSlice(st, st.gen);
-        assert.equal(depth, 0, 'query pass never survives a yield');
-        assert.ok(writes.length - before <= 2, 'chips share the 6 ms budget');
-        assert.ok(++rounds < 20);
-      } while(st.reconcile || st.tail);
+        const count = w.log.writes.length - before;
+        assert.ok(count <= 3, 'all chips share the caller slice budget');
+        assert.equal(w.log.begins - passes, count ? 1 : 0, 'one index per lookup slice');
+        assert.equal(w.log.depth, 0, 'release before returning or yielding');
+        assert.equal(w.log.begins, w.log.ends);
+        assert.ok(++rounds < 10, 'cursor finishes');
+      } while (st.reconcile || st.tail);
+      assert.equal(w.log.begins, 2);
     }
-    return [writes, group.classList.value, history.groups[0].classList.value];
+    assert.equal(w.held.classList.value, undefined);
+    assert.equal(w.live.classList.value, true);
+    assert.equal(w.history.classList.value, true);
+    assert.deepEqual(w.log.reads, ['1','2','3','4','5','6']);
+    return w.log.writes;
   }
   assert.deepEqual(run(true), run(false));
 });
+
+test('wbupdate releases its pass on a throwing lookup and refreshes the index between slices', () => {
+  const w = chipWorld(), c = w.ctx;
+  let end = w.clock.t + c.STUB_SLICE_MS;
+  const steps = c.wbUpdateSyncSteps(undefined, () => w.clock.t < end);
+  assert.equal(steps.next().done, false);
+  assert.deepEqual(w.log.writes, [['1','old'],['2','old'],['3','old']]);
+  assert.equal(w.log.depth, 0);
+  w.store.set('4', 'replacement');
+  end = w.clock.t + c.STUB_SLICE_MS;
+  assert.equal(steps.next().done, true);
+  assert.deepEqual(w.log.writes[3], ['4','replacement'], 'next slice sees intervening DOM revision');
+  assert.equal(w.log.begins, 2);
+  assert.equal(w.log.ends, 2);
+
+  const failed = chipWorld();
+  failed.ctx.readBoardQuestionState = () => { throw new Error('lookup failed'); };
+  assert.throws(() => failed.ctx.wbUpdateSyncSteps().next(), /lookup failed/);
+  assert.equal(failed.log.begins, 1);
+  assert.equal(failed.log.ends, 1);
+  assert.equal(failed.log.depth, 0);
+});
+
+test('wbupdate consumes the reconciliation deadline instead of starting a fresh chip budget', async () => {
+  for (const flushSlice of [false, true]) {
+    const w = chipWorld(), c = w.ctx, st = c.stubSession();
+    c.virtualReconcile = function* () { w.clock.t += c.STUB_SLICE_MS - 2; };
+    st.reconcile = true;
+    const pending = flushSlice ? c.stubFlushAsync() : null;
+    if (!flushSlice) c.stubSettleSlice(st, st.gen);
+    assert.deepEqual(w.log.writes, [['1','old']], 'only the caller remaining budget is available');
+    assert.equal(w.clock.t, c.STUB_SLICE_MS);
+    assert.equal(w.log.depth, 0);
+    if (pending) {
+      await flush();
+      await pending;
+    } else {
+      while (st.tail) c.stubSettleSlice(st, st.gen);
+    }
+    assert.equal(w.log.writes.length, 6);
+    assert.equal(w.log.depth, 0);
+  }
+});
+
+function drainStubFrames(w) {
+  let frames = 0;
+  while (w.calls.frames.length) {
+    assert.ok(++frames < 100, 'settlement must quiesce instead of spinning');
+    w.runFrame();
+  }
+}
+
+test('search coalesces rapid real fetch batches and resolves before its one owed chip sweep', async () => {
+  const w = world(many(40), 4, {raf:true}), c = w.ctx;
+  let sweeps = 0;
+  c.virtualReconcile = function* () {};
+  c.wbUpdateSyncSteps = function* () { sweeps++; };
+  const p = c.boardStubSearch({});
+  await flush();
+  assert.ok(await p > 0, 'flush/search handshake resolves without frames');
+  assert.ok(w.calls.fetches.length >= 3, 'multiple bounded fetch batches');
+  const st = c.stubSt();
+  assert.equal(st.searches, 0);
+  assert.equal(st.reconcile, false);
+  assert.equal(st.tail, null);
+  assert.equal(st.chips, true);
+  assert.equal(sweeps, 0, 'search promises do not wait for the owed sweep');
+  drainStubFrames(w);
+  assert.equal(sweeps, 1);
+  assert.equal(st.chips, false);
+  w.runFrame();
+  assert.equal(sweeps, 1);
+});
+
+for (const ending of ['failure', 'cancellation', 'generation']) {
+  test('search leaves a final chip sweep on ' + ending + ' only in the same generation', async () => {
+    const w = chipWorld(), c = w.ctx, st = c.stubSession(), attempt = {};
+    let release;
+    // Hold at the wait boundary after a real reconcile has incurred chip debt.
+    c.boardStubWait = () => new Promise(resolve => { release = resolve; });
+    const p = c.boardStubSearch(attempt);
+    st.reconcile = true;
+    c.stubSettleSlice(st, st.gen);
+    assert.equal(st.chips, true);
+    assert.equal(w.log.begins, 0);
+    if (ending === 'failure') {
+      // Exercise the search rejection cleanup rather than just an empty batch.
+      c.boardStubWait = () => Promise.reject(new Error('fetch failed'));
+      release(1);
+    } else {
+      if (ending === 'cancellation') attempt.cancelled = true;
+      else {
+        c.BoardViewport.generation = () => st.gen + 1;
+        const fresh = c.stubSession();
+        assert.notEqual(fresh, st);
+        assert.equal(fresh.chips, false);
+      }
+      release(0);
+    }
+    await p;
+    assert.equal(st.searches, 0);
+    assert.equal(w.log.begins, 0);
+    drainStubFrames(w);
+    assert.equal(w.log.writes.length, ending === 'generation' ? 0 : 6);
+    assert.equal(w.log.depth, 0);
+    assert.equal(c.stubSt().loading, 0);
+  });
+}
+
+test('concurrent search owners defer chips until the last owner ends', async () => {
+  const w = chipWorld(), c = w.ctx, st = c.stubSession(), a = {}, b = {};
+  const releases = new Map();
+  c.boardStubWait = attempt => new Promise(resolve => releases.set(attempt, resolve));
+  const pa = c.boardStubSearch(a), pb = c.boardStubSearch(b);
+  assert.equal(st.searches, 2);
+  st.reconcile = true;
+  c.stubSettleSlice(st, st.gen);
+  assert.equal(st.chips, true);
+  releases.get(a)(0);
+  await pa;
+  w.runFrame();
+  assert.equal(st.searches, 1);
+  assert.equal(w.log.begins, 0, 'first completion cannot release another owner');
+  assert.equal(st.chips, true);
+  releases.get(b)(0);
+  await pb;
+  assert.equal(st.searches, 0);
+  drainStubFrames(w);
+  assert.equal(w.log.writes.length, 6);
+  assert.equal(st.chips, false);
+  assert.equal(st.loading, 0);
+});
+
+test('an old generation search cannot release the new generation search owner or sweep', async () => {
+  const w = chipWorld(), c = w.ctx, old = c.stubSession(), a = {}, b = {};
+  const releases = new Map();
+  c.boardStubWait = attempt => new Promise(resolve => releases.set(attempt, resolve));
+  const pa = c.boardStubSearch(a);
+  old.reconcile = true;
+  c.stubSettleSlice(old, old.gen);
+  const gen = old.gen;
+  c.BoardViewport.generation = () => gen + 1;
+  const fresh = c.stubSession();
+  const pb = c.boardStubSearch(b);
+  fresh.reconcile = true;
+  c.stubSettleSlice(fresh, fresh.gen);
+  releases.get(a)(0);
+  await pa;
+  drainStubFrames(w);
+  assert.equal(fresh.searches, 1);
+  assert.equal(fresh.chips, true);
+  assert.equal(w.log.begins, 0, 'stale completion cannot sweep the replacement board');
+  releases.get(b)(0);
+  await pb;
+  drainStubFrames(w);
+  assert.equal(fresh.searches, 0);
+  assert.equal(fresh.chips, false);
+  assert.equal(w.log.writes.length, 6);
+});
+
+test('a failed fetch after a successful search batch still schedules the owed sweep', async () => {
+  const w = world(many(40), 4, {raf:true}), c = w.ctx, fetch = c.fetch;
+  let sweeps = 0;
+  c.virtualReconcile = function* () {};
+  c.wbUpdateSyncSteps = function* () { sweeps++; };
+  c.fetch = url => w.calls.fetches.length ? Promise.reject(new Error('offline')) : fetch(url);
+  const pending = c.boardStubSearch({});
+  await flush();
+  assert.ok(await pending > 0, 'successful first batch is retained after later fetch failure');
+  assert.ok(stubsLeft(w) > 0, 'failed later batch remains unfilled');
+  assert.equal(c.stubSt().searches, 0);
+  assert.equal(c.stubSt().chips, true);
+  assert.equal(sweeps, 0);
+  drainStubFrames(w);
+  assert.equal(sweeps, 1);
+  assert.equal(c.stubSt().chips, false);
+  assert.equal(c.stubSt().loading, 0);
+});
+
+for (const mode of ['ordinary', 'jump']) {
+  test('nonsearch ' + mode + ' settlement keeps chip synchronization immediate', async () => {
+    const w = world(many(10), 4, {raf:true}), c = w.ctx;
+    let sweeps = 0;
+    c.virtualReconcile = function* () {};
+    c.wbUpdateSyncSteps = function* () { sweeps++; };
+    if (mode === 'jump') {
+      const pending = c.boardStubWait({});
+      await flush();
+      assert.ok(await pending > 0);
+      assert.equal(sweeps, 1, 'jump waits for chips without an enclosing search');
+    } else {
+      w.runTimers();
+      await flush();
+      drainStubFrames(w);
+      assert.equal(sweeps, 1);
+    }
+    assert.equal(c.stubSt().searches, 0);
+    assert.equal(c.stubSt().chips, false);
+  });
+}
 
 
 function bindRealForm(w) {
