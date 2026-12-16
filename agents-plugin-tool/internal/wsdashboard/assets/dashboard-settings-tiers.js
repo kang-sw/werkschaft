@@ -114,6 +114,7 @@
       pushUndo(s);
       const routing = ensureCur();
       fn(routing, s);
+      if (window.WsTierPins && S.scope === "global") window.WsTierPins.pruneDraftPins(routing, s.saved);
       if (TB && S.scope === "global") TB.reconcile(s);
       M.normalize(S.view, routing);
       s.label = label;
@@ -203,7 +204,7 @@
       if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code });
       if (stale && stale()) return null;
       const s = S.scopes[scope];
-      s.base = result.json;
+      s.base = M.annotate(result.json);
       if (fresh) {
         s.saved = result.json.stored || null;
         s.revision = result.json.revision || "";
@@ -269,7 +270,7 @@
       }
       if (disposed) return false;
       S.loading = false;
-      S.view = view;
+      S.view = M.annotate(view);
       if (S.selected?.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
       if (S.drag) S.late = true; else renderAll();
       return true;

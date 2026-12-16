@@ -116,7 +116,7 @@ export function hasReservedPrefix(name: unknown): boolean {
 /** isPin recognizes a concrete pin; a project's own legacy bundle never is one. */
 export function isPin(name: unknown, bundle: BundleLike | null | undefined): boolean {
   if (typeof name !== "string" || !PIN_NAME.test(name) || !bundle) return false;
-  return !bundle.slots && !bundle.legacy_project && text(bundle.harness) !== "";
+  return bundle.slots === undefined && !bundle.legacy_project && text(bundle.harness) !== "";
 }
 
 /** visibleBundles drops recognized pins from a list offered to the user. */
@@ -163,11 +163,12 @@ export function pinForPointer(pointer: unknown, bundles: readonly BundleLike[] |
 export function annotateView<V extends TierView | null | undefined>(view: V): V {
   if (!view) return view;
   const pins = new Map<string, PinSlot>();
-  for (const bundle of view.bundles ?? []) {
+  for (const bundle of [...(view.global_bundles ?? []), ...(view.bundles ?? [])]) {
     if (typeof bundle.name === "string" && isPin(bundle.name, bundle)) pins.set(bundle.name, slotOf(bundle));
+    else if (typeof bundle.name === "string") pins.delete(bundle.name);
   }
   const mark = (carrier: PinCarrier, name: string): void => {
-    const pin = pins.get(name);
+    const pin = pins.get(bundleNameOf(name));
     if (pin) carrier.pin = pin;
     else delete carrier.pin;
   };

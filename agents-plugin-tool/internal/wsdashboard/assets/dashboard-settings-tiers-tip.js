@@ -7,6 +7,16 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el;
 
+  function pinDisplay(route, value) {
+    const pins = window.WsTierPins;
+    if (!route || !route.pin || !value) return value || "";
+    if (value === route.bundle ||
+        (pins && typeof pins.isPinToken === "function" && pins.isPinToken(value))) {
+      if (pins && typeof pins.label === "function") return pins.label(route.pin) || value;
+    }
+    return value;
+  }
+
   function create(options) {
     const tip = el("div", "tr-tip");
     tip.setAttribute("role", "tooltip");
@@ -50,13 +60,13 @@
       hide();
     }
     function pathText(route, node) {
-      const parts = [route.token || node.name];
+      const parts = [pinDisplay(route, route.token || node.name)];
       (route.hops || []).forEach(function (hop) {
         // Terminal hop.to contains the server's fallback harness, which says
         // nothing about the caller that will eventually use this route.
         if (hop.via === "caller" || hop.via === "caller_sink") parts.push(tr("js.settings.tier_routing.caller.title"));
         else if (hop.via === "@caller" || hop.via === "@lead") parts.push(hop.via);
-        else if (hop.to) parts.push(hop.to);
+        else if (hop.to) parts.push(pinDisplay(route, hop.to));
       });
       return parts.join(" › ");
     }

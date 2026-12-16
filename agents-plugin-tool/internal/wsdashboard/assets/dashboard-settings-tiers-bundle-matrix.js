@@ -9,6 +9,12 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
 
+  function visibleBundles(bundles) {
+    const pins = window.WsTierPins;
+    const list = bundles || [];
+    return pins && typeof pins.visibleBundles === "function" ? pins.visibleBundles(list) : list;
+  }
+
   // A Global badge stored for the bundle (flat lookup by name, or per-tier
   // slot override when size is passed) paints the same span; data-h keeps
   // naming the actual harness.
@@ -86,7 +92,7 @@
     const S = host.S, view = S.view, project = S.scope === "project";
     const bundles = legacy
       ? (view.bundles || []).filter(function (b) { return b.legacy_project; })
-      : (view.global_bundles || view.bundles || []);
+      : visibleBundles(view.global_bundles || view.bundles || []);
     const pendingRename = !legacy && S.scopes && S.scopes.global ? S.scopes.global.pendingRename : null;
 
     hideRefsTip(host.root);
