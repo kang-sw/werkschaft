@@ -263,7 +263,11 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.
 	if observed.Committed {
-		s.recordWhiteboardEffects(key, outcome.Effects)
+		project := s.recordWhiteboardEffects
+		if sidecar {
+			project = update.execution.project
+		}
+		project(key, outcome.Effects)
 		if sublead == nil {
 			s.whiteboardSeen.observe(key, outcome.SeenIDs)
 		}

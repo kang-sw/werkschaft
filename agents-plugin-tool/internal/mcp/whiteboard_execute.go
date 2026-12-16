@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 const (
@@ -31,6 +32,7 @@ type boardExecution struct {
 	childKey     string
 	sealed       bool
 	items        map[string]*boardIntentEvidence
+	project      func(string, []wswhiteboard.Effect)
 }
 
 func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
@@ -134,6 +136,9 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 		result.Error = p.clean(err.Error())
 		return toolErrorTextResponse(id, result.format(p.json))
 	}
+	// Workers run with the dashboard disabled. Retain the dispatching lead's
+	// projection policy and ring owner through detached completion.
+	p.project = s.recordWhiteboardEffects
 	if err := boards.reserveExecution(p); err != nil {
 		return rejected(err)
 	}
