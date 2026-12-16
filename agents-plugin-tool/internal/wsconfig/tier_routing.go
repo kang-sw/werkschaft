@@ -1080,6 +1080,12 @@ func CheckProjectTierRoutingWrite(opts Options, routing TierRouting, roles []Tie
 		return err
 	}
 	prior, _ := ParseTierRouting(current.StructuredOverrides[ItemAgentTierRouting])
+	// Removing a stored target can strand an otherwise unchanged pointer.
+	// The effective graph includes inherited Global bundles.
+	if prior.ShadowsBundle(executorTierRole) && !graph.routing.ShadowsBundle(executorTierRole) &&
+		len(routing.BundleReferences(ScopeProject, executorTierRole)) != 0 {
+		return missingExecutorTargetError()
+	}
 	for _, name := range sortedKeys(routing.Nodes) {
 		if err := graph.checkChangedPointers(routing.Nodes[name], prior.Nodes[name]); err != nil {
 			return fmt.Errorf("%s: node %q: %w", ItemAgentTierRouting, name, err)

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -196,4 +197,64 @@ func TestDashboardTierViewSeparatesAGroupFromItsLegacyBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(view, "project")
+}
+
+// A Global pointer to an unstored role invalidates the entire graph for
+// readers predating the role. Exercise both save surfaces and reopen the
+// last accepted configuration with and without the packaged role.
+func TestWhiteboardExecutorRoutingWrites(t *testing.T) {
+	const linked = `{"nodes":{"mine":{"*":"whiteboard-executor:medium"},"whiteboard-executor":{"*":"@lead.medium"}}}`
+	const dangling = `{"nodes":{"mine":{"*":"whiteboard-executor:medium"}}}`
+	for _, surface := range []string{"config.tune", "dashboard"} {
+		t.Run(surface, func(t *testing.T) {
+			root, opts := dashboardTierFixture(t)
+			roles, err := packagedTierRoles(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var save func(string) error
+			if surface == "config.tune" {
+				f := daemonRenderFixture(t)
+				opts = f.s.configOptions()
+				save = func(raw string) error {
+					if text, refused := tuneRouting(t, f, 1, jsonObject(t, raw), nil); refused {
+						return errors.New(text)
+					}
+					return nil
+				}
+			} else {
+				catalog, err := DashboardConfigCatalog("ws")
+				if err != nil {
+					t.Fatal(err)
+				}
+				save = func(raw string) error {
+					m, err := catalog.Validate(wsconfig.ScopeGlobal, wsconfigservice.Operation{Key: wsconfig.ItemAgentTierRouting, Action: "set", Value: jsonObject(t, raw)})
+					if err != nil {
+						return err
+					}
+					return m.Apply(wsconfig.ScopeGlobal, opts, "", nil)
+				}
+			}
+			if err := save(dangling); err == nil || !strings.Contains(err.Error(), "@lead.medium") {
+				t.Fatalf("dangling reference: %v", err)
+			}
+			if err := save(linked); err != nil {
+				t.Fatal(err)
+			}
+			if err := save(dangling); err == nil {
+				t.Fatal("removed a referenced executor node")
+			}
+			old := slices.DeleteFunc(slices.Clone(roles), func(role wsconfig.TierRole) bool { return role.Name == whiteboardExecutorPlaybook })
+			for _, inventory := range [][]wsconfig.TierRole{old, roles} {
+				g, err := wsconfig.LoadTierGraph(opts, inventory, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := g.Resolve("mine:small", "codex", "claude")
+				if err != nil || res.Harness != "claude" || res.Size != "medium" {
+					t.Fatalf("reopened route = %+v, %v", res, err)
+				}
+			}
+		})
+	}
 }

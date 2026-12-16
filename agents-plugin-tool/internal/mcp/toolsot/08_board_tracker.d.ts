@@ -134,10 +134,38 @@ declare namespace ws {
 declare namespace ws {
   namespace whiteboard {
     /**
-     * Top-level lead only. A small read-only explorer reads your board and cited files, returning an English Summary, exact whiteboard.query commands, and Gaps. Prefer over whiteboard.query for broad sweeps; use whiteboard.query for known panel/entry/id fetches. Waits up to wait_sec, then returns async with agent_id; the report arrives by mail. Sync calls block ws/do; call directly or use async: true when batching.
+     * Available to opted-in hosted leads. The same executor handles successive requests on your board. A busy executor fails the request without queuing it.
+     * Use one key per item or action. Include the topic, known IDs and any original user quotes needed to record an answer. For example, {"ask":"Ask which release to ship in topic rollout","log":"Log the build result in rollout"}.
+     * Match replies by request_id. An in_flight reply means the executor is still working. Wait for completion mail instead of resubmitting. Inline results have no duplicate mail.
+     * Terminal results map each key to completed, noop, failed or partial. Completed requires a confirmed write. Noop means no change was needed. Inspect per-key errors and committed item, panel and entry IDs before retrying partial work. Interrupted turns or invalid reports can retain committed IDs.
+     * @wireDesc Opted-in hosted leads only. Delegate board changes to a persistent executor. Busy requests fail without queuing. Match results by request_id and intent key. Check errors and committed IDs before retrying partial work.
+     * @returnsGo mcp.boardExecuteResult
+     * @tier 1
+     * @brief Delegate keyed board changes and receive committed IDs per intent.
+     */
+    function execute(args: {
+      /** Your ws session key. */
+      session_key: string;
+      /** Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions, one item or action per key. Maximum 24 KiB of encoded JSON. */
+      intents: object;
+      /**
+       * Default false waits up to 60 seconds. True or timeout returns in_flight with success or failure delivered by mail.
+       * @default false
+       */
+      async?: boolean;
+      /** Direct calls default to text with (nn) item IDs. Use "json" for structured results with numeric IDs. ws/do defaults to JSON. */
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace whiteboard {
+    /**
+     * A top-level lead or its executor can delegate broad searches of the board and cited files to a small read-only explorer. The English report includes a summary, exact lookup commands and gaps. Prefer direct reads for known IDs when available. Waits up to wait_sec, then returns async with agent_id and delivers the report by mail. Sync calls block ws/do. Call directly or use async: true when batching.
      * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
      * @tier 2
-     * @brief Delegate broad board searches. Use whiteboard.query for known IDs.
+     * @brief Delegate read-only searches across the board and cited files.
      */
     function explore(args: {
       /**
