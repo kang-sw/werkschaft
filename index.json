@@ -543,7 +543,14 @@
       "registered_at": "2026-12-16T00:40:15Z"
     },
     "261217-bug-codexshard-redacted-steer-acceptance-correlation": {
-      "registered_at": "2026-12-16T20:21:56Z"
+      "registered_at": "2026-12-16T20:21:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T20:30:17Z"
+      }
     }
   }
 }
