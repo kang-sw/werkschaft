@@ -689,7 +689,7 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 	if c.r.durableProcess(c.rec.Backend) {
 		return c.commitDurableTurn(res, also)
 	}
-	if c.rec.Parent == nil && !c.rec.TurnOpen && also == nil {
+	if c.rec.Parent == nil && !c.rec.TurnOpen && also == nil && c.rec.BoardSidecarActive == nil {
 		c.mu.Lock()
 		c.publishTurn(res, false)
 		c.syncStateLocked()
@@ -708,6 +708,7 @@ func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim boo
 
 func stageTurnSettlement(rec *Record, res TurnResult, now time.Time, interim bool) {
 	finishActiveTurn(rec, now.UnixMilli())
+	rec.BoardSidecarActive = nil
 	rec.TurnOpen = false
 	if rec.Parent == nil {
 		return

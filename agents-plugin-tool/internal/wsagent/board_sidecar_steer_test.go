@@ -143,6 +143,70 @@ func TestBoardSidecarSteerDelivery(t *testing.T) {
 	}
 }
 
+func TestBoardSidecarSteerActiveCheckpoint(t *testing.T) {
+	for _, transport := range []string{"Werk", "confirmed", "plain"} {
+		t.Run(transport, func(t *testing.T) {
+			c, p := newBoardSteerLead(t, transport)
+			const origin = "20261217T010203.000000000Z-abcdef01"
+			first := sidecarInteraction(t, c, origin)
+			c.rec.TurnStartedAt = 42
+			if transport != "Werk" {
+				c.rec.HolderID, c.rec.TurnOpen = "held", false
+			}
+			c.rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
+			check := func(rec Record, want ...string) {
+				t.Helper()
+				if rec.BoardSidecarActive == nil || !slices.Equal(rec.BoardSidecarActive.IDs, want) {
+					t.Fatalf("active checkpoint %+v, want %v", rec.BoardSidecarActive, want)
+				}
+			}
+			id := queueBoardSteer(t, c, "steer answer")
+			if transport != "plain" {
+				check(queuedMailSnapshot(t, c), origin)
+				var receiptWrites int
+				observeQueuedMailWrites(c, func(next Record) error {
+					if len(next.Steered)+len(next.DurableSteers) == 0 {
+						receiptWrites++
+						check(next, origin, id)
+					}
+					return nil
+				})
+				if transport == "Werk" {
+					c.handle(Event{TurnID: "turn", durableSteerID: p.attempts[0].ID})
+				} else {
+					c.handle(Event{UserTaken: p.attempts[0].Text})
+				}
+				observeQueuedMailWrites(c, nil)
+				if receiptWrites != 1 {
+					t.Fatalf("receipt writes = %d", receiptWrites)
+				}
+			}
+			saved := queuedMailSnapshot(t, c)
+			check(saved, origin, id)
+			if boardSteerSnapshot(t, c, origin, id) == first {
+				t.Fatal("accepted steer inherited the previous warning")
+			}
+			if transport == "Werk" {
+				fresh, proc := restoreQueuedMailWorker(t, ProcessDurable, saved)
+				fresh.turn = false
+				fresh.resumeDurableTurn()
+				if !slices.Equal(boardDeliveryIDs(fresh.wbInputs), []string{origin, id}) || proc.turnID != "turn" ||
+					proc.prompt != "A" || len(proc.replayed) != 0 {
+					t.Fatalf("recovered deliveries %v, prompt %q, replayed %+v", boardDeliveryIDs(fresh.wbInputs), proc.prompt, proc.replayed)
+				}
+			}
+			if err := c.commitTurn(TurnResult{Status: TurnDone}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if queuedMailSnapshot(t, c).BoardSidecarActive != nil {
+				t.Fatal("settlement retained active IDs")
+			}
+			c.noteBoardSidecarInputs(nil)
+			boardSteerSnapshot(t, c, origin, id)
+		})
+	}
+}
+
 func TestBoardSidecarSteerFailedRetry(t *testing.T) {
 	c, p := newBoardSteerLead(t, "confirmed")
 	first := sidecarInteraction(t, c, "A")

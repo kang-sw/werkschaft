@@ -670,7 +670,11 @@ func (c *conv) steerTaken(text string, quiet bool) {
 			c.steered = slices.Delete(c.steered, i, i+1)
 			live := c.steerLive[s.Seq]
 			delete(c.steerLive, s.Seq)
-			c.saveSteered()
+			var ids []string
+			if c.rec.BoardSidecarEnabled {
+				ids, _ = boardUserInputs(s.Queued)
+			}
+			c.saveSteeredWithInputs(ids)
 			if s.AmbientID != "" {
 				c.compactionAmbientSteerAccepted(s.AmbientID)
 			}
@@ -680,10 +684,6 @@ func (c *conv) steerTaken(text string, quiet bool) {
 				} else {
 					c.inboxMutated(len(s.InboxClaims))
 				}
-			}
-			if c.rec.BoardSidecarEnabled && len(s.Queued) > 0 {
-				ids, _ := boardUserInputs(s.Queued)
-				c.acceptBoardSteer(ids)
 			}
 			// A confirmed lead steer deferred its user/wake bubble until
 			// acceptance; because saveSteered above already removed s from
@@ -838,11 +838,19 @@ func (c *conv) needsSteeredRecord() bool {
 }
 
 func (c *conv) saveSteered() {
-	if !c.needsSteeredRecord() {
+	c.saveSteeredWithInputs(nil)
+}
+
+// Retire a confirmed claim and checkpoint its accepted IDs together.
+func (c *conv) saveSteeredWithInputs(ids []string) {
+	if !c.needsSteeredRecord() && len(ids) == 0 {
 		return
 	}
 	c.update(func(rec *Record) {
 		c.applySteeredRecord(rec)
+		if delivered := c.stageBoardSteer(rec, ids); len(delivered) > 0 && !c.replaying {
+			c.setBoardDeliveriesLocked(delivered)
+		}
 	})
 }
 

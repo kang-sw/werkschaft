@@ -3,6 +3,7 @@ package wsagent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -117,6 +118,89 @@ func TestBoardSidecarQueuedInputLegacyRewrite(t *testing.T) {
 			got := reopen(t, changed)
 			if strings.Contains(string(mustJSON(t, got)), "board_sidecar_queue") || !slices.Equal(mustJSON(t, got.Queued), mustJSON(t, changed.Queued)) {
 				t.Fatalf("stale delivery credited or legacy edit lost: %+v", got.Queued)
+			}
+		})
+	}
+}
+
+func TestBoardSidecarActiveLegacyRewrite(t *testing.T) {
+	for _, kind := range []string{"external", "durable"} {
+		t.Run(kind, func(t *testing.T) {
+			c, _ := newBoardSidecarLead(t)
+			rec := c.rec
+			rec.TurnStartedAt, rec.TurnStartSeq, rec.TurnMark = 111, 22, 3
+			const prose = "private answer"
+			if kind == "external" {
+				rec.HolderID = "held"
+			} else {
+				rec.Backend, rec.TurnOpen = BackendWerk, true
+				rec.DurableTurn = &durableTurnInput{ID: "active", Text: prose}
+			}
+			var ids []string
+			for i := 0; i <= wsinbox.DrainedCap; i++ {
+				ids = append(ids, fmt.Sprintf("20261217T010203.000000000Z-%08x", i))
+			}
+			c.publishBoardSidecarInputs(ids)
+			rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
+			var old preSidecarRecord
+			if err := json.Unmarshal(mustJSON(t, rec), &old); err != nil {
+				t.Fatal(err)
+			}
+			stamp := string(old.unknown["board_sidecar_active"])
+			if !strings.Contains(stamp, ids[1]) || strings.Contains(stamp, ids[0]) || strings.Contains(stamp, prose) {
+				t.Fatalf("invalid bounded top-level stamp %s", stamp)
+			}
+			old.Label = "legacy edit"
+			old.HolderSeq++
+			old.Sends++ // a later held input has not been delivered
+			reopen := func(old preSidecarRecord) Record {
+				t.Helper()
+				var got Record
+				if err := json.Unmarshal(mustJSON(t, old), &got); err != nil || got.Label != old.Label {
+					t.Fatalf("reopen after old rewrite: %v label=%q", err, got.Label)
+				}
+				return got
+			}
+			got := reopen(old)
+			if got.BoardSidecarActive == nil || !slices.Equal(got.BoardSidecarActive.IDs, ids[1:]) {
+				t.Fatal("legacy writer lost the active tail")
+			}
+			for _, edit := range []string{"lead", "key", "backend", "holder", "time", "seq", "mark", "open", "closed", "generation", "turn", "id", "malformed", "disabled"} {
+				changed := old
+				changed.unknown = maps.Clone(old.unknown)
+				switch edit {
+				case "lead":
+					changed.ReplyID = "other"
+				case "key":
+					changed.WSKey = "other"
+				case "backend":
+					changed.Backend = BackendCodex
+				case "holder":
+					changed.HolderID = "other"
+				case "time":
+					changed.TurnStartedAt++
+				case "seq":
+					changed.TurnStartSeq++
+				case "mark":
+					changed.TurnMark++
+				case "open":
+					changed.TurnOpen = !changed.TurnOpen
+				case "closed":
+					changed.ClosedAt = "2026-12-17T00:00:00Z"
+				case "generation":
+					changed.OpenGen++
+				case "turn":
+					changed.DurableTurn = &durableTurnInput{ID: "new", Text: prose}
+				case "id":
+					changed.unknown["board_sidecar_active"] = json.RawMessage(strings.Replace(stamp, ids[1], ids[0], 1))
+				case "malformed":
+					changed.unknown["board_sidecar_active"] = json.RawMessage(`{"ids":false}`)
+				case "disabled":
+					delete(changed.unknown, "board_sidecar_enabled")
+				}
+				if reopened := reopen(changed); reopened.BoardSidecarActive != nil || strings.Contains(string(mustJSON(t, reopened)), "board_sidecar_active") {
+					t.Fatalf("retained stale evidence after %s", edit)
+				}
 			}
 		})
 	}

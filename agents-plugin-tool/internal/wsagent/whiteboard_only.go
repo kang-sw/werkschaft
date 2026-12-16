@@ -206,23 +206,47 @@ func (c *conv) boardSteerIDs(recs []wsinbox.Record) []string {
 }
 
 func (c *conv) acceptBoardSteer(ids []string) {
-	if len(ids) == 0 {
+	if len(ids) == 0 || !c.rec.BoardSidecarEnabled || !c.rec.topLevelInteractiveLead() {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.acceptBoardSteerLocked(ids)
+	if c.rec.HolderID == "" {
+		c.mu.Lock()
+		c.setBoardDeliveriesLocked(c.boardSteerTail(ids))
+		c.mu.Unlock()
+		return
+	}
+	c.update(func(rec *Record) {
+		c.setBoardDeliveriesLocked(c.stageBoardSteer(rec, ids))
+	})
 }
 
-// Durable receipts publish under the same lock as the journal transition.
-func (c *conv) acceptBoardSteerLocked(ids []string) {
-	if !c.rec.Lead || !c.rec.BoardSidecarEnabled {
-		return
+// A non-user receipt can advance TurnMark without changing the interaction.
+// Only a user receipt returns a new tail for publication under the same lock.
+func (c *conv) stageBoardSteer(rec *Record, ids []string) []string {
+	if !rec.BoardSidecarEnabled || !rec.topLevelInteractiveLead() {
+		return nil
+	}
+	if len(ids) == 0 {
+		if active := rec.BoardSidecarActive; active != nil {
+			rec.checkpointBoardInputs(active.IDs)
+		}
+		return nil
+	}
+	delivered := c.boardSteerTail(ids)
+	rec.checkpointBoardInputs(delivered)
+	return delivered
+}
+
+// Build a private tail so a failed durable receipt cannot change live IDs.
+// Holder replay can deliver a receipt before the attached turn is published.
+func (c *conv) boardSteerTail(ids []string) []string {
+	previous := boardDeliveryIDs(c.wbInputs)
+	if c.replaying && c.rec.BoardSidecarActive != nil {
+		previous = c.rec.BoardSidecarActive.IDs
 	}
 	ids = ids[max(0, len(ids)-wsinbox.DrainedCap):]
 	keep := wsinbox.DrainedCap - len(ids)
-	tail := c.wbInputs[max(0, len(c.wbInputs)-keep):]
-	c.setBoardDeliveriesLocked(append(boardDeliveryIDs(tail), ids...))
+	return slices.Concat(previous[max(0, len(previous)-keep):], ids)
 }
 
 // BoardSidecarWarning belongs to one lead interaction, including after the

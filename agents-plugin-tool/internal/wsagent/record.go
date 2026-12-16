@@ -203,6 +203,8 @@ type Record struct {
 	// BoardSidecarQueue is derived on write and consumed on read. Older
 	// writers preserve unknown top-level members but rebuild each QueuedInput.
 	BoardSidecarQueue json.RawMessage `json:"board_sidecar_queue,omitempty"`
+	// Separate from the queue stamp so older queue writers preserve it.
+	BoardSidecarActive *boardActiveStamp `json:"board_sidecar_active,omitempty"`
 
 	// Parent is the session that spawned the conversation (Runner.Spawn),
 	// to which each of its settled turns is mailed; nil
@@ -417,6 +419,7 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 	*rec = Record(decoded)
 	rec.unknown = members
 	rec.restoreBoardSidecarQueue()
+	rec.validateBoardActive()
 	return nil
 }
 
@@ -425,6 +428,7 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 func (rec Record) MarshalJSON() ([]byte, error) {
 	type plain Record
 	rec.BoardSidecarQueue = rec.boardSidecarQueue()
+	rec.validateBoardActive()
 	raw, err := json.Marshal(plain(rec))
 	if err != nil || len(rec.unknown) == 0 {
 		return raw, err

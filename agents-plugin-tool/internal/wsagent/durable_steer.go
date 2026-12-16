@@ -219,13 +219,18 @@ func (c *conv) acceptDurableSteer(id string) {
 	c.submittedRemoteMail(steer.Mail)
 	c.compactionAmbientSteerAccepted(id)
 	mark := max(c.turnMark, steer.Mark)
+	var ids, delivered []string
+	if steer.board != nil {
+		ids = steer.board.IDs
+	}
 	err := c.commitDurableRecord(func(rec *Record) {
 		rec.DurableSteers = slices.Delete(slices.Clone(rec.DurableSteers), pos, pos+1)
 		rec.TurnMark = mark
+		delivered = c.stageBoardSteer(rec, ids)
 	}, func() {
 		c.turnMark = mark
-		if steer.board != nil {
-			c.acceptBoardSteerLocked(steer.board.IDs)
+		if len(delivered) > 0 {
+			c.setBoardDeliveriesLocked(delivered)
 		}
 	})
 	if err != nil {

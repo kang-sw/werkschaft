@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 func (in QueuedInput) boardInputIDs() []string {
@@ -158,6 +159,75 @@ func (rec *Record) restoreBoardSidecarQueue() {
 	}
 	for i, ids := range stamp.IDs {
 		tail[i].boardInboxIDs = ids
+	}
+}
+
+// Immutable across Record copies. Only the active turn can recover deliveries.
+// The drained inbox remains the sole source of excerpts, chips and times.
+type boardActiveStamp struct {
+	IDs         []string `json:"ids"`
+	Fingerprint string   `json:"fingerprint"`
+}
+
+// A damaged optional stamp must not make the lead record unreadable.
+func (s *boardActiveStamp) UnmarshalJSON(raw []byte) error {
+	type plain boardActiveStamp
+	if len(raw) > 128*wsinbox.DrainedCap || json.Unmarshal(raw, (*plain)(s)) != nil {
+		*s = boardActiveStamp{}
+	}
+	return nil
+}
+
+// External root leads do not set TurnOpen. Their accepted prompt is identified
+// by the holder and start boundary, independent of the advancing replay cursor.
+// A durable prompt additionally has a unique journal ID and no holder.
+func (rec *Record) boardTurnFingerprint(ids []string) string {
+	if !rec.BoardSidecarEnabled || !rec.topLevelInteractiveLead() || rec.ClosedAt != "" ||
+		rec.HandedOffAt != "" || rec.WSKey == "" || rec.ReplyID != wsmailbox.ReplyID(rec.WSKey) ||
+		rec.TurnStartedAt == 0 || len(ids) == 0 || len(ids) > wsinbox.DrainedCap || !validBoardIDs(ids) {
+		return ""
+	}
+	var turn string
+	if rec.DurableTurn != nil {
+		turn = rec.DurableTurn.ID
+		if !rec.TurnOpen || turn == "" || rec.HolderID != "" {
+			return ""
+		}
+	} else if rec.HolderID == "" {
+		return ""
+	}
+	raw, _ := json.Marshal(struct {
+		Lead, Key, Backend, Holder, Turn string
+		Generation, StartSeq, Mark       uint64
+		StartedAt                        int64
+		Open                             bool
+		IDs                              []string
+	}{rec.ReplyID, rec.WSKey, rec.Backend, rec.HolderID, turn, rec.OpenGen, rec.TurnStartSeq, rec.TurnMark, rec.TurnStartedAt, rec.TurnOpen, ids})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (rec *Record) validateBoardActive() {
+	if s := rec.BoardSidecarActive; s != nil && (s.Fingerprint == "" || s.Fingerprint != rec.boardTurnFingerprint(s.IDs)) {
+		rec.BoardSidecarActive = nil
+	}
+}
+
+func (rec *Record) checkpointBoardInputs(ids []string) {
+	rec.BoardSidecarActive = nil
+	if fingerprint := rec.boardTurnFingerprint(ids); fingerprint != "" {
+		rec.BoardSidecarActive = &boardActiveStamp{IDs: ids, Fingerprint: fingerprint}
+	}
+}
+
+// Restore only on a verified rejoin or a durable resume. A live retry must
+// keep the existing warning cell, including an outstanding asynchronous apply.
+func (c *conv) restoreBoardInputs() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rec.validateBoardActive()
+	if s := c.rec.BoardSidecarActive; s != nil && c.wbWarning == nil {
+		c.setBoardDeliveriesLocked(s.IDs)
 	}
 }
 

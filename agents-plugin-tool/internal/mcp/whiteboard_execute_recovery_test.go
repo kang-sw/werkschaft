@@ -142,12 +142,22 @@ func (f *executeRecovery) restart(t *testing.T) {
 
 func (f *executeRecovery) row(t *testing.T, id string) wsagent.Record {
 	t.Helper()
-	row, ok, err := f.db.Record(context.Background(), id)
-	if err != nil || !ok {
-		t.Fatalf("SQLite row %s: found=%v err=%v", id, ok, err)
+	var raw json.RawMessage
+	if _, durable := f.opts.Backends[wsagent.BackendWerk]; durable && id == wsmailbox.ReplyID(f.key) {
+		row, ok, err := f.db.DurableAgentRecord(context.Background(), id)
+		if err != nil || !ok {
+			t.Fatalf("durable SQLite row %s: found=%v err=%v", id, ok, err)
+		}
+		raw = row.JSON
+	} else {
+		row, ok, err := f.db.Record(context.Background(), id)
+		if err != nil || !ok {
+			t.Fatalf("SQLite row %s: found=%v err=%v", id, ok, err)
+		}
+		raw = row.JSON
 	}
 	var rec wsagent.Record
-	if err := json.Unmarshal(row.JSON, &rec); err != nil {
+	if err := json.Unmarshal(raw, &rec); err != nil {
 		t.Fatal(err)
 	}
 	return rec

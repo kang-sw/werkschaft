@@ -698,6 +698,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
+	if c.replaying && c.rec.BoardSidecarActive != nil && (c.eventSeq == 0 || c.eventSeq > c.rec.TurnStartSeq) {
+		// A replayed lead end skips normal settlement. Ignore historical
+		// ends before the prompt that owns the checkpoint.
+		c.update(func(rec *Record) { rec.BoardSidecarActive = nil })
+	}
 	cut := c.consumeCompactCut(turnErr, quiet)
 	if cut {
 		// Cancellation diagnostics acknowledge our own cut, not a failed task.
