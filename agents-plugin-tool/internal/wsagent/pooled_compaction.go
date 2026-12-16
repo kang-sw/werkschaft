@@ -22,6 +22,7 @@ var (
 	retiredSummaryRestartResponseStartBudget = 30 * time.Second
 	retiredSummaryRestartInferenceBudget     = 2 * time.Minute
 	retiredSummaryRestartWallClockBudget     = 5 * time.Minute
+	errRejectedSummary                       = errors.New(EphemeralErrRejectedSummary)
 	errSummarySuperseded                     = fmt.Errorf("compaction summary superseded: %w", context.Canceled)
 	errSummaryInterrupted                    = fmt.Errorf("compaction summary interrupted: %w", context.Canceled)
 )
@@ -264,6 +265,7 @@ func parsePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary
 	return summary, ok
 }
 
+// Only zero-delta folds may use this lenient decoder.
 // Return the salvage reason with the decoded reply so classification never
 // reparses and rescrubs a model response to reconstruct its diagnostic.
 func decodePooledSummary(raw string, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool, string) {
@@ -412,7 +414,8 @@ type externalRotationInput struct {
 	// span is the unified post-cut delta (prior cut output + all audit kinds +
 	// ring-only kinds) captured once for the fold.
 	span *wscompact.FlatSpan
-	// summaryPass counts completed windows on success. New folds omit no range.
+	// summaryPass counts completed windows only on success. A discarded
+	// chain can link the entire delta through omitted instead.
 	summaryPass            int
 	omitted                *wscompact.OmittedRange
 	summaryState, heldMail string
@@ -542,6 +545,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
 		result := runSummaryFold(foldCtx, summaryFold{
 			Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: maxPasses, Log: log,
+			Explicit: req.lead, Resolved: in.summary,
 			Request: EphemeralRequest{
 				Acquire: spec, ResponseSchema: w.Stage.Schema,
 				ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,
@@ -605,10 +609,17 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				return
 			}
 			if accepted && summary != nil {
-				in.summary = mergePooledWorkerSummary(summary, req.lead, in.summary)
+				in.summary = summary
 				in.summaryPass, in.omitted = result.Pass, nil
-			} else if superseded {
-				outcome = "deterministic_after_retire"
+			} else {
+				// Keep the prepared fallback or explicit worker draft. No part
+				// of a discarded chain contributes prose to the checkpoint.
+				if result.HadRejection {
+					in.omitted = in.span.FullRange()
+				}
+				if superseded {
+					outcome = "deterministic_after_retire"
+				}
 			}
 			log("outcome", outcome)
 			rotated, err := c.finishExternalSessionRotation(req, trigger, in)
@@ -713,24 +724,34 @@ func pooledSummaryFailureDetail(class string, err error) string {
 	return class + " reason=" + reason
 }
 
-func classifyPooledSummary(ctx context.Context, raw string, err error, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool, string) {
+func pooledSummaryErrorClass(ctx context.Context, err error) string {
 	switch {
 	case ctx.Err() != nil:
-		return nil, false, "canceled"
+		return "canceled"
+	case err == nil:
+		return ""
 	case errors.Is(err, ErrResponseStartTimeout):
-		return nil, false, "phase1_timeout"
+		return "phase1_timeout"
 	case errors.Is(err, ErrInferenceTimeout):
-		return nil, false, "phase2_timeout"
+		return "phase2_timeout"
 	case errors.Is(err, ErrEphemeralStartFailed):
-		return nil, false, "start_failed"
+		return "start_failed"
+	case errors.Is(err, errRejectedSummary):
+		return EphemeralErrRejectedSummary
 	case errors.Is(err, ErrInvalidJSONResponse):
-		return nil, false, "invalid_json"
+		return "invalid_json"
 	case errors.Is(err, ErrSchemaViolation):
-		return nil, false, "schema_violation"
+		return "schema_violation"
 	case isCompactionOverflow(err):
-		return nil, false, "context overflow"
-	case err != nil:
-		return nil, false, "turn_failed"
+		return "context overflow"
+	default:
+		return "turn_failed"
+	}
+}
+
+func classifyPooledSummary(ctx context.Context, raw string, err error, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool, string) {
+	if class := pooledSummaryErrorClass(ctx, err); class != "" {
+		return nil, false, class
 	}
 	if summary, accepted, reason := decodePooledSummary(raw, paths, prior); accepted {
 		if reason != "" {
@@ -738,7 +759,7 @@ func classifyPooledSummary(ctx context.Context, raw string, err error, paths []s
 		}
 		return summary, true, "succeeded"
 	}
-	return nil, false, "rejected_summary"
+	return nil, false, EphemeralErrRejectedSummary
 }
 
 func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {

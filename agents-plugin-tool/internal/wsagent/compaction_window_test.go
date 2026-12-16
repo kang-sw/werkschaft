@@ -157,7 +157,7 @@ func TestFoldPoolProbeResolvedSpec(t *testing.T) {
 			proc := backend.procs[0]
 			proc.mu.Lock()
 			defer proc.mu.Unlock()
-			if len(proc.sends) != 2 || len(proc.sends[0]) == 0 || len(proc.sends[0]) > 64 || proc.resets != 1 {
+			if len(proc.sends) != 2 || proc.sends[0] != "Reply with OK only." || proc.sends[1] != "summarize" || proc.resets != 1 {
 				t.Fatalf("expected a minimal probe followed by a reset and the summary, sends=%q resets=%d", proc.sends, proc.resets)
 			}
 		})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -163,7 +164,7 @@ func TestWerkSummaryFlattenedSpanAndCutLink(t *testing.T) {
 				if mode == "failed" || len(prompts) == 1 {
 					return "", overflowFixtureError()
 				}
-				return `{"current_work":"merged"}`, nil
+				return fmt.Sprintf(`{"current_work":"merged window %d"}`, len(prompts)-1), nil
 			}}
 			c := werkFoldAuditFixture(t, "small", pool, foldAuditFixture(96))
 			flushes := 0
@@ -189,7 +190,7 @@ func TestWerkSummaryFlattenedSpanAndCutLink(t *testing.T) {
 					t.Fatalf("failed fold=%+v err=%v calls=%d", res, err, len(prompts))
 				}
 			} else {
-				if err != nil || len(prompts) < 3 || res.Link.Pass != len(prompts)-1 || res.Prose[3] != "merged" {
+				if err != nil || len(prompts) < 3 || res.Link.Pass != len(prompts)-1 || res.Prose[3] != fmt.Sprintf("merged window %d", res.Link.Pass) {
 					t.Fatalf("accepted=%+v err=%v calls=%d", res, err, len(prompts))
 				}
 				verifyFoldRecords(t, accepted.String(), 96)

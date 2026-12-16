@@ -37,7 +37,7 @@ func TestWerkCompactionOverflowFoldContext(t *testing.T) {
 				requests = append(requests, req)
 				switch {
 				case mode == "success" && len(requests) > 1:
-					return `{"current_work":"recovered summary"}`, nil
+					return fmt.Sprintf(`{"current_work":"recovered window %d"}`, len(requests)-1), nil
 				case mode == "nonoverflow":
 					return "", errors.New("unclassified private failure")
 				default:
@@ -75,7 +75,7 @@ func TestWerkCompactionOverflowFoldContext(t *testing.T) {
 				}
 			}
 			if mode == "success" {
-				if err != nil || len(prose) != len(wscompact.ProseFields()) || prose[3] != "recovered summary" {
+				if err != nil || len(prose) != len(wscompact.ProseFields()) || prose[3] != fmt.Sprintf("recovered window %d", res.Link.Pass) {
 					t.Fatalf("prose=%v err=%v", prose, err)
 				}
 			} else if err == nil || prose != nil {
@@ -151,7 +151,7 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 				if calls%summaryFoldAttemptsPerPass == 1 {
 					return "{}", ErrSchemaViolation
 				}
-				return `{"current_work":"merged"}`, nil
+				return fmt.Sprintf(`{"current_work":"merged window %d"}`, calls/2), nil
 			})
 			f.MaxPasses = summaryFoldMaxPasses
 			res := runSummaryFold(foldDeadlineContext{base}, f)

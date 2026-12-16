@@ -862,15 +862,16 @@ func (a ephemeralCallLogAdapter) Status() (rev uint64, on int, errCount int, wak
 }
 
 func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.EphemeralCallSummary {
+	// List and Get already return detached snapshots, including token counts.
 	var usage *wsdashboard.EphemeralCallUsage
 	if c.Usage != nil {
-		u := wsdashboard.EphemeralCallUsage{
-			Input:      c.Usage.Input,
-			Output:     c.Usage.Output,
-			CacheRead:  c.Usage.CacheRead,
-			CacheWrite: c.Usage.CacheWrite,
-		}
+		u := wsdashboard.EphemeralCallUsage(*c.Usage)
 		usage = &u
+	}
+	var fold *wsdashboard.EphemeralFoldDiagnostics
+	if c.Fold != nil {
+		f := wsdashboard.EphemeralFoldDiagnostics(*c.Fold)
+		fold = &f
 	}
 	return wsdashboard.EphemeralCallSummary{
 		ID:        c.ID,
@@ -887,6 +888,7 @@ func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.Ephemeral
 		StartedAt: c.StartedAt,
 		EndedAt:   c.EndedAt,
 		Usage:     usage,
+		Fold:      fold,
 		ErrorCode: c.ErrorCode,
 		Flags: wsdashboard.EphemeralCallFlags{
 			Redacted:  c.Flags.Redacted,
