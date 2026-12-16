@@ -14,13 +14,7 @@ import (
 
 // Input stamps are display provenance on immutable entries, not a cursor or
 // another store. The folder transaction already serializes this read/append.
-type boardInputStamp struct {
-	InboxID   string   `json:"inbox_id"`
-	SentAt    int64    `json:"sent_at"`
-	Excerpt   string   `json:"excerpt"`
-	chipTimes []int64  // parallel to ChipIDs, only for this apply
-	ChipIDs   []string `json:"chip_ids,omitempty"`
-}
+type boardInputStamp = wsagent.BoardInputStamp
 
 // boardInputSnapshot retains only bounded display evidence. The floor
 // includes the names of unreadable deliveries, just as for direct updates.
@@ -33,32 +27,52 @@ type boardInputSnapshot struct {
 // A private host without a resident lead can only offer the retained inbox
 // at dispatch. Never query the inbox from an executor apply.
 func (s *Server) captureBoardInputs(p *boardExecution) {
-	var ids []string
+	var deliveries []*wsagent.BoardSidecarDelivery
 	var resident bool
 	if host, ok := s.agents.(interface {
-		BoardSidecarInputs(string) ([]string, *wsagent.BoardSidecarWarning, bool)
+		BoardSidecarDeliveries(string) ([]*wsagent.BoardSidecarDelivery, *wsagent.BoardSidecarWarning, bool)
 	}); ok {
-		ids, p.warning, resident = host.BoardSidecarInputs(p.boardKey)
+		deliveries, p.warning, resident = host.BoardSidecarDeliveries(p.boardKey)
 	}
 	dir, err := s.sessionInboxDir(p.boardKey)
 	if err != nil {
 		return
 	}
-	var names []string
 	if resident {
-		for _, id := range ids {
-			if name, ok := wsinbox.NameForID(id); ok {
-				names = append(names, name)
-			}
-		}
-		sort.Strings(names)
-	} else {
-		names, err = wsinbox.DrainedNames(dir)
-		if err != nil || len(names) == 0 {
-			return
-		}
+		p.inputs = readResidentBoardInputs(deliveries, func(name string) (wsinbox.Record, error) {
+			return wsinbox.ReadDrained(dir, name)
+		})
+		return
+	}
+	names, err := wsinbox.DrainedNames(dir)
+	if err != nil || len(names) == 0 {
+		return
 	}
 	p.inputs = readBoardInputs(dir, names[max(0, len(names)-wsinbox.DrainedCap):], true, nil, "")
+}
+
+func readResidentBoardInputs(deliveries []*wsagent.BoardSidecarDelivery, read func(string) (wsinbox.Record, error)) *boardInputSnapshot {
+	snapshot := &boardInputSnapshot{}
+	sort.Slice(deliveries, func(i, j int) bool { return deliveries[i].ID() < deliveries[j].ID() })
+	for _, delivery := range deliveries {
+		id := delivery.ID()
+		name, ok := wsinbox.NameForID(id)
+		if !ok {
+			continue
+		}
+		snapshot.floor = id
+		input, err := delivery.Stamp(func() (boardInputStamp, error) {
+			r, err := read(name)
+			if err != nil {
+				return boardInputStamp{}, err
+			}
+			return boardInputForEntry(id, r.Entry), nil
+		})
+		if err == nil && input.InboxID != "" {
+			snapshot.inputs = append(snapshot.inputs, input)
+		}
+	}
+	return snapshot
 }
 
 func readBoardInputs(dir string, names []string, active bool, used map[string]bool, floor string) *boardInputSnapshot {
@@ -70,21 +84,30 @@ func readBoardInputs(dir string, names []string, active bool, used map[string]bo
 			continue
 		}
 		r, err := wsinbox.ReadDrained(dir, name)
-		if err != nil || wsdashboard.IsAnswerCheckNudge(r.Entry) || r.Entry.Command != nil || r.Entry.Interrupt || r.Entry.Cron != nil || r.Entry.EventID != "" {
+		if err != nil {
 			continue
 		}
-		input := boardInputStamp{InboxID: id, SentAt: r.Entry.SentAt, Excerpt: r.Entry.Excerpt()}
-		for _, chip := range r.Entry.Chips {
-			input.ChipIDs = append(input.ChipIDs, chip.ID)
-			var at int64
-			if chip.Answer != "" || strings.TrimSpace(chip.Note) != "" {
-				at = chip.SentAt
-			}
-			input.chipTimes = append(input.chipTimes, at)
+		if input := boardInputForEntry(id, r.Entry); input.InboxID != "" {
+			snapshot.inputs = append(snapshot.inputs, input)
 		}
-		snapshot.inputs = append(snapshot.inputs, input)
 	}
 	return snapshot
+}
+
+func boardInputForEntry(id string, e wsinbox.Entry) boardInputStamp {
+	if wsdashboard.IsAnswerCheckNudge(e) || e.Command != nil || e.Interrupt || e.Cron != nil || e.EventID != "" {
+		return boardInputStamp{}
+	}
+	input := boardInputStamp{InboxID: id, SentAt: e.SentAt, Excerpt: e.Excerpt()}
+	for _, chip := range e.Chips {
+		input.ChipIDs = append(input.ChipIDs, chip.ID)
+		var at int64
+		if chip.Answer != "" || strings.TrimSpace(chip.Note) != "" {
+			at = chip.SentAt
+		}
+		input.ChipTimes = append(input.ChipTimes, at)
+	}
+	return input
 }
 
 // stampBoardInputs stamps st's entries newer than before from the inbox,
@@ -212,7 +235,7 @@ func (snapshot *boardInputSnapshot) credit(active bool, used map[string]bool, fl
 		inputs = append(inputs, input)
 		for i, chip := range input.ChipIDs {
 			id, _ := strconv.Atoi(chip)
-			answerTimes[id] = max(answerTimes[id], input.chipTimes[i])
+			answerTimes[id] = max(answerTimes[id], input.ChipTimes[i])
 		}
 	}
 	if len(inputs) > 0 {

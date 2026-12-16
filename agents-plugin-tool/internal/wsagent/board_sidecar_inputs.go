@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
+	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -157,4 +159,69 @@ func (rec *Record) restoreBoardSidecarQueue() {
 	for i, ids := range stamp.IDs {
 		tail[i].boardInboxIDs = ids
 	}
+}
+
+// BoardInputStamp holds the display projection of a drained delivery. ChipTimes
+// parallels ChipIDs for answer attribution and never goes on the board.
+type BoardInputStamp struct {
+	InboxID   string   `json:"inbox_id"`
+	SentAt    int64    `json:"sent_at"`
+	Excerpt   string   `json:"excerpt"`
+	ChipTimes []int64  `json:"-"`
+	ChipIDs   []string `json:"chip_ids,omitempty"`
+}
+
+// BoardSidecarDelivery follows one ID while it remains in the resident
+// lead's delivered tail. It never retains a record, reader or conversation.
+type BoardSidecarDelivery struct {
+	id    string
+	mu    sync.Mutex
+	stamp *BoardInputStamp
+}
+
+func (d *BoardSidecarDelivery) ID() string { return d.id }
+
+// Stamp retries unavailable records on the next dispatch. A successful
+// read can also yield an empty stamp for an excluded system delivery.
+func (d *BoardSidecarDelivery) Stamp(read func() (BoardInputStamp, error)) (BoardInputStamp, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stamp == nil {
+		stamp, err := read()
+		if err != nil {
+			return BoardInputStamp{}, err
+		}
+		d.stamp = &stamp
+	}
+	out := *d.stamp
+	out.ChipIDs = slices.Clone(out.ChipIDs)
+	out.ChipTimes = slices.Clone(out.ChipTimes)
+	return out, nil
+}
+
+// Publish a fresh slice so a failed handoff can restore the entire previous
+// interaction. Reuse the cells themselves, even during an in-flight read.
+func (c *conv) setBoardDeliveriesLocked(ids []string) {
+	ids = ids[max(0, len(ids)-wsinbox.DrainedCap):]
+	known := make(map[string]*BoardSidecarDelivery, len(c.wbInputs))
+	for _, d := range c.wbInputs {
+		known[d.id] = d
+	}
+	next := make([]*BoardSidecarDelivery, len(ids))
+	for i, id := range ids {
+		if known[id] == nil {
+			known[id] = &BoardSidecarDelivery{id: id}
+		}
+		next[i] = known[id]
+	}
+	c.wbInputs = next
+	c.wbWarning = new(BoardSidecarWarning)
+}
+
+func boardDeliveryIDs(inputs []*BoardSidecarDelivery) []string {
+	var ids []string
+	for _, d := range inputs {
+		ids = append(ids, d.id)
+	}
+	return ids
 }

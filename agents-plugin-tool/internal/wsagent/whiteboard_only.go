@@ -221,8 +221,8 @@ func (c *conv) acceptBoardSteerLocked(ids []string) {
 	}
 	ids = ids[max(0, len(ids)-wsinbox.DrainedCap):]
 	keep := wsinbox.DrainedCap - len(ids)
-	c.wbInputIDs = slices.Concat(c.wbInputIDs[max(0, len(c.wbInputIDs)-keep):], ids)
-	c.wbWarning = new(BoardSidecarWarning)
+	tail := c.wbInputs[max(0, len(c.wbInputs)-keep):]
+	c.setBoardDeliveriesLocked(append(boardDeliveryIDs(tail), ids...))
 }
 
 // BoardSidecarWarning belongs to one lead interaction, including after the
@@ -259,6 +259,13 @@ func (w *BoardSidecarWarning) Finish() {
 // BoardSidecarInputs snapshots only IDs delivered to this interaction. A
 // resident lead with no known IDs must never fall back to inbox history.
 func (r *Runner) BoardSidecarInputs(boardKey string) ([]string, *BoardSidecarWarning, bool) {
+	inputs, warning, resident := r.BoardSidecarDeliveries(boardKey)
+	return boardDeliveryIDs(inputs), warning, resident
+}
+
+// BoardSidecarDeliveries binds dispatch to the current IDs and warning.
+// Resolve stamps after releasing the conversation lock.
+func (r *Runner) BoardSidecarDeliveries(boardKey string) ([]*BoardSidecarDelivery, *BoardSidecarWarning, bool) {
 	c := r.resident(wsmailbox.ReplyID(boardKey))
 	if c == nil {
 		return nil, nil, false
@@ -268,7 +275,7 @@ func (r *Runner) BoardSidecarInputs(boardKey string) ([]string, *BoardSidecarWar
 	if c.rec.WSKey != boardKey || !c.rec.BoardSidecarEnabled {
 		return nil, nil, true
 	}
-	return slices.Clone(c.wbInputIDs), c.wbWarning, true
+	return slices.Clone(c.wbInputs), c.wbWarning, true
 }
 
 func boardUserInputs(inputs []QueuedInput) (ids []string, user bool) {
@@ -290,7 +297,10 @@ func (c *conv) noteBoardSidecarInputs(inputs []QueuedInput) {
 		if c.wbWarning != nil && c.wbWarning.state.Load() == boardPending {
 			return
 		}
-		ids = c.wbInputIDs
+		c.mu.Lock()
+		c.wbWarning = new(BoardSidecarWarning)
+		c.mu.Unlock()
+		return
 	}
 	c.publishBoardSidecarInputs(ids)
 }
@@ -298,8 +308,7 @@ func (c *conv) noteBoardSidecarInputs(inputs []QueuedInput) {
 func (c *conv) publishBoardSidecarInputs(ids []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.wbInputIDs = slices.Clone(ids[max(0, len(ids)-wsinbox.DrainedCap):])
-	c.wbWarning = new(BoardSidecarWarning)
+	c.setBoardDeliveriesLocked(ids)
 }
 
 // boardRevision reads the lead's board revision through the daemon's in-memory

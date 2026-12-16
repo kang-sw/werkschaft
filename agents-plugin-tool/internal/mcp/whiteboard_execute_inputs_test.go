@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -35,6 +36,7 @@ func (executeHeldLead) HolderInfo() (string, int, bool) { return "fake-lead", 42
 func (executeHeldLead) HolderKilled() bool              { return false }
 func (executeHeldLead) ReplayUntil(uint64, uint64)      {}
 func (executeHeldLead) StopError() error                { return nil }
+func (p executeHeldLead) Steer(text string) error       { return p.Send(text) }
 func (p executeHeldLead) Detach() bool                  { return p.Close() == nil }
 
 type executeInputLead struct {
@@ -488,4 +490,72 @@ func TestWhiteboardExecuteDispatchFloorAndUsedInputs(t *testing.T) {
 		}
 	}
 	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardExecuteResidentInputReads(t *testing.T) {
+	f := newExecuteInputLead(t)
+	dir, err := f.server.sessionInboxDir(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := f.send(t, wsinbox.Entry{
+		SentAt: 1234, Parts: []string{"First answer"}, Chips: []wsinbox.Chip{{ID: "1", Answer: "a"}},
+	})
+	var reads []string
+	unavailable := true
+	capture := func(want ...string) *boardInputSnapshot {
+		t.Helper()
+		deliveries, _, resident := f.host.BoardSidecarDeliveries(f.key)
+		if !resident {
+			t.Fatal("expected resident lead")
+		}
+		reads = nil
+		got := readResidentBoardInputs(deliveries, func(name string) (wsinbox.Record, error) {
+			reads = append(reads, (wsinbox.Record{Name: name}).ID())
+			if unavailable {
+				return wsinbox.Record{}, errors.New("not yet drained")
+			}
+			return wsinbox.ReadDrained(dir, name)
+		})
+		if !slices.Equal(reads, want) {
+			t.Fatalf("drained reads %v, want %v", reads, want)
+		}
+		return got
+	}
+	if got := capture(first); got.floor != first || len(got.inputs) != 0 {
+		t.Fatalf("unavailable delivery lost its floor: %+v", got)
+	}
+	unavailable = false
+	before := capture(first)
+	if len(before.inputs) != 1 || before.inputs[0].InboxID != first || before.inputs[0].Excerpt != "First answer" {
+		t.Fatalf("retry failed: %+v", before)
+	}
+	again := capture()
+	if len(again.inputs) != 1 || !slices.Equal(again.inputs[0].ChipIDs, []string{"1"}) {
+		t.Fatalf("missing cached answer: %+v", again)
+	}
+	again.inputs[0].ChipIDs[0] = "9"
+	again.inputs[0].ChipTimes[0] = 0
+
+	name, _, err := wsinbox.Send(dir, wsinbox.Entry{User: true, Steer: true, Parts: []string{"Follow-up"}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := (wsinbox.Record{Name: name}).ID()
+	f.host.InboxChanged(wsmailbox.ReplyID(f.key))
+	wstestutil.Wait(t, "steer accepted by the lead", func() (bool, string) {
+		ids, _, _ := f.host.BoardSidecarInputs(f.key)
+		return slices.Equal(ids, []string{first, second}), strings.Join(ids, ",")
+	})
+	after := capture(second)
+	if after.floor != second || len(after.inputs) != 2 || after.inputs[1].InboxID != second ||
+		after.inputs[0].ChipIDs[0] != "1" || after.inputs[0].ChipTimes[0] != 1234 || before.floor != first || len(before.inputs) != 1 {
+		t.Fatalf("steer changed prior evidence: before=%+v after=%+v", before, after)
+	}
+	var entry wswhiteboard.Entry
+	after.credit(true, map[string]bool{first: true}, "", &entry)
+	if stamps := stampList(t, entry); len(stamps) != 1 || stamps[0].InboxID != second {
+		t.Fatalf("credit after steer: %+v", stamps)
+	}
+	f.finish(t, "OK.")
 }

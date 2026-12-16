@@ -2,8 +2,10 @@ package wsagent
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -236,5 +238,64 @@ func TestBoardSidecarInputsSteerAndPassiveWake(t *testing.T) {
 	c.noteBoardSidecarInputs([]QueuedInput{{User: true}})
 	if ids, _, resident := c.r.BoardSidecarInputs(key); !resident || len(ids) != 0 {
 		t.Fatalf("unidentified user input inherited history: %v", ids)
+	}
+}
+
+func TestBoardSidecarInputCacheLifetime(t *testing.T) {
+	c, _ := newBoardSidecarLead(t)
+	ids := make([]string, wsinbox.DrainedCap)
+	for i := range ids {
+		ids[i] = strconv.Itoa(i)
+	}
+	c.publishBoardSidecarInputs(ids)
+	deliveries, initial, _ := c.r.BoardSidecarDeliveries(c.rec.WSKey)
+	// Publish a steer while the read is in flight. No conversation lock
+	// should block the receipt, and the next snapshot must share the read.
+	if len(deliveries) != len(ids) {
+		t.Fatal("missing initial deliveries")
+	}
+	c.noteBoardSidecarInputs(nil)
+	passive, warning, _ := c.r.BoardSidecarDeliveries(c.rec.WSKey)
+	if warning == initial || !slices.Equal(passive, deliveries) {
+		t.Fatal("passive wake must replace the settled warning and retain its inputs")
+	}
+	_, err := passive[1].Stamp(func() (BoardInputStamp, error) {
+		c.acceptBoardSteer([]string{"new"})
+		return BoardInputStamp{InboxID: ids[1]}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _, _ := c.r.BoardSidecarDeliveries(c.rec.WSKey)
+	if len(next) != wsinbox.DrainedCap || !slices.Equal(next[:len(next)-1], deliveries[1:]) || next[len(next)-1].ID() != "new" {
+		t.Fatal("steer did not retain exactly the bounded tail")
+	}
+	c.publishBoardSidecarInputs(ids[:2])
+	reused, _, _ := c.r.BoardSidecarDeliveries(c.rec.WSKey)
+	if len(reused) != 2 || reused[0] == deliveries[0] || reused[1] != deliveries[1] {
+		t.Fatal("only continuously present IDs should retain their evidence")
+	}
+	if got, err := reused[1].Stamp(func() (BoardInputStamp, error) {
+		return BoardInputStamp{}, errors.New("reread retained delivery")
+	}); err != nil || got.InboxID != ids[1] {
+		t.Fatalf("lost in-flight read: %+v, %v", got, err)
+	}
+}
+
+func TestBoardSidecarInputsFailedHandoffRestoresEvidence(t *testing.T) {
+	c, p := newBoardSteerLead(t, "plain")
+	first := sidecarInteraction(t, c, "A")
+	before, _, _ := c.r.BoardSidecarDeliveries(c.rec.WSKey)
+	c.rec.Queued = []QueuedInput{{User: true, Text: "new answer", inboxIDs: []string{"B"}}}
+	c.turn = false
+	var during *BoardSidecarWarning
+	c.proc = transcriptSendProbe{Process: p, send: func(string) error {
+		during = boardSteerSnapshot(t, c, "B")
+		return errors.New("send failed")
+	}}
+	c.kickInput()
+	after, warning, _ := c.r.BoardSidecarDeliveries(c.rec.WSKey)
+	if during == nil || warning != first || !slices.Equal(after, before) {
+		t.Fatal("failed handoff lost prior delivery cells or warning")
 	}
 }

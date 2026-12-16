@@ -255,8 +255,8 @@ type conv struct {
 	wbRev   uint64
 	wbRevOK bool
 	// The loop publishes delivered IDs and their warning together under mu.
-	wbInputIDs []string
-	wbWarning  *BoardSidecarWarning
+	wbInputs  []*BoardSidecarDelivery
+	wbWarning *BoardSidecarWarning
 
 	// compactOrigin is the origin (wslive.CompactOriginAuto or Manual) of the
 	// compaction ws itself requested, from its dispatch until its end or
