@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -477,5 +478,125 @@ func TestPlanUsageIgnoresPiLogin(t *testing.T) {
 	s.probes.Wait()
 	if got := s.gpt; len(got.Windows) != 0 || got.Source != "" {
 		t.Fatalf("Pi login initialized usage: %+v", got)
+	}
+}
+
+func TestPlanUsageColdKeychainSingleOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		werk, force bool
+	}{
+		{"ordinary", false, false},
+		{"ordinary_werk", true, false},
+		{"forced", false, true},
+		{"forced_werk", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The fake override and both homes are private; no host credentials
+			// or OS Keychain commands participate in this test.
+			fk := newFileBackedFakeKeychain(t)
+			s := usageTestStore(t)
+			const account = "cold-keychain-workspace"
+			writeCodexAuth(t, filepath.Join(s.home, ".codex"), account)
+			service := wscred.ClaudeKeychainServiceName(filepath.Join(s.home, ".claude"))
+			if err := fk.Write(service, []byte(`{"claudeAiOauth":{"accessToken":"fixture","subscriptionType":"max"}}`)); err != nil {
+				t.Fatal(err)
+			}
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			var reads, network atomic.Int32
+			var first sync.Once
+			fk.afterRead = func(string) {
+				reads.Add(1)
+				first.Do(func() { close(entered) })
+				<-release
+			}
+			s.client.Transport = usageRoundTrip(func(*http.Request) (*http.Response, error) {
+				network.Add(1)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(weeklyUsageBody))}, nil
+			})
+			werk := &fakeOpenAIUsageStore{identity: wscred.OpenAIUsageIdentity{
+				Configured: true, ClientID: "cold-werk", MatchToken: wscred.AccountMatchToken(account),
+				HasAccountClaim: true, PlanEnabled: true, BackgroundConsent: true,
+			}}
+			if tc.werk {
+				s.credentials = werk
+			}
+			d := &Daemon{planUsage: s}
+			var handlers []chan struct{}
+			t.Cleanup(func() {
+				// Release before joining even when a response assertion times out.
+				unblock()
+				for _, done := range handlers {
+					wstestutil.WaitSignal(t, "cold Keychain handler joined", done)
+				}
+				waitUsageProbes(t, s)
+				s.close(context.Background())
+			})
+			get := func(force, history bool) *httptest.ResponseRecorder {
+				req := coldUsageRequest(context.Background(), force)
+				if history {
+					q := req.URL.Query()
+					q.Set("history", "1")
+					req.URL.RawQuery = q.Encode()
+				}
+				w := httptest.NewRecorder()
+				done := make(chan struct{})
+				handlers = append(handlers, done)
+				go func() {
+					defer close(done)
+					d.handlePlanUsage(w, req)
+				}()
+				wstestutil.WaitSignal(t, "cold Keychain HTTP response before release", done)
+				if w.Code != http.StatusOK {
+					t.Fatalf("HTTP status = %d, body %s", w.Code, w.Body)
+				}
+				return w
+			}
+			decode := func(w *httptest.ResponseRecorder) []planUsageEntry {
+				var payload struct {
+					Entries []planUsageEntry `json:"entries"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+					t.Fatal(err)
+				}
+				return payload.Entries
+			}
+			initial := decode(get(tc.force, false))
+			wstestutil.WaitSignal(t, "cold Keychain read entered", entered)
+			pending := false
+			for _, entry := range initial {
+				pending = pending || entry.Pending
+			}
+			if !pending {
+				t.Fatalf("cold response has no pending entry: %+v", initial)
+			}
+			// A history poll must project the same pending state without
+			// becoming a second detection owner.
+			get(false, true)
+			if got := reads.Load(); got != 1 {
+				t.Fatalf("Keychain reads while blocked = %d, want 1", got)
+			}
+			unblock()
+			waitUsageProbes(t, s)
+			completed := decode(get(false, true))
+			wantHarness := "codex"
+			if tc.werk {
+				wantHarness = codexOpenAIUnifiedHarness
+			}
+			found := false
+			for _, entry := range completed {
+				if entry.Harness == wantHarness {
+					found = !entry.Pending && len(entry.Windows) == 1 && entry.Windows[0].Percent == 41
+				}
+				if tc.werk && (entry.Harness == "codex" || entry.Harness == werkOpenAIHarness) {
+					t.Fatalf("published exact workspace match stayed separate: %+v", completed)
+				}
+			}
+			if !found || network.Load() != 1 || reads.Load() != 1 || werk.calls.Load() != 0 {
+				t.Fatalf("completion entries=%+v, Codex probes=%d, Keychain reads=%d, Werk probes=%d",
+					completed, network.Load(), reads.Load(), werk.calls.Load())
+			}
+		})
 	}
 }
