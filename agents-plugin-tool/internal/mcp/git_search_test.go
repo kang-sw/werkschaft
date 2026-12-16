@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -76,6 +77,16 @@ func (f *gitSearchFixture) mustSearch(t *testing.T, args map[string]any) string 
 		t.Fatalf("git.search(%v) failed: %s", args, text)
 	}
 	return text
+}
+
+func TestGitSearchEmptyRootsRetentionMessage(t *testing.T) {
+	text := formatGitSearchRoots(nil, nil)
+	want := fmt.Sprintf("in the last %d days", wsdashboard.RegistryRetention/(24*time.Hour))
+	for _, part := range []string{"No repository is readable yet.", gitSearchTool, want, wsconfig.ItemAgentGitSearchRoots} {
+		if !strings.Contains(text, part) {
+			t.Errorf("empty-roots message lacks %q: %s", part, text)
+		}
+	}
 }
 
 func TestGitSearchListsRootsWithoutRepo(t *testing.T) {

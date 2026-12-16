@@ -11,8 +11,9 @@
   function paletteRows() {
     var rows = [];
     q("#rail .rs[data-rid]", framed ? shParentDoc() : doc).forEach(function (el) {
-      var label = el.querySelector(".rid"), link = el.querySelector("a.rl");
-      if (label && link) rows.push({ group: 0, kind: "session", title: label.textContent.trim(), href: link.getAttribute("href") });
+      var label = typeof railName === "function" ? railName(el) : el.querySelector(".rid")?.textContent.trim();
+      var link = el.querySelector("a.rl");
+      if (label && link) rows.push({ group: 0, kind: "session", title: label, href: link.getAttribute("href") });
     });
     if (!region("board")) return rows;
     var labels = Object.create(null), drafts = Object.create(null);

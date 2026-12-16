@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 47d4dd9be8aa7858
 sage-review-completeness-reviewed: 47d4dd9be8aa7858
+completed: 2026-12-16
 ---
 
 # MCP Schema Diet Batch 3: Core, Config, Documents, and Workflow (32 Tools)
@@ -110,3 +111,113 @@ Follows cross-child decisions `(60)`–`(74)` and `(76)` recorded in `261214-epi
 - Run `TestToolCatalogTypeScriptSyntax` with `tsc --noEmit` available and `TestToolCatalogTiersAndBudget` for all four (4211) working limits. Record before/after bytes and signed deltas for each fixture, including inputs, returns and briefs. Check (4228) against the base and recheck on integration. Verify accepted and rejected enum examples through both direct calls and `ws/do`, and measure the wire schemas in `ws` and `wsflow`.
 - `ws-toolgen -check` and `go test ./internal/mcp/... ./cmd/ws-toolgen/...` pass with zero tools from these 5 files left in any ratchet allowlist; if Go test files are touched, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` also pass per `ai-docs/manuals/testing.md`.
 - `### Result` reports before/after wire bytes, `<tool-catalog>` bytes, and `ws/doc` bytes for these 32 tools (including the 3 enabled Tier 1 `CatalogReturn` projections).
+
+### Result (ccf614f4cc) - 2026-12-16
+
+Audited 32 declarations and revised the four tool-bearing files. The shared
+`int` alias in `00_common.d.ts` needed no change. Removed 11 brief exceptions
+and six duplication exceptions. Regenerated Go metadata, wire fixtures and
+return-shape hashes. The `doc` JSON union covers search, detail and the
+reserved ferrule response. Coverage rose to 93 shapes and 29 explicit tags.
+The compact, branch resolution and agent resolution projections add 32, 36
+and 85 bytes respectively to return annotations when visible.
+
+Repair `c726bd16b5` restored discovery terms and first-sentence guidance,
+clarified agenda, workflow, prompt cache and typed config results, and
+extended discovery, format and return-shape tests.
+
+#### Compatibility and verification
+
+- T0. Against `a7d95a07ad`, all 175 wire definitions matched after removing
+  description strings and all 175 baseline return types matched exactly.
+  Old callers send the same arguments. New catalog consumers see projections
+  only in brief signatures (`tool_catalog.go:353-361`). No stored data changes.
+  Exact ferrule lookup still exposes only its public sentence. Search can
+  match the lead restriction without exposing private fields
+  (`doc_tool.go:100-118,183-190,206-222`).
+- Kept all nine format inputs as strings. Direct handlers normalize values,
+  while `ws/do` injects JSON for eligible blanks and compares enum literals
+  exactly (`do_tool.go:118-123,239-251`). Direct and nested calls cover
+  padded mixed-case JSON across all nine, blank and invalid examples,
+  including branch resolution rejection. Bundled document stems remain
+  open strings. Optional and role-specific session guidance stays visible.
+- `ws-toolgen -check`, both static guards (`TestTestwaitRatchet` and
+  `TestWindowsTestStaticGuards`), and `git diff --check` passed.
+  `go test -parallel 6 -count=1 -timeout 40m -v ./internal/mcp/... ./cmd/ws-toolgen/...`
+  passed all three packages including catalog syntax (`tsc --noEmit`),
+  ratchets and fixture checks. 2,960 top-level passes, 11 platform or
+  opt-in skips including one subtest, zero warnings. At default parallelism
+  `TestTicketsAcquireOfflineCloneOverride` unexpectedly accepted the offline
+  lease once. It passed in isolation and in the full rerun without changes
+  to the test, ticket index or timeouts.
+- Full review covered `a7d95a07ad..ccf614f4cc` and repair
+  `ccf614f4cc..c726bd16b5` across correctness, fit, tests and performance.
+  No Critical or Important findings remained. Follow-up `65b52a54ff`
+  addressed all three minor observations after the two review rounds.
+  It restores the exact search term “summary”, describes writing a fresh
+  prompt file to the worktree cache, and checks populated API domains and
+  identifiable JSON fields directly and through `ws/do`.
+
+#### UTF-8 byte measurements
+
+Each cell gives base → repaired bytes (signed change). A temporary Go test
+overlay measured the four existing catalog fixtures. Inputs count argument
+text inside parentheses, returns count type text and briefs count prose.
+Totals include formatting. All four fixtures shrank within (4228) and the
+caps of 28,000 / 32,500 / 14,000 / 8,500 bytes. Recheck after integrating
+parallel batches and regenerating shared artifacts.
+
+| Catalog fixture | Total | Inputs | Returns | Briefs |
+|---|---:|---:|---:|---:|
+| standard lead | 21484 → 21370 (-114) | 7433 → 7433 (0) | 1668 → 1821 (+153) | 7220 → 6953 (-267) |
+| full lead | 29568 → 29434 (-134) | 11760 → 11760 (0) | 2212 → 2365 (+153) | 9113 → 8826 (-287) |
+| Tier 1 lead | 11151 → 11139 (-12) | 4095 → 4095 (0) | 845 → 998 (+153) | 3734 → 3569 (-165) |
+| worker Tier 1 | 6709 → 6671 (-38) | 2135 → 2135 (0) | 509 → 577 (+68) | 2473 → 2367 (-106) |
+
+For the 32 owned tools, wire counts sum compact JSON from
+`publicToolDefinition`. Detail counts sum `formatDocDetail` output with
+the reserved ferrule bypass. Catalog counts use `RenderBriefCatalog`
+on the owned definitions with matching namespace and root identifier.
+The largest final wire schema in both namespaces is `config.tune` at
+1,364 bytes, 86 below the limit.
+
+| Namespace | Wire | Doc detail | Catalog |
+|---|---:|---:|---:|
+| ws | 23103 → 21093 (-2010) | 27012 → 25535 (-1477) | 6244 → 6110 (-134) |
+| wsflow | 23135 → 21133 (-2002) | 27176 → 25707 (-1469) | 6268 → 6130 (-138) |
+
+| Tool (ws) | Wire | Doc detail | Brief | Catalog return |
+|---|---:|---:|---:|---:|
+| doc | 974 → 1104 (+130) | 1036 → 1674 (+638) | 92 → 74 (-18) | 6 → 6 (0) |
+| do | 894 → 894 (0) | 960 → 978 (+18) | 54 → 72 (+18) | 6 → 6 (0) |
+| compact | 416 → 394 (-22) | 563 → 541 (-22) | 69 → 69 (0) | 23 → 55 (+32) |
+| call | 469 → 529 (+60) | 610 → 650 (+40) | 103 → 83 (-20) | 6 → 6 (0) |
+| runtime.read | 218 → 268 (+50) | 252 → 355 (+103) | 56 → 51 (-5) | 23 → 23 (0) |
+| runtime.debug_events | 255 → 299 (+44) | 280 → 377 (+97) | 51 → 51 (0) | 6 → 6 (0) |
+| session.children | 937 → 1039 (+102) | 1256 → 1331 (+75) | 88 → 67 (-21) | 23 → 23 (0) |
+| ferrule | 710 → 710 (0) | 63 → 63 (0) | 63 → 63 (0) | 6 → 6 (0) |
+| agenda.set | 1421 → 1047 (-374) | 1485 → 1102 (-383) | 82 → 73 (-9) | 6 → 6 (0) |
+| agenda.clear | 549 → 434 (-115) | 581 → 466 (-115) | 74 → 74 (0) | 6 → 6 (0) |
+| agenda.list | 839 → 560 (-279) | 869 → 592 (-277) | 72 → 74 (+2) | 6 → 6 (0) |
+| git.resolve_impl_branch | 909 → 903 (-6) | 1058 → 1022 (-36) | 88 → 75 (-13) | 23 → 59 (+36) |
+| route.resolve_implement | 776 → 624 (-152) | 861 → 702 (-159) | 88 → 81 (-7) | 6 → 6 (0) |
+| todo.add | 1292 → 856 (-436) | 1392 → 952 (-440) | 98 → 80 (-18) | 6 → 6 (0) |
+| todo.check | 695 → 602 (-93) | 750 → 627 (-123) | 94 → 64 (-30) | 6 → 6 (0) |
+| todo.erase | 339 → 339 (0) | 311 → 311 (0) | 28 → 28 (0) | 6 → 6 (0) |
+| todo.clear | 419 → 419 (0) | 445 → 436 (-9) | 68 → 59 (-9) | 6 → 6 (0) |
+| todo.list | 602 → 513 (-89) | 638 → 537 (-101) | 87 → 75 (-12) | 6 → 6 (0) |
+| todo.read | 349 → 349 (0) | 506 → 499 (-7) | 70 → 63 (-7) | 23 → 23 (0) |
+| todo.reorder | 918 → 918 (0) | 1129 → 1102 (-27) | 94 → 67 (-27) | 6 → 6 (0) |
+| api.list | 331 → 438 (+107) | 298 → 405 (+107) | 64 → 64 (0) | 8 → 8 (0) |
+| config.list | 954 → 714 (-240) | 2496 → 2241 (-255) | 85 → 70 (-15) | 23 → 23 (0) |
+| config.tune | 1432 → 1364 (-68) | 2057 → 1988 (-69) | 82 → 79 (-3) | 23 → 23 (0) |
+| config.get | 1212 → 1017 (-195) | 1497 → 1294 (-203) | 83 → 75 (-8) | 23 → 23 (0) |
+| config.resolve_agent | 1435 → 1159 (-276) | 1684 → 1400 (-284) | 74 → 66 (-8) | 23 → 108 (+85) |
+| project_tree | 246 → 316 (+70) | 180 → 315 (+135) | 63 → 63 (0) | 6 → 6 (0) |
+| infra.read | 264 → 323 (+59) | 228 → 347 (+119) | 58 → 58 (0) | 6 → 6 (0) |
+| convention.read | 284 → 346 (+62) | 253 → 380 (+127) | 63 → 63 (0) | 6 → 6 (0) |
+| workflow_manual | 608 → 588 (-20) | 691 → 636 (-55) | 107 → 72 (-35) | 6 → 6 (0) |
+| workflow_state | 608 → 452 (-156) | 663 → 491 (-172) | 85 → 69 (-16) | 6 → 6 (0) |
+| playbook.read | 572 → 488 (-84) | 635 → 541 (-94) | 82 → 72 (-10) | 6 → 6 (0) |
+| playbook.render | 1176 → 1087 (-89) | 1285 → 1180 (-105) | 93 → 77 (-16) | 6 → 6 (0) |
+| Sum | 23103 → 21093 (-2010) | 27012 → 25535 (-1477) | 2458 → 2171 (-287) | 347 → 500 (+153) |

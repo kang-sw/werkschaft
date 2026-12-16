@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: ee5972d68ec37ac3
 sage-review-design-reviewed: ee5972d68ec37ac3
+completed: 2026-12-16
 ---
 
 # Sweep 27 Repair: Preserve Ticket Map Camera on Same-Stem Refresh (`S27-I1`) and Single-Owner Cold Keychain Detection (`S27-I2`)
@@ -99,3 +100,12 @@ Implement settled `(5200)`, `(5201)`, and `(5202)`:
   - From `agents-plugin-tool/`, `go test -tags browser -run '^TestTicketMapModel$' ./internal/wsdashboard` (`agents-plugin-tool/internal/wsdashboard/ticketmap_model_test.go#L17-L30`) and `node --test internal/wsdashboard/testdata/ticketmap-state.test.cjs` must both pass.
   - From `agents-plugin-tool/`, `go test -race -run 'TestPlanUsage' ./internal/wsdashboard` and full `go test -race -timeout 25m ./internal/wsdashboard` must pass. The predecessor's Phase 1 Result records exceeding the default 10-minute package timeout.
   - From `agents-plugin-tool/`, `go test ./internal/wstestutil -run 'Test(TestwaitRatchet|WindowsTestStaticGuards)' -count=1` passes with zero new baseline rows (`agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98`, `agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206`).
+
+### Result (968c7e9713) - 2026-12-16
+
+- **S27-I1** — The existing preparation batches compare ordered stems independently of the preview-sensitive hash. Replacement still renders fresh content and releases the old graph, while preserving the fitted camera and framed selection for matching stems. Explicit Fit uses the replacement bounds if interrupted. A later search, pan, zoom or reset can supersede that animation. New or reordered stems refit and disposal clears framing.
+- **S27-I2** — One background worker owns cold Keychain detection and supplies the result for Werk matching and Codex probing. Ordinary and forced HTTP projections return while the fake Keychain is blocked, including with Werk configured. Each case observed one Keychain read. A forced projection reuses a valid unchanged memo without advancing its generation, avoiding two redundant file reads. The worker still checks fresh credentials.
+- **Compatibility** — T0 under (5200). Only page and daemon memory changed. Both revisions use the same usage response and persistence formats (`plan_usage.go:606–631,1160–1189` at implementation head). No wire, protocol, schema, store or recovery changes. Telemetry generation and slot checks, the RAM-only token matrix and history cache remain intact.
+- **Review** — Full correctness, fit, test and performance review covered `b0f5c7bfd9..fa15098411` and repairs `fa15098411..7e2a3a8e6c`. Round 1 identified interrupted Fit and redundant forced projection reads. Round 2 identified deferred Enter superseding Fit. The final correction and test barrier in `7e2a3a8e6c..968c7e9713` passed the reproduced case and affected checks. No Critical or Important findings remain.
+- **Frontend verification** — The build produced 82 bundles with one existing size warning for `remote-chat.mjs`. Frontend verify passed type checks, 4,270 tests without skips, source contracts and the JS wait ratchet. Package generation and parity passed. The mounted state suite passed 30/30 and all Ticket Map suites passed 58/58. `TestTicketMapModel` and isolated live-source Chromium passed. View C retained selection 0 and identical coordinates at 1.7× zoom while Full View showed the new preview. Keyboard Fit worked. Additional probes verified changed layout bounds and a changed credential file while the worker was blocked.
+- **Go verification** — The focused Go 1.23.0 regressions, PlanUsage and asset race tests, wait ratchet and Windows guards passed with no new sleeps or baselines. The first unfiltered run exceeded 25 minutes. The lead approved the documented 40-minute heavy-run timeout. A run overlapping the final JS edit caught an embedded source mismatch. The isolated bundle test passed after rebuilding. On unchanged `968c7e9713`, `go test -race -count=1 -timeout 40m ./internal/wsdashboard` passed in 1710.373s with zero warnings.

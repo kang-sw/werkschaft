@@ -230,6 +230,7 @@
       node.wsAttnResync = true;
       slot.replaceWith(node);
     });
+    if (reordered) window.WsLabelFolders?.reconcile(root, next.order);
     // A full snapshot may also take this incremental path. Its unused parse
     // and unchanged row scratch must not keep cold history resident.
     next.parsed = null;

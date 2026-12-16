@@ -485,9 +485,46 @@ func TestDocVisibleTransformations(t *testing.T) {
 	}
 }
 
+// Search uses tool-level prose. A term moved into a parameter or return
+// shape is still visible in exact lookup but no longer helps find the tool.
+func TestDocCoreDiscoveryTerms(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"lead-only", []string{bootstrapToolName, "workflow_manual", "workflow_state", "config.tune"}},
+		{"plan_stem", []string{"playbook.render"}},
+		{"RFC 7396", []string{"agenda.set"}},
+		{"summary", []string{"agenda.list"}},
+		{"defer", []string{"todo.check"}},
+		{"tuning", []string{"config.list"}},
+		{"knob", []string{"config.list"}},
+		{"xlarge", []string{"config.resolve_agent"}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			list := docList(t, s, key, map[string]any{"query": tc.query})
+			for _, name := range tc.want {
+				if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == name }) {
+					t.Errorf("search for %q missed %s", tc.query, name)
+				}
+			}
+		})
+	}
+}
+
 func TestDocFerruleObscurityAndNamespace(t *testing.T) {
+	for _, ns := range []string{"ws", "wsflow"} {
+		t.Run(ns, func(t *testing.T) {
+			checkFerruleDoc(t, ns)
+		})
+	}
+}
+
+func checkFerruleDoc(t *testing.T, ns string) {
+	t.Helper()
 	setupMailboxTestEnv(t)
-	t.Setenv(envNamespace, "wsflow")
+	t.Setenv(envNamespace, ns)
 	root := t.TempDir()
 	s := newCallTestServer(root)
 	defer s.Close()
@@ -495,11 +532,15 @@ func TestDocFerruleObscurityAndNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reserved := "Reserved workflow primitive. See wsflow:workflow-manual before use."
+	reserved := "Reserved workflow primitive. See " + ns + ":workflow-manual before use."
+	wire := publicToolDefinition(generatedToolDefsByNames(bootstrapToolName)[0], bootstrapToolName, ns)
+	if wire["description"] != reserved {
+		t.Fatalf("wire description = %q, want %q", wire["description"], reserved)
+	}
 	for _, args := range []map[string]any{{"tool": bootstrapToolName}, {"query": bootstrapToolName}} {
 		args["session_key"] = key
 		text := toolText(t, callToolOnce(t, s, 1, "doc", args))
-		if !strings.Contains(text, reserved) || strings.Contains(text, "parent_session_key") || strings.Contains(text, "ws:") {
+		if !strings.Contains(text, reserved) || strings.Contains(text, "parent_session_key") || (ns != "ws" && strings.Contains(text, "ws:")) {
 			t.Fatal(text)
 		}
 		if args["tool"] != nil && text != reserved {
@@ -511,22 +552,28 @@ func TestDocFerruleObscurityAndNamespace(t *testing.T) {
 	if !reflect.DeepEqual(exact, map[string]any{"description": reserved}) {
 		t.Fatal(exact)
 	}
-	overview := docList(t, s, key, nil)
+	overview := docList(t, s, key, map[string]any{"query": "lead-only"})
+	if !slices.ContainsFunc(overview.Tools, func(e docEntry) bool { return e.CanonicalName == bootstrapToolName }) {
+		t.Fatal("lead-only guidance must remain searchable")
+	}
 	for _, e := range overview.Tools {
 		if e.CanonicalName == bootstrapToolName && e.Brief != reserved {
 			t.Fatal(e)
 		}
 	}
-	if list := docList(t, s, key, map[string]any{"query": "parent_session_key"}); list.Count != 0 {
-		t.Fatal("ferrule private parameters searchable")
+	for _, query := range []string{"root", "capability", "format", "parent_session_key", "coordination lineage"} {
+		list := docList(t, s, key, map[string]any{"query": query})
+		if slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == bootstrapToolName }) {
+			t.Fatalf("private ferrule parameter searchable via %q", query)
+		}
 	}
 	var detail map[string]any
 	raw := docJSON(t, s, key, map[string]any{"tool": "doc"}, &detail)
-	if !strings.HasPrefix(detail["signature"].(string), "wsflow.doc(") || strings.Contains(raw, "visible ws tools") {
+	if !strings.HasPrefix(detail["signature"].(string), ns+".doc(") || (ns != "ws" && strings.Contains(raw, "visible ws tools")) {
 		t.Fatal(raw)
 	}
 	text := toolText(t, callToolOnce(t, s, 1, "doc", map[string]any{"session_key": key}))
-	if !strings.Contains(text, "wsflow/doc(") || strings.Contains(text, "ws/doc(") {
+	if !strings.Contains(text, ns+"/doc(") || (ns != "ws" && strings.Contains(text, "ws/doc(")) {
 		t.Fatal(text)
 	}
 }
@@ -1188,5 +1235,49 @@ func TestDocOverviewQueryMatchesWireDescFullProse(t *testing.T) {
 	nsOpts := BriefCatalogOptions{Namespace: "wsflow"}
 	if !docOverviewMatchesQuery("fixture.slim", "fixture.slim", meta.Brief, "Compact wsflow/tool wire desc.", meta, nsOpts, "detailed wsflow/tool") {
 		t.Fatal("namespaced DocDescription did not match query")
+	}
+}
+
+// Parameter and return details are only visible after finding the tool.
+func TestDocCapabilityKeywords(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	s := newCallTestServer(root)
+	defer s.Close()
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ query, tool string }{
+		{"patch", "git.diff"},
+		{"snapshot OIDs", "git.merge_plan"},
+		{"read-only", "git.merge_base"},
+		{"read-only", "git.merge_plan"},
+		{"housekeeping", "worktree.acquire"},
+		{"active_jobs", "worktree.acquire"},
+		{"runtime_snapshot", "worktree.list"},
+		{"active_jobs", "worktree.list"},
+		{"glob", "note.query"},
+		{"expose_to_workers", "note.query"},
+		{"workflow_manual", "note.query"},
+		{"inbox", "mailbox.send"},
+		{"lookup_peers", "mailbox.send"},
+		{"group mail", "mailbox.recipients"},
+		{"counterparty", "mailbox.history"},
+		{"nonblocking", "mailbox.send"},
+		{"nonblocking", "mailbox.recv"},
+		{"body", "mailbox.read"},
+		{"read-only", "mailbox.history"},
+		{"read-only", "mailbox.read"},
+		{"read-only", "mailbox.recipients"},
+	} {
+		t.Run(tc.tool+"/"+tc.query, func(t *testing.T) {
+			ns, _, _ := strings.Cut(tc.tool, ".")
+			list := docList(t, s, key, map[string]any{"namespace": ns, "query": tc.query})
+			if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == tc.tool }) {
+				t.Errorf("query %q missed %s in %v", tc.query, tc.tool, list.Tools)
+			}
+		})
 	}
 }

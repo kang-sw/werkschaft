@@ -345,6 +345,33 @@ func TestFSListJSONShapeGlobAndBounds(t *testing.T) {
 	}
 }
 
+func TestFSGrepDirectTextLimit(t *testing.T) {
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
+	mustWrite(t, fx.root, "a", strings.Repeat("x\n", 101))
+	args := map[string]any{"path": "a", "pattern": "x", "format": "text"}
+	text, failed := fx.call("fs.grep", args)
+	if failed || !strings.Contains(text, "[truncated: continue with offset=100]") || strings.Contains(text, "a:101:x") {
+		t.Fatalf("default page: %s", text)
+	}
+	args["limit"] = 101
+	text, failed = fx.call("fs.grep", args)
+	if failed || !strings.Contains(text, "a:101:x") || strings.Contains(text, "truncated") || len(text) > 4096 {
+		t.Fatalf("explicit limit: %s", text)
+	}
+	meta, ok := ToolCatalogMetadata("fs.grep")
+	if !ok {
+		t.Fatal("missing fs.grep metadata")
+	}
+	for _, desc := range []string{meta.WireDesc, meta.DocDescription} {
+		for _, want := range []string{"defaults to 100 matches", "max 1000", "4 KiB"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("fs.grep description missing %q: %s", want, desc)
+			}
+		}
+	}
+}
+
 func TestFSJSONDocumentationAndDoParity(t *testing.T) {
 	t.Parallel()
 	fx := newParallelFSFixture(t, "codex")

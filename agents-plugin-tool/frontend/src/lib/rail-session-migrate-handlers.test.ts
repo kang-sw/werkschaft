@@ -132,6 +132,7 @@ function harness(kind: Row = "lead") {
   let timer = 0;
   const ctx = createContext({
     window: win, doc, railEl, root, mk, shell: false, rp: {}, rpRow: null, rdrag: null,
+    railSaving: 0, railEditing: () => false,
     railBtn: null, rscrim: null, RAIL_WIDE: null, topEl: null, botBarEl: null, memoPad: null,
     RAIL_SCROLL_KEY: "", load: () => null, region: () => railEl, $: () => railEl,
     q: (selector: string, node: Element) => node.querySelectorAll(selector),

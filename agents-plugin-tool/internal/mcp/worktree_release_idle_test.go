@@ -23,7 +23,7 @@ type idleReleaseReader struct {
 	calls int
 }
 
-func (f *idleReleaseReader) CloseIdleWorktreeChildren(target, key string) error {
+func (f *idleReleaseReader) CloseIdleWorktreeChildren(ctx context.Context, target, key string) error {
 	f.calls++
 	children := f.ActiveChildrenInWorktree(target)
 	for _, c := range children {
@@ -169,7 +169,7 @@ func TestWorktreeReleaseExecFenceBeforeIdleClose(t *testing.T) {
 					if !fenced {
 						t.Error("close preceded exec fence")
 					}
-					return f.CloseIdleWorktreeChildren(target, key)
+					return f.CloseIdleWorktreeChildren(ctx, target, key)
 				},
 			}
 			_, _, unlock, err := reserveWorktreeRelease(context.Background(), s.gitRunner(), acq.Path, acq.Pool, caller)

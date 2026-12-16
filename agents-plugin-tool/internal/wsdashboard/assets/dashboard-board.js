@@ -683,7 +683,11 @@
     if (typeof input === "string") return Array.prototype.slice.call(frag(input).childNodes);
     function clone(n) { return n.cloneNode(true); }
     return input.before.map(clone).concat(input.order.map(function (key) {
-      var n = input.topics[key], old = live && live["t:" + key];
+      // A known hash reuses the live node without parsing a lazy topic; inputs
+      // without hashes compare the node's own.
+      var old = live && live["t:" + key], hash = input.hashes && input.hashes[key];
+      if (old && hash && boardSeen["t:" + key] === hash) return old;
+      var n = input.topics[key];
       return old && boardSeen["t:" + key] === topicSeen(n) ? old : clone(n);
     }), input.after.map(clone));
   }

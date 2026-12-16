@@ -37,6 +37,17 @@ func usageQueryInterval(force bool) time.Duration {
 // probe. Reserve one worker under mu before the handler projects its response.
 func (s *planUsageStore) refresh(_ context.Context, force bool) {
 	s.mu.Lock()
+	m := s.detected
+	if !s.closed && !s.probing && !force && m.present && m.ok {
+		// Validate warm credentials even inside the network debounce.
+		s.mu.Unlock()
+		stats, cacheable := s.credentialStats()
+		s.mu.Lock()
+		m = s.detected
+		if !cacheable || !m.matches(stats, s.detectGeneration) {
+			m = usageDetectMemo{}
+		}
+	}
 	if s.closed {
 		s.mu.Unlock()
 		return
@@ -45,49 +56,55 @@ func (s *planUsageStore) refresh(_ context.Context, force bool) {
 		// Keychain-backed slots have no file stat to invalidate their memo.
 		s.detectGeneration++
 		s.detectionRefreshPending = true
+		s.probeForced = true
 	}
-	if !s.probing && (force || time.Since(s.lastQuery) >= usageQueryInterval(false)) {
+	cold := !m.present || !m.ok || m.generation != s.detectGeneration
+	if !s.probing && (force || cold || time.Since(s.lastQuery) >= usageQueryInterval(false)) {
 		s.probing = true
 		s.probes.Add(1)
-		go s.runUsageProbe(s.lifetimeCtx)
+		go s.runUsageProbe(s.lifetimeCtx, m)
 	}
+	probing := s.probing
 	s.mu.Unlock()
 
 	if force {
 		s.refreshAgy()
-	} else {
-		s.refreshWerkOpenAI()
+	} else if !probing {
+		s.refreshWerkOpenAIFor(m)
 	}
 	s.refreshOpenRouter()
 }
 
-// A forced refresh arriving during a query requests fresh detection on the
-// same worker. Keep probing set across detection, matching and the cadence
-// recheck so a cold poll cannot fall through to "usage unavailable".
-func (s *planUsageStore) runUsageProbe(ctx context.Context) {
+// Keep ownership through matching and the query. A forced refresh during
+// either phase requests fresh detection on this same worker.
+func (s *planUsageStore) runUsageProbe(ctx context.Context, m usageDetectMemo) {
 	defer s.probes.Done()
 	s.mu.Lock()
 	for !s.closed {
 		force, generation := s.detectionRefreshPending, s.detectGeneration
-		s.mu.Unlock()
-		if force {
+		if force || !m.present || !m.ok || m.generation != generation {
+			s.mu.Unlock()
 			s.detectWithCodexMatchFresh(generation)
 			s.mu.Lock()
 			if s.closed || generation != s.detectGeneration {
 				continue
 			}
-			s.detectionRefreshPending = false
-			s.mu.Unlock()
-			// Publish detection before deciding whether Werk needs a separate probe.
-			s.refreshWerkOpenAI()
+			m = s.detected
 		}
-		s.query(ctx, force)
+		s.detectionRefreshPending = false
+		s.mu.Unlock()
+
+		// Even a non-cacheable detection is the result for this pass. A
+		// later poll retries it without re-entering Keychain from either probe.
+		s.refreshWerkOpenAIFor(m)
+		s.queryDetected(ctx, force, m)
 		s.mu.Lock()
 		if !s.detectionRefreshPending {
 			break
 		}
 	}
 	s.probing = false
+	s.probeForced = false
 	s.detectionRefreshPending = false
 	s.mu.Unlock()
 }
@@ -101,10 +118,14 @@ func (s *planUsageStore) activeCodexSlotState() (string, uint64) {
 }
 
 func (s *planUsageStore) query(ctx context.Context, force bool) {
+	s.queryDetected(ctx, force, s.projectedDetection())
+}
+
+func (s *planUsageStore) queryDetected(ctx context.Context, force bool, m usageDetectMemo) {
 	s.queryMu.Lock()
 	defer s.queryMu.Unlock()
 	s.mu.Lock()
-	if s.closed || s.detectionRefreshPending || time.Since(s.lastQuery) < usageQueryInterval(force) {
+	if s.closed || s.detectionRefreshPending || m.generation != s.detectGeneration || time.Since(s.lastQuery) < usageQueryInterval(force) {
 		s.mu.Unlock()
 		return
 	}
@@ -117,7 +138,7 @@ func (s *planUsageStore) query(ctx context.Context, force bool) {
 	if active != wscred.NormalizeAccountSlotID(slotID) {
 		return
 	}
-	if _, codex := s.detect(); !codex || ctx.Err() != nil {
+	if !m.codex || ctx.Err() != nil {
 		return
 	}
 

@@ -7,6 +7,19 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { assetsDir, enTable, koTable, mountEditor, selectNode, tick } = require('./tier-routing-ui-harness.cjs');
 
+// Inspector controls by the name focus restore uses: "<selector>:<part>".
+const control = (card, key) => card.querySelector('[data-tier-inspector] [data-insp-ctl="' + key + '"]');
+const exceptionSwitch = card => card.querySelector('[data-tier-inspector] [data-tier-exceptions="1"]');
+const openExceptions = card => {
+  if (exceptionSwitch(card).getAttribute('aria-checked') !== 'true') exceptionSwitch(card).click();
+};
+// pickTier opens a size's tier target; a size with no pointer offers no select until then.
+const pickTier = (card, size) => {
+  openExceptions(card);
+  control(card, size + ':mode-tier').click();
+  return card.querySelector('[data-exception="' + size + '"] select');
+};
+
 test('Tier Routing reload models refreshes daemon choices and reports localized states', async () => {
   const f = await mountEditor({choices: {harnesses: []}});
   let reload = f.card.querySelector('[data-tier-reload-models="1"]');
@@ -139,7 +152,7 @@ test('Capability Tier Matrix reload button shows error then recovers', async () 
   assert.equal(f.choiceRefreshes.length, 2);
 });
 
-test('role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)" across EN and KO', async () => {
+test('role per-size rows follow "Inherit default (*)" and their tier targets never offer "Caller (no pointer)" across EN and KO', async () => {
   for (const [label, table, wantFollow, wantCaller] of [
     ['en', enTable, 'Inherit default (*)', 'Caller (no pointer)'],
     ['ko', koTable, '기본값(*) 따름', 'Caller (호출자 하네스 유지)']
@@ -149,11 +162,16 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
       storedGlobal: { nodes: { review: { '*': 'codex.*' }, 'my-group': {} } }
     });
     selectNode(card, 'ticket-impl');
-    const excSel = card.querySelector('[data-exception="small"] select');
-    const opts = excSel.options.map(o => ({ value: o.value, text: o.textContent }));
-    assert.equal(opts.filter(o => o.value === 'none:').length, 0, `${label}: no none: option on per-size role override`);
-    assert.equal(opts.filter(o => o.value === 'inherit:').length, 1, `${label}: exactly one inherit: option`);
-    assert.equal(opts[0].text, wantFollow, `${label}: inherit option reads as ${wantFollow}`);
+    assert.equal(card.querySelector('[data-exception="small"]'), null, `${label}: size rows wait behind the switch`);
+    openExceptions(card);
+    const follow = control(card, 'small:mode-follow');
+    assert.equal(follow.textContent, table['js.settings.tier_routing.insp.mode.follow']);
+    assert.equal(follow.title, wantFollow, `${label}: following reads as ${wantFollow}`);
+    assert.equal(follow.getAttribute('aria-pressed'), 'true');
+    assert.equal(card.querySelector('[data-exception="small"] select'), null, `${label}: a following row needs no target`);
+    const opts = pickTier(card, 'small').options.map(o => ({ value: o.value, text: o.textContent }));
+    assert.equal(opts.filter(o => o.value === 'none:' || o.value === 'inherit:').length, 0, `${label}: following is a mode, not a target`);
+    assert.deepEqual(opts[0], { value: '', text: table['js.settings.tier_routing.insp.choose_target'] });
     assert.ok(!opts.some(o => o.text.includes(wantCaller)), `${label}: role per-size options never advertise Caller (no pointer)`);
 
     const optgroups = card.querySelector('[data-tier-inspector] .prow optgroup');
@@ -164,10 +182,8 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
     selectNode(card, 'my-group');
     const primaryOpts = card.querySelector('[data-tier-inspector] .prow select').options.map(o => ({ value: o.value, text: o.textContent }));
     assert.ok(primaryOpts.some(o => o.value === 'caller:' && o.text === table['js.settings.tier_routing.caller.title']), `${label}: primary * slot keeps Caller (no pointer)`);
-    const groupExcOpts = card.querySelector('[data-exception="small"] select').options.map(o => ({ value: o.value, text: o.textContent }));
-    assert.equal(groupExcOpts.filter(o => o.value === 'none:').length, 0);
-    assert.equal(groupExcOpts[0].value, 'inherit:');
-    assert.equal(groupExcOpts[0].text, wantCaller, `${label}: unpointed node per-size slot shows Caller wording`);
+    openExceptions(card);
+    assert.equal(control(card, 'small:mode-follow').title, wantCaller, `${label}: unpointed node per-size slot shows Caller wording`);
     assert.ok(card.querySelector('.tr-caller-hint'), `${label}: caller hint renders when * has no pointer`);
   }
 });
@@ -175,15 +191,15 @@ test('role per-size override dropdown uses "Inherit default (*)" and never "Call
 test('adding a * pointer to a custom Level 1 group switches its per-size label to Inherit default (*)', async () => {
   const { card } = await mountEditor({ storedGlobal: { nodes: { 'my-group': {} } } });
   selectNode(card, 'my-group');
-  assert.equal(card.querySelector('[data-exception="small"] select').options[0].textContent, 'Caller (no pointer)');
+  openExceptions(card);
+  assert.equal(control(card, 'small:mode-follow').title, 'Caller (no pointer)');
 
   const primary = card.querySelector('[data-tier-inspector] .prow select');
   primary.value = 'harness:codex';
   primary.dispatchEvent({ type: 'change', bubbles: true });
   for (let i = 0; i < 10; i++) await Promise.resolve();
 
-  const afterExc = card.querySelector('[data-exception="small"] select').options[0];
-  assert.equal(afterExc.textContent, 'Inherit default (*)');
+  assert.equal(control(card, 'small:mode-follow').title, 'Inherit default (*)');
   assert.equal(card.querySelector('.tr-caller-hint'), null, 'caller hint disappears once * targets codex.*');
 });
 
@@ -192,7 +208,8 @@ test('role pointing to an empty custom Level 1 group keeps Inherit default (*) a
     storedGlobal: { nodes: { 'my-l1': {}, 'ticket-impl': { '*': 'my-l1:*' } } }
   });
   selectNode(card, 'ticket-impl');
-  assert.equal(card.querySelector('[data-exception="small"] select').options[0].textContent, 'Inherit default (*)');
+  openExceptions(card);
+  assert.equal(control(card, 'small:mode-follow').title, 'Inherit default (*)');
   const hint = card.querySelector('.tr-caller-hint');
   assert.ok(hint, 'effective caller hint renders');
   assert.match(hint.textContent, /my-l1:\*/);
@@ -709,7 +726,10 @@ test('all node kinds and exception controls offer explicit caller/lead, keep siz
   for (const name of ['review', 'ticket-impl', 'caller', 'lead']) {
     const {card, previews} = await mountEditor({storedGlobal:{nodes:{caller:{},lead:{}}}});
     selectNode(card, name);
-    for (const row of card.querySelectorAll('[data-exception] .prow')) {
+    for (const size of SIZES) pickTier(card, size);
+    const rows = card.querySelectorAll('[data-exception] .prow');
+    assert.equal(rows.length, 4);
+    for (const row of rows) {
       const [target, size] = row.querySelectorAll('select');
       for (const kind of ['caller','lead']) {
         assert.ok(target.options.some(o => o.value === kind + ':@' + kind));
@@ -973,8 +993,8 @@ test('editing another selector preserves omitted and explicit caller/lead sizes 
     assert.equal(target.value, pointer.startsWith('@lead') ? 'lead:@lead' : 'caller:');
     const size = card.querySelectorAll('[data-tier-inspector] .prow select')[1];
     assert.equal(size.value, pointer.endsWith('.large') ? 'large' : '*');
-    const exception = card.querySelector('[data-exception="small"] select');
-    for (const value of ['inherit:', 'caller:@caller', 'lead:@lead']) assert.ok(exception.options.some(o => o.value === value));
+    const exception = pickTier(card, 'small');
+    for (const value of ['caller:@caller', 'lead:@lead']) assert.ok(exception.options.some(o => o.value === value));
     exception.value = 'lead:@lead';
     exception.dispatchEvent({type: 'change'});
     await tick();
@@ -986,7 +1006,7 @@ test('editing another selector preserves omitted and explicit caller/lead sizes 
     assert.equal(saved['*'], original['*']);
     assert.equal(saved.small, '@lead.large');
     assert.equal(win.WsTierModel.encode(win.WsTierModel.decode(pointer, {nodes: [], bundles: []})), pointer);
-    const callerSize = card.querySelector('[data-exception="medium"] select');
+    const callerSize = pickTier(card, 'medium');
     callerSize.value = 'caller:@caller';
     callerSize.dispatchEvent({type: 'change'});
     await tick();
@@ -1134,6 +1154,23 @@ const applyBundle = async f => {
   await tick();
   assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
 };
+const SIZES = ['small', 'medium', 'large', 'xlarge'];
+const rowNode = (f, size) => modal(f).querySelector('[data-editor-row="' + size + '"]');
+const rowModels = f => SIZES.map(size => rowNode(f, size).querySelector('.tr-bundle-model')?.value ?? null);
+const live = f => modal(f).querySelector('.bm-live').textContent;
+const pressHandle = (f, size, key) => rowNode(f, size).querySelector('.bm-drag-handle').dispatchEvent({type: 'keydown', key, bubbles: true});
+// Rows are 40px apart: row i spans 40i+20..40i+55, so gap g paints at 40g+16.
+const rowCenter = size => 40 * SIZES.indexOf(size) + 37.5;
+const startDrag = (f, size) => {
+  SIZES.forEach((s, i) => { rowNode(f, s)._rect = {left: 0, right: 700, width: 700, top: 40 * i + 20, bottom: 40 * i + 55, height: 35}; });
+  rowNode(f, size).querySelector('.bm-drag-handle').dispatchEvent({type: 'pointerdown', button: 0, pointerId: 1, clientY: rowCenter(size), bubbles: true});
+};
+const pointer = (f, type, clientY) => f.win.dispatchEvent({type, pointerId: 1, clientY});
+const dragRow = (f, size, clientY) => {
+  startDrag(f, size);
+  pointer(f, 'pointermove', clientY);
+  pointer(f, 'pointerup', clientY);
+};
 const saveRouting = async f => {
   const button = f.card.querySelector('.tr-save');
   assert.equal(button.disabled, false);
@@ -1213,8 +1250,11 @@ test('Cancel discards name, model, mode and row operations with zero draft or pr
   rename(f, 'changed');
   change(modal(f).querySelector('.tr-bundle-model'), 'unsaved-model');
   modal(f).querySelectorAll('.bm-mode-seg button')[1].click();
-  modal(f).querySelector('.bm-copy-btn').click();
-  modal(f).querySelectorAll('.bm-copy-item')[1].click();
+  rowNode(f, 'large').querySelector('.bm-row-copy').click();
+  rowNode(f, 'small').querySelector('.bm-row-paste').click();
+  pressHandle(f, 'small', 'ArrowDown');
+  rowNode(f, 'large').querySelector('.bm-row-remove').click();
+  assert.deepEqual(rowModels(f), [null, 'unsaved-model', null, null]);
   modal(f).querySelector('.bm-cancel-btn').click();
   assert.deepEqual(plain(s.cur), before);
   assert.equal(s.undo.length, 0);
@@ -1340,8 +1380,8 @@ for (const typedName of ['typed-name', '']) {
   });
 }
 
-test('Escape closes combobox, copy menu, inline rename, then modal while graph pin and draft undo stay inert', async () => {
-  const f = await mountEditor({choices: {harnesses: [{harness: 'codex', models: [{id: 'model-a'}, {id: 'new-model'}]}]},
+test('Escape closes combobox, badge popover, inline rename, then modal while graph pin and draft undo stay inert', async () => {
+  const f = await mountEditor({choices: {harnesses: [{harness: 'codex', models: [{id: 'model-a'}, {id: 'new-model'}]}]}, badges: {},
     storedGlobal: {bundles: {a: {slots: {large: single()}}}}});
   // Give Ctrl+Z a real page edit it would undo if the window guard were missing.
   f.card.querySelector('.tr-add-group').click();
@@ -1356,16 +1396,20 @@ test('Escape closes combobox, copy menu, inline rename, then modal while graph p
   rename(f, 'unapplied-rename');
   const d = modal(f);
   const key = (target, key, extra = {}) => target.dispatchEvent({type: 'keydown', key, bubbles: true, ...extra});
-  modal(f).querySelector('.bm-copy-btn').click();
-  assert.equal(d.querySelector('.bm-copy-pop').parentNode, d, 'copy menu lives in top layer');
+  const chip = rowNode(f, 'large').querySelector('.bm-tier-badge-chip');
+  chip.click();
+  assert.ok(d.querySelector('.bm-tier-badge-pop').parentNode === d, 'badge popover lives in top layer');
+  assert.equal(chip.getAttribute('aria-expanded'), 'true');
   d.querySelector('.bm-model-wrap .scb-btn').click();
   await tick();
   assert.ok(d.querySelector('.scb-pop'));
   assert.equal(key(d.querySelector('.tr-bundle-model'), 'Escape'), false, 'Escape default prevented');
   assert.equal(f.win.WsSettingsCombobox.closeActive(), false, 'first Escape closed popup');
-  assert.ok(d.querySelector('.bm-copy-pop'));
+  assert.ok(d.querySelector('.bm-tier-badge-pop'));
   key(d.querySelector('.bm-name-input'), 'Escape');
-  assert.equal(d.querySelector('.bm-copy-pop'), null);
+  assert.equal(d.querySelectorAll('.bm-tier-badge-pop').length, 0);
+  assert.equal(chip.getAttribute('aria-expanded'), 'false');
+  assert.ok(f.doc.activeElement === chip, 'focus returns to the badge chip');
   assert.ok(d.querySelector('.bm-name-input'));
   key(d.querySelector('.bm-name-input'), 'Escape');
   assert.equal(d.querySelector('.bm-name-input'), null);
@@ -1464,47 +1508,161 @@ for (const action of ['discard', 'reset']) {
   });
 }
 
-test('multi-tier controls swap, copy to unset tier, fill supported efforts and clear locally before atomic Apply', async () => {
+test('row Copy, Paste, Remove and arrow keys edit locally before one atomic Apply', async () => {
   const initial = {bundles: {a: {slots: {
     small: {harness: 'codex', model: 'source', effort: 'low'},
-    medium: {harness: 'codex', model: 'other', effort: 'max'},
     large: {harness: 'codex', model: 'third', effort: 'high'}
   }}}};
   const f = await mountEditor({storedGlobal: initial,
     choices: {harnesses: [{harness: 'codex', models: [{id: 'source', efforts: ['low', 'high']}]}]}});
   openBundle(f, 'a');
   await tick();
-  const row = size => modal(f).querySelector('[data-editor-row="' + size + '"]');
-  const model = size => row(size).querySelector('.tr-bundle-model')?.value;
-  const action = (size, index) => row(size).querySelectorAll('.bm-row-actions button')[index].click();
-  assert.equal(row('small').querySelectorAll('.bm-row-actions button')[0].disabled, true);
-  action('small', 1);
-  assert.equal(model('medium'), 'source');
-  assert.equal(model('small'), 'other');
-  action('medium', 0);
-  assert.equal(model('small'), 'source');
-  row('small').querySelector('.bm-copy-btn').click();
-  modal(f).querySelectorAll('.bm-copy-tier-btn')[3].click();
-  assert.equal(model('xlarge'), 'source');
-  action('xlarge', 3);
-  assert.equal(model('xlarge'), undefined);
-  assert.ok(row('xlarge').querySelector('.tag.caller-pill'));
-  const menuItem = key => modal(f).querySelectorAll('.bm-copy-item').find(n => n.textContent.startsWith(enTable[key]));
-  row('small').querySelector('.bm-copy-btn').click();
-  menuItem('js.settings.tier_routing.modal.fill_models_only').click();
-  for (const size of ['small', 'medium', 'large', 'xlarge']) assert.equal(model(size), 'source');
-  assert.equal(row('small').querySelector('.tr-bundle-effort').value, 'low');
-  assert.equal(row('medium').querySelector('.tr-bundle-effort').value, '', 'unsupported existing effort clears');
-  assert.equal(row('large').querySelector('.tr-bundle-effort').value, 'high', 'supported effort retained');
-  assert.equal(row('xlarge').querySelector('.tr-bundle-effort').value, '', 'unset effort remains empty');
-  row('small').querySelector('.bm-copy-btn').click();
-  menuItem('js.settings.tier_routing.modal.fill_with_effort').click();
-  for (const size of ['small', 'medium', 'large', 'xlarge']) assert.equal(row(size).querySelector('.tr-bundle-effort').value, 'low');
+  const button = (size, name) => rowNode(f, size).querySelector('.bm-row-' + name);
+  for (const size of SIZES) {
+    for (const name of ['copy', 'paste', 'remove']) assert.ok(button(size, name).getAttribute('aria-label') || button(size, name).title, size + ' ' + name + ' is named');
+    assert.equal(button(size, 'paste').disabled, true, 'nothing copied yet');
+    assert.equal(button(size, 'copy').disabled, size === 'medium' || size === 'xlarge', size + ' copy');
+    assert.equal(button(size, 'remove').disabled, size === 'medium' || size === 'xlarge', size + ' remove');
+  }
+  button('small', 'copy').click();
+  assert.match(live(f), /^Copied S\.$/);
+  assert.equal(button('xlarge', 'paste').disabled, false, 'an unset row accepts a paste');
+  button('xlarge', 'paste').click();
+  assert.deepEqual(rowModels(f), ['source', null, 'third', 'source']);
+  assert.equal(rowNode(f, 'xlarge').querySelector('.tr-bundle-effort').value, 'low', 'effort travels with the row');
+  assert.match(live(f), /^Pasted into XL\.$/);
+  change(rowNode(f, 'xlarge').querySelector('.tr-bundle-model'), 'edited');
+  assert.equal(rowModels(f)[0], 'source', 'the pasted row is a copy');
+  button('large', 'paste').click();
+  assert.deepEqual(rowModels(f), ['source', null, 'source', 'edited'], 'the clipboard keeps the copied value');
+  button('small', 'remove').click();
+  assert.deepEqual(rowModels(f), [null, null, 'source', 'edited']);
+  assert.ok(rowNode(f, 'small').querySelector('.tag.caller-pill'));
+  assert.ok(f.doc.activeElement === rowNode(f, 'small').querySelector('.bm-assign-btn'));
   assert.deepEqual(plain(f.state.scopes.global.cur), initial);
   assert.equal(f.previews.length, 0);
   await applyBundle(f);
   assert.equal(f.state.scopes.global.undo.length, 1);
-  assert.deepEqual(Object.keys(f.state.scopes.global.cur.bundles.a.slots), ['small', 'medium', 'large', 'xlarge']);
+  assert.deepEqual(plain(f.state.scopes.global.cur.bundles.a.slots), {
+    large: {harness: 'codex', model: 'source', effort: 'low'}, xlarge: {harness: 'codex', model: 'edited', effort: 'low'}
+  });
+  openBundle(f, 'a');
+  assert.equal(button('small', 'paste').disabled, true, 'the clipboard ends with the dialog');
+});
+
+test('dragging a row inserts it at the marked gap in both directions and never swaps', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const marker = () => modal(f).querySelector('.bm-drop-marker');
+  startDrag(f, 'small');
+  assert.ok(!marker(), 'a press alone is not a drag');
+  pointer(f, 'pointermove', rowCenter('small') + 2);
+  assert.ok(!marker(), 'small movement is not a drag');
+  pointer(f, 'pointermove', rowCenter('small') + 10);
+  assert.equal(marker().hidden, true, 'the row\'s own gap shows no marker');
+  assert.ok(rowNode(f, 'small').classList.contains('is-dragging'));
+  pointer(f, 'pointermove', rowCenter('medium') + 5);
+  assert.equal(marker().hidden, false);
+  assert.equal(marker().style.top, '96px', 'between medium and large');
+  pointer(f, 'pointermove', rowCenter('xlarge') + 30);
+  assert.equal(marker().style.top, '176px', 'after the last row');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  assert.deepEqual(rowModels(f), ['m', 'l', 's', null], 'the rows in between shift up');
+  assert.equal(live(f), 'Moved S to L.');
+  assert.ok(!marker());
+  // A drop that ends over the backdrop clicks the dialog; only a new press may close it.
+  const d = modal(f);
+  d.dispatchEvent({type: 'click', bubbles: true});
+  assert.equal(d.open, true);
+  dragRow(f, 'xlarge', rowCenter('small') - 10);
+  assert.deepEqual(rowModels(f), [null, 'm', 'l', 's'], 'an unset row moves as a gap and the rest shift down');
+  dragRow(f, 'xlarge', rowCenter('medium') - 5);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l']);
+  dragRow(f, 'medium', rowCenter('medium') + 10);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l'], 'a drop on its own gap changes nothing');
+  startDrag(f, 'medium');
+  pointer(f, 'pointermove', rowCenter('xlarge') + 30);
+  d.dispatchEvent({type: 'keydown', key: 'Escape', bubbles: true});
+  pointer(f, 'pointerup', rowCenter('xlarge') + 30);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l'], 'Escape cancels the drag');
+  assert.equal(live(f), 'Move cancelled.');
+  assert.equal(d.open, true, 'Escape stops at the drag');
+  assert.equal(d.classList.contains('is-row-dragging'), false);
+  startDrag(f, 'medium');
+  pointer(f, 'pointermove', rowCenter('xlarge') + 30);
+  pointer(f, 'pointercancel', 0);
+  assert.deepEqual(rowModels(f), [null, 's', 'm', 'l']);
+  await applyBundle(f);
+  assert.equal(f.state.scopes.global.undo.length, 1);
+  assert.deepEqual(plain(f.state.scopes.global.cur.bundles.a.slots), {medium: single('s'), large: single('m'), xlarge: single('l')});
+});
+
+test('the row handle moves with arrow keys, Home and End, keeps focus and announces the move', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const focused = size => assert.ok(f.doc.activeElement === rowNode(f, size).querySelector('.bm-drag-handle'), 'focus follows the row to ' + size);
+  const region = modal(f).querySelector('.bm-live');
+  assert.equal(region.getAttribute('aria-live'), 'polite');
+  assert.equal(pressHandle(f, 'small', 'ArrowDown'), false, 'the key does not scroll the dialog');
+  assert.deepEqual(rowModels(f), ['m', 's', 'l', null]);
+  assert.equal(live(f), 'Moved S to M.');
+  focused('medium');
+  pressHandle(f, 'medium', 'End');
+  assert.deepEqual(rowModels(f), ['m', 'l', null, 's']);
+  focused('xlarge');
+  pressHandle(f, 'xlarge', 'ArrowDown');
+  assert.deepEqual(rowModels(f), ['m', 'l', null, 's'], 'the last row stays put');
+  pressHandle(f, 'xlarge', 'ArrowUp');
+  pressHandle(f, 'large', 'Home');
+  assert.deepEqual(rowModels(f), ['s', 'm', 'l', null]);
+  focused('small');
+  assert.ok(modal(f).querySelector('.bm-live') === region, 'the live region survives the redraw');
+  assert.equal(region.textContent, 'Moved L to S.');
+});
+
+test('reserved pin names are refused for new and renamed bundles while a fallback bundle keeps its own', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single(), 'ws-pin-team': {slots: {large: single()}}}}});
+  const refused = () => {
+    assert.equal(modal(f).querySelector('.bm-apply-btn').disabled, true);
+    assert.equal(modal(f).querySelector('.bm-name-err').textContent, 'Names starting with ws-pin- are reserved. Pick another name.');
+    modal(f).querySelector('.bm-cancel-btn').click();
+  };
+  f.card.querySelector('.addb').click();
+  change(modal(f).querySelector('.tr-bundle-model'), 'new-model');
+  rename(f, 'ws-pin-mine');
+  refused();
+  openBundle(f, 'a');
+  rename(f, 'ws-pin-mine');
+  refused();
+  openBundle(f, 'ws-pin-team');
+  modal(f).querySelector('.bm-clone-btn').click();
+  assert.equal(modal(f).querySelector('.bm-name-input').value, 'pin-team-copy');
+  assert.equal(modal(f).querySelector('.bm-apply-btn').disabled, false);
+  modal(f).querySelector('.bm-cancel-btn').click();
+  openBundle(f, 'ws-pin-team');
+  change(modal(f).querySelector('.tr-bundle-model'), 'updated');
+  await applyBundle(f);
+  const request = await saveRouting(f);
+  assert.equal(request.value.bundles['ws-pin-team'].slots.large.model, 'updated');
+  assert.equal(Object.hasOwn(request, 'bundle_rename'), false);
+});
+
+test('buildSlotControls reports commit false only while a model is being typed', async () => {
+  const f = await mountEditor();
+  const slot = {harness: 'codex', provider: '', model: '', effort: ''}, calls = [];
+  const ctrls = f.win.WsTierBundleModal.buildSlotControls(slot, {onChange: info => {
+    assert.ok(info.slot === slot);
+    calls.push([info.commit, info.needsRebuild]);
+  }});
+  ctrls.modelInput.value = 'mod';
+  ctrls.modelInput.dispatchEvent({type: 'input', bubbles: true});
+  ctrls.modelInput.dispatchEvent({type: 'change', bubbles: true});
+  ctrls.effortSel.dispatchEvent({type: 'change', bubbles: true});
+  ctrls.harnessSel.value = 'werk';
+  ctrls.harnessSel.dispatchEvent({type: 'change', bubbles: true});
+  ctrls.providerSel.dispatchEvent({type: 'change', bubbles: true});
+  assert.deepEqual(calls, [[false, false], [true, false], [true, false], [true, true], [true, false]]);
 });
 
 for (const configured of [['small', 'large'], ['small', 'medium']]) {
@@ -1566,4 +1724,518 @@ test('Add Group reserves staged bundle rename source until Save clears pendingRe
   afterForm.dispatchEvent({type: 'submit', bubbles: true});
   await tick();
   assert.ok(f.state.scopes.global.cur.nodes.a, 'source name usable after Save completes rename');
+});
+
+// ---- inspector: size exception switch, Tier/Concrete pointers
+const PIN = /^ws-pin-[a-z0-9]{8}$/;
+const opus = {harness: 'claude', model: 'opus', effort: 'high'};
+const draft = f => plain(f.state.scopes.global.cur) || {};
+const untouched = (f, label) => {
+  assert.equal(f.previews.length, 0, label + ': no draft edit');
+  assert.equal(f.state.scopes.global.undo.length, 0, label + ': nothing to undo');
+};
+const pressed = (f, selector) => ['follow', 'tier', 'concrete'].filter(mode => control(f.card, selector + ':mode-' + mode)?.getAttribute('aria-pressed') === 'true');
+const type = (f, selector, model) => {
+  const input = control(f.card, selector + ':model');
+  input.value = model;
+  input.dispatchEvent({type: 'input', bubbles: true});
+  return input;
+};
+// authorPin enters a whole concrete model the way a user does.
+const authorPin = async (f, selector, slot) => {
+  control(f.card, selector + ':mode-concrete').click();
+  change(control(f.card, selector + ':harness'), slot.harness);
+  change(control(f.card, selector + ':model'), slot.model);
+  await tick();
+  if (slot.effort) { change(control(f.card, selector + ':effort'), slot.effort); await tick(); }
+};
+
+test('size exceptions wait behind an off switch, open without writing and ignore packaged size defaults', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  const role = f.state.view.nodes.find(n => n.name === 'ticket-impl');
+  role.pointers.small = role.defaults.small = 'claude.small';
+  for (const name of ['review', 'ticket-impl']) {
+    selectNode(f.card, name);
+    const toggle = exceptionSwitch(f.card);
+    assert.equal(toggle.tagName, 'BUTTON');
+    assert.equal(toggle.getAttribute('role'), 'switch');
+    assert.equal(toggle.getAttribute('aria-label'), enTable['js.settings.tier_routing.exceptions']);
+    assert.equal(toggle.getAttribute('aria-checked'), 'false', name + ' stores no exception');
+    assert.equal(f.card.querySelectorAll('[data-exception]').length, 0);
+    toggle.click();
+    assert.equal(exceptionSwitch(f.card).getAttribute('aria-checked'), 'true');
+    assert.deepEqual(f.card.querySelectorAll('[data-exception]').map(r => r.dataset.exception), SIZES);
+    assert.deepEqual(pressed(f, 'small'), [name === 'review' ? 'follow' : 'tier'], 'a packaged pointer shows as it resolves');
+    assert.deepEqual(pressed(f, 'medium'), ['follow']);
+    exceptionSwitch(f.card).click();
+    assert.equal(exceptionSwitch(f.card).getAttribute('aria-checked'), 'false', 'nothing stored closes at once');
+    assert.equal(f.card.querySelector('.tr-exc-confirm').hidden, true);
+    assert.equal(f.card.querySelectorAll('[data-exception]').length, 0);
+  }
+  untouched(f, 'switch');
+});
+
+test('turning off stored exceptions asks first, then clears them as one undoable edit', async () => {
+  const stored = {nodes: {review: {'*': 'codex.*', small: 'claude.small', large: '@lead.*'}}};
+  const f = await mountEditor({storedGlobal: stored});
+  selectNode(f.card, 'review');
+  assert.equal(exceptionSwitch(f.card).getAttribute('aria-checked'), 'true', 'stored exceptions keep the switch on');
+  const banner = () => f.card.querySelector('.tr-exc-confirm');
+  exceptionSwitch(f.card).click();
+  assert.equal(banner().hidden, false);
+  assert.match(banner().textContent, /S, L/);
+  // Compared as booleans: printing two cyclic DOM trees on failure never ends.
+  assert.ok(f.doc.activeElement === control(f.card, 'exc:cancel'), 'the safe answer takes focus');
+  control(f.card, 'exc:cancel').click();
+  assert.equal(banner().hidden, true);
+  assert.ok(f.doc.activeElement === exceptionSwitch(f.card), 'cancel returns to the switch');
+  untouched(f, 'cancel');
+
+  exceptionSwitch(f.card).click();
+  control(f.card, 'exc:clear').click();
+  await tick();
+  assert.deepEqual(draft(f), {nodes: {review: {'*': 'codex.*'}}});
+  assert.equal(f.state.scopes.global.undo.length, 1);
+  assert.equal(exceptionSwitch(f.card).getAttribute('aria-checked'), 'false');
+  assert.ok(f.doc.activeElement === exceptionSwitch(f.card), 'focus lands on the switch that replaced the banner');
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.deepEqual(draft(f), stored);
+  assert.equal(exceptionSwitch(f.card).getAttribute('aria-checked'), 'true');
+});
+
+test('mode picks and incomplete concrete input write nothing and survive rebuilds and node changes', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}, explore: {'*': 'codex.*'}}}});
+  selectNode(f.card, 'review');
+  assert.deepEqual(pressed(f, '*'), ['tier']);
+  assert.ok(!control(f.card, '*:mode-follow'), 'only a size can follow the default');
+  control(f.card, '*:mode-concrete').click();
+  assert.deepEqual(pressed(f, '*'), ['concrete']);
+  pickTier(f.card, 'small');
+  control(f.card, 'medium:mode-concrete').click();
+  assert.deepEqual([pressed(f, 'small'), pressed(f, 'medium'), pressed(f, 'large')], [['tier'], ['concrete'], ['follow']], 'each pointer has its own mode');
+  change(control(f.card, '*:harness'), 'claude');
+  assert.equal(f.card.querySelector('.tr-row-msg').hidden, false, 'a harness alone is not complete');
+  change(control(f.card, 'medium:harness'), 'codex');
+  assert.match(f.card.querySelector('[data-exception="medium"] .tr-row-msg').textContent, /Not applied until complete/);
+  untouched(f, 'incomplete input');
+
+  selectNode(f.card, 'explore');
+  assert.deepEqual(pressed(f, '*'), ['tier'], 'a held choice belongs to one pointer');
+  untouched(f, 'selecting a node');
+  selectNode(f.card, 'review');
+  assert.equal(control(f.card, 'medium:harness').value, 'codex');
+  assert.equal(control(f.card, 'medium:model').value, '');
+  assert.deepEqual(pressed(f, 'small'), ['tier']);
+  untouched(f, 'returning to the node');
+
+  change(control(f.card, 'medium:model'), 'gpt-5.5');
+  await tick();
+  assert.equal(f.state.scopes.global.undo.length, 1, 'completing it is one edit');
+  const name = draft(f).nodes.review.medium;
+  assert.match(name, PIN);
+  assert.deepEqual(draft(f), {
+    nodes: {review: {'*': 'codex.*', medium: name}, explore: {'*': 'codex.*'}},
+    bundles: {[name]: {harness: 'codex', model: 'gpt-5.5'}}
+  });
+  assert.deepEqual(pressed(f, 'small'), ['tier'], 'other held choices stay');
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.deepEqual(draft(f), {nodes: {review: {'*': 'codex.*'}, explore: {'*': 'codex.*'}}}, 'undo takes pointer and bundle together');
+});
+
+test('a typed model waits for the field to be left, and an unusable one is refused in place', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  selectNode(f.card, 'review');
+  control(f.card, '*:mode-concrete').click();
+  change(control(f.card, '*:harness'), 'claude');
+  change(control(f.card, '*:model'), 'bad model!');
+  assert.equal(control(f.card, '*:model').getAttribute('aria-invalid'), 'true');
+  assert.ok(f.card.querySelector('.tr-row-msg').classList.contains('bad'));
+  untouched(f, 'invalid model');
+  const input = type(f, '*', 'opus');
+  assert.equal(input.getAttribute('aria-invalid'), null);
+  untouched(f, 'typing');
+  input.dispatchEvent({type: 'blur'});
+  await tick();
+  assert.equal(f.state.scopes.global.undo.length, 1);
+  assert.deepEqual(Object.values(draft(f).bundles), [{harness: 'claude', model: 'opus'}]);
+  assert.equal(control(f.card, '*:model').value, 'opus');
+});
+
+test('leaving Concrete clears the override, never writes an explicit caller and restores defaults', async () => {
+  for (const [name, before] of [['my-group', {'my-group': {}}], ['review', undefined], ['ticket-impl', undefined]]) {
+    const f = await mountEditor(before ? {storedGlobal: {nodes: before}} : {});
+    selectNode(f.card, name);
+    await authorPin(f, '*', opus);
+    const pin = draft(f).nodes[name]['*'];
+    assert.match(pin, PIN);
+    control(f.card, '*:mode-tier').click();
+    await tick();
+    assert.deepEqual(draft(f), before ? {nodes: before} : {}, name + ': no pointer, no unsaved bundle');
+    assert.doesNotMatch(JSON.stringify(f.previews.at(-1).value), /@caller/);
+    assert.deepEqual(pressed(f, '*'), ['tier']);
+  }
+
+  const stored = {nodes: {review: {'*': 'codex.*', small: 'ws-pin-aaaaaaaa', large: 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}};
+  const f = await mountEditor({storedGlobal: stored});
+  selectNode(f.card, 'review');
+  control(f.card, 'small:mode-tier').click();
+  await tick();
+  assert.equal(draft(f).nodes.review.small, undefined, 'the size clears instead of naming the caller');
+  assert.deepEqual(pressed(f, 'small'), ['tier'], 'and waits for a target');
+  const target = control(f.card, 'small:target');
+  assert.equal(target.value, '');
+  change(target, 'node:explore');
+  await tick();
+  assert.equal(draft(f).nodes.review.small, 'explore:*');
+  control(f.card, 'large:mode-follow').click();
+  await tick();
+  assert.equal(draft(f).nodes.review.large, undefined);
+  assert.deepEqual(draft(f).bundles, {'ws-pin-aaaaaaaa': opus}, 'a saved pin stays: an unloaded project may use it');
+});
+
+test('editing a shared pin copies it, so no other pointer changes', async () => {
+  for (const shared of ['node', 'size', 'project']) {
+    const pin = 'ws-pin-aaaaaaaa';
+    const nodes = {review: {'*': pin}};
+    if (shared === 'node') nodes.explore = {'*': pin};
+    if (shared === 'size') nodes.review.large = pin;
+    const f = await mountEditor({storedGlobal: {nodes, bundles: {[pin]: opus}},
+      storedProject: shared === 'project' ? {nodes: {explore: {small: pin}}} : null});
+    selectNode(f.card, 'review');
+    assert.match(f.card.querySelector('.tr-cx-shared').textContent, /^2 pointers/);
+    change(control(f.card, '*:effort'), 'low');
+    await tick();
+    const after = draft(f), copy = after.nodes.review['*'];
+    assert.match(copy, PIN, shared);
+    assert.notEqual(copy, pin, shared);
+    assert.deepEqual(after.bundles, {[pin]: opus, [copy]: {...opus, effort: 'low'}});
+    if (shared !== 'project') assert.equal(shared === 'node' ? after.nodes.explore['*'] : after.nodes.review.large, pin);
+    assert.match(f.card.querySelector('.toast').textContent, /review now has its own copy/);
+    assert.equal(f.state.scopes.global.undo.length, 1);
+  }
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}}});
+  selectNode(f.card, 'review');
+  assert.ok(f.card.querySelector('.tr-cx-saved'), 'a saved pin warns about projects');
+  change(control(f.card, '*:effort'), 'low');
+  await tick();
+  assert.deepEqual(draft(f), {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': {...opus, effort: 'low'}}}, 'a pin of its own is edited in place');
+});
+
+test('save sends pins as ordinary single-slot bundles and a reload shows them as concrete', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}, bundles: {deep: single()}}});
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', opus);
+  openExceptions(f.card);
+  await authorPin(f, 'small', {harness: 'codex', model: 'gpt-5.5'});
+  const req = await saveRouting(f);
+  const {'*': star, small} = req.value.nodes.review;
+  assert.match(star, PIN);
+  assert.match(small, PIN);
+  assert.notEqual(star, small);
+  assert.deepEqual(plain(req.value), {
+    nodes: {review: {'*': star, small}},
+    bundles: {deep: single(), [star]: opus, [small]: {harness: 'codex', model: 'gpt-5.5'}}
+  });
+  assert.deepEqual(Object.keys(req).filter(key => /pin|concrete|mode/i.test(key)), []);
+
+  const again = await mountEditor({storedGlobal: plain(req.value)});
+  selectNode(again.card, 'review');
+  assert.deepEqual([pressed(again, '*'), pressed(again, 'small'), pressed(again, 'large')], [['concrete'], ['concrete'], ['follow']]);
+  assert.equal(control(again.card, '*:model').value, 'opus');
+  assert.equal(control(again.card, '*:effort').value, 'high');
+  untouched(again, 'reload');
+});
+
+test('undo, discard and scope reset never leave a pointer to a missing pin', async () => {
+  const dangling = f => {
+    const routing = draft(f);
+    return Object.values(routing.nodes || {}).flatMap(p => Object.values(p)).filter(p => p.startsWith('ws-pin-') && !routing.bundles?.[p]);
+  };
+  const stored = {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}};
+  const f = await mountEditor({storedGlobal: stored});
+  selectNode(f.card, 'review');
+  openExceptions(f.card);
+  await authorPin(f, 'small', {harness: 'codex', model: 'gpt-5.5'});
+  change(control(f.card, '*:effort'), 'low');
+  await tick();
+  control(f.card, 'small:mode-follow').click();
+  await tick();
+  assert.deepEqual(Object.keys(draft(f).bundles), ['ws-pin-aaaaaaaa'], 'an unsaved pin leaves with its last pointer');
+  for (let left = f.state.scopes.global.undo.length; left; left--) {
+    assert.deepEqual(dangling(f), []);
+    f.card.querySelector('.tr-undo').click();
+    await tick();
+  }
+  assert.deepEqual(draft(f), stored);
+
+  await authorPin(f, 'small', {harness: 'codex', model: 'gpt-5.5'});
+  control(f.card, 'medium:mode-concrete').click();
+  f.card.querySelector('.tr-discard').click();
+  await tick();
+  assert.deepEqual(draft(f), stored);
+  openExceptions(f.card);
+  assert.deepEqual(pressed(f, 'medium'), ['follow'], 'discard drops held input too');
+
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(draft(f), {});
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.deepEqual(draft(f), stored);
+});
+
+test('a pointer whose pin is already missing reads as unresolved and keeps its stored value', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-gone0000', small: 'ws-pin-gone0000'}}}});
+  selectNode(f.card, 'review');
+  assert.deepEqual([pressed(f, '*'), pressed(f, 'small')], [['tier'], ['tier']]);
+  assert.equal(f.card.querySelectorAll('.tr-dangling').length, 2);
+  assert.match(f.card.querySelector('.tr-row-msg.bad').textContent, /Missing target: ws-pin-gone0000/);
+  assert.equal(control(f.card, '*:target').getAttribute('aria-invalid'), 'true');
+  untouched(f, 'showing it');
+  change(pickTier(f.card, 'large'), 'harness:codex');
+  await tick();
+  assert.deepEqual(draft(f).nodes.review, {'*': 'ws-pin-gone0000', small: 'ws-pin-gone0000', large: 'codex.*'});
+});
+
+test('focus returns to the same inspector control after every rebuild', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  selectNode(f.card, 'review');
+  const act = async (key, fn, next = key) => {
+    const before = control(f.card, key);
+    before.focus();
+    fn(before);
+    await tick();
+    const now = f.doc.activeElement;
+    assert.ok(now !== before, key + ' was rebuilt');
+    assert.equal(now.isConnected, true);
+    assert.equal(now.dataset.inspCtl, next);
+  };
+  const click = node => node.click();
+  await act('exc:switch', click);
+  await act('small:mode-tier', click);
+  await act('small:target', node => change(node, 'harness:claude'));
+  await act('small:size', node => change(node, 'large'));
+  await act('*:target', node => change(node, 'harness:claude'));
+  await act('*:mode-concrete', click);
+  await act('*:harness', node => change(node, 'werk'));
+  change(control(f.card, '*:harness'), 'claude');
+  await act('*:model', node => change(node, 'opus'));
+  await act('*:effort', node => change(node, 'high'));
+  await act('*:mode-tier', click);
+  await act('small:mode-follow', click);
+});
+
+test('target lists hide pins and a new group may not take a pin name', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {deep: single(), 'ws-pin-aaaaaaaa': opus}}});
+  selectNode(f.card, 'explore');
+  const values = [control(f.card, '*:target'), pickTier(f.card, 'small')].map(select => select.options.map(o => o.value).filter(v => v.startsWith('bundle:')));
+  assert.deepEqual(values, [['bundle:deep'], ['bundle:deep']]);
+  f.card.querySelector('.tr-add-group').click();
+  const form = f.card.querySelector('.grp-form');
+  assert.deepEqual(form.querySelector('.grp-target').options.map(o => o.value).filter(v => /deep|ws-pin/.test(v)), ['deep']);
+  form.querySelector('input').value = 'ws-pin-mine';
+  form.dispatchEvent({type: 'submit', bubbles: true});
+  assert.equal(form.querySelector('.grp-err').textContent, 'Names starting with ws-pin- are reserved. Pick another name.');
+  untouched(f, 'refused name');
+});
+
+test('without the pin module every pointer is a tier and stored pins act as ordinary bundles', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}}});
+  delete f.win.WsTierPins;
+  selectNode(f.card, 'review');
+  assert.ok(!f.card.querySelector('[data-tier-inspector] [data-mode="concrete"]'));
+  assert.ok(!control(f.card, '*:mode-tier'), 'one kind needs no choice');
+  assert.equal(control(f.card, '*:target').value, 'bundle:ws-pin-aaaaaaaa');
+  openExceptions(f.card);
+  assert.ok(!f.card.querySelector('[data-tier-inspector] [data-mode="concrete"]'));
+  change(pickTier(f.card, 'small'), 'bundle:ws-pin-aaaaaaaa');
+  await tick();
+  assert.deepEqual(draft(f), {nodes: {review: {'*': 'ws-pin-aaaaaaaa', small: 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}});
+});
+
+test('inspector text is translated in every table and falls back to English on an older one', async () => {
+  const dir = path.join(assetsDir, '..', '..', 'wsi18n', 'tables');
+  const added = ['edit.clear_exceptions', 'insp.choose_target', 'insp.concrete.detached', 'insp.concrete.global_only',
+    'insp.concrete.invalid', 'insp.concrete.not_applied', 'insp.concrete.saved_hint', 'insp.concrete.shared_hint',
+    'insp.exc_confirm', 'insp.exc_confirm_ok', 'insp.mode', 'insp.mode.concrete', 'insp.mode.concrete_hint',
+    'insp.mode.follow', 'insp.mode.tier', 'insp.mode.tier_hint'].map(key => 'js.settings.tier_routing.' + key);
+  const tables = fs.readdirSync(dir).filter(name => name.endsWith('.json'));
+  assert.equal(tables.length, 11);
+  const slots = text => (text.match(/\{\d\}/g) || []).sort().join();
+  for (const name of tables) {
+    const table = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+    for (const key of added) {
+      assert.ok(table[key]?.trim(), name + ' ' + key);
+      assert.equal(slots(table[key]), slots(enTable[key]), name + ' ' + key);
+      if (name !== 'en.json' && /hint|confirm|global_only|detached|invalid|not_applied|choose_target/.test(key)) assert.notEqual(table[key], enTable[key], name + ' ' + key);
+    }
+  }
+  const reserved = 'js.settings.tier_routing.modal.name_reserved_prefix';
+  added.push(reserved);
+  const older = Object.fromEntries(Object.entries(enTable).filter(([key]) => !added.includes(key)));
+  const texts = [];
+  for (const table of [older, enTable]) {
+    const f = await mountEditor({table, storedGlobal: {nodes: {review: {'*': 'codex.*', small: 'codex.small'}}}});
+    selectNode(f.card, 'review');
+    control(f.card, '*:mode-concrete').click();
+    const insp = f.card.querySelector('[data-tier-inspector]');
+    texts.push(insp.textContent + insp.querySelectorAll('button').map(b => b.title + (b.getAttribute('aria-label') || '')).join());
+    // The new-group form refuses a reserved name with a message that must not show its raw key.
+    f.card.querySelector('.tr-add-group').click();
+    const form = f.card.querySelector('.grp-form');
+    form.querySelector('input').value = 'ws-pin-mine';
+    form.dispatchEvent({type: 'submit', bubbles: true, cancelable: true});
+    texts.push(form.querySelector('.grp-err').textContent);
+  }
+  assert.equal(texts[0], texts[2], 'the built-in English equals the table');
+  assert.equal(texts[1], texts[3], 'the reserved-name message falls back to English too');
+  assert.equal(texts[1], 'Names starting with ws-pin- are reserved. Pick another name.');
+  assert.doesNotMatch(texts[0] + texts[1], /js\.settings/);
+});
+
+// ---- Round 1 review repairs: disposal, size-qualified pins, deferred drop, reduced motion
+const hooks = f => f.win.WsSettingsCombobox.liveHookCount();
+
+test('rebuilding a concrete inspector releases its refresh hooks and closing returns to the start', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}}});
+  await f.win.WsSettingsCombobox.loadChoices();
+  await tick();
+  const start = hooks(f);
+  selectNode(f.card, 'review');
+  assert.ok(control(f.card, '*:mode-concrete'), 'the pointer is a concrete pin');
+  const opened = hooks(f);
+  assert.ok(opened > start, 'the concrete controls subscribed');
+  for (let i = 0; i < 8; i += 1) {
+    exceptionSwitch(f.card).click();
+    assert.equal(hooks(f), opened, 'rebuild ' + i + ' keeps the subscription count flat');
+  }
+  selectNode(f.card, 'explore');
+  selectNode(f.card, 'review');
+  assert.equal(hooks(f), opened, 'a node change replaces the panel without adding hooks');
+  f.card.querySelector('[data-tier-inspector] .close').click();
+  assert.equal(f.card.querySelector('[data-tier-inspector]'), null);
+  assert.equal(hooks(f), start, 'closing drops every hook');
+});
+
+test('a size-qualified pointer to a single-slot pin shows the pin label and its binding in the graph and tip', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'ws-pin-aaaaaaaa'}}, bundles: {'ws-pin-aaaaaaaa': opus}}});
+  const G = f.win.WsTierGraph;
+  const node = f.state.view.nodes.find(n => n.name === 'review');
+  const route = node.routes.find(r => r.pin && r.bundle === 'ws-pin-aaaaaaaa');
+  assert.ok(route, 'the review route resolves to the pin');
+  const label = G.pinDisplay(route, route.bundle);
+  assert.match(label, /claude · opus · high/);
+  assert.doesNotMatch(label, /ws-pin-/);
+  assert.equal(G.pinDisplay(route, route.bundle + ':small'), label, 'the size suffix keeps the label');
+  assert.equal(G.pinDisplay(route, 'codex.small'), 'codex.small', 'another target keeps its own text');
+  assert.equal(G.pinDisplay({}, 'ws-pin-bbbbbbbb:small'), 'ws-pin-bbbbbbbb:small', 'a route without a pin has nothing to relabel');
+  route.token = route.bundle + ':small';
+  (route.hops || []).forEach(hop => { if (hop.to) hop.to = route.bundle + ':small'; });
+  const chips = G.routeChips(route).textContent;
+  assert.match(chips, /claude · opus · high/);
+  assert.doesNotMatch(chips, /ws-pin-/);
+  node.routes = [route];
+  f.card.querySelector('[data-node="review"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  const path = f.card.querySelector('.tr-tip .tt-path').textContent;
+  assert.match(path, /claude · opus · high/);
+  assert.doesNotMatch(path, /ws-pin-/);
+});
+
+// A queued read/write scheduler: reads run before writes at the flush, as in the
+// page. starve() is a flush whose read budget other work used up: the reads stay
+// queued, and the writes still run.
+const installPhases = f => {
+  const reads = [], writes = [];
+  const queue = (list, fn, opt) => {
+    const at = list.findIndex(x => x.opt && opt && x.opt.owner === opt.owner && x.opt.key === opt.key);
+    if (at >= 0) list[at] = {fn, opt};
+    else list.push({fn, opt});
+  };
+  f.win.wsReadPhase = (fn, opt) => queue(reads, fn, opt);
+  f.win.wsWritePhase = (fn, opt) => queue(writes, fn, opt);
+  return {
+    starve() { writes.splice(0).forEach(x => x.fn()); },
+    flush() {
+      while (reads.length || writes.length) {
+        reads.splice(0).forEach(x => x.fn());
+        writes.splice(0).forEach(x => x.fn());
+      }
+    },
+  };
+};
+const countRects = (f, counter) => {
+  const nodes = SIZES.map(size => rowNode(f, size));
+  nodes.push(nodes[0].parentNode);
+  nodes.forEach(node => {
+    const read = node.getBoundingClientRect;
+    node.getBoundingClientRect = () => { counter.n += 1; return read(); };
+  });
+};
+
+test('a drop reads no geometry in the pointer listener and a quick flick still lands at the right index', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const phases = installPhases(f);
+  const counter = {n: 0};
+  countRects(f, counter);
+  startDrag(f, 'small');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  assert.equal(counter.n, 0, 'neither the move nor the release measured anything');
+  assert.deepEqual(rowModels(f), ['s', 'm', 'l', null], 'nothing moves before the write phase');
+  phases.flush();
+  assert.ok(counter.n > 0, 'the rows were measured in the read phase');
+  assert.deepEqual(rowModels(f), ['m', 'l', 's', null], 'the flick lands where the pointer ended');
+  assert.equal(live(f), 'Moved S to L.');
+  assert.equal(modal(f).classList.contains('is-row-dragging'), false);
+  const d = modal(f);
+  d.dispatchEvent({type: 'click', bubbles: true});
+  assert.equal(d.open, true, 'the click after the release does not close the dialog');
+});
+
+test('a quick flick still lands when the read budget defers its measurement', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const phases = installPhases(f);
+  startDrag(f, 'small');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  phases.starve();
+  assert.deepEqual(rowModels(f), ['s', 'm', 'l', null], 'the drop waits for its measurement');
+  assert.equal(modal(f).classList.contains('is-row-dragging'), true);
+  phases.flush();
+  assert.deepEqual(rowModels(f), ['m', 'l', 's', null], 'the flick lands where the pointer ended');
+  assert.equal(live(f), 'Moved S to L.');
+  assert.equal(modal(f).classList.contains('is-row-dragging'), false);
+});
+
+for (const measured of [false, true]) test('closing the modal before the deferred drop of ' + (measured ? 'a measured' : 'an unmeasured') + ' drag finishes cancels it without a write', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const phases = installPhases(f);
+  startDrag(f, 'small');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  if (measured) phases.flush();
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  modal(f).querySelector('.bm-cancel-btn').click();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  assert.doesNotThrow(() => phases.flush());
+  assert.equal(f.state.scopes.global.undo.length, 0, 'the drop wrote nothing');
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+});
+
+test('the switch and its knob stop animating under reduced motion', () => {
+  const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers.css'), 'utf8');
+  const blocks = css.match(/@media \(prefers-reduced-motion: reduce\) \{[^@]*?\n\}/g) || [];
+  assert.ok(blocks.some(b => /\.tr-card \.tr-switch,\s*\.tr-card \.tr-switch::after \{ transition: none; \}/.test(b)), 'the switch and its pseudo-element are named');
+});
+
+test('the size column takes the width of its longest label', () => {
+  const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers.css'), 'utf8');
+  const badges = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers-bundle.css'), 'utf8');
+  assert.match(css, /\.tr-card \.prow \{[^}]*grid-template-columns: minmax\(0, 1fr\) max-content;/);
+  assert.match(css, /\.tr-card \.prow \.sizesel \{ max-width: none; \}/);
+  assert.match(badges, /\.prow[^{]*\{[^}]*grid-template-columns: minmax\(0, 1fr\) auto max-content;/);
 });

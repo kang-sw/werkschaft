@@ -265,6 +265,10 @@
   var KIDS_COLLAPSED = "ws.dashboard.railkids";
   function kidsCollapsed(store) { return stringSet(store, KIDS_COLLAPSED); }
   function attr(el, k) { return el && el.getAttribute ? el.getAttribute(k) : null; }
+  // The visible .rid may be only the leaf of a folder path.
+  function fullName(row) {
+    return attr(row?.querySelector?.(".drren"), "data-label") || attr(row, "data-rid") || "";
+  }
   function kidsOf(row) {
     var k = row && row.nextSibling;
     return k && hasClass(k, "rkids") ? k : null;
@@ -333,6 +337,11 @@
   function dropNoop(item, z) {
     var o = z && z.op;
     if (!o) return true;
+    if (typeof z.noop === "boolean") return z.noop;
+    if (o.op === "move" && !hasClass(item.parentNode, "rkids")) {
+      var plan = window.WsLabelFolders?.drag(item, item.parentNode)?.reorder(z.ref, z.zone === "after");
+      if (plan) return !!(plan.noop || plan.refusal);
+    }
     var rows = rowsIn(item.parentNode), i = rows.indexOf(item);
     if (o.op === "attach" && !o.before && !o.after) {
       return hasClass(item.parentNode, "rkids") && attr(item.parentNode, "data-parent") === o.parent && i === rows.length - 1;
@@ -348,10 +357,13 @@
   // none; a child keeps its own group (data-g), and a children's box it
   // leaves empty goes. It returns the undo, which puts every node back.
   function moveRow(item, ref, zone, make) {
+    var restoreOrder = window.WsLabelFolders?.prepareMove(item, ref, zone);
     var undo = [], from = item.parentNode, kids = kidsOf(item), group = rowGroup(item), had = attr(item, "data-g");
     function put(n, box, next) {
       var p = n.parentNode, s = n.nextSibling;
-      undo.push(function () { if (p) { p.insertBefore(n, s); markAttnResync(n); } else if (n.parentNode) n.parentNode.removeChild(n); });
+      // A now-empty folder header may disappear before rollback. The next
+      // projection restores the exact slot and adjacent children by ID.
+      undo.push(function () { if (p) { p.insertBefore(n, s && s.parentNode === p ? s : null); markAttnResync(n); } else if (n.parentNode) n.parentNode.removeChild(n); });
       box.insertBefore(n, next);
       markAttnResync(n);
     }
@@ -375,10 +387,13 @@
     }
     if (from && from !== box && hasClass(from, "rkids") && !from.children.length) {
       var fp = from.parentNode, fs = from.nextSibling;
-      undo.push(function () { fp.insertBefore(from, fs); });
+      undo.push(function () { fp.insertBefore(from, fs && fs.parentNode === fp ? fs : null); });
       fp.removeChild(from);
     }
-    return function () { for (var i = undo.length - 1; i >= 0; i--) undo[i](); };
+    return function () {
+      for (var i = undo.length - 1; i >= 0; i--) undo[i]();
+      if (restoreOrder) restoreOrder();
+    };
   }
   // homeWt is the worktree a session row's own group renders in: a
   // top-level row's own, a child's by its data-g; null in a plain-folder
@@ -586,12 +601,11 @@
     if (!squadEligible(row) || squadLeader(row)) return null;
     var parent = row.parentNode;
     if (!parent || hasClass(parent, "rkids")) return null;
-    var first = activeTopRows(parent)[0] || null;
+    var first = (window.WsLabelFolders?.serverRows(parent) || activeTopRows(parent))[0] || null;
     if (!first || first === row) return null;
     var rid = attr(row, "data-rid") || "", firstId = attr(first, "data-rid") || "";
     if (!rid || !firstId || rid === firstId) return null;
     var z = { zone: "before", ref: firstId, op: { op: "move", rid: rid, before: firstId } };
-    if (dropNoop(row, z)) return null;
     return z;
   }
   // shows it before that group's first live row). It answers
@@ -607,6 +621,8 @@
     if (!d.live) return { refusal: "ended" };
     var rows = liveRows(item.parentNode), i = rows.indexOf(item), t;
     if (dir === "up" || dir === "down") {
+      var planner = !d.parent && window.WsLabelFolders?.drag(item, item.parentNode);
+      if (planner) return planner.key(dir === "up" ? -1 : 1);
       t = rows[dir === "up" ? i - 1 : i + 1];
       if (!t) return null;
       var tf = rowFacts(t);
@@ -688,6 +704,7 @@
         held = null;
         return s;
       },
+      retain: function (matches) { if (held && !matches(held.html)) held = null; },
       forget: function () { held = null; }
     };
   }
@@ -910,8 +927,10 @@
     wtRollup(r);
   }
 
-  // Summarize only live rows hidden by a worktree fold; ended lists are separate.
-  function wtRollup(r) {
+  // Folder folds supply their exact ownership rows. Worktree folds still
+  // summarize the entire live section, independent of folder visibility.
+  function wtRollup(r, folder, members) {
+    if (folder) return summarize(folder, members, ":scope > .wt-rollup");
     Array.prototype.forEach.call(r.querySelectorAll(".rwt.wtcur"), function (wt) {
       if (!hasClass(wt, "wtcol")) wt.classList.remove("wtcur");
     });
@@ -920,6 +939,9 @@
       Array.prototype.forEach.call(box ? box.children : [], function (child) {
         if (hasClass(child, "rkids")) rows = rows.concat(rowsIn(child));
       });
+      summarize(wt, rows, ":scope > .wthd > .wt-rollup");
+    });
+    function summarize(wt, rows, selector) {
       var attn = false, working = false, sub = 0, exec = 0, userExec = 0, cron = 0, cur = false, svg = null, execSVG = null, userExecSVG = null, cronSVG = null, asks = 0, askSVG = null;
       // Listed runner descendants are already included in their ancestor badge.
       var covered = new Set();
@@ -948,7 +970,7 @@
         if (c && !cronSVG) cronSVG = c.querySelector("svg");
       });
       wt.classList.toggle("wtcur", cur);
-      var slot = wt.querySelector(":scope > .wthd > .wt-rollup");
+      var slot = wt.querySelector(selector);
       if (!slot) return;
       // The shell's pre-paint marks runs before i18n loads; translator
       // readiness is part of the cache key so labels fill in once it does.
@@ -1014,7 +1036,7 @@
         slot.setAttribute("title", label); slot.setAttribute("aria-label", label); slot.setAttribute("role", "img");
       }
       slot.setAttribute("data-sig", sig);
-    });
+    }
   }
   // A group's header has two lifecycle buttons, archived
   // ("arch") and ended ("del"). Each opens a floating popup (dashboard-rail-
@@ -1507,6 +1529,7 @@
     dropRefusal: dropRefusal,
     kidsCollapsed: kidsCollapsed,
     wtCollapsed: wtCollapsed,
+    fullName: fullName,
     rowFacts: rowFacts,
     dropZone: dropZone,
     dropNoop: dropNoop,

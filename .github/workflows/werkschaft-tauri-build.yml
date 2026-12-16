@@ -16,6 +16,10 @@ name: Werkschaft Tauri packages
 on:
   workflow_call:
     inputs:
+      retry_deadline:
+        description: "Optional Unix-seconds cutoff; can only shorten the retry window"
+        type: string
+        default: ""
       version:
         type: string
         required: true
@@ -53,8 +57,54 @@ on:
         required: false
 
 jobs:
+  retry-budget:
+    name: Resolve retry window
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_started_at: ${{ steps.run-start.outputs.started }}
+      retry_deadline: ${{ steps.retry.outputs.retry_deadline }}
+    steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Read originating run start
+        id: run-start
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          echo "started=$started" >> "$GITHUB_OUTPUT"
+          echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"
+
+      - name: Check out current workflow retry helper
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-tools
+          sparse-checkout: agents-plugin-tool/scripts/ci_retry.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RETRY_INPUT: ${{ inputs.retry_deadline }}
+        run: python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 5
+
+
   package:
     name: Package Electron (${{ matrix.platform }}, ${{ matrix.arch }})
+    needs: retry-budget
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     permissions:
@@ -91,6 +141,11 @@ jobs:
         working-directory: agents-plugin-tool/desktop
         shell: ${{ matrix.shell }}
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.checkout_ref }}
@@ -107,15 +162,33 @@ jobs:
             exit 1
           fi
 
+      - name: Check out current workflow retry helper
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-tools
+          sparse-checkout: agents-plugin-tool/scripts/ci_retry.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.retry-budget.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.retry-budget.outputs.retry_deadline }}
+        run: python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 50
+
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: agents-plugin-tool/desktop/package-lock.json
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
 
       - name: Apply ephemeral canary core version
         if: inputs.bump_core != ''
@@ -189,7 +262,7 @@ jobs:
           node node_modules/electron/install.js
 
       - name: Test the shell, packaging and release contracts
-        run: npm test
+        run: python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" run tauri-shell -- npm test
 
       - name: Build the native speech addon
         if: runner.os != 'Linux'
@@ -248,7 +321,7 @@ jobs:
       - name: Launch the mounted DMG app with its bundled daemon
         if: runner.os == 'macOS'
         run: >-
-          node scripts/smoke-electron.cjs
+          python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" run electron-smoke -- node scripts/smoke-electron.cjs
           --app "${{ runner.temp }}/tauri-output/Werkschaft-darwin-arm64.dmg"
           --expect-feature speech.v1
 
@@ -270,14 +343,14 @@ jobs:
       - name: Launch the extracted portable app with its bundled daemon
         if: runner.os == 'Windows'
         run: >-
-          node scripts/smoke-electron.cjs
+          python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" run electron-smoke -- node scripts/smoke-electron.cjs
           --app "${{ runner.temp }}/tauri-output/Werkschaft-win32-x64-portable.zip"
           --expect-feature speech.v1
 
       - name: Launch the AppImage headlessly with its bundled daemon
         if: runner.os == 'Linux'
         run: >-
-          xvfb-run -a node scripts/smoke-electron.cjs
+          python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py" run appimage-smoke -- xvfb-run -a node scripts/smoke-electron.cjs
           --app "${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage"
 
       - name: Upload verified platform assets
@@ -295,6 +368,17 @@ jobs:
           path: ${{ runner.temp }}/ws-mcp-runtime-${{ matrix.runtime }}.${{ matrix.runtime_format }}
           if-no-files-found: error
           compression-level: 0
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: werkschaft-tauri-package-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   combine:
     name: Verify and combine Electron release assets

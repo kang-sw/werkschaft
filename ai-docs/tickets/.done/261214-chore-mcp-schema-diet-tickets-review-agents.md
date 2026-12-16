@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f01caa93da0e3f2b
 sage-review-completeness-reviewed: f01caa93da0e3f2b
+completed: 2026-12-16
 ---
 
 # MCP Schema Diet Batch 5: Tickets, Review, Path, and Agents (26 Tools)
@@ -116,3 +117,62 @@ Follows cross-child decisions `(60)`–`(74)` and `(76)` recorded in `261214-epi
 - Run `TestToolCatalogTypeScriptSyntax` with `tsc --noEmit` available and `TestToolCatalogTiersAndBudget` for all four (4211) working limits. Record before/after bytes and signed deltas for each fixture, including inputs, returns and briefs. Check (4228) against the base and recheck on integration. Verify accepted and rejected enum examples through both direct calls and `ws/do`, and measure the wire schemas in `ws` and `wsflow`.
 - `ws-toolgen -check` and `go test ./internal/mcp/... ./cmd/ws-toolgen/...` pass with zero tools from these 3 files left in any ratchet allowlist; if Go test files are modified, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` also pass per `ai-docs/manuals/testing.md`.
 - `### Result` reports before/after wire bytes, `<tool-catalog>` bytes, and `ws/doc` bytes for these 26 tools (including the 7 enabled Tier 1 `CatalogReturn` projections).
+
+### Result (cb2b56faf6) - 2026-12-16
+
+Implemented the 26 declarations and repaired discovery and worker guidance in `4c2a0f0337`. Removed 8 brief-size and 5 duplication exceptions. No owned exceptions remain. Regenerated the Go definitions and both JSON fixtures. Only the 26 owned definitions and detail hashes changed, with unchanged return types and no conv-board.txt changes.
+
+- Published seven Tier 1 projections. Five use Go bindings. The two explicit projections preserve the discovery/point and full/compact branches. Projected ticket keys are optional because fields can omit even the stem. Strict TypeScript checks confirmed bidirectional assignability of the old and factored full shapes. The compact worker default applies only when ws/do injects JSON for agent.list and full is absent.
+- T0 in both directions. Valid calls keep the same arguments and handler output. There is no stored data to recover. Only the two ticket types and review verdict gained literal unions. Dispatch passes them unchanged to exact validators (`server_dispatch_tickets_playbook.go:283–287,418–428`, `wsdoc/tickets_template.go:123–134`, `wsdoc/tickets_checklist.go:8–11,41–44`, `wsreview/ledger.go:274–278`). Preflight compares exact values (`do_tool.go:240–251`). Kept the 14 format strings, padded state/status inputs, empty grant authority and query filters open. The hidden delegation alias always returns a JSON notice (`companion_tools.go:481–486`).
+- Restored workflow terms in searchable prose because overview excludes parameter descriptions (`doc_tool.go:183–188`). A lead regression test covers 23 matches over 12 queries. Worker adaptation replaces the agent.spawn description (`agent_tools.go:504–512`), so authority carries its access rule. No discovery or execution gates changed.
+
+#### Catalog budgets
+
+Measured against `521dce3afc` with the same four catalog fixtures. All deltas fit the +499 B lead and +306 B worker allocations. The limits remain 28,000, 32,500, 14,000 and 8,500 B respectively. Recheck the combined catalogs and regenerate shared artifacts at integration.
+
+Fixture | Briefs | Inputs | Returns | Total
+---|---:|---:|---:|---:
+standard lead | 7158→6796 (-362) | 7659→7824 (+165) | 1668→2149 (+481) | 21648→21932 (+284)
+full lead | 9051→8689 (-362) | 11986→12151 (+165) | 2212→2693 (+481) | 29732→30016 (+284)
+Tier 1 lead | 3722→3524 (-198) | 4321→4433 (+112) | 845→1326 (+481) | 11365→11760 (+395)
+worker Tier 1 | 2473→2320 (-153) | 2135→2247 (+112) | 509→803 (+294) | 6709→6962 (+253)
+
+#### Per-tool bytes
+
+Measures canonical definitions, including hidden aliases, in each namespace. The last two columns use rendered ws/doc text and one isolated catalog per tool. Each isolated catalog includes its own scaffolding.
+
+Tool | ws | wsflow | ws/doc | Isolated catalog
+---|---:|---:|---:|---:
+tickets.query | 1421→1447 | 1421→1447 | 3765→3334 | 457→566
+tickets.close | 1433→1096 | 1433→1096 | 1497→1160 | 298→288
+review.marker | 1427→1005 | 1427→1005 | 1757→1319 | 244→350
+review.stamp | 1410→1149 | 1410→1149 | 1413→1185 | 245→274
+tickets.move | 1391→1094 | 1391→1094 | 1436→1149 | 275→265
+tickets.create_empty | 1059→972 | 1059→972 | 1172→1066 | 279→260
+tickets.template | 351→354 | 351→354 | 367→403 | 169→208
+tickets.checklist | 500→426 | 500→426 | 562→501 | 247→266
+tickets.sage_gate | 1206→1024 | 1206→1024 | 1225→1027 | 250→234
+tickets.sage_stamp | 1121→1011 | 1125→1015 | 1257→1108 | 310→271
+tickets.acquire | 1394→1198 | 1394→1198 | 1734→1511 | 321→294
+tickets.release | 1132→796 | 1132→796 | 1304→1019 | 245→214
+tickets.index_init | 884→783 | 884→783 | 1076→951 | 227→203
+tickets.verify | 907→696 | 907→696 | 1275→1011 | 243→268
+path.generate | 1277→1000 | 1277→1000 | 1263→1060 | 253→246
+path.write | 667→588 | 667→588 | 688→599 | 216→206
+delegation.report | 822→880 | 822→880 | 983→1153 | 381→307
+agent.spawn | 1397→1368 | 1397→1368 | 1544→1519 | 379→395
+agent.spawn_playbook | 1172→1201 | 1172→1201 | 1287→1314 | 319→329
+agent.interrupt | 615→572 | 615→572 | 681→679 | 184→223
+agent.list | 518→745 | 518→749 | 2002→1761 | 252→368
+agent.tiers | 539→527 | 539→527 | 1269→1246 | 202→191
+agent.spawn_batch | 1050→1045 | 1050→1045 | 1605→1573 | 351→332
+agent.collection_release | 451→477 | 451→477 | 591→552 | 288→223
+agent.grant | 1133→1358 | 1137→1362 | 1808→1942 | 354→348
+agent.revoke | 551→885 | 551→889 | 799→1010 | 232→218
+Total (except isolated catalog) | 25828→23697 | 25836→23713 | 34360→31152 | —
+
+#### Verification and review
+
+- Passed `ws-toolgen -check`, the catalog and return-shape checks with tsc 7.0.2, both direct and ws/do dispatch parity tests, all three ratchets, worker adaptation and golden parity. Largest wire definition was tickets.query at 1,447 B. Forwarding-worker agent.spawn was 1,442 B.
+- Passed `go test -parallel 4 -timeout 40m ./internal/mcp/... ./cmd/ws-toolgen/...` and both static guards (TestTestwaitRatchet and TestWindowsTestStaticGuards), zero warnings. An initial run exposed a pagination wording pin, now restored, and a 30-second offline-write timing limit. That test passed unchanged in isolation and both reduced-parallelism runs.
+- Full independent correctness, fit, test and performance review covered `521dce3afc..cb2b56faf6` and the repair `cb2b56faf6..4c2a0f0337`. All Important findings closed. No Critical findings. Minor coverage observations remain for independently matching archive and wip rows, checking echoed grant paths and authority, and permanently pinning all nested optional keys. The full shapes were compared directly against the base during this run.
