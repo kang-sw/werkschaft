@@ -154,8 +154,10 @@ func (p *boardExecution) interruptionLocked() string {
 		r.Results[key] = item
 	}
 	if truncated {
-		r.Error += ". Identifier lists truncated. Check the board before retrying"
+		r.Error += ". Identifier lists truncated"
 	}
+	// A crash can separate the board commit from the child checkpoint.
+	r.Error += ". Check the board for partial changes before retrying"
 	return p.clean(r.format(p.json))
 }
 
