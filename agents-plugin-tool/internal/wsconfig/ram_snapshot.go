@@ -43,6 +43,7 @@ type fileSnapshot struct {
 	harnessInstructions       map[string]cachedHarnessInstructions
 }
 type configDirectory struct {
+	watchedID    wsstate.FileID // Zero for parent watches and unverified directories.
 	revision     atomic.Uint64
 	healthy      atomic.Bool
 	rearm        atomic.Bool
@@ -64,6 +65,7 @@ func (d *configDirectory) start(dir string, now time.Time) {
 		d.stop()
 		d.stop = nil
 	}
+	d.watchedID = wsstate.FileID{}
 	d.attempted = now
 	d.healthy.Store(true)
 	// Missing optional directories are covered by their nearest existing parent.
@@ -108,6 +110,9 @@ func (d *configDirectory) start(dir string, now time.Time) {
 		d.healthy.Store(false)
 	}
 	d.stop = stop
+	if next == "" && d.healthy.Load() {
+		d.watchedID = configDirectoryID(dir)
+	}
 	if next != "" {
 		// Creation can race the initial parent watch arm. If the next component
 		// already exists, descend before trusting future nested file edits.
@@ -207,19 +212,11 @@ func evictConfigSnapshotLocked() {
 	}
 }
 
-// InvalidatePath synchronously reloads an already accessed config after a
-// successful write or authenticated cross-process notification. Unknown paths
-// are not admitted by notifications. The next hot read sees this revision.
+// InvalidatePath synchronously reloads known spellings of a config after a
+// write or authenticated notification. An empty publication forces a disk read
+// through each matching path without admitting the sender's spelling.
 func InvalidatePath(path string) {
-	path = filepath.Clean(path)
-	wsstate.InvalidateReadCache(path)
-	snapshots.Lock()
-	defer snapshots.Unlock()
-	if _, known := snapshots.files[path]; !known {
-		return
-	}
-	delete(snapshots.files, path)
-	_, _ = configSnapshotLocked(path)
+	publishConfigPath(path, nil, nil)
 }
 
 // CloseWatchers releases every OS handle and joins watcher goroutines. The
@@ -301,11 +298,69 @@ func readConfigFresh(path string) (Config, error) {
 	return cfg, err
 }
 
-// Atomic writers already own the committed bytes: publish them without an
-// extra open/read. Any later OS event can only cause a conservative reload.
-type configPublication struct {
+// A publication is bounded by the active snapshots. Keep the file pointer too:
+// eviction can leave its directory watch alive for a sibling.
+type configPublication map[string]configMatch
+
+type configMatch struct {
 	directory *configDirectory
+	snapshot  *fileSnapshot
 	revision  uint64
+	target    wsstate.FileID
+}
+
+func configDirectoryID(dir string) wsstate.FileID {
+	stamp, err := wsstate.StatPath(dir)
+	if err != nil {
+		return wsstate.FileID{}
+	}
+	return stamp.ID
+}
+
+// Match directories only. Resolving the leaf would follow a file symlink that
+// the writer's rename replaces. A leased name can suggest a candidate but can
+// neither prove identity nor exclude a retargeted alias.
+func configMatchesLocked(path string) configPublication {
+	matches := make(configPublication)
+	writer, base := filepath.Dir(path), filepath.Base(path)
+	var hint string
+	var target wsstate.FileID
+	for key, snap := range snapshots.files {
+		if filepath.Base(key) != base {
+			continue
+		}
+		if hint == "" {
+			target = configDirectoryID(writer)
+			if target == (wsstate.FileID{}) {
+				// Without an ID, even the writer's leased name may be stale.
+				hint = resolveCanonicalNotifyKey(notifyRawPath(writer))
+			} else {
+				hint = canonicalNotifyKey(writer)
+			}
+		}
+		dir := filepath.Dir(key)
+		d := snapshots.dirs[dir]
+		id := target
+		if dir != writer {
+			// Only a direct, healthy watch can rule out an unrelated
+			// directory without another filesystem probe.
+			if d.healthy.Load() && d.watchedID != (wsstate.FileID{}) &&
+				d.watchedID != target && !configWatchNameEqual(dir, hint) {
+				continue
+			}
+			id = configDirectoryID(dir)
+			if id == (wsstate.FileID{}) || target == (wsstate.FileID{}) {
+				if !configWatchNameEqual(dir, hint) && !configWatchNameEqual(canonicalNotifyKey(dir), hint) {
+					continue
+				}
+				id = wsstate.FileID{} // Uncertain matches must reload.
+			} else if id != target {
+				continue
+			}
+		}
+		matches[key] = configMatch{d, snap, d.revision.Load(), id}
+	}
+	return matches
 }
 
 // Capture before the atomic rename. A later event (including an un-flocked
@@ -313,11 +368,7 @@ type configPublication struct {
 func captureConfigPublication(path string) configPublication {
 	snapshots.Lock()
 	defer snapshots.Unlock()
-	d := snapshots.dirs[filepath.Dir(filepath.Clean(path))]
-	if d == nil {
-		return configPublication{}
-	}
-	return configPublication{d, d.revision.Load()}
+	return configMatchesLocked(filepath.Clean(path))
 }
 
 func publishConfigPath(path string, raw []byte, publication configPublication) {
@@ -325,15 +376,42 @@ func publishConfigPath(path string, raw []byte, publication configPublication) {
 	wsstate.InvalidateReadCache(path)
 	snapshots.Lock()
 	defer snapshots.Unlock()
-	previous := snapshots.files[path]
-	directory := snapshots.dirs[filepath.Dir(path)]
-	if previous == nil || directory == nil || directory != publication.directory {
-		return
+	current := configMatchesLocked(path)
+	// A writer can retarget after the rename. Paths that only matched before
+	// it may contain the commit, so refresh those from their own files too.
+	for key := range publication {
+		if _, ok := current[key]; !ok {
+			current[key] = configMatch{}
+		}
 	}
-	snapshots.clock++
-	snap := &fileSnapshot{checked: time.Now(), used: snapshots.clock, dirRevision: publication.revision, untracked: previous.untracked}
-	snap.err = json.Unmarshal(raw, &snap.cfg)
-	snapshots.files[path] = snap
+	for key, match := range current {
+		if key != path {
+			wsstate.InvalidateReadCache(key)
+		}
+		if snapshots.files[key] == nil {
+			continue // Evicted since capture.
+		}
+		if d := match.directory; d != nil && d.healthy.Load() && d.watchedID != match.target {
+			// A missing directory can appear before its parent event arrives.
+			d.rearm.Store(true)
+		}
+		before := publication[key]
+		if match.target == (wsstate.FileID{}) || match.target != before.target ||
+			match.directory != before.directory || match.snapshot != before.snapshot {
+			delete(snapshots.files, key)
+			_, _ = configSnapshotLocked(key)
+			continue
+		}
+		snapshots.clock++
+		// Never adopt a revision observed after the rename. An intervening
+		// event must force a reload on the next lookup.
+		snap := &fileSnapshot{
+			checked: time.Now(), used: snapshots.clock,
+			dirRevision: before.revision, untracked: match.snapshot.untracked,
+		}
+		snap.err = json.Unmarshal(raw, &snap.cfg)
+		snapshots.files[key] = snap
+	}
 }
 
 func configWatchNameEqual(a, b string) bool {
