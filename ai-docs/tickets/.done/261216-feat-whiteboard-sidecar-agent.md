@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ad8309202783267c
 sage-review-completeness-reviewed: ad8309202783267c
+completed: 2026-12-17
 ---
 
 # Persistent Whiteboard Sidecar Agent and Sync-First Execution
@@ -163,6 +164,21 @@ Depends on Phase 1's landed Result. Implements settled (5277)–(5279) and (5349
 
 **Verification boundary:** focused integration tests for repeated calls over compaction/restart, shared rotation on harness/tier-routing changes without routine child replacement, and unrecoverable/quota-exhausted replacement with fresh IDs and atomic binding-based authority transfer. Cover crashes immediately before and after the binding commit, a predecessor with a warm marker cache, unusable quota-target failure without replacement loops or account-slot switch, expiry, owner closure, predecessor revocation, stale-child authority, busy-call behavior, persistent survival after per-call completion/cancel, pending async completion after the lead turn ends, immediate warning rearming on failure/cancel, and per-request inbox/chip provenance including newer intervening input. Verify parent stream arrival order and single rich cards during async/restore without replaying accepted board commands. Assert default OFF, unchanged existing sessions and prompt/tool parity for runtime opt-in/off including in-flight work, fresh/restore and supported harnesses. Require exactly one `<ws:wref>` syntax line (~340 B) covering all five target forms and custom labels in the opted-in lead's assembled prompt. Assert that opted-in lead prompts, ambient input and rendered lead playbooks omit `whiteboard.update`, `whiteboard.query`, `<wb:*>` authoring commands and `<ws:view>` authoring grammar. Verify that sidecar commits cannot restore the full-manual knob. Exercise answers/selections/comments/close requests end to end. Measure spawn reuse, file operations per action, bounded active memory and lazy cold recovery. Use frontend fast gates and a live visual peek if rendering changes; broad unfiltered browser/race sweeps belong to integration/CI, not this bounded ticket's edit loop.
 
+### Result (5a66980172) - 2026-12-17
+
+- Hosted leads opt in with whiteboard_sidecar at creation or in session settings. The default is off. Prompt and tools change together. Across Claude, Codex, Agy, Werk and Pi-RPC, board guidance fell from 71 to 12 substantive lines with one 342-byte raw citation line. Disabling restored the original prompt.
+- Shared rotation preserves worker and board identity. Quota replacement requires a usable route and never switches accounts to recover quota. Published child classifications are cached with live binding checks for writes. Unchanged warm listings made zero marker reads.
+- Warnings follow accepted input. Bounded delivery IDs keep queued and active answers attributable across SQLite restart, including accepted steers on rejoined or durable turns. Legacy rewrite and reopen checks support conditional T0. A failed stamp clear on a holder-backed root stays dirty for retry while one settlement callback, the eligible advisory and held follow-up proceed without another wake.
+- A waiting checkpoint retains the original mail key until inline delivery or ordinary mail admission. Expiry can detach during the write. An abrupt crash between inline Done and synchronous retirement can produce a duplicate recovery notice with the same request ID. A crash between board and child writes can omit the latest IDs. Recovery advises inspecting the board and never replays edits.
+- Lead review repairs WB-01 through WB-04 span 6d5e880534..ac16df0a3d. Focused race checks passed at ca1905fb3f for MCP (200), runner (184) and ws-mcp (8). After WB-04 the expanded runner race selection passed 373 tests. All runs had zero skips or warnings. Both static guards, native and Windows runner vet, ticket verification and whitespace checks passed.
+- Merged develop at 2a9470ab79 in 1adbcaf057 and added regressions in 5a66980172. Ordinary aborted children retain the partial reply and diagnostic. Executor interruptions preserve the keyed report and usage-limit failures. Tagged steer replay waits for holder validation. Focused race checks passed 1,078 runner and 46 MCP tests with no skips. The runner emitted 28 compaction warning matches. Three static guards, native and Windows runner vet, whitespace, ticket and merge-tree checks passed.
+- Independent lead 4-lens full review cleared WB-04 (R3 dd22f68e at ac16df0a3d) and develop reconciliation (R4 daf99f7c at 5a66980172) with outcome clear, 0 blocking findings, conditional T0 intact, accepted WB-03 narrow crash-only residual retained, and Minor follow-ups WB-M01 through WB-M11 recorded (WB-M08 covered by tagged replay fixture).
+
 ## Draft Verification
 
 Before committing this ticket, run `tickets.verify` for its path and require `OK: true`, zero findings and zero warnings; inspect the diff for all six settled decisions, preserved (5033)=c and (5034)=a, no decision queue or ID fence, host neutrality and exact source citations. Keep the Korean frontmatter title and English H1/body; use the lifecycle location selected by the promotion handler under the current ticket conventions, with no fabricated phase Result or trailing whitespace. Source implementation tests are future phase work, not evidence claimed by this documentation commit.
+
+
+## Resolution (2026-12-17)
+
+Implemented whiteboard sidecar agent (Phases 1-2) and reconciled origin/develop @ 2a9470ab79 through 5a66980172; cleared independent 4-lens full review R3 (dd22f68e) and R4 (daf99f7c) with conditional T0 intact, accepted WB-03 narrow crash-only residual, and Minor follow-ups WB-M01..WB-M11 (WB-M08 covered).
