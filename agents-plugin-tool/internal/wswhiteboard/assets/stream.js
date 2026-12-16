@@ -366,9 +366,19 @@
   // its collapsed spacers referenced can never be restored from it.
   function forgetTopic(key, opts) { collectRowCache(key, key !== undefined && !!(opts && opts.force)); }
   function dropHost(rec, h) {
+    rollingHosts.delete(h);
+    // Both watches observe the topic, which may outlive this history.
+    dropWatch(h._wbFoldWatch); dropWatch(h._wbFillWatch);
+    h._wbFoldWatch = h._wbFillWatch = null;
+    h._wbHistoryBound = h._wbHistoryOut = h._wbRevealed = false;
+    if (h._wbHistoryFoldRetry) window.clearTimeout(h._wbHistoryFoldRetry);
+    if (h._wbHistoryNotify) window.cancelAnimationFrame(h._wbHistoryNotify);
+    h._wbHistoryFoldRetry = h._wbHistoryNotify = 0;
+    releaseHistory(h);
     rec.watches.forEach(dropWatch);
     rec.anchors.forEach(function (release) { release(); });
     if (h._wbHistoryObserver) h._wbHistoryObserver.disconnect();
+    h._wbHistoryObserver = null;
     if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner(h._wbRollingOwner);
     if (rowLedger) {
       rec.rows.forEach(function (e) { rowLedger.disposeOwner(e.owner); });
@@ -378,7 +388,7 @@
     liveOwners.delete(h._wbRollingOwner);
   }
   function rollingSweep() {
-    rollingHosts.forEach(function (rec, h) { if (h.isConnected === false) { dropHost(rec, h); rollingHosts.delete(h); } });
+    rollingHosts.forEach(function (rec, h) { if (h.isConnected === false) dropHost(rec, h); });
     collectRowCache();
   }
   function resetRolling() {
@@ -418,8 +428,7 @@
     if (window.wbAgo) window.wbAgo(h);
     if (window.wbBindBoard) window.wbBindBoard(h);
     if (!h._wbHistoryNotify) {
-      h._wbHistoryNotify = true;
-      window.requestAnimationFrame(function () {
+      h._wbHistoryNotify = window.requestAnimationFrame(function () {
         h._wbHistoryNotify = false;
         if (h.isConnected !== false) h.dispatchEvent(new CustomEvent('wbhistoryload', { bubbles: true, detail: { root: h } }));
       });
@@ -524,7 +533,11 @@
   // resumes in a later frame, sharing the round across all revealed histories.
   // Action promises settle on reset too, so a navigation waiter cannot hang.
   function resume(h, action, force) {
-    if (h && h.isConnected === false) releasePending(h);
+    if (h && h.isConnected === false) {
+      releasePending(h);
+      if (!action) return;
+      return force ? Promise.resolve().then(action) : Promise.resolve(null);
+    }
     var result;
     if (action) result = new Promise(function (resolve, reject) { resumeActions.push({ h: h, run: action, resolve: resolve, reject: reject }); });
     else if (h) resumeHistories.add(h);
@@ -737,6 +750,7 @@
   function shell(gap) {
     var copy = gap.cloneNode(false);
     copy.removeAttribute('data-lazy'); copy.removeAttribute('data-loading');
+    copy.removeAttribute('data-wb-range'); copy.removeAttribute('data-wb-sought');
     Array.from(gap.children).forEach(function (n) { copy.appendChild(n.cloneNode(!n.matches('template[data-history-gap]'))); });
     return copy;
   }
