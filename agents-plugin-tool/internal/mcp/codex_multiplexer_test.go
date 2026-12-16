@@ -2,10 +2,11 @@ package mcp
 
 import (
 	"encoding/json"
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 func TestCodexMultiplexerRegistration(t *testing.T) {
@@ -31,13 +32,18 @@ func TestCodexMultiplexerTuneAndList(t *testing.T) {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	cacheHome, configHome := t.TempDir(), t.TempDir()
+	wsCacheHome, wsConfigHome := t.TempDir(), t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheHome)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("WS_CACHE_HOME", wsCacheHome)
+	t.Setenv("WS_CONFIG_HOME", wsConfigHome)
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: []string{
 		"PATH=" + os.Getenv("PATH"),
 		"SystemRoot=" + os.Getenv("SystemRoot"),
 		"XDG_CACHE_HOME=" + cacheHome,
 		"XDG_CONFIG_HOME=" + configHome,
+		"WS_CACHE_HOME=" + wsCacheHome,
+		"WS_CONFIG_HOME=" + wsConfigHome,
 	}})
 	t.Cleanup(s.Close)
 	key, err := NewAgentKeyStore().MintLead(root)
