@@ -472,8 +472,8 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 		return r.index.Session(id)
 	})
 	inputs := refreshInputs{watch: slices.Clone(page.Watch), pids: slices.Clone(page.WatchPIDs), boardAgents: slices.Clone(page.BoardAgents)}
-	if s.Registration.Hosted && s.Registration.HostPID > 0 {
-		inputs.pids = append(inputs.pids, s.Registration.HostPID)
+	if s.Hosted && s.HostPID > 0 && s.SharedHolderID == "" {
+		inputs.pids = append(inputs.pids, s.HostPID)
 	}
 	r.timing.End(span, started, "")
 	span, started = "conv", r.timing.Start()

@@ -553,16 +553,16 @@ func (s *Server) hostedSessionKey() string {
 	return s.hostedKey
 }
 
-// resolveHostedSession reads the caller's hosted-session variables. The
-// daemon sets them on the harness it spawns, and every process below that
-// harness inherits them: a second harness the session starts, a CLI call
-// from its shell. So the key holds only for a server whose harness is the
-// process the session's registration names as host_pid:
+// resolveHostedSession uses the authenticated conversation when present.
+// A launcher can inherit the hosted variables from an ancestor, so without
+// token authentication it must prove that its own harness is the dedicated
+// process named by the registration.
 //
 //   - envHostedSession off, or no key, row path, or harness PID: not hosted.
 //     The harness PID comes from the launcher, so a ws-mcp started without
 //     it is never hosted.
-//   - host_pid equal to the harness PID: hosted.
+//   - shared holder: only the authenticated conversation can identify it.
+//   - dedicated host_pid equal to the harness PID: hosted.
 //   - host_pid another process: not hosted, silently. The variables were
 //     inherited.
 //   - host_pid zero or absent, or the row unreadable: the daemon writes the
@@ -577,8 +577,12 @@ func (s *Server) resolveHostedSession() string {
 	// bound s.conversation from its per-session token; when its key's reply-id
 	// matches that authenticated conversation, honor it directly even when the
 	// durable process has no separate OS harness PID (OwnerPID == 0).
-	if s.conversation != "" && key != "" && wsmailbox.ReplyID(key) == s.conversation {
-		return key
+	if s.conversation != "" {
+		if key != "" && wsmailbox.ReplyID(key) == s.conversation {
+			return key
+		}
+		// Never fall back to PID equality across authenticated conversations.
+		return ""
 	}
 	row := strings.TrimSpace(s.getenv(envHostedSessionRow))
 	harness := s.harnessPID()
@@ -587,10 +591,12 @@ func (s *Server) resolveHostedSession() string {
 	}
 	deadline := time.Now().Add(hostedRowWait)
 	for {
-		switch pid := hostedRowPID(row); {
-		case pid == harness:
+		switch reg := readHostedRow(row); {
+		case reg.SharedHolderID != "":
+			return ""
+		case reg.HostPID == harness:
 			return key
-		case pid > 0:
+		case reg.HostPID > 0:
 			return ""
 		}
 		if !time.Now().Before(deadline) {
@@ -607,18 +613,14 @@ func (s *Server) resolveHostedSession() string {
 	return ""
 }
 
-// hostedRowPID is the host_pid of the registration file at path; zero when
-// the file is unreadable, does not parse, or names none.
-func hostedRowPID(path string) int {
+// readHostedRow returns the zero registration while the row is unavailable.
+func readHostedRow(path string) wsdashboard.Registration {
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		return 0
-	}
 	var row wsdashboard.Registration
-	if err := json.Unmarshal(raw, &row); err != nil {
-		return 0
+	if err != nil || json.Unmarshal(raw, &row) != nil {
+		return wsdashboard.Registration{}
 	}
-	return row.HostPID
+	return row
 }
 
 // DropHarnessSessionEnv removes from this process's environment the
