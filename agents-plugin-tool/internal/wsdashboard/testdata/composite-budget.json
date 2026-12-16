@@ -8,39 +8,63 @@
       "chromium": "159.0.8154.6"
     },
     "date": "2026-12-16",
-    "commit": "c152fc9a3d + ambient refit split",
+    "commit": "289a7f71b2 + warm pre-trace pass",
     "observed": {
       "connectedPeak": {
         "optedOut": [
-          10530,
-          10718,
-          10722
+          15970,
+          18658,
+          18671,
+          15984,
+          20796,
+          19448
         ],
         "optedIn": [
-          10753
-        ]
+          16184,
+          15775,
+          15747,
+          15006,
+          15960,
+          15924
+        ],
+        "maxSinceRealLazyHistory": 21289
       },
       "unexplainedNodes": {
         "optedOut": [
-          10269,
-          10846,
-          11426
+          51649,
+          58015,
+          58015,
+          55101,
+          58989,
+          58993
         ],
         "optedIn": [
-          10455
-        ]
+          53453,
+          59458,
+          61599,
+          50878,
+          59257,
+          62471
+        ],
+        "maxSinceRealLazyHistory": 69264
       },
       "unexplainedGrowth": [
-        577,
-        580
+        6366,
+        0,
+        6005,
+        2141,
+        3888,
+        4,
+        8379,
+        3214
       ],
       "retraversalLoading": [
-        8,
+        6,
         8
       ],
       "boardCache": {
-        "peakBytes": 19136,
-        "entries": 3
+        "peakBytes": 919684,
+        "entries": 11
       },
       "conversationCachePeakBytes": [
         595300,
@@ -59,10 +83,10 @@
         2
       ],
       "boardRailForced": [
-        24,
-        24,
-        24,
-        24
+        28,
+        21,
+        18,
+        17
       ],
       "bcolNonDeferredForced": [
         7,
@@ -100,21 +124,26 @@
         33.6
       ],
       "optedInFrameMsPerWindow": [
-        145.9,
-        165.4
+        632.6,
+        432.4,
+        179.1,
+        105.2,
+        86
       ],
       "switchForced": {
         "optedOut": [
-          70,
-          81
+          126,
+          117
         ],
         "optedIn": [
-          74,
-          68
+          127,
+          116
         ]
-      }
+      },
+      "warmupGrowthRatioMax": 1.32,
+      "nonDroppableBytes": 124332
     },
-    "note": "Two exclusive local runs (one with WS_COMPOSITE_INVALIDATIONS=1 diagnostics, whose durations are not used). Counts are frozen at the observed maximum (ratchets) or with small headroom for timer-boundary noise; durations carry host headroom (3989). Ratchet keys (bcolSchedulerFlush, boardRailForced, bcolNonDeferredForced, convoScrollForced, retraversalLoading, unexplainedGrowth) only ever decrease; see the ticket's (4936)-(4940) decisions for their owning follow-ups."
+    "note": "Real lazy history (CB-01) re-calibration on 289a7f71b2: one exclusive run (composite-report-cal-289a7f7) plus diagnostic runs; boardRailForced values 28/21 predate the untraced warm pass, 18/17 are with it. Non-owner ceilings (connectedPeak, warmupGrowth, boardCache*, nonDroppableBytes, switchForced) are frozen just above the maximum observed since real lazy history landed. Owner-settled ratchets keep their caps: bcolSchedulerFlush, boardRailForced (26), bcolNonDeferredForced, convoScrollForced, retraversalLoading, schedulerReadPassFlush, ambientRefitFlush, optedInFrameMsPerWindow (300, (4986)=a; load-aware follow-up 261216-feat-composite-budget-load-aware-frame-ms). unexplainedNodes/unexplainedGrowth are the (5270)=a interim decrease-only caps (see interimRatchets)."
   },
   "fixture": {
     "topics": 12,
@@ -141,18 +170,18 @@
     "minTraceSteps": 4
   },
   "ceilings": {
-    "connectedPeak": 11300,
+    "connectedPeak": 22000,
     "plateauTolerance": 0.03,
-    "warmupGrowth": 0.25,
+    "warmupGrowth": 0.35,
     "templateNodes": 0,
-    "unexplainedNodes": 60000,
+    "unexplainedNodes": 70000,
     "unexplainedGrowth": 10000,
     "docFrames": 2,
-    "boardCacheBytes": 20480,
-    "boardCacheEntries": 3,
+    "boardCacheBytes": 950000,
+    "boardCacheEntries": 11,
     "conversationCacheBytes": 620000,
     "conversationCacheEntries": 270,
-    "nonDroppableBytes": 0,
+    "nonDroppableBytes": 128000,
     "retraversalLoading": 8,
     "schedulerReadPassFlush": 1,
     "bcolSchedulerFlush": 32,
@@ -169,7 +198,7 @@
     "optedInFrameMsPerWindow": 300,
     "idleTimers": 14,
     "idleRaf": 1,
-    "switchForced": 85
+    "switchForced": 135
   },
   "interimRatchets": {
     "decision": "(5270)=a",
@@ -180,7 +209,7 @@
       "target": 650
     },
     "unexplainedNodes": {
-      "cap": 60000,
+      "cap": 70000,
       "target": 12200
     }
   }

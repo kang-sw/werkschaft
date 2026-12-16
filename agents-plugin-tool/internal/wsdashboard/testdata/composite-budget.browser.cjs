@@ -154,7 +154,7 @@ async function resolveFrame(tab, fr) {
 // owner-settled RATCHETS sites of the traced surface, and hard ones
 // (everything else, including the unattributable).
 async function classify(tab, a, surface) {
-  const out = { hard: [], scheduler: [], phases: {}, schedulerFlushes: 0, schedulerMaxPerFlush: 0, ambientFlushes: 0, deferred: {}, deferredTotal: 0, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
+  const out = { hard: [], scheduler: [], phases: {}, schedulerFlushes: 0, schedulerMaxPerFlush: 0, ambientFlushes: 0, deferred: {}, deferredTotal: 0, deferredSites: {}, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
   for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
   for (const key of Object.keys(RATCHETS)) out.ratchets[key] = 0;
   const schedLayouts = [];
@@ -186,8 +186,10 @@ async function classify(tab, a, surface) {
       continue;
     }
     const r = await resolveFrame(tab, f.st[0]);
-    if (r.file && DEFERRED_BY_PATH.has(r.file) && !NOT_DEFERRED.includes(r.file)) { out.deferred[DEFERRED_BY_PATH.get(r.file)]++; out.deferredTotal++; continue; }
-    if (await underGestureLoop(tab, f.st)) { out.deferred[GESTURE_LOOP.rel]++; out.deferredTotal++; continue; }
+    // deferredSites (diagnostics): the top three frames of each deferred layout.
+    const deferredSite = () => { const k = f.where.split(' < ').slice(0, 3).join(' < '); out.deferredSites[k] = (out.deferredSites[k] || 0) + 1; };
+    if (r.file && DEFERRED_BY_PATH.has(r.file) && !NOT_DEFERRED.includes(r.file)) { out.deferred[DEFERRED_BY_PATH.get(r.file)]++; out.deferredTotal++; deferredSite(); continue; }
+    if (await underGestureLoop(tab, f.st)) { out.deferred[GESTURE_LOOP.rel]++; out.deferredTotal++; deferredSite(); continue; }
     const rk = await ratchetOf(tab, f.st, r, surface);
     if (rk) {
       out.ratchets[rk.key]++;
@@ -273,7 +275,7 @@ async function callbackSources(tab, a) {
   return out;
 }
 function summary(k) {
-  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, phases: k.phases, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, ambientFlushes: k.ambientFlushes, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred, ratchets: k.ratchets, ratchetSites: k.ratchetSites,
+  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, phases: k.phases, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, ambientFlushes: k.ambientFlushes, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred, deferredSites: k.deferredSites, ratchets: k.ratchets, ratchetSites: k.ratchetSites,
     writers: Object.fromEntries(Object.entries(k.writers).sort((a, b) => b[1] - a[1]).slice(0, 15)),
     hardWriters: Object.fromEntries(Object.entries(k.hardWriters).map(([s, w]) => [s, Object.fromEntries(Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 8))])) };
 }
@@ -1429,6 +1431,17 @@ async function runProfile(browser, name) {
       if (n < M.minTraceSteps) continue;
       await aim(tab, frame, sc);
       await settle(tab, frame, name + ' trace aimed');
+      // One untraced pass over the same window first: a window centred on
+      // estimated virtual heights still hydrates the topics it crosses, and
+      // that hydration (measured by the traversal cycles) would make the
+      // pure-scroll count depend on where the estimate put the window. The
+      // traced passes then scroll a settled window.
+      await wheelBlind(tab, frame, sc, 1, n, D);
+      await settle(tab, frame, name + ' trace warm down');
+      await wheelBlind(tab, frame, sc, -1, n, D);
+      await settle(tab, frame, name + ' trace warm up');
+      await aim(tab, frame, sc);
+      await settle(tab, frame, name + ' trace re-aimed');
       // Two windows (down, then back up) with the scroll position read
       // between them, outside any window: the intended surface must really
       // move both ways (CB-07) and no harness geometry read lands in a trace.
