@@ -61,6 +61,27 @@ func TestFoldWindowDefaultsAndKeys(t *testing.T) {
 	}
 }
 
+func TestFoldWindowResolution(t *testing.T) {
+	t.Parallel()
+	var cache WindowCache
+	key := WindowKey{Harness: "agy", Model: "small"}
+	check := func(observed, effective int, source string) {
+		t.Helper()
+		want := WindowResolution{Observed: observed, Effective: effective, Source: source}
+		if got := cache.ResolveWindow(context.Background(), key, nil); got != want {
+			t.Fatalf("window resolution = %+v, want %+v", got, want)
+		}
+	}
+	check(0, 200_000, "fallback")
+	cache.Tighten(key, 120_000)
+	check(0, 120_000, "overflow")
+	cache.Observe(key, 1_048_576)
+	cache.Observe(key, math.MaxInt64)
+	check(1_048_576, 120_000, "overflow")
+	cache.Observe(key, 80_000)
+	check(80_000, 80_000, "observed")
+}
+
 func TestFoldWindowProbeOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
