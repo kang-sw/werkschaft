@@ -23,6 +23,8 @@ func TestCITestShardSelection(t *testing.T) {
 		t.Skip("bash unavailable")
 	}
 	t.Setenv("CI_TEST_SHARD_PREPARED_ASSETS", "")
+	// This fixture tests legacy selection/flag forwarding, not retry evidence.
+	t.Setenv("WS_TEST_MAX_RETRIES", "0")
 	// Model an outer CI shard's log directory. Nested shard commands must use
 	// their own temporary logs and leave the outer writer's files untouched.
 	outerLogs := t.TempDir()
@@ -37,7 +39,8 @@ func TestCITestShardSelection(t *testing.T) {
 	shardEnv := func() []string {
 		var env []string
 		for _, entry := range os.Environ() {
-			if !strings.HasPrefix(strings.ToUpper(entry), "WS_SHARD_") {
+			key := strings.ToUpper(strings.SplitN(entry, "=", 2)[0])
+			if !strings.HasPrefix(key, "WS_SHARD_") && !strings.HasPrefix(key, "WS_TEST_RETRY_") {
 				env = append(env, entry)
 			}
 		}
@@ -557,12 +560,12 @@ fi
 	}
 
 	liteJob := ciWorkflowJobs(t, string(workflow))["lite"]
-	if strings.Contains(liteJob, "\n    if:") || !strings.Contains(liteJob, "\n    needs: prep") {
+	if strings.Contains(liteJob, "\n    if:") || !reflect.DeepEqual(ciJobNeeds(t, liteJob), []string{"prep", "test-matrix"}) {
 		t.Fatal("lite must run unconditionally after prep")
 	}
 	for _, want := range []string{
 		"name: go test (ubuntu-latest, lite)", "runs-on: ubuntu-latest", "WS_TEST_EMBEDDED_PACKAGES:", "WS_REQUIRE_FRONTEND_BUILD:",
-		"run: bash scripts/ci-test-shard.sh lite all", "go test -short -race",
+		"run: bash scripts/ci-test-shard.sh lite all", "go test -json -short -race",
 	} {
 		if !strings.Contains(liteJob, want) {
 			t.Errorf("lite job is missing %q", want)
@@ -750,7 +753,7 @@ func TestCIWaitBudgetTimeoutAlignment(t *testing.T) {
 	if !strings.Contains(liteJob, "timeout-minutes: 25") {
 		t.Error("lite job must keep its 25-minute job timeout")
 	}
-	if !strings.Contains(liteJob, "go test -short -race -count=1 -timeout 7m") {
+	if !strings.Contains(liteJob, "go test -json -short -race -count=1 -timeout 7m") {
 		t.Error("lite race step must use the 7m Go test timeout that fits the 25m lite job")
 	}
 }
@@ -1225,7 +1228,8 @@ func TestCIReleasePublication(t *testing.T) {
 	}
 	for _, want := range []string{
 		"uses: actions/download-artifact@", "name: ws-mcp-assets", "path: agents-plugin-tool/dist",
-		"sha256sum -c SHA256SUMS", "dist\\ws-mcp-windows-amd64.exe", "& $exe smoke --root $root",
+		"sha256sum -c SHA256SUMS", "dist\\ws-mcp-windows-amd64.exe",
+		`run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'`,
 	} {
 		if !strings.Contains(smoke, want) {
 			t.Errorf("windows-smoke missing %q", want)
@@ -1461,7 +1465,7 @@ func TestCIElectronCutoverContracts(t *testing.T) {
 	}
 	desktop, _, _ = strings.Cut(desktop, "\n  # Explicit job names")
 	for _, required := range []string{
-		"run: npm test",
+		"run: python ../scripts/ci_retry.py run desktop-shell -- npm test",
 		"working-directory: agents-plugin-tool/desktop/native/speech",
 		"cargo test --locked",
 		"cargo clippy --locked --all-targets -- -D warnings",
@@ -2177,8 +2181,22 @@ func TestCIReleaseTagCheckout(t *testing.T) {
 			"inputs.tag_sha != ''", "${{ inputs.tag_sha }}", false},
 	}
 	for _, s := range sites {
-		if n := strings.Count(s.job, "uses: actions/checkout@"); n != 1 {
-			t.Errorf("%s has %d checkouts, want 1", s.name, n)
+		wantCheckouts := 1
+		if strings.Contains(s.job, "      - name: Check out current workflow retry helper\n") {
+			helper := ciStepBlock(t, s.job, "Check out current workflow retry helper")
+			for _, want := range []string{
+				"uses: actions/checkout@v5\n", "ref: ${{ github.workflow_sha }}\n",
+				"path: .ci-tools\n", "sparse-checkout: agents-plugin-tool/scripts/ci_retry.py\n",
+				"sparse-checkout-cone-mode: false\n", "persist-credentials: false\n",
+			} {
+				if !strings.Contains(helper, want) {
+					t.Errorf("%s helper checkout missing %q", s.name, want)
+				}
+			}
+			wantCheckouts++
+		}
+		if n := strings.Count(s.job, "uses: actions/checkout@"); n != wantCheckouts {
+			t.Errorf("%s has %d checkouts, want %d (one release source plus any pinned helper)", s.name, n, wantCheckouts)
 		}
 		checkout := strings.Index(s.job, s.checkout)
 		check := strings.Index(s.job, "      - name: "+confirm+"\n")
@@ -2488,4 +2506,181 @@ exit 0
 			t.Errorf("stable create must attach the native assets first: %q", create)
 		}
 	})
+}
+
+// Workflow wiring stays here; runner behavior is covered by the Python suites.
+func TestCIRetryWorkflowCommands(t *testing.T) {
+	const helper = `python "${{ github.workspace }}/.ci-tools/agents-plugin-tool/scripts/ci_retry.py"`
+	for _, tt := range []struct {
+		workflow, job, step, command string
+	}{
+		{"ws-mcp-ci.yml", "prep", "Verify and build the TypeScript frontend", "python scripts/ci_retry.py run frontend-verify -- npm run --prefix frontend verify"},
+		{"ws-mcp-ci.yml", "prep", "Generate and verify embedded workflow packages", "python scripts/ci_retry.py run package-assets -- python -m unittest discover -s scripts -p test_generate_package_assets.py -v"},
+		{"ws-mcp-ci.yml", "lite", "Test wsflow package and release version contracts", "python scripts/ci_retry.py run wsflow-contracts -- python -m unittest discover -s ../agents-plugin-wsflow/tests -v"},
+		{"ws-mcp-ci.yml", "lite", "Test wsflow package and release version contracts", "python scripts/ci_retry.py run version-contracts -- python -m unittest discover -s scripts -p 'test_*version.py' -v"},
+		{"ws-mcp-ci.yml", "lite", "Test daemon rebuild helper contracts", "python agents-plugin-tool/scripts/ci_retry.py run dev-contracts -- python -m unittest discover -s scripts -p 'test_dev*.py' -v"},
+		{"ws-mcp-ci.yml", "lite", "Test CI retry runner fixtures", "python scripts/ci_retry.py run shard-fixtures -- python -m unittest discover -s scripts -p test_ci_test_shard.py -v"},
+		{"ws-mcp-ci.yml", "lite", "Test CI retry runner fixtures", "python scripts/ci_retry.py run retry-fixtures -- python -m unittest discover -s scripts -p test_ci_retry.py -v"},
+		{"ws-mcp-ci.yml", "lite", "Race-check in-memory routing and serialization", "python scripts/ci_retry.py run lite-race -- go test -json -short -race -count=1 -timeout 7m ./internal/wsdashboard ./internal/wswhiteboard ./internal/wsagent ./internal/wslive -run '^(TestDaemonSetCompanionPersonaChangedTriggers|TestTopicTicketsRoundTrip|TestACPDeadSessionRPC|TestUIRingReplaysUnchanged)$'"},
+		{"ws-mcp-ci.yml", "desktop", "Run the shell's tests", "python ../scripts/ci_retry.py run desktop-shell -- npm test"},
+		{"ws-mcp-ci.yml", "desktop", "Run the desktop script tests", "python ../scripts/ci_retry.py run desktop-build-slot -- python -m unittest discover -s scripts -p test_build_slot.py -v"},
+		{"ws-mcp-ci.yml", "desktop", "Run the desktop script tests", "python ../scripts/ci_retry.py run desktop-evaluation-feed -- python scripts/test-evaluation-feed.py -v"},
+		{"ws-mcp-ci.yml", "desktop", "Run the desktop script tests", "python ../scripts/ci_retry.py run windows-version-info -- python ../scripts/test_windows_version_info.py -v"},
+		{"ws-mcp-ci.yml", "desktop", "Test the native speech addon", "python ../../../scripts/ci_retry.py run desktop-speech -- cargo test --locked"},
+		{"pages.yml", "build", "Test the release data and download contracts", "python agents-plugin-tool/scripts/ci_retry.py run pages-contracts -- node --test scripts/test-werkschaft-release-data.mjs"},
+		{"werkschaft-tauri-build.yml", "package", "Test the shell, packaging and release contracts", helper + " run tauri-shell -- npm test"},
+		{"werkschaft-tauri-build.yml", "package", "Launch the mounted DMG app with its bundled daemon", helper + ` run electron-smoke -- node scripts/smoke-electron.cjs --app "${{ runner.temp }}/tauri-output/Werkschaft-darwin-arm64.dmg" --expect-feature speech.v1`},
+		{"werkschaft-tauri-build.yml", "package", "Launch the extracted portable app with its bundled daemon", helper + ` run electron-smoke -- node scripts/smoke-electron.cjs --app "${{ runner.temp }}/tauri-output/Werkschaft-win32-x64-portable.zip" --expect-feature speech.v1`},
+		{"werkschaft-tauri-build.yml", "package", "Launch the AppImage headlessly with its bundled daemon", helper + ` run appimage-smoke -- xvfb-run -a node scripts/smoke-electron.cjs --app "${{ runner.temp }}/tauri-output/Werkschaft-linux-x64.AppImage"`},
+		{"ws-mcp-release.yml", "windows-smoke", "Run Windows executable smoke", helper + ` run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'`},
+		{"ws-canary.yml", "windows-smoke", "Run Windows executable smoke", `python scripts/ci_retry.py run native-smoke -- pwsh -NoProfile -Command '& .\dist\ws-mcp-windows-amd64.exe smoke --root ..; exit $LASTEXITCODE'`},
+	} {
+		t.Run(tt.workflow+"/"+tt.job+"/"+tt.step, func(t *testing.T) {
+			job := ciWorkflowJobs(t, ciReadWorkflow(t, tt.workflow))[tt.job]
+			step := ciStepBlock(t, job, tt.step)
+			// Fold YAML command continuations without changing argument ordering.
+			if !strings.Contains(strings.Join(strings.Fields(step), " "), tt.command) {
+				t.Errorf("retry command missing %q", tt.command)
+			}
+			if strings.Index(job, "      - name: Set retry deadline\n") >= strings.Index(job, "      - name: "+tt.step+"\n") {
+				t.Error("deadline must be established before the test command")
+			}
+		})
+	}
+	jobs := ciWorkflowJobs(t, ciReadWorkflow(t, "ws-mcp-ci.yml"))
+	for _, id := range []string{"test", "lite", "long-ubuntu", "long-windows"} {
+		for _, line := range strings.Split(jobs[id], "\n") {
+			if strings.Contains(line, "bash scripts/ci-test-shard.sh") && strings.Contains(line, "ci_retry.py") {
+				t.Errorf("%s must not nest the shard's selective retries inside command retries", id)
+			}
+		}
+	}
+	for id, want := range map[string]string{"prep": "agents-plugin-tool", "lite": "agents-plugin-tool", "desktop": "agents-plugin-tool/desktop"} {
+		defaults := ciMappingEntry(t, jobs[id], 4, "defaults")
+		if !strings.Contains(defaults, "working-directory: "+want+"\n") {
+			t.Errorf("%s lost its command working directory %q", id, want)
+		}
+	}
+	if !strings.Contains(ciStepBlock(t, jobs["lite"], "Test daemon rebuild helper contracts"), "working-directory: ${{ github.workspace }}") ||
+		!strings.Contains(ciStepBlock(t, jobs["desktop"], "Test the native speech addon"), "working-directory: agents-plugin-tool/desktop/native/speech") {
+		t.Error("root Python or native speech working-directory override missing")
+	}
+}
+
+func TestCIRetryDeadlinePropagationAndLogs(t *testing.T) {
+	for _, tt := range []struct {
+		workflow, job, source, minutes string
+		shard                          bool
+	}{
+		{"ws-mcp-ci.yml", "test-matrix", "", "5", false},
+		{"ws-mcp-ci.yml", "prep", "test-matrix", "15", false},
+		{"ws-mcp-ci.yml", "test", "test-matrix", "25", true},
+		{"ws-mcp-ci.yml", "lite", "test-matrix", "25", true},
+		{"ws-mcp-ci.yml", "desktop", "test-matrix", "40", false},
+		{"ws-mcp-ci.yml", "long-ubuntu", "test-matrix", "25", true},
+		{"ws-mcp-ci.yml", "long-windows", "test-matrix", "25", true},
+		{"ws-canary.yml", "plan", "", "10", false},
+		{"ws-canary.yml", "windows-smoke", "plan", "15", false},
+		{"ws-mcp-release.yml", "build", "", "20", false},
+		{"ws-mcp-release.yml", "windows-smoke", "build", "15", false},
+		{"werkschaft-tauri-build.yml", "retry-budget", "", "5", false},
+		{"werkschaft-tauri-build.yml", "package", "retry-budget", "50", false},
+		{"pages.yml", "build", "", "10", false},
+	} {
+		t.Run(tt.workflow+"/"+tt.job, func(t *testing.T) {
+			job := ciWorkflowJobs(t, ciReadWorkflow(t, tt.workflow))[tt.job]
+			if ciMappingEntry(t, job, 4, "timeout-minutes") != "    timeout-minutes: "+tt.minutes+"\n" {
+				t.Error("outer job timeout changed")
+			}
+			capture := ciStepBlock(t, job, "Capture job start")
+			if !strings.Contains(capture, `echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"`) || strings.Index(job, capture) > strings.Index(job, "uses: actions/checkout@") {
+				t.Error("job budget must include checkout and setup time")
+			}
+			deadline := ciStepBlock(t, job, "Set retry deadline")
+			if !strings.Contains(deadline, "deadline --job-minutes "+tt.minutes+"\n") || !strings.Contains(deadline, "working-directory: .\n") {
+				t.Error("deadline must use this job's budget from the workspace root")
+			}
+			if tt.source != "" {
+				if !strings.Contains(deadline, "WS_RETRY_INPUT: ${{ needs."+tt.source+".outputs.retry_deadline }}") {
+					t.Error("consumer lost the shared absolute cutoff")
+				}
+				// Release build publishes a cutoff but not a run-start output.
+				if tt.source != "build" && !strings.Contains(deadline, "WS_RUN_STARTED_AT: ${{ needs."+tt.source+".outputs.run_started_at }}") {
+					t.Error("consumer must retain originating run start")
+				}
+			} else {
+				origin := ciStepBlock(t, job, "Read originating run start")
+				if !strings.Contains(origin, `actions/runs/$GITHUB_RUN_ID" --jq .run_started_at`) || !strings.Contains(origin, `echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"`) {
+					t.Error("deadline origin must come from the run, not the delayed job start")
+				}
+				if tt.workflow != "pages.yml" && tt.workflow != "ws-mcp-release.yml" && !strings.Contains(deadline, "WS_RETRY_INPUT: ${{ inputs.retry_deadline }}") {
+					t.Error("dispatch/reusable input cutoff must reach the origin job")
+				}
+			}
+			if tt.source == "" && tt.workflow != "pages.yml" {
+				if !strings.Contains(ciMappingEntry(t, job, 4, "outputs"), "retry_deadline: ${{ steps.retry.outputs.retry_deadline }}") {
+					t.Error("origin must publish the absolute cutoff to downstream jobs")
+				}
+			}
+			// Origin-only jobs execute no tests and need no attempt artifacts.
+			if tt.job == "test-matrix" || tt.job == "plan" || tt.job == "retry-budget" || tt.workflow == "ws-mcp-release.yml" && tt.job == "build" {
+				return
+			}
+			upload := ciStepBlock(t, job, "Upload retry logs")
+			for _, want := range []string{"if: always()\n", "uses: actions/upload-artifact@", "${{ runner.temp }}/ci-retry-logs/*.log", "if-no-files-found: ignore"} {
+				if !strings.Contains(upload, want) {
+					t.Errorf("recovered runs must retain retry diagnostics: missing %q", want)
+				}
+			}
+			if tt.shard {
+				shardUpload := upload
+				if tt.job == "test" {
+					shardUpload = ciStepBlock(t, job, "Upload shard logs")
+				}
+				for _, want := range []string{"if: always()\n", "uses: actions/upload-artifact@", "${{ runner.temp }}/ci-shard-logs/*.log"} {
+					if !strings.Contains(shardUpload, want) {
+						t.Errorf("must retain original shard diagnostics on recovery: missing %q", want)
+					}
+				}
+			}
+		})
+	}
+	for _, tt := range []struct{ workflow, job, source, target string }{
+		{"ws-canary.yml", "ci", "plan", "ws-mcp-ci.yml"},
+		{"ws-canary.yml", "tauri-desktop", "plan", "werkschaft-tauri-build.yml"},
+		{"ws-mcp-release.yml", "tauri-desktop", "build", "werkschaft-tauri-build.yml"},
+	} {
+		job := ciWorkflowJobs(t, ciReadWorkflow(t, tt.workflow))[tt.job]
+		if !strings.Contains(job, "uses: ./.github/workflows/"+tt.target) || !strings.Contains(ciMappingEntry(t, job, 4, "with"), "retry_deadline: ${{ needs."+tt.source+".outputs.retry_deadline }}") {
+			t.Errorf("%s/%s must forward the same absolute deadline to %s", tt.workflow, tt.job, tt.target)
+		}
+	}
+	ci := ciReadWorkflow(t, "ws-mcp-ci.yml")
+	for _, event := range []string{"workflow_call", "workflow_dispatch"} {
+		entry := ciMappingEntry(t, ci, 2, event)
+		input := ciMappingEntry(t, entry, 6, "retry_deadline")
+		if !strings.Contains(input, "type: string\n") || !strings.Contains(input, `default: ""`) {
+			t.Errorf("%s must accept an optional absolute deadline", event)
+		}
+	}
+}
+
+func TestCIRetryBash32SyntaxContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ci-test-shard.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ignore comment-only documentation of unsupported Bash constructs.
+	var lines []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			lines = append(lines, line)
+		}
+	}
+	script := strings.Join(lines, "\n")
+	for _, pattern := range []string{`\b(?:declare|local|typeset)\s+-[a-zA-Z]*[An]`, `\b(?:mapfile|readarray)\b`, `\$\{[^}\n]*,,`, `\bwait\s+-n\b`} {
+		if regexp.MustCompile(pattern).MatchString(script) {
+			t.Errorf("Bash 3.2 cannot execute %s", pattern)
+		}
+	}
 }
