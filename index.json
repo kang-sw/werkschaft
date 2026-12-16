@@ -443,7 +443,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T23:51:21Z"
+        "touched_at": "2026-12-16T23:51:52Z",
+        "impl": {
+          "branch": "impl/develop/vest-mower-sleet"
+        }
       }
     },
     "261216-bug-wsagent-void-cancelled-steer-drain-false-notice": {
