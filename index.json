@@ -515,7 +515,14 @@
       "registered_at": "2026-12-16T05:45:02Z"
     },
     "261216-bug-worktree-release-settlement-barrier": {
-      "registered_at": "2026-12-16T08:08:14Z"
+      "registered_at": "2026-12-16T08:08:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T08:42:45Z"
+      }
     },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
