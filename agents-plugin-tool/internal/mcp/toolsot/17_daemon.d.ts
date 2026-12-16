@@ -349,7 +349,7 @@ declare namespace ws {
 declare namespace ws {
   namespace daemon {
     /**
-     * Hosted top-level leads only (opted-in, companion-body or companion-work). Start, stop or inspect a time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session. Starting a new one replaces it.
+     * Hosted top-level leads only (opted-in, companion-body or companion-work). Start, stop or inspect an opt-in, time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session. Starting a new one replaces it.
      * @returnsGo wsdashboard.DaemonMonitorStatus
      * @tier 2
      * @brief Monitor structural dashboard UI events without typed text.

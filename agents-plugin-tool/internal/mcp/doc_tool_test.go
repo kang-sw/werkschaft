@@ -1258,11 +1258,13 @@ func TestDocStudioDaemonSessionDiscoveryTerms(t *testing.T) {
 		s, key, _, _ := bodyGuideConnection(t, wsagent.BackendClaude)
 		check(t, s, key, daemonHighlightTool, "bubble", "after_click_message", "finish_label")
 		check(t, s, key, daemonDOMTool, "tab_id", "generation")
+		check(t, s, key, daemonMonitorTool, "opt-in")
 	})
 	t.Run("lead", func(t *testing.T) {
 		s, key := doTestServer(t)
-		check(t, s, key, "session.call_user", "disarm", "alarm_id")
-		check(t, s, key, "session.request_hire", "compaction", "owner-facing")
+		check(t, s, key, "session.call_user", "disarm", "alarm_id", "topic", "discussion")
+		check(t, s, key, "session.request_hire", "compaction", "owner-facing", "approval")
+		check(t, s, key, "session.roster", "subagents")
 		check(t, s, key, "cron", "unique", "offset")
 	})
 }

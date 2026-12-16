@@ -4342,7 +4342,7 @@
     "name": "playbook.render"
   },
   {
-    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. A matching alarm_id disarms the alarm only after successful dispatch.",
+    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch.",
     "inputSchema": {
       "properties": {
         "alarm_id": {
@@ -4413,7 +4413,7 @@
     "name": "session.call_user"
   },
   {
-    "description": "Owner-enabled top-level leads only. Request an owner-approved hosted peer without blocking. Give an owner-facing reason and recovery_context for compaction (max 16 KiB). Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.",
+    "description": "Owner-enabled top-level leads only. Request an owner-approved hosted peer without blocking. Give an owner-facing reason for approval and recovery_context for compaction (max 16 KiB). Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.",
     "inputSchema": {
       "properties": {
         "effort": {
@@ -4459,7 +4459,7 @@
     "name": "session.request_hire"
   },
   {
-    "description": "Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running agents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.",
+    "description": "Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running subagents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -5465,7 +5465,7 @@
     "name": "daemon.highlight"
   },
   {
-    "description": "Hosted top-level leads only (opted-in, companion-body or companion-work). Start, stop or inspect a time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session. Starting a new one replaces it.",
+    "description": "Hosted top-level leads only (opted-in, companion-body or companion-work). Start, stop or inspect an opt-in, time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session. Starting a new one replaces it.",
     "inputSchema": {
       "properties": {
         "action": {

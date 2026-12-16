@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace session {
     /**
-     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. A matching alarm_id disarms the alarm only after successful dispatch.
+     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch.
      * @tier 2
      * @brief Summon the user. Top-level leads only.
      */
@@ -30,7 +30,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Owner-enabled top-level leads only. Request an owner-approved hosted peer without blocking. Give an owner-facing reason and recovery_context for compaction (max 16 KiB). Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.
+     * Owner-enabled top-level leads only. Request an owner-approved hosted peer without blocking. Give an owner-facing reason for approval and recovery_context for compaction (max 16 KiB). Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.
      * @returnShape { request_id: string; status: string; notice: string }
      * @tier 2
      * @brief Request a hosted peer. Enabled top-level leads only.
@@ -75,7 +75,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running agents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.
+     * Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running subagents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.
      * @returnsGo wsdashboard.SessionRosterRow[]
      * @tier 2
      * @brief List nested hosted sessions.
