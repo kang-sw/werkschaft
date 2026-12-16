@@ -118,9 +118,18 @@ func (d *configDirectory) start(dir string, now time.Time) {
 		d.watchedID = configDirectoryID(dir)
 	}
 	if next != "" {
-		// Creation can race the initial parent watch arm. If the next component
-		// already exists, descend before trusting future nested file edits.
-		if info, err := wsstate.Stat(filepath.Join(watched, next)); err == nil && info.IsDir() {
+		// Check after arming to catch creation during setup. A dangling link
+		// looks absent to Stat, but its target can appear without a parent event.
+		info, err := wsstate.Lstat(filepath.Join(watched, next))
+		switch {
+		case err == nil && info.Mode()&os.ModeSymlink != 0:
+			d.canonicalDir = ""
+			d.healthy.Store(false)
+			if d.stop != nil {
+				d.stop()
+				d.stop = nil
+			}
+		case err == nil && info.IsDir():
 			d.rearm.Store(true)
 		}
 	}
@@ -363,13 +372,18 @@ func configMatchesLocked(path string) configPublication {
 				(target == (wsstate.FileID{}) || d.watchedID != target) {
 				continue
 			}
-			id = configDirectoryID(dir)
-			if id == (wsstate.FileID{}) || target == (wsstate.FileID{}) {
+			stamp, err := wsstate.StatPath(dir)
+			// A missing alias cannot name an existing writer directory. Avoid
+			// resolving its ancestors, but keep the fallback for other errors.
+			if d.canonicalDir == "" && target != (wsstate.FileID{}) && os.IsNotExist(err) {
+				continue
+			}
+			if err != nil || stamp.ID == (wsstate.FileID{}) || target == (wsstate.FileID{}) {
 				if d.canonicalDir == "" && !configWatchNameEqual(resolveCanonicalNotifyKey(notifyRawPath(dir)), hint) {
 					continue
 				}
 				id = wsstate.FileID{} // Uncertain matches must reload.
-			} else if id != target {
+			} else if stamp.ID != target {
 				continue
 			}
 		}
