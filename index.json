@@ -491,19 +491,6 @@
     "261216-bug-session-switch-fresh-read-hydration-503": {
       "registered_at": "2026-12-16T12:28:11Z"
     },
-    "261216-bug-sweep28-wsconfig-alias-probe-lock": {
-      "registered_at": "2026-12-16T11:06:28Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T11:16:39Z",
-        "impl": {
-          "branch": "impl/develop/chewy-sappy-curry"
-        }
-      }
-    },
     "261216-bug-whiteboard-paired-panel-note-header-row": {
       "registered_at": "2026-12-16T11:09:22Z"
     },
@@ -512,6 +499,9 @@
     },
     "261216-bug-wsagent-void-cancelled-steer-drain-false-notice": {
       "registered_at": "2026-12-16T10:10:15Z"
+    },
+    "261216-bug-wsview-katex-dollar-boundary-and-chart-feedback": {
+      "registered_at": "2026-12-16T13:54:43Z"
     },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
