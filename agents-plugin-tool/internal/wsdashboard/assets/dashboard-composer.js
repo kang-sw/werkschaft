@@ -278,7 +278,13 @@
     chips[c.id] = c;
     var edit = inlineEditor(); if (edit && !restoringInlineBack && !syncingInline) { var was = syncingInline; syncingInline = true; try {
       if (inlineRows("answer").some(function (r) { return r.key === c.id; })) edit.upsert("answer", c.id, answerCapsule(c, itemEl));
-      else edit.insertCapsule("answer", answerCapsule(c, itemEl), { key: c.id, preserveCaret: true });
+      else {
+        var opts = { key: c.id, preserveCaret: true };
+        var active = doc.activeElement;
+        var focused = !!active && (active === ctext || !!(ctext && ctext.wsc && active === ctext.wsc.editor));
+        if (!focused && ctext && typeof ctext.value === "string") opts.at = ctext.value.length;
+        edit.insertCapsule("answer", answerCapsule(c, itemEl), opts);
+      }
     } finally { syncingInline = was; } }
   }
   function dropChip(id, fromEditor, skipWbSync, itemEl) {
