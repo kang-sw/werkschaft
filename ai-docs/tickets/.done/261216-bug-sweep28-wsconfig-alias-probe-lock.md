@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8e9fe31aab1b5d6f
+completed: 2026-12-16
 ---
 
 # Sweep 28 Repair: Move wsconfig Alias StatPath Probes Outside Global Snapshot Mutex
@@ -97,3 +98,14 @@ Immediate Review Sweep 28 reported that the range (`3f45e7a7319dc4c80e6f99d11c73
   - `go test -race -count=1 ./internal/wsagent ./cmd/ws-mcp`
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` to confirm zero new static-guard or wait-criteria violations.
   - Cross-OS compile check: `GOOS=windows GOARCH=amd64 go test -c ./internal/wsconfig` (remove compiled `.test.exe` binary after check).
+
+### Result (cf388973f7) - 2026-12-16
+
+- `dcf3699b7a` moved writer, hint and alias identity probes outside the global snapshot lock. Publication checks file and directory pointers, watch state, identity and revision before applying bytes. Uncertain entries reload from their own paths. Windows notification keys and watch names share lowercase normalization. T0 remains unchanged.
+- `cf388973f7` consolidated mutation and I/O fixtures and added regressions for SW28-1, SW28-2 and SW28-5 through SW28-7. Channel barriers verified the same unrelated warm snapshot returned before a stalled alias probe resumed during capture, publication and invalidation.
+- Full review covered `20cf6eb0ea..cf388973f7` and repair `cf388973f7..892ae41cfe`. The one Important finding reproduced for both operations after directory replacement. `892ae41cfe` clears the exclusion hint on a healthy direct watch with unknown identity, keeping it eligible for a probe while preserving missing parent-watch hints. Both cases passed after repair. All four fresh reviewers confirmed closure. No Critical or Important findings remain.
+- Four minor observations remain from round one. Probe defaults repeat the constructor, tests could separately stall the writer probe and isolate writer-only revision changes, and a watcher revision change can still cause synchronous own-path reloads under the lock.
+- On macOS, before and after the change, steady reads incurred zero file operations. With zero or 32 unrelated missing canonical configs, publish and invalidate used 3 and 1 aggregate stats respectively (13 and 3 total operations). With 32 unresolved aliases they used 67 and 33 stats (77 and 35 total), with zero symlink resolutions. The tests establish concurrency by event order. Native Windows latency was not measured.
+- Final Go 1.23.12 `go test -race -count=1` package runs passed on `892ae41cfe`. Counts include subtests. `./internal/wsconfig` had 509 passes and one Linux-only skip, `./cmd/ws-mcp` had 1,580 passes and 13 skips, and `./internal/wsagent` had 6,571 passes and six skips. All 33 warning lines came from existing agent compaction fixtures. No race reports.
+- An initial Go 1.26.2 downstream run hit the CLI ten-minute timeout and agent failures. The full rerun passed before repair with Go 1.23.12, `GORACE=atexit_sleep_ms=0 -p 1 -parallel 8 -timeout 35m`. After repair, the CLI passed with those settings. Agent tests for cached model windows and whiteboard nudges failed at parallelism 8, passed twice in isolation, then the full agent package passed at parallelism 4 without edits.
+- Four focused dashboard tests, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `go vet ./internal/wsconfig`, formatting, diff checks and Windows amd64 test compilation passed with zero warnings. The generated executable was removed. SW28-3 and SW28-8 remain outside this ticket.
