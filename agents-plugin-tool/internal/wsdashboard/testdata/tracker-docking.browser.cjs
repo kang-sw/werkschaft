@@ -80,7 +80,7 @@ function instrument() {
   window.WebSocket = new Proxy(WebSocket, {
     construct(target, args) {
       const socket = new target(...args);
-      if (new URL(args[0]).pathname === '/support/north/events') p.streams.push(socket);
+      if (/^\/support\/(north|south)\/events$/.test(new URL(args[0]).pathname)) p.streams.push(socket);
       return socket;
     },
   });
@@ -115,10 +115,12 @@ function instrument() {
 
 async function mockTracker(page) {
   const state = { rev: 1, available: stores, details: 0, writes: [], verdicts: {} };
-  await page.route('**/support/stores/north', route => route.fulfill({ json: {
-    conversation: { id: 'support', backend: 'alpha', page: '/support/north' },
-  } }));
-  await page.routeWebSocket(/\/support\/north\/events\?/, socket => {
+  for (const { id } of stores) {
+    await page.route('**/support/stores/' + id, route => route.fulfill({ json: {
+      conversation: { id: 'support-' + id, backend: 'alpha', page: '/support/' + id },
+    } }));
+  }
+  await page.routeWebSocket(/\/support\/(north|south)\/events\?/, socket => {
     // Each new stream starts with overlapping history, never live UI commands.
     socket.send(JSON.stringify({ event: 'region', data: { name: 'entries', html:
       '<div class="centries"><div data-entry="01" style="height:1400px">Conversation history</div></div>' } }));
@@ -289,16 +291,35 @@ async function exerciseTheme(context, theme) {
     await frame.evaluate(id => WsCards.showGlobal(id), panel);
     assert.equal(await active('global'), panel);
   }
+  async function streams(total, live) {
+    await frame.waitForFunction(([total, live]) => probe.streams.length >= total &&
+      probe.streams.filter(s => s.readyState === WebSocket.CLOSED).length >= total - live &&
+      probe.streams.filter(s => s.readyState === WebSocket.OPEN).length >= live, [total, live]);
+    assert.equal(await frame.evaluate(() => probe.streams.length), total);
+  }
+  // Follow the actual backing field even after its chat leaves the document.
+  async function watchEditor() {
+    return sheet.locator('.supcomp textarea').evaluateHandle(field => {
+      const input = field.wsInput, wsc = field.wsc, calls = [];
+      if (!window.WsCapsules || !wsc || input?.wsc !== wsc || !wsc.editor.isConnected) {
+        throw new Error('expected a live capsule editor');
+      }
+      for (const [owner, method] of [[input, 'destroy'], [wsc, 'detach']]) {
+        const fn = owner[method];
+        owner[method] = function (...args) { calls.push(method); return fn.apply(this, args); };
+      }
+      return { field, editor: wsc.editor, calls };
+    });
+  }
+  async function disposed(handle) {
+    assert.deepEqual(await handle.evaluate(({ field, editor, calls }) => [
+      field.isConnected, editor.isConnected, !!field.wsInput, !!field.wsc, calls,
+    ]), [false, false, false, false, ['destroy', 'detach']]);
+  }
   async function supportChat() {
     console.log(theme, 'support stream');
     const log = sheet.locator('.suplog'), draft = 'Unsent support request';
     const history = log.locator('[data-entry="01"]');
-    async function streams(total, live) {
-      await frame.waitForFunction(([total, live]) => probe.streams.length >= total &&
-        probe.streams.filter(s => s.readyState === WebSocket.CLOSED).length >= total - live &&
-        probe.streams.filter(s => s.readyState === WebSocket.OPEN).length >= live, [total, live]);
-      assert.equal(await frame.evaluate(() => probe.streams.length), total);
-    }
     async function focusFrom(stream, item) {
       await frame.evaluate(([stream, item]) => {
         const html = '<div class="centries"><div data-entry="01"></div>' +
@@ -317,7 +338,8 @@ async function exerciseTheme(context, theme) {
     await tab('chat').click();
     await history.waitFor();
     await streams(1, 1);
-    await sheet.locator('.supcomp .wsc-editor, .supcomp textarea:not(.wsc-backing)').fill(draft);
+    const original = await watchEditor();
+    await sheet.locator('.supcomp .wsc-editor').fill(draft);
     await flush();
     await log.evaluate(el => { el.scrollTop = 120; });
     await flush();
@@ -351,6 +373,7 @@ async function exerciseTheme(context, theme) {
     await tab('items').click();
     await streams(total + 1, 0);
     console.log(theme, 'support streams closed', total + 1);
+    return original;
   }
   console.log(theme, 'open drawer and dock');
   await loc('#tkh-north').click();
@@ -358,7 +381,7 @@ async function exerciseTheme(context, theme) {
   assert.equal(await zones.getAttribute('data-layout'), 'd');
   await capture('drawer-controls', sheet.locator('#tkbody > .tk-title'));
   await work.click();
-  await supportChat();
+  const northEditor = await supportChat();
   await width(350);
   await flush();
   await list.evaluate(el => { el.scrollTop = 112; });
@@ -575,12 +598,15 @@ async function exerciseTheme(context, theme) {
 
   console.log(theme, 'withdraw and restore');
   assert.equal(await frame.evaluate(() => probe.counts.mounted), 1);
+  assert.deepEqual(await northEditor.evaluate(({ calls }) => calls), []);
   state.available = stores.slice(1);
   await nudge();
   const placeholder = loc('#bgal .gal-global-page[data-active] .gal-global-unavail');
   await placeholder.waitFor();
   assert.equal(await placeholder.getAttribute('data-reason'), 'unavailable');
   assert.equal(await target('north').count(), 0);
+  await disposed(northEditor);
+  await northEditor.dispose();
   await catalog(id);
   assert.deepEqual(await resources(), idle);
   state.available = stores;
@@ -779,12 +805,39 @@ async function exerciseTheme(context, theme) {
   }
   await wikiClose();
   await removed();
-  console.log(theme, 'new card via picker');
-  const newPanel = await pick('south');
-  assert.equal(await frame.evaluate(id => WsCards.removeGlobalPanel(id), newPanel), true);
-  await removed();
+  console.log(theme, 'remove and reopen registered south chat');
+  let total = await frame.evaluate(() => probe.streams.length);
+  await streams(total, 0);
+  async function openSouth() {
+    const panel = await pick('south');
+    if (await back.isVisible()) await back.click();
+    await tab('chat').click();
+    await sheet.locator('.supslot[data-store="south"] .suplog [data-entry="01"]').waitFor();
+    await streams(++total, 1);
+    return { panel, handle: await watchEditor() };
+  }
+  async function closeSouth({ panel, handle }) {
+    assert.equal(await frame.evaluate(id => WsCards.removeGlobalPanel(id), panel), true);
+    await removed();
+    await streams(total, 0);
+    await disposed(handle);
+  }
+  const first = await openSouth();
+  await sheet.locator('.supcomp .wsc-editor').fill('Review [south]');
+  const capsules = [{ start: 7, end: 14, kind: 'topic', id: 'south', label: 'Studio' }];
+  await first.handle.evaluate(({ field }, ranges) => field.wsc.restore(ranges), capsules);
+  assert.deepEqual(await first.handle.evaluate(({ field }) => field.wsc.snapshot()), capsules);
+  await closeSouth(first);
+  const second = await openSouth();
+  assert.deepEqual(await second.handle.evaluate(({ field, editor }, old) => [
+    field !== old.field, editor !== old.editor, field.value, field.wsc.snapshot(),
+  ], first.handle), [true, true, 'Review [south]', capsules]);
+  await closeSouth(second);
+  await first.handle.dispose();
+  await second.handle.dispose();
+  console.log(theme, 'support streams closed', total);
   const c = await frame.evaluate(() => probe.counts);
-  assert.deepEqual([c.installed, c.subscribed, c.mounted, c.unmounted, c.peak], [1, 1, 3, 3, 1]);
+  assert.deepEqual([c.installed, c.subscribed, c.mounted, c.unmounted, c.peak], [1, 1, 4, 4, 1]);
   assert.equal(c.shown, c.resumed);
   assert.equal(c.hidden, c.released);
   assert.equal(c.resumed, c.released);

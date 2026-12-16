@@ -212,16 +212,10 @@
     Object.keys(supChats).forEach(function (id) {
       var c = supChats[id];
       if (!c.root) return;
-      supClose(c);
-      if (c.pop) supPickerClose(c, false);
       if (c.ta.value) c.draft = { text: c.ta.value, start: c.ta.selectionStart, end: c.ta.selectionEnd,
         direction: c.ta.selectionDirection, mentions: c.input && c.input.getMentions(),
         capsules: c.input && c.input.wsc && c.input.wsc.snapshot() };
-      if (c.input) c.input.destroy();
-      c.cc.destroy();
-      c.root.remove();
-      c.root = c.log = c.box = c.live = c.input = c.cc = c.ta = c.chip = c.sbadge = c.focus = null;
-      c.loaded = false;
+      supDisposeChat(c);
     });
   }
   function supGrow(c) {
@@ -257,23 +251,16 @@
     var slot = visible && doc.querySelector('.supslot[data-store="' + CSS.escape(name) + '"]');
     Object.keys(supChats).forEach(function (id) {
       var c = supChats[id];
-      if (c.root && !c.suspended && (id !== name || !supShown(slot))) {
-        c.suspended = true;
-        supClose(c);
-        if (c.loading) { c.loading.abort(); c.loading = null; }
-        if (c.pop) supPickerClose(c, false);
-        if (c.input) { c.input.closePopups(); c.input.clearMarkdown(); }
-      }
-      // A suspended root can still be in a slot reused by another store.
-      if (c.root && c.root.parentNode && (id !== name || !c.root.isConnected)) c.root.remove();
-      // a store no longer listed (hidden, or unregistered, which ended its
-      // conversation) drops its chat with its draft and log
+      // A hidden or unregistered store drops its chat with its draft and log.
       if (tkOrder.indexOf(id) < 0) {
-        if (c.input) c.input.destroy();
-        if (c.cc && c.cc.destroy) c.cc.destroy();
-        if (c.root && c.root.parentNode) c.root.parentNode.removeChild(c.root);
+        supDisposeChat(c);
         delete supChats[id];
+        return;
       }
+      if (!c.root) return;
+      if (id !== name || !supShown(slot)) supSuspendChat(c);
+      // A suspended root can still be in a slot reused by another store.
+      if (c.root.parentNode && (id !== name || !c.root.isConnected)) c.root.remove();
     });
     if (!supShown(slot)) return;
     var c = supChat(name);
@@ -291,6 +278,29 @@
       try { if (s0 != null) f.setSelectionRange(s0, s1); } catch (x) { /* not a text field */ }
     }
     if (!c.loaded && !c.loading) supLoad(c); else supOpen(c);
+  }
+  function supSuspendChat(c) {
+    if (c.suspended) return;
+    c.suspended = true;
+    supClose(c);
+    if (c.loading) { c.loading.abort(); c.loading = null; }
+    if (c.pop) supPickerClose(c, false);
+    if (c.input) { c.input.closePopups(); c.input.clearMarkdown(); }
+  }
+  function supDisposeChat(c) {
+    if (!c.root) return;
+    supSuspendChat(c);
+    if (c.input) {
+      // WsInput leaves capsules attached for reuse. This chat owns the field
+      // and must release its document selection listener and observers too.
+      var wsc = c.input.wsc;
+      c.input.destroy();
+      if (wsc) wsc.detach();
+    }
+    c.cc.destroy();
+    c.root.remove();
+    c.root = c.log = c.box = c.live = c.input = c.cc = c.ta = c.chip = c.sbadge = c.focus = null;
+    c.loaded = false;
   }
   // supLoad reads the store's conversation and selection.
   function supLoad(c) {
