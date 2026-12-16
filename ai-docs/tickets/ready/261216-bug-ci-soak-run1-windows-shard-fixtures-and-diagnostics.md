@@ -110,3 +110,56 @@ Resolve all three verified Run 1 clusters and the CI shard timeout/artifact blin
 - Static guards: `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass with zero new baseline rows.
 - Run `python3 scripts/test_ci_test_shard.py` from `agents-plugin-tool`. Verify the matrix step environment and the `if: always()` artifact glob covering `packages.log`, `shard.log` and batch logs in `ci_contract_test.go`.
 - Native Windows execution proof (Office PC for C2): `internal/wsagent` (`TestAgyShardDefaultAndOptInCallThrough|TestAgyShardBypasses|TestAgyShardPerSlotWakeSerialization`) and `internal/holderhub` (specifically confirming `TestShardBootDrainSurvivingChildAndFromSeqReplay` and `TestShardReconnectTargetsLiveEndpoint` pass with clean `TempDir` removal and zero `Access is denied` lock errors).
+
+### Result (af66df312b) - 2026-12-16
+
+**Local implementation and review complete. Native Windows proof pending.**
+Keep this ticket in `ready/` until the Office PC run satisfies (4586).
+
+- Agy fixtures use per-spec identity resolution. The ephemeral case requires
+  the `start agy:` error, and both slot waits report an early `Start` result
+  through `WaitSignalOr`. The companion fixture uses canonical directories for
+  its state and project. Production lookup and config invalidation are unchanged.
+- Pipe and ACP children bypass suite setup and receive `SYSTEMROOT` on Windows.
+  Pipe listen failure reports `pipe-error:` and exits 1. Output and reconnect
+  waits capture child, entry and transport state and fail on exit or retirement.
+  Both hub constructors detach on close. Final cleanup rediscovers leftover
+  services under the private root, runs `StopAllFenced` and waits for records
+  and owner locks to disappear. This preserves the surviving child across
+  `h1.Close()` and the second hub's replay.
+- Matrix tests set `WS_SHARD_DEADLINE_SEC=840` and `GOTRACEBACK=all` and always
+  upload `ci-shard-logs/*.log`. The existing package timeout uses remaining time
+  minus 60 seconds with a 60-second minimum. Stack capture remains best effort
+  because compilation and scheduling can exhaust that margin. The unset/empty
+  20-minute default and separate 8-minute batch timeout remain intact.
+
+#### Local verification
+
+On macOS arm64 with Go 1.23.12 and `CI=1`, `go test -race -count=1 -v`
+passed 213 top-level tests with zero skips or failures. All commands ran from
+`agents-plugin-tool` with `WS_MCP_NAMESPACE` and `WS_RSRC_DEV_CHECKOUT` unset.
+
+| Package | Selection | Passed |
+|---|---|---:|
+| `./internal/wsagent` | `^TestAgyShard` | 18 |
+| `./cmd/ws-mcp` | `^TestCompanionBrainPersona` | 2 |
+| `./internal/holderhub` | Full package, including C1 (1.59s) and C2 (0.46s) | 118 |
+| `./internal/wstestutil` | Full package, including both static guards | 55 |
+| `./internal/wsrsrc` | All tests in `ci_contract_test.go`, including selection and timeout alignment | 20 |
+
+`TestTestwaitRatchet` scanned 4,088 files with 1,069 existing exceptions and
+zero baseline edits. `TestWindowsTestStaticGuards` passed. The Python shard
+suite (`python3 scripts/test_ci_test_shard.py`) passed all 28 tests, including
+the fixed-clock 840 → 780s and 30 → 60s checks. There were zero compiler or
+test-runner warnings and six existing companion fixture advisories about
+native tools and permission confinement. Formatting and diff checks passed.
+Independent lite and performance reviews of `db1ac13736..af66df312b` were clean.
+
+#### Remaining verification
+
+Windows amd64 test binaries for `holderhub`, `wsagent` and `cmd/ws-mcp`
+cross-compiled successfully. C2 remains `NEEDS_WINDOWS_EXEC_PROOF`. Before
+closure, merge or release inclusion, run `TestAgyShard*`,
+`TestShardBootDrainSurvivingChildAndFromSeqReplay` and
+`TestShardReconnectTargetsLiveEndpoint` on native Windows and confirm clean
+temporary directory removal with no lock or access-denied errors.
