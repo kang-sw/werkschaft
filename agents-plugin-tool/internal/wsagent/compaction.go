@@ -1294,7 +1294,9 @@ func (c *conv) compactIdle() bool {
 		if req.lead == nil {
 			_, _, hasDelta = c.ringPostCutState()
 		}
-		if req.lead == nil && req.auto && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
+		// A cut still owns unfinished work even when replay rebuilt no
+		// post-cut dialog delta.
+		if req.lead == nil && req.auto && !c.compactCutResume && !req.nativeReconcile && !req.crossing && !c.aboveCompactHard() && !c.compactHardForce &&
 			!req.forceRotate && !req.promptRefresh && req.target == nil && !pendingAccountSwitch && !pinnedAccountSwitch && !hasDelta && req.hint == "" {
 			c.compactPending = nil
 			c.clearQueuedPendingCompaction()

@@ -494,9 +494,13 @@ type conv struct {
 	eventSeq uint64
 	// rejoinErr is a worker rejoin's start failure: checkReattach ends that
 	// recovery after the scan instead of waiting on a replay with no process.
-	rejoinErr       string
-	replayAsked     bool
-	replayTurnError string
+	rejoinErr        string
+	replayAsked      bool
+	replayTurnError  string
+	replayTurnReason string
+	// The preceding task may have been cut to run a separate compaction
+	// turn. Keep its reply until the next boundary identifies that turn.
+	replayAbort *replayedAbort
 	// replayGap is set when records left the holder's ring during the
 	// replay, and replayBoundary when the replay showed a turn begin or
 	// end after the last such loss. wrapHold is set from a rejoin that lost

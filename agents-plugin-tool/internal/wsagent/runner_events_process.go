@@ -23,6 +23,10 @@ func (c *conv) processExitedWithoutRecovery() {
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
+		// EOF can truncate a replay in the middle of the command turn.
+		if c.replayAbort != nil {
+			c.recordReplayTurn("", "", true)
+		}
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
@@ -54,11 +58,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	if c.replaying && c.rec.Parent != nil {
 		// Apply any completed replayed turn before handling an exited child.
 		if c.rec.TurnOpen && !c.turn && c.replayBoundary {
-			status := TurnDone
-			if c.replayTurnError != "" {
-				status = TurnFailed
-			}
-			c.settleOrRetry(status, c.replayTurnError, c.turnMark)
+			c.settleReplayedTurn()
 		} else {
 			c.interrupted()
 		}
@@ -160,6 +160,7 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 // processEnded settles what ends with a process: its turn, its waiting
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
+	c.clearReplayTurn()
 	failure := c.modelWaitBackoffFailure
 	if c.modelWaitCancelling || c.modelWaitFailErr != "" {
 		failure = c.modelWaitFailure

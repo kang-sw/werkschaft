@@ -298,10 +298,7 @@ func TestChildMailDefault30sDebounceAndImmediateFlush(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want = "turn " + status + ": terminal error"
-				if status == TurnFailed {
-					want += "\n\nturn complete"
-				}
+				want = "turn " + status + ": terminal error\n\nturn complete"
 			}
 			turnText := ap.nextSent(t)
 			progressIdx := strings.Index(turnText, "(child) mailbox progress")
