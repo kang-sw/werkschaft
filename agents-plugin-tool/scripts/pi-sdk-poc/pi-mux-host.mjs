@@ -1,4 +1,4 @@
-// One OS process per slot. Only the first private line binds a virtual child.
+// Each shared host serves one slot and launch profile. Only the first private line binds a virtual child.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 const mode = process.argv[2];
-const shared = mode === "--mux";
+const shared = mode === "--mux" || mode === "--sdk-smoke";
 const inherited = /^(?:WS_(?:HOSTED_|MCP_|MAILBOX|RSRC|SKILLS_ROOT|PI_)|CLAUDE|CODEX_|PI_|ORCA_)/i;
 // Go has already separated inherited values from explicit custom overrides
 // for a dedicated lead. Only drop reserved identities and private controls there.
@@ -25,7 +25,7 @@ setEmbeddedQuickJSWasmPath(join(import.meta.dirname, "quickjs.wasm"));
 const { registerLazyOAuthFlows } = await import("@earendil-works/pi-ai/lazy-oauth");
 registerLazyOAuthFlows();
 const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
-const { nativeLogin, openSession, SessionNotFound } = await import("./rpc-session.mjs");
+const { bindSession, nativeLogin, openSession, SessionNotFound } = await import("./rpc-session.mjs");
 
 const frameLimit = 16 * 1024 * 1024;
 // A single UTF-8 byte can become a six-byte JSON escape in the outer frame.
@@ -106,13 +106,17 @@ class Child {
     }
     if (++this.pending > 64 || (this.bytes += size) > 2 * frameLimit) return void this.close(1);
     if (stream === "stdin" && frame.type === "abort" && this.compacting) {
-      this.session.abort().catch(() => this.close(1));
+      // Interrupt compact immediately, but join the interrupt before disposal.
+      const interrupt = Promise.resolve().then(() => this.session.abort()).catch(() => {
+        this.close(1);
+      });
+      this.queue = Promise.all([this.queue, interrupt]);
     }
     this.queue = this.queue.then(async () => {
       if (this.closing) return;
       if (process.cwd() !== hostCwd) throw Error("Invalid cwd");
       if (stream === "open") {
-        this.session = await openSession(frame, this, shared);
+        await openSession(frame, this, shared);
       } else {
         this.compacting = frame.type === "compact";
         await this.session.input(frame);
@@ -135,10 +139,19 @@ class Child {
         this.probes.abort();
         this.cancelDialogs();
         await this.session?.abort();
-        await this.queue;
+      } catch {
+        code = 1;
+      }
+      // Open may still be installing the session. Join even if abort failed.
+      await this.queue;
+      try {
         await this.session?.dispose();
       } catch {
         code = 1;
+        output(this.id, "stderr", { line: "Pi RPC session disposal failed" });
+        // An exit confirms disposal. Keep this reservation until the holder
+        // retires the physical host after healthy siblings have left.
+        if (shared) return;
       }
       children.delete(this.id);
       output(this.id, "exit", { code });
@@ -210,10 +223,57 @@ async function serve() {
   }
 }
 
+async function checkClose() {
+  const opening = new Child("opening");
+  const active = new Child("active");
+  children.set(opening.id, opening);
+  children.set(active.id, active);
+
+  // The session becomes available only after close has cancelled its probes.
+  const opened = Promise.withResolvers();
+  opening.probes.signal.addEventListener("abort", () => setImmediate(opened.resolve));
+  opening.queue = opened.promise.then(() => assert.rejects(bindSession({
+    setRebindSession() {},
+    session: { async bindExtensions() { throw Error("fixture binding failure"); } },
+    async dispose() { throw Error("fixture disposal failure"); },
+  }, opening), /fixture binding failure/));
+  await opening.close();
+  assert.equal(children.get(opening.id), opening);
+
+  // Abort throws while a command is still completing. Emit a marker through
+  // the same pipe as exit so the verifier can check the order on the wire.
+  const started = Promise.withResolvers(), finished = Promise.withResolvers();
+  const events = [];
+  active.session = {
+    async input() {
+      started.resolve();
+      await finished.promise;
+      events.push("joined");
+    },
+    abort() {
+      events.push("abort");
+      setImmediate(finished.resolve);
+      throw Error("fixture abort failure");
+    },
+    async dispose() {
+      events.push("dispose");
+      await Promise.resolve();
+      output(active.id, "stdout", { line: "disposed" });
+    },
+  };
+  active.enqueue("stdin", JSON.stringify({ type: "get_state" }));
+  await started.promise;
+  const closing = active.close();
+  assert.equal(active.close(), closing);
+  await closing;
+  assert.deepEqual(events, ["abort", "joined", "dispose"]);
+  assert.equal(children.has(active.id), false);
+}
+
 async function sdkSmoke() {
+  await checkClose();
   // Exercise the same channel that handles a dialog during session binding,
-  // before open has returned a session or can drain its command queue.
-  const { runRpcMode } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js");
+  // before open has installed an input handler or can drain its command queue.
   const { createBridge } = await import("./pirpc_bridge.mjs");
   const fixture = new Child("test");
   const notifications = [];
@@ -237,7 +297,7 @@ async function sdkSmoke() {
     },
     subscribe() {}, agent: { subscribe() {} },
   };
-  await runRpcMode({ session, setRebindSession() {} }, fixture);
+  await bindSession({ session, setRebindSession() {} }, fixture);
   assert.deepEqual(notifications.map(e => [e.status, e.retry_after]), [[429, "7"], [529, ""]]);
   const { loadQuickJSWasm } = await import("@earendil-works/pi-codemode");
   assert.ok(await loadQuickJSWasm(getQuickJSWasmPath()) instanceof WebAssembly.Module);

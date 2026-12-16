@@ -923,9 +923,15 @@ async function verify(binary, electron) {
     assert.ok(major > 22 || (major === 22 && minor >= 19));
     assert.equal(versions.electron, electron ? "45.3.2" : undefined);
     console.log("Node", versions.node, "Electron", versions.electron ?? "none");
-    execFileSync(binary, ["--no-addons", script, "--sdk-smoke"], {
-      cwd: dir, env, stdio: ["ignore", "inherit", "inherit"],
+    const smoke = execFileSync(binary, ["--no-addons", script, "--sdk-smoke"], {
+      cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
     });
+    assert.deepEqual(smoke.trim().split("\n").map(line => JSON.parse(line)), [
+      { vchild: "opening", stream: "stderr", line: "Pi RPC session disposal failed" },
+      { vchild: "active", stream: "stdout", line: "disposed" },
+      { vchild: "active", stream: "exit", code: 1 },
+    ]);
+    console.log("PASS disposal before exit after abort failure, no exit on disposal failure during open");
     console.log("PASS WASM loading, opening UI response, malformed provider headers");
     await shared();
     await dedicated();

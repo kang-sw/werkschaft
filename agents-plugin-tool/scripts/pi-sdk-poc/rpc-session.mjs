@@ -109,24 +109,24 @@ export async function openSession(frame, channel, shared) {
   const parsed = validate(frame, shared);
   const { cwd, agentDir, mcp } = frame;
   const runtime = await createRuntime(cwd, agentDir, parsed, mcp ? createBridge(agentDir, mcp) : [], channel.probes.signal);
-  try {
-    const handle = await runRpcMode(runtime, channel);
-    return {
-      input(command) {
-        const { type, id } = command;
-        if (!commands.has(type)) {
-          channel.send({ type: "response", id, success: false, error: "Unsupported RPC command" });
-          return;
-        }
-        return handle(command);
-      },
-      abort: () => runtime.session.abort(),
-      dispose: () => runtime.dispose(),
-    };
-  } catch (error) {
-    await runtime.dispose();
-    throw error;
-  }
+  await bindSession(runtime, channel);
+}
+
+export async function bindSession(runtime, channel) {
+  // Child.close owns disposal even if RPC binding fails partway through open.
+  channel.session = {
+    abort: () => runtime.session.abort(),
+    dispose: () => runtime.dispose(),
+  };
+  const handle = await runRpcMode(runtime, channel);
+  channel.session.input = command => {
+    const { type, id } = command;
+    if (!commands.has(type)) {
+      channel.send({ type: "response", id, success: false, error: "Unsupported RPC command" });
+      return;
+    }
+    return handle(command);
+  };
 }
 
 // Native login starts with an empty slot, before any model is available.
