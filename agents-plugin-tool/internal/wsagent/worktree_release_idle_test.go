@@ -2,13 +2,12 @@ package wsagent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -32,10 +31,7 @@ func TestWorktreeReleaseOwnedIdleChildren(t *testing.T) {
 			c.mu.Unlock()
 			if mode != "running" {
 				proc.reply("done")
-				wstestutil.Wait(t, "child quiet", func() (bool, string) {
-					rec := h.record(child)
-					return rec.LastTurn != nil && !rec.TurnOpen, "turn not settled"
-				})
+				waitReleaseChildPublished(t, h, child)
 				if mode == "waiting" || mode == "foreign_waiting" || mode == "parked" {
 					h.asleep(child)
 				}
@@ -52,7 +48,7 @@ func TestWorktreeReleaseOwnedIdleChildren(t *testing.T) {
 					return h.runner.isParked(child) && !h.runner.residentConv(child), "loop still resident"
 				})
 			}
-			err := h.runner.CloseIdleWorktreeChildren(h.root, key)
+			err := h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, key)
 			wantClose := mode == "idle" || mode == "waiting" || mode == "parked"
 			if (err == nil) != wantClose {
 				t.Fatalf("close err=%v want success=%v", err, wantClose)
@@ -67,22 +63,43 @@ func TestWorktreeReleaseOwnedIdleChildren(t *testing.T) {
 	}
 }
 
-// releaseIdleFixture leaves a token-bearing parent active outside the checkout
-// and its child quiet within it.
-func releaseIdleFixture(t *testing.T, configure func(*Options)) (*harness, string, string, *fakeProc) {
+func waitReleaseChildPublished(t *testing.T, h *harness, child string) {
+	t.Helper()
+	c := h.runner.conv(child)
+	wstestutil.Wait(t, "child checkpoint persisted and published", func() (bool, string) {
+		rec := h.record(child)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return rec.LastTurn != nil && !rec.TurnOpen && c.sends > 0 && c.settled.mark == c.sends,
+			"terminal record or send coverage missing"
+	})
+}
+
+// Only the child occupies the checkout. Its token-bearing parent runs elsewhere.
+func releaseRunningFixture(t *testing.T, configure func(*Options)) (*harness, string, string, *fakeProc, *fakeProc) {
+	t.Helper()
 	h, _ := agentHarness(t, configure)
-	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+	parent, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
 	child, p := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "workdir-write"})
 	outside := canonicalWorktreePath(t.TempDir())
 	c := h.runner.conv(parent)
 	c.mu.Lock()
 	c.canonRoot, c.canonCwd = outside, outside
 	c.mu.Unlock()
-	p.reply("done")
-	wstestutil.Wait(t, "quiet child", func() (bool, string) {
-		rec := h.record(child)
-		return rec.LastTurn != nil && !rec.TurnOpen, "turn not settled"
+	// startMailWatch signals once at startup. Let the loop take that signal
+	// before blocking its checkpoint or staging mail without a wake.
+	worker := h.runner.conv(child)
+	wstestutil.Wait(t, "child startup mail signal consumed", func() (bool, string) {
+		return len(worker.mailC) == 0, "initial mailbox check pending"
 	})
+	return h, parent, child, ap, p
+}
+
+func releaseIdleFixture(t *testing.T, configure func(*Options)) (*harness, string, string, *fakeProc) {
+	t.Helper()
+	h, parent, child, _, p := releaseRunningFixture(t, configure)
+	p.reply("done")
+	waitReleaseChildPublished(t, h, child)
 	return h, parent, child, p
 }
 
@@ -102,7 +119,7 @@ func TestWorktreeReleaseBackgroundTaskSentinels(t *testing.T) {
 			c.bgTasks = tc.bgTasks
 			c.mu.Unlock()
 
-			err := h.runner.CloseIdleWorktreeChildren(h.root, h.record(parent).WSKey)
+			err := h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, h.record(parent).WSKey)
 			if tc.wantError == "" {
 				if err != nil {
 					t.Fatalf("close with unknown background count: %v", err)
@@ -123,6 +140,19 @@ func TestWorktreeReleaseBackgroundTaskSentinels(t *testing.T) {
 			}
 		})
 	}
+}
+
+func releaseIdleRequest(t *testing.T, h *harness, token string) *http.Request {
+	t.Helper()
+	if token == "" {
+		t.Fatal("missing fixture token")
+	}
+	body, _ := json.Marshal(map[string]any{"worktree": h.root, "close_owned_idle": true})
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:12345"+RoutePrefix+"/"+tokenRoute+"/worktree.children", bytes.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	return req
 }
 
 func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
@@ -146,14 +176,7 @@ func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
 			if mode == "foreign" {
 				token = h.backend.start(h.backend.startCount() - 1).WSMCP.Env[EnvPiToken]
 			}
-			if token == "" {
-				t.Fatal("missing fixture token")
-			}
-			body, _ := json.Marshal(map[string]any{"worktree": h.root, "close_owned_idle": true})
-			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:12345"+RoutePrefix+"/"+tokenRoute+"/worktree.children", bytes.NewReader(body))
-			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("Content-Type", "application/json")
+			req := releaseIdleRequest(t, h, token)
 			response := httptest.NewRecorder()
 			h.runner.Handler().ServeHTTP(response, req)
 			var answer struct {
@@ -174,48 +197,77 @@ func TestWorktreeReleaseServeTokenIdleClose(t *testing.T) {
 	}
 }
 
+func queueReleaseMail(t *testing.T, h *harness, child string) {
+	t.Helper()
+	c := h.runner.conv(child)
+	rec := c.record()
+	// Return skips the resident watcher. Claim on the loop without starting a turn.
+	if err := h.config.Mail.Return(rec.Root, rec.WSKey, []string{"queued mail"}); err != nil {
+		t.Fatal(err)
+	}
+	if !c.do(c.claimMailNoKick) {
+		t.Fatal("child exited before claiming mail")
+	}
+	requireReleaseMailQueued(t, c)
+}
+
+func requireReleaseMailQueued(t *testing.T, c *conv) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.turn || c.settling != nil || c.sends != 1 || c.settled.mark != c.sends ||
+		c.mailWaitingLocked() || len(c.rec.Mail) != 1 || c.rec.Mail[0] != "queued mail" {
+		t.Fatalf("want only queued mail: closed=%v turn=%v settling=%p sends=%d settled=%d waiting=%v mail=%q",
+			c.closed, c.turn, c.settling, c.sends, c.settled.mark, c.mailWaitingLocked(), c.rec.Mail)
+	}
+}
+
+func TestWorktreeReleaseQueuedMail(t *testing.T) {
+	h, parent, child, p := releaseIdleFixture(t, nil)
+	queueReleaseMail(t, h, child)
+	err := h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, h.record(parent).WSKey)
+	if err == nil || !strings.Contains(err.Error(), "is active (record_mail=1)") || p.isClosed() {
+		t.Fatalf("expected active refusal for queued mail: %v", err)
+	}
+	requireReleaseMailQueued(t, h.runner.conv(child))
+}
+
 func TestWorktreeReleaseQuietCloseRaces(t *testing.T) {
-	for _, mode := range []string{"wake", "self_close"} {
+	for _, mode := range []string{"wake", "queued_mail", "self_close"} {
 		t.Run(mode, func(t *testing.T) {
-			entered, resume := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			unblock := func() { once.Do(func() { close(resume) }) }
-			t.Cleanup(unblock)
-			h, parent, child, p := releaseIdleFixture(t, func(o *Options) {
-				o.beforeWorktreeIdleClose = func(string) { close(entered); <-resume }
+			entered, hold, resume := releaseBarrier(t)
+			defer resume()
+			h, parent, child, _, p := releaseRunningFixture(t, func(o *Options) {
+				o.beforeWorktreeIdleClose = func(string) { hold() }
 			})
-			result := make(chan error, 1)
-			key := h.record(parent).WSKey
-			done := make(chan struct{})
-			go func() { defer close(done); result <- h.runner.CloseIdleWorktreeChildren(h.root, key) }()
-			t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "release joined", done) })
+			writing, publish := blockReleaseCheckpoint(t, h.runner.conv(child))
+			defer publish()
+			p.reply("done")
+			wstestutil.WaitSignal(t, "checkpoint blocked", writing)
+			wait := startChildRelease(t, h, parent)
+			publish()
 			wstestutil.WaitSignal(t, "closure passed initial validation", entered)
 			if mode == "wake" {
 				if _, err := h.runner.Send(child, "wake at close boundary"); err != nil {
-					unblock()
 					t.Fatal(err)
 				}
 				p.nextSent(t)
-			} else {
-				if _, err := h.runner.CloseConversation(child); err != nil {
-					unblock()
-					t.Fatal(err)
-				}
+			} else if mode == "queued_mail" {
+				queueReleaseMail(t, h, child)
+			} else if _, err := h.runner.CloseConversation(child); err != nil {
+				t.Fatal(err)
 			}
-			unblock()
-			timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
-			defer timer.Stop()
-			select {
-			case err := <-result:
-				if mode == "wake" {
-					if err == nil || !strings.Contains(err.Error(), "active") || h.record(child).ClosedAt != "" || p.isClosed() {
-						t.Fatalf("active turn interrupted: %v", err)
-					}
-				} else if err != nil || h.record(child).ClosedAt == "" {
-					t.Fatalf("self-close failed release: %v", err)
+			resume()
+			err := wait.result(t)
+			if mode != "self_close" {
+				if err == nil || !strings.Contains(err.Error(), "became active") || h.record(child).ClosedAt != "" || p.isClosed() {
+					t.Fatalf("expected active refusal at close: %v", err)
 				}
-			case <-timer.C:
-				t.Fatal("close did not complete")
+				if mode == "queued_mail" {
+					requireReleaseMailQueued(t, h.runner.conv(child))
+				}
+			} else if err != nil || h.record(child).ClosedAt == "" {
+				t.Fatalf("self-close failed release: %v", err)
 			}
 		})
 	}
