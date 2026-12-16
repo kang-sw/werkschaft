@@ -521,6 +521,9 @@
         }
       }
     },
+    "261216-bug-wsagent-ephemeral-pool-containment-and-bounds": {
+      "registered_at": "2026-12-16T11:09:11Z"
+    },
     "261216-bug-wsagent-void-cancelled-steer-drain-false-notice": {
       "registered_at": "2026-12-16T10:10:15Z"
     },
