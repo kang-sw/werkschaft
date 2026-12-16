@@ -80,8 +80,14 @@
     return [item.model || tr("js.settings.companion.agents.default_model"), item.effort].filter(Boolean).join(" · ");
   }
 
+  function isPinToken(value) {
+    var pins = typeof window !== "undefined" ? window.WsTierPins : null;
+    return !!(pins && typeof pins.isPinToken === "function" && pins.isPinToken(value));
+  }
+
   function optionLabel(tr, option) {
     if (option.kind === "auto") return tr("js.settings.companion.agents.auto");
+    if (isPinToken(option.value)) return bindingText(tr, option);
     var name = option.kind === "alias" && option.target ? option.value + " → " + option.target : option.value;
     return name + " — " + bindingText(tr, option);
   }
@@ -125,6 +131,7 @@
     for (var option of options) {
       if (!option || typeof option.value !== "string") continue;
       var value = option.kind === "auto" ? "" : option.value;
+      if (isPinToken(value) && value !== shown) continue;
       if (value === shown) known = true;
       select.add(new Option(optionLabel(ctx.tr, option), value, false, value === shown));
     }
@@ -165,6 +172,7 @@
       return option && option.kind !== "auto" && option.value === configured;
     });
     if (!hit) return tr("js.settings.companion.agents.auto");
+    if (isPinToken(hit.value)) return bindingText(tr, hit);
     return hit.kind === "alias" && hit.target ? hit.value + " → " + hit.target : hit.value;
   }
 

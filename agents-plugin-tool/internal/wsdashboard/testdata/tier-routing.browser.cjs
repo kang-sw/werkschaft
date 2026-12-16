@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { createTierRoutingHelpers, checkFloatingInspectors, checkVisualGraph, checkDynamicRouting } = require('./tier-routing-browser-helpers.cjs');
+const { createTierRoutingHelpers, checkFloatingInspectors, checkPointerModes, checkVisualGraph, checkDynamicRouting } = require('./tier-routing-browser-helpers.cjs');
 const [login, shots, projectPath, ws1ID, wt1ID] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 const SIZES = ['small', 'medium', 'large', 'xlarge'];
@@ -32,7 +32,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const { view, settle, badge, setScope, drag, save } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
+    const { view, settle, badge, setScope, drag, save, openExceptions, pickTier } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
     const nodeOf = (v, name) => v.nodes.find(n => n.name === name);
     const routeOf = (v, name, size) => nodeOf(v, name).routes.find(r => r.size === size);
     const traceOf = (v, name, size) => routeOf(v, name, size).trace;
@@ -309,8 +309,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
         await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-single-' + mode + '.png'), animations: 'disabled' });
         await modal.locator('.bm-cancel-btn').click();
         await bundle('pi-fast-mix').click();
-        await slot('small').locator('.bm-copy-btn').click();
-        await modal.locator('.bm-copy-pop').waitFor();
+        await slot('small').locator('.bm-row-copy').click();
+        await slot('medium').locator('.bm-row-paste:enabled').waitFor();
         await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-multi-copy-' + mode + '.png'), animations: 'disabled' });
         await modal.locator('.bm-cancel-btn').click();
       }
@@ -341,31 +341,28 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await longOption.click();
     await slot('small').locator('.tr-bundle-effort').selectOption('high');
     await slot('medium').locator('.tr-bundle-effort').selectOption('low');
-    await slot('small').locator('.bm-copy-btn').click();
-    const copyMenu = modal.locator('.bm-copy-pop');
-    assert.equal(await copyMenu.evaluate(el => el.parentElement.matches('dialog.bm-dialog[open]')), true, 'copy menu is in the dialog top layer');
-    await copyMenu.getByRole('button', { name: /Copy to tier below/ }).click();
+    assert.equal(await modal.locator('.bm-row-paste:enabled').count(), 0, 'Paste waits for a copied row');
+    await slot('small').locator('.bm-row-copy').click();
+    await slot('medium').locator('.bm-row-paste').click();
     assert.equal(await slot('medium').locator('.tr-bundle-model').inputValue(), longModel);
     assert.equal(await slot('medium').locator('.tr-bundle-effort').inputValue(), 'high');
     await slot('medium').locator('.tr-bundle-model').fill('gpt-5.6-luna');
     await slot('medium').locator('.tr-bundle-effort').selectOption('low');
-    await slot('small').getByRole('button', { name: 'Swap S down', exact: true }).click();
+    await slot('small').locator('.bm-drag-handle').press('ArrowDown');
+    assert.equal(await slot('medium').locator('.bm-drag-handle').evaluate(el => el === document.activeElement), true, 'focus follows the moved row');
     assert.equal(await slot('small').locator('.tr-bundle-model').inputValue(), 'gpt-5.6-luna');
     assert.equal(await slot('medium').locator('.tr-bundle-model').inputValue(), longModel);
-    await slot('medium').getByRole('button', { name: 'Swap M up', exact: true }).click();
+    await slot('medium').locator('.bm-drag-handle').press('ArrowUp');
     assert.equal(await slot('small').locator('.tr-bundle-model').inputValue(), longModel);
-    await slot('small').locator('.bm-copy-btn').click();
-    await copyMenu.getByRole('button', { name: /models only/i }).click();
-    for (const size of SIZES) assert.equal(await slot(size).locator('.tr-bundle-model').inputValue(), longModel);
-    assert.equal(await slot('medium').locator('.tr-bundle-effort').inputValue(), 'low', 'models-only fill keeps supported target effort');
-    assert.equal(await slot('large').locator('.tr-bundle-effort').inputValue(), '', 'newly filled tier has no effort');
-    await slot('small').locator('.bm-copy-btn').click();
-    await copyMenu.getByRole('button', { name: /including effort/i }).click();
-    for (const size of SIZES) assert.equal(await slot(size).locator('.tr-bundle-effort').inputValue(), 'high');
+    for (const size of SIZES.slice(1)) await slot(size).locator('.bm-row-paste').click();
+    for (const size of SIZES) {
+      assert.equal(await slot(size).locator('.tr-bundle-model').inputValue(), longModel);
+      assert.equal(await slot(size).locator('.tr-bundle-effort').inputValue(), 'high');
+    }
     await slot('large').getByRole('button', { name: /Reset .* to caller/ }).click();
     assert.equal(await slot('large').locator('.tag.caller-pill').isVisible(), true);
-    await slot('large').getByRole('button', { name: /\+ Copy from/i }).click();
-    assert.equal(await slot('large').locator('.tr-bundle-model').inputValue(), longModel);
+    await slot('large').locator('.bm-row-paste').click();
+    assert.equal(await slot('large').locator('.tr-bundle-model').inputValue(), longModel, 'a row pastes into an unset tier');
     await slot('large').getByRole('button', { name: /Reset .* to caller/ }).click();
     await slot('large').getByRole('button', { name: '+ Assign', exact: true }).click();
     await slot('large').locator('.tr-bundle-model').fill(longModel);
@@ -395,7 +392,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // Delete removes the draft bundle, without silently saving other edits.
     assert.equal((await view('global')).stored.bundles['opus-max-copy'], undefined);
     assert.equal(await card.locator('.tr-discard').isDisabled(), true, 'adding then deleting a draft clone returns to saved state');
-    console.log('bundles: exact single/multi save-reload shapes, copy/move/fill/clear/assign, long models, refused deletion and real hold deletion');
+    console.log('bundles: exact single/multi save-reload shapes, copy/paste/move/clear/assign, long models, refused deletion and real hold deletion');
 
     // 1. Layout: the cards are one line each and nothing overflows sideways,
     // on desktop and a narrow viewport; retired pi stays hidden.
@@ -432,12 +429,13 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await card.locator('[data-node=lead-explore].kind-user .dot').count(), 1, 'custom group uses its kind glyph');
     assert.equal(await card.locator('.node .tag.mine, .node .caller-pill, .node .bdg').count(), 0, 'resting nodes omit redundant text badges');
     assert.equal(await card.locator('[data-node=review] .tag.caller-pill').count(), 0, 'pointed group omits Caller pill');
-    // Role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)".
+    // A role's size rows follow "Inherit default (*)" and never offer "Caller (no pointer)".
+    const followMode = card.locator('[data-tier-inspector] [data-exception=small] [data-mode=follow]');
     await openEditor('[data-node=ticket-reviewer-design]');
-    await card.locator('[data-tier-inspector] [data-exception=small] select').first().waitFor();
-    const roleExcOpts = await card.locator('[data-tier-inspector] [data-exception=small] select').first().locator('option').evaluateAll(os => os.map(o => ({ v: o.value, t: o.textContent })));
-    assert.equal(roleExcOpts[0].v, 'inherit:');
-    assert.equal(roleExcOpts[0].t, 'Inherit default (*)');
+    await openExceptions();
+    assert.equal(await followMode.getAttribute('title'), 'Inherit default (*)');
+    const roleExcOpts = await (await pickTier('small')).locator('option').evaluateAll(os => os.map(o => ({ v: o.value, t: o.textContent })));
+    assert.deepEqual(roleExcOpts[0], { v: '', t: 'Choose a target…' });
     assert.equal(roleExcOpts.some(o => o.v === 'none:' || /Caller \(no pointer\)/.test(o.t)), false, 'role per-size dropdown never offers Caller (no pointer)');
     // Empty custom group keeps Caller wording on its * and per-size slots + caller hint.
     await openEditor('[data-node=lead-explore]');
@@ -445,7 +443,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.match(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="caller:"]').textContent(), /Caller/);
     assert.equal(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="harness:pi-rpc"]').count(), 1, 'pi-rpc is offered in pointer-target dropdowns');
     assert.equal(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="harness:pi"]').count(), 0, 'retired pi is hidden from pointer-target dropdowns');
-    assert.equal(await card.locator('[data-tier-inspector] [data-exception=small] select').first().locator('option[value="inherit:"]').textContent(), 'Caller (no pointer)');
+    await openExceptions();
+    assert.equal(await followMode.getAttribute('title'), 'Caller (no pointer)');
     await card.locator('[data-tier-inspector] .close').click();
     if (overflowCases.length) console.log('layout overflow evidence: ' + JSON.stringify(overflowCases));
     console.log('layout: one-line cards at 1440/820/420, pi hidden');
@@ -535,7 +534,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     console.log('bare: inline select, port drag onto a chip, x reset, saved');
 
 
-    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, ws1ID, wt1ID });
+    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID });
 
     // 5. Staged reset to global: undoable, committed by Save.
     await card.locator('[data-tier-reset=project]').click();
@@ -612,6 +611,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     console.log('cross-scope: a global save shows in the inheriting project view at once');
 
     await checkFloatingInspectors({ page, frame, card, panel, slot, settle, openEditor, openSettings, theme, shot });
+    await checkPointerModes({ page, frame, card, panel, origin, view, save, setScope, openEditor, openSettings, openExceptions, pickTier, theme, shot });
 
     // 8. Dark theme: both scopes render without console errors.
     await theme('dark');
@@ -675,7 +675,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await primary.waitFor();
     assert.equal(await primary.inputValue(), 'harness:pi');
     assert.match(await primary.locator('option[value="harness:pi"]').textContent(), /^pi \(.+\)$/);
-    await card.locator('[data-exception=small] select').first().selectOption('harness:claude');
+    await (await pickTier('small')).selectOption('harness:claude');
     await settle(300);
     await openEditor('[data-node=explore]');
     await card.locator('[data-tier-inspector] .prow select').first().waitFor();
@@ -765,7 +765,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     elsewhere.nodes['other-writer'] = { '*': 'claude.*' };
     await projectWrite('/api/config/set', elsewhere);
     await openEditor('[data-node=explore]');
-    await card.locator('[data-exception=medium] select').first().selectOption('harness:codex');
+    await (await pickTier('medium')).selectOption('harness:codex');
     await settle(300);
     const conflict = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
     await card.locator('.dock .tr-save').click();
@@ -809,7 +809,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await openSettings();
     for (const name of ['caller', 'lead']) assert.equal(await matrix.locator('[data-bundle="' + name + '"]').count(), 1);
     await openEditor('[data-node=review]');
-    await panel.locator('[data-exception=xlarge] select').first().selectOption('lead:@lead');
+    await (await pickTier('xlarge')).selectOption('lead:@lead');
     await settle(250);
     await save();
     v = await view('global');

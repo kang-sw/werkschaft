@@ -90,10 +90,22 @@ var WsSettingsCombobox = (function () {
     refreshHooks = refreshHooks.filter(function (hook) { return !hook.gone(); });
   }
 
+  // subscribe registers a refresh hook and returns an idempotent unsubscribe, so
+  // an owner that replaces its controls drops the hook at once instead of
+  // waiting for a later check to see the controls connected and then detached.
   function subscribe(refresh, gone) {
-    if (typeof refresh !== "function" || typeof gone !== "function") return;
+    if (typeof refresh !== "function" || typeof gone !== "function") return function () {};
     pruneRefreshHooks();
-    refreshHooks.push({ gone: gone, refresh: refresh });
+    var hook = { gone: gone, refresh: refresh };
+    refreshHooks.push(hook);
+    return function unsubscribe() {
+      refreshHooks = refreshHooks.filter(function (h) { return h !== hook; });
+    };
+  }
+
+  // liveHookCount reports how many refresh hooks are registered (test seam).
+  function liveHookCount() {
+    return refreshHooks.length;
   }
 
   function reloadChoices() {
@@ -511,16 +523,18 @@ var WsSettingsCombobox = (function () {
     // A retried choices answer (a picker's model list that was still being
     // fetched) re-renders this picker if it is open, without a keystroke.
     var seen = false;
-    pruneRefreshHooks();
-    refreshHooks.push({
+    var unsubscribeHook = subscribe(onChoicesArrived, function () {
       // Not gone before it was ever attached: the page builds its pickers
       // before it inserts them.
-      gone: function () {
-        if (wrap.isConnected) seen = true;
-        return seen && !wrap.isConnected;
-      },
-      refresh: onChoicesArrived
+      if (wrap.isConnected) seen = true;
+      return seen && !wrap.isConnected;
     });
+
+    // dispose drops the refresh hook and closes the popup; safe to call twice.
+    function dispose() {
+      unsubscribeHook();
+      close();
+    }
 
     function open(unfiltered) {
       if (isDisabled()) return;
@@ -642,6 +656,7 @@ var WsSettingsCombobox = (function () {
       popup: popup,
       open: open,
       close: close,
+      dispose: dispose,
       refresh: function () {
         btn.disabled = isDisabled();
         if (isDisabled()) {
@@ -667,6 +682,7 @@ var WsSettingsCombobox = (function () {
     modelReloadState: modelReloadState,
     onModelReload: onModelReload,
     subscribe: subscribe,
+    liveHookCount: liveHookCount,
     backendOptions: backendOptions,
     modelOptions: modelOptions,
     providerOptions: providerOptions,
