@@ -52,7 +52,7 @@ type conv struct {
 	// worktreeCloseC holds a missed deletion request until the loop resumes.
 	worktreeCloseC chan string
 	done           chan struct{}
-	// owned is bound on the loop before the initial spawn send.
+	// owned is bound on the loop before the corresponding send.
 	owned          *OwnedTurn
 	ephemeralClose sync.Once
 
@@ -792,6 +792,7 @@ func (c *conv) releaseMigrationHold() {
 func (c *conv) loop() {
 	defer c.r.wg.Done()
 	defer close(c.done)
+	defer c.finishPersistentOwner()
 	defer c.live.closeSlot()
 	// Whatever way the loop ends (close, hand-off, shutdown), this
 	// instance's membership goes with it.

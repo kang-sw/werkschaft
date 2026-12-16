@@ -501,6 +501,11 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 	// The senders of mail held since its claim hear the refusal now, also
 	// when the claim's own kick was deferred (the first holder scan).
 	c.tellHeldSenders(refused.checkout, refused.Error())
+	// Admission can change after delivery checked it. Do not leave the
+	// caller waiting or replay its failed request on a later wake.
+	if c.owned.isPersistent() && !c.rec.TurnOpen && !c.turn && c.pendingSettlement == nil {
+		c.settleOrRetry(TurnFailed, refused.Error(), c.owned.persistent.inputMark)
+	}
 }
 
 func (c *conv) kickInput() {

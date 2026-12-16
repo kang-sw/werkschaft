@@ -147,7 +147,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	rec.Playbook, rec.Role = spec.Playbook, spec.Role
 	rec.SystemPrompt = spec.SystemPrompt != ""
 	rec.WebResearchOnly = spec.WebResearchOnly
-	rec.CloseAfterReport = spec.owned != nil
+	rec.CloseAfterReport = spec.owned != nil && !spec.owned.isPersistent()
 	recordWorkerInstruction(rec, spec.Prompt)
 	if spec.Parent != nil {
 		parent := *spec.Parent
@@ -241,8 +241,21 @@ func cleanLabel(label string) string {
 // spawned sends a new spawned conversation its first message. A failed send
 // closes the conversation again, so a spawn that fails leaves nothing
 // open.
-func (r *Runner) spawned(c *conv, prompt string) (State, error) {
-	st, err := r.send(c.rec.ReplyID, prompt, false)
+func (r *Runner) spawned(c *conv, prompt string, owner *OwnedTurn) (State, error) {
+	var st State
+	var err error
+	if owner.isPersistent() {
+		if !c.do(func() { err = c.sendPersistent(prompt, "", owner) }) {
+			err = errClosed
+		}
+		st = c.state()
+	} else {
+		if owner != nil {
+			c.do(func() { c.owned = owner })
+			owner.bind(c.closeAfterReportLater)
+		}
+		st, err = r.send(c.rec.ReplyID, prompt, false)
+	}
 	c.mu.Lock()
 	c.spawnPending = false
 	c.syncStateLocked()
@@ -304,6 +317,10 @@ func (c *conv) settleOrRetry(status, errText string, mark uint64) bool {
 	if c.pendingSettlement != nil {
 		return false
 	}
+	if c.owned.isPersistent() && status == TurnDone && c.summaryReason == wslive.TurnAborted &&
+		!c.compactCutResume && !c.compactResume {
+		status = TurnInterrupted
+	}
 	return c.trySettlement(settlementRetry{status: status, errText: errText, mark: mark})
 }
 
@@ -322,7 +339,9 @@ func (c *conv) trySettlement(s settlementRetry) bool {
 		c.pendingSettlement = nil
 		return true
 	}
-	if c.rec.Parent == nil || c.rec.DurableTurn != nil {
+	// A persistent call owns its terminal result through a failed write.
+	// Replaying its durable input here would execute it a second time.
+	if c.rec.Parent == nil || c.rec.DurableTurn != nil && !c.owned.isPersistent() {
 		c.durableTurnError("save turn settlement", err)
 		c.retryDurableTurn()
 		return false
@@ -389,15 +408,46 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	var owner *OwnedTurn
 	var claim int32
 	if terminal && c.owned != nil {
-		// Reserve before choosing a delivery path, publish only after commit.
-		// A retry can find the inline reservation from a failed write.
 		owner = c.owned
-		owner.state.CompareAndSwap(ownedWaiting, ownedInline)
-		claim = owner.state.Load()
+		if p := owner.persistent; p != nil {
+			if status == TurnInterrupted {
+				res.Message = c.reply
+			}
+			if status == TurnFailed && !rec.TurnOpen && p.result == nil {
+				c.withdrawPersistentInput()
+			}
+			res = p.report(res)
+			// Keep the timeout free to detach throughout preparation and
+			// checkpoint I/O. An inline reservation here could block Done
+			// indefinitely on a failed write. Callback-only transports also
+			// publish after commit, without a durable admission witness.
+			if p.checkpointKey != "" {
+				key = p.checkpointKey
+			} else if owner.state.Load() != ownedAsync || c.r.opts.ChildMailStore == nil {
+				if err := c.commitTurnHolding(res, nil, false); err != nil {
+					return &terminalSettlementError{err}
+				}
+				p.checkpointKey = key
+				owner.release()
+			}
+			if p.checkpointKey != "" {
+				claim = owner.claim(res)
+			} else {
+				claim = owner.state.Load()
+			}
+			if p.admitted {
+				// A cancellation cannot recall mail already in the store.
+				claim, admitted = ownedAsync, true
+			}
+		} else {
+			// Explorers reserve inline even across failed checkpoints.
+			owner.state.CompareAndSwap(ownedWaiting, ownedInline)
+			claim = owner.state.Load()
+		}
 	}
 	send := terminal && (owner == nil || claim == ownedAsync)
 	var mail childTurnMail
-	if send && decision == settlementTerminal && c.r.opts.ChildMailStore != nil {
+	if send && !admitted && decision == settlementTerminal && c.r.opts.ChildMailStore != nil {
 		// Acceptance survives a failed child checkpoint, including a parent
 		// claim. Retry only the checkpoint before retiring that witness.
 		var err error
@@ -417,14 +467,22 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 			return &terminalSettlementError{err}
 		}
 	}
-	if err := c.commitTurnHolding(res, nil, interim); err != nil {
-		if terminal {
-			return &terminalSettlementError{err}
+	if !owner.isPersistent() || owner.persistent.checkpointKey == "" {
+		if owner.isPersistent() {
+			owner.persistent.admitted = mail.admitted
 		}
-		if interim {
-			return &interimSettlementError{err}
+		if err := c.commitTurnHolding(res, nil, interim); err != nil {
+			if terminal {
+				return &terminalSettlementError{err}
+			}
+			if interim {
+				return &interimSettlementError{err}
+			}
+			return err
 		}
-		return err
+		if owner.isPersistent() {
+			owner.release()
+		}
 	}
 	c.usageLimitSettled = false
 	if mail.admitted {
@@ -444,7 +502,7 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	if terminal {
 		if owner != nil {
 			c.owned = nil
-			if claim == ownedInline {
+			if claim == ownedInline && !owner.isPersistent() {
 				owner.done <- res
 			}
 		}
@@ -464,7 +522,7 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		if send && !mail.admitted {
 			mail.afterCommit(c.r, rec, res, member)
 		}
-		if rec.CloseAfterReport || owner != nil {
+		if rec.CloseAfterReport || owner != nil && !owner.isPersistent() {
 			defer c.closeAfterReportLater()
 		}
 	}

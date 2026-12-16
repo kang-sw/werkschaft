@@ -308,14 +308,25 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 		return r.sendAdmitted(id, text, operator, user, sender, true, systemNotice)
 	}
 	defer c.wmu.Unlock()
-	if err := r.migrationAdmissionError(id); err != nil {
-		c.mu.Unlock()
+	_, err = c.enqueueInputLocked(text, operator, user, sender, systemNotice)
+	if err != nil {
 		return State{}, err
+	}
+	return c.state(), nil
+}
+
+// enqueueInputLocked shares Send's inbox write and coverage stamps with
+// owned delivery. Caller holds wmu and mu. Returns with mu released.
+func (c *conv) enqueueInputLocked(text string, operator, user bool, sender string, systemNotice bool) (string, error) {
+	r := c.r
+	if err := r.migrationAdmissionError(c.id); err != nil {
+		c.mu.Unlock()
+		return "", err
 	}
 	if c.closed {
 		err := endedError(c.rec)
 		c.mu.Unlock()
-		return State{}, err
+		return "", err
 	}
 	entry := wsinbox.Entry{Parts: []string{text}, Operator: operator && c.rec.Lead, User: user}
 	if systemNotice {
@@ -347,14 +358,14 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 	}
 	c.mu.Unlock()
 	if err != nil {
-		return State{}, err
+		return "", err
 	}
 	c.inboxMutated(1)
 	// The inbox already owns the text durably. Coverage and the child's
 	// activity stamp ride the next immediate record write or shutdown flush.
 	c.recordDirty = true
 	c.signalInbox()
-	return c.state(), nil
+	return name, nil
 }
 
 // Interrupt stops the running turn, if any, and takes back the held

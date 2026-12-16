@@ -383,6 +383,11 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		}
 	}
 	if spawn != nil && spawn.inlinePlaybook != nil {
+		if admit := spawn.inlinePlaybook.Admit; admit != nil {
+			if err := admit(key); err != nil {
+				return State{}, fmt.Errorf("admit playbook child: %w", err)
+			}
+		}
 		spawn.SystemPrompt = spawn.inlinePlaybook.Bind(key)
 		if spawn.WebResearchOnly && !webResearchPrompt(spawn.SystemPrompt) {
 			spawn.SystemPrompt = PlaybookWebResearchOnlyMarker + "\n" + spawn.SystemPrompt
@@ -623,11 +628,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	releaseDurableCreation()
 	unlockBound()
 	if spawn != nil {
-		if spawn.owned != nil {
-			c.do(func() { c.owned = spawn.owned })
-			spawn.owned.bind(c.closeAfterReportLater)
-		}
-		return r.spawned(c, spawn.Prompt)
+		return r.spawned(c, spawn.Prompt, spawn.owned)
 	}
 	if rec.ComputerUseAccess {
 		r.prepareComputerUse()
