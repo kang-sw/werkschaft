@@ -3,23 +3,28 @@ title: "스윕 27 수선: Ticket Map 동일 스템 카메라 보존(S27-I1) 및 
 related:
   261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks: original feature ticket introducing regressions
   261216-bug-ci-soak-run2-stream-split-and-node-verify-gate: sibling ticket resolving S27-I3 and S27-I4
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: ee5972d68ec37ac3
+sage-review-design-reviewed: ee5972d68ec37ac3
 ---
 
 # Sweep 27 Repair: Preserve Ticket Map Camera on Same-Stem Refresh (`S27-I1`) and Single-Owner Cold Keychain Detection (`S27-I2`)
 
 ## Background
 
-Immediate Sweep 27 (`edffbb4764426b4c0d396ccc359c6460a03a31a1..2e3fdd9786e188453fd0b1f30807111e02daecbf`, findings artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/4b71e565-01-findings.md`) returned `outcome: fix` with zero Critical findings and four Important findings (`S27-I1`..`S27-I4`), all tracing to `7f1ed19157acb312285a6cd4d690340674154e36` (`261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks`). `S27-I3` and `S27-I4` are resolved by sibling ticket `261216-bug-ci-soak-run2-stream-split-and-node-verify-gate`; this ticket resolves `S27-I1` and `S27-I2` so Sweep 27 can clear before `v0.55.10`:
+Immediate Sweep 27 (`edffbb4764426b4c0d396ccc359c6460a03a31a1..2e3fdd9786e188453fd0b1f30807111e02daecbf`, findings artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5e1c8ca/review-paths/4b71e565-01-findings.md`) returned `outcome: fix` with zero Critical findings and four Important findings (`S27-I1`..`S27-I4`), all tracing to `7f1ed19157acb312285a6cd4d690340674154e36` (`261215-feat-dashboard-swap-timeout-ticketmap-usage-and-git-marks`). `S27-I3` and `S27-I4` are assigned to sibling ticket `261216-bug-ci-soak-run2-stream-split-and-node-verify-gate`. This ticket covers `S27-I1` and `S27-I2` for the pre-`v0.55.10` sweep.
 
 1. **`S27-I1` (Refresh loses Ticket Map pan/zoom camera, violating Phase 2 & decision `(4692)`):**
    - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-ticketmap.js:881-906` (`prepare()`) hashes every payload field including `nodes[].preview`, so changing only a ticket preview while ordered stems stay identical replaces graph `G` (`dashboard-ticketmap.js:962-985`).
-   - Same-stem handling at `dashboard-ticketmap.js:996-1009` remaps selection and history only; it does not preserve camera state. The replacement graph starts with `fitted == false` (`dashboard-ticketmap-graph.js:228-246`), so `publish()` calls `fit(false)` (`dashboard-ticketmap-graph.js:1162-1179`) and overwrites the user's pan/zoom (`(123, 456, 1.7)` -> `(473.927, 386.656, 1.6)` in the mounted VM fixture at `testdata/ticketmap-state.test.cjs:307-335`).
+   - Same-stem handling at `dashboard-ticketmap.js:996-1009` remaps selection and history but leaves the camera unprotected. The replacement graph starts with `fitted == false` (`dashboard-ticketmap-graph.js:228-246`), so `publish()` calls `fit(false)` (`dashboard-ticketmap-graph.js:1162-1179`) and overwrites the user's pan/zoom (`(123, 456, 1.7)` -> `(473.927, 386.656, 1.6)` in the mounted VM fixture at `testdata/ticketmap-state.test.cjs:307-335`).
 2. **`S27-I2` (Cold `GET /rail/usage` duplicates macOS Keychain lookups and blocks the HTTP response, violating decisions `(4693)` and `(4717)`):**
    - On an ordinary cold `GET /rail/usage` with an empty memo and no Claude credentials file, `plan_usage_probe.go:38-52` starts the background worker while leaving `detectionRefreshPending == false` (only forced refresh sets it at `plan_usage_probe.go:44-50`).
-   - Up to three concurrent callers can miss the unpublished memo and enter `wscred.ClaudeSlotPlan(...)` (`plan_usage.go:816-849,875-882`, each running a macOS `security` command with a 5 s timeout at `wscred/claude_slot_cred.go:406-423` / `claude_slot_cred_darwin.go:19-21,51-82`):
+   - Three call sites can miss the unpublished memo and enter `wscred.ClaudeSlotPlan(...)` (`plan_usage.go:816-849,875-882`, with a 5 s timeout per macOS `security` command, including any fallback at `wscred/claude_slot_cred.go:406-423` / `claude_slot_cred_darwin.go:19-21,51-82`):
      1. The background worker's `query()` (`plan_usage_probe.go:103-120`),
      2. The HTTP handler's `entries()` -> `entryCredentials()` -> `detectWithCodexMatch()` (`plan_usage.go:1024-1032`, `plan_usage_entries.go:21-35`), and
      3. `refreshWerkOpenAI()` when an OpenAI store exists (`plan_usage_probe.go:56-61`, `plan_usage_openai.go:88-102`).
+   - Within one HTTP request, `refreshWerkOpenAI()` runs before payload projection, so it and `entries()` are sequential. The background worker can overlap either (`agents-plugin-tool/internal/wsdashboard/plan_usage.go#L1030-L1032`). History projection uses `telemetrySnapshot()` -> `entryCredentials()` (`agents-plugin-tool/internal/wsdashboard/plan_usage.go#L1137-L1142`, `plan_usage_telemetry_slots.go:199`).
    - This duplicates Keychain subprocesses and leaves the HTTP response waiting synchronously on Keychain detection.
 
 ## Decisions
@@ -33,6 +38,14 @@ Immediate Sweep 27 (`edffbb4764426b4c0d396ccc359c6460a03a31a1..2e3fdd9786e188453
 
 ## Constraints
 
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+
 - **Compatibility Tier:** T0 — zero wire, protocol, schema, or store changes.
 - **Ticket Map camera invariants (`S27-I1`):**
   - Same-ordered-stems preview-only Refresh replaces payload cache (fresh preview content is rendered) while preserving fitted camera `(x,y,k)` and selection framing.
@@ -45,14 +58,29 @@ Immediate Sweep 27 (`edffbb4764426b4c0d396ccc359c6460a03a31a1..2e3fdd9786e188453
   - Preserve `(4588)` / `(4654)` RAM-only `tokenMatrix` (`plan_usage_token_matrix.go:597-599`), `telemetrySnapshot()` generation/slot revision guards (`plan_usage_telemetry_slots.go:189-215`), and memoized history retention (`plan_usage_history_test.go:486-531`).
 - **Go 1.23.0 & unified test-wait criteria (`ai-docs/manuals/testing.md`):** No Go 1.24+ APIs (`t.Context()`), no `time.Sleep`, no new `TestTestwaitRatchet` / `jstestwait` baseline rows; use channel barriers / `wstestutil.Wait*` with `wscred.SetClaudeKeychainForTest`.
 - **Out of scope:** Sweep 27 Minor follow-ups `S27-M1`..`S27-M4` (recorded as ledger followups), splitting `dashboard-ticketmap.js` / `dashboard-ticketmap-graph.js`, and `S27-I3`/`S27-I4` (owned by sibling ticket `261216-bug-ci-soak-run2-stream-split-and-node-verify-gate`).
-- **Applicable manuals (`AGENTS.md` `### Implementation Conventions`):**
-  - `ai-docs/manuals/shipped-surface-boundary.md`
-  - `ai-docs/manuals/release-compatibility.md`
-  - `ai-docs/manuals/performance.md`
-  - `ai-docs/manuals/testing.md`
-  - `ai-docs/manuals/dashboard-style.md`
-  - `ai-docs/manuals/frontend-authoring.md`
-  - `ai-docs/manuals/live-ui-workflow.md`
+
+## Prior Decisions
+
+- 68c0cc6905 (2026-12-16, commit): "Resolve the requested stem in the existing viewport write after the inspector resize." — bearing: constrains
+- 18efaadac3 (2026-12-05, commit): "Run the post-detection Codex query unconditionally; queryMu and cadence checks prevent duplicate probes" — bearing: constrains
+- 261128-feat-ws-dashboard-always-open-gallery-and-ticketmap (2026-11-28, commit): "There is one .d-tm-root, re-parented between #tmdock (mode 'docked') and #tmback (mode 'modal'), so view, selection, query, filters and camera are shared without a sync layer." — bearing: constrains
+- 52b68f9e15 (2026-11-28, commit): "loaded() in dashboard-ticketmap.js still renders a fresh graph, but calls v.show() only while the map is visible (isOpen() || dockVis)." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names two dashboard JS assets, four usage Go files and two existing regression suites. |
+| scope.surface | internal | Existing dashboard camera and planUsageStore internals; no exported production interface planned. |
+| scope.new_public_symbol | no | No new exported production symbol in Phase 1. |
+| scope.new_type_contract | no | Decisions 5200–5202 preserve wire, protocol and store contracts. |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/testdata/ticketmap-state.test.cjs and plan_usage_probe_test.go. |
+| complexity.reuse_points | confirmed | Existing S.cam, fitted, applyCameraRequests, detectionRefreshPending, detected memo and wscred.SetClaudeKeychainForTest. |
+| complexity.side_effect_risk | high | Detection ownership interacts with forced polls, generation fencing and Werk account matching. |
+| risk.correctness | high | Camera publication can recenter selection; cold detection races can block HTTP or publish stale slots. |
+| risk.fit | moderate | Preserve scheduler publication, mounted cache disposal and established account matching. |
+| risk.test | moderate | Deterministic blocked-Keychain fixture must prove immediate response and single ownership across configured stores. |
+| risk.security_or_contract | moderate | Preserve credential generation and slot guards and T0 response/store behavior. |
 
 ## Phases
 
@@ -67,6 +95,7 @@ Implement settled `(5200)`, `(5201)`, and `(5202)`:
   - Give cold credential detection a single background owner across `plan_usage_probe.go`, `plan_usage.go`, `plan_usage_entries.go`, and `plan_usage_openai.go` so ordinary cold `GET /rail/usage` (with or without an OpenAI store) returns pending usage immediately without blocking on Keychain detection and triggers at most one Keychain lookup before memo publication, evaluating Werk matching from the published memo.
   - Add a deterministic regression test in `agents-plugin-tool/internal/wsdashboard/plan_usage_probe_test.go` using `wscred.SetClaudeKeychainForTest` and a channel barrier proving: (a) the ordinary cold HTTP handler returns before the Keychain read releases, (b) only one Keychain read executes (including with an OpenAI store configured), and (c) after release, the next poll publishes completion while `plan_usage_history_test.go` passes unchanged.
 - **Verification boundary:**
-  - `go test -tags browser -run 'TestTicketmapModel|TestTicketmap' ./internal/wsdashboard` (and `node --test testdata/ticketmap-state.test.cjs`) passes.
-  - `go test -race -run 'TestPlanUsage|TestClaudeSlot' ./internal/wsdashboard` passes (plus full `go test -race ./internal/wsdashboard`).
-  - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass with zero new baseline rows.
+  - Apply `frontend-authoring.md` §§7–8 from `agents-plugin-tool/`, including `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python3 scripts/generate-package-assets.py` and package parity `--check`. Check the View C interaction under `live-ui-workflow.md` and record any unrun gates under `omitted:`.
+  - From `agents-plugin-tool/`, `go test -tags browser -run '^TestTicketMapModel$' ./internal/wsdashboard` (`agents-plugin-tool/internal/wsdashboard/ticketmap_model_test.go#L17-L30`) and `node --test internal/wsdashboard/testdata/ticketmap-state.test.cjs` must both pass.
+  - From `agents-plugin-tool/`, `go test -race -run 'TestPlanUsage' ./internal/wsdashboard` and full `go test -race -timeout 25m ./internal/wsdashboard` must pass. The predecessor's Phase 1 Result records exceeding the default 10-minute package timeout.
+  - From `agents-plugin-tool/`, `go test ./internal/wstestutil -run 'Test(TestwaitRatchet|WindowsTestStaticGuards)' -count=1` passes with zero new baseline rows (`agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98`, `agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206`).
