@@ -8,9 +8,11 @@ import (
 )
 
 // BindBoardSidecar transfers one live lead's binding after the daemon has
-// marked a fresh child. The child has no conversation record yet at Admit.
+// marked a fresh child. A failed first spawn can clear its own binding
+// by naming that child as previousKey and passing an empty childKey.
 func (r *Runner) BindBoardSidecar(boardKey, previousKey, childKey string) error {
-	if boardKey == "" || strings.TrimSpace(childKey) == "" || childKey == boardKey || strings.TrimSpace(childKey) != childKey {
+	if boardKey == "" || childKey == boardKey || strings.TrimSpace(childKey) != childKey ||
+		(childKey == "" && (strings.TrimSpace(previousKey) == "" || previousKey == boardKey)) {
 		return badRequest("invalid whiteboard executor binding")
 	}
 	c := r.resident(wsmailbox.ReplyID(boardKey))

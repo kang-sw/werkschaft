@@ -26,10 +26,11 @@ const runnerResearchAnswer = "Version 3 is supported. [Official documentation](h
 // The backend keeps the owner turn open and each research process at its Send
 // boundary until the test supplies an event. No external harness is launched.
 type mcpResearchBackend struct {
-	mu      sync.Mutex
-	starts  []mcpResearchStart
-	started chan mcpResearchStart
-	fail    bool
+	mu        sync.Mutex
+	starts    []mcpResearchStart
+	started   chan mcpResearchStart
+	startGate <-chan struct{}
+	fail      bool
 }
 
 type mcpResearchStart struct {
@@ -46,10 +47,13 @@ func (b *mcpResearchBackend) Start(_ context.Context, spec wsagent.StartSpec) (w
 		b.started <- start
 		return nil, errors.New("research fixture start failed")
 	}
-	p := &mcpResearchProcess{events: make(chan wsagent.Event, 16), inputSent: make(chan struct{}, 16)}
+	p := &mcpResearchProcess{events: make(chan wsagent.Event, 16), inputSent: make(chan struct{}, 16), interrupted: make(chan struct{}, 1)}
 	start := mcpResearchStart{spec, p}
 	b.starts = append(b.starts, start)
 	b.started <- start
+	if b.startGate != nil {
+		<-b.startGate
+	}
 	return p, nil
 }
 
@@ -66,11 +70,12 @@ func (b *mcpResearchBackend) setFailure(fail bool) {
 }
 
 type mcpResearchProcess struct {
-	mu        sync.Mutex
-	events    chan wsagent.Event
-	inputSent chan struct{}
-	inputs    []string
-	closed    bool
+	mu          sync.Mutex
+	events      chan wsagent.Event
+	inputSent   chan struct{}
+	interrupted chan struct{}
+	inputs      []string
+	closed      bool
 }
 
 func (p *mcpResearchProcess) Events() <-chan wsagent.Event { return p.events }
@@ -84,7 +89,13 @@ func (p *mcpResearchProcess) Send(text string) error {
 	p.inputSent <- struct{}{}
 	return nil
 }
-func (p *mcpResearchProcess) Interrupt() error       { return nil }
+func (p *mcpResearchProcess) Interrupt() error {
+	select {
+	case p.interrupted <- struct{}{}:
+	default:
+	}
+	return nil
+}
 func (p *mcpResearchProcess) SetModel(string) error  { return wsagent.ErrUnsupported }
 func (p *mcpResearchProcess) SetEffort(string) error { return wsagent.ErrUnsupported }
 func (p *mcpResearchProcess) Close() error {

@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -34,6 +35,7 @@ type boardIntentResult struct {
 // Multiple fields of one transition often refer to the same item or entry.
 type boardIntentEvidence struct {
 	boardIntentResult
+	refusal         string
 	changed         bool
 	ids             map[int]bool
 	panels, entries map[string]bool
@@ -41,12 +43,19 @@ type boardIntentEvidence struct {
 
 func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, problems []string, err error) {
 	switch {
-	case len(problems) != 0:
-		e.Error = truncateRunes(problems[0], 512)
-	case err != nil && committed:
-		e.Error = "board committed with a storage error"
-	case err != nil || !committed:
+	case err != nil && !errors.Is(err, errWhiteboardRefused):
 		e.Error = "board commitment not confirmed"
+		if committed {
+			e.Error = "board committed with a storage error"
+		}
+	case len(problems) != 0:
+		e.refusal = truncateRunes(problems[0], 512)
+	case !committed:
+		e.Error = "board commitment not confirmed"
+	case len(out.Effects)+len(out.IDs) > 0:
+		// A clean correction for this key can resolve a refused batch.
+		// Storage uncertainty survives every later update.
+		e.refusal = ""
 	}
 	if !committed || len(out.Effects)+len(out.IDs) == 0 {
 		return
@@ -156,7 +165,9 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 		switch {
 		case r.Error != "":
 			item.Error = r.Error
-		case item.Error != "": // An accepted prefix cannot make the rest succeed.
+		case item.Error != "":
+		case e.refusal != "": // An accepted prefix alone cannot satisfy the intent.
+			item.Error = e.refusal
 		case report[key] == nil:
 			item.Error = "missing executor report for intent"
 		case json.Unmarshal(report[key], &verdict) != nil:

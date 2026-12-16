@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -68,7 +69,10 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	c.mu.Lock()
-	if c.owned != nil || c.expiring || c.workingLocked() || c.rec.TurnOpen || c.held != 0 ||
+	// Codex and Pi report -1 when the task count is unknown. As in
+	// idleNow, only a positive count represents known background work.
+	if c.owned != nil || c.expiring || c.turn || c.bgTasks > 0 || c.holding || c.ownsLiveExec() ||
+		c.rec.TurnOpen || c.held != 0 ||
 		c.sends > max(c.settled.mark, c.voided) || len(c.rec.Mail)+len(c.rec.Reports)+len(c.rec.Queued) != 0 ||
 		(sender != "" && c.spawnPending) || !owner.persistent.bound.CompareAndSwap(false, true) {
 		c.mu.Unlock()
@@ -97,7 +101,7 @@ func (c *conv) cancelPersistent(owner *OwnedTurn) {
 		return
 	}
 	if !c.turn {
-		if c.withdrawPersistentInput() {
+		if !c.rec.TurnOpen && c.withdrawPersistentInput() {
 			c.settleOrRetry(TurnInterrupted, "cancelled", owner.persistent.inputMark)
 		}
 		return
@@ -108,6 +112,24 @@ func (c *conv) cancelPersistent(owner *OwnedTurn) {
 	}
 }
 
+func (p *persistentTurn) ownsInput(q QueuedInput) bool {
+	return len(q.inboxIDs) == 1 && q.inboxIDs[0] == (wsinbox.Record{Name: p.inputName}).ID()
+}
+
+// A dashboard withdrawal can leave unrelated input in the same drain.
+// Settle before submitting that input so it cannot inherit this owner.
+func (c *conv) persistentInputGone(queue []QueuedInput, covered uint64) bool {
+	if !c.owned.isPersistent() || c.rec.TurnOpen {
+		return false
+	}
+	p := c.owned.persistent
+	if p.inputName == "" || p.inputMark > covered || slices.ContainsFunc(queue, p.ownsInput) {
+		return false
+	}
+	_, err := wsinbox.ReadHeld(c.inbox, p.inputName)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // Ordinary failed launches retain their input for a later send. Once an
 // owned call fails, leaving its prompt there could repeat an old board edit.
 func (c *conv) withdrawPersistentInput() bool {
@@ -116,19 +138,19 @@ func (c *conv) withdrawPersistentInput() bool {
 		return false
 	}
 	id := (wsinbox.Record{Name: p.inputName}).ID()
-	queued := func(q QueuedInput) bool { return len(q.inboxIDs) == 1 && q.inboxIDs[0] == id }
-	if slices.ContainsFunc(c.rec.Queued, queued) {
+	if slices.ContainsFunc(c.rec.Queued, p.ownsInput) {
 		if err := c.update(func(rec *Record) {
-			rec.Queued = slices.DeleteFunc(slices.Clone(rec.Queued), queued)
+			rec.Queued = slices.DeleteFunc(slices.Clone(rec.Queued), p.ownsInput)
 		}); err != nil {
 			c.r.logf("withdraw whiteboard executor input: %v", err)
 			return false
 		}
 	} else {
-		if _, err := wsinbox.Cancel(c.inbox, p.inputName); err != nil {
+		if _, err := wsinbox.Cancel(c.inbox, p.inputName); err == nil {
+			c.inboxMutated(1)
+		} else if !errors.Is(err, wsinbox.ErrGone) {
 			return false
 		}
-		c.inboxMutated(1)
 		c.refreshHeld()
 	}
 	c.mu.Lock()

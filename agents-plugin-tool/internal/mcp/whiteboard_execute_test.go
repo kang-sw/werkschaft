@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // Only the P1 opt-in and parent binding are synthetic. The runner owns the
@@ -43,7 +44,7 @@ func (h *executeHost) BindBoardSidecar(board, previous, child string) error {
 		return errors.New("stale binding")
 	}
 	// Check issuance through a different store at the binding boundary.
-	if owner, ok := newSessionStore().boardSidecarBoardKey(child); !ok || owner != board {
+	if owner, ok := newSessionStore().boardSidecarBoardKey(child); child != "" && (!ok || owner != board) {
 		return errors.New("binding before marker")
 	}
 	h.lead.BoardSidecarKey = child
@@ -167,6 +168,9 @@ func (f *executeFixture) worker(t *testing.T, call *mcpResearchCall) *executeWor
 		t.Fatalf("unexpected executor: playbook=%s backend=%s tier=%s parent=%+v tools=%v auth=%v", rec.Playbook, rec.Backend, rec.Tier, rec.Parent, start.spec.Profile.WSTools, worker.boardSidecarCaller(key))
 	}
 	worker.request = worker.latestRequest(t)
+	if !strings.Contains(start.proc.sent()[0], spawn.req.Prompt) {
+		t.Fatal("first turn lost the dispatched intents")
+	}
 	return worker
 }
 
@@ -236,6 +240,8 @@ func TestWhiteboardExecuteReuse(t *testing.T) {
 	args["intents"] = map[string]string{"plan": "Add a check and panel.", "next": "Add another check."}
 	call := f.execute(t, context.Background(), args)
 	w := f.worker(t, call)
+	unknown := -1
+	w.proc.events <- wsagent.Event{BackgroundTasks: &unknown}
 	timer := receiveMCPResearch(t, "default sync timer", f.clock.registered)
 	if timer.duration != time.Minute {
 		t.Fatal(timer.duration)
@@ -257,9 +263,15 @@ func TestWhiteboardExecuteReuse(t *testing.T) {
 	if !stopped {
 		t.Fatal("sync timer left armed")
 	}
+	if state, err := f.owner.Get(w.id); err != nil || state.BackgroundTasks != -1 {
+		t.Fatalf("expected unknown background count, got %d, %v", state.BackgroundTasks, err)
+	}
 	prior := w.request
 	call = f.execute(t, context.Background(), map[string]any{"intents": map[string]string{"plan": "Log the follow-up."}})
 	w.next(t)
+	if !strings.Contains(w.proc.sent()[1], "request_id "+w.request+"\nintents "+`{"plan":"Log the follow-up."}`) {
+		t.Fatal("second turn lost the dispatched intents")
+	}
 	if !responseIsError(w.rpc("whiteboard.update", map[string]any{"commands": "intent " + prior + " plan\n" + executeCommands})) {
 		t.Fatal("stale request accepted")
 	}
@@ -314,6 +326,62 @@ func TestWhiteboardExecutePartial(t *testing.T) {
 	}
 }
 
+func TestWhiteboardExecuteCorrection(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	mcpResearchText(t, w.update("plan", `<wb:add class="invalid"><wb:title>First</wb:title></wb:add>`), true)
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	w.proc.reply(`{"plan":"done"}`)
+	got := executeResult(t, call.await(t), false)
+	if got.Status != "completed" || !reflect.DeepEqual(got.Results["plan"], boardIntentResult{
+		Status: "completed", IDs: []int{41}, Panels: []string{"p1"}, Entries: []string{"e3"},
+	}) {
+		t.Fatalf("corrected refusal: %+v", got)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardExecuteUnresolvedUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		committed bool
+		err       error
+		want      string
+	}{
+		{"uncertain", false, errors.New("write failed"), "not confirmed"},
+		{"storage", true, errors.New("write failed"), "storage error"},
+		{"refused suffix", true, nil, "invalid patch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _, _, err := parseBoardExecution("board-key", map[string]any{"intents": map[string]any{"plan": "Add two checks."}, "format": "json"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := p.items["plan"]
+			e.observe(wswhiteboard.Outcome{IDs: []int{41}}, tc.committed, []string{"invalid patch"}, tc.err)
+			wantIDs := []int{41}
+			if tc.err != nil {
+				e.observe(wswhiteboard.Outcome{IDs: []int{42}}, true, nil, nil)
+				if tc.committed {
+					wantIDs = []int{41, 42}
+				} else {
+					wantIDs = []int{42}
+				}
+			}
+			turn := p.prepare(wsagent.TurnResult{Status: wsagent.TurnDone, Message: `{"plan":"done"}`})
+			var got boardExecuteResult
+			if err := json.Unmarshal([]byte(turn.Message), &got); err != nil {
+				t.Fatal(err)
+			}
+			item := got.Results["plan"]
+			if got.Status != "partial" || item.Status != "partial" || !strings.Contains(item.Error, tc.want) || !reflect.DeepEqual(item.IDs, wantIDs) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
 func TestWhiteboardExecuteInvalidReports(t *testing.T) {
 	for _, tc := range []struct{ name, report, problem string }{
 		{"unknown intent", `{"plan":"noop","other":"done"}`, "invalid executor report"},
@@ -330,6 +398,61 @@ func TestWhiteboardExecuteInvalidReports(t *testing.T) {
 			item := got.Results["plan"]
 			if got.Status != "failed" || len(got.Results) != 1 || item.Status != "failed" || len(item.IDs) != 0 || !strings.Contains(item.Error, tc.problem) {
 				t.Fatalf("report %s: %+v", tc.report, got)
+			}
+			f.checkDelivery(t, w, 0)
+		})
+	}
+}
+
+type failingExecuteHost struct {
+	*executeHost
+	successor string
+	admitted  string
+}
+
+func (h *failingExecuteHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req wsagent.AgentPlaybookSpawnRequest, render wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error) {
+	return h.Runner.AgentSpawnPlaybook(c, req, func(c wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+		pb, err := render(c, ref, resolve)
+		admit := pb.Admit
+		pb.Admit = func(child string) error {
+			if err := admit(child); err != nil {
+				return err
+			}
+			h.admitted = child
+			if h.successor != "" {
+				h.mu.Lock()
+				h.lead.BoardSidecarKey = h.successor
+				h.mu.Unlock()
+			}
+			return errors.New("creation failed after admission")
+		}
+		return pb, err
+	})
+}
+
+func TestWhiteboardExecuteFailedAdmission(t *testing.T) {
+	for _, successor := range []string{"", "successor"} {
+		t.Run("binding="+successor, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			h := &failingExecuteHost{executeHost: f.owner, successor: successor}
+			f.server.agents = h
+			got := executeResult(t, f.execute(t, context.Background(), executeArgs()).await(t), true)
+			rec, ok := f.owner.RecordByReplyID(wsmailbox.ReplyID(f.key))
+			if !ok || rec.BoardSidecarKey != successor || h.admitted == "" || !strings.Contains(got.Error, "creation failed after admission") {
+				t.Fatalf("failed dispatch left wrong binding: %+v", got)
+			}
+			if successor != "" {
+				return
+			}
+			f.server.agents = f.owner
+			call := f.execute(t, context.Background(), executeArgs())
+			w := f.worker(t, call)
+			if w.key == h.admitted {
+				t.Fatal("reused failed identity")
+			}
+			w.proc.reply(`{"plan":"noop"}`)
+			if result := executeResult(t, call.await(t), false); result.Status != "noop" {
+				t.Fatal(result)
 			}
 			f.checkDelivery(t, w, 0)
 		})

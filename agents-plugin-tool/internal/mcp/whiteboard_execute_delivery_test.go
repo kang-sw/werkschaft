@@ -217,6 +217,103 @@ func TestWhiteboardExecuteFirstUseBusy(t *testing.T) {
 	}
 }
 
+func TestWhiteboardExecuteCancelAfterCommit(t *testing.T) {
+	f := newExecuteFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	args := executeArgs()
+	args["intents"] = map[string]string{"plan": "Add a check and panel.", "other": "Add another check."}
+	call := f.execute(t, ctx, args)
+	w := f.worker(t, call)
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	cancel()
+	got := executeResult(t, call.await(t), true)
+	item := got.Results["plan"]
+	if got.Status != "partial" || got.RequestID != w.request || !strings.Contains(got.Error, "cancel") ||
+		got.Results["other"].Status != "failed" || item.Status != "partial" || !reflect.DeepEqual(item.IDs, []int{41}) ||
+		!reflect.DeepEqual(item.Panels, []string{"p1"}) || !reflect.DeepEqual(item.Entries, []string{"e3"}) {
+		t.Fatalf("lost cancellation evidence: %+v", got)
+	}
+	if !responseIsError(w.update("other", executeCommands)) {
+		t.Fatal("cancelled request still writable")
+	}
+	wstestutil.WaitSignal(t, "runner interrupts cancelled turn", w.proc.interrupted)
+	w.interrupt()
+	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
+	for _, mode := range []string{"cancel", "interrupt", "waiter"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			f.backend.startGate = gate
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			args := executeArgs()
+			args["async"] = mode != "waiter"
+			call := f.execute(t, ctx, args)
+			start := receiveMCPResearch(t, "executor entering start", f.backend.started)
+			spawn := receiveMCPResearch(t, "executor dispatch", f.host.spawned)
+			w := &executeWorker{mcpResearchStart: start, spawn: spawn, id: strings.TrimPrefix(spawn.res.Address, "id:")}
+			inbox := wsinbox.Dir(start.spec.Dir)
+			held, err := wsinbox.Held(inbox)
+			if err != nil || len(held) != 1 || !strings.Contains(held[0].Entry.Text(), spawn.req.Prompt) {
+				t.Fatalf("held dispatch = %+v, %v", held, err)
+			}
+			if mode == "waiter" {
+				cancel()
+			}
+			result := executeResult(t, call.await(t), mode == "waiter")
+			if mode == "waiter" {
+				if result.Status != "failed" || !strings.Contains(result.Error, "cancel") {
+					t.Fatal(result)
+				}
+			} else {
+				if result.Status != "in_flight" {
+					t.Fatal(result)
+				}
+				if mode == "interrupt" {
+					_, _, err = wsinbox.Interrupt(inbox, time.Now())
+				} else {
+					_, err = wsinbox.Cancel(inbox, held[0].Name)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.host.InboxChanged(w.id)
+			}
+			release()
+			wstestutil.Wait(t, "withdrawn prompt settled", func() (bool, string) {
+				rec, ok := f.owner.RecordByReplyID(w.id)
+				f.boards.mu.Lock()
+				pending := f.boards.executions[f.key] != nil
+				f.boards.mu.Unlock()
+				return !pending && ok && rec.LastTurn != nil && rec.LastTurn.Result.Status == wsagent.TurnInterrupted && !rec.TurnOpen && rec.ClosedAt == "", "waiting for interruption and release"
+			})
+			if len(start.proc.sent()) != 0 {
+				t.Fatal("withdrawn intent reached the model")
+			}
+			next := f.execute(t, context.Background(), executeArgs())
+			w.next(t)
+			w.proc.reply(`{"plan":"noop"}`)
+			if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request || w.request == result.RequestID {
+				t.Fatal(got)
+			}
+			if mode == "waiter" {
+				f.checkDelivery(t, w, 0)
+			} else {
+				w.request = result.RequestID
+				if got := f.mailed(t, w); got.Status != "failed" || !strings.Contains(got.Error, "interrupted") {
+					t.Fatal(got)
+				}
+			}
+		})
+	}
+}
+
 func TestWhiteboardExecuteWaitRaces(t *testing.T) {
 	for _, mode := range []string{"settle then expire", "cancel and expire", "cancel after settle"} {
 		t.Run(mode, func(t *testing.T) {
@@ -256,6 +353,7 @@ func TestWhiteboardExecuteWaitRaces(t *testing.T) {
 				if !responseIsError(w.update("plan", executeCommands)) {
 					t.Fatal("cancelled request still writable")
 				}
+				wstestutil.WaitSignal(t, "runner interrupt", w.proc.interrupted)
 				w.interrupt()
 				wstestutil.Wait(t, "aborted turn checkpoint", func() (bool, string) {
 					rec, ok := f.owner.RecordByReplyID(w.id)

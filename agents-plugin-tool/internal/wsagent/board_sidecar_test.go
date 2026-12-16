@@ -56,6 +56,15 @@ func TestBoardSidecarBindingReopen(t *testing.T) {
 	if err := r.BindBoardSidecar(leadKey, "", child); err != nil {
 		t.Fatal(err)
 	}
+	if r.BindBoardSidecar(leadKey, "stale", "") == nil || c.record().BoardSidecarKey != child {
+		t.Fatal("stale rollback cleared the winner")
+	}
+	if err := r.BindBoardSidecar(leadKey, child, ""); err != nil || c.record().BoardSidecarKey != "" {
+		t.Fatalf("failed admission rollback: %v", err)
+	}
+	if err := r.BindBoardSidecar(leadKey, "", child); err != nil {
+		t.Fatal(err)
+	}
 	if r.BindBoardSidecar(leadKey, "", "stale") == nil {
 		t.Fatal("stale admission replaced the winner")
 	}

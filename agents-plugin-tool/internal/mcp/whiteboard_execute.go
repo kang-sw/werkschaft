@@ -144,26 +144,26 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	}
 	release := func() { boards.releaseExecution(p) }
 	turn := wsagent.NewPersistentTurn(async, p.prepare, release)
-	// Until successful dispatch, failures (including an admission error)
-	// have no child loop to release the reservation.
-	handedOff := false
-	defer func() {
-		if !handedOff {
-			turn.Cancel()
-			release()
-		}
-	}()
 	caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
 	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn); err != nil {
+		// No child loop owns the reservation on failed admission.
+		turn.Cancel()
+		release()
 		return rejected(err)
 	}
+	// After dispatch the runner releases the reservation at settlement.
+	// Snapshot under the same lock as Apply, even if completion raced us.
+	cancelled := func() response {
+		turn.Cancel()
+		result := p.prepare(wsagent.TurnResult{Status: wsagent.TurnInterrupted, Error: wait.Err().Error()})
+		return toolErrorTextResponse(id, result.Message)
+	}
 	if wait.Err() != nil {
-		return rejected(wait.Err())
+		return cancelled()
 	}
 	inFlight := func() response {
-		handedOff = true
 		return toolTextResponse(id, p.result("in_flight").format(p.json), nil)
 	}
 	if async {
@@ -183,19 +183,18 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	case result = <-turn.Done():
 	case <-expired:
 		if wait.Err() != nil {
-			return rejected(wait.Err())
+			return cancelled()
 		}
 		if turn.Detach() {
 			return inFlight()
 		}
 		result = <-turn.Done()
 	case <-wait.Done():
-		return rejected(wait.Err())
+		return cancelled()
 	}
 	if wait.Err() != nil {
-		return rejected(wait.Err())
+		return cancelled()
 	}
-	handedOff = true
 	return toolTextResponse(id, result.Message, nil)
 }
 
@@ -230,6 +229,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	if !ok {
 		return errors.New("whiteboard executor binding unavailable")
 	}
+	var admitted string
 	render := func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
 		pb, err := s.renderAgentPlaybookForExecutor(caller, ref, resolve)
 		if err != nil {
@@ -258,6 +258,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 			if err := binder.BindBoardSidecar(p.boardKey, lead.BoardSidecarKey, child); err != nil {
 				return err
 			}
+			admitted = child
 			if _, ok := s.boardSidecarFor(child, entry); !ok {
 				return errors.New("whiteboard executor binding not confirmed")
 			}
@@ -268,7 +269,14 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	_, err := s.agents.AgentSpawnPlaybook(caller, wsagent.AgentPlaybookSpawnRequest{
 		Playbook: whiteboardExecutorPlaybook, Prompt: prompt, Authority: "read-only", Label: whiteboardExecutorPlaybook, Owned: turn,
 	}, render)
-	if err == nil && p.childKey == "" {
+	if err != nil && admitted != "" {
+		// Admission precedes child creation. Undo only our successful CAS,
+		// leaving any newer binding and the immutable identity marker intact.
+		if rollback := binder.BindBoardSidecar(p.boardKey, admitted, ""); rollback != nil {
+			return errors.Join(err, rollback)
+		}
+	}
+	if err == nil && admitted == "" {
 		return errors.New("whiteboard executor was not admitted")
 	}
 	return err

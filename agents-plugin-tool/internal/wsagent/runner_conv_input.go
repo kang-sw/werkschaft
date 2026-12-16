@@ -634,6 +634,14 @@ func (c *conv) kickInput() {
 		}
 		c.setStatus(func() { c.wakeRefused = false })
 	}
+	// Cancellation can race a slow start while the loop cannot service
+	// the owner's callback. Withdraw the prompt before the first drain.
+	if c.owned.isPersistent() && c.owned.state.Load() == ownedCancelled && !c.rec.TurnOpen && c.owned.persistent.inputName != "" {
+		c.cancelPersistent(c.owned)
+		if c.pendingSettlement != nil || c.owned != nil {
+			return
+		}
+	}
 	// Preserve Send coverage while keeping non-durable drain I/O off mu.
 	var isolatedCron bool
 	var covered uint64
@@ -728,6 +736,16 @@ func (c *conv) kickInput() {
 		if !c.turn {
 			c.armIdle()
 		}
+		return
+	}
+	if c.persistentInputGone(queue, covered) {
+		// Preserve the rest across a checkpoint retry, just as for a failed send.
+		if !durable && len(recs) > 0 {
+			c.update(func(rec *Record) { rec.Queued = queue })
+		}
+		c.refreshHeld()
+		c.settleOrRetry(TurnInterrupted, "cancelled", c.owned.persistent.inputMark)
+		c.signalInbox()
 		return
 	}
 	cmd, inputs, rest := nextTurn(queue)
@@ -1033,6 +1051,9 @@ func (c *conv) kickInput() {
 	}
 	c.mu.Unlock()
 	c.stopBgGrace()
+	if c.owned.isPersistent() && slices.ContainsFunc(inputs, c.owned.persistent.ownsInput) {
+		c.owned.persistent.inputName = ""
+	}
 	c.turnMark, c.reply = mark, ""
 	c.snapshotBoardRevision()
 	// Clear derived holding when a turn starts; Turn 2 supersedes any
@@ -1129,14 +1150,23 @@ func (c *conv) kickInput() {
 func (c *conv) voidCancelled() {
 	c.mu.Lock()
 	held, err := wsinbox.Held(c.inbox)
-	grew := err == nil && len(held) == 0 && c.sends > max(c.voided, c.settled.mark)
+	previous := max(c.voided, c.settled.mark)
+	grew := err == nil && len(held) == 0 && c.sends > previous
 	if grew {
 		c.voided = c.sends
+		c.syncHeldSnapshotLocked(held)
 		clear(c.deliverySenders)
 		c.syncStateLocked()
 	}
 	c.mu.Unlock()
 	if grew {
+		if c.owned.isPersistent() && !c.rec.TurnOpen && !c.turn {
+			p := c.owned.persistent
+			if p.inputName != "" && p.inputMark > previous && p.inputMark <= c.voided {
+				c.settleOrRetry(TurnInterrupted, "cancelled", p.inputMark)
+				return
+			}
+		}
 		c.notifyAbnormalExit("cancelled")
 	}
 }
