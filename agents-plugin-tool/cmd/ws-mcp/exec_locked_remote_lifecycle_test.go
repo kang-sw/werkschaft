@@ -57,6 +57,7 @@ func TestHostedRemoteLockedWakeLifecycle(t *testing.T) {
 	}
 	link.hosted.Store(hosted)
 	link.locks.Store(projection)
+	daemon.LockServiceChanged()
 	hosted.Start()
 	t.Cleanup(func() {
 		result, release := hub.StopAllFenced()
