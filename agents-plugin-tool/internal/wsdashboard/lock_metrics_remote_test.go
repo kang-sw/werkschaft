@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -79,14 +80,14 @@ func (c *remoteMetricsClock) advance(d time.Duration) {
 }
 func (c *remoteMetricsClock) wantDelay(t *testing.T, want time.Duration) {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	select {
 	case event := <-c.scheduled:
 		if event.delay != want {
 			t.Fatalf("delay = %s, want %s", event.delay, want)
 		}
-	case <-timer.C:
+	case <-ctx.Done():
 		t.Fatal("remote timer not scheduled")
 	}
 }
@@ -150,12 +151,12 @@ func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profil
 }
 func (s *remoteMetricsService) next(t *testing.T) *remoteMetricsCall {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	select {
 	case call := <-s.starts:
 		return call
-	case <-timer.C:
+	case <-ctx.Done():
 		t.Fatal("stream did not start")
 		return nil
 	}
@@ -163,11 +164,11 @@ func (s *remoteMetricsService) next(t *testing.T) *remoteMetricsCall {
 func (call *remoteMetricsCall) deliver(t *testing.T, frame wslockremote.TelemetryFrame) {
 	t.Helper()
 	ack := make(chan struct{})
-	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-	defer timer.Stop()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	select {
 	case call.frames <- remoteMetricsFrame{frame, ack}:
-	case <-timer.C:
+	case <-ctx.Done():
 		t.Fatal("stream did not accept frame")
 	}
 	wstestutil.WaitSignal(t, "frame landed", ack)
@@ -340,11 +341,25 @@ func TestLockMetricsRemotePillAndMissingCapability(t *testing.T) {
 }
 
 func TestLockMetricsRemoteDaemonCloseCancelsAndJoins(t *testing.T) {
-	d := startTestDaemon(t, t.TempDir(), "1.0.0")
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with a real listener")
+	}
+	// Serve asynchronously reloads global config. Seed the real source before
+	// startup so that reload cannot erase transient in-memory profiles.
+	opts := wsconfig.Options{ConfigHome: t.TempDir()}
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	if err := resolver.Set(wslockremote.ProfilesConfigKey, `{"builder":{"host":"builder-host","remote_root":"/srv/build"},"other":{"host":"other-host","remote_root":"/srv/other"}}`, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := StartDaemon(DaemonOptions{Dir: t.TempDir(), Home: t.TempDir(), Port: 0, Version: "1.0.0",
+		LockWait: 200 * time.Millisecond, Harnesses: testHarnessTraits(), Config: &ConfigBackend{Options: opts}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
 	s := newRemoteMetricsService()
 	s.holdCancel = true
 	d.SetLockService(s)
-	d.SetLockProfiles([]string{"builder", "other"})
 	metricsAnswer(t, d, "?scope=modal")
 	first, second := s.next(t), s.next(t)
 	var release sync.Once
