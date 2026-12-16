@@ -53,7 +53,158 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
     await settle(300);
   }
 
-  return { view, settle, badge, setScope, drag, save };
+  // pickTier opens a size's tier target in the open inspector: the size rows
+  // sit behind a switch, and a size with no pointer has no select until then.
+  async function openExceptions() {
+    const toggle = card.locator('[data-tier-inspector] [data-tier-exceptions]');
+    if (await toggle.getAttribute('aria-checked') !== 'true') await toggle.click();
+  }
+  async function pickTier(size) {
+    await openExceptions();
+    const row = card.locator(`[data-tier-inspector] [data-exception=${size}]`);
+    await row.locator('[data-mode=tier]').click();
+    return row.locator('select').first();
+  }
+
+  return { view, settle, badge, setScope, drag, save, openExceptions, pickTier };
+}
+
+// checkPointerModes drives the inspector's exception switch and concrete
+// editor, with the keyboard where focus matters, and restores the stored graph.
+async function checkPointerModes(ctx) {
+  const { page, frame, card, panel, origin, view, save, setScope, openEditor, openSettings, openExceptions, pickTier, theme, shot } = ctx;
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const original = plain((await view('global')).stored);
+  const ctl = key => panel.locator(`[data-insp-ctl="${key}"]`);
+  const focused = key => panel.locator(`[data-insp-ctl="${key}"]:focus`).waitFor();
+  const toggle = panel.locator('[data-tier-exceptions]');
+  const capture = async name => {
+    for (const mode of ['light', 'dark']) {
+      await theme(mode);
+      await panel.screenshot({ path: shot('inspector-' + name + '-' + mode + '.png'), animations: 'disabled' });
+    }
+    await theme('light');
+  };
+  // Every size select shows its longest label whole, and no row is wider than the panel.
+  const assertFits = async label => {
+    const bad = await panel.evaluate(el => {
+      const out = [];
+      for (const select of el.querySelectorAll('.sizesel')) {
+        const probe = select.cloneNode(true);
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:max-content;max-width:none';
+        select.parentNode.append(probe);
+        const need = probe.getBoundingClientRect().width, got = select.getBoundingClientRect().width;
+        probe.remove();
+        if (got < need - 0.5) out.push({ size: select.dataset.inspCtl, need, got });
+      }
+      const right = el.getBoundingClientRect().right;
+      for (const n of el.querySelectorAll('.insp-body *')) if (n.getBoundingClientRect().right > right + 1) out.push({ cls: n.className, right: n.getBoundingClientRect().right, panel: right });
+      return out;
+    });
+    assert.deepEqual(bad, [], label + ': nothing in the inspector is clipped');
+  };
+
+  await openEditor('[data-node=lead-explore]');
+  assert.equal(await toggle.getAttribute('role'), 'switch');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  assert.equal(await panel.locator('[data-exception]').count(), 0);
+  assert.equal(await panel.locator('.sizesel option[value="*"]').first().textContent(), '* (requested size)');
+  await assertFits('switch off');
+  await capture('switch-off');
+
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await focused('exc:switch');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await panel.locator('[data-exception]').count(), 4);
+  assert.equal(await panel.locator('[data-exception] [data-mode=follow][aria-pressed=true]').count(), 4);
+  assert.equal(await card.locator('.dock .dirty.on').count(), 0, 'the switch alone edits nothing');
+  // selectOption alone does not focus the select it changes.
+  const choose = async (select, value) => { await select.focus(); await select.selectOption(value); };
+  await choose(await pickTier('small'), 'harness:claude');
+  await focused('small:target');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  await assertFits('switch on');
+  await capture('switch-on');
+
+  // The concrete editor holds incomplete input, then writes it once as one edit.
+  await ctl('*:mode-concrete').focus();
+  await page.keyboard.press('Enter');
+  await focused('*:mode-concrete');
+  await choose(ctl('*:harness'), 'claude');
+  assert.match(await panel.locator('.tr-row-msg').first().textContent(), /Not applied until complete/);
+  await assertFits('incomplete concrete editor');
+  await openEditor('[data-node=review]');
+  assert.equal(await panel.locator('[data-mode=concrete][aria-pressed=true]').count(), 0);
+  await openEditor('[data-node=lead-explore]');
+  assert.equal(await ctl('*:harness').inputValue(), 'claude', 'incomplete input survives another node');
+  await ctl('*:model').fill('opu');
+  await frame.locator('.scb-pop:not([hidden]) .scb-opt').first().click();
+  await panel.locator('.tr-row-msg:not([hidden])').waitFor({ state: 'detached' });
+  assert.equal(await ctl('*:model').inputValue(), 'opus');
+  await choose(ctl('*:effort'), 'high');
+  await focused('*:effort');
+  // The werk form adds a provider; its model is typed and left with Tab.
+  await ctl('medium:mode-concrete').click();
+  await choose(ctl('medium:harness'), 'werk');
+  await focused('medium:harness');
+  await assertFits('concrete editor with a provider');
+  await choose(ctl('medium:harness'), 'codex');
+  await ctl('medium:model').fill('gpt-5.6-luna');
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.count(), 1, 'Escape closes the model list first');
+  await page.keyboard.press('Tab');
+  await focused('medium:effort');
+  await capture('concrete');
+  await save();
+  let stored = plain((await view('global')).stored);
+  const own = stored.nodes['lead-explore'], star = own['*'], medium = own.medium;
+  assert.match(star, /^ws-pin-[a-z0-9]{8}$/);
+  assert.match(medium, /^ws-pin-[a-z0-9]{8}$/);
+  assert.deepEqual(own, { '*': star, small: 'claude.*', medium });
+  assert.deepEqual(stored.bundles, { ...original.bundles,
+    [star]: { harness: 'claude', model: 'opus', effort: 'high' }, [medium]: { harness: 'codex', model: 'gpt-5.6-luna' } });
+
+  await page.reload();
+  await openSettings();
+  assert.equal(await card.locator(`[data-bundle="${star}"]`).count(), 0, 'a pin is no bundle to manage');
+  await openEditor('[data-node=lead-explore]');
+  assert.equal(await ctl('*:model').inputValue(), 'opus');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+
+  // Project reads the same models, cannot author them, and links to Global.
+  await setScope('project');
+  await openEditor('[data-node=lead-explore]');
+  assert.deepEqual(await panel.locator('.tr-cx-value').allTextContents(), ['claude · opus · high', 'codex · gpt-5.6-luna']);
+  assert.equal(await panel.locator('[data-mode=concrete]:enabled').count(), 0);
+  await assertFits('project');
+  await capture('project');
+  await panel.locator('.tr-open-scope').click();
+  await card.locator('[data-tier-scope-ident=global]').waitFor();
+  await card.locator('.node').first().waitFor();
+
+  // Turning the switch off asks, then clears the sizes; leaving Concrete clears
+  // the pointer. The saved bundles stay for projects that may use them.
+  await openEditor('[data-node=lead-explore]');
+  await toggle.click();
+  await focused('exc:cancel');
+  await capture('confirm-off');
+  await panel.locator('.tr-exc-clear').click();
+  await focused('exc:switch');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await ctl('*:mode-tier').click();
+  await focused('*:mode-tier');
+  await save();
+  stored = plain((await view('global')).stored);
+  assert.deepEqual(stored.nodes['lead-explore'], {});
+  assert.ok(stored.bundles[star] && stored.bundles[medium]);
+
+  const restored = await page.request.post(origin + '/api/config/set', { headers: { Origin: origin },
+    data: { scope: 'global', key: 'agent.tier_routing', selectors: {}, revision: (await view('global')).revision, value: original } });
+  assert.equal(restored.status(), 200, await restored.text());
+  await page.reload();
+  await openSettings();
+  console.log('pointers: exception switch, concrete editor, keyboard focus, Project read-only models and size labels');
 }
 
 async function checkFloatingInspectors(ctx) {
@@ -181,7 +332,8 @@ async function checkFloatingInspectors(ctx) {
     assert.equal(await dialog.count(), 0, 'second Escape closes bundle dialog');
     assert.equal(await page.locator('#workflow-settings[open]').count(), 1, 'Escape preserves Settings');
     await openEditor('.tr-add-group');
-    await card.locator('.title-line').click();
+    // The centre of the title row is Transfer, which keeps the panel open.
+    await card.locator('.title-line').click({position:{x:4, y:4}});
     assert.equal(await insp.count(), 0, 'outside pointer closes creator');
     await card.screenshot({path:shot('inspector-floating-light.png')});
     console.log('floating: flip, height clamp, dialog nested menus, Escape and outside dismissal');
@@ -409,7 +561,7 @@ async function checkVisualGraph(ctx) {
 }
 
 async function checkDynamicRouting(ctx) {
-  const { page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, ws1ID, wt1ID } = ctx;
+  const { page, card, origin, view, row, drag, save, openEditor, panel, settle, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID } = ctx;
   const SIZES = ['small', 'medium', 'large', 'xlarge'];
   const plain = value => JSON.parse(JSON.stringify(value));
   const traceOf = (v, name, size) => v.nodes.find(n => n.name === name).routes.find(r => r.size === size).trace;
@@ -492,8 +644,8 @@ async function checkDynamicRouting(ctx) {
     const leadSizeInput = await panel.locator('.prow .sizesel').first().elementHandle();
     await panel.locator('.prow .sizesel').first().selectOption('large');
     await leadSizeInput.waitForElementState('hidden');
-    const smallExceptionInput = await panel.locator('[data-exception=small] select').first().elementHandle();
-    await panel.locator('[data-exception=small] select').first().selectOption('caller:@caller');
+    const smallExceptionInput = await (await pickTier('small')).elementHandle();
+    await smallExceptionInput.selectOption('caller:@caller');
     await smallExceptionInput.waitForElementState('hidden');
     assert.equal(await card.locator('[data-node=implementer] .pin[data-selector=small]').count(), 1);
     assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /@lead/);
@@ -533,8 +685,8 @@ async function checkDynamicRouting(ctx) {
     await openSettings();
     await setScope('project');
     await openEditor('[data-node=lead-explore]');
-    const xlargeExceptionInput = await panel.locator('[data-exception=xlarge] select').first().elementHandle();
-    await panel.locator('[data-exception=xlarge] select').first().selectOption('lead:@lead');
+    const xlargeExceptionInput = await (await pickTier('xlarge')).elementHandle();
+    await xlargeExceptionInput.selectOption('lead:@lead');
     await xlargeExceptionInput.waitForElementState('hidden');
     await save();
     const roundTrip = (await view('project')).stored;
@@ -562,4 +714,4 @@ async function checkDynamicRouting(ctx) {
     console.log('dynamic: unified caller drops, bypass toggle/lock, ring drags, exact persistence, neutral UI requests and optional T0 contexts');
 }
 
-module.exports = { createTierRoutingHelpers, checkFloatingInspectors, checkVisualGraph, checkDynamicRouting };
+module.exports = { createTierRoutingHelpers, checkFloatingInspectors, checkPointerModes, checkVisualGraph, checkDynamicRouting };

@@ -98,9 +98,43 @@
 .tr-card .sect-lbl, .tr-card .sect-hd b { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--wb-muted-fg); }
 .tr-card .sect-hd { display: flex; flex-direction: column; margin-top: 2px; }
 .tr-card .sect-hd .dim { font-size: 11px; }
-.tr-card .prow { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 5px; flex: 1; min-width: 0; }
+/* The size column takes its widest option, so "* (requested size)" never clips. */
+.tr-card .prow { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 5px; min-width: 0; }
 .tr-card .prow .sel { height: 26px; }
-.tr-card .erow { display: flex; align-items: center; gap: 6px; }
+.tr-card .prow .sizesel { max-width: none; }
+.tr-card .tr-ptr-hd { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
+.tr-card .tr-mode button { height: 22px; padding: 0 8px; font-family: inherit; font-size: 11.5px; }
+.tr-card .tr-mode button:disabled { opacity: .45; cursor: not-allowed; background: transparent; }
+.tr-card .tr-mode button[aria-pressed="true"]:disabled { opacity: 1; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+.tr-card .erow { display: flex; flex-direction: column; gap: 5px; }
+.tr-card .erow + .erow { margin-top: 2px; }
+.tr-card .erow-hd { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tr-card .tr-row-msg { margin: 0; font-size: 11.5px; color: var(--wb-warn-ink); }
+.tr-card .tr-row-msg.bad { color: var(--wb-fail); }
+.tr-card .tr-row-msg[hidden] { display: none; }
+/* concrete model editor */
+.tr-card .tr-cx { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.tr-card .tr-cx-line { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.tr-card .tr-cx-model { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr) 92px; }
+.tr-card .tr-cx .sel, .tr-card .tr-cx .inp { height: 26px; width: 100%; box-sizing: border-box; }
+.tr-card .tr-cx .sel[hidden] { display: none; }
+.tr-card .tr-cx [aria-invalid="true"] { color: var(--wb-fail); }
+.tr-card .tr-cx-value { margin: 0; padding: 5px 8px; border-radius: 6px; background: var(--tr-well); font-size: 12px; overflow-wrap: anywhere; }
+.tr-card .tr-cx-scope .tr-open-scope { height: 22px; margin-left: 6px; padding: 0 7px; font-size: 11.5px; }
+/* per-size exceptions switch */
+.tr-card .tr-exc-hd { display: flex; align-items: center; gap: 10px; }
+.tr-card .tr-exc-hd .sect-hd { flex: 1; min-width: 0; }
+.tr-card .tr-switch { position: relative; flex: none; width: 32px; height: 18px; padding: 0; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 22%, var(--wb-card)); cursor: pointer; transition: background .15s; }
+.tr-card .tr-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--wb-card); transition: transform .15s; }
+.tr-card .tr-switch[aria-checked="true"] { background: var(--wb-primary); }
+.tr-card .tr-switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--wb-primary-fg); }
+.tr-card .tr-switch:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
+.tr-card .tr-switch:disabled { opacity: .45; cursor: not-allowed; }
+.tr-card .tr-exc-confirm { display: flex; flex-direction: column; gap: 8px; padding: 8px 9px; border-radius: 8px; background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); color: var(--wb-warn-ink); font-size: 11.5px; line-height: 1.45; }
+.tr-card .tr-exc-confirm[hidden] { display: none; }
+.tr-card .tr-exc-confirm p { margin: 0; }
+.tr-card .tr-exc-acts { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.tr-card .tr-exc-acts .btn { height: 24px; font-size: 11.5px; }
 .tr-card .itrace { display: flex; flex-direction: column; gap: 5px; padding: 8px 9px; border-radius: 8px; background: var(--tr-well); font-size: 11px; }
 .tr-card .itrace b { font-size: 11px; color: var(--wb-muted-fg); }
 .tr-card .field { display: flex; flex-direction: column; gap: 3px; }

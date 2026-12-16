@@ -59,6 +59,11 @@
       seq: 0, saving: false, flash: "", late: false, modelReload: ""
     };
     const sc = () => S.scopes[S.scope];
+    // Inspector choices that are not routing yet, kept outside its DOM because
+    // every graph edit rebuilds it: incomplete concrete input and chosen modes by
+    // pointer, and nodes whose size exceptions are open with none stored.
+    const inspectorState = { pending: new Map(), expanded: new Set() };
+    function clearInspectorState() { inspectorState.pending.clear(); inspectorState.expanded.clear(); }
     const card = el("section", "sgroup tr-card");
     card.dataset.configKey = ctx.entry.key;
     card.dataset.tierRouting = "1";
@@ -135,6 +140,7 @@
     async function discard() {
       const s = sc();
       if (S.saving || (!s.notice && !dirty(S.scope))) return;
+      clearInspectorState();
       if (s.notice) {
         S.saving = true;
         renderDock();
@@ -157,6 +163,7 @@
     function resetScope() {
       const s = sc();
       if (S.saving || (M.norm(s.cur) === null && !s.pendingRename)) return;
+      clearInspectorState();
       pushUndo(s);
       s.cur = null;
       s.pendingRename = null;
@@ -239,6 +246,7 @@
       const pendingBundle = S.scope === "global" ? consumePending(EDIT_BUNDLE_KEY) : "";
       S.loading = true;
       S.loadError = "";
+      clearInspectorState();
       renderAll();
       try {
         for (const scName of activeScopes()) {
@@ -370,7 +378,9 @@
     const groupControls = el("div", "tr-group-controls");
     const host = {
       groupControls: groupControls,
-      S: S, root: card, editable: editable, edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
+      S: S, root: card, editable: editable, inspectorState: inspectorState,
+      refreshInspector: function () { if (!disposed && S.selected && S.view) floating.open(); },
+      edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
       editGlobal: function (name) {
         if (!ctx.openScope || !ctx.canOpenScope || !ctx.canOpenScope("global")) return;
         if (name) { try { sessionStorage.setItem(EDIT_BUNDLE_KEY, name); } catch (error) { /* best effort */ } }
@@ -645,7 +655,7 @@
       if (disposed) return;
       const oldScroll = body.querySelector(".gscroll");
       const scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
-      floating.close();
+      floating.close(true);
       body.replaceChildren();
       if (observer) { observer.disconnect(); observer = null; }
       if (unsupported) {
@@ -760,6 +770,7 @@
       await Promise.all(activeScopes().map(async function (scope) {
         const preserve = preserveInputs || dirty(scope);
         await loadScope(scope, !preserve);
+        if (!preserve && scope === S.scope) clearInspectorState();
         if (preserve) {
           conflict = true;
           S.scopes[scope].notice = tr("js.settings.transfer.draft_conflict");
@@ -862,7 +873,7 @@
       window.removeEventListener("pointercancel", cancelPan);
       body.removeEventListener("click", panClick, true);
       body.removeEventListener("lostpointercapture", lostPanCapture);
-      floating.close();
+      floating.close(true);
       bundleModal.dispose();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();
