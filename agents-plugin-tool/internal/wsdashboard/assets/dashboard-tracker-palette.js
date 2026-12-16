@@ -232,7 +232,13 @@
     if (!header || !wrap) return;
     header.classList.add("tk-room");
     if (tkSupport) tkAdapter.ext = supExt();
-    tkApi = window.WsTracker.mount(tkAdapter, { header: header, qsSlot: slot, pageParent: wrap.querySelector(":scope > .dbody") || wrap, storagePrefix: "ws.tracker.", onRender: function (unreads) {
+    // Match the gallery's local host gate. Elsewhere the existing drawer
+    // remains independent because the core rejects even drawer launches.
+    var docking = window.WsCards?.focusOrCreateGlobal && window.WsCards.gallery() &&
+      root.hasAttribute("data-sysopen") && root.getAttribute("data-mode") !== "history";
+    tkApi = window.WsTracker.mount(tkAdapter, { header: header, qsSlot: slot,
+      docking: docking ? window.WsCards : null,
+      pageParent: wrap.querySelector(":scope > .dbody") || wrap, storagePrefix: "ws.tracker.", onRender: function (unreads) {
       syncSpinnerPhases(doc.getElementById("tkhandles"));
       tlTracker(unreads);
     },

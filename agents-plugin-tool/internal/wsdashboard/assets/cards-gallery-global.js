@@ -88,6 +88,7 @@
     var t = typeof p.title === "string" ? p.title.trim() : "";
     if (t) return t;
     var d = p.data || {};
+    if (p.kind === "tracker" && typeof d.store_id === "string") return wsT("js.tk.aria.store") + " · " + d.store_id;
     if (p.kind === "web") return String(d.url || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || wsT("js.web.kind");
     if (p.kind === "explorer") return pathBase(d.dir || d.root) || String(d.root || "") || wsT("js.board.toolbar.files");
     if (p.kind === "preview") return pathBase(d.path || d.root) || String(d.path || "");

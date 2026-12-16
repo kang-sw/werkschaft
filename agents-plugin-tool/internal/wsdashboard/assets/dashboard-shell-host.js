@@ -176,6 +176,7 @@
     if (!shSettingsEntry) url = window.WsShell.settingsMerge(url, shSettingsView());
     var dest = window.WsShell.settingsFrame(url, location.origin);
     if (!dest) return false;
+    if (window.wsCameraKey) return true;
     var same = shSettingsEntry && window.WsShell.settingsSame(shSettingsEntry.href, dest.href);
     if (location.pathname === "/settings" && !window.WsShell.settingsSame(location.pathname + location.search + location.hash, dest.href)) {
       history.replaceState(history.state, "", dest.href);

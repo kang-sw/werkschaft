@@ -13,6 +13,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d2d1aa2e1fd126a7
 sage-review-completeness-reviewed: d2d1aa2e1fd126a7
+completed: 2026-12-17
 ---
 
 # Frontend Composite Long-Lived Accumulation and Budget Browser Gate
@@ -88,6 +89,16 @@ Prior frontend performance work failed to prevent relapses partly because automa
   - Rejected:
     - Host-gated duration enforcement that is report-only elsewhere: it reintroduces the report-only timing the Background criticizes.
     - Naming a pinned host: violates `(3909)=a`.
+- **Calibration-surfaced offenders, owner-settled 2026-12-16 (`(4936)`-`(4940)=a`):** Calibration on the composite fixture found offenders outside the (3986) deferred files. The owner routed each one:
+  - **(4936) Board gesture loop and `#bcol` scheduler flushes:** A forced layout whose script stack passes through the deferred `dashboard-board-gesture.js` rAF loop (`flush` / `frame`) counts toward the decrease-only `boardRailForced` ratchet, even when its top frame is another file. Top-frame attribution alone under-counts that loop. `schedulerReadPassFlush` splits by surface: `#convo` stays strict at 1 distinct flush per pure-scroll trace, and `#bcol` gets a decrease-only ratchet (`bcolSchedulerFlush`, about 32 observed). Both ratchets are owned by `261215-refactor-board-rail-scroll-scheduler-migration`.
+  - **(4937) Non-gesture `#bcol` offenders:** `virtualHasSelection` in `dashboard-board-virtual.js` is fixed here (3762, no visible UX change). The remaining sites go to the decrease-only `bcolNonDeferredForced` ratchet owned by `261215-refactor-board-rail-scroll-scheduler-migration`: the `stream-navigation.js` history height (4), the `wswhiteboard` `stream.js` `readyHeight` via `fillBatch` (4), and the `about:srcdoc` card-content init layout (4).
+  - **(4938) Conversation scroll:** Forced layouts from `dashboard-convo-scroll.js` `onScroll` and `capture` / `edge` (about 10-14 per trace) go to the decrease-only `convoScrollForced` ratchet owned by `261216-refactor-convo-scroll-read-write-phase-split`. Every other non-deferred `#convo` path stays at hard 0.
+  - **(4939) Opted-out visible idle:** The `idleRaf` ceiling is 1. The single allowed callback is the 0.2 ms `wsdashboard/assets/rail.js` `botWatch` refit flush, fired by a periodic relative-time relabel. Hidden windows in both profiles stay at 0 rAF and 0 timers.
+  - **(4940) Re-traversal refetch and detached-stream growth:** Two decrease-only ratchets owned by `261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak`: loading states per re-traversal cycle (`retraversalLoading`, at most 8) and per-cycle unexplained renderer-node growth (`unexplainedGrowth`, about 600 observed, frozen with calibration margin). The product fix for the range refetch and the retained detached `div.topic-stream` / `div.history-gap` roots is out of scope here.
+  - **Ratchet rule:** Every ratchet ceiling above is frozen at calibration, only ever decreases, and retires to 0 (or to its strict value) when its owning follow-up lands.
+- **Final policy asks, owner-settled 2026-12-16 (`4970,4985,4986=a`):**
+  - **(4985) `#convo` ambient bottom-bar refit:** Confirmed. A scheduler flush counts toward the decrease-only `ambientRefitFlush` ceiling (2, retiring to 0 when `261215-refactor-board-rail-scroll-scheduler-migration` lands) only when every forced layout in it has the `wsdashboard/assets/rail.js` `botOver` top frame. Mixed and non-`botOver` flushes stay in the strict `#convo` `schedulerReadPassFlush` count (at most 1 per pure-scroll trace). A classifier unit test pins both sides.
+  - **(4986) `optedInFrameMsPerWindow`:** Confirmed at a strict 300 ms. The enforced gate is proven on the calibration host through `ws/exec.locked(exclusive: true)`. Load-aware reporting and handling of this duration check is handed to the follow-up `261216-feat-composite-budget-load-aware-frame-ms`, drafted by `논의`.
 
 ## Constraints
 
@@ -161,3 +172,145 @@ Prior frontend performance work failed to prevent relapses partly because automa
    - Calibrate and freeze constants through local `ws/exec.locked(exclusive: true, ...)` (no hardcoded `profile`, `(3909)=a`) so duration ceilings are not measured under shared-pool noise. Fix any leftover offender first (3762); freeze the board/rail ratchet ceiling at the calibrated attributed count (3986). Then, through local `ws/exec.locked`, run the designated composite gate command cleanly (confirming it fails when a deliberate forced-layout or DOM-leak mutation is injected and passes on clean code), plus targeted `-tags browser -run 'TestSwapForcedLayoutsBrowser|TestSessionSwapBrowser'` (baseline handling per (3988)).
    - Run `node agents-plugin-tool/frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify` (typecheck, `testwait` unit tests, `TestFrontendSourceContract*` and `TestJSTestwaitRatchet`), `python3 agents-plugin-tool/scripts/generate-package-assets.py`, and (from `agents-plugin-tool/`) untagged `go test ./internal/frontendcontract/... ./internal/wstestutil/...` (`TestTestwaitRatchet`) plus affected untagged `wsdashboard` / `wswhiteboard` tests. No new `jstestwait-baseline.tsv` or Go testwait baseline rows.
    - Hand off one final live Chrome trace on the owner's real desktop session (via `/api/dev/live-source` or a reloaded daemon) as an owner step, not a worker precondition. The worker must not touch `AppData\Local\Werkschaft`. The worker records the hand-off, with the exact capture procedure, as deferred in the Result; the owner-captured trace (steady-state pure-scroll forced layouts ~0, long-lived DOM bounded) closes the epic.
+
+### Result (7a1ed96aef) - 2026-12-16
+
+**Landed** (`4bae587790..7a1ed96aef` on `impl/develop/thong-line-bluff`, including two `origin/develop` merges):
+- **Gate:** `TestCompositeAccumulationBudgetBrowser` (`internal/wsdashboard/composite_budget_browser_test.go`) drives `testdata/composite-budget.browser.cjs`. It covers one shell, `?frame=1`, and doc frames, in two companion profiles: opted out, and opted in with the VRM visible and scenery on. It runs full bidirectional board and conversation traversal with live streaming, pure-scroll traces, a docked panel, open asks, a draft, IME, and a selection, plus hide/reveal and A -> B -> A.
+- **Ceilings:** Every number is checked against frozen ceilings in `testdata/composite-budget.json`, which records `calibration.host`.
+- **Failure reports:** A failure report carries the deployed identity: HEAD, live source, and the sha256 of every served asset.
+- **Fail-closed run:** `WS_REQUIRE_BROWSER_GATE=1` fails closed, and calibration and profile overrides are refused under it.
+- **Pure classifier rules:** These live in `testdata/composite-classify.cjs`, pinned by `TestCompositeClassifierCases` (4985).
+- **Product fixes (3762):**
+  - Gallery placement, the jump button, and the bottom-bar fit are routed through the layout scheduler (`f9dfff26b8`).
+  - Pane scroll offsets are read in the scheduler read pass (`19bebf4c80`).
+  - Residency write-pass selection layouts are stopped (`a6b01d8433`).
+  - The `virtualSelectionLive` selection-read cache is added in `dashboard-board-virtual.js` (`c152fc9a3d`).
+  - `wsLayoutScheduler.pending()` diagnostic (`ff745e11ff`).
+- **Frontend-contract debt:** `DebtCeiling` dropped from 286 to 278.
+- **Manuals:** `frontend-authoring.md` section 7 and `testing.md` document the designated command host-neutrally.
+
+**Frozen ceilings** (calibrated through two `exclusive: true` runs; durations come from the run without diagnostics):
+- connectedPeak 11300, unexplainedNodes 12200, unexplainedGrowth 650, retraversalLoading 8
+- boardCacheBytes 20480 / Entries 3, conversationCacheBytes 620000
+- schedulerReadPassFlush 1, bcolSchedulerFlush 32, ambientRefitFlush 2
+- boardRailForced 26, bcolNonDeferredForced 12, convoScrollForced 14
+- maxLayoutMs 5, scrollLayoutMs 60
+- idleRaf 1, idleTimers 14, hiddenTimers 0, wakeFrames 5
+- optedInMinRaf 60, optedInMaxFrameMs 50, optedInFrameMsPerWindow 300
+- switchForced 85
+
+The ratchet owners are listed under `## Decisions`.
+
+**Verification:**
+- **Enforced gate, 2x green** on `e7cf3ac6c0` through `ws/exec.locked(exclusive: true)`. Each run passed 137 checks (289.8 s and 282.5 s). Opted-in idle measured 134/135 rAF, 71.1/148.7 ms per window against the 300 limit, and max frame 5.2/18.6 ms. Opted-out idle measured 1 rAF (the botWatch refit) and 11 timers. Host loadavg before each run was 13.38 and 16.94, after was 16.94 and 13.74, so the host was not quiet.
+- **Injections:** The forced-layout, dom-leak, and detached-leak injections each FAIL the gate. Without Playwright, `WS_REQUIRE_BROWSER_GATE=1` also fails.
+- **Classifier:** `node --test testdata/composite-classify.test.cjs` passes 7/7, and `TestCompositeClassifierCases` is ok.
+- **Untagged packages:** `go test ./internal/frontendcontract/... ./internal/wstestutil/... ./internal/wswhiteboard/` ok. `./internal/wsdashboard/` ok, except `TestBoardJSONGoldenParity`. That test went stale from the `layout-phase.js` hash drift (it passes with the merge-base `layout-phase.js`), and the golden is regenerated in `7a1ed96aef`. After the fix the test is ok, and `npm run --prefix frontend test` passes 4267/4267.
+- **Other checks:**
+  - `npm run --prefix frontend verify` ok.
+  - `TestJSTestwaitRatchet`, `TestBrowserTagGuard`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, and `TestPlaywrightResolutionGuard` ok (repo-wide `-run`).
+  - `go vet -tags browser ./internal/wsdashboard` ok, and `GOOS=windows go vet ./...` ok.
+  - Frontend build `--install` plus `generate-package-assets.py --check` ok.
+- **Merge check:** `git -c merge.directoryRenames=false merge-tree --write-tree origin/develop HEAD` is clean against `c8a0447c6b`. The merged tree has `DebtCeiling` 278 / 297 rows, against 281 / 299 on develop.
+- **Swap baselines ((3988), measured A/B in the same session):**
+  - `TestSwapForcedLayoutsBrowser`: the merge-base assets give [8,11,10] on all three runs. The branch gives [4,8,7], [4,9,7], [4,9,7], which is improved but still above cap 5.
+  - `TestSessionSwapBrowser`: base and branch fail identically (`observed 91 -> 92`).
+  - `swap-layouts.browser.cjs` and its cap are unchanged.
+
+**Decisions:**
+- The fixture stamps the registration `HeartbeatAt` 30 minutes ahead (`105dacbb52`). The run outlasts `LiveWindow` (5m), which had emptied the rail mid-run, and a re-beat goroutine would need a raw ticker.
+- An idle rAF is allowed only for the `phasedFit`-requested refit flush (`31e9ec9d72`).
+- Ceilings are never derived per run.
+
+**Deferred / owner steps:**
+- **Live Chrome trace (owner):** The owner captures one live Chrome trace on their real desktop. Load this build via `/api/dev/live-source` or a reloaded daemon. In DevTools Performance, enable advanced paint instrumentation and record about 10 s each of pure wheel-scroll on the Main Board `#bcol` and the unpinned conversation `#convo`, then a 30 s idle. Expect about 0 script-forced "Forced reflow" warnings outside the ratcheted sites. Using the Performance monitor's DOM Nodes over a long session, expect a plateau, not a climb. The worker did not touch `AppData\Local\Werkschaft`.
+- **Detached-root retainer path:** The path for detached `div.topic-stream` / `div.history-gap` roots is not proven by a heap-snapshot retainer walk. That belongs to `261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak`.
+- **Load-aware duration handling:** Handed to `261216-feat-composite-budget-load-aware-frame-ms`.
+
+#### Edition (6b1b5c21c9) - 2026-12-17
+
+**Repairs after the lead's full review (CB-01..CB-09):**
+- CB-02/CB-03: isolated gallery, panel-freeze, and folder-dock harnesses get their new dependencies (`4cd25c9617`).
+- CB-04: forced layouts carry their scheduler phase, and scheduler work is charged to the switch budget (`e7f60fb540`).
+- CB-01, CB-05..CB-09: the gate seeds real lazy history and closes its integrity holes (`ea4a7a2767`, `09ea596e41`, `1d04928554`, `fd345b9a9c`, `430b659c1e`).
+
+**Product fixes under (5270)=a / (5339)=a:**
+- Lazy range pages apply through the layout scheduler phases: read capture, write insert, post-write settle (`da9900f0ec`).
+- Rolling rows classify against a read-phase selection snapshot (`d260b1555f`).
+- The board keep batch closes at page settle, so it never spans other writers (`9094c7c041`).
+- A board landing owns its place over a page's row hold (`ceea50e486`).
+- The row hold's scroll move goes to the trailing write round (`289a7f71b2`), including a board-only page's document hold (`2e0bd49300`, review-lite I1).
+
+**Harness decisions (worker, pending lead judgment against (3754)):**
+- `cf59860f16`: one untraced warm pass precedes the traced pure-scroll windows, and `deferredSites` diagnostics are added. Review-lite M1 (minor, not fixed): the warm pass keeps first-hydration forced layouts out of the trace accounting.
+- `882485ff2c`: a downward `#bcol` traversal ends at the gallery gate's board edge (product behaviour, mirrored from `cards-gallery-nav.js`), and `report.gateEdges` is recorded.
+- `695dae36fb` (review-lite I2): one unmeasured warm-up traversal (`measurement.warmupCycles` 1) precedes 3 measured cycles. Every measured cycle's connected-DOM peak and non-droppable bytes stay within `plateauTolerance` of measured cycle 0. The `warmupGrowth` allowance is removed.
+
+**Ceilings changed** (owner-settled values unchanged: boardRailForced 26, optedInFrameMsPerWindow 300 per (4986)=a, zero hard `#bcol` forced layouts):
+- connectedPeak 11300 -> 22000.
+- boardCacheBytes 20480 -> 950000, and boardCacheEntries 3 -> 11 (real lazy history).
+- New nonDroppableBytes 128000.
+- switchForced 85 -> 135.
+- unexplainedNodes interim 70000 (target 12200) and unexplainedGrowth interim 10000 (target 650): decrease-only interim ratchets for the detached-stream leak owned by `261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak`.
+
+**Develop merge:** origin/develop `855b3b6773` was forward-merged (`124d9c8831`, lead-approved, no rebase):
+- `stream-range.js`: `pageInsert` carries develop's sought-gap bookkeeping and returns whether a probe is owed. `rangeCheck` runs only after the page's settle and hold write.
+- `history_range_click.test.cjs` / `panel-freeze-harness.cjs`: both sides are kept.
+- `golden-steps.json`: regenerated.
+
+**Stale node cases:** `6b1b5c21c9` fixes three node cases that this branch broke before the merge. They pass at `4bae587790` and on develop, and fail at `695dae36fb`.
+- The two `virtualSelectionLive` cases deliver the `selectionchange` that a browser always sends.
+- The range-narrowing hydration case flushes the scheduler once before asserting the page's count.
+
+**Verification on the merged tree:**
+- Enforced gate, `ws/exec.locked(exclusive: true)`:
+  - Run d (`124d9c8831`) failed. optedOut boardRailForced was 27 > 26, and optedIn frame-ms was 835 > 300 at loadavg 12-16.
+  - Run e (`124d9c8831`) passed 116 + 117 checks. optedOut boardRailForced was 26/26 and optedIn 18/26. Opted-in frame-ms was 66.6/300, max frame 9.2/50. connectedPeak was 18674 / 17137 against 22000. Non-droppable bytes were 124332 against 128000, and board cache bytes 780928 / 769226 against 950000. The reading anchor survived A -> B -> A in both profiles. Traversal took 120.9 s / 214.0 s.
+  - Run f (`6b1b5c21c9`, a test-only change over run e) passed 116 + 117 checks, so runs e and f are 2x consecutive green. optedOut boardRailForced was 23/26 and optedIn 19/26. Opted-in frame-ms was 269.3/300, max frame 28.7/50. connectedPeak was 18666 / 17649 against 22000. Non-droppable bytes were 124332 against 128000, and board cache bytes 780928 against 950000. Renderer nodes beyond connected+ledger were 56124 / 62004 against interim 70000, and unexplained growth per cycle 4 / 2. The reading anchor survived A -> B -> A in both profiles. Traversal took 123.9 s / 180.8 s. Loadavg was 15.4 before and 13.8 after.
+- Injections: forced-layout, dom-leak, and detached-leak each fail the gate, and no-Playwright `WS_REQUIRE_BROWSER_GATE=1` fails.
+- `npm run --prefix frontend verify` ok (4344/4347, 2238/2241, 55/55, contract ok).
+- Repo-wide ratchets ok: `TestJSTestwaitRatchet`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestBrowserTagGuard`, `TestPlaywrightResolutionGuard`.
+- Tagged trio ok, and `go vet -tags browser ./internal/wsdashboard` ok.
+- Untagged `frontendcontract`, `wstestutil`, `wswhiteboard` ok. `wsdashboard` fails only `TestToolbarPageActionHooks` and `TestOverviewPageIntegration`. These are pre-existing on develop: the test files are identical to develop's, and develop's assets lack the asserted strings.
+- Frontend build `--install` and `generate-package-assets.py --check` ok.
+- `merge-tree --write-tree origin/develop HEAD` is clean against `8f67001da0`.
+- Swap baselines (`TestSwapForcedLayoutsBrowser` / `TestSessionSwapBrowser`) are unchanged and remain pre-existing.
+
+**Gate stability note:** optedOut boardRailForced ranged 17-28 across calibration and enforced runs (dominated by `memo/rect` and `virtualHydrate` sites in `dashboard-board-gesture.js`), so the owner cap of 26 is at the distribution's edge. Frame-ms under SwiftShader tracks host load: 835 at loadavg 12-16 in run d, 66.6 in run e. Load-aware handling is in `261216-feat-composite-budget-load-aware-frame-ms`.
+
+#### Edition (3128eda842) - 2026-12-17
+
+Post-review round 3 cleared every remaining finding (CB-01 through CB-11, plus M14). The repair commits were:
+
+- `21342c2653`: CB-10, CB-11, and CB-04. Lazy-page settles are measured in the read pass. Forced or promoted explicit loads settle without waiting for a frame. Nested gesture layouts are charged under the gesture loop.
+- `7a9bbe6272`: CB-09, CB-01, and CB-05, plus the `rangeApply.promise` post-write-read allowlist key. Warm-up traversals are held to the (3776) checks. History reads are drained after both visits. Renderer coverage must be positive: an attachment that fails differs from a frame that runs in-process.
+- `3128eda842`: CB-10 and CB-01. An unmoved first row is held through the board frame. The middle-gap row hold uses `force: false`, and a redundant set is skipped (M14). Per-document tokens plus `abortVerdict` excuse a history abort only when document teardown is proven. B is drained while it is the active document.
+
+The 4-lens `full` sign-off re-review cleared `3128eda842` with 0 Critical and 0 Important findings (`d9767fc6-01-findings.md`).
+
+**Verification at `3128eda842`**
+
+- Enforced gate run h (`ws/exec.locked`, `exclusive: true`, local, no `profile`) passed 243/243 checks. Loadavg was 7.2 before and 11.2 after.
+  - boardRailForced was 18/26 in both profiles, all from `dashboard-board-gesture.js`.
+  - Opted-in frame-ms was 94.5/300, and max frame 10.7/50.
+  - Opted-out idle bottom-bar refit rAF was 1/1.
+  - A -> B -> A forced layouts were 121 and 119 against 135.
+  - CB-01 lazy history reads had 0 errors and 0 cancelled, both after traversal and after A -> B -> A.
+  - Connected DOM peaked at 18403/22000.
+  - Renderer nodes beyond connected+ledger reached 66598 against interim 70000.
+  - Traversal took 186.6 s against 240 s.
+- All four negative controls fail as intended, each run exclusively:
+  - no-Playwright `WS_REQUIRE_BROWSER_GATE=1` stops on the missing prerequisite;
+  - forced-layout shows pure-scroll hard forced layouts of 20-22 against 0, and A -> B -> A at 141 against 135;
+  - dom-leak shows connected DOM of 40598-94358 against 22000;
+  - detached-leak shows renderer nodes beyond connected+ledger of 74734-108877 against 70000, and unexplained growth of about 13.2k-13.6k per cycle against 10000.
+- Node tests pass: `history_range_click` with `stream-hydrate` 54/54, and `composite-classify` 18/18.
+- Go checks pass: `TestFrontendSourceContract`, `TestPostWriteReadContract`, `TestPostWriteReadSchedulerAllowlistIsSymbolScoped`, the testwait/static-guard ratchets, and `TestBoardJSONGoldenParity`.
+- `scripts/generate-package-assets.py --check` exit 0.
+
+**Follow-ups, for `261216-feat-composite-budget-load-aware-frame-ms` or the backlog**
+
+- Minor M19 is a coverage gap. A regression test should cover a listener-level abort plus the B-drain (`composite-classify.test.cjs:145`).
+- The opted-out visible idle bottom-bar refit rAF check is load-sensitive. It observed 2/1 at loadavg 11-12, in run g and in the detached-leak control.
+- The opted-in renderer-beyond-ledger interim ratchet has about 5% headroom (66598/70000).

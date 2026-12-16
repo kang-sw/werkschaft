@@ -1,5 +1,14 @@
 const { test, assert, vm, readAssetSource, anchorSrc, boardCssSrc, selectionsSrc, overviewSrc, convSrc, cardsSrc, layoutPhaseSrc, streamViewSrc, railSrc, pillSrc, makeEl, makeTopic, makeBcard, makeFreeCanvasWorld } = require('./board-free-canvas-harness.cjs');
 
+// Deliver selectionchange as the board's document listener does. The handler
+// queues a topic count refresh through the layout scheduler, which this harness
+// does not load; that refresh is out of scope here, so it is dropped without
+// leaving a scheduler stub behind for the code under test.
+function selectionChanged(ctx) {
+  const had = Object.prototype.hasOwnProperty.call(ctx, 'wsWritePhase'), prev = ctx.wsWritePhase;
+  ctx.wsWritePhase = () => {};
+  try { ctx.virtualSelectionChanged(); } finally { if (had) ctx.wsWritePhase = prev; else delete ctx.wsWritePhase; }
+}
 test('9. Uncached card entering via scroll reconciles real height without overlap via rAF RO', () => {
   const spec = Array.from({ length: 24 }, (_, i) => ({ topic: `t${i}`, height: 320 }));
   const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
@@ -147,6 +156,10 @@ test('13. 500-card applyFree full pass resolves selection/edit snapshot once wit
   const selNode = makeEl('span', { text: 'selected text' });
   nodes[20].appendChild(selNode);
   ctx.getSelection = () => ({ isCollapsed: false, anchorNode: selNode, focusNode: selNode });
+  // A browser delivers selectionchange with every new selection, and the board's
+  // selection read caches between those events. This harness document dispatches
+  // no events, so deliver it the way the listener would.
+  selectionChanged(ctx);
 
   const inputEl = makeEl('textarea', { value: 'typing' });
   nodes[40].appendChild(inputEl);

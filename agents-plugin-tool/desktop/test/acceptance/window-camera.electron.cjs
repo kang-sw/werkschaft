@@ -15,6 +15,7 @@ const http = require('node:http');
 const { suiteBudgetMs, waitBudgetMs, waitUntil } = require('../../../internal/wstestutil/js/testwait.cjs');
 const desktop = path.resolve(__dirname, '../..');
 const repo = path.resolve(desktop, '../..');
+const ARM_ONLY = 'f32d55100d'; // last preload before instant capture
 const OLD = '3de23e63b4';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
@@ -35,6 +36,8 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, execFileSync('git', ['show', `${OLD}:${name}`], { cwd: repo }));
   }
+  fs.writeFileSync(path.join(old, 'arm-only.cjs'), execFileSync('git', ['show',
+    ARM_ONLY + ':agents-plugin-tool/desktop/electron/preload.cjs'], { cwd: repo }));
   const binary = process.env.WS_ELECTRON_BINARY || require(path.join(desktop, 'node_modules/electron'));
   const env = { ...process.env, CAMERA_FIXTURE_LOGIN: fs.readFileSync(0, 'utf8').trim() };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -48,9 +51,9 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   const electronArgs = [__filename, base, out, old];
   if (noSandbox) electronArgs.unshift('--no-sandbox');
   const child = spawnSync(binary, electronArgs, { cwd: desktop, env, encoding: 'utf8', timeout: suiteBudgetMs(), maxBuffer: 8 * 1024 * 1024 });
-  const log = (child.stdout || '') + (child.stderr || '') + (child.error ? String(child.error) : '');
+  const log = ((child.stdout || '') + (child.stderr || '') + (child.error ? String(child.error) : '')).replace(/([?&]login=)[^&\s"']+/gi, '$1[redacted]');
   fs.writeFileSync(path.join(out, 'execution.log'), log);
-  fs.writeFileSync(path.join(out, 'source.json'), JSON.stringify({ head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(), old: OLD, binary, noSandbox }, null, 2));
+  fs.writeFileSync(path.join(out, 'source.json'), JSON.stringify({ head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(), old: OLD, armOnly: ARM_ONLY, binary, noSandbox }, null, 2));
   const artifacts = fs.readdirSync(out).filter(name => fs.statSync(path.join(out, name)).isFile()).sort();
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), artifacts.map(name => `${hash(fs.readFileSync(path.join(out, name)))}  ${name}\n`).join(''));
   console.log(log);
@@ -83,7 +86,7 @@ async function runElectron() {
   }
   const js = async (wc, source, gesture = false) => {
     try { return await deadline('executeJavaScript ' + source.slice(0, 100), () => wc.executeJavaScript(source, gesture)); }
-    catch (error) { throw new Error('renderer '+wc.id+' at '+wc.getURL()+': '+source.slice(0,180)+'; '+error.message); }
+    catch (error) { throw new Error('renderer '+wc.id+' at '+wc.getURL().split('?')[0]+': '+source.slice(0,180)+'; '+error.message); }
   };
   async function until(name, predicate) {
     let value;
@@ -133,15 +136,15 @@ async function runElectron() {
   ipcMain.handle(DASHBOARD.TITLEBAR_REPORT, () => null);
   session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'window-camera-probe.cjs') });
   const windows = [];
-  function make() {
-    const win = new BrowserWindow({ show: true, useContentSize: true, width: 1100, height: 720,
-      webPreferences: { ...policy.webPreferences({ preload: path.join(desktop, 'electron/preload.cjs'), devTools: true }), backgroundThrottling: false } });
+  function make(width = 1100, preload = path.join(desktop, 'electron/preload.cjs')) {
+    const win = new BrowserWindow({ show: true, useContentSize: true, width, height: 720,
+      webPreferences: { ...policy.webPreferences({ preload, devTools: true }), backgroundThrottling: false } });
     windows.push(win);
     return win;
   }
-  const main = make();
-  let secondary = make();
-  const wc = main.webContents;
+  let main = make();
+  let secondary = make(720);
+  let wc = main.webContents;
   const tracked = () => windows.filter(win => !win.isDestroyed());
   async function step(label, work) {
     console.log('STEP', label);
@@ -151,7 +154,7 @@ async function runElectron() {
         if (win.isDestroyed()) return { destroyed: true };
         const target = win.webContents;
         const native = { id: win.id, destroyed: false, visible: win.isVisible(), focused: win.isFocused(),
-          url: target.getURL(), loading: target.isLoading(), pid: target.getOSProcessId() };
+          url: target.getURL().split('?')[0], loading: target.isLoading(), pid: target.getOSProcessId() };
         try {
           native.renderer = await deadline('state dump renderer ' + target.id, () => target.executeJavaScript(`({
             visibility:document.visibilityState,focus:document.hasFocus(),camera:document.querySelector('#camera')?.getAttribute('data-camera-state'),
@@ -170,9 +173,11 @@ async function runElectron() {
   const runtime = Object.assign(new EventEmitter(), { pinned: () => ({ url: base, origin: new URL(base).origin }) });
   let cards;
   const bridges = installNativeBridges({ ipcMain, runtime, screen, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
-    isDashboardSender: e => policy.isDashboardFrame(details(e)), isAudioDuckSender: e => policy.isAudioDuckFrame(details(e)) });
-  cards = new BrowserCards({ window: main, WebContentsView, session, dashboard: wc, dashboardUrl: () => base,
+    isDashboardSender: e => policy.isDashboardFrame(details(e)), isAudioDuckSender: e => policy.isAudioDuckFrame(details(e)),
+    isCaptureSender: e => policy.isAudioDuckFrame(details(e)) });
+  const makeCards = () => new BrowserCards({ window: main, WebContentsView, session, dashboard: wc, dashboardUrl: () => base,
     onCameraInput: bridges.camera.cardInput, log: line => console.log('CARD', line) });
+  cards = makeCards();
   let reads = 0;
   const captures = new Map();
   const inputs = new Map(), inputBaseline = new Map();
@@ -186,7 +191,6 @@ async function runElectron() {
     nativeRead.set(target.id, original);
     inputs.set(target.id, []);
     target.on('before-input-event', (_event, input) => inputs.get(target.id).push(input));
-    inputBaseline.set(target.id, target.listenerCount('before-input-event'));
     target.capturePage = (...args) => {
       reads++;
       captures.set(target.id, js(target, `({focus:document.activeElement?.id, frame:document.activeElement?.tagName,
@@ -196,6 +200,15 @@ async function runElectron() {
         overlay:!!document.querySelector('.wcam-layer')||!!document.querySelector('iframe.sframe.on')?.contentDocument?.querySelector('.wcam-layer'), hover:document.querySelector('#native-hover')?.matches(':hover')})`));
       return original(...args);
     };
+  }
+  // CAMERA_READY installs one persistent listener per eligible WebContents.
+  // Take the baseline after registration and keep it across reloads.
+  function registered(win) {
+    const target = win.webContents;
+    const count = target.listenerCount('before-input-event');
+    assert(count >= 2, 'input observer and persistent shortcut listener');
+    if (!inputBaseline.has(target.id)) inputBaseline.set(target.id, count);
+    assert.equal(count, inputBaseline.get(target.id));
   }
   observe(main); observe(secondary);
   // A CSS hover, colour patches and a magenta capture-chrome sentinel provide
@@ -220,20 +233,24 @@ async function runElectron() {
   }
   async function ready() {
     await until('live session and production status camera', () => js(wc, `document.querySelector('#camera')?.getAttribute('data-camera')==='ready' &&
-      !!document.querySelector('iframe.sframe.on')?.contentDocument?.querySelector('#ctext')`));
+      !!document.querySelector('iframe.sframe.on')?.contentDocument?.querySelector('#ctext')?.wsc`));
   }
-  async function events() { return js(wc, 'window.nativeEvents'); }
+  // Avoid transferring every PNG when polling for an event.
+  async function events() { return js(wc, 'nativeEvents.map(({type,id,reason,target})=>({type,id,reason,target}))'); }
   async function installObserver() { await js(wc, 'window.nativeEvents=[];wsWindowCamera.onEvent(e=>nativeEvents.push(e));true;'); }
   const state = () => js(wc, `document.querySelector('#camera')?.getAttribute('data-camera-state')`);
-  async function clickMain(selector) {
+  async function focusMain() {
     app.focus({ steal: true }); main.focus(); wc.focus();
-    await until('main native window focused for picker input', async () => {
+    await until('main native window focused for input', async () => {
       if (!main.isFocused()) { app.focus({ steal: true }); main.focus(); }
       const focused = await js(wc, 'document.hasFocus()');
       if (!focused) wc.focus();
       return main.isFocused() && focused;
     });
     await paint(wc);
+  }
+  async function clickMain(selector) {
+    await focusMain();
     const point = await js(wc, `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect();
       return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     const zoom = wc.getZoomFactor(), x = Math.round(point.x * zoom), y = Math.round(point.y * zoom);
@@ -244,39 +261,257 @@ async function runElectron() {
     wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
     wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
   }
-  async function arm(target) {
+  async function pick(target) {
     await cleanCamera();
     await clickMain('#camera');
     await until('production picker lists target', () => js(wc, `!!document.querySelector('.wcam-opt[data-target="${target.id}"]')`));
     await clickMain(`.wcam-opt[data-target="${target.id}"]`);
+  }
+  async function arm(target) {
+    await pick(target);
     await until('production status bar armed', async () => await state() === 'armed');
     return js(wc, 'nativeEvents.length');
   }
   async function hover(target) {
     const owner = BrowserWindow.fromWebContents(target);
     owner.focus(); target.focus();
-    await until('target native window and contents focused', () => owner.isFocused() && target.isFocused());
+    // The live editor may still own iframe focus on activation.
+    await until('target window active', async () => owner.isFocused() && await js(target, 'document.hasFocus()'));
     assert.equal(await js(target, `document.elementFromPoint(100,125)?.id`), 'native-hover', 'top-level fixture patch wins hit testing');
     await js(target, `document.querySelector('#native-hover').focus()`);
+    await until('top-level hover target focused', () => owner.isFocused() && target.isFocused());
     const zoom = target.getZoomFactor();
     target.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
     target.sendInputEvent({ type: 'mouseMove', x: Math.round(100 * zoom), y: Math.round(125 * zoom) });
     await until('real mouse CSS hover', () => js(target, `document.querySelector('#native-hover').matches(':hover') && getComputedStyle(document.querySelector('#native-hover')).backgroundColor==='rgb(0, 0, 255)'`));
     await paint(target);
   }
+  async function checkViewport(frame) {
+    const layout = await js(wc, `(() => {
+      const layer = document.querySelector('dialog.wcam-layer:modal');
+      const img = layer.querySelector('.wcam-img');
+      const rect = el => { const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; };
+      const bar = document.getElementById('shell-bottom');
+      const hit = (x,y) => layer.contains(document.elementFromPoint(x,y));
+      const settings = document.querySelector('#workflow-settings:modal')?.getBoundingClientRect();
+      return { dialog:rect(layer), image:rect(img), fit:getComputedStyle(img).objectFit,
+        natural:[img.naturalWidth,img.naturalHeight], viewport:[innerWidth,innerHeight], dpr:devicePixelRatio,
+        focus:document.activeElement === layer,
+        inner:[...document.querySelectorAll('iframe.sframe')].some(f=>!!f.contentDocument?.querySelector('.wcam-layer')),
+        bar:rect(bar), covered:[1,Math.floor(innerWidth/2),innerWidth-2].every(x=>
+          Array.from({length:26},(_,i)=>hit(x,innerHeight-i-1)).every(Boolean)),
+        aboveSettings:!settings || hit(settings.x+settings.width/2,settings.y+settings.height/2) };
+    })()`);
+    const [width, height] = layout.viewport;
+    assert.deepEqual(layout.dialog, [0, 0, width, height]);
+    assert.deepEqual(layout.image, layout.dialog);
+    assert.equal(layout.fit, 'contain');
+    assert.equal(layout.inner, false);
+    assert(layout.focus && layout.covered && layout.aboveSettings, JSON.stringify(layout));
+    assert.deepEqual(layout.bar, [0, height - 26, width, 26]);
+    const png = Buffer.from(frame.png_base64, 'base64');
+    assert.deepEqual(layout.natural, [png.readUInt32BE(16), png.readUInt32BE(20)]);
+    if (frame.source === 'main') {
+      assert.deepEqual(frame.viewport, { width, height });
+      assert(Math.abs(width * layout.dpr - layout.natural[0]) <= 1);
+      assert(Math.abs(height * layout.dpr - layout.natural[1]) <= 1);
+    }
+    assert.equal(await state(), 'review');
+  }
+  async function assertShortcut(start, target) {
+    const actions = (await events()).slice(start);
+    assert.deepEqual(actions.map(e => e.type), ['shortcut', 'frozen']);
+    assert.equal(actions[0].target, target.id);
+    assert.equal(target.webContents.listenerCount('before-input-event'), inputBaseline.get(target.webContents.id) + 1);
+  }
+  function press(keyCode, modifiers = []) {
+    for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode, modifiers });
+  }
+  function drag(x, y, toX, toY) {
+    const zoom = wc.getZoomFactor();
+    const point = (x, y) => ({ x: Math.round(x * zoom), y: Math.round(y * zoom) });
+    wc.sendInputEvent({ type: 'mouseMove', ...point(x,y) });
+    wc.sendInputEvent({ type: 'mouseDown', ...point(x,y), button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseMove', ...point(toX,toY), modifiers: ['leftButtonDown'] });
+    wc.sendInputEvent({ type: 'mouseUp', ...point(toX,toY), button: 'left', clickCount: 1 });
+  }
+  const waitFor = (label, condition) => until(label, () => js(wc, condition));
+  const drawing = () => waitFor('draw mode', `!!document.querySelector('.wcam-layer[data-annotate-mode="draw"]')`);
+  const note = `document.querySelector('dialog.wcam-layer:modal .bpc-pop[data-kind="capture-note"]:not([hidden]) .bpc-input')`;
+  const receiver = `document.querySelector('iframe.sframe.on').contentDocument`;
+  const capsules = receiver + ".querySelector('#ctext').wsc.snapshot().filter(r=>r.kind==='capture')";
+  async function enterNote(text) {
+    press('Enter');
+    await waitFor('outer capture note owns focus', `${note} === document.activeElement`);
+    await wc.insertText(text);
+    assert.equal(await js(wc, note + '.value'), text);
+  }
+  async function focusShortcut(opener, name) {
+    await cleanCamera();
+    await focusMain();
+    await waitFor(name + ' opener ready', '!!' + opener);
+    await js(wc, opener + '.focus()');
+    const focused = opener + ".matches(':focus') && document.hasFocus()";
+    await waitFor(name + ' opener focused', focused);
+    assert.equal(await state(), 'idle');
+    const start = (await events()).length;
+    const before = reads;
+    key(wc, process.platform === 'darwin' ? 'meta' : 'control');
+    await frozen(start);
+    await assertShortcut(start, main);
+    assert.equal(reads - before, 1);
+    if (name === 'settings') {
+      assert(await js(wc, `!!document.querySelector('#workflow-settings:modal')`));
+      drag(400, 260, 720, 450);
+      await drawing();
+      drag(450, 340, 670, 340);
+      const undo = `document.querySelector('.wcam-layer [data-annotate-action="undo"]')`;
+      await waitFor('stroke enables undo', '!' + undo + '.disabled');
+      press('Z', ['control']);
+      await waitFor('undo reaches review', undo + '.disabled');
+      await enterNote('review over settings');
+      await save(wc, 'settings-note');
+    }
+    press('Escape');
+    await cleanCamera();
+    await waitFor(name + ' focus restored', focused);
+    assert.equal(await state(), 'idle');
+    if (name === 'settings') {
+      assert(await js(wc, `!!document.querySelector('#workflow-settings:modal')`));
+      assert.equal(await js(wc, opener + '.value'), '');
+    }
+    assert.equal(await js(wc, capsules + '.length'), 0);
+    pass('2.idle-shortcut-and-escape-' + name);
+  }
+  async function staleApply() {
+    const start = (await events()).length;
+    await pick(main);
+    const capture = await frozen(start);
+    assert.equal(capture.target, main.id);
+    assert.deepEqual((await events()).slice(start).map(e => e.type), ['frozen']);
+    drag(380, 250, 660, 440);
+    await drawing();
+    await enterNote('stale');
+    // Hold the real request at the receiving window. Retire the pinned
+    // generation while Apply is outstanding, then deliver it after returning.
+    await js(wc, `(() => {
+      const target = ${receiver}.defaultView;
+      target.addEventListener('message', function hold(e) {
+        if (e.origin !== location.origin || e.source !== window || e.data?.wsShell !== 'camera-attach') return;
+        e.stopImmediatePropagation();
+        target.removeEventListener('message',hold,true);
+        window.heldRequest = e.data;
+      },true);
+    })()`);
+    press('Enter', ['control']);
+    await waitFor('held Apply', `!!window.heldRequest && !!document.querySelector('.wcam-layer[aria-busy="true"]')`);
+    assert.equal(await js(wc, 'heldRequest.captureId'), capture.id);
+    await js(wc, `WsShellHost.navigate('/s/boardsession');true`);
+    await waitFor('retired receiver', `document.querySelector('#camera').dataset.camera==='nosession' &&
+      document.querySelector('iframe.sframe.on')?.contentDocument?.documentElement.dataset.rid==='boardsession'`);
+    await cleanCamera();
+    assert.equal(await state(), 'idle');
+    await js(wc, `WsShellHost.navigate('/s/livesession');true`);
+    await ready();
+    await js(wc, `new Promise(resolve=>{
+      const target = ${receiver}.defaultView;
+      target.addEventListener('message', function barrier(e) {
+        if (e.source !== window || e.data !== 'camera-drained') return;
+        target.removeEventListener('message',barrier);
+        resolve(true);
+      });
+      target.postMessage(heldRequest,location.origin);
+      target.postMessage('camera-drained',location.origin);
+      delete window.heldRequest;
+    })`);
+    assert.equal(await js(wc, capsules + '.length'), 0);
+    pass('4.stale-apply-after-receiver-retirement');
+  }
+  async function applySecondary() {
+    // 720 DIP square contained in 1100x720 at 125% zoom. The preview
+    // starts 152 CSS px from the left, with a 576x576 CSS target.
+    wc.setZoomFactor(1.25);
+    secondary.webContents.setZoomFactor(1.25);
+    await paint(wc);
+    await hover(secondary.webContents);
+    const start = (await events()).length;
+    key(secondary.webContents);
+    const capture = await frozen(start);
+    await assertShortcut(start, secondary);
+    assert.deepEqual(capture.viewport, { width: 576, height: 576 });
+    assert.deepEqual(await js(wc, '[innerWidth,innerHeight]'), [880, 576]);
+    drag(192, 96, 320, 160);
+    await drawing();
+    await enterNote('native crop');
+    // Drop the first real reply after insertion. The shell must keep the
+    // review open until the pinned composer acknowledges the retry.
+    await js(wc, `(() => {
+      const target = ${receiver}.defaultView;
+      window.requests = [];
+      window.acks = [];
+      target.addEventListener('message', e => {
+        if (e.origin === location.origin && e.source === window && e.data?.wsShell === 'camera-attach') requests.push(e.data);
+      },true);
+      addEventListener('message', e => {
+        if (e.origin !== location.origin || e.source !== target || e.data?.wsShell !== 'camera-ack') return;
+        acks.push(e.data);
+        if (acks.length === 1) e.stopImmediatePropagation();
+      },true);
+    })()`);
+    press('Enter', ['control']);
+    await waitFor('pinned frame acknowledgement', 'acks.length===1');
+    const request = await js(wc, `(async()=>{
+      const {captureId,requestId,rid,gen,spec} = requests[0];
+      const img = await createImageBitmap(spec.image);
+      const {width,height} = img;
+      const ctx = new OffscreenCanvas(width,height).getContext('2d');
+      ctx.drawImage(img,0,0); img.close();
+      const color = (x,y) => [...ctx.getImageData(x,y,1,1).data];
+      return {captureId,requestId,rid,gen,rect:spec.rect,source:spec.context.source,note:spec.note,width,height,
+        corner:color(3,3),center:color(width/2,height/2)};
+    })()`);
+    const {captureId, requestId, rid, gen} = request;
+    assert.equal(captureId, capture.id);
+    assert.equal(rid, 'livesession');
+    assert(Number.isSafeInteger(gen) && gen >= 0 && requestId);
+    const ack = {wsShell:'camera-ack', captureId, requestId, rid, gen, ok:true, reason:''};
+    assert.deepEqual(await js(wc, 'acks[0]'), ack);
+    assert.equal(request.source, 'secondary');
+    assert.equal(request.note, 'native crop');
+    assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
+    const density = await js(secondary.webContents, 'devicePixelRatio');
+    assert.deepEqual([request.width, request.height], [128*density, 64*density]);
+    assert.deepEqual(request.corner, [0,255,0,255]);
+    assert.deepEqual(request.center, [0,0,255,255]);
+    await waitFor('bounded lost-ack retry', `${note} === document.activeElement && !!document.querySelector('.wcam-feedback')?.textContent`);
+    assert.equal(await state(), 'review');
+    assert.equal(secondary.webContents.listenerCount('before-input-event'), inputBaseline.get(secondary.webContents.id) + 1);
+    press('Enter', ['control']);
+    await waitFor('retry acknowledged', 'acks.length===2');
+    await cleanCamera();
+    assert.equal(await state(), 'idle');
+    assert.deepEqual(await js(wc, 'acks'), [ack,ack]);
+    assert.deepEqual(await js(wc, 'requests.map(r=>r.requestId)'), [requestId,requestId]);
+    assert.deepEqual(await js(wc, capsules + '.map(r=>r.payload.capture.note)'), ['native crop']);
+    pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
+    wc.setZoomFactor(1);
+    secondary.webContents.setZoomFactor(1);
+  }
   async function frozen(start) {
-    const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type === 'frozen' || e.type === 'failed'));
-    assert.equal(ev.type, 'frozen', JSON.stringify(ev));
-    await until('production session frozen overlay', () => js(wc, `!!document.querySelector('iframe.sframe.on')?.contentDocument?.querySelector('.wcam-layer[data-ready]')`));
-    return ev.frame;
+    const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut'));
+    assert.equal(ev.type, 'frozen', ev.reason);
+    await until('outer modal ready', () => js(wc, `!!document.querySelector('dialog.wcam-layer:modal[data-ready]')`));
+    const frame = await js(wc, `nativeEvents.slice(${start}).find(e=>e.type==='frozen').frame`);
+    await checkViewport(frame);
+    return frame;
   }
   async function cleanCamera() {
-    await until('native arm listeners released', () => tracked().every(w => w.webContents.listenerCount('before-input-event') === inputBaseline.get(w.webContents.id)));
+    await until('native capture listeners released', () => tracked().every(w => w.webContents.listenerCount('before-input-event') === inputBaseline.get(w.webContents.id)));
     await until('frozen overlays released from active and parked receivers', () => js(wc,
-      `Array.from(document.querySelectorAll('iframe.sframe')).every(f=>!f.contentDocument?.querySelector('.wcam-layer'))`));
+      `!document.querySelector('.wcam-layer') && Array.from(document.querySelectorAll('iframe.sframe')).every(f=>!f.wsCameraApply && !f.contentDocument?.querySelector('.wcam-layer'))`));
   }
   async function cancelReview() {
-    await js(wc, `document.querySelector('iframe.sframe.on').contentDocument.querySelector('.wcam-x').click()`, true);
+    await clickMain('dialog.wcam-layer .wcam-x');
     await until('review closed and host released', async () => await state() === 'idle');
     await cleanCamera();
   }
@@ -299,20 +534,31 @@ async function runElectron() {
     });
     assert.deepEqual(targets.map(t => [t.id, t.source]), [[main.id, 'main'], [secondary.id, 'secondary']]);
     assert.deepEqual(await js(secondary.webContents, 'Object.keys(wsWindowCamera)'), ['onCollect']);
+    registered(main); registered(secondary);
+    assert.equal(await js(wc, 'typeof wsWindowCamera.capture'), 'function');
     pass('1.target-list-and-real-preloads', { targets });
     const unsupported = make(); observe(unsupported);
     await unsupported.loadURL('about:blank');
     assert(!(await js(wc, 'wsWindowCamera.list()')).some(t => t.id === unsupported.id));
     assert.equal(await js(wc, `wsWindowCamera.arm('unsupported',${unsupported.id})`, true), false);
-    await cleanCamera(); unsupported.destroy();
+    unsupported.destroy(); await cleanCamera();
     pass('1.unsupported-target-rejected');
+    await focusShortcut(receiver + ".querySelector('#ctext + .wsc-editor')", 'session');
+    await focusShortcut("document.querySelector('#gear')", 'shell');
+    await js(wc, "wsOpenSettings('/settings')");
+    await focusShortcut("document.querySelector('#workflow-settings:modal #workflow-settings-card > iframe')?.contentDocument?.querySelector('[data-settings-search]')", 'settings');
+    // Reload with the prior modal still open and require a fresh handshake.
+    wc.reload(); await once(wc, 'did-finish-load'); await ready(); await installObserver();
+    await decorate(wc);
+    registered(main);
     for (const [source, win] of [['main', main], ['secondary', secondary]]) {
       for (const zoom of [0.8, 1, 1.25]) {
         const target = win.webContents;
+        win.focus();
         target.setZoomFactor(zoom); await paint(target);
-        const start = await arm(win);
+        await cleanCamera();
+        const start = await js(wc, 'nativeEvents.length');
         const name = `${source}-z${zoom}`;
-        await save(wc, name + '-armed-bar');
         await hover(target);
         const size = await js(target, '({width:innerWidth,height:innerHeight,density:devicePixelRatio})');
         const before = reads;
@@ -322,6 +568,7 @@ async function runElectron() {
         const inputStart = inputs.get(target.id).length;
         key(target, mod);
         const frame = await frozen(start);
+        await assertShortcut(start, win);
         assert.equal(reads - before, 1, 'one capturePage per press including auto-repeat');
         const nativeKeys = inputs.get(target.id).slice(inputStart).filter(i => i.type === 'keyDown' && i.key.toLowerCase() === 'a');
         assert(nativeKeys.some(i => !i.isAutoRepeat) && nativeKeys.some(i => i.isAutoRepeat), 'native before-input-event received press and autorepeat');
@@ -352,27 +599,67 @@ async function runElectron() {
         target.sendInputEvent({ type: 'mouseMove', x: 4, y: 4 });
         await paint(target);
         assert.equal(await js(target, `document.querySelector('#native-hover').matches(':hover')`), false);
-        const live = await save(target, name + '-live-mutated');
-        pixel(live, 100 * density, 125 * density, [0, 255, 255, 255]);
-        const retained = (await events()).find(e => e.type === 'frozen' && e.frame.id === frame.id).frame;
+        const retained = await js(wc, `nativeEvents.slice(${start}).find(e=>e.type==='frozen').frame`);
         assert.equal(hash(Buffer.from(retained.png_base64, 'base64')), hash(png));
-        const overlay = await js(wc, `(async()=>{const d=document.querySelector('iframe.sframe.on').contentDocument;
+        const overlay = await js(wc, `(async()=>{const d=document;
           const i=d.querySelector('.wcam-layer img');const c=d.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;
           c.getContext('2d').drawImage(i,0,0);return Array.from(c.getContext('2d').getImageData(${Math.round(100 * density)},${Math.round(125 * density)},1,1).data)})()`);
         assert.deepEqual(overlay, [0, 0, 255, 255], 'displayed frozen image retains hover pixels after live mutation');
         await cancelReview();
+        // The outer modal covers even the high-z-index main-window sentinel.
+        await paint(target);
+        const live = await save(target, name + '-live-mutated');
+        pixel(live, 100 * density, 125 * density, [0, 255, 255, 255]);
         await js(target, `document.querySelector('#native-hover').style.background=''`);
         pass(`1.native-pixels-${name}`, { mod, viewport: frame.viewport, density, png: [png.readUInt32BE(16), png.readUInt32BE(20)], nativeReads: reads - before });
         pass(`2.hover-shortcut-single-freeze-${name}`, { nativeKeyDowns: nativeKeys.length, autorepeat: true, focus: observation.focus, overlayRetained: true });
       }
     }
-    wc.setZoomFactor(1); await paint(wc);
-    let start = (await events()).length, before = reads;
-    key(wc); key(secondary.webContents, process.platform === 'darwin' ? 'meta' : 'control');
-    await paint(secondary.webContents); await noFreezeSince(start, 0); assert.equal(reads, before);
-    pass('2.unarmed-windows-ignore-shortcut');
+    wc.setZoomFactor(1);
+    await focusMain();
+    await step('current picker and stale Apply', staleApply);
+    await step('secondary Apply', applySecondary);
+    await focusMain();
+    // The card uses the production class with the exact main.cjs callback.
+    const cardURL = 'https://camera-card.invalid/';
+    const partition = session.fromPartition('persist:ws-browser');
+    await partition.protocol.handle('https', () => new Response('<!doctype html><input id="card-focus" value="preload-less card">', { headers: { 'content-type': 'text/html' } }));
+    assert(cards.handle('open', { id: 'native-card', url: cardURL, visible: true, bounds: { x: 350, y: 150, w: 320, h: 170 } }));
+    const card = await until('real card WebContentsView', () => main.contentView.children.find(v => v.webContents && v.webContents !== wc));
+    await until('real card loaded', () => !card.webContents.isLoading() && card.webContents.getURL() === cardURL);
+    assert.equal(await js(card.webContents, 'typeof wsWindowCamera'), 'undefined');
+    assert.equal(await js(card.webContents, 'typeof require'), 'undefined');
+    const cardStart = (await events()).length;
+    card.webContents.focus();
+    await js(card.webContents, `document.querySelector('#card-focus').focus()`);
+    await until('card focused for native shortcut', () => cards.focusedContents() === card.webContents);
+    const cardReads = reads;
+    key(card.webContents);
+    await frozen(cardStart);
+    await assertShortcut(cardStart, main);
+    assert.equal(reads - cardReads, 1);
+    assert.equal(card.getVisible(), false, 'card suppressed during real review');
+    await save(wc, 'browser-card-frozen-overlay');
+    await cancelReview();
+    assert.equal(card.getVisible(), true, 'card restored after cancel');
+    cards.handle('close', { id: 'native-card' });
+    await until('card retired', () => cards.ids().length === 0);
+    pass('3.browser-card-attached-forwarding', { behaviour: 'focused preload-less WebContentsView forwards to idle main; suppressed during review, restored after cancel' });
 
-    start = await arm(main);
+    // Exercise the real arm fallback using the unmodified historical
+    // preload. Modern picker selections and idle shortcuts capture instantly.
+    cards.closeAll();
+    main.destroy();
+    main = make(1100, path.join(old, 'arm-only.cjs'));
+    wc = main.webContents;
+    cards = makeCards();
+    observe(main);
+    await main.loadURL(base + '/s/livesession');
+    await ready(); await installObserver(); registered(main);
+    assert.equal(await js(wc, 'typeof wsWindowCamera.capture'), 'undefined');
+    pass('2.legacy-arm-only-preload', { preload: ARM_ONLY });
+    let before = reads;
+    let start = await arm(main);
     const devWindow = new BrowserWindow({ show: true, width: 850, height: 600, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     wc.setDevToolsWebContents(devWindow.webContents);
     wc.openDevTools({ mode: 'detach', activate: true });
@@ -393,28 +680,6 @@ async function runElectron() {
     await until('Esc cancels native arm', async () => await state() === 'idle');
     pass('2.devtools-ignore-shortcut'); pass('4.escape-cancel');
 
-    // The card uses the production class with the exact main.cjs callback.
-    const cardURL = 'https://camera-card.invalid/';
-    const partition = session.fromPartition('persist:ws-browser');
-    await partition.protocol.handle('https', () => new Response('<!doctype html><input id="card-focus" value="preload-less card">', { headers: { 'content-type': 'text/html' } }));
-    assert(cards.handle('open', { id: 'native-card', url: cardURL, visible: true, bounds: { x: 350, y: 150, w: 320, h: 170 } }));
-    const card = await until('real card WebContentsView', () => main.contentView.children.find(v => v.webContents && v.webContents !== wc));
-    await until('real card loaded', () => !card.webContents.isLoading() && card.webContents.getURL() === cardURL);
-    assert.equal(await js(card.webContents, 'typeof wsWindowCamera'), 'undefined');
-    assert.equal(await js(card.webContents, 'typeof require'), 'undefined');
-    start = await arm(main); card.webContents.focus();
-    await js(card.webContents, `document.querySelector('#card-focus').focus()`);
-    await until('card focused for native shortcut', () => cards.focusedContents() === card.webContents);
-    before = reads; key(card.webContents);
-    await frozen(start); assert.equal(reads - before, 1);
-    assert.equal(card.getVisible(), false, 'card suppressed during real review');
-    await save(wc, 'browser-card-frozen-overlay');
-    await cancelReview();
-    assert.equal(card.getVisible(), true, 'card restored after cancel');
-    cards.handle('close', { id: 'native-card' });
-    await until('card retired', () => cards.ids().length === 0);
-    pass('3.browser-card-attached-forwarding', { behaviour: 'focused preload-less WebContentsView forwards to armed main; suppressed during review, restored after cancel' });
-
     start = await arm(main); await js(wc, `document.querySelector('#camera').click()`, true);
     await until('status control cancels arm', async () => await state() === 'idle');
     before = reads; key(wc); await noFreezeSince(start, 0); assert.equal(reads, before);
@@ -429,6 +694,7 @@ async function runElectron() {
       pass('4.source-close-' + stage);
       secondary = make(); observe(secondary); await secondary.loadURL(base + '/s/livesession');
       await until('replacement secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
+      registered(secondary);
       await decorate(secondary.webContents);
     }
     for (const stage of ['armed', 'frozen']) {
@@ -441,7 +707,8 @@ async function runElectron() {
     }
     start = await arm(main);
     wc.reload(); await once(wc, 'did-finish-load'); await ready(); await installObserver();
-    assert.equal(await state(), 'idle'); await decorate(wc);
+    assert.equal(await state(), 'idle');
+    registered(main); await decorate(wc);
     pass('4.main-renderer-reload');
     for (const stage of ['armed', 'frozen']) {
       start = await arm(main);

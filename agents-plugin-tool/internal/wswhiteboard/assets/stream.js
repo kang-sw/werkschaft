@@ -64,14 +64,23 @@
   function rowOwner(h, key) { return h._wbRollingOwner + ':' + key; }
   // The palette is one global flag: a pass reads it once, not once per row.
   function paletteOpen() { return !!(rowLedger && rowLedger.hasReason('palette')); }
-  function rowProtection(row) {
-    var reasons = [], active = document.activeElement, sel = window.getSelection && window.getSelection();
+  // Selection getters can force a layout in Chromium, so a write phase
+  // classifies rows against the snapshot its read phase took.
+  function selectionSnapshot() {
+    var sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed) return { collapsed: true, ranges: [] };
+    var ranges = [];
+    for (var i = 0; i < sel.rangeCount; i++) {
+      try { ranges.push(sel.getRangeAt(i)); } catch (_) {}
+    }
+    return { collapsed: false, anchor: sel.anchorNode, focus: sel.focusNode, ranges: ranges };
+  }
+  function rowProtection(row, snap) {
+    var reasons = [], active = document.activeElement, sel = snap || selectionSnapshot();
     var focus = active && row.contains(active) || composingRow && row.contains(composingRow);
-    var selected = sel && !sel.isCollapsed && ((sel.anchorNode && row.contains(sel.anchorNode)) || (sel.focusNode && row.contains(sel.focusNode)));
-    if (!selected && sel && !sel.isCollapsed && sel.rangeCount) {
-      for (var i = 0; i < sel.rangeCount; i++) {
-        try { if (sel.getRangeAt(i).intersectsNode(row)) { selected = true; break; } } catch (_) {}
-      }
+    var selected = !sel.collapsed && ((sel.anchor && row.contains(sel.anchor)) || (sel.focus && row.contains(sel.focus)));
+    if (!selected && !sel.collapsed) {
+      selected = sel.ranges.some(function (r) { try { return r.intersectsNode(row); } catch (_) { return false; } });
     }
     var draft = Array.from(row.querySelectorAll('input, textarea, select, [contenteditable]')).some(function (n) {
       if (n.matches('input[type="checkbox"], input[type="radio"]')) return n.checked !== n.defaultChecked;
@@ -111,7 +120,7 @@
   // (after foreign content changes) all rows are counted and classified;
   // leases sync for the rows this pass classified. Watches move only when
   // membership did.
-  function rollingAccount(h, memo) {
+  function rollingAccount(h, memo, sel) {
     var rec = rollingHosts.get(h), live = h.querySelector('.history-live');
     if (!rec || !live) return;
     var kids = [], seen = new Set(), nodes = 0, tpl = 0, all = rec.recount, moved = false;
@@ -127,7 +136,7 @@
       if (!e) rec.rows.set(n, e = { owner: rowOwner(h, n.getAttribute('data-row')), sig: '' });
       if (rowLedger && (e.count === undefined || all || rec.dirty.has(n))) {
         e.count = rowLedger.countDomNodes(n);
-        if (!memo.has(n)) memo.set(n, rowProtection(n));
+        if (!memo.has(n)) memo.set(n, rowProtection(n, sel));
       }
       nodes += e.count || 0;
     });
@@ -194,7 +203,8 @@
     var topic = h.closest('.topic'), rec = rollingHosts.get(h);
     if (!rec || pagePaused() && !opt.force || topicBlocked(topic) && !opt.offscreenTopic) return;
     var memo = new Map(), touched = rec.touched, epoch = historyEpoch, write = { owner: h._wbRollingOwner, key: 'rolling-write' };
-    function prot(row) { var r = memo.get(row); if (!r) memo.set(row, r = rowProtection(row)); return r; }
+    var sel = selectionSnapshot();
+    function prot(row) { var r = memo.get(row); if (!r) memo.set(row, r = rowProtection(row, sel)); return r; }
     // Only rows an event touched, or rows holding a lease (to see a
     // release), are re-checked; every other row keeps its classification.
     rec.touched = new Set();
@@ -208,6 +218,12 @@
     }
     var view = rollingView(h), cap = rowLedger ? rowLedger.limits().whiteboardRows : 80, palette = paletteOpen();
     var live = h.querySelector('.history-live'), seq = [], near = !opt.force && !opt.offscreenTopic;
+    // Sample each restored host once, after the board has inserted all its segments.
+    if (near && live && h._wbCachedHeightPending) {
+      h._wbCachedHeightPending = false;
+      h._wbHistoryHeight = Math.ceil(live.getBoundingClientRect().height);
+      if (!h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
+    }
     Array.from(live ? live.children : []).forEach(function (n) {
       if (n.matches('.timeline-row')) seq.push({ node: n, at: seq.length });
       else if (near && isSpacer(n)) nearTokens(n, view, seq);
@@ -247,6 +263,7 @@
     window.wsWritePhase(function () {
       if (epoch !== historyEpoch || h.isConnected === false) return;
       var batch = rollBatch(), restored = [], above = [];
+      batch.sel = sel;
       restore.forEach(function (want, sp) {
         restoreTokens(h, sp, function (token) { return want.has(token); }, batch, function (row, token) {
           var e = want.get(token);
@@ -274,7 +291,7 @@
           }, { owner: h._wbRollingOwner, key: 'anchor-write' });
         }, { owner: h._wbRollingOwner, key: 'anchor-read' });
       }
-      rollingAccount(h, memo);
+      rollingAccount(h, memo, sel);
     }, write);
   }
   // opt.lease marks a protection-only trigger; any other request in the same
@@ -355,9 +372,19 @@
   // its collapsed spacers referenced can never be restored from it.
   function forgetTopic(key, opts) { collectRowCache(key, key !== undefined && !!(opts && opts.force)); }
   function dropHost(rec, h) {
+    rollingHosts.delete(h);
+    // Both watches observe the topic, which may outlive this history.
+    dropWatch(h._wbFoldWatch); dropWatch(h._wbFillWatch);
+    h._wbFoldWatch = h._wbFillWatch = null;
+    h._wbHistoryBound = h._wbHistoryOut = h._wbRevealed = h._wbCachedHeightPending = false;
+    if (h._wbHistoryFoldRetry) window.clearTimeout(h._wbHistoryFoldRetry);
+    if (h._wbHistoryNotify) window.cancelAnimationFrame(h._wbHistoryNotify);
+    h._wbHistoryFoldRetry = h._wbHistoryNotify = 0;
+    releaseHistory(h);
     rec.watches.forEach(dropWatch);
     rec.anchors.forEach(function (release) { release(); });
     if (h._wbHistoryObserver) h._wbHistoryObserver.disconnect();
+    h._wbHistoryObserver = null;
     if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner(h._wbRollingOwner);
     if (rowLedger) {
       rec.rows.forEach(function (e) { rowLedger.disposeOwner(e.owner); });
@@ -367,8 +394,25 @@
     liveOwners.delete(h._wbRollingOwner);
   }
   function rollingSweep() {
-    rollingHosts.forEach(function (rec, h) { if (h.isConnected === false) { dropHost(rec, h); rollingHosts.delete(h); } });
+    rollingHosts.forEach(function (rec, h) { if (h.isConnected === false) dropHost(rec, h); });
     collectRowCache();
+  }
+  function trackWatch(handle) {
+    if (!handle) return handle;
+    activeWatches.add(handle);
+    return handle;
+  }
+  function dropWatch(handle) {
+    if (!handle) return;
+    activeWatches.delete(handle);
+    if (kit && kit.unwatch) kit.unwatch(handle);
+  }
+  function sweepHistory() {
+    rollingSweep();
+    Array.from(activeWatches).forEach(function (handle) {
+      if (!handle || !handle.node || handle.node.isConnected === false) dropWatch(handle);
+    });
+    if (kit && kit.sweep) kit.sweep();
   }
   function resetRolling() {
     rollingHosts.forEach(dropHost);
@@ -407,8 +451,7 @@
     if (window.wbAgo) window.wbAgo(h);
     if (window.wbBindBoard) window.wbBindBoard(h);
     if (!h._wbHistoryNotify) {
-      h._wbHistoryNotify = true;
-      window.requestAnimationFrame(function () {
+      h._wbHistoryNotify = window.requestAnimationFrame(function () {
         h._wbHistoryNotify = false;
         if (h.isConnected !== false) h.dispatchEvent(new CustomEvent('wbhistoryload', { bubbles: true, detail: { root: h } }));
       });
@@ -513,7 +556,11 @@
   // resumes in a later frame, sharing the round across all revealed histories.
   // Action promises settle on reset too, so a navigation waiter cannot hang.
   function resume(h, action, force) {
-    if (h && h.isConnected === false) releasePending(h);
+    if (h && h.isConnected === false) {
+      releasePending(h);
+      if (!action) return;
+      return force ? Promise.resolve().then(action) : Promise.resolve(null);
+    }
     var result;
     if (action) result = new Promise(function (resolve, reject) { resumeActions.push({ h: h, run: action, resolve: resolve, reject: reject }); });
     else if (h) resumeHistories.add(h);
@@ -726,6 +773,7 @@
   function shell(gap) {
     var copy = gap.cloneNode(false);
     copy.removeAttribute('data-lazy'); copy.removeAttribute('data-loading');
+    copy.removeAttribute('data-wb-sought');
     Array.from(gap.children).forEach(function (n) { copy.appendChild(n.cloneNode(!n.matches('template[data-history-gap]'))); });
     return copy;
   }

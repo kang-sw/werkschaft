@@ -830,8 +830,8 @@ func TestAgyModelWaitWatchdogUserActionCancelsBackoff(t *testing.T) {
 		wantStatus string
 		wantBody   string
 	}{
-		{"send", TurnDone, "(no final message)"},
-		{"interrupt", TurnDone, "(no final message)"},
+		{"send", TurnInterrupted, "turn interrupted: turn aborted"},
+		{"interrupt", TurnInterrupted, "turn interrupted: turn aborted"},
 		{"stop", TurnFailed, "turn " + TurnFailed},
 		{"process exit", TurnFailed, "turn " + TurnFailed + ": the backend process exited"},
 	} {

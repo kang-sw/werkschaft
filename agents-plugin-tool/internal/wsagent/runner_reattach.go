@@ -389,6 +389,80 @@ func (c *conv) checkReattach() {
 	}()
 }
 
+type replayedAbort struct {
+	reply, err string
+	compaction bool
+}
+
+// A /compact sub-turn may end after the cut, even without a TurnStart.
+// Preserve the task's abort for settlement if the holder or restore is lost.
+// An ordinary later turn supersedes it.
+func (c *conv) recordReplayTurn(turnErr, reason string, ran bool) {
+	pc := c.rec.PendingCompaction
+	command := pc != nil && (pc.Stage == compactStageRunning || pc.Stage == compactStageCompleted)
+	if abort := c.replayAbort; abort != nil && (command || abort.compaction) {
+		c.reply, reason = abort.reply, wslive.TurnAborted
+		if abort.err != "" {
+			turnErr = abort.err
+		}
+	} else if !ran && c.replayTurnReason == wslive.TurnAborted {
+		reason = c.replayTurnReason
+		if c.replayTurnError != "" {
+			turnErr = c.replayTurnError
+		}
+	}
+	c.replayAbort = nil
+	c.replayTurnError, c.replayTurnReason = turnErr, reason
+}
+
+func (c *conv) clearReplayTurn() {
+	c.replayTurnError, c.replayTurnReason, c.replayAbort = "", "", nil
+}
+
+func (c *conv) settleReplayedTurn() {
+	// A terminal abort (including a provider failure) must not leave
+	// another continuation for the replay tail's kick.
+	pc := c.rec.PendingCompaction
+	failedQueuedTask := c.replayTurnError != "" && pc != nil && pc.Stage == compactStageQueued && pc.Resume &&
+		c.compactPending != nil && c.compactPending.resume
+	if c.replayTurnReason == wslive.TurnAborted || failedQueuedTask {
+		c.dropTaskContinuation()
+	}
+	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)
+	if errText != "" {
+		c.setStatus(func() { c.lastErr = errText })
+	}
+	c.settleOrRetry(status, errText, c.turnMark)
+}
+
+func (c *conv) dropTaskContinuation() {
+	if c.compactPending != nil && c.compactPending.resume {
+		c.compactPending = nil
+	}
+	c.compactResume, c.compactResumeInternal = false, false
+	c.clearPendingCompactionResume()
+}
+
+// Reconciliation has already applied any replayed command outcome. Only a
+// live holder with a runnable continuation can own an aborted task. A queued
+// request must run the compactor before a restore can be delivered.
+func (c *conv) hasReplayContinuation() bool {
+	pc := c.rec.PendingCompaction
+	if pc == nil || !pc.Resume ||
+		c.proc == nil || deadACPFailure(c.proc) != nil || c.released() != "" {
+		return false
+	}
+	switch pc.Stage {
+	case compactStageQueued:
+		return c.compactPending != nil && c.compactPending.resume
+	case compactStageRunning:
+		return c.compactResume && c.compacting && c.compactCommand
+	case compactStageCompleted:
+		return c.compactResume && c.compactNote != ""
+	}
+	return false
+}
+
 // replayDone ends a rejoin: the state the holder's records rebuilt is
 // written, and the conversation takes input again. A replay that lost
 // records (lost: the ring dropped records, even ones an earlier daemon
@@ -397,6 +471,7 @@ func (c *conv) checkReattach() {
 // nothing is submitted until the harness ends one (wrapHold), since a
 // message sent into a running turn may be refused.
 func (c *conv) replayDone(lost bool) {
+	defer c.clearReplayTurn()
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
 	// A saved boundary alone cannot prove the process is still on that
@@ -427,6 +502,12 @@ func (c *conv) replayDone(lost bool) {
 			c.probeWorkerRecovery()
 			return
 		}
+		if c.rec.TurnOpen && c.turn && c.compactCommand && c.replayAbort != nil {
+			// The command spans replay completion. Restore its failure
+			// owner too, so a watchdog timeout can settle the task.
+			c.recordReplayTurn("", "", true)
+			c.compactCutResume = c.replayTurnError == "" && c.hasReplayContinuation()
+		}
 		if c.rec.TurnOpen && !c.turn {
 			if !lost && !boundary {
 				// A complete replay that shows no turn boundary for the open
@@ -441,13 +522,19 @@ func (c *conv) replayDone(lost bool) {
 				reply := c.reply
 				c.beginTurn(true)
 				c.reply = reply
+			} else if c.replayTurnReason == wslive.TurnAborted && c.replayTurnError == "" && c.hasReplayContinuation() {
+				// Leave TurnOpen intact. The normal kick below owns queued
+				// work, and a running command still has its watchdog.
+				c.compactCutResume = true
 			} else {
-				status := TurnDone
-				if c.replayTurnError != "" {
-					status = TurnFailed
-				}
-				c.settleOrRetry(status, c.replayTurnError, c.turnMark)
+				c.settleReplayedTurn()
 			}
+		}
+		// The holder snapshot may precede the old interrupt's response.
+		// Match only this restored request until the next task boundary.
+		if c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
+			c.rec.PendingCompaction.Stage == compactStageQueued && c.hasReplayContinuation() {
+			c.compactCut.recovered = c.compactPending
 		}
 		c.unsteer(true)
 		if c.refreshHolding() {

@@ -244,6 +244,17 @@
     if (!tkDetailTimer && Object.keys(tkDetailQueue).length) tkDetailTimer = setTimeout(tkFlushDetails, 0);
     return ready;
   }
+  // Suspend only unsent row requests. An item window and explicit
+  // callers awaiting a bundle own their requests independently.
+  function tkReleaseDetails(id, item) {
+    var queue = tkDetailQueue[id], p = tkProjections[id];
+    if (!queue) return;
+    Object.keys(queue).forEach(function (iid) {
+      if (iid !== item && !(p && p.waiters[iid] && p.waiters[iid].length)) delete queue[iid];
+    });
+    if (!Object.keys(queue).length) delete tkDetailQueue[id];
+    if (!Object.keys(tkDetailQueue).length) { clearTimeout(tkDetailTimer); tkDetailTimer = 0; }
+  }
   function tkFlushDetails() {
     tkDetailTimer = 0;
     var queue = tkDetailQueue; tkDetailQueue = {};
@@ -424,6 +435,7 @@
     },
     view: function (id) { return tkViews[id] || null; },
     detail: tkNeedDetails,
+    releaseDetails: tkReleaseDetails,
     detailReady: tkDetailReady,
     detailError: function (id) { var p = tkProjections[id]; return p && p.detailError || ''; },
     retryDetail: function (id, iid) {
@@ -564,7 +576,8 @@
       },
       read: function (id, wiki, path, done) {
         tkFetch(tkUrl(id, "wiki/" + encodeURIComponent(wiki) + "/page?path=" + encodeURIComponent(path)), undefined, function (status, v) {
-          if (status === 200 && typeof v.content === "string") done({ ok: true, path: String(v.path || path), content: v.content, commit: String(v.commit || ""), html: String(v.html || "") });
+          if (status === 200 && typeof v.content === "string") done({ ok: true, path: String(v.path || path), kind: v.kind === "html" ? "html" : "markdown",
+            content: v.content, commit: String(v.commit || ""), html: String(v.html || "") });
           else done({ ok: false, error: tkErrText(status, v), status: status });
         });
       },

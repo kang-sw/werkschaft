@@ -14,8 +14,14 @@ func (c *conv) replayCompaction(ev wslive.Event) {
 }
 
 func (c *conv) replayCompactionSeq(ev wslive.Event, seq uint64) {
-	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRunning && seq > 0 && seq <= pc.AfterSeq {
+	// A previous command's result cannot complete or invalidate a later
+	// request, even when the later one is still queued for dispatch.
+	if pc := c.rec.PendingCompaction; pc != nil && seq > 0 && seq <= pc.AfterSeq &&
+		(pc.Stage == compactStageRunning || pc.Stage == compactStageQueued) {
 		return
+	}
+	if c.replayAbort != nil {
+		c.replayAbort.compaction = true
 	}
 	switch ev.Phase {
 	case wslive.CompactStart:

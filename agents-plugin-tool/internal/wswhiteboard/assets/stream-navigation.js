@@ -444,6 +444,10 @@
         return;
       }
       h._wbHistoryBound = true;
+      // A failed or interrupted attempt also sets _wbRangeAuto on a live
+      // binding. Only an admitted page spends the restored binding's page.
+      h._wbRangeAuto = !!h._wbRangeSettled && h._wbRangeSettled === rangeBinding(h);
+      if (!h._wbRangeAuto) h._wbRangeSettled = null;
       h._wbHistoryPending = [];
       trackRolling(h);
       // Kept before any load can exhaust and remove the last gap, so a fold
@@ -467,6 +471,7 @@
     scrollerFirst.forEach(function (h, scroller) { kept.set(scroller, kit.keep(h, scroller ? { scroller: scroller } : undefined)); });
     if (panelState) fresh.forEach(function (h) { h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore); });
     visibleFresh.forEach(function (h) {
+      if (h._wbCachedHeightPending) return;
       h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height);
       if (typeof recordLastHeight === 'function' && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
     });
@@ -474,12 +479,16 @@
     // Offscreen histories can arm their visibility watch without geometry.
     fresh.forEach(function (h) {
       h._wbHistoryFilling = true;
-      if (topicVisible(h, snap)) resume(h); else fillLater(h);
+      if (topicVisible(h, snap)) resume(h);
+      else { h._wbCachedHeightPending = false; fillLater(h); }
     });
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);
     window.wsWritePhase(rollingSweep, { owner: 'history-residency', key: 'sweep' });
     fresh.forEach(function (h) {
+      // Input stays local to the node, including when that same node reconnects.
+      if (h._wbHistoryListeners) return;
+      h._wbHistoryListeners = true;
       var pointerLoad = null;
       h.addEventListener('pointerdown', function (e) {
         pointerLoad = e.target.closest && e.target.closest('[data-load]');
@@ -514,9 +523,12 @@
         }
         load(h, gap, direction, null, true);
       });
+    });
+    fresh.forEach(function (h) {
       if (typeof ResizeObserver !== 'undefined') {
         var observer = new ResizeObserver(function (entries) {
-          if (h.isConnected === false) { observer.disconnect(); return; }
+          if (h._wbHistoryObserver !== observer) return;
+          if (h.isConnected === false) { releasePending(h); return; }
           var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
           if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
           h._wbLiveW = w;
@@ -539,7 +551,7 @@
     var topic = h.closest('.topic');
     if (!topic || !h._wbGapShell) return;
     h._wbHistoryOut = false;
-    trackWatch(kit.watch(topic, {
+    h._wbFoldWatch = trackWatch(kit.watch(topic, {
       onChange: function (r) { if (r.visible) h._wbHistoryOut = false; },
       onOut: function () { h._wbHistoryOut = true; collapse(h); }
     }));
@@ -750,8 +762,13 @@
     var own = !batch;
     batch = batch || rollBatch();
     if (batch.palette === undefined) batch.palette = paletteOpen();
-    if (batch.palette || rowProtection(row).length) return null;
+    if (batch.palette || rowProtection(row, batch.sel).length) return null;
     var key = row.getAttribute('data-row'), token = 'history-row:' + (++rollingSequence);
+    // An in-flight panel read belongs to the live row only.
+    if (h._wbFlights && h._wbFlights.size) row.querySelectorAll('.entry-body[data-loading]').forEach(function (body) {
+      var flight = rangeFlights.get(body);
+      if (flight) flight.cancel();
+    });
     var html = row.outerHTML;
     if (typeof html !== 'string') return null;
     rowHTML.set(token, html, { owner: 'history-topic:' + topicKeyOf(h), bytes: html.length * 2 });
@@ -803,23 +820,6 @@
     }
     if (own) flushBatch(batch);
     return rows;
-  }
-  function trackWatch(handle) {
-    if (!handle) return handle;
-    activeWatches.add(handle);
-    return handle;
-  }
-  function dropWatch(handle) {
-    if (!handle) return;
-    activeWatches.delete(handle);
-    if (kit && kit.unwatch) kit.unwatch(handle);
-  }
-  function sweepHistory() {
-    rollingSweep();
-    Array.from(activeWatches).forEach(function (handle) {
-      if (!handle || !handle.node || handle.node.isConnected === false) dropWatch(handle);
-    });
-    if (kit && kit.sweep) kit.sweep();
   }
   function topicKeyOf(h) {
     if (!h || !h.getAttribute) return '';
@@ -887,8 +887,8 @@
     if (!ph && !hadReserved && !(h.hasAttribute && h.hasAttribute('data-loading'))) return;
     var topic = h.closest && h.closest('section.topic');
     var seen = kit.seen && kit.seen(topic || h, '0px');
-    var visible = seen ? seen.visible : topicVisible(h);
-    var kept = !inKeep && hadReserved && h.isConnected !== false && visible ? kit.keep(h) : null;
+    var visible = !inKeep && hadReserved && h.isConnected !== false && (seen ? seen.visible : topicVisible(h));
+    var kept = visible ? kit.keep(h) : null;
     if (ph) {
       if (ph.remove) ph.remove();
       else if (ph.parentNode) ph.parentNode.removeChild(ph);

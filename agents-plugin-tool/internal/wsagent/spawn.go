@@ -20,12 +20,10 @@ import (
 // id, whose settled turns are mailed to its parent (Options.ChildMail),
 // waited for (Wait), and watched (Watch).
 //
-// A turn settles once: when it ends (done, or failed with the harness's
-// error), when its process ends under it (failed), when the process it
-// needed could not start or take the message (failed), or, for a turn the
-// daemon's exit cut off, when the next daemon loads the record
-// (interrupted). Closing the conversation settles nothing: the parent that
-// closed it needs no report.
+// A turn settles once. Clean aborts and turns cut off by daemon exit are
+// interrupted. Harness errors, process loss and failed launches or sends
+// fail the turn. Closing the conversation settles nothing because the
+// parent that closed it needs no report.
 
 // Turn settle statuses (TurnResult.Status). TurnRunning and TurnClosed are
 // Wait's alone: the wait ended before a settle, or the conversation is
@@ -43,8 +41,8 @@ type TurnResult struct {
 	// ID is the conversation's id (its reply-id).
 	ID     string `json:"id"`
 	Status string `json:"status"`
-	// Message is the turn's final assistant message; Error the failure of
-	// a failed or interrupted turn.
+	// Message includes any final assistant blocks received before an
+	// interruption. Error describes a failed or interrupted turn.
 	Message string `json:"message,omitempty"`
 	Error   string `json:"error,omitempty"`
 	// n counts the conversation's settles so far (0: none yet), and mark
@@ -322,13 +320,6 @@ func (c *conv) settleOrRetry(status, errText string, mark uint64) bool {
 	if c.pendingSettlement != nil {
 		return false
 	}
-	if c.owned.isPersistent() && status == TurnDone && c.usageLimitSettled {
-		status, errText = TurnFailed, "whiteboard executor usage limit reached"
-	}
-	if c.owned.isPersistent() && status == TurnDone && c.summaryReason == wslive.TurnAborted &&
-		!c.compactCutResume && !c.compactResume {
-		status = TurnInterrupted
-	}
 	return c.trySettlement(settlementRetry{status: status, errText: errText, mark: mark})
 }
 
@@ -391,12 +382,9 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		status, errText = TurnInterrupted, boardSidecarInterrupted
 		mark = max(mark, c.rec.BoardSidecarMark)
 	}
-	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, mark: mark}
+	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, Message: c.reply, mark: mark}
 	if recovered {
 		res.Message = boardSidecarInterruption(c.record())
-	}
-	if status == TurnDone || status == TurnFailed {
-		res.Message = c.reply
 	}
 	c.refreshHolding()
 	c.mu.Lock()
@@ -438,9 +426,6 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	if terminal && c.owned != nil {
 		owner = c.owned
 		if p := owner.persistent; p != nil {
-			if status == TurnInterrupted {
-				res.Message = c.reply
-			}
 			if status == TurnFailed && !rec.TurnOpen && p.result == nil {
 				c.withdrawPersistentInput()
 			}
@@ -880,6 +865,7 @@ func (r *Runner) worktreeNudge(rec Record) string {
 // interrupted settles the turn a daemon's exit cut off, which the record
 // still marks open; the loop calls it once, when the record is loaded.
 func (c *conv) interrupted() {
+	c.clearReplayTurn()
 	if c.closed || !c.rec.TurnOpen {
 		return
 	}

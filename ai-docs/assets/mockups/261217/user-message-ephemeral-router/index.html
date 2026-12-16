@@ -1,0 +1,2632 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werkschaft · 선행 라우터 보조 응답 스택 &amp; 사이드카 이력 (Interactive Mock)</title>
+<style>
+  :root {
+    --wb-bg: #141518;
+    --wb-fg: #e7e7e4;
+    --wb-card: #1e2024;
+    --wb-muted: #2b2d32;
+    --wb-muted-fg: #a2a6ad;
+    --wb-topic: #2a2d33;
+    --wb-on-topic: #e4e5e8;
+    --d-shell-bg: #111216;
+    --d-stage-bg: #16181d;
+    --stage-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+    --recessed-well: #16181c;
+    --hover-step: #25272c;
+
+    --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+
+    --wb-primary: #7aa2ff;
+    --wb-primary-fg: #0c1424;
+    --wb-now: #243457;
+    --wb-on-now: #d3defb;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-warn-ink: #e0a36c;
+    --wb-fail: #f0797e;
+    --wb-hot: #fb923c;
+
+    --wb-ph-think: #3d2f6b;
+    --wb-on-ph-think: #ddd3fb;
+    --wb-ph-reply: #1b4a4f;
+    --wb-on-ph-reply: #c5ecef;
+    --wb-ph-tool: #26385e;
+    --wb-on-ph-tool: #d2dcf6;
+    --ring-think: #967af7;
+    --ring-tool: #7aa2ff;
+
+    --cap-term: #56c7d6;
+    --cap-cron: #86e39f;
+    --cap-amber: #e0a84a;
+    --cap-sidecar: #56c7d6;
+    --cap-idle-ring: 18%;
+    --cap-idle-ring-hi: 32%;
+
+    --hud-glass: color-mix(in srgb, var(--wb-card) 72%, transparent);
+    --hud-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+    --hud-conn: color-mix(in srgb, var(--wb-fg) 30%, transparent);
+
+    --sumi-stage: var(--d-stage-bg);
+    --sumi-user: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+    --sumi-lead: var(--wb-card);
+
+    --wb-shadow: 0 1px 2px rgb(0 0 0 / .5), 0 2px 8px rgb(0 0 0 / .3);
+    --wb-shadow-hi: 0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+    --wb-radius: 12px;
+    --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --z-cards: 1;
+    --z-panels: 40;
+    --z-stack: 48;
+    --z-popovers: 60;
+    --z-modal: 70;
+
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--wb-fg) 24%, transparent) transparent;
+  }
+  *:hover {
+    scrollbar-color: color-mix(in srgb, var(--wb-fg) 42%, transparent) transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--d-shell-bg);
+    color: var(--wb-fg);
+    font: 14px/1.5 var(--wb-sans);
+    overflow: hidden;
+  }
+
+  .app-shell {
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--d-shell-bg);
+    padding: 8px 10px 10px;
+    gap: 8px;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  /* ===== Top Interactive Demo Toolbar ===== */
+  .demo-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+    min-width: 0;
+  }
+  .demo-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-right: 6px;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: .02em;
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+  }
+  .demo-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--wb-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 22%, transparent);
+  }
+  .demo-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--wb-line);
+    flex: none;
+  }
+  .demo-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .demo-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+    font: 600 11.5px/1 var(--wb-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease, transform 100ms ease;
+  }
+  .demo-btn:hover {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted));
+    color: var(--wb-primary);
+  }
+  .demo-btn:active { transform: translateY(1px); }
+  .demo-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
+  .demo-btn .i { width: 12px; height: 12px; flex: none; }
+
+  .demo-btn.is-a { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
+  .demo-btn.is-a:hover { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card)); }
+  .demo-btn.is-b { color: var(--ring-think); background: color-mix(in srgb, var(--ring-think) 12%, var(--wb-card)); }
+  .demo-btn.is-b:hover { background: color-mix(in srgb, var(--ring-think) 22%, var(--wb-card)); }
+  .demo-btn.is-sc { color: var(--cap-sidecar); background: color-mix(in srgb, var(--cap-sidecar) 12%, var(--wb-card)); }
+  .demo-btn.is-sc:hover { background: color-mix(in srgb, var(--cap-sidecar) 20%, var(--wb-card)); }
+
+  .demo-toggles {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .demo-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--recessed-well);
+    color: var(--wb-muted-fg);
+    font: 600 11.5px/1 var(--wb-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+  .demo-toggle:hover {
+    background: var(--hover-step);
+    color: var(--wb-fg);
+  }
+  .demo-toggle:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
+  .demo-toggle .pill-v {
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+  .demo-toggle[data-lead="busy"] .pill-v {
+    background: color-mix(in srgb, var(--wb-fail) 18%, transparent);
+    color: var(--wb-fail);
+  }
+  .demo-toggle[data-lead="idle"] .pill-v {
+    background: color-mix(in srgb, var(--wb-ok) 18%, transparent);
+    color: var(--wb-ok);
+  }
+  .demo-toggle[data-density="A"] .pill-v {
+    background: color-mix(in srgb, var(--wb-primary) 18%, transparent);
+    color: var(--wb-primary);
+  }
+  .demo-toggle[data-density="B"] .pill-v {
+    background: color-mix(in srgb, var(--wb-warn) 18%, transparent);
+    color: var(--wb-warn-ink);
+  }
+
+  /* ===== Stage Well (Variant D inset 12px-rounded stage well) ===== */
+  .stage-well {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--wb-radius);
+    background: var(--d-stage-bg);
+    box-shadow: inset 0 0 0 1px var(--stage-rim), var(--wb-shadow);
+    overflow: hidden;
+  }
+
+  .conv-gal {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* ===== Conversation Strip (.conv-strip) ===== */
+  .conv-strip {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 10px;
+    min-width: 0;
+    position: relative;
+    user-select: none;
+    background: color-mix(in srgb, var(--wb-bg) 70%, var(--wb-card));
+    box-shadow: var(--wb-shadow), inset 0 -1px 0 color-mix(in srgb, var(--wb-fg) 7%, transparent);
+  }
+  .conv-sys-group {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-muted) 68%, transparent);
+  }
+  .gal-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+    color: var(--wb-primary);
+    cursor: pointer;
+    position: relative;
+  }
+  .gal-dot .i { width: 13px; height: 13px; }
+  .conv-strip-sep {
+    flex: none;
+    width: 1px;
+    height: 18px;
+    background: var(--wb-line);
+    border-radius: 999px;
+  }
+  .strip-session {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .hb {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 24px;
+    height: 15px;
+    border-radius: 4.5px;
+    font: 800 10px/1 ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+    background: #d97757;
+    color: #fff;
+  }
+  .strip-name {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .strip-branch {
+    font: 600 11px/1.2 var(--wb-mono);
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .strip-lead-pill {
+    margin-left: auto;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    background: var(--wb-ph-tool);
+    color: var(--wb-on-ph-tool);
+    transition: background-color 160ms ease, color 160ms ease;
+  }
+  .strip-lead-pill.is-idle {
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+  }
+  .strip-lead-pill .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .strip-lead-pill:not(.is-idle) .dot {
+    animation: pulse-dot 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: .35; transform: scale(.72); }
+  }
+
+  /* ===== Conversation Viewport & Shell ===== */
+  .conv-viewport {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+  }
+  .convo-shell {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(96px, 1fr) auto;
+    grid-template-areas: "convo" "composer";
+    padding: 0 12px 10px;
+  }
+  .convo-shell > * { min-width: 0; min-height: 0; }
+
+  /* Compact Agent Island HUD (top-right overlay on convo) */
+  .agisland {
+    grid-area: convo;
+    position: relative;
+    z-index: 15;
+    align-self: start;
+    justify-self: end;
+    margin: 10px 4px 0 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    border-radius: 12px;
+    background: var(--hud-glass);
+    -webkit-backdrop-filter: blur(14px) saturate(1.15);
+    backdrop-filter: blur(14px) saturate(1.15);
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+    pointer-events: auto;
+  }
+  .hud-node {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--wb-card) 38%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ring-tool) 55%, transparent);
+  }
+  .hud-node.is-b {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ring-think) 55%, transparent);
+  }
+  .hud-emblem {
+    width: 18px;
+    height: 18px;
+    border-radius: 4.5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font: 800 9px/1 ui-rounded, system-ui, sans-serif;
+    background: #3b7be8;
+    color: #fff;
+  }
+  .hud-emblem.is-co { background: #f2f2f2; color: #1e1f22; }
+  .hud-conn {
+    width: 10px;
+    height: 1.5px;
+    background: var(--hud-conn);
+    border-radius: 999px;
+  }
+  .hud-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--wb-muted-fg);
+    padding-left: 2px;
+    white-space: nowrap;
+  }
+
+  /* ===== Main Conversation Stream (#convo) ===== */
+  .convo {
+    grid-area: convo;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--sumi-stage);
+    border-radius: 0 0 var(--wb-radius) var(--wb-radius);
+    contain: layout style;
+    padding-bottom: 14px;
+  }
+  .conv {
+    display: flex;
+    flex-direction: column;
+    padding: 42px 4px 8px;
+    gap: 5px;
+  }
+  .msg { max-width: 100%; }
+  .msg .mh {
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .msg .mh .src {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+  }
+  .msg.user { align-self: flex-end; max-width: 82%; }
+  .msg.user .mh { justify-content: flex-end; }
+  .msg.user .bub {
+    background: var(--sumi-user);
+    color: var(--wb-fg);
+    border-radius: 14px 14px 6px 14px;
+    padding: 10px 14px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    box-shadow: var(--wb-shadow);
+  }
+  .msg.fromlead { align-self: stretch; min-width: 0; }
+  .msg.fromlead .bub {
+    background: var(--sumi-lead);
+    color: var(--wb-fg);
+    border-radius: var(--wb-radius);
+    padding: 11px 14px;
+    font-size: 13.5px;
+    line-height: 1.6;
+    box-shadow: var(--wb-shadow);
+  }
+  .msg.fromlead .bub p { margin: 0 0 8px; }
+  .msg.fromlead .bub p:last-child { margin-bottom: 0; }
+  .msg.fromlead .bub code {
+    font-family: var(--wb-mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+  }
+
+  /* Tool trace block inside main stream */
+  .au-tools {
+    margin: 2px 0;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--wb-card) 58%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .au-row {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+  .au-row .au-mk {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--wb-ok);
+    font-weight: 800;
+  }
+  .au-row.au-run .au-mk { color: var(--wb-primary); }
+  .au-row .trace-content {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .au-tool {
+    font-family: var(--wb-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+    flex: none;
+  }
+  .au-args {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--wb-mono);
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+  }
+  .au-dur {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--wb-muted-fg);
+  }
+
+  .activity {
+    min-height: 24px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+  }
+  .activity[hidden] { display: none; }
+  .activity .act-t { font-variant-numeric: tabular-nums; color: var(--wb-primary); font-weight: 600; }
+
+  .lead-idle-note {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--wb-ok) 8%, var(--wb-card));
+    color: var(--wb-muted-fg);
+    font-size: 12px;
+  }
+  .lead-idle-note[hidden] { display: none; }
+  .lead-idle-note .ok-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--wb-ok);
+    flex: none;
+  }
+
+  .spin {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1.8px solid color-mix(in srgb, currentColor 24%, transparent);
+    border-top-color: currentColor;
+    display: inline-block;
+    flex: none;
+    animation: spin-rot 0.75s linear infinite;
+  }
+  @keyframes spin-rot { to { transform: rotate(360deg); } }
+
+  /* Subtle ambient queue toast inside stream footer when idle/next-turn arrives */
+  .stream-clean-pill {
+    align-self: center;
+    margin-top: 4px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-fg) 4%, var(--wb-card));
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* ===== Bottom-Anchored Floating Ephemeral Router Card Stack =====
+     Sits in grid-area: convo, aligned at bottom, clearing .cbadges' 17px
+     protrusion above #composer cleanly, and scrolling independently when >2-3 items. */
+  .erouter-dock {
+    grid-area: convo;
+    align-self: end;
+    justify-self: stretch;
+    position: relative;
+    z-index: var(--z-stack);
+    margin: 0 0 20px;
+    padding: 18px 2px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      transparent 0%,
+      color-mix(in srgb, var(--d-stage-bg) 82%, transparent) 22px,
+      color-mix(in srgb, var(--d-stage-bg) 96%, transparent) 58%,
+      var(--d-stage-bg) 100%
+    );
+  }
+  .erouter-dock[hidden] { display: none; }
+
+  .erouter-dock-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+    pointer-events: none;
+  }
+  .erouter-dock-pill {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .erouter-dock-pill b { color: var(--wb-fg); }
+
+  .erouter-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    max-height: min(312px, 50vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px 2px 4px;
+    pointer-events: none;
+  }
+
+  /* Floating Card (pure borderless Material tonal surface; no outer borders or side stripes) */
+  .ecard {
+    pointer-events: auto;
+    flex: none;
+    border-radius: 10px;
+    background: var(--wb-card);
+    box-shadow: var(--wb-shadow);
+    overflow: hidden;
+    transition: opacity 180ms ease, transform 180ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  }
+  .ecard:not(.is-collapsed) {
+    background: color-mix(in srgb, var(--wb-card) 84%, var(--wb-muted));
+    box-shadow: var(--wb-shadow-hi);
+  }
+  .ecard.is-entering {
+    animation: ecard-in 180ms cubic-bezier(.22, 1, .36, 1);
+  }
+  @keyframes ecard-in {
+    from { transform: translateY(8px) scale(.985); }
+    to { transform: translateY(0) scale(1); }
+  }
+  .ecard.is-leaving {
+    opacity: 0;
+    transform: translateY(6px) scale(.98);
+    pointer-events: none;
+  }
+  .ecard[data-route="explore-a"] { --rc: var(--wb-primary); }
+  .ecard[data-route="explore-b"] { --rc: var(--ring-think); }
+  .ecard[data-route="sidecar"] { --rc: var(--cap-sidecar); }
+
+  /* Compact 1-line summary bar (used always as header; alone when collapsed) */
+  .ecard-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 38px;
+    padding: 6px 10px;
+    min-width: 0;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+  }
+  .ecard:not(.is-collapsed) .ecard-bar {
+    background: color-mix(in srgb, var(--rc) 8%, transparent);
+  }
+  .ecard.is-collapsed:hover {
+    background: color-mix(in srgb, var(--rc) 7%, var(--wb-card));
+  }
+
+  .route-badge {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: .01em;
+    white-space: nowrap;
+    background: color-mix(in srgb, var(--rc) 16%, var(--wb-card));
+    color: var(--rc);
+  }
+  .route-badge .i { width: 11px; height: 11px; flex: none; }
+
+  .ecard-summary-text {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    overflow: hidden;
+  }
+  .ecard-query {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .ecard-gist {
+    font-size: 12px;
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1 1 120px;
+  }
+  .ecard:not(.is-collapsed) .ecard-gist {
+    display: none;
+  }
+
+  .ecard-state {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .state-t1 {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-card));
+    color: var(--wb-warn-ink);
+  }
+  .state-t1 .spin { width: 10px; height: 10px; }
+  .state-t2-quiet {
+    gap: 5px;
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 0 2px;
+  }
+  .t2-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--wb-ok);
+    flex: none;
+  }
+
+  .ecard-acts {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 2px;
+  }
+  .eact-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .eact-btn .i {
+    width: 14px;
+    height: 14px;
+    transition: transform 150ms ease;
+  }
+  .ecard:not(.is-collapsed) .eact-btn.is-toggle .i {
+    transform: rotate(180deg);
+  }
+  .eact-btn:hover {
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+  }
+  .eact-btn.is-toggle:hover {
+    background: color-mix(in srgb, var(--rc) 16%, transparent);
+    color: var(--rc);
+  }
+  .eact-btn.is-dismiss:hover {
+    background: color-mix(in srgb, var(--wb-fail) 16%, transparent);
+    color: var(--wb-fail);
+  }
+  .eact-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+
+  /* Expanded card body */
+  .ecard-body {
+    padding: 8px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ecard.is-collapsed .ecard-body { display: none; }
+
+  .ecard-answer {
+    font-size: 12.5px;
+    line-height: 1.58;
+    color: color-mix(in srgb, var(--wb-fg) 92%, transparent);
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  .ecard-answer ul {
+    margin: 4px 0 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .ecard-answer code {
+    font-family: var(--wb-mono);
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--recessed-well);
+    color: var(--wb-fg);
+  }
+  .ecard-loading-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--recessed-well);
+    color: var(--wb-muted-fg);
+    font-size: 12px;
+  }
+
+  .ecard-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  .cite-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+  }
+  .cite-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 5px;
+    background: var(--recessed-well);
+    color: var(--wb-muted-fg);
+    font: 600 11px/1 var(--wb-mono);
+    white-space: nowrap;
+  }
+  .cite-chip .i { width: 11px; height: 11px; color: var(--rc); }
+
+  .lead-handoff-btn {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
+    color: var(--wb-primary);
+    font: 700 11px/1 var(--wb-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, transform 100ms ease;
+  }
+  .lead-handoff-btn:hover {
+    background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-muted));
+  }
+  .lead-handoff-btn:active { transform: translateY(1px); }
+  .lead-handoff-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+  .lead-handoff-btn .i { width: 11px; height: 11px; }
+
+  /* ===== Composer (#composer) & Exact .cbadges Seam Row ===== */
+  .composer {
+    grid-area: composer;
+    position: relative;
+    z-index: 50;
+    margin-top: 6px;
+    background: var(--wb-card);
+    border-radius: var(--wb-radius);
+    box-shadow: var(--wb-shadow-hi);
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* Exact .cbadges seam row matching dashboard-composer.css */
+  .cbadges {
+    position: absolute;
+    z-index: 3;
+    left: 10px;
+    right: 10px;
+    top: -5px;
+    transform: translateY(-50%);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 8px;
+    align-items: center;
+    min-width: 0;
+    pointer-events: none;
+  }
+  .cbadges > * { pointer-events: auto; }
+
+  .ibadge {
+    grid-column: 1;
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 12px 0 10px;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: .03em;
+    line-height: 1;
+    color: var(--wb-fail);
+    background: var(--wb-card);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 55%, transparent), var(--wb-shadow-hi);
+    animation: ibadge-rise .16s ease-out;
+  }
+  .ibadge[hidden] { display: none; }
+  .ibadge:hover { background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); }
+  .ibadge:focus-visible { outline: 1.5px solid var(--wb-fail); outline-offset: 2px; }
+  .ibadge .istop {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: currentColor;
+    flex: none;
+  }
+
+  .sbwrap {
+    grid-column: 2;
+    justify-self: end;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  /* Canonical 24px .cbadges .sbwrap capsule pills */
+  .cbadges .sbwrap > :is(.sbadge, .scbadge) {
+    height: 24px;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 9px 0 8px;
+    border: 0;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    color: var(--cap-c);
+    background: color-mix(in srgb, var(--cap-c) 13%, var(--wb-card));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cap-c) 50%, transparent), var(--wb-shadow-hi);
+    animation: ibadge-rise .16s ease-out;
+    transition: background-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+  }
+  .cbadges .sbwrap > .sbadge { --cap-c: var(--wb-primary); }
+  .cbadges .sbwrap > .scbadge { --cap-c: var(--cap-sidecar); }
+
+  .cbadges .sbwrap > :is(.sbadge, .scbadge):hover {
+    background: color-mix(in srgb, var(--cap-c) 19%, var(--wb-card));
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cap-c) 62%, transparent), var(--wb-shadow-hi);
+  }
+  .cbadges .sbwrap > :is(.sbadge, .scbadge)[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--cap-c) 18%, var(--wb-card));
+    box-shadow: inset 0 0 0 1.5px var(--cap-c), var(--wb-shadow-hi);
+  }
+  .cbadges .sbwrap > :is(.sbadge, .scbadge):focus-visible {
+    outline: 1.5px solid var(--cap-c);
+    outline-offset: 2px;
+  }
+  .cbadges .sbwrap > .scbadge.is-empty {
+    color: color-mix(in srgb, var(--wb-fg) 62%, transparent);
+    background: var(--wb-card);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) var(--cap-idle-ring), transparent), var(--wb-shadow-hi);
+  }
+  .cbadges .sbwrap > :is(.sbadge, .scbadge) .i {
+    width: 13px;
+    height: 13px;
+    flex: none;
+  }
+  .sbadge .spin { width: 10px; height: 10px; }
+  .scbadge-cnt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cap-c) 20%, transparent);
+    color: var(--cap-c);
+    font-size: 10.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+  .scbadge.is-empty .scbadge-cnt {
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+  }
+  @keyframes sc-bump {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.1); }
+    100% { transform: scale(1); }
+  }
+  .scbadge.is-bumped { animation: sc-bump 260ms ease-out; }
+  @keyframes ibadge-rise { from { transform: translateY(35%); } to { transform: translateY(0); } }
+
+  /* Context bar (.r-ctx) */
+  .r-ctx { position: relative; }
+  .sb-ctx {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 24px;
+    padding: 0 2px;
+  }
+  .sb-pct {
+    font: 800 14.5px/1 var(--wb-sans);
+    color: var(--wb-primary);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .sb-bar {
+    position: relative;
+    flex: 1 1 auto;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    overflow: hidden;
+  }
+  .sb-bar .fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 38%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--wb-primary) 0%, #6cc39a 72%, #a98be8 100%);
+  }
+  .sb-bar .m-soft {
+    position: absolute;
+    left: 72%;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--wb-card);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-fg) 26%, transparent);
+  }
+  .sb-tok {
+    flex: none;
+    font: 600 11px/1 var(--wb-mono);
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Composer input row (.crow) */
+  .crow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: stretch;
+  }
+  .cfield {
+    position: relative;
+    min-width: 0;
+    background: var(--recessed-well);
+    border-radius: 10px;
+  }
+  .cfield textarea {
+    width: 100%;
+    min-height: 40px;
+    max-height: 120px;
+    padding: 9px 11px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--wb-fg);
+    font: 13.5px/1.45 var(--wb-sans);
+    resize: none;
+    display: block;
+  }
+  .cfield textarea::placeholder { color: var(--wb-muted-fg); opacity: .78; }
+  .cfield textarea:focus { outline: 1.5px solid var(--wb-primary); }
+
+  .cacts {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .csend {
+    width: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: var(--wb-primary);
+    background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+    transition: background-color 120ms ease;
+  }
+  .csend:hover { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
+  .csend:focus-visible { outline: 1.5px solid var(--wb-primary); }
+  .csend .i { width: 17px; height: 17px; }
+
+  /* Composer footer (.cfoot) */
+  .cfoot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 22px;
+    min-width: 0;
+  }
+  .harness-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 22px;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 11px/1.2 var(--wb-sans);
+    cursor: pointer;
+  }
+  .harness-trigger:hover { background: var(--wb-wash); color: var(--wb-fg); }
+  .harness-trigger .hb { width: 17px; height: 17px; font-size: 9px; }
+
+  .router-hint-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cap-sidecar) 10%, var(--recessed-well));
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .router-hint-pill b { color: var(--cap-sidecar); font-weight: 700; }
+
+  .cfoot-actions {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .cattach-foot {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .cattach-foot:hover { background: var(--wb-wash); color: var(--wb-primary); }
+  .cattach-foot .i { width: 14px; height: 14px; }
+
+  .wbonly-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+    color: var(--wb-primary);
+    font: 600 11.5px/1 var(--wb-sans);
+    cursor: pointer;
+  }
+  .wbonly-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--wb-primary);
+  }
+
+  /* ===== Sidecar History Popover (#sidecar-hist-pop) =====
+     Bottom-anchored borderless tonal popover matching .cronpop / #agpop */
+  .sidecar-pop {
+    position: absolute;
+    z-index: var(--z-popovers);
+    right: 10px;
+    bottom: calc(100% + 18px);
+    width: min(468px, calc(100% - 20px));
+    max-height: min(460px, max(260px, calc(100vh - 230px)));
+    display: flex;
+    flex-direction: column;
+    border: 0;
+    border-radius: 10px;
+    background: var(--wb-card);
+    color: var(--wb-fg);
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--stage-rim);
+    overflow: hidden;
+    font-size: 12px;
+    animation: pop-in .14s ease-out;
+  }
+  @keyframes pop-in {
+    from { transform: translateY(8px); }
+    to { transform: translateY(0); }
+  }
+  .sidecar-pop[hidden] { display: none; }
+
+  .spop-hd {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 10px 8px 13px;
+    background: color-mix(in srgb, var(--wb-fg) 3%, var(--wb-card));
+  }
+  .spop-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 800;
+  }
+  .spop-title .i { width: 14px; height: 14px; color: var(--cap-sidecar); }
+  .spop-stats {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .spop-close {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .spop-close:hover { background: var(--wb-muted); color: var(--wb-fg); }
+  .spop-close:focus-visible { outline: 1.5px solid var(--wb-primary); }
+
+  .spop-filters {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px 8px;
+    background: color-mix(in srgb, var(--wb-fg) 3%, var(--wb-card));
+  }
+  .spop-ftab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 700 11.5px/1 var(--wb-sans);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .spop-ftab:hover {
+    background: var(--wb-wash);
+    color: var(--wb-fg);
+  }
+  .spop-ftab[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--cap-sidecar) 16%, var(--wb-card));
+    color: var(--cap-sidecar);
+  }
+  .spop-ftab .cnt {
+    font-size: 10.5px;
+    opacity: .85;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .spop-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .spop-empty {
+    padding: 26px 14px;
+    text-align: center;
+    color: var(--wb-muted-fg);
+    font-size: 12px;
+  }
+
+  .hrow {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--wb-fg) 4%, var(--wb-card));
+    transition: background-color 120ms ease;
+  }
+  .hrow:hover {
+    background: var(--hover-step);
+  }
+  .hrow[data-route="explore-a"] { --rc: var(--wb-primary); }
+  .hrow[data-route="explore-b"] { --rc: var(--ring-think); }
+  .hrow[data-route="sidecar"] { --rc: var(--cap-sidecar); }
+
+  .hrow-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .hrow-status {
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .hrow-status.is-pinned {
+    background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+    color: var(--wb-primary);
+  }
+  .hrow-status.is-archived {
+    background: var(--wb-muted);
+    color: var(--wb-muted-fg);
+  }
+  .hrow-time {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .hrow-q {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--wb-fg);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .hrow-gist {
+    font-size: 11.5px;
+    color: var(--wb-muted-fg);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .hrow-preview {
+    padding: 7px 9px;
+    border-radius: 7px;
+    background: var(--recessed-well);
+    font-size: 12px;
+    line-height: 1.5;
+    color: color-mix(in srgb, var(--wb-fg) 90%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .hrow-preview[hidden] { display: none; }
+  .hrow-preview ul {
+    margin: 2px 0 0;
+    padding-left: 16px;
+  }
+  .hrow-preview code {
+    font-family: var(--wb-mono);
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--wb-muted);
+  }
+  .hrow-acts {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hact-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--wb-muted);
+    color: var(--wb-fg);
+    font: 700 11px/1 var(--wb-sans);
+    cursor: pointer;
+  }
+  .hact-btn:hover { background: var(--hover-step); }
+  .hact-btn.is-restore {
+    margin-left: auto;
+    background: color-mix(in srgb, var(--cap-sidecar) 16%, var(--wb-card));
+    color: var(--cap-sidecar);
+  }
+  .hact-btn.is-restore:hover {
+    background: color-mix(in srgb, var(--cap-sidecar) 25%, var(--wb-card));
+  }
+  .hact-btn .i { width: 11px; height: 11px; }
+
+  /* Subtle ephemeral feedback toast for composer handoff / route confirmation */
+  .mini-toast {
+    position: fixed;
+    left: 50%;
+    top: 54px;
+    transform: translateX(-50%) translateY(-6px);
+    z-index: 90;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--wb-card);
+    color: var(--wb-fg);
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 38%, transparent);
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 160ms ease;
+  }
+  .mini-toast.is-shown {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ecard, .ibadge, .scbadge, .sidecar-pop, .spin, .strip-lead-pill:not(.is-idle) .dot {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Interactive Demo Toolbar -->
+  <header class="demo-bar" aria-label="선행 라우터 인터랙티브 데모 컨트롤">
+    <span class="demo-brand">
+      <span class="demo-dot" aria-hidden="true"></span>
+      <span>선행 라우터 데모</span>
+    </span>
+    <span class="demo-sep" aria-hidden="true"></span>
+    <div class="demo-group">
+      <button type="button" class="demo-btn is-a" id="btn-sim-a">
+        <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+        <span>탐색 질문 (Explore A 재사용)</span>
+      </button>
+      <button type="button" class="demo-btn is-b" id="btn-sim-b">
+        <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+        <span>새 주제 탐색 (Explore B 신규)</span>
+      </button>
+      <button type="button" class="demo-btn is-sc" id="btn-sim-sc">
+        <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+        <span>사이드카 조회 응답</span>
+      </button>
+    </div>
+    <div class="demo-toggles">
+      <button type="button" class="demo-toggle" id="btn-toggle-lead" data-lead="busy" aria-pressed="true">
+        <span>리드 상태:</span>
+        <span class="pill-v" id="lead-state-val">Busy</span>
+      </button>
+      <button type="button" class="demo-toggle" id="btn-toggle-density" data-density="A" aria-pressed="false" title="기본 스택 밀도 정책 전환">
+        <span>스택 밀도 비교:</span>
+        <span class="pill-v" id="density-val">A · 최신 1건 펼침·이전 자동 접힘</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Realistic Werkschaft Dashboard Viewport -->
+  <div class="stage-well">
+    <section class="conv-gal" aria-label="대화 작업 공간">
+      <header class="conv-strip">
+        <div class="conv-sys-group">
+          <button type="button" class="gal-dot" title="메인 대화" aria-label="메인 대화">
+            <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11v7.5h-6l-3.2 2.4V11H2.5z"/></svg>
+          </button>
+        </div>
+        <span class="conv-strip-sep" aria-hidden="true"></span>
+        <div class="strip-session">
+          <span class="hb" aria-hidden="true">Cl</span>
+          <span class="strip-name">ephemeral-router-lead</span>
+          <span class="strip-branch">feat/user-message-router</span>
+        </div>
+        <span class="strip-lead-pill" id="strip-lead-pill">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="strip-lead-text">리드 작업 중 · 메인 스트림 유지</span>
+        </span>
+      </header>
+
+      <div class="conv-viewport">
+        <div class="convo-shell">
+          <!-- Compact Agent HUD -->
+          <div class="agisland" title="활성 서브에이전트 2개 (Explore A / Explore B)">
+            <span class="hud-node" title="Explore A (재사용 워커)">
+              <span class="hud-emblem">Cl</span>
+            </span>
+            <span class="hud-conn" aria-hidden="true"></span>
+            <span class="hud-node is-b" title="Explore B (신규 탐색)">
+              <span class="hud-emblem is-co">Co</span>
+            </span>
+            <span class="hud-lbl" id="hud-lbl">2 서브에이전트</span>
+          </div>
+
+          <!-- Uninterrupted Lead Conversation Stream -->
+          <div id="convo" class="convo" role="region" aria-label="리드 메인 대화 스트림">
+            <div class="conv">
+              <div class="msg user">
+                <div class="mh">
+                  <span class="src">화이트보드</span>
+                  <time>04:48</time>
+                </div>
+                <div class="bub">대시보드 컴포저의 <code>.cbadges</code> 줄에 사이드카 이력 배지를 추가하고, 보조 Q&amp;A가 메인 대화 스트림을 오염시키지 않는 하단 플로팅 응답 스택 구조를 구현해 주세요.</div>
+              </div>
+
+              <div class="au-tools" aria-label="도구 실행 내역">
+                <div class="au-row">
+                  <span class="au-mk">✓</span>
+                  <span class="trace-content">
+                    <span class="au-tool">Read</span>
+                    <span class="au-args">agents-plugin-tool/internal/wsdashboard/assets/dashboard.tmpl &amp; dashboard-composer.css</span>
+                  </span>
+                  <span class="au-dur">0.5s</span>
+                </div>
+                <div class="au-row">
+                  <span class="au-mk">✓</span>
+                  <span class="trace-content">
+                    <span class="au-tool">Grep</span>
+                    <span class="au-args">.cbadges .sbwrap &gt; :is(.sbadge, .bgbadge, .cronbadge)</span>
+                  </span>
+                  <span class="au-dur">0.6s</span>
+                </div>
+              </div>
+
+              <div class="msg fromlead">
+                <div class="mh">
+                  <b>Lead · Opus 4.6</b>
+                  <time>04:49</time>
+                </div>
+                <div class="bub">
+                  <p><code>dashboard.tmpl</code>의 <code>.cbadges .sbwrap</code>과 <code>dashboard-composer.css</code>의 24px 캡슐 토큰을 확인했습니다. 기존 레이아웃을 유지한 채 <code>사이드카 이력</code> 배지와 팝오버 앵커를 추가하고 있으며, 보조 Q&amp;A는 메인 턴 큐에 들어오지 않습니다.</p>
+                </div>
+              </div>
+
+              <div class="au-tools" id="lead-live-tools">
+                <div class="au-row au-run" id="lead-live-row">
+                  <span class="au-mk"><span class="spin" aria-hidden="true"></span></span>
+                  <span class="trace-content">
+                    <span class="au-tool">Edit</span>
+                    <span class="au-args">agents-plugin-tool/internal/wsdashboard/assets/dashboard-composer.css</span>
+                  </span>
+                  <span class="au-dur" id="lead-live-dur">0:18</span>
+                </div>
+              </div>
+
+              <div class="activity" id="lead-activity">
+                <span class="spin" aria-hidden="true"></span>
+                <span>도구 실행 중 · <code>dashboard-composer.css</code> 패치 및 단위 테스트 준비 중</span>
+                <span class="act-t" id="lead-turn-timer">0:42</span>
+              </div>
+
+              <div class="lead-idle-note" id="lead-idle-note" hidden>
+                <span class="ok-dot" aria-hidden="true"></span>
+                <span>리드 턴 대기 중(Idle) · 다음 턴 시작 시 예약된 보조 Q&amp;A 요약이 앰비언트 컨텍스트로 자동 반영됩니다.</span>
+              </div>
+
+              <div class="stream-clean-pill" id="stream-clean-pill">
+                <span>메인 스트림 보호됨 · 보조 Q&amp;A <strong id="clean-qa-count">4</strong>건이 이 스트림을 중단하지 않고 별도 스택/이력으로 라우팅됨</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom-Anchored Floating Auxiliary Q&A Toast/Card Stack (directly above .cbadges / #composer) -->
+          <div class="erouter-dock" id="erouter-dock" aria-label="선행 라우터 보조 응답 스택">
+            <div class="erouter-dock-meta">
+              <span class="erouter-dock-pill">
+                <span>보조 응답 스택</span>
+                <b id="stack-active-cnt">2건</b>
+                <span>·</span>
+                <span id="stack-density-badge">밀도 A</span>
+              </span>
+            </div>
+            <div class="erouter-scroll" id="erouter-scroll" role="region" aria-live="polite" aria-label="활성 보조 응답 카드 목록"></div>
+          </div>
+
+          <!-- Bottom Composer (#composer) -->
+          <div id="composer" class="composer">
+            <!-- Exact .cbadges seam row above textarea -->
+            <div class="cbadges">
+              <button type="button" class="ibadge" id="ibadge" title="현재 리드 턴 중단">
+                <span class="istop" aria-hidden="true"></span>
+                <span class="ilabel">중단</span>
+              </button>
+
+              <span class="sbwrap">
+                <button type="button" class="scbadge" id="scbadge" aria-haspopup="dialog" aria-expanded="false" aria-controls="sidecar-hist-pop" title="선행 라우터로 처리된 탐색/사이드카 이력 보기">
+                  <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="2"/><path d="M9.4 2.6v10.8M4.6 6h2.6M4.6 8.6h2.6"/></svg>
+                  <span>사이드카 이력</span>
+                  <span class="scbadge-cnt" id="scbadge-cnt">2</span>
+                </button>
+                <button type="button" class="sbadge" id="sbadge" title="실행 중인 서브에이전트 2개">
+                  <span class="spin" aria-hidden="true"></span>
+                  <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="10" height="8" rx="2"/><path d="M8 2v2.5M5.8 8.3h.01M10.2 8.3h.01M6 10.6h4"/></svg>
+                  <span class="slabel">2 서브에이전트</span>
+                </button>
+              </span>
+            </div>
+
+            <!-- Sidecar History Popover (matching .cronpop / #agpop positioning above #composer) -->
+            <section class="sidecar-pop" id="sidecar-hist-pop" role="dialog" aria-label="사이드카 이력" hidden>
+              <header class="spop-hd">
+                <span class="spop-title">
+                  <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="2"/><path d="M9.4 2.6v10.8M4.6 6h2.6M4.6 8.6h2.6"/></svg>
+                  <span>사이드카 이력</span>
+                </span>
+                <span class="spop-stats" id="spop-stats">전체 4 · 보관 2</span>
+                <button type="button" class="spop-close" id="spop-close" aria-label="사이드카 이력 닫기" title="닫기">×</button>
+              </header>
+              <div class="spop-filters" role="group" aria-label="카테고리 필터">
+                <button type="button" class="spop-ftab" data-filter="all" aria-pressed="true">
+                  <span>전체</span><span class="cnt" data-fcnt="all">4</span>
+                </button>
+                <button type="button" class="spop-ftab" data-filter="explore" aria-pressed="false">
+                  <span>탐색</span><span class="cnt" data-fcnt="explore">2</span>
+                </button>
+                <button type="button" class="spop-ftab" data-filter="sidecar" aria-pressed="false">
+                  <span>사이드카</span><span class="cnt" data-fcnt="sidecar">2</span>
+                </button>
+              </div>
+              <div class="spop-list" id="spop-list" aria-live="polite"></div>
+            </section>
+
+            <!-- Context Meter Bar -->
+            <div class="r-ctx">
+              <div class="sb-ctx" title="컨텍스트 사용량 38% (76K / 200K)">
+                <span class="sb-pct">38%</span>
+                <div class="sb-bar" aria-hidden="true">
+                  <i class="fill"></i>
+                  <u class="m-soft"></u>
+                </div>
+                <span class="sb-tok">76K / 200K</span>
+              </div>
+            </div>
+
+            <!-- Composer Input Field -->
+            <div class="crow">
+              <div class="cfield">
+                <textarea id="ctext" rows="1" placeholder="리드에게 지시하거나 보조 질문 입력 (Enter: 라우터 데모 전송 · Shift+Enter: 줄바꿈)"></textarea>
+              </div>
+              <div class="cacts">
+                <button type="button" class="csend" id="csend" title="전송 (선행 라우터 분류 시뮬레이션)" aria-label="전송">
+                  <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5V3.5"/><path d="M4 7.5 8 3.5l4 4"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Composer Footer -->
+            <div class="cfoot">
+              <button type="button" class="harness-trigger" title="현재 하네스/모델">
+                <span class="hb" aria-hidden="true">Cl</span>
+                <span>Opus 4.6 · high</span>
+              </button>
+              <span class="router-hint-pill" id="router-hint-pill">
+                <b>선행 라우터 활성</b> · 탐색/화이트보드 질의는 메인 턴 중단 없이 스택으로 분기
+              </span>
+              <div class="cfoot-actions">
+                <button type="button" class="cattach-foot" title="파일 첨부" aria-label="파일 첨부">
+                  <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11.8 7.5-4.9 4.9a2.8 2.8 0 0 1-4-4l5.3-5.3a1.9 1.9 0 0 1 2.7 2.7l-5.3 5.3a1 1 0 0 1-1.4-1.4l4.6-4.6"/></svg>
+                </button>
+                <button type="button" class="wbonly-btn" aria-pressed="true" title="화이트보드 우선 모드 활성">
+                  <span class="wbonly-dot" aria-hidden="true"></span>
+                  <span>화이트보드 우선</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="mini-toast" id="mini-toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* =========================================================================
+     Decoupled Mock API Adapter (mirrors backend request/response contracts
+     without touching any DOM nodes; easily replaceable by real HTTP/SSE API)
+     ========================================================================= */
+  function createEphemeralRouterMockApi() {
+    var seq = 10;
+    var state = {
+      leadBusy: true,
+      densityMode: "A", // "A": newest 1 expanded, older auto-collapsed | "B": all start 1-line collapsed
+      items: [
+        {
+          id: "qa-3",
+          routeKind: "explore-a",
+          routeBadge: "Explore A (재사용)",
+          category: "explore",
+          query: "지금 리드가 수정 중인 .cbadges CSS 셀렉터 우선순위가 어떻게 되나요?",
+          gist: ".cbadges .sbwrap > 직계 자식 셀렉터가 후속 시트 캡슐 규칙보다 우선합니다.",
+          bodyParagraphs: [
+            "<code>dashboard-composer.css:288</code>의 <code>.cbadges .sbwrap &gt; :is(...)</code> 규칙이 높이 <code>24px</code>, 캡슐 둥글기, 시맨틱 <code>--cap-c</code> 컬러를 일괄 제어합니다.",
+            "새 <code>사이드카 이력</code> 버튼도 <code>.sbwrap</code> 직계 자식으로 배치하고 <code>:is()</code> 목록에 포함하면 <code>!important</code> 없이 동일한 톤이 유지됩니다."
+          ],
+          citations: ["dashboard-composer.css:288", "dashboard.tmpl:396"],
+          status: "completed",
+          ambientQueued: true,
+          pinned: true,
+          expanded: true,
+          createdAt: "04:53",
+          latencyMs: 1180
+        },
+        {
+          id: "qa-2",
+          routeKind: "sidecar",
+          routeBadge: "화이트보드 사이드카",
+          category: "sidecar",
+          query: "화이트보드 '보조 라우터 설계' 토픽에 기록된 결정사항 요약해줘",
+          gist: "(D-04) 메인 스트림 무오염 원칙과 T1 응답 -> T2 앰비언트 예약 수명주가 확정됨.",
+          bodyParagraphs: [
+            "<strong>보조 라우터 설계 (D-04)</strong> 결정에 따라 단순 조회나 화이트보드 질의는 리드 턴을 중단(<code>interrupt</code>)하거나 <code>held</code> 큐에 적재하지 않습니다.",
+            "T1 단계에서는 하단 플로팅 스택에 스피너 카드로 즉시 표시되고, T2 완료 시 리드의 다음 턴 앰비언트 컨텍스트로 1회 요약 주입이 예약됩니다."
+          ],
+          citations: ["wb:보조-라우터-설계 (D-04)", "wb:UI-토큰-체크리스트"],
+          status: "completed",
+          ambientQueued: true,
+          pinned: true,
+          expanded: false,
+          createdAt: "04:51",
+          latencyMs: 740
+        },
+        {
+          id: "qa-1",
+          routeKind: "explore-b",
+          routeBadge: "Explore B (신규)",
+          category: "explore",
+          query: "wsinbox에서 STEER와 AUXILIARY_ROUTE 분기가 어디서 갈리나요?",
+          gist: "RouteMessage() 분류기가 RouteAuxiliary를 반환하면 리드 인박스를 우회합니다.",
+          bodyParagraphs: [
+            "<code>internal/wsinbox/router.go:84</code>의 <code>RouteMessage()</code>가 리드 상태와 의도를 판별해 <code>RouteAuxiliary</code>를 반환하면 에페메랄 워커 풀로 즉시 분기됩니다.",
+            "완료 페이로드는 <code>ephemeral_qa</code> SSE 이벤트로 클라이언트에 전달되며 동시에 <code>AmbientQueue</code>에 요약이 적재됩니다."
+          ],
+          citations: ["internal/wsinbox/router.go:84", "internal/wslive/events.go:214"],
+          status: "completed",
+          ambientQueued: true,
+          pinned: false,
+          expanded: false,
+          createdAt: "04:49",
+          latencyMs: 1320
+        },
+        {
+          id: "qa-0",
+          routeKind: "sidecar",
+          routeBadge: "화이트보드 사이드카",
+          category: "sidecar",
+          query: "기존 .cronpop 팝오버 높이와 위치 기준값 확인해줘",
+          gist: "right: 10px; bottom: calc(100% + 18px); 기준으로 .cbadges 위에 배치됩니다.",
+          bodyParagraphs: [
+            "<code>dashboard-composer.css:335</code>의 <code>.cronpop</code>은 <code>width: min(400px, calc(100% - 20px))</code>와 <code>bottom: calc(100% + 18px)</code> 기준을 사용합니다.",
+            "<code>사이드카 이력</code> 팝오버도 동일 앵커와 <code>--z-popovers</code> 레이어를 공유하면 기존 팝오버와 이질감 없이 맞물립니다."
+          ],
+          citations: ["dashboard-composer.css:335", "dashboard-style.md:133"],
+          status: "completed",
+          ambientQueued: false,
+          pinned: false,
+          expanded: false,
+          createdAt: "04:46",
+          latencyMs: 620
+        }
+      ]
+    };
+
+    var samplePayloads = {
+      "explore-a": [
+        {
+          query: "방금 수정한 .cbadges .sbwrap에 모바일 좁은 폭 overflow 규칙이 걸려 있나요?",
+          gist: "max-width: 100%와 min-width: 0 조합으로 줄바꿈 없이 말줄임 처리됩니다.",
+          bodyParagraphs: [
+            "기존 Explore A 컨텍스트(<code>dashboard-composer.css</code> 읽기 캐시)를 재사용해 바로 확인했습니다.",
+            "<code>.cbadges</code>가 <code>grid-template-columns: auto minmax(0, 1fr)</code>이고 <code>.sbwrap</code>이 <code>min-width: 0</code>을 가져 좁은 폭에서도 컴포저 밖으로 넘치지 않습니다."
+          ],
+          citations: ["dashboard-composer.css:5", "dashboard-composer.css:288"],
+          delayMs: 1200
+        },
+        {
+          query: "Explore A가 들고 있는 .ibadge 중단 버튼 애니메이션 시간값 확인해줘",
+          gist: "ibadge-rise 키프레임 0.16s ease-out과 prefers-reduced-motion 해제를 사용합니다.",
+          bodyParagraphs: [
+            "<code>.ibadge:not([hidden])</code>은 <code>0.16s ease-out</code> 상승 애니메이션을 사용하며, <code>prefers-reduced-motion: reduce</code> 미디어 쿼리에서 즉시 비활성화됩니다.",
+            "보조 스택 카드 역시 동일한 모션 비활성화 규칙을 따르도록 설계되어 있습니다."
+          ],
+          citations: ["dashboard-composer.css:10", "dashboard-composer.css:198"],
+          delayMs: 1200
+        }
+      ],
+      "explore-b": [
+        {
+          query: "백엔드 테스트 스위트에서 SSE ep_qa 이벤트 검증은 어느 파일에 있나요?",
+          gist: "internal/wslive/ephemeral_stream_test.go에 통합 스트림 검증이 있습니다.",
+          bodyParagraphs: [
+            "새 Explore B 에이전트가 <code>internal/wslive/</code> 패키지를 스캔해 스트림 테스트 위치를 확인했습니다.",
+            "<code>ephemeral_stream_test.go</code>에서 T1 <code>inflight</code> 이벤트 발행 후 T2 <code>completed</code> 패치가 동일 <code>request_id</code>로 병합되는지 검증합니다."
+          ],
+          citations: ["internal/wslive/ephemeral_stream_test.go:42", "internal/wslive/hub.go:188"],
+          delayMs: 1150
+        },
+        {
+          query: "Go ws-mcp 도구 중 사이드카 앰비언트 큐를 읽는 MCP 핸들러가 따로 있나요?",
+          gist: "ws/ambient_peek 내부 훅이 다음 턴 프롬프트 조립 직전에 드레인합니다.",
+          bodyParagraphs: [
+            "별도 외부 MCP 도구는 없고, 데몬 내부 턴 빌더가 <code>AmbientQueue.Drain(sessionID)</code>를 호출해 리드의 다음 턴 시스템 블록에만 삽입합니다.",
+            "따라서 사용자가 지우기를 눌러도 이미 완료된 T2 요약은 다음 턴 컨텍스트에서 유실되지 않습니다."
+          ],
+          citations: ["internal/wsinbox/ambient.go:63", "internal/mcp/turn_hook.go:119"],
+          delayMs: 1150
+        }
+      ],
+      "sidecar": [
+        {
+          query: "화이트보드 '보조-라우터-설계'에서 스택 카드 최대 높이와 스크롤 기준이 뭐였죠?",
+          gist: "2~3건 초과 시 스택 내부만 스크롤되고 입력창(.cbadges 포함)은 가리지 않습니다.",
+          bodyParagraphs: [
+            "화이트보드 사이드카 인덱스에서 직접 조회한 결과, 스택 컨테이너는 <code>max-height: min(312px, 50vh)</code> 및 <code>overflow-y: auto</code>로 제한됩니다.",
+            "하단 여백은 <code>.cbadges</code> 돌출 높이(17px)보다 큰 <code>22px</code>로 유지해 textarea와 캡슐 버튼 클릭을 방해하지 않습니다."
+          ],
+          citations: ["wb:보조-라우터-설계 (L-12)", "wb:레이아웃-가이드"],
+          delayMs: 820
+        },
+        {
+          query: "사이드카 메모에 적어둔 '다음 턴 앰비언트' 문구 가이드 확인해줘",
+          gist: "과한 강조 대신 차분한 tonal ok 배지('다음 턴 앰비언트 예약됨')를 권장합니다.",
+          bodyParagraphs: [
+            "사이드카 <code>UI-문구-메모</code> 기준에 따라 배지 텍스트는 <code>다음 턴 앰비언트 예약됨</code>으로 통일합니다.",
+            "리드 상태가 Busy일 때는 예약 표시를 유지하고, 사용자 개입 없이 다음 턴 경계에 자동 전달됩니다."
+          ],
+          citations: ["wb:UI-문구-메모 (I-07)"],
+          delayMs: 820
+        }
+      ]
+    };
+
+    var sampleCursor = { "explore-a": 0, "explore-b": 0, "sidecar": 0 };
+    var listeners = [];
+
+    function clone(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function nowClock() {
+      var d = new Date();
+      var hh = String(d.getHours()).padStart(2, "0");
+      var mm = String(d.getMinutes()).padStart(2, "0");
+      return hh + ":" + mm;
+    }
+
+    function computeCounts() {
+      var active = 0;
+      var dismissed = 0;
+      var explore = 0;
+      var sidecar = 0;
+      state.items.forEach(function (it) {
+        if (it.pinned) active += 1;
+        else dismissed += 1;
+        if (it.category === "explore") explore += 1;
+        else sidecar += 1;
+      });
+      return {
+        total: state.items.length,
+        active: active,
+        dismissed: dismissed,
+        explore: explore,
+        sidecar: sidecar
+      };
+    }
+
+    function getSnapshot() {
+      return {
+        leadBusy: state.leadBusy,
+        densityMode: state.densityMode,
+        items: clone(state.items),
+        counts: computeCounts()
+      };
+    }
+
+    function emit(meta) {
+      var snap = getSnapshot();
+      listeners.forEach(function (fn) { fn(snap, meta || {}); });
+    }
+
+    function applyDensityOnNewItem(newId) {
+      state.items.forEach(function (it) {
+        if (!it.pinned) return;
+        if (state.densityMode === "A") {
+          it.expanded = (it.id === newId);
+        } else {
+          it.expanded = false;
+        }
+      });
+    }
+
+    function buildCustomResponse(queryText, kind) {
+      if (kind === "sidecar") {
+        return {
+          gist: "화이트보드 사이드카에서 '" + queryText.slice(0, 26) + "' 관련 노트를 즉시 조회했습니다.",
+          bodyParagraphs: [
+            "화이트보드 사이드카 인덱스(<code>sidecar-direct</code>)가 리드 컨텍스트를 소비하지 않고 로컬 보드 항목을 직접 조회했습니다.",
+            "질의 <strong>\"" + escapePlain(queryText) + "\"</strong>에 대한 요약이 카드에 반영되었으며, 리드 다음 턴 앰비언트 큐에도 가볍게 예약되었습니다."
+          ],
+          citations: ["wb:사이드카-인덱스", "sidecar-direct"],
+          delayMs: 850
+        };
+      }
+      if (kind === "explore-b") {
+        return {
+          gist: "Explore B 신규 탐색 워커가 관련 심볼과 호출 경로를 스캔해 요약했습니다.",
+          bodyParagraphs: [
+            "기존 Explore A 컨텍스트와 주제가 달라 신규 읽기 워커(<code>Explore B</code>)로 병렬 격리 실행했습니다.",
+            "<strong>\"" + escapePlain(queryText) + "\"</strong> 관련 구현 위치를 확인했으며, 메인 대화 스트림은 전혀 중단되지 않았습니다."
+          ],
+          citations: ["internal/wsinbox/router.go", "agents-plugin-tool/internal/wsdashboard/"],
+          delayMs: 1200
+        };
+      }
+      return {
+        gist: "Explore A가 캐시된 코드 컨텍스트를 재사용해 즉시 답변을 정리했습니다.",
+        bodyParagraphs: [
+          "현재 작업 파일 컨텍스트를 보유한 <code>Explore A</code> 워커를 재사용해 추가 탐색 비용 없이 응답했습니다.",
+          "질의 <strong>\"" + escapePlain(queryText) + "\"</strong>에 대한 확인 결과를 본문에 정리했으며 다음 턴 앰비언트 주입이 예약되었습니다."
+        ],
+        citations: ["dashboard-composer.css", "dashboard.tmpl"],
+        delayMs: 1200
+      };
+    }
+
+    function escapePlain(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function routeKindMeta(kind) {
+      if (kind === "explore-b") return { badge: "Explore B (신규)", category: "explore" };
+      if (kind === "sidecar") return { badge: "화이트보드 사이드카", category: "sidecar" };
+      return { badge: "Explore A (재사용)", category: "explore" };
+    }
+
+    function classifyQueryKind(text) {
+      var t = String(text || "");
+      if (/화이트보드|사이드카|토픽|메모|결정|보드/.test(t)) return "sidecar";
+      if (/wsinbox|백엔드|테스트|신규|새 주제|go\b|mcp/i.test(t)) return "explore-b";
+      return "explore-a";
+    }
+
+    return {
+      subscribe: function (fn) {
+        listeners.push(fn);
+        return function () {
+          listeners = listeners.filter(function (x) { return x !== fn; });
+        };
+      },
+      getSnapshot: function () {
+        return Promise.resolve(getSnapshot());
+      },
+      submitPreset: function (kind) {
+        var list = samplePayloads[kind] || samplePayloads["explore-a"];
+        var idx = sampleCursor[kind] % list.length;
+        sampleCursor[kind] += 1;
+        var tpl = list[idx];
+        return this.submitQuery({
+          text: tpl.query,
+          targetKind: kind,
+          _preset: tpl
+        });
+      },
+      submitQuery: function (req) {
+        var kind = req.targetKind || classifyQueryKind(req.text);
+        var meta = routeKindMeta(kind);
+        var payload = req._preset || buildCustomResponse(req.text, kind);
+        var id = "qa-" + (++seq);
+        var item = {
+          id: id,
+          routeKind: kind,
+          routeBadge: meta.badge,
+          category: meta.category,
+          query: req.text,
+          gist: "응답 생성 중…",
+          bodyParagraphs: [],
+          citations: [],
+          status: "inflight",
+          ambientQueued: false,
+          pinned: true,
+          expanded: state.densityMode === "A",
+          createdAt: nowClock(),
+          latencyMs: payload.delayMs
+        };
+
+        state.items.unshift(item);
+        applyDensityOnNewItem(id);
+        emit({ type: "t1_created", id: id });
+
+        setTimeout(function () {
+          var target = state.items.find(function (x) { return x.id === id; });
+          if (!target) return;
+          target.status = "completed";
+          target.ambientQueued = true;
+          target.gist = payload.gist;
+          target.bodyParagraphs = payload.bodyParagraphs.slice();
+          target.citations = payload.citations.slice();
+          emit({ type: "t2_completed", id: id });
+        }, payload.delayMs || 1100);
+
+        return Promise.resolve({
+          status: "accepted",
+          requestId: id,
+          route: { kind: kind, badge: meta.badge },
+          item: clone(item)
+        });
+      },
+      setCardExpanded: function (id, expanded) {
+        var target = state.items.find(function (x) { return x.id === id; });
+        if (!target) return Promise.resolve({ ok: false });
+        target.expanded = Boolean(expanded);
+        emit({ type: "card_toggled", id: id });
+        return Promise.resolve({ ok: true, item: clone(target) });
+      },
+      dismissCard: function (id) {
+        var target = state.items.find(function (x) { return x.id === id; });
+        if (!target) return Promise.resolve({ ok: false });
+        target.pinned = false;
+        target.expanded = false;
+        emit({ type: "card_dismissed", id: id });
+        return Promise.resolve({ ok: true, item: clone(target) });
+      },
+      restoreCard: function (id) {
+        var idx = state.items.findIndex(function (x) { return x.id === id; });
+        if (idx === -1) return Promise.resolve({ ok: false });
+        var target = state.items[idx];
+        target.pinned = true;
+        // Move restored item to top of active stack or apply density policy cleanly
+        if (state.densityMode === "A") {
+          state.items.forEach(function (it) {
+            if (it.pinned) it.expanded = (it.id === id);
+          });
+        } else {
+          target.expanded = false;
+        }
+        emit({ type: "card_restored", id: id });
+        return Promise.resolve({ ok: true, item: clone(target) });
+      },
+      setLeadBusy: function (busy) {
+        state.leadBusy = Boolean(busy);
+        emit({ type: "lead_state" });
+        return Promise.resolve({ ok: true, leadBusy: state.leadBusy });
+      },
+      setDensityMode: function (mode) {
+        state.densityMode = mode === "B" ? "B" : "A";
+        var activeItems = state.items.filter(function (x) { return x.pinned; });
+        activeItems.forEach(function (it, index) {
+          it.expanded = state.densityMode === "A" ? index === 0 : false;
+        });
+        emit({ type: "density_changed" });
+        return Promise.resolve({ ok: true, densityMode: state.densityMode });
+      }
+    };
+  }
+
+  /* =========================================================================
+     UI View & Controller (consumes mockApi only via async API & subscription)
+     ========================================================================= */
+  var api = createEphemeralRouterMockApi();
+
+  var uiState = {
+    historyOpen: false,
+    historyFilter: "all",
+    expandedHistoryIds: {}
+  };
+
+  var els = {
+    btnSimA: document.getElementById("btn-sim-a"),
+    btnSimB: document.getElementById("btn-sim-b"),
+    btnSimSc: document.getElementById("btn-sim-sc"),
+    btnToggleLead: document.getElementById("btn-toggle-lead"),
+    leadStateVal: document.getElementById("lead-state-val"),
+    btnToggleDensity: document.getElementById("btn-toggle-density"),
+    densityVal: document.getElementById("density-val"),
+    stripLeadPill: document.getElementById("strip-lead-pill"),
+    stripLeadText: document.getElementById("strip-lead-text"),
+    leadLiveTools: document.getElementById("lead-live-tools"),
+    leadActivity: document.getElementById("lead-activity"),
+    leadIdleNote: document.getElementById("lead-idle-note"),
+    cleanQaCount: document.getElementById("clean-qa-count"),
+    convo: document.getElementById("convo"),
+    erouterDock: document.getElementById("erouter-dock"),
+    erouterScroll: document.getElementById("erouter-scroll"),
+    stackActiveCnt: document.getElementById("stack-active-cnt"),
+    stackDensityBadge: document.getElementById("stack-density-badge"),
+    ibadge: document.getElementById("ibadge"),
+    scbadge: document.getElementById("scbadge"),
+    scbadgeCnt: document.getElementById("scbadge-cnt"),
+    sidecarPop: document.getElementById("sidecar-hist-pop"),
+    spopStats: document.getElementById("spop-stats"),
+    spopClose: document.getElementById("spop-close"),
+    spopList: document.getElementById("spop-list"),
+    ctext: document.getElementById("ctext"),
+    csend: document.getElementById("csend"),
+    miniToast: document.getElementById("mini-toast")
+  };
+
+  var toastTimer = null;
+  function showToast(msg) {
+    els.miniToast.textContent = msg;
+    els.miniToast.classList.add("is-shown");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      els.miniToast.classList.remove("is-shown");
+    }, 2200);
+  }
+
+  function routeIconSvg(kind) {
+    if (kind === "sidecar") {
+      return '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="2"/><path d="M9.4 2.6v10.8"/></svg>';
+    }
+    if (kind === "explore-b") {
+      return '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 9.4 6l3.8 1.4-3.8 1.4L8 12.6 6.6 8.8 2.8 7.4 6.6 6z"/></svg>';
+    }
+    return '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3.2v9.6M4 5.5h5a2.5 2.5 0 0 1 2.5 2.5v4.5"/><path d="m9.7 10.7 1.8 1.8 1.8-1.8"/></svg>';
+  }
+
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderLeadStatus(snap) {
+    var busy = snap.leadBusy;
+    els.btnToggleLead.setAttribute("data-lead", busy ? "busy" : "idle");
+    els.btnToggleLead.setAttribute("aria-pressed", String(busy));
+    els.leadStateVal.textContent = busy ? "Busy" : "Idle";
+
+    els.stripLeadPill.classList.toggle("is-idle", !busy);
+    els.stripLeadText.textContent = busy
+      ? "리드 작업 중 · 메인 스트림 유지"
+      : "리드 대기 중 (Idle) · 다음 턴 준비";
+
+    els.ibadge.hidden = !busy;
+    els.leadLiveTools.hidden = !busy;
+    els.leadActivity.hidden = !busy;
+    els.leadIdleNote.hidden = busy;
+  }
+
+  function renderDensityToggle(snap) {
+    var isA = snap.densityMode === "A";
+    els.btnToggleDensity.setAttribute("data-density", snap.densityMode);
+    els.btnToggleDensity.setAttribute("aria-pressed", String(!isA));
+    els.densityVal.textContent = isA
+      ? "A · 최신 1건 펼침·이전 자동 접힘"
+      : "B · 전체 1줄 접힘 시작";
+    els.stackDensityBadge.textContent = isA ? "밀도 A" : "밀도 B";
+  }
+
+  function renderBadgesAndCounts(snap, meta) {
+    var c = snap.counts;
+    els.cleanQaCount.textContent = String(c.total);
+    els.stackActiveCnt.textContent = c.active + "건";
+    els.scbadgeCnt.textContent = String(c.dismissed);
+    els.scbadge.classList.toggle("is-empty", c.dismissed === 0);
+    els.scbadge.title = "사이드카 이력 (보관 " + c.dismissed + "건 · 전체 " + c.total + "건)";
+    els.spopStats.textContent = "전체 " + c.total + " · 보관 " + c.dismissed;
+
+    if (meta && meta.type === "card_dismissed") {
+      els.scbadge.classList.remove("is-bumped");
+      void els.scbadge.offsetWidth;
+      els.scbadge.classList.add("is-bumped");
+    }
+
+    document.querySelector('[data-fcnt="all"]').textContent = String(c.total);
+    document.querySelector('[data-fcnt="explore"]').textContent = String(c.explore);
+    document.querySelector('[data-fcnt="sidecar"]').textContent = String(c.sidecar);
+  }
+
+  var convoPinnedBottom = true;
+  if (els.convo) {
+    els.convo.addEventListener("scroll", function () {
+      var gap = els.convo.scrollHeight - els.convo.clientHeight - els.convo.scrollTop;
+      convoPinnedBottom = gap <= 24;
+    });
+  }
+
+  function syncConvoBottomPadding() {
+    if (!els.convo || !els.erouterDock) return;
+    var wasPinned = convoPinnedBottom;
+    if (els.erouterDock.hidden) {
+      els.convo.style.paddingBottom = "24px";
+    } else {
+      var dockH = els.erouterDock.getBoundingClientRect().height;
+      els.convo.style.paddingBottom = Math.ceil(dockH + 34) + "px";
+    }
+    if (wasPinned) {
+      els.convo.scrollTop = els.convo.scrollHeight;
+    }
+  }
+
+  if (typeof ResizeObserver !== "undefined" && els.erouterDock) {
+    var dockResizeObserver = new ResizeObserver(function () {
+      syncConvoBottomPadding();
+    });
+    dockResizeObserver.observe(els.erouterDock);
+  }
+
+  function renderActiveStack(snap, meta) {
+    var active = snap.items.filter(function (it) { return it.pinned; });
+    els.erouterDock.hidden = active.length === 0;
+
+    if (active.length === 0) {
+      els.erouterScroll.innerHTML = "";
+      syncConvoBottomPadding();
+      return;
+    }
+
+    var enterId = (meta && (meta.type === "t1_created" || meta.type === "card_restored")) ? meta.id : null;
+
+    els.erouterScroll.innerHTML = active.map(function (it) {
+      var collapsed = !it.expanded;
+      var enteringClass = (enterId && enterId === it.id) ? " is-entering" : "";
+      var statusBadge = it.status === "inflight"
+        ? '<span class="ecard-state state-t1" title="보조 워커 응답 생성 중"><span class="spin" aria-hidden="true"></span><span>응답 중…</span></span>'
+        : '<span class="ecard-state state-t2-quiet" title="완료됨 · 다음 턴 앰비언트 컨텍스트로 자동 반영 예정"><span class="t2-dot" aria-hidden="true"></span><time>' + escHtml(it.createdAt) + '</time></span>';
+
+      var bodyHtml = "";
+      if (it.status === "inflight") {
+        bodyHtml = '<div class="ecard-loading-box"><span class="spin" aria-hidden="true"></span><span>' + escHtml(it.routeBadge) + ' 경로에서 근거를 확인하는 중입니다… (메인 리드 턴 무중단)</span></div>';
+      } else {
+        var paras = it.bodyParagraphs.map(function (p) { return "<p style='margin:0 0 5px'>" + p + "</p>"; }).join("");
+        var cites = it.citations.map(function (c) {
+          return '<span class="cite-chip"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.5L13 6v7.5H4z"/><path d="M9.5 2.5V6H13"/></svg><span>' + escHtml(c) + '</span></span>';
+        }).join("");
+        bodyHtml =
+          '<div class="ecard-answer">' + paras + '</div>' +
+          '<div class="ecard-foot">' +
+            '<div class="cite-chips">' + cites + '</div>' +
+            '<button type="button" class="lead-handoff-btn" data-act="handoff" data-id="' + escHtml(it.id) + '" title="이 응답을 바탕으로 리드 입력창에 후속 지시 초안 채우기">' +
+              '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5"/><path d="m8.8 4.2 3.7 3.8-3.7 3.8"/></svg>' +
+              '<span>리드에 이어서 지시</span>' +
+            '</button>' +
+          '</div>';
+      }
+
+      return (
+        '<article class="ecard' + (collapsed ? ' is-collapsed' : '') + enteringClass + '" data-id="' + escHtml(it.id) + '" data-route="' + escHtml(it.routeKind) + '">' +
+          '<div class="ecard-bar">' +
+            '<span class="route-badge">' + routeIconSvg(it.routeKind) + '<span>' + escHtml(it.routeBadge) + '</span></span>' +
+            '<div class="ecard-summary-text">' +
+              '<span class="ecard-query" title="' + escHtml(it.query) + '">' + escHtml(it.query) + '</span>' +
+              '<span class="ecard-gist" title="' + escHtml(it.gist) + '">' + escHtml(it.gist) + '</span>' +
+            '</div>' +
+            statusBadge +
+            '<div class="ecard-acts" role="group" aria-label="카드 제어">' +
+              '<button type="button" class="eact-btn is-toggle" data-act="toggle" data-id="' + escHtml(it.id) + '" aria-expanded="' + String(!collapsed) + '" aria-label="' + (collapsed ? '응답 본문 펼치기' : '1줄 요약으로 접기') + '" title="' + (collapsed ? '응답 본문 펼치기' : '1줄 요약으로 접기') + '">' +
+                '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.2 6.2 3.8 3.8 3.8-3.8"/></svg>' +
+              '</button>' +
+              '<button type="button" class="eact-btn is-dismiss" data-act="dismiss" data-id="' + escHtml(it.id) + '" aria-label="스택에서 지우기" title="활성 스택에서 지우기 (사이드카 이력에 보관됨)">' +
+                '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>' +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ecard-body">' + bodyHtml + '</div>' +
+        '</article>'
+      );
+    }).join("");
+    syncConvoBottomPadding();
+  }
+
+  function renderHistoryPopover(snap) {
+    els.sidecarPop.hidden = !uiState.historyOpen;
+    els.scbadge.setAttribute("aria-expanded", String(uiState.historyOpen));
+    if (!uiState.historyOpen) return;
+
+    var filtered = snap.items.filter(function (it) {
+      if (uiState.historyFilter === "explore") return it.category === "explore";
+      if (uiState.historyFilter === "sidecar") return it.category === "sidecar";
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      els.spopList.innerHTML = '<div class="spop-empty">선택한 카테고리에 해당하는 이력이 없습니다.</div>';
+      return;
+    }
+
+    els.spopList.innerHTML = filtered.map(function (it) {
+      var previewOpen = Boolean(uiState.expandedHistoryIds[it.id]);
+      var statusPill = it.pinned
+        ? '<span class="hrow-status is-pinned">스택에 표시 중</span>'
+        : '<span class="hrow-status is-archived">이력 보관됨</span>';
+      var tState = it.status === "inflight"
+        ? '<span class="ecard-state state-t1"><span class="spin" aria-hidden="true"></span><span>응답 중…</span></span>'
+        : "";
+      var timeChip = it.status === "completed"
+        ? '<span class="hrow-time" title="완료됨 · 다음 턴 앰비언트 컨텍스트로 자동 반영 예정"><span class="t2-dot" aria-hidden="true"></span><span>' + escHtml(it.createdAt) + '</span></span>'
+        : '<span class="hrow-time">' + escHtml(it.createdAt) + '</span>';
+
+      var previewBody = "";
+      if (it.status === "inflight") {
+        previewBody = '<div>응답을 생성하고 있습니다…</div>';
+      } else {
+        var paras = it.bodyParagraphs.map(function (p) { return "<div>" + p + "</div>"; }).join("");
+        var cites = it.citations.map(function (c) {
+          return '<span class="cite-chip"><span>' + escHtml(c) + '</span></span>';
+        }).join("");
+        previewBody = paras + '<div class="cite-chips">' + cites + '</div>';
+      }
+
+      var restoreBtn = it.pinned
+        ? '<button type="button" class="hact-btn" data-hact="focus" data-id="' + escHtml(it.id) + '" title="하단 활성 스택에서 해당 카드 펼치기"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5"/><path d="m8.8 4.2 3.7 3.8-3.7 3.8"/></svg><span>스택에서 보기</span></button>'
+        : '<button type="button" class="hact-btn is-restore" data-hact="restore" data-id="' + escHtml(it.id) + '" title="이 카드를 하단 활성 스택으로 다시 꺼내기"><svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5A4.8 4.8 0 1 1 5 11.2"/><path d="M3.2 4.2v3.3h3.3"/></svg><span>다시 꺼내기</span></button>';
+
+      var previewIcon = previewOpen
+        ? '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.2 9.8 3.8-3.8 3.8 3.8"/></svg>'
+        : '<svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.2 6.2 3.8 3.8 3.8-3.8"/></svg>';
+
+      return (
+        '<article class="hrow" data-route="' + escHtml(it.routeKind) + '">' +
+          '<div class="hrow-top">' +
+            '<span class="route-badge">' + routeIconSvg(it.routeKind) + '<span>' + escHtml(it.routeBadge) + '</span></span>' +
+            statusPill +
+            tState +
+            timeChip +
+          '</div>' +
+          '<div class="hrow-q">' + escHtml(it.query) + '</div>' +
+          '<div class="hrow-gist">' + escHtml(it.gist) + '</div>' +
+          '<div class="hrow-preview"' + (previewOpen ? '' : ' hidden') + '>' + previewBody + '</div>' +
+          '<div class="hrow-acts">' +
+            '<button type="button" class="hact-btn" data-hact="preview" data-id="' + escHtml(it.id) + '">' + previewIcon + '<span>' + (previewOpen ? '접기' : '미리보기') + '</span></button>' +
+            restoreBtn +
+          '</div>' +
+        '</article>'
+      );
+    }).join("");
+    syncConvoBottomPadding();
+  }
+
+  function renderAll(snap, meta) {
+    renderLeadStatus(snap);
+    renderDensityToggle(snap);
+    renderBadgesAndCounts(snap, meta);
+    if (!meta || meta.type !== "lead_state") {
+      renderActiveStack(snap, meta);
+    }
+    renderHistoryPopover(snap);
+  }
+
+  api.subscribe(renderAll);
+  api.getSnapshot().then(function (snap) { renderAll(snap, {}); });
+
+  /* ===== Toolbar & Composer Interactions ===== */
+  els.btnSimA.addEventListener("click", function () {
+    api.submitPreset("explore-a");
+  });
+  els.btnSimB.addEventListener("click", function () {
+    api.submitPreset("explore-b");
+  });
+  els.btnSimSc.addEventListener("click", function () {
+    api.submitPreset("sidecar");
+  });
+
+  els.btnToggleLead.addEventListener("click", function () {
+    var curBusy = els.btnToggleLead.getAttribute("data-lead") === "busy";
+    api.setLeadBusy(!curBusy);
+  });
+  els.ibadge.addEventListener("click", function () {
+    api.setLeadBusy(false);
+    showToast("리드 턴을 중단(Idle) 상태로 전환했습니다.");
+  });
+
+  els.btnToggleDensity.addEventListener("click", function () {
+    var cur = els.btnToggleDensity.getAttribute("data-density");
+    api.setDensityMode(cur === "A" ? "B" : "A");
+  });
+
+  function sendFromComposer() {
+    var text = els.ctext.value.trim();
+    if (!text) {
+      api.submitPreset("explore-a");
+      showToast("빈 입력 대신 샘플 탐색 질문을 라우터로 보냈습니다.");
+      return;
+    }
+    els.ctext.value = "";
+    els.ctext.style.height = "";
+    api.submitQuery({ text: text }).then(function (res) {
+      showToast(res.route.badge + " 경로로 라우팅됨 (메인 스트림 무오염)");
+    });
+  }
+
+  els.csend.addEventListener("click", sendFromComposer);
+  els.ctext.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendFromComposer();
+    }
+  });
+  els.ctext.addEventListener("input", function () {
+    els.ctext.style.height = "auto";
+    els.ctext.style.height = Math.min(120, Math.max(40, els.ctext.scrollHeight)) + "px";
+  });
+
+  /* ===== Active Stack Card Actions (헤더 토글 | 지우기 | 리드에 이어서 지시) ===== */
+  els.erouterScroll.addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-act]");
+    if (!btn) {
+      var bar = e.target.closest(".ecard-bar");
+      if (bar) {
+        var sel = window.getSelection ? String(window.getSelection()) : "";
+        if (sel) return;
+        var rowCard = bar.closest(".ecard");
+        if (rowCard) {
+          api.setCardExpanded(rowCard.getAttribute("data-id"), rowCard.classList.contains("is-collapsed"));
+        }
+      }
+      return;
+    }
+    var id = btn.getAttribute("data-id");
+    var act = btn.getAttribute("data-act");
+
+    if (act === "toggle") {
+      var toggleCard = btn.closest(".ecard");
+      api.setCardExpanded(id, toggleCard ? toggleCard.classList.contains("is-collapsed") : true);
+    } else if (act === "dismiss") {
+      var card = btn.closest(".ecard");
+      if (card) {
+        card.classList.add("is-leaving");
+        setTimeout(function () { api.dismissCard(id); }, 150);
+      } else {
+        api.dismissCard(id);
+      }
+    } else if (act === "handoff") {
+      api.getSnapshot().then(function (snap) {
+        var item = snap.items.find(function (x) { return x.id === id; });
+        if (!item) return;
+        els.ctext.value = "[참고: " + item.routeBadge + "] " + item.gist + " → 이를 반영해 ";
+        els.ctext.focus();
+        els.ctext.setSelectionRange(els.ctext.value.length, els.ctext.value.length);
+        els.ctext.dispatchEvent(new Event("input"));
+        showToast("응답 요약을 컴포저 입력창에 연결했습니다.");
+      });
+    }
+  });
+
+  /* ===== Sidecar History Popover Controls ===== */
+  function setHistoryOpen(open) {
+    uiState.historyOpen = Boolean(open);
+    api.getSnapshot().then(function (snap) { renderHistoryPopover(snap); });
+  }
+
+  els.scbadge.addEventListener("click", function (e) {
+    e.stopPropagation();
+    setHistoryOpen(!uiState.historyOpen);
+  });
+  els.spopClose.addEventListener("click", function () {
+    setHistoryOpen(false);
+  });
+
+  els.sidecarPop.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var ftab = e.target.closest("[data-filter]");
+    if (ftab) {
+      uiState.historyFilter = ftab.getAttribute("data-filter");
+      els.sidecarPop.querySelectorAll(".spop-ftab").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b === ftab));
+      });
+      api.getSnapshot().then(function (snap) { renderHistoryPopover(snap); });
+      return;
+    }
+
+    var hbtn = e.target.closest("[data-hact]");
+    if (!hbtn) return;
+    var id = hbtn.getAttribute("data-id");
+    var hact = hbtn.getAttribute("data-hact");
+
+    if (hact === "preview") {
+      uiState.expandedHistoryIds[id] = !uiState.expandedHistoryIds[id];
+      api.getSnapshot().then(function (snap) { renderHistoryPopover(snap); });
+    } else if (hact === "restore") {
+      api.restoreCard(id).then(function () {
+        showToast("이력 카드를 하단 활성 스택으로 다시 꺼냈습니다.");
+      });
+    } else if (hact === "focus") {
+      setHistoryOpen(false);
+      api.setCardExpanded(id, true);
+    }
+  });
+
+  document.addEventListener("click", function (e) {
+    if (!uiState.historyOpen) return;
+    if (els.sidecarPop.contains(e.target) || els.scbadge.contains(e.target)) return;
+    setHistoryOpen(false);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && uiState.historyOpen) {
+      setHistoryOpen(false);
+      els.scbadge.focus();
+    }
+  });
+
+  /* Subtle realistic timer tick on Lead active turn */
+  var leadTurnSec = 42;
+  var liveDurSec = 18;
+  var leadTurnTimerEl = document.getElementById("lead-turn-timer");
+  var leadLiveDurEl = document.getElementById("lead-live-dur");
+  setInterval(function () {
+    if (els.btnToggleLead.getAttribute("data-lead") !== "busy") return;
+    leadTurnSec += 1;
+    liveDurSec += 1;
+    leadTurnTimerEl.textContent = Math.floor(leadTurnSec / 60) + ":" + String(leadTurnSec % 60).padStart(2, "0");
+    leadLiveDurEl.textContent = Math.floor(liveDurSec / 60) + ":" + String(liveDurSec % 60).padStart(2, "0");
+  }, 1000);
+})();
+</script>
+</body>
+</html>

@@ -1469,15 +1469,33 @@
     }
     return 0;
   }
+  // botWatch refits through the layout scheduler (wb/layout-phase.js) where
+  // the page has one: an expanded bar is measured in the read pass, and a
+  // compact one drops .bu in the write pass and is measured after it, so a
+  // bar mutation (often during a scroll) never forces a layout of its own.
   function botWatch(bar, win) {
     win = win || window;
     if (!bar) return;
     var fit = function () { botFit(bar, win); };
-    var frame = 0;
+    var sched = win.wsLayoutScheduler, job = { owner: {}, key: "fit" };
+    var phasedFit = function () {
+      sched.readPhase(function () {
+        var cl = bar.classList;
+        if (!cl) return;
+        if (!cl.contains("bu")) {
+          if (botOver(bar)) sched.writePhase(function () { cl.add("bu"); }, job);
+          return;
+        }
+        sched.writePhase(function () { cl.remove("bu"); }, job);
+        sched.postWriteRead(function () {
+          if (botOver(bar)) sched.writePhase(function () { cl.add("bu"); }, job);
+        }, job);
+      }, job);
+    };
+    // Every page that calls botWatch loads the scheduler (dashboard bundle);
+    // a bare host refits at once.
     var deferFit = function () {
-      if (typeof win.requestAnimationFrame !== "function") { fit(); return; }
-      if (frame) return;
-      frame = win.requestAnimationFrame(function () { frame = 0; fit(); });
+      if (sched && typeof sched.readPhase === "function") phasedFit(); else fit();
     };
     if (win.ResizeObserver) {
       var ro = new win.ResizeObserver(deferFit);
@@ -1488,9 +1506,9 @@
       if (center) ro.observe(center);
     }
     if (win.MutationObserver) {
-      new win.MutationObserver(fit).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+      new win.MutationObserver(deferFit).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
     }
-    if (win.document && win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(fit);
+    if (win.document && win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(deferFit);
     fit();
   }
   window.WsRail = {

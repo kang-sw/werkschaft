@@ -46,6 +46,10 @@ func (c *conv) handle(ev Event) {
 		c.confirmNativeSession()
 	}
 	quiet := ev.Replay
+	// A continuation can be accepted while the command's last holder
+	// line is still open. On rejoin that line is buffered as live output.
+	// Keep its other effects, but it cannot start, answer or end this task.
+	beforeTask := c.rec.Parent != nil && (quiet || c.replaying && ev.Seq != 0) && ev.Seq <= c.rec.TurnStartSeq
 	if !quiet && ev.compactCommandDone && c.summaryPending == nil {
 		c.compactCommand = false
 		c.stopCompactWatchdog()
@@ -122,7 +126,8 @@ func (c *conv) handle(ev Event) {
 			// until it ends.
 			c.holdForLever(false)
 		}
-		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !(quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq) {
+		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !c.openCutCommand() &&
+			!beforeTask {
 			c.accumulateFinalReply(ev.Live.Text)
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
@@ -209,7 +214,7 @@ func (c *conv) handle(ev Event) {
 		c.notifyProcessCrash()
 	case ev.TurnStart:
 		c.summaryStart(ev)
-		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
+		if beforeTask {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
@@ -219,7 +224,7 @@ func (c *conv) handle(ev Event) {
 		if !c.replaying {
 			c.cancelFoldedTurn()
 		}
-		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
+		if beforeTask {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
@@ -376,7 +381,7 @@ func (c *conv) handle(ev Event) {
 	case ev.durableSteerID != "":
 		c.acceptDurableSteer(ev.durableSteerID)
 	case ev.UserTaken != "":
-		c.steerTaken(ev.UserTaken, quiet)
+		c.steerTakenIdentity(ev.UserTaken, ev.userTakenID, quiet)
 	case ev.CommandError != "":
 		if quiet {
 			if c.settleQuietReplayedCompaction(false) {
@@ -617,7 +622,16 @@ func (c *conv) beginTurn(quiet bool) {
 	})
 	c.refreshHolding()
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart}, quiet)
-	c.reply, c.replayTurnError = "", ""
+	c.replayAbort = nil
+	if c.replaying && c.replayTurnReason == wslive.TurnAborted {
+		c.replayAbort = &replayedAbort{reply: c.reply, err: c.replayTurnError}
+	}
+	// A native command turn borrows the open task's lifetime. Its
+	// cancellation still owes the parent the pre-cut reply.
+	if !c.openCutCommand() {
+		c.reply = ""
+	}
+	c.replayTurnError, c.replayTurnReason = "", ""
 	if !quiet && !c.replaying && !c.wrapHold {
 		c.snapshotBoardRevision()
 	} else {
@@ -652,6 +666,14 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	c.compactMilestoneDeferred = false
 	compactCommand, wasCompacting := c.compactCommand, c.compacting
 	if quiet {
+		// A command-response backend can confirm /compact without a
+		// CompactStart. The preceding cut and dispatch frontier distinguish
+		// that response from the task's own TurnEnd.
+		if pc := c.rec.PendingCompaction; c.replayAbort != nil && compactCommand && pc != nil &&
+			pc.Stage == compactStageRunning && c.eventSeq > pc.AfterSeq &&
+			c.r.opts.Backends[c.rec.Backend].CompactionProtocol().CommandEndConfirms {
+			c.replayOpenedCompaction = true
+		}
 		if c.replayOpenedCompaction {
 			c.settleQuietReplayedCompaction(c.compactCommandConfirmed(turnErr, compactCommand))
 		}
@@ -703,6 +725,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		// ends before the prompt that owns the checkpoint.
 		c.update(func(rec *Record) { rec.BoardSidecarActive = nil })
 	}
+	reason := c.summaryReason
+	recovered := c.compactCut.recovered != nil && c.compactCut.recovered == c.compactPending
 	cut := c.consumeCompactCut(turnErr, quiet)
 	if cut {
 		// Cancellation diagnostics acknowledge our own cut, not a failed task.
@@ -712,7 +736,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	c.turnSettled(turnErr, quiet, compactCommand)
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {
-		c.replayTurnError = turnErr
+		c.recordReplayTurn(turnErr, reason, ran)
 	}
 	if quiet {
 		if internalPrompt {
@@ -741,6 +765,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			c.compactHardForce = hardInt
 			c.stageHardCompaction(c.compactContinueAtIdle, c.compactIdleInternal)
 			c.compactHardForce = false
+			// Keep the existing interim checkpoint for owned cuts. Only
+			// genuine child aborts bypass holding and notify the parent.
+			if cut || hardInt && c.compactContinueAtIdle {
+				reason = ""
+			}
 			if !c.rec.Lead && c.compactHardHandled && c.compactionBudgetError() != "" {
 				turnErr = c.compactionBudgetError()
 				c.compactInternalTurn = false
@@ -749,10 +778,30 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		}
 
 	}
-	c.finishEndedTurn(turnErr, ran, compactCommand, wasCompacting)
+	// A cut acknowledged just after replay has the same open task as
+	// one acknowledged during replay. Skip even the interim checkpoint.
+	keepOpen := recovered && cut && turnErr == ""
+	// A failed task can still have an independent account-slot rotation.
+	// Revoke only a terminal abort or the failed recovered continuation.
+	if !c.replaying && c.rec.Parent != nil && c.rec.TurnOpen && !compactCommand &&
+		(reason == wslive.TurnAborted || recovered && turnErr != "") &&
+		c.compactPending != nil && c.compactPending.resume && !c.r.durableProcess(c.rec.Backend) {
+		c.dropTaskContinuation()
+	}
+	c.finishEndedTurn(turnErr, reason, ran, compactCommand, wasCompacting, keepOpen)
 }
 
-func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
+func classifyTurnEnd(turnErr, reason string) (string, string) {
+	if turnErr != "" {
+		return TurnFailed, turnErr
+	}
+	if reason == wslive.TurnAborted {
+		return TurnInterrupted, "turn aborted"
+	}
+	return TurnDone, ""
+}
+
+func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasCompacting, keepOpen bool) {
 	wasCompactInternal := c.compactInternalTurn
 	wasAlarmCheckOnly := c.turnAlarmCheckOnly
 	wasDaemonInternal := !wasAlarmCheckOnly && (wasCompactInternal || compactCommand || wasCompacting || c.turnDaemonInternal)
@@ -762,6 +811,16 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	c.alarmNudgeSuppressed = wasAlarmCheckOnly
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
+	reportable := ran && !keepOpen && !c.replaying && !compactCommand && !wasCompactInternal && (c.rec.Parent == nil || c.rec.TurnOpen)
+	if !reportable || c.rec.Parent == nil {
+		reason = ""
+	}
+	// An executor's usage-limit alert can end with a clean abort. Classify
+	// the quota failure before generating a generic abort diagnostic.
+	if reportable && c.owned.isPersistent() && c.usageLimitSettled && turnErr == "" {
+		turnErr = "whiteboard executor usage limit reached"
+	}
+	status, turnErr := classifyTurnEnd(turnErr, reason)
 	// Observers must see the terminal diagnostic in the same emission as
 	// the settled lifecycle, including mapped Pi agent_settled failures.
 	if turnErr != "" {
@@ -773,12 +832,11 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 		c.compactInternalTurn = false
 		c.reply = ""
 		c.watched()
-	} else if ran && !c.replaying && !compactCommand && (c.rec.Parent == nil || c.rec.TurnOpen) {
-		// A replayed internal turn can be running without a reportable
-		// child turn open in the record.
-		status := TurnDone
-		if turnErr != "" {
-			status = TurnFailed
+	} else if reportable {
+		// A clean abort has a diagnostic for observers, but the executor
+		// formats its own interruption report from the status alone.
+		if status == TurnInterrupted && c.owned.isPersistent() {
+			turnErr = ""
 		}
 		if !c.settleOrRetry(status, turnErr, c.turnMark) && c.pendingSettlement == nil {
 			return // durable journal recovery owns the next step

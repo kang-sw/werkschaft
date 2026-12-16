@@ -200,7 +200,7 @@ func TestTrackerStopsAtItsWidestLayout(t *testing.T) {
 }`; !strings.Contains(mustAsset(t, "tracker.css"), want) {
 		t.Errorf("tracker.css lacks %q", want)
 	}
-	if want := "function layoutOf() { var w = window.innerWidth; return w >= 1600 ? 'd'"; !strings.Contains(mustAsset(t, "tracker.js"), want) {
+	if want := "function layoutOf(w = ui.width) { return w >= 1600 ? 'd'"; !strings.Contains(mustAsset(t, "tracker.js"), want) {
 		t.Errorf("tracker.js lacks %q: the cap's 1600px threshold follows layout D's", want)
 	}
 }

@@ -62,7 +62,9 @@ var galFrame = 0, galNarrow = false;
 var window = { get innerWidth() { return width; } };
 function railOpen() { rails++; }
 function placeGallery() { placed++; }
-function queueGallery() { placeGallery(); }
+function queueGallery() { galFrame = 1; placeGallery(); }
+var cancels = 0;
+function cancelGallery() { cancels++; galFrame = null; }
 function readRailReserve() { return attrs["data-rail-collapsed"] === "true" ? 0 : (parseFloat(props["--rail-w"]) || 280) + 8; }
 `+canFit+mode+`
 var optLayout = { `+hook+` };
@@ -102,6 +104,8 @@ placed = 0; at(1400, 0, false);
 check("narrow places the gallery over the board column", [placed, galNarrow], [1, true]);
 at(2560, 0, false);
 check("wide stops placing the narrow overlay", galNarrow, false);
+at(1400, 0, false); cancels = 0; at(2560, 0, false);
+check("wide cancels the pending narrow placement", [cancels, galFrame], [1, null]);
 process.stdout.write(bad.join("\n"));
 `)
 }

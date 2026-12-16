@@ -84,15 +84,33 @@
   // the pointer or keyboard focus is on (the browser's title waits ~1s).
   var tipFor = null;
   function showTip(el) {
-    var t = $('tktip'), up = el.matches('.kcard, .citem') ? parentTip(el) : '';
-    var parent = (el.closest && el.closest('dialog[open]')) || document.body;
-    if (t.parentNode !== parent) parent.appendChild(t);
-    tipFor = el; t.textContent = el.getAttribute('data-tip') + (up ? '\n' + up : ''); t.hidden = false;
+    var t = $('tktip');
+    tipFor = el;
     trackerActivity();
-    var r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
-    var x = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6)), y = r.bottom + 6;
-    if (y + h > window.innerHeight - 6) y = r.top - h - 6;
-    t.style.left = Math.round(x) + 'px'; t.style.top = Math.round(y) + 'px';
+    function current() { return tipFor === el && el.isConnected && !document.hidden; }
+    function draw(parentTitle) {
+      if (!current()) return;
+      var parent = el.closest('dialog[open]') || document.body;
+      if (t.parentNode !== parent) parent.appendChild(t);
+      t.textContent = el.getAttribute('data-tip') + (parentTitle == null ? '' : '\n' + wsT("js.tk.link.parent", parentTitle));
+      t.style.visibility = 'hidden'; t.hidden = false;
+      window.wsReadPhase(function () {
+        if (!current()) return;
+        var r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+        var x = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6)), y = r.bottom + 6;
+        if (y + h > window.innerHeight - 6) y = r.top - h - 6;
+        window.wsWritePhase(function () {
+          if (!current()) return;
+          t.style.left = Math.round(x) + 'px'; t.style.top = Math.round(y) + 'px'; t.style.visibility = '';
+        }, { owner: 'tracker', key: 'tip' });
+      }, { owner: 'tracker', key: 'tip' });
+    }
+    if (!el.matches('.kcard, .citem')) { draw(); return; }
+    window.wsReadPhase(function () {
+      if (!current()) return;
+      var title = parentTipTitle(el);
+      window.wsWritePhase(function () { draw(title); }, { owner: 'tracker', key: 'tip-parent' });
+    }, { owner: 'tracker', key: 'tip-parent' });
   }
   function hideTip() {
     var t = $('tktip');
@@ -118,34 +136,30 @@
   function onScreen(n) {
     var r = n.getBoundingClientRect(), v = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     for (var p = n.parentElement; p && !p.classList.contains('card'); p = p.parentElement) {
-      if (getComputedStyle(p).overflow === 'visible') continue;
+      if (window.getComputedStyle(p).overflow === 'visible') continue;
       var q = p.getBoundingClientRect();
       v = { left: Math.max(v.left, q.left), top: Math.max(v.top, q.top), right: Math.min(v.right, q.right), bottom: Math.min(v.bottom, q.bottom) };
     }
     return r.right > v.left && r.left < v.right && r.bottom > v.top && r.top < v.bottom;
   }
-  function parentTip(card) {
+  function parentTipTitle(card) {
     var box = card.closest('.kanban, .cal'), it = box && VS && VS.items[card.getAttribute('data-item')], par = it && VS.items[it.parent];
-    if (!par || Array.prototype.some.call(linkCards(box, par.id), onScreen)) return '';
-    return wsT("js.tk.link.parent", par.title);
+    if (!par || Array.prototype.some.call(linkCards(box, par.id), onScreen)) return null;
+    return par.title;
   }
   // A row's detail overlay (the quick preview; the item window holds the full view) is
   // fixed-positioned so a short, content-height card does not clip it: below the row, or
   // above when below would leave the open drawer and above has more room.
   function placeMore(row) {
-    var m = row.querySelector(':scope > .ir-more');
-    if (!m) return;
-    var r = row.getBoundingClientRect(), c = $(ui.page ? 'tkpage' : 'tkclip').getBoundingClientRect(), ind = Number(row.style.getPropertyValue('--ind')) || 0;
-    var left = r.left + 28 + ind * 16;
-    m.style.left = Math.round(left) + 'px'; m.style.width = Math.round(Math.max(220, r.right - 6 - left)) + 'px';
-    var h = m.offsetHeight, lo = Math.min(c.bottom, window.innerHeight) - 4, hi = Math.max(c.top, 0) + 4;
-    var down = r.bottom - 3 + h <= lo || lo - r.bottom >= r.top - hi;
-    m.style.top = Math.round(down ? r.bottom - 3 : r.top + 3 - h) + 'px';
+    window.wsReadPhase(function () {
+      if (!row.isConnected || document.hidden || (ui.docking && !viewingTabs())) return;
+      placeShownMore();
+    }, { owner: 'tracker', key: 'preview' });
   }
   function placeMoreOnScroll(row) {
     var m = row.querySelector(':scope > .ir-more');
     if (!m) return;
-    var r = row.getBoundingClientRect(), c = $(ui.page ? 'tkpage' : 'tkclip').getBoundingClientRect();
+    var r = row.getBoundingClientRect(), c = $(ui.page ? 'tkpage' : ui.host === 'global' ? 'tkbody' : 'tkclip').getBoundingClientRect();
     var ind = Number(row.style.getPropertyValue('--ind')) || 0, left = r.left + 28 + ind * 16;
     // Scroll translates the row without changing the preview's established width.
     var h = m.offsetHeight, lo = Math.min(c.bottom, window.innerHeight) - 4, hi = Math.max(c.top, 0) + 4;
@@ -156,6 +170,7 @@
   function placeShownMore() {
     var placements = Array.prototype.map.call(document.querySelectorAll('.tk .irow:hover, .tk .irow:focus-within, .tk .irow.sel'), placeMoreOnScroll);
     window.wsWritePhase(function () {
+      if (document.hidden || (ui.docking && !viewingTabs())) return;
       placements.forEach(function (p) {
         if (!p) return;
         p.el.style.left = p.left; p.el.style.width = p.width; p.el.style.top = p.top;

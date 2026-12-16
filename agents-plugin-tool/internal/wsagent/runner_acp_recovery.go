@@ -57,12 +57,9 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		// can contain older completed turns ahead of this unanswered prompt.
 		completed := c.rec.Parent != nil && !c.turn && c.replayBoundary
 		if c.rec.Parent != nil && c.rec.TurnOpen && completed {
-			status := TurnDone
-			if c.replayTurnError != "" {
-				status = TurnFailed
-			}
-			c.settleOrRetry(status, c.replayTurnError, c.turnMark)
+			c.settleReplayedTurn()
 		}
+		c.clearReplayTurn()
 		pending := !completed && (dead.promptOpen || (c.rec.Parent != nil && c.rec.TurnOpen && !c.replayBoundary))
 		c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
 		c.finishAgyNativeReplay(false)

@@ -12,9 +12,11 @@
   // no @/# suggestions; edImages refuses images for it) }
   function editorHtml(id, o) {
     var on = !o.src && !!ui.edpv[id];
+    // HTML consumes the first line feed after a textarea start tag.
+    var value = esc(o.value || '').replace(/^\n/, '\n\n');
     if (o.src) {
       return '<div class="tked' + (o.cls ? ' ' + o.cls : '') + '"' + attr('ed', id) + ' data-src>' +
-        '<textarea id="' + id + '" data-keep rows="' + (o.rows || 3) + '" spellcheck="false"' + (o.label ? ' aria-label="' + o.label + '"' : '') + (o.placeholder ? ' placeholder="' + o.placeholder + '"' : '') + '>' + esc(o.value || '') + '</textarea>' +
+        '<textarea id="' + id + '" data-keep rows="' + (o.rows || 3) + '" spellcheck="false"' + (o.label ? ' aria-label="' + o.label + '"' : '') + (o.placeholder ? ' placeholder="' + o.placeholder + '"' : '') + '>' + value + '</textarea>' +
         (o.foot || '') + '</div>';
     }
     return '<div class="tked' + (o.cls ? ' ' + o.cls : '') + '"' + attr('ed', id) + '>' +
@@ -23,7 +25,7 @@
         return '<button type="button" class="tked-tab"' + attr('act', 'ed-mode') + attr('ed', id) + attr('mode', m) + ' aria-pressed="' + ((m === 'preview') === on) + '">' + (m === 'write' ? wsT("js.tk.ed.write") : wsT("js.tk.ed.preview")) + '</button>';
       }).join('') + '</div>' +
       '<textarea id="' + id + '" data-keep data-mention rows="' + (o.rows || 3) + '" aria-autocomplete="list" aria-controls="tkmpop" aria-expanded="false"' +
-      (o.label ? ' aria-label="' + o.label + '"' : '') + (o.placeholder ? ' placeholder="' + o.placeholder + '"' : '') + (on ? ' hidden' : '') + '>' + esc(o.value || '') + '</textarea>' +
+      (o.label ? ' aria-label="' + o.label + '"' : '') + (o.placeholder ? ' placeholder="' + o.placeholder + '"' : '') + (on ? ' hidden' : '') + '>' + value + '</textarea>' +
       '<div id="' + id + '-pv" class="' + pvClass(id, o.pv) + '"' + attr('pv', o.pv || '') + ' aria-live="polite"' + (on ? '' : ' hidden') + '>' + pvHtml(id) + '</div>' +
       (o.foot || '') + '</div>';
   }

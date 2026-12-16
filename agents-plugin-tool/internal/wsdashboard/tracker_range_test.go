@@ -238,7 +238,7 @@ done();
 		t.Error("keys on the capsule are not routed to menuKey")
 	}
 	listen := trackerFn(t, `function listen\(\)`, false)
-	resize := regexp.MustCompile(`window\.addEventListener\('resize', function \(\) \{[^\n]*`).FindString(listen)
+	resize := regexp.MustCompile(`(?s)window\.addEventListener\('resize', function \(\) \{.*?\n    \}\);`).FindString(listen)
 	if !strings.Contains(resize, "if (MN) closeMenu(false);") {
 		t.Error("a resize no longer closes the capsule menu")
 	}

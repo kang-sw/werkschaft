@@ -639,18 +639,17 @@ func TestWerkInterruptAbortsTheTurnAndTheSessionStays(t *testing.T) {
 		mails := got.lead()
 		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
 	})
-	// The turn ends as an aborted one: it settles with no reply and no error,
-	// as an interrupted turn of every other harness does.
+	// The interrupt ends this task and leaves the session usable.
 	if rep := got.lead()[0]; rep.recipient != leadParent.ReplyID || rep.env.From != "" ||
-		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "(no final message)" || rep.hold != nil {
+		rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || rep.env.Content != "turn interrupted: turn aborted" || rep.hold != nil {
 		t.Fatalf("interrupted child mail = %+v", rep)
 	}
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "" || res.Error != "" {
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnInterrupted || res.Message != "" || res.Error != "turn aborted" {
 		t.Fatalf("interrupted wait = %+v, err=%v", res, err)
 	}
-	if rec := werkRecord(t, h, id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+	if rec := werkRecord(t, h, id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
 		t.Fatalf("interrupted record = %+v", rec)
 	}
 	if st := h.state(id); !st.Process {

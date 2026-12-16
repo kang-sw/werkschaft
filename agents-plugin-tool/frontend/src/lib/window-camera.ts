@@ -20,8 +20,8 @@ export {
 } from "./capture-context.ts";
 export type { CollectGuards } from "./capture-context.ts";
 
-// Status-bar window camera: the shell's picker/arm controller, the pinned
-// session frame's frozen overlay, and the frozen generation. Nothing here talks HTTP or persists state.
+// Status-bar window camera: the shell owns picking, capture and review.
+// Only the final Apply crosses into the pinned session frame.
 
 export type Translate = (key: string, ...args: (string | number)[]) => string;
 
@@ -29,6 +29,7 @@ export type Translate = (key: string, ...args: (string | number)[]) => string;
 export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
 // Mirrors IMG_BYTES in dashboard-composer-images.js (10 MiB); keep equal.
 export const CAPTURE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const CAPTURE_NOTE_MAX_BYTES = 64 * 1024; // boundedWindowCapture in capture-serialization.ts
 export const CAPTURE_WINDOW_CAP = "capture.window.v1";
 export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
 export const CHROME_RESTORE_MS = 4000;
@@ -133,10 +134,7 @@ export type ShellCameraHost = {
   pin(): CameraPin | null;
   // The pinned receiver still shows the same frame generation.
   alive(pin: CameraPin): boolean;
-  // Post the frozen generation to the pinned frame; false when it is gone.
-  deliver(pin: CameraPin, frozen: FrozenDelivery): boolean;
-  // Tell the pinned frame to drop the overlay for id, if it still lives.
-  cancelFrame(pin: CameraPin, id: string): void;
+  openReview(pin: CameraPin, frozen: FrozenDelivery, onClose: (reason: string) => void): FrozenOverlay;
   toast(text: string): void;
 };
 export type ShellCameraOptions = {
@@ -159,7 +157,6 @@ export type ShellCamera = {
   // host's always-on shortcut, resolving target metadata through list() first.
   capture(target: number, entry?: CameraPin | null): void;
   check(): void;
-  frameState(id: string, state: string): void;
   state(): CameraState;
   dispose(): void;
 };
@@ -172,7 +169,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
   let state: CameraState = "idle";
   let pin: CameraPin | null = null;
   let armed: { id: string; target: number; label: string; source: WindowSource } | null = null;
-  let review: string | null = null;
+  let review: { id: string; overlay?: FrozenOverlay } | null = null;
   let pop: HTMLElement | null = null;
   let popCleanup: (() => void) | null = null;
   let chromeTimer = 0;
@@ -206,9 +203,13 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
   }
   function reset(): void {
     armSeq++;
+    const overlay = review?.overlay;
     armed = null;
     review = null;
     pin = null;
+    // Detach the owner first. Closing a dialog can synchronously restore
+    // focus and invoke the review's own onClose callback.
+    overlay?.close("cancel");
     chromeShow();
     set("idle");
   }
@@ -218,20 +219,21 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     try { camera.cancel(id); } catch { /* host gone */ }
   }
   function abort(toastKey: string | null): void {
-    const id = armed ? armed.id : review;
-    const p = pin, r = review;
+    const id = armed?.id ?? review?.id;
     closePicker(false);
-    if (id) release(id);
-    if (p && r) host.cancelFrame(p, r);
     reset();
+    if (id) release(id);
     if (toastKey) host.toast(t(toastKey));
   }
 
   // Picker ----------------------------------------------------------------
-  function closePicker(focus: boolean): void {
+  function closePicker(focus: boolean, keepPin = false): void {
     if (popCleanup) { popCleanup(); popCleanup = null; }
     if (pop) { pop.remove(); pop = null; }
-    if (state === "picking") set("idle");
+    if (state === "picking") {
+      if (!keepPin) pin = null;
+      set("idle");
+    }
     if (focus) button.focus({ preventScroll: true });
   }
   function mk<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -347,7 +349,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     const captureFn = camera.capture;
     if (typeof captureFn !== "function") { arm(target); return; }
     if (!pin || !host.alive(pin)) { abort("js.camera.cancelled"); return; }
-    closePicker(false);
+    closePicker(false, true);
     const id = newCaptureId(), seq = ++armSeq;
     armed = { id, target: target.id, label: target.label, source: target.source };
     set("arming");
@@ -355,7 +357,7 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       // The frozen event can arrive before the invoke reply, moving this
       // request from armed into review. Never release the live request.
       if (ok) {
-        if (armed?.id !== id && review !== id) release(id);
+        if (armed?.id !== id && review?.id !== id) release(id);
         return;
       }
       if (seq !== armSeq || !armed || armed.id !== id) return;
@@ -369,13 +371,13 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
   }
   function arm(target: CaptureTarget): void {
     if (!pin || !host.alive(pin)) { abort("js.camera.cancelled"); return; }
-    closePicker(false);
+    closePicker(false, true);
     const id = newCaptureId(), seq = ++armSeq;
     armed = { id, target: target.id, label: target.label, source: target.source };
     set("arming");
     button.focus({ preventScroll: true });
     Promise.resolve().then(() => camera.arm(id, target.id)).then((ok) => {
-      if (seq !== armSeq || !armed || armed.id !== id) { if (ok) release(id); return; }
+      if (seq !== armSeq || !armed || armed.id !== id) { if (ok && review?.id !== id) release(id); return; }
       if (!ok) { reset(); host.toast(t("js.camera.arm.failed")); return; }
       if (state === "arming") set("armed");
     }, () => {
@@ -397,22 +399,28 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       if (!host.alive(p)) { abort("js.camera.cancelled"); return; }
       const png = decodePng(frame.png_base64);
       if (!png) { abort("js.camera.failed"); return; }
-      const ok = host.deliver(p, { id: frame.id, source: frame.source, label: a.label, viewport: frame.viewport, png, snapshot: frame.snapshot });
-      if (!ok) { abort("js.camera.cancelled"); return; }
       armed = null;
-      review = frame.id;
+      const current: NonNullable<typeof review> = { id: frame.id };
+      review = current;
       set("review");
+      try {
+        const overlay = host.openReview(p, {
+          id: frame.id, source: frame.source, label: a.label, viewport: frame.viewport, png, snapshot: frame.snapshot,
+        }, () => {
+          if (review !== current) return;
+          review = null;
+          reset();
+          release(current.id);
+        });
+        if (review === current) current.overlay = overlay;
+        else overlay.close("cancel");
+      } catch {
+        if (review === current) abort("js.camera.failed");
+      }
       return;
     }
-    if ((ev.type === "cancelled" || ev.type === "failed") && armed && ev.id === armed.id) {
-      reset();
-      if (ev.type === "failed") host.toast(t("js.camera.failed"));
-      return;
-    }
-    // The host ended a frozen capture on its own: drop the frame's overlay.
-    if ((ev.type === "cancelled" || ev.type === "failed") && review && ev.id === review) {
-      const p = pin, r = review;
-      if (p) host.cancelFrame(p, r);
+    // Host invalidation already released native suppression.
+    if ((ev.type === "cancelled" || ev.type === "failed") && ev.id && ev.id === (armed?.id ?? review?.id)) {
       reset();
       if (ev.type === "failed") host.toast(t("js.camera.failed"));
     }
@@ -434,6 +442,9 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
     }
   });
 
+  const view = doc.defaultView || window;
+  const pageHide = () => abort(null);
+  view.addEventListener("pagehide", pageHide);
   set("idle");
   return {
     toggle(entry?: CameraPin | null) {
@@ -467,11 +478,9 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       if (state === "idle") return;
       if (!pin || !host.alive(pin)) abort(state === "picking" ? null : "js.camera.cancelled");
     },
-    frameState(id: string, s: string) {
-      if (state === "review" && review === id && s === "closed") { release(id); reset(); }
-    },
     state() { return state; },
     dispose() {
+      view.removeEventListener("pagehide", pageHide);
       abort(null);
       offEvent();
       offCollect();
@@ -479,38 +488,57 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
   };
 }
 
-// --- frame overlay ----------------------------------------------------------
+// --- shell overlay ----------------------------------------------------------
 
 export type CaptureSpec = {
   card: "window"; rect: Rect; image: Blob; raster: "ok"; lineage: null; lineageState: CaptureLineageState; note: string;
   context: CaptureContext; projection: CaptureProjection | null;
 };
-export type ComposerLike = {
-  openCaptureNote(target: {
+// A timeout leaves delivery uncertain. Retry the same immutable request until
+// a definitive reply, a changed Apply, or teardown of the pinned review.
+export type CameraApply = { captureId: string; requestId: string; spec: CaptureSpec };
+export type CameraReply = { ok: boolean; reason?: string };
+export type CameraReviewHost = {
+  openCaptureNote(layer: HTMLDialogElement, target: {
     key: string; title: string; content: HTMLElement; value: string; anchorRect: DOMRectReadOnly | Record<string, number>;
-    applyLabel: string; onApply(text: string): void; onCancel(reason?: string): void;
-  }): { close(reason?: string): void };
-  addPreviewRegionCapture(spec: CaptureSpec): { ok: boolean; reason?: string } | null | undefined;
+    applyLabel: string; onApply(text: string, sendAndSteer: boolean): void; onCancel(reason?: string): void;
+  }): {
+    close(reason?: string): void; reposition?(): void;
+    getElement(): HTMLElement; cancelVoice(options: { discardLast: boolean }): void;
+  };
+  attach(request: CameraApply, signal: AbortSignal, sendAndSteer: boolean): Promise<CameraReply>;
 };
+export const CAMERA_ACK_TIMEOUT_MS = 4000;
 export type FrozenOverlayOptions = {
   doc: Document;
   frozen: FrozenDelivery;
   recipient: string;
-  composer: ComposerLike;
+  host: CameraReviewHost;
   t: Translate;
   toast(text: string): void;
   onClose(reason: string): void;
 };
-export type FrozenOverlay = { close(reason: string): void; layer: HTMLElement };
+export type FrozenOverlay = { close(reason: string): void; layer: HTMLDialogElement };
 type Result = { rect: Rect; crop: Rect; image: Blob; context: CaptureContext; density: { sx: number; sy: number } };
 
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
+function isFallbackFocus(doc: Document, el: Element | null): boolean {
+  return !el || el === doc.body || el === doc.documentElement;
+}
+
+function isLiveFocusTarget(doc: Document, el: Element | null, allowBody = false): el is HTMLElement {
+  if (!el || (!allowBody && isFallbackFocus(doc, el))) return false;
+  if (!el.isConnected || el.ownerDocument !== doc) return false;
+  if (el.matches(":disabled") || el.closest("[hidden], [inert], dialog:not([open])")) return false;
+  return typeof (el as Partial<HTMLElement>).focus === "function";
+}
+
 // openFrozenOverlay draws the frozen generation fitted (contain) over the
-// whole frame viewport and runs the card camera's interaction model on it:
+// whole shell viewport and runs the card camera's interaction model on it:
 // draw, move, resize, reselect, a shared capture note, latest-result apply.
 export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
-  const { doc, frozen, t, composer } = o;
+  const { doc, frozen, t, host } = o;
   const view = doc.defaultView || window;
   const mk = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] => {
     const el = doc.createElement(tag);
@@ -518,10 +546,35 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (text !== undefined) el.textContent = text;
     return el;
   };
-  const layer = mk("div", "pv-rc-layer wcam-layer");
+  const opener = !isFallbackFocus(doc, doc.activeElement) ? doc.activeElement : null;
+  const openerFrame = opener?.tagName === "IFRAME" ? opener as HTMLIFrameElement : null;
+  let innerWin: Window | null = null;
+  let innerDoc: Document | null = null;
+  let innerFocus: HTMLElement | null = null;
+  // Native dialog focus restoration stops at an iframe boundary, and Chromium
+  // can leave doc.activeElement on body after closing over an editable child.
+  if (openerFrame) {
+    try {
+      innerWin = openerFrame.contentWindow;
+      innerDoc = openerFrame.contentDocument;
+      const rawInner = innerDoc?.activeElement ?? null;
+      if (innerDoc && rawInner && (
+        !isFallbackFocus(innerDoc, rawInner) ||
+        (rawInner as Partial<HTMLElement>).isContentEditable ||
+        rawInner.hasAttribute("tabindex")
+      )) {
+        innerFocus = rawInner as HTMLElement;
+      }
+    } catch {
+      innerWin = null;
+      innerDoc = null;
+      innerFocus = null;
+    }
+  }
+  const layer = mk("dialog", "pv-rc-layer wcam-layer");
   layer.setAttribute("data-wcam-layer", "");
   layer.setAttribute("data-bpc-exempt", "");
-  layer.setAttribute("role", "dialog");
+  layer.autofocus = true;
   layer.setAttribute("aria-label", t("js.camera.overlay.label"));
   const img = mk("img", "wcam-img");
   img.alt = "";
@@ -597,7 +650,10 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   let result: Result | null = null, resultAt = -1, resultSeq = 0, pending: Promise<void> | null = null, invalid = false;
   // An Apply that arrives mid-drag waits for the drag's own crop.
   let applyAfterDrag: (() => void) | null = null;
-  let note: { close(reason?: string): void } | null = null, noteGen = 0, noteText = "";
+  let note: ReturnType<CameraReviewHost["openCaptureNote"]> | null = null, noteGen = 0, noteText = "";
+  let retry: CameraApply | null = null, sending: AbortController | null = null;
+  const feedback = mk("div", "wcam-feedback");
+  feedback.setAttribute("role", "alert");
   let noteContent: HTMLElement | null = null, thumbURL = "";
   const pngURL = URL.createObjectURL(frozen.png);
   const cleanups: (() => void)[] = [];
@@ -659,16 +715,13 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     hint.classList.toggle("is-warn", warn);
     (hint.lastChild as HTMLElement).textContent = warn ? t("js.camera.overlay.invalid") : t("js.camera.overlay.hint");
     annotate.sync(layout);
-    if (note) {
-      const shared = (view as unknown as { BoardPopupComposer?: { shared?: () => { reposition(): void } } }).BoardPopupComposer;
-      shared?.shared?.().reposition();
-    }
+    note?.reposition?.();
   }
   function clampPoint(x: number, y: number): { x: number; y: number } {
     return { x: Math.max(content.x, Math.min(content.x + content.width, x)), y: Math.max(content.y, Math.min(content.y + content.height, y)) };
   }
   function onDown(e: PointerEvent): void {
-    if (!ready || drag) return;
+    if (!ready || drag || sending || (e.target as Element | null)?.closest(".bpc-pop, .desktop-caps")) return;
     if (annotate.handlePointerDown(e)) return;
     if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     const tgt = e.target as Element | null;
@@ -726,7 +779,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (waiting) waiting();
   }
   function selectFull(): void {
-    if (closed || !ready || drag) return;
+    if (closed || !ready || drag || sending) return;
     noteClose();
     fromStep2 = false;
     annotate.exit(true);
@@ -758,6 +811,8 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     render();
   }
   function invalidate(keepProducing = false): void {
+    retry = null;
+    feedback.textContent = "";
     resultSeq++;
     pending = null;
     if (!keepProducing) annotate.setProducing(false);
@@ -845,24 +900,26 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     wrap.appendChild(mk("span", "pv-rc-thumb-badge", "PNG"));
     row.appendChild(wrap);
     c.appendChild(row);
+    c.appendChild(feedback);
     return c;
   }
   function noteValue(): string | null {
-    const ta = doc.querySelector<HTMLTextAreaElement>('.bpc-pop[data-kind="capture-note"] .bpc-input');
+    const ta = layer.querySelector<HTMLTextAreaElement>('.bpc-pop[data-kind="capture-note"] .bpc-input');
     return ta ? ta.value : null;
   }
   function noteOpen(): void {
     if (closed || !result || !noteContent) return;
     if (note) { render(); return; }
     const gen = ++noteGen;
-    note = composer.openCaptureNote({
+    note = host.openCaptureNote(layer, {
       key: "window-capture:" + frozen.id, title: t("js.camera.note.title"), content: noteContent, value: noteText,
       anchorRect, applyLabel: t("js.camera.note.attach"),
-      onApply: (text: string) => {
+      onApply: (text, sendAndSteer) => {
         if (gen !== noteGen) return;
+        noteGen++;
         note = null;
         noteText = typeof text === "string" ? text : "";
-        apply(noteText);
+        apply(noteText, sendAndSteer);
       },
       onCancel: (reason?: string) => {
         if (gen !== noteGen) return;
@@ -885,6 +942,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   }
   function reselect(): void {
     noteClose();
+    layer.focus({ preventScroll: true });
     invalidate();
     invalid = false;
     result = null;
@@ -897,31 +955,61 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     annotate.exit(true);
     render();
   }
-  function apply(text: string): void {
+  function refuse(key: string, ...args: number[]): void {
+    feedback.textContent = t(key, ...args);
+    noteOpen();
+  }
+  function requestFor(res: Result, text: string): CameraApply {
+    if (retry && retry.spec.image === res.image && retry.spec.note === text) return retry;
+    const projection = projectCaptureContext(res.context);
+    // Partial also covers unavailable frames and bounded work, so it cannot
+    // prove a deadline elapsed. Only complete zero-hit replies mean empty.
+    const lineageState = captureLineageState(projection, {
+      answered: !res.context.partial, hits: res.context.hits.length,
+    });
+    return { captureId: frozen.id, requestId: newCaptureId(), spec: {
+      card: "window", rect: res.rect, image: res.image, raster: "ok", lineage: null, lineageState, note: text,
+      context: res.context, projection,
+    } };
+  }
+  async function attach(request: CameraApply, sendAndSteer: boolean): Promise<void> {
+    const attempt = sending = new AbortController();
+    full.disabled = true;
+    layer.setAttribute("aria-busy", "true");
+    layer.focus({ preventScroll: true });
+    // Aborting also withdraws permission to consume a queued postMessage.
+    // Bound even a host which never settles its promise.
+    const expired = new Promise<CameraReply>((resolve) => {
+      attempt.signal.addEventListener("abort", () => resolve({ ok: false, reason: "timeout" }), { once: true });
+    });
+    const timer = view.setTimeout(() => attempt.abort(), CAMERA_ACK_TIMEOUT_MS);
+    let reply: CameraReply;
+    try {
+      reply = await Promise.race([host.attach(request, attempt.signal, sendAndSteer), expired]);
+    } catch {
+      attempt.abort();
+      reply = { ok: false, reason: "timeout" };
+    } finally {
+      view.clearTimeout(timer);
+    }
+    if (closed || sending !== attempt) return;
+    sending = null;
+    full.disabled = false;
+    layer.removeAttribute("aria-busy");
+    if (reply.ok) { close("applied"); return; }
+    if (reply.reason === "no-session") { close("no-session"); o.toast(t("js.camera.apply.nosession")); return; }
+    retry = reply.reason === "timeout" ? request : null;
+    refuse(retry ? "js.companion.messenger.action_timeout" : "js.camera.apply.unsupported");
+  }
+  function apply(text: string, sendAndSteer: boolean): void {
     const go = (): void => {
-      if (closed) return;
+      if (closed || sending) return;
       const res = result && resultAt === resultSeq ? result : null;
       if (!res) { invalid = true; render(); return; }
-      if (res.image.size > CAPTURE_IMAGE_MAX_BYTES) {
-        o.toast(t("js.camera.apply.toolarge"));
-        noteOpen();
-        return;
-      }
-      const projection = projectCaptureContext(res.context);
-      // Partial also covers unavailable frames and bounded work, so it cannot
-      // prove a deadline elapsed. Only complete zero-hit replies mean empty.
-      const lineageState = captureLineageState(projection, {
-        answered: !res.context.partial, hits: res.context.hits.length,
-      });
-      const out = composer.addPreviewRegionCapture({
-        card: "window", rect: res.rect, image: res.image, raster: "ok", lineage: null, lineageState, note: text,
-        context: res.context, projection,
-      });
-      if (out && out.ok) { close("applied"); return; }
-      if (out && out.reason === "no-session") { o.toast(t("js.camera.apply.nosession")); close("no-session"); return; }
-      // Fails closed while the composer does not accept window cards.
-      o.toast(t("js.camera.apply.unsupported"));
-      noteOpen();
+      if (res.image.size > CAPTURE_IMAGE_MAX_BYTES) { refuse("js.camera.apply.toolarge"); return; }
+      const bytes = new TextEncoder().encode(text).byteLength;
+      if (bytes > CAPTURE_NOTE_MAX_BYTES) { refuse("js.memo.toolong", bytes, CAPTURE_NOTE_MAX_BYTES); return; }
+      void attach(requestFor(res, text), sendAndSteer);
     };
     // Wait for an active drag and then the latest produce; re-check after a
     // replacement while waiting.
@@ -935,9 +1023,41 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     };
     void latest();
   }
+  function sameLiveFrame(): boolean {
+    if (!openerFrame) return false;
+    try {
+      if (openerFrame.contentDocument !== innerDoc || openerFrame.contentWindow !== innerWin) return false;
+      return !innerDoc || (innerDoc.defaultView !== null && innerDoc.defaultView === innerWin);
+    } catch {
+      return false;
+    }
+  }
+  function restoreFocus(): void {
+    if (!opener || !isLiveFocusTarget(doc, opener)) return;
+    const active = doc.activeElement;
+    const leftAtFallback = isFallbackFocus(doc, active) || layer.contains(active);
+    if (!leftAtFallback && active !== opener) return;
+    if (openerFrame) {
+      if (!sameLiveFrame()) return;
+      if (innerDoc && innerFocus) {
+        let innerActive: Element | null = null;
+        try { innerActive = innerDoc.activeElement; } catch { return; }
+        if (!isFallbackFocus(innerDoc, innerActive) && innerActive !== innerFocus) return;
+        if (isLiveFocusTarget(innerDoc, innerFocus, true)) {
+          innerFocus.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (leftAtFallback) openerFrame.focus({ preventScroll: true });
+      return;
+    }
+    if (leftAtFallback) opener.focus({ preventScroll: true });
+  }
   function close(reason: string): void {
     if (closed) return;
     closed = true;
+    sending?.abort();
+    sending = null;
     applyAfterDrag = null;
     invalidate();
     if (note) { noteGen++; const n = note; note = null; n.close("close"); }
@@ -945,25 +1065,56 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (frame) { view.cancelAnimationFrame(frame); frame = 0; }
     cleanups.splice(0).forEach((fn) => { try { fn(); } catch { /* ignore */ } });
     annotate.dispose();
-    layer.remove();
+    try { if (layer.open) layer.close(); } catch { /* ignore */ }
+    try { layer.remove(); } catch { /* ignore */ }
+    try { restoreFocus(); } catch { /* ignore */ }
     URL.revokeObjectURL(pngURL);
     if (thumbURL) { URL.revokeObjectURL(thumbURL); thumbURL = ""; }
     o.onClose(reason);
   }
 
-  listen(layer, "pointerdown", (e) => onDown(e as PointerEvent));
+  listen(layer, "pointerdown", (e) => {
+    e.stopPropagation();
+    onDown(e as PointerEvent);
+  });
+  listen(layer, "click", (e) => e.stopPropagation());
   listen(layer, "pointermove", (e) => onMove(e as PointerEvent));
   listen(layer, "pointerup", (e) => onUp(e as PointerEvent));
   listen(layer, "pointercancel", (e) => onUp(e as PointerEvent));
   listen(layer, "lostpointercapture", (e) => onUp(e as PointerEvent));
-  listen(layer, "selectstart", (e) => e.preventDefault());
+  listen(layer, "selectstart", (e) => {
+    if (!(e.target as Element | null)?.closest?.(".bpc-pop")) e.preventDefault();
+  });
   listen(layer, "dragstart", (e) => e.preventDefault());
   listen(full, "click", (e) => { e.preventDefault(); selectFull(); });
   listen(x, "click", (e) => { e.preventDefault(); close("cancel"); });
   listen(view, "resize", () => { if (!ready) return; fit(); schedule(); });
-  listen(doc, "keydown", (e) => {
-    annotate.handleKeyDown(e as KeyboardEvent);
-  }, true);
+  listen(layer, "cancel", (e) => { e.preventDefault(); close("cancel"); });
+  listen(layer, "close", () => close("cancel"));
+  // The shell installs its window capture listener ahead of global shortcuts.
+  // Leave text editing and Ctrl+Enter to the local popup.
+  const shell = view as Window & { wsCameraKey?: (event: KeyboardEvent) => void };
+  const key = (event: KeyboardEvent): void => {
+    if (event.isComposing || event.keyCode === 229) {
+      if (event.key === "Escape") event.stopImmediatePropagation();
+      return;
+    }
+    if (event.defaultPrevented) return;
+    if (note && event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // This window listener precedes both the voice hub and the popup.
+      const state = note.getElement().getAttribute("data-voice");
+      if (state === "recording" || state === "transcribing" || state === "refining") {
+        note.cancelVoice({ discardLast: true });
+        return;
+      }
+      close("cancel");
+    } else if (annotate.handleKeyDown(event)) event.stopImmediatePropagation();
+  };
+  shell.wsCameraKey = key;
+  cleanups.push(() => { if (shell.wsCameraKey === key) delete shell.wsCameraKey; });
+  listen(layer, "keydown", (e) => e.stopPropagation());
   img.addEventListener("load", () => {
     if (closed) return;
     natural = { width: img.naturalWidth, height: img.naturalHeight };
@@ -975,9 +1126,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     render();
   }, { once: true });
   img.addEventListener("error", () => { if (!closed) { o.toast(t("js.camera.failed")); close("decode"); } }, { once: true });
-  img.src = pngURL;
-  doc.body.appendChild(layer);
-  render();
-  try { layer.tabIndex = -1; layer.focus({ preventScroll: true }); } catch { /* detached */ }
+  try {
+    doc.body.appendChild(layer);
+    layer.showModal();
+    layer.focus({ preventScroll: true });
+    img.src = pngURL;
+    render();
+  } catch {
+    close("failed");
+    o.toast(t("js.camera.failed"));
+  }
   return { close, layer };
 }

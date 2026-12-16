@@ -24,6 +24,7 @@
     var v = memberOf(viewerOf(ui.store)), me = VS.members[v];
     if (!me || me.removed || !me.admin) return;
     ui.orged = orgEdInit(VS.members, v, VS.orgs);
+    ui.orged.store = ui.store;
     var dl = $('tkorged');
     if (!dl) return;
     renderOrgEditor();
@@ -133,7 +134,7 @@
   }
   function renderOrgEditor() {
     var dl = $('tkorged'), body = $('tkorged-body') || dl, ed = ui.orged;
-    if (!dl || !ed || !VS) return;
+    if (!dl || !ed || ed.store !== ui.store || !VS) return;
     var hadSearch = document.activeElement && document.activeElement.id === 'tk-oe-q';
     var selStart = hadSearch ? document.activeElement.selectionStart : null;
     var selEnd = hadSearch ? document.activeElement.selectionEnd : null;
@@ -295,8 +296,8 @@
   }
   function orgEdSave() {
     var ed = ui.orged;
-    if (!ed || ed.saving || !ui.store) return;
-    var curVS = AD.view(ui.store) || VS, v = memberOf(viewerOf(ui.store));
+    if (!ed || ed.saving || !editorAvailable(ed.store)) return;
+    var curVS = AD.view(ed.store), v = memberOf(viewerOf(ed.store));
     var plan = orgEdPreflightAndBuild(ed, curVS && curVS.members, v, curVS && curVS.orgs);
     // Drop no-op staged changes already reflected in the current store view (Decision 8).
     var curParent = curVS && curVS.members ? orgTree(curVS.members).parentOf : {};
@@ -327,8 +328,8 @@
     ed.saving = true;
     ed.errors = {};
     renderOrgEditor();
-    AD.dispatch(ui.store, plan.events, function (res) {
-      if (ui.orged !== ed) return;
+    AD.dispatch(ed.store, plan.events, function (res) {
+      if (ui.orged !== ed || ui.store !== ed.store) return;
       ed.saving = false;
       if (!res || !res.ok) {
         var mapped = orgEdMapRefusal(plan.indexMap, res && res.refusal);

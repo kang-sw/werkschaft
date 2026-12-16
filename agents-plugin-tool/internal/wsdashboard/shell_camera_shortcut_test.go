@@ -9,3 +9,7 @@ import "testing"
 func TestShellCameraShortcutContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/shell-camera-shortcut.test.cjs")
 }
+
+func TestShellCameraShortcutMessageContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/shell-camera.test.cjs")
+}

@@ -1,6 +1,7 @@
 // Real Tracker composer, adapter and shared card in a narrow drawer.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
+const {applyDefaultTimeouts}=require('../../wstestutil/js/testwait.cjs');
 const {assetBundle}=require('./composer-meter-fixture.cjs');
 const {readAssetSource}=require('./asset-source.cjs');
 const B=assetBundle(),A=n=>fs.readFileSync(path.join(__dirname,'../assets',n),'utf8');
@@ -17,26 +18,30 @@ const choices={harnesses:[
  try{
   for(const theme of ['dark','light']){
    const page=await browser.newPage({viewport:{width:360,height:640}}),posts=[],errors=[];
+   applyDefaultTimeouts(page);
    let selection={harness:'alpha',model:'one',effort:'high'},conversation={id:'old',backend:'alpha',model:'one',effort:'high',lead:true,can_control:true};
    page.on('pageerror',e=>errors.push(e.message));
    await page.route('http://tracker.test/**',async route=>{
-    const req=route.request();let v=choices;
+    const req=route.request(),pathname=new URL(req.url()).pathname;
     if(req.method()==='POST'){
-     const body=req.postDataJSON();posts.push({path:new URL(req.url()).pathname,body});
+     const body=req.postDataJSON();posts.push({path:pathname,body});
      if(body.harness){selection={harness:body.harness,model:body.model||'',effort:body.effort||''};conversation={id:'new',backend:selection.harness,model:selection.model,effort:selection.effort};}
      else {selection={...selection,...body};conversation={...conversation,...body};}
-     v={selection,conversation};
+     return route.fulfill({contentType:'application/json',body:JSON.stringify({selection,conversation})});
     }
-    await route.fulfill({contentType:'application/json',body:JSON.stringify(v)});
+    if(pathname==='/support/choices') return route.fulfill({contentType:'application/json',body:JSON.stringify(choices)});
+    if(pathname==='/support/stores/store%2Fa') return route.fulfill({contentType:'application/json',body:JSON.stringify({selection,conversation})});
+    return route.fulfill({contentType:'text/html',body:'<!doctype html>'});
    });
    await page.goto('http://tracker.test/');
    await page.setContent('<!doctype html><html data-theme="'+theme+'"><style>'+B.css+
-    'body{margin:0;background:var(--wb-bg);color:var(--wb-fg)}'+trackerCss+'#tkdrawer{position:fixed;bottom:12px;left:20px;width:320px;height:400px}#tkdrawer .tk-dr-clip{height:400px!important;visibility:visible!important}#tkdrawer .tk-dr-body{height:380px!important;min-height:380px!important;overflow:visible!important}.tk[hidden],dialog.tk:not([open]){display:none!important}.tk{height:100%;display:flex;flex-direction:column}.tk .supslot{height:100%}</style><body>'+B.sprite+
-    '<header id="head" style="height:50px"><span id="slot"></span></header><main id="main"></main><button id="outside">Outside</button></body></html>');
+    'body{margin:0;background:var(--wb-bg);color:var(--wb-fg)}'+trackerCss+'#tkdrawer{position:fixed;bottom:12px;left:20px;width:320px;height:400px}#tkdrawer .tk-dr-clip{height:400px!important;visibility:visible!important}#tkdrawer .tk-dr-body{height:380px!important;min-height:380px!important;overflow:visible!important}.tk[hidden],dialog.tk:not([open]){display:none!important}.tk .supslot{height:100%}</style><body>'+B.sprite+
+    '<header id="head" style="height:50px"><span id="slot"></span></header><main id="main"></main><button id="outside" style="position:fixed;left:12px;bottom:12px">Outside</button></body></html>');
    await page.evaluate(en=>{window.wsT=(k,...a)=>(en[k]||k).replace(/\{(\d+)\}/g,(_,i)=>a[i]);},B.en);
    await page.addScriptTag({content:`
-var doc=document,inputMode="enter",seq=0;
+var doc=document,inputMode="enter",seq=0,tkOrder=["store/a"];
 function $(id){return doc.getElementById(id);}
+function q(sel,el){return Array.prototype.slice.call((el||doc).querySelectorAll(sel));}
 function mk(tag,cls,text){var e=doc.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 function rpBtn(cls,text){var e=mk("button",cls,text);e.type="button";return e;}
 function rpId(){return "field-"+(++seq);}
@@ -52,13 +57,19 @@ window.WebSocket=undefined;
 var compact=false;function shStage(fn){fn()}function shHolding(){return false}
 `+tracker+`
 window.__setSupChoices=function(v){supChoices=v};
+window.__getSupChat=function(id){return supChats[id]||null};
 var trackerView=function(){return {store:{name:'store/a',label:'Store A',remote:null},viewer:{member:'me',stream:'me.pc',isMember:true,admin:true},now:new Date().toISOString(),sync:{online:true,unpushed:[],wikiWarnings:[]},members:{me:{id:'me',name:'Me',leads:[],keys:[],revoked:[],profile:{given:'Me'}}},priority:{names:['Normal'],default:0},attachments:{max_bytes:1000000},labels:[],clones:[],admins:['me'],rolesProblems:[],heads:{},items:{},assignments:{},requests:{},rules:{},comments:{},events:[],notices:[],itemOrder:[],html:{items:{},comments:{}},stats:{events:0,commits:0,flagged:0,concurrent:0},my:{badge:[],assignments:[],given:[],team:[],created:[],received:{pending:[],answered:[],sent:[]},today:{work:[],pending:[],confirms:[]},requests:{incoming:[],outgoing:[]},related:{cc:[],mentioned:[],closed:[]},ccNotices:[]}}};
-window.tkAdapter={stores:function(){return ['store/a']},view:function(){return trackerView()},error:function(){return ''},seen:function(){return {badge:{},read:{}}},markSeen:function(){},check:function(id,done){if(done)done()},sync:function(id,done){if(done)done({pushed:0})},detail:function(){return true},onChange:function(){},caps:{origin:false,attach:false,addMember:false},ext:{},wiki:false};
-window.tkApi=WsTracker.mount(window.tkAdapter,{header:document.getElementById('head'),qsSlot:document.getElementById('slot'),pageParent:document.getElementById('main')});window.__tracker.ui.open='store/a';window.tkApi.refresh();`});
-   await page.evaluate(({selection,conversation,choices})=>{
-    window.__setSupChoices(choices);var slot=document.createElement('div');slot.className='supslot';document.getElementById('tkbody').appendChild(slot);var c=window.__chat=supChat('store/a');c.loaded=true;c.sel=selection;c.conv=conversation;
-    slot.appendChild(c.root);supDraw(c);var wsm=document.createElement('div');wsm.className='wsm-pop';wsm.style.cssText='position:fixed;left:4px;top:4px;width:24px;height:24px;z-index:99';wsm.textContent='@';document.body.appendChild(wsm);
-   },{selection,conversation,choices});
+window.tkAdapter={stores:function(){return ['store/a']},view:function(){return trackerView()},error:function(){return ''},seen:function(){return {badge:{},read:{}}},markSeen:function(){},check:function(id,done){if(done)done()},sync:function(id,done){if(done)done({pushed:0})},detail:function(){return true},onChange:function(){},caps:{origin:false,attach:false,addMember:false},ext:supExt(),wiki:false};
+window.tkApi=WsTracker.mount(window.tkAdapter,{header:document.getElementById('head'),qsSlot:document.getElementById('slot'),pageParent:document.getElementById('main'),drawerHeight:function(){return 400}});window.tkApi.openStore('store/a');`});
+   await page.locator('#tkbody .ptab[data-tab="chat"]').waitFor();
+   await page.locator('#tkbody .ptab[data-tab="chat"]').click();
+   await page.locator('#tkbody .supslot[data-store="store/a"] .supchat').waitFor();
+   await page.waitForFunction(()=>window.__getSupChat&&window.__getSupChat('store/a')?.loaded);
+   await page.evaluate(({choices})=>{
+    window.__setSupChoices(choices);
+    window.__chat=window.__getSupChat('store/a');
+    var wsm=document.createElement('div');wsm.className='wsm-pop';wsm.style.cssText='position:fixed;left:4px;top:4px;width:24px;height:24px;z-index:99';wsm.textContent='@';document.body.appendChild(wsm);
+   },{choices});
    const harness=page.locator('.cc-harness'),model=page.locator('.cc-model'),portal=page.locator('#harness-popover'),drawer=page.locator('#tkdrawer');
    const drawerOpen=async label=>assert.equal(await drawer.evaluate(e=>e.classList.contains('open')),true,label);
    await drawerOpen('the real WsTracker drawer is open before composer interaction');await harness.dispatchEvent('click');assert.deepEqual(errors,[]);await page.locator('[data-hs-target="offline"]').waitFor();await drawerOpen('opening #harness-popover keeps the Tracker drawer open');
