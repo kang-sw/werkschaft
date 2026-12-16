@@ -22,8 +22,6 @@ type Options struct {
 	CacheRoot string
 	LookPath  func(string) (string, error)
 	Probe     func(context.Context, string, bool) (string, error)
-
-	BaseURL string // Deprecated: remove with the legacy installer fixtures.
 }
 
 // SystemOptions enables system host discovery and bounded version probes.

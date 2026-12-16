@@ -158,6 +158,15 @@ func TestManagerNoImplicitHostOrStandaloneFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacy, ".ws-ready"), marker, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A valid legacy install cannot stand in for a missing SDK or host.
+	sdk := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk")
+	if err := os.WriteFile(sdk, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireUnavailable(t, NewManager(opts), "Pi SDK", "cache")
+	if err := os.Remove(sdk); err != nil {
+		t.Fatal(err)
+	}
 	requireReady(t, NewManager(opts).Status(), node, false)
 	withoutNode := opts
 	withoutNode.LookPath = nil
@@ -165,6 +174,12 @@ func TestManagerNoImplicitHostOrStandaloneFallback(t *testing.T) {
 	opts.Probe = nil
 	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", node)
 	requireUnavailable(t, NewManager(opts), "22.19", "Desktop")
+
+	// Older daemons still use their own executable and readiness marker.
+	if string(readFixture(t, filepath.Join(legacy, name))) != "legacy" ||
+		string(readFixture(t, filepath.Join(legacy, ".ws-ready"))) != string(marker) {
+		t.Fatal("SDK resolution modified the legacy install")
+	}
 }
 
 func TestManagerRejectsUnusableHostBeforeProbe(t *testing.T) {
