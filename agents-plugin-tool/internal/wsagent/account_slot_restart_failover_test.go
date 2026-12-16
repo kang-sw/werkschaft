@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1036,6 +1037,8 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 
 	logPath := filepath.Join(t.TempDir(), "standin-f5.jsonl")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	proc, err := boundPi.Start(context.Background(), StartSpec{
 		Root:             root,
 		Dir:              t.TempDir(),
@@ -1054,10 +1057,8 @@ func TestReviewFinding5_PiRPCDefaultSlotDoesNotFallBackToActiveNamedSlot(t *test
 	if len(recs) == 0 {
 		t.Fatal("stand-in Pi RPC did not record boot log")
 	}
-	for _, kv := range recs[0].Env {
-		if val, ok := strings.CutPrefix(kv, "PI_CODING_AGENT_DIR="); ok && filepath.Clean(val) == filepath.Clean(workPi) {
-			t.Fatalf("Pi RPC default switch relaunched active named slot workPi=%q (env=%v)", workPi, kv)
-		}
+	if !slices.Equal(recs[0].Argv, []string{"--stdio"}) || !slices.Contains(recs[0].Env, "PI_CODING_AGENT_DIR="+defaultPi) {
+		t.Fatal("explicit default slot did not bind the default Pi home on the isolated host")
 	}
 }
 
