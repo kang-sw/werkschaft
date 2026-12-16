@@ -16,6 +16,7 @@ import (
 
 func builtinConfigDefaults() map[string]string {
 	defaults := map[string]string{
+		wsconfig.ItemCodexAppServerMultiplexer:            codexAppServerMultiplexerKey.Default,
 		wsconfig.ComputerUsePathKey:                       computerUsePathKey.Default,
 		wsconfig.ComputerUseMirrorKey:                     computerUseMirrorKey.Default,
 		wsconfig.ItemHostedLeadIdleTimeoutSeconds:         leadIdleTimeoutKey.Default,

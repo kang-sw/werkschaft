@@ -293,6 +293,10 @@ const (
 	// package manifests supply the default.
 	ItemAgyACPMultiplexer = "agy.acp_multiplexer"
 
+	// ItemCodexAppServerMultiplexer opts hosted Codex launches into shared app-server processes.
+	// Read from repo/project/global/builtin layers; disabled by default.
+	ItemCodexAppServerMultiplexer = "codex.app_server_multiplexer"
+
 	// ItemExecNativeToolRemoval is the per-harness rollout switch of the
 	// exec cutover: on (the default) launches a dashboard-hosted session
 	// with its native process tools removed in favour of the ws exec tools,
@@ -344,6 +348,7 @@ func init() {
 	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
 		RegisterDefaultScope(ItemWorkflowTrackerEnabled+"."+bucket, ScopeGlobal)
 	}
+	RegisterDefaultScope(ItemCodexAppServerMultiplexer, ScopeGlobal)
 	// Code mode defaults to global on the bare key and every harness bucket.
 	RegisterDefaultScope(ItemMCPCodeMode, ScopeGlobal)
 	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
