@@ -202,7 +202,10 @@ function server(initial: Panel[]) {
     nextPost = undefined;
     return blocked ? blocked(payload) : commit(payload);
   }
-  return { hold, post, writes, publish, commit, persisted: () => structuredClone(panels) };
+  async function read(): Promise<Snapshot> {
+    return { rev, panels: structuredClone(panels) };
+  }
+  return { hold, post, read, writes, publish, commit, persisted: () => structuredClone(panels) };
 }
 
 function fixture(t: TestContext, initial: Panel[] = []) {
@@ -250,7 +253,7 @@ function fixture(t: TestContext, initial: Panel[] = []) {
       return;
     }
     state.rev = snap.rev;
-    state.panels = structuredClone(snap.panels);
+    state.panels = structuredClone([...snap.panels, ...dock.retain(snap.panels)]);
     state.writable = snap.writable ?? state.writable;
     for (const [id, body] of shells) {
       if (state.panels.some(p => p.id === id)) continue;
@@ -273,7 +276,14 @@ function fixture(t: TestContext, initial: Panel[] = []) {
       body.replaceChildren();
       body.appendChild(doc.createElement("unavailable"));
     },
-    apply: deliver, post: api.post, ready: async () => true,
+    apply: deliver, post: api.post, read: () => api.read(), ready: async () => true,
+    dismiss(id) {
+      state.panels = state.panels.filter(p => p.id !== id);
+      doc.body.removeChild(shell(id));
+      shells.delete(id);
+      if (state.active === id) state.active = null;
+      dock.reconcile();
+    },
     allowed: () => !state.history && !state.remote,
     writable: () => state.writable, active: () => state.active, epoch: () => state.epoch,
     show(id) {

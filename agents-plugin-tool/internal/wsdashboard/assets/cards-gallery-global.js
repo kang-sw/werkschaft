@@ -8,6 +8,7 @@
   var globalPanels = [], globalPresets = [], globalRev = 0, globalWritable = false;
   var globalLoaded = false, globalFetching = null, globalDisposed = false;
   var globalVisibilityObserver = null, globalShown = null;
+  var localDockIds = new Set();
   // globalRevalidate marks a memo-seeded catalog that no server snapshot has
   // confirmed yet. It outlives session resets; only an applied server snapshot
   // clears it (seedGlobalSnapshot never does).
@@ -281,11 +282,14 @@
     });
   }
   function globalConfirmed() { return globalLoaded && !globalRevalidate && !globalDisposed; }
+  function readGlobalPanels() {
+    return fetch("/api/gallery/global-panels", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+  }
   function fetchGlobalPanels() {
     if (globalFetching) return globalFetching;
     if (globalDisposed || !window.fetch) return Promise.resolve(false);
-    globalFetching = fetch("/api/gallery/global-panels", { credentials: "same-origin", cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    globalFetching = readGlobalPanels()
       .then(function (snap) { applyGlobalSnapshot(snap, true); return globalConfirmed(); },
         function () { return false; })
       .finally(function () { globalFetching = null; });
@@ -337,6 +341,14 @@
     panels: function () { return globalPanels; },
     body: function (id) { return globalMounts[id] ? globalMounts[id].card.body : null; },
     placeholder: placeholderGlobal,
+    read: readGlobalPanels,
+    dismiss: function (id) {
+      if (!localDockIds.delete(id)) return;
+      globalPanels = globalPanels.filter(function (p) { return p.id !== id; });
+      unmountGlobalEntry(id, true);
+      reconcileGlobalPanels();
+      if (gal && galEl) { paintGallery(0); notifyGalChange("global"); }
+    },
     apply: function (snap) { applyGlobalSnapshot(snap, false); },
     post: function (payload) {
       if (payload.action === "add" && payload.source_workspace === undefined) {
@@ -647,6 +659,13 @@
     globalLoaded = true;
     globalRevalidate = false;
     rememberGlobalSnapshot();
+    // Locally protected editors stay reachable, but never seed the next
+    // document or contribute an unknown id to a server reorder.
+    localDockIds.clear();
+    if (globalDocking) globalDocking.retain(snap.panels).forEach(function (p) {
+      localDockIds.add(p.id);
+      globalPanels.push(p);
+    });
     reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
     if (gal && galEl) {
       var previous = globalShown;
@@ -908,7 +927,9 @@
   function reorderGlobalPanels(fromIdx, toIdx) {
     if (!globalWritable || fromIdx < 0 || toIdx < 0 || fromIdx >= globalPanels.length || toIdx >= globalPanels.length || fromIdx === toIdx) return;
     var ids = globalPanels.map(function (p) { return p.id; });
+    if (localDockIds.has(ids[fromIdx])) return;
     ids.splice(toIdx, 0, ids.splice(fromIdx, 1)[0]);
+    if (localDockIds.size) ids = ids.filter(function (id) { return !localDockIds.has(id); });
     postGlobalPanels({ action: "reorder", order: ids }).then(
       function (res) { applyGlobalSnapshot(res, false); },
       function (err) { toastWarn(err && err.message); }
