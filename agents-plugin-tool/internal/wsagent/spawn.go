@@ -761,7 +761,9 @@ type childTurnMail struct {
 
 func (c *conv) routeExhaustion(rec Record, note *wslive.Notice) childTurnMail {
 	m := childTurnMail{target: *rec.Parent}
-	if note != nil {
+	// An executor already prepared the keyed completion for its owning lead.
+	// Generic quota routing would replace it and lose any committed IDs.
+	if note != nil && rec.BoardSidecarRequest == "" {
 		if route := c.r.exhaustionRoute(rec); route.ok {
 			m.target, m.note, m.route = route.ref, note, &route
 			m.park = route.conv != nil && route.all && route.view.lead && route.view.qc != nil &&
