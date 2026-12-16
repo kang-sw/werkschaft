@@ -18,6 +18,28 @@ test('only matching nonempty opaque queue IDs merge; endpoint and name never pro
   assert.equal(grouped.hosts[0]!.shared, true);
   assert.equal(grouped.hosts[0]!.slots!.length, 3);
 });
+test('pool verification requires every alias in either order, independent of connection and metrics', () => {
+  const legacy = host('a', 'q');
+  const live = { ...host('b', 'q'), queue_verified_live: true, status: 'disconnected' };
+  const local = { ...host('local', 'q'), domain: 'local' };
+  const sample = { status: 'ok', cpu_pct: 43 };
+  for (const peer of [live, local]) {
+    for (const alias of [legacy, { ...legacy, queue_verified_live: false }, { ...legacy, queue_verified_live: true }]) {
+      for (const hosts of [[alias, peer], [peer, alias]]) {
+        const grouped = groupLockView(view(hosts));
+        assert.equal(grouped.hosts.length, 1);
+        const pool = grouped.hosts[0]!;
+        assert.equal(pool.queue_verified_live, alias.queue_verified_live === true);
+        assert.equal(poolMetric(pool, { a: sample, [peer.id]: { status: 'connecting', cpu_pct: 43 } }), sample);
+      }
+    }
+  }
+  assert.equal(groupLockView(view([legacy])).hosts[0]!.queue_verified_live, false);
+  assert.equal(groupLockView(view([local])).hosts[0]!.queue_verified_live, true);
+  const firstBoot = groupLockView(view([host('a'), host('b')]));
+  assert.equal(firstBoot.hosts.length, 2);
+  assert.ok(firstBoot.hosts.every(h => !h.queue_verified_live));
+});
 test('dedup chooses original attributed item without mutating routing or source', () => {
   const original = item('b', 'run', { profile: 'b', owner: 'owner', call_reason: 'test', lane: 'parallel', domain: 'domain', external: false });
   const source = view([host('a', 'q'), host('b', 'q')], [item('a', 'run', { external: true }), original], [item('a', 'wait'), item('b', 'wait'), item('a', 'run')], [item('a', 'old'), item('b', 'old'), item('a', 'run')]);
@@ -111,7 +133,7 @@ test('every locale has translated shared queue, capacity, profile and reason lab
   const dir = new URL('../../internal/wsi18n/tables/', import.meta.url);
   for (const locale of readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const table = JSON.parse(readFileSync(new URL(locale, dir), 'utf8')) as Record<string, string>;
-    for (const key of ['pool.shared', 'pool.verified.shared', 'pool.verified', 'pool.unverified', 'slot.unverified', 'slot.state.unverified', 'profile.requested', 'reason.execution', 'reason.context']) assert.ok(table['js.lk.' + key], `${locale}: ${key}`);
+    for (const key of ['pool.shared', 'pool.verified.shared', 'pool.verified', 'pool.cached', 'pool.unverified', 'slot.unverified', 'slot.state.unverified', 'profile.requested', 'reason.execution', 'reason.context']) assert.ok(table['js.lk.' + key], `${locale}: ${key}`);
   }
 });
 
