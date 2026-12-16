@@ -343,6 +343,10 @@ func configDirectoryID(dir string) wsstate.FileID {
 func configWriterHintLocked(writer string, target wsstate.FileID) (hint string, verified bool) {
 	if target != (wsstate.FileID{}) {
 		hint = canonicalNotifyKey(writer)
+		if d := snapshots.dirs[writer]; d != nil && d.healthy.Load() && d.watchedID == target &&
+			d.canonicalDir != "" && configWatchNameEqual(d.canonicalDir, hint) {
+			return writer, true
+		}
 		if d := snapshots.dirs[hint]; d != nil && d.healthy.Load() && d.watchedID == target &&
 			(hint == writer || configDirectoryID(hint) == target) {
 			return hint, true
@@ -374,8 +378,11 @@ func configMatchesLocked(path string) configPublication {
 		if dir != writer && !(verified && dir == hint) {
 			// Always probe known aliases, even during their lease. If a missing
 			// canonical directory appears as a symlink, its parent watch or
-			// fallback revalidation discovers it. Probing every missing directory
-			// here would add a stat per unrelated optional config to each mutation.
+			// fallback revalidation discovers it. A previously direct canonical
+			// directory replaced by a symlink reports removal/rename through its
+			// direct watch (failed, recovery); the next read revalidates it.
+			// Probing every missing or unrelated direct directory here would add
+			// a stat per unrelated optional config to each mutation.
 			if d.canonicalDir != "" && !configWatchNameEqual(d.canonicalDir, hint) &&
 				(target == (wsstate.FileID{}) || d.watchedID != target) {
 				continue
