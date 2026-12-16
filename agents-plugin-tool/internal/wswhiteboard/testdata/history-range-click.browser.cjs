@@ -30,6 +30,7 @@ const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs
       .replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
       .replace('window.wbHistory = {', 'window.rangeLabelTest = rangeLabel; window.wbHistory = {')
       .replace('h._wbHistoryFilling = true;\n      if (topicVisible(h, snap)) resume(h); else fillLater(h);', '');
+    await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'layout-phase.js') });
     await page.addScriptTag({ content: script });
     await page.evaluate(() => window.wbHistory.init(document));
     // The center probe is occluded, while the left button edge is clickable.

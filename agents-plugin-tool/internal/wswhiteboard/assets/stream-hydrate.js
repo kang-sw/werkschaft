@@ -50,6 +50,7 @@
       for (var j = kids.length - 1; j >= 0 && lower < WINDOW_PX; j--) {
         var row = kids[j];
         if (row.matches('.history-gap')) break;
+        if (isSpacer(row)) { lower += spState(row).h; continue; }
         if (!row.matches('.timeline-row')) continue;
         var k = row._wbFoldKey = foldKey(row), c = row._wbFullH;
         var exact = !k || foldFresh(c, k);
@@ -97,7 +98,11 @@
           items.push({ h: h, op: op });
           return;
         }
-        if (n.matches('.timeline-row')) {
+        // Rolled rows still cover their measured part of the bottom window.
+        if (isSpacer(n)) {
+          acc += spState(n).h;
+          if (acc >= WINDOW_PX) break;
+        } else if (n.matches('.timeline-row')) {
           if (!heights.has(n)) {
             h._wbFillBounds = plan.bounds;
             h._wbHistoryFilling = true;
@@ -172,11 +177,11 @@
       }
       while (index < rows.length && work.left > 0) {
         var row = rows[index++];
-        rangeOwner.set(row, gap); staging.appendChild(row); work.left--;
+        ownRangeRow(row, gap); staging.appendChild(row); work.left--;
       }
       if (index < rows.length) return false;
       var older = gap.previousElementSibling, newer = gap.nextElementSibling;
-      var kept = h.isConnected !== false && [older, newer].some(function (n) { return n && rangeOwner.get(n) === gap; }) ? kit.keep(h) : null;
+      var kept = h.isConnected !== false && [older, newer].some(function (n) { return ownsRangeRow(gap, n); }) ? kit.keep(h) : null;
       if (rangeMerge(gap, rows[rows.length - 1], newer, true)) rows.pop();
       if (rows.length && rangeMerge(gap, older, rows[0], false)) rows.shift();
       held.appendChild(staging);

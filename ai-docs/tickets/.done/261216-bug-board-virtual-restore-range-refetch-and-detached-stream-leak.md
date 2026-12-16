@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8c2a6dcb4b5d1007
 sage-review-completeness-reviewed: 8c2a6dcb4b5d1007
+completed: 2026-12-17
 ---
 
 # Fix board virtualizer restore range refetch and detached stream DOM/listener leak
@@ -88,3 +89,18 @@ Parent alignment: `261213-epic-frontend-structural-perf-and-authoring-contract` 
    - Verify zero redundant requests and loading states when a previously loaded range remains cached. Count requests by topic, revision and range. Distinguish legitimate first loads, explicit requests, stale revisions and pressure misses. Preserve the pressure eviction checks, positive renderer coverage, warm-up checks, both companion profiles, and A -> B -> A history drains.
    - Exercise isolated restore and settlement regressions, including detached automatic and explicit flights, and compare before/after full-GC retainer paths and listener counts. Confirm `WS_COMPOSITE_INJECT=detached-leak` still fails the aggregate gate. Its classless elements have no listeners (`composite-budget.browser.cjs:363`). Add focused negative cases that independently fail each direct check, retaining an affected root without listeners and growing affected listeners with a fixed root count while staying below the aggregate ceilings. Verify clean controls pass.
    - Independent `code-review-lite` and `code-review-performance`.
+
+### Result (9448b8eb3f) - 2026-12-17
+
+The landed composite harness at `e9a06da033` showed no repeat GETs or loading during measured traversals. An isolated partial-page hit through the real body cache did reproduce D1. Restoring a gap narrowed to `before=8` issued another GET and set loading on both the history and gap. Successful page admission now belongs to the bounded serialized segments and matching board and revision. Failed, interrupted, stale and pressure-evicted loads remain eligible for recovery. Explicit clicks can hand off to the replacement gap.
+
+CDP HeapProfiler walks after full GC in all three opted-out cycles and after clearing the diagnostic references identified D2. The connected topic kept 27 detached histories through `activeWatches` and the observer subscription map. Their fold callbacks closed over the old hosts, retaining 27 streams, 156 subtree listeners, 27 gap shells and 12 nested gaps. A further 13 spent gap roots survived via the old `rangeOwner` WeakMap values on 22 retained row keys. The same walk after `30b0413d77` found zero of those streams, gaps and listeners. Unexplained nodes fell from 47,296 / 47,200 / 47,317 to 8,823 / 8,908 / 8,828. The broader retained-root census also counts the board renderer's 12 stream and 14 gap copies. These stayed listenerless and flat before and after the fix.
+
+Host teardown releases topic watches, observers, queued work and flights. Cached hosts now sample height in the existing rolling read phase. Fold ownership uses a node-local number so a row cannot retain the gap or merge into a different fold after serialization. A focused regression caught the earlier serialized token merging independent folds. No overscan or cache limits changed. The browser-local change remains T0.
+
+- `node frontend/build.mjs --install` built 86 bundles. `npm run --prefix frontend verify` passed 4,390 + 2,238 + 55 + 1 tests and the source and JS wait contracts, with three unrelated Chromium acceptance skips. `python3 scripts/generate-package-assets.py` and its `--check` mode passed. `go test -count=1 ./internal/wstestutil/...` and the six `TestPostWriteRead|TestParse` checks passed.
+- Focused Node checks passed 142 tests. Seven whiteboard and three dashboard Go tests passed, as did Chromium initial window, load anchor, sticky focus, 29 classifier cases and the CDP clean, sibling-document, isolated root and isolated listener controls.
+- The exclusive `WS_REQUIRE_BROWSER_GATE=1 go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard` passed 137 opted-out and 138 opted-in checks. Each profile ran a warm-up and three measured cycles with zero measured range requests, zero loading states, zero affected listeners and flat retained roots. Unexplained counts were 8,880 / 8,904 / 8,884 and 9,058 / 9,159 / 9,062, at most +101 against 650 and below 12,200. Peak connected counts were 14,739 and 18,602. Board gestures incurred 18 forced layouts in both profiles, down from 27 on the intermediate build. Companion frame work was 160.3 ms. Pressure evicted 32 / 28 board entries and 739 / 748 conversation entries. Renderer, sandbox and A → B → A drains passed.
+- `WS_COMPOSITE_INJECT=detached-leak` failed only the five intended aggregate assertions, with 36,548 / 50,000 / 63,429 unexplained nodes and growth of 13,452 / 13,429. All verification emitted zero warnings. No live dashboard swap was authorized. Chromium used the worktree assets.
+
+Independent full review covered all nine commits in `e9a06da033..9448b8eb3f` across correctness, fit, tests and performance. No Critical or Important findings remained. Fit noted that four fixture substitutions targeting the old initial-fill block no longer match. Performance noted a possible stale `holdOwed` scroller key if cancellation lands between settlement measurement and its write. Neither minor finding caused a failure or measured growth in the runs above.

@@ -62,7 +62,13 @@
       var o = observers[sub.margin], list = o && o.subs.get(sub.node);
       if (!list) return;
       list.splice(list.indexOf(sub), 1);
-      if (!list.length) { o.subs.delete(sub.node); o.io.unobserve(sub.node); }
+      if (!list.length) {
+        o.subs.delete(sub.node); o.io.unobserve(sub.node);
+        // The first ownership read may be parked while frames are paused.
+        if (watchNodes.has(sub.node) && !Object.keys(observers).some(function (m) {
+          return observers[m].subs.has(sub.node);
+        })) watchNodes.delete(sub.node);
+      }
     }
     function watch(node, opt) {
       opt = opt || {};

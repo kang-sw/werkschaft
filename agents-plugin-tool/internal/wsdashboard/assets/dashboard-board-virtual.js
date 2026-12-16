@@ -714,21 +714,27 @@
       ch.push(n);
       if (discard) continue;
       var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") :
-        n.nodeType === 8 ? "<!--" + String(n.data || "") + "-->" : n.outerHTML;
-      if (typeof html !== "string") return false;
+        n.nodeType === 8 ? "<!--" + String(n.data || "") + "-->" : null;
+      if (html === null && (n.nodeType !== 1 || !("outerHTML" in n))) return false;
       segments.push({ html: html, beforeKeptIndex: kept });
     }
     if (!ch.length) return false;
     var rec = virtualScalarMeta(k, discard ? [] : ch, snap, s);
     if (o && o.excluded) rec.excluded = true;
     // A rolling write may have preceded the first board admission.
-    var hosts = boardLedger && s.querySelectorAll(".wb-history");
+    var hosts = s.querySelectorAll(".wb-history"), ranges = [];
     for (var i = 0; i < ch.length; i++) {
       s.removeChild(ch[i]);
       if (window.wbHistory && typeof window.wbHistory.releasePending === "function") window.wbHistory.releasePending(ch[i]);
+      // Serialize only after the detached history dropped its transient loading UI.
+      if (!discard && segments[i].html === null) segments[i].html = ch[i].outerHTML;
     }
-    if (hosts) for (var host of hosts) {
-      if (!host._wbRollingOwner || s.contains(host)) continue;
+    for (var host of hosts) {
+      if (s.contains(host)) continue;
+      // Admission belongs exclusively to these segments. Recovery metadata
+      // also survives pressure, fresh stubs and stream stashes, so cannot own it.
+      if (!discard && host._wbRangeSettled) ranges.push([host.getAttribute("data-history"), host._wbRangeSettled]);
+      if (!boardLedger || !host._wbRollingOwner) continue;
       if (o && o.excluded) o.excluded.sweep = true;
       if (boardLedger.surfaceItemNodes("whiteboard", host._wbRollingOwner))
         boardLedger.deleteSurfaceItemNodes("whiteboard", host._wbRollingOwner);
@@ -747,7 +753,7 @@
     } else {
       virtualEvictedMeta.delete(k);
       virtualStorePut(k, rec);
-      boardBodyCache.set(k, { segments: segments, isFullSection: false, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
+      boardBodyCache.set(k, { segments: segments, ranges: ranges, isFullSection: false, revision: rec.revision, generation: rec.generation }, { owner: "topic:" + k });
     }
     s.removeAttribute("data-wb-pending-frame");
     if (s.getAttribute("data-wb-offwindow") === "parked") BoardViewportDOM.hide(s, false);
@@ -980,9 +986,16 @@
             });
           } else {
             var keptNodes = vpSlice.call(s.childNodes || []);
+            var ranges = cached.ranges && cached.ranges.length && cached.revision && cached.revision === s.getAttribute("data-th")
+              ? new Map(cached.ranges) : null;
             cached.segments.forEach(function (seg) {
               tpl.innerHTML = seg.html;
               if (boardLedger) boardLedger.beginTransition(transition, tpl);
+              tpl.content.querySelectorAll(".wb-history").forEach(function (host) {
+                // Only serialized segments defer height sampling. A fresh stub still binds cold.
+                host._wbCachedHeightPending = true;
+                if (ranges) host._wbRangeSettled = ranges.get(host.getAttribute("data-history"));
+              });
               vpSlice.call(tpl.content.childNodes || []).forEach(function (n) { s.insertBefore(n, keptNodes[seg.beforeKeptIndex] || null); });
             });
           }
