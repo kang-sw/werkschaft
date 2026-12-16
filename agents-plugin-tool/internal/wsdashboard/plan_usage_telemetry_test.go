@@ -767,3 +767,195 @@ func TestTelemetryHistoryAccountSwitchSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func newTelemetrySwitchFixture(t *testing.T, harness string) (*Daemon, *telemetryHistorySwitchStore, int64) {
+	t.Helper()
+	d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
+	s := d.planUsage
+	registry := wscred.NewAccountSlotRegistry(filepath.Join(s.home, wscred.AccountSlotsFileName))
+	t.Cleanup(registry.Close)
+	for _, id := range []string{"alpha", "beta"} {
+		dir := t.TempDir()
+		if harness == "codex" {
+			workspace := "unrelated-workspace"
+			if id == "beta" {
+				workspace = telemetryWorkspace
+			}
+			writeCodexAuth(t, dir, workspace)
+		} else {
+			usageWrite(t, filepath.Join(dir, ".credentials.json"),
+				fmt.Sprintf(`{"claudeAiOauth":{"subscriptionType":%q}}`, id))
+		}
+		if _, err := registry.AddSlot(wscred.AccountSlot{Harness: harness, ID: id, ConfigDir: dir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := registry.SetActive(harness, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	d.accountSlots, s.accountSlots = registry, registry
+	s.seedSlots()
+
+	identity := &telemetryHistorySwitchStore{fakeOpenAIUsageStore: &fakeOpenAIUsageStore{}}
+	s.credentials = identity
+	entry := &s.claude
+	if harness == "codex" {
+		entry = &s.gpt
+		identity.identity = wscred.OpenAIUsageIdentity{Configured: true, ClientID: telemetryClient,
+			MatchToken: wscred.AccountMatchToken(telemetryWorkspace)}
+		recordTelemetryTurn(s, "werk", "werk", telemetryClient, "gpt-5.4", now-1, 2)
+	}
+	entry.Harness = harness
+	entry.Windows = []planUsageWindow{{Kind: "five_hour", Percent: 7, ResetsAt: now + telemetryHourMs}}
+	recordTelemetryTurn(s, "alpha", harness, "alpha", "first", now-1, 1)
+	return d, identity, now
+}
+
+// Build the history payload directly so a probe cannot add extra identity lookups.
+func activeTelemetryChoice(t *testing.T, d *Daemon, harness, label string) usageSlotWire {
+	t.Helper()
+	body := d.buildPlanUsagePayload(true)
+	matrix, _ := body["tokenMatrix"].(*tokenMatrixPayload)
+	if matrix == nil {
+		t.Fatalf("missing matrix for stable %s/%s", harness, label)
+	}
+	for _, slot := range matrix.Slots {
+		if slot.Harness == harness && slot.Label == label && !slot.Historical {
+			return usageSlotWire(slot)
+		}
+	}
+	t.Fatalf("missing active %s/%s in %+v", harness, label, matrix.Slots)
+	return usageSlotWire{}
+}
+
+func checkDiscardedTelemetryHistory(t *testing.T, d *Daemon, phase string) {
+	t.Helper()
+	body := d.buildPlanUsagePayload(true)
+	entries, _ := body["entries"].([]planUsageEntry)
+	if entries == nil || len(entries) != 0 {
+		t.Errorf("%s: want empty entries, got %+v", phase, body["entries"])
+	}
+	if value, present := body["tokenMatrix"]; present {
+		matrix, _ := value.(*tokenMatrixPayload)
+		if matrix == nil {
+			t.Errorf("%s: unexpected tokenMatrix %T", phase, value)
+		} else {
+			t.Errorf("%s: want no matrix, got slots %+v", phase, matrix.Slots)
+		}
+	}
+}
+
+func TestTelemetryHistoryAccountChangeCallback(t *testing.T) {
+	for _, harness := range []string{"codex", "claude"} {
+		t.Run(harness, func(t *testing.T) {
+			d, identity, now := newTelemetrySwitchFixture(t, harness)
+			alpha := activeTelemetryChoice(t, d, harness, "alpha")
+			if alpha.Unified || alpha.Resets["five_hour"] != now+telemetryHourMs {
+				t.Fatalf("expected separate Alpha with live reset: %+v", alpha)
+			}
+			param := telemetrySlotParam(alpha)
+			checkTelemetryWindow(t, d, param+"&preset=3h", now-3*telemetryHourMs, now, map[string]int64{harness: 1})
+			checkTelemetryWindow(t, d, param+"&reset=1", now-4*telemetryHourMs, now, map[string]int64{harness: 1})
+
+			// SetActive publishes Beta before the daemon retires workers and
+			// invalidates Alpha's usage cache. Hold that real callback gap open.
+			registry := d.accountSlots
+			published, done := make(chan struct{}), make(chan struct{})
+			hold, release := wstestutil.WaitContext(t)
+			d.accountChangedHook = func() {
+				close(published)
+				<-hold.Done()
+				if hold.Err() != context.Canceled {
+					t.Errorf("account change gate expired: %v", hold.Err())
+				}
+			}
+			registry.SetOnChange(d.accountChanged)
+			var switchErr error
+			go func() {
+				defer close(done)
+				switchErr = registry.SetActive(harness, "beta")
+			}()
+			finish := func() {
+				release()
+				wstestutil.WaitSignal(t, "SetActive returned after invalidation", done)
+			}
+			t.Cleanup(func() {
+				finish()
+				if switchErr != nil {
+					t.Errorf("activate Beta: %v", switchErr)
+				}
+			})
+			select {
+			case <-published:
+			case <-done:
+				t.Fatalf("SetActive returned before callback: %v", switchErr)
+			case <-hold.Done():
+				t.Fatal("waiting for Beta publication", hold.Err())
+			}
+			if id, _ := registry.ActiveSlotState(harness); id != "beta" {
+				t.Fatalf("published slot = %q, want beta", id)
+			}
+			checkDiscardedTelemetryHistory(t, d, "before invalidation")
+			// fetchTelemetry fails its own subtest on a linked Werk result.
+			// Still run both exact paths and the poll spanning invalidation.
+			for _, query := range []string{"preset=3h", "reset=1"} {
+				t.Run(query, func(t *testing.T) {
+					fetchTelemetry(t, d, param+"&"+query, http.StatusBadRequest)
+				})
+			}
+
+			identity.lookups = 0
+			identity.onSecond = finish
+			checkDiscardedTelemetryHistory(t, d, "invalidation during werkHistoryView")
+			if identity.onSecond != nil {
+				t.Fatal("poll missed the second identity lookup in werkHistoryView")
+			}
+			beta := activeTelemetryChoice(t, d, harness, "beta")
+			if beta.Unified != (harness == "codex") || len(beta.Resets) != 0 {
+				t.Errorf("wrong union or inherited Alpha reset: %+v", beta)
+			}
+			if harness == "codex" {
+				checkTelemetryWindow(t, d, telemetrySlotParam(beta)+"&preset=3h", now-3*telemetryHourMs, now, map[string]int64{"werk": 2})
+			}
+		})
+	}
+}
+
+func TestTelemetryHistoryRevisionDuringCredentialRead(t *testing.T) {
+	for _, harness := range []string{"codex", "claude"} {
+		t.Run(harness, func(t *testing.T) {
+			d, _, now := newTelemetrySwitchFixture(t, harness)
+			s, registry := d.planUsage, d.accountSlots
+			file := "auth.json"
+			if harness == "claude" {
+				file = ".credentials.json"
+			}
+			_, before := registry.ActiveSlotState(harness)
+			generation := s.detectGeneration
+			// No listener. Only the registry revision distinguishes the two
+			// Alpha selections bracketing this credential read.
+			switched := false
+			s.readFile = func(name string) ([]byte, error) {
+				if filepath.Base(name) == file && !switched {
+					switched = true
+					for _, id := range []string{"beta", "alpha"} {
+						if err := registry.SetActive(harness, id); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return os.ReadFile(name)
+			}
+			checkDiscardedTelemetryHistory(t, d, "slot revision changed during credential read")
+			id, after := registry.ActiveSlotState(harness)
+			if !switched || id != "alpha" || after <= before || s.detectGeneration != generation {
+				t.Fatalf("expected Alpha revision change alone, got %s rev %d -> %d generation %d -> %d",
+					id, before, after, generation, s.detectGeneration)
+			}
+			alpha := activeTelemetryChoice(t, d, harness, "alpha")
+			if alpha.Unified || alpha.Resets["five_hour"] != now+telemetryHourMs {
+				t.Errorf("stable Alpha failed to recover: %+v", alpha)
+			}
+		})
+	}
+}
