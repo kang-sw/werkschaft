@@ -114,23 +114,27 @@ func foldWindowOpen(index, total int, final bool) string {
 // because replacing or clearing prior fields changes the available space.
 func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int) (summaryFoldWindow, bool) {
 	index := completed + 1
-	base := overhead + len(summaryRepairSuffix) + len(in.Seed) + len(foldWindowClose)
-	plain := base + len(wscompact.SummaryInput(in.Snapshot, "", ""))
+	plain, final := in.fixedBytes(overhead)
 	finalOpen := foldWindowOpen(index, index, true)
 	intermediate := plain + len(foldWindowOpen(index, index, false))
+	allowance := func(fixed int) int {
+		return min(deltaCap, wscompact.FoldBudget(tokens, fixed))
+	}
 	plan := func(fixed int) (wscompact.FoldWindow, bool) {
-		allowance := min(deltaCap, wscompact.FoldBudget(tokens, fixed))
-		if allowance <= 0 {
-			return wscompact.FoldWindow{}, false
+		budget := allowance(fixed)
+		// At the exact byte ceiling only a genuinely empty stream can fit.
+		// A zero native allowance or a halved-to-zero retry must still stop.
+		if budget <= 0 {
+			if deltaCap <= 0 || in.Delta.Len() != 0 || fixed != wscompact.MaxFoldInputBytes ||
+				wscompact.FoldBudget(tokens, 0) < fixed {
+				return wscompact.FoldWindow{}, false
+			}
 		}
-		return in.Delta.Next(start, allowance)
+		return in.Delta.Next(start, budget)
 	}
 
 	// Measure intermediate windows independently of the hint. Even the
 	// shorter final mode label must not change their preview threshold.
-	allowance := func(fixed int) int {
-		return min(deltaCap, wscompact.FoldBudget(tokens, fixed))
-	}
 	fixed := intermediate
 	var w wscompact.FoldWindow
 	var ok bool
@@ -140,13 +144,7 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 	if !ok || w.End == in.Delta.Len() {
 		// The final frame may fit by a few bytes even if the intermediate
 		// frame did not. A long hint can instead split the suffix again.
-		fixed = plain + len(finalOpen)
-		if in.Hint != "" {
-			if len(in.Hint) > wscompact.FoldBudget(tokens, plain) {
-				return summaryFoldWindow{}, false
-			}
-			fixed = base + len(finalOpen) + len(wscompact.SummaryInput(in.Snapshot, in.Hint, ""))
-		}
+		fixed = final + len(finalOpen)
 		w, ok = plan(fixed)
 		if !ok {
 			return summaryFoldWindow{}, false
@@ -176,15 +174,31 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 		}
 		fixed = plain + len(open)
 	}
+	if len(w.Stream) > wscompact.MaxFoldInputBytes-fixed {
+		return summaryFoldWindow{}, false
+	}
 	body := wscompact.SummaryInput(in.Snapshot, hint, in.Seed+w.Stream)
+	prompt := open + body + foldWindowClose
+	if foldInputBytes(overhead, len(prompt), len(summaryRepairSuffix)) != fixed+len(w.Stream) {
+		return summaryFoldWindow{}, false
+	}
 	return summaryFoldWindow{
-		Prompt: open + body + foldWindowClose, End: w.End,
+		Prompt: prompt, End: w.End,
 		DeltaBytes: len(w.Stream), FixedBytes: fixed, Final: w.End == in.Delta.Len(),
 	}, true
 }
 
+var errSummaryFoldBudget = errors.New("insufficient_budget")
+
 func (f summaryFold) attempt(ctx context.Context, prompt string) (string, error) {
 	req := f.Request
+	reserve := len(summaryRepairSuffix)
+	if strings.HasSuffix(prompt, summaryRepairSuffix) {
+		reserve = 0
+	}
+	if foldInputBytes(len(req.Acquire.SystemPrompt), len(req.ResponseSchema), len(prompt), reserve) > wscompact.MaxFoldInputBytes {
+		return "", errSummaryFoldBudget
+	}
 	req.Prompt = prompt
 	req.ResponseSchema = append(json.RawMessage(nil), req.ResponseSchema...)
 	if f.AttemptTimeout <= 0 {
@@ -234,10 +248,18 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 	f.Request.Acquire.summaryConsumer = true
 	f.Request.Attribution.Role = summaryRolePrimary
 	spec := f.Request.Acquire
+	insufficient := func() summaryFoldResult {
+		r.Class = "insufficient_budget"
+		log(r.Class)
+		return r
+	}
+	overhead := foldInputBytes(len(spec.SystemPrompt), len(f.Request.ResponseSchema))
+	if !f.Input.canFit(overhead) {
+		return insufficient()
+	}
 	tokens := summaryWindow(ctx, f.Pool, spec)
-	overhead := len(spec.SystemPrompt) + len(f.Request.ResponseSchema)
 	deltaCap := wscompact.FoldBudget(tokens, 0)
-	prior := f.Input.Snapshot.PriorSummary.Summary()
+	var prior *wscompact.LeadSummary
 	start, completed := 0, 0
 	for pass := 1; pass <= foldPassLimit(f.MaxPasses); pass++ {
 		step = fmt.Sprintf("pass%d", pass)
@@ -249,28 +271,35 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			return r
 		}
 		if !ok {
-			r.Class = "insufficient_budget"
-			log(r.Class)
-			return r
+			return insufficient()
 		}
 		if !w.Final && pass == foldPassLimit(f.MaxPasses) {
 			r.Class = "pass_limit"
 			log(r.Class)
 			return r
 		}
+		if prior == nil {
+			prior = f.Input.Snapshot.PriorSummary.Summary()
+		}
 		var merged *wscompact.LeadSummary
 		var accepted bool
 		prompt := w.Prompt
 		for attempt := 0; attempt < summaryFoldAttemptsPerPass; attempt++ {
 			if attempt > 0 {
+				if foldInputBytes(overhead, len(prompt), len(summaryRepairSuffix)) > wscompact.MaxFoldInputBytes {
+					return insufficient()
+				}
 				log("field=summary rule=nonempty_usable")
 				prompt += summaryRepairSuffix
 			}
 			if stopped() {
 				return r
 			}
-			r.Attempts++
 			raw, err := f.attempt(ctx, prompt)
+			if errors.Is(err, errSummaryFoldBudget) {
+				return insufficient()
+			}
+			r.Attempts++
 			r.Err = err
 			merged, accepted, r.Class = classifyPooledSummary(ctx, raw, err, nil, prior)
 			if stopped() {
@@ -308,7 +337,7 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 		start = w.End
 		f.Input.Seed = ""
 		f.Input.Snapshot.PriorSummary = summaryPriorSnapshot(merged, f.Input.Secret)
-		prior = f.Input.Snapshot.PriorSummary.Summary()
+		prior = nil
 	}
 	r.Class = "pass_limit"
 	log(r.Class)

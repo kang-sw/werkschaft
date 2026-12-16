@@ -1,0 +1,92 @@
+package wsagent
+
+import "github.com/kang-sw/devenv/internal/wscompact"
+
+// foldInputBytes saturates one byte beyond the limit. Check each term before
+// adding it so even an invalid caller-supplied overhead cannot wrap.
+func foldInputBytes(parts ...int) int {
+	total := 0
+	for _, n := range parts {
+		if n < 0 || n > wscompact.MaxFoldInputBytes-total {
+			return wscompact.MaxFoldInputBytes + 1
+		}
+		total += n
+	}
+	return total
+}
+
+// Measure a constant-size copy with the real encoder and framing. A one-byte
+// placeholder preserves omitempty. Only the escaped contents beyond that byte
+// need counting, and neither the prior nor the held mail is copied or changed.
+func (in summaryFoldInput) fixedBytes(overhead int) (plain, final int) {
+	extra := foldInputBytes(overhead, len(summaryRepairSuffix), len(in.Seed), len(foldWindowClose))
+	text := func(s string) string {
+		if s == "" || extra > wscompact.MaxFoldInputBytes {
+			return ""
+		}
+		extra = foldInputBytes(extra, wscompact.SummaryTextBytes(s)-1)
+		return "x"
+	}
+	s := in.Snapshot
+	switch task := s.Task.(type) {
+	case nil:
+	case string:
+		s.Task = text(task)
+	case werkSummaryTask:
+		s.Task = werkSummaryTask{Ticket: text(task.Ticket), Phase: text(task.Phase), Playbook: text(task.Playbook)}
+	default:
+		return wscompact.MaxFoldInputBytes + 1, wscompact.MaxFoldInputBytes + 1
+	}
+	s.State = text(s.State)
+	if s.HeldMail != nil {
+		held := text(*s.HeldMail)
+		s.HeldMail = &held
+	}
+	if p := s.PriorSummary; p != nil {
+		s.PriorSummary = &wscompact.SummarySnapshot{
+			UserPreferences:     text(p.UserPreferences),
+			WorkingPractices:    text(p.WorkingPractices),
+			UnrecordedDecisions: text(p.UnrecordedDecisions),
+			CurrentWork:         text(p.CurrentWork),
+			NextStep:            text(p.NextStep),
+			MoodRapport:         text(p.MoodRapport),
+			ResidualDetails:     text(p.ResidualDetails),
+		}
+		if len(p.Reread) > 0 {
+			s.PriorSummary.Reread = []string{""}
+			for i, path := range p.Reread {
+				if extra > wscompact.MaxFoldInputBytes {
+					break
+				}
+				if i > 0 {
+					extra = foldInputBytes(extra, len(`,""`))
+				}
+				extra = foldInputBytes(extra, wscompact.SummaryTextBytes(path))
+			}
+		}
+	}
+	plain = foldInputBytes(extra, len(wscompact.SummaryInput(s, "", "")))
+	final = plain
+	if in.Hint != "" {
+		// The pre-framed hint is raw. Its presence also changes the closing anchor.
+		final = foldInputBytes(extra, len(wscompact.SummaryInput(s, "x", ""))-1, len(in.Hint))
+	}
+	return plain, final
+}
+
+// A cold probe may dispatch the system prompt. Reject impossible fixed input
+// first, allowing for a seed or prior that can change before the hinted final.
+func (in summaryFoldInput) canFit(overhead int) bool {
+	plain, final := in.fixedBytes(overhead)
+	limit := wscompact.MaxFoldInputBytes - len(foldWindowOpen(1, 1, true))
+	if final < limit || final == limit && in.Delta.Len() == 0 {
+		return true
+	}
+	if in.Delta.Len() < 2 || plain+len(foldWindowOpen(1, 2, false)) >= wscompact.MaxFoldInputBytes ||
+		(in.Seed == "" && in.Snapshot.PriorSummary == nil) {
+		return false
+	}
+	in.Seed, in.Snapshot.PriorSummary = "", nil
+	_, final = in.fixedBytes(overhead)
+	return final < limit
+}
