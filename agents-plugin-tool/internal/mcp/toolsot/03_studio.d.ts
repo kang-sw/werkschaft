@@ -68,7 +68,7 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Choose exactly one of clip_key or state_machine:true to edit a local copy without changing the base pack. Already local files stay unchanged.
+     * Choose exactly one of clip_key or state_machine:true so local edits leave the base pack unchanged. Copying an already local file is a no-op.
      * @returnsGo wsdashboard.CompanionStudioMaterializeResult
      * @tier 2
      * @brief Copy an inherited clip or state-machine.js into this pack.
@@ -93,7 +93,7 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Read-only snapshot. Check how base pack inheritance affects local clips-v2, the state machine and catalog actions. Diagnose preview validation errors or check the current selection, playhead, VRM bones and expressions.
+     * Read-only snapshot. Compare local clips-v2 keys with inherited_clips_v2 before copying a base pack clip. Check state_machine_source when diagnosing catalog actions. Diagnose preview validation errors or check the current selection, playhead, VRM bones and expressions.
      * @returnsGo wsdashboard.CompanionStudioInspect
      * @tier 2
      * @brief Inspect the bound pack and live Rig Studio playback.
@@ -110,7 +110,7 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Wait briefly for the open Rig Studio tab to acknowledge the preview command for this pack. With no tab, return connected:false immediately.
+     * Drive the open Rig Studio preview for this pack. Select by clip_key or std_ref and seek by time_sec. Wait briefly for acknowledgement. With no tab, return connected:false immediately.
      * @returnsGo wsdashboard.CompanionStudioPreviewResult
      * @tier 2
      * @brief Control the live Rig Studio preview. Select, play, pause, seek or reload.
@@ -153,7 +153,7 @@ declare namespace ws {
       path: string;
     }): string;
     /**
-     * Rename one regular file inside the bound pack. Both parent directories must already exist. Refuses directories and symlinks. Requires user approval.
+     * Rename one regular file inside the bound pack. Source and destination parent directories must already exist. Refuses directories and symlinks. Requires user approval.
      * @tier 2
      * @brief Rename a regular pack file with user approval. Both parents must exist.
      */
@@ -172,7 +172,7 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Read-only Rig Studio capture of the bound pack. Return the single-frame 4-View or multi-frame Contact Sheet PNG with attachment metadata. Restore live camera, pose, playhead and playback. Wait up to 15 seconds for one frame or 30 for a sequence. No open tab returns connected:false. Use skeletal_trace to diagnose jitter, IK snaps and arc kinks.
+     * Read-only Rig Studio capture of the bound pack. Return the captured image directly with attachment metadata (single-frame 4-View or multi-frame Contact Sheet PNG). Restore live camera, pose, playhead and playback. Wait up to 15 seconds for one frame or 30 for a sequence. No open tab returns connected:false. Inspect inter-frame motion with the skeletal_trace overlay to diagnose jitter, IK snaps and arc kinks.
      * @returnsGo wsdashboard.CompanionStudioCaptureResult
      * @wireDesc Read-only Rig Studio PNG or Contact Sheet. Restores camera, pose, playhead and playback. Always emits JSON metadata. See ws/doc for skeletal_trace.
      * @tier 2
@@ -202,7 +202,7 @@ declare namespace ws {
       start_sec?: number;
       /** After start_sec and at most 600 seconds. Requires frames. */
       end_sec?: number;
-      /** Ordered timestamps, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. */
+      /** Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec. */
       times_sec?: Array<number>;
       /** Default quad for one frame, front_side for sequences. Caps for frames and times_sec: quad 4, front_side 6, current/front/side/top 12. */
       view?: "quad" | "front_side" | "current" | "front" | "side" | "top";
@@ -219,7 +219,7 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Read-only. View the image with attachment metadata. Reject paths outside the bound session's inbox/attachments.
+     * Read-only. Return the image directly with attachment metadata. Reject paths outside the bound session's inbox/attachments.
      * @returnShape { attachment_path: string; mime_type: string; size_bytes: number }
      * @tier 2
      * @brief View an image in this Rig Studio session's attachments.

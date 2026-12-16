@@ -1237,3 +1237,32 @@ func TestDocOverviewQueryMatchesWireDescFullProse(t *testing.T) {
 		t.Fatal("namespaced DocDescription did not match query")
 	}
 }
+
+func TestDocStudioDaemonSessionDiscoveryTerms(t *testing.T) {
+	check := func(t *testing.T, s *Server, key, tool string, terms ...string) {
+		t.Helper()
+		for _, term := range terms {
+			list := docList(t, s, key, map[string]any{"query": term})
+			if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == tool }) {
+				t.Errorf("search for %q missed %s", term, tool)
+			}
+		}
+	}
+	t.Run("studio", func(t *testing.T) {
+		s, key, _ := newRigStudioCodeModeFixture(t, wsagent.BackendClaude)
+		check(t, s, key, "studio.inspect", "inherited_clips_v2", "state_machine_source")
+		check(t, s, key, "studio.preview", "std_ref", "clip_key", "time_sec")
+		check(t, s, key, "studio.capture", "inter-frame motion")
+	})
+	t.Run("guide", func(t *testing.T) {
+		s, key, _, _ := bodyGuideConnection(t, wsagent.BackendClaude)
+		check(t, s, key, daemonHighlightTool, "bubble", "after_click_message", "finish_label")
+		check(t, s, key, daemonDOMTool, "tab_id", "generation")
+	})
+	t.Run("lead", func(t *testing.T) {
+		s, key := doTestServer(t)
+		check(t, s, key, "session.call_user", "disarm", "alarm_id")
+		check(t, s, key, "session.request_hire", "compaction", "owner-facing")
+		check(t, s, key, "cron", "unique", "offset")
+	})
+}

@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace session {
     /**
-     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion.
+     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. A matching alarm_id disarms the alarm only after successful dispatch.
      * @tier 2
      * @brief Summon the user. Top-level leads only.
      */
@@ -17,7 +17,7 @@ declare namespace ws {
       urgency?: "normal" | "alarm";
       /** Focus a discussion topic (up to 256 bytes). */
       topic?: string;
-      /** Disarm the matching alarm only after successful dispatch. */
+      /** Alarm to disarm. */
       alarm_id?: string;
       /** One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result. */
       command?: { label: string; line: string; cwd?: string; description?: string };
@@ -30,7 +30,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Owner-enabled top-level leads only. Request owner approval for a hosted peer without blocking. Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.
+     * Owner-enabled top-level leads only. Request an owner-approved hosted peer without blocking. Give an owner-facing reason and recovery_context for compaction (max 16 KiB). Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.
      * @returnShape { request_id: string; status: string; notice: string }
      * @tier 2
      * @brief Request a hosted peer. Enabled top-level leads only.
@@ -45,7 +45,7 @@ declare namespace ws {
        */
       reason: string;
       /**
-       * Context to recover this request after compaction; required, at most 16 KiB.
+       * Required UTF-8 context for recovering this request.
        */
       recovery_context: string;
       /**
@@ -75,7 +75,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Any lead can read sessions nested under it in the dashboard rail hierarchy. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. Only running direct subagents count. Use the mailbox for contact. Unknown activity and unknown or stale observed models are null.
+     * Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running agents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.
      * @returnsGo wsdashboard.SessionRosterRow[]
      * @tier 2
      * @brief List nested hosted sessions.
@@ -140,7 +140,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Hosted leads only. Remove the button created by session.register_user_command without interrupting a running command.
+     * Hosted leads only. Withdraw a registered command by id from session.register_user_command. The button disappears without interrupting a click already running.
      * @tier 2
      * @brief Withdraw a hosted lead's command card.
      */
@@ -165,7 +165,7 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Hosted leads only. List registered command cards from agent and user sources in the current worktree. Oversized JSON lists use a truncation wrapper, preserving order. The first command line may be a clipped preview.
+     * Hosted leads only. List registered command cards from agent and user sources in the current worktree. Oversized JSON lists return a truncated object. Compare returned_count with total_count to detect missing commands. Cards retain their order. The first command line may be a clipped preview.
      * @returnShape ({ id: string; label: string; description?: string; line: string; prompt?: string; cwd?: string; source: string; revision: number; })[] | { commands: ({ id: string; label: string; description?: string; line: string; prompt?: string; cwd?: string; source: string; revision: number; })[]; truncated: boolean; total_count: number; returned_count: number }
      * @tier 2
      * @brief List hosted lead command cards.

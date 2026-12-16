@@ -1539,7 +1539,7 @@
     "name": "studio.unpack"
   },
   {
-    "description": "Choose exactly one of clip_key or state_machine:true to edit a local copy without changing the base pack. Already local files stay unchanged.",
+    "description": "Choose exactly one of clip_key or state_machine:true so local edits leave the base pack unchanged. Copying an already local file is a no-op.",
     "inputSchema": {
       "properties": {
         "clip_key": {
@@ -1560,7 +1560,7 @@
     "name": "studio.materialize"
   },
   {
-    "description": "Read-only snapshot. Check how base pack inheritance affects local clips-v2, the state machine and catalog actions. Diagnose preview validation errors or check the current selection, playhead, VRM bones and expressions.",
+    "description": "Read-only snapshot. Compare local clips-v2 keys with inherited_clips_v2 before copying a base pack clip. Check state_machine_source when diagnosing catalog actions. Diagnose preview validation errors or check the current selection, playhead, VRM bones and expressions.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1573,7 +1573,7 @@
     "name": "studio.inspect"
   },
   {
-    "description": "Wait briefly for the open Rig Studio tab to acknowledge the preview command for this pack. With no tab, return connected:false immediately.",
+    "description": "Drive the open Rig Studio preview for this pack. Select by clip_key or std_ref and seek by time_sec. Wait briefly for acknowledgement. With no tab, return connected:false immediately.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -1628,7 +1628,7 @@
     "name": "studio.file_delete"
   },
   {
-    "description": "Rename one regular file inside the bound pack. Both parent directories must already exist. Refuses directories and symlinks. Requires user approval.",
+    "description": "Rename one regular file inside the bound pack. Source and destination parent directories must already exist. Refuses directories and symlinks. Requires user approval.",
     "inputSchema": {
       "properties": {
         "from": {
@@ -1683,7 +1683,7 @@
           "type": "number"
         },
         "times_sec": {
-          "description": "Ordered timestamps, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec.",
+          "description": "Timestamps in caller-supplied order, each 0..600 seconds, 2 to the view limit. Excludes frames, start_sec and end_sec.",
           "items": {
             "type": "number"
           },
@@ -1719,7 +1719,7 @@
     "name": "studio.capture"
   },
   {
-    "description": "Read-only. View the image with attachment metadata. Reject paths outside the bound session's inbox/attachments.",
+    "description": "Read-only. Return the image directly with attachment metadata. Reject paths outside the bound session's inbox/attachments.",
     "inputSchema": {
       "properties": {
         "path": {
@@ -3578,7 +3578,7 @@
     "name": "mailbox.recipients"
   },
   {
-    "description": "Hosted lead sessions only. List with no arguments. add and delete are mutually exclusive. Persist up to 32 schedules per session. Cron envelopes arrive as the next turn. Further fires drop while pending. Missed recurring fires are not caught up. A one-shot fires once even after downtime, then deletes. Use future RFC 3339 for at. Use 5-field cron (DOM/DOW OR) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly. No @reboot. Default UTC, also Z or +HH:MM/-HH:MM. Limit 16 KiB per prompt.",
+    "description": "Hosted lead sessions only. Omit all args to list. add and delete are mutually exclusive. Persist up to 32 schedules per session with unique names. Cron envelopes arrive as the next turn. Further fires drop while pending. Missed recurring fires are not caught up. A one-shot fires once even after downtime, then deletes. Use future RFC 3339 with offset for at. Use expr for 5-field cron (DOM/DOW OR) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly. No @reboot. tz accepts UTC (default), Z or +HH:MM/-HH:MM. Limit 16 KiB per prompt.",
     "inputSchema": {
       "properties": {
         "add": {
@@ -4342,11 +4342,11 @@
     "name": "playbook.render"
   },
   {
-    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion.",
+    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. A matching alarm_id disarms the alarm only after successful dispatch.",
     "inputSchema": {
       "properties": {
         "alarm_id": {
-          "description": "Disarm the matching alarm only after successful dispatch.",
+          "description": "Alarm to disarm.",
           "type": "string"
         },
         "command": {
@@ -4413,7 +4413,7 @@
     "name": "session.call_user"
   },
   {
-    "description": "Owner-enabled top-level leads only. Request owner approval for a hosted peer without blocking. Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.",
+    "description": "Owner-enabled top-level leads only. Request an owner-approved hosted peer without blocking. Give an owner-facing reason and recovery_context for compaction (max 16 KiB). Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.",
     "inputSchema": {
       "properties": {
         "effort": {
@@ -4441,7 +4441,7 @@
           "type": "string"
         },
         "recovery_context": {
-          "description": "Context to recover this request after compaction; required, at most 16 KiB.",
+          "description": "Required UTF-8 context for recovering this request.",
           "type": "string"
         },
         "session_key": {
@@ -4459,7 +4459,7 @@
     "name": "session.request_hire"
   },
   {
-    "description": "Any lead can read sessions nested under it in the dashboard rail hierarchy. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. Only running direct subagents count. Use the mailbox for contact. Unknown activity and unknown or stale observed models are null.",
+    "description": "Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running agents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4526,7 +4526,7 @@
     "name": "session.register_user_command"
   },
   {
-    "description": "Hosted leads only. Remove the button created by session.register_user_command without interrupting a running command.",
+    "description": "Hosted leads only. Withdraw a registered command by id from session.register_user_command. The button disappears without interrupting a click already running.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4551,7 +4551,7 @@
     "name": "session.unregister_user_command"
   },
   {
-    "description": "Hosted leads only. List registered command cards from agent and user sources in the current worktree. Oversized JSON lists use a truncation wrapper, preserving order. The first command line may be a clipped preview.",
+    "description": "Hosted leads only. List registered command cards from agent and user sources in the current worktree. Oversized JSON lists return a truncated object. Compare returned_count with total_count to detect missing commands. Cards retain their order. The first command line may be a clipped preview.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -5067,7 +5067,7 @@
     "name": "delegation.report"
   },
   {
-    "description": "Hosted top-level leads only (opt-in or companion-work). Authenticated dashboard loopback. GET/HEAD run immediately. Other verbs require approval (120s). Credential, auth, settings, shutdown, bridge-reply and grant routes blocked. See ws/doc for limits.",
+    "description": "Hosted top-level leads only (opted-in or companion-work). Authenticated dashboard loopback. GET/HEAD run immediately. Other verbs require approval (120s). Credential, auth, settings, shutdown, bridge-reply and grant routes blocked. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "body": {
@@ -5114,7 +5114,7 @@
     "name": "daemon.curl"
   },
   {
-    "description": "Hosted top-level leads only (opt-in, companion-body or companion-work). Return connected dashboard shell tabs with the most recently focused visible tab first. No confirmation.",
+    "description": "Hosted top-level leads only (opted-in, companion-body or companion-work). Return connected dashboard shell tabs with the most recently focused visible tab first. Runs immediately without confirmation.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -5127,7 +5127,7 @@
     "name": "daemon.tabs"
   },
   {
-    "description": "Hosted top-level leads only (opt-in, companion-body or companion-work). Read an accessibility snapshot with active route, framed session, modal state and stable data-ws-* attributes. Ephemeral refs expire on navigation or the next snapshot. Caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks credentials and password/secret inputs.",
+    "description": "Hosted top-level leads only (opted-in, companion-body or companion-work). Capture a bounded accessibility snapshot with active route, framed session, modal state and stable data-ws-* attributes. Omit tab_id for the most recently focused visible tab. Ephemeral ref handles are bound to the snapshot generation and expire on navigation or the next snapshot. Caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks credentials and password/secret inputs.",
     "inputSchema": {
       "properties": {
         "interactive_only": {
@@ -5162,7 +5162,7 @@
     "name": "daemon.dom"
   },
   {
-    "description": "Hosted top-level leads only (opt-in or companion-work). Local UI. navigate takes path, focus_session takes reply_id, select_panel takes panel. open_settings accepts section and scope. click_ref/fill_ref require a fresh daemon.dom ref and approval (120s). See ws/doc.",
+    "description": "Hosted top-level leads only (opted-in or companion-work). Local UI. navigate takes path, focus_session takes reply_id, select_panel takes panel. open_settings accepts section and scope. click_ref/fill_ref require a fresh daemon.dom ref and approval (120s). See ws/doc.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -5268,7 +5268,7 @@
     "name": "daemon.ui"
   },
   {
-    "description": "Hosted top-level leads only (opt-in or companion-work). Capture local visual state without confirmation. Prefer a live native desktop WebView PNG (mode=native, live=true, per-session daemon cache, max 8 MiB, never inlined). Otherwise try a configured headless Playwright route render (mode=route_render, live=false), then a bounded daemon.dom snapshot (mode=dom_fallback, live=false, reason=screenshot_unavailable).",
+    "description": "Hosted top-level leads only (opted-in or companion-work). Capture local visual state immediately without confirmation. Omit tab_id for the most recently focused visible tab. Prefer a live native desktop WebView PNG (mode=native, live=true, per-session daemon cache, max 8 MiB, never inlined). Otherwise try a configured headless Playwright route render (mode=route_render, live=false), then a bounded daemon.dom snapshot (mode=dom_fallback, live=false, reason=screenshot_unavailable).",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -5285,7 +5285,7 @@
     "name": "daemon.screenshot"
   },
   {
-    "description": "Hosted top-level leads only (opt-in or companion-work). One owner confirmation covers a multi-step dashboard workflow for 1-30 minutes. Skip confirmation if active session grants already cover every scope for the duration.",
+    "description": "Hosted top-level leads only (opted-in or companion-work). One scoped owner confirmation covers multi-step dashboard control workflows for 1-30 minutes. Skip confirmation if active session grants already cover every scope for the duration.",
     "inputSchema": {
       "properties": {
         "duration_minutes": {
@@ -5465,11 +5465,11 @@
     "name": "daemon.highlight"
   },
   {
-    "description": "Hosted top-level leads only (opt-in, companion-body or companion-work). Start, stop or inspect a time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session.",
+    "description": "Hosted top-level leads only (opted-in, companion-body or companion-work). Start, stop or inspect a time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session. Starting a new one replaces it.",
     "inputSchema": {
       "properties": {
         "action": {
-          "description": "start replaces the monitor. Only start takes event, timing and card options.",
+          "description": "Only start takes event, timing and card options.",
           "enum": [
             "start",
             "stop",

@@ -1,7 +1,7 @@
 // Full wire descriptions and schema metadata; edit here, then run go generate.
 declare namespace ws {
   /**
-   * Hosted lead sessions only. List with no arguments. add and delete are mutually exclusive. Persist up to 32 schedules per session. Cron envelopes arrive as the next turn. Further fires drop while pending. Missed recurring fires are not caught up. A one-shot fires once even after downtime, then deletes. Use future RFC 3339 for at. Use 5-field cron (DOM/DOW OR) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly. No @reboot. Default UTC, also Z or +HH:MM/-HH:MM. Limit 16 KiB per prompt.
+   * Hosted lead sessions only. Omit all args to list. add and delete are mutually exclusive. Persist up to 32 schedules per session with unique names. Cron envelopes arrive as the next turn. Further fires drop while pending. Missed recurring fires are not caught up. A one-shot fires once even after downtime, then deletes. Use future RFC 3339 with offset for at. Use expr for 5-field cron (DOM/DOW OR) or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly. No @reboot. tz accepts UTC (default), Z or +HH:MM/-HH:MM. Limit 16 KiB per prompt.
    * @tier 2
    * @brief Schedule prompts for yourself.
    */
