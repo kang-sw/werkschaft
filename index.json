@@ -451,7 +451,14 @@
       "registered_at": "2026-12-15T12:25:01Z"
     },
     "261215-bug-whiteboard-morphboard-selection-loss-and-hold-flag": {
-      "registered_at": "2026-12-15T11:43:04Z"
+      "registered_at": "2026-12-15T11:43:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-16T05:05:21Z"
+      }
     },
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
