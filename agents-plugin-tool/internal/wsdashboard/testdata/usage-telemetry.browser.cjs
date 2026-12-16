@@ -1,7 +1,7 @@
 // Real native input, focus, top-layer, and request checks in the Korean dashboard.
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { hour, slotIDs, telemetrySlots, telemetryResult } = require('./usage-token-fixture.cjs');
+const { hour, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResult } = require('./usage-token-fixture.cjs');
 
 async function exerciseTelemetry(page, pop, now, out) {
   const pinned = pop.locator('.up-pinned');
@@ -12,7 +12,12 @@ async function exerciseTelemetry(page, pop, now, out) {
   const reset = pinned.locator('select.up-tv-d-reset');
   const all = pinned.locator('input.up-tv-d-all');
   const requests = [];
-  const agy = telemetrySlots(now).find(item => item.id === slotIDs.agy);
+  const slots = telemetrySlots(now);
+  const agy = slots.find(item => item.id === slotIDs.agy);
+  const first = agy.resets.gemini;
+  const next = first + hour;
+  const geminiID = at => agy.id + ':gemini:' + at;
+  const option = at => reset.locator('option[value="' + geminiID(at) + '"]');
   // This page uses Asia/Seoul, so both endpoints are on the same local day.
   const date = new Date(now - 48 * hour).toISOString().slice(0, 10);
   const startMs = Date.parse(date + 'T09:07:13+09:00');
@@ -25,12 +30,46 @@ async function exerciseTelemetry(page, pop, now, out) {
     const result = group
       ? telemetryResult(agy.resets[group] - 5 * hour, now, { agy: group === 'gemini' ? 'gemini-3' : 'claude-4' })
       : telemetryResult(startMs, endMs);
+    if (params.get('scope') === 'all') {
+      const { totals, models } = result.harnesses.agy;
+      models.push({ ...models[0], model: 'claude-4' });
+      for (const key of Object.keys(totals)) totals[key] *= 2;
+    }
     return route.fulfill({ json: result });
   });
   async function checkRequest(count, expected) {
     await status.waitFor();
     assert.equal(requests.length, count);
     assert.deepEqual(requests.at(-1), ['GET', [...new URLSearchParams(expected)].sort()]);
+  }
+
+  async function checkClock(at) {
+    assert.ok(await option(at).isEnabled());
+    const expected = await page.evaluate(ms => new Intl.DateTimeFormat('ko', {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
+    }).format(ms), at);
+    assert.ok((await option(at).textContent()).endsWith(expected));
+  }
+  async function checkApplied(at, total, count, capture) {
+    assert.equal(await reset.inputValue(), geminiID(at));
+    await checkClock(at);
+    const label = await reset.locator('option:checked').textContent();
+    assert.match(label, /Gemini/);
+    assert.doesNotMatch(label, /리셋 정보 없음/);
+    assert.ok((await reset.getAttribute('title')).endsWith(label));
+    const seoul = ms => new Date(ms + 9 * hour).toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/, '');
+    const message = await status.textContent();
+    assert.match(message, /Gemini/);
+    assert.ok(message.includes('[' + seoul(at - 5 * hour) + ', ' + seoul(now) + ')'), message);
+    assert.equal(await pinned.locator('.up-tv-d-stat b').first().getAttribute('title'), total);
+    assert.equal(await pop.locator('.up-tv-d-table-wrap tfoot td').nth(5).getAttribute('title'), total);
+    assert.equal(requests.length, count);
+    if (out && capture) await pop.screenshot({ path: path.join(out, 'telemetry-reset-' + capture + '.png') });
+  }
+  async function refresh(gemini) {
+    agy.resets.gemini = gemini;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await option(gemini || 0).waitFor({ state: 'attached' });
   }
 
   assert.equal(await custom.textContent(), '직접 지정');
@@ -73,23 +112,51 @@ async function exerciseTelemetry(page, pop, now, out) {
   await slot.selectOption(slotIDs.unified);
   await checkRequest(2, { startMs, endMs, slot: slotIDs.unified });
   for (const id of [slotIDs.idle, slotIDs.router, slotIDs.pi, slotIDs.historical]) {
-    assert.ok(await reset.locator('option[data-slot="' + id + '"][data-group="five_hour"]').isDisabled());
+    assert.ok(await reset.locator('option[value="' + id + ':five_hour:0"]').isDisabled());
   }
   assert.equal(await all.isVisible(), false);
-  await reset.selectOption(agy.id + ':gemini');
-  await checkRequest(3, { reset: 1, group: 'gemini', slot: agy.id });
+  const query = { reset: 1, group: 'gemini', slot: agy.id };
+  await reset.selectOption(geminiID(first));
+  await checkRequest(3, query);
   assert.equal(await slot.inputValue(), agy.id);
   await all.check();
-  await checkRequest(4, { reset: 1, group: 'gemini', scope: 'all', slot: agy.id });
-  await reset.selectOption(agy.id + ':claude_gpt');
-  await checkRequest(5, { reset: 1, group: 'claude_gpt', slot: agy.id });
+  await checkRequest(4, { ...query, scope: 'all' });
+  await checkApplied(first, '2,000', 4);
+
+  const history = '**/rail/usage?history=1*';
+  const serveHistory = route => route.fulfill({ json: {
+    entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: { ...tokenFixture(now), slots }
+  } });
+  await page.route(history, serveHistory);
+  try {
+    await refresh(next);
+    await checkClock(next);
+    assert.ok(await all.isChecked());
+    await checkApplied(first, '2,000', 4, 'applied-refresh');
+
+    await reset.selectOption(geminiID(next));
+    await checkRequest(5, query);
+    assert.equal(await option(first).count(), 0);
+    assert.equal(await all.isChecked(), false);
+    await checkApplied(next, '1,000', 5, 'replacement');
+
+    await refresh();
+    assert.ok(await option(0).isDisabled());
+    assert.match(await option(0).textContent(), /리셋 정보 없음/);
+    await checkApplied(next, '1,000', 5, 'missing');
+  } finally {
+    await page.unroute(history, serveHistory);
+  }
+
+  await reset.selectOption(agy.id + ':claude_gpt:' + agy.resets.claude_gpt);
+  await checkRequest(6, { reset: 1, group: 'claude_gpt', slot: agy.id });
   assert.equal(await all.isChecked(), false);
   assert.equal(await pop.locator('.up-tv-d-model[data-model="claude-4"]').count(), 1);
   await slot.selectOption({ value: '' });
   assert.equal(await all.isVisible(), false);
   assert.equal(await status.isVisible(), false);
   assert.equal(await pinned.locator('[data-range="7d"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
 }
 
 module.exports = { exerciseTelemetry };

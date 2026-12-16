@@ -5,6 +5,32 @@ const { hour, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResu
 
 const now = Date.UTC(2026, 2, 9, 12, 34, 56);
 
+function resetID(slot, group) {
+  return slot.id + ':' + group + ':' + (slot.resets?.[group] || 0);
+}
+
+function resetClock(at) {
+  return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(at);
+}
+
+function assertGeminiResult(pop, field, at, total) {
+  const reset = field('reset');
+  assert.equal(reset.value, slotIDs.agy + ':gemini:' + at);
+  const selected = reset.children.find(item => item.value === reset.value);
+  assert.ok(selected && !selected.disabled);
+  assert.ok(selected.textContent.endsWith(resetClock(at)));
+  assert.ok(reset.title.endsWith(selected.textContent));
+  const local = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000)
+    .toISOString().slice(0, 19).replace('T', ' ');
+  const status = field('status');
+  assert.equal(status.getAttribute('data-state'), 'ready');
+  assert.match(status.textContent, /Gemini/);
+  assert.ok(status.textContent.includes('[' + local(at - 5 * hour) + ', ' + local(now) + ')'), status.textContent);
+  assert.equal(field('stat').querySelector('b').title, total);
+  assert.equal(nodes(pop.el.querySelector('tfoot'), 'td')[5].title, total);
+}
+
 async function view(slots = telemetrySlots(now)) {
   const env = makeEnv({ now });
   const entries = quotaFixture(now);
@@ -177,7 +203,7 @@ test('Apply validates local wall time and requests one exact half-open interval 
 
 test('reset options preserve opaque slot identity, family and availability', async () => {
   const slots = telemetrySlots(now);
-  const { requests, request, field, range, change, poll } = await view(slots);
+  const { pop, requests, request, field, range, change, poll } = await view(slots);
   const slot = field('slot'), reset = field('reset'), all = field('all');
   assert.equal(slot.tagName, 'select');
   assert.equal(reset.tagName, 'select');
@@ -194,16 +220,14 @@ test('reset options preserve opaque slot identity, family and availability', asy
   const agy = slots.find(item => item.id === slotIDs.agy);
   for (const item of slots) {
     for (const group of item === agy ? ['gemini', 'claude_gpt'] : ['five_hour']) {
-      const option = options.find(el => el.value === item.id + ':' + group);
+      const option = options.find(el => el.value === resetID(item, group));
       assert.equal(option.getAttribute('data-slot'), item.id);
       assert.equal(option.getAttribute('data-group'), group);
       assert.equal(option.disabled, !item.resets?.[group]);
       if (option.disabled) assert.match(option.textContent, /Reset unavailable/);
       if (item === agy) {
         assert.match(option.textContent, group === 'gemini' ? /Gemini/ : /Claude\/GPT/);
-        const local = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric',
-          hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        assert.ok(option.textContent.includes(local.format(item.resets[group])));
+        assert.ok(option.textContent.includes(resetClock(item.resets[group])));
       }
     }
   }
@@ -215,27 +239,32 @@ test('reset options preserve opaque slot identity, family and availability', asy
   await request(2, { preset: '24h', slot: slotIDs.historical })
     .reply(telemetryResult(now - 24 * hour, now, {}));
   assert.equal(field('stat').querySelector('b').title, '0');
-  change('reset', slotIDs.unified + ':five_hour');
+  const unified = slots.find(item => item.id === slotIDs.unified);
+  change('reset', resetID(unified, 'five_hour'));
   assert.equal(slot.value, slotIDs.unified);
   assert.equal(all.parentNode.hidden, true);
-  const at = slots.find(item => item.id === slotIDs.unified).resets.five_hour;
+  const at = unified.resets.five_hour;
   await request(3, { reset: 1, slot: slotIDs.unified }).reply(telemetryResult(at - 5 * hour, now));
   assert.match(field('status').textContent, /\.215, /);
   const gemini = { reset: 1, slot: agy.id, group: 'gemini' };
   const geminiStart = agy.resets.gemini - 5 * hour;
-  change('reset', agy.id + ':gemini');
+  change('reset', resetID(agy, 'gemini'));
   assert.equal(slot.value, agy.id);
   assert.equal(all.parentNode.hidden, false);
   assert.equal(all.checked, false);
   await request(4, gemini).reply(telemetryResult(geminiStart, now, { agy: 'gemini-3' }));
   change('all', true);
-  await request(5, { ...gemini, scope: 'all' }).reply(telemetryResult(geminiStart, now, { agy: 'gemini-3' }));
-  assert.equal(reset.value, agy.id + ':gemini');
-  await poll(slots.map(item => item === agy ? { ...item, resets: { ...item.resets, gemini: now + hour } } : item));
+  // The server can roll the window forward before history advertises the new reset.
+  const resolved = telemetryResult(geminiStart + hour, now, { agy: 'gemini-3' });
+  await request(5, { ...gemini, scope: 'all' }).reply(resolved);
+  const resolvedAt = resolved.startMs + 5 * hour;
+  assertGeminiResult(pop, field, resolvedAt, '1,000');
+  await poll(slots.map(item => item === agy ? { ...item, resets: { ...item.resets, gemini: resolvedAt + hour } } : item));
   assert.equal(requests.length, 5);
   assert.equal(all.checked, true);
-  assert.equal(reset.value, agy.id + ':gemini');
-  change('reset', agy.id + ':claude_gpt');
+  assert.match(field('status').textContent, /All AgY models/);
+  assertGeminiResult(pop, field, resolvedAt, '1,000');
+  change('reset', resetID(agy, 'claude_gpt'));
   assert.equal(all.checked, false);
   await request(6, { reset: 1, slot: agy.id, group: 'claude_gpt' })
     .reply(telemetryResult(agy.resets.claude_gpt - 5 * hour, now, { agy: 'claude-4' }));
@@ -247,6 +276,39 @@ test('reset options preserve opaque slot identity, family and availability', asy
   assert.equal(range('24h').getAttribute('aria-pressed'), 'true');
   assert.equal(field('status').hidden, true);
   assert.equal(requests.length, 7);
+});
+
+test('history offers new reset clocks without changing the applied interval or totals', async () => {
+  const slots = telemetrySlots(now);
+  const agy = slots.find(item => item.id === slotIDs.agy);
+  const { pop, requests, request, field, change, poll } = await view(slots);
+  const first = agy.resets.gemini;
+  const next = first + hour;
+  const query = { reset: 1, group: 'gemini', slot: agy.id };
+  const option = at => field('reset').children.find(item => item.value === agy.id + ':gemini:' + at);
+  const refresh = gemini => poll(slots.map(item => item === agy
+    ? { ...agy, resets: { claude_gpt: agy.resets.claude_gpt, gemini } } : item));
+
+  change('reset', resetID(agy, 'gemini'));
+  await request(1, query).reply(telemetryResult(first - 5 * hour, now, { agy: 'gemini-3' }));
+  assertGeminiResult(pop, field, first, '1,000');
+
+  await refresh(next);
+  assert.equal(requests.length, 1);
+  assertGeminiResult(pop, field, first, '1,000');
+  assert.equal(option(next).disabled, false);
+  assert.ok(option(next).textContent.endsWith(resetClock(next)));
+
+  change('reset', option(next).value);
+  await request(2, query).reply(telemetryResult(next - 5 * hour, now, {}));
+  assert.equal(option(first), undefined);
+  assertGeminiResult(pop, field, next, '0');
+
+  await refresh();
+  assert.equal(option(0).disabled, true);
+  assert.match(option(0).textContent, /Reset unavailable/);
+  assertGeminiResult(pop, field, next, '0');
+  assert.equal(requests.length, 2);
 });
 
 test('a rejected selection waits for explicit retry and a late reply cannot replace newer totals', async () => {
@@ -281,7 +343,8 @@ test('a rejected selection waits for explicit retry and a late reply cannot repl
 for (const action of ['switch', 'close']) {
   test('telemetry ' + action + ' aborts pending work and clears exact selection and dialog', async () => {
     const { pop, requests, request, change, field, click, range } = await view();
-    change('reset', slotIDs.agy + ':gemini');
+    const agy = telemetrySlots(now).find(item => item.id === slotIDs.agy);
+    change('reset', resetID(agy, 'gemini'));
     const req = request(1, { reset: 1, group: 'gemini', slot: slotIDs.agy });
     click('custom');
     const dialog = field('dialog');
