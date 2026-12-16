@@ -430,16 +430,13 @@
       else paintMarker();
     }
 
-    // The release only records where the pointer ended: geometry is read in the
-    // read phase (when a quick flick ended before the first measure ran) and the
-    // drop is finished in the write phase. A modal close or an Escape in between
-    // ends the drag, so the write sees a different `drag` and does nothing.
+    // The release only records where the pointer ended, and the drop is finished
+    // in the write phase. When a quick flick ended before the first measure ran,
+    // the read queues that write itself: a flush that runs out of read budget
+    // still runs its queued writes, so a write queued here could come first. A
+    // modal close or an Escape in between ends the drag, so neither does anything.
     function finishDrop(d) {
       if (drag !== d) return;
-      if (!d.rows) {
-        endDrag();
-        return;
-      }
       const gap = dragGap(), index = d.index;
       endDrag();
       moveRow(M.SIZES[index], M.SIZES[gap > index ? gap - 1 : gap]);
@@ -459,8 +456,13 @@
       window.removeEventListener("pointerup", onDragUp);
       window.removeEventListener("pointercancel", onDragCancel);
       if (typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function") {
-        if (!d.rows) window.wsReadPhase(measureDrag, { owner: dragOwner, key: "rows" });
-        window.wsWritePhase(function () { finishDrop(d); }, { owner: dragOwner, key: "drop" });
+        const drop = function () { window.wsWritePhase(function () { finishDrop(d); }, { owner: dragOwner, key: "drop" }); };
+        if (d.rows) drop();
+        else window.wsReadPhase(function () {
+          if (drag !== d) return;
+          measureDrag();
+          drop();
+        }, { owner: dragOwner, key: "rows" });
       } else {
         if (!d.rows) measureDrag();
         finishDrop(d);

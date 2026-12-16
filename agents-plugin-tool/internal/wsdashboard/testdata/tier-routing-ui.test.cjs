@@ -2143,7 +2143,9 @@ test('a size-qualified pointer to a single-slot pin shows the pin label and its 
   assert.doesNotMatch(path, /ws-pin-/);
 });
 
-// A queued read/write scheduler: reads run before writes at the flush, as in the page.
+// A queued read/write scheduler: reads run before writes at the flush, as in the
+// page. starve() is a flush whose read budget other work used up: the reads stay
+// queued, and the writes still run.
 const installPhases = f => {
   const reads = [], writes = [];
   const queue = (list, fn, opt) => {
@@ -2154,6 +2156,7 @@ const installPhases = f => {
   f.win.wsReadPhase = (fn, opt) => queue(reads, fn, opt);
   f.win.wsWritePhase = (fn, opt) => queue(writes, fn, opt);
   return {
+    starve() { writes.splice(0).forEach(x => x.fn()); },
     flush() {
       while (reads.length || writes.length) {
         reads.splice(0).forEach(x => x.fn());
@@ -2192,12 +2195,29 @@ test('a drop reads no geometry in the pointer listener and a quick flick still l
   assert.equal(d.open, true, 'the click after the release does not close the dialog');
 });
 
-test('closing the modal before the deferred drop finishes cancels it without a write', async () => {
+test('a quick flick still lands when the read budget defers its measurement', async () => {
   const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
   openBundle(f, 'a');
   const phases = installPhases(f);
   startDrag(f, 'small');
   pointer(f, 'pointermove', rowCenter('large') + 5);
+  pointer(f, 'pointerup', rowCenter('large') + 5);
+  phases.starve();
+  assert.deepEqual(rowModels(f), ['s', 'm', 'l', null], 'the drop waits for its measurement');
+  assert.equal(modal(f).classList.contains('is-row-dragging'), true);
+  phases.flush();
+  assert.deepEqual(rowModels(f), ['m', 'l', 's', null], 'the flick lands where the pointer ended');
+  assert.equal(live(f), 'Moved S to L.');
+  assert.equal(modal(f).classList.contains('is-row-dragging'), false);
+});
+
+for (const measured of [false, true]) test('closing the modal before the deferred drop of ' + (measured ? 'a measured' : 'an unmeasured') + ' drag finishes cancels it without a write', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {small: single('s'), medium: single('m'), large: single('l')}}}}});
+  openBundle(f, 'a');
+  const phases = installPhases(f);
+  startDrag(f, 'small');
+  pointer(f, 'pointermove', rowCenter('large') + 5);
+  if (measured) phases.flush();
   pointer(f, 'pointerup', rowCenter('large') + 5);
   modal(f).querySelector('.bm-cancel-btn').click();
   assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);

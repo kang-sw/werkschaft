@@ -664,5 +664,5 @@
     return { open: open, close: close, position: position };
   }
 
-  window.WsTierInspector = { render: render, slug: slug, floating: floating, disposePanel: disposePanel };
+  window.WsTierInspector = { render: render, slug: slug, floating: floating };
 })();
