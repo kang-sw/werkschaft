@@ -286,6 +286,27 @@ func TestCodexShardSteerMultipart(t *testing.T) {
 	f.finish()
 }
 
+func TestCodexShardSteerAppliedEchoReplay(t *testing.T) {
+	f := newShardSteerFixture(t, "token-repeat")
+	const body = "Authorization: Bearer token-repeat"
+	first := f.steer(body)
+	second := f.steer(body)
+	if first.Text != second.Text {
+		t.Fatal("expected byte-identical steers")
+	}
+	f.echo(first, "first", "(parent) [redacted]")
+	f.pending(second)
+
+	f.runner.Close()
+	f.host.restart()
+	f.startRunner()
+	waitRejoinedReplayFinished(t, f.leadHarness, f.worker.ReplyID, "applied steer echo replay")
+	f.pending(second)
+
+	f.echo(second, "second", "(parent) [redacted]")
+	f.finish()
+}
+
 func TestCodexShardSteerReplay(t *testing.T) {
 	f := newShardSteerFixture(t, "token-offline")
 	other := f.steer("still pending")

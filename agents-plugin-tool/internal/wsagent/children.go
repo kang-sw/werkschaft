@@ -669,6 +669,12 @@ func (c *conv) steerTaken(text string, quiet bool) {
 // steerTakenIdentity matches an accepted echo by its pre-mask identity when
 // present, and by exact text otherwise.
 func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
+	// A quiet tagged echo was applied at or before the saved cursor and must
+	// not consume a later identical steer. Reattach also delivers unseen
+	// echoes beyond the cursor, which still need matching.
+	if quiet && id != nil {
+		return
+	}
 	for i, s := range c.steered {
 		matched := s.Text == text
 		if id != nil {
