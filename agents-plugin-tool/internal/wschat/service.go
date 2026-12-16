@@ -169,7 +169,7 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	}
 	markup := ParseWsextMarkup(p.TextMD, "")
 	now := s.opts.Now().UnixMilli()
-	err = s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		existing = SendResult{}
 		err := tx.QueryRowContext(ctx, `SELECT ext_msg_id,ts_ms,seq,sort_key,client_msg_id FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state='committed' ORDER BY ext_msg_id LIMIT 1`, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID).Scan(&existing.ExtMsgID, &existing.TsMs, &existing.Seq, &existing.SortKey, &existing.ClientMsgID)
 		if err == nil {
@@ -206,7 +206,7 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 			return SendResult{ExtMsgID: msg.ExtMsgID, TsMs: msg.TSMS, Seq: msg.Seq, SortKey: msg.SortKey, ClientMsgID: p.ClientMsgID}, nil
 		}
 		var changed int64
-		if updateErr := s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+		if updateErr := s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 			updated, e := tx.ExecContext(ctx, `UPDATE chat_messages SET delivery_state='failed',delivery_error=?,updated_at_ms=? WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state!='committed'`, failure.Error(), s.opts.Now().UnixMilli(), plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID)
 			changed = 0
 			if e == nil {
@@ -227,7 +227,7 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	if result.SortKey != "" {
 		data["sort_key"] = result.SortKey
 	}
-	applied, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(MessageTarget{p.ConversationTarget, result.ExtMsgID}), data)}}, func(tx *sql.Tx) (bool, error) {
+	applied, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(MessageTarget{p.ConversationTarget, result.ExtMsgID}), data)}}, func(ctx context.Context, tx *sql.Tx) (bool, error) {
 		var count int
 		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state='committed'`, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID).Scan(&count)
 		return count == 0, err

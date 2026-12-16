@@ -162,9 +162,9 @@ func TestMarkupProjectionAndUpgrade(t *testing.T) {
 		t.Fatal(msg)
 	}
 	// Backfill never modifies raw adapter authority.
-	if err := cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var raw string
-		if err := tx.QueryRow("SELECT data_json FROM ext_records WHERE record_type='chat.message'").Scan(&raw); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT data_json FROM ext_records WHERE record_type='chat.message'").Scan(&raw); err != nil {
 			return err
 		}
 		if !strings.Contains(raw, "malicious") {

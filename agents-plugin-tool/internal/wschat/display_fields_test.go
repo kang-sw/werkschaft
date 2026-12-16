@@ -57,7 +57,7 @@ func TestDrawerDisplayFields(t *testing.T) {
 	testSQL(t, cache, `UPDATE chat_messages SET tombstone=1`)
 	check("", "", 0)
 	// Confirm the per-conversation latest lookup uses the existing timeline index.
-	err = cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err = cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT rowid FROM chat_messages WHERE plugin_id='test-chat' AND workspace_ext_id='w' AND conversation_ext_id='c' AND tombstone=0 AND deleted_at_ms=0 AND (thread_root_id='' OR thread_broadcast=1) ORDER BY sort_key DESC,ext_msg_id DESC LIMIT 1`)
 		if err != nil {
 			return err

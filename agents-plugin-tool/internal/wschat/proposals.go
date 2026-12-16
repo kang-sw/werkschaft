@@ -130,7 +130,7 @@ func (s *Service) CreateProposal(ctx context.Context, in CreateProposalInput) (P
 	if p.Mode == "approval" {
 		p.Status = "awaiting_owner_approval"
 	}
-	err = s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if in.RequireAgentReadOptIn {
 			allowed, err := authorizedConversationAllowedTx(ctx, tx, []string{in.PluginID}, in.PluginID, in.WorkspaceID, in.ConversationExtID)
 			if err != nil {
@@ -158,7 +158,7 @@ func (s *Service) CreateProposal(ctx context.Context, in CreateProposalInput) (P
 }
 func (s *Service) Proposal(ctx context.Context, id string) (Proposal, error) {
 	var p Proposal
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		p, err = scanProposal(tx.QueryRowContext(ctx, `SELECT `+proposalColumns+` FROM chat_proposals WHERE proposal_id=?`, id))
 		return err
@@ -170,7 +170,7 @@ type ProposalQuery struct{ PluginID, WorkspaceID, ConversationExtID, Status stri
 
 func (s *Service) Proposals(ctx context.Context, q ProposalQuery) ([]Proposal, error) {
 	out := []Proposal{}
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		out = out[:0]
 		rows, err := tx.QueryContext(ctx, `SELECT `+proposalColumns+` FROM chat_proposals r WHERE (?='' OR plugin_id=?) AND (?='' OR workspace_ext_id=?) AND (?='' OR conversation_ext_id=?) AND (?='' OR status=?) AND `+workspaceVisible+` ORDER BY created_at_ms DESC,proposal_id`, q.PluginID, q.PluginID, q.WorkspaceID, q.WorkspaceID, q.ConversationExtID, q.ConversationExtID, q.Status, q.Status)
 		if err != nil {
@@ -223,7 +223,7 @@ func (s *Service) EditProposal(ctx context.Context, id string, payload json.RawM
 	}
 	p.Payload = normalized
 	p.UpdatedAtMS = s.opts.Now().UnixMilli()
-	err = s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if err := approvalAllowed(ctx, tx, p); err != nil {
 			return err
 		}
@@ -255,7 +255,7 @@ func (s *Service) DismissProposal(ctx context.Context, id string) (Proposal, err
 	return p, err
 }
 func (s *Service) saveProposalResult(ctx context.Context, p Proposal) error {
-	return s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	return s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE chat_proposals SET status=?,result_ext_msg_id=?,error_text=?,updated_at_ms=?,resolved_at_ms=? WHERE proposal_id=?`, p.Status, p.ResultExtMsgID, p.ErrorText, p.UpdatedAtMS, p.ResolvedAtMS, p.ProposalID)
 		return err
 	})
@@ -276,7 +276,7 @@ func (s *Service) ApproveProposal(ctx context.Context, id string) (Proposal, err
 	if !pendingProposal(p) {
 		return p, invalid("proposal already resolved")
 	}
-	err = s.cache.WithReadTx(ctx, func(tx *sql.Tx) error { return approvalAllowed(ctx, tx, p) })
+	err = s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error { return approvalAllowed(ctx, tx, p) })
 	if err != nil {
 		return p, err
 	}
