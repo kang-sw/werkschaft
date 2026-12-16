@@ -514,19 +514,6 @@
     "261216-bug-whiteboard-paired-panel-note-header-row": {
       "registered_at": "2026-12-16T11:09:22Z"
     },
-    "261216-bug-worktree-release-settlement-barrier": {
-      "registered_at": "2026-12-16T08:08:14Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T08:43:21Z",
-        "impl": {
-          "branch": "impl/develop/sulk-doozy-nutty"
-        }
-      }
-    },
     "261216-bug-wsagent-ephemeral-pool-containment-and-bounds": {
       "registered_at": "2026-12-16T11:09:11Z"
     },
