@@ -1051,9 +1051,25 @@ async function expandHistory(frame) {
 // after expandHistory's first page, a second explicit load-older page on
 // topic 01 mounts more rows than whiteboardRows, so rolling eviction fills
 // the non-droppable row cache (stream.js rowHTML) the gate checks exercised.
+// Topic 01 is old history, so it starts virtual (off the initial board
+// window): bring it into #bcol's viewport so it hydrates and fills its first
+// page, then restore the board's scroll position before measurement starts.
 async function expandLongTopic(frame) {
-  const GAP = '#r-board section.topic[data-topic$=" topic 01"] .history-gap[data-lazy]';
-  await waitUntil('topic 01 first page settles', () => frame.evaluate(sel => { const g = document.querySelector(sel); return !!g && !g.hasAttribute('data-loading'); }, GAP));
+  const TOPIC = '#r-board section.topic[data-topic$=" topic 01"]';
+  const GAP = TOPIC + ' .history-gap[data-lazy]';
+  const home = await frame.evaluate(sel => {
+    const sc = document.querySelector('#bcol'), s = document.querySelector(sel);
+    if (!sc || !s) return null;
+    const at = sc.scrollTop;
+    sc.scrollTop += s.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+    return at;
+  }, TOPIC);
+  assert.ok(home !== null, 'topic 01 section is on the board');
+  await waitUntil('topic 01 first page settles', () => frame.evaluate(([topic, sel]) => {
+    const s = document.querySelector(topic), g = document.querySelector(sel);
+    if (g && !g.hasAttribute('data-loading')) return true;
+    return { ok: false, detail: JSON.stringify({ virtual: !!s && s.hasAttribute('data-wb-virtual'), stub: !!s && s.hasAttribute('data-wb-stub'), gap: !!g, loading: !!g && g.hasAttribute('data-loading'), gaps: s ? s.querySelectorAll('.history-gap').length : -1 }) };
+  }, [TOPIC, GAP]));
   const before = await frame.evaluate(sel => {
     const g = document.querySelector(sel);
     g.querySelector('button[data-load="up"]').click();
@@ -1064,6 +1080,7 @@ async function expandLongTopic(frame) {
     const g = document.querySelector(sel);
     return !g || (!g.hasAttribute('data-loading') && +g.getAttribute('data-count') < n);
   }, [GAP, before]));
+  await frame.evaluate(at => { document.querySelector('#bcol').scrollTop = at; }, home);
 }
 
 async function runProfile(browser, name) {
