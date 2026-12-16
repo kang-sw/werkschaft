@@ -74,7 +74,7 @@ const GESTURE_LOOP = { rel: 'wsdashboard/assets/dashboard-board-gesture.js', fns
 // scroll: (4939)=a allows it while idle. A flush whose every layout is
 // botOver counts as ambient, against its own frozen ceiling, so the strict
 // #convo read-pass rule only counts scroll-driven flushes.
-const AMBIENT_REFIT = { rel: 'wsdashboard/assets/rail.js', fn: 'botOver' };
+const AMBIENT_REFIT = { rel: 'wsdashboard/assets/rail.js', fn: 'botOver', requester: 'phasedFit' };
 // Owner-settled non-deferred sites with their own decrease-only ratchet,
 // each scoped to one pure-scroll surface ((4937)=a, (4938)=a). A site matches
 // on its top frame (resolved asset file, or url for srcdoc frames, plus the
@@ -200,6 +200,25 @@ async function classify(tab, a, surface) {
   out.schedulerFlushes = flushes.length - out.ambientFlushes;
   out.schedulerMaxPerFlush = Math.max(0, ...flushes.map(p => p.n));
   out.ratchetTotal = Object.values(out.ratchets).reduce((s, n) => s + n, 0);
+  return out;
+}
+
+// ambientIdleRafs splits an idle window's rAF callbacks into the (4939)=a
+// bottom-bar refit (the scheduler's flush, requested by botWatch phasedFit in
+// wsdashboard rail.js) and everything else.
+async function ambientIdleRafs(tab, a) {
+  const out = { refit: 0, other: 0 };
+  for (const f of a.rafFires || []) {
+    let refit = false;
+    if (f.fr && f.fr.functionName === 'flush' && /layout-phase\.js$/.test((await resolveFrame(tab, f.fr)).file)) {
+      for (const fr of f.req) {
+        if (fr.functionName === AMBIENT_REFIT.requester && relOf((await resolveFrame(tab, fr)).file) === AMBIENT_REFIT.rel) { refit = true; break; }
+      }
+    }
+    if (refit) out.refit++; else out.other++;
+  }
+  // A rAF the trace saw fire without a callee record still counts.
+  out.other += Math.max(0, a.raf - (a.rafFires || []).length);
   return out;
 }
 
@@ -660,6 +679,7 @@ function analyze(events) {
           const by = rst && rst.length ? rst.slice(0, 4).map(frameOfStack).join(' < ') : (req ? '(requested natively)' : '(requested before the window)');
           const rq = out.rafRequesters = out.rafRequesters || {};
           rq[who + ' <= ' + by] = (rq[who + ' <= ' + by] || 0) + 1;
+          (out.rafFires = out.rafFires || []).push({ fr: d ? { url: d.url, lineNumber: d.lineNumber, functionName: d.functionName } : null, req: rst || [] });
         }
         continue;
       }
@@ -1199,7 +1219,9 @@ async function runProfile(browser, name) {
     } else {
       // (4939)=a: one botWatch refit flush from the periodic relative-time
       // relabel (wsdashboard rail.js) is allowed per window.
-      check(name, 'opted-out visible idle: rAF callbacks', idle.raf <= C.idleRaf, idle.callbacks, C.idleRaf);
+      const idleRafs = await ambientIdleRafs(tab, idle);
+      check(name, 'opted-out visible idle: rAF callbacks besides the bottom-bar refit', idleRafs.other === 0, idle.rafRequesters || idle.callbacks, 0);
+      check(name, 'opted-out visible idle: bottom-bar refit rAF callbacks', idleRafs.refit <= C.idleRaf, idleRafs.refit, C.idleRaf);
       check(name, 'opted-out visible idle: cosmetic lease rAF+timers', idleLease.raf + idleLease.timers === 0, idleLease.owners, {});
       check(name, 'opted-out visible idle: timer callbacks', idle.timers <= C.idleTimers, idle.callbacks, C.idleTimers);
     }
