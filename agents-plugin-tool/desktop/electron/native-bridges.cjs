@@ -254,7 +254,8 @@ function installNativeBridges(options = {}) {
       try {
         // Recheck the pinned top frame after crossing the renderer boundary.
         if (await frame.executeJavaScript('navigator.userActivation.isActive') !== true) return null;
-        if (disposed || !allowed(event) || event.senderFrame !== frame || event.sender.mainFrame !== frame) return null;
+        if (disposed || !allowed(event) || event.senderFrame !== frame || event.sender.mainFrame !== frame ||
+            !isMainWindowFocusedAndVisible(mainWindow())) return null;
         return await traceCapture.toggle();
       } catch { return null; }
     });

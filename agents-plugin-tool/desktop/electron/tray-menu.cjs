@@ -135,6 +135,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
     { role: 'editMenu' },
     { role: 'windowMenu' },
     connection,
+    { label: 'Diagnostics', submenu: [traceItem(traceState, click)] },
     { label: 'View', submenu: viewItems },
   ];
 }

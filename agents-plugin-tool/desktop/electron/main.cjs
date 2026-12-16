@@ -126,12 +126,12 @@ if (!app.requestSingleInstanceLock()) {
   log = createShellLog({ directory: paths.logs });
   stopDiagnostics = crash.installDiagnostics({
     app, crashReporter: electron.crashReporter, process, paths, log,
-    fatal: () => { state.quitting = true; finalize(); app.exit(1); },
+    fatal: () => { state.quitting = true; traceCapture?.dispose(); app.exit(1); },
   });
   app.on('second-instance', () => restoreMain());
   app.whenReady().then(start).catch((error) => {
-    finalize();
     log(`Startup failed: ${error && error.stack ? error.stack : error}`);
+    traceCapture?.dispose();
     app.exit(1);
   });
 }
@@ -939,7 +939,7 @@ async function start() {
   menus.setTraceState(traceState);
   caps = policy.buildCaps({
     platform: PLATFORM, shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech, audioDuck: Boolean(audioDuck),
-    update: !!(updater && updater.available()), tray: !!menus.tray, traceCapture: !!traceCapture,
+    update: !!(updater && updater.available()), tray: !!menus.tray, traceCapture: !!(bridges && traceCapture),
   });
 
   if (runtime) {
