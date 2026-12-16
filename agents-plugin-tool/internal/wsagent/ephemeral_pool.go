@@ -33,6 +33,7 @@ const (
 // Documented package defaults when callers leave AcquireSpec or pool option
 // fields zero.
 const (
+	DefaultMaxIdleWarmSlots          = 8
 	DefaultEphemeralIdleTTL          = 5 * time.Minute
 	DefaultEphemeralMaxTurns         = 20
 	DefaultEphemeralMaxTokens        = int64(0) // 0 = no token cap
@@ -150,6 +151,9 @@ type EphemeralPoolOptions struct {
 	ScratchRoot string
 	// IdleTTL overrides DefaultEphemeralIdleTTL when positive.
 	IdleTTL time.Duration
+	// MaxIdleWarmSlots bounds retained idle slots. Nonpositive values use
+	// DefaultMaxIdleWarmSlots. Active and queued calls do not count.
+	MaxIdleWarmSlots int
 	// DefaultTimeout overrides DefaultEphemeralTimeout when positive. Applied
 	// whenever an EphemeralRequest leaves Timeout <= 0.
 	DefaultTimeout time.Duration

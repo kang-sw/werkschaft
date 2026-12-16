@@ -88,6 +88,10 @@ type StartSpec struct {
 	// whose backend declares LifecyclePolicy.EphemeralIsolatedStateDir so the
 	// user's home harness state directory is untouched.
 	ephemeralStateDir string
+	// ephemeralChildStarted records the actual exit barrier before Start
+	// returns, including when a later handshake fails after launch. A bounded
+	// Close alone cannot prove that the child has released its state.
+	ephemeralChildStarted func(exited <-chan struct{})
 	// WSMCP is the ws-mcp server to attach, carrying the profile's ws tool
 	// allowlist; nil when the profile allows no ws tool.
 	WSMCP *MCPCommand
