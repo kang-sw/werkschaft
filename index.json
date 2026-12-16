@@ -537,17 +537,7 @@
       "registered_at": "2026-12-16T02:46:44Z"
     },
     "261216-feat-daemon-whiteboard-json-search-api": {
-      "registered_at": "2026-12-16T02:12:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T05:56:05Z",
-        "impl": {
-          "branch": "impl/develop/such-grit-ivory"
-        }
-      }
+      "registered_at": "2026-12-16T02:12:10Z"
     },
     "261216-feat-exec-lock-remote-identity-and-idle-elastic-fold": {
       "registered_at": "2026-12-16T04:19:54Z",
