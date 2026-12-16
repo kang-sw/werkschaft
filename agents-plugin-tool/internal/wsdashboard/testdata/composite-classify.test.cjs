@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, rangeVerdict, retentionChecks, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 const RAIL = 'wsdashboard/assets/rail.js';
 const botOver = { functionName: 'botOver' };
@@ -155,4 +155,174 @@ test('a genuine document unload excuses its aborted reads', () => {
   assert.equal(abortVerdict({ detached: true, requestDoc: '', failureDoc: '', contextDestroyed: false }), 'cancelled');
   assert.equal(abortVerdict({ detached: false, requestDoc: 'b1', failureDoc: 'b2', contextDestroyed: false }), 'cancelled');
   assert.equal(abortVerdict({ detached: false, requestDoc: 'b1', failureDoc: '', contextDestroyed: true }), 'cancelled');
+});
+
+// Range admission (D1): an applied page spends the automatic fill for that
+// topic revision and board incarnation. Only a first visit, an explicit
+// request, a stale revision/incarnation or a pressure miss may fetch again.
+const rangePage = overrides => ({
+  topic: 'livesession topic 00', revision: 'rev-1', incarnation: 'inc-1',
+  direction: 'before', cursor: 60, limit: 50, explicit: false, pressure: false,
+  ...overrides,
+});
+
+test('a first automatic page and a new topic are first loads', () => {
+  assert.equal(rangeVerdict(null, rangePage()), 'first');
+  assert.equal(rangeVerdict(null, rangePage({ pressure: true })), 'first');
+  assert.equal(rangeVerdict(rangePage(), rangePage({ topic: 'livesession topic 01' })), 'first');
+  assert.equal(rangeVerdict(rangePage(), rangePage({ topic: 'livesession topic 01', revision: 'rev-2', pressure: true })), 'first');
+});
+
+test('the same range page and the next page are redundant automatic refetches', () => {
+  const previous = rangePage({ cursor: 60, limit: 50 });
+  assert.equal(rangeVerdict(previous, rangePage({ cursor: 60, limit: 50 })), 'redundant');
+  assert.equal(rangeVerdict(previous, rangePage({ cursor: 110, limit: 50 })), 'redundant');
+  assert.equal(rangeVerdict(previous, rangePage({ cursor: 60, limit: 25 })), 'redundant');
+  assert.equal(rangeVerdict(previous, rangePage({ direction: 'after', cursor: 0, limit: 50 })), 'redundant');
+});
+
+test('a stale revision or board incarnation is stale, even under pressure', () => {
+  const previous = rangePage();
+  assert.equal(rangeVerdict(previous, rangePage({ revision: 'rev-2' })), 'stale');
+  assert.equal(rangeVerdict(previous, rangePage({ incarnation: 'inc-2' })), 'stale');
+  assert.equal(rangeVerdict(previous, rangePage({ revision: 'rev-2', pressure: true })), 'stale');
+  assert.equal(rangeVerdict(previous, rangePage({ incarnation: 'inc-2', pressure: true })), 'stale');
+});
+
+test('a pressure miss on the same revision is pressure, not redundant', () => {
+  assert.equal(rangeVerdict(rangePage(), rangePage({ pressure: true })), 'pressure');
+  assert.equal(rangeVerdict(rangePage(), rangePage({ pressure: true, cursor: 110 })), 'pressure');
+});
+
+test('explicit paging is explicit and admits later automatic visits', () => {
+  const explicit = rangePage({ explicit: true, cursor: 110 });
+  assert.equal(rangeVerdict(null, explicit), 'explicit');
+  assert.equal(rangeVerdict(rangePage(), explicit), 'explicit');
+  assert.equal(rangeVerdict(rangePage(), rangePage({ explicit: true, pressure: true })), 'explicit');
+  // The applied explicit page is the new baseline for that topic revision.
+  assert.equal(rangeVerdict(explicit, rangePage({ cursor: 160 })), 'redundant');
+  assert.equal(rangeVerdict(explicit, rangePage({ revision: 'rev-2', cursor: 160 })), 'stale');
+});
+
+test('incomplete range measurements throw instead of classifying', () => {
+  const bad = [
+    () => rangeVerdict(rangePage(), null),
+    () => rangeVerdict(rangePage(), { ...rangePage(), explicit: undefined }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), pressure: 'no' }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), topic: '' }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), revision: '' }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), direction: 'up' }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), cursor: -1 }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), cursor: 1.5 }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), cursor: undefined }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), limit: 0 }),
+    () => rangeVerdict(rangePage(), { ...rangePage(), limit: '50' }),
+    () => rangeVerdict({}, rangePage()),
+    () => rangeVerdict(undefined, rangePage()),
+    () => rangeVerdict(rangePage({ cursor: null }), rangePage()),
+  ];
+  for (const fn of bad) assert.throws(fn, /incomplete range measurement/);
+});
+
+// Direct post-GC retention (D2): each affected class's retained roots and
+// listeners are checked separately against the first measured cycle after
+// warm-up, independent of the aggregate renderer ceilings.
+const retained = (topicRoots = 0, topicListeners = 0, historyRoots = 0, historyListeners = 0) => ({
+  'topic-stream': { roots: topicRoots, listeners: topicListeners },
+  'history-gap': { roots: historyRoots, listeners: historyListeners },
+});
+const retentionRow = (cls, key) => 'retained detached .' + cls + ' ' + key + ' after GC vs cycle 0';
+const failedRows = rows => rows.filter(r => !r.ok).map(r => r.name).sort();
+const ALL_RETENTION_ROWS = [
+  retentionRow('topic-stream', 'roots'), retentionRow('topic-stream', 'listeners'),
+  retentionRow('history-gap', 'roots'), retentionRow('history-gap', 'listeners'),
+];
+
+test('clean post-GC retention controls pass for both classes', () => {
+  const zero = retentionChecks(retained(), retained());
+  assert.deepEqual(zero.map(r => r.name), ALL_RETENTION_ROWS);
+  for (const row of zero) {
+    assert.equal(row.ok, true, row.name);
+    assert.equal(row.observed, 0, row.name);
+    assert.equal(row.limit, 0, row.name);
+  }
+  const first = retained(2, 3, 1, 0);
+  const equal = retentionChecks(first, retained(2, 3, 1, 0));
+  assert.deepEqual(failedRows(equal), []);
+  for (const row of equal) assert.equal(row.ok, true, row.name);
+});
+
+test('listenerless root growth fails each affected class root row on its own', () => {
+  for (const cls of ['topic-stream', 'history-gap']) {
+    const first = retained();
+    const current = retained();
+    current[cls] = { roots: 1, listeners: 0 };
+    const rows = retentionChecks(first, current);
+    assert.deepEqual(failedRows(rows), [retentionRow(cls, 'roots')]);
+    const row = rows.find(r => r.name === retentionRow(cls, 'roots'));
+    assert.equal(row.ok, false);
+    assert.equal(row.observed, 1);
+    assert.equal(row.limit, 0);
+    // Growth against a non-zero first cycle still fails.
+    const grown = retained();
+    grown[cls] = { roots: 1, listeners: 0 };
+    const next = retained();
+    next[cls] = { roots: 2, listeners: 0 };
+    assert.deepEqual(failedRows(retentionChecks(grown, next)), [retentionRow(cls, 'roots')]);
+  }
+});
+
+test('fixed-root listener growth fails each affected class listener row on its own', () => {
+  for (const cls of ['topic-stream', 'history-gap']) {
+    const first = retained();
+    first[cls] = { roots: 1, listeners: 0 };
+    const current = retained();
+    current[cls] = { roots: 1, listeners: 1 };
+    const rows = retentionChecks(first, current);
+    assert.deepEqual(failedRows(rows), [retentionRow(cls, 'listeners')]);
+    const row = rows.find(r => r.name === retentionRow(cls, 'listeners'));
+    assert.equal(row.ok, false);
+    assert.equal(row.observed, 1);
+    assert.equal(row.limit, 0);
+  }
+});
+
+test('retention growth fails below the aggregate renderer ceilings', () => {
+  const ceilings = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8')).ceilings;
+  const current = retained(1, 1, 0, 0);
+  assert.ok(current['topic-stream'].roots + current['topic-stream'].listeners < ceilings.unexplainedNodes);
+  assert.ok(1 < ceilings.unexplainedGrowth);
+  assert.deepEqual(failedRows(retentionChecks(retained(), current)),
+    [retentionRow('topic-stream', 'roots'), retentionRow('topic-stream', 'listeners')].sort());
+  // A one-node adjacent-cycle delta is also below the aggregate growth ceiling.
+  const first = retained(1, 0, 1, 0);
+  const grown = retained(2, 0, 1, 1);
+  assert.ok(1 < ceilings.unexplainedGrowth);
+  assert.deepEqual(failedRows(retentionChecks(first, grown)),
+    [retentionRow('topic-stream', 'roots'), retentionRow('history-gap', 'listeners')].sort());
+});
+
+test('missing or invalid retention measurements fail closed per row', () => {
+  const missingListener = retained();
+  delete missingListener['history-gap'].listeners;
+  assert.deepEqual(failedRows(retentionChecks(retained(), missingListener)), [retentionRow('history-gap', 'listeners')]);
+
+  const missingRoot = retained();
+  delete missingRoot['topic-stream'].roots;
+  assert.deepEqual(failedRows(retentionChecks(missingRoot, retained())), [retentionRow('topic-stream', 'roots')]);
+
+  assert.deepEqual(failedRows(retentionChecks(retained(), { 'topic-stream': { roots: 0, listeners: 0 } })),
+    [retentionRow('history-gap', 'roots'), retentionRow('history-gap', 'listeners')].sort());
+  assert.deepEqual(failedRows(retentionChecks(undefined, retained())), ALL_RETENTION_ROWS.slice().sort());
+  assert.deepEqual(failedRows(retentionChecks(retained(), undefined)), ALL_RETENTION_ROWS.slice().sort());
+  assert.deepEqual(failedRows(retentionChecks(null, null)), ALL_RETENTION_ROWS.slice().sort());
+
+  for (const bad of [-1, 1.5, NaN, Infinity, '1', null]) {
+    const current = retained();
+    current['topic-stream'].roots = bad;
+    assert.deepEqual(failedRows(retentionChecks(retained(), current)), [retentionRow('topic-stream', 'roots')], String(bad));
+    const first = retained();
+    first['history-gap'].listeners = bad;
+    assert.deepEqual(failedRows(retentionChecks(first, retained())), [retentionRow('history-gap', 'listeners')], String(bad));
+  }
 });

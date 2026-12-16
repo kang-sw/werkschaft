@@ -175,6 +175,22 @@ func TestCompositeClassifierCases(t *testing.T) {
 	runNodeTestSuite(t, "testdata/composite-classify.test.cjs")
 }
 
+// TestCompositeRetentionBrowser runs the real Chromium/CDP microfixture for
+// the direct post-GC retention collector and its assertions
+// (testdata/composite-retention.browser.cjs). It is browser-only and follows
+// the composite gate prerequisites so ordinary sweeps skip cleanly.
+func TestCompositeRetentionBrowser(t *testing.T) {
+	node := compositeGatePrereqs(t)
+	ensurePlaywrightBrowsersPath(t)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "testdata/composite-retention.browser.cjs").CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("composite retention microfixture: %v", err)
+	}
+}
+
 // TestCompositeAccumulationBudgetBrowser is the composite long-lived
 // accumulation and budget gate (frontend-authoring.md section 7): rich
 // history traversal, bidirectional board and conversation scrolling, live
