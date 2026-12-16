@@ -12,7 +12,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
   const errors = [], httpErrors = [], failed = [], requests = [];
   try {
     page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
-    page.setDefaultTimeout(25000);
+    require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
     if (cfg.cookie) await page.context().addCookies([{ name: 'ws_dashboard_localhost', value: cfg.cookie, url: cfg.base }]);
     const expected = new Map();
     page.on('pageerror', e => errors.push(e.stack || e.message));
@@ -38,6 +38,10 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     // mini lifecycle, board history and transcripts always reach the daemon.
     await page.route('**/support/choices', r => r.fulfill({ json: { choices: [] } }));
     await page.route('**/alarms', r => r.fulfill({ json: { alarms: [] } }));
+    await page.route('**/s/*/cron', r => r.fulfill({ json: { jobs: [] } }));
+    // Keep the periodic lock pill poll out of the process-wide I/O bucket.
+    await page.route(url => url.pathname === '/api/locks/metrics' && url.searchParams.get('scope') === 'pill',
+      r => r.fulfill({ json: { locks: [] } }));
     await page.route('**/api/alerts/history**', r => r.fulfill({ json: { rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] } }));
     await page.route('**/exec/jobs**', r => r.fulfill({ json: { jobs: [] } }));
     await page.route('**/composer-exec**', r => r.fulfill({ json: { jobs: [], enabled: false } }));
@@ -100,6 +104,22 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     }
     await page.goto(`${cfg.base}/s/${cfg.leadA}`);
     await page.waitForFunction(() => !!window.WsCommandModal && !!window.WsShellHost?.activeLead()?.win?.WsBoardPaletteBridge);
+    // Wait for initial viewport requests before measuring the modal. An
+    // evicted stub can stay in the DOM after its response has arrived.
+    await page.waitForFunction(() => {
+      const win = window.WsShellHost.activeLead().win;
+      const loaded = new Set();
+      for (const entry of win.performance.getEntriesByType('resource')) {
+        const url = new URL(entry.name);
+        if (url.pathname.endsWith('/board/topics')) {
+          for (const name of url.searchParams.getAll('name')) loaded.add(name);
+        }
+      }
+      return win.document.querySelector('button.closed-more') &&
+        [...win.document.querySelectorAll('section.topic[data-wb-stub]')].every(section => loaded.has(section.dataset.topic));
+    });
+    const beforeOpen = requests.length;
+    const hydration = from => requests.slice(from).filter(path => /^\/s\/[^/]+\/(board\/topics|topic|closed)(\?|$)/.test(path));
     await open();
     const frame = await miniFrame();
     assert.equal(await frame.locator('#composer, #ctext, #csend').count(), 0, 'no duplicate composer');
@@ -130,30 +150,81 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await switchLead(cfg.leadA);
     console.log('PASS all 8 help insertions, real command cards and settings action');
 
-    // Completeness is checked against a genuinely projected initial board,
-    // closed-page route and unbounded explicit history route, never fake rows.
+    // Both modes must find real hits beyond the projected tail and closed
+    // page without downloading history or mounting the destination.
+    const cold = 'section.topic[data-topic="ClosedArchive"]';
+    const mounted = () => page.evaluate(selector =>
+      !!window.WsShellHost.activeLead().win.document.querySelector(selector), cold);
+    assert.equal(await mounted(), false);
     for (const term of ['OlderArchive', 'LegacyPanel', 'AncientEntry', '2542', 'ClosedArchive', 'ClosedPanel', 'ClosedEntry', '2541']) {
-      console.log('BOARD query', term);
-      await query(`@ ${term}`, term);
-      await input.fill(term);
-      await quick.getByText(term, { exact: false }).first().waitFor();
+      for (const mode of ['board', 'quick']) {
+        const start = requests.length;
+        if (mode === 'board') await query(`@ ${term}`, term);
+        else {
+          await input.fill(term);
+          await quick.getByText(term, { exact: false }).first().waitFor();
+        }
+        assert(requests.slice(start).some(path => {
+          const url = new URL(path, cfg.base);
+          return url.pathname === `/s/${cfg.leadA}/board/search` &&
+            url.searchParams.get('mode') === mode && url.searchParams.get('q') === term;
+        }), `daemon ${mode} search for ${term}`);
+      }
     }
-    assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/closed?`)), 'closed topics fetched');
-    assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/topic?`) && !/[?&](tail|before|after|entry)=/.test(path)), 'explicit full-history hydration fetched');
-    await query(': (2541)');
-    await result.getByText('2541', { exact: false }).first().waitFor();
-    await result.locator('.cq-row .uc-body').first().click();
-    await page.waitForFunction(() => !window.WsCommandModal.isOpen());
-    await open();
     await query(': e7657', 'ClosedEntry');
-    await result.locator('.cq-row .uc-body').first().click();
-    await page.waitForFunction(() => !window.WsCommandModal.isOpen());
+    assert.equal(await mounted(), false);
+    assert.deepEqual(hydration(beforeOpen), [], 'opening and searching never hydrate topics or history');
+    const beforePick = requests.length;
+    async function landed(topic, id) {
+      await page.waitForFunction(({ topic, id }) => {
+        if (window.WsCommandModal.isOpen()) return false;
+        const doc = window.WsShellHost.activeLead().win.document;
+        const node = doc.getElementById(id);
+        if (node?.closest('section.topic')?.dataset.topic !== topic || doc.activeElement !== node) return false;
+        // Hit testing also catches clipping by a nested board scroller.
+        const rect = node.getBoundingClientRect();
+        return node.contains(doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      }, { topic, id });
+    }
+    await input.press('Enter');
+    await landed('ClosedArchive', 'e7657');
+    assert.equal(hydration(beforePick)[0], `/s/${cfg.leadA}/board/topics?name=ClosedArchive`);
     await open();
-    console.log('PASS units-first closed/older topics, explicit panels, items and entries; ID jumps');
+    await query(': (2541)', '2541');
+    await result.locator('.cq-row .uc-body').first().click();
+    await landed('ClosedArchive', 'item-2541');
+    const loads = hydration(beforePick);
+    for (const path of loads.slice(1)) {
+      const url = new URL(path, cfg.base);
+      assert.equal(url.pathname, `/s/${cfg.leadA}/topic`);
+      assert.deepEqual(url.searchParams.getAll('name'), ['ClosedArchive']);
+      assert(url.searchParams.has('tail') || url.searchParams.has('before'), `bounded history: ${path}`);
+    }
+    console.log('Selected topic requests', loads);
+
+    await open();
+    await query(': (2542)', '2542');
+    assert.equal(await page.evaluate(() =>
+      !!window.WsShellHost.activeLead().win.document.getElementById('item-2542')), false);
+    const beforeSeek = requests.length;
+    await input.press('Enter');
+    await landed('OlderArchive', 'item-2542');
+    const ranges = hydration(beforeSeek);
+    assert(ranges.includes(`/s/${cfg.leadA}/topic?name=OlderArchive&before=100&limit=50`),
+      'Enter seeks the settled transition e99');
+    for (const path of ranges) {
+      const url = new URL(path, cfg.base);
+      assert.equal(url.pathname, `/s/${cfg.leadA}/topic`);
+      assert.deepEqual(url.searchParams.getAll('name'), ['OlderArchive']);
+      assert(url.searchParams.has('before') || url.searchParams.has('after'), `bounded seek: ${path}`);
+    }
+    console.log('Settled item requests', ranges);
+    await open();
+    console.log('PASS daemon quick and board history search without hydration, cold single-topic pick, focus and scroll, ID jumps');
 
     await query('# cross-session-needle', 'cross-session-needle');
     assert(requests.some(path => path.startsWith('/api/conv/search?')));
-    assert((await result.textContent()).includes(cfg.leadB), 'cross-session hit');
+    assert((await result.textContent()).includes('Other-session cross-search transcript'), 'cross-session hit');
     await query('# private-mini-needle');
     await result.locator('.cq-empty').waitFor();
     assert.equal(await page.locator(`#rail [data-rid="${cfg.miniA}"], #rail [data-rid="${cfg.miniB}"]`).count(), 0, 'private minis absent from rail');
@@ -167,6 +238,9 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/audit/search?`)));
     console.log('PASS real cross-session FTS/privacy, workspace path/content, tracker and audit adapters');
 
+    // The counter is process-wide. Drain pending fixture work before taking
+    // the baseline, just as the command modal operation-count tests do.
+    await control('barrier');
     const beforeTyping = await (await control('file-ops')).json();
     const completedSearches = [];
     for (const text of ['Alpha', '@ Alpha', ': 2541', '?', '>']) {
@@ -191,6 +265,8 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
             document.querySelector('.cq .cc-input').value === text &&
             document.querySelectorAll(selector).length > 0;
         }, { text, hybrid });
+        // A local match may commit before the daemon quick response.
+        if (hybrid) await quick.getByText('Alpha architecture', { exact: false }).first().waitFor();
         completedSearches.push(text);
       } finally {
         await page.evaluate(() => {
@@ -201,9 +277,11 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
       }
     }
     assert.deepEqual(completedSearches, ['Alpha', '@ Alpha', ': 2541', '?', '>'],
-      'hybrid and all four local prefix searches committed non-empty current results inside the I/O interval');
+      'hybrid and all four prefix searches committed non-empty current results inside the I/O interval');
     const afterTyping = await (await control('file-ops')).json();
     const typingOps = (afterTyping.file_io_total || 0) - (beforeTyping.file_io_total || 0);
+    if (typingOps) console.error('File operations during typing',
+      Object.entries(afterTyping).filter(([key, value]) => value !== beforeTyping[key]));
     assert.equal(typingOps, 0, 'interactive plain/@/:/?/> keystrokes use zero counted file operations');
     console.log(`BUDGET completed-searches=${completedSearches.length} interactive-keystrokes file_io_total=${typingOps} (wsstate wrapper coverage; HTTP state measured separately)`);
 
@@ -290,7 +368,15 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     console.log('PASS TestCommandModalBrowser: zero unexpected console/page/HTTP/request errors');
   } catch (error) {
     console.error(JSON.stringify({ errors, httpErrors, failed, url: page?.url(), requests: requests.slice(-15) }));
-    if (page) console.error('STATE', await page.evaluate(() => ({ value: document.querySelector('.cq .cc-input')?.value, editor: document.querySelector('.cq .wsc-editor')?.textContent, board: window.WsShellHost?.activeLead()?.win?.WsBoardPaletteBridge?.rows().filter(r => (r.topic || '').includes('ClosedArchive')) })));
+    if (page) console.error('STATE', await page.evaluate(() => {
+      const doc = window.WsShellHost?.activeLead()?.win?.document;
+      const node = doc?.activeElement;
+      return { value: document.querySelector('.cq .cc-input')?.value, focus: node?.id,
+        stubs: Array.from(doc.querySelectorAll('[data-wb-stub]'), el => el.dataset.topic),
+        gaps: Array.from(doc.querySelectorAll('.history-gap'), el => ({ ...el.dataset })),
+        items: Array.from(doc.querySelectorAll('[id^="item-"]'), el => el.id),
+        rect: node?.getBoundingClientRect().toJSON(), topic: node?.closest('.topic')?.dataset.topic };
+    }));
     if (page) console.error((await page.locator('body').innerText()).slice(0, 4000));
     throw error;
   } finally {

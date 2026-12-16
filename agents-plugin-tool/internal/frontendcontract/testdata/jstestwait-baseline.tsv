@@ -271,7 +271,6 @@ internal/wsdashboard/testdata/chat-wb-settled-sse.browser.cjs	(top)	playwright-t
 internal/wsdashboard/testdata/chat-wb-settled-sse.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(15000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/close-request.test.cjs	(top)	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/cold-init-staging.browser.cjs	wait	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/command-modal.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(25000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/command-shortcut.browser.cjs	(top)	set-default-timeout	tab.setDefaultTimeout(20000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/command-shortcut.browser.cjs	assertNoNewTriggers	set-timeout	setTimeout(40)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/command-shortcut.browser.cjs	waitForLogCount	set-timeout	setTimeout(40)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
