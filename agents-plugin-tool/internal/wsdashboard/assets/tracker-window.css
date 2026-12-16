@@ -256,6 +256,7 @@ dialog.tk-dlg .btn:disabled { opacity: .45; cursor: default; }
 .tk.tk-detail .iw-x { display: none; }
 @container iw (max-width: 640px) {
   .tk .iwin-in { padding: 0 10px; }
+  .tk .composer2 { margin-inline: -10px; padding-inline: 10px; }
   .tk .iw-top { position: static; margin: 0 -10px; padding: 8px 10px; }
   .tk .iw-head { flex-wrap: wrap; gap: 4px; }
   .tk .iw-head h2 { flex-basis: 60%; min-width: 0; }

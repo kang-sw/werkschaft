@@ -290,6 +290,7 @@
   .tk .ir-main { gap: 4px; flex-wrap: wrap; padding-left: calc(4px + min(var(--ind, 0), 5) * 9px); }
   .tk .ir-main .title { flex: 1 1 50%; }
   .tk .ir-main .ir-acts { display: inline-flex; }
+  .tk .todaybar .tch { padding-inline: 5px; }
   .tk .ptools, .tk .prow2 { gap: 4px; }
   .tk .ptools { padding: 4px 6px 0; }
   .tk .prow2 { flex-wrap: wrap; }
