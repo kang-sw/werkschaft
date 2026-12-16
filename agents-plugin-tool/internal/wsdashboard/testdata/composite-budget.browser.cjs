@@ -27,7 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
-const { AMBIENT_REFIT, isAmbientRefit, tallyFlushes } = require('./composite-classify.cjs');
+const { AMBIENT_REFIT, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket } = require('./composite-classify.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -127,14 +127,14 @@ function norm(s) { return String(s).trim().replace(/\s+/g, ' '); }
 const servedCache = new Map();
 const ASSET_ROOT = path.join(__dirname, '../..');
 async function resolveFrame(tab, fr) {
-  if (!fr || !/^https?:/.test(fr.url || '')) return { file: '', src: '' };
+  if (!fr || !/^https?:/.test(fr.url || '')) return { file: '', src: '', line: '' };
   if (!servedCache.has(fr.url)) {
     try { const res = await tab.context().request.get(fr.url); servedCache.set(fr.url, res.ok() ? (await res.text()).split('\n') : null); } catch (e) { servedCache.set(fr.url, null); }
   }
   const body = servedCache.get(fr.url);
   // Trace stack frames carry 1-based line numbers.
   const i = fr.lineNumber - 1;
-  if (!body || i < 0 || i >= body.length) return { file: '', src: '' };
+  if (!body || i < 0 || i >= body.length) return { file: '', src: '', line: '' };
   const idx = sourceIndex();
   const src = norm(body[i]);
   const next = norm(body[i + 1] || '');
@@ -142,26 +142,35 @@ async function resolveFrame(tab, fr) {
   // A short line is ambiguous on its own: require the next line too.
   if (src.length < 24) hits = hits.filter(([p, j]) => (idx.byFile.get(p)[j + 1] || '') === next);
   const files = [...new Set(hits.map(h => h[0]))];
-  return { file: files.length === 1 ? files[0] : '', src: src + (files.length === 1 ? ' [' + path.relative(ASSET_ROOT, files[0]) + ']' : ' [' + files.length + ' files]') };
+  return { file: files.length === 1 ? files[0] : '', line: src, src: src + (files.length === 1 ? ' [' + path.relative(ASSET_ROOT, files[0]) + ']' : ' [' + files.length + ' files]') };
 }
 
 // classify splits a trace's script-forced layouts (3986): the scheduler's
 // own read pass (a stack frame inside layout-phase.js flush/run, bundled or
-// not), layouts whose top stack frame resolves to exactly one of the deferred
-// board/rail files or whose stack passes through the gesture loop
-// (decrease-only boardRailForced), the owner-settled RATCHETS sites of the
+// not, whose flush call site is a read or post-write-read step; a write-phase
+// or unidentified scheduler layout gets no read-pass allowance and is
+// classified like any unscheduled layout), layouts whose top stack frame
+// resolves to exactly one of the deferred board/rail files or whose stack
+// passes through the gesture loop (decrease-only boardRailForced), the owner-settled RATCHETS sites of the
 // traced surface, and hard ones (everything else, including the
 // unattributable).
 async function classify(tab, a, surface) {
-  const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, ambientFlushes: 0, deferred: {}, deferredTotal: 0, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
+  const out = { hard: [], scheduler: [], phases: {}, schedulerFlushes: 0, schedulerMaxPerFlush: 0, ambientFlushes: 0, deferred: {}, deferredTotal: 0, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
   for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
   for (const key of Object.keys(RATCHETS)) out.ratchets[key] = 0;
   const schedLayouts = [];
   for (const f of a.forced) {
-    let sched = false;
+    let sched = false, phase = '';
     for (const fr of f.st) {
       if (!/^(flush|run)$/.test(fr.functionName || '')) continue;
-      if (/layout-phase\.js$/.test(fr.url || '') || /layout-phase\.js$/.test((await resolveFrame(tab, fr)).file)) { sched = true; break; }
+      const rf = await resolveFrame(tab, fr);
+      if (!/layout-phase\.js$/.test(fr.url || '') && !/layout-phase\.js$/.test(rf.file)) continue;
+      sched = true;
+      if (fr.functionName === 'flush') { phase = flushPhase(rf.line); break; }
+    }
+    if (sched) {
+      out.phases[phase || 'unknown'] = (out.phases[phase || 'unknown'] || 0) + 1;
+      if (schedulerBucket(phase) !== 'read') sched = false;
     }
     const labels = [];
     for (const w of f.writers || []) {
@@ -265,7 +274,7 @@ async function callbackSources(tab, a) {
   return out;
 }
 function summary(k) {
-  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, ambientFlushes: k.ambientFlushes, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred, ratchets: k.ratchets, ratchetSites: k.ratchetSites,
+  return { hard: k.hard.length, hardSites: sitesOf(k.hard), scheduler: k.scheduler.length, phases: k.phases, schedulerFlushes: k.schedulerFlushes, schedulerMaxPerFlush: k.schedulerMaxPerFlush, ambientFlushes: k.ambientFlushes, schedulerSites: sitesOf(k.scheduler), deferred: k.deferred, ratchets: k.ratchets, ratchetSites: k.ratchetSites,
     writers: Object.fromEntries(Object.entries(k.writers).sort((a, b) => b[1] - a[1]).slice(0, 15)),
     hardWriters: Object.fromEntries(Object.entries(k.hardWriters).map(([s, w]) => [s, Object.fromEntries(Object.entries(w).sort((a, b) => b[1] - a[1]).slice(0, 8))])) };
 }
@@ -1241,7 +1250,9 @@ async function runProfile(browser, name) {
     const sw = analyze(switchEvents);
     const swK = await classify(tab, sw);
     R.switch = summary(swK);
-    const swForced = swK.hard.length + swK.deferredTotal + swK.ratchetTotal;
+    // Read-pass scheduler layouts are chargeable transition work too: the
+    // swap flushes the scheduler (dashboard-session-swap.js).
+    const swForced = swK.hard.length + swK.deferredTotal + swK.ratchetTotal + swK.scheduler.length;
     check(name, 'A -> B -> A forced layouts (transition budget)', swForced <= C.switchForced, swForced, C.switchForced);
     const back = await frame.evaluate(() => ({ draft: document.querySelector('#composer .wsc-editor').textContent, docked: window.WsCards.list('panel').filter(c => c.pinned && window.WsCards.isDocked(c.el)).length }));
     check(name, 'draft survives A -> B -> A', back.draft === draft, back.draft, draft);

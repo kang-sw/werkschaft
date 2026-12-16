@@ -5,7 +5,9 @@
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { isAmbientRefit, tallyFlushes } = require('./composite-classify.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const { FLUSH_PHASE_LINES, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket } = require('./composite-classify.cjs');
 
 const RAIL = 'wsdashboard/assets/rail.js';
 const botOver = { functionName: 'botOver' };
@@ -44,6 +46,28 @@ test('flushes are split per task', () => {
     { task: 1, ambient: true }, { task: 2, ambient: false }, { task: 2, ambient: false }, { task: 3, ambient: true }, { task: 4, ambient: false }, { task: 4, ambient: true },
   ]);
   assert.deepEqual(t, { ambientFlushes: 2, schedulerFlushes: 2, schedulerMaxPerFlush: 2 });
+});
+
+test('the flush call site names the scheduler phase', () => {
+  assert.equal(flushPhase('  if (batch[i].active) { count++; run(batch[i]); }'), 'read');
+  assert.equal(flushPhase('batchWrites.forEach(run);'), 'write');
+  assert.equal(flushPhase('      batchPostReads.forEach(run);'), 'post-write-read');
+  assert.equal(flushPhase('trailing.forEach(run);'), 'write');
+  assert.equal(flushPhase('if (tok) { jank.end(tok); tok = null; }'), '');
+  assert.equal(flushPhase(''), '');
+});
+
+test('a write-phase forced layout gets no read-pass allowance', () => {
+  assert.equal(schedulerBucket(flushPhase('batchWrites.forEach(run);')), 'hard');
+  assert.equal(schedulerBucket(flushPhase('trailing.forEach(run);')), 'hard');
+  assert.equal(schedulerBucket(''), 'hard');
+  assert.equal(schedulerBucket('read'), 'read');
+  assert.equal(schedulerBucket('post-write-read'), 'read');
+});
+
+test('every phase call site exists exactly once in layout-phase.js flush', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/layout-phase.js'), 'utf8').split('\n').map(l => l.trim().replace(/\s+/g, ' '));
+  for (const p of FLUSH_PHASE_LINES) assert.equal(src.filter(l => l === p.line).length, 1, p.line);
 });
 
 test('no scheduler layouts tally to zero', () => {
