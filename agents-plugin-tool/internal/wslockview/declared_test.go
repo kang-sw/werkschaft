@@ -12,9 +12,10 @@ func TestDeclaredRetentionAndPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	p.SetProfileFingerprints(map[string]string{"builder": "generation-1"})
 	wake := func(raw string) {
 		t.Helper()
-		if err := p.Wake(WakeMeta{Domain: "job", Lane: "default", Profile: "builder", Event: "released", Remote: json.RawMessage(raw)}); err != nil {
+		if err := p.Wake(WakeMeta{ProfileFingerprint: "generation-1", Domain: "job", Lane: "default", Profile: "builder", Event: "released", Remote: json.RawMessage(raw)}); err != nil {
 			t.Fatal(err)
 		}
 	}
