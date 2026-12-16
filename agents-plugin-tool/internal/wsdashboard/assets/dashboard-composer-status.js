@@ -884,9 +884,15 @@
       if (eid) prevSent[eid] = true;
       el.classList.remove("sent-sent", "sent-held");
     });
+    // One pass over the board finds every item; the first match per ID wins.
+    var items = new Map();
+    if (index.size || Object.keys(prevSent).length) boardQ(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]").forEach(function (item) {
+      var id = item.getAttribute("data-id");
+      if (id && !items.has(id)) items.set(id, item);
+    });
     var changedSent = [], sentHints = Object.create(null);
     index.forEach(function (recs, id) {
-      var item = boardItem(id), head = item && item.querySelector(".head, .stext");
+      var item = items.get(id), head = item && item.querySelector(".head, .stext");
       if (!head) return;
       delete prevSent[id];
       changedSent.push(id);
@@ -895,7 +901,7 @@
     });
     Object.keys(prevSent).forEach(function (id) {
       changedSent.push(id);
-      sentHints[id] = { openEl: boardItem(id), skipVirtual: true };
+      sentHints[id] = { openEl: items.get(id) || null, skipVirtual: true };
     });
     if (changedSent.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(changedSent, sentHints);
   }
