@@ -526,7 +526,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T03:10:38Z"
+        "touched_at": "2026-12-16T03:11:18Z",
+        "impl": {
+          "branch": "impl/develop/usual-fifty-lung"
+        }
       }
     },
     "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
