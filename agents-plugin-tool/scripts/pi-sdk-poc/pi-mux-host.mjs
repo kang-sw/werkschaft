@@ -1,217 +1,238 @@
-// Standalone PoC. Only accept trusted local control frames and disposable workspaces.
-// open carries {cwd,agentDir,sessionDir,sessionFile?,mcp:{url,token}}. stdin/stdout
-// carry one Pi RPC JSON string in line. close -> exit. No process-level RPC loop.
+// One OS process per slot. Only the first private line binds a virtual child.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { isAbsolute, dirname, join } from "node:path";
-import { createInterface } from "node:readline";
+import { join } from "node:path";
 
+const mode = process.argv[2];
+const shared = mode === "--mux";
 const inherited = /^(?:WS_(?:HOSTED_|MCP_|MAILBOX|RSRC|SKILLS_ROOT|PI_)|CLAUDE|CODEX_|PI_|ORCA_)/i;
-function scrub(env) {
-  for (const name of Object.keys(env)) if (inherited.test(name)) delete env[name];
-  return env;
+// Go has already separated inherited values from explicit custom overrides
+// for a dedicated lead. Only drop reserved identities and private controls there.
+const reserved = /^(?:WS_(?:HOSTED_|MCP_|MAILBOX|RSRC|SKILLS_ROOT|PI_LOGIN)|PI_(?:OFFLINE|SESSION_|PROVIDER|MODEL|REASONING_LEVEL))/i;
+for (const key of Object.keys(process.env)) {
+  if (key === "PI_CODING_AGENT_DIR" || (mode === "--login" && key.startsWith("WS_PI_LOGIN_"))) continue;
+  if ((mode === "--stdio" ? reserved : inherited).test(key)) delete process.env[key];
 }
-scrub(process.env);
-Object.assign(process.env, { PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0", PI_OFFLINE: "1" });
+Object.assign(process.env, { PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0" });
+
 const hostCwd = process.cwd();
-const {
-  createAgentSession, createAgentSessionRuntime, createAgentSessionServices,
-  createBashToolDefinition, createMcpExtension, ModelRuntime, SessionManager, SettingsManager,
-} = await import("@earendil-works/pi-coding-agent");
-// The pinned SDK doesn't re-export its RPC delta serializer or WASM asset setter.
-const { toJsonEvent } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/modes/json-event.js");
 const { getQuickJSWasmPath, setEmbeddedQuickJSWasmPath } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/config.js");
 setEmbeddedQuickJSWasmPath(join(import.meta.dirname, "quickjs.wasm"));
+const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+const { nativeLogin, openSession, SessionNotFound } = await import("./rpc-session.mjs");
 
-function emit(vchild, stream, fields) {
-  process.stdout.write(JSON.stringify({ vchild, stream, ...fields }) + "\n");
+const frameLimit = 16 * 1024 * 1024;
+// A single UTF-8 byte can become a six-byte JSON escape in the outer frame.
+const lineLimit = shared ? 6 * frameLimit + 4096 : frameLimit;
+const children = new Map();
+const write = process.stdout.write.bind(process.stdout);
+const errorWrite = process.stderr.write.bind(process.stderr);
+
+function output(vchild, stream, fields, done) {
+  if (shared) write(JSON.stringify({ vchild, stream, ...fields }) + "\n", done);
+  else if (stream === "stdout") write(fields.line + "\n", done);
+  else if (stream === "stderr") errorWrite(fields.line + "\n");
+  else process.exitCode = fields.code;
 }
 
-function loopback(raw) {
-  const url = new URL(raw);
-  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") throw Error("Local fixtures only");
-}
+class Child {
+  pending = 0;
+  bytes = 0;
+  writing = 0;
+  buffered = 0;
+  queue = Promise.resolve();
+  dialogs = new Map();
 
-// Pi 1.5.2 hardcodes "pi" in McpConnection.connectOnce even with clientInfo
-// on the registration. Preserve the bridge identity used for harness detection.
-const { StreamableHttpTransport } = await import("@earendil-works/pi-mcp");
-const clientName = "ws-pi-rpc-bridge";
-class BridgeTransport extends StreamableHttpTransport {
-  send(message, options) {
-    if (message.method === "initialize") {
-      const { params } = message;
-      message = { ...message, params: {
-        ...params, clientInfo: { ...params.clientInfo, name: clientName },
-      } };
-    }
-    return super.send(message, options);
+  constructor(id) {
+    this.id = id;
   }
-}
 
-function bridge({ url, token }, send) {
-  loopback(url);
-  if (!token) throw Error("Missing MCP token");
-  return pi => {
-    pi.registerMcpServer("ws", {
-      url, headers: { Authorization: "Bearer " + token },
-      exposure: "direct", lifecycle: "eager", clientInfo: { name: clientName },
+  send = event => {
+    if (this.closing) {
+      this.cancelDialogs();
+      return;
+    }
+    const line = JSON.stringify(event);
+    // Bound each producer independently so a stalled child cannot consume
+    // the output allowance of the next sibling that emits a small event.
+    const size = Buffer.byteLength(line);
+    if (size > frameLimit || this.buffered + size > 2 * frameLimit || this.writing >= 4096) {
+      this.close(1);
+      return;
+    }
+    this.writing++;
+    this.buffered += size;
+    output(this.id, "stdout", { line }, () => {
+      this.writing--;
+      this.buffered -= size;
     });
-    pi.on("after_provider_response", (event, ctx) => {
-      if (event.status !== 429 && event.status !== 529) return;
-      const headers = new Headers(event.headers);
-      const message = JSON.stringify({
-        ws_pi_event: "provider_response", status: event.status,
-        retry_after: headers.get("retry-after") ?? headers.get("x-ratelimit-reset-requests") ?? "",
-        provider: ctx.model?.provider ?? "", model: ctx.model?.id ?? "",
-      });
-      send({ type: "extension_ui_request", id: randomUUID(), method: "notify", notifyType: "warning", message });
+  };
+
+  answerDialog(response) {
+    const pending = this.dialogs.get(response.id);
+    this.dialogs.delete(response.id);
+    pending?.resolve(response);
+  }
+
+  cancelDialogs() {
+    for (const id of this.dialogs.keys()) this.answerDialog({ id, cancelled: true });
+  }
+
+  // Serialize setup and commands per child. Pi acknowledges a prompt at
+  // preflight and runs the turn asynchronously, leaving abort available.
+  enqueue(stream, line) {
+    if (this.closing) return;
+    const size = Buffer.byteLength(line);
+    if (size > frameLimit) return void this.close(1);
+    let frame;
+    try {
+      frame = JSON.parse(line);
+      // Pi may be waiting for this very response inside bindExtensions,
+      // compaction or prompt handling. Never queue it behind that command.
+      if (stream === "stdin" && frame.type === "extension_ui_response") {
+        this.answerDialog(frame);
+        return;
+      }
+    } catch {
+      this.close(1, "Pi RPC session failed");
+      return;
+    }
+    if (++this.pending > 64 || (this.bytes += size) > 2 * frameLimit) return void this.close(1);
+    if (stream === "stdin" && frame.type === "abort" && this.compacting) {
+      this.session.abort().catch(() => this.close(1));
+    }
+    this.queue = this.queue.then(async () => {
+      if (this.closing) return;
+      if (process.cwd() !== hostCwd) throw Error("Invalid cwd");
+      if (stream === "open") {
+        this.session = await openSession(frame, this, shared);
+      } else {
+        this.compacting = frame.type === "compact";
+        await this.session.input(frame);
+        this.compacting = false;
+      }
+    }).catch(error => {
+      this.close(1, error instanceof SessionNotFound ? "Session not found" : "Pi RPC session failed");
+    }).finally(() => {
+      this.pending--;
+      this.bytes -= size;
     });
+  }
+
+  close = (code = 0, message) => {
+    if (this.closing) return this.closing;
+    // Abort active work even when an RPC command (e.g. compact) is waiting.
+    this.closing = Promise.resolve().then(async () => {
+      if (message) output(this.id, "stderr", { line: message });
+      try {
+        this.cancelDialogs();
+        await this.session?.abort();
+        await this.queue;
+        await this.session?.dispose();
+      } catch {
+        code = 1;
+      }
+      children.delete(this.id);
+      output(this.id, "exit", { code });
+      if (!shared) process.stdin.destroy();
+    });
+    return this.closing;
   };
 }
 
-async function open({ cwd, agentDir, sessionDir, sessionFile, mcp }, send) {
-  if (![cwd, agentDir, sessionDir].every(isAbsolute)) throw Error("Expected absolute paths");
-  if (sessionFile && dirname(sessionFile) !== sessionDir) throw Error("Wrong transcript directory");
-  const sessionManager = sessionFile
-    ? SessionManager.open(sessionFile, sessionDir, cwd)
-    : SessionManager.create(cwd, sessionDir);
-
-  async function create(target) {
-    const services = await createAgentSessionServices({
-      cwd, agentDir,
-      settingsManager: SettingsManager.inMemory({
-        retry: { enabled: false, provider: { maxRetries: 0 } }, cacheWarming: "off",
-      }, { projectTrusted: false }),
-      resourceLoaderOptions: {
-        noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-        noContextFiles: true, systemPrompt: "", appendSystemPrompt: [],
-        extensionFactories: [
-          // By default a discovered mcp.json overrides an inline "ws" server.
-          createMcpExtension({
-            createTransport: ({ config }) => new BridgeTransport({ url: config.url, headers: config.headers }),
-            loadConfig: () => ({ servers: [], errors: [] }), logPath: join(agentDir, "mcp.log"),
-          }),
-          bridge(mcp, send),
-        ],
-      },
-    });
-    if (services.resourceLoader.getExtensions().errors.length) throw Error("Pi extension setup failed");
-    const model = services.modelRuntime.getModel("poc", "test");
-    if (!model || model.api !== "pi-messages") throw Error("Expected local pi-messages model");
-    loopback(model.baseUrl);
-    const result = await createAgentSession({
-      ...services, ...target, model, thinkingLevel: "off",
-      tools: ["read", "write", "bash", "mcp__ws__*"],
-      // Use the SDK's native bash definition with its session-identity injection disabled.
-      customTools: [createBashToolDefinition(cwd, {
-        exposeSessionEnvironment: false,
-        spawnHook: context => ({ ...context, env: scrub(context.env) }),
-      })],
-    });
-    return { ...result, services, diagnostics: services.diagnostics };
-  }
-
-  const runtime = await createAgentSessionRuntime(create, { cwd, agentDir, sessionManager });
-  async function bind(session) {
-    await session.bindExtensions({
-      onError: err => send({ type: "extension_error", event: err.event, error: err.error }),
-    });
-    session.subscribe(event => send(toJsonEvent(event)));
-  }
-  runtime.setRebindSession(bind);
-  try {
-    await bind(runtime.session);
-    return runtime;
-  } catch (error) {
-    await runtime.dispose();
-    throw error;
-  }
-}
-
-// Serialize commands per child only through prompt preflight. Waiting for the
-// entire turn here would put abort/close behind the very work they must stop.
-async function command(child, { id, type, message, parentSession }) {
-  const { runtime, send } = child;
-  const respond = (success, fields) => send({ type: "response", id, command: type, success, ...fields });
-  try {
-    if (type === "prompt") {
-      const ready = Promise.withResolvers();
-      const turn = runtime.session.prompt(message, {
-        source: "rpc", preflightResult: disposition => ready.resolve({ disposition }),
-      });
-      child.turn = turn.catch(error => {
-        ready.reject(error);
-      });
-      respond(true, { data: await ready.promise });
-    } else if (type === "abort") {
-      await runtime.session.abort();
-      await child.turn;
-      respond(true);
-    } else if (type === "new_session") {
-      const data = await runtime.newSession({ parentSession });
-      respond(true, { data });
-    } else {
-      respond(false, { error: "Unsupported command" });
-    }
-  } catch (error) {
-    respond(false, { error: error.message });
-  }
-}
-
-const children = new Map();
-async function close(child, code) {
-  try {
-    await child.runtime?.dispose();
-    await child.turn;
-  } catch {
-    code = 1;
-  }
-  children.delete(child.id);
-  emit(child.id, "exit", { code, cwd: process.cwd() });
-}
-
-function dispatch(frame) {
-  const { vchild, stream, line } = frame;
-  if (!vchild || typeof vchild !== "string") throw Error("Invalid vchild");
+function dispatch({ vchild, stream, line }) {
+  if (typeof vchild !== "string" || !vchild || vchild.length > 256) throw Error("Invalid child");
   let child = children.get(vchild);
   if (stream === "open" && !child) {
-    const send = event => emit(vchild, "stdout", { line: JSON.stringify(event) });
-    child = { id: vchild, send, queue: Promise.resolve() };
+    if (children.size >= 8) {
+      output(vchild, "exit", { code: 1 });
+      return;
+    }
+    child = new Child(vchild);
     children.set(vchild, child);
-  } else if (!child || child.closing || !["stdin", "close"].includes(stream)) {
-    emit(vchild, "stderr", { line: "Invalid child state or stream" });
+  } else if (!child) {
+    return; // Late input for a closed child.
+  } else if (stream === "close") {
+    child.close();
+    return;
+  } else if (stream !== "stdin") {
+    child.close(1);
     return;
   }
-  if (stream === "close") child.closing = true;
-  child.queue = child.queue.then(async () => {
-    if (children.get(vchild) !== child) return;
-    if (process.cwd() !== hostCwd) throw Error("Shared cwd changed");
-    if (stream === "open") {
-      child.runtime = await open(frame, child.send);
-      const { session, services } = child.runtime;
-      const credentials = await services.modelRuntime.listCredentials();
-      emit(vchild, "open", {
-        pid: process.pid, node: process.versions.node, electron: process.versions.electron,
-        cwd: process.cwd(), rss: process.memoryUsage.rss(), sessionFile: session.sessionFile,
-        sessionId: session.sessionId, messages: session.messages.length,
-        credentials: credentials.map(({ providerId, type }) => ({ providerId, type })),
-        leaked: Object.keys(process.env).filter(key => /^WS_/i.test(key) && inherited.test(key)),
-      });
-    } else if (stream === "stdin") {
-      await command(child, JSON.parse(line));
-    } else {
-      await close(child, 0);
-    }
-  }).catch(async error => {
-    emit(vchild, "stderr", { line: error.message });
-    await close(child, 1);
-  });
+  if (typeof line !== "string") child.close(1);
+  else child.enqueue(stream, line);
 }
 
-// Keep login separate from the shared shard, as it is in the planned PTY host.
+async function serve() {
+  // Only our explicit writer owns stdout. Never forward unstructured SDK
+  // diagnostics, including parser errors that may quote a private open line.
+  const discard = (_chunk, encoding, callback) => {
+    (typeof encoding === "function" ? encoding : callback)?.();
+    return true;
+  };
+  process.stdout.write = process.stderr.write = discard;
+  let first = true;
+  let chunks = [], bytes = 0;
+  try {
+    for await (const chunk of process.stdin) {
+      let start = 0;
+      while (start < chunk.length) {
+        const end = chunk.indexOf(10, start);
+        const part = chunk.subarray(start, end < 0 ? undefined : end);
+        bytes += part.length;
+        if (bytes > lineLimit) throw Error("Frame too large");
+        chunks.push(part);
+        if (end < 0) break;
+        const line = Buffer.concat(chunks, bytes).toString("utf8");
+        chunks = [];
+        bytes = 0;
+        dispatch(shared ? JSON.parse(line) : { vchild: "stdio", stream: first ? "open" : "stdin", line });
+        first = false;
+        start = end + 1;
+        if (process.stdout.writableNeedDrain) await new Promise(resolve => process.stdout.once("drain", resolve));
+      }
+    }
+    if (bytes || (!shared && first)) throw Error("Incomplete input");
+    // A probe may close stdin immediately after writing its choice requests.
+    if (!shared) await children.get("stdio")?.queue;
+    await Promise.all([...children.values()].map(child => child.close()));
+  } catch {
+    await Promise.all([...children.values()].map(child => child.close(1)));
+    process.exitCode = 1;
+  }
+}
+
 async function sdkSmoke() {
+  // Exercise the same channel that handles a dialog during session binding,
+  // before open has returned a session or can drain its command queue.
+  const { runRpcMode } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js");
+  const { createBridge } = await import("./pirpc_bridge.mjs");
+  const fixture = new Child("test");
+  const notifications = [];
+  fixture.send = request => {
+    if (request.method === "input") {
+      fixture.enqueue("stdin", JSON.stringify({ type: "extension_ui_response", id: request.id, value: "reply" }));
+    } else notifications.push(JSON.parse(request.message));
+  };
+  const session = {
+    async bindExtensions({ uiContext: ui }) {
+      assert.equal(await ui.input("ready"), "reply");
+      const [, register] = createBridge(hostCwd, { url: "http://127.0.0.1", token: randomUUID() });
+      register({
+        registerMcpServer() {},
+        on(name, handler) {
+          assert.equal(name, "after_provider_response");
+          handler({ status: 429, headers: { "bad key": "invalid", "Retry-After": "7" } }, { ui });
+          handler({ status: 529, headers: [["bad"]] }, { ui });
+        },
+      });
+    },
+    subscribe() {}, agent: { subscribe() {} },
+  };
+  await runRpcMode({ session, setRebindSession() {} }, fixture);
+  assert.deepEqual(notifications.map(e => [e.status, e.retry_after]), [[429, "7"], [529, ""]]);
   const { loadQuickJSWasm } = await import("@earendil-works/pi-codemode");
   assert.ok(await loadQuickJSWasm(getQuickJSWasmPath()) instanceof WebAssembly.Module);
   const photon = await import("@silvia-odwyer/photon-node");
@@ -236,19 +257,16 @@ async function sdkSmoke() {
   }
 }
 
-async function main() {
-  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    try {
-      dispatch(JSON.parse(line));
-    } catch {
-      emit("", "stderr", { line: "Invalid control frame" });
-    }
-  }
-  for (const child of children.values()) {
-    if (!child.closing) dispatch({ vchild: child.id, stream: "close" });
-  }
-  await Promise.all([...children.values()].map(child => child.queue));
-}
-
-if (process.argv[2] === "--sdk-smoke") await sdkSmoke();
-else await main();
+if (mode === "--sdk-smoke") await sdkSmoke();
+else if (mode === "--login") await nativeLogin();
+else if (mode === "--pty" || mode === "--print") {
+  const { setupCli } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/cli/setup.js");
+  const { main } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/main.js");
+  setupCli();
+  await main(process.argv.slice(3));
+} else if (shared || mode === "--stdio") {
+  await serve();
+  // Avoid waiting on keepalive sockets and SDK timers after the last child.
+  await Promise.all([write, errorWrite].map(flush => new Promise(resolve => flush("", resolve))));
+  process.exit(process.exitCode ?? 0);
+} else process.exitCode = 1;

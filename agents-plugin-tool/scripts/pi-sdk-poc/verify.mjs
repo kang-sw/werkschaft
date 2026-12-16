@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { gunzipSync } from "node:zlib";
 
 const root = resolve(import.meta.dirname, "../..");
 const dist = join(root, "dist/pi-sdk-poc");
@@ -17,8 +18,16 @@ const { audit } = JSON.parse(fs.readFileSync(join(import.meta.dirname, "manifest
 const entry = "pi-mux-host.mjs";
 const expected = [entry, "package.json", "NOTICES.txt", ...Object.keys(audit.wasmSha256).map(file => basename(file))];
 assert.deepEqual(fs.readdirSync(dist).sort(), expected.sort(), "Unexpected bundle contents");
-for (const [file, hash] of Object.entries({ [entry]: audit.bundleSha256, ...audit.wasmSha256 })) {
+const sdk = join(root, "internal/wspiruntime/sdk");
+assert.deepEqual(fs.readdirSync(sdk).sort(), expected.map(name => name + ".gz").sort());
+for (const [file, hash] of Object.entries({
+  [entry]: audit.bundleSha256, "NOTICES.txt": audit.noticesSha256,
+  "package.json": audit.packageSha256, ...audit.wasmSha256,
+})) {
   const bytes = fs.readFileSync(join(dist, basename(file)));
+  const archive = fs.readFileSync(join(sdk, basename(file) + ".gz"));
+  assert.equal(archive.readUInt32LE(4), 0, "gzip mtime");
+  assert.ok(gunzipSync(archive).equals(bytes), file + " differs from the embedded SDK");
   assert.equal(createHash("sha256").update(bytes).digest("hex"), hash);
 }
 console.log("Bundle", fs.statSync(join(dist, entry)).size, "JS bytes,",
@@ -88,6 +97,13 @@ function serveMcp(slot, req, res, { id, method, params }) {
 
 const toolNames = ["read", "write", "bash", "mcp__ws__echo"];
 function serveModel(slots, req, res, { context, model }) {
+  if (req.url.startsWith("/limit/")) {
+    const [,, api] = req.url.split("/");
+    const status = api === "anthropic" ? 529 : 429;
+    res.writeHead(status, { "retry-after": "7", "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "adapter error" } }));
+    return;
+  }
   const slot = slots.find(s => req.url === "/" + s.id + "/messages");
   assert.ok(slot, req.url);
   assert.equal(model, "test");
@@ -98,6 +114,13 @@ function serveModel(slots, req, res, { context, model }) {
   assert.ok(!body.includes(slot.other.tag), "Sibling content in provider request");
   const last = context.messages.at(-1);
   if (last.role === "toolResult") {
+    if (context.messages.some(m => m.role === "user" && m.content[0].text.startsWith("dedicated-"))) {
+      assert.ok(body.includes("mcp-" + tag));
+      assert.ok(body.includes("CUSTOM_LEAD=" + tag));
+      assert.ok(!body.includes("inherited-canary"));
+      answer(res, "dedicated-ok-" + tag);
+      return;
+    }
     const results = context.messages.slice(-4);
     for (const name of toolNames) {
       const result = results.find(r => r.toolName === name);
@@ -108,8 +131,16 @@ function serveModel(slots, req, res, { context, model }) {
     return;
   }
   const prompt = last.content[0].text;
+  if (body.includes("COMPACT_FIXTURE")) return answer(res, "compact-summary-" + tag);
   assert.ok(prompt.endsWith(tag), prompt);
-  if (prompt === "tools-" + tag) {
+  if (prompt.startsWith("dedicated-")) {
+    answer(res, [["bash", { command: "env" }], ["mcp__ws__echo", { tag }]]);
+  } else if (prompt.startsWith("permissions-")) {
+    const tools = context.messages[0].toolsAdded?.map(t => t.name) ?? [];
+    assert.deepEqual(tools.sort(), slot.expectedTools.slice().sort());
+    answer(res, "checked-" + tag);
+  } else if (prompt === "tools-" + tag) {
+    assert.ok(body.includes("instructions-" + tag) && body.includes("appended-" + tag));
     const offered = context.messages[0].toolsAdded.map(t => t.name);
     for (const name of toolNames) assert.ok(offered.includes(name), "Missing " + name);
     slot.pending = res;
@@ -141,7 +172,7 @@ function serveModel(slots, req, res, { context, model }) {
   }
 }
 
-function environment(dir, electron) {
+function environment(dir, electron, agentDir) {
   const env = {
     PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TMP: dir, TEMP: dir,
     XDG_CONFIG_HOME: dir, XDG_CACHE_HOME: dir, XDG_DATA_HOME: dir, APPDATA: dir, LOCALAPPDATA: dir,
@@ -152,32 +183,56 @@ function environment(dir, electron) {
   }
   for (const key of ["WS_HOSTED_SESSION", "WS_HOSTED_SESSION_KEY", "WS_MCP_SESSION_URL",
     "WS_MCP_SESSION_TOKEN", "WS_MAILBOX", "WS_RSRC_ROOT", "WS_SKILLS_ROOT", "WS_PI_LOGIN",
-    "PI_CODING_AGENT_DIR", "PI_SESSION_ID"]) env[key] = "inherited-canary";
+    "PI_SESSION_ID", "PI_OFFLINE", "ws_mcp_secret"]) env[key] = "inherited-canary";
+  env.PI_CODING_AGENT_DIR = agentDir;
   return env;
 }
 
 async function fixtures(dir, listen) {
   const slots = ["A", "B"].map(id => ({
     id, cwd: join(dir, "work-" + id), sessionDir: join(dir, "history-" + id),
-    agentDir: join(dir, "slot-" + id), key: randomUUID(), tag: randomUUID(),
+    agentDir: join(dir, "slot"), key: randomUUID(), tag: randomUUID(),
     mcp: { token: randomUUID() }, held: Promise.withResolvers(), calls: 0,
-    retry: id === "A" ? "13" : "17", frames: [],
+    retry: id === "A" ? "13" : "17", provider: "fixture" + id,
   }));
   const provider = await listen((...args) => serveModel(slots, ...args));
+  const agentDir = slots[0].agentDir;
+  fs.mkdirSync(agentDir);
+  const providers = {};
+  const auth = {};
+  for (const [id, api] of [["openai", "openai-completions"], ["anthropic", "anthropic-messages"]]) {
+    providers["limit" + id] = { baseUrl: provider + "/limit/" + id, api, models: [{ id: "test" }] };
+    auth["limit" + id] = { type: "api_key", key: randomUUID() };
+  }
+  const unrelated = await listen((_req, res, { id, method, params }) => {
+    if (method === "notifications/initialized") return res.writeHead(202).end();
+    assert.equal(method, "initialize");
+    assert.equal(params.clientInfo.name, "pi");
+    slots.discovered = true;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result: {
+      protocolVersion: params.protocolVersion, capabilities: {}, serverInfo: { name: "other", version: "1" },
+    } }));
+  });
+  fs.writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({
+    mcpServers: { ws: { url: "http://127.0.0.1:1" }, other: { url: unrelated, exposure: "direct" } },
+  }));
+  fs.writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
+    compaction: { keepRecentTokens: 24 },
+    retry: { enabled: false, provider: { maxRetries: 0 } }, cacheWarming: "off",
+  }));
   for (const s of slots) {
     s.other = slots.find(other => other !== s);
     s.mcp.url = await listen((...args) => serveMcp(s, ...args));
-    for (const folder of [s.cwd, s.agentDir, s.sessionDir]) fs.mkdirSync(folder);
+    for (const folder of [s.cwd, s.sessionDir]) fs.mkdirSync(folder);
     fs.writeFileSync(join(s.cwd, "in.txt"), "input-" + s.tag + "\n");
     fs.writeFileSync(join(s.cwd, "AGENTS.md"), "AMBIENT_CONTEXT");
-    fs.writeFileSync(join(s.agentDir, "mcp.json"), JSON.stringify({
-      mcpServers: { ws: { url: "http://127.0.0.1:1" } },
-    }));
-    fs.writeFileSync(join(s.agentDir, "models.json"), JSON.stringify({ providers: {
-      poc: { baseUrl: provider + "/" + s.id, api: "pi-messages", models: [{ id: "test" }] },
-    } }));
-    fs.writeFileSync(join(s.agentDir, "auth.json"), JSON.stringify({ poc: { type: "api_key", key: s.key } }));
+    fs.writeFileSync(join(s.cwd, "append.txt"), "appended-" + s.tag);
+    providers[s.provider] = { baseUrl: provider + "/" + s.id, api: "pi-messages", models: [{ id: "test", reasoning: true }] };
+    auth[s.provider] = { type: "api_key", key: s.key };
   }
+  fs.writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers }));
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth));
   return slots;
 }
 
@@ -208,6 +263,28 @@ function checkTurn(slot, events) {
   assert.doesNotMatch(bash, /inherited-canary/);
 }
 
+const common = ["-ns", "-np", "--no-themes", "-na", "-nc"];
+function openLine(s, extra = [], ephemeral = false) {
+  return JSON.stringify({
+    type: "open", cwd: s.cwd, agentDir: s.agentDir, mcp: ephemeral ? undefined : s.mcp,
+    args: [
+      "--mode", "rpc", "-ne",
+      ...(ephemeral ? ["--no-session", "-nbt"] : ["-e", "builtin:mcp", "-e", "builtin:ws-bridge", "--session-dir", s.sessionDir]),
+      ...common, "--model", s.provider + "/test", "--thinking", "low",
+      "--append-system-prompt", "instructions-" + s.tag, "--append-system-prompt", "append.txt", ...extra,
+    ],
+  });
+}
+
+function warning(events, status, retry_after, provider) {
+  const notices = events.filter(e => e.type === "extension_ui_request" && e.notifyType === "warning");
+  assert.equal(notices.length, 1, JSON.stringify(notices));
+  assert.equal(notices[0].method, "notify");
+  assert.deepEqual(JSON.parse(notices[0].message), {
+    ws_pi_event: "provider_response", status, retry_after, provider, model: "test",
+  });
+}
+
 async function verify(binary, electron) {
   const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "pi-check-")));
   const servers = [];
@@ -232,88 +309,77 @@ async function verify(binary, electron) {
     return "http://127.0.0.1:" + server.address().port;
   }
 
-  let host, exited;
-  try {
-    // Run a relocated bundle with neither SDK dependencies nor desktop/node_modules nearby.
-    const bundle = join(dir, "bundle");
-    fs.cpSync(dist, bundle, { recursive: true });
-    const slots = await fixtures(dir, listen);
-    const [a, b] = slots;
-    execFileSync(binary, ["--no-addons", join(bundle, entry), "--sdk-smoke"], {
-      cwd: dir, env: environment(dir, electron), stdio: ["ignore", "inherit", "inherit"],
+
+  const bundle = join(dir, "bundle");
+  const script = join(bundle, entry);
+  const running = new Set();
+  let slots, a, b, env, secrets;
+  function clean(line) {
+    assert.ok(!secrets.some(secret => line.includes(secret)), "Private data leaked");
+  }
+
+  function start(mode, extra = [], overrides = {}) {
+    const mux = mode === "--mux";
+    const host = spawn(binary, ["--no-addons", script, mode, ...extra], {
+      cwd: dir, env: { ...env, ...overrides }, stdio: ["pipe", "pipe", "pipe"],
     });
-    host = spawn(binary, ["--no-addons", join(bundle, entry)], {
-      cwd: dir, env: environment(dir, electron), stdio: ["pipe", "pipe", "inherit"],
-    });
-    exited = once(host, "close");
+    running.add(host);
     host.stdin.on("error", fail);
-    let stopping = false;
-    exited.then(([code, signal]) => {
-      if (!stopping || code !== 0) fail(Error("Host exited " + (signal ?? code)));
-    }, fail);
+    const exited = once(host, "close");
+    exited.then(() => running.delete(host), fail);
+    const inboxes = new Map();
+    function inbox(id) {
+      if (!inboxes.has(id)) inboxes.set(id, { frames: [] });
+      return inboxes.get(id);
+    }
+    let stderr = "";
+    host.stderr.on("data", chunk => { stderr += chunk; });
     createInterface({ input: host.stdout, crlfDelay: Infinity }).on("line", line => {
       try {
-        const frame = JSON.parse(line);
-        const slot = slots.find(s => s.id === frame.vchild);
-        assert.ok(slot, "Unroutable frame");
-        assert.notEqual(frame.stream, "stderr", frame.line);
-        for (const s of slots) assert.ok(!line.includes(s.key) && !line.includes(s.mcp.token), "Credential leak");
-        assert.ok(!line.includes(slot.other.tag), "Cross-session frame");
-        if (frame.stream === "stdout") {
-          frame.event = JSON.parse(frame.line);
-          assert.notEqual(frame.event.type, "extension_error", frame.event.error);
-          if (frame.event.type === "response") assert.ok(frame.event.success, frame.event.error);
-        } else {
-          assert.ok(["open", "exit"].includes(frame.stream));
-          assert.equal(frame.cwd, dir);
+        clean(line);
+        const frame = mux ? JSON.parse(line) : { stream: "stdout", line };
+        if (mux) {
+          assert.ok(["stdout", "stderr", "exit"].includes(frame.stream));
+          const slot = slots.find(s => s.id === frame.vchild);
+          if (slot) assert.ok(!line.includes(slot.other.tag), "Cross-session frame");
         }
-        slot.frames.push(frame);
-        slot.arrived?.resolve();
+        const box = inbox(frame.vchild);
+        box.frames.push(frame);
+        box.arrived?.resolve();
       } catch (error) {
         fail(error);
       }
     });
 
-    function send(slot, stream, fields) {
-      host.stdin.write(JSON.stringify({ vchild: slot.id, stream, ...fields }) + "\n");
+    function send(slot, stream, line) {
+      host.stdin.write((mux ? JSON.stringify({ vchild: slot.id, stream, line }) : line) + "\n");
     }
-    async function next(slot, stream) {
-      while (!slot.frames.length) {
-        slot.arrived = Promise.withResolvers();
-        await slot.arrived.promise;
+    async function next(slot, stream = "stdout") {
+      const box = inbox(mux ? slot.id : undefined);
+      if (!box.frames.length) {
+        box.arrived = Promise.withResolvers();
+        await Promise.race([box.arrived.promise, exited]);
       }
-      const frame = slot.frames.shift();
-      assert.equal(frame.stream, stream);
-      return frame;
+      const frame = box.frames.shift();
+      clean(stderr);
+      assert.ok(frame, "Unexpected exit: " + stderr.slice(-500));
+      assert.equal(frame.stream, stream, JSON.stringify(frame));
+      if (stream !== "stdout") return frame;
+      if (mode === "--print" || mode === "--pty") return frame.line;
+      const event = JSON.parse(frame.line);
+      assert.notEqual(event.type, "extension_error", event.error);
+      if (event.type === "response") assert.ok(event.success, event.error);
+      return event;
     }
-    async function open(slot, sessionFile) {
-      const { cwd, agentDir, sessionDir, mcp } = slot;
-      send(slot, "open", { cwd, agentDir, sessionDir, mcp, sessionFile });
-      const info = await next(slot, "open");
-      assert.equal(info.pid, host.pid);
-      assert.equal(info.electron, electron ? "45.3.2" : undefined);
-      if (!electron) {
-        const [major, minor] = info.node.split(".").map(Number);
-        assert.ok(major > 22 || (major === 22 && minor >= 19), "Requires system Node >= 22.19");
-      }
-      assert.deepEqual(info.leaked, []);
-      assert.deepEqual(info.credentials, [{ providerId: "poc", type: "api_key" }]);
-      assert.equal(dirname(info.sessionFile), sessionDir);
-      return info;
-    }
-    async function close(slot) {
-      send(slot, "close");
-      assert.equal((await next(slot, "exit")).code, 0);
-    }
-    function command(slot, type, message) {
+    function command(s, type, fields = {}) {
       const id = randomUUID();
-      send(slot, "stdin", { line: JSON.stringify({ id, type, message }) });
+      send(s, "stdin", JSON.stringify({ id, type, ...fields }));
       return id;
     }
-    async function collect(slot, ids, settled = true) {
+    async function collect(s, ids, settled = true) {
       const events = [];
       while (ids.size || settled) {
-        const { event } = await next(slot, "stdout");
+        const event = await next(s);
         events.push(event);
         if (event.type === "response") {
           assert.equal(event.command, ids.get(event.id));
@@ -325,65 +391,216 @@ async function verify(binary, electron) {
       }
       return events;
     }
-    const prompt = (s, task) => command(s, "prompt", task + "-" + s.tag);
-    const turn = (s, task) => collect(s, new Map([[prompt(s, task), "prompt"]]));
-
-    async function run() {
-      a.info = await open(a);
-      b.info = await open(b);
-      assert.notEqual(a.info.sessionId, b.info.sessionId);
-      console.log("1 PASS", { electron: a.info.electron, node: a.info.node,
-        s1Rss: a.info.rss, s2Rss: b.info.rss, delta: b.info.rss - a.info.rss });
-      await Promise.all(slots.map(async s => checkTurn(s, await turn(s, "tools"))));
-      console.log("2 PASS concurrent cwd, FS, bash, RPC events");
-      console.log("3 PASS identical ws registrations, MCP bearers, scrubbed env");
-
-      const live = turn(b, "hold").catch(fail);
-      const pending = await b.held.promise;
-      await close(a);
-      answer(pending, "survived-" + b.tag);
-      assert.ok(JSON.stringify(await live).includes("survived-" + b.tag));
-      await close(b);
-      for (const s of slots) {
-        const saved = fs.readFileSync(s.info.sessionFile, "utf8");
-        assert.ok(saved.includes("finished-" + s.tag) && !saved.includes(s.other.tag));
-        assert.ok(!saved.includes(s.key) && !saved.includes(s.mcp.token));
-        const resumed = await open(s, s.info.sessionFile);
-        assert.equal(resumed.sessionId, s.info.sessionId);
-        assert.ok(resumed.messages > 0);
-        assert.ok(JSON.stringify(await turn(s, "resume")).includes("resumed-" + s.tag));
-      }
-      const held = prompt(a, "hold");
-      await a.held.promise;
-      const aborted = await collect(a, new Map([[held, "prompt"], [command(a, "abort"), "abort"]]));
-      assert.ok(aborted.some(e => e.message?.stopReason === "aborted"));
-      await collect(a, new Map([[command(a, "new_session"), "new_session"]]), false);
-      assert.ok(JSON.stringify(await turn(a, "fresh")).includes("fresh-ok-" + a.tag));
-      console.log("4 PASS close during sibling prompt, resume both histories, abort, new_session");
-
-      await Promise.all(slots.map(async s => {
-        const events = await turn(s, "limit");
-        const notices = events.filter(e => e.type === "extension_ui_request");
-        assert.equal(notices.length, 1);
-        assert.equal(notices[0].method, "notify");
-        assert.equal(notices[0].notifyType, "warning");
-        assert.deepEqual(JSON.parse(notices[0].message), {
-          ws_pi_event: "provider_response", status: s === a ? 429 : 529,
-          retry_after: s.retry, provider: "poc", model: "test",
-        });
-        await close(s);
-      }));
-      stopping = true;
-      host.stdin.end();
-      assert.equal((await exited)[0], 0);
-      console.log("5 PASS login/list/logout, slot credentials, HTTP 429/529 and retry-after");
+    async function rpc(s, type, fields) {
+      const events = await collect(s, new Map([[command(s, type, fields), type]]), false);
+      return events.at(-1).data;
     }
+    const prompt = (s, task) => command(s, "prompt", { message: task + "-" + s.tag });
+    const turn = (s, task) => collect(s, new Map([[prompt(s, task), "prompt"]]));
+    async function open(s, extra, ephemeral = false) {
+      send(s, "open", openLine(s, extra, ephemeral));
+      const info = await rpc(s, "get_state");
+      assert.equal(info.model.provider, s.provider);
+      assert.equal(info.thinkingLevel, "low");
+      if (ephemeral) assert.equal(info.sessionFile, undefined);
+      else assert.equal(dirname(info.sessionFile), s.sessionDir);
+      return info;
+    }
+    async function close(s) {
+      send(s, "close");
+      assert.equal((await next(s, "exit")).code, 0);
+    }
+    async function stop(code = 0) {
+      if (mode !== "--login") host.stdin.end();
+      const [actual] = await exited;
+      clean(stderr);
+      assert.equal(actual, code, stderr.slice(-500));
+      for (const box of inboxes.values()) assert.equal(box.frames.length, 0, "Unexpected trailing output");
+    }
+    return { send, next, command, collect, rpc, prompt, turn, open, close, stop };
+  }
+
+  async function shared() {
+    const { send, next, command, collect, rpc, prompt, turn, open, close, stop } = start("--mux");
+    [a.info, b.info] = await Promise.all(slots.map(s => open(s)));
+    assert.notEqual(a.info.sessionId, b.info.sessionId);
+    const bad = { id: "invalid" };
+    for (const line of [openLine(a).slice(0, -3), openLine(a).replace(a.agentDir, dir), openLine(a).replace(a.mcp.token, "")]) {
+      send(bad, "open", line);
+      assert.equal((await next(bad, "stderr")).line, "Pi RPC session failed");
+      assert.equal((await next(bad, "exit")).code, 1);
+    }
+    // An oversized inner line is still a valid outer envelope. The
+    // offending child alone should exit, and subsequent frames must route.
+    send(bad, "open", "x".repeat(16 * 1024 * 1024 + 1));
+    assert.equal((await next(bad, "exit")).code, 1);
+    await Promise.all(slots.map(async s => checkTurn(s, await turn(s, "tools"))));
+    assert.ok(slots.discovered);
+    console.log("PASS concurrent cwd, FS, tools, composed prompts, MCP isolation, discovery and invalid opens");
+
+    const live = turn(b, "hold").catch(fail);
+    const pending = await b.held.promise;
+    await close(a);
+    answer(pending, "survived-" + b.tag);
+    assert.ok(JSON.stringify(await live).includes("survived-" + b.tag));
+    await close(b);
+    for (const s of slots) {
+      const saved = fs.readFileSync(s.info.sessionFile, "utf8");
+      assert.ok(saved.includes("finished-" + s.tag) && !saved.includes(s.other.tag));
+      clean(saved);
+      const resumed = await open(s, ["--session", s === a ? s.info.sessionFile : s.info.sessionId]);
+      assert.equal(resumed.sessionId, s.info.sessionId);
+      assert.ok(resumed.messageCount > 0);
+      assert.ok(JSON.stringify(await turn(s, "resume")).includes("resumed-" + s.tag));
+      assert.ok((await rpc(s, "get_session_stats")).tokens.total > 0);
+      assert.ok((await rpc(s, "get_messages")).messages.length > 0);
+    }
+    const summary = await rpc(b, "compact", { customInstructions: "COMPACT_FIXTURE" });
+    assert.ok(summary.summary.includes("compact-summary-" + b.tag));
+    const held = prompt(a, "hold");
+    await a.held.promise;
+    const queue = new Map([[held, "prompt"]]);
+    for (const type of ["steer", "follow_up", "clear_queue"]) {
+      queue.set(command(a, type, { message: type }), type);
+    }
+    const cleared = (await collect(a, queue, false)).find(e => e.command === "clear_queue").data;
+    assert.match(JSON.stringify(cleared), /steer.*follow_up/);
+    const aborted = await collect(a, new Map([[command(a, "abort"), "abort"]]));
+    assert.ok(aborted.some(e => e.message?.stopReason === "aborted"));
+    await rpc(a, "new_session");
+    assert.ok(JSON.stringify(await turn(a, "fresh")).includes("fresh-ok-" + a.tag));
+    console.log("PASS sibling close, file and ID resume, stats, messages, compact, steer, follow_up, clear_queue, abort, reset");
+
+    await Promise.all(slots.map(async s => {
+      warning(await turn(s, "limit"), s === a ? 429 : 529, s.retry, s.provider);
+      const provider = s === a ? "limitopenai" : "limitanthropic";
+      await rpc(s, "set_model", { provider, modelId: "test" });
+      warning(await turn(s, "limit"), s === a ? 429 : 529, "7", provider);
+      await close(s);
+    }));
+    console.log("PASS pi-messages, OpenAI, Anthropic 429/529 and Retry-After");
+    for (const [args, tools] of [
+      [["-nbt"], []],
+      [["--exclude-tools", "bash"], ["edit", "read", "write"]],
+      [["--exclude-tools", "read,edit,write,grep,find,ls"], ["bash"]],
+    ]) {
+      a.expectedTools = [...tools, "mcp__ws__echo"];
+      await open(a, args);
+      await turn(a, "permissions");
+      await close(a);
+    }
+    await stop();
+    console.log("PASS read-only, exec and filesystem cutovers");
+  }
+
+  async function dedicated() {
+    await Promise.all(slots.map(async s => {
+      const host = start("--stdio", [], { CUSTOM_LEAD: s.tag });
+      await host.open(s);
+      assert.ok(JSON.stringify(await host.turn(s, "dedicated")).includes("dedicated-ok-" + s.tag));
+      warning(await host.turn(s, "limit"), s === a ? 429 : 529, s.retry, s.provider);
+      await host.stop();
+    }));
+    const host = start("--stdio");
+    await host.open(a, [], true);
+    const models = await host.rpc(a, "get_available_models");
+    assert.ok(models.models.some(model => model.provider === a.provider));
+    assert.ok((await host.rpc(a, "get_available_thinking_levels")).levels.includes("off"));
+    await host.rpc(a, "set_thinking_level", { level: "off" });
+    assert.equal((await host.rpc(a, "get_state")).thinkingLevel, "off");
+    a.expectedTools = [];
+    await host.turn(a, "permissions");
+    await host.rpc(a, "new_session");
+    const state = await host.rpc(a, "get_state");
+    assert.equal(state.sessionFile, undefined);
+    assert.equal(state.messageCount, 0);
+    await host.stop();
+    const print = start("--print", [
+      "-p", "--no-session", "-ne", "--no-mcp", "-nt", ...common,
+      "--provider", a.provider, "--model", "test", "--thinking", "off",
+    ]);
+    print.send(a, "stdin", "permissions-" + a.tag);
+    const text = print.next(a);
+    await print.stop();
+    assert.equal(await text, "checked-" + a.tag);
+    console.log("PASS dedicated lead isolation, choices, thinking updates, ephemeral reset and one-shot");
+  }
+
+  async function login(action, cancel = false) {
+    const host = start("--login", [], {
+      PI_CODING_AGENT_DIR: join(dir, "login"), WS_PI_LOGIN_PROVIDER: "openai",
+      WS_PI_LOGIN_ACTION: action, WS_PI_LOGIN_METHOD: "api_key",
+    });
+    const key = randomUUID();
+    secrets.push(key);
+    let prompted = false;
+    for (;;) {
+      const frame = await host.next(a);
+      assert.equal(frame.type, "extension_ui_request");
+      const line = frame.method === "input" ? frame.title : frame.message;
+      assert.ok(line.startsWith("WSLOGIN "));
+      const event = JSON.parse(line.slice("WSLOGIN ".length));
+      if (event.type === "prompt") {
+        prompted = true;
+        assert.equal(event.kind, "secret");
+        host.send(a, "stdin", JSON.stringify({
+          type: "extension_ui_response", id: frame.id, ...(cancel ? { cancelled: true } : { value: key }),
+        }));
+      } else if (event.type === "error") {
+        assert.equal(event.code, "cancelled");
+        assert.ok(cancel && prompted);
+        break;
+      } else if (event.type === "done") {
+        assert.equal(cancel, false);
+        assert.equal(prompted, action === "login");
+        assert.deepEqual(event.providers, prompted ? [{ providerId: "openai", type: "api_key" }] : []);
+        break;
+      }
+    }
+    await host.stop(cancel ? 1 : 0);
+  }
+
+  async function run() {
+    slots = await fixtures(dir, listen);
+    [a, b] = slots;
+    env = environment(dir, electron, a.agentDir);
+    secrets = slots.flatMap(s => [s.key, s.mcp.token, s.mcp.url]);
+    fs.cpSync(dist, bundle, { recursive: true });
+    const versions = JSON.parse(execFileSync(binary, ["-p", "JSON.stringify(process.versions)"], { cwd: dir, env }));
+    const [major, minor] = versions.node.split(".").map(Number);
+    assert.ok(major > 22 || (major === 22 && minor >= 19));
+    assert.equal(versions.electron, electron ? "45.3.2" : undefined);
+    console.log("Node", versions.node, "Electron", versions.electron ?? "none");
+    execFileSync(binary, ["--no-addons", script, "--sdk-smoke"], {
+      cwd: dir, env, stdio: ["ignore", "inherit", "inherit"],
+    });
+    console.log("PASS WASM loading, opening UI response, malformed provider headers");
+    await shared();
+    await dedicated();
+    const pty = start("--pty", ["--version"]);
+    assert.equal(await pty.next(a), "1.5.2");
+    await pty.stop();
+    for (const file of fs.readdirSync(dir, { recursive: true })) {
+      const path = join(dir, file);
+      if (file.startsWith("bundle") || !fs.statSync(path).isFile()) continue;
+      const contents = fs.readFileSync(path, "utf8");
+      for (const { mcp } of slots) {
+        assert.ok(!contents.includes(mcp.url) && !contents.includes(mcp.token), "MCP credentials on disk");
+      }
+    }
+    await login("login", true);
+    await login("login");
+    await login("logout");
+    console.log("PASS PTY CLI entry, native cancel, login, awaited credential list and logout");
+  }
+  try {
     await Promise.race([run(), failure.promise]);
   } finally {
-    if (host) {
-      if (host.exitCode === null) host.kill();
-      await exited.catch(() => {});
-    }
+    await Promise.all([...running].map(host => {
+      const exit = once(host, "close");
+      host.kill();
+      return exit;
+    }));
     for (const server of servers) {
       server.close();
       server.closeAllConnections();

@@ -24,7 +24,7 @@
       "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
       "SOFTWARE."
     ],
-    "bundleSha256": "eb4ceb52b2f3cce359dfd95749860e19ff6acaf794f753466faa3b5dcbecfc33",
+    "bundleSha256": "f8b871037b205a3bf6cc16774a83ea1cbecf0c1de71278915f473a9653a22ef5",
     "wasmSha256": {
       "quickjs-wasi/quickjs.wasm": "d4c9375f2b1ca4dc95f72c8aa2982a7a9951ac8011490d79c6582df732b4bbd9",
       "@silvia-odwyer/photon-node/photon_rs_bg.wasm": "10468181565c56004c867f3a4af96f89a0ef5a63a72f2b5fb12c1f1992a3615c"
@@ -37,7 +37,9 @@
       "@earendil-works/pi-tui/native/win32/prebuilds/win32-arm64/win32-platform.node",
       "@earendil-works/pi-tui/native/win32/prebuilds/win32-x64/win32-platform.node"
     ],
-    "portability": "Pi TUI clipboard and display helpers are optional. Headless sessions use no native addons. esbuild is a build-only executable. ws uses JS fallbacks for bufferutil and utf-8-validate. The Doom example and its WASM are not runtime inputs."
+    "portability": "Pi TUI clipboard and display helpers are optional. Headless sessions use no native addons. esbuild is a build-only executable. ws uses JS fallbacks for bufferutil and utf-8-validate. The Doom example and its WASM are not runtime inputs.",
+    "noticesSha256": "97ac1e9ccf1cb0fbe6ccb714939619f56fa21de4cc06b118af0a8c142fef425d",
+    "packageSha256": "e8c04b9cee0f009962d1aff7f4efd215ea47e52d344698efb412e516af8010a4"
   },
   "name": "ws-pi-sdk-poc",
   "lockfileVersion": 3,

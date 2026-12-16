@@ -1,21 +1,79 @@
 // From agents-plugin-tool run node scripts/pi-sdk-poc/build.mjs, then verify.mjs.
+// Rebuild with --refresh when reviewing a source or pin change. Commit the
+// updated audit and all five archives together after verify.mjs succeeds.
 // The audit manifest doubles as an npm v3 lock (all platforms, exact tarball SRIs).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { gzipSync } from "node:zlib";
 import { createRequire, isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 const source = import.meta.dirname;
 const dist = resolve(source, "../../dist/pi-sdk-poc");
-const { audit, ...lock } = JSON.parse(fs.readFileSync(join(source, "manifest.json")));
+const runtime = resolve(source, "../../internal/wspiruntime");
+const embedded = join(runtime, "sdk");
+const manifestPath = join(source, "manifest.json");
+const manifest = JSON.parse(fs.readFileSync(manifestPath));
+const { audit, ...lock } = structuredClone(manifest);
+const refresh = process.argv.includes("--refresh");
 const root = fs.mkdtempSync(join(tmpdir(), "pi-sdk-poc-"));
 const modules = join(root, "node_modules");
 const entry = "pi-mux-host.mjs";
 const sdk = "@earendil-works/pi-coding-agent";
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+
+// Adapt only the pinned build copy. Keep Pi's RPC command handlers, UI dialogs,
+// event serialization and model selection, but leave process I/O, shutdown and
+// signals to the shard. Fail closed when an SDK upgrade moves a splice.
+function adapt(file, replacements) {
+  const path = join(modules, sdk, "dist", file);
+  let code = fs.readFileSync(path, "utf8");
+  for (const [before, after] of replacements) {
+    assert.equal(code.split(before).length, 2, file + " needs re-audit: " + before);
+    code = code.replace(before, () => after);
+  }
+  fs.writeFileSync(path, code);
+}
+
+function adaptSdk() {
+  adapt("main.js", [["function buildSessionOptions(", "export function buildSessionOptions("]]);
+  adapt("modes/rpc/rpc-mode.js", [
+    ["runRpcMode(runtimeHost)", "runRpcMode(runtimeHost, channel)"],
+    ["    takeOverStdout();", "    if (!channel) takeOverStdout();"],
+    ["writeRawStdout(serializeJsonLine(obj));", "if (channel) channel.send(obj); else writeRawStdout(serializeJsonLine(obj));"],
+    ["const pendingExtensionRequests = new Map();", "const pendingExtensionRequests = channel?.dialogs ?? new Map();"],
+    ["parsed = JSON.parse(line);", "parsed = channel ? line : JSON.parse(line);"],
+    ["    registerSignalHandlers();", "    if (!channel) registerSignalHandlers();"],
+    ["        shuttingDown = true;", "        if (channel) return channel.close();\n        shuttingDown = true;"],
+    ["    process.stdin.on(\"end\", onInputEnd);", `    if (channel) {
+        inputReady = true;
+        checkShutdownRequested();
+        return handleInputLine;
+    }
+    process.stdin.on("end", onInputEnd);`],
+    // runtime.newSession() already invokes the rebind callback.
+    ["if (!result.cancelled) {\n                    await rebindSession();\n                }\n                return success(id, \"new_session\",",
+      "return success(id, \"new_session\","],
+  ]);
+  // Preserve the SDK's builtin tool classification (including -nbt and
+  // --exclude-tools) and configured shell. Bash and PowerShell share this path.
+  adapt("core/tools/bash.js", [
+    ["options?.exposeSessionEnvironment ?? true", "false"],
+    ["delete env.PI_SESSION_ID;", "delete env.PI_CODING_AGENT_DIR; delete env.PI_SESSION_ID;"],
+  ]);
+  // Pi tests a CLI prompt for file existence relative to process.cwd().
+  // Only resolve file candidates against the session directory.
+  adapt("core/resource-loader.js", [
+    ["function resolvePromptInput(input, description)", "function resolvePromptInput(input, description, cwd)"],
+    ["if (existsSync(input)) {", "if (existsSync(resolve(cwd, input))) { input = resolve(cwd, input);"],
+    ['resolvePromptInput(s, "append system prompt")', 'resolvePromptInput(s, "append system prompt", this.cwd)'],
+    ['resolvePromptInput(systemPromptSource, "system prompt")', 'resolvePromptInput(systemPromptSource, "system prompt", this.cwd)'],
+    [".filter((source) => existsSync(source))", ".map(source => resolve(this.cwd, source)).filter(source => existsSync(source))"],
+  ]);
+}
 
 try {
   const dependencies = lock.packages[""].dependencies;
@@ -34,7 +92,9 @@ try {
   const pkg = JSON.parse(fs.readFileSync(join(modules, sdk, "package.json")));
   assert.equal(pkg.version, dependencies[sdk]);
   const esbuild = createRequire(join(root, "package.json"))("esbuild");
-  fs.copyFileSync(join(source, entry), join(root, entry));
+  adaptSdk();
+  for (const file of [entry, "rpc-session.mjs"]) fs.copyFileSync(join(source, file), join(root, file));
+  for (const file of ["pirpc_bridge.mjs", "pi_login_bridge.mjs"]) fs.copyFileSync(join(runtime, file), join(root, file));
   const result = await esbuild.build({
     absWorkingDir: root, entryPoints: [entry], outfile: "bundle.mjs",
     bundle: true, format: "esm", platform: "node", target: "node22.19",
@@ -53,7 +113,7 @@ try {
   }
 
   const js = result.outputFiles[0].contents;
-  assert.equal(sha256(js), audit.bundleSha256, "Re-audit the JS digest after source or lock changes");
+
   const files = new Map([[entry, js]]);
   for (const [file, expected] of Object.entries(audit.wasmSha256)) {
     const bytes = fs.readFileSync(join(modules, file));
@@ -73,6 +133,22 @@ try {
     }
   }
   files.set("NOTICES.txt", Buffer.from(notices));
+  const hashes = { bundleSha256: sha256(js), noticesSha256: sha256(files.get("NOTICES.txt")),
+    packageSha256: sha256(files.get("package.json")) };
+  if (refresh) {
+    Object.assign(manifest.audit, hashes);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+    fs.mkdirSync(embedded, { recursive: true });
+    for (const [file, bytes] of files) {
+      const compressed = gzipSync(bytes, { level: 9 });
+      compressed[9] = 255; // Platform-independent OS byte. Node writes mtime=0.
+      fs.writeFileSync(join(embedded, file + ".gz"), compressed);
+    }
+  }
+  for (const [key, hash] of Object.entries(hashes)) {
+    assert.equal(hash, manifest.audit[key], "Re-audit " + key + " with --refresh");
+  }
+  fs.rmSync(dist, { recursive: true, force: true });
   fs.mkdirSync(dist, { recursive: true });
   for (const [file, bytes] of files) {
     fs.writeFileSync(join(dist, file), bytes);
