@@ -140,10 +140,9 @@
           116
         ]
       },
-      "warmupGrowthRatioMax": 1.32,
       "nonDroppableBytes": 124332
     },
-    "note": "Real lazy history (CB-01) re-calibration on 289a7f71b2: one exclusive run (composite-report-cal-289a7f7) plus diagnostic runs; boardRailForced values 28/21 predate the untraced warm pass, 18/17 are with it. Non-owner ceilings (connectedPeak, warmupGrowth, boardCache*, nonDroppableBytes, switchForced) are frozen just above the maximum observed since real lazy history landed. Owner-settled ratchets keep their caps: bcolSchedulerFlush, boardRailForced (26), bcolNonDeferredForced, convoScrollForced, retraversalLoading, schedulerReadPassFlush, ambientRefitFlush, optedInFrameMsPerWindow (300, (4986)=a; load-aware follow-up 261216-feat-composite-budget-load-aware-frame-ms). unexplainedNodes/unexplainedGrowth are the (5270)=a interim decrease-only caps (see interimRatchets)."
+    "note": "Real lazy history (CB-01) re-calibration on 289a7f71b2: one exclusive run (composite-report-cal-289a7f7) plus diagnostic runs; boardRailForced values 28/21 predate the untraced warm pass, 18/17 are with it. Non-owner ceilings (connectedPeak, boardCache*, nonDroppableBytes, switchForced) are frozen just above the maximum observed since real lazy history landed. Owner-settled ratchets keep their caps: bcolSchedulerFlush, boardRailForced (26), bcolNonDeferredForced, convoScrollForced, retraversalLoading, schedulerReadPassFlush, ambientRefitFlush, optedInFrameMsPerWindow (300, (4986)=a; load-aware follow-up 261216-feat-composite-budget-load-aware-frame-ms). unexplainedNodes/unexplainedGrowth are the (5270)=a interim decrease-only caps (see interimRatchets). One unmeasured warm-up traversal (measurement.warmupCycles) loads lazy history before the measured cycles; connectedPeak observations include the first-traversal cycle of the earlier harness, and plateauTolerance applies to every measured cycle against the first (3754)."
   },
   "fixture": {
     "topics": 12,
@@ -158,6 +157,7 @@
   "measurement": {
     "cycles": 3,
     "optedInCycles": 3,
+    "warmupCycles": 1,
     "pressureCacheBytes": 131072,
     "wheelDeltaPx": 700,
     "maxWheelSteps": 120,
@@ -172,7 +172,6 @@
   "ceilings": {
     "connectedPeak": 22000,
     "plateauTolerance": 0.03,
-    "warmupGrowth": 0.35,
     "templateNodes": 0,
     "unexplainedNodes": 70000,
     "unexplainedGrowth": 10000,

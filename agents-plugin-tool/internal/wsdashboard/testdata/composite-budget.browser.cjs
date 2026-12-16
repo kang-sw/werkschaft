@@ -60,7 +60,7 @@ const DEFERRED = {
 const NOT_DEFERRED = [path.join(__dirname, '../assets/rail.js')];
 const DEFERRED_BY_PATH = new Map(Object.entries(DEFERRED).map(([rel, abs]) => [abs, rel]));
 // Every frozen ceiling an enforced run reads (composite-budget.json).
-const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'warmupGrowth', 'templateNodes', 'unexplainedNodes', 'unexplainedGrowth', 'docFrames',
+const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'unexplainedNodes', 'unexplainedGrowth', 'docFrames',
   'boardCacheBytes', 'boardCacheEntries', 'conversationCacheBytes', 'conversationCacheEntries', 'nonDroppableBytes', 'retraversalLoading',
   'schedulerReadPassFlush', 'bcolSchedulerFlush', 'ambientRefitFlush', 'boardRailForced', 'bcolNonDeferredForced', 'convoScrollForced', 'maxLayoutMs', 'scrollLayoutMs',
   'hiddenTimers', 'wakeFrames', 'optedInMinRaf', 'optedInMaxFrameMs', 'optedInFrameMsPerWindow', 'idleTimers', 'idleRaf', 'switchForced'];
@@ -1288,11 +1288,18 @@ async function runProfile(browser, name) {
     const cycles = optedIn ? M.optedInCycles : M.cycles;
     // (3754): the plateau compares at least three full cycles per profile.
     check(name, 'traversal cycles per profile', cycles >= 3, cycles, '>=3');
-    const traversalStart = Date.now();
-    for (let c = 0; c < cycles; c++) {
+    // M.warmupCycles unmeasured traversals come first: lazy history pages land
+    // during the first traversal (expandHistory), so a measured cycle starts
+    // from the fixture's full residency and every measured cycle compares
+    // with the first measured one (3754).
+    check(name, 'warm-up traversals before the measured cycles', Number.isInteger(M.warmupCycles) && M.warmupCycles >= 1, M.warmupCycles, '>=1');
+    const warmups = Number.isInteger(M.warmupCycles) && M.warmupCycles >= 1 ? M.warmupCycles : 1;
+    let traversalStart = Date.now();
+    for (let c = -warmups; c < cycles; c++) {
+      if (c === 0) traversalStart = Date.now();
       const cyc = { peak: 0, peakRenderer: 0, steps: 0, legs: [], loading: 0, placeholders: [], unhydrated: [], manualBoard: 0, manualConvo: 0, revisited: 0 };
       const manual0 = await frame.evaluate(() => Object.assign({}, window.__cmp.manual));
-      await frame.evaluate(c => { window.__cmp.watchLoading = c > 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; window.__cmp.loadingBy = {}; }, c);
+      await frame.evaluate(c => { window.__cmp.watchLoading = c >= 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; window.__cmp.loadingBy = {}; }, c);
       for (const k of Object.keys(requests)) delete requests[k];
       const lazyBefore = new Set(seenLazy);
       seenLazy.clear();
@@ -1308,7 +1315,7 @@ async function runProfile(browser, name) {
         await sample();
       };
       let n = 0;
-      const step = async () => { if (++n % 8 === 0) { await sample(); if (c === 0) await expandHistory(frame); } if (n % 5 === 0) await post('stream'); };
+      const step = async () => { if (++n % 8 === 0) { await sample(); if (c === -warmups) await expandHistory(frame); } if (n % 5 === 0) await post('stream'); };
       for (const [sc, dir] of [[bcol, 1], [bcol, -1], [convo, -1], [convo, 1]]) {
         const steps = await wheelTo(tab, frame, sc, dir, step);
         cyc.legs.push(sc.selector + (dir > 0 ? ' down ' : ' up ') + steps);
@@ -1335,7 +1342,7 @@ async function runProfile(browser, name) {
         cyc.detached = await detachedRoots(tab, cdp);
       }
       cyc.caches = await cacheStats(frame);
-      R.cycles.push(cyc);
+      if (c < 0) (R.warmup = R.warmup || []).push(cyc); else R.cycles.push(cyc);
     }
     R.traversalMs = Date.now() - traversalStart;
     history.lazyIds = lazyIds.size;
@@ -1346,16 +1353,12 @@ async function runProfile(browser, name) {
     check(name, 'conversation-entries cache peak bytes', caches.conversation.peakBytes <= C.conversationCacheBytes, caches.conversation, C.conversationCacheBytes);
     check(name, 'conversation-entries cache peak entries', caches.conversation.peakEntries <= C.conversationCacheEntries, caches.conversation, C.conversationCacheEntries);
     check(name, 'non-droppable row cache exercised', caches.nonDroppable.peakBytes > 0, caches.nonDroppable, '> 0');
+    // (3754): every measured cycle stays within plateauTolerance of the first.
     const first = R.cycles[0];
-    // Cycle 0 is the warm-up: lazy pages land during it, so its peak sits
-    // below a warm cycle's by at most warmupGrowth. Every later cycle stays
-    // within plateauTolerance of the first warm cycle (cycle 1).
-    const warm = R.cycles[Math.min(1, R.cycles.length - 1)];
     R.cycles.forEach((cyc, i) => {
       const s = cyc.settled;
       check(name, `cycle ${i} connected DOM peak under ceiling`, cyc.peak <= C.connectedPeak, cyc.peak, C.connectedPeak);
-      if (i === 1) check(name, 'cycle 1 connected DOM warm-up growth over cycle 0', cyc.peak <= first.peak * (1 + C.warmupGrowth), cyc.peak, Math.round(first.peak * (1 + C.warmupGrowth)));
-      if (i > 1) check(name, `cycle ${i} connected DOM plateau over warm cycle 1`, cyc.peak <= warm.peak * (1 + C.plateauTolerance), cyc.peak, Math.round(warm.peak * (1 + C.plateauTolerance)));
+      if (i > 0) check(name, `cycle ${i} connected DOM plateau over cycle 0`, cyc.peak <= first.peak * (1 + C.plateauTolerance), cyc.peak, Math.round(first.peak * (1 + C.plateauTolerance)));
       check(name, `cycle ${i} settled ledger transitions = 0`, s.transitions === 0, s.transitions, 0);
       check(name, `cycle ${i} template residency`, s.templates <= C.templateNodes, s.templates, C.templateNodes);
       // (5270)=a interim decrease-only ratchets, both owned by
@@ -1371,11 +1374,11 @@ async function runProfile(browser, name) {
       check(name, `cycle ${i} board cache bytes`, s.boardBytes <= C.boardCacheBytes, s.boardBytes, C.boardCacheBytes);
       check(name, `cycle ${i} board cache entries`, s.boardEntries <= C.boardCacheEntries, s.boardEntries, C.boardCacheEntries);
       check(name, `cycle ${i} non-droppable row cache bounded`, s.nonDroppable <= C.nonDroppableBytes, s.nonDroppable, C.nonDroppableBytes);
-      if (i > 1) check(name, `cycle ${i} non-droppable row cache flat over warm cycle 1`, s.nonDroppable <= warm.settled.nonDroppable * (1 + C.plateauTolerance), s.nonDroppable, Math.round(warm.settled.nonDroppable * (1 + C.plateauTolerance)));
+      if (i > 0) check(name, `cycle ${i} non-droppable row cache flat over cycle 0`, s.nonDroppable <= first.settled.nonDroppable * (1 + C.plateauTolerance), s.nonDroppable, Math.round(first.settled.nonDroppable * (1 + C.plateauTolerance)));
       check(name, `cycle ${i} sandboxed topic frames measured`, s.sandboxedDocs >= 1, s.sandboxedDocs, '>=1');
       check(name, `cycle ${i} every traversal leg moved its surface`, cyc.legs.every(l => +l.split(' ').pop() > 0), cyc.legs, 'steps > 0 per leg');
       check(name, `cycle ${i} lazy history rows materialized`, cyc.lazyMaterialized > 0, cyc.lazyMaterialized, '>0');
-      if (i > 0) check(name, `cycle ${i} lazily loaded rows revisited`, cyc.revisited > 0, cyc.revisited, '>0');
+      check(name, `cycle ${i} lazily loaded rows revisited`, cyc.revisited > 0, cyc.revisited, '>0');
       check(name, `cycle ${i} no placeholder overlaps the settled viewport`, cyc.placeholders.length === 0, cyc.placeholders, []);
       check(name, `cycle ${i} no dehydrated topic body in the settled viewport`, cyc.unhydrated.length === 0, cyc.unhydrated, []);
       // (3776) per surface and per cycle; the (4940) loading allowance never
@@ -1384,7 +1387,7 @@ async function runProfile(browser, name) {
       check(name, `cycle ${i} no conversation manual-load control`, cyc.manualConvo === 0 && cyc.manualMounted.conversation === 0, { settled: cyc.manualConvo, mounted: cyc.manualMounted.conversation }, 0);
       // (4940)=a decrease-only ratchet (same owner): restored topics refetch
       // history range pages; retires to 0 with that fix.
-      if (i > 0) check(name, `cycle ${i} loading states during re-traversal (ratchet)`, cyc.loading <= C.retraversalLoading, { loading: cyc.loading, seen: cyc.loadingSeen }, C.retraversalLoading);
+      check(name, `cycle ${i} loading states during re-traversal (ratchet)`, cyc.loading <= C.retraversalLoading, { loading: cyc.loading, seen: cyc.loadingSeen }, C.retraversalLoading);
     });
 
     // Cache pressure (3778, CB-06): shrink the session frame's cache budget
