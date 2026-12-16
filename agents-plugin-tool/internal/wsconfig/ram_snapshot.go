@@ -74,7 +74,15 @@ func (d *configDirectory) start(dir string, now time.Time) {
 	// watch before the next read, so absence also has zero steady-state stats.
 	watched := dir
 	for {
-		info, err := wsstate.Stat(watched)
+		info, err := wsstate.Lstat(watched)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			// A dangling alias can recover without an event on its parent.
+			// Retry resolution under the fallback lease without arming a watch.
+			d.canonicalDir = ""
+			d.healthy.Store(false)
+			d.revision.Add(1)
+			return
+		}
 		if err == nil && info.IsDir() {
 			break
 		}
