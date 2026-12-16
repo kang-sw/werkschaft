@@ -246,6 +246,30 @@
   background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
 }
 
+/* Board search status, clickable to search again once it has settled */
+.cq-notice,
+.cq-qstrip-more {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.cq-notice:not(:disabled),
+.cq-qstrip-more { background: color-mix(in srgb, var(--wb-fg) 6%, transparent); }
+.cq-notice:hover:not(:disabled),
+.cq-qstrip-more:hover { background: var(--wb-hover); }
+.cq-notice:focus-visible,
+.cq-qstrip-more:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.cq-notice:disabled { cursor: default; }
+.cq-notice[hidden],
+.cq-qstrip-more[hidden] { display: none; }
+.cq-prefix-stage > .cq-notice { align-self: flex-start; margin: 4px 12px; }
+.cq-qstrip-more { margin-left: auto; margin-right: 8px; font-variant-numeric: tabular-nums; }
+
 /* Main body: shared between chat stage and prefix stage */
 .cq-body {
   flex: 1 1 auto;
@@ -508,6 +532,9 @@
   flex-direction: column;
   gap: 4px;
 }
+
+/* Height of result rows outside the drawn window */
+.cq-res-space { flex: none; }
 
 .cq-ucmd-list {
   margin-bottom: 4px;

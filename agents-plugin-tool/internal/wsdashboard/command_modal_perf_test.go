@@ -246,8 +246,8 @@ func TestCommandModalFileOpBudget(t *testing.T) {
 		}
 	})
 	t.Run("interactive-http-state", func(t *testing.T) {
-		// Authenticated HTTP retains the common localhost-secret stat on every
-		// request. Report its full count instead of subtracting it or calling
+		// Authenticated HTTP periodically revalidates the localhost secret.
+		// Report its full count instead of subtracting it or calling
 		// the whole HTTP path file-free. The manager-only assertion above is
 		// the zero-I/O contract; this bucket covers the actual route adapter.
 		delta := commandModalMeasure(t, f, "interactive-http-state", func() {

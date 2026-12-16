@@ -32,7 +32,7 @@ function realVirtualAndFrameSource() {
   const revealMs = read('dashboard-board-staging.js').match(/  var frameRevealMs = .*;/);
   assert.ok(revealMs, 'frameRevealMs');
   return [
-    'var virtualStats = { describes: 0 }, virtualComposing = null;',
+    'var virtualStats = { describes: 0 }, virtualComposing = null, virtualTargets = new Map();',
     vpEsc[0],
     writerSource('dashboard-board.js', ['topicKey']),
     anchorId[0],

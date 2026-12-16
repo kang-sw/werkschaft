@@ -1,4 +1,4 @@
-// Resumable history admission and topic hydration, inside the stream IIFE.
+// Resumable history admission, topic hydration, and palette seeks, inside the stream IIFE.
   // Exhaustion removes the shell while its last admitted row may await height.
   // Fold/merge removals still cancel the operation.
   function historyOpLive(h, op) {
@@ -305,6 +305,13 @@
       if (job.onDone) job.onDone(0, true);
       return true;
     }
+    // A superseded palette seek stops between slices. Parts already filled
+    // are complete, so they still get their activation.
+    if (job.current && !job.current()) {
+      if (job.work && job.work.filled) histories(job.root).forEach(admitted);
+      if (job.onDone) job.onDone(job.work && job.work.filled || 0, true);
+      return true;
+    }
     if (!job.work) {
       job.work = [];
       hydrateOne(job.root, job.topic, job.getDetachedRoots, job.work);
@@ -332,7 +339,7 @@
     if (opt && opt.immediate) return new Promise(function (resolve) {
       var index = 0, job = null;
       function run() {
-        if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch,
+        if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch, current: opt.current,
           onDone: function (n, cancelled) { total += n; if (onEachDone) onEachDone(list[index], n, cancelled); } };
         var jank = window.WsJank, tok = jank ? jank.begin('slice', { op: 'wb-history:hydrate', site: 'owner' }, true) : null, done;
         try { done = advanceHydrate(job); } finally { if (tok) jank.end(tok); }
@@ -361,3 +368,108 @@
     });
   }
   function hydrateTopic(section, opt) { return hydrateSections([section], opt); }
+  /* seekPalette lands one board search hit inside its mounted topic section
+     and resolves the landed element, or null when the target is unavailable
+     or the pick went stale. Order: what the page already holds, an optional
+     resolveAnchor lookup for a missing draft target, one bounded
+     page cut into the lazy gap holding row.entry (seekRange), then, only for
+     a historical target (anchored by an entry, or row.settled) an explicit
+     click still cannot mount, the owning topic's whole history; a lazy panel
+     body takes one entry= read. options.current and options.signal are asked
+     before every install, so a superseded seek writes nothing. The caller
+     owns mounting, pinning and unfolding the topic, focus, and the
+     unavailable notice. */
+  var seeks = new Set();
+  function seekProtected(row) {
+    var held = false;
+    seeks.forEach(function (s) { if (s.row === row) held = true; });
+    return held;
+  }
+  // Protect exactly the target's row from rolling eviction (null releases).
+  function seekHold(seek, node) {
+    var last = seek.row, row = seek.row = node ? rowOf(node) : null;
+    if (last !== row) [last, row].forEach(function (r) {
+      var h = historyHostOf(r), rec = h && rollingHosts.get(h);
+      if (rec) { rec.touched.add(r); queueRolling(h, { lease: true }); }
+    });
+  }
+  // Ids to try, best first. A panel hit names pN, which a newer version may
+  // have taken since the search; its entry is the version the search saw.
+  function seekIds(row) {
+    var kind = row && row.kind, item = kind === 'board-item' || kind === 'board-answer';
+    return (item ? ['item-' + row.id, 'check-' + row.id] : kind === 'board-panel' ? [row.panel, row.entry] : kind === 'board-entry' ? [row.entry] : []).filter(valid);
+  }
+  function seekPanel(node) { return node.matches('.wb-entry.panel') ? node.querySelector('.entry-panel') : node.closest('.entry-panel'); }
+  function seekLazyBody(node) {
+    var panel = seekPanel(node);
+    return panel && Array.from(panel.children).find(function (n) { return n.matches('.entry-body[data-lazy]'); }) || null;
+  }
+  function seekLand(node) {
+    var panel = seekPanel(node);
+    if (panel && !isPanelOpen(panel) && seekLazyBody(node)) panel._wbSeekOpen = true;
+    if (panel && panel !== node && !node.matches('.wb-entry.panel')) {
+      setPanelOpen(panel, true);
+      if (panelState) panelState.opened(panel);
+    }
+    return landTarget(node);
+  }
+  function seekPalette(owner, row, options) {
+    options = options || {};
+    var epoch = historyEpoch, signal = options.signal, seek = { row: null }, waited = false;
+    var ids = seekIds(row), at;
+    function live() {
+      return epoch === historyEpoch && !(signal && signal.aborted) && (!options.current || !!options.current()) && !!owner && owner.isConnected !== false;
+    }
+    function locate() {
+      var node = null;
+      ids.some(function (id) { return node = materialize(owner, id, null, { quiet: true }); });
+      if (node) seekHold(seek, node);
+      return node;
+    }
+    // Geometry after a read belongs to the shared frame round (resume).
+    function settle(fn) {
+      function run() { return live() ? fn() : null; }
+      return waited ? resume(owner, run, true) : run();
+    }
+    function release() {
+      if (signal) signal.removeEventListener('abort', release);
+      seekHold(seek, null);
+      seeks.delete(seek);
+    }
+    if (!live()) return Promise.resolve(null);
+    if (row && (row.kind === 'board-topic' || row.kind === 'board-body')) return Promise.resolve(landTarget(owner));
+    if (!ids.length) return Promise.resolve(null);
+    seeks.add(seek);
+    if (signal) signal.addEventListener('abort', release);
+    return Promise.resolve().then(function () {
+      var node = live() ? locate() : null;
+      if (node || !options.resolveAnchor || !live()) return node;
+      waited = true;
+      return options.resolveAnchor(row, signal).then(function (hit) {
+        if (!hit || !live()) return null;
+        row = hit;
+        ids = seekIds(row);
+        return locate();
+      });
+    }).then(function (node) {
+      at = /^e([1-9][0-9]*)$/.exec(row.entry || '');
+      if (node || !at || !live()) return node;
+      waited = true;
+      return seekRange(owner, +at[1], row.visibleAfter, ids, live, locate, true);
+    }).then(function (node) {
+      // An unanchored item that is not settled is open, never in history.
+      if (node || options.origin !== 'click' || !(at || row.settled === true) || !live() || !lazyIn(owner)) return node;
+      waited = true;
+      return hydrateTopic(owner, { immediate: true, current: live }).then(function () { return settle(locate); });
+    }).then(function (node) {
+      var body = node && live() && seekLazyBody(node), read = body && entryRead(body, live);
+      if (read) waited = true;
+      return read ? read.then(function () { return node.isConnected ? node : settle(locate); }) : node;
+    }).then(function (node) {
+      return node ? settle(function () { return node.isConnected ? seekLand(node) : null; }) : null;
+    }).then(function (node) { release(); return node || null; }, function (e) {
+      release();
+      console.warn('Palette seek failed', e);
+      return null;
+    });
+  }

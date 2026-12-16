@@ -25,6 +25,7 @@
   function effectJump(topicID, id, done, opts) {
     if (typeof topicID !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(topicID) ||
         typeof id !== "string" || (id !== topicID && !/^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(id))) return;
+    if (typeof paletteCancel === "function") paletteCancel();
     var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false, stubWaited = false, bodyAttempt = {}, bodyFailed = false;
     // opts.quiet (a re: chip) keeps the board panel closed, as the board's own chip does.
     // opts.boardWide lets a re: chip land on a pinned panel version in another topic.

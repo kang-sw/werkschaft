@@ -211,6 +211,8 @@ module.exports = async function lifecycle(ctx) {
 
   // Chat send/ensure rejection & transport failures surface errors and preserve
   // the user's draft without false accepted turns or clobbering newer typing.
+  // The restored frame must include the last accepted turn before counting.
+  await (await miniFrame()).locator('#r-entries .turnline').nth(settledKeys.length).waitFor({ state: 'attached' });
   const turnsBeforeReject = await (await miniFrame()).locator('#r-entries .turnline').count();
   const sendRoute = url => url.pathname === `/s/${cfg.leadA}/mini-chat/send`;
   const readDraft = () => page.evaluate(rid => localStorage.getItem(`ws.command_modal.draft.${rid}`) || '', cfg.leadA);

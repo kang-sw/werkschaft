@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7d6d9244256fbaf7
 sage-review-completeness-reviewed: 7d6d9244256fbaf7
+completed: 2026-12-16
 ---
 
 # Daemon JSON Whiteboard Search API and On-Demand Command Palette Cutover
@@ -163,6 +164,26 @@ Build the T0 daemon search backend across `agents-plugin-tool/internal/wswhitebo
    - Benchmark (under `//go:build timing` or standard `go test -bench`) on a synthetic ~500-topic board fixture recording cold search latency, cached warm search latency, concurrent `wb:update` wait latency, and heap/RSS delta and Windows file operations per cold, warm and cached action in `### Result` so a data-backed decision on future FTS5 indexing can be made.
    - Run `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `board_db_open_pragmas_test.go`, `board_db_lifecycle_test.go`, and `go vet` (host-neutral via `ws/exec.locked`).
 
+### Result (b3772e1e90) - 2026-12-16
+
+Added the T0 session GET, held-slot batch reader, visible-text ranking, one retry on change and registry-wide encoded LRU. The v1 schema, pragmas and connection count are unchanged. Each anchored hit includes `visibleAfter`, the number of later renderable entries in the topic. The range API's raw remaining count includes hidden events and cannot split a visible gap. SQL cancellation stays cooperative between bounded operations to protect the shared connection.
+
+Remote focused ordinary and race tests passed for BoardSearch in wswhiteboard, wsdashboard and mcp, including sparse-resident/cold parity, mutation barriers, cancellation, TTL and >8 MiB delivery. Race coverage also passed BoardDB open pragmas, close/checkpoint, process recovery and idle thresholds. TestTestwaitRatchet, TestWindowsTestStaticGuards, go vet on all three packages, timing-tag mcp vet and Windows amd64 timing test cross-compile passed with zero warnings.
+
+`go test -tags timing ./internal/mcp -run '^$' -bench '^BenchmarkBoardSearch500' -benchtime=1x -count=1` passed on Linux amd64. One sample per action from source to encoded JSON on 500 topics (450 closed), 2,000 items, 35,000 entries, 1,000 panels with three versions, 63,101,320 serialized bytes. Cold means registry admission with potentially warm OS cache. The selective Korean query yielded 50 hits and jump p42 yielded 1,204.
+
+| Mode | Cold / warm miss / cache hit | Heap delta bytes in same order | RSS delta bytes | Wrapper file ops |
+|---|---|---|---|---|
+| Quick | 3.117 s / 2.979 s / 3.50 µs | -2107200 / 2441400 / 208 | 10166272 / 757760 / 0 | 1 / 0 / 0 |
+| Board | 2.711 s / 2.497 s / 3.60 µs | -3931592 / 12332616 / 208 | -1015808 / 987136 / 0 | 2 / 0 / 0 |
+| Jump | 0.912 s / 0.691 s / 4.03 µs | -10553848 / 6760304 / 208 | 7217152 / -1343488 / 0 | 2 / 0 / 0 |
+
+Warm misses made 2,034 visits, hits zero. Both had zero admissions and wrapper writes. One registry update while search paused outside ownership waited 9.78 µs for admission and took 2.698 s total. Maximum measured extraction callback was 326 µs over 2,013 visits after the update. These samples do not measure worst-case wait or peak memory. GC can produce negative deltas. Wrapper counts exclude direct OS and SQLite VFS calls. The remote host has no native Windows counters. The lead accepted a separate Windows process-I/O canary after the Office pause.
+
+Search-specific decoding, prepared fuzzy queries and jump filtering reduced warm misses from 6.75 / 5.19 / 3.58 s respectively. The remaining multi-second text latency warrants a separate indexing evaluation under (4953), including subsequence fallback. No FTS table or permanent corpus was added.
+
+Full correctness, fit, test and performance review covered `0bf10f5ad7..b3772e1e90` and repair `b3772e1e90..3a7a3f8bdf`. The second round confirmed board Markdown dialect parity, compact-span boundary coverage and incremental LRU eviction. No Critical or Important findings remain. Four optional fit suggestions concern helper duplication and test-only code.
+
 ### Phase 2: Cut over Command Palette to `/board/search`, remove automatic full-board HTML hydration, and add async on-demand single-target jump
 
 Build on Phase 1's landed `GET /s/{replyID}/board/search` route across `agents-plugin-tool/frontend/src/` and `agents-plugin-tool/internal/wsdashboard/assets/`:
@@ -182,3 +203,19 @@ Build on Phase 1's landed `GET /s/{replyID}/board/search` route across `agents-p
    - Add Node unit tests covering debounced/cancellable `/board/search` requests, merging daemon hits with local unsent drafts & non-board candidates, and async on-demand jump for unmounted/closed/historical-version targets. Test Enter on a settled item beyond the tail, legacy undated click versus keyboard, both sides of a mid-gap seek loading without omissions or duplicates, and target protection cleanup with unrelated eviction active. Cover mutation notice and row retention, results beyond old slices, selection surviving close, superseding navigation, chunk success, eligible fallback and zero full-history calls for keyboard, visible or nonhistorical picks.
    - Add/run targeted Playwright/browser regression test verifying that opening Command Palette and searching on a multi-topic board issues `/board/search` with **zero** bulk `/board/topics` or `/topic` cascade, and selecting an unmounted cold hit fetches only that single target and scrolls/focuses it cleanly, plus a live visual check comparing result captures of quick and prefix search side by side with the linked approved reference.
    - Run targeted Go & frontend verification (host-neutral via `ws/exec.locked` per local `exec.lock_profiles`).
+
+### Result (02d9f94dbb) - 2026-12-16
+
+Replaced per-open hydration with cancellable daemon quick, board and ID search. Local drafts and rail rows merge by identity. The quick strip draws four rows at once and the prefix list draws 60, with keyboard access beyond both windows. The session switch cancels stale work. Closing after a pick leaves the independent navigation active. A pick pins only its own topic and history row. Search carries a T0 optional `settled` flag to distinguish undated settled items from open ones. The schema remains v1. Separate identity keys preserve private notes on different panels. When a selected private target is absent from the mounted history, an exact ID-only jump lookup supplies navigation metadata. A board morph invalidates a pending closed-topic install and allows one retry.
+
+The history loader uses the landed split files. `seekPalette` lives in `stream-hydrate.js` to respect the existing navigation asset size limit. `stream-range.js` splits a gap around the selected entry and probes zero estimates when cursor room remains. A later board change can make a visible count approximate until paging rechecks it. An explicit click alone can fall back to the owning history for a historical target that bounded navigation cannot mount.
+
+Remote verification passed the 82-bundle build, package asset generation and byte parity, `npm run --prefix frontend verify`, the 53 focused history cases, frontendcontract, wsi18n, both Go wait and Windows static guards, SearchPalette, SearchDrawerSplitOwnership and CommandModalFileOpBudget. The frontend runner recorded 6,535 passes. Three optional unrelated composer Chromium cases were skipped by the Node runner. One existing remote-chat bundle-size indicator, no new warnings. The three targeted browser tests passed. The browser fixture uses the existing test clock for a warm authentication window. All five typing probes recorded zero wrapper operations. Real HTTP authentication independently revalidates its secret after two seconds and can incur a stat.
+
+Chromium observed zero hydration from completed preload through opening and searching. Enter on unmounted e7657 fetched only `/board/topics?name=ClosedArchive` through focus. The selected topic's bounded before=7657 and tail reads used 50 rows. Click on 2541 landed there. Enter on settled 2542 beyond the OlderArchive tail used only before=100 with limit=50. A separate clicked-first 2541 trial used the owning fallback when e7658 was outside the available earlier gap. With 30 displayed closed topics, normal scrolling after landing also refilled nearby evicted stubs and deferred tails. The lead approved preserving bounded viewport behavior. The multi-topic regression isolates navigation without filtering requests.
+
+Compared light and dark quick and @ captures side by side with the approved command modal v2. The compact quick layout, eight prefixes, badge and selection treatment match. The live header, footer and flat prefix list retain the existing differences from the mockup's grouped list and preview. The new quick window counter fits beside the keyboard hint.
+
+Focused BoardSearch and BoardDB lifecycle/pragmas race tests and vet passed. The repeated Linux 500-topic timing sample gave quick, board and jump warm misses of 3.103, 2.321 and 0.842 s and hits of 3.38, 11.76 and 5.09 µs. Admission for a concurrent update took 14.06 µs with search paused outside ownership. The largest measured extraction callback was 368 µs. Native Windows counters remain a separate canary. Broad browser suites were outside the targeted verification plan.
+
+Full independent correctness, fit, test and performance review covered `f11999836a..9f17682610` and the repairs `9f17682610..02d9f94dbb`. Round 2 confirmed all three Important findings closed, with no Critical or Important issues remaining. Tests now drive the scroll observer in both directions and the VM fixture uses a function boundary. One Minor remains. The JS bridge preserves the private draft marker through the original row object but the shared TypeScript row type omits this optional field.
