@@ -469,19 +469,6 @@
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
     },
-    "261216-bug-compaction-fold-model-seen-audit-filter": {
-      "registered_at": "2026-12-16T14:20:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T14:42:49Z",
-        "impl": {
-          "branch": "impl/develop/open-cage-hush"
-        }
-      }
-    },
     "261216-bug-desktop-capture-overlay-outer-shell-top-layer": {
       "registered_at": "2026-12-16T11:09:28Z"
     },
@@ -579,6 +566,9 @@
     },
     "261216-refactor-convo-scroll-read-write-phase-split": {
       "registered_at": "2026-12-16T00:40:15Z"
+    },
+    "261217-bug-sweep29-wsdashboard-stale-test-expectations": {
+      "registered_at": "2026-12-16T15:28:59Z"
     }
   }
 }
