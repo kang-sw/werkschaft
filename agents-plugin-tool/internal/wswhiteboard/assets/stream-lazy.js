@@ -326,7 +326,11 @@
     var d = e.target;
     if (!d || !(d.tagName === 'DETAILS' || d.matches && d.matches('div.entry-panel')) || !isPanelOpen(d)) return;
     var body = Array.from(d.children || []).find(function (n) { return n.matches && n.matches('.entry-body[data-lazy]'); });
-    if (body && !entryLoad(body)) hydrateTopic(d.closest('section.topic'));
+    // A palette seek opened this panel after settling its own body read; only
+    // an eligible click may load the whole topic (seekPalette).
+    var sought = d._wbSeekOpen;
+    d._wbSeekOpen = false;
+    if (body && !entryLoad(body) && !sought) hydrateTopic(d.closest('section.topic'));
     var deferred = deferredTemplates(d, true);
     if (deferred.length) {
       var sum = Array.from(d.children || []).find(function (n) { return n.tagName === 'SUMMARY'; });

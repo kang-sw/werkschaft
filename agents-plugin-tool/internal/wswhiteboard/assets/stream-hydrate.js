@@ -305,6 +305,13 @@
       if (job.onDone) job.onDone(0, true);
       return true;
     }
+    // A superseded palette seek stops between slices. Parts already filled
+    // are complete, so they still get their activation.
+    if (job.current && !job.current()) {
+      if (job.work && job.work.filled) histories(job.root).forEach(admitted);
+      if (job.onDone) job.onDone(job.work && job.work.filled || 0, true);
+      return true;
+    }
     if (!job.work) {
       job.work = [];
       hydrateOne(job.root, job.topic, job.getDetachedRoots, job.work);
@@ -332,7 +339,7 @@
     if (opt && opt.immediate) return new Promise(function (resolve) {
       var index = 0, job = null;
       function run() {
-        if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch,
+        if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch, current: opt.current,
           onDone: function (n, cancelled) { total += n; if (onEachDone) onEachDone(list[index], n, cancelled); } };
         var jank = window.WsJank, tok = jank ? jank.begin('slice', { op: 'wb-history:hydrate', site: 'owner' }, true) : null, done;
         try { done = advanceHydrate(job); } finally { if (tok) jank.end(tok); }
