@@ -323,7 +323,7 @@
   desktopUpdate();
   jankMenuMount();
   frontendDumpMenuMount();
-  if (typeof traceMenuMount === "function") traceMenuMount();
+  traceMenuMount();
   // Read-only stream state for the Frontend dump; mutates nothing and holds no reference.
   window.WsStreamState = function () {
     return { live: sseOn, connected: !!mainStream, paused: !!mainPaused, epoch: mainEpoch, retryPending: !!mainRetry, probePending: !!mainProbe, pageHidden: pageHidden() };

@@ -105,10 +105,13 @@ function traceBridge() {
   } catch (e) { return null; }
 }
 // traceSnapshot accepts only a well-formed snapshot; anything else is dropped as if never sent.
+// Own-property lookups keep prototype keys ("constructor", "toString") out of the enums, and
+// the revision must be a safe nonnegative integer.
 function traceSnapshot(s) {
-  if (!s || typeof s !== "object" || !TRACE_PHASES[s.phase] || typeof s.revision !== "number" || !isFinite(s.revision)) return null;
+  if (!s || typeof s !== "object" || !Object.hasOwn(TRACE_PHASES, s.phase) ||
+      !Number.isSafeInteger(s.revision) || s.revision < 0) return null;
   var out = { phase: s.phase, revision: s.revision };
-  if (typeof s.outcome === "string" && TRACE_OUTCOMES[s.outcome]) out.outcome = s.outcome;
+  if (typeof s.outcome === "string" && Object.hasOwn(TRACE_OUTCOMES, s.outcome)) out.outcome = s.outcome;
   if (typeof s.fileName === "string" && s.fileName && s.fileName.length <= 255 && !/[\\/]/.test(s.fileName)) out.fileName = s.fileName;
   return out;
 }
@@ -159,13 +162,26 @@ function traceUnbind() {
   traceUnsub = null;
   if (typeof off === "function") try { off(); } catch (e) { /* already gone */ }
 }
+// traceDropControls removes the mounted controls so a failed subscription never leaves dead
+// buttons behind.
+function traceDropControls() {
+  if (traceMenuBtn) { traceMenuBtn.remove(); traceMenuBtn = null; }
+  if (traceRecBtn) { traceRecBtn.remove(); traceRecBtn = null; }
+}
 function traceBind() {
   if (traceUnsub || window !== window.top) return;
+  // No mounted control means nothing to render, read, or listen for.
+  if (!traceMenuBtn && !traceRecBtn) return;
   var api = traceBridge();
   if (!api) return;
   var gen = ++traceGen, off;
-  try { off = api.onChange(function (s) { traceApply(s, gen); }); } catch (e) { return; }
-  if (typeof off !== "function") { traceGen++; return; }
+  try { off = api.onChange(function (s) { traceApply(s, gen); }); } catch (e) { off = null; }
+  if (typeof off !== "function") {
+    // An unusable subscription must not leave dead controls: drop them and stop here.
+    traceGen++;
+    traceDropControls();
+    return;
+  }
   traceUnsub = off;
   Promise.resolve().then(function () { return api.state(); }).then(function (r) { traceApply(r, gen); }, function () {});
 }
@@ -212,6 +228,8 @@ function traceMenuMount() {
   if (!traceMenuBtn && !traceRecBtn) return;
   traceRender();
   traceBind();
+  // A failed subscription drops the controls; do not keep page listeners for them.
+  if (!traceMenuBtn && !traceRecBtn) return;
   if (!traceLifecycleBound) {
     traceLifecycleBound = true;
     // The page never keeps a bridge subscription while hidden in the back/forward cache.
