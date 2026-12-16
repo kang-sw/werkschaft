@@ -1,5 +1,9 @@
 ---
 title: "세션 라벨의 슬래시 경로를 접이식 폴더로 표시"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 2b34260682654673
+sage-review-completeness-reviewed: 2b34260682654673
 ---
 # Session label slash folders
 
@@ -94,7 +98,106 @@ remains the durable name; a folder is a frontend projection of that name.
   session rows to rename, because non-unique session names make session-to-
   folder binding ambiguous.
 
+
+- **(5071) — Technical, auto-confirmed from design review
+  `detach-label-two-writes`:** For a legacy child moving to a folder or
+  section root, preflight the resulting label, write the label first when
+  changed, then detach with `POST /rail/layout`. For folder drops, pass
+  `after` the destination folder's last server-order member; for root drops,
+  pass the nearest faithful top-level position, never default to slot 0.
+  For a section-header root drop, land immediately after the old parent's
+  ownership unit in the same section; slot 0 requires an explicit insertion
+  hint before the first row, not the header root target.
+  Restore the original label on an explicit detach refusal. For status 0
+  (timeout/unknown outcome), reconcile refreshed rail ownership before deciding
+  whether restoration is needed; do not assume the detach failed. If the
+  preceding label write has an unknown outcome, compare the refreshed label
+  with the original and intended values before continuing or restoring:
+  continue to detach only after confirming the intended label; an unchanged
+  original label means no detach, while a different concurrent value must not
+  be overwritten blindly. Hold rail
+  swaps through the sequence and restoration, allowing authoritative state
+  reconciliation before releasing the hold. **Rejected:** detach-first and reattach rollback: failed label writes
+  expose unintended folders, and reattach can be refused with `409 hiring`
+  (`rail_layout_route.go:94-103`). These are two requests, not an atomic
+  backend transaction; report failures rather than claiming atomicity.
+- **(5072) — Technical, auto-confirmed from design review
+  `section-root-target`:** Use the same-section header and otherwise empty
+  section background/gaps outside row, folder and lifecycle targets as root
+  hit areas. Archive/delete and cross-group Move/Clone retain precedence.
+  A valid-prefix top-level root drop strips the prefix and changes only the
+  label, without reordering or selecting slot 0. Unprefixed or malformed
+  top-level rows keep existing root-drop behavior. A legacy-child root drop
+  detaches and strips a valid prefix, leaving malformed labels verbatim,
+  using (5071). **Rejected:** combining prefix stripping with nearest-place
+  reorder, which can unintentionally change the Squad Leader.
+- **(5073) — Technical, auto-confirmed from design review
+  `projection-order`:** Anchor each folder at its first member's server-order
+  position and preserve member server order within it. Session-row targets
+  remain reorder/dwell targets and never rename. Show the projected final
+  insertion position, or a no-drop hint if that destination cannot be
+  represented faithfully. Use the same projected-placement planner for
+  `keyMove`, `dropNoop` and `railMove`; keyboard moves from outside a folder
+  step past the whole folder, including noncontiguous server-order members.
+  **Rejected:** folders-first/alphabetical projection
+  and misleading cross-folder insertion lines; these obscure the existing
+  slot-0 leader/order contract.
+- **(5074) — Technical, auto-confirmed from design review
+  `direct-child-dom`:** Keep session rows and their adjacent ownership
+  `.rkids` units as direct children of `.rsessions`; use interleaved folder
+  headers and depth styling instead of nested row wrappers. Audit and adapt
+  `rowsIn`, `activeTopRows`, `dropNoop`, `wtRollup`, `kidsOf`, `homeRows`
+  and `rdHomePeers` to ignore headers and count folder-hidden rows correctly.
+  Re-project after visible `mergeRows` updates, rename and undo.
+  **Rejected:** introducing nested wrappers and replacing every direct-child
+  traversal; interleaved projection preserves the existing ownership structure
+  with a smaller change surface.
+- **(5075) — Technical, auto-confirmed from design review
+  `leaf-name-consumers`:** Route full-name readers through one canonical
+  accessor backed by the existing `.drren[data-label]` full label, preserving
+  the reply-ID fallback when that value is empty; only the
+  foldered row's visual name becomes a leaf. Audit palette rows, `railName`
+  and its menu/move-under/announcement/Move-Clone consumers, archive/delete
+  confirmation, hire names, remote-chat drag labels, worktree action lists,
+  shell-host fallback and companion alerts, as well as command-modal consumers.
+  Re-project after `railRename`'s saved callback. **Rejected:** recovering
+  full names from leaf `.rid` text, which conflates `a/review` and `b/review`.
+- **(5076) — Announced, auto-confirmed from design review
+  `hired-detach-wording`:** Preserve hired-peer entitlements by leaving hiring
+  metadata and `hiringLock` unchanged; detach stays allowed. The route gates
+  `attach`, not `detach` (`rail_layout_route.go:94-103`); metadata remains
+  separate (`session_hiring.go`). This clarifies, without reversing, (5069)'s
+  instruction that entitlements must never be silently altered.
+- **(5077) — Announced, auto-confirmed from design review
+  `legacy-child-slash-entry`:** Apply (5069)'s new legacy-child slash rejection
+  in both rail and header rename through shared `labelStart`/`labelSave`;
+  supply child context to `labelHead`. Closing an unchanged existing slashed
+  child label remains a no-op. Citation: (5069) preserves existing slashes and
+  rejects new legacy-child slash labels; both editors must satisfy that rule.
+- **(5078) — Technical, auto-confirmed from design review
+  `fold-key-and-ended-rows`:** Key disclosure by `WsRail.groupKey` plus the
+  exact folder path; prune obsolete folder keys only for the reconciled section.
+  Keep archived/ended popup rows flat with full labels. **Rejected:** path-only
+  keys, indefinitely retained obsolete keys and popup folder projection: they
+  break section isolation/bounded state or extend the existing scoped rail
+  feature into another surface.
+- **(5079) — Announced, auto-confirmed from design review
+  `classic-script-size`:** Keep parsing, projection and drop planning in strict
+  TypeScript and classic-script bridges minimal. Citation: the existing
+  Constraints require new independent logic under `frontend/src/`;
+  `dashboard-rail-interactions.js` is already 43,875 bytes and
+  `dashboard-rail.js` 39,173 bytes in this checkout. Do not grow these scripts
+  with a second independent folder implementation.
+
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 
 - Read the applicable manuals before implementation:
   `ai-docs/manuals/shipped-surface-boundary.md`,
@@ -149,8 +252,31 @@ instructions; re-find the named symbols when implementing.
 | Pointer DnD | `assets/dashboard-rail-interactions.js:404` `rdUnit`, `:423` `rdRow`, `:486` `rdDwell`, `:644` `rdRowOrLife`, `:740` `rdStart`, `:822` `rdEnd`, `:901` `rdDrop`, `:914` `rdSave`; `:939` pointerdown and `:950` dragstart prevention. |
 | Fold/status | `assets/rail.js:151` `wtCollapsed`; `:900` worktree disclosure state; `:914` `wtRollup` traverses hidden live ownership rows, aggregates attention/running/asks/subagents and deduplicates descendant exec counts. Reuse its status pattern without counting a session twice through nested folder headers. |
 | Styling | `assets/dashboard-rail.css:16` rail tonal surface; rail styles also include `dashboard-rail-leads.css`, `dashboard-rail-overlays.css`, `dashboard-rail-menu.css`, `dashboard-rail-popovers.css`. |
-| Search/palette | `agents-plugin-tool/frontend/src/lib/command-modal-host.ts:173` reads session name from rail `.rid`; `frontend/src/command-modal.ts:1282` sets `activeLeadLabel` from resolved label. Audit these consumers when row text becomes a leaf; retain the full name. `search_palette_test.go:8` verifies modal bridges. |
+| Search/palette | `agents-plugin-tool/frontend/src/lib/command-modal-host.ts:173` reads session name from rail `.rid`; `agents-plugin-tool/frontend/src/command-modal.ts:1282` sets `activeLeadLabel` from resolved label. Audit these consumers when row text becomes a leaf; retain the full name. `search_palette_test.go:8` verifies modal bridges. |
 | Distinct OS-folder feature | `agents-plugin-tool/frontend/src/rail-folder-drop.ts:1` is OS folder/workspace drop, with `DROP_ENDPOINT` at `:12`; its `rail-folder-drop.test.ts` and `rail_folder_drop_browser_test.go` are existing coverage, not the new slash-label feature. |
+
+## Prior Decisions
+
+- 261211-feat-session-rail-cross-workspace-move (2026-12-15, commit): "Refused pending (.rwt.d-pend / .rpend) and rejected (.rwt[data-admission] / .rrej) worktrees in rdMig" — bearing: constrains
+- 261214-feat-session-rail-cron-clock-badge (2026-12-14, commit): "T0 compatibility, zero hot-path disk I/O, no prompt bodies on rail or hover" — bearing: constrains
+- 4df25e856f (2026-12-14, commit): "Used window.wsT(\"js.rail.userexec.count\", userExec) in rail.js wtRollup" — bearing: supports
+- 86708cfb2e (2026-12-03, commit): "Keep rail swaps gated until pointer drop actions finish; early remote cleanup can replace the source node." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | frontend/src/ under agents-plugin-tool/ and internal/wsdashboard/assets/ template, rail scripts and styles |
+| scope.surface | internal | existing dashboard rail presentation and POST /s/{id}/label; backend contract unchanged |
+| scope.new_public_symbol | no | Phase 1 adds no public API; frontend helpers remain implementation details |
+| scope.new_type_contract | no | existing label string and reply-ID route retained; no wire or persisted schema change |
+| scope.test_surface | new-files | Phase 1 requires independent TypeScript parser/move tests plus existing rail VM/browser fixtures |
+| complexity.reuse_points | confirmed | railRename and labelStart; rdRowOrLife, rdDrop; WsRail disclosure storage and wtRollup |
+| complexity.side_effect_risk | high | interleaved folder projection affects keyed rail replacement, pointer destinations and legacy ownership units |
+| risk.correctness | high | prefix replacement versus legacy-child prepend, Unicode limit, status deduplication and failure rollback |
+| risk.fit | moderate | strict TypeScript projection must bridge existing classic rail scripts and template selectors |
+| risk.test | high | nested folders, SSE refresh, IME and pointer detach require focused browser interaction coverage |
+| risk.security_or_contract | moderate | preserve hiring metadata/entitlements with detach allowed, reply-ID identity and backend label validation |
 
 ## Phases
 
@@ -162,6 +288,8 @@ section-root stripping; and (5069)=a intact legacy parent-child display units,
 legacy-child slash preservation/validation, and the specified detach rewrite,
 alongside multi-level parsing, scoped folder projection, full-name consumers,
 pointer destinations, and collapsed status rollups as one reviewable feature.
+Apply the (5071)-(5079) request sequencing, root hit areas, interleaved
+projection, canonical full-name accessor and rename/disclosure safeguards.
 Preserve existing rail order, hired-peer ownership, badges, reveal/navigation
 and session-target reorder/dwell behavior. Whole-folder batch moves and remote
 mesh moves/renames remain excluded.
@@ -184,7 +312,7 @@ Acceptance must cover:
   refusal. Assert (5068)=a replacement (`다른/세션/123` -> `폴더/123`) for
   normal top-level sessions and (5069)=a direct prepend (`자식/123` ->
   `폴더/자식/123`) when detaching an existing legacy child, while preserving
-  hired-peer detach protections.
+  hired-peer hiring metadata and entitlements; detach remains allowed (5076).
 - Session targets still reorder and dwell-to-nest. Dragging preserves intact
   ownership units; hired peers and subagent badges do not disappear. Native OS
   folder drop behavior remains distinct and does not intercept session drags.
@@ -192,6 +320,29 @@ Acceptance must cover:
   call_user changes without double-counting. Check expanded and collapsed
   ancestors, current-session reveal, focus/keyboard disclosure, rename IME and
   teardown. Use existing disclosure accessibility patterns.
+
+
+- Exercise (5071)-(5072) label-first detach on folder and section-root targets:
+  a failed label write does not detach; an explicit detach refusal restores
+  the old label; an unknown outcome reconciles actual ownership first. Test
+  both server-applied and unapplied detach outcomes after a lost response, and
+  explicit folder/root landing references, including header-root placement
+  after the old parent unit, without accidental slot-0 promotion. Cover a lost
+  label-write response with both applied and unapplied server outcomes before
+  permitting detach, and preserve a conflicting concurrent label.
+  Verify rail swaps remain held through settlement/restoration and that a
+  root label-only move leaves server order and the Squad Leader unchanged.
+  Check lifecycle/cross-group target precedence and unprefixed/malformed roots.
+- Exercise (5073)-(5074) interleaved server-order projection, noncontiguous
+  folder members, intact direct-child ownership units, truthful row-target
+  insertion hints, worktree/folder rollups, leader promotion and restore
+  placement after SSE merge, rename and undo. Cover keyboard movement with
+  server order `f/x`, `B`, `f/y`: moving `B` across the folder changes the
+  projected position and does not falsely announce an unchanged layout.
+- Exercise (5075)-(5079) all full-name consumers with equal leaves under
+  different prefixes, both rename editors including unchanged legacy slashes,
+  hired-child detach with unchanged hiring entitlements, per-section/path
+  disclosure isolation/pruning, and flat full-name archived/ended popup rows.
 
 Verification (run from `agents-plugin-tool/`; record actual commands/results):
 
