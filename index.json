@@ -514,7 +514,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T18:14:08Z"
+        "touched_at": "2026-12-16T18:14:38Z",
+        "impl": {
+          "branch": "impl/develop/judo-zips-stack"
+        }
       }
     },
     "261216-feat-unified-model-selector-and-overlay-expansion": {
