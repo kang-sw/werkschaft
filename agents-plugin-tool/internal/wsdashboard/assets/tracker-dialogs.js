@@ -408,16 +408,24 @@
   // the batch names an earlier one's id as "$N" (its 1-based position); the adapter
   // resolves it. `then(results)` runs after a written batch; a refused one keeps the
   // dialog, the menu, or the inline input open and toasts why.
-  // `prep(results)` settles the submitted draft. Returning false reports the verdict only.
+  // `prep(results)` settles the submitted draft. False reports the verdict only.
+  // 'refresh-thread' also updates the current thread without finishing a newer edit.
   function commit(events, then, prep, fail) {
     var store = ui.store, owner = ui.docking && writeOwner();
     AD.dispatch(store, events.map(function (e) { return { type: e[0], payload: e[1], origin: e[2] || 'human' }; }), function (res) {
       if (!res || !res.ok) { toast(esc((res && ((res.refusal && res.refusal.reason) || res.error)) || wsT("js.tk.toast.refused"))); if (fail) fail(); return; }
       var results = res.results || [];
-      var settled = !prep || prep(results) !== false;
-      var current = settled && (owner ? owner() : store === ui.store);
-      wrote(results, !current);
-      if (current && then) then(results);
+      var outcome = prep && prep(results);
+      var current = outcome !== false && (owner ? owner() : store === ui.store);
+      var refresh = outcome === 'refresh-thread';
+      wrote(results, !current || refresh);
+      if (!current) return;
+      if (refresh) {
+        // Dispatch can evict detail and leave the next reload at 304. Fetch
+        // before painting so the loading view never displaces the live input.
+        // Missing detail notifies the renderer when it arrives.
+        if (!document.hidden && (!AD.detail || AD.detail(store, [ui.item]))) render(true);
+      } else if (then) then(results);
     });
   }
   // A written batch: the last-write line, the dialog or the item menu closed, a re-render, and
@@ -557,11 +565,11 @@
             if (!hasThreadDraft(parked)) view.drafts.delete(item);
             return false;
           }
-          if (ui.store !== store || !ui.win || ui.item !== item || ui.commentPost !== post ||
-              ui.mdraft !== mentions || ui.replyTo !== (cp.reply_to || null)) return false;
+          if (ui.store !== store || !ui.win || ui.item !== item) return false;
           var live = paintedStore === store && !ui.itemChanged && $('cbox');
           var held = windowHold && windowHold.store === store && windowHold.item === item;
-          if ((live ? live.value : held ? windowHold.draft : ui.comment) !== submitted) return false;
+          if (ui.commentPost !== post || ui.mdraft !== mentions || ui.replyTo !== (cp.reply_to || null) ||
+              (live ? live.value : held ? windowHold.draft : ui.comment) !== submitted) return 'refresh-thread';
           // A later visit cannot run wrote's close/render path. Settle the
           // matching field now so no deferred reset can consume the next input.
           if (live) live.value = '';

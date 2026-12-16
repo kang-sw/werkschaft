@@ -102,7 +102,7 @@ test('only applied save clears draft; a later edit survives an in-flight save', 
 
 function submittedComment() {
   const { c, ui, elements } = harness();
-  Object.assign(ui, { win: true, item: '1', comment: 'same text', replyTo: 'first', mdraft: [], adraft: [], clearDraft: false });
+  Object.assign(ui, { win: true, item: '1', comment: 'same text', replyTo: 'first', mdraft: [], adraft: [] });
   elements.cbox = { value: ui.comment };
   Object.assign(c, { CAPS: {}, document: { activeElement: null }, windowHold: null });
   vm.runInContext(section('  var storeViews = ', '  function readTrackerPositions(') +
@@ -116,7 +116,7 @@ function submittedComment() {
 }
 
 test('late comment success clears the submitted store’s parked draft only', () => {
-  const { c, ui, applied } = submittedComment();
+  const { c, ui, elements, applied } = submittedComment();
   c.parkThread();
   assert.equal(c.storeView('a').drafts.get('1').comment, 'same text');
   // Both stores have the same item, reply target and text.
@@ -125,7 +125,7 @@ test('late comment success clears the submitted store’s parked draft only', ()
   const upload = ui.eatt.cbox = [{ oid: 'new' }];
   applied();
   assert.equal(c.storeView('a').drafts.has('1'), false);
-  assert.equal(ui.clearDraft, false);
+  assert.equal(elements.cbox.value, 'same text');
   assert.equal(ui.comment, 'same text');
   assert.equal(ui.replyTo, 'first');
   assert.equal(ui.eatt.cbox, upload);
@@ -133,12 +133,14 @@ test('late comment success clears the submitted store’s parked draft only', ()
 
 test('late comment success respects a changed reply target even with identical text and mentions', () => {
   for (const park of [false, true]) {
-    const { c, ui, applied } = submittedComment();
+    const { c, ui, elements, applied } = submittedComment();
     ui.replyTo = 'second';
     if (park) c.parkThread();
     applied();
-    if (park) c.resumeThread();
-    assert.equal(ui.clearDraft, false);
+    if (park) {
+      assert.equal(c.storeView('a').drafts.get('1').comment, 'same text');
+      c.resumeThread();
+    } else assert.equal(elements.cbox.value, 'same text');
     assert.equal(ui.replyTo, 'second');
     assert.equal(ui.comment, 'same text');
   }
@@ -148,7 +150,7 @@ test('late comment success compares the live composer before clearing it', () =>
   const { ui, elements, applied } = submittedComment();
   elements.cbox.value = 'newer text';
   applied();
-  assert.equal(ui.clearDraft, false);
+  assert.equal(elements.cbox.value, 'newer text');
   assert.equal(ui.replyTo, 'first');
   const unchanged = submittedComment();
   unchanged.applied();
@@ -292,6 +294,120 @@ test('real dispatch settles a parked reply without closing or refocusing a later
     assert.equal(toasts.length, 1);
   }
 });
+
+function projectedThread() {
+  const { c, ui, elements } = dockHarness(), requests = [], timers = [];
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-tracker.js'), c);
+  Object.assign(c, {
+    AD: c.tkAdapter, tkApi: {}, shHolding: () => false, shStage: fn => fn(),
+    tkFetch(path, body, done) { requests.push({ path, body, done }); },
+    setTimeout(fn) { const timer = { fn }; timers.push(timer); return timer; },
+    clearTimeout(timer) { if (timer) timer.cancelled = true; },
+    vss: {}, O: {}, changeTimer: 0, syncHandles() {}, dropGone() {}, readMap: () => ({}), feedEntries: () => [],
+    viewingTabs: () => false, insPar() {}, placeItemWindow() {}, drawerHtml: () => '', placeSub() {}, measure() {},
+    wkMarkLinks() {}, afterRender() {}, openRouteItem() {}, own: () => true, mentionBox: () => false,
+    MAC: false, pvClass: () => '', pvHtml: () => '', refLinks: String, tipAttr: () => '', attChips: () => '', mentionChips: () => '',
+    patchTrackerHTML(root, html) { root.innerHTML = html; },
+    closeDialog() { assert.fail('a newer draft owns the composer'); }
+  });
+  c.document.getElementById = id => elements[id];
+  c.document.addEventListener = (name, fn) => { c.document[name] = fn; };
+  elements.tkdrawer.hasAttribute = () => false;
+  ui.docking.sync = () => {};
+  c.order = ['a'];
+  ui.win = true; ui.item = '1';
+  // Use the mounted input and change handlers and the real detail gate. Only
+  // the thread portion of the window needs markup in this DOM fixture.
+  vm.runInContext(section('  function esc(s)', '  function itemRef(') +
+    section('  function originChip(', '  function orgNameOf(') +
+    section('  function btn(', '  // A side card') +
+    section('  function markerHtml(', '  function evLine(') +
+    section('  function commentHtml(', '  // The edit mode (ui.iedit)') +
+    section('  function editorHtml(', '  function pvClass(') +
+    section('  function startCedit(', '  function endCedit(') +
+    section('  function dropEditorState(', '  // renderDue:') +
+    section('  function render(scheduleView)', '  // A store comes on screen:') +
+    section('    // the inline inputs keep', "    document.addEventListener('input', function (e) {\n      var t = e.target, df") +
+    section('    var MORE_HOLD', '    applyRoute();'), c);
+  c.windowHtml = c.threadSectionHtml;
+  function flush() {
+    while (timers.length) {
+      const timer = timers.shift();
+      if (!timer.cancelled) timer.fn();
+    }
+  }
+  function respond(path, status, data, tag) {
+    const req = requests.shift();
+    assert.equal(req?.path, '/tracker/stores' + path);
+    req.done(status, data, tag);
+    return req.body;
+  }
+  return { c, ui, elements, flush, respond, requests };
+}
+
+function checkThreadRefresh(composing) {
+  const { c, ui, elements, flush, respond, requests } = projectedThread();
+  const thread = elements.tkwinbody;
+  function projection(version, comments) {
+    const events = Object.entries(comments).map(([id, body]) => ({
+      id, type: 'comment.add', thread: '1', member: 'me', status: 'applied', payload: { body }, markers: []
+    }));
+    const item = { id: '1', thread: Object.keys(comments) };
+    const data = { events, comments: Object.fromEntries(events.map(e => [e.id, { id: e.id, item: '1', body: e.payload.body }])) };
+    return {
+      summary: { cursor: version, globals: { members: {} }, items: { 1: { detailVersion: version, data: { item } } } },
+      detail: { items: { 1: { detailVersion: version, data } } }
+    };
+  }
+  const first = projection('v1', { old: 'previous' });
+  const next = projection('v2', { old: 'previous', sent: 'posted' });
+  c.tkReload();
+  respond('', 200, { stores: [{ id: 'a' }] }, 'stores');
+  respond('/a/summary', 200, first.summary);
+  flush();
+  respond('/a/detail?id=1', 200, first.detail);
+  flush();
+  assert.match(thread.innerHTML, /previous/);
+
+  const box = elements.cbox = c.document.activeElement = { id: 'cbox', value: 'posted', hasAttribute: k => k === 'data-keep' };
+  ui.replyTo = 'old';
+  c.quick('comment', { getAttribute: key => key === 'data-item' ? '1' : null });
+  if (composing) elements.tkwin.compositionstartHandler({ target: box });
+  box.value = 'newer text';
+  c.document.input({ target: box });
+  assert.equal(ui.commentPost, null);
+  const upload = ui.eatt.cbox = [{ oid: 'new' }];
+  const sent = respond('/a/dispatch', 200, { ids: ['sent'] });
+  assert.equal(sent.events[0].payload.body, 'posted');
+  respond('/a/delta?since=v1', 200, next.summary);
+  respond('/a/detail?id=1', 200, next.detail); // dispatch reads the verdict only
+  assert.equal(c.VS.comments.old, undefined);
+  c.tkReload();
+  respond('', 304, {});
+  respond('/a/delta?since=v2', 304, {});
+  flush();
+  assert.match(thread.innerHTML, /previous/, 'loading must not displace the active composer');
+  respond('/a/detail?id=1', 200, next.detail);
+  flush();
+  assert.equal(c.VS.comments.sent.body, 'posted');
+  if (composing) {
+    assert.doesNotMatch(thread.innerHTML, /posted/, 'defer painting until composition ends');
+    elements.tkwin.compositionendHandler({ target: box });
+  }
+  assert.match(thread.innerHTML, /posted/);
+  assert.match(thread.innerHTML, /data-act="cedit" data-cid="old"/);
+  assert.equal(c.document.activeElement, box);
+  assert.equal(box.value, 'newer text');
+  assert.equal(ui.comment, box.value);
+  assert.equal(ui.replyTo, 'old');
+  assert.equal(ui.eatt.cbox, upload);
+  c.startCedit('old');
+  assert.equal(ui.cedit.body, 'previous');
+  assert.equal(requests.length, 0);
+}
+
+test('typing before comment acknowledgement refreshes the visible thread even after a 304', () => checkThreadRefresh(false));
+test('composition before comment acknowledgement defers painting the refreshed thread', () => checkThreadRefresh(true));
 
 test('returning to a submitted comment settles only the matching composer before the next paint', () => {
   for (const mode of ['restored', 'composing', 'other thread', 'loading']) {
