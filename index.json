@@ -555,7 +555,14 @@
       "registered_at": "2026-12-16T00:40:15Z"
     },
     "261217-bug-sweep29-wsdashboard-stale-test-expectations": {
-      "registered_at": "2026-12-16T15:28:59Z"
+      "registered_at": "2026-12-16T15:28:59Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T15:42:48Z"
+      }
     }
   }
 }
