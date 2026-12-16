@@ -37,7 +37,7 @@
     var hov = null, kwHover = null, kwSet = null, nb = new Set(), stg = 1, soupA = 1, nLabels = 0, nSoup = 0;
     var E = null, pinned = false, egoNext = false, clicking = false;
     var generation = 0, owner = {}, active = false, staging = false, opening = false;
-    var pendingFit = false, pendingReset = false, pendingEgo = null, pendingZoom = 1, moved = false;
+    var pendingFit = false, pendingReset = false, pendingEgo = null, pendingZoom = 1, moved = false, fitAnim = false;
     var viewport = null, blocks = [], tipSeq = 0, simThreshold = null;
     var resumeAnim = null, resumeTween = null;
     var wcache = new Map(), mctx = null, fam = "", mono = "";
@@ -187,7 +187,7 @@
       btn(z, "d-tm-zb", "+", "tmzin", wsT("js.tmap.c.zoomin"), function () { animZoom(1.35); });
       btn(z, "d-tm-zb d-tm-zs", wsT("js.tmap.c.fit"), "tmzfit", wsT("js.tmap.c.fit.tip"), function () { fit(true); });
       btn(z, "d-tm-zb d-tm-zs", "1:1", "tmz100", wsT("js.tmap.c.reset"), function () {
-        if (!ready || !live() || opening || pendingEgo) { pendingReset = true; pendingZoom = 1; return; }
+        if (!ready || !live() || opening || pendingEgo) { pendingReset = true; pendingZoom = 1; fitAnim = false; return; }
         animTo(geo.zoomAt(cam, W / 2, H / 2, 1));
       });
       edgeSync();
@@ -225,15 +225,19 @@
       lastK = -1;
       ready = moved = false;
     }
-    function clear() {
+    function clear(keepCamera) {
       pause();
       if (ready) discard();
       U.kw.hidden = true;
       U.kwt.textContent = U.kw.title = "";
       U.simn.textContent = "0";
-      G = E = S.ego = autoCam = camFor = viewport = null;
+      G = E = S.ego = viewport = null;
       resumeAnim = resumeTween = null;
-      fitted = false;
+      // S.cam is shared. Keep its fit and framed index only for matching stems.
+      if (!keepCamera) {
+        fitted = fitAnim = false;
+        autoCam = camFor = null;
+      }
       lastMode = "";
       W = H = nLabels = nSoup = layoutMs = 0;
       blocks = [];
@@ -247,7 +251,8 @@
     }
     function render() {
       var data = tm.data();
-      if (G && data !== G) clear();
+      // A refresh in View B can leave framing in C even after G was cleared.
+      if (!data || (G && data !== G)) clear();
       G = data;
       if (!G) { pendingFit = pendingReset = false; pendingEgo = null; pendingZoom = 1; return; }
       show();
@@ -559,15 +564,17 @@
     function stopCam() {
       if (anim) anim.cancel();
       anim = resumeAnim = null;
+      fitAnim = false;
     }
     function stopAnims() {
       stopCam();
       if (tween) tween.cancel();
       tween = resumeTween = null;
     }
-    function animTo(t, ms) {
+    function animTo(t, ms, keepFit) {
       if (!ready || !live()) return;
       stopCam();
+      fitAnim = !!keepFit;
       var f = { x: cam.x, y: cam.y, k: cam.k }, t0 = performance.now();
       ms = ms || 280;
       function step() {
@@ -575,31 +582,33 @@
         if (u >= 1) setCam(t);
         else setCam({ x: f.x + (t.x - f.x) * e, y: f.y + (t.y - f.y) * e, k: f.k + (t.k - f.k) * e });
         anim = u < 1 ? wsWritePhase(step, job("camera")) : null;
-        if (!anim) resumeAnim = null;
+        if (!anim) { resumeAnim = null; fitAnim = false; }
       }
       resumeAnim = step;
       anim = wsWritePhase(step, job("camera"));
     }
     function animZoom(f) {
-      if (!ready || !live() || opening || pendingEgo) { pendingZoom *= f; return; }
+      if (!ready || !live() || opening || pendingEgo) { pendingZoom *= f; fitAnim = false; return; }
       animTo(geo.zoomAt(cam, W / 2, H / 2, cam.k * f), 200);
     }
     function bounds(set) { return geo.bounds(P, function (i) { return set ? set.has(i) : shownI(i); }); }
     function fit(animate) {
-      if (!ready || !live() || (animate && (opening || pendingEgo))) { pendingFit = true; pendingReset = false; pendingZoom = 1; return; }
+      if (!ready || !live() || (animate && (opening || pendingEgo))) { pendingFit = true; pendingReset = false; pendingZoom = 1; fitAnim = false; return; }
       var b = bounds(E ? E.set : null);
       if (!b) return;
       var t = geo.fitCam(b, W, H, 64, 54, 1.6);
-      if (animate) animTo(t); else setCam(t);
+      if (animate) animTo(t, undefined, true); else setCam(t);
     }
     function applyCameraRequests() {
-      if (pendingFit) { pendingFit = false; stopCam(); fit(false); }
+      // A replaced layout discards the animation, but newer camera intent can
+      // still cancel its Fit through fitAnim before this publication.
+      if (pendingFit || (fitAnim && !resumeAnim)) { pendingFit = false; stopCam(); fit(false); }
       if (pendingReset) { pendingReset = false; stopCam(); setCam(geo.zoomAt(cam, W / 2, H / 2, 1)); }
       if (pendingZoom !== 1) { animZoom(pendingZoom); pendingZoom = 1; }
     }
     function centerOn(i, kLo, kHi, ms) {
       var p = P[i], k = Math.max(kLo, Math.min(cam.k, kHi)), t = { k: k, x: W / 2 - p.x * k, y: H / 2 - p.y * k };
-      if (ms) animTo(t, ms); else setCam(t);
+      if (ms) animTo(t, ms); else { stopCam(); setCam(t); }
       camFor = i;
     }
     // Snapshot the viewport, label obstacles and font before applying
@@ -796,7 +805,7 @@
     function enterEgo(i) {
       if (!ready || !live() || opening) {
         var data = tm.data();
-        if (data && data.nodes[i]) pendingEgo = data.nodes[i].stem;
+        if (data && data.nodes[i]) { pendingEgo = data.nodes[i].stem; fitAnim = false; }
         return;
       }
       if (!G.nodes[i]) return;
@@ -1121,11 +1130,12 @@
     // a selection made outside the canvas (search, inspector, history)
     // also centers the camera on it.
     function focus(i) {
-      if (!ready || !live() || opening) { pendingEgo = null; camFor = null; return; }
+      if (!ready || !live() || opening) { pendingEgo = null; camFor = null; fitAnim = false; return; }
       if (!G.nodes[i]) return;
       // Opening the inspector changes the viewport. A double click can
       // select and ring a star before the first resize has been measured.
       pendingEgo = egoNext || E ? G.nodes[i].stem : null;
+      if (pendingEgo) fitAnim = false;
       inspector(i);
       if (pendingEgo) return;
       highlight();
@@ -1147,6 +1157,7 @@
       if (!ready) { start(); return; }
       if (options && options.refresh) {
         var restore = moved || E || resumeTween;
+        if (fitAnim) { pendingFit = true; pendingReset = false; pendingZoom = 1; }
         stopAnims();
         if (moved) {
           G.settled.forEach(function (p, i) { Bp[i] = { x: p.x, y: p.y }; });
