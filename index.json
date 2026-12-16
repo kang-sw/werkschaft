@@ -472,7 +472,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T18:14:41Z"
+        "touched_at": "2026-12-16T18:15:11Z",
+        "impl": {
+          "branch": "impl/develop/poise-poser-venue"
+        }
       }
     },
     "261216-bug-wsagent-ephemeral-pool-containment-and-bounds": {
