@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	maxFoldWindow     = 200_000
-	maxWindowEntries  = 256
-	maxWindowKeyBytes = 1024
+	defaultLargeFoldWindow = 200_000
+	maxWindowEntries       = 256
+	maxWindowKeyBytes      = 1024
 )
 
 // WindowKey identifies a model independently of the session, account and effort.
@@ -26,14 +26,15 @@ func (k WindowKey) trimmed() WindowKey {
 func DefaultFoldWindow(key WindowKey) int {
 	switch strings.TrimSpace(key.Harness) {
 	case "claude", "agy":
-		return maxFoldWindow
+		return defaultLargeFoldWindow
 	default:
 		return 128_000
 	}
 }
 
 type windowEntry struct {
-	window  int
+	window  int // Latest valid native observation.
+	ceiling int // Monotonically learned overflow bound.
 	pending chan struct{}
 }
 
@@ -59,10 +60,9 @@ func (c *WindowCache) admit(key WindowKey) *windowEntry {
 	return entry
 }
 
-// Observe records a positive live window. Use the lowest known bound so a
-// later status event or a racing probe cannot undo overflow learning.
+// Observe records valid native capacity independently of overflow learning.
 func (c *WindowCache) Observe(key WindowKey, window int64) {
-	if window <= 0 {
+	if !validFoldWindow(window) {
 		return
 	}
 	key = key.trimmed()
@@ -72,8 +72,8 @@ func (c *WindowCache) Observe(key WindowKey, window int64) {
 	if entry == nil {
 		entry = c.admit(key)
 	}
-	if entry != nil && (entry.window == 0 || window < int64(entry.window)) {
-		entry.window = int(min(window, maxFoldWindow))
+	if entry != nil {
+		entry.window = int(window)
 	}
 }
 
@@ -90,15 +90,21 @@ func (c *WindowCache) Tighten(key WindowKey, limitTokens int) {
 		entry = c.admit(key)
 	}
 	if entry != nil {
-		entry.window = min(entry.effective(key), limitTokens)
+		entry.ceiling = min(entry.effective(key), limitTokens)
 	}
 }
 
 func (e *windowEntry) effective(key WindowKey) int {
-	if e != nil && e.window > 0 {
-		return e.window
+	window := DefaultFoldWindow(key)
+	if e != nil {
+		if e.window > 0 {
+			window = e.window
+		}
+		if e.ceiling > 0 {
+			window = min(window, e.ceiling)
+		}
 	}
-	return DefaultFoldWindow(key)
+	return window
 }
 
 // Resolve returns the cached window or joins one cold probe within ctx's

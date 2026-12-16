@@ -1,6 +1,12 @@
 package wscompact
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
+
+// MaxFoldInputBytes bounds serialized fold input, including fixed content.
+const MaxFoldInputBytes = 2 << 20
 
 // EstimateTokens rounds UTF-8 bytes / 2.5 up without overflowing on large inputs.
 func EstimateTokens(bytes int) int {
@@ -13,9 +19,25 @@ func EstimateTokens(bytes int) int {
 // FoldBudget returns the delta byte allowance after the caller's fixed prompt
 // (including the current prior, framing and any hint) and the output reserve.
 func FoldBudget(windowTokens, fixedBytes int) int {
-	window := min(max(0, windowTokens), 200_000)
-	tokens := window*7/10 - 12_000 - EstimateTokens(fixedBytes)
-	return max(0, tokens) * 5 / 2
+	if !validFoldWindow(int64(windowTokens)) || fixedBytes < 0 || fixedBytes >= MaxFoldInputBytes {
+		return 0
+	}
+	tokens := int64(windowTokens)*7/10 - 12_000 - int64(EstimateTokens(fixedBytes))
+	if tokens <= 0 {
+		return 0
+	}
+	remaining := MaxFoldInputBytes - fixedBytes
+	// Saturate before multiplying: even valid native telemetry can exceed
+	// the representable byte budget. Narrow only the bounded result.
+	if tokens > math.MaxInt64/5 {
+		return remaining
+	}
+	return int(min(tokens*5/2, int64(remaining)))
+}
+
+// validFoldWindow rejects telemetry before narrowing or cache admission.
+func validFoldWindow(window int64) bool {
+	return window > 0 && window <= math.MaxInt64/7 && window <= int64(int(^uint(0)>>1))
 }
 
 // FoldInput is an immutable chronological projection of scrubbed records.
