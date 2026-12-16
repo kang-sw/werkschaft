@@ -166,6 +166,114 @@ sys.exit(0 if n >= int(sys.argv[1]) else 7)
         self.assertEqual(code, 124)
         stop.assert_called_once_with(process)
 
+    def test_growing_output_and_blocked_console_cannot_delay_retry_expiry(self):
+        path = self.root / "attempt.log"
+        payload = b"growing output\n" * 10000
+        process = mock.Mock(pid=123456789, returncode=-9)
+        stopped = False
+
+        def wait(timeout):
+            # A finite growing writer advances the fake clock at a wait
+            # boundary, without depending on real process scheduling.
+            with path.open("ab") as writer:
+                writer.write(payload)
+            raise subprocess.TimeoutExpired("child", timeout)
+
+        def stop(child):
+            nonlocal stopped
+            self.assertIs(child, process)
+            stopped = True
+
+        def console_write(chunk):
+            self.assertTrue(stopped, "console I/O while the retry is alive")
+            return len(chunk)
+
+        process.wait.side_effect = wait
+        console = mock.Mock()
+        console.write.side_effect = console_write
+        console.flush.side_effect = lambda: self.assertTrue(stopped)
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+             mock.patch.object(retry.subprocess, "Popen", return_value=process), \
+             mock.patch.object(retry.time, "time", side_effect=[99, 100]), \
+             mock.patch.object(retry, "stop_tree", side_effect=stop) as stop_mock, \
+             mock.patch.object(retry.os, "killpg", create=True), \
+             mock.patch.object(retry.sys, "stdout", console):
+            code, _ = retry.attempt(["child"], path, 100, False)
+        self.assertEqual(code, 124)
+        stop_mock.assert_called_once_with(process)
+        process.wait.assert_called_once_with(timeout=1)
+        self.assertEqual(path.read_bytes(), payload)
+        self.assertEqual("".join(call.args[0] for call in console.write.call_args_list),
+                         payload.decode())
+
+    def test_final_drain_uses_byte_snapshot_and_parses_complete_go_evidence(self):
+        for growing, race in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(growing=growing, race=race):
+                path = self.root / "snapshot.log"
+                # Split a multibyte character at the read boundary and leave
+                # an optional terminal race diagnostic without a newline.
+                payload = (b"x" * 65535 + "\u03bb\n".encode() +
+                           json.dumps({"Action": "run", "Package": "example",
+                                       "Test": "TestA"}).encode() + b"\n" +
+                           json.dumps({"Action": "pass", "Package": "example",
+                                       "Test": "TestA"}).encode() + (b"\nDATA RACE" if race else b""))
+                appended = b"descendant output\n"
+                reads = []
+                process = mock.Mock(pid=123456789, returncode=0)
+
+                class GrowingReader:
+                    def __init__(self):
+                        self.stream = path.open("rb")
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *args):
+                        self.stream.close()
+
+                    def fileno(self):
+                        return self.stream.fileno()
+
+                    def tell(self):
+                        return self.stream.tell()
+
+                    def read(self, size):
+                        reads.append(size)
+                        chunk = self.stream.read(size)
+                        # Finite simulation: the old EOF drain would chase
+                        # these extra writes, while the snapshot ignores them.
+                        if growing and len(reads) <= 4:
+                            with path.open("ab") as writer:
+                                writer.write(appended)
+                        return chunk
+
+                def opened(mode):
+                    return path.open(mode) if mode == "wb" else GrowingReader()
+
+                def wait(timeout):
+                    with path.open("ab") as writer:
+                        writer.write(payload)
+                    return 0
+
+                process.wait.side_effect = wait
+                target = mock.Mock()
+                target.open.side_effect = opened
+                console = io.StringIO()
+                with mock.patch.dict(os.environ, self.env, clear=True), \
+                     mock.patch.object(retry.subprocess, "Popen", return_value=process), \
+                     mock.patch.object(retry.time, "time", return_value=99), \
+                     mock.patch.object(retry.os, "killpg", create=True), \
+                     contextlib.redirect_stdout(console):
+                    code, evidence = retry.attempt(["child"], target, 100, True)
+                self.assertEqual(code, 0)
+                self.assertEqual(reads, [65536, len(payload) - 65536])
+                self.assertEqual(console.getvalue(), payload.decode())
+                self.assertEqual(evidence.started, {("example", "TestA")})
+                self.assertEqual(evidence.passed, {("example", "TestA")})
+                self.assertEqual(evidence.fatal, growing or race)
+                self.assertEqual(path.read_bytes(),
+                                 payload + (appended * 2 if growing else b""))
+
     @unittest.skipUnless(shutil.which("go"), "Go toolchain required")
     def test_targeted_go_race_json_recovery_preserves_flags(self):
         (self.root / "go.mod").write_text("module example\n\ngo 1.23\n")

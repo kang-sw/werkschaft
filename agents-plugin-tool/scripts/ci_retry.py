@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deadline-aware CI command retries. Logs are opaque CI artifacts, one per attempt."""
 import argparse
+import codecs
 import datetime
 import json
 import math
@@ -108,27 +109,39 @@ def attempt(argv, path, until, go):
             prefix = subprocess.list2cmdline([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/s", "/c"])
             command = prefix + ' "' + subprocess.list2cmdline(command) + '"'
     # A file rather than a pipe prevents orphaned descendants from blocking EOF.
-    with path.open("wb") as log, path.open("r", encoding="utf-8", errors="replace") as output:
+    with path.open("wb") as log, path.open("rb") as output:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                    env=env, start_new_session=os.name != "nt")
         pending = ""
-        def drain(final=False):
+        def drain():
             nonlocal pending
-            while True:
-                chunk = output.read(65536)
-                if not chunk:
+            # Replay only after reaping the child: a blocked CI console must
+            # never prevent supervision from enforcing a retry's cutoff.
+            # Logs are opaque file artifacts (storage type 5). Snapshot bytes,
+            # not EOF, since an escaped descendant may still be appending.
+            remaining = os.fstat(output.fileno()).st_size
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            while remaining:
+                raw = output.read(min(65536, remaining))
+                if not raw:
                     break
-                sys.stdout.write(chunk)
-                sys.stdout.flush()
+                remaining -= len(raw)
+                chunk = decoder.decode(raw, final=remaining == 0)
                 if go:
                     pending += chunk
                     lines = pending.split("\n")
                     pending = lines.pop()
                     for line in lines:
                         evidence.line(line)
-            if final and pending:
+                sys.stdout.write(chunk)
+                sys.stdout.flush()
+            if go and pending:
                 evidence.line(pending)
                 pending = ""
+            # Growth during replay means the snapshot cannot attest all Go
+            # diagnostics. Keep the log intact and refuse a green verdict.
+            if go and (remaining or os.fstat(output.fileno()).st_size > output.tell()):
+                evidence.fatal = True
         previous = {}
         def interrupted(signum, _frame):
             stop_tree(process)
@@ -147,14 +160,14 @@ def attempt(argv, path, until, go):
                     process.wait(timeout=1 if remaining is None else min(1, remaining))
                     break
                 except subprocess.TimeoutExpired:
-                    drain()
+                    pass
         finally:
             if os.name != "nt":
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            drain(final=True)
+            drain()
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
     return (124 if timed_out else process.returncode), evidence
