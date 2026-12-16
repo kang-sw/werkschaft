@@ -7,9 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -46,7 +49,8 @@ func validLowerHex(s string, n int) bool {
 
 func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) {
 	usage := func() {
-		fmt.Fprintln(stderr, "Usage: ws-mcp holder serve --kind=core|pty|shard --cache-dir=<absolute-path> [--instance-id=<32-hex>] [--shard-adapter=agy|codex|framed] [--idle-grace=10m] [--unconsumed-grace=24h]\nCore, PTY, and shard are independent multiplexed holders.")
+		adapters := strings.Join(slices.Sorted(maps.Keys(shardAdapterFactories)), "|")
+		fmt.Fprintf(stderr, "Usage: ws-mcp holder serve --kind=core|pty|shard --cache-dir=<absolute-path> [--instance-id=<32-hex>] [--shard-adapter=%s] [--idle-grace=10m] [--unconsumed-grace=24h]\nCore, PTY, and shard are independent multiplexed holders.\n", adapters)
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		usage()
