@@ -2,6 +2,7 @@ package codexshard
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -470,6 +471,181 @@ func TestRouterSteerEchoThroughTurnCompletion(t *testing.T) {
 	}
 	// Turn completion follows the echo: the accepted steer is delivered once.
 	f.one(f.host(`{"method":"turn/completed","params":{"threadId":"A","turn":{"id":"t1","status":"completed"}}}`), "a", "turn/completed")
+}
+
+func testPreMaskDigest(text string) string {
+	sum := sha256.Sum256([]byte("ws-codexshard-premask-v1:" + text))
+	return fmt.Sprintf("%x", sum)
+}
+
+func assertNoRawTokens(t *testing.T, line []byte, tokens ...string) {
+	t.Helper()
+	for _, token := range tokens {
+		if bytes.Contains(line, []byte(token)) {
+			t.Fatalf("raw credential %q reached frame: %s", token, line)
+		}
+	}
+}
+
+func paramsHasPreMaskID(t *testing.T, m wire) bool {
+	t.Helper()
+	var params map[string]json.RawMessage
+	if err := json.Unmarshal(m["params"], &params); err != nil {
+		t.Fatalf("invalid routed params: %v", err)
+	}
+	_, ok := params["wsPreMaskID"]
+	return ok
+}
+
+func TestRouterPreMaskIDRedactedSteerEcho(t *testing.T) {
+	f := readyRouter(t, "a")
+	f.bind("a", "A")
+	const masked = "Check the fixture [redacted]"
+	alpha := "Check the fixture Authorization: Bearer token-alpha"
+	beta := "Check the fixture Authorization: Bearer token-beta"
+	wantAlpha, wantBeta := testPreMaskDigest(alpha), testPreMaskDigest(beta)
+	if wantAlpha == wantBeta || len(wantAlpha) != 64 {
+		t.Fatal("expected distinct 64-hex independently computed pre-mask digests")
+	}
+	type params struct {
+		ThreadID  string          `json:"threadId"`
+		TurnID    string          `json:"turnId"`
+		Extra     json.RawMessage `json:"extra"`
+		PreMaskID string          `json:"wsPreMaskID"`
+		Item      struct {
+			ID      string `json:"id"`
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"item"`
+	}
+	checkUserStart := func(frame, itemID, wantTag string) {
+		t.Helper()
+		out := f.host(frame)
+		m := f.one(out, "a", "item/started")
+		assertNoRawTokens(t, out[0].line, "token-alpha", "token-beta")
+		if !bytes.Contains(out[0].line, []byte("[redacted]")) {
+			t.Fatal("routed output lost redaction marker")
+		}
+		var p params
+		if json.Unmarshal(m["params"], &p) != nil {
+			t.Fatal("invalid routed params")
+		}
+		if p.ThreadID != "A" || p.TurnID != "t1" || string(p.Extra) != "9007199254740993" ||
+			p.Item.ID != itemID || p.Item.Type != "userMessage" || len(p.Item.Content) != 1 ||
+			p.Item.Content[0].Type != "text" || p.Item.Content[0].Text != masked {
+			t.Fatalf("unexpected scrubbed userMessage params: %s", m["params"])
+		}
+		if !paramsHasPreMaskID(t, m) || p.PreMaskID != wantTag {
+			t.Fatalf("wsPreMaskID = %q, want independently computed %q", p.PreMaskID, wantTag)
+		}
+	}
+	checkUserStart(fmt.Sprintf(`{"method":"item/started","params":{"threadId":"A","turnId":"t1","extra":9007199254740993,"item":{"id":"item-alpha","type":"userMessage","content":[{"type":"text","text":%q}]}}}`, alpha), "item-alpha", wantAlpha)
+	checkUserStart(fmt.Sprintf(`{"method":"item/started","params":{"threadId":"A","turnId":"t1","extra":9007199254740993,"item":{"id":"item-beta","type":"userMessage","content":[{"type":"text","text":%q}]}}}`, beta), "item-beta", wantBeta)
+
+	// Non-user item/started frames still scrub and route, without identity tagging.
+	out := f.host(`{"method":"item/started","params":{"threadId":"A","item":{"id":"msg-1","type":"agentMessage","text":"echo Authorization: Bearer token-gamma"}}}`)
+	m := f.one(out, "a", "item/started")
+	assertNoRawTokens(t, out[0].line, "token-gamma")
+	var nonUser struct {
+		Item struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(m["params"], &nonUser) != nil || nonUser.Item.Type != "agentMessage" || nonUser.Item.Text != "echo [redacted]" {
+		t.Fatalf("non-user start did not scrub/route: %s", m["params"])
+	}
+	if paramsHasPreMaskID(t, m) {
+		t.Fatal("non-user start must not carry wsPreMaskID")
+	}
+
+	// Non-start notifications carrying userMessage items scrub and route without a tag.
+	out = f.host(fmt.Sprintf(`{"method":"item/completed","params":{"threadId":"A","turnId":"t1","item":{"id":"completed-user","type":"userMessage","content":[{"type":"text","text":%q}]}}}`, "Check the fixture Authorization: Bearer token-delta"))
+	m = f.one(out, "a", "item/completed")
+	assertNoRawTokens(t, out[0].line, "token-delta")
+	var completed struct {
+		Item struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(m["params"], &completed) != nil || completed.Item.Type != "userMessage" ||
+		len(completed.Item.Content) != 1 || completed.Item.Content[0].Type != "text" || completed.Item.Content[0].Text != masked {
+		t.Fatalf("non-start userMessage notification did not scrub/route: %s", m["params"])
+	}
+	if paramsHasPreMaskID(t, m) {
+		t.Fatal("non-start notification must not carry wsPreMaskID")
+	}
+}
+
+func TestRouterPreMaskIDEarlyBufferFlush(t *testing.T) {
+	f := readyRouter(t, "a")
+	const masked = "Check the fixture [redacted]"
+	alpha := "Check the fixture Authorization: Bearer token-alpha"
+	beta := "Check the fixture Authorization: Bearer token-beta"
+	want := []string{testPreMaskDigest(alpha), testPreMaskDigest(beta)}
+	if want[0] == want[1] {
+		t.Fatal("expected distinct pre-mask digests")
+	}
+	resume := f.one(f.child("a", `{"method":"thread/resume","id":"wsc/open/epoch/1","params":{"threadId":"B"}}`), "", "thread/resume")
+	for i, text := range []string{alpha, beta} {
+		frame := fmt.Sprintf(`{"method":"item/started","params":{"threadId":"B","turnId":"t1","item":{"id":"early-%d","type":"userMessage","content":[{"type":"text","text":%q}]}}}`, i, text)
+		f.none(f.host(frame))
+	}
+	type params struct {
+		PreMaskID string `json:"wsPreMaskID"`
+		Item      struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"item"`
+	}
+	check := func(label string, line []byte, wantTag string) {
+		t.Helper()
+		assertNoRawTokens(t, line, "token-alpha", "token-beta")
+		if !bytes.Contains(line, []byte("[redacted]")) {
+			t.Fatalf("%s: missing preserved redaction marker", label)
+		}
+		var m wire
+		if json.Unmarshal(line, &m) != nil {
+			t.Fatalf("%s: invalid frame", label)
+		}
+		var p params
+		if json.Unmarshal(m["params"], &p) != nil || p.Item.Type != "userMessage" ||
+			len(p.Item.Content) != 1 || p.Item.Content[0].Type != "text" || p.Item.Content[0].Text != masked {
+			t.Fatalf("%s: unexpected params: %s", label, m["params"])
+		}
+		if !paramsHasPreMaskID(t, m) || p.PreMaskID != wantTag {
+			t.Fatalf("%s: wsPreMaskID = %q, want independently computed %q", label, p.PreMaskID, wantTag)
+		}
+	}
+	early := f.early["B"]
+	if len(early) != 2 {
+		t.Fatalf("expected two early frames, got %d", len(early))
+	}
+	for i, e := range early {
+		check(fmt.Sprintf("early buffer %d", i), e.line, want[i])
+	}
+	out := f.opened(string(resume["id"]), "B")
+	if len(out) != 3 {
+		t.Fatalf("expected open result and two flushed frames, got %d", len(out))
+	}
+	f.check(out[0], "a", "")
+	for i := 1; i < len(out); i++ {
+		f.check(out[i], "a", "item/started")
+		check(fmt.Sprintf("flushed frame %d", i), out[i].line, want[i-1])
+	}
+	if f.earlyCount != 0 || f.earlyBytes != 0 || len(f.early) != 0 {
+		t.Fatal("early buffer retained after flush")
+	}
 }
 
 func TestRouterAbandonedOpenBounds(t *testing.T) {
