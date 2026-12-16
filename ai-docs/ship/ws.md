@@ -204,6 +204,25 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
 - Flagging and investigating immediately if a CI run or preflight verification
   approaches or exceeds the 30-minute per-run budget (e.g., hung shard, bloated
   preflight, or excessive test duration).
+- Carrying the cycle's absolute deadline into CI. CI retries failed tests
+  automatically ([CI automatic test retries](../manuals/testing.md#ci-automatic-test-retries)),
+  and those retries share the remaining cycle budget, so preflight and push
+  time must count.
+  When targeted preflight verification starts, compute the epoch-seconds cutoff
+  once and record it with `<release-head>`; shell state does not survive
+  between commands, so a plain variable is lost:
+
+  ```bash
+  # Run once when targeted preflight starts; record the printed value.
+  retry_deadline=$(( $(date +%s) + 1800 ))
+  echo "retry_deadline=$retry_deadline"
+  ```
+
+  Each CI run cycle records its own value; never reuse one from an earlier
+  cycle. The workflow takes the earliest of this input, the originating run
+  start plus 30 minutes, and each job's own limit, so a supplied value can only
+  shorten the retry window and never extends it. Editing and independent review
+  stay outside the cycle, as above.
 
 1. `git push --force-with-lease origin release/<version>`.
    To replace a confirmed abandoned attempt, first fetch its remote branch and
@@ -212,10 +231,29 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
 2. **CI Gate:** use [ws-mcp CI](../../.github/workflows/ws-mcp-ci.yml).
    Reuse only a successful run for exact `<release-head>` whose jobs meet the
    recorded long-test choice. Otherwise dispatch
-   `gh workflow run ws-mcp-ci.yml --ref release/<version>`
+   `gh workflow run ws-mcp-ci.yml --ref release/<version> -f retry_deadline=<recorded-epoch>`
    (add `-f long_tests=true` for **yes**, and optionally
    `-f run_desktop_tests=true` to force desktop legs manually when there is no
-   desktop or CI workflow diff against `origin/main`).
+   desktop or CI workflow diff against `origin/main`). Before running the
+   example, substitute the recorded epoch and the release branch for the two
+   placeholders; it checks the epoch in a fresh shell:
+
+   ```bash
+   release_branch="release/<version>"   # replace with the real release branch
+   retry_deadline="<recorded-epoch>"   # replace with the recorded digits
+   case "$retry_deadline" in ''|*[!0-9]*) echo "retry_deadline must be epoch seconds" >&2; exit 2;; esac
+   [ "$(date +%s)" -lt "$retry_deadline" ] ||
+     echo "warning: the 30-minute cycle is already spent; investigate before dispatching" >&2
+   gh workflow run ws-mcp-ci.yml --ref "$release_branch" -f retry_deadline="$retry_deadline"
+   ```
+
+   Without a deadline, retries would restart from the dispatched run's own
+   start and ignore the time preflight and push already used. A passed deadline
+   disables further retries but not first attempts, so flag it as a budget
+   overrun rather than waiting for a red run. Reuse of a successful exact-SHA
+   run, the exact-SHA check, and full-run reruns are unchanged: the automatic
+   retries stay inside one run, and a red verdict still takes the mandatory
+   two-branch gate below.
    Find the dispatched run and confirm `headSha == <release-head>`; stop on
    mismatch. Watch with `gh run watch <run-id> --exit-status` and inspect jobs.
    The `ws-mcp CI verdict` job must be `success`; it already enforces the full

@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 45ce4f41a9bfb080
 sage-review-completeness-reviewed: 45ce4f41a9bfb080
+completed: 2026-12-16
 ---
 
 # Automatic 5x Retry-on-Failure for CI and Shard Test Runners
@@ -95,3 +96,11 @@ For (4595), reconcile test events with the selected inventory in both shard mode
 - Exercise zero retries, expiry before and during a retry, shorter job/shard bounds and the 30-minute retry limit in a longer Desktop job. Cover an unattributed `TestMain` failure alongside another package's successful retry, compile and race failures, SKIP and empty matches. Check that successful retries still publish summaries without losing the original diagnostics.
 - Simulate delayed job starts and partially spent release budgets through dispatch and reusable calls. Verify the same absolute cutoff at every retry entry point. Simulate an early Go panic before a second selected test starts. Recovery requires that test to run and pass as well. Missing coverage evidence must keep the result red.
 - Update `ai-docs/manuals/testing.md` with retry semantics, deadlines, the disable switch and log locations.
+
+### Result (3f739983d8) - 2026-12-16
+
+- Shard retries reuse the compiled binary or rerun one top-level test with Go. They require explicit passes for the entire outstanding selection. Package failures without a test target, races, failed builds and uncertain coverage stay red. The five workflows apply the same retry count and earliest cutoff to the other test commands and upload attempt logs on recovery. Release preflight records the dispatch deadline.
+- Initial attempts retain their original outer limits. The run-wide cutoff governs retries. Indexed shards keep the original selection. Other top-level filters use Go's regexp engine for inventory. Ambiguous hierarchical, rewritten, alias or environment-based selections keep the failure. Command output is replayed after each attempt so console backpressure cannot keep a retry alive.
+- Full independent review covered `e55e012d87..3f739983d8`. Repairs in `3f739983d8..2279c110ff` addressed artifact replacement on job reruns, supervision of growing logs and POSIX character classes in Go selections. Fresh correctness, fit, test and performance reviewers closed all three Important findings in Round 2 with no Critical findings. Nine Minor fit notes remain on console formatting, logging and artifact names, helper and fixture duplication, an unreachable branch, documentation, verbose flag handling and Git Bash diagnostics.
+- Integrated Linux verification at `2279c110ff` passed 26 focused resource and packaging contracts, six wait and platform checks including the wait ratchet and Windows static guards, 45 shard fixtures and 15 wrapper tests. Both suites ran through the wrapper with retries disabled for the outer command. No skips or warnings. All five workflows passed actionlint v1.7.9. Go formatting, Bash syntax, the Bash 3.2 static contract and Bash 5.2 with BASH_COMPAT=3.2 passed. Earlier Windows smoke verified cmd paths with spaces and PowerShell exit handling before the log replay repair.
+- Native macOS Bash 3.2, hosted Actions and full release runs were not executed. The Windows-only smoke was not repeated after the replay change.
