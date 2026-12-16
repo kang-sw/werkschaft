@@ -358,7 +358,7 @@ async function runTheme(browser, theme) {
 
     // History outside the initial 9h window protects its row only in a wider view.
     await page.locator('[data-window-hours="24"]').click();
-    const oldBar = elasticCard.locator('.lk-bar[data-lk-id="bbd38139-6b2c-4c08-a864-97f7c7b353bf"]');
+    const oldBar = elasticCard.locator(`.lk-bar[data-lk-id="${ids.elasticOld}"]`);
     await oldBar.waitFor();
     assert.match(await elasticButton.innerText(), /3/, tag + ': wider window protects one elastic row');
     assert.equal(await elasticCard.locator('.lk-slot-row').count(), 3, tag + ': protected row is mounted');

@@ -122,7 +122,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	}
 	defer h.Close()
 	f.d.SetLockHistory(h)
-	f.d.SetLockProfiles([]string{"builder"})
+	identityProfiles(f.d, map[string]string{"builder": "fixture-generation"})
 	// The local profile configures `pool` at two slots; history below once ran
 	// four, so pool#2 and pool#3 are retired rows. Never read the OS profile.
 	f.d.localLockLanes.mu.Lock()
@@ -170,7 +170,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	}
 	wake := func(id, lane, event, remote string, started int64) {
 		t.Helper()
-		if err := p.Wake(wslockview.WakeMeta{Domain: id, Lane: lane, Profile: "builder", Event: event, Details: wslockview.Details{StartedAt: started}, Remote: json.RawMessage(remote)}); err != nil {
+		if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: id, Lane: lane, Profile: "builder", Event: event, Details: wslockview.Details{StartedAt: started}, Remote: json.RawMessage(remote)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -263,19 +263,19 @@ func TestLocksTimelineBrowser(t *testing.T) {
 				},
 			}
 			s0Remote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4401}, "capacity": 3, "slot": 0, "slots": []int{0}, "priority": wslock.PriorityUser, "job_breakaway": true, "lanes": map[string]wslock.Snapshot{"multi": multiSnap}})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Slot0, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(10 * time.Minute), JobBreakaway: true}, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser, Notice: "wslock: job_breakaway enabled for this run; broken-away child helpers are outside JobObject Empty() accounting", Remote: s0Remote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Slot0, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(10 * time.Minute), JobBreakaway: true}, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser, Notice: "wslock: job_breakaway enabled for this run; broken-away child helpers are outside JobObject Empty() accounting", Remote: s0Remote}); err != nil {
 				t.Fatal(err)
 			}
 			s1Remote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4402}, "capacity": 3, "slot": 1, "slots": []int{1}})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Slot1, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(8 * time.Minute)}, Capacity: 3, Slot: 1, Slots: []int{1}, Remote: s1Remote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Slot1, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(8 * time.Minute)}, Capacity: 3, Slot: 1, Slots: []int{1}, Remote: s1Remote}); err != nil {
 				t.Fatal(err)
 			}
 			qRemote, _ := json.Marshal(map[string]any{"state": "queued", "position": 1, "capacity": 3, "exclusive": true, "priority": wslock.PriorityUser})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Queue, Lane: "multi", Profile: "builder", Event: "queued", Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser, Remote: qRemote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Queue, Lane: "multi", Profile: "builder", Event: "queued", Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser, Remote: qRemote}); err != nil {
 				t.Fatal(err)
 			}
 			exRemote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4403}, "capacity": 2, "slot": 0, "slots": []int{0, 1}, "exclusive": true, "priority": wslock.PriorityUser, "lanes": map[string]wslock.Snapshot{"excl-lane": exclSnap}})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Excl, Lane: "excl-lane", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(12 * time.Minute)}, Capacity: 2, Slot: 0, Slots: []int{0, 1}, Exclusive: true, Priority: wslock.PriorityUser, Remote: exRemote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Excl, Lane: "excl-lane", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(12 * time.Minute)}, Capacity: 2, Slot: 0, Slots: []int{0, 1}, Exclusive: true, Priority: wslock.PriorityUser, Remote: exRemote}); err != nil {
 				t.Fatal(err)
 			}
 		case "calls":
@@ -421,10 +421,10 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	f.d.localLockLanes.valid = false
 	f.d.localLockLanes.mu.Unlock()
 
-	f.d.SetLockProfiles([]string{"multi-box", "elastic-box"})
+	identityProfiles(f.d, map[string]string{"multi-box": "fixture-generation", "elastic-box": "fixture-generation"})
 
 	// Relay declared_lanes on both remote profiles and let them settle idle.
-	if err := p.Wake(wslockview.WakeMeta{
+	if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation",
 		Domain:  "init-multi",
 		Lane:    "default",
 		Profile: "multi-box",
@@ -433,7 +433,7 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Wake(wslockview.WakeMeta{
+	if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation",
 		Domain:  "init-elastic",
 		Lane:    "default",
 		Profile: "elastic-box",
@@ -458,7 +458,8 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	// exclusive legacy run (must not create #3 or #5 rows), capacity-1 solo#1
 	// out-of-range history with an exclusive span covering solo#1, and unassigned
 	// cancelled waits (plain and legacy-zero exclusive on multi-slot/single-slot lanes).
-	record(wslockhistory.Entry{AttemptID: "bbd38139-6b2c-4c08-a864-97f7c7b353bf", HostID: "elastic-box", Lane: "default", Capacity: 6, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "elastic old window", StartedAt: ago(12 * time.Hour), FinishedAt: ago(11 * time.Hour)})
+	elasticOldID := uuid.NewString()
+	record(wslockhistory.Entry{AttemptID: elasticOldID, HostID: "elastic-box", Lane: "default", Capacity: 6, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "elastic old window", StartedAt: ago(12 * time.Hour), FinishedAt: ago(11 * time.Hour)})
 	p4ID := uuid.NewString()
 	pExclID := uuid.NewString()
 	s1ID := uuid.NewString()
@@ -484,6 +485,7 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	record(wslockhistory.Entry{AttemptID: sExclCancelID, HostID: "multi-box", Lane: "solo", Capacity: 1, SlotIndex: slot(0), Exclusive: true, Outcome: wslock.OutcomeCancelled, Command: "make solo-excl-cancel", EnqueuedAt: ago(72 * time.Minute), StartedAt: 0, FinishedAt: ago(70 * time.Minute)})
 
 	idsJSON, _ := json.Marshal(map[string]string{
+		"elasticOld":  elasticOldID,
 		"p4":          p4ID,
 		"pExcl":       pExclID,
 		"s1":          s1ID,

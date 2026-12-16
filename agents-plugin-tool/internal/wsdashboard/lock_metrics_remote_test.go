@@ -79,7 +79,7 @@ func (c *remoteMetricsClock) advance(d time.Duration) {
 }
 func (c *remoteMetricsClock) wantDelay(t *testing.T, want time.Duration) {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case event := <-c.scheduled:
@@ -97,6 +97,7 @@ type remoteMetricsFrame struct {
 }
 type remoteMetricsCall struct {
 	profile   string
+	callback  func(wslockremote.TelemetryFrame)
 	ctx       context.Context
 	frames    chan remoteMetricsFrame
 	fail      chan error
@@ -116,7 +117,7 @@ func newRemoteMetricsService() *remoteMetricsService {
 	return &remoteMetricsService{starts: make(chan *remoteMetricsCall, 100)}
 }
 func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profile string, frame func(wslockremote.TelemetryFrame)) error {
-	call := &remoteMetricsCall{profile: profile, ctx: ctx, frames: make(chan remoteMetricsFrame), fail: make(chan error, 1),
+	call := &remoteMetricsCall{callback: frame, profile: profile, ctx: ctx, frames: make(chan remoteMetricsFrame), fail: make(chan error, 1),
 		cancelled: make(chan struct{}), done: make(chan struct{}), release: make(chan struct{})}
 	s.mu.Lock()
 	s.total++
@@ -149,7 +150,7 @@ func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profil
 }
 func (s *remoteMetricsService) next(t *testing.T) *remoteMetricsCall {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case call := <-s.starts:
@@ -162,7 +163,7 @@ func (s *remoteMetricsService) next(t *testing.T) *remoteMetricsCall {
 func (call *remoteMetricsCall) deliver(t *testing.T, frame wslockremote.TelemetryFrame) {
 	t.Helper()
 	ack := make(chan struct{})
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case call.frames <- remoteMetricsFrame{frame, ack}:
