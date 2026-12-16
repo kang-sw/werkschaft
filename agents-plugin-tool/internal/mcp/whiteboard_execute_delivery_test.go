@@ -183,11 +183,30 @@ func TestWhiteboardExecuteInterrupted(t *testing.T) {
 				got = f.mailed(t, w)
 			}
 			item := got.Results["plan"]
-			if got.Status != "partial" || item.Status != "partial" || !strings.Contains(item.Error, "interrupted") ||
+			if got.Status != "partial" || item.Status != "partial" || got.Error != "executor turn interrupted" || item.Error != got.Error ||
 				!reflect.DeepEqual(item.IDs, []int{41}) || !reflect.DeepEqual(item.Panels, []string{"p1"}) || !reflect.DeepEqual(item.Entries, []string{"e3"}) {
 				t.Fatalf("interruption after confirmed write: %+v", got)
 			}
 		})
+	}
+}
+
+func TestWhiteboardExecuteQuotaCleanAbort(t *testing.T) {
+	f := newExecuteRecovery(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	reset := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	w.proc.events <- wsagent.Event{Alert: &wslive.Notice{Kind: wslive.NoticeUsageLimit, Text: "quota", ResetsAt: reset}}
+	w.proc.events <- wsagent.Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
+	got := executeResult(t, call.await(t), false)
+	if got.Status != "failed" || got.RequestID != w.request || !strings.Contains(got.Error, "whiteboard executor usage limit reached") ||
+		strings.Contains(got.Error, "turn aborted") {
+		t.Fatal(got)
+	}
+	f.awaitSettlement(t, w)
+	original := f.bound(t, w)
+	if !original.BoardSidecarQuota || original.BoardSidecarResetAt != reset {
+		t.Fatalf("quota=%v reset=%d", original.BoardSidecarQuota, original.BoardSidecarResetAt)
 	}
 }
 

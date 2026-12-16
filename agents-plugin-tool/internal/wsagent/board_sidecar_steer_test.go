@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/codexshard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
@@ -203,6 +204,97 @@ func TestBoardSidecarSteerActiveCheckpoint(t *testing.T) {
 			}
 			c.noteBoardSidecarInputs(nil)
 			boardSteerSnapshot(t, c, origin, id)
+		})
+	}
+}
+
+func TestBoardSidecarSteerTaggedReplay(t *testing.T) {
+	t.Run("applied quiet echo keeps later matching steer", func(t *testing.T) {
+		c, p := newBoardSteerLead(t, "confirmed")
+		const origin = "20261217T010203.000000000Z-abcdef01"
+		first := sidecarInteraction(t, c, origin)
+		c.rec.TurnStartedAt = 42
+		c.rec.HolderID, c.rec.TurnOpen = "held", false
+		c.rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
+		id1 := queueBoardSteer(t, c, "answer B")
+		tag := codexSteerID(codexshard.PreMaskID(p.attempts[0].Text))
+		c.handle(Event{UserTaken: p.attempts[0].Text, userTakenID: tag})
+		second := boardSteerSnapshot(t, c, origin, id1)
+		if second == first {
+			t.Fatal("accepted first steer inherited previous warning")
+		}
+		id2 := queueBoardSteer(t, c, "answer B")
+		if len(p.attempts) != 2 || p.attempts[0].Text != p.attempts[1].Text {
+			t.Fatalf("attempts = %+v", p.attempts)
+		}
+		if len(c.steered) != 1 || len(queuedMailSnapshot(t, c).Steered) != 1 {
+			t.Fatal("expected one pending identical steer")
+		}
+		c.handle(Event{Replay: true, UserTaken: p.attempts[0].Text, userTakenID: tag})
+		if len(c.steered) != 1 || len(queuedMailSnapshot(t, c).Steered) != 1 {
+			t.Fatal("quiet tagged echo consumed the later queued steer")
+		}
+		if boardSteerSnapshot(t, c, origin, id1) != second {
+			t.Fatal("quiet tagged echo changed delivery IDs or warning")
+		}
+		c.handle(Event{UserTaken: p.attempts[1].Text, userTakenID: tag})
+		if len(c.steered) != 0 || boardSteerSnapshot(t, c, origin, id1, id2) == second {
+			t.Fatal("later matching steer was not accepted live")
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{{"rejoin valid holder", true}, {"rejoin invalid holder", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, p := newBoardSteerLead(t, "confirmed")
+			const origin = "20261217T010203.000000000Z-abcdef01"
+			sidecarInteraction(t, c, origin)
+			c.rec.TurnStartedAt = 42
+			c.rec.HolderID, c.rec.TurnOpen = "held", false
+			c.rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
+			id := queueBoardSteer(t, c, "answer B")
+			tag := codexSteerID(codexshard.PreMaskID(p.attempts[0].Text))
+			saved := queuedMailSnapshot(t, c)
+			fresh, _ := restoreQueuedMailWorker(t, ProcessExternal, saved)
+			fresh.r.opts.WhiteboardRevision = c.r.opts.WhiteboardRevision
+			fresh.r.mu.Lock()
+			fresh.r.convs[fresh.id] = fresh
+			fresh.r.mu.Unlock()
+			fresh.replaying = true
+			var receiptWrites int
+			observeQueuedMailWrites(fresh, func(next Record) error {
+				if len(next.Steered) == 0 {
+					receiptWrites++
+					if next.BoardSidecarActive == nil || !slices.Equal(next.BoardSidecarActive.IDs, []string{origin, id}) {
+						t.Fatalf("active checkpoint %+v, want %v", next.BoardSidecarActive, []string{origin, id})
+					}
+				}
+				return nil
+			})
+			fresh.handle(Event{UserTaken: p.attempts[0].Text, userTakenID: tag})
+			observeQueuedMailWrites(fresh, nil)
+			if receiptWrites != 1 {
+				t.Fatalf("checkpoint writes = %d, want 1", receiptWrites)
+			}
+			if ids, warning, resident := fresh.r.BoardSidecarInputs(fresh.rec.WSKey); !resident || len(ids) != 0 || warning != nil {
+				t.Fatalf("rejoin acceptance published IDs before holder validation: ids=%v warning=%v", ids, warning)
+			}
+			fresh.wbHolderMatched = tc.valid
+			fresh.replayDone(false)
+			ids, warning, resident := fresh.r.BoardSidecarInputs(fresh.rec.WSKey)
+			if tc.valid {
+				if !resident || !slices.Equal(ids, []string{origin, id}) || warning == nil {
+					t.Fatalf("validated holder did not restore the accepted IDs: ids=%v warning=%v", ids, warning)
+				}
+				return
+			}
+			if !resident || len(ids) != 0 || warning != nil {
+				t.Fatalf("invalid holder published accepted IDs: ids=%v warning=%v", ids, warning)
+			}
+			if queuedMailSnapshot(t, fresh).BoardSidecarActive != nil {
+				t.Fatal("invalid holder retained active checkpoint")
+			}
 		})
 	}
 }
