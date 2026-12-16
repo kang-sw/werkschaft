@@ -482,6 +482,9 @@
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
     },
+    "261216-bug-compaction-fold-model-seen-audit-filter": {
+      "registered_at": "2026-12-16T14:20:03Z"
+    },
     "261216-bug-desktop-capture-overlay-outer-shell-top-layer": {
       "registered_at": "2026-12-16T11:09:28Z"
     },
