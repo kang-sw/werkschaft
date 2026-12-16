@@ -1,21 +1,24 @@
 ---
 title: "worktree.release 유휴 검증의 정산 게시(settlement publication) 경합 배리어 보강"
+sage-review-design: skipped
+sage-review-completeness: completed
+sage-review-completeness-reviewed: 019c4b0573fd27bb
 ---
 
 # Synchronize `worktree.release` Idle Validation with In-Flight Child Turn Settlement Publication
 
 ## Background
 
-During `v0.55.10` GHA CI Run 1 (`49744882171`, job `153243873910` `go test (ubuntu-latest, lite)`), `TestWorktreeReleaseBackgroundTaskSentinels/codex_and_pi-rpc_unknown_count_is_quiet` failed at `agents-plugin-tool/internal/wsagent/worktree_release_idle_test.go:108`:
+The original report (`b60561bea9`) records that during `v0.55.10` GHA CI Run 1 (`49744882171`, job `153243873910` `go test (ubuntu-latest, lite)`), `TestWorktreeReleaseBackgroundTaskSentinels/codex_and_pi-rpc_unknown_count_is_quiet` failed at `agents-plugin-tool/internal/wsagent/worktree_release_idle_test.go:108`:
 
 ```text
 close with unknown background count: worktree.release: occupant resilientstubbedsliverirritably is active (sends=1)
 ```
 
-Independent `explore:xlarge` investigation (`id:throwingcongenialseventeenrepost`) and lock/cancellation design analysis (`id:unmixedscrimmagebalancingprance`) confirmed a pre-existing production ordering race (identical blobs in `v0.55.9 @ e7258a4890` and `release/0.55.10 @ 0d7d6e01fb`):
+The draft credits the diagnosis to `id:throwingcongenialseventeenrepost` and the lock and cancellation analysis to `id:unmixedscrimmagebalancingprance`. The tracked code shows the following ordering race in both `v0.55.9 @ e7258a4890` and `release/0.55.10 @ 0d7d6e01fb`.
 
-1. `sendAdmitted` increments cumulative `c.sends` (`wsagent/spawn.go:244-249`, `wsagent/runner_operations.go:324-338`, `wsagent/runner_conv_input.go:827-834,1031-1057`).
-2. On `TurnEnd`, the conversation event loop clears `c.turn` before settlement, making status `StatusIdle` (`wsagent/runner_conv.go:938-943`, `wsagent/runner_events.go:273-275,696-699,747,771-778`).
+1. `sendAdmitted` increments cumulative `c.sends` after successful inbox admission (`agents-plugin-tool/internal/wsagent/runner_operations.go#L324-L338`); the turn captures its covered mark separately (`agents-plugin-tool/internal/wsagent/runner_conv_input.go#L827-L834`).
+2. On `TurnEnd`, the conversation event loop clears `c.turn` before settlement, making status `StatusIdle` (`agents-plugin-tool/internal/wsagent/runner_events.go#L696-L699`, `agents-plugin-tool/internal/wsagent/runner_events.go#L750-L778`); event dispatch is at `agents-plugin-tool/internal/wsagent/runner_conv.go#L938-L943`.
 3. `finishTurnSettlement` intentionally admits child completion mail **before** `commitTurnHolding` (`wsagent/spawn.go:398-420`, `wsagent/child_mail.go:56-58,95-125`), waking the parent immediately (required invariant tested at `wsagent/agent_tools_test.go:118-180`).
 4. `checkpointChildTurn` writes `TurnOpen=false` and `LastTurn` to disk at `wsagent/durable_settle.go:64`, then acquires `c.mu` at `:67` and publishes `c.settled` via `publishTurn` at `:78` (`wsagent/spawn.go:623-646`).
 5. Production `worktree.release` (`mcp/server_dispatch.go:514-515` -> `mcp/server_dispatch_git_worktree.go:448-452` -> `mcp/worktree_release.go:585-589,705-732` -> `wsagent/worktree_release_idle.go:13-55`, plus forwarded token route `wsagent/children.go:305-320`) holds the checkout release flock and exec fence (`mcp/worktree_release_lock.go:29-86`), drops `ctx` at the idle-closer boundary, and checks `c.mu` without waiting for in-flight settlement publication.
@@ -44,7 +47,34 @@ A parent lead awakened by ordinary child completion mail can therefore call `wor
 - Convention: `ai-docs/manuals/performance.md` (declared for `agents-plugin-tool/`)
 - Convention: `ai-docs/manuals/testing.md` (declared for `agents-plugin-tool/`)
 - **Delegation Gate (`(3823)=a`):** Concurrency change across 5 internal Go files; requires `ready/` promotion (Sage design + completeness review) and `ticket-worker-elevated` execution.
+- The T0 boundary in (5204) preserves both directions of `worktree.children`. Old and new callers send `worktree` and `close_owned_idle` and require `closed_idle` (`mcp/worktree_release.go:723-732`). Both handlers read those fields and acknowledge success in the same format (`wsagent/children.go:305-320`). The attempt is never serialized, so reopening needs no recovery (`wsagent/durable_settle.go:52-78`).
+- Existing test callers also require the context signature update at `agents-plugin-tool/internal/mcp/worktree_release_idle_test.go#L26-L26` and `#L172-L172`, `agents-plugin-tool/internal/wsagent/worktree_park_race_test.go#L115-L115`, and `agents-plugin-tool/internal/wsagent/worktree_release_idle_test.go#L55-L55`, `#L105-L105`, `#L190-L190` (tracked HEAD search for `CloseIdleWorktreeChildren`). The five-file decision describes production scope.
+- The shared disk-only fixture wait is at `agents-plugin-tool/internal/wsagent/worktree_release_idle_test.go#L81-L85`; lines 99, 131, and 184 call that fixture. The separate disk-only wait is at `#L33-L38`.
 - **Required invariant:** Preserve completion-mail admission before `commitTurnHolding` (`wsagent/agent_tools_test.go:118-180`) and keep `wsagent/durable_settle.go` persistence-before-publication semantics intact.
+
+## Prior Decisions
+
+- 261216-bug-v0559-ci-run3-typed-nil-crash-test-budgets-and-ubuntu-shard (2026-12-16, commit): "Keep settledPair callers on one barrier path and exercise it with a bounded hold on the terminal write. Release the hold before joining the loop so publication precedes the final reply." — bearing: supports
+- 261215-fix-parked-child-maybepark-worktree-release-race (2026-12-15, commit): "preserve quiet predicate, atomic close, compaction authorization and request body. T0 in-memory fix only." — bearing: constrains
+- 261214-refactor-retire-turn-done-report-contract-and-unify-mail (2026-12-15, commit): "publish durable in-memory coverage only after a successful commit." — bearing: constrains
+- 865744857b (2026-12-15, commit): "Mail receipt precedes settlement, so synchronize the existing nudge and continuation status checks on the child loop." — bearing: constrains
+- 261214-feat-subagent-mail-debounce-and-batch-deprecation (2026-12-14, commit): "Gate only through MailPeeker (type assertion on Options.Mail); plain LeadMail/fakeMail keeps immediate delivery." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Five production files in Decisions (5204), plus existing test callers listed in Constraints. |
+| scope.surface | cross-module | wsagent.Runner.CloseIdleWorktreeChildren implements the MCP-local worktreeIdleCloser interface; forwarded HTTP handler also calls it. |
+| scope.new_public_symbol | no | Existing exported CloseIdleWorktreeChildren gains context; attempt object is internal. |
+| scope.new_type_contract | yes | CloseIdleWorktreeChildren context parameter and in-memory attempt completion contract, Decisions (5203). |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsagent/worktree_release_idle_test.go; agents-plugin-tool/internal/mcp/worktree_release_idle_test.go; agents-plugin-tool/internal/wsagent/worktree_park_race_test.go. |
+| complexity.reuse_points | confirmed | checkpointChildTurn, publishTurn, closeOneWhen, and TestSettledPairWaitsForChildCheckpoint blocked-writer harness. |
+| complexity.side_effect_risk | high | Waiting runs beneath checkout release reservation and exec fence; cancellation and lock ordering govern progress. |
+| risk.correctness | high | Attempt mark coverage must distinguish settlement from fresh input and checkpoint failure. |
+| risk.fit | moderate | Preserve parking retries and mail-before-checkpoint ordering while threading context across modules. |
+| risk.test | high | Ten deterministic concurrency cases include post-write publication gap and atomic-close race under real release locks. |
+| risk.security_or_contract | moderate | Ownership and active refusal predicates must survive cancellation and queued-mail races; memory-only T0 scope is confirmed. |
 
 ## Phases
 
@@ -60,5 +90,5 @@ Eliminate the spurious `occupant ... is active (sends=1)` refusal when `worktree
 
 **Verification boundary:**
 - Deterministic Go unit/concurrency tests covering the exact mail-before-publication and post-write/pre-publication gaps, cancellation, checkpoint failure, loop shutdown, fresh queued input (with and without active attempt), sends beyond attempt coverage, and mail racing the final atomic close predicate.
-- `go test -race -count=10 -run TestWorktreeRelease ./internal/wsagent ./internal/mcp` and full `go test -race ./internal/wsagent/... ./internal/mcp/...` pass cleanly, including `TestAgentTools` mail-before-checkpoint invariants.
+- `go test -race -count=10 -run TestWorktreeRelease ./internal/wsagent ./internal/mcp` and full `go test -race -timeout 40m ./internal/wsagent/... ./internal/mcp/...` (run from `agents-plugin-tool/` via `ws/exec.locked`) pass cleanly, including `TestSettledPairWaitsForChildCheckpoint` mail-before-checkpoint invariants (`agents-plugin-tool/internal/wsagent/agent_tools_test.go#L153-L180`).
 - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass with zero new baselined wait sites or Windows parity violations.

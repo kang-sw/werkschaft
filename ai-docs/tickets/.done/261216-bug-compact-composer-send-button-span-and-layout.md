@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9b8c4de0179f5053
 sage-review-completeness-reviewed: 9b8c4de0179f5053
+completed: 2026-12-16
 ---
 
 # Restore compact composer send-button span and layout
@@ -101,3 +102,27 @@ Extend the existing geometry regression or add a focused sibling browser fixture
 Verification from `agents-plugin-tool/`: frontend build (`node frontend/build.mjs --install`), `npm run --prefix frontend verify`, package asset generation/check (`python3 scripts/generate-package-assets.py` then `--check`), and focused affected unit/VM checks. The frontend verify command includes the static frontend contract and JS wait ratchet (`frontend/package.json#L7-L14`); avoid redundant full-package reruns. This ticket explicitly opts into a targeted `-tags browser -run <specific>` geometry bug regression; the existing wrapper is `TestComposerAttachBrowser` (`internal/wsdashboard/composer_attach_browser_test.go#L18-L56`), so the existing-fixture selection is `go test -tags browser -run ^TestComposerAttachBrowser$ ./internal/wsdashboard`; select a sibling wrapper if adding a new fixture. Run no unfiltered dashboard/whiteboard browser sweep and leave CI shard contracts unchanged.
 
 Perform a live-source visual peek/look using the live UI manual (prepare/build first and honor its swap approval gate), compare single/multiline states across the named themes and result captures side by side with the linked approved reference (honoring the (5291) geometry deviation), and record numeric geometry evidence, commands, skips, warning totals, and omitted broad suites in the implementation Result. No application change or implementation test execution is part of this drafting task.
+
+### Result (4ad24e4025) - 2026-12-16
+
+Landed production repair `93e8483d45` and browser regressions `4ad24e4025`. All five themed send buttons now inherit row stretch; skyline/forest/mint use fixed capsule radii. Both card variants and theme overrides have effective 13px top clearance. Populated image/chip rows precede input/footer and disappear without gaps. Secondary textareas use native field sizing or a local text mirror after raw programmatic draft restoration, retain the 30..88px bound, scroll beyond the cap, and shrink after clearing. Contenteditable, hold/revert, regular chat, and existing callers remain covered. No Go, route, bundle-registration, translation, protocol or persistence changes. Outbox/recovery placement remains deferred under (5293)=a.
+
+verification:
+- Remote frontend build `node frontend/build.mjs --install`: pass, 82 bundles. `python3 scripts/generate-package-assets.py` then `--check`: pass. First green build/check notification sent to lead before review; generated frontend bundles fetched into this worktree for preview.
+- `npm run --prefix frontend verify`: pass (typechecks; 4267 TypeScript tests passed / 3 skipped; dashboard Node 2193 passed / 3 skipped; whiteboard 56 passed / 0 skipped; source contract and JS wait ratchet passed). One pre-existing esbuild remote-chat bundle-size marker; zero introduced warnings.
+- `go test -count=1 -tags browser -run "^TestComposerCompactSendHoldContracts$" ./internal/wsdashboard`: pass (0.393s).
+- `go test -count=1 -run "TestPostWriteRead|TestParse|TestFrontendSourceContract|TestJSTestwaitRatchet" ./internal/frontendcontract`: pass (9.090s), including final changed browser fixture.
+- `go test -count=1 -v -tags browser -run "^TestComposerAttachBrowser$" ./internal/wsdashboard -timeout=20m`: pass (20.89s), no reported skips. All six compact presets dark/light: send 30→70px, row edges within 1px, revert offsets −5px. Regular chat 38→74.6875px. Secondary tracker/modal capsule/plain and raw modal native/mirror paths: 30→50→88→30px, scrollTop 62px. Fixture also checks 24px rail clearance, 13px padding, paint/width/radius/hold cues, actual revert, preview population/removal, footer/ring containment. Final job warning total: one existing size marker, zero introduced warnings.
+- Captured 58 PNGs in untracked `.tmp/compact-browser/compact-shots/`. Compared `{dark,light}-{default,butter,skyline,forest,mint,channel}-{single,multi}.png` vs corresponding `*-reference.png`: match for retained preset surfaces/colors; full-height send and fixed radii are the intentional (5291) deviation. Inspected preview and tracker/modal captures; preview ordering and capped raw scrolling are visible.
+
+review: full, four independent large read-only lenses, exact complete implementation range `01494e6518ff559cc30e6c5de6fc8faf2db04d54..4ad24e40258006ebb5cbf3d2142a1837ad1a96c1`; all clean, zero Critical/Important/Minor. Findings under session review-paths: correctness `8c4df4d9-01-findings.md`, fit `889cca1d-01-findings.md`, test `f001119d-01-findings.md`, performance `1b7de04f-01-findings.md`. No repair or Round 2 required.
+
+decisions: kept WsInput and production entry points unchanged; native sizing clears stale inline height and the raw fallback mirror avoids synchronous reset/read layout work. Preview tracks are allocated only when populated to preserve empty layout and avoid changing deferred outbox/recovery placement.
+
+omitted: unfiltered dashboard/whiteboard browser suites and backend race suites (static frontend scope and explicit directive). No separate TestCompactComposerBrowser rerun; the expanded existing fixture covers both secondary entry points. Owner live-source swap/peek not triggered: first-green checkpoint and exact worktree were handed to lead for approval/Office Main coordination; continued verification/review without waiting as instructed. Headless production browser captures/reference comparison completed.
+
+dogfood_surprises:
+- Incremental remote sync removed ignored package-generated assets between jobs; initial standalone parity check failed after passing npm verify. Regenerated package assets immediately before checking in the final synced job; pass.
+- Regular-chat top-level URL serves the shell; initial new fixture selectors timed out. Corrected fixture to enter `?frame=1`; all final browser chains passed.
+- Parent exec.tail cannot read a child session job (job not found). Child exported retained status/summary to shared scratch `composer-final-evidence.txt`, which parent read.
+- Large source dumps/whole-repo searches hit command/scan caps. Focused fs.read, directory-narrowed searches and tracked-file git grep completed caller coverage.

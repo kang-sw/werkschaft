@@ -579,7 +579,7 @@ func (s *Server) handleNoteSearch(id json.RawMessage, args map[string]any, meta 
 // comparator wsnote.Search uses (sub-decision b), so layer:"x" and
 // layer:["x"] never diverge in order.
 func (s *Server) searchNoteLayers(tool string, layers []wsnote.Layer, glob, from, then string, args, meta map[string]any) ([]taggedNoteRecord, error) {
-	var combined []taggedNoteRecord
+	combined := []taggedNoteRecord{}
 	for _, layer := range layers {
 		store, err := s.resolveNoteStoreForLayer(tool, layer, args, meta)
 		if err != nil {

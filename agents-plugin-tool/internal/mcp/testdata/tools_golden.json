@@ -1,11 +1,11 @@
 [
   {
-    "description": "Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool. Example: ws.doc({ tool: \"ws/path.generate\" }).",
+    "description": "Search visible ws tools or fetch lossless documentation and a TypeScript signature with ws.doc({ tool: \"ws/path.generate\" }). Exact lookup ignores search filters and fails for unavailable tools. Compact text by default, including in ws/do. Request json for structured results.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "format": {
-          "description": "\"json\" for structured output; compact text by default.",
+          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "namespace": {
@@ -17,7 +17,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Caller ws session key for visibility and authority filtering.",
+          "description": "Session key for visibility and authority filters. Defaults to the connection identity.",
           "type": "string"
         },
         "tier": {
@@ -71,7 +71,7 @@
     "name": "do"
   },
   {
-    "description": "Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint.",
+    "description": "Trigger session compaction. The session stops as soon as the call returns while a separate summarizer writes the checkpoint.",
     "inputSchema": {
       "properties": {
         "hint": {
@@ -91,19 +91,19 @@
     "name": "compact"
   },
   {
-    "description": "Call a ws tool by name when it is missing from the client's tool list. No tool: list names. No arguments: show description and schema.",
+    "description": "Call a ws tool by name when it is missing from the client's tool list. Omit tool to list names or arguments for the description and schema. Pass {} to run without arguments.",
     "inputSchema": {
       "properties": {
         "arguments": {
-          "description": "Arguments to pass to the tool.",
+          "description": "Target arguments.",
           "type": "object"
         },
         "session_key": {
-          "description": "Your ws session key for list/schema authority.",
+          "description": "List/schema authority. Fills a blank inner session key if accepted.",
           "type": "string"
         },
         "tool": {
-          "description": "Tool name (canonical or advertised alias).",
+          "description": "Canonical name or advertised alias, except call itself.",
           "type": "string"
         }
       },
@@ -112,7 +112,7 @@
     "name": "call"
   },
   {
-    "description": "Return ws-mcp runtime metadata for compatibility checks.",
+    "description": "Return ws-mcp runtime metadata for compatibility checks. Text skips empty version or source commit fields.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -125,11 +125,11 @@
     "name": "runtime.read"
   },
   {
-    "description": "Return recent in-process MCP debug events as JSONL.",
+    "description": "Read the latest in-process debug events in chronological order, one JSON object per line.",
     "inputSchema": {
       "properties": {
         "limit": {
-          "description": "Maximum number of events to return. Defaults to 80 and is capped.",
+          "description": "Return at most 256 events. Omitted or nonpositive limits default to 80.",
           "type": "integer"
         }
       },
@@ -138,11 +138,11 @@
     "name": "runtime.debug_events"
   },
   {
-    "description": "Return the descendant session-key subtree under a lead session key. Defaults to immediate live children; use depth 0 for the full subtree.",
+    "description": "List a lead's descendant session keys, defaulting to immediate live children. Use depth 0 for the full subtree. Leaf and delegate callers are excluded, but both roles can appear in results.",
     "inputSchema": {
       "properties": {
         "depth": {
-          "description": "Maximum descendant depth to return. Defaults to 1; 0 returns the full subtree.",
+          "description": "Maximum descendant depth to return. Defaults to 1. Use 0 for the full subtree.",
           "type": "integer"
         },
         "format": {
@@ -154,7 +154,7 @@
           "type": "boolean"
         },
         "scope": {
-          "description": "Filter descendants by scope. Defaults to any (all scopes).",
+          "description": "Default \"any\" includes all scopes, even leaf keys. Use \"control\" for leads or \"delegate\" for delegates.",
           "enum": [
             "control",
             "delegate",
@@ -212,7 +212,7 @@
     "name": "ferrule"
   },
   {
-    "description": "Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It survives compaction and resume with the session key; read it back with agenda.list, and clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.",
+    "description": "Upsert a session agenda blob or apply an RFC 7396 JSON Merge Patch. This working memory keeps context, rationale, next steps and pending questions across compaction and resume with the same key. Read with agenda.list and clear finished work with agenda.clear. Use todo for the ordered checklist and note.write for durable facts.",
     "inputSchema": {
       "properties": {
         "key": {
@@ -220,7 +220,7 @@
           "type": "string"
         },
         "merge": {
-          "description": "When true, apply value to the stored blob as an RFC 7396 JSON Merge Patch: a field set to null is removed, an object field merges recursively, and any other value (array, string, number, boolean) replaces the field whole. A missing key or a non-object stored blob is patched as {}. value must be an object. A field cannot be set to a literal null this way; use agenda.clear to remove the whole key. Absent or false replaces the blob.",
+          "description": "By default, replace the blob. Set true to send only changes as a patch object. Objects merge recursively, arrays and scalars replace whole fields, and null removes a field. Replace the blob to store a literal null field. Missing or non-object blobs start as {}. Use agenda.clear to remove the key.",
           "type": "boolean"
         },
         "session_key": {
@@ -242,15 +242,15 @@
     "name": "agenda.set"
   },
   {
-    "description": "Remove the session-level agenda blob stored under a key. A missing key is a no-op. Pass all: true instead of key to clear every agenda blob for the session in one call.",
+    "description": "Remove one session agenda blob or clear every blob. A missing key is a no-op.",
     "inputSchema": {
       "properties": {
         "all": {
-          "description": "When true, clear every agenda blob for the session. key is ignored.",
+          "description": "Set true to clear every blob and ignore key. Defaults to false.",
           "type": "boolean"
         },
         "key": {
-          "description": "Agenda blob name to remove. Omit when all: true.",
+          "description": "Required unless all is true.",
           "type": "string"
         },
         "session_key": {
@@ -266,15 +266,15 @@
     "name": "agenda.clear"
   },
   {
-    "description": "Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.",
+    "description": "Show a one-line summary for each session agenda key by default. Choose either key for one bare JSON value or full=true for Markdown with a JSON block per key. Empty lists return text. A missing key is an error.",
     "inputSchema": {
       "properties": {
         "full": {
-          "description": "When true, return every agenda blob's complete pretty-printed JSON value in sorted key order. Do not combine with key.",
+          "description": "Show all values in sorted key order. Defaults to false.",
           "type": "boolean"
         },
         "key": {
-          "description": "Agenda blob name whose complete pretty-printed JSON value to return. A missing key is an error. Do not combine with full.",
+          "description": "Pretty-print this blob alone.",
           "type": "string"
         },
         "session_key": {
@@ -290,23 +290,23 @@
     "name": "agenda.list"
   },
   {
-    "description": "Resolve a ticket's canonical implementation branch before worktree provisioning. Pure name resolution: base is the exact run base/current branch (including goal/* or impl/*); no branch is created, and it does not inspect whether the branch exists or has landed (worktree.acquire and route.resolve_implement decide recreate-or-block). Uses the same merge-root and ticket identity authority as route.resolve_implement.",
+    "description": "Resolve a ticket's canonical branch before provisioning, using the merge root and ticket identity from route.resolve_implement. This checks syntax only and does not inspect whether the branch exists or has landed. worktree.acquire and route.resolve_implement decide whether to recreate or block. Use text or json, ignoring case and outer whitespace. Blank or omitted format gives text directly and JSON in ws/do. Other values fail.",
     "inputSchema": {
       "properties": {
         "base": {
-          "description": "Exact base/current branch for the run; must not be detached.",
+          "description": "Exact run base or current branch, including goal/* or impl/*. Detached HEAD is invalid.",
           "type": "string"
         },
         "format": {
-          "description": "Use json for structured output; default compact text.",
+          "description": "Output format.",
           "type": "string"
         },
         "session_key": {
-          "description": "Caller's ws session key.",
+          "description": "Your ws session key.",
           "type": "string"
         },
         "ticket_stem": {
-          "description": "Ticket identity to derive.",
+          "description": "Nonblank ticket stem.",
           "type": "string"
         }
       },
@@ -320,12 +320,12 @@
     "name": "git.resolve_impl_branch"
   },
   {
-    "description": "Inner step of the ticket-worker playbook; not a direct entry point — params are constructed by that playbook. Resolves normalized implementation facts and observed Git branch state into one deterministic implementation verdict, stores the 'implement' agenda blob, and replaces the todo list with the derived implement checklist.",
+    "description": "Only the ticket-worker playbook should call this step to store the 'implement' agenda blob and replace the todo checklist. The playbook supplies params. Normalized routing facts and observed Git branch state determine one implementation verdict.",
     "inputSchema": {
       "additionalProperties": true,
       "properties": {
         "params": {
-          "description": "Opaque implementation-routing input, constructed by the ticket-worker playbook. Inner step of that playbook; not a direct entry point — see its route step for the full field set.",
+          "description": "Playbook routing input. See the ticket-worker route step for fields. Pass them at the top level or inside params.",
           "type": "object"
         },
         "session_key": {
@@ -341,7 +341,7 @@
     "name": "route.resolve_implement"
   },
   {
-    "description": "Add a pending step to the session's ordered todo checklist with a caller-provided key (unique within the active list) and title. position defaults to \"end\" (append); \"before\"/\"after\" insert relative to ref_key, which is required for those positions and rejected for \"end\". Erased keys are reusable.",
+    "description": "Add a pending step to the session checklist with a unique key and title. Erased keys are reusable.",
     "inputSchema": {
       "properties": {
         "instruction": {
@@ -352,11 +352,11 @@
           ]
         },
         "key": {
-          "description": "Caller-provided item key. Normalized to lowercase; accepts letters, digits, '.', '_', and '-'; leading or trailing whitespace is rejected; unique within the active list after normalization.",
+          "description": "Unique in the active list after lowercasing. Use letters a-z, digits, '.', '_' or '-' with no whitespace.",
           "type": "string"
         },
         "position": {
-          "description": "Where to add the item. Defaults to \"end\" (append). \"before\"/\"after\" require ref_key; \"end\" must not carry one.",
+          "description": "Defaults to \"end\" (append).",
           "enum": [
             "end",
             "before",
@@ -365,7 +365,7 @@
           "type": "string"
         },
         "ref_key": {
-          "description": "Existing item key to insert before/after. Required when position is before or after; must be omitted when position is end.",
+          "description": "Existing step key, required for before/after and forbidden for end.",
           "type": "string"
         },
         "session_key": {
@@ -387,7 +387,7 @@
     "name": "todo.add"
   },
   {
-    "description": "Mark a step on the session's ordered todo checklist as pending, wip, done, or defer. Session context and rationale belong in agenda.set, not todo. Successful raw/text output includes a full ordered checkpoint todo rendering with instructions only for adjacent actionable items; compact rows with hidden instructions get an indented ...+ marker.",
+    "description": "Set a checklist step to pending, wip, done or defer and return a full checkpoint todo rendering in order. Text shows instructions only for adjacent actionable items. An indented ...+ marks hidden instructions. Keep context and rationale in agenda.set.",
     "inputSchema": {
       "properties": {
         "key": {
@@ -460,7 +460,7 @@
     "name": "todo.clear"
   },
   {
-    "description": "Show the session's ordered checklist of steps with visible {key} tokens. Session context and rationale belong in agenda.set, not todo. Summary mode (default) shows all pending/wip items plus one adjacent context item on each side of each active block, collapsing the rest to '...'. Full mode shows every item in order.",
+    "description": "Show the session checklist with visible {key} tokens. Summary (default) keeps pending and wip blocks plus one neighbor on each side, collapsing other rows to '...'. Full shows every step. Keep context and rationale in agenda.set.",
     "inputSchema": {
       "properties": {
         "mode": {
@@ -555,7 +555,7 @@
     "name": "todo.reorder"
   },
   {
-    "description": "Return sorted local API documentation cache domain names under ai-docs/.deps.",
+    "description": "List sorted API documentation domains under ai-docs/.deps. Only non-hidden directories count. A missing cache yields an empty list. Direct calls default to text, ws/do to a JSON array.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1737,7 +1737,7 @@
     "name": "studio.view_attachment"
   },
   {
-    "description": "Return the current ws configuration in one read-only view: the resolved config path and per-scope override resolution (session, project, global, builtin) plus the full tuning-knob catalog (each knob's writer, schema-derived field options, allowed/default scope, harness applicability, and current value). Use this to discover every supported config.tune key and its exact write contract. When session_key is supplied, session-scope overrides are included and annotated.",
+    "description": "Inspect the resolved configuration path, overrides and read-only tuning-knob catalog. Check config.tune writers, field options, current values, harnesses and allowed/default scopes. Supply session_key to include session overrides and repo scope alongside project, global and builtin values.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1745,11 +1745,11 @@
           "type": "string"
         },
         "root_override": {
-          "description": "Optional rsrc root override (test/advanced use); when omitted the shipped rsrc tree is scanned.",
+          "description": "Advanced rsrc root override for tests. Defaults to the shipped tree.",
           "type": "string"
         },
         "session_key": {
-          "description": "Optional lead session key. When supplied, resolved override scopes and session-scope prompt overrides are included in the output.",
+          "description": "Optional lead or child key for session values, including prompt overrides, and repo resolution.",
           "type": "string"
         }
       },
@@ -1758,23 +1758,23 @@
     "name": "config.list"
   },
   {
-    "description": "Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.\u003cname\u003e. scope repo writes .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.",
+    "description": "Leads can write or reset a setting by key. Check config.list for values, scopes and harnesses. Pass strings for scalar knobs, {tier, backend, model, effort} for agents.tier (project or global), and a profile object for worktree.profile.\u003cname\u003e. Harness buckets reject other backends. Route across harnesses via agent.tier_routing, whose project-only bare map redirects bare sizes. Repo scope leaves .ws-workflow/config.json unstaged. Include the reported path in your next git.commit.",
     "inputSchema": {
       "properties": {
         "harness": {
-          "description": "For keys that vary by harness: claude, codex, pi, agy, or *. Defaults to this session's harness.",
+          "description": "For harness-specific keys, e.g. claude, codex, pi, agy or *. Defaults to the session harness.",
           "type": "string"
         },
         "key": {
-          "description": "Knob key, e.g. workflow.prefer_subagent, agents.tier, prompt.\u003cpointId\u003e, worktree.profile.\u003cname\u003e.",
+          "description": "Examples include workflow.prefer_subagent, agents.tier, prompt.\u003cpointId\u003e or worktree.profile.\u003cname\u003e.",
           "type": "string"
         },
         "reset": {
-          "description": "Drop the override to the default; agents.tier takes value {tier}, other keys none.",
+          "description": "Reset to default when supported. Pass {tier} for agents.tier and omit value otherwise.",
           "type": "boolean"
         },
         "scope": {
-          "description": "Storage scope; defaults to the key's declared scope.",
+          "description": "Defaults to the key's declared scope.",
           "enum": [
             "session",
             "project",
@@ -1784,7 +1784,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key; required for lead-authority and prompt.* keys and for scope session.",
+          "description": "Required for lead-authority keys, prompt.* and session scope.",
           "type": "string"
         },
         "value": {
@@ -1796,7 +1796,7 @@
               "type": "object"
             }
           ],
-          "description": "New value (see the description)."
+          "description": "New value as described above."
         }
       },
       "required": [
@@ -1807,7 +1807,7 @@
     "name": "config.tune"
   },
   {
-    "description": "Resolve config keys through session (including parents), project, repo, global and builtin scopes. Supply key or nonempty unique keys. Bulk JSON returns ordered per-key results; errors do not fail siblings. Manifest keys return typed values, falling back to defaults with a warning on invalid values; other keys return strings or unset. Text by default; format=json for structured output.",
+    "description": "Resolve one key or an ordered batch through session (including parents), project, repo, global and builtin scopes. Supply key or nonempty unique keys, never both. Bulk JSON isolates per-key errors. Manifest keys return typed values, falling back to defaults with warnings on invalid data. Other scalar keys return strings or unset. Profiles can return objects. Direct calls default to text, ws/do to JSON.",
     "inputSchema": {
       "oneOf": [
         {
@@ -1837,11 +1837,11 @@
           "type": "string"
         },
         "key": {
-          "description": "Legacy single config key to read; mutually exclusive with keys.",
+          "description": "Single config key.",
           "type": "string"
         },
         "keys": {
-          "description": "Config keys to resolve independently in request order; mutually exclusive with key. Entries must be nonblank and unique.",
+          "description": "Resolve nonblank, unique keys independently in request order.",
           "items": {
             "type": "string"
           },
@@ -1850,7 +1850,7 @@
           "uniqueItems": true
         },
         "session_key": {
-          "description": "Optional ws session key. When supplied, session-scope values (including those inherited from the session's parent chain) and the session's committed repo scope take part in resolution.",
+          "description": "Includes inherited session overrides and the session's committed repo scope.",
           "type": "string"
         }
       },
@@ -1859,7 +1859,7 @@
     "name": "config.get"
   },
   {
-    "description": "Read-only: resolve a fixed agent tier (small, medium, large, or xlarge) to its {backend, model, effort} under a harness, applying the same fallback chain (harness bucket, then default, then codex) agents.tier/playbook.render use. Reports resolved_from — the bucket that actually answered — so a caller can tell a harness-local hit from a cross-harness fallback. harness defaults to the current session's detected harness (or default when none is detected) when omitted. No session_key required.",
+    "description": "Resolve a tier (small, medium, large or xlarge) to backend, model and effort without spawning. For ordinary sizes, agents.tier and playbook.render try the detected harness bucket, then default, then codex. resolved_from identifies the answering bucket or bundle. Routed tiers include a trace. Leads and delegates can use this read-only lookup without session_key.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -1867,19 +1867,19 @@
           "type": "string"
         },
         "harness": {
-          "description": "Optional harness selector (e.g. codex, claude, pi). When omitted, defaults to the current session's detected harness, or default when none is known.",
+          "description": "Harness such as codex, claude or pi. Defaults to the detected session harness or default.",
           "type": "string"
         },
         "lead_harness": {
-          "description": "Optional root-lead harness simulation for @lead routing; overrides session_key discovery. Defaults to the caller harness when no root is known.",
+          "description": "Simulate the root harness for @lead, overriding discovery. Falls back to the caller harness if no root is known.",
           "type": "string"
         },
         "session_key": {
-          "description": "Optional ws session key for root-lead harness discovery.",
+          "description": "Optional ws session key for root-lead harness discovery. Unknown keys fail.",
           "type": "string"
         },
         "tier": {
-          "description": "Tier to resolve: small, medium, large, or xlarge; any other agent.spawn tier (a rendered role tier, alias, \u003charness\u003e.\u003ctier\u003e, or bundle) resolves through agent.tier_routing and reports its trace.",
+          "description": "A size or another agent.spawn tier (role, alias, \u003charness\u003e.\u003csize\u003e, bundle). agent.tier_routing can also redirect bare sizes.",
           "type": "string"
         }
       },
@@ -2483,7 +2483,7 @@
     "name": "worktree.list"
   },
   {
-    "description": "Render the ws project document map and active ticket inventory.",
+    "description": "Map ai-docs and list active tickets for the session worktree, including a count of tickets hidden by sparse checkout when applicable.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -2499,11 +2499,11 @@
     "name": "project_tree"
   },
   {
-    "description": "Read a bundled ws infra document by bare stem or filename.",
+    "description": "Load an infra document or bootstrap template from the bundled resources. Paths and stems containing '..' are rejected.",
     "inputSchema": {
       "properties": {
         "name": {
-          "description": "Infra document stem or filename, for example impl-playbook.",
+          "description": "Bare stem such as impl-playbook, optionally ending in .md.",
           "type": "string"
         }
       },
@@ -2515,11 +2515,11 @@
     "name": "infra.read"
   },
   {
-    "description": "Read a bundled ws convention document by bare stem or filename.",
+    "description": "Load a bundled convention by name. Paths are rejected. The aliases ticket, tickets and ticket-convention select ticket-conventions.",
     "inputSchema": {
       "properties": {
         "name": {
-          "description": "Convention document stem or filename, for example ticket-conventions.",
+          "description": "Bare stem such as ticket-conventions, optionally ending in .md.",
           "type": "string"
         }
       },
@@ -3667,7 +3667,7 @@
     "name": "dashboard.inbox_drain"
   },
   {
-    "description": "Discovery paginated by offset and limit; ticket_stem alone resolves any status or errors.",
+    "description": "Discovery is paginated by offset and limit. A lone ticket_stem resolves open or archived tickets except wip, or errors.",
     "inputSchema": {
       "properties": {
         "assigned_to_me": {
@@ -3675,7 +3675,7 @@
           "type": "boolean"
         },
         "fields": {
-          "description": "JSON keys to retain (format=json); empty keeps all. Invalid keys error.",
+          "description": "Keys to keep. Requires JSON if nonempty. Unknown keys error. Empty keeps all.",
           "items": {
             "type": "string"
           },
@@ -3686,11 +3686,11 @@
           "type": "string"
         },
         "include_done": {
-          "description": "Discovery also scans .done/.",
+          "description": "Include .done/.",
           "type": "boolean"
         },
         "include_dropped": {
-          "description": "Discovery also scans .dropped/.",
+          "description": "Include .dropped/.",
           "type": "boolean"
         },
         "limit": {
@@ -3719,18 +3719,18 @@
           "type": "string"
         },
         "statuses": {
-          "description": "Scan: ready, todo, idea, done, dropped.",
+          "description": "Scan ready, todo, idea or explicit wip. done/.done and dropped/.dropped need their include flags.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "ticket_stem": {
-          "description": "Exact stem; alone resolves that ticket.",
+          "description": "Exact ticket stem.",
           "type": "string"
         },
         "unleased_or_mine": {
-          "description": "Keep unleased or your tickets; drop those closed on origin (ownership index on).",
+          "description": "With index, keep yours or unleased unless closed on origin.",
           "type": "boolean"
         }
       },
@@ -3742,15 +3742,15 @@
     "name": "tickets.query"
   },
   {
-    "description": "Close a ticket to .done/ (status=done) or .dropped/ (status=dropped), writing the dated frontmatter field and optionally appending a ## Resolution section. Stages the change set atomically (frontmatter write -\u003e git add -\u003e git mv); does not commit. With the origin ticket ownership index, a lease held by another person (email) or another clone refuses the call unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone proceeds with a warning, and the lease never moves.",
+    "description": "Stamp the close date and optional ## Resolution on the ticket. Stage the frontmatter write, git add and git mv to .done/ or .dropped/ atomically without committing. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
-          "description": "With the origin ownership index, proceed although another person or clone holds the ticket's lease; it stays with its holder and the index records actor and reason. Only on the user's explicit instruction; needs a non-empty reason. Ignored without the index.",
+          "description": "Only on explicit user instruction, bypass refusal when another email or clone holds the lease. The origin index records actor and reason. Ignored without the index.",
           "type": "boolean"
         },
         "reason": {
-          "description": "Why the lease guard is overridden; required with the override.",
+          "description": "Required nonblank reason for the override.",
           "type": "string"
         },
         "resolution": {
@@ -3762,7 +3762,7 @@
           "type": "string"
         },
         "status": {
-          "description": "Close target: done or dropped.",
+          "description": "done or dropped (trimmed).",
           "type": "string"
         },
         "stem": {
@@ -3780,11 +3780,11 @@
     "name": "tickets.close"
   },
   {
-    "description": "Read the review-watermark ledger's effective frontier at current HEAD as base..head: verdict[ -\u003e ref]. The frontier folds contiguous clearing (pass/concern) slices from the latest bootstrap; a claimed, block, or routed line never advances it, and a pass -\u003e fix:\u003csha\u003e slice counts only once its fix commit is reachable. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text (open claims and pending fix witnesses are summarized when present); use format=json for structured base/head/verdict/ref/found output plus optional claimed_head (the sweep trigger cursor when claims extend past the frontier), open_claims (unclosed claimed slices), and pending_fix_heads (fix witnesses the frontier head does not yet contain; while non-empty the frontier head is not a standalone release cut).",
+    "description": "Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:\u003csha\u003e counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "bootstrap": {
-          "description": "When true and no ledger entry exists, create a baseline bootstrap entry at current HEAD. No-op (returns the existing entry) when one already exists.",
+          "description": "Opt in to creating a baseline at HEAD only for an empty ledger. Otherwise read only.",
           "type": "boolean"
         },
         "format": {
@@ -3804,7 +3804,7 @@
     "name": "review.marker"
   },
   {
-    "description": "Append a verdict entry to the review-watermark ledger, recording a completed sweep over base..head. Verdict is one of pass, concern, block, routed, bootstrap, claimed; ref is required when verdict is block. Immediate sweeps record claimed over their range at sweep start: it advances the sweep trigger cursor, never the release frontier. A pass or concern that closes a slice repaired by a later fix commit takes ref fix:\u003c40-hex-sha\u003e naming that commit. ref is a short token or ticket stem, never a local filesystem or cache path. With user approval, bootstrap + ref debt-reset accepts accumulated history unreviewed, including at the release gate.",
+    "description": "Append to the review-watermark ledger on the configured review track. For immediate sweeps, stamp claimed at the start to advance the sweep trigger cursor while leaving the release frontier unchanged. Record the completed verdict with a routed ticket for block or a fix:\u003c40-hex-sha\u003e witness for a repaired pass or concern. A bootstrap with debt-reset requires user approval.",
     "inputSchema": {
       "properties": {
         "base": {
@@ -3816,7 +3816,7 @@
           "type": "string"
         },
         "ref": {
-          "description": "Routed ticket stem for block; debt-reset with bootstrap for a user-approved acceptance of unreviewed history; fix:\u003c40-hex-sha\u003e on pass/concern for a repaired slice; optional otherwise. Never a local filesystem or cache path.",
+          "description": "Required ticket stem for block. Name the later fix commit for a repaired slice. With bootstrap, debt-reset accepts unreviewed history even at release. Otherwise optional. Short token only, never a local or cache path.",
           "type": "string"
         },
         "session_key": {
@@ -3824,7 +3824,15 @@
           "type": "string"
         },
         "verdict": {
-          "description": "One of: pass, concern, block, routed, bootstrap, claimed.",
+          "description": "Review ledger verdict.",
+          "enum": [
+            "pass",
+            "concern",
+            "block",
+            "routed",
+            "bootstrap",
+            "claimed"
+          ],
           "type": "string"
         }
       },
@@ -3839,15 +3847,15 @@
     "name": "review.stamp"
   },
   {
-    "description": "Move a ticket along idea \u003c-\u003e todo \u003c-\u003e ready; stages atomically, does not commit. Ready rejects epic, research and workset tickets (board artifacts, never execution targets) and tickets with a ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement resolve sage-review posture from config; actionable todo is ungated. With the ownership index, a lease held by another person (email) or another clone refuses unless dangerously_override_lease_status is true with a non-empty reason; a lease held by another track of the same clone warns; the lease never moves.",
+    "description": "Stage a ticket status change atomically without committing. Ready rejects epic, research and workset tickets and any ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement use the configured sage-review posture. Actionable todo is ungated. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
-          "description": "With the origin ownership index, proceed although another person or clone holds the ticket's lease; it stays with its holder and the index records actor and reason. Only on the user's explicit instruction; needs a non-empty reason. Ignored without the index.",
+          "description": "Only on explicit user instruction, bypass refusal when another email or clone holds the lease. The origin index records actor and reason. Ignored without the index.",
           "type": "boolean"
         },
         "reason": {
-          "description": "Why the lease guard is overridden; required with the override.",
+          "description": "Required nonblank reason for the override.",
           "type": "string"
         },
         "session_key": {
@@ -3859,7 +3867,7 @@
           "type": "string"
         },
         "to": {
-          "description": "Target status: idea, todo, or ready.",
+          "description": "idea, todo or ready (trimmed).",
           "type": "string"
         }
       },
@@ -3873,11 +3881,11 @@
     "name": "tickets.move"
   },
   {
-    "description": "Create a dated empty ticket stub with title and applicable sage-review posture; populate via tickets.template. With the assignee-aware flag on, set_assignee defaults to caller's git email; false leaves unassigned, array assigns emails. Warns if outside sparse-checkout scope (git drops it after commit). Returns path and promotion tip; does not stage or commit.",
+    "description": "Create a dated ticket stub with title and applicable sage-review posture. When assignee-aware, set_assignee defaults to the caller's git email. Returns path and promotion tip. Warns outside sparse-checkout scope where git drops it after commit. Leaves it unstaged and uncommitted.",
     "inputSchema": {
       "properties": {
         "initial_state": {
-          "description": "Ticket status: idea, todo, or ready.",
+          "description": "idea, todo or ready (trimmed).",
           "type": "string"
         },
         "session_key": {
@@ -3913,11 +3921,19 @@
     "name": "tickets.create_empty"
   },
   {
-    "description": "Return the fill-in body skeleton for a given ticket type. Use at creation time instead of loading the full ticket-conventions document.",
+    "description": "Get the frontmatter and body skeleton for a ticket type at creation time without loading the full ticket-conventions document.",
     "inputSchema": {
       "properties": {
         "type": {
-          "description": "Ticket category: feat, bug, refactor, chore, research, or epic.",
+          "description": "Ticket category.",
+          "enum": [
+            "feat",
+            "bug",
+            "refactor",
+            "chore",
+            "research",
+            "epic"
+          ],
           "type": "string"
         }
       },
@@ -3929,7 +3945,7 @@
     "name": "tickets.template"
   },
   {
-    "description": "Return a ticket-authoring phase's checklist item list as data, for installing into a single todo.add instruction. Use instead of following the phase's static prose section directly.",
+    "description": "Use these items in one todo.add instruction in place of the static ticket-authoring phase text.",
     "inputSchema": {
       "properties": {
         "phase": {
@@ -3941,7 +3957,15 @@
           "type": "string"
         },
         "type": {
-          "description": "Ticket category: feat, bug, refactor, chore, research, or epic.",
+          "description": "Ticket category.",
+          "enum": [
+            "feat",
+            "bug",
+            "refactor",
+            "chore",
+            "research",
+            "epic"
+          ],
           "type": "string"
         }
       },
@@ -3954,7 +3978,7 @@
     "name": "tickets.checklist"
   },
   {
-    "description": "Resolve the sage-review gate for a ticket landing; does not spawn reviewers. The epic todo landing runs design-only review on lead judgment when cross-child design has drifted, not at a status boundary; actionable todo calls fail; research and legacy worksets skip. Ready promotion runs actionable design and completeness review. Returns an action: skip, stop_blocked, stop_missing_route_facts, stop_open_decision_queue, ask or run (with reviewers and mode). Ready needs a ## Route Facts section; ready and epic todo are refused, before any write, while a ## Open Decision Queue section exists.",
+    "description": "Resolve the sage-review gate for a ticket landing without spawning reviewers. Epic todo supports design-only review on lead judgment of cross-child drift. Ready runs actionable design and completeness. Research and legacy worksets skip. Actionable todo fails. Ready needs ## Route Facts. Ready and epic todo refuse an existing ## Open Decision Queue before writes. Returns skip, stop_blocked, stop_missing_route_facts, stop_open_decision_queue, ask or run (reviewers and mode).",
     "inputSchema": {
       "properties": {
         "answer": {
@@ -3966,7 +3990,7 @@
           "type": "string"
         },
         "landing": {
-          "description": "Landing: todo runs epic design-only review (lead-judgment-invoked, not a boundary), ready runs actionable design and completeness, idea skips.",
+          "description": "Idea skips. Epic todo review is discretionary, independent of status changes.",
           "enum": [
             "idea",
             "todo",
@@ -3993,7 +4017,7 @@
     "name": "tickets.sage_gate"
   },
   {
-    "description": "Lead-only. Record sage-review verdicts after reviewers ran: aggregates design/completeness verdicts (incl. resolution: missing escalation), writes the resolved frontmatter posture, renders any Blocked section from the Go-owned template, and returns the applied posture. Does not stage or commit; the caller commits the posture change (and any other uncommitted edits it holds) via its own ws/git.commit. This is the thin, lead-only replacement for the former tickets.sage_record write; reviewers never call this tool.",
+    "description": "Lead-only. Record ticket sage-review verdicts after review. Replaces tickets.sage_record. Reviewers never call this tool. Aggregate design and completeness verdicts, escalate issues marked resolution: missing, stamp the current content and frontmatter, render any Blocked section from the built-in template and return the posture. Leaves changes unstaged. Commit them and any other edits with ws/git.commit.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -4032,11 +4056,11 @@
     "name": "tickets.sage_stamp"
   },
   {
-    "description": "Lease a ticket to your track in the origin ticket ownership index; the track is the current branch's merge root (a rootless impl branch needs track; a detached HEAD is refused). Refused for a ticket already in .done/ or .dropped/ on origin's review track (pull first), and for a lease held by another email, clone, or track, unless the user explicitly asked for dangerously_override_lease_status with a non-empty reason. Offline, the cached index decides and the success is pending. Without the index this is a plain ok. Text by default.",
+    "description": "Lease a ticket in the origin ownership index to the current branch's merge root. Detached HEAD fails. Supply track for rootless impl branches. Refuses tickets already in .done/ or .dropped/ on the origin review track. Pull first. Leases held by another email, clone or track require dangerously_override_lease_status. Offline, the cached index decides and success is pending. Without the index returns ok. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "dangerously_override_lease_status": {
-          "description": "Take over a lease the ownership rules refuse. Set only on the user's explicit instruction; requires reason.",
+          "description": "Take over only on explicit user instruction with nonblank reason.",
           "type": "boolean"
         },
         "format": {
@@ -4044,7 +4068,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why the lease is overridden; recorded in the index history. Required with dangerously_override_lease_status.",
+          "description": "Required for takeover. Recorded in index history.",
           "type": "string"
         },
         "session_key": {
@@ -4069,7 +4093,7 @@
     "name": "tickets.acquire"
   },
   {
-    "description": "Remove the caller's own lease on a ticket from the origin ticket ownership index. The owner is (git user.email, this clone's id, track); the track is the current branch's merge root unless track is given, which releases this email and clone's lease on that track from any checkout. Releasing a lease held by another owner (email, clone, or track) is refused; taking it over is an acquire. Offline on a clone that has used the index, the release is recorded as pending. In a project without the index this returns a plain ok and validates nothing. Defaults to compact text; use format=json for structured output.",
+    "description": "Release only your own lease in the origin ticket ownership index. Ownership matches git user.email, clone and track. The current branch's merge root is the default track. Use acquire for takeover. Offline after prior index use, release stays pending. Without the origin index returns ok without validation. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4085,7 +4109,7 @@
           "type": "string"
         },
         "track": {
-          "description": "Optional track (work line) the caller's own lease is recorded on, when it differs from the current branch's merge root.",
+          "description": "Specify another track to release from any checkout.",
           "type": "string"
         }
       },
@@ -4098,7 +4122,7 @@
     "name": "tickets.release"
   },
   {
-    "description": "Lead-only. Set up the origin ticket ownership index: pushes one index ref to origin with the user's git credentials and registers every open ticket (idea/, todo/, ready/) on origin's review-track. If another clone created it first, the existing index is adopted. With check=true it pushes nothing and reports the live state: initialized, uninitialized (origin reachable, no index), no-origin, or unreachable. Ask the user before running init. Defaults to compact text; use format=json for structured output.",
+    "description": "Lead-only. Ask the user before initializing the origin ticket ownership index. Push one index ref to origin and register every open idea, todo and ready ticket on the origin review track using the user's git credentials. Adopt an existing index if another clone won the race. Check reports initialized, uninitialized (reachable with no index), no-origin or unreachable. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "check": {
@@ -4122,7 +4146,7 @@
     "name": "tickets.index_init"
   },
   {
-    "description": "Run the ticket-write guardrails (stem/status-dir, frontmatter fence integrity, ready-landing sage-review posture, phase/Result heading well-formedness, close date-field presence) against ticket-shaped paths without staging or committing. These are the same hard guardrails git.commit enforces before it will commit a ticket-touching change; soft warnings are reported but never block. Non-ticket paths are silently skipped. Use standalone for mid-edit red/green feedback before staging.",
+    "description": "Validate ticket paths using the git.commit ticket-write guardrails without staging or committing. Check stem and status directory, frontmatter fences, ready sage-review posture, phase and Result headings and close dates. Skips non-ticket paths silently. Warnings never block.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4150,11 +4174,11 @@
     "name": "tickets.verify"
   },
   {
-    "description": "Allocate cache artifacts (path.write), local plans, or clone docs. Plans live under ai-docs/.plans/; clone docs under SharedDir/docs. Returns a bare path string; multiple stems return newline-separated paths. Cache artifacts (review, report, prompt) require the path.write token, not fs.write, and are writable only by the generating session; each agent generates its own and returns the path.",
+    "description": "Allocate a review, report or prompt cache artifact, a local plan under ai-docs/.plans/ or a shared clone doc under SharedDir/docs. Return a bare path or newline-separated paths for multiple stems. Only the generating session can write cache artifacts using its path.write token. Never use fs.write for those artifacts. Each agent generates and returns its own path.",
     "inputSchema": {
       "properties": {
         "kind": {
-          "description": "Generated path kind. \"review\", \"report\" and \"prompt\" allocate cache artifacts (\"report\" is for standalone reports and analyses, in its own directory; an older server refuses it, so check this enum first); \"plan\" allocates a repo-local implementation plan under ai-docs/.plans/; \"clone\" allocates a worktree-agnostic shared doc under the clone's SharedDir (readable \"\u003cstem\u003e-\u003csuffix\u003e.md\" filename), for the note.write clone-layer oversize nudge.",
+          "description": "Standalone reports and analyses have their own report directory. Check enum support first on older servers. Clone docs use \u003cstem\u003e-\u003csuffix\u003e.md across worktrees, including oversized clone notes from note.write.",
           "enum": [
             "review",
             "report",
@@ -4186,7 +4210,7 @@
     "name": "path.generate"
   },
   {
-    "description": "Write a workflow artifact once per path.generate token under the same session key. A write attempt consumes the token; call path.generate for a fresh path before writing again. Repository paths, another session's paths, and generated plan or clone paths are refused.",
+    "description": "Write a workflow artifact once under the generating session key. Every attempt consumes the token. Generate a new path to retry. Refuses repository, plan, clone and other sessions' paths.",
     "inputSchema": {
       "properties": {
         "content": {
@@ -4212,7 +4236,7 @@
     "name": "path.write"
   },
   {
-    "description": "Render and restore the ws workflow primitives manual and session state for a lead session_key. An unresolvable key returns a fail-loud notice and never mints a new key. Lead-only.",
+    "description": "Restore the workflow primitives manual and session state for a lead session_key. Lead-only. An unresolvable key returns a notice and never mints a replacement.",
     "inputSchema": {
       "properties": {
         "root": {
@@ -4232,7 +4256,7 @@
     "name": "workflow_manual"
   },
   {
-    "description": "Return only the Session State section (agenda/todos) for a lead session_key, with no manual reference text. A cheap alternative to workflow_manual for a caller that only needs 'what's my key and current state', costly right after compaction or during lead-revive. An unresolvable key returns the same fail-loud notice as workflow_manual and never mints a new key. Lead-only; workflow_manual itself is unchanged.",
+    "description": "Restore the agenda and todos for a lead session_key without manual text. Lead-only. Use workflow_manual for the Session Key section. An unresolvable key returns a notice and never mints a replacement. After compaction, use lead-revive if state is missing.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -4248,7 +4272,7 @@
     "name": "workflow_state"
   },
   {
-    "description": "Return a playbook's rendered procedure text inline (harness-aware, includes resolved, declared variables substituted). Available in both full and agentless product modes.",
+    "description": "Read a harness-specific playbook procedure inline with includes resolved and declared variables substituted. Available in full and agentless modes.",
     "inputSchema": {
       "properties": {
         "name": {
@@ -4256,7 +4280,7 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Optional caller's ws session key. When provided, prompt override-points resolve against the session's layered config; omit to render seed defaults.",
+          "description": "Optional caller session key to apply layered prompt overrides. Omit for seed defaults.",
           "type": "string"
         }
       },
@@ -4268,22 +4292,22 @@
     "name": "playbook.read"
   },
   {
-    "description": "Render a playbook to a worktree-scoped tmp file and return its path, its recommended tier when the playbook or name's size names one, and the config-resolved model and effort for it. A lead caller's render splices a minted child session key into the body. A top-level lead render of delegate-implementer with a non-blank context.plan_stem reserves an empty plan file under ai-docs/.plans/ and returns its path as a final plan-path: line.",
+    "description": "Write a new prompt file to the worktree cache and return its path, recommended tier when specified and config-resolved model and effort. Lead renders embed a new child session key. For a top-level lead rendering delegate-implementer, nonblank context.plan_stem reserves an empty file under ai-docs/.plans/ and adds a final plan-path: line.",
     "inputSchema": {
       "properties": {
         "context": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Optional template inputs. Optional plan_stem reserves a plan only for a top-level lead rendering delegate-implementer with a non-blank value.",
+          "description": "Template inputs, including plan_stem for eligible plan reservations.",
           "type": "object"
         },
         "name": {
-          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]; group explore|triage|implement|orchestrate|review|critique|design|ops, size small|medium|large|xlarge.",
+          "description": "\u003cstem\u003e[:\u003cgroup\u003e][:\u003csize\u003e]. Groups are explore|triage|implement|orchestrate|review|critique|design|ops. Use small|medium|large|xlarge for size, required with a group if the playbook declares no tier.",
           "type": "string"
         },
         "root_override": {
-          "description": "Delegate worktree path: the tmp file and child key bind to its Git worktree root.",
+          "description": "Select the delegate worktree for the prompt cache and child key. Defaults to the session root.",
           "type": "string"
         },
         "session_key": {
@@ -4978,7 +5002,7 @@
     "name": "memo.delete"
   },
   {
-    "description": "[Deprecated T0 alias] Brain now replies directly to the user in Companion Messenger without a Body relay; returns a structured deprecation notice.",
+    "description": "[Deprecated T0 alias] Companion-work lead only. Worker forwarding does not grant access. Returns a structured deprecation notice. Brain replies directly in Companion Messenger without a Body relay.",
     "inputSchema": {
       "properties": {
         "artifacts": {
@@ -4993,7 +5017,7 @@
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
+          "description": "Ignored. Always returns a JSON notice.",
           "type": "string"
         },
         "result": {
@@ -6111,11 +6135,11 @@
     "name": "ext.chat.propose_reaction"
   },
   {
-    "description": "Spawn a child. Read-only blocks commits and ticket changes. Turn reports arrive by mail; end your turn to receive them. Mail steers running turns where supported; wakes idle children.",
+    "description": "Spawn a child. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.",
     "inputSchema": {
       "properties": {
         "authority": {
-          "description": "Capped at your level.",
+          "description": "Lead or forwarding worker only. At most your level.",
           "enum": [
             "read-only",
             "workdir-write",
@@ -6124,7 +6148,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Absolute, or relative to the session's root. Default: the session's root. Excludes worktree.",
+          "description": "Absolute or relative to the session's root (default). Excludes worktree.",
           "type": "string"
         },
         "format": {
@@ -6132,7 +6156,7 @@
           "type": "string"
         },
         "label": {
-          "description": "User-facing label; workflow.lang or prompt line.",
+          "description": "Display label in workflow.lang or prompt line.",
           "type": "string"
         },
         "prompt": {
@@ -6144,19 +6168,19 @@
           "type": "string"
         },
         "system_prompt": {
-          "description": "Append to system prompt; excludes system_prompt_path.",
+          "description": "Append to system prompt. Excludes system_prompt_path.",
           "type": "string"
         },
         "system_prompt_path": {
-          "description": "File to append; absolute or relative to session root. Excludes system_prompt.",
+          "description": "Append file (absolute or relative to session root). Excludes system_prompt.",
           "type": "string"
         },
         "tier": {
-          "description": "Tier from agent.tiers: role:size, bundle, \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. Bare sizes may be refused.",
+          "description": "See agent.tiers for role:size, bundles, \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. Bare sizes may fail.",
           "type": "string"
         },
         "worktree": {
-          "description": "Acquired worktree as cwd+root; child key; root-relative; excludes cwd.",
+          "description": "Acquired worktree as cwd/root with child key. Root-relative. Excludes cwd.",
           "type": "string"
         }
       },
@@ -6171,7 +6195,7 @@
     "name": "agent.spawn"
   },
   {
-    "description": "Spawn a child with an in-memory playbook and one session key. Use playbook.render for sublead playbooks.",
+    "description": "Requires a lead or forwarding worker. Spawn from an in-memory playbook with one session key. Use playbook.render for sublead playbooks.",
     "inputSchema": {
       "properties": {
         "authority": {
@@ -6192,7 +6216,7 @@
           "type": "string"
         },
         "label": {
-          "description": "User-facing label; workflow.lang or prompt line.",
+          "description": "Display label in workflow.lang or prompt line.",
           "type": "string"
         },
         "playbook": {
@@ -6222,7 +6246,7 @@
     "name": "agent.spawn_playbook"
   },
   {
-    "description": "Interrupt a direct child's running turn. The child stays; unconsumed messages return to you, and its next message starts a new turn. Refuses an address you did not spawn directly. Text by default; format=json for structured output.",
+    "description": "Requires a lead or forwarding worker. Interrupt only a direct child. Unconsumed messages return to you. The child stays and its next message starts a new turn. Direct MCP defaults to text.",
     "inputSchema": {
       "properties": {
         "address": {
@@ -6247,15 +6271,15 @@
     "name": "agent.interrupt"
   },
   {
-    "description": "List active direct children, up to 10 recent inactive names, and counts for the rest. Send follow-ups with mailbox.send to the child's address.",
+    "description": "Requires a lead or forwarding worker. List direct children. The summary includes active children, up to 10 recent inactive names and counts for the rest. Follow up with mailbox.send to the child address.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for the full array. Set full=false for a compact JSON summary.",
+          "description": "In ws/do, omitted or blank format injects JSON and sets full=false unless supplied. Explicit \"json\" defaults to the full array, including on direct MCP. Direct MCP defaults to text.",
           "type": "string"
         },
         "full": {
-          "description": "Include all child details when true.",
+          "description": "Use full=true for all children or full=false for a compact summary even with explicit JSON.",
           "type": "boolean"
         },
         "session_key": {
@@ -6271,7 +6295,7 @@
     "name": "agent.list"
   },
   {
-    "description": "Discover role tiers, bundles, aliases, bare tiers, and explicit \u003charness\u003e.\u003csize\u003e / @lead.\u003csize\u003e for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.",
+    "description": "Requires a lead or forwarding worker. Find agent.spawn role tiers, bundles, aliases and explicit \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. agent.reject_bare_spawn_tier can bar bare sizes. Unavailable routes explain why. Direct MCP defaults to text.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -6291,10 +6315,11 @@
     "name": "agent.tiers"
   },
   {
-    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to hold and deliver the group's mail together (use timeout_sec for interactive children); mode \"turn_done\" is a deprecated alias for \"any_mail\".",
+    "description": "[Deprecated] Requires a lead or forwarding worker. Use agent.spawn or agent.spawn_playbook instead. Launch children with ordered results. Collect holds group mail for joint delivery. Set timeout_sec for interactive children.",
     "inputSchema": {
       "properties": {
         "agents": {
+          "description": "Child requests in result order.",
           "items": {
             "description": "Use agent.spawn_playbook arguments when playbook is present, else agent.spawn arguments. Omit session_key and format.",
             "type": "object"
@@ -6333,7 +6358,7 @@
     "name": "agent.spawn_batch"
   },
   {
-    "description": "[Deprecated] Use agent.spawn or agent.spawn_playbook instead; child reports arrive directly by mail. Release your active collection and deliver held messages together.",
+    "description": "[Deprecated] Requires a lead or forwarding worker. Release your active collection and deliver held messages together. Use agent.spawn or agent.spawn_playbook instead for direct reports by mail.",
     "inputSchema": {
       "properties": {
         "id": {
@@ -6354,7 +6379,7 @@
     "name": "agent.collection_release"
   },
   {
-    "description": "Give an owned descendant an exception within your reach. Paths and commands apply to ws tools immediately; authority and native widening apply at its next idle restart. Text by default; format=json for structured output.",
+    "description": "Requires a lead or forwarding worker with workdir-write or full. Add paths, commands or authority to existing grants on a descendant within your reach. Paths and commands apply to ws tools immediately. Authority and native access expand at the next idle restart. Direct MCP defaults to text.",
     "inputSchema": {
       "properties": {
         "address": {
@@ -6362,7 +6387,7 @@
           "type": "string"
         },
         "authority": {
-          "description": "workdir-write or full; capped at your level and its parent's.",
+          "description": "Raise to workdir-write or full, capped at your level and the parent's. Empty string leaves authority unset with paths or commands.",
           "type": "string"
         },
         "extra_commands": {
@@ -6398,6 +6423,7 @@
           "type": "array"
         },
         "format": {
+          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "note": {
@@ -6405,6 +6431,7 @@
           "type": "string"
         },
         "session_key": {
+          "description": "Your ws session key.",
           "type": "string"
         }
       },
@@ -6417,16 +6444,19 @@
     "name": "agent.grant"
   },
   {
-    "description": "Revoke a grant you or a session below you made on a descendant. Ws tools narrow immediately; native narrowing restarts at its next turn boundary. Text by default; format=json for structured output.",
+    "description": "Requires a lead or forwarding worker with workdir-write or full. Revoke only grants issued by you or your descendants. Revocation applies to ws tools immediately. Native narrowing restarts at the next turn boundary. Direct MCP defaults to text.",
     "inputSchema": {
       "properties": {
         "address": {
+          "description": "Descendant address from agent.spawn or agent.list.",
           "type": "string"
         },
         "all": {
+          "description": "Revoke every active grant or fail if any is outside your scope. JSON revoked lists all removed IDs. Excludes grant_id.",
           "type": "boolean"
         },
         "format": {
+          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "grant_id": {
@@ -6434,6 +6464,7 @@
           "type": "string"
         },
         "session_key": {
+          "description": "Your ws session key.",
           "type": "string"
         }
       },

@@ -48,6 +48,7 @@ const CHOICES = {
   tiers: [
     { name: 'deep-design', trace: 'deep-design', harness: 'claude', model: 'claude-opus-4-7', effort: 'max' },
     { name: 'fast-codex', trace: 'fast-codex', harness: 'codex', model: 'gpt-5.4-mini', effort: 'low' },
+    { name: 'ws-pin-hidden', trace: 'ws-pin-hidden', harness: 'codex', model: 'gpt-5.4', effort: 'high' },
     { name: 'broken-tier', error: 'tier "broken-tier": unavailable' }
   ],
   last: {}
@@ -182,6 +183,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           // 1. Searchable Named Tier pill
           const tierInp = modal.locator('[data-tier-picker]');
           await tierInp.click();
+          assert.equal(await modal.locator('.ns-tier .ns-cb-list li[data-val="ws-pin-hidden"]').count(), 0, 'pin tiers stay out of the picker');
           await tierInp.fill('fast');
           assert.equal(await modal.locator('.ns-tier .ns-cb-list li:not(.none)').count(), 1, 'tier filter narrows list');
           assert.equal(await modal.locator('.ns-tier .ns-cb-list li[data-val="fast-codex"]').isVisible(), true);

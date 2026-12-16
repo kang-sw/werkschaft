@@ -117,6 +117,53 @@ test('single slim header carries accessible precedence, path and attention-only 
 });
 
 
+test('project scope reads Global concrete models, explains why it cannot author them and can leave them', async () => {
+  const pin = 'ws-pin-aaaaaaaa', opened = [];
+  const f = await mountEditor({
+    scope: 'project',
+    canOpenScope: s => s === 'global',
+    openScope: s => { opened.push(s); return true; },
+    storedGlobal: {bundles: {[pin]: {harness: 'claude', model: 'opus', effort: 'high'}}},
+    storedProject: {nodes: {review: {'*': pin, small: pin, large: pin}, explore: {'*': 'codex.*'}}}
+  });
+  const control = key => f.card.querySelector('[data-tier-inspector] [data-insp-ctl="' + key + '"]');
+  const stored = () => JSON.parse(JSON.stringify(f.state.scopes.project.cur));
+  selectNode(f.card, 'review');
+  const values = f.card.querySelectorAll('[data-tier-inspector] .tr-cx-value');
+  assert.deepEqual(values.map(v => v.textContent), ['claude · opus · high', 'claude · opus · high', 'claude · opus · high']);
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-bundle-model'), null, 'no concrete inputs');
+  assert.doesNotMatch(f.card.querySelector('[data-tier-inspector]').textContent, /ws-pin-/);
+  const hint = f.card.querySelector('.tr-cx-scope');
+  assert.ok(hint.textContent.startsWith(enTable['js.settings.tier_routing.insp.concrete.global_only']));
+  for (const key of ['*:mode-concrete', 'small:mode-concrete']) {
+    assert.equal(control(key).disabled, true);
+    assert.equal(control(key).getAttribute('aria-describedby'), hint.id);
+  }
+  assert.equal(f.previews.length, 0);
+  control('scope:global').click();
+  assert.deepEqual(opened, ['global']);
+
+  control('small:mode-follow').click();
+  await tick();
+  assert.equal(stored().nodes.review.small, undefined);
+  control('large:mode-tier').click();
+  await tick();
+  control('*:mode-tier').click();
+  await tick();
+  assert.deepEqual(stored(), {nodes: {explore: {'*': 'codex.*'}}}, 'leaving clears pointers and writes no bundle');
+  const target = control('*:target');
+  target.value = 'harness:codex';
+  target.dispatchEvent({type: 'change', bubbles: true});
+  await tick();
+  assert.deepEqual(stored(), {nodes: {review: {'*': 'codex.*'}, explore: {'*': 'codex.*'}}});
+  assert.deepEqual(f.previews.map(p => p.scope), f.previews.map(() => 'project'));
+
+  const plain = await mountEditor({scope: 'project', storedProject: {nodes: {review: {'*': 'codex.*'}}}});
+  selectNode(plain.card, 'review');
+  assert.ok(plain.card.querySelector('.tr-cx-scope'), 'the reason shows without a pin');
+  assert.equal(plain.card.querySelector('.tr-open-scope'), null, 'no link without a Global page');
+});
+
 const bundleSlot = {harness: 'werk', provider: 'openai', model: 'model-a', effort: 'high'};
 const readOnlyDialog = card => {
   const d = card.querySelector('dialog.bm-dialog[open]');
