@@ -769,3 +769,55 @@ func TestRAMSnapshotAliasMissingDirectoryBecomesSymlink(t *testing.T) {
 	changed(filepath.Base(dir))
 	checkSnapshotValue(t, reader, "target")
 }
+
+func TestRAMSnapshotAliasAfterDirectIdentityRecovery(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		t.Run(operation, func(t *testing.T) {
+			quietSnapshotWatches(t)
+			parent := wstestutil.CanonicalTempDir(t)
+			dir := filepath.Join(parent, "reader")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			reader := filepath.Join(dir, "config.json")
+			writeSnapshotFixture(t, reader, "old")
+			checkSnapshotValue(t, reader, "old")
+			oldID := cachedSnapshotCandidate(t, reader).watchedID
+			// Retain the old directory so its inode cannot be reused.
+			if err := os.Rename(dir, filepath.Join(parent, "retained")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			writeSnapshotFixture(t, reader, "recovered")
+			newID := nativeConfigPathProbe().directoryID(dir)
+			if oldID == (wsstate.FileID{}) || newID == (wsstate.FileID{}) || oldID == newID {
+				t.Fatal("fixture requires distinct nonzero directory identities")
+			}
+			InvalidatePath(reader)
+			checkSnapshotValue(t, reader, "recovered")
+			c := cachedSnapshotCandidate(t, reader)
+			if !c.healthy || c.directory.rearm.Load() {
+				t.Fatal("direct reader did not recover a healthy watch")
+			}
+			pinSnapshotLeases(t, dir)
+			writerDir := filepath.Join(parent, "distinct-alias")
+			writer := filepath.Join(writerDir, "config.json")
+			p := aliasWriterProbe(writerDir, dir)
+			if p.directoryID(writerDir) != newID {
+				t.Fatal("alias probe does not match replacement identity")
+			}
+			var publication configPublication
+			if operation == "publish" {
+				publication = p.capture(writer)
+			}
+			raw := writeSnapshotFixture(t, reader, "updated")
+			if operation == "invalidate" {
+				raw = nil
+			}
+			p.publish(writer, raw, publication)
+			checkSnapshotValue(t, reader, "updated")
+		})
+	}
+}

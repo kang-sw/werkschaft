@@ -43,7 +43,7 @@ type fileSnapshot struct {
 	harnessInstructions       map[string]cachedHarnessInstructions
 }
 type configDirectory struct {
-	canonicalDir string         // Empty when an ancestor may retarget outside the watch.
+	canonicalDir string         // Empty for retargetable ancestors or unverified direct watches.
 	watchedID    wsstate.FileID // Zero for parent watches and unverified directories.
 	revision     atomic.Uint64
 	healthy      atomic.Bool
@@ -127,6 +127,11 @@ func (d *configDirectory) start(dir string, now time.Time, probedID *wsstate.Fil
 			d.watchedID = *probedID
 		} else {
 			d.watchedID = nativeConfigPathProbe().directoryID(dir)
+		}
+		if d.watchedID == (wsstate.FileID{}) {
+			// An unverified direct watch must admit alias identity probes even
+			// with a different hint. Keep missing parent-watch hints intact.
+			d.canonicalDir = ""
 		}
 	}
 	if next != "" {
