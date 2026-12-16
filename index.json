@@ -517,7 +517,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-16T09:43:26Z",
         "impl": {
           "branch": "impl/develop/yelp-slimy-bonus"
@@ -536,6 +536,9 @@
           "branch": "impl/develop/sulk-doozy-nutty"
         }
       }
+    },
+    "261216-bug-wsagent-void-cancelled-steer-drain-false-notice": {
+      "registered_at": "2026-12-16T10:10:15Z"
     },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
