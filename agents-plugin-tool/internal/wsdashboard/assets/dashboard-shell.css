@@ -85,3 +85,26 @@ body.tk-paged .ixmain { display: none; }
 .shell-bottom .d-ins-entry:hover { background: color-mix(in srgb, var(--wb-fg) 10%, transparent); color: var(--wb-fg); }
 .shell-bottom .d-ins-entry:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
 .shell-bottom .d-ins-entry .i { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+
+/* Diagnostics Perfetto trace capture: a status-bar recording control (desktop shell only,
+   shown while the shell reports starting/recording/stopping) and the matching gear-menu row. */
+.shell-bottom .bot-btn.trace-rec[hidden] { display: none; }
+.shell-bottom .bot-btn.trace-rec[data-trace-phase] {
+  width: auto;
+  padding: 0 6px;
+  color: var(--wb-danger);
+  background: color-mix(in srgb, var(--wb-danger) 12%, transparent);
+}
+.shell-bottom .bot-btn.trace-rec[data-trace-phase]:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--wb-danger) 20%, transparent); }
+.shell-bottom .bot-btn.trace-rec[aria-disabled="true"] { cursor: default; opacity: .7; }
+.shell-bottom .trace-rec .trace-dot { width: 7px; height: 7px; flex: none; border-radius: 999px; background: currentColor; }
+.shell-bottom .trace-rec[data-trace-phase="recording"] .trace-dot { animation: trace-rec-pulse 1.4s ease-in-out infinite; }
+@keyframes trace-rec-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .shell-bottom .trace-rec[data-trace-phase="recording"] .trace-dot { animation: none; }
+}
+@media (max-width: 600px) {
+  .shell-bottom .bot-btn.trace-rec[data-trace-phase] { width: auto; padding: 0 6px; }
+}
+#trace-open[aria-disabled="true"] { cursor: default; opacity: .7; }
+#trace-open[data-trace-phase="recording"] .gk { color: var(--wb-danger); }
