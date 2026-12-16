@@ -163,6 +163,26 @@ Build the T0 daemon search backend across `agents-plugin-tool/internal/wswhitebo
    - Benchmark (under `//go:build timing` or standard `go test -bench`) on a synthetic ~500-topic board fixture recording cold search latency, cached warm search latency, concurrent `wb:update` wait latency, and heap/RSS delta and Windows file operations per cold, warm and cached action in `### Result` so a data-backed decision on future FTS5 indexing can be made.
    - Run `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `board_db_open_pragmas_test.go`, `board_db_lifecycle_test.go`, and `go vet` (host-neutral via `ws/exec.locked`).
 
+### Result (b3772e1e90) - 2026-12-16
+
+Added the T0 session GET, held-slot batch reader, visible-text ranking, one retry on change and registry-wide encoded LRU. The v1 schema, pragmas and connection count are unchanged. Each anchored hit includes `visibleAfter`, the number of later renderable entries in the topic. The range API's raw remaining count includes hidden events and cannot split a visible gap. SQL cancellation stays cooperative between bounded operations to protect the shared connection.
+
+Remote focused ordinary and race tests passed for BoardSearch in wswhiteboard, wsdashboard and mcp, including sparse-resident/cold parity, mutation barriers, cancellation, TTL and >8 MiB delivery. Race coverage also passed BoardDB open pragmas, close/checkpoint, process recovery and idle thresholds. TestTestwaitRatchet, TestWindowsTestStaticGuards, go vet on all three packages, timing-tag mcp vet and Windows amd64 timing test cross-compile passed with zero warnings.
+
+`go test -tags timing ./internal/mcp -run '^$' -bench '^BenchmarkBoardSearch500' -benchtime=1x -count=1` passed on Linux amd64. One sample per action from source to encoded JSON on 500 topics (450 closed), 2,000 items, 35,000 entries, 1,000 panels with three versions, 63,101,320 serialized bytes. Cold means registry admission with potentially warm OS cache. The selective Korean query yielded 50 hits and jump p42 yielded 1,204.
+
+| Mode | Cold / warm miss / cache hit | Heap delta bytes in same order | RSS delta bytes | Wrapper file ops |
+|---|---|---|---|---|
+| Quick | 3.117 s / 2.979 s / 3.50 µs | -2107200 / 2441400 / 208 | 10166272 / 757760 / 0 | 1 / 0 / 0 |
+| Board | 2.711 s / 2.497 s / 3.60 µs | -3931592 / 12332616 / 208 | -1015808 / 987136 / 0 | 2 / 0 / 0 |
+| Jump | 0.912 s / 0.691 s / 4.03 µs | -10553848 / 6760304 / 208 | 7217152 / -1343488 / 0 | 2 / 0 / 0 |
+
+Warm misses made 2,034 visits, hits zero. Both had zero admissions and wrapper writes. One registry update while search paused outside ownership waited 9.78 µs for admission and took 2.698 s total. Maximum measured extraction callback was 326 µs over 2,013 visits after the update. These samples do not measure worst-case wait or peak memory. GC can produce negative deltas. Wrapper counts exclude direct OS and SQLite VFS calls. The remote host has no native Windows counters. The lead accepted a separate Windows process-I/O canary after the Office pause.
+
+Search-specific decoding, prepared fuzzy queries and jump filtering reduced warm misses from 6.75 / 5.19 / 3.58 s respectively. The remaining multi-second text latency warrants a separate indexing evaluation under (4953), including subsequence fallback. No FTS table or permanent corpus was added.
+
+Full correctness, fit, test and performance review covered `0bf10f5ad7..b3772e1e90` and repair `b3772e1e90..3a7a3f8bdf`. The second round confirmed board Markdown dialect parity, compact-span boundary coverage and incremental LRU eviction. No Critical or Important findings remain. Four optional fit suggestions concern helper duplication and test-only code.
+
 ### Phase 2: Cut over Command Palette to `/board/search`, remove automatic full-board HTML hydration, and add async on-demand single-target jump
 
 Build on Phase 1's landed `GET /s/{replyID}/board/search` route across `agents-plugin-tool/frontend/src/` and `agents-plugin-tool/internal/wsdashboard/assets/`:
