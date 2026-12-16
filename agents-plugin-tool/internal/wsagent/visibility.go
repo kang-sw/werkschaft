@@ -28,7 +28,7 @@ func (c *conv) setHidden(hidden bool) error {
 	if !c.rec.Lead {
 		return badRequest("archive applies to a hosted lead session only")
 	}
-	if hidden && c.rec.HolderID != "" && !c.r.scanDone() {
+	if hidden && c.rec.HolderID != "" && !c.r.holderScanDone(c.rec.HolderID) {
 		return conflict("the session is rejoining its holder; archive again after the holder scan")
 	}
 	unlock, ok := c.lockRow()

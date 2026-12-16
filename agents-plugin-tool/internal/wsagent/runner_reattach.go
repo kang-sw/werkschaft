@@ -220,10 +220,7 @@ func (c *conv) reattach() {
 func (c *conv) checkReattach() {
 	// Before the first scan an unlisted holder may be one not attached yet;
 	// holdersScanned asks again after it.
-	if c.replaying && c.proc == nil && c.rejoinErr != "" && c.r.scanDone() {
-		if host, ok := c.r.opts.Holders.(startupHolderHost); ok && strings.HasPrefix(c.rec.HolderID, "gs-") && host.ListForStartup(true).Incomplete {
-			return
-		}
+	if c.replaying && c.proc == nil && c.rejoinErr != "" && c.r.holderScanDone(c.rec.HolderID) {
 		// A worker rejoin that failed (reattach) has no process to replay
 		// into. End the recovery so the start put off until the scan runs;
 		// it ends the held process first (retireHolder).
@@ -246,14 +243,8 @@ func (c *conv) checkReattach() {
 	}
 	id, _, _ := hp.HolderInfo()
 	listed, attached := false, false
-	host, split := c.r.opts.Holders.(startupHolderHost)
-	shard := strings.HasPrefix(id, "gs-")
-	var inventory wsholder.Listing
-	if split {
-		inventory = host.ListForStartup(shard)
-	} else {
-		inventory = c.r.opts.Holders.List()
-	}
+	_, split := c.r.opts.Holders.(startupHolderHost)
+	inventory := holderInventory(c.r.opts.Holders, id)
 	for _, info := range inventory.Holders {
 		if info.ID == id {
 			listed, attached = true, info.Attached
@@ -328,7 +319,7 @@ func (c *conv) checkReattach() {
 		// A shared host PID cannot prove a virtual child's absence. Until
 		// its own pass completes, neither a dead placeholder nor the legacy
 		// liveness timeout is evidence that the child is gone.
-		if split && shard && inventory.Incomplete {
+		if split && shardStartup.covers(id) && inventory.Incomplete {
 			return
 		}
 		if incompleteCensusCoversHolder(id, c.rec.HostPID, inventory, c.r.opts.Alive) {

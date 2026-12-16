@@ -238,7 +238,7 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	// Keep the detached association until Stop succeeds. A failed Stop may
 	// already have removed the holder, so retry before the ordinary list/gone
 	// path, which would publish a second terminal result for this turn.
-	if err := c.r.opts.Holders.Stop(rec.HolderID); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := stopHolder(c.r.opts.Holders, rec.HolderID); err != nil {
 		c.setStatus(func() { c.lastErr = fmt.Sprintf("retire downgraded worker: %v", err) })
 		return true
 	}

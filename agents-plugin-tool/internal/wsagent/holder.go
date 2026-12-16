@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -423,6 +424,37 @@ func (h *holderChild) kill() {
 	go func(id string) { _ = h.host.Stop(id) }(h.id)
 }
 
+func inventoryHasHolder(inventory wsholder.Listing, id string) bool {
+	return slices.ContainsFunc(inventory.Holders, func(info wsholder.Info) bool { return info.ID == id })
+}
+
+// A shard can disappear from the index between a listing and Stop.
+// ErrUnknownHolderIncomplete wraps ErrUnknownHolder, so preserve it before
+// applying the legacy rule that an unknown holder is already gone.
+func stopHolder(host HolderHost, id string) error {
+	err := host.Stop(id)
+	if err == nil {
+		return nil
+	}
+	shard := shardStartup.covers(id)
+	if shard && errors.Is(err, wsholder.ErrUnknownHolderIncomplete) {
+		return err
+	}
+	if !errors.Is(err, wsholder.ErrUnknownHolder) {
+		return err
+	}
+	if shard {
+		inventory := holderInventory(host, id)
+		if inventory.Incomplete {
+			return wsholder.ErrUnknownHolderIncomplete
+		}
+		if inventoryHasHolder(inventory, id) {
+			return err
+		}
+	}
+	return nil
+}
+
 // stop closes the child's input, waits closeGrace for it to exit on its
 // own, then ends the holder, which terminates and finally kills the child.
 // An input the holder refuses (it is gone, as after kill, or detached)
@@ -439,7 +471,7 @@ func (h *holderChild) stop(exited <-chan struct{}) {
 			}
 		}
 	}
-	if err := h.host.Stop(h.id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := stopHolder(h.host, h.id); err != nil {
 		h.mu.Lock()
 		h.stopErr = err
 		h.mu.Unlock()

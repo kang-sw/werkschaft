@@ -106,12 +106,25 @@ func TestDowngradeRetirementRetriesStop(t *testing.T) {
 	}
 }
 
+func TestShardDowngradeRetirementIncompleteStop(t *testing.T) {
+	testDowngradeRetirement(t, "shard incomplete")
+}
+
 func testDowngradeRetirement(t *testing.T, stopError string) {
 	t.Helper()
 	h, reports := newHeldWorkerHarness(t)
 	worker, holder := spawnRecoveryWorker(t, h)
 	h.runner.Close()
 	h.holders.restart()
+	if stopError == "shard incomplete" {
+		const shard = "gs-downgrade-1"
+		rekeyShardWorkers(t, h, 4104, []struct {
+			convID  string
+			oldID   string
+			shardID string
+		}{{worker.ID, holder, shard}})
+		holder = shard
+	}
 	child := h.record(worker.ID)
 	now := h.opts.Now().UTC().Truncate(time.Second)
 	child.Parent = &ParentRef{Kind: ParentConversation, ReplyID: "zzparent"}
@@ -143,7 +156,7 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 		h.holders.set(func() { h.holders.stopErr = errors.New("fixture stop failure") })
 	}
 	h.start()
-	wait(t, "holder scan", h.runner.rejoined)
+	wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
 	if stopError != "" {
 		c := h.runner.conv(worker.ID)
 		c.do(func() {
@@ -153,6 +166,27 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 		})
 		if rec := h.record(worker.ID); rec.HolderID != holder || !rec.TurnOpen || len(reports.list()) != 0 {
 			t.Fatal("failed stop prematurely retired or published the child")
+		}
+		if stopError == "shard incomplete" {
+			// A retry can lose sight of a previously matched virtual child.
+			// Even a plain unknown result needs a complete absence check.
+			retry := func() {
+				t.Helper()
+				if !c.do(c.heartbeat) {
+					t.Fatal("retiring worker loop ended")
+				}
+				rec := h.record(worker.ID)
+				if rec.HolderID != holder || !rec.TurnOpen || rec.HandedOffAt == "" ||
+					len(reports.list()) != 0 || h.holders.opCount("launch") != 1 {
+					t.Fatalf("retired or replaced an unresolved shard: holder=%q ops=%v", rec.HolderID, h.holders.opList())
+				}
+			}
+			h.holders.set(func() { h.holders.stopErr = fmt.Errorf("retry: %w", wsholder.ErrUnknownHolderIncomplete) })
+			retry()
+			h.holders.vanish(holder)
+			h.holders.set(func() { h.holders.incomplete = true })
+			retry()
+			h.holders.set(func() { h.holders.incomplete = false })
 		}
 		if stopError == "queued mail" {
 			h.send(worker.ID, "wake after stop succeeds")

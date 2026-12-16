@@ -2,6 +2,8 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,7 +53,6 @@ func (f *runnerScanHolders) ListForStartup(shards bool) wsholder.Listing {
 
 func restartWithShardScan(t *testing.T, h *leadHarness, host *runnerScanHolders) {
 	t.Helper()
-	h.opts.Holders = host
 	h.opts.heartbeat = time.Hour
 	h.runner = NewRunner(h.opts)
 	h.runner.SetEndpoint("http://127.0.0.1:1")
@@ -104,6 +105,7 @@ func TestShardScanLateWorkerRejoin(t *testing.T) {
 			clock := newTestClock()
 			h.opts.Now = clock.Now
 			h.opts.Alive = func(int) bool { return false }
+			h.opts.Holders = host
 			restartWithShardScan(t, h, host)
 			if hello, _, ok := h.runner.ResolveMCPToken(legacyBefore.MCPToken); !ok || hello.Env[EnvAgentSessionKey] != legacyBefore.WSKey || h.record(legacy).HolderID != legacyHolder {
 				t.Fatal("legacy holder or MCP identity changed before publication")
@@ -187,11 +189,102 @@ func TestShardScanLateWorkerRejoin(t *testing.T) {
 	}
 }
 
+func TestShardScanArchiveDuringIncompleteDiscovery(t *testing.T) {
+	h, pi := newPiRPCFixture(t, nil)
+	h.holders.onInput = func(id string, data []byte, eof bool) {
+		var req struct{ ID, Type string }
+		if eof || json.Unmarshal(data, &req) != nil {
+			return
+		}
+		h.holders.out(id, jsonLine(map[string]any{
+			"type": "response", "command": req.Type, "id": req.ID, "success": true,
+			"data": map[string]any{"sessionId": "pi-archive", "models": []any{}, "levels": []string{"low"}},
+		}))
+		if req.Type == "prompt" {
+			h.holders.out(id, `{"type":"agent_start"}`, `{"type":"turn_start"}`, `{"type":"agent_settled","aborted":false}`)
+		}
+	}
+	h.start()
+	id := h.lead(BackendPiRPC, LeadOptions{}).ID
+	h.send(id, "before restart")
+	original := h.holder(id)
+	h.idle(id)
+	h.runner.Close()
+	h.holders.restart()
+	before := h.record(id)
+	h.holders.mu.Lock()
+	child := h.holders.holders[original]
+	delete(h.holders.holders, original)
+	h.holders.mu.Unlock()
+
+	scan := newRunnerScanHolders(h.holders)
+	h.opts.Holders = struct {
+		*piFixtureHolders
+		startupHolderHost
+	}{pi, scan}
+	restartWithShardScan(t, h, scan)
+	tryArchive := func(phase string) {
+		t.Helper()
+		if _, err := h.runner.SetHidden(id, true); !isConflict(err) || h.state(id).Hidden {
+			t.Fatalf("%s: archive should remain retryable and visible, got %v", phase, err)
+		}
+		if _, err := h.runner.SetHidden(id, false); err != nil {
+			t.Fatal(err)
+		}
+		h.send(id, phase)
+		if rec := h.record(id); rec.HolderID != original || rec.HostPID != before.HostPID ||
+			rec.MCPToken != before.MCPToken || h.holders.opCount("launch") != 1 {
+			t.Fatalf("%s: lost or replaced original binding, holder=%q ops=%v", phase, rec.HolderID, h.holders.opList())
+		}
+	}
+	tryArchive("stalled")
+	close(scan.first)
+	wstestutil.WaitSignal(t, "retry after incomplete shard pass", scan.retry)
+	tryArchive("incomplete")
+
+	// A start after a failed close can also reach retirement directly.
+	c := h.runner.conv(id)
+	var retireErr error
+	if !c.do(func() { retireErr = c.retireHolder() }) || !errors.Is(retireErr, wsholder.ErrUnknownHolderIncomplete) || h.record(id).HolderID != original {
+		t.Fatalf("missing shard retired on incomplete evidence: %v", retireErr)
+	}
+	h.holders.set(func() { h.holders.holders[original] = child })
+	h.holders.Scan()
+	close(scan.complete)
+	waitReplaySettled(t, h, id)
+	h.idle(id)
+	if got := strings.Join(h.holders.inputs(original, "prompt"), " "); !strings.Contains(got, "stalled") || !strings.Contains(got, "incomplete") {
+		t.Fatal("the original Pi child did not receive both held sends")
+	}
+
+	// The inventory can change between the archive check and Stop. Both
+	// stream close and the subsequent retirement must retain the binding.
+	h.holders.set(func() { h.holders.stopErr = fmt.Errorf("stop: %w", wsholder.ErrUnknownHolderIncomplete) })
+	if _, err := h.runner.SetHidden(id, true); !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) || h.record(id).HolderID != original {
+		t.Fatalf("archive lost the incomplete stop: %v", err)
+	}
+	h.holders.set(func() { h.holders.stopErr = nil })
+	if st, err := h.runner.SetHidden(id, true); err != nil || !st.Hidden || h.record(id).HolderID != "" || holderListed(h, original) {
+		t.Fatalf("archive failed to retire original: %v ops=%v", err, h.holders.opList())
+	}
+	if _, err := h.runner.SetHidden(id, false); err != nil {
+		t.Fatal(err)
+	}
+	h.send(id, "after archive")
+	next := h.holder(id)
+	ops := h.holders.opList()
+	stop := slices.Index(ops, "stop "+original)
+	if next == original || stop < 0 || slices.Index(ops, "launch-shard "+next) <= stop || h.holders.opCount("launch") != 2 {
+		t.Fatalf("next launch must follow original stop: %v", ops)
+	}
+}
+
 func TestShardScanRunnerShutdown(t *testing.T) {
 	for _, pass := range []string{"initial", "retry"} {
 		t.Run(pass, func(t *testing.T) {
 			h := newLeadHarness(t)
 			host := newRunnerScanHolders(h.holders)
+			h.opts.Holders = host
 			restartWithShardScan(t, h, host)
 			if pass == "retry" {
 				close(host.first)

@@ -271,7 +271,7 @@ func (c *conv) releaseHolder(proc Process) {
 	if !ok || c.rec.HolderID == "" {
 		return
 	}
-	if c.replaying && !c.r.scanDone() {
+	if c.replaying && !c.r.holderScanDone(c.rec.HolderID) {
 		// ErrUnknownHolder is not proof of absence before the first scan.
 		// Retain the resume/start fence even if another control stops this
 		// restored transport while the archived holder is still unscanned.

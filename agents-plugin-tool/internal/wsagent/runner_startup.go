@@ -478,6 +478,21 @@ func (scope startupScope) covers(id string) bool {
 	return scope == allStartup || (scope == shardStartup) == strings.HasPrefix(id, "gs-")
 }
 
+// Keep exit retries and absence checks in the holder's own namespace.
+// In particular, a Core retirement must not wait on a shard acknowledgement.
+func holderInventory(host HolderHost, id string) wsholder.Listing {
+	if split, ok := host.(startupHolderHost); ok {
+		return split.ListForStartup(shardStartup.covers(id))
+	}
+	return host.List()
+}
+
+// Publication only waits for the non-shard scan. A shard can still be
+// missing from the index during its first pass and subsequent retries.
+func (r *Runner) holderScanDone(id string) bool {
+	return r.scanDone() && (!shardStartup.covers(id) || !holderInventory(r.opts.Holders, id).Incomplete)
+}
+
 // Failed stops and writes leave the binding pending. Each completed
 // namespace can release its notices once, independently of the other.
 func (r *Runner) sendHeldNotices(notices map[string]func()) {
