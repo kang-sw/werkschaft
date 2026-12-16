@@ -274,7 +274,8 @@ test('boardJump, selected-topic palette navigation and anchorRestore do not depe
   assert.ok(!/isNear|virtualIsNearNode|frameNear/.test(jump));
   const paletteSrc = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
   const topic = 'far-selected-topic', events = [];
-  let nearQueries = 0, bulkHydrations = 0, releaseOverview = null;
+  let nearQueries = 0, bulkHydrations = 0, releaseOverview = null, landedTarget = null, signalExit;
+  const overviewExit = new Promise(resolve => { signalExit = resolve; });
   const section = {
     tagName: 'SECTION', parentElement: null, offsetWidth: 0,
     classList: { remove() {}, add() {} },
@@ -283,11 +284,10 @@ test('boardJump, selected-topic palette navigation and anchorRestore do not depe
   const ctx = {
     doc: { body: { classList: { contains: () => false } } },
     window: {
-      addEventListener() {},
-      WsOverview: { holding: () => true, exit(kind, done) { releaseOverview = done; } },
-      wbHistory: { navigate() { events.push('land:' + topic); } },
+      WsOverview: { holding: () => true, exit(kind, done) { releaseOverview = done; signalExit(); } },
+      wbHistory: { navigate(target) { landedTarget = target; events.push('land'); } },
       WsBoardVirtual: {
-        isNear() { nearQueries++; return true; },
+        isNear() { nearQueries++; return false; },
         holdTarget(k) {
           events.push('hold:' + k);
           const release = ctx.virtualHoldTarget(k);
@@ -295,18 +295,15 @@ test('boardJump, selected-topic palette navigation and anchorRestore do not depe
         },
       },
     },
-    live: false, rid: 's1',
+    live: false,
     cancelBoardJump() {},
-    region: () => ({ querySelector: () => null }),
+    region: () => ({}),
     sessionCurrent: () => () => true,
-    toast() {}, wsT: k => k,
-    tabShown: () => true, setTab() {},
     boardStubTarget(name) { events.push('mount:' + name); return section; },
     loadClosedTopic(name) { events.push('load:' + name); return Promise.resolve(true); },
     virtualFindTopic: k => (k === topic ? section : null),
     virtualMarkExemptDirty() {}, virtualReclaim() {},
-    virtualIsNearNode() { nearQueries++; return true; },
-    boardStubWant() {},
+    virtualIsNearNode() { nearQueries++; return false; },
     virtualHydrate() { bulkHydrations++; return true; },
     virtualHydrateForTarget() { bulkHydrations++; return true; },
     virtualHydrateLazyTopics() { bulkHydrations++; return true; },
@@ -318,17 +315,21 @@ test('boardJump, selected-topic palette navigation and anchorRestore do not depe
     + extractFunc(virtualSrc, 'virtualLanding')
     + extractFunc(virtualSrc, 'virtualHoldTarget');
   vm.runInContext(code, ctx);
-  const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
   const completion = ctx.palettePick({ kind: 'board-topic', topic });
   assert.deepEqual(events, ['hold:' + topic], 'the selected topic is held before any exit, load, mount or landing');
   assert.deepEqual([...ctx.virtualTargets.keys()], [topic], 'only the selected topic is held');
   assert.equal(ctx.virtualLanding('t:' + topic), true);
-  await settle();
+  const first = await Promise.race([
+    overviewExit.then(() => 'exit'),
+    completion.then(() => 'complete'),
+  ]);
+  assert.equal(first, 'exit', 'navigation waits for the held overview exit request');
   assert.deepEqual(events, ['hold:' + topic], 'mount and landing wait for the held overview to exit');
   assert.equal(typeof releaseOverview, 'function', 'the held overview exit received its callback');
   releaseOverview();
   await completion;
-  assert.deepEqual(events, ['hold:' + topic, 'load:' + topic, 'mount:' + topic, 'land:' + topic, 'release:' + topic]);
+  assert.deepEqual(events, ['hold:' + topic, 'load:' + topic, 'mount:' + topic, 'land', 'release:' + topic]);
+  assert.equal(landedTarget, section, 'the palette lands on the mounted section identity');
   assert.equal(ctx.virtualLanding('t:' + topic), false, 'release clears the target hold');
   assert.equal(ctx.virtualTargets.size, 0);
   assert.equal(nearQueries, 0, 'selected-topic navigation never queries the near window');
