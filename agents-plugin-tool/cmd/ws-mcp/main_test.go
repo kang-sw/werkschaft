@@ -106,12 +106,13 @@ func testHomeOverrides(home string) map[string]string {
 		return !filepath.IsAbs(dir)
 	})
 	overrides := map[string]string{
-		"WS_CONFIG_HOME":      filepath.Join(home, "config"),
-		"PATH":                strings.Join(path, string(os.PathListSeparator)),
-		"CLAUDE_CONFIG_DIR":   "",
-		"CODEX_HOME":          "",
-		"PI_CODING_AGENT_DIR": "",
-		"ZDOTDIR":             "",
+		"WS_CONFIG_HOME":             filepath.Join(home, "config"),
+		"PATH":                       strings.Join(path, string(os.PathListSeparator)),
+		"CLAUDE_CONFIG_DIR":          "",
+		"CODEX_HOME":                 "",
+		"PI_CODING_AGENT_DIR":        "",
+		"WS_DESKTOP_ELECTRON_BINARY": "",
+		"ZDOTDIR":                    "",
 	}
 	if goruntime.GOOS == "windows" {
 		overrides["APPDATA"] = filepath.Join(home, "AppData", "Roaming")
