@@ -114,7 +114,7 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			h.runner.Close()
 			expected := int32(1)
 			switch mode {
-			case "invalid-json", "schema", "empty":
+			case "invalid-json", "schema", "empty", "raw-json":
 				expected = 2
 			}
 			// An expired fold deadline stops before pool invocation.
@@ -142,8 +142,8 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			if expected == 2 && (request.Acquire != first.Acquire || request.Attribution != first.Attribution || request.Prompt != first.Prompt+summaryRepairSuffix) {
 				t.Fatal("repair changed primary tuple or window")
 			}
-			if mode == "raw-json" && !strings.Contains(h.log.String(), "pooled_salvaged reason=raw_text") {
-				t.Fatal("raw JSON summary was not classified as salvaged")
+			if mode == "raw-json" && !strings.Contains(h.log.String(), "rejected_summary") {
+				t.Fatal("raw JSON summary was not rejected")
 			}
 			if mode != "pooled" && mode != "raw-json" && mode != "self" && mode != "unwired" {
 				if !strings.Contains(h.log.String(), "werk compaction summary:") {
@@ -373,20 +373,20 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 		t.Fatalf("prompt did not carry structured prose-only prior_summary without reread_paths:\n%s", seenPrompt)
 	}
 
-	// 2. Empty {} preserves all prior prose without error.
+	// 2. Empty {} cannot summarize a real delta.
 	reply = `{}`
 	res, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("minor note"), PriorSummary: prior}, nil)
 	prose = res.Prose
-	if err != nil || prose[0] != "Sticky pref" || prose[5] != "Transient mood" {
+	if err == nil || prose != nil || res.Link.Pass != 0 {
 		t.Fatalf("noop {} = (%v, %v)", prose, err)
 	}
 
-	// 3. Clearing the last remaining field succeeds (accepted non-nil, all-empty prose).
+	// 3. Clearing the last remaining field cannot summarize a real delta.
 	onlyMood := &wscompact.LeadSummary{Prose: []string{"", "", "", "", "", "Transient mood", ""}}
 	reply = `{"mood_rapport":""}`
 	res, err = summarize(context.Background(), werk.CompactionSummaryRequest{Transcript: werkSummaryTestTranscript("mood expired"), PriorSummary: onlyMood}, nil)
 	prose = res.Prose
-	if err != nil || prose == nil {
+	if err == nil || prose != nil || res.Link.Pass != 0 {
 		t.Fatalf("clear-all = (%v, %v)", prose, err)
 	}
 	for i, text := range prose {
