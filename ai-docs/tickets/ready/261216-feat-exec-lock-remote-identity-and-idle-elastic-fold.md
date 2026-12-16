@@ -114,6 +114,14 @@ Verification (commands from `agents-plugin-tool/`): run `node frontend/build.mjs
 
 Phase 2 builds on Phase 1's landed Result and disclosure behavior. Phase 1 does not implement durable identity or claim restart freshness.
 
+### Result (1e81eb0de7) - 2026-12-16
+
+The display-only fold landed in 9b3176a3d1 with tests in 1e81eb0de7. It preserves declared capacity, excludes queue-only history and uses the renderer's open clipping edges across aliases and covered slots. The native disclosure mounts rows only on demand. All 11 tables include the count. Without the optional classic helper bundle, rows stay expanded.
+
+Verification through 4e23991af2 passed remotely. Frontend build and npm verify (4,274 + 2,195 + 55 + 1 passed, three skips), asset generation and --check, frontendcontract, wsi18n, 73 helper VM tests, dashboard TestLock(Pool|View|Declared)|TestLocks and targeted TestLocksDeclaredLanesBrowser passed. One existing remote-chat bundle size warning, no new warnings. Inspected light and dark collapsed and expanded captures from the isolated dashboard using the pooled checkout's built live source. Two rows plus the +4 control expand to six, with the base 2 / max 6 chip intact. Enter, Space, focus and 9h → 24h → 9h history transitions passed. No installed daemon swap or broad browser or backend race sweeps.
+
+Full four-lens review of a7d95a07ad..da5c201513 and repairs through 4e23991af2 closed the missing-module fallback and rendered-transition coverage findings. A minor repeated fixture UUID can use the common ID map when the harness changes in Phase 2.
+
 ### Phase 2: Restore verified identity and refresh it through idle telemetry
 
 Implement settled (5091)=a: add the bounded reconstructible verified-identity/declaration cache and minimum startup restore, persisting `queue_id` and declared lanes. Invalidate or refresh immediately for profile removal, rename, endpoint/root reassignment, or changed verified queue ID; ignore and self-heal stale or corrupt entries through live telemetry/job verification, with no periodic steady-state timestamp rewrites. Feed optional verified identity/declarations through the dedicated telemetry hello/frame path and existing job evidence path into one coherent projector/cache update. An idle connection must verify without a job. At restart, aliases with the same retained verified queue ID share one card immediately and show last-verified/cached evidence; live telemetry/job verification replaces that indicator with live evidence. Localize that indicator in all 11 tables. Keep connection availability distinct from identity freshness and never synthesize verification from endpoint/profile names.
