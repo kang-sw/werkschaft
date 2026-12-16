@@ -420,7 +420,9 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   -timeout 7m` (owner decision `(3910)=b`). Because the `lite` job has
   `timeout-minutes: 25`, raising the step to `8m` would push the worst case
   (setup `~0.4m` + `ci-test-shard.sh lite all` `<=14m` + python `~0.5m` + race
-  compile `~2.2m` + `8m`) to `~25.2m`, whereas `-timeout 7m` fits at `~24.2m`.
+  compile `~2.2m` + `8m`) to `~25.2m`. The retry-runner fixtures add about
+  `1m` on Linux, so no worst-case fit is claimed for `-timeout 7m`; keep the
+  `7m` step cap and the `25`-minute job cap.
 
 ### CI automatic test retries
 
@@ -470,8 +472,9 @@ modified test, and never add `TestTestwaitRatchet` baseline rows to absorb one.
   command must carry `-json`. After a failed Go attempt, the wrapper retries
   only while every failure is attributed to a test, never after a build failure
   or `DATA RACE`, and it accepts a green exit only once every earlier failed or
-  unfinished top-level test has an explicit `PASS`. Wrapped commands and
-  `ci-test-shard.sh` receive `WS_TEST_RETRY_ACTIVE=1`, so a retried command
+  unfinished top-level test has an explicit `PASS`. `ci-test-shard.sh` itself
+  must not receive `WS_TEST_RETRY_ACTIVE=1` when invoked directly; `ci_retry.py`
+  and `ci_go_retry.py` set it in the children they start, so a retried command
   never retries again inside itself and attempts do not multiply. Do not add
   retries inside Go-wrapped Node suites.
 - **Deadlines:** retries share one absolute cutoff and never extend a budget.

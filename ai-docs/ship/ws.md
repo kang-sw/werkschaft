@@ -205,8 +205,9 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
   approaches or exceeds the 30-minute per-run budget (e.g., hung shard, bloated
   preflight, or excessive test duration).
 - Carrying the cycle's absolute deadline into CI. CI retries failed tests
-  automatically ([CI automatic test retries](../manuals/testing.md#ci-automatic-test-retries))
-  and share the remaining cycle budget, so preflight and push time must count.
+  automatically ([CI automatic test retries](../manuals/testing.md#ci-automatic-test-retries)),
+  and those retries share the remaining cycle budget, so preflight and push
+  time must count.
   When targeted preflight verification starts, compute the epoch-seconds cutoff
   once and record it with `<release-head>`; shell state does not survive
   between commands, so a plain variable is lost:
@@ -233,16 +234,17 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
    `gh workflow run ws-mcp-ci.yml --ref release/<version> -f retry_deadline=<recorded-epoch>`
    (add `-f long_tests=true` for **yes**, and optionally
    `-f run_desktop_tests=true` to force desktop legs manually when there is no
-   desktop or CI workflow diff against `origin/main`). Substitute the epoch
-   recorded when this cycle's targeted preflight started; the example checks
-   it in a fresh shell:
+   desktop or CI workflow diff against `origin/main`). Before running the
+   example, substitute the recorded epoch and the release branch for the two
+   placeholders; it checks the epoch in a fresh shell:
 
    ```bash
+   release_branch="release/<version>"   # replace with the real release branch
    retry_deadline="<recorded-epoch>"   # replace with the recorded digits
    case "$retry_deadline" in ''|*[!0-9]*) echo "retry_deadline must be epoch seconds" >&2; exit 2;; esac
    [ "$(date +%s)" -lt "$retry_deadline" ] ||
      echo "warning: the 30-minute cycle is already spent; investigate before dispatching" >&2
-   gh workflow run ws-mcp-ci.yml --ref release/<version> -f retry_deadline="$retry_deadline"
+   gh workflow run ws-mcp-ci.yml --ref "$release_branch" -f retry_deadline="$retry_deadline"
    ```
 
    Without a deadline, retries would restart from the dispatched run's own
