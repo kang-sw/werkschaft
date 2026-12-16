@@ -6,6 +6,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const base = process.argv[2], ids = JSON.parse(process.argv[3]), shots = process.argv[4] || '';
 const topic = '.topic[data-topic="pair"]';
 const errors = [];
@@ -88,6 +89,262 @@ const card = (p, id) => p.evaluate(id => {
 }, id);
 const clearFlash = p => p.evaluate(() => document.querySelectorAll('.flash').forEach(n => n.classList.remove('flash')));
 const scrollTop = p => p.evaluate(() => { scrollTo(0, 0); document.querySelectorAll('.wb-history, .history-live').forEach(n => { n.scrollTop = 0; }); });
+async function assertPairedNoteHeaderRow(p, ids, tag) {
+  const longNote = 'Long paired panel note '.repeat(10).trim();
+  const cases = [
+    { name: 'open', id: ids.v2, open: true },
+    { name: 'folded', id: ids.v2, open: false },
+    { name: 'msg', id: ids.msg, open: null },
+  ];
+  for (const tc of cases) {
+    if (tc.open !== null) {
+      await p.evaluate(([id, wantOpen]) => {
+        const panel = document.getElementById(id).querySelector(':scope > .entry-panel');
+        if (wantOpen) panel.setAttribute('data-open', '');
+        else panel.removeAttribute('data-open');
+        const head = panel.querySelector(':scope > .entry-panel-head');
+        const body = panel.querySelector(':scope > .entry-body');
+        if (head) head.setAttribute('aria-expanded', wantOpen ? 'true' : 'false');
+        if (body) body.hidden = !wantOpen;
+      }, [tc.id, tc.open]);
+    }
+    const emptyGeo = await p.evaluate(id => {
+      const a = document.getElementById(id);
+      const panel = a.querySelector(':scope > .entry-panel');
+      const head = panel.querySelector(':scope > .entry-panel-head');
+      const tools = panel.querySelector(':scope > .entry-panel-tools');
+      const slot = panel.querySelector(':scope > [data-panel-note-slot]');
+      const recap = head.querySelector('.entry-recap');
+      const band = panel.querySelector(':scope > .wb-pair-reply');
+      const h = head.getBoundingClientRect(), t = tools.getBoundingClientRect();
+      const s = slot.getBoundingClientRect(), b = band.getBoundingClientRect();
+      return {
+        slotParent: slot.parentElement === panel,
+        slotAfterTools: tools.nextElementSibling === slot,
+        slotBeforeBand: slot.nextElementSibling === band,
+        slotInTools: !!tools.querySelector('[data-panel-note-slot]'),
+        slotDisplay: getComputedStyle(slot).display,
+        slotHeight: s.height,
+        bandTopDelta: Math.abs(b.top - Math.max(h.bottom, t.bottom)),
+        recapWidth: recap.getBoundingClientRect().width,
+        bpcKey: slot.getAttribute('data-bpc-key'),
+      };
+    }, tc.id);
+    assert.equal(emptyGeo.slotParent, true, `${tag} ${tc.name}: slot is direct child of .entry-panel`);
+    assert.equal(emptyGeo.slotAfterTools && emptyGeo.slotBeforeBand, true, `${tag} ${tc.name}: slot sits between tools and band`);
+    assert.equal(emptyGeo.slotInTools, false, `${tag} ${tc.name}: slot is outside .entry-panel-tools`);
+    assert.equal(emptyGeo.slotDisplay, 'none', `${tag} ${tc.name}: empty slot is display:none`);
+    assert.equal(emptyGeo.slotHeight, 0, `${tag} ${tc.name}: empty slot has zero height`);
+    assert(emptyGeo.bandTopDelta <= 1, `${tag} ${tc.name}: empty slot adds zero gap (${emptyGeo.bandTopDelta})`);
+    assert(emptyGeo.bpcKey && emptyGeo.bpcKey.startsWith('panel:pair:'), `${tag} ${tc.name}: form.js bound data-bpc-key (${emptyGeo.bpcKey})`);
+
+    await p.evaluate(([id, text]) => {
+      const a = document.getElementById(id);
+      const slot = a.querySelector('[data-panel-note-slot]');
+      const key = slot.getAttribute('data-bpc-key');
+      window.BoardPopupComposer.shared().close('paired-note-fixture');
+      window.WsBoardNotes.set(key, { text });
+      window.WsBoardNotes.syncPills(document);
+    }, [tc.id, longNote]);
+    await waitUntil(`${tag} ${tc.name}: header and note slot tint settle`, () => p.evaluate(id => {
+      const panel = document.getElementById(id).querySelector(':scope > .entry-panel');
+      const head = panel.querySelector(':scope > .entry-panel-head');
+      const slot = panel.querySelector(':scope > [data-panel-note-slot]');
+      return getComputedStyle(slot).backgroundColor === getComputedStyle(head).backgroundColor;
+    }, tc.id));
+
+    const noteGeo = await p.evaluate(id => {
+      const a = document.getElementById(id);
+      const panel = a.querySelector(':scope > .entry-panel');
+      const head = panel.querySelector(':scope > .entry-panel-head');
+      const tools = panel.querySelector(':scope > .entry-panel-tools');
+      const slot = panel.querySelector(':scope > [data-panel-note-slot]');
+      const pill = slot.querySelector('.bpc-pending-pill');
+      const recap = head.querySelector('.entry-recap');
+      const band = panel.querySelector(':scope > .wb-pair-reply');
+      const pr = panel.getBoundingClientRect();
+      const h = head.getBoundingClientRect(), t = tools.getBoundingClientRect();
+      const s = slot.getBoundingClientRect(), pl = pill.getBoundingClientRect();
+      const rc = recap.getBoundingClientRect(), b = band.getBoundingClientRect();
+      return {
+        panelOverflow: panel.scrollWidth - panel.clientWidth,
+        slotOverflow: slot.scrollWidth - slot.clientWidth,
+        headRowSame: Math.abs(h.top - t.top) <= 1,
+        slotBelowRow1: s.top >= Math.max(h.bottom, t.bottom) - 1,
+        bandBelowSlot: b.top >= s.bottom - 1,
+        slotFullWidth: Math.abs(s.left - pr.left) <= 4 && Math.abs(s.right - pr.right) <= 2,
+        pillLeftAligned: Math.abs(pl.left - rc.left) <= 2,
+        pillFits: pl.right <= pr.right + 1,
+        recapWidth: rc.width,
+        headWidth: h.width,
+        pillHeight: pl.height,
+        tintMatch: getComputedStyle(slot).backgroundColor === getComputedStyle(head).backgroundColor,
+      };
+    }, tc.id);
+    assert(noteGeo.panelOverflow <= 1, `${tag} ${tc.name}: panel no horizontal overflow (${noteGeo.panelOverflow})`);
+    assert(noteGeo.slotOverflow <= 1, `${tag} ${tc.name}: note slot no horizontal overflow (${noteGeo.slotOverflow})`);
+    assert.equal(noteGeo.headRowSame, true, `${tag} ${tc.name}: head and tools stay on row 1`);
+    assert.equal(noteGeo.slotBelowRow1, true, `${tag} ${tc.name}: note slot sits below row 1`);
+    assert.equal(noteGeo.bandBelowSlot, true, `${tag} ${tc.name}: reply band sits below note slot`);
+    assert.equal(noteGeo.slotFullWidth, true, `${tag} ${tc.name}: note slot spans full card width (${JSON.stringify(noteGeo)})`);
+    assert.equal(noteGeo.pillLeftAligned, true, `${tag} ${tc.name}: note pill aligns under .entry-recap`);
+    assert.equal(noteGeo.pillFits, true, `${tag} ${tc.name}: note pill fits inside card`);
+    assert(noteGeo.pillHeight > 0, `${tag} ${tc.name}: note pill is visible`);
+    assert(Math.abs(noteGeo.recapWidth - emptyGeo.recapWidth) <= 1, `${tag} ${tc.name}: title width preserved (${noteGeo.recapWidth} vs ${emptyGeo.recapWidth})`);
+    assert(noteGeo.recapWidth >= noteGeo.headWidth * 0.45, `${tag} ${tc.name}: title width not squeezed (${noteGeo.recapWidth} / ${noteGeo.headWidth})`);
+    assert.equal(noteGeo.tintMatch, true, `${tag} ${tc.name}: note slot matches header tint`);
+
+    // Clicking inside the note slot (outside or on the pill) must not toggle disclosure.
+    const openBefore = await p.evaluate(id => document.getElementById(id).querySelector(':scope > .entry-panel').hasAttribute('data-open'), tc.id);
+    const slotBox = await p.locator(`#${tc.id} > .entry-panel > [data-panel-note-slot]`).boundingBox();
+    await p.mouse.click(slotBox.x + 4, slotBox.y + slotBox.height / 2);
+    const openAfterSlot = await p.evaluate(id => document.getElementById(id).querySelector(':scope > .entry-panel').hasAttribute('data-open'), tc.id);
+    assert.equal(openAfterSlot, openBefore, `${tag} ${tc.name}: clicking note slot area does not toggle panel`);
+
+    await p.locator(`#${tc.id} > .entry-panel > [data-panel-note-slot] .bpc-pending-pill`).click();
+    await waitUntil(`${tag} ${tc.name}: popup composer opens`, () => p.evaluate(() => window.BoardPopupComposer.shared().isOpen()));
+    const openAfterPill = await p.evaluate(id => document.getElementById(id).querySelector(':scope > .entry-panel').hasAttribute('data-open'), tc.id);
+    assert.equal(openAfterPill, openBefore, `${tag} ${tc.name}: clicking note pill does not toggle panel`);
+    await p.evaluate(() => window.BoardPopupComposer.shared().close('paired-note-fixture'));
+
+    if (tc.name === 'open') {
+      await shot(p, `#${tc.id}`, `pair-long-note-${tag}`);
+      if (tag.endsWith('-420')) {
+        await p.setViewportSize({ width: 360, height: 900 });
+        const narrow360 = await p.evaluate(id => {
+          const panel = document.getElementById(id).querySelector(':scope > .entry-panel');
+          const head = panel.querySelector(':scope > .entry-panel-head');
+          const slot = panel.querySelector(':scope > [data-panel-note-slot]');
+          const pill = slot.querySelector('.bpc-pending-pill');
+          const band = panel.querySelector(':scope > .wb-pair-reply');
+          const pr = panel.getBoundingClientRect(), h = head.getBoundingClientRect();
+          const s = slot.getBoundingClientRect(), pl = pill.getBoundingClientRect(), b = band.getBoundingClientRect();
+          const rc = head.querySelector('.entry-recap').getBoundingClientRect();
+          return {
+            overflow: panel.scrollWidth - panel.clientWidth,
+            slotBelowRow1: s.top >= h.bottom - 1,
+            bandBelowSlot: b.top >= s.bottom - 1,
+            pillFits: pl.left >= pr.left && pl.right <= pr.right + 1,
+            recapWidth: rc.width,
+            headWidth: h.width,
+          };
+        }, tc.id);
+        assert(narrow360.overflow <= 1 && narrow360.slotBelowRow1 && narrow360.bandBelowSlot && narrow360.pillFits && narrow360.recapWidth >= narrow360.headWidth * 0.40, `${tag} 360px narrow: ${JSON.stringify(narrow360)}`);
+        await p.setViewportSize({ width: 420, height: 900 });
+      }
+    }
+    await p.evaluate(id => {
+      const slot = document.getElementById(id).querySelector('[data-panel-note-slot]');
+      const key = slot.getAttribute('data-bpc-key');
+      window.WsBoardNotes.set(key, { text: '' });
+      window.WsBoardNotes.syncPills(document);
+    }, tc.id);
+  }
+
+  // Sticky rail with wrapped title (comp > 0) + long note: verify scrollHeight
+  // invariance and zero gap between note slot and reply band.
+  await p.evaluate(([id, text]) => {
+    const a = document.getElementById(id);
+    const panel = a.querySelector(':scope > .entry-panel');
+    panel.setAttribute('data-open', '');
+    panel.querySelector(':scope > .entry-panel-head').setAttribute('aria-expanded', 'true');
+    const body = panel.querySelector(':scope > .entry-body');
+    if (body) { body.hidden = false; body.style.minHeight = '1400px'; }
+    const recap = panel.querySelector('.entry-recap');
+    panel._origRecap = recap.textContent;
+    recap.textContent = 'Very long wrapped paired panel title that occupies multiple lines when resting at the top of the card before compacting into a single sticky header line';
+    let spacer = document.getElementById('wb-test-sticky-spacer');
+    if (!spacer) {
+      spacer = document.createElement('div');
+      spacer.id = 'wb-test-sticky-spacer';
+      spacer.style.height = '1800px';
+      document.body.append(spacer);
+    }
+    const key = panel.querySelector('[data-panel-note-slot]').getAttribute('data-bpc-key');
+    window.WsBoardNotes.set(key, { text });
+    window.WsBoardNotes.syncPills(document);
+    if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+  }, [ids.v2, longNote]);
+
+  await waitUntil(`${tag}: rail settled at top`, () => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))));
+  const restMetrics = await p.evaluate(id => {
+    const panel = document.getElementById(id).querySelector(':scope > .entry-panel');
+    return {
+      scrollHeight: document.scrollingElement.scrollHeight,
+      start: panel.parentElement.getBoundingClientRect().top + scrollY,
+      headH: panel.closest('section.topic').querySelector('.tophead').offsetHeight,
+      recapH: panel.querySelector('.entry-recap').getBoundingClientRect().height,
+    };
+  }, ids.v2);
+  assert(restMetrics.recapH > 26, `${tag}: resting wrapped title spans multiple lines (${restMetrics.recapH})`);
+
+  await p.evaluate(({ start, headH, recapH }) => {
+    window.scrollTo({ top: start - headH + Math.max(120, Math.ceil(recapH) + 40), behavior: 'instant' });
+  }, restMetrics);
+  await waitUntil(`${tag}: paired head sticks with long note`, () => p.evaluate(id => {
+    const head = document.getElementById(id).querySelector(':scope > .entry-panel > .entry-panel-head');
+    return head.classList.contains('wb-panel-stuck');
+  }, ids.v2));
+  await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+  const stuckMetrics = await p.evaluate(id => {
+    const panel = document.getElementById(id).querySelector(':scope > .entry-panel');
+    const head = panel.querySelector(':scope > .entry-panel-head');
+    const tools = panel.querySelector(':scope > .entry-panel-tools');
+    const slot = panel.querySelector(':scope > [data-panel-note-slot]');
+    const band = panel.querySelector(':scope > .wb-pair-reply');
+    const recap = head.querySelector('.entry-recap');
+    const h = head.getBoundingClientRect(), t = tools.getBoundingClientRect();
+    const s = slot.getBoundingClientRect(), b = band.getBoundingClientRect();
+    return {
+      scrollHeight: document.scrollingElement.scrollHeight,
+      comp: parseFloat(panel.style.getPropertyValue('--wb-stuck-comp')) || 0,
+      slotMarginTop: parseFloat(getComputedStyle(slot).marginTop) || 0,
+      bandMarginTop: parseFloat(getComputedStyle(band).marginTop) || 0,
+      slotBandGap: Math.abs(b.top - s.bottom),
+      sameRow: Math.abs(h.top - t.top) <= 1,
+      headPosition: getComputedStyle(head).position,
+      toolsPosition: getComputedStyle(tools).position,
+      panelOverflow: panel.scrollWidth - panel.clientWidth,
+      recapWidth: recap.getBoundingClientRect().width,
+      recapEllipsis: getComputedStyle(recap).textOverflow,
+      recapNowrap: getComputedStyle(recap).whiteSpace,
+    };
+  }, ids.v2);
+  assert(stuckMetrics.comp > 0, `${tag}: wrapped resting title yields positive sticky compensation (${stuckMetrics.comp})`);
+  assert(Math.abs(stuckMetrics.scrollHeight - restMetrics.scrollHeight) <= 1, `${tag}: scrollHeight invariant with long note (${stuckMetrics.scrollHeight} vs ${restMetrics.scrollHeight})`);
+  assert(Math.abs(stuckMetrics.slotMarginTop - stuckMetrics.comp) <= 1, `${tag}: note slot takes --wb-stuck-comp (${stuckMetrics.slotMarginTop} vs ${stuckMetrics.comp})`);
+  assert.equal(stuckMetrics.bandMarginTop, 0, `${tag}: reply band drops margin-top when note slot is populated`);
+  assert(stuckMetrics.slotBandGap <= 1, `${tag}: zero gap between note slot and reply band (${stuckMetrics.slotBandGap})`);
+  assert.equal(stuckMetrics.sameRow, true, `${tag}: stuck head and tools stay on row 1`);
+  assert.equal(stuckMetrics.headPosition, 'sticky');
+  assert.equal(stuckMetrics.toolsPosition, 'sticky');
+  assert(stuckMetrics.panelOverflow <= 1, `${tag}: stuck paired panel has no horizontal overflow`);
+  assert(stuckMetrics.recapWidth >= 40, `${tag}: stuck title keeps positive width (${stuckMetrics.recapWidth})`);
+  assert.equal(stuckMetrics.recapEllipsis, 'ellipsis');
+  assert.equal(stuckMetrics.recapNowrap, 'nowrap');
+  await shot(p, `#${ids.v2}`, `pair-sticky-long-note-${tag}`);
+
+  await p.evaluate(id => {
+    const a = document.getElementById(id);
+    const panel = a.querySelector(':scope > .entry-panel');
+    if (panel._origRecap) panel.querySelector('.entry-recap').textContent = panel._origRecap;
+    const body = panel.querySelector(':scope > .entry-body');
+    if (body) body.style.minHeight = '';
+    const key = panel.querySelector('[data-panel-note-slot]').getAttribute('data-bpc-key');
+    window.WsBoardNotes.set(key, { text: '' });
+    window.WsBoardNotes.syncPills(document);
+    const spacer = document.getElementById('wb-test-sticky-spacer');
+    if (spacer) spacer.remove();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+  }, ids.v2);
+  await waitUntil(`${tag}: paired head unstuck`, () => p.evaluate(id => {
+    const head = document.getElementById(id).querySelector(':scope > .entry-panel > .entry-panel-head');
+    return !head.classList.contains('wb-panel-stuck');
+  }, ids.v2));
+}
+
 async function clickChip(p, from, jump) {
   const chip = p.locator(`#${from} .wb-rechip`);
   await chip.scrollIntoViewIfNeeded();
@@ -124,6 +381,7 @@ async function clickChip(p, from, jump) {
       }, ids.v2);
       assert.deepEqual(header, { row: true, max: false, min: false, mention: true, diff: true, about: true, tint: true }, 'header row');
       await shot(p, `#${ids.v2}`, `pair-open-${tag}`);
+      await assertPairedNoteHeaderRow(p, ids, tag);
 
       // Header tools: version links, the diff chip, the note button.
       const links = await p.evaluate(([v2, panel]) => {
@@ -177,7 +435,18 @@ async function clickChip(p, from, jump) {
       let notes = await card(p, ids.notes);
       assert(notes && notes.tag === 'DETAILS' && notes.flash && notes.inView && notes.open === served, `gap chip target: ${JSON.stringify(notes)}`);
 
-      // An unpaired panel still folds by its summary.
+      // Unpaired panel still folds by its summary (and capture long-note row for comparison).
+      await p.evaluate(([id, text]) => {
+        const slot = document.getElementById(id).querySelector('[data-panel-note-slot]');
+        window.WsBoardNotes.set(slot.getAttribute('data-bpc-key'), { text });
+        window.WsBoardNotes.syncPills(document);
+      }, [ids.notes, 'Long paired panel note '.repeat(10).trim()]);
+      await shot(p, `#${ids.notes}`, `unpaired-long-note-${tag}`);
+      await p.evaluate(id => {
+        const slot = document.getElementById(id).querySelector('[data-panel-note-slot]');
+        window.WsBoardNotes.set(slot.getAttribute('data-bpc-key'), { text: '' });
+        window.WsBoardNotes.syncPills(document);
+      }, ids.notes);
       await p.locator(`#${ids.notes} .pmark`).click();
       await p.waitForTimeout(100);
       assert.equal((await card(p, ids.notes)).open, !served, 'unpaired details toggles');
@@ -203,6 +472,26 @@ async function clickChip(p, from, jump) {
       v1 = await card(p, ids.v1);
       assert(!v1.open && v1.hidden && v1.band.height > 0 && v1.notes === 0, `historical fold: ${JSON.stringify(v1)}`);
       await shot(p, `#${ids.v1}`, `pair-historical-${tag}`);
+      // Historical pair with a long note keeps title width and dedicated note row.
+      await p.evaluate(([id]) => {
+        const slot = document.getElementById(id).querySelector('[data-panel-note-slot]');
+        window.WsBoardNotes.set(slot.getAttribute('data-bpc-key'), { text: 'Historical long panel note '.repeat(8).trim() });
+        window.WsBoardNotes.syncPills(document);
+      }, [ids.v1]);
+      const histNote = await p.evaluate(id => {
+        const panel = document.getElementById(id).querySelector(':scope > .entry-panel');
+        const h = panel.querySelector(':scope > .entry-panel-head').getBoundingClientRect();
+        const s = panel.querySelector(':scope > [data-panel-note-slot]').getBoundingClientRect();
+        const b = panel.querySelector(':scope > .wb-pair-reply').getBoundingClientRect();
+        const rc = panel.querySelector('.entry-recap').getBoundingClientRect();
+        return { belowHead: s.top >= h.bottom - 1, aboveBand: b.top >= s.bottom - 1, recapWidth: rc.width, headWidth: h.width, overflow: panel.scrollWidth - panel.clientWidth };
+      }, ids.v1);
+      assert(histNote.belowHead && histNote.aboveBand && histNote.recapWidth >= histNote.headWidth * 0.45 && histNote.overflow <= 1, `${tag} historical long note: ${JSON.stringify(histNote)}`);
+      await p.evaluate(id => {
+        const slot = document.getElementById(id).querySelector('[data-panel-note-slot]');
+        window.WsBoardNotes.set(slot.getAttribute('data-bpc-key'), { text: '' });
+        window.WsBoardNotes.syncPills(document);
+      }, ids.v1);
       await p.close();
 
       // #eR lands on the band: loaded, then inside the gap.
