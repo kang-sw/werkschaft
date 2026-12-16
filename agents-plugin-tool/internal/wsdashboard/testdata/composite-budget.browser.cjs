@@ -27,7 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
-const { AMBIENT_REFIT, GESTURE_LOOP, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute } = require('./composite-classify.cjs');
+const { AMBIENT_REFIT, GESTURE_LOOP, attachOutcome, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -410,15 +410,34 @@ function settleProbe(args) {
 }
 
 // Document classes (CB-05): the shell, its session frame and the sandboxed
-// srcdoc topic frames. The shell and the session frame must answer every
-// sample with their scheduler and lease (and the session frame its ledger);
-// a missing API or an unscriptable live frame is never read as idle or 0.
+// topic-body frames. Every one must answer every sample with its scheduler
+// and lease (the session frame also its ledger); a missing API or an
+// unscriptable live frame is never read as idle or 0. A topic-body frame is
+// identified by its host element (iframe.doc-frame[data-srcdoc], the frame
+// dashboard-frames.js mounts with the doc-frame bundle: layout-phase.js and
+// activity-lease.js), not by its own scripts or URL, so a topic frame that
+// lost either API cannot pass as some other document.
 const docClass = url => /[?&]frame=1/.test(url) ? 'session' : /^\/s\//.test(url) ? 'shell' : /^(srcdoc|about:srcdoc)/.test(url) ? 'doc' : 'other';
-const REQUIRED_API = { shell: ['scheduler', 'lease'], session: ['scheduler', 'lease', 'ledger'] };
-function missingApi(url, api) {
-  return (REQUIRED_API[docClass(url)] || []).filter(k => !(api && api[k]));
+const REQUIRED_API = { shell: ['scheduler', 'lease'], session: ['scheduler', 'lease', 'ledger'], doc: ['scheduler', 'lease'] };
+function missingApi(kind, api) {
+  return (REQUIRED_API[kind] || []).filter(k => !(api && api[k]));
 }
-// flushErrors collects scheduler flush steps that threw during settle polls.
+const TOPIC_HOST = 'iframe.doc-frame[data-srcdoc]:not(.mockup-frame)';
+// topicHosts caches, per frame, whether its host element is a topic-body
+// frame (the host of a frame never changes; a remounted frame is a new one).
+const topicHosts = new Map();
+async function frameKind(tab, f, url) {
+  const byUrl = docClass(url);
+  if (f === tab.mainFrame() || byUrl === 'session' || byUrl === 'shell') return byUrl;
+  if (!topicHosts.has(f)) {
+    const h = await f.frameElement();
+    try { topicHosts.set(f, await h.evaluate((el, sel) => el.matches(sel), TOPIC_HOST)); } finally { await h.dispose(); }
+  }
+  for (const k of [...topicHosts.keys()]) if (k.isDetached()) topicHosts.delete(k);
+  return topicHosts.get(f) ? 'doc' : 'other';
+}
+// flushErrors collects scheduler flush steps that threw during settle polls
+// (each such poll also keeps the settle predicate open); the report keeps it.
 const flushErrors = [];
 
 const twoFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
@@ -472,8 +491,16 @@ async function settle(tab, frame, label) {
       }
       mut += s.mut;
       const u = f.url().slice(0, 48);
-      if (s.flushError && flushErrors.length < 20) flushErrors.push(label + ': ' + u + ' ' + s.flushError);
-      const lack = missingApi(s.url, s.api);
+      if (s.flushError) {
+        if (flushErrors.length < 20) flushErrors.push(label + ': ' + u + ' ' + s.flushError);
+        why.push(u + ' flush threw: ' + s.flushError);
+      }
+      let kind;
+      try { kind = await frameKind(tab, f, s.url); } catch (e) {
+        if (!f.isDetached()) why.push(u + ' host unreadable: ' + String(e.message || e).slice(0, 80));
+        continue;
+      }
+      const lack = missingApi(kind, s.api);
       if (lack.length) why.push(u + ' lacks ' + lack.join(','));
       if (s.pending) why.push(u + ' scheduler ' + JSON.stringify(s.pending));
       if (s.transitions) why.push(u + ' transitions ' + s.transitions);
@@ -486,82 +513,98 @@ async function settle(tab, frame, label) {
   }, { intervalMs: M.settlePollMs });
 }
 
-// frameSessions holds a CDP session per out-of-process frame (the sandboxed
-// doc frames run in their own renderer); in-process frames refuse one.
+// frameSessions holds, per frame, its own CDP session (an out-of-process
+// frame: the sandboxed topic frames run in their own renderer) or 'shared'
+// when Playwright positively reports the frame as part of its parent's
+// session (CB-05). Any other attachment failure is never cached: the sample
+// retries against the refreshed frame set and a stable failure times out.
 const frameSessions = new Map();
-async function rendererSessions(tab, cdp) {
-  const out = [{ s: cdp, f: null }];
-  for (const f of tab.frames()) {
+async function rendererSessions(tab, cdp, frames) {
+  for (const f of [...frameSessions.keys()]) if (f.isDetached()) frameSessions.delete(f);
+  const out = [{ s: cdp, f: null }], uncertain = [];
+  for (const f of frames) {
     if (f === tab.mainFrame() || f.isDetached()) continue;
     if (!frameSessions.has(f)) {
-      let s = null;
-      try { s = await tab.context().newCDPSession(f); } catch (e) { /* in-process frame: the page session covers it */ }
-      frameSessions.set(f, s);
+      try { frameSessions.set(f, await tab.context().newCDPSession(f)); } catch (e) {
+        const o = attachOutcome(e, f.isDetached());
+        if (o === 'shared') frameSessions.set(f, 'shared');
+        else if (o === 'retry') uncertain.push(f.url().slice(0, 48) + ': ' + String(e.message || e).slice(0, 80));
+        continue;
+      }
     }
-    if (frameSessions.get(f)) out.push({ s: frameSessions.get(f), f });
+    const s = frameSessions.get(f);
+    if (s !== 'shared') out.push({ s, f });
   }
-  for (const f of [...frameSessions.keys()]) if (f.isDetached()) frameSessions.delete(f);
-  return out;
+  return { sessions: out, uncertain };
 }
 
-// domCounters asks every renderer target for its DOM counters after a full
-// GC (3761). The counters are per process, so targets sharing a process
-// report the identical tuple; it is counted once. The main page sample is
-// required (its failure throws); an out-of-process frame that detached
-// mid-sample is a genuine race and the whole sample retries against a fresh
-// frame set, while a live frame that keeps failing fails the run (CB-05).
-async function domCounters(tab, cdp) {
-  let sum = null;
-  await waitUntil('DOM counters from every live renderer target', async () => {
-    const seen = new Set();
-    const acc = { nodes: 0, documents: 0, jsEventListeners: 0, targets: 0 };
-    for (const { s, f } of await rendererSessions(tab, cdp)) {
-      let d;
-      try {
-        await s.send('HeapProfiler.collectGarbage');
-        d = await s.send('Memory.getDOMCounters');
-      } catch (e) {
-        if (!f) throw new Error('main renderer DOM counters unavailable: ' + (e.message || e));
-        if (f.isDetached()) frameSessions.delete(f);
-        return { ok: false, detail: f.url().slice(0, 48) + (f.isDetached() ? ' detached mid-sample' : ' failed: ' + String(e.message || e).slice(0, 80)) };
-      }
-      acc.targets++;
-      const key = d.documents + '/' + d.nodes + '/' + d.jsEventListeners;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      acc.nodes += d.nodes; acc.documents += d.documents; acc.jsEventListeners += d.jsEventListeners;
+// rendererCounters asks the renderer of every frame in frames for its DOM
+// counters after a full GC (3761) and sums them once per renderer isolate.
+// The main page sample is required (its failure throws). An attachment that
+// is uncertain, or a frame session that fails mid-sample, drops that
+// session and answers { ok: false } so the caller retries against a fresh
+// frame set; a live frame that keeps failing times the sample out.
+async function rendererCounters(tab, cdp, frames) {
+  const { sessions, uncertain } = await rendererSessions(tab, cdp, frames);
+  if (uncertain.length) return { ok: false, detail: 'renderer attachment uncertain: ' + uncertain.join('; ') };
+  const samples = [];
+  for (const { s, f } of sessions) {
+    try {
+      await s.send('HeapProfiler.collectGarbage');
+      const d = await s.send('Memory.getDOMCounters');
+      const iso = await s.send('Runtime.getIsolateId');
+      samples.push({ isolate: iso && iso.id, nodes: d.nodes, documents: d.documents, jsEventListeners: d.jsEventListeners });
+    } catch (e) {
+      if (!f) throw new Error('main renderer DOM counters unavailable: ' + (e.message || e));
+      frameSessions.delete(f);
+      s.detach().catch(() => { /* the target is already gone */ });
+      return { ok: false, detail: f.url().slice(0, 48) + (f.isDetached() ? ' detached mid-sample' : ' failed: ' + String(e.message || e).slice(0, 80)) };
     }
-    if (!(acc.nodes > 0 && acc.documents > 0)) return { ok: false, detail: 'empty renderer counters ' + JSON.stringify(acc) };
-    sum = acc;
-    return true;
-  });
-  return sum;
+  }
+  const sum = sumByIsolate(samples);
+  if (!(sum.nodes > 0 && sum.documents > 0)) return { ok: false, detail: 'empty renderer counters ' + JSON.stringify(sum) };
+  return { ok: true, sum };
 }
 
 // measure counts every connected node of every frame and (unless light) the
 // renderers' node counts after a full GC (3761). Light samples during
-// traversal only track the connected peak and the caches.
+// traversal only track the connected peak and the caches; they carry no
+// renderer counters and so no unexplained count.
 async function measure(tab, cdp, light) {
-  // Every live document answers (a frame that detached mid-count leaves the
-  // set and the count retries); the shell, the session frame and at least
-  // one sandboxed topic frame are present with their required APIs (CB-05).
-  let docs = null;
-  await waitUntil('every live document counts', async () => {
+  // One frame set is counted twice over: every live document answers with
+  // its connected nodes and every renderer holding one of those frames with
+  // its counters (shared frames only when positively identified). A frame
+  // that detached during either count leaves the set and the whole sample
+  // retries; the shell, the session frame and every topic frame answer
+  // with their required APIs (CB-05).
+  let docs = null, dom = null;
+  await waitUntil('every live document and renderer counts', async () => {
+    const frames = tab.frames().filter(f => !f.isDetached());
     const got = [];
-    for (const f of tab.frames()) {
-      try { got.push(await f.evaluate(pageCount)); } catch (e) {
+    for (const f of frames) {
+      let d;
+      try {
+        d = await f.evaluate(pageCount);
+        d.kind = await frameKind(tab, f, d.url);
+      } catch (e) {
         if (f.isDetached()) return { ok: false, detail: 'frame detached mid-count; retrying with a fresh frame set' };
         return { ok: false, detail: f.url().slice(0, 48) + ' unscriptable: ' + String(e.message || e).slice(0, 80) };
       }
+      got.push(d);
     }
-    const classes = got.map(d => docClass(d.url));
-    const why = ['shell', 'session'].filter(c => !classes.includes(c)).map(c => 'no ' + c + ' document');
-    for (const d of got) { const lack = missingApi(d.url, d.api); if (lack.length) why.push(d.url.slice(0, 40) + ' lacks ' + lack.join(',')); }
+    const why = ['shell', 'session'].filter(c => !got.some(d => d.kind === c)).map(c => 'no ' + c + ' document');
+    for (const d of got) { const lack = missingApi(d.kind, d.api); if (lack.length) why.push(d.url.slice(0, 40) + ' (' + d.kind + ') lacks ' + lack.join(',')); }
     if (why.length) return { ok: false, detail: why.join('; ') };
-    docs = got;
+    let counters = null;
+    if (!light) {
+      const r = await rendererCounters(tab, cdp, frames);
+      if (!r.ok) return r;
+      counters = r.sum;
+    }
+    if (frames.some(f => f.isDetached())) return { ok: false, detail: 'frame detached mid-sample; retrying with a fresh frame set' };
+    docs = got; dom = counters;
     return true;
   });
-  const dom = light ? { nodes: 0, documents: 0, jsEventListeners: 0, targets: 0 } : await domCounters(tab, cdp);
   const connected = docs.reduce((s, d) => s + d.nodes, 0);
   const ledgers = docs.filter(d => d.ledger);
   const detachedLedger = ledgers.reduce((s, d) => s + d.ledger.detachedNodes.total, 0);
@@ -570,11 +613,13 @@ async function measure(tab, cdp, light) {
   const sum = (k, s) => ledgers.reduce((t, d) => t + ((d.ledger.cachedBytes[k] && (s ? d.ledger.cachedBytes[k][s] : d.ledger.cachedBytes[k])) || 0), 0);
   return {
     connected, frames: docs.length, docFrames: docs.filter(d => d.url.startsWith('srcdoc') || d.url === '' || d.url.startsWith('blank')).length,
-    sandboxedDocs: docs.filter(d => docClass(d.url) === 'doc' && d.nodes > 0 && d.lease).length,
-    manual: docs.filter(d => docClass(d.url) === 'session').map(d => d.manual)[0] || null,
+    sandboxedDocs: docs.filter(d => d.kind === 'doc' && d.nodes > 0 && d.lease).length,
+    topicDocs: docs.filter(d => d.kind === 'doc').length,
+    manual: docs.filter(d => d.kind === 'session').map(d => d.manual)[0] || null,
     perDoc: docs.map(d => ({ url: d.url.slice(0, 48), nodes: d.nodes })).filter(d => d.nodes > 200),
-    renderer: dom.nodes, documents: dom.documents, listeners: dom.jsEventListeners, rendererTargets: dom.targets,
-    unexplained: dom.nodes - connected - detachedLedger,
+    renderer: dom ? dom.nodes : null, documents: dom ? dom.documents : null, listeners: dom ? dom.jsEventListeners : null,
+    rendererTargets: dom ? dom.targets : null, renderers: dom ? dom.renderers : null,
+    unexplained: dom ? dom.nodes - connected - detachedLedger : null,
     detachedLedger, transitions, templates,
     boardBytes: sum('board'), boardEntries: sum('entries', 'board'), whiteboardBytes: sum('whiteboard'),
     conversationBytes: sum('conversation'), conversationEntries: sum('entries', 'conversation'),
@@ -1154,6 +1199,7 @@ async function runProfile(browser, name) {
   const R = report.profiles[name] = { cycles: [] };
   settleMode.exempt = optedIn ? COMPANION_OWNERS : '';
   frameSessions.clear();
+  topicHosts.clear();
   const context = await browser.newContext({ viewport: B.fixture.viewport, reducedMotion: 'no-preference' });
   applyDefaultTimeouts(context);
   await context.addInitScript(probe, INJECT);
@@ -1177,12 +1223,24 @@ async function runProfile(browser, name) {
   // Lazy history answers (CB-01): every /s/<rid>/topic read (whole-topic
   // history and bounded range pages) must succeed, and the entry ids it
   // delivers are what the traversal must materialize and later revisit.
-  const history = R.history = { responses: 0, errors: [], lazyIds: 0 };
+  const history = R.history = { responses: 0, errors: [], cancelled: 0, lazyIds: 0 };
   const lazyIds = new Set(), bodyReads = [];
+  // Every topic read in flight with the document that issued it, and the
+  // aborted ones awaiting classification: an abort is an unload
+  // cancellation only when its document went away (frame detached or
+  // navigated); an abort in a document still standing is an error.
+  const inflight = new Map(), aborted = [];
+  const topicURL = r => { try { const u = new URL(r.url()); return /^\/s\/[^/]+\/topic$/.test(u.pathname) ? u : null; } catch (e) { return null; } };
+  context.on('request', r => {
+    if (!topicURL(r)) return;
+    let f = null, url = '';
+    try { f = r.frame(); url = f.url(); } catch (e) { /* not a frame request */ }
+    inflight.set(r, { f, url });
+  });
+  context.on('requestfinished', r => { inflight.delete(r); });
   context.on('response', r => {
-    let u;
-    try { u = new URL(r.url()); } catch (e) { return; }
-    if (!/^\/s\/[^/]+\/topic$/.test(u.pathname)) return;
+    const u = topicURL(r);
+    if (!u) return;
     history.responses++;
     if (r.status() >= 400) { if (history.errors.length < 20) history.errors.push(r.status() + ' ' + u.pathname + u.search.slice(0, 100)); return; }
     if (r.status() !== 200) return;
@@ -1192,12 +1250,29 @@ async function runProfile(browser, name) {
     }, () => { /* the frame navigated away before the body was read */ }));
   });
   context.on('requestfailed', r => {
-    let u;
-    try { u = new URL(r.url()); } catch (e) { return; }
+    const origin = inflight.get(r);
+    inflight.delete(r);
+    const u = topicURL(r);
+    if (!u) return;
     const why = (r.failure() && r.failure().errorText) || '';
-    // A swap or unload aborts in-flight reads; anything else is a failure.
-    if (/^\/s\/[^/]+\/topic$/.test(u.pathname) && !/ERR_ABORTED/.test(why) && history.errors.length < 20) history.errors.push(why + ' ' + u.pathname + u.search.slice(0, 100));
+    const what = why + ' ' + u.pathname + u.search.slice(0, 100);
+    if (/ERR_ABORTED/.test(why)) { aborted.push(Object.assign({ what }, origin || { f: null, url: '' })); return; }
+    if (history.errors.length < 20) history.errors.push(what);
   });
+  // drainHistory waits until no topic read is in flight and every answered
+  // body is parsed, then classifies the aborted reads (CB-01).
+  const drainHistory = async label => {
+    await waitUntil(label + ': lazy history reads finish', () => inflight.size === 0 ? true
+      : { ok: false, detail: inflight.size + ' topic reads in flight: ' + [...inflight.keys()].slice(0, 3).map(r => r.url().slice(-80)).join(', ') });
+    await Promise.all(bodyReads.splice(0));
+    for (const a of aborted.splice(0)) {
+      // An abort with no issuing document on record cannot be shown to be
+      // an unload cancellation: it counts as an error.
+      const gone = !!a.f && (a.f.isDetached() || a.f.url() !== a.url);
+      if (gone) history.cancelled++;
+      else if (history.errors.length < 20) history.errors.push('aborted in a live document: ' + a.what);
+    }
+  };
   const tab = await context.newPage();
   applyDefaultTimeouts(tab);
   const errors = [];
@@ -1253,6 +1328,10 @@ async function runProfile(browser, name) {
     check(name, 'open asks rendered', asksBefore.length > 0, asksBefore.split(',').length, '>0');
     check(name, 'tracker drawer closed', !(await frame.$('#tkdrawer[open]')), !!(await frame.$('#tkdrawer[open]')), false);
     const bootIds = new Set(await frame.evaluate(boardEntryIds));
+    // (CB-09) the manual-load counters are baselined before the initial
+    // history expansion: the first warm-up cycle counts every control
+    // mounted from there on.
+    const manualBoot = await frame.evaluate(() => Object.assign({}, window.__cmp.manual));
     await expandHistory(frame);
     await settle(tab, frame, name + ' expanded');
     const bcol = await scroller(frame, '#bcol');
@@ -1306,7 +1385,7 @@ async function runProfile(browser, name) {
     for (let c = -warmups; c < cycles; c++) {
       if (c === 0) traversalStart = Date.now();
       const cyc = { peak: 0, peakRenderer: 0, steps: 0, legs: [], loading: 0, placeholders: [], unhydrated: [], manualBoard: 0, manualConvo: 0, revisited: 0 };
-      const manual0 = await frame.evaluate(() => Object.assign({}, window.__cmp.manual));
+      const manual0 = c === -warmups ? manualBoot : await frame.evaluate(() => Object.assign({}, window.__cmp.manual));
       await frame.evaluate(c => { window.__cmp.watchLoading = c >= 0; window.__cmp.loading = 0; window.__cmp.loadingSeen = []; window.__cmp.loadingBy = {}; }, c);
       for (const k of Object.keys(requests)) delete requests[k];
       const lazyBefore = new Set(seenLazy);
@@ -1355,12 +1434,25 @@ async function runProfile(browser, name) {
     R.traversalMs = Date.now() - traversalStart;
     history.lazyIds = lazyIds.size;
     check(name, 'traversal cycles within the suite budget', R.traversalMs <= suiteBudgetMs(), R.traversalMs, suiteBudgetMs());
-    check(name, 'lazy history reads answered without error', history.responses > 0 && history.errors.length === 0, history, 'responses > 0, no errors');
+    await drainHistory(name + ' traversal');
+    check(name, 'lazy history reads answered without error', history.responses > 0 && history.errors.length === 0, JSON.parse(JSON.stringify(history)), 'responses > 0, no errors');
     check(name, 'board topic cache peak bytes', caches.board.peakBytes <= C.boardCacheBytes, caches.board, C.boardCacheBytes);
     check(name, 'board topic cache peak entries', caches.board.peakEntries <= C.boardCacheEntries, caches.board, C.boardCacheEntries);
     check(name, 'conversation-entries cache peak bytes', caches.conversation.peakBytes <= C.conversationCacheBytes, caches.conversation, C.conversationCacheBytes);
     check(name, 'conversation-entries cache peak entries', caches.conversation.peakEntries <= C.conversationCacheEntries, caches.conversation, C.conversationCacheEntries);
     check(name, 'non-droppable row cache exercised', caches.nonDroppable.peakBytes > 0, caches.nonDroppable, '> 0');
+    // (3776, CB-09) the warm-up traversals, which expand history during the
+    // walk, hold the same invisible-eviction contract as the measured
+    // cycles: no placeholder or dehydrated body in a settled viewport and no
+    // manual-load control mounted on either surface (since before the
+    // initial expansion). Plateau and loading comparisons stay with the
+    // measured cycles.
+    (R.warmup || []).forEach((cyc, i) => {
+      check(name, `warm-up ${i} no placeholder overlaps the settled viewport`, cyc.placeholders.length === 0, cyc.placeholders, []);
+      check(name, `warm-up ${i} no dehydrated topic body in the settled viewport`, cyc.unhydrated.length === 0, cyc.unhydrated, []);
+      check(name, `warm-up ${i} no board manual-load control`, cyc.manualBoard === 0 && cyc.manualMounted.board === 0, { settled: cyc.manualBoard, mounted: cyc.manualMounted.board }, 0);
+      check(name, `warm-up ${i} no conversation manual-load control`, cyc.manualConvo === 0 && cyc.manualMounted.conversation === 0, { settled: cyc.manualConvo, mounted: cyc.manualMounted.conversation }, 0);
+    });
     // (3754): every measured cycle stays within plateauTolerance of the first.
     const first = R.cycles[0];
     R.cycles.forEach((cyc, i) => {
@@ -1689,6 +1781,11 @@ async function runProfile(browser, name) {
     R.end = { connected: end.connected, renderer: end.renderer, unexplained: end.unexplained, transitions: end.transitions, leakHeld: end.leakHeld };
     check(name, 'after A -> B -> A connected DOM under ceiling', end.connected <= C.connectedPeak, end.connected, C.connectedPeak);
     check(name, 'after A -> B -> A settled transitions = 0', end.transitions === 0, end.transitions, 0);
+    // (CB-01) the pressure pass, the traces and the visit to B read history
+    // too: every read issued up to here is answered, and only an unload
+    // cancellation (its document gone) is not an error.
+    await drainHistory(name + ' after A -> B -> A');
+    check(name, 'lazy history reads answered without error after A -> B -> A', history.errors.length === 0, JSON.parse(JSON.stringify(history)), 'no errors');
     check(name, 'no page errors', errors.length === 0, errors.slice(0, 5), []);
   } catch (e) {
     // A profile that throws is a failure; the other profile still runs so
@@ -1704,6 +1801,7 @@ async function runProfile(browser, name) {
 // writeReport prints the observed report and, when WS_COMPOSITE_REPORT_FILE
 // names a path, writes it there in full (go test output is truncated).
 function writeReport() {
+  report.flushErrors = flushErrors;
   const text = JSON.stringify(report, null, 1);
   if (process.env.WS_COMPOSITE_REPORT_FILE) fs.writeFileSync(process.env.WS_COMPOSITE_REPORT_FILE, text);
   console.log('COMPOSITE-REPORT ' + text);

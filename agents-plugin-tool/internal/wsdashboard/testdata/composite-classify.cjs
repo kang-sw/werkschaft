@@ -88,4 +88,33 @@ function stackRoute(frames) {
   return { sched: sched >= 0, phase, nestedGesture: sched >= 0 && gesture > 0 && gesture < sched };
 }
 
-module.exports = { AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute };
+// Renderer coverage (CB-05). Playwright refuses a CDP session for a frame
+// that shares its parent's renderer with exactly this message; only that
+// positive identification lets the parent's counters cover the frame. A
+// detached frame left the set; any other attachment failure is uncertain
+// and the sample retries against a refreshed frame set.
+const SHARED_SESSION = /does not have a separate CDP session/;
+function attachOutcome(err, detached) {
+  if (detached) return 'detached';
+  return SHARED_SESSION.test(String((err && err.message) || err || '')) ? 'shared' : 'retry';
+}
+
+// sumByIsolate adds per-target DOM counters once per renderer isolate: the
+// counters are per renderer, so targets that report the same isolate id are
+// one renderer. Two renderers with equal counters still both count. A
+// sample without an isolate id cannot be placed and throws.
+function sumByIsolate(samples) {
+  const seen = new Set();
+  const acc = { nodes: 0, documents: 0, jsEventListeners: 0, targets: 0, renderers: 0 };
+  for (const s of samples) {
+    if (!s || !s.isolate) throw new Error('renderer sample without an isolate id');
+    acc.targets++;
+    if (seen.has(s.isolate)) continue;
+    seen.add(s.isolate);
+    acc.renderers++;
+    acc.nodes += s.nodes; acc.documents += s.documents; acc.jsEventListeners += s.jsEventListeners;
+  }
+  return acc;
+}
+
+module.exports = { AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };

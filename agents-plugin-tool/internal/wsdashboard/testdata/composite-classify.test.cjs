@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { FLUSH_PHASE_LINES, GESTURE_LOOP, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute } = require('./composite-classify.cjs');
+const { FLUSH_PHASE_LINES, GESTURE_LOOP, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 const RAIL = 'wsdashboard/assets/rail.js';
 const botOver = { functionName: 'botOver' };
@@ -113,4 +113,29 @@ test('a mixed flush keeps its strict count once nested gesture layouts leave it'
   const plain = [{ functionName: 'measure', rel: RANGE }, { functionName: 'run', rel: LP, scheduler: true }, post];
   const layouts = [nested, plain, nested, plain].map(st => stackRoute(st)).filter(r => !r.nestedGesture).map(() => ({ task: 5, ambient: false }));
   assert.deepEqual(tallyFlushes(layouts), { ambientFlushes: 0, schedulerFlushes: 1, schedulerMaxPerFlush: 2 });
+});
+
+// Renderer coverage (CB-05): only Playwright's in-process refusal is a shared
+// frame; a failed attachment to a live frame is uncertain and retries.
+const IN_PROCESS = new Error("This frame does not have a separate CDP session, it is a part of the parent frame's session");
+test('an in-process frame is positively shared with its parent renderer', () => {
+  assert.equal(attachOutcome(IN_PROCESS, false), 'shared');
+});
+
+test('a failed attachment to a live frame is uncertain, a detached frame left the set', () => {
+  assert.equal(attachOutcome(new Error('Target closed'), false), 'retry');
+  assert.equal(attachOutcome(new Error('Protocol error (Target.attachToTarget): No target with given id found'), false), 'retry');
+  assert.equal(attachOutcome(undefined, false), 'retry');
+  assert.equal(attachOutcome(new Error('Target closed'), true), 'detached');
+  assert.equal(attachOutcome(IN_PROCESS, true), 'detached');
+});
+
+test('renderer counters sum once per isolate, not per counter tuple', () => {
+  const a = { isolate: 'a', nodes: 1000, documents: 4, jsEventListeners: 50 };
+  const b = { isolate: 'b', nodes: 1000, documents: 4, jsEventListeners: 50 };
+  // Two renderers with identical counters both count.
+  assert.deepEqual(sumByIsolate([a, b]), { nodes: 2000, documents: 8, jsEventListeners: 100, targets: 2, renderers: 2 });
+  // Two targets of one renderer count once.
+  assert.deepEqual(sumByIsolate([a, Object.assign({}, a)]), { nodes: 1000, documents: 4, jsEventListeners: 50, targets: 2, renderers: 1 });
+  assert.throws(() => sumByIsolate([a, { nodes: 1, documents: 1, jsEventListeners: 0 }]), /isolate/);
 });
