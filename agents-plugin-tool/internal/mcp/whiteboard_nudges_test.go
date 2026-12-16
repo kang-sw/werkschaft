@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -433,11 +434,7 @@ func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
 	defer sub.Close()
 	f.n.Start()
 	defer f.n.Close()
-	select {
-	case <-sub.Hard():
-	case <-time.After(5 * time.Second):
-		t.Fatal("precise deadline waited for recovery scan")
-	}
+	wstestutil.WaitSignal(t, "precise deadline wakes mailbox before recovery scan", sub.Hard())
 	if len(f.queue(t)) != 1 {
 		t.Fatal("timer wake without message")
 	}
@@ -457,11 +454,7 @@ func TestWhiteboardNudgePreciseTimerAndPokeWithoutPages(t *testing.T) {
 	}
 	t.Logf("poke cache at construction %s; current canonical path %s", f.n.cache, resolvedCache)
 	f.n.Poke(f.n.cache, f.target.root, f.target.key)
-	select {
-	case <-sub.Hard():
-	case <-time.After(5 * time.Second):
-		t.Fatal("poke did not invalidate timer")
-	}
+	wstestutil.WaitSignal(t, "poke invalidates the timer and wakes mailbox", sub.Hard())
 	if len(f.queue(t)) != 2 {
 		t.Fatal("new run poke inherited debounce")
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestWorktreeHookHelperProcess is not a test of its own: hook tests run this
@@ -50,7 +51,11 @@ func TestWorktreeHookHelperProcess(t *testing.T) {
 		os.Stderr.WriteString("hook says no\n")
 		os.Exit(n)
 	case "sleep":
-		time.Sleep(30 * time.Second)
+		// Stay blocked until the hook runner kills this subprocess.
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		<-ctx.Done()
+		t.Fatal("hook runner failed to terminate the helper")
 	case "write":
 		p := filepath.Join(cwd, filepath.FromSlash(args[1]))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

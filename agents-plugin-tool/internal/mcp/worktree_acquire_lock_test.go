@@ -111,7 +111,7 @@ func TestWorktreeAcquireScanReleasesRepoTransactionAndSerializesClaims(t *testin
 	defer joinFirst()
 	defer release()
 	wstestutil.WaitSignal(t, "candidate status scanning entered", entered)
-	lockCtx, lockCancel := context.WithDeadline(ctx, wstestutil.Deadline(t, 5*time.Second))
+	lockCtx, lockCancel := context.WithDeadline(ctx, wstestutil.WaitDeadline(t))
 	unlock, err := wsgit.LockGitTransactionWithMeta(lockCtx, wsgit.ExecRunner{}, root, wsgit.LockHolderMeta{Operation: "scan competitor"})
 	lockCancel()
 	if err != nil {

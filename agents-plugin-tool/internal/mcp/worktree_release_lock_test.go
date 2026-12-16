@@ -123,7 +123,7 @@ func TestWorktreeReleaseContentionBeforeGitDiscovery(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer lock.Unlock()
-				ctx, cancel := context.WithTimeout(context.Background(), wstestutil.Deadline(t, time.Second).Sub(time.Now()))
+				ctx, cancel := wstestutil.ShortTimeoutContext(t, time.Second)
 				defer cancel()
 				_, _, unlock, err := reserveWorktreeRelease(ctx, releaseDiscoveryForbiddenRunner{t}, "  "+target+string(os.PathSeparator)+".  ", "", nil)
 				if unlock != nil {
