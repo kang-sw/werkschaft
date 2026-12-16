@@ -256,7 +256,7 @@ func (c *conv) noteBoardSidecarInputs(inputs []QueuedInput) {
 	for _, in := range inputs {
 		if in.WhiteboardFirst || in.User {
 			user = true
-			ids = append(ids, in.inboxIDs...)
+			ids = append(ids, in.boardInputIDs()...)
 		}
 	}
 	if !user {

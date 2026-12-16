@@ -10,11 +10,13 @@ import (
 
 // QueuedInput is one drained dashboard input waiting for its turn.
 type QueuedInput struct {
-	// inboxIDs is process-local delivery identity; recovery uses the existing text.
-	inboxIDs []string
-	Operator bool             `json:"operator,omitempty"`
-	Text     string           `json:"text,omitempty"`
-	Command  *wsinbox.Command `json:"command,omitempty"`
+	// Dashboard delivery evidence stays process-local. Only board attribution
+	// can use the IDs recovered from the top-level queue stamp.
+	inboxIDs      []string
+	boardInboxIDs []string
+	Operator      bool             `json:"operator,omitempty"`
+	Text          string           `json:"text,omitempty"`
+	Command       *wsinbox.Command `json:"command,omitempty"`
 	// Exec marks an exec job's completion notice (Entry.ExecNotice): Text is
 	// its <ws:exec> envelope, which the live ring shows as a background_exit
 	// wake, not as the user's text. An older binary ignores the field and

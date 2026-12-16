@@ -1,6 +1,8 @@
 package wsagent
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +42,107 @@ func checkSidecarAdvisory(t *testing.T, c *conv, want int) {
 	}
 	c.passive.ack(c.passiveTook)
 	c.passiveTook = nil
+}
+
+func TestBoardSidecarQueuedInputLegacyRewrite(t *testing.T) {
+	const id = "20261217T010203.000000000Z-abcdef01"
+	const text = "private queued answer"
+	c, _ := newBoardSidecarLead(t)
+	rec := c.rec
+	rec.Queued = []QueuedInput{
+		{Command: &wsinbox.Command{Name: "cost"}},
+		{User: true, Text: text, WhiteboardFirst: true, After: 7, inboxIDs: []string{id}},
+	}
+	raw := mustJSON(t, rec)
+	var old preSidecarRecord
+	if err := json.Unmarshal(raw, &old); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(old.unknown["board_sidecar_queue"]), id) || strings.Count(string(raw), text) != 1 ||
+		strings.Contains(string(mustJSON(t, rec.Queued)), id) {
+		t.Fatalf("expected top-level delivery evidence without duplicated text: %s", raw)
+	}
+	old.Label = "old writer"
+	reopen := func(t *testing.T, old preSidecarRecord) Record {
+		t.Helper()
+		var got Record
+		if err := json.Unmarshal(mustJSON(t, old), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Label != old.Label || got.BoardSidecarQueue != nil || !got.BoardSidecarEnabled {
+			t.Fatal("lost legacy edit or failed to consume queue stamp")
+		}
+		return got
+	}
+	c.rec = reopen(t, old)
+	if state := c.r.QueuedInboxState(rec.ReplyID); !state.HasQueued || len(state.IDs) != 0 {
+		t.Fatalf("recovery leaked into dashboard delivery evidence: %+v", state)
+	}
+	// A new writer consumes the command and checkpoints the remainder.
+	_, _, c.rec.Queued = nextTurn(c.rec.Queued)
+	if err := json.Unmarshal(mustJSON(t, c.rec), &c.rec); err != nil {
+		t.Fatal(err)
+	}
+	c.noteBoardSidecarInputs(c.rec.Queued)
+	if ids, _, _ := c.r.BoardSidecarInputs(rec.WSKey); !slices.Equal(ids, []string{id}) {
+		t.Fatalf("legacy rewrite lost delivery: %v", ids)
+	}
+	c.rec.Queued = nil
+	if strings.Contains(string(mustJSON(t, c.rec)), "board_sidecar_queue") {
+		t.Fatal("delivered input left stale evidence")
+	}
+
+	for _, edit := range []string{"text", "coverage", "shift", "reorder", "id", "malformed"} {
+		t.Run(edit, func(t *testing.T) {
+			changed := old
+			changed.Queued = slices.Clone(old.Queued)
+			changed.unknown = maps.Clone(old.unknown)
+			switch edit {
+			case "text":
+				changed.Queued[1].Text = "another answer"
+			case "coverage":
+				changed.Queued[1].After++
+			case "shift":
+				changed.Queued = changed.Queued[1:]
+			case "reorder":
+				slices.Reverse(changed.Queued)
+			case "id":
+				stamp := string(old.unknown["board_sidecar_queue"])
+				changed.unknown["board_sidecar_queue"] = json.RawMessage(strings.Replace(stamp, id, "20261217T010204.000000000Z-abcdef02", 1))
+			case "malformed":
+				changed.unknown["board_sidecar_queue"] = json.RawMessage(`{"ids":false}`)
+			}
+			got := reopen(t, changed)
+			if strings.Contains(string(mustJSON(t, got)), "board_sidecar_queue") || !slices.Equal(mustJSON(t, got.Queued), mustJSON(t, changed.Queued)) {
+				t.Fatalf("stale delivery credited or legacy edit lost: %+v", got.Queued)
+			}
+		})
+	}
+}
+
+func TestBoardSidecarQueuedInputScope(t *testing.T) {
+	const id = "20261217T010203.000000000Z-abcdef01"
+	c, _ := newBoardSidecarLead(t)
+	rec := c.rec
+	rec.Queued = []QueuedInput{{User: true, Text: "answer", inboxIDs: []string{id}}}
+	assertOmitted := func(rec Record) {
+		t.Helper()
+		if raw := string(mustJSON(t, rec)); strings.Contains(raw, "board_sidecar_queue") || strings.Contains(raw, id) {
+			t.Fatalf("unexpected queue evidence: %s", raw)
+		}
+	}
+	rec.BoardSidecarEnabled = false
+	assertOmitted(rec)
+	rec.BoardSidecarEnabled, rec.Lead = true, false
+	assertOmitted(rec)
+	rec.Lead, rec.Parent = true, &ParentRef{Kind: ParentConversation}
+	assertOmitted(rec)
+	rec.Parent = nil
+	rec.Queued[0].User = false
+	assertOmitted(rec)
+	rec.Queued[0].User = true
+	rec.Queued = append(rec.Queued, make([]QueuedInput, wsinbox.DrainedCap)...)
+	assertOmitted(rec)
 }
 
 func TestBoardSidecarWarningAfterLeadTurn(t *testing.T) {

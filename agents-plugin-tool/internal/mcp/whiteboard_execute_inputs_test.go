@@ -180,6 +180,89 @@ func TestWhiteboardExecuteWarningRestart(t *testing.T) {
 	f.finish(t, "OK.")
 }
 
+func TestWhiteboardExecuteQueuedInputRestart(t *testing.T) {
+	f := newExecuteInputLead(t)
+	ctx := context.Background()
+	floor, _ := f.send(t, wsinbox.Entry{Parts: []string{"Open a question."}})
+	call := f.execute(t, ctx, executeArgs())
+	w := f.worker(t, call)
+	receiveMCPResearch(t, "inline timer", f.clock.registered)
+	mcpResearchText(t, w.update("plan", `<wb:topic name="design"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`), false)
+	w.proc.reply(`{"plan":"done"}`)
+	if got := executeResult(t, call.await(t), false); got.Status != "completed" {
+		t.Fatal(got)
+	}
+	f.awaitSettlement(t, w)
+
+	// Drain both entries together. The command runs alone while the answer
+	// survives only in the lead's SQLite queue and the drained inbox.
+	dir, err := f.server.sessionInboxDir(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := wsinbox.Send(dir, wsinbox.Entry{Command: &wsinbox.Command{Name: "cost"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	const excerpt = "Choose the first option."
+	name, _, err := wsinbox.Send(dir, wsinbox.Entry{
+		User: true, WhiteboardFirst: true, SentAt: 2000, Parts: []string{excerpt},
+		Chips: []wsinbox.Chip{{ID: "1", Answer: "a"}},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := (wsinbox.Record{Name: name}).ID()
+	lead := wsmailbox.ReplyID(f.key)
+	f.host.InboxChanged(lead)
+	f.finish(t, "Opened.")
+	wstestutil.WaitSignal(t, "lead received command", f.proc.inputSent)
+	if got := f.proc.sent(); len(got) != 2 || got[1] != "/cost" {
+		t.Fatalf("command did not run alone: %q", got)
+	}
+	wstestutil.Wait(t, "SQLite holds only the queued answer", func() (bool, string) {
+		queue := f.row(t, lead).Queued
+		return len(queue) == 1 && strings.Contains(queue[0].Text, excerpt), "waiting for command checkpoint"
+	})
+
+	f.restart(t)
+	// The empty holder inventory retires the reattach attempt before the
+	// runner launches a fresh process to deliver the queue.
+	reattach := receiveMCPResearch(t, "lead reattach attempt", f.backend.started)
+	f.proc = receiveMCPResearch(t, "restarted lead", f.backend.started).proc
+	if got := reattach.proc.sent(); len(got) != 0 {
+		t.Fatalf("sent input to absent holder: %q", got)
+	}
+	wstestutil.WaitSignal(t, "lead received recovered answer", f.proc.inputSent)
+	if got := f.proc.sent(); len(got) != 1 || !strings.Contains(got[0], excerpt) || !strings.Contains(got[0], "1=a") {
+		t.Fatalf("recovered input: %q", got)
+	}
+	if ids, _, resident := f.host.BoardSidecarInputs(f.key); !resident || !slices.Equal(ids, []string{origin}) {
+		t.Fatalf("recovered IDs = %v, want only %s", ids, origin)
+	}
+	call = f.execute(t, ctx, executeArgs())
+	f.continued(t, w, call)
+	f.detach(t, call, w, true)
+	f.finish(t, "Sent.")
+	later, _ := f.send(t, wsinbox.Entry{SentAt: 3000, Parts: []string{"Change my answer."}, Chips: []wsinbox.Chip{{ID: "1", Answer: "b"}}})
+	mcpResearchText(t, w.update("plan", `<wb:answer id="1" value="a">A</wb:answer>`), false)
+	w.proc.reply(`{"plan":"done"}`)
+	f.awaitSettlement(t, w)
+	entries := inputEntries(t, &whiteboardFixture{s: f.server, key: f.key, root: f.root})
+	if len(entries) < 2 || entries[0].InputsFloor != floor {
+		t.Fatalf("missing activation floor %s: %+v", floor, entries)
+	}
+	answer := entries[len(entries)-1]
+	if !(wswhiteboard.EntryView{Entry: answer}).OwnerAnswer() || answer.ItemID != 1 || answer.AnswerSentAt != 2000 {
+		t.Fatalf("wrong answer attribution: %+v", answer)
+	}
+	stamps := stampList(t, answer)
+	if len(stamps) != 1 || stamps[0].InboxID != origin || stamps[0].SentAt != 2000 || stamps[0].Excerpt != excerpt ||
+		!slices.Equal(stamps[0].ChipIDs, []string{"1"}) {
+		t.Fatalf("origin=%s later=%s stamps=%+v", origin, later, stamps)
+	}
+	f.finish(t, "OK.")
+}
+
 func TestWhiteboardExecuteResidentInputs(t *testing.T) {
 	f := newExecuteInputLead(t)
 	ctx := context.Background()
