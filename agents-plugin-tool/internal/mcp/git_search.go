@@ -511,7 +511,7 @@ func gitSearchWithin(path, root string) bool {
 func formatGitSearchRoots(roots []gitSearchRoot, ignored []string) string {
 	var sb strings.Builder
 	if len(roots) == 0 {
-		fmt.Fprintf(&sb, "No repository is readable yet. %s reads the project roots of the sessions the dashboard saw on this machine in the last 7 days, and the directories the user lists in the %s config knob.\n", gitSearchTool, wsconfig.ItemAgentGitSearchRoots)
+		fmt.Fprintf(&sb, "No repository is readable yet. %s reads the project roots of the sessions the dashboard saw on this machine in the last %d days, and the directories the user lists in the %s config knob.\n", gitSearchTool, wsdashboard.RegistryRetention/(24*time.Hour), wsconfig.ItemAgentGitSearchRoots)
 	} else {
 		sb.WriteString("Readable roots; pass one as repo, or a directory inside one:\n")
 		for _, r := range roots {
