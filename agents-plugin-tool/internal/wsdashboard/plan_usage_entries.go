@@ -20,7 +20,8 @@ type planUsageCredentials struct {
 
 func (s *planUsageStore) entryCredentials() planUsageCredentials {
 	var c planUsageCredentials
-	c.plan, c.codex, c.codexMatch = s.detectWithCodexMatch()
+	m := s.projectedDetection()
+	c.plan, c.codex, c.codexMatch = m.plan, m.codex, m.codexMatchToken
 	c.werkID, _ = s.openAIUsageIdentity()
 	if orStore := s.openRouterStore(); orStore != nil {
 		c.orConfigured, c.orMasked, c.orRejected, c.orGen = orStore.OpenRouterUsageMeta()
@@ -74,7 +75,7 @@ func (s *planUsageStore) currentCodexUsageLocked(now int64) planUsageEntry {
 	x := s.gpt
 	// Forced detection also runs during the debounce. Only a due probe
 	// without a usable cached window needs a pending placeholder.
-	x.Pending = s.probing && !s.closed && time.Since(s.lastQuery) >= usageQueryInterval(true)
+	x.Pending = s.probing && !s.closed && time.Since(s.lastQuery) >= usageQueryInterval(s.probeForced)
 	x = currentUsage(x, now)
 	if len(x.Windows) > 0 {
 		x.Pending = false

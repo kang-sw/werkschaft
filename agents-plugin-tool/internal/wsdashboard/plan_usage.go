@@ -87,6 +87,7 @@ type planUsageStore struct {
 	// daemon shutdown wait for it. closed and lifetimeCtx/lifetimeCancel tie
 	// background probes to the owning daemon's lifetime. Guarded by mu.
 	probing                 bool
+	probeForced             bool // The active worker may use the shorter Codex cadence.
 	detectionRefreshPending bool
 	detectGeneration        uint64
 	probes                  sync.WaitGroup
@@ -789,31 +790,7 @@ func (info codexLoginInfo) identity() (bool, string) {
 	return login, ""
 }
 
-// Retained name check: CODEX_HOME and .codex are the provider credential location
-// used while a forced detection refresh is pending.
-func (s *planUsageStore) detectCodexLoginFromFile() (bool, string) {
-	path := filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json")
-	read := s.readFile
-	if read == nil {
-		read = os.ReadFile
-	}
-	raw, err := read(path)
-	var codex codexLoginInfo
-	if err != nil || json.Unmarshal(raw, &codex) != nil {
-		return false, ""
-	}
-	return codex.identity()
-}
-
-func (s *planUsageStore) detectWithCodexMatch() (claudePlan string, codexLogin bool, codexMatchToken string) {
-	return s.detectWithCodexMatchMode(false, 0)
-}
-
-func (s *planUsageStore) detectWithCodexMatchFresh(generation uint64) (claudePlan string, codexLogin bool, codexMatchToken string) {
-	return s.detectWithCodexMatchMode(true, generation)
-}
-
-func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration uint64) (claudePlan string, codexLogin bool, codexMatchToken string) {
+func (s *planUsageStore) credentialStats() ([2]usageCredStat, bool) {
 	paths := [2]string{
 		// Retained name check: each provider's own credential location, read to learn
 		// whether the provider is signed in (TestPlanUsageCodexHomeSelection).
@@ -823,43 +800,74 @@ func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration
 	var stats [2]usageCredStat
 	cacheable := true
 	for i, path := range paths {
-		stats[i].path = path
-		info, err := os.Stat(path)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			stats[i].missing = true
-		case err != nil:
+		var err error
+		stats[i], err = usageCredentialStat(path)
+		if err != nil {
 			cacheable = false
-		default:
-			stats[i].size, stats[i].modTime = info.Size(), info.ModTime().UnixNano()
 		}
 	}
+	return stats, cacheable
+}
+
+func usageCredentialStat(path string) (usageCredStat, error) {
+	stat := usageCredStat{path: path}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		stat.missing = true
+		return stat, nil
+	}
+	if err == nil {
+		stat.size, stat.modTime = info.Size(), info.ModTime().UnixNano()
+	}
+	return stat, err
+}
+
+func (m usageDetectMemo) matches(stats [2]usageCredStat, generation uint64) bool {
+	return m.present && m.ok && m.generation == generation && m.stats == stats
+}
+
+// A projection may read login files, even on a cold history request without
+// refresh. Only the probe (or an explicit synchronous detect) may use Keychain.
+func (s *planUsageStore) projectedDetection() usageDetectMemo {
+	return s.usageDetection(false, false, 0)
+}
+
+func (s *planUsageStore) detectWithCodexMatch() (string, bool, string) {
+	m := s.usageDetection(true, false, 0)
+	return m.plan, m.codex, m.codexMatchToken
+}
+
+func (s *planUsageStore) detectWithCodexMatchFresh(generation uint64) (string, bool, string) {
+	m := s.usageDetection(true, true, generation)
+	return m.plan, m.codex, m.codexMatchToken
+}
+
+func (s *planUsageStore) usageDetection(keychain, fresh bool, generation uint64) usageDetectMemo {
+	s.mu.Lock()
+	if !fresh {
+		generation = s.detectGeneration
+		keychain = keychain && !s.probing
+	}
+	s.mu.Unlock()
+	stats, cacheable := s.credentialStats()
 	s.mu.Lock()
 	m := s.detected
-	startGeneration := s.detectGeneration
-	pending := s.detectionRefreshPending
+	probing := s.probing
 	s.mu.Unlock()
-	// During forced detection, answer without waiting for the Claude Keychain.
-	// A cold file read must retain the account match for the unified card too.
-	if !fresh && pending {
-		if m.present && m.ok && m.stats[1] == stats[1] {
-			return m.plan, m.codex, m.codexMatchToken
-		}
-		codexLogin, codexMatchToken = s.detectCodexLoginFromFile()
-		return m.plan, codexLogin, codexMatchToken
+	if !fresh && cacheable && m.matches(stats, generation) {
+		return m
 	}
-	if !fresh && cacheable && m.present && m.ok && m.generation == startGeneration && m.stats == stats {
-		return m.plan, m.codex, m.codexMatchToken
-	}
+
+	result := usageDetectMemo{present: true, generation: generation, stats: stats}
 	readJSON := func(index int, out any) bool {
-		if stats[index].missing {
+		if result.stats[index].missing {
 			return false
 		}
 		read := s.readFile
 		if read == nil {
 			read = os.ReadFile
 		}
-		raw, err := read(paths[index])
+		raw, err := read(result.stats[index].path)
 		if err != nil {
 			cacheable = false
 			return false
@@ -873,34 +881,43 @@ func (s *planUsageStore) detectWithCodexMatchMode(fresh bool, expectedGeneration
 		} `json:"claudeAiOauth"`
 	}
 	if readJSON(0, &claude) {
-		claudePlan = claude.OAuth.Plan
+		result.plan = claude.OAuth.Plan
 	} else if stats[0].missing {
-		if plan, err := wscred.ClaudeSlotPlan(filepath.Dir(paths[0])); err != nil {
-			cacheable = false
+		if !keychain {
+			// Never publish a file-only miss as a negative Keychain lookup.
+			if m.stats[0] == stats[0] {
+				result.plan = m.plan
+			}
+			if m.present && m.ok && m.stats[1] == stats[1] {
+				result.codex, result.codexMatchToken = m.codex, m.codexMatchToken
+				return result
+			}
 		} else {
-			claudePlan = plan
+			plan, err := wscred.ClaudeSlotPlan(filepath.Dir(stats[0].path))
+			if err != nil {
+				cacheable = false
+			}
+			result.plan = plan
+			// A login can appear while the Keychain command is blocked.
+			result.stats[1], err = usageCredentialStat(stats[1].path)
+			if err != nil {
+				cacheable = false
+			}
 		}
 	}
 	var codex codexLoginInfo
 	if readJSON(1, &codex) {
-		codexLogin, codexMatchToken = codex.identity()
+		result.codex, result.codexMatchToken = codex.identity()
 	}
-	// Stat precedes read, so a replace in between memoizes newer content under
-	// an older stat and costs only one extra read next time.
+	result.ok = cacheable && (keychain || !stats[0].missing)
+	// Projections can warm file-backed credentials outside a probe. Never
+	// replace an owner's memo with a partial result, even after it finishes.
 	s.mu.Lock()
-	if (!fresh && startGeneration == s.detectGeneration) || (fresh && expectedGeneration == s.detectGeneration) {
-		s.detected = usageDetectMemo{
-			present:         true,
-			ok:              cacheable,
-			generation:      s.detectGeneration,
-			stats:           stats,
-			plan:            claudePlan,
-			codex:           codexLogin,
-			codexMatchToken: codexMatchToken,
-		}
+	if !s.closed && generation == s.detectGeneration && (fresh || (!probing && !s.probing && result.ok && s.detected == m)) {
+		s.detected = result
 	}
 	s.mu.Unlock()
-	return
+	return result
 }
 
 // entriesLocked lists the usage providers' current entries. Each provider labels its
