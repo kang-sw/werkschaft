@@ -60,7 +60,8 @@ Run from `agents-plugin-tool/frontend/`:
 | `npm ci` | Install the pinned toolchain (esbuild, typescript, @types/node). |
 | `npm run typecheck` | Typecheck browser modules and tests with their separate tsconfigs. |
 | `npm test` | Run `node --test "src/**/*.test.ts" "../internal/wstestutil/js/testwait.test.cjs" "../internal/wstestutil/js/testwait.test.mjs"`. |
-| `npm run verify` | `tsc` on `tsconfig.json` (browser modules, no Node types) and `tsconfig.test.json` (tests, Node types), the unit tests, and the Go static source contract (`internal/frontendcontract`). CI and release run it. |
+| `npm run test:node` | Run Go-wrapped standalone `internal/{wsdashboard,wswhiteboard}/testdata/*.test.cjs` suites listed in `test-node-suites.mjs` (`-- --list` prints the sorted selection without executing). |
+| `npm run verify` | Run `typecheck`, `test`, `test:node`, and `contract` (`internal/frontendcontract`) in order. CI and release run it. |
 | `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |
 | `node build.mjs --check` | Compile in memory, write nothing, never installs. |
@@ -207,10 +208,11 @@ cheap and live dogfooding supplies traces for visual/UX anomalies), prioritize
 the fast quantitative gates (~2–5 min):
 
 1. Frontend build (`node frontend/build.mjs --install`) and TypeScript + unit
-   + contract suite (`npm run --prefix frontend verify`, which runs `typecheck`,
-   `npm test` including `internal/wstestutil/js/testwait.test.{cjs,mjs}`, and
-   `npm run contract` executing both `TestFrontendSourceContract*` and
-   `TestJSTestwaitRatchet`).
+   + Node-suite + contract gate (`npm run --prefix frontend verify`, which runs in
+   order: `typecheck`, `npm test` including
+   `internal/wstestutil/js/testwait.test.{cjs,mjs}`, `npm run test:node` via
+   `frontend/test-node-suites.mjs`, and `npm run contract` executing both
+   `TestFrontendSourceContract*` and `TestJSTestwaitRatchet`).
 2. Generated package asset parity (`python3 scripts/generate-package-assets.py`).
 3. Static source contract gate. Step 1's `npm run --prefix frontend verify`
    already runs `TestFrontendSourceContract*` and `TestJSTestwaitRatchet`, so do
@@ -221,6 +223,21 @@ the fast quantitative gates (~2–5 min):
    fast unit/VM tests for the changed module.
 5. Live-source visual peek/look gate ([live-ui-workflow.md](live-ui-workflow.md))
    for visual or interactive changes.
+
+**Go-wrapped Node `testdata` suites (`npm run test:node`):**
+`frontend/test-node-suites.mjs` maintains the explicit sorted manifest of
+Go-wrapped standalone `internal/{wsdashboard,wswhiteboard}/testdata/*.test.cjs`
+suites (including `ticketmap-*` glob expansion). When adding, renaming, or
+removing a Go-wrapped standalone `*.test.cjs` suite, update
+`test-node-suites.mjs` in the same change and audit the selection with
+`npm run test:node -- --list`. Execution-mode exceptions: `test-node-suites.mjs`
+strips `WS_PLAYWRIGHT_MODULE` (case-insensitively) from the child environment so
+mixed suites (`composer-usercmd-compact.test.cjs`) run their pure Node/VM cases
+without launching Chromium; browser-only suites (`composer-bang.test.cjs`,
+`dogfood-browser.test.cjs`) and fixture-only files
+(`files-workspace-picker.test.cjs`) are excluded; and
+`wswhiteboard/testdata/status-badges.test.cjs` runs filtered by
+`--test-name-pattern="topic status"`.
 
 **Static source contract:** A fail-closed Go test (`go test ./internal/frontendcontract/...`)
 scans all three frontend trees in Section 1 without Node or Playwright. Reject
