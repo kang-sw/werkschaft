@@ -396,7 +396,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T07:38:09Z"
+        "touched_at": "2026-12-16T07:38:45Z",
+        "impl": {
+          "branch": "impl/develop/dares-city-thee"
+        }
       }
     },
     "261214-chore-mcp-schema-diet-git-worktree-notes-mailbox": {
